@@ -29,10 +29,23 @@
 //     out, a property-write method it does not follow to a name, a `sys_properties` row that
 //     property-rows.ts does not tie to such names, and a write whose table the analyzer cannot
 //     resolve in a script that names `sys_properties` for more than records it keeps to itself;
-//   - a row narrowed to `fields` (NEVER-TABLE-ACCESS): a listed write in a script that sets one
-//     of the fields, or a field it cannot name, on such a record, on a record of a table it
-//     cannot resolve or on a value it cannot type, or that lets such a record go where it cannot
-//     follow it (an argument of code it does not see, an array, an object, a return value).
+//   - a row narrowed to `fields` (NEVER-TABLE-ACCESS's `sys_db_object`, NEVER-CONTROL's
+//     `sys_dictionary`, FIX-062): a listed write in a script that sets one of the fields, or a
+//     field it cannot name, on such a record, on a record of a table it cannot resolve or on a
+//     value it cannot type, or that lets such a record go where it cannot follow it (an argument
+//     of code it does not see, also a tag's substitution, an array, an object, a returned, thrown
+//     or yielded value). A method chosen at run time on such a record or value (`gr[m](…)`, also
+//     as a tag) sets a field it cannot name, unless every name it may have sets none (FIX-062
+//     review round 1). So does an element's setter on a value it cannot trace to its field, such
+//     as a helper's parameter; an element of such a table handed over sets its field; and such a
+//     record or element given to a helper (by a call, `new` or a tag, or as a default value) is
+//     followed from the helper's parameter to the same places (review round 2). A name read inside
+//     `with` on such a record or an untyped value may be its field, `JSON.stringify` runs a
+//     replacer with the record as `this`, and a direct `eval` reaches the script's variables
+//     (review round 3); so does `JSON.stringify` by a computed key or through `call`, `apply`
+//     or `bind`, an element is set through `with`, and a bare `getElement(k)` there is the
+//     record's element (review round 4). The fields counted, script-wide, are left in the sink for
+//     `before()`'s targets of such a table (rules/targets.ts).
 // The string checks are coarse (a name anywhere in the script but three positions), so they
 // never miss a write the walk sees. The policy (prerun.ts) blocks each finding on every profile,
 // and no flag or comment lowers it. The analyzer is an accident guard (R-10): a table's name the
@@ -70,7 +83,7 @@ import {
 } from "../api.js";
 import { calledMember, childrenOf, isAssignTarget, isFunction, isVariableName, staticPropertyName, type CallNode } from "../ast.js";
 import { parseEncodedQuery, type EncodedQuery, type QueryTerm } from "../encoded-query.js";
-import { UNTYPED_METHODS } from "../frame-list.js";
+import { UNTYPED_METHODS, frameRow } from "../frame-list.js";
 import { takenFlow, takenMethod } from "../invocations.js";
 import { POLICY_PROPERTY_RULE, type PolicyFinding, type RuleDef } from "../policy/prerun.js";
 import type { Binding, Definition, ScopeAnalysis } from "../scope.js";
@@ -363,8 +376,29 @@ const isWriteMethodName = (name: string): boolean => methodsNamed(name).some((e)
 const FIELD_SETTERS: ReadonlySet<string> = new Set(["setValue", "setDisplayValue"]);
 /** Calls that set fields named in their argument: an encoded query, or a template's fields. */
 const QUERY_SETTERS: ReadonlySet<string> = new Set(["applyEncodedQuery", "applyTemplate"]);
+/**
+ * Methods of a record, an aggregate or a GlideMultipleUpdate that set none of its fields: the read
+ * methods of B-967's record rows, and the writes, which write what was set before them (FIX-062
+ * review round 1). Any other name may set a field; so may a GlideQuery's writes, whose object holds
+ * the fields they set, and `getElement`, whose element is set next (review round 2).
+ */
+const RECORD_NON_SETTERS: ReadonlySet<string> = new Set([
+  ...frameRow("glide-record").methods.filter((name) => name !== "getElement"),
+  ...frameRow("glide-aggregate").methods,
+  ...NEVER_DML_METHODS,
+  "execute",
+]);
+/** An element's methods that set nothing: its reads on B-967's list. */
+const ELEMENT_NON_SETTERS: ReadonlySet<string> = new Set(frameRow("glide-element").methods);
 /** Function methods that run (or bind) a function with the value of their first argument as `this`. */
 const THIS_METHODS: ReadonlySet<string> = new Set(["call", "apply", "bind"]);
+/**
+ * The ECMAScript built-ins that may change a record handed to them, or run a function with it as
+ * `this` (FIX-062 review round 2): the others only read their arguments.
+ */
+const HANDING_BUILTINS: ReadonlySet<string> = new Set(["Object", "Reflect", "Function", "Array"]);
+/** The groups of server globals whose names are no record: a method chosen at run time on one sets no field. */
+const NON_RECORD_GLOBALS: ReadonlySet<string> = new Set(["ecmascript", "rhino", "platform", "wrapper", "platform-internal"]);
 /** The record classes whose prototype's methods are a record's own (`GlideRecord.prototype.deleteMultiple`). */
 const RECORD_CLASSES: ReadonlySet<string> = new Set(["GlideRecord", "GlideRecordSecure", "GlideAggregate", "GlideQuery"]);
 
@@ -372,7 +406,7 @@ const unwrap = (node: AnyNode): AnyNode => (node.type === "ChainExpression" || n
 
 const positionOf = (node: AnyNode): Position => ({ line: node.loc!.start.line, column: node.loc!.start.column + 1 });
 
-function memberName(node: MemberExpression, ctx: WalkContext): string | undefined {
+function memberName(node: MemberExpression, ctx: Pick<WalkContext, "values">): string | undefined {
   return staticPropertyName(node) ?? (node.computed ? ctx.values.stringOf(node.property) : undefined);
 }
 
@@ -475,7 +509,7 @@ export function isScriptFunction(callee: AnyNode, scopes: ScopeAnalysis): boolea
   );
 }
 
-/** The functions of the script a callee may be (B-259 review round 8): none when it may be another. */
+/** The functions of the script a callee may be (B-259 review round 8, FIX-062 review round 2): none when it may be another. */
 function scriptFunctions(callee: AnyNode, scopes: ScopeAnalysis): AnyNode[] {
   const node = unwrap(callee);
   if (!isScriptFunction(node, scopes)) return [];
@@ -484,9 +518,9 @@ function scriptFunctions(callee: AnyNode, scopes: ScopeAnalysis): AnyNode[] {
 }
 
 /**
- * The variable of a function's parameter at position `i` (B-259 review round 8): undefined when
- * there is none, so the value goes nowhere; `lost` when the analyzer does not follow the value
- * there (a pattern or a rest parameter, or a body that reads `arguments`).
+ * The variable of a function's parameter at position `i` (B-259 review round 8, FIX-062 review
+ * round 2): undefined when there is none, so the value goes nowhere; `lost` when the analyzer does
+ * not follow the value there (a pattern or a rest parameter, or a body that reads `arguments`).
  */
 function parameterAt(fn: AnyNode, i: number, scopes: ScopeAnalysis, readsArguments: (fn: AnyNode) => boolean): Binding | "lost" | undefined {
   if (readsArguments(fn)) return "lost";
@@ -511,6 +545,46 @@ function valueRoots(node: AnyNode): AnyNode[] {
     else roots.push(n);
   }
   return roots;
+}
+
+/** True when `node` names a variable of `held`. */
+function isHeld(node: AnyNode, held: ReadonlySet<Binding>, scopes: ScopeAnalysis): boolean {
+  if (node.type !== "Identifier") return false;
+  const binding = scopes.resolve(node);
+  return binding !== undefined && held.has(binding);
+}
+
+/** A call, a `new`, or a tagged template, which calls its tag with the template's strings and its substitutions (FIX-062 review round 3). */
+type CallLike = CallExpression | NewExpression | TaggedTemplateExpression;
+
+/** The function a call-like runs: a call's callee, a tagged template's tag. */
+function calleeOf(node: CallLike): AnyNode {
+  return node.type === "TaggedTemplateExpression" ? node.tag : node.callee;
+}
+
+/**
+ * What a call-like hands the function it runs, and the parameter the first of them goes to: a
+ * tag gets the template's strings first, then its substitutions.
+ */
+function argumentsOf(node: CallLike): { args: readonly AnyNode[]; offset: number } {
+  return node.type === "TaggedTemplateExpression" ? { args: node.quasi.expressions, offset: 1 } : { args: node.arguments, offset: 0 };
+}
+
+/** `eval(code)` itself, which runs the code with the caller's variables in reach (an indirect one reaches the global ones only). */
+function isDirectEval(node: CallLike, scopes: ScopeAnalysis): boolean {
+  return node.type === "CallExpression" && node.callee.type === "Identifier" && node.callee.name === "eval" && !scopes.resolve(node.callee);
+}
+
+/**
+ * The object a destructuring takes a variable from (`var { audit } = d`, `({ audit } = d)`): the
+ * variable holds one of its members (FIX-062 review round 3).
+ */
+function destructuringSource(definition: Definition): AnyNode | undefined {
+  if (definition.kind !== "pattern") return undefined;
+  const node = definition.node;
+  if (node.type === "VariableDeclarator") return node.init ?? undefined;
+  if (node.type === "AssignmentExpression") return node.right;
+  return undefined;
 }
 
 /** The spellings of a call of `Reflect.get`: direct, or run through a method every function has. */
@@ -930,8 +1004,24 @@ interface TableMention {
 /** What a call passes as the name of a field or a property: one known string, or none it can tell. */
 type FirstName = { node: AnyNode | null | undefined } | { text: string | undefined };
 
+/**
+ * The fields the never rule counts as set anywhere in the script, for the rows narrowed to fields:
+ * their names, and whether a field the analyzer cannot name is set (FIX-062 review round 1). Left at
+ * the end of the walk, so that `before()`'s targets of such a table carry what the rule judged.
+ * Asked only for a target that needs them: counting reads the arguments of every call.
+ */
+export interface NeverFields {
+  names(): ReadonlySet<string>;
+  unnamed(): boolean;
+}
+
+/** Where the never rule leaves its fields: set in `finish`, when the walk ran to its end. */
+export interface NeverFieldsSink {
+  neverFields?: NeverFields;
+}
+
 /** The never list's rows that apply outside a frame, as one rule of the shared walk. */
-export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}): WalkRule {
+export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, sink: NeverFieldsSink = {}): WalkRule {
   /** The `--file` texts, read as strings of the script for a write it cannot tie to a name (FIX-064). */
   const files = Object.values(options.files ?? {});
   const reported = new Set<string>();
@@ -947,7 +1037,10 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}): 
   const fieldSites: FieldSite[] = [];
   /** Writes of a record whose table the analyzer cannot resolve. */
   const unresolvedSites: WriteSite[] = [];
-  /** Values that go where the analyzer cannot follow them: array elements, object values, values stored in a member, returned values. */
+  /**
+   * Values that go where the analyzer cannot follow them: array elements, object values, values
+   * stored in a member, returned values, thrown values (FIX-062 review round 2).
+   */
   const escapes: AnyNode[] = [];
   /**
    * The values stored, returned or handed where the walk does not follow them (an array, a member,
@@ -983,15 +1076,22 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}): 
   const statements: Array<{ write: AssignmentExpression; body: AnyNode }> = [];
   /** Literals, templates and outermost `+` chains, read only when a check needs the script's strings. */
   const strings: AnyNode[] = [];
-  /** Calls with arguments, read only when a script writes a field-narrowed table. */
-  const calls: Array<CallExpression | NewExpression> = [];
-  /** Tagged templates with values: the tag gets them as its arguments after the strings (review round 8). */
-  const tags: TaggedTemplateExpression[] = [];
+  /**
+   * Calls with arguments, and tagged templates with values (a tag gets them as its arguments after
+   * the strings): what a record is handed to, and how it flows into the script's own functions
+   * (B-259 review round 8, FIX-062 review round 3).
+   */
+  const calls: CallLike[] = [];
   /** Field names set on a record of a field-narrowed table, or on a value the analyzer cannot type. */
   const setFields = new Set<string>();
   /** A field set whose name the analyzer cannot tell, or such a record handed to code it does not follow. */
   let unnamedField = false;
   const withObjects: AnyNode[] = [];
+  /**
+   * Names the script does not bind, read inside `with` on a record of a field-narrowed table or a
+   * value the analyzer cannot type: each may be a field of it (FIX-062 review round 3).
+   */
+  const withValues = new Set<AnyNode>();
   /** The identifiers and static member names of the script, in lower case: what names a class of a call matcher. */
   const identifiers = new Set<string>();
   /** Members of values the analyzer cannot type, judged once the script's names are known. */
@@ -1888,12 +1988,40 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}): 
       if (isUntyped(value)) {
         // Either a record (`setValue(field, value)`) or an element (`x.f.setValue(value)`): both names count.
         const receiver = unwrap(member.object);
-        if (argCount >= 2 || "text" in first) noteField(firstName);
+        if (argCount >= 2 || "text" in first || firstName !== undefined) noteField(firstName);
         if (receiver.type === "MemberExpression") noteField(memberName(receiver, ctx));
         else if (receiver.type === "CallExpression" && receiver.callee.type === "MemberExpression" && staticPropertyName(receiver.callee) === "getElement") {
           const arg = receiver.arguments[0];
           noteField(arg && arg.type !== "SpreadElement" ? ctx.values.stringOf(arg) : undefined);
+        } else if (argCount < 2) {
+          // An element the analyzer cannot trace to its field (a helper's parameter, its return
+          // value, a variable): the field it sets has no name here (FIX-062 review round 2).
+          noteField(undefined);
         }
+      }
+    }
+  };
+
+  /**
+   * `x[m](…)` or ``x[m]`…` ``, a method chosen at run time, on a value that may be a record of a
+   * field-narrowed table, of a table the analyzer cannot resolve, or one it cannot type (FIX-062
+   * review round 1): it may be a field setter, so it sets a field the analyzer cannot name (an
+   * element's own field, on an element), unless every name it may have is a method that sets none.
+   */
+  const computedFieldCall = (ctx: WalkContext, object: AnyNode, property: AnyNode): void => {
+    // A platform or ECMAScript global itself (`gs[m](…)`) is no record (review round 2); the
+    // business rule's `current` and `previous` are.
+    const global = unwrap(object).type === "Identifier" ? globalName(unwrap(object), ctx.scopes) : undefined;
+    if (global !== undefined && NON_RECORD_GLOBALS.has(serverGlobal(stripGlobal(global))?.id ?? "")) return;
+    const names = ctx.values.valueOf(property);
+    const sets = (nonSetters: ReadonlySet<string>, objectWrites: boolean): boolean =>
+      names.some((v) => v.kind !== "Str" || !nonSetters.has(v.value) || (objectWrites && GLIDE_QUERY_WRITES.has(v.value)));
+    for (const value of ctx.values.valueOf(object)) {
+      if (isFieldElement(value)) {
+        if (sets(ELEMENT_NON_SETTERS, false)) value.path.forEach(noteField);
+      } else if (isFieldRecord(value) || value.kind === "Unknown") {
+        // A GlideQuery's writes take the object of the fields they set; a value the analyzer cannot type may be one.
+        if (sets(RECORD_NON_SETTERS, value.kind === "GQ" || value.kind === "Unknown")) noteField(undefined);
       }
     }
   };
@@ -1907,62 +2035,30 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}): 
     ctx.values.valueOf(node.type === "SpreadElement" ? node.argument : node).some(isPreferenceRecord);
 
   /**
-   * A record of a field-narrowed table passed to code the walk does not see: it may set any
-   * field. A container's method (`rows.push(t)`) counts too: the analyzer does not follow what
-   * the container is handed to.
+   * The variables and parameters that may hold a value `typed` says is one, and whether one went
+   * where the analyzer does not follow a parameter: one walk for the flow of a user preference
+   * record (B-259 review round 8) and of a record or an element of a field-narrowed table (FIX-062
+   * review rounds 2 and 3). The walk types no parameter, so a value is followed into the script's
+   * own functions: a call, a `new` or a tag passes it, or a variable that may hold it, at a
+   * parameter's position, or a default gives it, and a variable written from one holds it too,
+   * through any number of functions (each variable once). With `members`, a value taken from one
+   * holds it too (`r.audit`, `r.getElement(k)`, a destructuring of it): an element of a record is
+   * set through it. One that goes where a parameter is not followed (a pattern, a rest parameter,
+   * `arguments`, a spread argument) is `lost`.
    */
-  const handedOver = (node: CallExpression | NewExpression, ctx: FinishContext, holds = holdsFieldRecord): boolean =>
-    handsOn(node.callee, node.arguments, ctx, holds);
-
-  /** True when `callee` is code the walk does not see and an argument holds such a record (a tag's values are its arguments). */
-  const handsOn = (target: AnyNode, args: readonly AnyNode[], ctx: FinishContext, holds: (node: AnyNode, ctx: FinishContext) => boolean): boolean => {
-    const callee = unwrap(target);
-    if (isScriptFunction(callee, ctx.scopes)) return false;
-    const owner =
-      callee.type === "MemberExpression"
-        ? (globalName(callee.object, ctx.scopes) ?? aliasedGlobalName(callee.object, ctx.scopes))
-        : globalName(callee, ctx.scopes);
-    if (owner !== undefined) {
-      const root = stripGlobal(owner).split(".")[0]!;
-      // The wrapper's helpers and gs take a record without changing its fields, and so do the
-      // ECMAScript built-ins other than Object and Reflect (`Object.assign(gr, …)` sets them).
-      if (root === "A4S" || root === "gs") return false;
-      if (serverGlobal(root)?.id === "ecmascript" && root !== "Object" && root !== "Reflect") return false;
-    }
-    return args.some((arg) => holds(arg, ctx));
-  };
-
-  /**
-   * True when a user preference record goes where the analyzer does not follow it, so that code it
-   * does not see may give it any name: handed to such code (a call's argument, a tag's value),
-   * stored or returned, by the script or by a parameter of the script's own function that may hold
-   * one (review round 8). The walk types no parameter, so a record is followed into the script's
-   * functions: a call or a tag passes it, or a variable that may hold it, at a parameter's position,
-   * or a default gives it, and a variable written from one holds it too, through any number of
-   * functions (each variable once). One that goes where a parameter is not followed (a pattern, a
-   * rest parameter, `arguments`, a spread argument) counts at once.
-   */
-  const preferenceHandedOver = (ctx: FinishContext): boolean => {
+  const followHolders = (ctx: FinishContext, typed: (node: AnyNode) => boolean, members: boolean): { held: Set<Binding>; lost: boolean } => {
     const { scopes } = ctx;
     const held = new Set<Binding>();
-    const isHeldRoot = (node: AnyNode): boolean => {
-      if (node.type !== "Identifier") return false;
-      const binding = scopes.resolve(node);
-      return binding !== undefined && held.has(binding);
-    };
-    const holds = (node: AnyNode): boolean => {
-      const value = node.type === "SpreadElement" ? node.argument : node;
-      return holdsPreferenceRecord(value, ctx) || valueRoots(value).some(isHeldRoot);
-    };
     // Where a variable's value goes: a parameter of the script's functions, a variable written
-    // from it, the name a default binds. Each record typed where it stands starts there.
+    // from it, the name a default binds. Each value typed where it stands starts there.
     type Sink = { fns: AnyNode[]; index: number; spread: boolean } | { binding: Binding } | { pattern: AnyNode };
     const sinks = new Map<Binding, Sink[]>();
     const starts: Sink[] = [];
     const note = (value: AnyNode, sink: Sink): void => {
       const inner = value.type === "SpreadElement" ? value.argument : value;
-      if (holdsPreferenceRecord(inner, ctx)) starts.push(sink);
-      for (const root of valueRoots(inner)) {
+      if (typed(inner)) starts.push(sink);
+      const roots = members ? memberChains(inner, ctx).map((chain) => chain.root) : valueRoots(inner);
+      for (const root of roots) {
         const binding = root.type === "Identifier" ? scopes.resolve(root) : undefined;
         if (!binding) continue;
         const list = sinks.get(binding);
@@ -1970,17 +2066,23 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}): 
         else sinks.set(binding, [sink]);
       }
     };
-    const into = (callee: AnyNode, args: readonly AnyNode[], offset: number): void => {
-      const fns = scriptFunctions(callee, scopes);
-      if (fns.length > 0) args.forEach((arg, i) => note(arg, { fns, index: i + offset, spread: arg.type === "SpreadElement" }));
-    };
-    for (const call of calls) into(call.callee, call.arguments, 0);
-    for (const tag of tags) into(tag.tag, tag.quasi.expressions, 1);
+    for (const call of calls) {
+      const fns = scriptFunctions(calleeOf(call), scopes);
+      if (fns.length === 0) continue;
+      const { args, offset } = argumentsOf(call);
+      args.forEach((arg, i) => note(arg, { fns, index: i + offset, spread: arg.type === "SpreadElement" }));
+    }
     for (const { left, right } of defaults) {
       const binding = left.type === "Identifier" ? scopes.resolve(left) : undefined;
       note(right, binding ? { binding } : { pattern: left });
     }
-    for (const binding of scopes.bindings) for (const d of binding.definitions) if (d.value !== undefined) note(d.value, { binding });
+    for (const binding of scopes.bindings)
+      for (const d of binding.definitions) {
+        if (d.value !== undefined) note(d.value, { binding });
+        // A destructuring takes its variables from members of its source (`var { audit } = d`).
+        const source = members ? destructuringSource(d) : undefined;
+        if (source) note(source, { binding });
+      }
     // Where `arguments` is read, once: a function that reads it within its body loses what it gets.
     const argumentsAt = scopes.unresolved.filter((id) => id.name === "arguments").map((id) => id.start);
     argumentsAt.sort((a, b) => a - b);
@@ -2008,13 +2110,164 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}): 
     };
     starts.forEach(reach);
     while (queue.length > 0 && !lost) for (const sink of sinks.get(queue.pop()!) ?? []) reach(sink);
-    if (lost) return true;
-    return (
-      calls.some((call) => handsOn(call.callee, call.arguments, ctx, holds)) ||
-      tags.some((tag) => handsOn(tag.tag, tag.quasi.expressions, ctx, holds)) ||
-      escapes.some((node) => holds(node))
-    );
+    return { held, lost };
   };
+
+  /**
+   * The flow of a record or an element of a field-narrowed table (FIX-062 review rounds 2 and 3),
+   * followed once, in `finish`: also from a name read inside `with` on such a record.
+   */
+  let fieldHolders: { held: Set<Binding>; lost: boolean } | undefined;
+  const fieldHoldersOf = (ctx: FinishContext): { held: Set<Binding>; lost: boolean } =>
+    (fieldHolders ??= followHolders(
+      ctx,
+      (node) =>
+        ctx.values.valueOf(node).some((v) => ((v.kind === "GR" || v.kind === "GQ") && isFieldRecord(v)) || isFieldElement(v)) ||
+        memberChains(node, ctx).some(({ root }) => withValues.has(root) || isWithElement(root)),
+      true,
+    ));
+
+  /**
+   * The ways `node` may be taken from a variable: its root, and the fields named on the way
+   * (`r.audit`, `r.ref.audit`, `r[k]` and `r.getElement(k)`, `undefined` for a name the analyzer
+   * cannot tell), through `a || b`, `c ? a : b`, `(x, a)` and `a = b`.
+   */
+  const memberChains = (node: AnyNode, ctx: FinishContext): Array<{ root: AnyNode; names: Array<string | undefined> }> =>
+    valueRoots(node.type === "SpreadElement" ? node.argument : node).map((start) => {
+      const names: Array<string | undefined> = [];
+      let n = start;
+      for (;;) {
+        if (n.type === "MemberExpression") {
+          names.push(memberName(n, ctx));
+          n = unwrap(n.object);
+        } else if (n.type === "CallExpression" && n.callee.type === "MemberExpression" && staticPropertyName(n.callee) === "getElement") {
+          const arg = n.arguments[0];
+          names.push(arg && arg.type !== "SpreadElement" ? ctx.values.stringOf(arg) : undefined);
+          n = unwrap(n.callee.object);
+        } else if (isWithElement(n)) {
+          // `with (d) { lib.off(getElement('audit')); }`: the element of the with object (review round 4).
+          const arg = (n as CallExpression).arguments[0];
+          names.push(arg && arg.type !== "SpreadElement" ? ctx.values.stringOf(arg) : undefined);
+          break;
+        } else break;
+      }
+      return { root: n, names };
+    });
+
+  /**
+   * Notes what `node`, handed to code the analyzer does not follow or put where it cannot follow
+   * it, may have set (FIX-062 review round 2): an element of a field-narrowed table, its field
+   * (`lib.off(d.audit)`; `d[k]` or `d.getElement(k)`, any field); a value taken from a helper's
+   * parameter that may hold such a record or element, its field, or any field.
+   */
+  const noteHandedFields = (node: AnyNode, ctx: FinishContext): void => {
+    for (const v of ctx.values.valueOf(node.type === "SpreadElement" ? node.argument : node)) if (isFieldElement(v)) v.path.forEach(noteField);
+    const { held } = fieldHoldersOf(ctx);
+    for (const { root, names } of memberChains(node, ctx)) {
+      if (isHeld(root, held, ctx.scopes)) (names.length === 0 ? [undefined] : names).forEach(noteField);
+      else if (names.length > 0 && holdsFieldRecord(root, ctx)) names.forEach(noteField);
+      // `with (d) { lib.off(audit); }`: the name may be the object's field (review round 3); a bare
+      // `getElement(k)` there is its element `k` (review round 4).
+      if (withValues.has(root)) [(root as { name: string }).name, ...names].forEach(noteField);
+      else if (isWithElement(root)) names.forEach(noteField);
+    }
+  };
+
+  /**
+   * True when a user preference record goes where the analyzer does not follow it, so that code it
+   * does not see may give it any name: handed to such code (a call's argument, a tag's value),
+   * stored or returned, by the script or by a parameter of the script's own function that may hold
+   * one, as {@link followHolders} follows it (review round 8). One that goes where a parameter is
+   * not followed counts at once.
+   */
+  const preferenceHandedOver = (ctx: FinishContext): boolean => {
+    const { held, lost } = followHolders(ctx, (node) => holdsPreferenceRecord(node, ctx), false);
+    if (lost) return true;
+    const holds = (node: AnyNode): boolean => {
+      const value = node.type === "SpreadElement" ? node.argument : node;
+      return holdsPreferenceRecord(value, ctx) || valueRoots(value).some((root) => isHeld(root, held, ctx.scopes));
+    };
+    return calls.some((call) => handedOver(call, ctx, holds)) || escapes.some((node) => holds(node));
+  };
+
+  /**
+   * A call of code the walk does not see, which may change what it is handed: not the script's own
+   * function, the wrapper's helpers, gs, or an ECMAScript built-in that only reads its arguments.
+   * `Object.assign(gr, …)` sets fields; `Function.prototype.call.call(gr.setValue, gr, …)` and an
+   * array method's `thisArg` run a function with the record as `this`, and `Array.prototype.push`
+   * is a container's method (FIX-062 review round 2). One check for the field-narrowed rows and the
+   * user preferences (B-259 review round 8).
+   */
+  const unseenCall = (node: CallLike, ctx: FinishContext): boolean => {
+    const callee = unwrap(calleeOf(node));
+    if (isScriptFunction(callee, ctx.scopes)) return false;
+    const owner =
+      callee.type === "MemberExpression"
+        ? (globalName(callee.object, ctx.scopes) ?? aliasedGlobalName(callee.object, ctx.scopes))
+        : globalName(callee, ctx.scopes);
+    if (owner !== undefined) {
+      const root = stripGlobal(owner).split(".")[0]!;
+      if (root === "A4S" || root === "gs") return false;
+      // `JSON.stringify(gr, replacer)` runs the replacer with the record as `this`: one the walk
+      // does not see may set its fields (review round 3). So may it by a computed key, a key the
+      // analyzer cannot read, or through `call`, `apply` or `bind` (review round 4).
+      if (serverGlobal(root)?.id === "ecmascript" && !HANDING_BUILTINS.has(root)) {
+        const path = calleePath(callee, ctx);
+        if (path === undefined || path[0] !== "JSON" || path.length < 2) return false;
+        if (path[1] === undefined) return true;
+        if (path[1] !== "stringify") return false;
+        return path.length > 2 || unseenFunction(node, ctx);
+      }
+    }
+    return true;
+  };
+
+  /**
+   * The names of a callee from the global it starts at (`JSON.stringify.call`,
+   * `global.JSON['stringify']`), a computed key read as its string; `undefined` for a key the
+   * analyzer cannot read (review round 4).
+   */
+  const calleePath = (callee: AnyNode, ctx: FinishContext): Array<string | undefined> | undefined => {
+    const keys: Array<string | undefined> = [];
+    let n = unwrap(callee);
+    while (n.type === "MemberExpression") {
+      keys.unshift(memberName(n, ctx));
+      n = unwrap(n.object);
+    }
+    const root = globalName(n, ctx.scopes) ?? aliasedGlobalName(n, ctx.scopes);
+    if (root === undefined) return undefined;
+    const path: Array<string | undefined> = [...root.split("."), ...keys];
+    while (path[0] === "global") path.shift();
+    return path;
+  };
+
+  /** `JSON.stringify`'s replacer, when it may be a function the walk does not see: not a literal, an array, an object, `undefined` or the script's own function. */
+  const unseenFunction = (node: CallLike, ctx: FinishContext): boolean => {
+    const { args, offset } = argumentsOf(node);
+    const replacer = args[1 - offset];
+    if (replacer === undefined) return false;
+    if (replacer.type === "SpreadElement") return true;
+    const value = unwrap(replacer);
+    if (value.type === "Literal" || value.type === "TemplateLiteral" || value.type === "ArrayExpression" || value.type === "ObjectExpression") return false;
+    if (value.type === "Identifier" && value.name === "undefined" && !ctx.scopes.resolve(value)) return false;
+    return !isScriptFunction(value, ctx.scopes);
+  };
+
+  /**
+   * A record passed to code the walk does not see: a record of a field-narrowed table, which may set
+   * any field there, or, with `holds`, a user preference record (B-259). A container's method
+   * (`rows.push(t)`) counts too: the analyzer does not follow what the container is handed to.
+   */
+  const handedOver = (node: CallLike, ctx: FinishContext, holds = holdsFieldRecord): boolean =>
+    unseenCall(node, ctx) && argumentsOf(node).args.some((arg) => holds(arg, ctx));
+
+  /** True when a `with` object may be a record or an element of a field-narrowed table, or a value the analyzer cannot type (review rounds 3 and 4). */
+  const mayHoldFields = (object: AnyNode, ctx: WalkContext): boolean =>
+    ctx.values.valueOf(object).some((v) => isFieldRecord(v) || isFieldElement(v) || v.kind === "Unknown");
+
+  /** A bare `getElement(k)` read inside `with` on a record of a field-narrowed table or a value the analyzer cannot type (review round 4). */
+  const isWithElement = (node: AnyNode): boolean =>
+    node.type === "CallExpression" && node.callee.type === "Identifier" && node.callee.name === "getElement" && withValues.has(node.callee);
 
   /** A name the script does not bind itself: inside `with`, it may be a member of the object. */
   const unbound = (id: AnyNode, ctx: WalkContext): boolean => {
@@ -2774,7 +3027,19 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}): 
         const field = args && args.length >= 2 && args[0]!.type !== "SpreadElement" ? ctx.values.stringOf(args[0]!) : undefined;
         if (field === undefined || normalizeNeverName(field) !== PREFERENCE_NAME_FIELD) markLoadedOtherwise(object, ctx);
       }
-      if (FIELD_SETTERS.has(name) && values.some(isFieldRecord)) noteField(firstText(first, ctx));
+      if (FIELD_SETTERS.has(name) && values.some((v) => isFieldRecord(v) || v.kind === "Unknown")) {
+        noteField(firstText(first, ctx));
+        // On a value the analyzer cannot type, which may be an element, a one-argument setter's field has no name here (review round 3).
+        if (values.some((v) => v.kind === "Unknown") && (!args || args.length < 2)) noteField(undefined);
+      }
+      // `with (d.audit) { setValue(false); }`: an element's setter sets its own field (review round 4).
+      if (FIELD_SETTERS.has(name)) for (const v of values) if (isFieldElement(v)) v.path.forEach(noteField);
+      if (QUERY_SETTERS.has(name) && values.some((v) => isFieldRecord(v) || v.kind === "Unknown")) {
+        const text = firstText(first, ctx);
+        const query = name === "applyEncodedQuery" && text !== undefined ? parseEncodedQuery(text) : undefined;
+        if (!query || query.errors.length > 0) noteField(undefined);
+        for (const field of query?.fields ?? []) noteField(field.path[0]);
+      }
       callReference(ctx, object, name, site);
     }
   };
@@ -3085,6 +3350,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}): 
       if (mayPickProperty(callee.object, callee.property, ctx)) propertyWrite(ctx, site, first, node.arguments.length > 0);
       // A method the analyzer cannot name at all: a name it sees to be listed counts (`gs[level](text)` is an idiom).
       else if (ownsPropertyMethod(callee.object, ctx)) propertyWrite(ctx, site, first, false);
+      computedFieldCall(ctx, callee.object, callee.property);
       dynamicUserCall(ctx, callee.object, callee.property, site, first);
       return;
     }
@@ -3110,7 +3376,8 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}): 
   const visitTagged = (node: TaggedTemplateExpression, ctx: WalkContext): void => {
     detachedRuns(node, ctx);
     if (isTableHelper(node, ctx)) noteTableArgument(node.quasi);
-    if (node.quasi.expressions.length > 0) tags.push(node);
+    // A tag gets the template's values as its arguments (B-259 review round 8, FIX-062 review round 3).
+    if (node.quasi.expressions.length > 0) calls.push(node);
     handedByName(node, ctx);
     const tag = unwrap(node.tag);
     const first: FirstName = { text: templateText(node) };
@@ -3130,6 +3397,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}): 
     };
     if (name === undefined) {
       recordWrite(ctx, site, opsOfNames(ctx.values.valueOf(tag.property)), typedTables(ctx.values.valueOf(tag.object)));
+      computedFieldCall(ctx, tag.object, tag.property);
       dynamicUserCall(ctx, tag.object, tag.property, site, first);
       if (mayPickProperty(tag.object, tag.property, ctx)) propertyWrite(ctx, site, first, true);
       return;
@@ -3604,6 +3872,8 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}): 
           }
         }
         identifiers.add(node.name.toLowerCase());
+        if (withObjects.length > 0 && isVariableName(ctx.parent, ctx.key) && unbound(node, ctx) && withObjects.some((object) => mayHoldFields(object, ctx)))
+          withValues.add(node);
         visitGlobal(node, ctx);
         classWordReference(node, ctx);
         // A GlideQuery variable narrowed more than once (`q = q.where(…)` twice): what reaches each read of it.
@@ -3640,7 +3910,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}): 
         }
         // `with (record) { create_access = 'x'; }`: a name the script does not bind may be a field.
         if (withObjects.length === 0 || !unbound(node.left, ctx)) return;
-        if (withObjects.some((object) => ctx.values.valueOf(object).some(isFieldRecord))) noteField((node.left as { name: string }).name);
+        if (withObjects.some((object) => mayHoldFields(object, ctx))) noteField((node.left as { name: string }).name);
         // `with (preference) { name = 'sys_update_set'; }` (B-259).
         const left = (node.left as { name: string }).name;
         const records = withObjects.filter((object) => mayBePreference(ctx.values.valueOf(object)));
@@ -3676,6 +3946,9 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}): 
         escapes.push(node.argument);
         // A thrown namespace object goes where the walk does not follow it, to a catch (review round 9).
         noteEscape(node.argument, ctx);
+      },
+      YieldExpression(node) {
+        if (node.argument) escapes.push(node.argument);
       },
       WithStatement(node) {
         withObjects.push(node.object);
@@ -3826,9 +4099,33 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}): 
           for (const { position, what } of mayWriteProperties) nameSites.push({ position, what, unseen: "table", name: undefined });
         judgeNames(ctx, rows, rowSites);
       }
-      if (fieldSites.length > 0 && !unnamedField) {
-        unnamedField = calls.some((call) => handedOver(call, ctx)) || escapes.some((node) => holdsFieldRecord(node, ctx));
-      }
+      /**
+       * What the walk could not see set, counted once a check needs the fields: a record of a
+       * field-narrowed table handed over or stored, any field; such an element, or a value taken
+       * from a helper's parameter that may hold one, its field or any field (review round 2).
+       */
+      let counted = false;
+      const countFields = (): void => {
+        if (counted) return;
+        counted = true;
+        for (const call of calls) if (unseenCall(call, ctx)) for (const arg of argumentsOf(call).args) noteHandedFields(arg, ctx);
+        for (const node of escapes) noteHandedFields(node, ctx);
+        // A direct `eval` runs code the walk does not see with the script's own variables in reach (review round 3).
+        if (calls.some((call) => isDirectEval(call, ctx.scopes))) unnamedField = true;
+        if (fieldHoldersOf(ctx).lost) unnamedField = true;
+        if (!unnamedField) unnamedField = calls.some((call) => handedOver(call, ctx)) || escapes.some((node) => holdsFieldRecord(node, ctx));
+      };
+      if (fieldSites.length > 0) countFields();
+      sink.neverFields = {
+        names: () => {
+          countFields();
+          return setFields;
+        },
+        unnamed: () => {
+          countFields();
+          return unnamedField;
+        },
+      };
       for (const site of fieldSites) {
         const matcher = site.hit.matcher;
         const named = (matcher.fields ?? []).filter((field) => setFields.has(field));

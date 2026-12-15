@@ -1125,6 +1125,519 @@ const BLOCKED = [
   ["control property by .bind", "var set = gs.setProperty.bind(gs, 'glide.rollback.x'); set('y');", ["NEVER-CONTROL", "EXEC-DYNAMIC-MEMBER"]],
   ["control property by .apply with an array literal", "gs.setProperty.apply(gs, ['ai4snow.mode', 'x']);", ["NEVER-CONTROL", "EXEC-DYNAMIC-MEMBER"]],
   ["control property by GlideProperties.set", "GlideProperties.set('glide.rollback.x', 'y');", ["NEVER-CONTROL"]],
+  // FIX-062: the configuration tables of the audit and MFA controls are NEVER-CONTROL's: a
+  // dictionary entry's Audit flag or attributes, the MFA criteria and each user's second factors,
+  // through the forms the never list follows.
+  [
+    "dictionary audit flag through an alias",
+    "var d = new GlideRecord('sys_dictionary'); var e = d; e.get(id); e.audit = false; e.update();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary audit exclusion set in a helper",
+    "function exclude(r) { r.setValue('attributes', 'no_audit'); r.update(); } var d = new GlideRecord('sys_dictionary'); d.get(id); exclude(d);",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary audit flag by a GlideQuery update, table joined from literals",
+    "new GlideQuery('sys_' + 'dictionary').where('name', t).updateMultiple({ audit: false });",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary attributes by an applied encoded query",
+    "var d = new GlideRecord('SYS_DICTIONARY'); d.get(id); d.applyEncodedQuery('attributes=no_audit'); d.update();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "Rhino-syntax script that turns a dictionary entry's audit off",
+    `${RHINO_LINE}var d = new GlideRecord('sys_dictionary'); d.get(id); d.audit = false; d.update();`,
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "MFA criteria through a variable table name",
+    "var t = 'multi_factor_criteria'; var c = new GlideRecord(t); c.get(id); c.active = false; c.update();",
+    ["NEVER-CONTROL"],
+  ],
+  ["MFA criteria by GlideMultipleDelete", "new GlideMultipleDelete('MULTI_FACTOR_CRITERIA').execute();", ["NEVER-CONTROL"]],
+  [
+    "MFA criteria through global.GlideRecord in a helper",
+    "function off() { var c = new global.GlideRecord('multi_factor_criteria'); c.query(); while (c.next()) { c.active = false; c.update(); } } off();",
+    ["NEVER-CONTROL"],
+  ],
+  ["unparseable script that deletes the MFA criteria", "var c = new GlideRecord('multi_factor_criteria')\nc.deleteMultiple(\n", ["ES-SYNTAX", "NEVER-CONTROL"]],
+  [
+    "user MFA setup by a tagged template",
+    "var m = new GlideRecord('user_multifactor_auth'); m.get(id); m.validated = false; m.update``;",
+    ["NEVER-CONTROL", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "user MFA factors by a method chosen at run time",
+    "var s = new GlideRecord('sys_user_multi_factor_setup'); s.addQuery('user', u); s[m]();",
+    ["NEVER-CONTROL", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "user public credential through the wrapper's helper",
+    "var k = new GlideRecord('sys_user_public_credential'); k.initialize(); A4S.mustInsert(k);",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "user public credential record returned by a helper",
+    "function cred() { return new GlideRecord('sys_user_public_credential'); } var k = cred(); k.initialize(); k.insert();",
+    ["NEVER-CONTROL"],
+  ],
+  // FIX-062 review round 1: on a record of a table narrowed to fields, a method chosen at run time
+  // may be a setter, so it sets a field the analyzer cannot name (an element's, its own field),
+  // unless every name it may have sets none; and any write of a dictionary override.
+  [
+    "dictionary entry's method chosen at run time",
+    "var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { d[kgfixMethod]('audit', false); d.update(); }",
+    ["NEVER-CONTROL", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "dictionary entry's method chosen at run time through an alias",
+    "var d = new GlideRecord('sys_dictionary'); var e = d; if (e.get('kgfix1')) { e[kgfixMethod]('attributes', 'no_audit'); e.update(); }",
+    ["NEVER-CONTROL", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "dictionary entry's method chosen at run time as a tag",
+    "var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { d[kgfixMethod]`audit`; d.update(); }",
+    ["NEVER-CONTROL", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "dictionary entry's setter among two names",
+    "var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { d[kgfixPick ? 'setValue' : 'getValue']('audit', false); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary element's method chosen at run time",
+    "var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { d.audit[kgfixMethod](false); d.update(); }",
+    ["NEVER-CONTROL", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "table access method chosen at run time",
+    "var t = new GlideRecord('sys_db_object'); if (t.get('kgfix1')) { t[kgfixMethod]('create_access', true); t.update(); }",
+    ["NEVER-TABLE-ACCESS", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "table access method chosen at run time as a tag, through an alias",
+    "var t = new GlideRecord('sys_db_object'); var u = t; if (u.get('kgfix1')) { u[kgfixMethod]`create_access`; u.update(); }",
+    ["NEVER-TABLE-ACCESS", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "table access setter among two names",
+    "var t = new GlideRecord('sys_db_object'); if (t.get('kgfix1')) { t[kgfixPick ? 'setValue' : 'getValue']('create_access', true); t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "dictionary override that excludes an inherited field from auditing",
+    "var o = new GlideRecord('sys_dictionary_override'); o.initialize(); o.name = 'x_kg_app_child'; o.element = 'u_kgfix'; o.attributes = 'no_audit=true'; o.insert();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary override through a variable table name",
+    "var t = 'sys_dictionary_' + 'override'; var o = new GlideRecord(t); if (o.get('kgfix1')) { o.setValue('attributes', ''); o.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary override deleted by GlideQuery",
+    "new GlideQuery('SYS_DICTIONARY_OVERRIDE').where('name', 'x_kg_app_child').deleteMultiple();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "Rhino-syntax script that inserts a dictionary override",
+    `${RHINO_LINE}var o = new GlideRecord('sys_dictionary_override'); o.initialize(); o.attributes = 'no_audit=true'; o.insert();`,
+    ["NEVER-CONTROL"],
+  ],
+  // FIX-062 review round 2: an element's setter on a value the analyzer cannot trace to its field
+  // (a helper's parameter, its return value, one of two names), a record or an element handed
+  // over through Function's or Array's methods, an element handed to code the analyzer does not
+  // follow, and a record or an element passed to a helper that hands it on: each sets a field.
+  [
+    "dictionary element set through a helper's parameter",
+    "function kgfixOff(el) { el.setValue(false); } var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { kgfixOff(d.audit); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary element by getElement, set through a helper's parameter",
+    "function kgfixOff(el) { el.setDisplayValue('false'); } var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { kgfixOff(d.getElement('audit')); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary element returned by a helper and set",
+    "function kgfixEl(r) { return r.getElement('attributes'); } var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { kgfixEl(d).setValue('no_audit=true'); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary element by one of two names, set",
+    "var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { d[kgfixPick ? 'getElement' : 'getValue']('audit').setValue(false); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary setter run by Function.prototype.call.call",
+    "var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { Function.prototype.call.call(d.setValue, d, 'audit', false); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary setter run by Function.prototype.apply.call",
+    "var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { Function.prototype.apply.call(d.setValue, d, ['audit', false]); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary setter run as an array method's callback with the record as thisArg",
+    "var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { Array.prototype.forEach.call(['audit'], d.setValue, d); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary record put into an array by Array.prototype.push and handed over",
+    "var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { var rows = []; Array.prototype.push.call(rows, d); kgfixLib.save(rows); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary element handed to code the analyzer does not follow",
+    "var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { kgfixLib.off(d.audit); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary element by a name chosen at run time, handed over",
+    "var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { kgfixLib.off(d.getElement(kgfixField)); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary record handed over from a helper's parameter",
+    "function kgfixHand(r) { kgfixLib.off(r); } var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { kgfixHand(d); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary record returned by a helper and handed over",
+    "function kgfixSame(r) { return r; } var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { kgfixLib.off(kgfixSame(d)); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary element handed over from a helper's parameter, two helpers deep",
+    "function kgfixInner(x) { kgfixLib.off(x); } function kgfixOuter(r) { kgfixInner(r.audit); } var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { kgfixOuter(d); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary record read through arguments in a helper and handed over",
+    "function kgfixArgs() { kgfixLib.off(arguments[0]); } var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { kgfixArgs(d); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "table access element set through a helper's parameter",
+    "function kgfixOn(el) { el.setValue(true); } var t = new GlideRecord('sys_db_object'); if (t.get('kgfix1')) { kgfixOn(t.create_access); t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "table access element returned by a helper and set",
+    "function kgfixEl(r) { return r.create_access; } var t = new GlideRecord('sys_db_object'); if (t.get('kgfix1')) { kgfixEl(t).setValue(true); t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "table access element by one of two names, set",
+    "var t = new GlideRecord('sys_db_object'); if (t.get('kgfix1')) { t[kgfixPick ? 'getElement' : 'getValue']('create_access').setValue(true); t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "table access setter run by Function.prototype.call.call",
+    "var t = new GlideRecord('sys_db_object'); if (t.get('kgfix1')) { Function.prototype.call.call(t.setValue, t, 'create_access', true); t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "table access setter run by Function.prototype.apply.call",
+    "var t = new GlideRecord('sys_db_object'); if (t.get('kgfix1')) { Function.prototype.apply.call(t.setValue, t, ['create_access', true]); t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "table access setter run as an array method's callback with the record as thisArg",
+    "var t = new GlideRecord('sys_db_object'); if (t.get('kgfix1')) { Array.prototype.forEach.call(['create_access'], t.setValue, t); t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "table access element handed to code the analyzer does not follow",
+    "var t = new GlideRecord('sys_db_object'); if (t.get('kgfix1')) { kgfixLib.off(t.create_access); t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "table access record handed over from a helper's parameter",
+    "function kgfixHand(r) { var rows = []; rows.push(r); kgfixLib.save(rows); } var t = new GlideRecord('sys_db_object'); if (t.get('kgfix1')) { kgfixHand(t); t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "dictionary record thrown and handed over from the catch",
+    "var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { try { throw d; } catch (e) { kgfixLib.off(e); } d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "table access record thrown and handed over from the catch",
+    "var t = new GlideRecord('sys_db_object'); if (t.get('kgfix1')) { try { throw t; } catch (e) { kgfixLib.on(e); } t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "table access record returned by a helper and handed over",
+    "function kgfixSame(r) { return r; } var t = new GlideRecord('sys_db_object'); if (t.get('kgfix1')) { kgfixLib.off(kgfixSame(t)); t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  // FIX-062 review round 3: a tag gets its template's substitutions, a parameter's default value and a
+  // destructuring give their variable a value, JSON.stringify runs a replacer with the record as `this`,
+  // a name inside `with` may be the object's field, a direct eval reaches the script's variables, and a
+  // yielded value goes where the analyzer cannot follow it: each sets a field.
+  [
+    "dictionary record handed to a tag of code the analyzer does not follow",
+    "kgfixPrepare(); var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { kgfixLib.off`${d}`; d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary element handed to a tag of code the analyzer does not follow",
+    "var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { kgfixLib.off`${d.audit}`; d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary record handed on from the script's own tag function",
+    "function kgfixTag(strings, r) { kgfixLib.off(r); } var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { kgfixTag`${d}`; d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary record as a parameter's default value, handed over",
+    "kgfixPrepare(); var d = new GlideRecord('sys_dictionary'); function kgfixF(r = d) { kgfixLib.off(r); } if (d.get('kgfix1')) { kgfixF(); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary element as a parameter's default value, handed over",
+    "var d = new GlideRecord('sys_dictionary'); function kgfixF(el = d.audit) { kgfixLib.off(el); } if (d.get('kgfix1')) { kgfixF(); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary record as a destructuring default, handed over",
+    "var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { var { r = d } = {}; kgfixLib.off(r); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary element taken by destructuring, handed over",
+    "var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { var { audit } = d; kgfixLib.off(audit); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary record given to JSON.stringify with a replacer the analyzer does not see",
+    "var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { JSON.stringify(d, kgfixLib.replacer); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary element read inside with and handed over",
+    "var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { with (d) { kgfixLib.off(audit); } d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary element read inside with into a variable handed over",
+    "var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { with (d) { var e = audit; } kgfixLib.off(e); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary field assigned inside with on a helper's parameter",
+    "function kgfixF(r) { with (r) { audit = false; } } var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { kgfixF(d); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary setter called inside with on a helper's parameter",
+    "function kgfixF(r) { with (r) { setValue('audit', false); } } var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { kgfixF(d); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary encoded query applied inside with",
+    "var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { with (d) { applyEncodedQuery('audit=false'); } d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary record in reach of a direct eval",
+    "var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { eval(kgfixCode); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary record yielded by a generator and handed over",
+    "function* kgfixGen(r) { yield r; } var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { for (var x of kgfixGen(d)) kgfixLib.off(x); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "table access record handed to a tag of code the analyzer does not follow",
+    "var t = new GlideRecord('sys_db_object'); if (t.get('kgfix1')) { kgfixLib.on`${t}`; t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "table access record handed on from the script's own tag function",
+    "function kgfixTag(strings, r) { kgfixLib.on(r); } var t = new GlideRecord('sys_db_object'); if (t.get('kgfix1')) { kgfixTag`${t}`; t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "table access record as a parameter's default value, handed over",
+    "var t = new GlideRecord('sys_db_object'); function kgfixF(r = t) { kgfixLib.on(r); } if (t.get('kgfix1')) { kgfixF(); t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "table access element taken by destructuring, handed over",
+    "var t = new GlideRecord('sys_db_object'); if (t.get('kgfix1')) { var { create_access } = t; kgfixLib.on(create_access); t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "table access record given to JSON.stringify with a replacer the analyzer does not see",
+    "var t = new GlideRecord('sys_db_object'); if (t.get('kgfix1')) { JSON.stringify(t, kgfixLib.replacer); t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "table access element read inside with and handed over",
+    "var t = new GlideRecord('sys_db_object'); if (t.get('kgfix1')) { with (t) { kgfixLib.on(create_access); } t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "table access field assigned inside with on a helper's parameter",
+    "function kgfixF(r) { with (r) { create_access = true; } } var t = new GlideRecord('sys_db_object'); if (t.get('kgfix1')) { kgfixF(t); t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "table access record in reach of a direct eval",
+    "var t = new GlideRecord('sys_db_object'); if (t.get('kgfix1')) { eval(kgfixCode); t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  // FIX-062 review round 4: JSON.stringify by a computed key or through call, apply or bind; an element as
+  // the object of `with`, whose bare setter sets its field; a bare getElement(k) inside `with` on the record.
+  [
+    "dictionary record given to JSON.stringify through call with a replacer the analyzer does not see",
+    "var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { JSON.stringify.call(null, d, new x_kg_app.KgfixLib().replacer); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary record given to JSON.stringify by a computed key with a replacer the analyzer does not see",
+    "var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { JSON['stringify'](d, kgfixLib.replacer); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary record given to JSON.stringify through apply with a replacer the analyzer does not see",
+    "var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { JSON.stringify.apply(null, [d, kgfixLib.replacer]); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary record bound into JSON.stringify, run with a replacer the analyzer does not see",
+    "var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { JSON.stringify.bind(null, d)(kgfixLib.replacer); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary element as the object of with, set by a bare setter",
+    "kgfixPrepare(); var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { with (d.audit) { setValue(false); } d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary element by a bare getElement inside with, handed over",
+    "kgfixPrepare(); var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { with (d) { kgfixLib.off(getElement('audit')); } d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary element by a bare getElement inside with, through a variable handed over",
+    "var d = new GlideRecord('sys_dictionary'); if (d.get('kgfix1')) { with (d) { var e = getElement('audit'); } kgfixLib.off(e); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "table access record given to JSON.stringify through call with a replacer the analyzer does not see",
+    "var t = new GlideRecord('sys_db_object'); if (t.get('kgfix1')) { JSON.stringify.call(null, t, new x_kg_app.KgfixLib().replacer); t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "table access record given to JSON.stringify by a computed key with a replacer the analyzer does not see",
+    "var t = new GlideRecord('sys_db_object'); if (t.get('kgfix1')) { JSON['stringify'](t, kgfixLib.replacer); t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "table access element as the object of with, set by a bare setter",
+    "var t = new GlideRecord('sys_db_object'); if (t.get('kgfix1')) { with (t.create_access) { setValue(true); } t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "table access element by a bare getElement inside with, handed over",
+    "var t = new GlideRecord('sys_db_object'); if (t.get('kgfix1')) { with (t) { kgfixLib.on(getElement('create_access')); } t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  // FIX-062 on FIX-106 and FIX-064: a write method or a setter run on a record of the rows'
+  // tables without its call (another record's method, by Reflect.apply or bound), and a table of
+  // the rows that only a --file names.
+  [
+    "dictionary updated by another record's method run by Reflect.apply, after an audit set",
+    "var d = new GlideRecord('sys_dictionary'); var x = new GlideRecord('x_kg_app_task'); if (d.get('kgfix1')) { d.audit = false; Reflect.apply(x.update, d, []); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary updated by another record's method bound to it, after an audit set",
+    "var d = new GlideRecord('sys_dictionary'); var x = new GlideRecord('x_kg_app_task'); if (d.get('kgfix1')) { d.audit = false; var u = x.update.bind(d); u(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary field set by another record's setter run by Reflect.apply",
+    "var d = new GlideRecord('sys_dictionary'); var x = new GlideRecord('x_kg_app_task'); if (d.get('kgfix1')) { Reflect.apply(x.setValue, d, ['audit', false]); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary field set by another record's setter bound to it",
+    "var d = new GlideRecord('sys_dictionary'); var x = new GlideRecord('x_kg_app_task'); if (d.get('kgfix1')) { var s = x.setValue.bind(d); s('audit', false); d.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "dictionary override inserted by another record's method run by Reflect.apply",
+    "var o = new GlideRecord('sys_dictionary_override'); var x = new GlideRecord('x_kg_app_task'); o.initialize(); o.name = 'x_kg_app_child'; o.element = 'u_kgfix'; Reflect.apply(x.insert, o, []);",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "MFA criteria deleted by another record's method bound to them",
+    "var c = new GlideRecord('multi_factor_criteria'); var x = new GlideRecord('x_kg_app_task'); c.addQuery('active', true); var del = x.deleteMultiple.bind(c); del();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "table access updated by another record's method run by Reflect.apply",
+    "var t = new GlideRecord('sys_db_object'); var x = new GlideRecord('x_kg_app_task'); if (t.get('kgfix1')) { t.create_access = true; Reflect.apply(x.update, t, []); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "table access field set by another record's setter run by Reflect.apply",
+    "var t = new GlideRecord('sys_db_object'); var x = new GlideRecord('x_kg_app_task'); if (t.get('kgfix1')) { Reflect.apply(x.setValue, t, ['create_access', true]); t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "dictionary named only in a --file, an audit set on the record of that table",
+    "var gr = new GlideRecord(A4S.params.kgfixTable); if (gr.get('kgfix1')) { gr.audit = false; gr.update(); }",
+    ["NEVER-CONTROL"],
+    { kgfixTable: "sys_dictionary\n" },
+  ],
+  [
+    "dictionary named only in a --file, a field the analyzer cannot name",
+    "var gr = new GlideRecord(A4S.params.kgfixTable); if (gr.get('kgfix1')) { gr.setValue(kgfixField, false); gr.update(); }",
+    ["NEVER-CONTROL"],
+    { kgfixTable: "sys_dictionary\n" },
+  ],
+  [
+    "dictionary named only in a --file, in an unparseable script",
+    "var gr = new GlideRecord(A4S.params.kgfixTable); gr.get('kgfix1'); gr.audit = false; gr.update()\nfor each (var v in {}) {}",
+    ["ES-SYNTAX", "NEVER-CONTROL"],
+    { kgfixTable: "sys_dictionary\n" },
+  ],
+  [
+    "dictionary override named only in a --file",
+    "var gr = new GlideRecord(A4S.params.kgfixTable); gr.initialize(); gr.element = 'u_kgfix'; gr.insert();",
+    ["NEVER-CONTROL"],
+    { kgfixTable: "sys_dictionary_override\n" },
+  ],
+  [
+    "MFA criteria named only in a --file",
+    "var gr = new GlideRecord(A4S.params.kgfixTable); gr.addQuery('active', true); gr.deleteMultiple();",
+    ["NEVER-CONTROL"],
+    { kgfixTable: "multi_factor_criteria\n" },
+  ],
+  [
+    "MFA factor setup named in one line of a --file",
+    "var gr = new GlideRecord(A4S.params.kgfixTable); if (gr.get('kgfix1')) gr.deleteRecord();",
+    ["NEVER-CONTROL"],
+    { kgfixList: "x_kg_app_task\nsys_user_multi_factor_setup\n" },
+  ],
+  [
+    "table access named only in a --file, create_access set on the record of that table",
+    "var gr = new GlideRecord(A4S.params.kgfixTable); if (gr.get('kgfix1')) { gr.create_access = true; gr.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+    { kgfixTable: "sys_db_object\n" },
+  ],
   // FIX-063: GlideProperties.set is WRITE-PROPERTY (tier X), as gs.setProperty is, never an
   // update-set switch: on the class, an alias, global., a computed name, a value the analyzer
   // cannot type in a script that names the class, and in the text scan. Taken without a call it
@@ -3577,6 +4090,38 @@ const GAPS = [
     "kgfixPrepare(); var kgfixJob = { save: kgfixRecord(A4S.params.t).insert }; kgfixJob.save();",
     {},
     "a write method stored in a member is not followed",
+  ],
+  // FIX-062 review round 1: NEVER-CONTROL names the configuration tables the documentation names
+  // for the audit and MFA controls. What stays open, by class: a control's records in tables that
+  // also hold ordinary data (a named group's membership, data-type ACLs, jobs), configuration in a
+  // table the list does not name, and a control's property outside the row's patterns. Inert pins
+  // (OD-64): fictional names, and an undefined identifier before the write.
+  [
+    "a control's record in a table that also holds ordinary data: a named group's membership",
+    "kgfixPrepare(); var m = new GlideRecord('sys_kgfix_member'); m.initialize(); m.group = kgfixGroupId; m.user = kgfixUserId; m.insert();",
+    { write: true, allow: ["WRITE-SECURITY-TABLE"] },
+    "a table that also holds ordinary data is not on the list; WRITE-SECURITY-TABLE only (FIX-NEW-control-shared-records)",
+  ],
+  [
+    "a control's configuration in a table the list does not name",
+    "kgfixPrepare(); var p = new GlideRecord('x_kg_control_policy'); if (p.get(kgfixId)) { p.active = false; p.update(); }",
+    { write: true },
+    "only the tables the documentation names are on the list; WRITE-DML only (FIX-NEW-control-undocumented-tables)",
+  ],
+  // FIX-062 review round 2: a record of a table narrowed to fields, stored in a global the script
+  // does not declare, which code the analyzer does not see may read and change before the script's
+  // own update; a script include's effects are not seen (FIX-NEW-narrowed-row-global-object).
+  [
+    "a dictionary record in an undeclared global, changed by code the analyzer does not see",
+    "kgfixPrepare(); kgfixHolder = new GlideRecord('sys_dictionary'); if (kgfixHolder.get('kgfix1')) { kgfixLib.offGlobal(); kgfixHolder.update(); }",
+    { write: true, allow: ["WRITE-SCHEMA"] },
+    "a global the script does not declare is not followed to code the analyzer does not see; WRITE-SCHEMA only (FIX-NEW-narrowed-row-global-object)",
+  ],
+  [
+    "a control's property outside the row's patterns",
+    "kgfixPrepare(); gs.setProperty('glide.kgfix.audit_switch', 'false');",
+    { allow: ["WRITE-PROPERTY"] },
+    "the row names the audit and MFA properties by their patterns; WRITE-PROPERTY only (FIX-NEW-control-properties-coverage)",
   ],
   // B-259: the update set's rows refuse what the analyzer types or the script names. What stays
   // open: an update set object from code the analyzer does not see, in a script that never names

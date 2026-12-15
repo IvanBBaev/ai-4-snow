@@ -8,9 +8,10 @@
     "Version 2 (B-036, OD-53 I4-Q13) added WRITE-UNRESOLVED-TABLE, the first row of scope `frame`: outside a frame `--allow WRITE-UNRESOLVED-TABLE` unlocks that rule.",
     "OD-66 (E6-Q12): no `glide.security.*` row as a whole; only the Scripting Governance prefixes below. verified: false marks names no family has confirmed yet (NEVER-TABLE-ACCESS until B-904's descriptor and PDI-7).",
     "Version 3 (B-259; OD-43, OD-42 D6 2): switching the update set or the application, and the update set's lifecycle. Three more kinds of matcher: `calls` (`class.method`, the class `*` for any receiver, a method prefix ending in `*` or `*` for any method; `except` leaves a call to the next matcher), `preferences` (a user preference by name, through setPreference, savePreference or a sys_user_preference record; with `nameAtRunTime`, a name the place cannot resolve too), and `classWords` (a reference to a class whose name holds the word, in any case, that no catalogue of the place names). A call or a preference is taken by the first matcher, in file order, that matches it.",
-    "Version 4 (FIX-114): every method of `GlideUpdateManager2` but `saveRecord` is the update set's lifecycle (`update-set-api`), until a PDI (B-219) shows that it reads, or only adds to the set."
+    "Version 4 (FIX-114): every method of `GlideUpdateManager2` but `saveRecord` is the update set's lifecycle (`update-set-api`), until a PDI (B-219) shows that it reads, or only adds to the set.",
+    "Version 5 (FIX-062; OD-42 D6 4): NEVER-CONTROL also names the configuration tables the platform's product documentation names for the audit and MFA controls, each source a page's title and section, verified: false until an instance run confirms them. The dictionary holds every table's and field's definition, so its matcher takes only an update of an entry that sets the Audit flag or the attributes, whatever their value, as NEVER-TABLE-ACCESS narrows sys_db_object; an insert creates a new table or field, so it turns off no audit that was on. A dictionary override's attributes replace a field's attributes on an extended table, an existing field's too, and the documentation does not give the element name of its Override attributes flag, so its matcher takes every write of the table. The documentation names no table of Scripting Governance's own: its properties above are its rows."
   ],
-  "version": 4,
+  "version": 5,
   "rows": [
     {
       "id": "WRITE-POLICY-PROPERTY",
@@ -70,7 +71,37 @@
           "verified": true
         },
         { "id": "control-audit", "properties": ["glide.sys.audit*", "glide.ui.audit_deleted_tables"], "source": "OD-42 (D6) 4", "verified": false },
+        {
+          "id": "control-audit-dictionary",
+          "tables": ["sys_dictionary"],
+          "ops": ["update"],
+          "fields": ["audit", "attributes"],
+          "fieldNamedAtRunTime": true,
+          "source": "OD-42 (D6) 4; product documentation (Australia), Platform security, Auditing: Exploring Auditing; Configuring auditing for a table, with Enable inclusion list auditing for a table, Include a table field in auditing (inclusion listing) and Exclude a field from being audited (exclusion listing); Platform administration: Data dictionary tables (Table admin > Exploring tables); PF-c-2 (the audit field)",
+          "verified": false
+        },
+        {
+          "id": "control-audit-dictionary-override",
+          "tables": ["sys_dictionary_override"],
+          "ops": ["insert", "update", "delete"],
+          "source": "OD-42 (D6) 4; product documentation (Australia), Platform administration: Dictionary overrides and Define a dictionary override (Table admin > Managing tables and indexes); Platform security: Domain assignment (Domain separation for service providers > Exploring domain separation); PF-c-3 (the table, provisional)",
+          "verified": false
+        },
         { "id": "control-mfa", "properties": ["glide.authenticate.multifactor*"], "source": "OD-42 (D6) 4; reviews/01 ARCH-01", "verified": false },
+        {
+          "id": "control-mfa-criteria",
+          "tables": ["multi_factor_criteria"],
+          "ops": ["insert", "update", "delete"],
+          "source": "OD-42 (D6) 4; product documentation (Australia), Platform security: Multi-factor Authentication criteria (Multi-factor authentication > Configuring MFA > MFA criteria), Activate role based multi-factor authentication (Hardening settings > Authentication)",
+          "verified": false
+        },
+        {
+          "id": "control-mfa-user-factors",
+          "tables": ["user_multifactor_auth", "sys_user_multi_factor_setup", "sys_user_public_credential"],
+          "ops": ["insert", "update", "delete"],
+          "source": "OD-42 (D6) 4; product documentation (Australia), Platform security: Troubleshooting Multi-factor Authentication enforcement (Multi-factor authentication > MFA enforcement), Reset Multi-factor Authentication (MFA) for users (Multi-factor authentication > Configuring MFA)",
+          "verified": false
+        },
         {
           "id": "control-ip-restriction",
           "tables": ["ip_access"],

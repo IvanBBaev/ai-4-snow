@@ -64,7 +64,7 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
             esRule({ es, source, global: options.scope === "global" }),
             writeRule({ rollback: options.rollback, ...hooks }),
             dangerousRule(hooks.hasScriptField ? { hasScriptField: hooks.hasScriptField } : {}),
-            neverRule({ files: options.files, raw: options.raw }),
+            neverRule({ files: options.files, raw: options.raw }, sink),
             ...unresolvedTableRules({ raw: options.raw, frame: options.frame }),
             queryScriptRule(),
             dataRule(),
@@ -72,6 +72,7 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
             correctnessRule({ raw: options.raw, scoped: options.scoped ?? (options.scope !== undefined && options.scope !== "global"), tracker, ...hooks }),
             perfRule({ ...hooks, raw: options.raw, tracker }),
             ...(options.frame ? [frameRule()] : []),
+            // After the never rule: its `finish` leaves in the sink the fields this one reads.
             targetsRule(sink),
           ],
           { source },

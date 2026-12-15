@@ -36,7 +36,7 @@ interface MatcherBase {
 export interface NeverTableMatcher extends MatcherBase {
   readonly tables: readonly string[];
   readonly ops: readonly NeverOp[];
-  /** Only a write that sets one of these fields matches (NEVER-TABLE-ACCESS). */
+  /** Only a write that sets one of these fields matches (NEVER-TABLE-ACCESS's `sys_db_object`, NEVER-CONTROL's `sys_dictionary`). */
   readonly fields?: readonly string[];
   /** With `fields`: a write that sets a field whose name is known only at run time matches too. */
   readonly fieldNamedAtRunTime?: boolean;

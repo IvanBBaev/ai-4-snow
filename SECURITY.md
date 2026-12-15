@@ -395,7 +395,7 @@ These hold today, on `main`:
 
 ### The never list
 
-One versioned data file, `src/never/never-v1.json`, names what never runs (version 4; `check`,
+One versioned data file, `src/never/never-v1.json`, names what never runs (version 5; `check`,
 the dry run and a run's `blocked` or `protected` refusal show it as `analysis.neverList.version`).
 Two places enforce it today: the analyzer, and the wrapper's `before()` of a write-mode run
 (B-034). The frame's validator (B-908) loads the same file and refuses a frame that names a
@@ -409,7 +409,7 @@ each refused on every profile, protected, unprotected and `confidential`, under 
 |---|---|---|
 | `WRITE-POLICY-PROPERTY` | A write of the property `ai4snow.policy`: the instance owner sets it, in the instance (OD-31, B-287) | yes |
 | `NEVER-EVIDENCE` | An update or delete of `sys_script_execution_history`, `sys_rollback_context*`, `sys_update_xml`, `sys_update_version`, `sys_audit*`, `sys_history_*`, `sys_email_log` and `syslog*`, and an insert into `sys_audit*`, `sys_history_*`, `sys_script_execution_history` and `sys_rollback_context*`. Reads of them, `gs.info` and `gs.log` run | yes |
-| `NEVER-CONTROL` | A write of the properties `ai4snow.*`, `glide.installation.production`, `glide.script_processor.*`, `glide.rollback.*`, of Scripting Governance (`glide.security.scripting_governance.*`, `glide.security.scripting_role.*`), of audit (`glide.sys.audit*`, `glide.ui.audit_deleted_tables`) and of MFA (`glide.authenticate.multifactor*`), and any write of the IP restrictions (`ip_access`). Other `glide.security.*` properties stay `WRITE-PROPERTY`, refused on protected profiles (OD-66) | the audit, MFA and IP restriction names not yet (`verified: false`) |
+| `NEVER-CONTROL` | A write of the properties `ai4snow.*`, `glide.installation.production`, `glide.script_processor.*`, `glide.rollback.*`, of Scripting Governance (`glide.security.scripting_governance.*`, `glide.security.scripting_role.*`), of audit (`glide.sys.audit*`, `glide.ui.audit_deleted_tables`) and of MFA (`glide.authenticate.multifactor*`); the configuration tables the platform's product documentation names for audit and MFA (FIX-062): any update of a dictionary entry (`sys_dictionary`) that sets its Audit flag (`audit`) or its `attributes`, whatever their value, or a field the analyzer cannot name (a method chosen at run time is one, unless every name it may have sets no field), any write of a dictionary override (`sys_dictionary_override`), whose attributes replace an inherited field's on the extended table, and any write of the MFA criteria (`multi_factor_criteria`) and of the users' second factors (`user_multifactor_auth`, `sys_user_multi_factor_setup`, `sys_user_public_credential`); and any write of the IP restrictions (`ip_access`). Other `sys_dictionary` writes stay `WRITE-SCHEMA`, and other `glide.security.*` properties `WRITE-PROPERTY`, refused on protected profiles (OD-66). The documentation names no table of Scripting Governance's own | the audit, MFA and IP restriction names and tables not yet (`verified: false`) |
 | `NEVER-PLATFORM-APP` | Any write of `sys_scope`, `sys_app`, `sys_store_app` and `sys_repo_config` | yes |
 | `NEVER-TABLE-ACCESS` | An insert or update of `sys_db_object` that sets `access`, `read_access`, `create_access`, `update_access`, `delete_access`, `ws_access`, `caller_access` or `configuration_access`, or a field the analyzer cannot name. Other `sys_db_object` writes stay `WRITE-SCHEMA` | not yet (B-904, PDI-7) |
 | `WRITE-UPDATESET-SWITCH` | Switching the update set or the application (B-259; OD-43): `GlideUpdateSet.set`, a method named `setCurrentUpdateSet*` or `setCurrentApplication*` on any object, and a write of the user preferences `sys_update_set`, `updateSetForScope*` and `apps.current_app`, or of a preference whose name the analyzer cannot resolve, through `setPreference`, `savePreference` or a `sys_user_preference` record. Another literal preference name stays `WRITE-PREFERENCE` (W) | not yet (the preferences wait for B-219d, P15) |
@@ -426,9 +426,29 @@ GlideRecordSecure, GlideAggregate, GlideQuery, GlideMultipleUpdate and GlideMult
 literal, and the wrapper's `A4S.mustInsert` and `A4S.mustUpdate`. On a record typed to a listed
 table, a method it cannot name (`gr[m]()`) or a function run with the record as `this`
 (`f.call(gr)`) counts as every write; on a value it cannot type (a parameter, `this`, `null`) it
-counts as none, and stays with `EXEC-DYNAMIC-MEMBER` where that applies. A `sys_db_object`
-record handed to code the analyzer does not follow, or put into an array, an object, a member or
-a return value, counts as setting a field it cannot name. Where it loses the table it fails
+counts as none, and stays with `EXEC-DYNAMIC-MEMBER` where that applies. A row narrowed to fields
+(`sys_db_object`'s access fields, `sys_dictionary`'s audit fields) takes such a write only with a
+field it sets: there, a method chosen at run time on such a record or on a value the analyzer
+cannot type (`gr[m](…)`, also as a tag, but not on `gs` or another platform or ECMAScript global)
+sets a field it cannot name unless every name it may have sets none (FIX-062 review round 1), and
+a `sys_db_object` or `sys_dictionary` record handed to code the analyzer does not follow, or put
+into an array, an object, a member or a return value, or thrown, counts as setting a field it
+cannot name. So does an element's `setValue` or `setDisplayValue` on a value the analyzer cannot
+trace to its field (a helper's parameter or return value, `gr[m](…)` where `m` may be
+`getElement`); an element of such a table handed over or put there sets its field
+(`lib.off(d.audit)`, also as a tag's substitution); such a record or element given to the
+script's own function (by a call, `new` or a tag, or as a parameter's default value), or taken by
+destructuring, is followed to code the analyzer does not follow, an array, an object, a member, a
+return value, a throw or a `yield` (a parameter it does not follow, `arguments` or a rest
+parameter, counts as any field); and `Function` and `Array` take a record handed to them as
+`Object` and `Reflect` do, since `Function.prototype.call.call(gr.setValue, gr, …)` and an array
+method's `thisArg` run a setter with the record as `this` (FIX-062 review round 2), and so does
+`JSON.stringify` given a replacer the analyzer does not see, which runs with the record as
+`this`, also by a computed key or through `call`, `apply` or `bind`. A name read inside `with`
+on such a record or on a value the analyzer cannot type may be its field, and a direct `eval` in
+such a script counts as setting a field it cannot name (review round 3); an element as the object
+of `with` is set by a bare setter, and a bare `getElement(k)` inside `with` on such a record is
+its element `k` (review round 4). Where it loses the table it fails
 closed: a record write whose table it cannot resolve (a record returned by a function, a
 parameter, a caught value, `arguments[0]`, a class reached by a computed member, more table
 values or a longer alias chain than it follows) counts as a write of a listed table when any
@@ -463,7 +483,11 @@ on the script's own object, excludes nothing. In a script whose strings also nam
 `sys_properties` that way, such a write counts as a write of each listed property the script
 spells. A script that spells a listed table in a counted position (a returned summary, a pushed
 list, an object, a GlideQuery update value, an encoded query's value, a listed record handed to a
-helper) and also writes through a value the analyzer cannot type is refused by design; the
+helper) and also writes through a value the analyzer cannot type is refused by design; for a row
+narrowed to fields, so is a script that only reads such a table (`sys_dictionary`) and writes
+through such a value when, anywhere in the script, it sets one of the row's fields or a field the
+analyzer cannot name, also an unrelated one (a setter on a value it cannot type, a method chosen
+at run time on one), FIX-062 review rounds 1 and 2; the
 refusal's `next` says to name the table where the record is created, or to inline the helper. A
 property is matched in `setProperty` and `GlideProperties.set` with a name the analyzer resolves,
 and in any `sys_properties` write of a script that spells its name. `GlideProperties.set` counts
@@ -623,7 +647,9 @@ ops of its write methods and the fields the script sets on its records (`setValu
 `setDisplayValue`, an assignment, an element's `setValue`, the fields of an applied encoded query,
 a GlideQuery write's object, a name a `with` block on the record assigns or a field setter it
 calls; an applied template
-and a query or a key it cannot read count as a field it cannot name), and each property set by a literal name through
+and a query or a key it cannot read count as a field it cannot name; for a table narrowed to fields, also
+the fields the analyzer's never rule counts as set anywhere in the script and a field it cannot
+name, as that rule judged them, FIX-062 review round 1), and each property set by a literal name through
 `setProperty` or `GlideProperties.set`. The check runs first in `before()`, ahead of the
 script's compile. A target that matches a row ends `before()` with `failure: "precondition"`, `precondition.kind: "never"` (`detail`: `row`,
 `target`, `op` for a table, `version`), exit 3, `ran: "no"`, `needsUserConfirmation: false`,
@@ -1150,6 +1176,8 @@ names its facts.
 | A never-list call or write reached through a reflective getter: a member read by `Reflect.get`, other than a property write's method (FIX-048), or as a property descriptor's `value` (`Reflect.getOwnPropertyDescriptor`, `Object.getOwnPropertyDescriptor`) | the walk and the text scan read such a call as a plain call, not as the member it names, so an update-set or application switch or another never-list call reached that way, and a property write reached through a descriptor under a name the analyzer cannot resolve or through `getOwnPropertyDescriptors`, has no never-list finding (at most `EXEC-DYNAMIC-MEMBER`); on `main` this holds for B-019's rows too (FIX-NEW-reflect-get-member, B-259 review round 9) |
 | A copy of a platform object: an object literal that spreads it, read by the walk, or `new Object(x)`, read by the text scan | the walk types such a literal as data and the scan types `new Object(x)` as ECMAScript's `Object`, so a switch called on a copy of the session object is not matched on that path; the other path refuses it (FIX-NEW-receiver-copy-typing, B-259 review round 9) |
 | A write of the never list in code the analyzer does not read: a string run by `eval`, an evaluator or `new Function`, a Java class reached through `Packages`, a `javascript:` value in a query | only `EXEC-DYNAMIC`, `EXEC-JAVA` or `EXEC-QUERY-SCRIPT` applies, which `--allow` unlocks |
+| A control of the never list turned off through a record or a property the list does not name: Scripting Governance's group membership, data-type ACLs and jobs, MFA's exemption group's membership, audit and MFA configuration whose table, or whose field's element name, the platform's product documentation does not give (MFA's policy context and policies, its providers, the role list of its role-based criteria, the MFA field of the Users table, the Audit Management Console's retention), field encryption (the platform does not audit an encrypted field), and audit or MFA properties outside `NEVER-CONTROL`'s patterns | the list names the tables the documentation names for audit and MFA (FIX-062); the rest are records of tables that also hold ordinary data, names the documentation does not give, or tables not assessed (field encryption's), so only their own rules apply (`WRITE-SECURITY-TABLE`, `EXEC-ASYNC-JOB`, `WRITE-PROPERTY`, `WRITE-DML`), which flags unlock (FIX-NEW-control-shared-records, FIX-NEW-control-undocumented-tables, FIX-NEW-control-properties-coverage) |
+| A record of `sys_dictionary` or `sys_db_object` stored in a global the script does not declare, which code the analyzer does not see (a script include) reads and changes before the script's own update | the analyzer does not follow the global object to such code, and a script include's effects are not seen; counting such a global as handed over would refuse a script that only omits `var` (FIX-NEW-narrowed-row-global-object) |
 | An update set object from code the analyzer does not see (a script include's return value) switched by `set()`, in a script that names no update-set class | the receiver is untyped and the script does not name `GlideUpdateSet`, so only `WRITE-UPDATESET` (W) applies |
 | A class whose name holds `UpdateSet`, `Upgrade`, `Backout` or `Commit` reached by a computed name the analyzer cannot resolve (`global[String.fromCharCode(…)]`) | a computed global is `EXEC-DYNAMIC-MEMBER` only, which `--allow` unlocks |
 | A class whose name holds a class word, a member of a value whose namespace origin the analyzer cannot see (code it does not see returns it, a parameter, a parsed object) in a script that stores, returns and hands no namespace object where the analyzer does not follow it, taken as a plain value and constructed by code the analyzer does not follow (handed to a helper or a platform API, stored, returned); such a member whose name starts in lower case, used as a class, or read from a namespace the script itself holds (in an array, a member, an object literal, a return or a call's argument) | such a member counts only where the script itself uses it as a class, so data read from a value (`JSON.parse(t).CommitId`) stays a read; in lower case it is a method. A namespace object the script puts in an array, a member, an object literal, a return, a call's argument or a `throw` makes every such capitalised read count (B-259 review rounds 7, 8 and 9); a namespace's class or constant handed on does not, so a class-word member of one held in an array passes (pinned, review round 9; FIX-NEW-class-word-value-flow) |

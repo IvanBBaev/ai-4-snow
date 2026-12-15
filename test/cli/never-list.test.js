@@ -73,7 +73,7 @@ function assertRefused(rule, { exit, json, instance }, at) {
   assert.deepEqual([finding?.action, finding?.resolve, finding?.unlock, finding?.never], ["block", "none", undefined, true], at);
   assert.match(json.next, /No flag unlocks this\./, at);
   assert.ok(json.next.includes(rule) && !json.next.includes("--"), `${at}: ${json.next}`);
-  assert.equal(json.analysis.neverList.version, 3, at);
+  assert.equal(json.analysis.neverList.version, 4, at);
   assert.equal(json.needsUserConfirmation, undefined, at);
 }
 
@@ -355,7 +355,7 @@ test("the third blocked attempt says STOP and keeps the never list's next: no fl
     /^STOP: the analyzer blocked 3 attempts in a row \(rules: NEVER-EVIDENCE[^)]*\)\. Do not retry; report the findings to the user and ask how to proceed\. /,
   );
   assert.ok(third.json.next.endsWith(` ${first.json.next}`), third.json.next);
-  assert.match(third.json.next, /never list \(version 3\)\. No flag unlocks this\./);
+  assert.match(third.json.next, /never list \(version 4\)\. No flag unlocks this\./);
   assert.deepEqual(third.instance.calls, []);
 });
 
@@ -377,19 +377,19 @@ test("--allow of a never rule exits 64 on run and check, alone or with other rul
 test("check and the dry run show the never list's version; on a protected profile check names no consent for it", async () => {
   const checked = await cli(["check"], SCRIPTS["NEVER-EVIDENCE"], PROFILES.protected);
   assert.deepEqual([checked.exit, checked.json.decision, checked.json.protected, checked.json.consent], [3, "block", true, undefined]);
-  assert.deepEqual(checked.json.analysis.neverList, { version: 3 });
+  assert.deepEqual(checked.json.analysis.neverList, { version: 4 });
   assert.match(checked.json.next, /No flag unlocks this/);
   const read = await cli(
     ["check"],
     "var gr = new GlideRecord('sys_audit');\ngr.addQuery('sys_created_on', '>=', gs.daysAgoStart(1));\ngr.setLimit(5);\ngr.query();\nreturn gr.hasNext();",
   );
-  assert.deepEqual([read.exit, read.json.analysis.neverList], [0, { version: 3 }]);
+  assert.deepEqual([read.exit, read.json.analysis.neverList], [0, { version: 4 }]);
   for (const profile of [PROFILES.unprotected, PROFILES.protected]) {
     const dry = await cli(["run", "--dry-run"], SCRIPTS["NEVER-TABLE-ACCESS"], profile);
     // B-275: exit 3, as the run's never block.
     assert.deepEqual(
       [dry.exit, dry.json.dryRun, dry.json.failure, dry.json.analysis.decision, dry.json.analysis.neverList],
-      [3, true, "blocked", "block", { version: 3 }],
+      [3, true, "blocked", "block", { version: 4 }],
     );
     assert.ok(dry.json.analysis.findings.some((f) => f.rule === "NEVER-TABLE-ACCESS" && f.never === true));
     assert.match(dry.json.next, /No flag unlocks this/);
@@ -524,6 +524,11 @@ const LIFECYCLE_FORMS = [
   "new SncBackoutHelper().backout('abc');\nreturn 1;",
   // Review round 1: a class under SNC, the platform-internal namespace.
   "new SNC.UpdateSetMover().move('abc');\nreturn 1;",
+  // FIX-114: GlideUpdateManager2's methods but saveRecord: called, taken without a call, run through .call.
+  "new GlideUpdateManager2().loadXML('<xml/>');\nreturn 1;",
+  "var um = new GlideUpdateManager2();\nvar f = um.kgfixOther;\nreturn 1;",
+  "var um = new GlideUpdateManager2();\num.kgfixOther.call(um, 'abc');\nreturn 1;",
+  "for each (var kgfixX in [1]) {}\nnew GlideUpdateManager2().kgfixOther('abc');\nreturn 1;",
 ];
 
 for (const [rule, forms] of [
@@ -579,6 +584,18 @@ for (const [rule, forms] of [
     }
   });
 }
+
+test("FIX-114: check, the dry run and a --raw run refuse an update manager's method as the run does, nothing sent", async () => {
+  for (const script of LIFECYCLE_FORMS.filter((form) => form.includes("GlideUpdateManager2"))) {
+    for (const argv of [["check"], ["run", "--dry-run"], ["run", "--raw"], ["run", "--raw", "--force"]]) {
+      const { exit, json, instance } = await cli(argv, script);
+      const at = `${argv.join(" ")}\n${script}`;
+      const finding = json.analysis.findings.find((f) => f.rule === "WRITE-UPDATESET-LIFECYCLE");
+      assert.deepEqual([exit, finding?.never, finding?.unlock], [3, true, undefined], at);
+      assert.deepEqual(instance.calls, [], at);
+    }
+  }
+});
 
 test("B-259: --allow of either update-set rule exits 64 before anything is sent; another literal preference name stays WRITE-PREFERENCE at W", async () => {
   for (const rule of ["WRITE-UPDATESET-SWITCH", "WRITE-UPDATESET-LIFECYCLE"]) {

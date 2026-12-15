@@ -15,3 +15,6 @@ var previewer = new x_acme_tools.UpdateSetPreviewer();
 global.UpgradeRunner.run();
 // expect: WRITE-UPDATESET-LIFECYCLE@+1
 var helper = CommitHelper;
+// Every method of GlideUpdateManager2 but saveRecord (FIX-114).
+// expect: WRITE-UPDATESET-LIFECYCLE@+1
+new GlideUpdateManager2().loadXML(updateXml);

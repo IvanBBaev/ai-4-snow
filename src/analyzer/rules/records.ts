@@ -67,16 +67,17 @@ export interface RecordUse {
 export interface Condition {
   field: string | undefined;
   operator: string;
-  /** The value is known to be none: missing, `''`, `null` or `undefined` (FIX-006). */
+  /** The value can only be none: missing, `null`, `undefined` or a blank string (FIX-006, FIX-126). */
   empty?: boolean;
 }
 
 /**
  * A query's filter: `groups` are OR-ed (`^NQ`), each group is an AND of clauses, and a clause
  * is an OR of conditions (`addOrCondition`, `^OR`). `unknown` is set when a part could not be
- * read (a computed encoded query or field); `fragments` then holds the string literals of
- * that part. `limited` is set by `setLimit`/`chooseWindow` (`limit`: the smallest literal
- * `setLimit`), `single` by `get()`, and `ordered` by `orderBy`/`orderByDesc`/`ORDERBY`.
+ * read (a computed encoded query or field, an alternative it cannot follow); `fragments` holds the
+ * text of each encoded query that could not be read ({@link stringFragments}). `limited` is set by
+ * `setLimit`/`chooseWindow` (`limit`: the smallest literal `setLimit`), `single` by `get()`, and
+ * `ordered` by `orderBy`/`orderByDesc`/`ORDERBY`.
  */
 export interface Filter {
   groups: Condition[][][];
@@ -422,7 +423,7 @@ function encodedGroups(query: string): Condition[][][] | undefined {
       const condition: Condition = {
         field: term.kind === "condition" ? term.field?.name : undefined,
         operator: term.operator ?? "",
-        ...(term.kind === "condition" && !term.value ? { empty: true } : {}),
+        ...(term.kind === "condition" && !term.value?.trim() ? { empty: true } : {}),
       };
       if (term.or && clauses.length) clauses[clauses.length - 1]!.push(condition);
       else clauses.push([condition]);
@@ -436,7 +437,7 @@ const noFilter = (): Filter => ({ groups: [[]], unknown: false, fragments: [], l
 /**
  * Adds an encoded-query argument to a filter under construction: one OR group joins the AND
  * clauses in `and`, several are crossed with the groups so far. A query the analyzer cannot
- * read marks the filter unknown and keeps its string literals.
+ * read marks the filter unknown and keeps its text.
  */
 function addEncodedQuery(filter: Filter, and: Condition[][], arg: AnyNode | undefined, ctx: ArgReader): void {
   const query = arg && arg.type !== "SpreadElement" ? ctx.values.stringOf(arg) : undefined;
@@ -474,15 +475,10 @@ function fieldCondition(call: CallExpression, ctx: ArgReader): Condition {
   return { field, operator, ...(emptyValue(value, ctx) ? { empty: true } : {}) };
 }
 
-/** True when a condition's value argument is known to hold none: missing, `''`, `null` or `undefined` (FIX-006). */
+/** True when a condition's value argument can only give none: missing, `null`, `undefined` or a blank string (FIX-006, FIX-126). */
 export function emptyValue(value: AnyNode | undefined, ctx: ArgReader): boolean {
   if (value === undefined) return true;
-  if (value.type === "SpreadElement") return false;
-  const node = unwrap(value);
-  if (node.type === "Literal" && node.value === null) return true;
-  if (node.type === "UnaryExpression" && node.operator === "void") return true;
-  if (node.type === "Identifier" && node.name === "undefined") return true;
-  return ctx.values.stringOf(node) === "";
+  return value.type !== "SpreadElement" && ctx.values.isNone(value);
 }
 
 /**
@@ -494,9 +490,8 @@ export function emptyValue(value: AnyNode | undefined, ctx: ArgReader): boolean 
 export function filterOf(record: RecordUse, tracker: RecordTracker, ctx: FinishContext, uses: readonly MemberUse[] = record.members): Filter {
   const filter = noFilter();
   const and: Condition[][] = [];
-  const unknown = (node: AnyNode | undefined): void => {
+  const unknown = (): void => {
     filter.unknown = true;
-    if (node) filter.fragments.push(...stringFragments(node));
   };
   const addEncoded = (call: CallExpression): void => addEncodedQuery(filter, and, call.arguments[0], ctx);
 
@@ -518,11 +513,11 @@ export function filterOf(record: RecordUse, tracker: RecordTracker, ctx: FinishC
         const clause = [fieldCondition(call, ctx)];
         // A field argument the analyzer cannot read is a field name, never a condition: its
         // text names no window (FIX-006).
-        if (clause[0]!.field === undefined) unknown(undefined);
+        if (clause[0]!.field === undefined) unknown();
         // A condition whose value is used in a way the analyzer cannot follow may get an
         // alternative it does not see: it is not counted (FIX-006).
         if (use.used && !orAlternatives(use, clause, tracker, ctx)) {
-          unknown(undefined);
+          unknown();
           break;
         }
         and.push(clause);
@@ -534,7 +529,7 @@ export function filterOf(record: RecordUse, tracker: RecordTracker, ctx: FinishC
       case "addNullQuery":
       case "addNotNullQuery": {
         const field = argString(call, 0, ctx);
-        if (field === undefined) unknown(undefined);
+        if (field === undefined) unknown();
         and.push([{ field, operator: use.name === "addNullQuery" ? "ISEMPTY" : "ISNOTEMPTY" }]);
         break;
       }

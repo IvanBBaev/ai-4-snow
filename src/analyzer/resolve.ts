@@ -7,9 +7,9 @@
 // algorithm): a chain resolves at any length, from either end.
 //
 // Variables that depend on each other (`u = t; t = u`) form a cycle, resolved together: each starts
-// as unknown, and in each pass the definitions that name a variable whose value changed are read
-// again, until none gains one. What a variable starts as, and the order of the passes, do not depend
-// on which of them the rules ask for, so neither does its value.
+// as unknown (or as `start`), and in each pass the definitions that name a variable whose value
+// changed are read again, until none gains one. What a variable starts as, and the order of the
+// passes, do not depend on which of them the rules ask for, so neither does its value.
 
 import type { AnyNode } from "../../vendor/acorn/acorn.mjs";
 import type { Binding } from "./scope.js";
@@ -43,7 +43,9 @@ export interface ResolverOptions<T> {
   turn(next: T, held: T): T;
   /** The value of a variable that is not known; a union too large to hold is it too. */
   unknown: T;
-  /** `value` with the unknown one: what a variable of a cycle keeps when its next value is too large. */
+  /** What a variable of a cycle holds before any of its definitions is read; `unknown` by default. */
+  start?: T;
+  /** `value` with the unknown one: what a variable of a cycle keeps when its next value is too large, or the passes are cut before it is known. */
   withUnknown(value: T): T;
   /** The work done so far. */
   work(): number;
@@ -89,7 +91,7 @@ export function createResolver<T>(options: ResolverOptions<T>): (binding: Bindin
 
   /** Gives the variables of a cycle their values, or the one variable that is in none. */
   const settle = (members: readonly Binding[]): void => {
-    const current = new Map(members.map((binding) => [binding, unknown]));
+    const current = new Map(members.map((binding) => [binding, options.start ?? unknown]));
     const writesOf = new Map<Binding, Array<Write<T>>>();
     /** The definitions that name each variable of the cycle. */
     const readersOf = new Map<Binding, Array<Write<T>>>();
@@ -135,7 +137,12 @@ export function createResolver<T>(options: ResolverOptions<T>): (binding: Bindin
         const again = new Set(changed.flatMap((binding) => readersOf.get(binding) ?? []));
         const work = options.work() - started + unions;
         limit ??= work * MAX_CYCLE_WORK;
-        if (again.size === 0 || work > limit) break;
+        if (again.size === 0) break;
+        if (work > limit) {
+          // Started from anything else, the variables do not hold the unknown value yet.
+          if (options.start !== undefined) for (const [binding, value] of current) current.set(binding, options.withUnknown(value));
+          break;
+        }
         for (const write of again) write.value = read(write.expr!);
         due = new Set([...again].map((write) => write.binding));
       }

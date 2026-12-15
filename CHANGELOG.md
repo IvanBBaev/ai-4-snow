@@ -525,6 +525,10 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Fixed
 
+- A time window needs a value (FIX-126): one whose value can only be `null`, `undefined` or a blank
+  string, through variables and conditional expressions too, no longer lifts `PERF-HUGE-TABLE`
+  (`addQuery`, `addOrCondition`, `get(field, value)`, GlideQuery's `where` and `getBy`, and a blank
+  value in an encoded query).
 - `PERF-HUGE-TABLE` and `PERF-HOT-TABLE-SCAN` judge a table whose name the script builds (`join`,
   `concat`, `split`, `slice`, `replace`, `+=`, a change of case, …), keeps in an object's property, or
   gets from a helper's return value, `.call`, `.apply`, `.bind` or a method of an object (FIX-124).

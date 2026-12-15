@@ -18,7 +18,7 @@ import { childrenOf, isVariableName, staticPropertyName, type CallNode } from ".
 import { argumentsFrom, memberNameOf, methodRuns, type Argument, type MethodRun } from "./invocations.js";
 import type { ScopeAnalysis } from "./scope.js";
 import type { EsLevel } from "./types.js";
-import { aliasedGlobalName, globalName, type Values } from "./values.js";
+import { aliasedGlobalName, globalName, mayBeOther, type AbstractValue, type Values } from "./values.js";
 import codeTablesData from "./data/code-tables.json" with { type: "json" };
 import esFeaturesData from "./data/es-features.json" with { type: "json" };
 import glideApiData from "./data/glide-api.json" with { type: "json" };
@@ -357,6 +357,8 @@ export interface EffectMatch {
   readonly via: "class" | "bare" | "global";
   /** The receiver class or global, when known. */
   readonly receiver?: string;
+  /** The receiver's type is not relied on ({@link mayBeOther}), so its method may be another one of that name ({@link untypedEffects}, FIX-108). */
+  readonly other?: true;
   /** For a `dml` method or a global with `tableArg`: the tables written, null when not known. */
   readonly tables: readonly (string | null)[];
   /**
@@ -369,6 +371,7 @@ export interface EffectMatch {
 interface Receiver {
   name?: string;
   table: string | null;
+  other?: true;
 }
 
 /**
@@ -386,7 +389,7 @@ export function effectsAt(node: AnyNode, ctx: EffectContext): EffectMatch[] {
   if (node.type === "Identifier" || (node.type === "MemberExpression" && !node.computed)) {
     // A local alias of a global is matched where it is called (`var G = GlideMultipleUpdate;
     // new G('sys_user')`), so the call's table argument is known.
-    const name = globalName(node, ctx.scopes) ?? (ctx.key === "callee" ? aliasedGlobalName(node, ctx.scopes) : undefined);
+    const name = globalName(node, ctx.scopes) ?? (ctx.key === "callee" || ctx.key === "tag" ? aliasedGlobalName(node, ctx.scopes) : undefined);
     if (name === undefined) return [];
     const bare = stripGlobal(name);
     return CATALOGUE.globals
@@ -399,6 +402,10 @@ export function effectsAt(node: AnyNode, ctx: EffectContext): EffectMatch[] {
 function globalTables(entry: GlobalEntry, node: AnyNode, ctx: EffectContext): Array<string | null> {
   if (entry.tableArg === undefined) return [];
   const parent = ctx.parent;
+  // `GlideMultipleDelete`t``: the first argument is the list of the template's strings, its text when it has no `${…}` (FIX-108).
+  if (parent?.type === "TaggedTemplateExpression" && parent.tag === node) {
+    return [entry.tableArg === 0 && parent.quasi.expressions.length === 0 ? (parent.quasi.quasis[0]!.value.cooked ?? null) : null];
+  }
   if (!parent || ctx.key !== "callee" || (parent.type !== "NewExpression" && parent.type !== "CallExpression")) return [null];
   if (parent.callee !== node) return [null];
   const arg = parent.arguments[entry.tableArg];
@@ -418,22 +425,28 @@ function receiversOf(object: AnyNode, method: string, ctx: EffectContext): Recei
     return [{ name: owner !== undefined && lookupMethod(owner, method).length > 0 ? owner : bare, table: null }];
   }
   const receivers: Receiver[] = [];
+  const typed = (value: AbstractValue, name: string, table: string | null): void => {
+    const other = mayBeOther(value);
+    receivers.push({ name, table, ...(other ? { other } : {}) });
+    // A method its class does not have is judged by its name alone (fail closed, FIX-108).
+    if (other && lookupMethod(name, method).length === 0) receivers.push({ table: null });
+  };
   for (const value of ctx.values.valueOf(object)) {
     switch (value.kind) {
       case "GR":
-        receivers.push({ name: value.class, table: value.table });
+        typed(value, value.class, value.table);
         break;
       case "GQ":
-        receivers.push({ name: "GlideQuery", table: value.table });
+        typed(value, "GlideQuery", value.table);
         break;
       case "Element":
-        receivers.push({ name: "GlideElement", table: null });
+        typed(value, "GlideElement", null);
         break;
       case "User":
-        receivers.push({ name: "GlideUser", table: null });
+        typed(value, "GlideUser", null);
         break;
       case "Session":
-        receivers.push({ name: "GlideSession", table: null });
+        typed(value, "GlideSession", null);
         break;
       case "Class":
         receivers.push({ name: stripGlobal(value.name), table: null });
@@ -478,7 +491,8 @@ function detachedEffects(run: MethodRun, ctx: EffectContext): EffectMatch[] {
     for (const receiver of own) tables.add(receiver.table);
   }
   const names = new Set(own.map((receiver) => receiver.name));
-  const receivers = [...names].flatMap((name) => [...tables].map((table): Receiver => ({ ...(name === undefined ? {} : { name }), table })));
+  const other = own.some((receiver) => receiver.other) || on.some(mayBeOther) ? { other: true as const } : {};
+  const receivers = [...names].flatMap((name) => [...tables].map((table): Receiver => ({ ...(name === undefined ? {} : { name }), table, ...other })));
   return effectsOn(receivers, method, run.args, ctx)
     .filter((match) => !(match.entry.kind === "method" && match.entry.class === "A4S"))
     .map((match) => ({ ...match, run }));
@@ -516,9 +530,12 @@ export function memberEffects(
   return effectsOn(receiversOf(callee.object, method, ctx), method, call && argumentsFrom(call.arguments, 0), ctx);
 }
 
+/** The entries `method` triggers on a receiver the analyzer cannot type, with arguments that may be anything. */
+export const untypedEffects = (method: string, ctx: EffectContext): EffectMatch[] => effectsOn([{ table: null }], method, undefined, ctx);
+
 /** The entries `method` triggers on each receiver. An argument that `args` does not hold may be anything: its condition holds (fail closed). */
 function effectsOn(receivers: readonly Receiver[], method: string, args: readonly Argument[] | undefined, ctx: EffectContext): EffectMatch[] {
-  const matches = new Map<string, { entry: MethodEntry; via: "class" | "bare"; receiver?: string; tables: Array<string | null> }>();
+  const matches = new Map<string, { entry: MethodEntry; via: "class" | "bare"; receiver?: string; other?: true; tables: Array<string | null> }>();
   for (const receiver of receivers) {
     let entries = receiver.name ? lookupMethod(receiver.name, method) : [];
     let via: "class" | "bare" = "class";
@@ -531,6 +548,7 @@ function effectsOn(receivers: readonly Receiver[], method: string, args: readonl
       const key = `${entry.id}|${via}|${receiver.name ?? ""}`;
       const match = matches.get(key) ?? { entry, via, ...(receiver.name ? { receiver: receiver.name } : {}), tables: [] };
       if (entry.dml && !match.tables.includes(receiver.table)) match.tables.push(receiver.table);
+      if (receiver.other) match.other = true;
       matches.set(key, match);
     }
   }

@@ -10,7 +10,7 @@
 
 import type { AnyNode, CallExpression, Expression, MemberExpression } from "../../../vendor/acorn/acorn.mjs";
 import type { Schema } from "../../knowledge/schema.js";
-import { staticPropertyName } from "../ast.js";
+import { calledMember, staticPropertyName } from "../ast.js";
 import { isScriptType } from "../api.js";
 import { parseEncodedQuery } from "../encoded-query.js";
 import type { Binding } from "../scope.js";
@@ -330,10 +330,8 @@ export function recordTracker(): RecordTracker {
 function isFreshRecord(expr: Expression, values: Values, ctx: FinishContext): boolean {
   const e = unwrap(expr);
   if (e.type === "NewExpression") return values.valueOf(e).every((v) => v.kind === "GR");
-  if (e.type === "CallExpression" && e.callee.type === "MemberExpression") {
-    return globalName(e.callee.object, ctx.scopes) === "A4S" && staticPropertyName(e.callee) === "table";
-  }
-  return false;
+  const callee = e.type === "CallExpression" || e.type === "TaggedTemplateExpression" ? calledMember(e) : undefined;
+  return callee !== undefined && globalName(callee.object, ctx.scopes) === "A4S" && staticPropertyName(callee) === "table";
 }
 
 export const unwrap = (node: AnyNode): AnyNode => (node.type === "ChainExpression" || node.type === "ParenthesizedExpression" ? unwrap(node.expression) : node);

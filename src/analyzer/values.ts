@@ -5,22 +5,27 @@
 // a write-method name on it is flagged (fail closed); an array or object literal is
 // `Plain`, so a write-method name on it is ignored.
 
-import type { AnyNode, NewExpression } from "../../vendor/acorn/acorn.mjs";
-import { childrenOf, staticPropertyName } from "./ast.js";
+import type { AnyNode, NewExpression, TemplateLiteral } from "../../vendor/acorn/acorn.mjs";
+import { calledMember, childrenOf, staticPropertyName, type CallNode } from "./ast.js";
 import { createResolver } from "./resolve.js";
 import type { Binding, ScopeAnalysis } from "./scope.js";
+import { isOwnStep, replacesMembers } from "./tag-results.js";
 
 export type GlideRecordClass = "GlideRecord" | "GlideRecordSecure" | "GlideAggregate";
 
+/**
+ * `tagged` marks what a template's tag returned, and what is read from it: the analyzer gives it the
+ * type its call has, but does not rely on it ({@link mayBeOther}, FIX-108).
+ */
 export type AbstractValue =
   /** A GlideRecord-like object; `table` is null when it is not a known string. */
-  | { kind: "GR"; class: GlideRecordClass; table: string | null }
-  /** A GlideQuery and the methods called on it so far; the terminal call decides the effect. */
-  | { kind: "GQ"; table: string | null; chain: readonly string[] }
+  | { kind: "GR"; class: GlideRecordClass; table: string | null; tagged?: true }
+  /** A GlideQuery and the methods called on it so far (one run by a tag is marked, {@link tagStep}); the terminal call decides the effect. `tagged`: a tag made the query or ran a step. */
+  | { kind: "GQ"; table: string | null; chain: readonly string[]; tagged?: true }
   /** A field of a GR; a dot-walk through a reference extends `path`. `field` is `path` joined by dots. */
-  | { kind: "Element"; table: string | null; field: string; path: readonly string[] }
-  | { kind: "User" }
-  | { kind: "Session" }
+  | { kind: "Element"; table: string | null; field: string; path: readonly string[]; tagged?: true }
+  | { kind: "User"; tagged?: true }
+  | { kind: "Session"; tagged?: true }
   /** An instance of another platform class, by its qualified name (`sn_ws.RESTMessageV2`). */
   | { kind: "Class"; name: string }
   | { kind: "Str"; value: string }
@@ -41,22 +46,36 @@ const ARGUMENT_METHODS = new Set(["table", "parse", "getElement"]);
 
 const GLIDE_RECORD_CLASSES = new Set<string>(["GlideRecord", "GlideRecordSecure", "GlideAggregate"]);
 
+const TAG_MARK = "``";
+
+/**
+ * True for a value whose type holds only if the platform's own function made it, which the script may
+ * have kept from running in a way the analyzer does not see. The never list, and a method the type
+ * does not have, are judged as if the value might be anything (fail closed, FIX-108).
+ */
+export const mayBeOther = (value: AbstractValue): boolean => "tagged" in value && value.tagged === true;
+
+/** A value the analyzer cannot type, or whose type it does not rely on. */
+export const isUntyped = (value: AbstractValue): boolean => value.kind === "Unknown" || mayBeOther(value);
+
 /** A short, stable rendering, e.g. `GR{GlideRecord,incident}` or `Str{"active=true"}`. */
 export function describeValue(value: AbstractValue): string {
   const table = (t: string | null): string => t ?? "?";
+  const mark = mayBeOther(value) ? TAG_MARK : "";
   switch (value.kind) {
     case "GR":
-      return `GR{${value.class},${table(value.table)}}`;
+      return `GR{${mark}${value.class},${table(value.table)}}`;
     case "GQ":
-      return `GQ{${table(value.table)}${value.chain.map((m) => `.${m}`).join("")}}`;
+      return `GQ{${mark}${table(value.table)}${value.chain.map((m) => `.${m}`).join("")}}`;
     case "Element":
-      return `Element{${table(value.table)},${value.field}}`;
+      return `Element{${mark}${table(value.table)},${value.field}}`;
     case "Class":
       return `Class{${value.name}}`;
     case "Str":
       return `Str{${JSON.stringify(value.value)}}`;
     case "User":
     case "Session":
+      return mark ? `${value.kind}{${mark}}` : value.kind;
     case "Plain":
       return value.kind;
     case "Unknown":
@@ -64,13 +83,29 @@ export function describeValue(value: AbstractValue): string {
   }
 }
 
+type Mark = { tagged?: true };
+const TAGGED: Mark = { tagged: true };
+/** The mark of a value, for what is read from it. */
+const markOf = (value: AbstractValue): Mark => (mayBeOther(value) ? TAGGED : {});
+
+/** The step of a chain that a tag runs: what it filters is not read, so it is not the step its call is (FIX-108). */
+const tagStep = (method: string): string => `${method}${TAG_MARK}`;
+
+/** The method a step of a chain runs, and whether a tag runs it. */
+export function chainStep(step: string): { method: string; tagged: boolean } {
+  const tagged = step.endsWith(TAG_MARK);
+  return { method: tagged ? step.slice(0, -TAG_MARK.length) : step, tagged };
+}
+
 /** True when `value` is `of` with more calls on it (a GlideQuery) or a longer path (a field). */
 function extendsValue(value: AbstractValue, of: AbstractValue): boolean {
   if (value.kind === "GQ" && of.kind === "GQ") {
-    return value.table === of.table && value.chain.length > of.chain.length && of.chain.every((method, i) => method === value.chain[i]);
+    return (
+      value.table === of.table && value.tagged === of.tagged && value.chain.length > of.chain.length && of.chain.every((method, i) => method === value.chain[i])
+    );
   }
   if (value.kind === "Element" && of.kind === "Element") {
-    return value.table === of.table && value.path.length > of.path.length && of.path.every((name, i) => name === value.path[i]);
+    return value.table === of.table && value.tagged === of.tagged && value.path.length > of.path.length && of.path.every((name, i) => name === value.path[i]);
   }
   return false;
 }
@@ -160,7 +195,7 @@ export interface Values {
    * possible value, or one that is not known, makes it false.
    */
   isNone(expr: AnyNode): boolean;
-  /** The GlideAggregate query of an `A4S.count(…)` call; undefined for any other node. */
+  /** The GlideAggregate query of an `A4S.count(…)` call, also one by a tag; undefined for any other node. */
   implicitAggregate(node: AnyNode): ImplicitAggregate | undefined;
 }
 
@@ -181,9 +216,19 @@ const definedBy = (binding: Binding): Array<AnyNode | undefined> =>
 export function createValues(scopes: ScopeAnalysis): Values {
   /** The expressions read: what resolving a variable costs. */
   let work = 0;
+  /** The definitions of variables being read: a variable's value may not be final then (resolve.ts). */
+  let reading = 0;
+  const callValues = new Map<CallNode, ValueSet>();
   const bindingValue = createResolver<ValueSet>({
     definitions: (binding) => definedBy(binding),
-    read: (expr) => valueOf(expr),
+    read: (expr) => {
+      reading++;
+      try {
+        return valueOf(expr);
+      } finally {
+        reading--;
+      }
+    },
     union: (sets) => union(...sets),
     same: (a, b) => {
       if (a === b) return true;
@@ -244,46 +289,87 @@ export function createValues(scopes: ScopeAnalysis): Values {
     return [{ kind: "Class", name }];
   };
 
-  const evaluateCall = (node: Extract<AnyNode, { type: "CallExpression" }>): ValueSet => {
-    const callee = node.callee;
-    if (callee.type !== "MemberExpression") return [UNKNOWN];
+  /**
+   * The first argument of a tag is the list of its template's strings, which is the template's text
+   * when it has no `${…}`; undefined for a text the analyzer cannot tell (FIX-108).
+   */
+  const templateText = ({ expressions, quasis }: TemplateLiteral): ValueSet | undefined => {
+    const text = expressions.length === 0 ? quasis[0]!.value.cooked : undefined;
+    return text === null || text === undefined ? undefined : [{ kind: "Str", value: text }];
+  };
+
+  /** The value of a call, or of a template, which is what its tag returns: `` A4S.table`incident` `` is `A4S.table('incident')`. */
+  const evaluateCall = (node: CallNode): ValueSet => {
+    const call = node.type === "CallExpression";
+    const mark = call ? {} : TAGGED;
+    const callee = call ? node.callee : calledMember(node);
+    if (callee?.type !== "MemberExpression") return [UNKNOWN];
     // The parts are read first, whatever the method's value is (resolve.ts); the argument only for
     // a method that may use it, so that a long chain of calls does not read each one again.
     const method = memberName(callee);
     const object = valueOf(callee.object);
     const written = staticPropertyName(callee);
-    const first = written === undefined || ARGUMENT_METHODS.has(written) ? node.arguments[0] : undefined;
-    const argument = first && first.type !== "SpreadElement" ? valueOf(first) : undefined;
+    const first = call && (written === undefined || ARGUMENT_METHODS.has(written)) ? node.arguments[0] : undefined;
+    const argument = !call ? templateText(node.quasi) : first && first.type !== "SpreadElement" ? valueOf(first) : undefined;
     if (method === undefined) return [UNKNOWN];
     const receiver = globalName(callee.object, scopes);
     // The wrapper's helper A4S.table(name) returns a GlideRecord on that table (B-614).
     if (receiver === "A4S" && method === "table") {
-      return union(tablesIn(argument).map((table) => ({ kind: "GR", class: "GlideRecord", table })));
+      return union(tablesIn(argument).map((table) => ({ kind: "GR", class: "GlideRecord", table, ...mark })));
     }
     // GlideQuery.parse(table, encodedQuery) is a GlideQuery on that table (FIX-006).
     const receiverClass = receiver ?? aliasedGlobalName(callee.object, scopes);
     if ((receiverClass === "GlideQuery" || receiverClass === "global.GlideQuery") && method === "parse") {
-      return union(tablesIn(argument).map((table) => ({ kind: "GQ", table, chain: [] })));
+      return union(tablesIn(argument).map((table) => ({ kind: "GQ", table, chain: [], ...mark })));
     }
     if (receiver === "gs") {
-      if (method === "getUser") return [{ kind: "User" }];
-      if (method === "getSession") return [{ kind: "Session" }];
+      if (method === "getUser") return [{ kind: "User", ...mark }];
+      if (method === "getSession") return [{ kind: "Session", ...mark }];
       return [UNKNOWN];
     }
     return union(
       ...object.map((value): ValueSet => {
-        if (value.kind === "GQ") return [{ kind: "GQ", table: value.table, chain: [...value.chain, method] }];
+        if (value.kind === "GQ") return queryStep(value, method, !call);
+        const marked = call ? markOf(value) : TAGGED;
         if (value.kind === "GR" && method === "getElement") {
           const fields = argument && stringsIn(argument);
           if (!fields) return [UNKNOWN];
-          return fields.map((field) => element(value.table, field.split(".")));
+          return fields.map((field) => element(value.table, field.split("."), marked));
         }
         if (value.kind === "Element" && method === "getRefRecord") {
-          return [{ kind: "GR", class: "GlideRecord", table: null }];
+          return [{ kind: "GR", class: "GlideRecord", table: null, ...marked }];
         }
         return [UNKNOWN];
       }),
     );
+  };
+
+  /** The query after one more step. Where a tag takes part, a result that the script's own function or value makes is unknown too. */
+  const queryStep = (query: Extract<AbstractValue, { kind: "GQ" }>, method: string, byTag: boolean): ValueSet => {
+    const next: AbstractValue = { ...query, chain: [...query.chain, byTag ? tagStep(method) : method] };
+    if (!byTag && !query.tagged) return [next];
+    // The steps before the first tag were not looked at yet; an unknown value stays one through every later step.
+    const own = isOwnStep(method) && (query.tagged || query.chain.every(isOwnStep));
+    return own ? [{ ...next, tagged: true }] : [{ ...next, tagged: true }, UNKNOWN];
+  };
+
+  let replaced: boolean | undefined;
+  /** What a tag returns is in doubt where the script may have replaced the function it runs. */
+  const tagValue = (node: CallNode): ValueSet => {
+    const value = evaluateCall(node);
+    if (node.type === "CallExpression" || value.every((v) => v.kind === "Unknown")) return value;
+    replaced ??= replacesMembers(scopes);
+    return replaced ? union(value, [UNKNOWN]) : value;
+  };
+
+  // The rules ask for every step of a chain of calls by itself, so a step's value is kept once it
+  // is final: every variable it depends on has its value then.
+  const callValue = (node: CallNode): ValueSet => {
+    const known = callValues.get(node);
+    if (known) return known;
+    const value = tagValue(node);
+    if (reading === 0) callValues.set(node, value);
+    return value;
   };
 
   const memberName = (node: Extract<AnyNode, { type: "MemberExpression" }>): string | undefined => {
@@ -292,11 +378,12 @@ export function createValues(scopes: ScopeAnalysis): Values {
     return stringOf(node.property);
   };
 
-  const element = (table: string | null, path: string[]): AbstractValue => ({
+  const element = (table: string | null, path: string[], mark: Mark): AbstractValue => ({
     kind: "Element",
     table,
     field: path.join("."),
     path,
+    ...mark,
   });
 
   const evaluateMember = (node: Extract<AnyNode, { type: "MemberExpression" }>): ValueSet => {
@@ -305,8 +392,8 @@ export function createValues(scopes: ScopeAnalysis): Values {
     if (name === undefined) return [UNKNOWN];
     return union(
       ...object.map((value): ValueSet => {
-        if (value.kind === "GR") return [element(value.table, [name])];
-        if (value.kind === "Element") return [element(value.table, [...value.path, name])];
+        if (value.kind === "GR") return [element(value.table, [name], markOf(value))];
+        if (value.kind === "Element") return [element(value.table, [...value.path, name], markOf(value))];
         return [UNKNOWN];
       }),
     );
@@ -351,7 +438,8 @@ export function createValues(scopes: ScopeAnalysis): Values {
       case "NewExpression":
         return evaluateNew(expr);
       case "CallExpression":
-        return evaluateCall(expr);
+      case "TaggedTemplateExpression":
+        return callValue(expr);
       case "MemberExpression":
         return evaluateMember(expr);
       case "ArrayExpression":
@@ -466,13 +554,15 @@ export function createValues(scopes: ScopeAnalysis): Values {
   const isNone = (expr: AnyNode): boolean => (noneOf(expr) & OTHER) === 0 || stringOf(expr) === "";
 
   const implicitAggregate = (node: AnyNode): ImplicitAggregate | undefined => {
-    if (node.type !== "CallExpression") return undefined;
-    const callee = node.callee;
-    if (callee.type !== "MemberExpression" || memberName(callee) !== "count") return undefined;
+    if (node.type !== "CallExpression" && node.type !== "TaggedTemplateExpression") return undefined;
+    const callee = calledMember(node);
+    if (!callee || memberName(callee) !== "count") return undefined;
     if ((globalName(callee.object, scopes) ?? aliasedGlobalName(callee.object, scopes)) !== "A4S") return undefined;
-    const query = node.arguments[1];
+    // A template gives a table and no query: its second argument is its first `${…}`, which leaves the table unknown.
+    const query = node.type === "CallExpression" ? node.arguments[1] : undefined;
+    const tables = node.type === "CallExpression" ? tablesOf(node.arguments) : tablesIn(templateText(node.quasi));
     return {
-      record: union(tablesOf(node.arguments).map((table) => ({ kind: "GR", class: "GlideAggregate", table }))),
+      record: union(tables.map((table) => ({ kind: "GR", class: "GlideAggregate", table }))),
       query: query && query.type !== "SpreadElement" ? query : undefined,
     };
   };

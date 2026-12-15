@@ -27,7 +27,7 @@
 
 import type { AnyNode, CallExpression, MemberExpression, NewExpression, Statement } from "../../../vendor/acorn/acorn.mjs";
 import { HOT_TABLES, hotTable, matchesTable } from "../api.js";
-import { isFunction, staticPropertyName } from "../ast.js";
+import { calledMember, isFunction, staticPropertyName, type CallNode } from "../ast.js";
 import hotTablesData from "../data/hot-tables.json" with { type: "json" };
 import { ENCODED_QUERY_OPERATORS } from "../encoded-query.js";
 import { HEAVY_RULE, type PolicyFinding, type RuleDef } from "../policy/prerun.js";
@@ -317,9 +317,9 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
   /** Queries in loops, decided in `finish` (the setLimit of the loop's record may come later). */
   const inLoop: Array<{ position: Position; what: string; depth: number; driver?: Binding; small: boolean }> = [];
   /** GlideQuery reads, judged in `finish` (a helper's call may come after the read). */
-  const glideQueries: Array<{ node: CallExpression; method: string }> = [];
+  const glideQueries: Array<{ node: CallNode; method: string }> = [];
   /** `A4S.count(table, query)`: a GlideAggregate COUNT with an encoded query (B-253). */
-  const counts: Array<{ node: CallExpression; site: QuerySite }> = [];
+  const counts: Array<{ node: CallNode; site: QuerySite }> = [];
 
   const report = (ctx: WalkContext | FinishContext, r: Reported): void => {
     const { line, column } = r.position;
@@ -367,9 +367,9 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
   const isNextLoop = (frame: LoopFrame): boolean => frame.driverRole === "iterator" && (frame.driverMethod === "next" || frame.driverMethod === "_next");
 
   /** `gr.query()`, `gr.get(id)`, `el.getRefRecord()`, a GlideQuery read, `A4S.count(…)`: one database round trip. */
-  const databaseRead = (node: CallExpression, ctx: WalkContext): string | undefined => {
-    const callee = unwrap(node.callee);
-    if (callee.type !== "MemberExpression") return undefined;
+  const databaseRead = (node: CallNode, ctx: WalkContext): string | undefined => {
+    const callee = calledMember(node);
+    if (!callee) return undefined;
     const method = staticPropertyName(callee) ?? (callee.computed ? ctx.values.stringOf(callee.property) : undefined);
     if (method === undefined) return undefined;
     if (ctx.values.implicitAggregate(node)) return "A4S.count()";
@@ -382,9 +382,9 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     return undefined;
   };
 
-  const visitCall = (node: CallExpression, ctx: WalkContext): void => {
-    const callee = unwrap(node.callee);
-    if (callee.type !== "MemberExpression") return;
+  const visitCall = (node: CallNode, ctx: WalkContext): void => {
+    const callee = calledMember(node);
+    if (!callee) return;
     const method = staticPropertyName(callee);
 
     if (method === "sleep" && (globalName(callee.object, ctx.scopes) ?? aliasedGlobalName(callee.object, ctx.scopes)) === "gs") {
@@ -583,7 +583,7 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
       if (!heavy) for (const site of possible) hotRule(site, ctx);
     }
     for (const { node, site } of counts) {
-      const tables = site.table === null ? args.tables(node.arguments[0], ctx) : [site.table];
+      const tables = site.table === null ? args.tables(argumentsOf(node)[0], ctx) : [site.table];
       const heavy = tables.filter((table) => hugeRule({ ...site, table }, ctx)).length > 0;
       if (!heavy) for (const table of tables) hotRule({ ...site, table }, ctx);
     }
@@ -663,6 +663,7 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     name: "perf",
     enter: {
       CallExpression: visitCall,
+      TaggedTemplateExpression: visitCall,
       MemberExpression: visitMember,
       ForStatement: visitLoop,
       WhileStatement: visitLoop,
@@ -963,9 +964,10 @@ export const MAX_GLIDE_QUERY_STEPS = 4096;
  * short, the tables of the constructors reached and of the read's own value get a site whose
  * filter is unknown (fail closed).
  */
-function glideQuerySites(node: CallExpression, method: string, args: TableArgs, ctx: FinishContext): QuerySite[] {
+function glideQuerySites(node: CallNode, method: string, args: TableArgs, ctx: FinishContext): QuerySite[] {
   const sites: QuerySite[] = [];
-  const receiver = unwrap((node.callee as MemberExpression).object);
+  const member = calledMember(node)!;
+  const receiver = unwrap(member.object);
   let steps = 0;
   let cut = false;
   /** The sites that count towards the bound, and the others: a large table the constructor can only take. */
@@ -973,7 +975,7 @@ function glideQuerySites(node: CallExpression, method: string, args: TableArgs, 
   let possible = 0;
   /** The huge tables of every constructor reached, for a search the bounds cut short. */
   const reached = new Set<string>();
-  const follow = (start: AnyNode, inherited: ReadonlyArray<{ name: string; call: CallExpression }>): void => {
+  const follow = (start: AnyNode, inherited: ReadonlyArray<{ name: string; call: CallNode }>): void => {
     const links = [...inherited];
     let current: AnyNode = start;
     let parsed = false;
@@ -982,9 +984,9 @@ function glideQuerySites(node: CallExpression, method: string, args: TableArgs, 
         cut = true;
         return;
       }
-      if (current.type === "CallExpression") {
-        const callee = unwrap(current.callee);
-        if (callee.type !== "MemberExpression") return;
+      if (current.type === "CallExpression" || current.type === "TaggedTemplateExpression") {
+        const callee = calledMember(current);
+        if (!callee) return;
         const name = staticPropertyName(callee);
         if (name === undefined) return;
         if (name === "parse" && ctx.valueOf(current).some((v) => v.kind === "GQ" && v.chain.length === 0)) {
@@ -1004,16 +1006,16 @@ function glideQuerySites(node: CallExpression, method: string, args: TableArgs, 
       break;
     }
     if (current.type !== "NewExpression" && !parsed) return;
-    const root = current as CallExpression | NewExpression;
+    const root = current as CallNode | NewExpression;
     const value = ctx.valueOf(root).find((v) => v.kind === "GQ");
     if (!value || value.kind !== "GQ") return;
-    const tables = value.table !== null ? [value.table] : args.tables(root.arguments[0], ctx);
+    const tables = value.table !== null ? [value.table] : args.tables(argumentsOf(root)[0], ctx);
     for (const table of tables) if (isHuge(table)) reached.add(table);
     for (const table of tables) {
       const large = value.table === null && !isHuge(table);
       if (!large) paths++;
       else if (++possible > MAX_GLIDE_QUERY_PATHS) continue;
-      const site = glideQuerySite(node, method, table, links, parsed ? root.arguments[1] : undefined, ctx);
+      const site = glideQuerySite(node, method, table, links, parsed ? argumentsOf(root)[1] : undefined, ctx);
       sites.push(large ? { ...site, possible: true } : site);
     }
   };
@@ -1023,24 +1025,33 @@ function glideQuerySites(node: CallExpression, method: string, args: TableArgs, 
     for (const v of ctx.valueOf(receiver)) if (v.kind === "GQ" && v.table !== null && isHuge(v.table)) tables.add(v.table);
     for (const table of tables) {
       const filter: Filter = { groups: [[]], unknown: true, fragments: [], limit: undefined, limited: false, single: false, ordered: false };
-      sites.push({ what: `GlideQuery ${method}()`, table, filter, position: positionOf((node.callee as MemberExpression).property), aggregate: false });
+      sites.push({ what: `GlideQuery ${method}()`, table, filter, position: positionOf(member.property), aggregate: false });
     }
   }
   return sites;
 }
 
+/** The arguments of a call or a `new`; none for a template, whose text a value gives (values.ts). */
+const argumentsOf = (node: CallNode | NewExpression): CallExpression["arguments"] => (node.type === "TaggedTemplateExpression" ? [] : node.arguments);
+
 /** The filter of one GlideQuery chain on `table`; `encoded` is the query of `GlideQuery.parse`. */
 function glideQuerySite(
-  node: CallExpression,
+  node: CallNode,
   method: string,
   table: string,
-  links: ReadonlyArray<{ name: string; call: CallExpression }>,
+  links: ReadonlyArray<{ name: string; call: CallNode }>,
   encoded: AnyNode | undefined,
   ctx: FinishContext,
 ): QuerySite {
   const filter = encodedQueryFilter(encoded && encoded.type !== "SpreadElement" ? encoded : undefined, ctx);
   const and: Condition[][] = [];
   for (const { name, call } of links) {
+    if (call.type === "TaggedTemplateExpression") {
+      // What a step run by a tag filters is not read (FIX-108); `get` reads one row whatever it is given.
+      if (name === "get") filter.single = true;
+      else if (name === "getBy" || name.startsWith("where") || name.startsWith("orWhere")) filter.unknown = true;
+      continue;
+    }
     const field = call.arguments[0] && call.arguments[0].type !== "SpreadElement" ? ctx.values.stringOf(call.arguments[0]) : undefined;
     if (name === "where" || name === "whereNull" || name === "whereNotNull") {
       const operator =
@@ -1085,7 +1096,7 @@ function glideQuerySite(
     }
   }
   for (const group of filter.groups) group.push(...and);
-  return { what: `GlideQuery ${method}()`, table, filter, position: positionOf((node.callee as MemberExpression).property), aggregate: false };
+  return { what: `GlideQuery ${method}()`, table, filter, position: positionOf(calledMember(node)!.property), aggregate: false };
 }
 
 function isTruthyLiteral(node: AnyNode): boolean {

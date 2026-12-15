@@ -381,8 +381,8 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
 
   /** `new GlideMultipleDelete(t)`; a GlideMultiple* global used in another way has no table at all. */
   const globalWrite = (node: AnyNode, ctx: WalkContext): void => {
-    if (node.type === "Identifier" && ctx.key === "callee") callees.add(node);
-    if (ctx.key === "tag") return; // visitTagged
+    const called = ctx.key === "callee" || ctx.key === "tag";
+    if (node.type === "Identifier" && called) callees.add(node);
     for (const match of effectsAt(node, ctx)) {
       if (match.via !== "global" || match.entry.kind !== "global" || match.entry.tableArg === undefined) continue;
       const site = { position: positionOf(node), what: match.entry.name, ops: neverGlobalOps(match.entry.name), untyped: false };
@@ -391,7 +391,7 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
         add(node, { ...site, reads: table ? [node, table] : [node] });
         continue;
       }
-      if (ctx.key === "callee") add(node, site);
+      if (called) add(node, site);
       else if (valueFlow(node, ctx.ancestors) !== undefined) {
         const aliasOf = storedInto(node, ctx);
         add(node, { ...site, ...(aliasOf ? { aliasOf } : {}) });
@@ -411,11 +411,6 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
       }
     }
     if (tag.type === "Identifier") withWrite(tag, ctx);
-    // `GlideMultipleDelete`x_acme_t``: the table is the template's string, when it has no `${…}`.
-    const name = stripGlobal(ownerOf(tag, ctx) ?? "");
-    if (node.quasi.expressions.length > 0 && (name === "GlideMultipleUpdate" || name === "GlideMultipleDelete")) {
-      add(tag, { position: positionOf(tag), what: name, ops: neverGlobalOps(name), untyped: false });
-    }
   };
 
   const visitIdentifier = (node: Extract<AnyNode, { type: "Identifier" }>, ctx: WalkContext): void => {

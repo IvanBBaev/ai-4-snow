@@ -726,6 +726,15 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Security
 
+- A tagged template's value is its tag's call's: `A4S.table`, `GlideQuery.parse`, a table global
+  (`` GlideMultipleDelete`sys_user_has_role` ``, also through an alias) and a GlideQuery step used as
+  a tag keep their table, so a write of a role or schema table is shown as one and needs its
+  `--allow WRITE-SECURITY-TABLE` or `WRITE-SCHEMA` as its call does, and a read of a huge table its
+  `--allow-heavy` (`PERF-HUGE-TABLE`, also `` A4S.count`…` ``). A template with `${…}` names a table
+  the analyzer cannot determine, and a filter step run by a tag on the query itself counts as none.
+  A tag's value stays partly unknown where the script may have changed what the tag returns, and the
+  never list does not rely on its type anywhere, as before.
+  Before, such a write was one to an unknown table (FIX-108).
 - The nine rules of the analyzer's built-in table lists (`WRITE-SECURITY-TABLE`, `WRITE-PROPERTY`,
   `WRITE-SCHEMA`, `WRITE-UPDATESET`, `SIDE-EMAIL`, `EXEC-ASYNC-JOB`, `DATA-CREDENTIAL-TABLE`,
   `PERF-HUGE-TABLE`, `PERF-HOT-TABLE-SCAN`) compare a table's name in any letter case and without
@@ -758,7 +767,7 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   like `var g = typeof global !== 'undefined' ? global : this; g.gs.info('x')`, also one that starts
   `var global = global || this;`, is refused now: name `gs` itself. Through a plain `var g = global`,
   `g.gs.info('x')` passes as before (FIX-049).
-- A write method run without being called by its name is judged as its call: through `.call`,
+- A write method run without being called by its name is judged as that write: through `.call`,
   `.apply`, `.bind` (called, or used as a tag) or `Reflect.apply`, in parentheses and an optional
   chain, under a joined name, and through variables the method is kept in. It gets the write's own
   findings (`WRITE-DML`, `WRITE-BULK`, `WRITE-UPDATESET`, `WRITE-SECURITY-TABLE`,

@@ -57,16 +57,17 @@ import {
   scopeNamespace,
   serverGlobal,
   stripGlobal,
+  untypedEffects,
   type EffectMatch,
 } from "../api.js";
-import { childrenOf, isFunction, isVariableName, staticPropertyName, type CallNode } from "../ast.js";
+import { calledMember, childrenOf, isFunction, isVariableName, staticPropertyName, type CallNode } from "../ast.js";
 import { parseEncodedQuery, type EncodedQuery, type QueryTerm } from "../encoded-query.js";
 import { UNTYPED_METHODS } from "../frame-list.js";
 import { takenFlow } from "../invocations.js";
 import { POLICY_PROPERTY_RULE, type PolicyFinding, type RuleDef } from "../policy/prerun.js";
 import type { Binding, Definition, ScopeAnalysis } from "../scope.js";
 import type { AnalyzeOptions, Confidence, Position } from "../types.js";
-import { aliasedGlobalName, globalName, UNKNOWN, type AbstractValue, type Values } from "../values.js";
+import { aliasedGlobalName, globalName, isUntyped, mayBeOther, UNKNOWN, type AbstractValue, type Values } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import { parentOf, thisMayBeGlobal, thisNodeMayBeGlobal } from "./dangerous.js";
 import { spellsJavascript } from "./frame.js";
@@ -340,9 +341,9 @@ function sourceName(node: AnyNode): string {
   return "";
 }
 
-/** The tables of the records a value may be: GlideRecord-like and GlideQuery values; null for a table not resolved. */
+/** The tables of the records a value may be: GlideRecord-like and GlideQuery values; null for a table not resolved, and for a value that may be another one. */
 function recordTables(values: readonly AbstractValue[]): Array<string | null> {
-  return values.flatMap((v) => (v.kind === "GR" || v.kind === "GQ" ? [v.table] : []));
+  return values.flatMap((v) => (v.kind === "GR" || v.kind === "GQ" ? (mayBeOther(v) ? [v.table, null] : [v.table]) : []));
 }
 
 /** The record's tables a call's argument may be, as `A4S.mustInsert(gr)` gets its record. */
@@ -396,8 +397,9 @@ export function opsOfThisCall(target: AnyNode, ctx: WalkContext): readonly Never
   if (target.type !== "MemberExpression") return NEVER_OPS;
   const name = memberName(target, ctx);
   const owner = globalName(target.object, ctx.scopes) ?? aliasedGlobalName(target.object, ctx.scopes);
+  const object = ctx.values.valueOf(target.object);
   const ownMethod =
-    recordTables(ctx.values.valueOf(target.object)).length > 0 ||
+    (recordTables(object).length > 0 && !object.some(mayBeOther)) ||
     (owner !== undefined && RECORD_CLASSES.has(stripGlobal(owner).replace(/\.prototype$/, "")) && owner.endsWith(".prototype"));
   if (name === undefined || !ownMethod) return NEVER_OPS;
   return NEVER_DML_METHODS.has(name) ? neverMethodOps(name) : [];
@@ -529,6 +531,7 @@ function receiverClasses(object: AnyNode, ctx: WalkContext): { classes: string[]
   const classes = new Set<string>();
   let untyped = false;
   for (const value of ctx.values.valueOf(object)) {
+    if (mayBeOther(value)) untyped = true;
     switch (value.kind) {
       case "Class":
         classes.add(stripGlobal(value.name));
@@ -789,7 +792,7 @@ const mayBePreference = (values: readonly AbstractValue[]): boolean =>
   values.some(
     (v) =>
       ((v.kind === "GR" || v.kind === "GQ") && (v.table === null || normalizeNeverName(v.table) === NEVER_PREFERENCE_TABLE)) ||
-      v.kind === "Unknown" ||
+      isUntyped(v) ||
       (v.kind === "Class" && Object.hasOwn(GLOBAL_OPS, stripGlobal(v.name))),
   );
 
@@ -997,7 +1000,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     let root = unwrap(receiver);
     while (root.type === "MemberExpression") root = unwrap(root.object);
     if (root.type !== "Identifier" || !ctx.scopes.resolve(root)) return false;
-    return withObjects.some((object) => ctx.values.valueOf(object).some((v) => v.kind === "Unknown" || v.kind === "Plain"));
+    return withObjects.some((object) => ctx.values.valueOf(object).some((v) => isUntyped(v) || v.kind === "Plain"));
   };
 
   /**
@@ -1052,7 +1055,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     // A record of the preferences whose method the analyzer cannot name may be loaded by `get(sys_id)` (review round 2).
     if (mayBePreference(values) && ctx.values.valueOf(property).some((v) => v.kind !== "Str" || v.value === "get")) markLoadedOtherwise(object, ctx);
     const user = values.some(isUserValue);
-    if (!user && !values.some((v) => v.kind === "Unknown")) return;
+    if (!user && !values.some(isUntyped)) return;
     const names = ctx.values.valueOf(property);
     if (names.every((v) => v.kind === "Str" && v.value !== "setPreference" && v.value !== "savePreference")) return;
     if (user) return preferenceWrite(ctx, site, first);
@@ -1372,9 +1375,10 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
   /**
    * A name the script gives a record that may be a user preference, by a filter (`select`) or a set:
    * each literal it may be, or a reason it is known only at run time. A value that spells
-   * `javascript:` is evaluated by the instance (review round 2; B-967's spelling).
+   * `javascript:` is evaluated by the instance (review round 2; B-967's spelling). A name for a
+   * write that is only a guess (`guessed`) names no other record, so just a listed one is kept (FIX-108).
    */
-  const notePreferenceName = (value: AnyNode | null | undefined, ctx: WalkContext, op = "=", select = false): void => {
+  const notePreferenceName = (value: AnyNode | null | undefined, ctx: WalkContext, op = "=", select = false, guessed = false): void => {
     if (!NAME_EQUALITY.has(op.toUpperCase())) {
       runTimeName(`selected by a name filter with the operator ${op}, which matches names the analyzer cannot list`, true);
       return;
@@ -1389,7 +1393,8 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
         runTimeName("whose name is a javascript: value the instance evaluates", select);
         continue;
       }
-      for (const part of op.toUpperCase() === "IN" ? name.split(",") : [name]) preferenceNames.add(part.trim());
+      for (const part of op.toUpperCase() === "IN" ? name.split(",") : [name])
+        if (!guessed || neverPreferenceHit(part.trim())) preferenceNames.add(part.trim());
     }
   };
 
@@ -1428,7 +1433,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
   };
 
   /** The `name` key of a GlideQuery write's object; true when it sets one (or may: a key the analyzer cannot read). */
-  const notePreferenceObject = (arg: AnyNode | null | undefined, ctx: WalkContext): boolean => {
+  const notePreferenceObject = (arg: AnyNode | null | undefined, ctx: WalkContext, guessed: boolean): boolean => {
     const object = arg && arg.type !== "SpreadElement" ? unwrap(arg) : undefined;
     if (object?.type !== "ObjectExpression") {
       preferenceRunTime ??= "written from an object the analyzer cannot read";
@@ -1452,7 +1457,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
         preferenceRunTime ??= "written with a field the analyzer cannot name";
         named = true;
       } else if (normalizeNeverName(key) === PREFERENCE_NAME_FIELD) {
-        notePreferenceName(property.value, ctx);
+        notePreferenceName(property.value, ctx, "=", false, guessed);
         named = true;
       }
     }
@@ -1535,7 +1540,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
       // analyzer cannot type, the member or getElement field it is read from may be the element.
       const receiver = unwrap(member.object);
       let elementIsName = values.some((v) => v.kind === "Element" && normalizeNeverName(v.path[v.path.length - 1] ?? "") === PREFERENCE_NAME_FIELD);
-      if (!elementIsName && values.some((v) => v.kind === "Unknown")) {
+      if (!elementIsName && values.some(isUntyped)) {
         const field =
           receiver.type === "MemberExpression"
             ? memberName(receiver, ctx)
@@ -1721,7 +1726,10 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     first: FirstName,
     records: ReadonlyArray<AnyNode | null | undefined>,
   ): void => {
-    for (const match of matches) {
+    // The method of a value that may be another one is any method of its name too (FIX-108).
+    const names = new Set(matches.flatMap(({ entry, via, other }) => (other && via === "class" && entry.kind === "method" ? [entry.method] : [])));
+    const guesses = [...names].flatMap((name) => untypedEffects(name, ctx));
+    for (const match of [...matches, ...guesses]) {
       const entry = match.entry;
       if (entry.kind !== "method") continue;
       // `set(<a listed property>, …)` on a value the analyzer cannot type may be GlideProperties.set, in any script (FIX-063).
@@ -1743,7 +1751,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
         tables.some((t) => t === null || normalizeNeverName(t) === NEVER_PREFERENCE_TABLE) &&
         "node" in first &&
         GLIDE_QUERY_WRITES.has(entry.method) &&
-        notePreferenceObject(first.node, ctx);
+        notePreferenceObject(first.node, ctx, guesses.includes(match));
       // The wrapper's helpers get the record as their argument.
       const receiver = entry.class === "A4S" && records[0] ? records[0] : site.receiver;
       recordWrite(ctx, { ...site, ...(receiver ? { receiver } : {}), ...(namedByObject ? { namedByObject: true } : {}) }, neverMethodOps(entry.method), tables);
@@ -1755,7 +1763,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     const values = ctx.values.valueOf(member.object);
     const firstName = firstText(first, ctx);
     if (QUERY_SETTERS.has(name)) {
-      if (!values.some((v) => isFieldRecord(v) || v.kind === "Unknown")) return;
+      if (!values.some((v) => isFieldRecord(v) || isUntyped(v))) return;
       if (name === "applyTemplate" || firstName === undefined) {
         unnamedField = true;
         return;
@@ -1768,7 +1776,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     for (const value of values) {
       if (isFieldElement(value)) value.path.forEach(noteField);
       else if (isFieldRecord(value)) noteField(firstName);
-      else if (value.kind === "Unknown") {
+      if (isUntyped(value)) {
         // Either a record (`setValue(field, value)`) or an element (`x.f.setValue(value)`): both names count.
         const receiver = unwrap(member.object);
         if (argCount >= 2 || "text" in first) noteField(firstName);
@@ -2456,7 +2464,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     if (withObjects.length === 0) return false;
     for (const object of withObjects) {
       const like = namespaceLike(object, ctx);
-      const untyped = ctx.values.valueOf(object).some((v) => v.kind === "Unknown" || v.kind === "Plain");
+      const untyped = ctx.values.valueOf(object).some((v) => isUntyped(v) || v.kind === "Plain");
       const hit = like ? namespaceMemberHit(node.name) : untyped && classUseAt(node, ctx) ? classMemberHit(node.name) : undefined;
       if (!hit) {
         if (!like && untyped) noteClassWordRead(undefined, `${node.name} (inside with)`, node.name, positionOf(node), ctx);
@@ -2548,7 +2556,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
   const noteClassWordRead = (object: AnyNode | undefined, what: string, key: string | undefined, position: Position, ctx: WalkContext): void => {
     const hit = classMemberHit(key);
     if (!hit) return;
-    if (object && !ctx.values.valueOf(object).some((v) => v.kind === "Unknown" || v.kind === "Plain")) return;
+    if (object && !ctx.values.valueOf(object).some((v) => isUntyped(v) || v.kind === "Plain")) return;
     classWordReads.push({ what, hit, position });
   };
 
@@ -2579,8 +2587,8 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     for (const object of withObjects) {
       const values = ctx.values.valueOf(object);
       if (Object.hasOwn(METHOD_OPS, name)) recordWrite(ctx, { ...site, receiver: object }, METHOD_OPS[name]!, recordTables(values));
-      if (name === "setProperty" && (globalName(object, ctx.scopes) === "gs" || values.some((v) => v.kind === "Unknown"))) propertyWrite(ctx, site, first);
-      if ((name === "setPreference" || name === "savePreference") && values.some((v) => isUserValue(v) || v.kind === "Unknown")) {
+      if (name === "setProperty" && (globalName(object, ctx.scopes) === "gs" || values.some(isUntyped))) propertyWrite(ctx, site, first);
+      if ((name === "setPreference" || name === "savePreference") && values.some((v) => isUserValue(v) || isUntyped(v))) {
         preferenceWrite(ctx, site, first);
       }
       // `with (p) { get(id); }`: a load by sys_id or a field other than the name (review round 2).
@@ -2712,7 +2720,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
       return;
     }
     const values = ctx.values.valueOf(callee.object);
-    if (values.length === 0 || !values.every((v) => v.kind === "GR" || v.kind === "GQ" || v.kind === "Element")) return;
+    if (values.length === 0 || !values.every((v) => (v.kind === "GR" || v.kind === "GQ" || v.kind === "Element") && !mayBeOther(v))) return;
     const records = values.every((v) => v.kind !== "Element");
     switch (name) {
       case "addQuery":
@@ -2812,9 +2820,9 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
   };
 
   /** `A4S.table(name)`: the wrapper's record on a table, like `new GlideRecord(name)`. */
-  const isTableHelper = (node: CallExpression, ctx: WalkContext): boolean => {
-    const callee = unwrap(node.callee);
-    if (callee.type !== "MemberExpression" || staticPropertyName(callee) !== "table") return false;
+  const isTableHelper = (node: CallNode, ctx: WalkContext): boolean => {
+    const callee = calledMember(node);
+    if (!callee || memberName(callee, ctx) !== "table") return false;
     return (globalName(callee.object, ctx.scopes) ?? aliasedGlobalName(callee.object, ctx.scopes)) === "A4S";
   };
 
@@ -2890,6 +2898,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
   /** `gr.deleteMultiple```: a tag is called with the template's parts, so it counts as a call of the method. */
   const visitTagged = (node: TaggedTemplateExpression, ctx: WalkContext): void => {
     detachedRuns(node, ctx);
+    if (isTableHelper(node, ctx)) noteTableArgument(node.quasi);
     if (node.quasi.expressions.length > 0) tags.push(node);
     const tag = unwrap(node.tag);
     const first: FirstName = { text: templateText(node) };
@@ -2897,9 +2906,6 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
       const site = { position: positionOf(tag), what: `${tag.name}\`…\`` };
       destructuredCall(ctx, tag, site, first);
       if (withObjects.length > 0 && unbound(tag, ctx)) withCall(ctx, tag.name, site, first);
-      // `GlideMultipleDelete`sys_audit``: the global's table is the template's string.
-      const global = stripGlobal(globalName(tag, ctx.scopes) ?? aliasedGlobalName(tag, ctx.scopes) ?? "");
-      if (Object.hasOwn(GLOBAL_OPS, global)) recordWrite(ctx, site, GLOBAL_OPS[global]!, [first.text ?? null]);
       return;
     }
     if (tag.type !== "MemberExpression") return;
@@ -2920,9 +2926,9 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     writeMatches(ctx, memberEffects(tag, undefined, ctx), site, first, node.quasi.expressions);
   };
 
-  /** `new GlideMultipleDelete('sys_audit')`, also through a local alias of the global: only a callee has its table. */
+  /** `new GlideMultipleDelete('sys_audit')` and `GlideMultipleDelete`sys_audit``, also through a local alias of the global: only a callee or a tag has its table. */
   const visitGlobal = (node: AnyNode, ctx: WalkContext): void => {
-    if (ctx.key !== "callee") return;
+    if (ctx.key !== "callee" && ctx.key !== "tag") return;
     for (const match of effectsAt(node, ctx)) {
       if (match.via !== "global" || match.entry.kind !== "global" || match.entry.tableArg === undefined) continue;
       recordWrite(ctx, { position: positionOf(node), what: match.entry.name }, neverGlobalOps(match.entry.name), match.tables);
@@ -3005,7 +3011,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
       // A preference method taken by destructuring writes a name the analyzer does not follow; so
       // may a GlideUser's method whose name the analyzer cannot tell (review round 1).
       if (
-        ((key === "setPreference" || key === "savePreference") && values.some((v) => isUserValue(v) || v.kind === "Unknown")) ||
+        ((key === "setPreference" || key === "savePreference") && values.some((v) => isUserValue(v) || isUntyped(v))) ||
         (key === undefined && values.some(isUserValue))
       ) {
         preferenceWrite(ctx, site, { node: undefined });
@@ -3044,7 +3050,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     if (!isAssignTarget(node, ctx)) return;
     const values = ctx.values.valueOf(node.object);
     preferenceAssignment(node, name, values, ctx);
-    if (!values.some((v) => isFieldRecord(v) || isFieldElement(v) || v.kind === "Unknown")) return;
+    if (!values.some((v) => isFieldRecord(v) || isFieldElement(v) || isUntyped(v))) return;
     noteField(name);
     for (const value of values) if (isFieldElement(value)) value.path.forEach(noteField);
   };

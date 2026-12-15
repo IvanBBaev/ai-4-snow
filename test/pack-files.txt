@@ -57,6 +57,7 @@ build/analyzer/source.js
 build/analyzer/spelled.js
 build/analyzer/suggest.js
 build/analyzer/suppress.js
+build/analyzer/tag-results.js
 build/analyzer/target.js
 build/analyzer/types.js
 build/analyzer/values.js

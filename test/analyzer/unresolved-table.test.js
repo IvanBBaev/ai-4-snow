@@ -310,6 +310,35 @@ test("a name the script never declares is the global object's too: written or ca
     "the record class": "global.GlideRecord = A4S.params.K;\nvar gr = new GlideRecord('x_acme_request');\ngr.insert();",
     "the wrapper's table helper": "A4S.table = A4S.params.f;\nvar gr = A4S.table('x_acme_request');\ngr.insert();",
   });
+  // Each way to name the helper, as a call and as a tag (FIX-108).
+  const replaced = {};
+  for (const [set, helper] of [
+    ["A4S.table = A4S.params.f;", "A4S.table"],
+    ["A4S.table = A4S.params.f;", "(A4S?.table)"],
+    ["A4S.table = A4S.params.f;", "A4S['table']"],
+    ["A4S.table = A4S.params.f;", "A4S['ta' + 'ble']"],
+    ["A4S['table'] = A4S.params.f;", "A4S.table"],
+    ["var A = A4S;\nA.table = A4S.params.f;", "A4S.table"],
+    ["[A4S.table] = [A4S.params.f];", "A4S.table"],
+    ["delete A4S.table;", "A4S.table"],
+  ]) {
+    for (const given of ["('x_acme_request')", "`x_acme_request`"]) {
+      replaced[`${set} ${helper}${given}`] = `${set}\nvar gr = ${helper}${given};\ngr.insert();`;
+      replaced[`${set} ${helper}${given}, inserted by the wrapper`] = `${set}\nA4S.mustInsert(${helper}${given});`;
+    }
+  }
+  for (const parse of ["GlideQuery.parse", "(GlideQuery?.parse)", "GlideQuery['parse']"]) {
+    for (const given of ["('x_acme_request', '')", "`x_acme_request`"]) {
+      replaced[`replaced ${parse}${given}`] = `GlideQuery.parse = A4S.params.f;\n${parse}${given}.insert({ a: 1 });`;
+    }
+  }
+  unresolvedIn(replaced);
+  resolvedIn({
+    "a tag on the helper": "var gr = A4S.table`x_acme_request`;\ngr.insert();",
+    "a tag on the helper in an optional chain": "var gr = (A4S?.table)`x_acme_request`;\ngr.insert();",
+    "a tag on GlideQuery.parse": "GlideQuery.parse`x_acme_request`.insert({ a: 1 });",
+    "another member replaced": "A4S.kg = 1;\nvar gr = A4S.table`x_acme_request`;\ngr.insert();",
+  });
   const [finding] = of(judge(`gr = new GlideRecord('x_acme_request');\nthis.gr = ${BAD};\ngr.insert();`));
   assert.match(finding.fix, /Declare the variable with var/);
   // A sloppy assignment is common, and so is calling a member of the variable's own name on another value.

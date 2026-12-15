@@ -27,7 +27,7 @@ import { ES_RULE_DEFS } from "./rules/es.js";
 import { FRAME_RULE_DEFS, frameNext } from "./rules/frame.js";
 import { HIDDEN_CHAR_RULES } from "./rules/hidden.js";
 import { KB_RULES, SCHEMA_NAME, type AnalyzerKnowledge } from "./rules/kb.js";
-import { NEVER_RULE_DEFS } from "./rules/never.js";
+import { NEVER_RULE_DEFS, PROPERTY_NAME_FIX, PROPERTY_ROW_FIX } from "./rules/never.js";
 import { FULL_SCAN_CONSENT, PERF_RULES } from "./rules/perf.js";
 import { QUERY_SCRIPT_RULES } from "./rules/query-script.js";
 import { TRAILER_RULES } from "./rules/trailer.js";
@@ -155,6 +155,13 @@ export interface NeverNextHints {
   coarse?: boolean;
   /** A finding of the update set's rows has confidence medium: the analyzer could not see the object or the preference a call or write goes to (B-259). */
   coarseUpdateSet?: boolean;
+  /**
+   * Property writes the analyzer cannot tell from one of `ai4snow.policy` (FIX-048): `only` when no
+   * finding of that rule is a write that names it.
+   */
+  unnamed?: "only" | "some";
+  /** The script runs in a story frame, where it only reads: no hint says how to restructure a write (B-259 review round 2). */
+  framed?: boolean;
   /** The script did not parse: only the text scan judged it. */
   unparsed?: boolean;
   /** The analyzer failed on the script (ANALYZER-INTERNAL): only the text scan judged it. */
@@ -174,8 +181,15 @@ export function neverNext(rules: readonly string[], hints: NeverNextHints = {}):
   const sorted = [...new Set(rules)].sort();
   const others = sorted.filter((rule) => rule !== POLICY_PROPERTY_RULE);
   const parts: string[] = [];
-  if (sorted.includes(POLICY_PROPERTY_RULE)) {
+  if (sorted.includes(POLICY_PROPERTY_RULE) && hints.unnamed !== "only") {
     parts.push("Remove the write to ai4snow.policy: that property is reserved, and only the instance owner sets it, in the instance.");
+  }
+  if (hints.unnamed && hints.framed) {
+    parts.push("Remove each property write whose name the analyzer cannot tell from ai4snow.policy, which only the instance owner sets.");
+  } else if (hints.unnamed) {
+    parts.push(
+      "Name each property the script writes as a literal, as in gs.setProperty('x_acme.flag', value): the analyzer cannot tell the write from one of ai4snow.policy, which only the instance owner sets.",
+    );
   }
   if (others.length > 0) {
     parts.push(
@@ -209,6 +223,9 @@ export function neverNext(rules: readonly string[], hints: NeverNextHints = {}):
   return parts.join(" ");
 }
 
+/** A property write refused because its name or its row is not known (FIX-048), not because it names a listed property. */
+const isUnnamedProperty = (f: Finding): boolean => f.fix === PROPERTY_NAME_FIX || f.fix === PROPERTY_ROW_FIX;
+
 /** The one-sentence instruction for the agent (§8.2), or undefined when nothing blocks. */
 export function nextStep(
   findings: readonly Finding[],
@@ -222,19 +239,23 @@ export function nextStep(
   if (decision !== "block" && decision !== "protected") return undefined;
   // The never list comes first, on every profile: nothing else the agent could do sends the script.
   const never = findings.filter((f) => f.never && f.action === "block");
-  const medium = never.filter((f) => f.confidence === "medium");
+  const policy = never.filter((f) => f.rule === POLICY_PROPERTY_RULE);
+  const unnamed = policy.filter(isUnnamedProperty);
+  const medium = never.filter((f) => f.confidence === "medium" && !isUnnamedProperty(f));
   const neverWords = (framed = false): string =>
     neverNext(
       never.map((f) => f.rule),
-      // In a frame a script only reads, so no hint says how to restructure a write (B-259 review round 2).
-      framed
-        ? { failed: findings.some((f) => f.rule === ANALYZER_INTERNAL) }
-        : {
-            coarse: medium.some((f) => !UPDATE_SET_RULES.has(f.rule)),
-            coarseUpdateSet: medium.some((f) => UPDATE_SET_RULES.has(f.rule)),
-            unparsed,
-            failed: findings.some((f) => f.rule === ANALYZER_INTERNAL),
-          },
+      {
+        ...(unnamed.length > 0 ? { unnamed: unnamed.length === policy.length ? "only" : "some" } : {}),
+        failed: findings.some((f) => f.rule === ANALYZER_INTERNAL),
+        ...(framed
+          ? { framed }
+          : {
+              coarse: medium.some((f) => !UPDATE_SET_RULES.has(f.rule)),
+              coarseUpdateSet: medium.some((f) => UPDATE_SET_RULES.has(f.rule)),
+              unparsed,
+            }),
+      },
     );
   // In a frame, FRAME-READ-STRICT's words list what the script may use (B-967), and the never list's follow.
   if (findings.some((f) => f.rule === FRAME_RULE && f.action === "block")) {

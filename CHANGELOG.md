@@ -12,6 +12,15 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Changed
 
+- A system property write whose script does not show that its property is none of the never list is
+  refused whatever the flags (exit 3, nothing sent), as `WRITE-POLICY-PROPERTY`, or as the row a
+  known start of the name belongs to; before, `--allow WRITE-PROPERTY` sent it. Refused now:
+  `gs.setProperty` and `GlideProperties.set` with a name built at run time (`join`, a run
+  parameter, a helper's parameter) or put where the analyzer does not follow them to a name, and a
+  `sys_properties` insert, update or delete whose row the script does not tie to a literal name (a
+  `LIKE` or `sys_id` filter, no name on an insert, a record handed to other code). A literal name,
+  or a name with a literal start of your own (`'x_acme.' + key`), keeps its verdict, as do reads.
+  In a script that does not parse, only a whole literal name does (FIX-048).
 - A write on a table the analyzer cannot resolve to a literal name is the new tier-X finding
   `WRITE-UNRESOLVED-TABLE`, beside the write's own: a `deleteRecord()` loop on
   `new GlideRecord(A4S.params.table)`, a name from a parameter, a property or a `join`, a record a

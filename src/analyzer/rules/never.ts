@@ -24,17 +24,21 @@
 //     that resolves to it (also either method taken by destructuring and called, and `set` on a
 //     value the analyzer cannot type, in any script), and a write of a `sys_properties` record in
 //     a script that spells the name anywhere (B-287's check, now for every property row);
+//   - a property write whose script does not show that its property is none of the listed ones
+//     (FIX-048): a name the analyzer knows neither whole nor by parts that rule every listed one
+//     out, a property-write method it does not follow to a name, a `sys_properties` row that
+//     property-rows.ts does not tie to such names, and a write whose table the analyzer cannot
+//     resolve in a script that names `sys_properties` for more than records it keeps to itself;
 //   - a row narrowed to `fields` (NEVER-TABLE-ACCESS): a listed write in a script that sets one
 //     of the fields, or a field it cannot name, on such a record, on a record of a table it
 //     cannot resolve or on a value it cannot type, or that lets such a record go where it cannot
 //     follow it (an argument of code it does not see, an array, an object, a return value).
 // The string checks are coarse (a name anywhere in the script but three positions), so they
 // never miss a write the walk sees. The policy (prerun.ts) blocks each finding on every profile,
-// and no flag or comment lowers it. The analyzer is an accident guard (R-10): a name the script
-// spells neither whole nor in part (`join`, `fromCharCode`), code in a string (`eval`,
-// evaluators, `new Function`), Java (`Packages`) and a property name it cannot resolve stay with
-// the rules that see them (WRITE-UNRESOLVED-TABLE, EXEC-DYNAMIC, EXEC-JAVA, WRITE-PROPERTY, …);
-// test/analyzer/bypass.test.js pins them (FIX-048 closes the property names).
+// and no flag or comment lowers it. The analyzer is an accident guard (R-10): a table's name the
+// script spells neither whole nor in part (`join`, `fromCharCode`), code in a string (`eval`,
+// evaluators, `new Function`) and Java (`Packages`) stay with the rules that see them
+// (WRITE-UNRESOLVED-TABLE, EXEC-DYNAMIC, EXEC-JAVA, …); test/analyzer/bypass.test.js pins them.
 
 import type {
   AnyNode,
@@ -52,18 +56,20 @@ import {
   effectsAt,
   knownClass,
   lookupGlobal,
+  lookupMethod,
   matchesPattern,
   memberEffects,
+  namesClass,
   scopeNamespace,
   serverGlobal,
   stripGlobal,
   untypedEffects,
   type EffectMatch,
 } from "../api.js";
-import { calledMember, childrenOf, isFunction, isVariableName, staticPropertyName, type CallNode } from "../ast.js";
+import { calledMember, childrenOf, isAssignTarget, isFunction, isVariableName, staticPropertyName, type CallNode } from "../ast.js";
 import { parseEncodedQuery, type EncodedQuery, type QueryTerm } from "../encoded-query.js";
 import { UNTYPED_METHODS } from "../frame-list.js";
-import { takenFlow } from "../invocations.js";
+import { takenFlow, takenMethod } from "../invocations.js";
 import { POLICY_PROPERTY_RULE, type PolicyFinding, type RuleDef } from "../policy/prerun.js";
 import type { Binding, Definition, ScopeAnalysis } from "../scope.js";
 import type { AnalyzeOptions, Confidence, Position } from "../types.js";
@@ -85,6 +91,7 @@ import {
   neverPreferenceHit,
   neverPreferenceRunTimeHits,
   neverPropertyHit,
+  neverPropertyMayHit,
   neverPropertyMentions,
   neverSpelledTableHits,
   neverTableHits,
@@ -98,7 +105,9 @@ import {
   type NeverPropertyMatcher,
   type NeverTableMatcher,
 } from "../../never/index.js";
-import { UNKNOWN_NAME, spelledNameTest, textName, type SpelledName } from "../spelled.js";
+import { UNKNOWN_NAME, propertyNameTest, spelledNameTest, textName, type SpelledName } from "../spelled.js";
+import { PASSES_VALUE, valueParts } from "./global-names.js";
+import { propertyRows, type PropertyRows } from "./property-rows.js";
 
 /** The never list's rules, for the policy's rule catalogue: tier X, never lowered by a comment. */
 export const NEVER_RULE_DEFS: readonly RuleDef[] = [...NEVER_RULES].map((id) => ({ id, tier: "X" as const, suppressible: false }));
@@ -168,6 +177,14 @@ export const NEVER_UPDATE_SET_FIX =
 export const neverFixOf = (rule: string): string =>
   rule === "WRITE-UPDATESET-SWITCH" || rule === "WRITE-UPDATESET-LIFECYCLE" ? NEVER_UPDATE_SET_FIX : NEVER_FIX;
 
+/** The fix of a property write whose name the analyzer cannot tell (FIX-048). */
+export const PROPERTY_NAME_FIX =
+  "Write the property with gs.setProperty and its name as a literal, such as gs.setProperty('x_acme.flag', value), or with a literal start of your own, such as 'x_acme.' + key.";
+
+/** The fix of a sys_properties write whose row the analyzer cannot tell (FIX-048). */
+export const PROPERTY_ROW_FIX =
+  "Use gs.setProperty with the name as a literal; or keep the record in a variable of its own, load it by a literal name (p.get('name', 'x_acme.flag')) and, for an insert, give it a literal name.";
+
 export function verbOf(ops: readonly NeverOp[]): string {
   if (ops.length === 1) return ops[0] === "insert" ? "inserts a record into" : ops[0] === "update" ? "updates records of" : "deletes records of";
   return ops.length === 2 && ops.includes("insert") && ops.includes("update") ? "inserts or updates records of" : "writes records of";
@@ -192,6 +209,32 @@ const policyMessage = (what: string): string => `${what} writes the property ai4
 export function neverPropertyMessage(what: string, hit: NeverHit<NeverPropertyMatcher>): string {
   if (hit.row.rule === POLICY_PROPERTY_RULE) return policyMessage(what);
   return `${what} writes ${described(hit)}, ${rowWhat(hit.row.rule)}: ${LISTED}.`;
+}
+
+/** Why a property write whose name the analyzer cannot tell is refused: it may be the listed property `hit` (FIX-048). */
+function maybeListed(hit: NeverHit<NeverPropertyMatcher>): string {
+  if (hit.row.rule === POLICY_PROPERTY_RULE) return `so it may be ai4snow.policy, ${POLICY_WHY}`;
+  return `so it may be ${described(hit)}, ${rowWhat(hit.row.rule)}: ${LISTED}.`;
+}
+
+/** Where the name of a property write goes out of the analyzer's sight. */
+export type UnseenName = "name" | "taken" | "row" | "table";
+
+const UNSEEN_NAME: Readonly<Record<UnseenName, string>> = {
+  name: "writes a property whose name the analyzer cannot resolve",
+  taken: "goes where the analyzer cannot follow it, and the property it then writes is not known",
+  row: "writes a sys_properties record that the analyzer cannot tie to a property by a literal name",
+  table: "writes records of a table the analyzer cannot determine, in a script that names sys_properties, and the property is not known",
+};
+
+/** A write of a property the analyzer cannot name, or cannot tell from the listed one `hit` (FIX-048). */
+export function neverUnseenPropertyMessage(what: string, unseen: UnseenName, hit: NeverHit<NeverPropertyMatcher>): string {
+  return `${what} ${UNSEEN_NAME[unseen]}, ${maybeListed(hit)}`;
+}
+
+/** The text scan's effect phrase for such a write (fallback.ts). */
+export function neverUnseenPropertyEffect(unseen: UnseenName): string {
+  return `${UNSEEN_NAME[unseen]}; it may be ai4snow.policy, which is reserved for the instance owner, and no flag unlocks that`;
 }
 
 /**
@@ -366,6 +409,8 @@ const ERROR_CLASSES: ReadonlySet<string> = new Set([
   "URIError",
   "AggregateError",
 ]);
+/** The GlideQuery steps that read: what they give is no query. */
+const QUERY_READS: ReadonlySet<string> = new Set(["select", "selectOne", "get", "getBy", "count", "sum", "avg", "min", "max"]);
 /** The classes whose first argument is a record's table. */
 const TABLE_CLASSES: ReadonlySet<string> = new Set([...RECORD_CLASSES, "GlideMultipleUpdate", "GlideMultipleDelete"]);
 
@@ -467,27 +512,29 @@ function valueRoots(node: AnyNode): AnyNode[] {
   return roots;
 }
 
-/** A member write target: `x.f = …`, `x.f++`, `for (x.f in …)`, `({ a: x.f } = …)`. */
-export function isAssignTarget(node: MemberExpression, ctx: WalkContext): boolean {
-  const parent = ctx.parent;
-  const key = ctx.key;
-  if (!parent) return false;
-  switch (parent.type) {
-    case "AssignmentExpression":
-    case "ForInStatement":
-    case "ForOfStatement":
-      return key === "left";
-    case "UpdateExpression":
-    case "ArrayPattern":
-    case "RestElement":
-      return true;
-    case "AssignmentPattern":
-      return key === "left";
-    case "Property":
-      return key === "value" && ctx.ancestors[ctx.ancestors.length - 2]?.type === "ObjectPattern";
-    default:
-      return false;
+/** The spellings of a call of `Reflect.get`: direct, or run through a method every function has. */
+const REFLECT_GETS: ReadonlySet<string> = new Set(["Reflect.get", "Reflect.get.call", "Reflect.get.apply", "Reflect.get.bind"]);
+
+/** The expressions of a list of arguments, with those of an array, a spread, an object or a choice (`a || b`) written in it in their place. */
+function writtenParts(args: readonly (AnyNode | null)[]): AnyNode[] {
+  const out: AnyNode[] = [];
+  const stack: Array<AnyNode | null> = [];
+  // One by one: a list may hold more items than a call may take arguments.
+  const add = (nodes: readonly (AnyNode | null)[]): void => {
+    for (let i = nodes.length - 1; i >= 0; i--) stack.push(nodes[i]!);
+  };
+  add(args);
+  while (stack.length > 0) {
+    const next = stack.pop();
+    if (!next) continue;
+    const node = unwrap(next);
+    if (node.type === "SpreadElement") stack.push(node.argument);
+    else if (node.type === "ArrayExpression") add(node.elements);
+    else if (node.type === "ObjectExpression") add(node.properties.map((p) => (p.type === "SpreadElement" ? p : p.value)));
+    else if (PASSES_VALUE.has(node.type)) add(valueParts(node));
+    else out.push(node);
   }
+  return out;
 }
 
 /** The one string a tagged template passes as its first argument, when it has no `${…}`. */
@@ -860,15 +907,42 @@ interface UntypedCallSite extends Site {
   method: string;
 }
 
+/** A write of a `sys_properties` record, with what the call names when it is written out (`p.update()`). */
+interface RowSite extends Site {
+  call?: { readonly record: AnyNode; readonly method: string; readonly args: readonly AnyNode[] };
+}
+
+/** A property write whose name is judged after the walk: an expression, or none the analyzer can tell. */
+interface NameSite extends Site {
+  name: AnyNode | undefined;
+  unseen: UnseenName;
+}
+
+/** A string that names `sys_properties`, with the record it creates when it stands in that creation. */
+interface TableMention {
+  /** The creation whose table it is; undefined when the string stands elsewhere. */
+  creation?: AnyNode;
+  /** It is read in place, and nothing else gets the record. */
+  read: boolean;
+}
+
 /** What a call passes as the name of a field or a property: one known string, or none it can tell. */
 type FirstName = { node: AnyNode | null | undefined } | { text: string | undefined };
 
 /** The never list's rows that apply outside a frame, as one rule of the shared walk. */
-export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule {
+export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}): WalkRule {
   /** The `--file` texts, read as strings of the script for a write it cannot tie to a name (FIX-064). */
   const files = Object.values(options.files ?? {});
   const reported = new Set<string>();
-  const propertySites: Site[] = [];
+  const propertySites: RowSite[] = [];
+  /** Property writes whose name is not one the walk saw to be listed (FIX-048). */
+  const nameSites: NameSite[] = [];
+  /** The variables that hold a property-write method taken by destructuring. */
+  const takenInto = new Map<Binding, string>();
+  /** The identifiers that are called, or a template's tag. */
+  const callees = new Set<AnyNode>();
+  /** The strings that name `sys_properties` whole. */
+  const tableMentions = new Map<AnyNode, TableMention>();
   const fieldSites: FieldSite[] = [];
   /** Writes of a record whose table the analyzer cannot resolve. */
   const unresolvedSites: WriteSite[] = [];
@@ -938,7 +1012,15 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
   /** Variables written with one another (`var q = p`): one record under several names, built on first use (review round 2). */
   let aliasLinks: Map<Binding, Set<Binding>> | undefined;
 
-  const report = (ctx: WalkContext | FinishContext, rule: string, message: string, position: Position, confidence?: Confidence, table?: string): void => {
+  const report = (
+    ctx: WalkContext | FinishContext,
+    rule: string,
+    message: string,
+    position: Position,
+    confidence?: Confidence,
+    table?: string,
+    fix: string = neverFixOf(rule),
+  ): void => {
     const key = `${rule}@${position.line}`;
     if (reported.has(key)) return;
     reported.add(key);
@@ -951,7 +1033,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
       column,
       snippet: ctx.source?.snippet(line, column) ?? "",
       message,
-      fix: neverFixOf(rule),
+      fix,
       never: true,
     };
     if (confidence) finding.confidence = confidence;
@@ -969,7 +1051,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     "text" in first ? first.text : first.node && first.node.type !== "SpreadElement" ? ctx.values.stringOf(first.node) : undefined;
 
   /** A record write of `ops` on each of `tables`; rows narrowed to fields, and tables not resolved, wait for the end of the walk. */
-  const recordWrite = (ctx: WalkContext, site: Site, ops: readonly NeverOp[], tables: Iterable<string | null>): void => {
+  const recordWrite = (ctx: WalkContext, site: Site, ops: readonly NeverOp[], tables: Iterable<string | null>, call?: RowSite["call"]): void => {
     if (ops.length === 0) return;
     // Inside `with (o)` on an object that may have any member, the variable a write is on may be
     // o's member at run time (review round 3): its table and its name are not known.
@@ -986,7 +1068,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
           else report(ctx, hit.row.rule, neverTableMessage(site.what, ops, table, hit.row.rule), site.position, undefined, table);
         }
       }
-      if (normalizeNeverName(table) === "sys_properties") propertySites.push(site);
+      if (normalizeNeverName(table) === "sys_properties") propertySites.push(call ? { ...site, call } : site);
       if (normalizeNeverName(table) === NEVER_PREFERENCE_TABLE) {
         const reaching = reachingDefinitions(site.receiver, ctx);
         preferenceSites.push({ ...site, ops, ...(reaching ? { reaching } : {}), ...(shadowed ? { shadowed } : {}) });
@@ -1005,9 +1087,10 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
 
   /**
    * A property write (`setProperty(name, …)`, `GlideProperties.set(name, …)`): each string the
-   * name may be. A name the analyzer cannot resolve stays WRITE-PROPERTY (FIX-048).
+   * name may be. With `judged`, a name that is none of the listed ones is judged after the walk: the
+   * write is refused unless the name cannot be a listed one (FIX-048).
    */
-  const propertyWrite = (ctx: WalkContext, site: Site, first: FirstName): void => {
+  const propertyWrite = (ctx: WalkContext, site: Site, first: FirstName, judged: boolean): void => {
     const names =
       "text" in first
         ? first.text === undefined
@@ -1016,10 +1099,15 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
         : first.node && first.node.type !== "SpreadElement"
           ? ctx.values.valueOf(first.node).flatMap((v) => (v.kind === "Str" ? [v.value] : []))
           : [];
+    let listed = false;
     for (const name of names) {
       const hit = neverPropertyHit(name);
-      if (hit) report(ctx, hit.row.rule, neverPropertyMessage(site.what, hit), site.position);
+      if (!hit) continue;
+      listed = true;
+      report(ctx, hit.row.rule, neverPropertyMessage(site.what, hit), site.position);
     }
+    if (!judged || listed || ("text" in first && first.text !== undefined)) return;
+    nameSites.push({ ...site, unseen: "name", name: "node" in first && first.node?.type !== "SpreadElement" ? (first.node ?? undefined) : undefined });
   };
 
   /** The strings a value always is, or undefined when it may be anything else. */
@@ -1700,6 +1788,12 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
       return bindingNamed(binding, ctx, 0);
     }));
 
+  /** True when a method matched by its name alone is a map's own (`new Map().set(k, v)`). */
+  const isMapMethod = (match: EffectMatch): boolean => match.via === "bare" && (match.receiver === "Map" || match.receiver === "WeakMap");
+
+  /** True when `set` of a value the analyzer cannot type may be GlideProperties.set: the script names that class (FIX-063). */
+  const namesProperties = (ctx: WalkContext): boolean => namesClass(ctx, "GlideProperties");
+
   /** The keys a GlideQuery write sets: an object literal's; anything else names its fields at run time. */
   const objectFields = (arg: AnyNode | undefined, ctx: WalkContext): void => {
     if (!arg) return;
@@ -1725,6 +1819,9 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     site: Site,
     first: FirstName,
     records: ReadonlyArray<AnyNode | null | undefined>,
+    /** The call of the method by its name, on the record it names. */
+    call?: { readonly record: AnyNode | undefined; readonly args: readonly AnyNode[] },
+    judged = true,
   ): void => {
     // The method of a value that may be another one is any method of its name too (FIX-108).
     const names = new Set(matches.flatMap(({ entry, via, other }) => (other && via === "class" && entry.kind === "method" ? [entry.method] : [])));
@@ -1734,8 +1831,9 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
       if (entry.kind !== "method") continue;
       // `set(<a listed property>, …)` on a value the analyzer cannot type may be GlideProperties.set, in any script (FIX-063).
       if (match.via === "bare" && UNTYPED_PROPERTY_METHODS.has(entry.method))
-        propertyWrite(ctx, { ...site, what: `${site.what} (which may be GlideProperties.set)` }, first);
-      if (entry.rule === "WRITE-PROPERTY") propertyWrite(ctx, site, first);
+        propertyWrite(ctx, { ...site, what: `${site.what} (which may be GlideProperties.set)` }, first, false);
+      // A call without arguments names no property.
+      if (entry.rule === "WRITE-PROPERTY") propertyWrite(ctx, site, first, judged && call?.args.length !== 0 && !isMapMethod(match));
       if (entry.rule === "WRITE-PREFERENCE") preferenceWrite(ctx, site, first);
       if (!entry.dml) continue;
       const tables: Array<string | null> = [...match.tables];
@@ -1745,6 +1843,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
         if ("node" in first) objectFields(first.node && first.node.type !== "SpreadElement" ? first.node : undefined, ctx);
         else unnamedField = true;
       }
+      const record = entry.class === "A4S" ? call?.args[0] : call?.record;
       // A GlideQuery write's object may set the preference's name (B-259).
       const namedByObject =
         entry.class === "GlideQuery" &&
@@ -1754,7 +1853,13 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
         notePreferenceObject(first.node, ctx, guesses.includes(match));
       // The wrapper's helpers get the record as their argument.
       const receiver = entry.class === "A4S" && records[0] ? records[0] : site.receiver;
-      recordWrite(ctx, { ...site, ...(receiver ? { receiver } : {}), ...(namedByObject ? { namedByObject: true } : {}) }, neverMethodOps(entry.method), tables);
+      recordWrite(
+        ctx,
+        { ...site, ...(receiver ? { receiver } : {}), ...(namedByObject ? { namedByObject: true } : {}) },
+        neverMethodOps(entry.method),
+        tables,
+        call && record && { record, method: entry.method, args: call.args },
+      );
     }
   };
 
@@ -2582,12 +2687,79 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     return false;
   };
 
+  /**
+   * The platform global an expression names. A name the script does not declare and the platform does
+   * not have is none: the global object's property of that name may hold anything (`this.o = gs; o.…`).
+   */
+  const platformOwner = (object: AnyNode, ctx: WalkContext): string | undefined => {
+    const owner = stripGlobal(globalName(object, ctx.scopes) ?? aliasedGlobalName(object, ctx.scopes) ?? "");
+    return serverGlobal(owner.split(".")[0]!) !== undefined || knownClass(owner) !== undefined ? owner : undefined;
+  };
+
+  /** True when `name`, read inside `with (object)`, may be a property-write method of the object. */
+  const mayHoldProperties = (object: AnyNode, name: string, ctx: WalkContext): boolean => {
+    if (!PROPERTY_METHODS.has(name)) return false;
+    const owner = platformOwner(object, ctx);
+    if (owner !== undefined) return lookupMethod(owner, name).some((entry) => entry.rule === "WRITE-PROPERTY");
+    if (!ctx.values.valueOf(object).some(isUntyped)) return false;
+    return !UNTYPED_PROPERTY_METHODS.has(name) || namesProperties(ctx);
+  };
+
+  /** True when a computed name may be a property-write method of `object` (`gs[c ? 'setProperty' : 'getProperty']`). */
+  const mayPickProperty = (object: AnyNode, name: AnyNode, ctx: WalkContext): boolean =>
+    ctx.values.valueOf(name).some((v) => v.kind === "Str" && mayHoldProperties(object, v.value, ctx));
+
+  /** True for `gs`, `GlideProperties` or an alias of one: a platform object with a property-write method. */
+  const ownsPropertyMethod = (object: AnyNode, ctx: WalkContext): boolean => {
+    return platformOwner(object, ctx) !== undefined && [...PROPERTY_METHODS].some((method) => mayHoldProperties(object, method, ctx));
+  };
+
+  /**
+   * `Reflect.get(gs, 'setProperty')`, and any other call given such an object and a name that may be
+   * its method's, also inside an array, a spread or an object written there: the method goes where
+   * no call by its name shows it. `Reflect.get` counts with a name the analyzer cannot resolve too,
+   * and on a value it cannot type.
+   */
+  const handedByName = (node: CallExpression | NewExpression | TaggedTemplateExpression, ctx: WalkContext): void => {
+    const callee = node.type === "TaggedTemplateExpression" ? node.tag : node.callee;
+    const written = node.type === "TaggedTemplateExpression" ? node.quasi.expressions : node.arguments;
+    const args = writtenParts(written);
+    if (args.length < 2) return;
+    const nameOf = (expr: AnyNode): string => stripGlobal(globalName(expr, ctx.scopes) ?? aliasedGlobalName(expr, ctx.scopes) ?? "");
+    const isGet = REFLECT_GETS.has(nameOf(callee)) || (nameOf(callee) === "Reflect.apply" && nameOf(args[0]!) === "Reflect.get");
+    // What `Reflect.get` itself is given: `.call` and the like take another `this` first. A spread may hold both.
+    const others = nameOf(callee) === "Reflect.get" ? 0 : nameOf(callee) === "Reflect.apply" ? 2 : 1;
+    const given = isGet && !written.slice(0, others).some((arg) => arg.type === "SpreadElement") ? writtenParts(written.slice(others)) : [];
+    // No name of a method: `gs` itself, or a value that is none.
+    const isNoName = (arg: AnyNode): boolean => (arg.type === "Literal" && arg.value === null) || nameOf(arg) === "undefined" || ownsPropertyMethod(arg, ctx);
+    // A name the analyzer cannot resolve, or one that a bound `Reflect.get` gets later.
+    const isUnread = isGet && (given.length < 2 || given.some((arg) => ctx.values.stringOf(arg) === undefined && !isNoName(arg)));
+    // One expression for each name: the list may hold as many as the script is long.
+    const names = new Map<string, AnyNode>();
+    for (const arg of args) {
+      for (const v of ctx.values.valueOf(arg)) if (v.kind === "Str" && PROPERTY_METHODS.has(v.value) && !names.has(v.value)) names.set(v.value, arg);
+    }
+    if (!isUnread && names.size === 0) return;
+    const object = args.find(
+      (arg) =>
+        (isUnread && ownsPropertyMethod(arg, ctx)) ||
+        ((isGet || ownsPropertyMethod(arg, ctx)) && [...names.keys()].some((name) => mayHoldProperties(arg, name, ctx))),
+    );
+    if (!object) return;
+    nameSites.push({
+      position: positionOf(node),
+      what: `${sourceName(callee) || "A call"}(${sourceName(object) || "a value"}, …)`,
+      unseen: "taken",
+      name: undefined,
+    });
+  };
+
   /** A call (or tag) inside `with (record) { … }` of a name the script does not bind: a method of the record. */
   const withCall = (ctx: WalkContext, name: string, site: Site, first: FirstName, args?: readonly AnyNode[]): void => {
     for (const object of withObjects) {
       const values = ctx.values.valueOf(object);
       if (Object.hasOwn(METHOD_OPS, name)) recordWrite(ctx, { ...site, receiver: object }, METHOD_OPS[name]!, recordTables(values));
-      if (name === "setProperty" && (globalName(object, ctx.scopes) === "gs" || values.some(isUntyped))) propertyWrite(ctx, site, first);
+      if (mayHoldProperties(object, name, ctx)) propertyWrite(ctx, site, first, true);
       if ((name === "setPreference" || name === "savePreference") && values.some((v) => isUserValue(v) || isUntyped(v))) {
         preferenceWrite(ctx, site, first);
       }
@@ -2634,7 +2806,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
           if (property.type === "RestElement") continue;
           const value = property.value.type === "AssignmentPattern" ? property.value.left : property.value;
           if (!own.has(value)) stack.push(value);
-          else if (property.computed) keys.push(ctx.values.stringOf(property.key));
+          else if (property.computed) for (const v of ctx.values.valueOf(property.key)) keys.push(v.kind === "Str" ? v.value : undefined);
           else if (property.key.type === "Identifier") keys.push(property.key.name);
           else if (property.key.type === "Literal") keys.push(String(property.key.value));
         }
@@ -2654,7 +2826,12 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
    */
   const destructuredCall = (ctx: WalkContext, callee: AnyNode, site: Site, first: FirstName): void => {
     const binding = callee.type === "Identifier" ? ctx.scopes.resolve(callee) : undefined;
-    if (binding && destructuredKeys(binding, ctx).some((key) => key === undefined || PROPERTY_METHODS.has(key))) propertyWrite(ctx, site, first);
+    const keys = binding ? destructuredKeys(binding, ctx) : [];
+    if (!keys.some((key) => key === undefined || PROPERTY_METHODS.has(key))) return;
+    // A name the analyzer cannot tell counts where the method surely writes a property: any other
+    // method may have been taken under a key it cannot resolve, and `set` is a Map's too.
+    const judged = keys.some((key) => key !== undefined && PROPERTY_METHODS.has(key) && (!UNTYPED_PROPERTY_METHODS.has(key) || namesProperties(ctx)));
+    propertyWrite(ctx, site, first, judged);
   };
 
   /**
@@ -2790,11 +2967,32 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     return position ? { root: current, position } : undefined;
   };
 
+  /** What a string that names `sys_properties` creates there, and whether the record is read in place. */
+  const mentionOf = (node: AnyNode, ctx: WalkContext): TableMention => {
+    const { ancestors } = ctx;
+    let i = ancestors.length - 1;
+    const creation = ancestors[i];
+    if ((creation?.type !== "NewExpression" && creation?.type !== "CallExpression") || creation.arguments[0] !== node) return { read: false };
+    const count = creation.type === "CallExpression" && ctx.values.implicitAggregate(creation) !== undefined;
+    if (count || !ctx.values.valueOf(creation).every((v) => v.kind === "GQ")) return { creation, read: count };
+    // `new GlideQuery('sys_properties').where(…).select(…)`: what a read gives, and all it is then asked for, is no query.
+    for (; i >= 2; i -= 2) {
+      const [member, call] = [ancestors[i - 1]!, ancestors[i - 2]!];
+      if (member.type !== "MemberExpression" || member.object !== ancestors[i] || call.type !== "CallExpression" || call.callee !== member) break;
+      const step = staticPropertyName(member);
+      if (step === undefined || isWriteMethodName(step)) break;
+      if (QUERY_READS.has(step)) return { creation, read: true };
+    }
+    return { creation, read: false };
+  };
+
   /** A string of the script: counted for the table check unless its position names no table. */
   const noteString = (node: AnyNode, ctx: WalkContext): void => {
     const at = positionOfString(node, ctx);
-    if (!at) tableStrings.push(node);
-    else if (at.position === "query") queryRoots.add(at.root);
+    if (!at) {
+      tableStrings.push(node);
+      if (node.type === "Literal" && normalizeNeverName(String(node.value)) === "sys_properties") tableMentions.set(node, mentionOf(node, ctx));
+    } else if (at.position === "query") queryRoots.add(at.root);
   };
 
   /**
@@ -2858,10 +3056,12 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     for (const argument of node.arguments) if (argument !== base) noteEscape(argument, ctx);
     noteArgumentPositions(node, ctx);
     detachedRuns(node, ctx);
+    handedByName(node, ctx);
     if (isTableHelper(node, ctx)) noteTableArgument(node.arguments[0]);
     const callee = unwrap(node.callee);
     const first: FirstName = { node: node.arguments[0] };
     if (callee.type === "Identifier") {
+      callees.add(callee);
       destructuredCall(ctx, callee, { position: positionOf(callee), what: `${callee.name}() (taken by destructuring)` }, first);
       if (withObjects.length > 0 && unbound(callee, ctx))
         withCall(ctx, callee.name, { position: positionOf(callee), what: `${callee.name}() inside with` }, first, node.arguments);
@@ -2877,6 +3077,9 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     if (name === undefined) {
       // `gr[m]()`: a method the analyzer cannot name, of a record typed to a listed table.
       recordWrite(ctx, site, opsOfNames(ctx.values.valueOf(callee.property)), typedTables(ctx.values.valueOf(callee.object)));
+      if (mayPickProperty(callee.object, callee.property, ctx)) propertyWrite(ctx, site, first, node.arguments.length > 0);
+      // A method the analyzer cannot name at all: a name it sees to be listed counts (`gs[level](text)` is an idiom).
+      else if (ownsPropertyMethod(callee.object, ctx)) propertyWrite(ctx, site, first, false);
       dynamicUserCall(ctx, callee.object, callee.property, site, first);
       return;
     }
@@ -2884,7 +3087,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
       thisCall(ctx, node, callee, site);
       thisCallOnClass(ctx, node, callee, site);
     }
-    if (name === "set" && isGlideProperties(callee.object, ctx)) propertyWrite(ctx, site, first);
+    if (name === "set" && isGlideProperties(callee.object, ctx)) propertyWrite(ctx, site, first, node.arguments.length > 0);
     if (FIELD_SETTERS.has(name) || QUERY_SETTERS.has(name)) fieldSetterCall(ctx, callee, name, first, node.arguments.length);
     preferenceCall(node, callee, name, ctx);
     if (!isWriteMethodName(name)) return;
@@ -2892,7 +3095,10 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     if (matches.length === 0) return;
     const owner = globalName(callee.object, ctx.scopes) ?? aliasedGlobalName(callee.object, ctx.scopes);
     const receiver = owner === "A4S" ? owner : matches[0]!.receiver;
-    writeMatches(ctx, matches, { ...site, what: receiver ? `${receiver}.${name}()` : `${name}()` }, first, [node.arguments[0]]);
+    writeMatches(ctx, matches, { ...site, what: receiver ? `${receiver}.${name}()` : `${name}()` }, first, [node.arguments[0]], {
+      record: owner === "A4S" ? node.arguments[0] : callee.object,
+      args: node.arguments,
+    });
   };
 
   /** `gr.deleteMultiple```: a tag is called with the template's parts, so it counts as a call of the method. */
@@ -2900,9 +3106,11 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     detachedRuns(node, ctx);
     if (isTableHelper(node, ctx)) noteTableArgument(node.quasi);
     if (node.quasi.expressions.length > 0) tags.push(node);
+    handedByName(node, ctx);
     const tag = unwrap(node.tag);
     const first: FirstName = { text: templateText(node) };
     if (tag.type === "Identifier") {
+      callees.add(tag);
       const site = { position: positionOf(tag), what: `${tag.name}\`…\`` };
       destructuredCall(ctx, tag, site, first);
       if (withObjects.length > 0 && unbound(tag, ctx)) withCall(ctx, tag.name, site, first);
@@ -2918,9 +3126,10 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     if (name === undefined) {
       recordWrite(ctx, site, opsOfNames(ctx.values.valueOf(tag.property)), typedTables(ctx.values.valueOf(tag.object)));
       dynamicUserCall(ctx, tag.object, tag.property, site, first);
+      if (mayPickProperty(tag.object, tag.property, ctx)) propertyWrite(ctx, site, first, true);
       return;
     }
-    if (name === "set" && isGlideProperties(tag.object, ctx)) propertyWrite(ctx, site, first);
+    if (name === "set" && isGlideProperties(tag.object, ctx)) propertyWrite(ctx, site, first, true);
     if (FIELD_SETTERS.has(name) || QUERY_SETTERS.has(name)) fieldSetterCall(ctx, tag, name, first, 1);
     if (!isWriteMethodName(name)) return;
     writeMatches(ctx, memberEffects(tag, undefined, ctx), site, first, node.quasi.expressions);
@@ -2945,6 +3154,10 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     if ((parent?.type === "CallExpression" || parent?.type === "NewExpression") && parent.callee === node) return;
     if (parent?.type === "TaggedTemplateExpression" && parent.tag === node) return;
     const name = memberName(node, ctx);
+    if (name === undefined && !isAssignTarget(node, ctx) && mayPickProperty(node.object, node.property, ctx)) {
+      const what = `${sourceName(node.object) || "a value"}[…] (taken without a call)`;
+      nameSites.push({ position: positionOf(node.property), what, unseen: "taken", name: undefined });
+    }
     if (name !== undefined && !isWriteMethodName(name)) return;
     const flow = takenFlow(node, ctx);
     // A method by a name the analyzer cannot read counts where its value flows on (review round 1),
@@ -2966,11 +3179,28 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     // `var f = u[m]`: a GlideUser's method the analyzer cannot name, taken without a call (review round 1).
     if (name === undefined) return dynamicUserCall(ctx, node.object, node.property, site, { node: args[0] ?? undefined });
     const matches = memberEffects(node, undefined, ctx).filter((match) => flow !== "escaped" || match.via === "class");
-    writeMatches(ctx, matches, site, { node: args[0] }, [args[0]]);
+    // A name the analyzer cannot tell is judged at each call it reads (`detachedRuns`), and here
+    // when the method goes where it reads none.
+    writeMatches(ctx, matches, site, { node: args[0] }, [args[0]], undefined, false);
+    const property = matches.filter((match) => match.entry.rule === "WRITE-PROPERTY");
+    const typed = property.some((match) => match.via === "class");
+    if (property.length > 0 && takenMethod(node, typed, ctx)) nameSites.push({ ...site, unseen: "taken", name: undefined });
   };
 
   /** `var { deleteMultiple: d } = gr;`: a write method of the record, taken by destructuring; also a method of the update set's calls (B-259). */
   const destructured = (node: ObjectPattern, ctx: WalkContext): void => {
+    // A property-write method: judged at each call of its variable, and where that is used otherwise.
+    for (const property of node.properties) {
+      if (property.type !== "Property") continue;
+      const keys = property.computed ? ctx.values.valueOf(property.key).map((v) => (v.kind === "Str" ? v.value : undefined)) : [propertyKey(property, ctx)];
+      const method = keys.find((key) => key !== undefined && PROPERTY_METHODS.has(key) && (!UNTYPED_PROPERTY_METHODS.has(key) || namesProperties(ctx)));
+      if (method === undefined) continue;
+      const target = property.value.type === "AssignmentPattern" ? property.value.left : property.value;
+      const site = { position: positionOf(property), what: `${method} (destructured)` };
+      const binding = target.type === "Identifier" ? ctx.scopes.resolve(target) : undefined;
+      if (binding) takenInto.set(binding, method);
+      else if (target.type === "MemberExpression") nameSites.push({ ...site, unseen: "taken", name: undefined });
+    }
     // A key destructured from a value that may be a namespace or the global object, also in a
     // nested pattern, holds that namespace's member: on any use (review round 3).
     if (patternSourceLike(node, ctx)) {
@@ -3116,8 +3346,10 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
    * it a value or a branch its one known value. A default (`function (t = 's')`,
    * `var { t = 's' } = o`) is a value too.
    * Each expression and each binding is read once, with no recursion.
+   * With `property` the arguments are names of properties (FIX-048): there a number or a boolean
+   * joined to the name is read too (`'x_acme.' + 1`).
    */
-  const spelledArguments = (ctx: FinishContext): SpelledName[] => {
+  const spelledArguments = (args: readonly AnyNode[], ctx: FinishContext, property = false): SpelledName[] => {
     const defaultsOf = new Map<Binding, AnyNode[]>();
     for (const { left, right } of defaults) {
       const binding = left.type === "Identifier" ? ctx.scopes.resolve(left) : undefined;
@@ -3181,6 +3413,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
       if (known) return known;
       switch (node.type) {
         case "Literal":
+          if (property && (typeof node.value === "number" || typeof node.value === "boolean")) return textName(String(node.value));
           return typeof node.value === "string" ? textName(node.value) : UNKNOWN_NAME;
         case "Identifier":
           return variable(key as Binding);
@@ -3222,9 +3455,75 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
           return UNKNOWN_NAME;
       }
     };
-    const names = tableArgs.map(nameOf);
+    const names = args.map(nameOf);
     while (todo.length > 0) todo.pop()!();
     return names;
+  };
+
+  /**
+   * Judges the writes whose property the walk did not see to be listed (FIX-048): a name is fine when
+   * it is known and not a listed one, or when its known parts rule out every listed one. A
+   * `sys_properties` record's row is fine when property-rows.ts ties it to such names.
+   */
+  const judgeNames = (ctx: FinishContext, rows: PropertyRows, rowSites: readonly RowSite[]): void => {
+    for (const [binding, method] of takenInto) {
+      const written = new Set<AnyNode>([...binding.declarations, ...binding.definitions.map((d) => d.target)]);
+      const other = binding.references.find((reference) => !written.has(reference) && !callees.has(reference));
+      if (other) nameSites.push({ position: positionOf(other), what: `${binding.name} (${method}, taken by destructuring)`, unseen: "taken", name: undefined });
+    }
+    for (const { call, ...site } of rowSites) {
+      const names = call && rows.namesOf(call.record, call.method, call.args);
+      if (!names) nameSites.push({ ...site, unseen: "row", name: undefined });
+      else for (const name of names) nameSites.push({ ...site, unseen: "row", name });
+    }
+    const refuse = (site: NameSite, message: string, rule: string): void => {
+      const fix = site.unseen === "row" || site.unseen === "table" ? PROPERTY_ROW_FIX : PROPERTY_NAME_FIX;
+      report(ctx, rule, message, site.position, "medium", undefined, fix);
+    };
+    // Names the analyzer reads whole first; the others by their known parts, all in one test.
+    const open: NameSite[] = [];
+    const args: AnyNode[] = [];
+    for (const site of nameSites) {
+      const known = site.name && rows.stringsOf(site.name);
+      if (!known) {
+        open.push(site);
+        if (site.name) args.push(site.name);
+        continue;
+      }
+      const hit = known.map((text) => neverPropertyHit(text)).find((found) => found !== undefined);
+      if (hit) refuse(site, neverMentionMessage(site.what, hit), hit.row.rule);
+    }
+    if (open.length === 0) return;
+    const spelled = new Map(spelledArguments(args, ctx, true).map((name, i) => [args[i]!, name]));
+    const mayBe = propertyNameTest(open.map(({ name }) => (name && !rows.mayChange(name) ? spelled.get(name)! : UNKNOWN_NAME)));
+    const answers = new Map<string, readonly boolean[]>();
+    open.forEach((site, i) => {
+      const hit = neverPropertyMayHit((pattern) => {
+        const answer = answers.get(pattern) ?? mayBe(pattern);
+        answers.set(pattern, answer);
+        return answer[i]!;
+      });
+      if (hit) refuse(site, neverUnseenPropertyMessage(site.what, site.unseen, hit), hit.row.rule);
+    });
+  };
+
+  /**
+   * True when something but a record this script keeps to itself names `sys_properties`, so that a
+   * write whose table the analyzer cannot resolve may be on it (FIX-048): a record handed to other
+   * code, a list of tables, a partial name, a `--file`. A script that only reads the table in place
+   * names it nowhere else.
+   */
+  const handsOnProperties = (ctx: FinishContext, rows: PropertyRows): boolean => {
+    const isKept = (node: AnyNode): boolean => {
+      const mention = tableMentions.get(node);
+      return mention !== undefined && (mention.read || (mention.creation !== undefined && rows.isKept(mention.creation)));
+    };
+    const loose = tableNames(
+      ctx,
+      tableStrings.filter((node) => !isKept(node)),
+      tableArgs.filter((node) => !isKept(node)),
+    );
+    return loose.sysProperties !== undefined;
   };
 
   /**
@@ -3237,9 +3536,11 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
    */
   const tableNames = (
     ctx: FinishContext,
+    stringNodes: readonly AnyNode[] = tableStrings,
+    argumentNodes: readonly AnyNode[] = tableArgs,
   ): { named: Array<{ hit: NeverHit<NeverTableMatcher>; from: NameSource }>; sysProperties?: NameSource; userPreferences: boolean } => {
-    const texts = tableStrings.flatMap((node) => runsOf(partsOf(node, ctx)));
-    const maySpell = spelledNameTest(spelledArguments(ctx));
+    const texts = stringNodes.flatMap((node) => runsOf(partsOf(node, ctx)));
+    const maySpell = spelledNameTest(spelledArguments(argumentNodes, ctx));
     for (const root of queryRoots) {
       for (const query of runsOf(partsOf(root, ctx))) {
         for (const group of parseEncodedQuery(query).groups) for (const term of group.terms) if (term.value !== undefined) texts.push(term.value);
@@ -3282,11 +3583,21 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
         if (node.arguments.length > 0) calls.push(node);
         for (const argument of node.arguments) noteEscape(argument, ctx);
         noteArgumentPositions(node, ctx);
+        handedByName(node, ctx);
         if (mayCreateRecord(unwrap(node.callee), ctx)) noteTableArgument(node.arguments[0]);
       },
       TaggedTemplateExpression: visitTagged,
       Identifier(node, ctx) {
-        if (withObjects.length > 0) withNames.push(node);
+        if (withObjects.length > 0) {
+          withNames.push(node);
+          // `with (gs) { var f = setProperty; }`: taken by its bare name.
+          const called =
+            (ctx.parent?.type === "CallExpression" && ctx.key === "callee") || (ctx.parent?.type === "TaggedTemplateExpression" && ctx.key === "tag");
+          if (PROPERTY_METHODS.has(node.name) && !called && isVariableName(ctx.parent, ctx.key) && unbound(node, ctx)) {
+            if (withObjects.some((object) => mayHoldProperties(object, node.name, ctx)))
+              nameSites.push({ position: positionOf(node), what: `${node.name} inside with (taken without a call)`, unseen: "taken", name: undefined });
+          }
+        }
         identifiers.add(node.name.toLowerCase());
         visitGlobal(node, ctx);
         classWordReference(node, ctx);
@@ -3400,9 +3711,11 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
       // A write to a table the analyzer cannot resolve (fail closed): the rows of the listed tables
       // the script's strings name, out of the positions that name no table, or a `--file` names; in
       // a script that also names sys_properties, the rows of the listed properties it spells.
+      let mayNameProperties = false;
       const names = unresolvedSites.length > 0 ? tableNames(ctx) : undefined;
       if (names) {
         const { named, sysProperties } = names;
+        mayNameProperties = sysProperties !== undefined && mentions().length === 0;
         for (const site of unresolvedSites) {
           for (const { hit, from } of named) {
             if (!hit.matcher.ops.some((op) => site.ops.includes(op))) continue;
@@ -3493,6 +3806,16 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
           for (const hit of neverPreferenceRunTimeHits())
             report(ctx, hit.row.rule, neverPreferenceRunTimeMessage(what, hit, why), site.position, "medium", table);
         }
+      }
+      // Property writes the analyzer cannot tell from a listed one (FIX-048). A script that spells a
+      // listed property had each of its record writes refused above.
+      const rowSites = propertySites.length > 0 && mentions().length === 0 ? propertySites : [];
+      const mayWriteProperties = mayNameProperties ? unresolvedSites : [];
+      if (nameSites.length + takenInto.size + rowSites.length + mayWriteProperties.length > 0) {
+        const rows = propertyRows(ctx.program, ctx.scopes, { raw: options.raw });
+        if (mayWriteProperties.length > 0 && handsOnProperties(ctx, rows))
+          for (const { position, what } of mayWriteProperties) nameSites.push({ position, what, unseen: "table", name: undefined });
+        judgeNames(ctx, rows, rowSites);
       }
       if (fieldSites.length > 0 && !unnamedField) {
         unnamedField = calls.some((call) => handedOver(call, ctx)) || escapes.some((node) => holdsFieldRecord(node, ctx));

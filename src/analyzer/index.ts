@@ -62,7 +62,7 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
             esRule({ es, source, global: options.scope === "global" }),
             writeRule({ rollback: options.rollback, ...hooks }),
             dangerousRule(hooks.hasScriptField ? { hasScriptField: hooks.hasScriptField } : {}),
-            neverRule({ files: options.files }),
+            neverRule({ files: options.files, raw: options.raw }),
             ...unresolvedTableRules({ raw: options.raw, frame: options.frame }),
             queryScriptRule(),
             dataRule(),

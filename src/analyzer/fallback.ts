@@ -41,6 +41,12 @@
 // cannot tell. A computed call or a function run with another `this`, in a script whose text names
 // a class of the call matchers, counts as every method of that class.
 //
+// A property write the scan cannot tell from a listed one is refused as well (FIX-048). The scan
+// follows no variable to its value there: a name counts as known only when it is a literal, or
+// literals joined by `+`, written in the call. Any other first argument, the method put anywhere
+// but in a call, a write of a `sys_properties` record, and a record write the scan cannot tie to a
+// table in a script that names `sys_properties`, may be a listed property's.
+//
 // WRITE-UNRESOLVED-TABLE (B-036) counts a record write whose record the scan cannot tie to tables
 // it spells: the record is created there, or held in a variable whose every assignment creates one
 // (`new GlideRecord('x_acme_t')`, `A4S.table(…)`, GlideQuery). A variable, of a record or of a
@@ -82,7 +88,7 @@ import {
   type NeverOp,
   type NeverMatcher,
 } from "../never/index.js";
-import { HEAVY_RULE, type PolicyFinding, type RuleDef } from "./policy/prerun.js";
+import { HEAVY_RULE, POLICY_PROPERTY_RULE, type PolicyFinding, type RuleDef } from "./policy/prerun.js";
 import { hugeTableTextFinding } from "./rules/perf.js";
 import {
   computedMemberFinding,
@@ -103,6 +109,8 @@ import {
   isNamespaceName,
   BUILTIN_METHODS,
   CLASS_ARGUMENT_CALLEES,
+  PROPERTY_NAME_FIX,
+  PROPERTY_ROW_FIX,
   neverGlobalOps,
   neverMentionEffect,
   neverMethodOps,
@@ -111,7 +119,9 @@ import {
   neverPreferenceRunTimeEffect,
   neverPropertyEffect,
   neverTableEffect,
+  neverUnseenPropertyEffect,
   type NameSource,
+  type UnseenName,
 } from "./rules/never.js";
 import { QUERY_METHODS, QUERY_SCRIPT_RULE, QUERY_SCRIPT_WHY, reachesDefiner, RECORD_GETTERS, shownScript } from "./rules/query-script.js";
 import { UNRESOLVED_TABLE_RULE, unresolvedTableEffect } from "./rules/unresolved-table.js";
@@ -522,6 +532,7 @@ interface Hit {
   effects: string[];
   /** The table the finding is about, when the scan knows it (B-259). */
   table?: string;
+  fix?: string;
 }
 
 /** The safety findings of an unparseable script, in source order. */
@@ -847,13 +858,28 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
 
   /** Writes of `sys_properties`, for the never list's property rows (B-019). */
   const propertyWrites: Array<{ offset: number; what: string }> = [];
+  /** Writes that may be of a listed property: reported unless their line names one already. */
+  const unseenWrites: Array<{ offset: number; what: string; unseen: UnseenName }> = [];
+  /** Record writes the scan cannot tie to a table. */
+  const untiedWrites: Array<{ offset: number; what: string }> = [];
   /** Every write the scan saw, for the never list's check of a script only the scan judges: `ops` absent for a property write. */
   const writes: Array<{ offset: number; what: string; ops?: readonly NeverOp[] }> = [];
 
-  /** A property write: each name the scan can spell for it, against the property rows. */
-  function propertyWrite(offset: number, what: string, paren: number | undefined): void {
+  /**
+   * A property write: each name the scan can spell for it, against the property rows. The scan knows
+   * neither scopes nor the order a script runs in, so only a name that stands there as a literal, or
+   * as literals joined by `+`, is known not to be a listed one (FIX-048).
+   */
+  function propertyWrite(offset: number, what: string, paren: number | undefined, judged = true): void {
     writes.push({ offset, what });
     propertyName(offset, what, paren);
+    if (!judged) return;
+    if (paren === undefined || literalsAt(skip(paren + 1)) === undefined) unseenProperty(offset, what, "name");
+  }
+
+  /** A write that may be one of a listed property, for all the scan can tell (FIX-048). */
+  function unseenProperty(offset: number, what: string, unseen: UnseenName): void {
+    unseenWrites.push({ offset, what, unseen });
   }
 
   /** Each name the scan can spell for a property write's first argument, against the property rows. */
@@ -892,7 +918,10 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     for (const op of ops) {
       for (const h of neverTableHits(table, op)) hit(offset, h.row.rule, what, neverTableEffect(ops, table, h.row.rule, h.matcher.fields !== undefined), table);
     }
-    if (normalizeNeverName(table) === "sys_properties") propertyWrites.push({ offset, what });
+    if (normalizeNeverName(table) === "sys_properties") {
+      propertyWrites.push({ offset, what });
+      unseenProperty(offset, what, "row");
+    }
     // A user preference record (B-259): the scan cannot tell which preference it names.
     if (normalizeNeverName(table) === NEVER_PREFERENCE_TABLE)
       preferenceRunTime(offset, what, "(a sys_user_preference record) whose name the scan cannot tell", table);
@@ -2164,12 +2193,19 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     return name !== undefined && isWhole(at + name.length) ? variableRecord(decodeEscapes(name))?.tables : undefined;
   }
 
+  /** A write of a record of `sys_properties`: the scan cannot tell which row it is (FIX-048). */
+  function rowWrite(offset: number, what: string, tables: readonly string[] | undefined): void {
+    if (tables?.some((table) => normalizeNeverName(table) === "sys_properties")) unseenProperty(offset, what, "row");
+  }
+
   /** A record write on `tables`: the rules of each, or WRITE-UNRESOLVED-TABLE when the scan cannot tie the record. */
   function tableWrite(offset: number, what: string, ops: readonly NeverOp[], tables: readonly string[] | undefined): void {
     if (!tables) {
       hit(offset, UNRESOLVED_TABLE_RULE, what, unresolvedTableEffect(ops));
+      untiedWrites.push({ offset, what });
       return;
     }
+    rowWrite(offset, what, tables);
     // The never list's rows come from the text's names (below), whatever the write is tied to.
     for (const table of tables) {
       for (const t of tableEffects(table)) for (const rule of t.rules) hit(offset, rule, `${what} on ${table}`, t.effect);
@@ -2188,7 +2224,8 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       for (const entry of entries) {
         if (!holds(entry.when, paren)) continue;
         if (entry.rule) hit(offset, entry.rule, `${method}()`, entry.effect);
-        if (entry.rule === "WRITE-PROPERTY") propertyWrite(offset, `${method}()`, paren);
+        // `new Map().set(k, v)` sets no property.
+        if (entry.rule === "WRITE-PROPERTY") propertyWrite(offset, `${method}()`, paren, r.name !== "Map" && r.name !== "WeakMap");
         if (entry.rule === "WRITE-PREFERENCE") preferenceWrite(offset, `${method}()`, paren);
         if (entry.dml) {
           writes.push({ offset, what: `${method}()`, ops: neverMethodOps(entry.method) });
@@ -2382,9 +2419,13 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       if (name === "call" || name === "apply" || name === "bind") {
         writes.push({ offset: start, what: `${name}()`, ops: NEVER_OPS });
         anyMethodCalls.push(start);
+        rowWrite(start, `${name}()`, argumentTables(call.paren));
       }
       continue;
     }
+    // `set` by its bare name inside `with (GlideProperties)`.
+    const inWith = hasWith && untypedPropertyMethods.has(name) && namesClass("GlideProperties");
+    if (inWith && callAfter(start + raw.length)) propertyWrite(start, `${name}()`, callAfter(start + raw.length)!.paren);
     if (name === "setProperty") {
       const call = callAfter(start + raw.length);
       if (call) propertyWrite(start, `${name}()`, call.paren);
@@ -2443,6 +2484,16 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     // A chain longer than the scan reads: a member past its reach counts as a namespace's (review round 6).
     const past = capped ? classWordPastCap({ names, ends }) : undefined;
     if (past) pastCapHit(start, past.what, past.key, past.namespace);
+    // `Reflect.get(gs, name)`: a method of the object, under any name.
+    const reflect = names[0] === "global" ? 1 : 0;
+    if (names[reflect] === "Reflect" && names[reflect + 1] === "get") {
+      const open = skip(ends[reflect + 1]!);
+      const owner = m[open] === "(" ? wordAt(skip(open + 1)) : undefined;
+      // Of another value, which may be one of these under another name, only a method the scan can name is no property write.
+      const comma = owner === undefined ? -1 : skip(skip(open + 1) + owner.length);
+      const isNamed = m[comma] === "," && literalArg(skip(comma + 1)) !== undefined;
+      if (!isNamed || owner === "gs" || owner === "GlideProperties" || owner === "global") takenProperty(start, "Reflect.get()");
+    }
     for (let len = 1; len <= names.length; len++) {
       const full = stripGlobal(names.slice(0, len).join("."));
       for (const entry of CATALOGUE.globals) {
@@ -2514,11 +2565,32 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     // On a value created as a record whose table the scan cannot spell, it may be a write (B-036).
     const open = brackets.get(close) ?? 0;
     const isRecord = receiversOf(receiverBefore(open)).some((r) => r.name !== undefined && WRITABLE_CLASSES.has(r.name));
-    if (isRecord && !receiverTables(open)) tableWrite(close, "A computed call", NEVER_OPS, undefined);
+    const tables = isRecord ? receiverTables(open) : undefined;
+    if (isRecord && !tables) tableWrite(close, "A computed call", NEVER_OPS, undefined);
+    rowWrite(close, "A computed call", tables);
   }
   /** Members by a computed name the scan cannot spell, where it stands (B-259 review round 8). */
   const unspelledMembers: number[] = [];
   computedNames();
+  // `Reflect.get(gs, 'setProperty')` and a method's name kept in a variable: the name alone counts.
+  for (const s of strings) {
+    if (!isPropertyMethod(s.value)) continue;
+    const [open, close] = [back(s.start - 1), skip(s.end)];
+    const isMember = m[open] === "[" && m[close] === "]" && memberBracket(back(open - 1));
+    // `gs['setProperty'](…)` is judged as the call it is.
+    if (!isMember || !(callAfter(close + 1) || assigned(close + 1))) takenProperty(s.start, s.value);
+  }
+
+  /** True for the name of a property-write method, where this script may have one. */
+  function isPropertyMethod(name: string): boolean {
+    return name === "setProperty" || (untypedPropertyMethods.has(name) && namesClass("GlideProperties"));
+  }
+
+  /** A property-write method the scan does not follow to the name it is given (FIX-048). */
+  function takenProperty(offset: number, what: string): void {
+    writes.push({ offset, what });
+    unseenProperty(offset, what, "taken");
+  }
 
   /**
    * A member read by a computed name other than one string literal (FIX-041): `x[k]`, `x?.[k]`, and
@@ -2555,13 +2627,14 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
         if (names !== undefined) for (const name of new Set(names)) callReference(key, name, receiver);
         else if (read && !dataRead(close + 1)) unspelledMembers.push(key);
       }
-      if (options.raw) continue;
       if (names === undefined) {
-        if (read) internal(key, (where, snippet) => computedMemberFinding(where, snippet, "scanned"));
+        if (read && !options.raw) internal(key, (where, snippet) => computedMemberFinding(where, snippet, "scanned"));
         continue;
       }
+      const method = read ? names.find(isPropertyMethod) : undefined;
+      if (method !== undefined) takenProperty(key, method);
       const name = names.find((n) => SCOPE_MEMBERS.has(n) && (n !== "caller" || read));
-      if (name !== undefined) internal(key, (where, snippet) => scopeMemberFinding(name, where, snippet));
+      if (name !== undefined && !options.raw) internal(key, (where, snippet) => scopeMemberFinding(name, where, snippet));
     }
   }
 
@@ -2651,15 +2724,11 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     const spelledTables = tableArgs
       .flatMap((at) => spellExpression(at, 0).spellings)
       .filter((sp) => sp.every((part) => part !== null && TABLE_NAME_PART.test(part)));
-    const named = neverNamesIn([
-      m,
-      ...strings.map((s) => s.value),
-      ...templates.flatMap((t) => t.quasis),
-      ...joinedStrings(),
-      ...spelledTables.map((sp) => sp.join("")),
-    ]);
+    const texts = [m, ...strings.map((s) => s.value), ...templates.flatMap((t) => t.quasis), ...joinedStrings(), ...spelledTables.map((sp) => sp.join(""))];
+    const named = neverNamesIn(texts);
     const sources = new Map<NeverMatcher, NameSource>();
-    for (const h of neverSpelledTableHits(spelledNameTest(scannedNames(masked, tableArgs)))) {
+    const maySpell = spelledNameTest(scannedNames(masked, tableArgs));
+    for (const h of neverSpelledTableHits(maySpell)) {
       if (named.tables.some((known) => known.matcher === h.matcher)) continue;
       named.tables.push(h);
       sources.set(h.matcher, "argument");
@@ -2708,6 +2777,24 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
           );
         }
       }
+    }
+    // A property write the scan cannot tell from one of `ai4snow.policy` (FIX-048): a name that is no
+    // literal, the method taken without a call it reads, a row of `sys_properties`, and in a script
+    // that names that table a record write it ties to none.
+    const called = new Set(writes.filter((write) => write.what.endsWith("()")).map((write) => write.offset));
+    for (const { offset, what } of writes) {
+      const isTaken = what === "setProperty" || (untypedPropertyMethods.has(what) && namesClass("GlideProperties"));
+      if (isTaken && !called.has(offset)) unseenProperty(offset, what, "taken");
+    }
+    const namesProperties = (text: string): boolean => /(?<![a-z0-9_])sys_properties(?![a-z0-9_])/i.test(text);
+    if (untiedWrites.length > 0 && ([...texts, ...Object.values(options.files ?? {})].some(namesProperties) || maySpell("sys_properties")))
+      for (const { offset, what } of untiedWrites) unseenProperty(offset, what, "table");
+    const listed = new Set([...hits.values()].filter((h) => NEVER_RULES.has(h.rule)).map((h) => source.positionAt(h.offset).line));
+    for (const { offset, what, unseen } of unseenWrites) {
+      if (listed.has(source.positionAt(offset).line)) continue;
+      coarse(offset, POLICY_PROPERTY_RULE, what, neverUnseenPropertyEffect(unseen));
+      const found = hits.get(`${offset}|${POLICY_PROPERTY_RULE}`);
+      if (found) found.fix = unseen === "row" || unseen === "table" ? PROPERTY_ROW_FIX : PROPERTY_NAME_FIX;
     }
   }
 
@@ -2949,6 +3036,7 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
           column,
           snippet: source.snippet(line, column),
           message: `${h.what}: ${h.effects.join("; or ")}. The script does not parse, so a text scan found this; ` + "fix the syntax for an exact check.",
+          ...(h.fix ? { fix: h.fix } : {}),
           confidence: "medium",
           ...(never ? { never: true as const } : {}),
           ...(h.table !== undefined ? { table: h.table } : {}),

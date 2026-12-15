@@ -11424,6 +11424,9 @@ R-xx.
      hashes it prints (`node`, `build`) in the configuration. The guard runs nothing on another
      build or Node binary, and 1.2.0's build hash covers `released-hashes.json` too, which
      1.1.0's left out (B-142's Outcome). The checklist carries the step.
+  10. If B-038 (story-v1: `src/history.ts`, about 257 lines) or B-350 (story-v1: the wrapper's
+      golden test and prelude) lands before the freeze, the full tier must hold on the candidate
+      with them in (Q-019: story-v1 work lands during the cut sprint).
 - **Acceptance criteria:**
   1. `cut` passes on the finished checklist. It fails on each of: a line without an artifact; an
      item not done; a missing file; a failed T21–T27 for either gating agent; a checklist without

@@ -176,6 +176,7 @@ build/prelude/table-guard.js
 build/prelude/types.js
 build/prelude/update-set.js
 build/protocol.js
+build/reason.js
 build/redact.js
 build/rollback-handles.js
 build/rollback-text.js

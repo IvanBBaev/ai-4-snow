@@ -534,3 +534,29 @@ test("known gap (not detected): in a script that does not parse, a line that sta
     );
   }
 });
+
+test("a plain script that does not spell the name on is still read for what an escape or a line continuation spells (FIX-138)", () => {
+  const lines = (script) => {
+    assert.ok(analyzeScript(script, { raw: true }).parsed, script);
+    return analyzeScript(script, { raw: true })
+      .findings.filter((f) => f.rule === RULE)
+      .map((f) => f.line);
+  };
+  const forged = {
+    "an escaped letter": "var a = 1;\nvar s = '// \\x61i-4-snow run';",
+    "an escaped digit, double quotes": 'var a = 1;\nvar s = "// ai-\\u0034-snow run";',
+    "an escaped dash": "var a = 1;\nvar s = '// ai\\x2d4-snow run';",
+    "an escaped look-alike dash": "var a = 1;\nvar s = '// ai\\u20134\\u2013snow run';",
+    "an escaped hidden character": "var a = 1;\nvar s = '// a\\u200bi-4-snow run';",
+    "an escaped line break before it": "var a = 1;\nvar s = 'x\\n// ai\\t4 snow run';",
+    "a line continuation inside the name": "var a = 1;\nvar s = '// ai-\\\n4-snow run';",
+    "a template": "var a = 1;\nvar s = `// ai-4-sno\\x77 run`;",
+    "a property key": "var a = 1;\nvar s = { '// ai-4-sno\\x77 run': 1 };",
+  };
+  for (const [what, script] of Object.entries(forged)) assert.deepEqual(lines(script), [2], what);
+  // Every other character is read the long way: a hidden one, or another dash, written as it is.
+  for (const name of ["a\u200bi-4-snow", "ai\u20134\u2013snow", "ai\u001f4\u001fsnow", "\uff41i-4-snow"]) {
+    assert.deepEqual(lines(`var a = 1;\n// ${name} run`), [2], JSON.stringify(name));
+  }
+  assert.deepEqual(lines("var a = '\\x2f\\x2f ai4snow';\n// ai, 4 and snow"), []);
+});

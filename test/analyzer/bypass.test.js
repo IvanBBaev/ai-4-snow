@@ -1950,6 +1950,7 @@ const BLOCKED = [
   ],
   ["upgrade class of a known global taken by an alias", "var U = JSUtil.UpgradeRunner; new U().run();", ["WRITE-UPDATESET-LIFECYCLE"]],
   ["namespace spread into an object", "var o = { ...SNC }; new o.UpdateSetMover().move(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["namespace spread into a call's arguments", "var s = SNC; keep(...s); var m = load()[0].UpdateSetMover;", ["WRITE-UPDATESET-LIFECYCLE"]],
   ["lowercase member of a namespace chosen by ?:", "var ns = pick ? SNC : x_acme_tools; new ns.updateSetMover().move(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
   ["namespace member read as a value through ||", "var ns = alt || SNC; var M = ns.UpdateSetMover; run(M);", ["WRITE-UPDATESET-LIFECYCLE"]],
   [

@@ -1,0 +1,1478 @@
+// The filter conditions of a script and where a write's selection comes from (FIX-120), for the
+// negated conditions of kb.ts. Pure: no I/O.
+//
+// The rule records, during the walk, every call that adds a condition to a query, in the forms the
+// name checks of kb.ts do not read too: `addOrCondition` and `addCondition` on a condition object,
+// `GlideQuery.parse`, the GlideMultiple classes, a GlideQuery given to `where`, `query(…)` with
+// arguments, `.call`, `.apply` and `Reflect.apply`, and a condition method taken without a call.
+// After the walk:
+// - `origin` gives the record a condition object belongs to, and the tables it may be on;
+// - `strings`, `list` and `query` read an argument: literals, variables that hold only literals, a
+//   list or an object literal in a variable nothing changes, `join` of a list, and an encoded query
+//   built with `+` or step by step, in each combination of the texts its variables hold; its
+//   unknown operands stand as UNKNOWN_OPERAND, unless the script puts text that negates a condition
+//   where the reader does not follow it. A variable is read only where it was surely written
+//   before. What they cannot read is undefined;
+// - `sources` follows the values that select a record's rows back to the records they were read
+//   from; `unknown` when a part cannot be followed, in at most MAX_SOURCE_STEPS steps.
+// Everything fails closed: the caller takes undefined and `unknown` for a condition it cannot read
+// and a write it cannot rule out.
+
+import type { AnyNode, ArrayExpression, CallExpression, Identifier, MemberExpression } from "../../../vendor/acorn/acorn.mjs";
+import { childrenOf, isFunction, staticPropertyName, valueFlow } from "../ast.js";
+import { QUERY_SCRIPT_DATA } from "../encoded-query.js";
+import type { Binding } from "../scope.js";
+import { aliasedGlobalName, globalName, MAX_UNION } from "../values.js";
+import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
+import { unseenNegation } from "./negated-text.js";
+import { UNKNOWN_OPERAND, unwrap } from "./records.js";
+import { ELEMENT_CALLBACKS } from "./table-args.js";
+
+/** Variables and condition objects followed from one expression, at most. */
+export const MAX_READ_DEPTH = 64;
+/** Values followed back from one write's selection, at most: past it their source is unknown. */
+export const MAX_SOURCE_STEPS = 2048;
+/** Values followed one from inside the other, at most: past it their source is unknown too. */
+const MAX_SOURCE_DEPTH = 256;
+/** Writes of one variable that are read, at most: past it what it holds is unread. */
+export const MAX_READ_WRITES = 64;
+/** Calls looked at for one that runs a function before a variable is written, at most: past it the variable may be undefined there. */
+const MAX_CALL_STEPS = 512;
+/** Texts one encoded query may have by the variables joined to it, and their length together, at most: past either it is unread. */
+export const MAX_QUERY_TEXTS = 64;
+const MAX_QUERY_LENGTH = 262_144;
+/** Stands for the sys_id that `gs.getUserID()` returns, so that the sys_id checks take it for one. */
+export const SESSION_USER_ID = "0".repeat(32);
+/** Stands for the conditions a query built step by step has before a step: one that negates nothing. */
+const BEFORE = "active=true";
+
+/** The records an expression may hold (`recordKeys` in kb.ts); `unknown` when the analyzer cannot tell. */
+export type RecordKeys = ReadonlySet<string> | "unknown";
+
+/** One call that adds a condition. An argument that is undefined cannot be seen (a spread, an unread list). */
+export type ConditionUse = {
+  /** Where the finding points. */
+  readonly node: AnyNode;
+  readonly how: string;
+  /** The record, or the condition object, it is called on; undefined when it cannot be seen. */
+  readonly on: AnyNode | undefined;
+} & (
+  | {
+      readonly kind: "field";
+      readonly field: AnyNode | undefined;
+      /** `=`: the call gives no operator. */
+      readonly op: AnyNode | "=" | undefined;
+      readonly value: AnyNode | undefined;
+      /** kb.ts reads its field name itself, and reports one the knowledge does not have. */
+      readonly direct: boolean;
+      /** The call may add no condition at all (a method the analyzer cannot name, `query` or `where` of a value it cannot type): it counts only with an operator it reads as negated. */
+      readonly loose?: boolean;
+    }
+  | { readonly kind: "query"; readonly query: AnyNode | undefined; readonly direct: boolean }
+  /** The conditions of another GlideQuery, given to `where` or `orWhere`. */
+  | { readonly kind: "nested"; readonly inner: AnyNode }
+  /** A condition method taken without a call: whatever it adds is not read. */
+  | { readonly kind: "taken" }
+);
+
+/** The record a condition belongs to and the tables it may be on: null for one the analyzer cannot tell, none for a GlideQuery made without a table. */
+export interface Origin {
+  readonly record: AnyNode | undefined;
+  readonly tables: ReadonlyArray<string | null>;
+}
+
+/** An encoded query's possible texts (UNKNOWN_OPERAND for each part it cannot read), or the records whose `getEncodedQuery()` it is. */
+export interface QueryText {
+  readonly texts: readonly string[];
+  readonly copies: readonly AnyNode[];
+}
+
+/** The records a write's selection takes values from; `unknown` when a part of it cannot be followed. */
+export type Sources = readonly RecordKeys[] | "unknown";
+
+export interface ConditionReader {
+  origin(expr: AnyNode | undefined): Origin;
+  strings(expr: AnyNode): readonly string[] | undefined;
+  list(expr: AnyNode): readonly string[] | undefined;
+  query(expr: AnyNode): QueryText | undefined;
+  /** A string that negates a condition and that a part of a query may hold unseen: such a part is not read. */
+  unseenText(): AnyNode | undefined;
+  /** Whether the script reads values of the record's rows, or hands the record on. */
+  rowsRead(keys: RecordKeys): boolean;
+  /** Where the values that select `record`'s rows come from, `extra` arguments of the write included. */
+  sources(record: AnyNode | undefined, extra: readonly AnyNode[]): Sources;
+}
+
+export interface Conditions {
+  readonly rule: WalkRule;
+  readonly uses: readonly ConditionUse[];
+  reader(ctx: FinishContext, keysOf: (node: AnyNode | undefined) => RecordKeys): ConditionReader;
+}
+
+/** Methods of a record, a condition object or a GlideMultiple class that add a condition on a field. */
+const FIELD_CONDITIONS: ReadonlySet<string> = new Set(["addQuery", "addOrCondition", "addCondition"]);
+/** GlideQuery's, read on a GlideQuery or a value the analyzer cannot type. */
+const QUERY_CONDITIONS: ReadonlySet<string> = new Set(["where", "orWhere"]);
+/** Run the query, and add a condition first when they are given one. */
+const RUN_CONDITIONS: ReadonlySet<string> = new Set(["query", "_query"]);
+/** Calls that return the condition object of their record. */
+const CONDITION_RESULTS: ReadonlySet<string> = new Set([
+  ...FIELD_CONDITIONS,
+  "addNullQuery",
+  "addNotNullQuery",
+  "addActiveQuery",
+  "addInactiveQuery",
+  "addJoinQuery",
+]);
+/** Calls that select a record's rows by a key, or by a condition without a value. */
+const KEY_SELECTIONS: ReadonlySet<string> = new Set(["get", "_get", "getBy", "addNotNullQuery", "addNullQuery", "addJoinQuery", "addValue"]);
+/** GlideRecord methods whose arguments select no row and that return no value of one (`update` returns the sys_id). Any other counts as both. */
+const QUIET: ReadonlySet<string> = new Set([
+  "addActiveQuery",
+  "addAggregate",
+  "addCondition",
+  "addEncodedQuery",
+  "addExtraField",
+  "addHaving",
+  "addInactiveQuery",
+  "addOrCondition",
+  "addQuery",
+  "addTrend",
+  "applyTemplate",
+  "autoSysFields",
+  "canCreate",
+  "canDelete",
+  "canRead",
+  "canWrite",
+  "chooseWindow",
+  "deleteMultiple",
+  "deleteRecord",
+  "getEncodedQuery",
+  "getLabel",
+  "getLastErrorMessage",
+  "getPlural",
+  "getRowCount",
+  "getTableName",
+  "groupBy",
+  "hasNext",
+  "initialize",
+  "insert",
+  "insertWithReferences",
+  "isActionAborted",
+  "isNewRecord",
+  "isValid",
+  "isValidField",
+  "isValidRecord",
+  "newRecord",
+  "next",
+  "_next",
+  "orderBy",
+  "orderByAggregate",
+  "orderByDesc",
+  "query",
+  "_query",
+  "reset",
+  "rewind",
+  "setAbortAction",
+  "setCategory",
+  "setDisplayValue",
+  "setGroup",
+  "setIntervalYearIncluded",
+  "setLimit",
+  "setLocation",
+  "setNewGuid",
+  "setNewGuidValue",
+  "setQueryReferences",
+  "setValue",
+  "setWorkflow",
+  "updateMultiple",
+]);
+const MULTIPLE_CLASSES: ReadonlySet<string> = new Set(["GlideMultipleUpdate", "GlideMultipleDelete"]);
+
+/** Record methods that return a value of the current row. */
+const ROW_VALUES: ReadonlySet<string> = new Set(["getUniqueValue", "getValue", "getDisplayValue", "getElement", "getRecordClassName"]);
+/** GlideQuery methods that read rows. */
+const QUERY_READS: ReadonlySet<string> = new Set(["select", "selectOne", "get", "getBy", "toGlideRecord", "aggregate", "avg", "max", "min", "sum"]);
+/** GlideQuery stream methods whose result is what a function returns. */
+const STREAM_RESULTS: ReadonlySet<string> = new Set(["map", "flatMap", "reduce"]);
+/** Methods of a list or a string that change neither and return only what they hold and are given. */
+const PURE: ReadonlySet<string> = new Set([
+  "join",
+  "slice",
+  "concat",
+  "indexOf",
+  "lastIndexOf",
+  "includes",
+  "toString",
+  "split",
+  "trim",
+  "substring",
+  "substr",
+  "replace",
+  "toLowerCase",
+  "toUpperCase",
+  "charAt",
+]);
+/** Those that return text or a number, never a list someone could change later. */
+const TEXT_RESULTS: ReadonlySet<string> = new Set([...[...PURE].filter((m) => m !== "slice" && m !== "concat" && m !== "split"), ...ROW_VALUES]);
+const CONVERSIONS: ReadonlySet<string> = new Set(["String", "Number", "Boolean", "parseInt", "parseFloat"]);
+/** Platform functions that return nothing a script put there: the date and user helpers, and the clock. */
+const PLAIN_CALLS: ReadonlySet<string> = new Set([...QUERY_SCRIPT_DATA.helpers.map((h) => h.name), "gs.now", "gs.nowDateTime", "gs.getUserName"]);
+
+const bare = (name: string): string => (name.startsWith("global.") ? name.slice("global.".length) : name);
+/** What holds statements that run one after the other; a `for` head runs before its body. */
+const isBlock = (node: AnyNode): boolean => ["Program", "BlockStatement", "SwitchCase", "ForStatement"].includes(node.type);
+const isNothing = (node: AnyNode): boolean => node.type === "Literal" && node.value === null;
+
+/** A use of a variable that holds a list: what a reference to it does to the list. */
+type ListUse =
+  | { readonly kind: "read" }
+  /** A field of it is read, and goes on `to` there. */
+  | { readonly kind: "field"; readonly to: Going }
+  /** An element of it goes on to where it may be changed, if it is a list or an object. */
+  | { readonly kind: "element" }
+  /** An element of it is put in `into`. */
+  | { readonly kind: "alias"; readonly into: Identifier; readonly boxed: boolean }
+  | { readonly kind: "walk"; readonly fn: AnyNode; readonly element: AnyNode | undefined }
+  | { readonly kind: "push"; readonly args: readonly AnyNode[] };
+
+/** Where a value goes: nowhere it could be changed, into a variable (`boxed`: into the list it holds), or to where the analyzer does not follow it. */
+type Going = "read" | "away" | { readonly into: Identifier; readonly boxed?: boolean };
+
+/** Reads an expression, `depth` variables and parts away from the one asked about. */
+type Read<T> = (expr: AnyNode, depth?: number) => T;
+
+/** The rule and the readers behind kb.ts's checks of negated conditions. */
+export function conditions(): Conditions {
+  const uses: ConditionUse[] = [];
+  /** Members read as the function of a `.call`, `.apply` or `Reflect.apply` that a condition was read from. */
+  const handled = new Set<AnyNode>();
+  const listUses = new Map<Identifier, ListUse>();
+  /** Functions that read `arguments`, which hold an element callback's list. */
+  const readsArguments = new Set<AnyNode>();
+  /** The list or stream a function written in place is an element callback of. */
+  const callbackOf = new Map<AnyNode, AnyNode>();
+  const rowReads: AnyNode[] = [];
+  /** Calls that select rows by their arguments; undefined: arguments the analyzer does not read. */
+  const keyed: Array<{ on: AnyNode | undefined; args: readonly AnyNode[] | undefined }> = [];
+  const constructed = new Map<string, AnyNode | undefined>();
+  let paramsChanged = false;
+  /** Variables that hold a parameter, or a list it was put in: it is unchanged while they only read it. */
+  const paramsHeld: Array<{ readonly into: Identifier; readonly boxed?: boolean }> = [];
+  /** The function around each use of a variable, and around each function. */
+  const inFunction = new Map<AnyNode, AnyNode>();
+  /** The block a variable's write is a statement of: what follows it there runs after it. */
+  const statementOf = new Map<AnyNode, AnyNode>();
+
+  const kinds = (expr: AnyNode, ctx: WalkContext | FinishContext): ReadonlySet<string> => new Set(ctx.valueOf(expr).map((v) => v.kind));
+  /** False for text and for a list or object literal, whose `addQuery` is no query's. */
+  const mayBeRecord = (expr: AnyNode, ctx: WalkContext | FinishContext): boolean => {
+    const found = kinds(expr, ctx);
+    return ["GR", "GQ", "Class", "Unknown"].some((kind) => found.has(kind));
+  };
+  const nameOf = (node: MemberExpression, ctx: WalkContext | FinishContext): string | undefined =>
+    staticPropertyName(node) ?? (node.computed ? ctx.values.stringOf(node.property) : undefined);
+  /** The names a computed member may have, when the analyzer reads each. */
+  const namesOf = (node: MemberExpression, ctx: WalkContext): string[] | undefined => {
+    const values = ctx.valueOf(node.property);
+    return values.length > 0 && values.every((v) => v.kind === "Str") ? values.map((v) => (v as { value: string }).value) : undefined;
+  };
+  const globalOf = (node: AnyNode, ctx: WalkContext | FinishContext): string | undefined => {
+    const name = globalName(node, ctx.scopes) ?? aliasedGlobalName(node, ctx.scopes);
+    return name === undefined ? undefined : bare(name);
+  };
+
+  /** A function the script writes: what it does with its `this` is read in its body. */
+  const ownFunction = (expr: AnyNode, ctx: WalkContext): boolean => {
+    const n = unwrap(expr);
+    if (isFunction(n)) return true;
+    const binding = n.type === "Identifier" ? ctx.binding(n) : undefined;
+    return (
+      binding !== undefined &&
+      binding.definitions.length > 0 &&
+      binding.definitions.every((d) => d.kind === "function" || (d.kind === "init" && d.value !== undefined && isFunction(unwrap(d.value))))
+    );
+  };
+
+  /** Records the condition that `method` adds on `on`, its arguments given one by one; undefined: a list the analyzer cannot see. */
+  const note = (
+    node: AnyNode,
+    method: string | undefined,
+    on: AnyNode | undefined,
+    given: ReadonlyArray<AnyNode | null> | undefined,
+    direct: boolean,
+    ctx: WalkContext,
+  ): void => {
+    const args = given?.some((a) => a === null || a.type === "SpreadElement") ? undefined : (given as readonly AnyNode[] | undefined);
+    const typed = on === undefined ? undefined : kinds(on, ctx);
+    const untyped = typed === undefined || typed.has("Unknown") || typed.has("Class");
+    const use = { node: args?.[0] ?? node, how: method ?? "a method the analyzer cannot name", on };
+    if (method === undefined) {
+      // On a record it may be any method that adds a condition; on a value the analyzer cannot type,
+      // it counts with an operator that negates only.
+      const record = typed !== undefined && (typed.has("GR") || typed.has("GQ"));
+      if (args && args.length >= 3) uses.push({ ...use, kind: "field", field: args[0], op: args[1], value: args[2], direct: false, loose: !record });
+      // `addEncodedQuery` reads its first argument only.
+      if (record && args && args.length > 0) uses.push({ ...use, kind: "query", query: args[0], direct: false });
+      else if (record && !args) uses.push({ ...use, kind: "taken" });
+      return;
+    }
+    if (method === "addEncodedQuery") {
+      if (args?.length !== 0) uses.push({ ...use, kind: "query", query: args?.[0], direct });
+      return;
+    }
+    const query = QUERY_CONDITIONS.has(method);
+    if (query && !untyped && !typed?.has("GQ")) return;
+    const loose = RUN_CONDITIONS.has(method) && !typed?.has("GR");
+    if (loose && (args === undefined || args.length < 3)) return;
+    if (args === undefined) {
+      uses.push({ ...use, kind: "field", field: undefined, op: undefined, value: undefined, direct: false });
+      return;
+    }
+    if (args.length === 0) return;
+    if (args.length === 1) {
+      const only = args[0]!;
+      if (query) {
+        const inner = kinds(only, ctx);
+        if (typed?.has("GQ") || (!isFunction(unwrap(only)) && ["GQ", "Class", "Unknown"].some((kind) => inner.has(kind))))
+          uses.push({ ...use, kind: "nested", inner: only });
+      } else if (method !== "addCondition" && method !== "addOrCondition")
+        uses.push({ ...use, kind: "query", query: only, direct: direct && method === "addQuery" });
+      return;
+    }
+    const read = direct && (method === "addQuery" || query);
+    uses.push({ ...use, kind: "field", field: args[0], op: args.length >= 3 ? args[1] : "=", value: args[args.length >= 3 ? 2 : 1], direct: read, loose });
+  };
+  const adds = (name: string | undefined): name is string =>
+    name !== undefined && (FIELD_CONDITIONS.has(name) || QUERY_CONDITIONS.has(name) || RUN_CONDITIONS.has(name) || name === "addEncodedQuery");
+
+  const onCall = (node: CallExpression, ctx: WalkContext): void => {
+    const callee = unwrap(node.callee);
+    if (callee.type !== "MemberExpression") return;
+    const object = unwrap(callee.object);
+    const name = nameOf(callee, ctx);
+    const args = node.arguments as readonly AnyNode[];
+    const global = globalOf(callee, ctx);
+    if (global === "GlideQuery.parse") {
+      constructed.set(`new@${node.start}`, args[0]);
+      uses.push({
+        kind: "query",
+        node: args[1] ?? node,
+        how: "GlideQuery.parse",
+        on: node,
+        query: args[1]?.type === "SpreadElement" ? undefined : args[1],
+        direct: false,
+      });
+      return;
+    }
+    if (global === "A4S.table") constructed.set(`new@${node.start}`, args[0]);
+    // `gr.addQuery.call(gr, …)`, `.apply(gr, […])` and `Reflect.apply(gr.addQuery, gr, […])`.
+    const reflected = global === "Reflect.apply";
+    const target = reflected ? args[0] && unwrap(args[0]) : name === "call" || name === "apply" || name === "bind" ? object : undefined;
+    if (target) {
+      const method = target.type === "MemberExpression" ? nameOf(target, ctx) : undefined;
+      const on = args[reflected ? 1 : 0];
+      const record = on !== undefined && on.type !== "SpreadElement" ? unwrap(on) : undefined;
+      const held = record ? kinds(record, ctx) : new Set<string>();
+      const spread = args.findIndex((a) => a.type === "SpreadElement");
+      const list = args[reflected ? 2 : 1];
+      const rest =
+        name === "call" && !reflected
+          ? spread === -1
+            ? args.slice(1)
+            : undefined
+          : spread === -1 && list && unwrap(list).type === "ArrayExpression"
+            ? (unwrap(list) as ArrayExpression).elements
+            : undefined;
+      if (target.type === "MemberExpression" && adds(method) && name !== "bind") {
+        handled.add(target);
+        note(node, method, record, rest, false, ctx);
+        return;
+      }
+      // A selection, or a method the analyzer cannot name, run on a record: `d.get.call(d, id)`, `f.call(gr, …)`.
+      if (method !== undefined && KEY_SELECTIONS.has(method)) keyed.push({ on: record, args: undefined });
+      else if (method === undefined && record && (held.has("GR") || held.has("GQ")) && !ownFunction(target, ctx)) {
+        keyed.push({ on: record, args: undefined });
+        if (name === "bind") uses.push({ kind: "taken", node, how: "bind", on: record });
+        else note(node, undefined, record, rest, false, ctx);
+      } else if (method === undefined && record && name !== "bind" && !ownFunction(target, ctx) && mayBeRecord(record, ctx))
+        note(node, undefined, record, rest, false, ctx);
+    }
+    if (global === "Reflect.get" && args[0] && args[0].type !== "SpreadElement") {
+      const from = kinds(args[0], ctx);
+      const method = args[1] && ctx.values.stringOf(args[1]);
+      const parse = globalOf(args[0], ctx) === "GlideQuery" && (method === undefined || method === "parse");
+      const typed = from.has("GR") || from.has("GQ");
+      if (parse || (method === undefined ? typed : adds(method) && !RUN_CONDITIONS.has(method) && mayBeRecord(args[0], ctx)))
+        uses.push({ kind: "taken", node, how: method ?? "Reflect.get", on: parse ? undefined : args[0] });
+      if (method === undefined ? typed : KEY_SELECTIONS.has(method) && mayBeRecord(args[0], ctx)) keyed.push({ on: args[0], args: undefined });
+    }
+    onRecordCallback(node, name, object, ctx);
+    if (ELEMENT_CALLBACKS.has(name ?? "") && args[0] && isFunction(unwrap(args[0]))) callbackOf.set(unwrap(args[0]), object);
+    if (!mayBeRecord(object, ctx)) return;
+    // One of several names the analyzer reads, none of which adds a condition or selects a row.
+    if (name === undefined && namesOf(callee, ctx)?.every((n) => !adds(n) && !KEY_SELECTIONS.has(n))) {
+      rowReads.push(object);
+      return;
+    }
+    if (name === undefined ? callee.computed : adds(name)) {
+      const typed = ctx.valueOf(object).every((v) => v.kind === "GR" || v.kind === "GQ");
+      note(node, name, object, args, typed, ctx);
+    }
+    const typed = kinds(object, ctx);
+    const other = typed.has("GR") && (name === undefined || !QUIET.has(name));
+    if (args.length > 0 && globalOf(object, ctx) === undefined && (other || (name !== undefined && KEY_SELECTIONS.has(name)))) keyed.push({ on: object, args });
+    if (other || (name !== undefined && (ROW_VALUES.has(name) || (QUERY_READS.has(name) && typed.has("GQ"))))) rowReads.push(object);
+  };
+
+  /**
+   * A method of a record handed to an array's method with the record as `this`
+   * (`ids.forEach(d.get, d)`, also through `.call`, `.apply` and `Array.from`): it runs with what the array holds.
+   */
+  const onRecordCallback = (node: CallExpression, name: string | undefined, object: AnyNode, ctx: WalkContext): void => {
+    const through = name === "call" || name === "apply" ? (object.type === "MemberExpression" ? nameOf(object, ctx) : undefined) : name;
+    if (through === undefined || !(ELEMENT_CALLBACKS.has(through) || through === "from")) return;
+    const given = (node.arguments as readonly AnyNode[]).flatMap((a): readonly AnyNode[] => {
+      const n = a.type === "SpreadElement" ? a : unwrap(a);
+      return n.type === "ArrayExpression" && name === "apply" ? n.elements.filter((e) => e !== null) : [n];
+    });
+    if (given.some((a) => a.type !== "SpreadElement" && ownFunction(a, ctx))) return;
+    for (const on of given) {
+      if (on.type === "SpreadElement") continue;
+      const held = kinds(on, ctx);
+      if (!held.has("GR") && !held.has("GQ")) continue;
+      uses.push({ kind: "taken", node, how: through, on });
+      keyed.push({ on, args: undefined });
+    }
+  };
+
+  /**
+   * Where the value of `node` goes, `chain` being the nodes around it: up through what hands it on
+   * unchanged or as a copy whose elements are the same.
+   */
+  const going = (node: AnyNode, chain: readonly AnyNode[], ctx: WalkContext): Going => {
+    let child = node;
+    for (let i = chain.length - 1; i >= 0; child = chain[i--]!) {
+      const p = chain[i]!;
+      switch (p.type) {
+        case "LogicalExpression":
+        case "ChainExpression":
+        case "ParenthesizedExpression":
+          continue;
+        case "ConditionalExpression":
+          if (p.test === child) return "read";
+          continue;
+        case "SequenceExpression":
+          if (p.expressions[p.expressions.length - 1] !== child) return "read";
+          continue;
+        case "MemberExpression": {
+          if (p.object !== child) return "read";
+          const name = staticPropertyName(p);
+          const grand = chain[i - 1];
+          if (grand?.type === "CallExpression" && grand.callee === p) {
+            if (name === undefined || !PURE.has(name)) return "away";
+            if (TEXT_RESULTS.has(name) || name === "split") return "read";
+            i--;
+            continue;
+          }
+          if (memberWritten(p, grand)) return "away";
+          if (name === "length") return "read";
+          continue;
+        }
+        case "BinaryExpression":
+        case "UnaryExpression":
+        case "TemplateLiteral":
+        case "IfStatement":
+        case "WhileStatement":
+        case "DoWhileStatement":
+        case "ForStatement":
+        case "SwitchStatement":
+        case "ExpressionStatement":
+        case "ForInStatement":
+          return "read";
+        case "ForOfStatement": {
+          if (p.right !== child) return "away";
+          const left = p.left.type === "VariableDeclaration" ? p.left.declarations[0]?.id : p.left;
+          return left?.type === "Identifier" ? { into: left } : "away";
+        }
+        case "VariableDeclarator":
+          return p.id.type === "Identifier" ? { into: p.id } : "away";
+        case "AssignmentExpression":
+          if (p.operator === "+=") return "read";
+          return p.right === child && p.left.type === "Identifier" && chain[i - 1]?.type === "ExpressionStatement" ? { into: p.left } : "away";
+        case "CallExpression": {
+          // Handed to a function, it could be changed there; a record's methods and the platform's only read it.
+          if (p.callee === child) return "away";
+          const callee = unwrap(p.callee);
+          const global = globalOf(callee, ctx);
+          if (global !== undefined)
+            return global.startsWith("gs.") || global.startsWith("A4S.") || CONVERSIONS.has(global) || global === "JSON.stringify" ? "read" : "away";
+          if (callee.type !== "MemberExpression") return "away";
+          const method = staticPropertyName(callee);
+          if (method !== undefined && TEXT_RESULTS.has(method)) return "read";
+          if (method === "push" && callee.object.type === "Identifier") return { into: callee.object, boxed: true };
+          return ctx.valueOf(callee.object).every((v) => v.kind === "GR" || v.kind === "GQ" || v.kind === "Class") ? "read" : "away";
+        }
+        case "NewExpression":
+          return p.callee !== child && !kinds(p, ctx).has("Unknown") ? "read" : "away";
+        default:
+          return "away";
+      }
+    }
+    return "away";
+  };
+
+  /** A list's variable, by what the script does with it here; anything not recorded may change it. */
+  const onIdentifier = (node: Identifier, ctx: WalkContext): void => {
+    if (node.name === "arguments" && !ctx.binding(node)) {
+      const owner = [...ctx.ancestors].reverse().find((a) => a.type === "FunctionDeclaration" || a.type === "FunctionExpression");
+      if (owner) readsArguments.add(owner);
+      return;
+    }
+    const parent = ctx.parent;
+    if (!parent) return;
+    if (node.name === "A4S" && !ctx.binding(node)) {
+      if (!paramsOnlyRead(node, ctx)) paramsChanged = true;
+      return;
+    }
+    if (node.name === "GlideQuery" && !ctx.binding(node)) {
+      // The class handed on: `parse` may be called where the analyzer does not see it.
+      const aliased = parent.type === "VariableDeclarator" && parent.id.type === "Identifier";
+      if (!aliased && valueFlow(node, ctx.ancestors) !== undefined) uses.push({ kind: "taken", node, how: "GlideQuery", on: undefined });
+      return;
+    }
+    if (!ctx.binding(node)) return;
+    inFunction.set(node, ctx.fn.node);
+    const typed = kinds(node, ctx);
+    if ((typed.has("GR") || typed.has("GQ")) && valueFlow(node, ctx.ancestors) !== undefined) {
+      // A record handed on (an argument, a property, a return) may have its rows read there.
+      const plain =
+        (parent.type === "VariableDeclarator" && parent.id.type === "Identifier") ||
+        (parent.type === "AssignmentExpression" && parent.left.type === "Identifier");
+      if (!plain) rowReads.push(node);
+      return;
+    }
+    const grand = ctx.ancestors[ctx.ancestors.length - 2];
+    const use = listUse(node, parent, grand, ctx);
+    if (use) listUses.set(node, use);
+  };
+
+  const listUse = (node: Identifier, parent: AnyNode, grand: AnyNode | undefined, ctx: WalkContext): ListUse | undefined => {
+    const read: ListUse = { kind: "read" };
+    const handed = (to: Going): ListUse =>
+      to === "read" ? read : to === "away" ? { kind: "element" } : { kind: "alias", into: to.into, boxed: to.boxed === true };
+    switch (parent.type) {
+      case "MemberExpression": {
+        if (parent.object !== node) return read;
+        const called = grand?.type === "CallExpression" && grand.callee === parent;
+        const name = staticPropertyName(parent);
+        if (called) {
+          if (name === undefined) return undefined;
+          if (PURE.has(name)) return handed(going(node, ctx.ancestors, ctx));
+          const args = grand.arguments as readonly AnyNode[];
+          if ((name === "push" || name === "unshift") && !args.some((a) => a.type === "SpreadElement")) return { kind: "push", args };
+          const fn = args[0] && unwrap(args[0]);
+          const element = ELEMENT_CALLBACKS.get(name);
+          // The callback's parameter after the index is the list itself.
+          if (
+            args.length === 1 &&
+            element !== undefined &&
+            fn &&
+            isFunction(fn) &&
+            fn.params.length <= element + 2 &&
+            !fn.params.some((p) => p.type === "RestElement")
+          )
+            return { kind: "walk", fn, element: fn.params[element] };
+          return undefined;
+        }
+        if (memberWritten(parent, grand)) return undefined;
+        const to = going(node, ctx.ancestors, ctx);
+        if (parent.computed || name === "length") return handed(to);
+        // A field of an object: what it holds may be changed through it, unless it is a row's value.
+        return grand?.type === "MemberExpression" && to === "away" ? undefined : { kind: "field", to };
+      }
+      case "CallExpression": {
+        if (parent.callee === node) return undefined;
+        const callee = unwrap(parent.callee);
+        if (callee.type !== "MemberExpression") return CONVERSIONS.has(globalOf(callee, ctx) ?? "") ? read : undefined;
+        // Only a record's own method leaves the list as it is; another object's may have the same name.
+        if (globalOf(callee, ctx)?.startsWith("gs.") || globalOf(callee, ctx) === "JSON.stringify") return read;
+        const on = ctx.valueOf(callee.object);
+        return adds(nameOf(callee, ctx)) && on.every((v) => v.kind === "GR" || v.kind === "GQ") ? read : undefined;
+      }
+      case "ForOfStatement":
+        return parent.right === node ? handed(going(node, ctx.ancestors, ctx)) : undefined;
+      case "ForInStatement":
+        return parent.right === node ? read : undefined;
+      case "BinaryExpression":
+      case "UnaryExpression":
+      case "TemplateLiteral":
+      case "IfStatement":
+        return read;
+      default:
+        return undefined;
+    }
+  };
+
+  /** The member is written, deleted or called, not only read. */
+  const memberWritten = (node: AnyNode, parent: AnyNode | undefined): boolean => {
+    switch (parent?.type) {
+      case "AssignmentExpression":
+        return parent.left === node;
+      case "UpdateExpression":
+      case "ArrayPattern":
+      case "AssignmentPattern":
+      case "RestElement":
+        return true;
+      case "Property":
+        return parent.value === node;
+      case "UnaryExpression":
+        return parent.operator === "delete";
+      case "ForInStatement":
+      case "ForOfStatement":
+        return parent.left === node;
+      case "CallExpression":
+      case "NewExpression":
+      case "TaggedTemplateExpression":
+        return (parent.type === "TaggedTemplateExpression" ? parent.tag : parent.callee) === node;
+      default:
+        return false;
+    }
+  };
+
+  /** True when this `A4S` only reads a parameter (`A4S.params.x`) or calls a helper: the script's parameters stay what it was given. */
+  const paramsOnlyRead = (id: Identifier, ctx: WalkContext): boolean => {
+    const chain = ctx.ancestors;
+    const first = chain[chain.length - 1];
+    if (first?.type !== "MemberExpression" || first.object !== id) return false;
+    if (staticPropertyName(first) !== "params") return staticPropertyName(first) !== undefined;
+    const member = chain[chain.length - 2];
+    if (member?.type !== "MemberExpression" || member.object !== first) return false;
+    const to = going(first, chain.slice(0, -1), ctx);
+    if (typeof to !== "string") paramsHeld.push(to);
+    return to !== "away";
+  };
+
+  const onMember = (node: MemberExpression, ctx: WalkContext): void => {
+    const object = unwrap(node.object);
+    const name = nameOf(node, ctx);
+    const parent = ctx.parent;
+    const called = parent?.type === "CallExpression" && parent.callee === node;
+    if (!called) {
+      const typed = kinds(object, ctx);
+      // A field of a row, also under a key the analyzer cannot read; on a value it cannot type, the sys_id.
+      if (typed.has("GR") ? name === undefined || !adds(name) : name === "sys_id" && typed.has("Unknown")) rowReads.push(object);
+    }
+    if (!called && (name === undefined ? node.computed : name === "parse") && globalOf(object, ctx) === "GlideQuery") {
+      uses.push({ kind: "taken", node: node.property, how: name ?? "a member of GlideQuery", on: undefined });
+      return;
+    }
+    if (name === undefined || handled.has(node) || called || (!adds(name) && !KEY_SELECTIONS.has(name)) || RUN_CONDITIONS.has(name)) return;
+    if (valueFlow(node, ctx.ancestors) === undefined || !mayBeRecord(object, ctx)) return;
+    // On a value the analyzer cannot type, `where` may be any field: what runs it is read in `onCall`.
+    if (QUERY_CONDITIONS.has(name) && !kinds(object, ctx).has("GQ")) return;
+    if (KEY_SELECTIONS.has(name)) keyed.push({ on: object, args: undefined });
+    else uses.push({ kind: "taken", node: node.property, how: name, on: object });
+  };
+
+  const onFunction = (node: AnyNode, ctx: WalkContext): void => void inFunction.set(node, ctx.fn.node);
+
+  const rule: WalkRule = {
+    name: "kb-conditions",
+    enter: {
+      CallExpression: onCall,
+      FunctionDeclaration: onFunction,
+      FunctionExpression: onFunction,
+      ArrowFunctionExpression: onFunction,
+      VariableDeclaration(node, ctx) {
+        if (ctx.parent && isBlock(ctx.parent)) for (const d of node.declarations) statementOf.set(d, ctx.parent);
+      },
+      ExpressionStatement(node, ctx) {
+        const written = unwrap(node.expression);
+        if (ctx.parent && isBlock(ctx.parent) && written.type === "AssignmentExpression") statementOf.set(written, ctx.parent);
+      },
+      NewExpression(node, ctx) {
+        const first = node.arguments[0];
+        if (kinds(node, ctx).has("Unknown")) return;
+        constructed.set(`new@${node.start}`, first);
+      },
+      MemberExpression: onMember,
+      // A tag is called with the template's text: `gr[m]`state!=7`` may add a condition.
+      TaggedTemplateExpression(node, ctx) {
+        const tag = unwrap(node.tag);
+        if (tag.type !== "MemberExpression" || !tag.computed || nameOf(tag, ctx) !== undefined) return;
+        const typed = kinds(tag.object, ctx);
+        if (typed.has("GR") || typed.has("GQ")) uses.push({ kind: "taken", node, how: "a method the analyzer cannot name", on: tag.object });
+      },
+      Identifier: onIdentifier,
+      ObjectPattern(node, ctx) {
+        const parent = ctx.parent;
+        const source = parent?.type === "VariableDeclarator" ? parent.init : parent?.type === "AssignmentExpression" ? parent.right : undefined;
+        for (const property of node.properties) {
+          if (property.type !== "Property") continue;
+          const { key } = property;
+          const name =
+            !property.computed && key.type === "Identifier"
+              ? key.name
+              : key.type === "Literal"
+                ? String(key.value)
+                : property.computed
+                  ? ctx.values.stringOf(key)
+                  : undefined;
+          const from = source ? kinds(source, ctx) : undefined;
+          const record = from !== undefined && (from.has("GR") || from.has("GQ"));
+          const parse = (name === undefined || name === "parse") && source !== undefined && source !== null && globalOf(source, ctx) === "GlideQuery";
+          const condition =
+            name === undefined
+              ? record
+              : FIELD_CONDITIONS.has(name) || name === "addEncodedQuery" || (QUERY_CONDITIONS.has(name) && (from?.has("GQ") ?? false));
+          if (parse || condition) uses.push({ kind: "taken", node: property, how: name ?? "a member", on: parse ? undefined : (source ?? undefined) });
+        }
+      },
+    },
+  };
+
+  const reader = (ctx: FinishContext, keysOf: (node: AnyNode | undefined) => RecordKeys): ConditionReader => {
+    const bindingOf = (n: Identifier): Binding | undefined => ctx.scopes.resolve(n);
+    /** The values written to a variable, when each is an expression the script writes. */
+    const written = (binding: Binding): AnyNode[] | undefined => {
+      const out: AnyNode[] = [];
+      for (const d of binding.definitions) {
+        if ((d.kind !== "init" && d.kind !== "assign") || !d.value) return undefined;
+        out.push(d.value);
+      }
+      return out.length > 0 ? out : undefined;
+    };
+
+    /**
+     * Reads each expression once: variables that hold each other, or the same one twice, would be
+     * read again for every path between them. `unread` answers past MAX_READ_DEPTH, and for an
+     * expression that is being read (a variable written from itself).
+     */
+    const once = <T>(unread: T, read: (n: AnyNode, depth: number) => T): Read<T> => {
+      const held = new Map<AnyNode, T>();
+      return (expr, depth = 0) => {
+        const n = unwrap(expr);
+        if (held.has(n)) return held.get(n)!;
+        if (depth > MAX_READ_DEPTH) return unread;
+        held.set(n, unread);
+        const answer = read(n, depth);
+        held.set(n, answer);
+        return answer;
+      };
+    };
+
+    /**
+     * The variable was surely written before `use` runs: by a statement before it in a block around
+     * it, or, for a use in a function, before every place the function is used. Otherwise it may be
+     * undefined there.
+     */
+    const settledIn = new Map<Binding, Map<AnyNode, boolean>>();
+    const writtenBefore = (binding: Binding, use: AnyNode): boolean =>
+      binding.definitions.some((d) => {
+        const block = statementOf.get(d.node);
+        if (!block || (d.kind !== "init" && (d.kind !== "assign" || d.operator !== "="))) return false;
+        return block.start <= use.start && use.end <= block.end && d.node.end <= use.start && inFunction.get(d.target) === inFunction.get(use);
+      });
+    const settled = (binding: Binding, use: AnyNode): boolean => {
+      if (binding.definitions.length > MAX_READ_WRITES) return false;
+      if (binding.definitions.some((d) => d.kind === "function" || d.kind === "param" || d.kind === "class")) return true;
+      if (writtenBefore(binding, use)) return true;
+      const start = inFunction.get(use);
+      if (!start) return false;
+      let held = settledIn.get(binding);
+      if (!held) settledIn.set(binding, (held = new Map()));
+      // Every function from which the use is reached without a write before it, and the one it was
+      // reached from: an answer found in a circle of calls holds for all of them together only.
+      const from = new Map<AnyNode, AnyNode | undefined>([[start, undefined]]);
+      let steps = 0;
+      for (const fn of from.keys()) {
+        const known = fn.type === "Program" ? false : held.get(fn);
+        if (known === true) continue;
+        // A function written in place is used where it is written, a declared one where its name is.
+        const name = fn.type === "FunctionDeclaration" ? fn.id : undefined;
+        const uses = known === false ? undefined : fn.type !== "FunctionDeclaration" ? [fn] : name && bindingOf(name)?.references.filter((id) => id !== name);
+        steps += 1 + (uses?.length ?? 0);
+        const open = (steps > MAX_CALL_STEPS ? undefined : uses)?.filter((id) => !writtenBefore(binding, id)).map((id) => inFunction.get(id));
+        if (!open || open.includes(undefined)) {
+          for (let at: AnyNode | undefined = fn; at; at = from.get(at)) held.set(at, false);
+          return false;
+        }
+        for (const next of open) if (!from.has(next!)) from.set(next!, fn);
+      }
+      for (const fn of from.keys()) held.set(fn, true);
+      return true;
+    };
+
+    /** Whether every variable `expr` takes its value from was written before it is read there. */
+    const certainMemo = new Map<AnyNode, boolean>();
+    const certainIn = new Set<Binding>();
+    const certain = (expr: AnyNode): boolean => {
+      const known = certainMemo.get(expr);
+      if (known !== undefined) return known;
+      const seen = new Set<Binding>();
+      const queue: AnyNode[] = [expr];
+      let answer = true;
+      for (let steps = 0, n = queue.pop(); n && answer; n = queue.pop()) {
+        if (++steps > MAX_SOURCE_STEPS) answer = false;
+        else if (n.type === "Identifier") {
+          const binding = bindingOf(n);
+          if (!binding) answer = n.name !== "undefined";
+          else if (!settled(binding, n)) answer = false;
+          else if (!seen.has(binding) && !certainIn.has(binding)) {
+            seen.add(binding);
+            for (const d of binding.definitions) if (d.value) queue.push(d.value);
+          }
+        } else if (!isFunction(n))
+          for (const { key, node } of childrenOf(n))
+            if (!(n.type === "MemberExpression" && key === "property" && !n.computed) && !(n.type === "Property" && key === "key")) queue.push(node);
+      }
+      // Only an answer found for all of them holds for each.
+      if (answer) for (const binding of seen) certainIn.add(binding);
+      certainMemo.set(expr, answer);
+      return answer;
+    };
+
+    const merge = <T>(sets: ReadonlyArray<readonly T[] | undefined>): T[] | undefined => {
+      const out = new Set<T>();
+      for (const set of sets) {
+        if (!set) return undefined;
+        for (const value of set) out.add(value);
+      }
+      return out.size > 0 && out.size <= MAX_UNION ? [...out] : undefined;
+    };
+
+    const strings: Read<readonly string[] | undefined> = once(undefined, (n, depth) => {
+      const values = ctx.valueOf(n);
+      if (values.every((v) => v.kind === "Str")) return certain(n) ? values.map((v) => (v as { value: string }).value) : undefined;
+      switch (n.type) {
+        case "Literal":
+          if (n.value === null && !n.regex) return [""];
+          return typeof n.value === "number" || typeof n.value === "boolean" ? [String(n.value)] : undefined;
+        case "UnaryExpression": {
+          const number = unwrap(n.argument);
+          return n.operator === "-" && number.type === "Literal" && typeof number.value === "number" ? [String(-number.value)] : undefined;
+        }
+        case "Identifier": {
+          const binding = bindingOf(n);
+          return binding && settled(binding, n) ? merge((written(binding) ?? [undefined]).map((v) => v && strings(v, depth + 1))) : undefined;
+        }
+        case "MemberExpression": {
+          const value = constant(n);
+          return value && strings(value, depth + 1);
+        }
+        case "ConditionalExpression":
+          return merge([strings(n.consequent, depth + 1), strings(n.alternate, depth + 1)]);
+        case "CallExpression":
+          return globalOf(n.callee, ctx) === "gs.getUserID" && n.arguments.length === 0 ? [SESSION_USER_ID] : undefined;
+        default:
+          return undefined;
+      }
+    });
+
+    /** The list or object literal a variable holds, when nothing in the script changes it: an element handed on is text, or the reader does not read it. */
+    const heldLists = new Map<Binding, AnyNode | undefined>();
+    const heldList = (binding: Binding): AnyNode | undefined => {
+      if (heldLists.has(binding)) return heldLists.get(binding);
+      const only = binding.definitions.length === 1 ? binding.definitions[0]! : undefined;
+      const value = only?.kind === "init" && only.value ? unwrap(only.value) : undefined;
+      const literal = value?.type === "ArrayExpression" || value?.type === "ObjectExpression";
+      const own = new Set<Identifier>(binding.declarations);
+      const plain = literal && binding.references.every((id) => own.has(id) || ["read", "element", "alias", "field"].includes(listUses.get(id)?.kind ?? ""));
+      heldLists.set(binding, plain ? value : undefined);
+      return plain ? value : undefined;
+    };
+
+    /** What `STATES.CLOSED` holds, for an object literal in a variable that nothing changes. */
+    const constant = (n: MemberExpression): AnyNode | undefined => {
+      const object = unwrap(n.object);
+      const name = staticPropertyName(n);
+      const binding = object.type === "Identifier" ? bindingOf(object) : undefined;
+      const held = binding && name !== undefined && settled(binding, object) ? heldList(binding) : undefined;
+      if (held?.type !== "ObjectExpression") return undefined;
+      let value: AnyNode | undefined;
+      for (const p of held.properties) {
+        if (p.type !== "Property" || p.computed || p.kind !== "init") return undefined;
+        const key = p.key.type === "Identifier" ? p.key.name : p.key.type === "Literal" ? String(p.key.value) : undefined;
+        if (key === name) value = p.value;
+      }
+      return value;
+    };
+
+    const list: Read<readonly string[] | undefined> = once(undefined, (n, depth) => {
+      if (n.type === "ArrayExpression") {
+        const out: string[] = [];
+        for (const element of n.elements) {
+          const read = element && element.type !== "SpreadElement" ? strings(element) : undefined;
+          if (!read) return undefined;
+          out.push(...read);
+        }
+        return out;
+      }
+      if (n.type === "Identifier") {
+        const binding = bindingOf(n);
+        const held = binding && settled(binding, n) ? heldList(binding) : undefined;
+        if (held?.type === "ArrayExpression") return list(held, depth + 1);
+      }
+      if (n.type === "CallExpression") {
+        const callee = unwrap(n.callee);
+        if (callee.type === "MemberExpression" && staticPropertyName(callee) === "join") {
+          const [separator] = n.arguments;
+          if (n.arguments.length > 1 || separator?.type === "SpreadElement") return undefined;
+          if (separator && ctx.values.stringOf(separator)?.trim() !== ",") return undefined;
+          const object = unwrap(callee.object);
+          return object.type === "ArrayExpression" || object.type === "Identifier" ? list(object, depth + 1) : undefined;
+        }
+      }
+      return strings(n, depth + 1);
+    });
+
+    const query: Read<QueryText | undefined> = once(undefined, (n, depth) => {
+      const read = fragments(n, depth);
+      // Text that starts with `^` is added to a query: conditions that negate nothing stand for what it follows.
+      return read && { ...read, texts: read.texts.map((text) => (text.startsWith("^") ? `${BEFORE}${text}` : text)) };
+    });
+    /**
+     * The texts an expression may give a query, UNKNOWN_OPERAND for each part that is not read:
+     * one for every combination of the texts its variables may hold. For a variable built step by
+     * step (`q += '^state!=7'`, `q = q + '^…'`), each step alone stands for the steps before it,
+     * as a step that starts with `^` ends the condition before it. Undefined when a part that is
+     * not read may hold conditions the script spells, when a step may go on with a condition begun
+     * before it, and past MAX_QUERY_TEXTS.
+     */
+    const fragments: Read<QueryText | undefined> = once(undefined, (n, depth) => {
+      const known = strings(n, depth);
+      if (known) return { texts: known, copies: [] };
+      switch (n.type) {
+        case "BinaryExpression":
+          return n.operator === "+" ? joinedText(operands(n), depth) : opaque();
+        case "TemplateLiteral":
+          return joinedText(
+            n.quasis.flatMap((q, i): Array<string | AnyNode> => [q.value.cooked ?? q.value.raw, ...(n.expressions[i] ? [n.expressions[i]] : [])]),
+            depth,
+          );
+        case "ConditionalExpression":
+          return either([fragments(n.consequent, depth + 1), fragments(n.alternate, depth + 1)]);
+        case "LogicalExpression":
+          return either([fragments(n.left, depth + 1), fragments(n.right, depth + 1)]);
+        case "CallExpression": {
+          const callee = unwrap(n.callee);
+          const method = callee.type === "MemberExpression" ? staticPropertyName(callee) : undefined;
+          if (method === "join") return joinedList(n, depth);
+          if (callee.type !== "MemberExpression" || method !== "getEncodedQuery") return opaque();
+          const copied = unwrap(callee.object);
+          return keysOf(copied) === "unknown" ? undefined : { texts: [BEFORE], copies: [copied] };
+        }
+        case "Identifier": {
+          const binding = bindingOf(n);
+          if (!binding) return opaque();
+          const held = heldText(binding, depth + 1);
+          return settled(binding, n) ? held : either([held, { texts: [UNKNOWN_OPERAND], copies: [] }]);
+        }
+        default:
+          return opaque();
+      }
+    });
+    /** `['active=true', 'state!=7'].join('^')`, of a list literal or one in a variable that nothing changes. */
+    const joinedLists = new Map<number, Map<string, { readonly read: QueryText | undefined }>>();
+    const joinedList = (n: CallExpression, depth: number): QueryText | undefined => {
+      const object = unwrap((unwrap(n.callee) as MemberExpression).object);
+      const binding = object.type === "Identifier" ? bindingOf(object) : undefined;
+      const held = binding && settled(binding, object) ? heldList(binding) : object;
+      const [separator] = n.arguments;
+      const between = separator ? (separator.type === "SpreadElement" ? undefined : ctx.values.stringOf(separator)) : ",";
+      if (held?.type !== "ArrayExpression" || between === undefined || n.arguments.length > 1) return opaque();
+      const key = held.start;
+      const known = joinedLists.get(key)?.get(between);
+      if (known) return known.read;
+      const parts: Array<string | AnyNode> = [""];
+      for (const [i, element] of held.elements.entries()) {
+        if (!element || element.type === "SpreadElement") return opaque();
+        parts.push(...(i > 0 ? [between] : []), element);
+      }
+      const read = joinedText(parts, depth, true);
+      if (!joinedLists.has(key)) joinedLists.set(key, new Map());
+      joinedLists.get(key)!.set(between, { read });
+      return read;
+    };
+    const heldTexts = new Map<Binding, QueryText | undefined>();
+    const heldText = (binding: Binding, depth: number): QueryText | undefined => {
+      if (heldTexts.has(binding)) return heldTexts.get(binding);
+      heldTexts.set(binding, undefined);
+      const parts =
+        binding.definitions.length > MAX_READ_WRITES
+          ? [undefined]
+          : binding.definitions.map((d): QueryText | undefined => {
+              if (d.kind === "compound" && d.operator === "+=" && d.node.type === "AssignmentExpression") return step(fragments(d.node.right, depth));
+              if ((d.kind !== "init" && d.kind !== "assign") || !d.value) return opaque();
+              const value = unwrap(d.value);
+              const all = value.type === "BinaryExpression" && value.operator === "+" ? operands(value) : [];
+              const first = all[0];
+              if (first !== undefined && typeof first !== "string" && first.type === "Identifier" && bindingOf(first) === binding)
+                return step(joinedText(all.slice(1), depth));
+              return fragments(value, depth);
+            });
+      const answer = parts.length > 0 ? either(parts) : { texts: [UNKNOWN_OPERAND], copies: [] };
+      heldTexts.set(binding, answer);
+      return answer;
+    };
+    const step = (read: QueryText | undefined): QueryText | undefined => (read?.texts.every((text) => text === "" || text.startsWith("^")) ? read : undefined);
+    const either = (parts: ReadonlyArray<QueryText | undefined>): QueryText | undefined => {
+      const texts = new Set<string>();
+      const copies = new Set<AnyNode>();
+      for (const part of parts) {
+        if (!part) return undefined;
+        for (const text of part.texts) texts.add(text);
+        for (const copy of part.copies) copies.add(copy);
+      }
+      return texts.size <= MAX_QUERY_TEXTS ? { texts: [...texts], copies: [...copies] } : undefined;
+    };
+    /** The operands of a chain of `+`, in order. */
+    const operands = (node: AnyNode): AnyNode[] => {
+      const out: AnyNode[] = [];
+      let left = node;
+      while (left.type === "BinaryExpression" && left.operator === "+") {
+        out.push(unwrap(left.right));
+        left = unwrap(left.left);
+      }
+      out.push(left);
+      return out.reverse();
+    };
+    const joinedText = (parts: ReadonlyArray<string | AnyNode>, depth: number, isText = false): QueryText | undefined => {
+      let texts: string[] = [""];
+      const copies = new Set<AnyNode>();
+      // Numbers before the first text are added up, not joined: what they give is not read.
+      let spelled = isText;
+      for (const [at, part] of parts.entries()) {
+        const read: QueryText | undefined = typeof part === "string" ? { texts: [part], copies: [] } : fragments(part, depth + 1);
+        if (!read) return undefined;
+        for (const copy of read.copies) copies.add(copy);
+        const text = typeof part === "string" || ctx.valueOf(part).every((v) => v.kind === "Str") || read.texts.some((t) => /[=^!<>]/.test(t));
+        if (texts.length * read.texts.length > MAX_QUERY_TEXTS) return undefined;
+        texts = !spelled && !text && at > 0 ? [UNKNOWN_OPERAND] : texts.flatMap((head) => read.texts.map((tail) => head + tail));
+        spelled ||= text;
+        if (texts.reduce((sum, t) => sum + t.length, 0) > MAX_QUERY_LENGTH) return undefined;
+      }
+      return { texts: [...new Set(texts)], copies: [...copies] };
+    };
+    /** A part that is not read: taken for a value, unless a string of the script that negates a condition may be in it. */
+    const opaque = (): QueryText | undefined => (unseenText() ? undefined : { texts: [UNKNOWN_OPERAND], copies: [] });
+    let unseen: { readonly text: AnyNode | undefined } | undefined;
+    const unseenText = (): AnyNode | undefined => {
+      unseen ??= { text: unseenNegation({ ctx, globalOf: (node) => globalOf(node, ctx), adds, isQuery }) };
+      return unseen.text;
+    };
+    /** A record's conditions are read, and those of a record the analyzer cannot tell; those of an object of the script's own are not. */
+    const isQuery = (on: AnyNode): boolean => {
+      const { record } = origin(on);
+      if (!record) return true;
+      const values = ctx.valueOf(record);
+      if (values.some((v) => v.kind === "GR" || v.kind === "GQ" || (v.kind === "Class" && MULTIPLE_CLASSES.has(bare(v.name))))) return true;
+      return values.some((v) => v.kind === "Unknown") && keysOf(record) === "unknown";
+    };
+
+    const tablesIn: Read<ReadonlyArray<string | null>> = once([null], (n, depth) => {
+      const all = (parts: readonly AnyNode[]): ReadonlyArray<string | null> => {
+        const real = parts.filter((p) => !isNothing(unwrap(p)));
+        const out = new Set(real.flatMap((p) => tablesIn(p, depth + 1)));
+        return real.length > 0 && out.size <= MAX_UNION ? [...out] : [null];
+      };
+      switch (n.type) {
+        case "Identifier": {
+          const binding = bindingOf(n);
+          const parts = binding && written(binding);
+          return parts ? all(parts) : [null];
+        }
+        case "ConditionalExpression":
+          return all([n.consequent, n.alternate]);
+        case "LogicalExpression":
+          return all([n.left, n.right]);
+        case "SequenceExpression":
+          return tablesIn(n.expressions[n.expressions.length - 1]!, depth + 1);
+        case "AssignmentExpression":
+          return n.operator === "=" ? tablesIn(n.right, depth + 1) : [null];
+        case "NewExpression": {
+          const name = globalOf(n.callee, ctx);
+          if (name !== undefined && MULTIPLE_CLASSES.has(name)) return namedTables(n.arguments[0]);
+          // Conditions to give to another GlideQuery: on that one's table, which its copies name.
+          if (name === "GlideQuery" && n.arguments.length === 0) return [];
+          break;
+        }
+        case "CallExpression": {
+          const callee = unwrap(n.callee);
+          if (callee.type === "MemberExpression" && ctx.valueOf(n).every((v) => v.kind === "GQ" && v.table === null)) return tablesIn(callee.object, depth + 1);
+          break;
+        }
+        default:
+      }
+      const out = new Set<string | null>();
+      for (const v of ctx.valueOf(n)) out.add(v.kind === "GR" || v.kind === "GQ" ? v.table : null);
+      return [...out];
+    });
+    const namedTables = (arg: AnyNode | undefined): ReadonlyArray<string | null> => (arg && arg.type !== "SpreadElement" ? strings(arg) : undefined) ?? [null];
+
+    const origin = (expr: AnyNode | undefined, depth = 0): Origin => {
+      if (!expr || depth > MAX_READ_DEPTH) return { record: undefined, tables: [null] };
+      const n = unwrap(expr);
+      if (n.type === "CallExpression") {
+        const callee = unwrap(n.callee);
+        const name = callee.type === "MemberExpression" ? nameOf(callee, ctx) : undefined;
+        if (callee.type === "MemberExpression" && name !== undefined && CONDITION_RESULTS.has(name)) {
+          const base = origin(callee.object, depth + 1);
+          // The condition of a join is on the joined table.
+          return name === "addJoinQuery" ? { record: base.record, tables: namedTables(n.arguments[0]) } : base;
+        }
+      }
+      if (n.type === "Identifier" && ctx.valueOf(n).every((v) => v.kind === "Unknown")) {
+        const binding = bindingOf(n);
+        const parts = binding && written(binding);
+        const only = parts?.length === 1 ? unwrap(parts[0]!) : undefined;
+        if (only?.type === "CallExpression" || only?.type === "Identifier") return origin(only, depth + 1);
+      }
+      return { record: n, tables: tablesIn(n) };
+    };
+
+    const originKeys = (on: AnyNode | undefined): RecordKeys => keysOf(origin(on).record);
+
+    let readKeys: Set<string> | undefined;
+    const rowsRead = (keys: RecordKeys): boolean => {
+      if (!readKeys) {
+        readKeys = new Set();
+        for (const node of rowReads) {
+          const read = keysOf(rowRecord(node));
+          for (const key of read === "unknown" ? ["unknown"] : read) readKeys.add(key);
+        }
+      }
+      return keys === "unknown" ? readKeys.size > 0 : readKeys.has("unknown") || [...keys].some((key) => readKeys!.has(key));
+    };
+    /** The record a row's field is of (`gr` for `gr.caller_id.name`), or the expression itself. */
+    const rowRecord = (node: AnyNode): AnyNode => {
+      let n = unwrap(node);
+      while (n.type === "MemberExpression" && ctx.valueOf(n).some((v) => v.kind === "Element")) n = unwrap(n.object);
+      return n;
+    };
+
+    // The arguments that select the rows of each record, by record key; under `unknown`, those of a
+    // record the analyzer cannot tell, which may be any.
+    type Selection = { readonly args: readonly AnyNode[] } | { readonly of: AnyNode } | undefined;
+    let selections: Map<string, Selection[]> | undefined;
+    const selectionsOf = (keys: readonly string[]): Selection[] => {
+      if (!selections) {
+        const index = new Map<string, Selection[]>();
+        selections = index;
+        const put = (key: string, args: Selection): void => {
+          const held = index.get(key);
+          if (held) held.push(args);
+          else index.set(key, [args]);
+        };
+        const add = (on: AnyNode | undefined, args: Selection): void => {
+          const found = originKeys(on);
+          for (const key of found === "unknown" ? ["unknown"] : found) put(key, args);
+        };
+        for (const use of uses) {
+          if (use.kind === "taken") add(use.on, undefined);
+          else if (use.kind === "nested") add(use.on, { of: use.inner });
+          else if (use.kind === "query") add(use.on, use.query && { args: [use.query] });
+          else add(use.on, use.field && use.op && use.value ? { args: [use.field, ...(use.op === "=" ? [] : [use.op]), use.value] } : undefined);
+        }
+        for (const { on, args } of keyed) add(on, args && { args });
+        for (const [key, table] of constructed) if (table) put(key, { args: [table] });
+      }
+      return keys.flatMap((key) => selections!.get(key) ?? []);
+    };
+
+    const ownOf = (binding: Binding): ReadonlySet<Identifier> => new Set([...binding.declarations, ...binding.definitions.map((d) => d.target)]);
+    /** Nothing in the script changes what the variable holds, or what is in that, through it or a variable its elements are put in. */
+    const readOnlyMemo = new Map<Identifier, boolean>();
+    const readOnly = (held: Identifier, boxed = false): boolean => {
+      const known = readOnlyMemo.get(held);
+      if (known !== undefined) return known;
+      const all: Array<{ readonly id: Identifier; readonly boxed: boolean }> = [{ id: held, boxed }];
+      const seen = { box: new Set<Binding>(), value: new Set<Binding>() };
+      let answer = true;
+      for (const { id: holder, boxed: box } of all) {
+        const binding = bindingOf(holder);
+        if (!binding || all.length > MAX_SOURCE_STEPS) answer = false;
+        if (!answer || !binding) break;
+        if (seen[box ? "box" : "value"].has(binding)) continue;
+        seen[box ? "box" : "value"].add(binding);
+        const own = ownOf(binding);
+        for (const id of binding.references) {
+          if (own.has(id)) continue;
+          const use = listUses.get(id);
+          const to = use?.kind === "alias" ? use : use?.kind === "field" ? use.to : use?.kind === "read" || (box && use?.kind === "push") ? "read" : "away";
+          if (to === "away") answer = false;
+          else if (to !== "read") all.push({ id: to.into, boxed: "boxed" in to && to.boxed === true });
+        }
+      }
+      readOnlyMemo.set(held, answer);
+      return answer;
+    };
+    /** No part of the script changes a parameter, a list or an object in one included. */
+    let kept: boolean | undefined;
+    const paramsKept = (): boolean => (kept ??= !paramsChanged && paramsHeld.every(({ into, boxed }) => readOnly(into, boxed)));
+
+    /** What the uses of a variable do to a list it holds: undefined when one may change it unseen; `elements`: one may change a list or an object in it. */
+    type Changes = { readonly pushes: readonly AnyNode[]; readonly fields: boolean; readonly elements: boolean };
+    const changesMemo = new Map<Binding, Changes | undefined>();
+    const changesOf = (binding: Binding): Changes | undefined => {
+      if (changesMemo.has(binding)) return changesMemo.get(binding);
+      const own = ownOf(binding);
+      const pushes: AnyNode[] = [];
+      let fields = false;
+      let elements = false;
+      let seen = true;
+      for (const id of binding.references) {
+        if (own.has(id)) continue;
+        const use = listUses.get(id);
+        if (!use || (use.kind === "walk" && readsArguments.has(use.fn))) {
+          seen = false;
+          break;
+        }
+        if (use.kind === "push") for (const arg of use.args) pushes.push(arg);
+        fields ||= use.kind === "field";
+        elements ||=
+          use.kind === "element" ||
+          (use.kind === "alias" && !readOnly(use.into, use.boxed)) ||
+          (use.kind === "walk" && use.element !== undefined && (use.element.type !== "Identifier" || !readOnly(use.element)));
+      }
+      const answer: Changes | undefined = seen ? { pushes, fields, elements } : undefined;
+      changesMemo.set(binding, answer);
+      return answer;
+    };
+
+    const isText = (n: AnyNode): boolean => {
+      if (
+        n.type === "Literal" ||
+        n.type === "TemplateLiteral" ||
+        n.type === "BinaryExpression" ||
+        n.type === "UnaryExpression" ||
+        n.type === "UpdateExpression"
+      )
+        return true;
+      if (n.type !== "CallExpression") return false;
+      const callee = unwrap(n.callee);
+      const global = globalOf(callee, ctx);
+      if (global !== undefined) return CONVERSIONS.has(global) || PLAIN_CALLS.has(global);
+      return callee.type === "MemberExpression" && TEXT_RESULTS.has(staticPropertyName(callee) ?? "");
+    };
+    /** Whether the variable holds text, or a list of nothing but text: what nobody can change through an element. */
+    const textMemo = new Map<Binding, boolean>();
+    const holdsText = (binding: Binding): boolean => {
+      const known = textMemo.get(binding);
+      if (known !== undefined) return known;
+      // What must be text (`list` false), or text or a list of it.
+      const seen: Record<"list" | "text", Set<Binding>> = { list: new Set([binding]), text: new Set() };
+      const queue: Array<{ readonly expr: AnyNode; readonly list: boolean }> = [];
+      const addAll = (of: Binding, asList: boolean): boolean => {
+        const changes = asList ? changesOf(of) : undefined;
+        if (asList && !changes) return false;
+        for (const arg of changes?.pushes ?? []) queue.push({ expr: arg, list: false });
+        return of.definitions.every((d) => {
+          if (d.kind === "update" || d.kind === "compound") return true;
+          if (d.kind === "iterate" && d.node.type === "ForInStatement") return true;
+          const held = d.kind === "iterate" && d.node.type === "ForOfStatement" ? d.node.right : d.kind === "param" ? callbackOf.get(d.node) : undefined;
+          if (held) queue.push({ expr: held, list: true });
+          else if ((d.kind === "init" || d.kind === "assign") && d.value) queue.push({ expr: d.value, list: asList });
+          else return false;
+          return true;
+        });
+      };
+      let answer = addAll(binding, true);
+      for (let steps = 0, next = queue.pop(); next && answer; next = queue.pop()) {
+        const n = unwrap(next.expr);
+        const asList = next.list;
+        const both = (...parts: AnyNode[]): boolean => (queue.push(...parts.map((expr) => ({ expr, list: asList }))), true);
+        const callee = n.type === "CallExpression" ? unwrap(n.callee) : undefined;
+        const method = callee?.type === "MemberExpression" ? staticPropertyName(callee) : undefined;
+        if (++steps > MAX_SOURCE_STEPS) answer = false;
+        else if (isText(n) || ctx.valueOf(n).every((v) => v.kind === "Str" || v.kind === "Element")) continue;
+        else if (n.type === "LogicalExpression") answer = both(n.left, n.right);
+        else if (n.type === "ConditionalExpression") answer = both(n.consequent, n.alternate);
+        else if (n.type === "ArrayExpression" && asList) {
+          answer = n.elements.every((e) => e !== null && e.type !== "SpreadElement");
+          for (const e of n.elements) if (e) queue.push({ expr: e, list: false });
+        } else if (n.type === "Identifier") {
+          const of = bindingOf(n);
+          const set = seen[asList ? "list" : "text"];
+          if (!of) answer = n.name === "undefined";
+          else if (!set.has(of)) answer = set.add(of) && addAll(of, asList);
+        } else if (n.type === "MemberExpression") {
+          // A parameter is followed where it is read: `paramsKept`.
+          if (globalOf(n, ctx)?.startsWith("A4S.params.")) continue;
+          if (n.computed) queue.push({ expr: n.object, list: true });
+          else answer = false;
+        } else if (callee?.type === "MemberExpression" && asList && (method === "split" || method === "slice" || method === "concat")) {
+          if (method !== "split") queue.push(...[callee.object, ...(n as CallExpression).arguments].map((expr) => ({ expr, list: true })));
+        } else answer = false;
+      }
+      textMemo.set(binding, answer);
+      return answer;
+    };
+
+    /** The sources of a variable, and of what every record is selected by, found once for all writes. */
+    const heldSources = new Map<Binding | "unknown", Sources>();
+    const sourceMemo = new Map<AnyNode, Sources>();
+    const sources = (record: AnyNode | undefined, extra: readonly AnyNode[]): Sources => {
+      const keys = keysOf(record);
+      if (!record || keys === "unknown") return "unknown";
+      const known = sourceMemo.get(record);
+      if (known) return known;
+      const parts: Sources[] = [everyRecord()];
+      for (const by of selectionsOf([...keys])) {
+        if (by === undefined) parts.push("unknown");
+        else if ("of" in by) parts.push(traced((trace) => trace.selected(keysOf(by.of))));
+        else for (const arg of by.args) parts.push(sourcesOf(arg));
+      }
+      for (const arg of extra) parts.push(sourcesOf(arg));
+      const answer: Sources = parts.includes("unknown") ? "unknown" : distinct(parts.flatMap((part) => part as readonly RecordKeys[]));
+      sourceMemo.set(record, answer);
+      return answer;
+    };
+    const distinct = (found: readonly RecordKeys[]): readonly RecordKeys[] => [
+      ...new Map(found.map((keys) => [keys === "unknown" ? keys : [...keys].sort().join(" "), keys])).values(),
+    ];
+    /** The sources of what a record the analyzer cannot tell is selected by: it may be any record. */
+    const everyRecord = (): Sources => {
+      let found = heldSources.get("unknown");
+      if (!found) heldSources.set("unknown", (found = traced((trace) => trace.selected(new Set()))));
+      return found;
+    };
+    const sourcesOf = (expr: AnyNode): Sources => {
+      let n = unwrap(expr);
+      // `ids.join(',')` holds what `ids` does.
+      while (n.type === "CallExpression" && n.arguments.every((a) => a.type === "Literal")) {
+        const callee = unwrap(n.callee);
+        if (callee.type !== "MemberExpression" || globalOf(callee, ctx) !== undefined || !PURE.has(nameOf(callee, ctx) ?? "")) break;
+        n = unwrap(callee.object);
+      }
+      const binding = n.type === "Identifier" ? bindingOf(n) : undefined;
+      if (!binding) return traced((trace) => trace.follow(n));
+      let found = heldSources.get(binding);
+      if (!found) heldSources.set(binding, (found = traced((trace) => trace.follow(n))));
+      return found;
+    };
+
+    /** Follows values from where `start` begins, in at most MAX_SOURCE_STEPS steps. */
+    const traced = (start: (trace: { selected: (of: RecordKeys) => boolean; follow: (expr: AnyNode) => boolean }) => boolean): Sources => {
+      const found: RecordKeys[] = [];
+      const seenBindings = new Set<Binding>();
+      const seenKeys = new Set<string>();
+      let steps = 0;
+
+      const selected = (of: RecordKeys): boolean => {
+        if (of === "unknown") return false;
+        const fresh = [...of, "unknown"].filter((key) => !seenKeys.has(key));
+        for (const key of fresh) seenKeys.add(key);
+        // The conditions of another query given to this one select as that query does; no row of it is read.
+        return selectionsOf(fresh).every((by) => by !== undefined && ("of" in by ? selected(keysOf(by.of)) : by.args.every(follow)));
+      };
+      const readFrom = (node: AnyNode): boolean => {
+        // What a stream's own function returns is not followed.
+        if (ctx.valueOf(node).some((v) => v.kind === "GQ" && v.chain.some((m) => STREAM_RESULTS.has(m)))) return false;
+        const of = keysOf(rowRecord(node));
+        if (of === "unknown") return false;
+        found.push(of);
+        return selected(of);
+      };
+      const followBinding = (binding: Binding): boolean => {
+        if (seenBindings.has(binding)) return true;
+        seenBindings.add(binding);
+        steps += binding.definitions.length;
+        if (steps > MAX_SOURCE_STEPS) return false;
+        let changeable = false;
+        let rows = true;
+        if (binding.definitions.length === 0) return false;
+        for (const d of binding.definitions) {
+          if (d.kind === "update") continue;
+          if (d.kind === "compound" && d.node.type === "AssignmentExpression") {
+            if (!follow(d.node.right)) return false;
+          } else if (d.kind === "iterate" && (d.node.type === "ForOfStatement" || d.node.type === "ForInStatement")) {
+            if (!follow(d.node.right)) return false;
+            changeable = true;
+          } else if (d.kind === "param" && isFunction(d.node)) {
+            // An element callback's parameters hold what its list or stream holds.
+            const of = callbackOf.get(d.node);
+            if (!of || !follow(of)) return false;
+            changeable = true;
+            if (ctx.valueOf(of).every((v) => v.kind === "GQ")) continue;
+          } else if ((d.kind === "init" || d.kind === "assign") && d.value) {
+            if (!follow(d.value)) return false;
+            changeable ||= !isText(unwrap(d.value));
+          } else return false;
+          rows = false;
+        }
+        if (!changeable) return true;
+        // A list is what is written to it and pushed on it, if nothing else may change it.
+        const changes = changesOf(binding);
+        return changes !== undefined && (rows || !changes.fields) && (!changes.elements || holdsText(binding)) && changes.pushes.every(follow);
+      };
+      const isHolder = (e: AnyNode): boolean => ["ArrayExpression", "ObjectExpression"].includes(unwrap(e).type);
+
+      /** Follows one expression; false when a part of it cannot be followed. */
+      let deep = 0;
+      const follow = (expr: AnyNode): boolean => {
+        if (++steps > MAX_SOURCE_STEPS || deep >= MAX_SOURCE_DEPTH) return false;
+        deep++;
+        const answer = followed(expr);
+        deep--;
+        return answer;
+      };
+      const followed = (expr: AnyNode): boolean => {
+        const n = unwrap(expr);
+        const values = ctx.valueOf(n);
+        if (values.every((v) => v.kind === "Str")) return true;
+        if (values.some((v) => v.kind === "GR" || v.kind === "GQ")) return readFrom(n);
+        switch (n.type) {
+          case "Literal":
+            return true;
+          case "TemplateLiteral":
+            return n.expressions.every(follow);
+          case "UnaryExpression":
+            return follow(n.argument);
+          case "BinaryExpression":
+            return follow(n.left) && follow(n.right);
+          case "LogicalExpression":
+            return follow(n.left) && follow(n.right);
+          case "ConditionalExpression":
+            return follow(n.consequent) && follow(n.alternate);
+          case "SequenceExpression":
+            return follow(n.expressions[n.expressions.length - 1]!);
+          case "AssignmentExpression":
+            return n.operator === "=" && follow(n.right);
+          case "ArrayExpression":
+            // A list or an object in it could be changed through another name.
+            return n.elements.every((e) => e === null || (!isHolder(e) && follow(e.type === "SpreadElement" ? e.argument : e)));
+          case "ObjectExpression":
+            return n.properties.every((p) => p.type === "Property" && !p.computed && !isHolder(p.value) && follow(p.value));
+          case "Identifier": {
+            const binding = bindingOf(n);
+            return binding ? followBinding(binding) : n.name === "undefined";
+          }
+          case "MemberExpression": {
+            if (globalOf(n, ctx)?.startsWith("A4S.params.")) return paramsKept();
+            if (values.every((v) => v.kind === "Element")) return readFrom(n);
+            return (!n.computed || follow(n.property)) && follow(n.object);
+          }
+          case "CallExpression": {
+            const callee = unwrap(n.callee);
+            const args = n.arguments as readonly AnyNode[];
+            const global = globalOf(callee, ctx);
+            if (global !== undefined && !global.startsWith("A4S.")) return (CONVERSIONS.has(global) || PLAIN_CALLS.has(global)) && args.every(follow);
+            const name = callee.type === "MemberExpression" ? nameOf(callee, ctx) : undefined;
+            if (callee.type !== "MemberExpression" || name === undefined) return false;
+            if (name === "getEncodedQuery") return selected(keysOf(callee.object));
+            return (PURE.has(name) || ROW_VALUES.has(name)) && follow(callee.object) && args.every(follow);
+          }
+          default:
+            return false;
+        }
+      };
+      return start({ selected, follow }) ? distinct(found) : "unknown";
+    };
+
+    return { origin, strings, list, query, unseenText, rowsRead, sources };
+  };
+
+  return { rule, uses, reader };
+}

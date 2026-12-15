@@ -373,10 +373,8 @@ export function createValues(scopes: ScopeAnalysis): Values {
     }
   };
 
-  const stringOf = (expr: AnyNode): string | undefined => {
-    const values = valueOf(expr);
-    return values.length === 1 && values[0]!.kind === "Str" ? values[0]!.value : undefined;
-  };
+  const single = (values: ValueSet): string | undefined => (values.length === 1 && values[0]!.kind === "Str" ? values[0]!.value : undefined);
+  const stringOf = (expr: AnyNode): string | undefined => single(valueOf(expr));
 
   /** What is written to members of `this` or the global object, by name: with `--raw` a top-level variable is one. */
   let globalWrites: Map<string, Array<AnyNode | undefined>> | undefined;
@@ -477,5 +475,15 @@ export function createValues(scopes: ScopeAnalysis): Values {
     };
   };
 
-  return { valueOf, bindingValue, stringOf, isNone, implicitAggregate };
+  // The rules ask for the same expressions again and again. Only they go through this: what is read
+  // while a variable is being resolved is not final (resolve.ts).
+  const found = new Map<AnyNode, ValueSet>();
+  const known = (expr: AnyNode): ValueSet => {
+    if (expr.type === "Identifier" || expr.type === "Literal") return valueOf(expr);
+    let value = found.get(expr);
+    if (!value) found.set(expr, (value = valueOf(expr)));
+    return value;
+  };
+
+  return { valueOf: known, bindingValue, stringOf: (expr) => single(known(expr)), isNone, implicitAggregate };
 }

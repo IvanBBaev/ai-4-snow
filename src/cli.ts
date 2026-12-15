@@ -3138,7 +3138,7 @@ const COMMANDS: readonly Command[] = [
       const showSecrets = secretsAllowed(policyFlags.allow, profile.protected);
       const runMeta = runBuildMeta(ctx, profile.name, kb);
       const domain = runDomain(ctx, profile.name, kb, runMeta, result);
-      const { capped, rollbackLink, followUp, unconfirmed, ...answer } = result;
+      const { capped, rollbackLink, followUp, unconfirmed, production: _production, ...answer } = result;
       const handles =
         writeMode && result.historyId && result.ran !== "no"
           ? resolveHandles({

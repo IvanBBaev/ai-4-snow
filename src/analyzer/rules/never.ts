@@ -300,7 +300,7 @@ export function neverNamedEffect(hit: NeverHit, from: NameSource = "script"): st
 /** What a call of a row does, for messages. */
 const CALL_DOES: Readonly<Record<string, string>> = {
   "WRITE-UPDATESET-SWITCH": "switches the update set or the application that captures the changes of the user the CLI signs in as",
-  "WRITE-UPDATESET-LIFECYCLE": "acts on an update set (creates, completes, commits, backs out, retrieves, previews, merges or moves one)",
+  "WRITE-UPDATESET-LIFECYCLE": "acts on an update set (creates, completes, commits, backs out, retrieves, previews, merges or moves one, or loads updates)",
 };
 
 const callDoes = (rule: string): string => CALL_DOES[rule] ?? `changes ${rowWhat(rule)}`;

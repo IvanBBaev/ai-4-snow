@@ -578,13 +578,16 @@ export function neverNamesIn(texts: Iterable<string>, place: NeverPlace = {}): N
     const hit = neverPreferenceHit(word, place);
     if (hit && !preferences.has(hit.matcher)) preferences.set(hit.matcher, hit);
   }
+  // One hit for each class of a matcher the text names: a matcher may have several (FIX-114).
   const calls: NeverHit<NeverCallMatcher>[] = [];
   for (const { row, matcher } of at(place).calls) {
-    const pattern = matcher.calls.find((p) => {
-      const cls = callParts(p).cls;
-      return cls !== "*" && (tableWords.has(cls) || propertyWords.has(cls));
-    });
-    if (pattern !== undefined) calls.push({ row, matcher, pattern });
+    const named = new Set<string>();
+    for (const pattern of matcher.calls) {
+      const cls = callParts(pattern).cls;
+      if (cls === "*" || named.has(cls) || !(tableWords.has(cls) || propertyWords.has(cls))) continue;
+      named.add(cls);
+      calls.push({ row, matcher, pattern });
+    }
   }
   return { tables, properties: [...properties.values()], preferences: [...preferences.values()], calls };
 }

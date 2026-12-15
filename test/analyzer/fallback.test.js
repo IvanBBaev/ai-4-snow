@@ -188,7 +188,7 @@ test("the never list in an unparseable script: literal or joined names, any case
   assert.deepEqual([never.action, never.resolve, never.never, never.unlock, never.confidence], ["block", "none", true, undefined, "medium"]);
   assert.match(
     never.message,
-    /^update\(\) on sys_history_line: updates records of sys_history_line, .*never list \(version 3\), and no flag unlocks it\. The script does not parse/,
+    /^update\(\) on sys_history_line: updates records of sys_history_line, .*never list \(version 4\), and no flag unlocks it\. The script does not parse/,
   );
 });
 
@@ -217,7 +217,7 @@ test("a script only the scan judges fails closed on the never list: a write in a
   const [coarse] = never("var t = 'sys_audit';\nvar gr = new GlideRecord(t);\ngr.deleteMultiple();");
   assert.match(
     coarse.message,
-    /^deleteMultiple\(\): writes in a script whose text names a table matching sys_audit\*, .*the scan cannot tell what it writes; it is on ai-4-snow's never list \(version 3\)/,
+    /^deleteMultiple\(\): writes in a script whose text names a table matching sys_audit\*, .*the scan cannot tell what it writes; it is on ai-4-snow's never list \(version 4\)/,
   );
   // The ops of the write count: syslog's rows refuse an update or a delete, not an insert; a read is no write.
   assert.deepEqual(never("var t = 'syslog';\nvar gr = new GlideRecord(t);\ngr.insert();"), []);

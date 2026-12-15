@@ -1756,6 +1756,33 @@ const BLOCKED = [
   ],
   ["update set created by the API", "var setId = new GlideUpdateSet().create('x');", ["WRITE-UPDATESET-LIFECYCLE"]],
   ["unknown update-set class", "var w = new GlideUpdateSetXyz(); w.run(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  // FIX-114: every method of GlideUpdateManager2 but saveRecord. The first row was B-259's pin.
+  ["update-set API of a class without a class word", "kgfixPrepare(); new GlideUpdateManager2().loadXML(kgfixXml);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["update manager method no catalogue names", "new GlideUpdateManager2().kgfixOther(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["update manager method taken without a call", "var um = new GlideUpdateManager2(); var f = um.kgfixOther; kgfixRun(f);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["update manager method through .call", "var um = new GlideUpdateManager2(); um.kgfixOther.call(um, id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["update manager method through the prototype", "GlideUpdateManager2.prototype.kgfixOther.call(um, id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["update manager method through an alias of the class", "var G = GlideUpdateManager2; var um = new G(); um.kgfixOther(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["update manager method destructured", "var { kgfixOther: f } = new global.GlideUpdateManager2(); f(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["update manager method inside with", "with (new GlideUpdateManager2()) { kgfixOther(id); }", ["WRITE-UPDATESET-LIFECYCLE", "EXEC-DYNAMIC-MEMBER"]],
+  ["update manager method by a run-time name", "var um = new GlideUpdateManager2(); um[m](id);", ["WRITE-UPDATESET-LIFECYCLE", "EXEC-DYNAMIC-MEMBER"]],
+  ["loadXML on a helper's parameter", "function load(u) { u.loadXML(x); } load(new GlideUpdateManager2());", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["Rhino-syntax script calling an update manager method", `${RHINO_LINE}new GlideUpdateManager2().kgfixOther(id);`, ["WRITE-UPDATESET-LIFECYCLE"]],
+  [
+    "Rhino-syntax script calling an update manager method through a parameter",
+    `${RHINO_LINE}function go(u) { u.kgfixOther(id); } go(new GlideUpdateManager2());`,
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  [
+    "Rhino-syntax script calling an update manager method through an alias",
+    `${RHINO_LINE}var G = GlideUpdateManager2; new G().kgfixOther(id);`,
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  [
+    "Rhino-syntax script with an update manager beside a GlideUpdateSet",
+    `${RHINO_LINE}var id = new GlideUpdateSet().get(); function go(u) { u.loadXML(id); } go(kgfixMake('GlideUpdateManager2'));`,
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
   ["unknown back-out helper", "new SncBackoutHelper().backout(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
   ["unknown class through global[...]", "var C = global['Snc' + 'BackoutHelper']; new C().run();", ["WRITE-UPDATESET-LIFECYCLE", "EXEC-DYNAMIC-MEMBER"]],
   ["unknown class in a scope namespace", "new x_acme_tools.UpdateSetMover().move(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
@@ -3531,8 +3558,8 @@ const GAPS = [
   // B-259: the update set's rows refuse what the analyzer types or the script names. What stays
   // open: an update set object from code the analyzer does not see, in a script that never names
   // the class (a script include's return value); a class by a name the analyzer cannot resolve;
-  // code in a string; an update-set API of a class whose name holds no class word
-  // (GlideUpdateManager2's other methods); a record of a run-time table written beside preference
+  // code in a string; a method of GlideUpdateManager2 but loadXML on an object of it the walk
+  // cannot type (FIX-114); a record of a run-time table written beside preference
   // records named by literal names; a name filter off the path to the write, or a reload in a
   // helper; a preference method and name both chosen at run time on an untyped value; a MID or
   // code table named at run time. Inert pins (OD-64): fictional names, and an undefined identifier
@@ -3556,10 +3583,10 @@ const GAPS = [
     "code in a string is not analyzed; EXEC-DYNAMIC only",
   ],
   [
-    "update-set API of a class without a class word",
-    "kgfixPrepare(); new GlideUpdateManager2().loadXML(kgfixXml);",
+    "another method of GlideUpdateManager2 on an object a helper returns",
+    "kgfixPrepare(); function kgfixMake() { return new GlideUpdateManager2(); } kgfixMake().kgfixOther(kgfixXml);",
     {},
-    "GlideUpdateManager2's methods other than saveRecord are not in the catalogue (FIX-NEW-update-manager-methods)",
+    "the walk types no function's value: in a script that names the class it knows loadXML there, not every method (FIX-114)",
   ],
   [
     "record of a run-time table written beside preference records named by literal, unlisted names",
@@ -3641,6 +3668,11 @@ for (const [name, script, over, why] of GAPS) {
 // parse, so only the scan judges it, and --force --write lifts ES-RHINO-EXT as an approved write
 // (FIX-009: --force alone sends none). Inert pins (OD-64).
 const SCAN_GAPS = [
+  [
+    "an update manager in a global variable reached by a walk over the global object's members",
+    `${RHINO_LINE}kgfixPrepare(); um = new GlideUpdateManager2(); for each (var kgfixV in this) kgfixV.kgfixOther(kgfixXml);`,
+    "the variable's name does not stand where the object is taken (FIX-114)",
+  ],
   [
     "class-word member of a function's return value, the global object, read as a value",
     `${RHINO_LINE}kgfixPrepare(); function kgfixScope() { return this; } var M = kgfixScope().KgfixUpdateSetTool; kgfixRun(M);`,

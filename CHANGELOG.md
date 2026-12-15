@@ -1440,6 +1440,16 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   value counts as one of a table the analyzer cannot resolve. `--allow`
   of either exits 64, and `next` says that a person selects the set and the application in the
   instance's UI. Another literal preference name stays `WRITE-PREFERENCE` (W) (B-259).
+- Every method of `GlideUpdateManager2` but `saveRecord` (`loadXML` and the others) is on the never
+  list as the update set's lifecycle (`WRITE-UPDATESET-LIFECYCLE`), until a PDI shows what each
+  does: called, taken without a call or run through `.call` on an object the analyzer types, it is
+  refused on every profile, whatever the flags or comments (SECURITY.md names what it does not
+  see). Before, such a call had no finding. `saveRecord` stays `WRITE-UPDATESET-ADD` (X), except
+  where the analyzer cannot follow the call: taken into a variable and run through `.call`, and, in
+  a script that does not parse, where the class or its object is used other than as a plain variable
+  or straight after `new`, or where any function is run through `.call`, `.apply` or `.bind` or by a
+  computed name other than one string literal. The list is now version 4, so an `approveHash` issued
+  before no longer matches a write (FIX-114).
 - A write of `ecc_queue` or `ecc_agent*`, and the MID probe helper `JavascriptProbe`, are
   `EXEC-REMOTE-MID` (tier X), and `GlideUpdateManager2.saveRecord` is `WRITE-UPDATESET-ADD` (tier
   X); all were W. Table writes get the rule of their named group, each X: `WRITE-SECURITY-TABLE`,

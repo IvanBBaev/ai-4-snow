@@ -51,6 +51,32 @@ export const PRECONDITION_KINDS = [
 
 export type PreconditionKind = (typeof PRECONDITION_KINDS)[number];
 
+/**
+ * The reasons of `failure: "frame"` (the reserved row below; story-v1 section 6): B-902's six,
+ * then B-908's `horizon`, `kind-not-enabled`, `cadence` and `reserved`, and the refusals every
+ * frame check makes before the frame's own fields: a `protected` profile, `ci` (`CI` or
+ * `GITHUB_ACTIONS` with a real transport) and the `account` (one's own outside a single-user
+ * `synthetic` PDI, or a declared account other than the frame's). src/story/types.ts and
+ * src/story/data/refusals.v1.json repeat this list; test/story/frame.test.js compares them.
+ */
+export const FRAME_REASONS = [
+  "expired",
+  "class-not-enabled",
+  "widen-needed",
+  "env-role",
+  "unsigned",
+  "wrong-key",
+  "horizon",
+  "kind-not-enabled",
+  "cadence",
+  "reserved",
+  "protected",
+  "ci",
+  "account",
+] as const;
+
+export type FrameReason = (typeof FRAME_REASONS)[number];
+
 /** The exit code of a proven precondition: 1 for `schema`, else 3 (the user or the story decides). */
 export function preconditionExit(kind: PreconditionKind): ExitCode {
   return kind === "schema" ? EXIT.script : EXIT.notSent;

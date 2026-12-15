@@ -3,7 +3,8 @@
 // Types only, except `NotBuiltError` and `notBuilt`. src/story/**, src/approval/** and src/kinds/** import
 // neither cli.ts, output.ts nor the analyzer; this file imports only the contract file src/errors.ts.
 
-import { CliError, EXIT } from "../errors.js";
+import { CliError, EXIT, FRAME_REASONS } from "../errors.js";
+import type { FrameReason } from "../errors.js";
 
 /** The backlog item that fills a module: `B-906`. */
 export type ItemId = `B-${number}`;
@@ -168,8 +169,9 @@ export type SignedType = (typeof SIGNED_TYPES)[number];
 // ---------------------------------------------------------------------------------------------
 // Refusals: the values B-279 reserves in its table (OD-32, OD-41 D2, OD-51…OD-54)
 
-export const FRAME_REFUSALS = ["expired", "class-not-enabled", "widen-needed", "env-role", "unsigned", "wrong-key"] as const;
-export type FrameRefusal = (typeof FRAME_REFUSALS)[number];
+/** `failure: "frame"` and its reasons: B-279's list in src/errors.ts (B-902's six and B-908's). */
+export const FRAME_REFUSALS: typeof FRAME_REASONS = FRAME_REASONS;
+export type FrameRefusal = FrameReason;
 export const PRECONDITION_REFUSALS = [
   "plan",
   "frame",

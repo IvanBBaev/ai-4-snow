@@ -1,6 +1,20 @@
 {
   "v": 1,
-  "frame": ["expired", "class-not-enabled", "widen-needed", "env-role", "unsigned", "wrong-key"],
+  "frame": [
+    "expired",
+    "class-not-enabled",
+    "widen-needed",
+    "env-role",
+    "unsigned",
+    "wrong-key",
+    "horizon",
+    "kind-not-enabled",
+    "cadence",
+    "reserved",
+    "protected",
+    "ci",
+    "account"
+  ],
   "precondition": [
     "plan",
     "frame",

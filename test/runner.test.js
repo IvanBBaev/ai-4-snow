@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { causeCodes, probe, runScript, withExecutor } from "../build/runner.js";
+import { UiSession } from "../build/session.js";
 import { fakeFetch, nonceOf, platformLine, scriptError, scriptOutput, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
 
 const profile = { name: "dev", baseUrl: "https://dev1.service-now.com", user: "admin", password: "pw", protected: false, file: "" };
@@ -693,6 +694,46 @@ test("an abort after a completed page sends no cancel and keeps the page's outco
   const kept = await runScript(profile, "return 2;", { fetchImpl: answered.fetchImpl, signal: late.signal });
   assert.deepEqual([kept.ok, kept.ran, kept.result, kept.cancel], [true, "yes", 2, undefined]);
   assert.deepEqual(answered.log(), [...SESSION, POST, LOGOUT], "no cancel after a completed page");
+});
+
+test("a send that throws before the transport has the POST: ran no, no cancel, the logout; unknown only for an earlier POST (FIX-077)", async (t) => {
+  const { send } = UiSession.prototype;
+  let left = 0;
+  t.mock.method(UiSession.prototype, "send", function (method, page, fields) {
+    if (method === "POST" && page === "sys.scripts.do" && left-- === 0) throw new Error("no socket");
+    return send.call(this, method, page, fields);
+  });
+  const reported = [];
+  const postHooks = { onPostSent: () => void reported.push("sent") };
+  const instance = () => fakeFetch(scriptsBackground([scriptResult(1), scriptResult(2)], { [CANCEL]: fresh(), [LOGOUT]: fresh() }));
+
+  const first = instance();
+  const single = await runScript(profile, "return 1;", { fetchImpl: first.fetchImpl, postHooks });
+  assert.deepEqual([single.ok, single.failure, single.ran, single.cancel], [false, "transport", "no", undefined]);
+  assert.match(single.message, /^no socket during form; the script did not run$/);
+  assert.deepEqual(first.log(), [...SESSION, LOGOUT]);
+  assert.deepEqual(reported, [], "nothing was handed over");
+
+  // The second script of a session: it was not sent, but the first one was.
+  left = 1;
+  const next = instance();
+  const second = await withExecutor(profile, { fetchImpl: next.fetchImpl, postHooks }, twoScripts);
+  assert.deepEqual([second.ok, second.failure, second.ran, second.phase, second.cancel], [false, "transport", "unknown", "form", undefined]);
+  assert.match(second.message, EARLIER);
+  assert.deepEqual(next.log(), [...SESSION, POST, LOGOUT]);
+  assert.deepEqual(reported, ["sent"]);
+});
+
+test("a transport that throws at once after it took the POST may have sent it: ran unknown and one cancel (FIX-077)", async () => {
+  const instance = fakeFetch(scriptsBackground(scriptResult(1), { [CANCEL]: fresh(), [LOGOUT]: fresh() }));
+  const fetchImpl = (url, init) => {
+    const answer = instance.fetchImpl(url, init);
+    if (init.method === "POST" && new URL(url).pathname === "/sys.scripts.do") throw new Error("torn down");
+    return answer;
+  };
+  const result = await runScript(profile, "return 1;", { fetchImpl });
+  assert.deepEqual([result.ok, result.ran, result.cancel], [false, "unknown", "requested"]);
+  assert.deepEqual(instance.log(), [...SESSION, POST, CANCEL, LOGOUT]);
 });
 
 test("after an abort no exec posts: a multi-script work and probe --capabilities send nothing more (B-033)", async () => {

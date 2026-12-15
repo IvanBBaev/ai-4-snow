@@ -24,3 +24,6 @@ export interface PathContext {
 
 /** O_NOFOLLOW where the platform has it (not on Windows); O_EXCL alone also refuses a link at creation. */
 export const NOFOLLOW: number = nodeFsModule.constants.O_NOFOLLOW ?? 0;
+
+/** O_NONBLOCK where the platform has it: the open of a FIFO that nobody reads fails (ENXIO) instead of waiting. */
+export const NONBLOCK: number = nodeFsModule.constants.O_NONBLOCK ?? 0;

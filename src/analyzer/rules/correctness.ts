@@ -1510,7 +1510,7 @@ interface UnloadedWrite {
   /** The record's variable; undefined for a record the call makes in place. */
   binding: Binding | undefined;
   at: AnyNode;
-  /** The names of the methods the call may run, wherever they are taken: no unload before the write. */
+  /** The call and the names of the methods it may run, wherever they are taken: no unload before the write. */
   own: ReadonlySet<AnyNode>;
   /** The call's enclosing nodes, outermost first. */
   ancestors: readonly AnyNode[];
@@ -1536,7 +1536,7 @@ interface RecordRef {
   method?: string;
   /** The methods one call may run on the record, when it may run several (FIX-106). */
   methods?: ReadonlyArray<string | undefined>;
-  /** Where the method is named; the write's own `at` for the write itself. */
+  /** Where the method of a `member` is named; the write's own `at` for the write itself. */
   at?: AnyNode;
   /** The variables the record is stored in on the way: `var g2 = gr || null`, `(x = gr).initialize()`. */
   holders: Binding[];
@@ -1547,7 +1547,7 @@ interface Point {
   start: number;
   node: AnyNode;
   fn: AnyNode;
-  /** The method's name of a call (the write's own `at` for the write itself), else the reference. */
+  /** The method's name where the record's member is read, the call that runs a method on the record another way, else the reference. */
   self: AnyNode;
   /** The function that declares the variable it acts on; the program for the script body's. */
   owner: AnyNode;
@@ -1884,13 +1884,13 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
       case "NewExpression": {
         if (parent.callee === child) return stored;
         const call = parent.type === "CallExpression" ? recordCall(parent, ctx.scopes, ctx.values) : undefined;
-        if (call?.record === node) return { ...ref, site: parent, use: "call", method: call.method, at: call.at };
+        if (call?.record === node) return { ...ref, site: parent, use: "call", method: call.method, at: parent };
         // `Reflect.apply(gr.update, gr, [])`, or a method kept in a variable that may hold more than one.
         const runs = parent.type === "CallExpression" ? recordRuns(parent, ctx.scopes, ctx.values).filter((run) => run.record === node) : [];
         if (parent.type !== "CallExpression" || runs.length === 0) return { ...ref, use: "handed" };
         const methods: Array<string | undefined> = runs.map((run) => run.method);
         if (runsOthers(parent, ctx)) methods.push(undefined);
-        return { ...ref, site: parent, use: "call", methods, at: runs[0]!.at };
+        return { ...ref, site: parent, use: "call", methods, at: parent };
       }
       // `var g = gr`: an alias when g is written once (plainAlias), else another variable that may hold the record.
       case "VariableDeclarator": {
@@ -1930,14 +1930,20 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
 
   const noteWrite = (node: CallNode, ctx: WalkContext): void => {
     const own = recordCall(node, ctx.scopes, ctx.values);
-    const calls = own && UNLOADED_WRITES.has(own.method) ? [own] : recordRuns(node, ctx.scopes, ctx.values);
+    const runs = recordRuns(node, ctx.scopes, ctx.values);
+    const calls = own && UNLOADED_WRITES.has(own.method) ? [own] : runs;
+    // A bound or stored method unloads the record at each call that runs it, not only where it is taken.
+    for (const run of runs) {
+      const binding = UNLOADS.has(run.method) && !TESTED_LOADS.has(run.method) && run.record.type === "Identifier" ? ctx.binding(run.record) : undefined;
+      if (binding) refs.push({ binding, node: run.record, site: node, fn: ctx.fn.node, use: "call", method: run.method, at: node, holders: [] });
+    }
     const seen = new Set<AnyNode | Binding>();
     for (const call of calls) {
       if (!UNLOADED_WRITES.has(call.method) || !isRecord(call.record, ctx)) continue;
       const binding = call.record.type === "Identifier" ? ctx.binding(call.record) : undefined;
       if ((call.record.type === "Identifier" && !binding) || seen.has(binding ?? call.record)) continue;
       seen.add(binding ?? call.record);
-      const own = new Set<AnyNode>([call.at, ...methodRuns(node, ctx).flatMap((run) => [run.at, run.member.property])]);
+      const own = new Set<AnyNode>([node, call.at, ...methodRuns(node, ctx).map((run) => run.member.property)]);
       const { method, helper, record, at } = call;
       writes.push({ call: node, method: helper ?? method, record, binding, at, own, ancestors: ctx.ancestors, fn: ctx.fn.node });
     }
@@ -2456,7 +2462,7 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
         // loop around it, in another function, or in code it is handed to), and every value the
         // variable may hold there is a record made in place or no record at all.
         const precedes = (node: AnyNode, fn: AnyNode): boolean => fn !== write.fn || node.start < write.call.end || loops.some((loop) => repeats(loop, node));
-        const mayLoad = group.loads.some((p) => p.self !== write.at && precedes(p.node, p.fn));
+        const mayLoad = group.loads.some((p) => !write.own.has(p.self) && precedes(p.node, p.fn));
         const madeHere = group.root.definitions.every(
           (d) => !precedes(d.node, functionOf(d.node)) || (d.value !== undefined && made(d.value, scopes, values).unloaded),
         );

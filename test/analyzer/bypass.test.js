@@ -1563,10 +1563,23 @@ test("a method taken after the load and run by the write itself does not unload 
     "a bound delete in a loop": "gr.setLimit(5);\ngr.query();\nwhile (gr.next()) {\n  var d = gr.deleteRecord.bind(gr);\n  d();\n}",
     "a variable that holds one of two writes": "if (gr.get('abc')) {\n  var m = A4S.params.c ? gr.deleteRecord : gr.update;\n  m.call(gr);\n}",
     "one of two writes in place, the delete last": "if (gr.get('abc')) (A4S.params.c ? gr.update : gr.deleteRecord).call(gr);",
+    "a stored delete run once": "if (gr.get('abc')) {\n  var d = gr.deleteRecord;\n  d.call(gr);\n}",
+    "a delete bound before the loop that loads": "var d = gr.deleteRecord.bind(gr);\ngr.setLimit(5);\ngr.query();\nwhile (gr.next()) d();",
+    "a bound update run twice": "if (gr.get('abc')) {\n  var u = gr.update.bind(gr);\n  u();\n  u();\n}",
+    "a bound initialize after the write, before the next load":
+      "var clear = gr.initialize.bind(gr);\nfor (var n = 0; n < 2; n++) {\n  if (gr.get(n)) {\n    gr.update();\n    clear();\n  }\n}",
     "a read method bound again before the load": "var m = gr.getValue;\nm = m.bind(gr);\nif (gr.get('abc')) {\n  m.call(gr, 'number');\n  gr.update();\n}",
   };
   const unloads = {
     "initialize bound and run": "if (gr.get('abc')) {\n  var i = gr.initialize.bind(gr);\n  i();\n  gr.update();\n}",
+    "initialize bound before the load and run after it": "var i = gr.initialize.bind(gr);\nif (gr.get('abc')) {\n  i();\n  gr.update();\n}",
+    "a bound delete run twice": "if (gr.get('abc')) {\n  var d = gr.deleteRecord.bind(gr);\n  d();\n  d();\n}",
+    "a bound delete run in a loop after the load": "if (gr.get('abc')) {\n  var d = gr.deleteRecord.bind(gr);\n  for (var n = 0; n < 2; n++) d();\n}",
+    "a bound delete run twice for each row": "gr.query();\nwhile (gr.next()) {\n  var d = gr.deleteRecord.bind(gr);\n  d();\n  d();\n}",
+    "a stored delete run twice": "if (gr.get('abc')) {\n  var d = gr.deleteRecord;\n  d.call(gr);\n  d.call(gr);\n}",
+    "one of two bound methods run twice": "if (gr.get('abc')) {\n  var m = (A4S.params.c ? gr.initialize : gr.update).bind(gr);\n  m();\n  m();\n}",
+    "a delete bound to one of two loaded records, run twice":
+      "var g2 = new GlideRecord('incident');\nif (gr.get('abc') && g2.get('def')) {\n  var d = A4S.params.c ? gr.deleteRecord.bind(gr) : g2.deleteRecord.bind(g2);\n  d();\n  d();\n}",
     "initialize before a bound delete": "if (gr.get('abc')) {\n  gr.initialize();\n  var d = gr.deleteRecord.bind(gr);\n  d();\n}",
     "a delete before a bound delete": "if (gr.get('abc')) {\n  gr.deleteRecord();\n  var d = gr.deleteRecord.bind(gr);\n  d();\n}",
   };

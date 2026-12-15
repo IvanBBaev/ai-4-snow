@@ -420,15 +420,17 @@ export function takenFlow(
   member: MemberExpression,
   ctx: InvocationContext & { readonly ancestors: readonly AnyNode[] },
 ): "stored" | "function" | "escaped" | undefined {
-  const flow = valueFlow(member, ctx.ancestors, (m) => memberNameOf(m, ctx.values));
+  // Read once: the walk's context copies its ancestors at each read.
+  const { ancestors } = ctx;
+  const flow = valueFlow(member, ancestors, (m) => memberNameOf(m, ctx.values));
   if (flow !== undefined) return flow;
   let child: AnyNode = member;
-  let i = ctx.ancestors.length - 1;
-  for (; i >= 0 && passesOn(ctx.ancestors[i]!, child); i--) child = ctx.ancestors[i]!;
-  const p = ctx.ancestors[i];
+  let i = ancestors.length - 1;
+  for (; i >= 0 && passesOn(ancestors[i]!, child); i--) child = ancestors[i]!;
+  const p = ancestors[i];
   if (p?.type === "ThrowStatement" || (p?.type === "PropertyDefinition" && p.value === child)) return "escaped";
   if (p?.type !== "MemberExpression" || p.object !== child) return undefined;
-  return isCalled(p, ctx.ancestors.slice(0, i)) ? "escaped" : undefined;
+  return isCalled(p, ancestors.slice(0, i)) ? "escaped" : undefined;
 }
 
 /**

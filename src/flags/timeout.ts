@@ -79,10 +79,10 @@ export function timeoutSeconds(values: { timeout?: string }): number {
  * history id, whether it writes, and the CLI's stderr for the early line.
  */
 export interface PostContext {
-  command: "run" | "probe" | "doctor";
-  /** The command's history id (run, probe); doctor's own for its sign-in. */
+  command: "run" | "probe" | "doctor" | "discover";
+  /** The command's history id (run, probe, discover); doctor's own for its sign-in. */
   id: string;
-  /** `--write`, or a verdict whose mode is `write` (run only; probe and doctor never write). */
+  /** `--write`, or a verdict whose mode is `write` (run only; the others never write). */
   writeMode: boolean;
   stderr: { write(chunk: string): unknown };
   /**
@@ -784,4 +784,12 @@ export function sendProbe(profile: InstanceProfile, options: SessionOptions & Pr
     return sending;
   };
   return probe(profile, { ...options, fetchImpl });
+}
+
+/**
+ * The hooks around every script POST of a `discover`, the info script's and each page's (FIX-079).
+ * None until an item fills them here; the early line is discover's own (src/knowledge/discover.ts).
+ */
+export function discoverHooks(_post: PostContext): PostHooks | undefined {
+  return undefined;
 }

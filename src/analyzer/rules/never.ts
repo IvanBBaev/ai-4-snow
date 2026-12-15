@@ -12,9 +12,9 @@
 //   - a record write whose table the analyzer cannot resolve (a record returned by a function, a
 //     parameter, `arguments[0]`, more table values or a longer alias chain than it follows), when
 //     a string of the script names a listed table: a whole word (a prefix row's stem starts it),
-//     or, in a table argument (the first argument of a class that may create a record, and a
-//     plain variable's definitions and `+`/`+=` assignments flowing into it), a `+` or template
-//     whose other parts it cannot read and that may spell one.
+//     or, in a table argument (the first argument of a class that may create a record, with every
+//     value of a plain variable given as one, however it grows: FIX-065), a name that known parts
+//     and parts the analyzer cannot read may spell (src/analyzer/spelled.ts).
 //     Strings in three kinds of positions do not count: a field argument of a field or query
 //     method of a typed record, aggregate or element (and the fields of an encoded query; its
 //     values count), the text of `gs`'s logging and message methods, and the message of an
@@ -36,12 +36,22 @@
 // the rules that see them (EXEC-DYNAMIC, EXEC-JAVA, WRITE-PROPERTY, …);
 // test/analyzer/bypass.test.js pins those gaps (FIX-048, B-036).
 
-import type { AnyNode, CallExpression, MemberExpression, NewExpression, ObjectPattern, TaggedTemplateExpression } from "../../../vendor/acorn/acorn.mjs";
+import type {
+  AnyNode,
+  AssignmentExpression,
+  AssignmentPattern,
+  CallExpression,
+  Identifier,
+  MemberExpression,
+  NewExpression,
+  ObjectPattern,
+  TaggedTemplateExpression,
+} from "../../../vendor/acorn/acorn.mjs";
 import { CATALOGUE, effectsAt, knownClass, matchesPattern, memberEffects, serverGlobal, stripGlobal, type EffectMatch } from "../api.js";
 import { childrenOf, isFunction, staticPropertyName, valueFlow } from "../ast.js";
 import { parseEncodedQuery } from "../encoded-query.js";
 import { POLICY_PROPERTY_RULE, type PolicyFinding, type RuleDef } from "../policy/prerun.js";
-import type { ScopeAnalysis } from "../scope.js";
+import type { Binding, ScopeAnalysis } from "../scope.js";
 import type { Confidence, Position } from "../types.js";
 import { aliasedGlobalName, globalName, type AbstractValue, type Values } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
@@ -51,10 +61,9 @@ import {
   NEVER_RULES,
   isNeverFieldTable,
   neverNamesIn,
-  neverPartialTableHits,
-  neverPatternMayMatch,
   neverPropertyHit,
   neverPropertyMentions,
+  neverSpelledTableHits,
   neverTableHits,
   normalizeNeverName,
   type NeverHit,
@@ -62,6 +71,7 @@ import {
   type NeverPropertyMatcher,
   type NeverTableMatcher,
 } from "../../never/index.js";
+import { UNKNOWN_NAME, spelledNameTest, textName, type SpelledName } from "../spelled.js";
 
 /** The never list's rules, for the policy's rule catalogue: tier X, never lowered by a comment. */
 export const NEVER_RULE_DEFS: readonly RuleDef[] = [...NEVER_RULES].map((id) => ({ id, tier: "X" as const, suppressible: false }));
@@ -253,8 +263,6 @@ const ERROR_CLASSES: ReadonlySet<string> = new Set([
   "URIError",
   "AggregateError",
 ]);
-/** The characters of a table name: a known part with any other cannot be part of one. */
-const TABLE_NAME_PART = /^[A-Za-z0-9_]*$/;
 /** The classes whose first argument is a record's table. */
 const TABLE_CLASSES: ReadonlySet<string> = new Set([...RECORD_CLASSES, "GlideMultipleUpdate", "GlideMultipleDelete"]);
 
@@ -376,6 +384,12 @@ export function neverRule(): WalkRule {
   const queryRoots = new Set<AnyNode>();
   /** The first argument of each class that may create a record, and of `A4S.table(…)`: where a partial name counts. */
   const tableArgs: AnyNode[] = [];
+  /** Default values of parameters and patterns, read with the variables of the table arguments. */
+  const defaults: AssignmentPattern[] = [];
+  /** The identifiers inside `with` blocks: any of them may be a member of the block's object. */
+  const withNames: Identifier[] = [];
+  /** The assignments that stand as statements right in the program's or a function's body, with that body. */
+  const statements: Array<{ write: AssignmentExpression; body: AnyNode }> = [];
   /** Literals, templates and outermost `+` chains, read only when a check needs the script's strings. */
   const strings: AnyNode[] = [];
   /** Calls with arguments, read only when a script writes a field-narrowed table. */
@@ -970,84 +984,142 @@ export function neverRule(): WalkRule {
   const stringValues = (ctx: FinishContext): string[] => strings.flatMap((node) => runsOf(partsOf(node, ctx)));
 
   /**
-   * The table arguments and what flows into them: the definitions, branches and assignments of a
-   * variable given as one, read once each.
+   * The table arguments as the script spells them (FIX-065): literals, templates and `+` as their
+   * parts, the branches of `?:`, `||` and `&&` as a choice, and a variable as the choice of all its
+   * values. A variable that grows holds itself: `t += s` is `t` followed by `s`, and `t = s + t` or
+   * a template with `t` in it holds `t` where it stands. One only `+=` writes starts with text the
+   * analyzer cannot read. So may one read inside a `with` block (the object may hold it), and one the
+   * script does not declare (other code may have set it) unless, before any use, a statement gives
+   * it a value or a branch its one known value. A default (`function (t = 's')`,
+   * `var { t = 's' } = o`) is a value too.
+   * Each expression and each binding is read once, with no recursion.
    */
-  const tableArgumentNodes = (ctx: FinishContext): Set<AnyNode> => {
-    const out = new Set<AnyNode>();
-    const stack = [...tableArgs];
-    while (stack.length > 0) {
-      const node = unwrap(stack.pop()!);
-      if (out.has(node)) continue;
-      out.add(node);
-      switch (node.type) {
-        case "Identifier":
-          for (const definition of ctx.scopes.resolve(node)?.definitions ?? []) if (definition.value) stack.push(definition.value);
-          break;
-        case "ConditionalExpression":
-          stack.push(node.consequent, node.alternate);
-          break;
-        case "LogicalExpression":
-          stack.push(node.left, node.right);
-          break;
-        case "SequenceExpression":
-          stack.push(node.expressions[node.expressions.length - 1]!);
-          break;
-        case "AssignmentExpression":
-          stack.push(node.right);
-          break;
-      }
+  const spelledArguments = (ctx: FinishContext): SpelledName[] => {
+    const defaultsOf = new Map<Binding, AnyNode[]>();
+    for (const { left, right } of defaults) {
+      const binding = left.type === "Identifier" ? ctx.scopes.resolve(left) : undefined;
+      if (!binding) continue;
+      const values = defaultsOf.get(binding);
+      if (values) values.push(right);
+      else defaultsOf.set(binding, [right]);
     }
-    return out;
+    const inWith = new Set(withNames.map((id) => ctx.scopes.resolve(id)));
+    const started = new Set<Binding>();
+    for (const { write, body } of statements) {
+      const binding = write.left.type === "Identifier" ? ctx.scopes.resolve(write.left) : undefined;
+      if (!binding) continue;
+      const [first, second] = binding.references;
+      const last = binding.references[binding.references.length - 1]!;
+      if (first === write.left && (second === undefined || second.start >= write.end) && last.end <= body.end) started.add(binding);
+    }
+    const setElsewhere = (binding: Binding): boolean => {
+      if (inWith.has(binding)) return true;
+      if (binding.kind !== "implicit" || started.has(binding)) return false;
+      const [first, ...others] = binding.definitions;
+      // Its one value is known, and nothing above it reads the variable.
+      return others.length > 0 || first?.value === undefined || binding.references[0] !== first.target || partsOf(first.value, ctx).includes(null);
+    };
+    const made = new Map<object, SpelledName>();
+    const todo: Array<() => void> = [];
+    const spelled = (key: object, name: SpelledName, fill: () => void): SpelledName => {
+      made.set(key, name);
+      todo.push(fill);
+      return name;
+    };
+    const join = (key: object, operands: () => SpelledName[]): SpelledName => {
+      const parts: SpelledName[] = [];
+      return spelled(key, { kind: "join", parts }, () => {
+        for (const operand of operands()) parts.push(operand);
+      });
+    };
+    const choice = (key: object, names: () => SpelledName[]): SpelledName => {
+      const of: SpelledName[] = [];
+      return spelled(key, { kind: "choice", of }, () => {
+        for (const name of names()) of.push(name);
+      });
+    };
+    const variable = (binding: Binding): SpelledName =>
+      choice(binding, () => {
+        const names = binding.definitions.map((definition): SpelledName => {
+          if (definition.value) return nameOf(definition.value);
+          const write = definition.node;
+          if (definition.kind !== "compound" || definition.operator !== "+=" || write.type !== "AssignmentExpression") return UNKNOWN_NAME;
+          return nameOf(write);
+        });
+        names.push(...(defaultsOf.get(binding) ?? []).map(nameOf));
+        if (setElsewhere(binding) || binding.definitions.every((definition) => definition.operator === "+=")) names.push(UNKNOWN_NAME);
+        return names;
+      });
+    const nameOf = (expression: AnyNode): SpelledName => {
+      const node = unwrap(expression);
+      const key = node.type === "Identifier" ? ctx.scopes.resolve(node) : node;
+      if (key === undefined) return UNKNOWN_NAME;
+      const known = made.get(key);
+      if (known) return known;
+      switch (node.type) {
+        case "Literal":
+          return typeof node.value === "string" ? textName(node.value) : UNKNOWN_NAME;
+        case "Identifier":
+          return variable(key as Binding);
+        case "TemplateLiteral":
+          return join(node, () =>
+            node.quasis.flatMap((quasi, i) => {
+              const text = typeof quasi.value.cooked === "string" ? textName(quasi.value.cooked) : UNKNOWN_NAME;
+              const value = node.expressions[i];
+              return value ? [text, nameOf(value)] : [text];
+            }),
+          );
+        case "BinaryExpression":
+          if (node.operator !== "+") return UNKNOWN_NAME;
+          return join(node, () => {
+            const operands: SpelledName[] = [];
+            const stack: AnyNode[] = [node];
+            while (stack.length > 0) {
+              const next = unwrap(stack.pop()!);
+              if (next.type === "BinaryExpression" && next.operator === "+") stack.push(next.right, next.left);
+              else operands.push(nameOf(next));
+            }
+            return operands;
+          });
+        case "ConditionalExpression":
+          return choice(node, () => [nameOf(node.consequent), nameOf(node.alternate)]);
+        case "LogicalExpression":
+          return choice(node, () => [nameOf(node.left), nameOf(node.right)]);
+        case "SequenceExpression":
+          return choice(node, () => [nameOf(node.expressions[node.expressions.length - 1]!)]);
+        case "AssignmentExpression": {
+          const { left, right, operator } = node;
+          if (operator === "=") return choice(node, () => [nameOf(right)]);
+          if (operator === "+=") return join(node, () => [left.type === "Identifier" ? nameOf(left) : UNKNOWN_NAME, nameOf(right)]);
+          if (operator === "||=" || operator === "&&=" || operator === "??=")
+            return choice(node, () => [left.type === "Identifier" ? nameOf(left) : UNKNOWN_NAME, nameOf(right)]);
+          return UNKNOWN_NAME;
+        }
+        default:
+          return UNKNOWN_NAME;
+      }
+    };
+    const names = tableArgs.map(nameOf);
+    while (todo.length > 0) todo.pop()!();
+    return names;
   };
 
   /**
    * What the strings that may name a table name (the v4 rule): the listed tables a whole word of
    * them names (a token that starts with a prefix row's stem counts), and the values of encoded
-   * queries; in a table argument only, the ones a `+` or template with a part the analyzer cannot
-   * read may spell (its known parts being table-name characters), marked partial; and whether they
-   * name `sys_properties` that way.
+   * queries; the ones a table argument may spell in parts, some of them known and all of those
+   * table-name characters, marked partial; and whether they name `sys_properties` that way.
    */
   const tableNames = (ctx: FinishContext): { named: Array<{ hit: NeverHit<NeverTableMatcher>; partial: boolean }>; sysProperties: boolean } => {
-    const texts: string[] = [];
-    const partial: Array<Array<string | null>> = [];
-    const arguments_ = tableArgs.length > 0 ? tableArgumentNodes(ctx) : new Set<AnyNode>();
-    const spellsInPart = (parts: ReadonlyArray<string | null>): boolean =>
-      parts.some((part) => part === null) && parts.some((part) => part) && parts.every((part) => part === null || TABLE_NAME_PART.test(part));
-    for (const node of tableStrings) {
-      const parts = partsOf(node, ctx);
-      texts.push(...runsOf(parts));
-      if (spellsInPart(parts) && arguments_.has(node)) partial.push(parts);
-    }
-    // A variable given as a table argument that grows (`t += s`, `t = t + s`): each of its other
-    // values, followed by a part the analyzer cannot read.
-    for (const node of arguments_) {
-      const binding = node.type === "Identifier" ? ctx.scopes.resolve(node) : undefined;
-      if (!binding) continue;
-      const selfPlus = (value: AnyNode): boolean => {
-        const stack: AnyNode[] = [value];
-        while (stack.length > 0) {
-          const next = unwrap(stack.pop()!);
-          if (next.type === "BinaryExpression" && next.operator === "+") stack.push(next.left, next.right);
-          else if (next.type === "Identifier" && ctx.scopes.resolve(next) === binding) return true;
-        }
-        return false;
-      };
-      const grows = binding.definitions.some((d) => (d.kind === "compound" && d.operator === "+=") || (d.value !== undefined && selfPlus(d.value)));
-      if (!grows) continue;
-      for (const definition of binding.definitions) {
-        if (definition.value === undefined || selfPlus(definition.value)) continue;
-        const grown = [...partsOf(definition.value, ctx), null];
-        if (spellsInPart(grown)) partial.push(grown);
-      }
-    }
+    const texts = tableStrings.flatMap((node) => runsOf(partsOf(node, ctx)));
+    const maySpell = spelledNameTest(spelledArguments(ctx));
     for (const root of queryRoots) {
       for (const query of runsOf(partsOf(root, ctx))) {
         for (const group of parseEncodedQuery(query).groups) for (const term of group.terms) if (term.value !== undefined) texts.push(term.value);
       }
     }
     const named = neverNamesIn(texts).tables.map((hit) => ({ hit, partial: false }));
-    for (const hit of neverPartialTableHits(partial)) if (!named.some((known) => known.hit.matcher === hit.matcher)) named.push({ hit, partial: true });
+    for (const hit of neverSpelledTableHits(maySpell)) if (!named.some((known) => known.hit.matcher === hit.matcher)) named.push({ hit, partial: true });
     const sysProperties =
       texts.some(
         (text) =>
@@ -1055,7 +1127,7 @@ export function neverRule(): WalkRule {
             .toLowerCase()
             .match(/[a-z0-9_]+/g)
             ?.includes("sys_properties") === true,
-      ) || partial.some((parts) => neverPatternMayMatch(parts, "sys_properties"));
+      ) || maySpell("sys_properties");
     return { named, sysProperties };
   };
 
@@ -1080,7 +1152,10 @@ export function neverRule(): WalkRule {
         if (mayCreateRecord(unwrap(node.callee), ctx)) noteTableArgument(node.arguments[0]);
       },
       TaggedTemplateExpression: visitTagged,
-      Identifier: visitGlobal,
+      Identifier(node, ctx) {
+        if (withObjects.length > 0) withNames.push(node);
+        visitGlobal(node, ctx);
+      },
       MemberExpression: visitMember,
       ObjectPattern: destructured,
       Literal(node, ctx) {
@@ -1099,9 +1174,16 @@ export function neverRule(): WalkRule {
       },
       AssignmentExpression(node, ctx) {
         if (node.left.type === "MemberExpression") escapes.push(node.right);
+        const [outer, body, statement] = [undefined, undefined, undefined, ...ctx.ancestors].slice(-3);
+        if (node.operator === "=" && statement?.type === "ExpressionStatement" && body && (body.type === "Program" || (outer && isFunction(outer)))) {
+          statements.push({ write: node, body });
+        }
         // `with (record) { create_access = 'x'; }`: a name the script does not bind may be a field.
         if (withObjects.length === 0 || !unbound(node.left, ctx)) return;
         if (withObjects.some((object) => ctx.values.valueOf(object).some(isFieldRecord))) noteField((node.left as { name: string }).name);
+      },
+      AssignmentPattern(node) {
+        defaults.push(node);
       },
       ArrayExpression(node) {
         for (const element of node.elements) if (element) escapes.push(element);

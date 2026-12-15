@@ -24,7 +24,7 @@ import {
 } from "./config.js";
 import { agentCommand, AGENT_TARGETS } from "./agent-install.js";
 import { recipeCommand, RECIPE_AGENTS } from "./agent-recipe.js";
-import { runDoctor, type DoctorProbeStop } from "./doctor.js";
+import { fileErrorCode, runDoctor, type DoctorProbeStop } from "./doctor.js";
 import { addCommand } from "./flags/add.js";
 import { domainChoice, profileNamesDomains, type DomainChoice } from "./flags/all-domains.js";
 import {
@@ -1603,7 +1603,8 @@ function onlineProfile(ctx: Context): InstanceProfile | undefined {
   try {
     return selectInstance(ctx);
   } catch (error) {
-    if (error instanceof ConfigError) return undefined;
+    // FIX-018: a profile the file system does not let us read, too.
+    if (error instanceof ConfigError || fileErrorCode(error) !== undefined) return undefined;
     throw error;
   }
 }

@@ -219,7 +219,8 @@ ai-4-snow doctor -i dev --online # also signs in to dev (a probe; runs nothing)
 
 `doctor` prints `{"v":1,"command":"doctor","ok":…,"checks":[{"check","status","detail","hint"}]}`
 with `status` `ok`, `warn` or `fail`, and exits 64 when any check fails. It checks the Node version,
-the config and data folders (relocated into the working folder, under `%APPDATA%`), files of the old
+the config and data folders (moved into the working folder by `AI4SNOW_HOME`, `AI4SNOW_CONFIG`,
+`AI4SNOW_DATA`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `LOCALAPPDATA`; under `%APPDATA%`), files of the old
 layout, who can read the profiles, `NODE_TLS_REJECT_UNAUTHORIZED` and `SSLKEYLOGFILE` (a warning,
 named, never its value: an OpenSSL built with key logging writes every TLS connection's keys to that
 file; a protected instance refuses it), the trusted CAs (`NODE_EXTRA_CA_CERTS`; the system store
@@ -231,11 +232,15 @@ OpenSSL configuration every Node process loads, naming them, never their values)
 credentials are never shown; `NODE_USE_ENV_PROXY=1`, which turns on Node's own proxy support, warns),
 `AI4SNOW_TRANSPORT`, risky node flags in `NODE_OPTIONS` (names only;
 `--tls-keylog` fails, and `--online` does not sign in under it) and the CA choices on node's own
-command line, an `ai-4-snow` program in the working folder that a shell would run instead, the
+command line, an `ai-4-snow` program in the working folder that a shell would run instead (on Windows
+a file with an extension that cmd.exe runs, elsewhere an executable one when `PATH` names the folder
+before the installed program's), the
 installed skill copies (user level and the working folder, with its `AGENTS.md` block: changed after
 install, a recomputed hash (for every version), a version other than the installed one that is not a released copy, or not written by ai-4-snow fails; a released older version warns), the default
 instance, and per profile the host, protection (with the ticket waiver, if any) and credentials
-(present or empty, never the value), a recent failed sign-in and the knowledge's staleness. It
+(present or empty, never the value), a recent failed sign-in and the knowledge's staleness. A profile,
+folder or skill file that cannot be read fails its check with the error code; knowledge that cannot be
+read warns. It
 writes nothing and sends nothing unless `--online` is given with `-i`: then it signs in like
 `probe` and journals the sign-in on every profile, a failed one included (B-277). A protected
 instance asks for the user's confirmation and the ticket like `probe`, and the sign-in's history
@@ -967,7 +972,7 @@ proxy's. Node's own proxy support (`NODE_USE_ENV_PROXY=1` or `--use-env-proxy`, 
 too), never routes ai-4-snow's requests: its client opens its own connections (FIX-043). `doctor`
 warns about it, a protected instance refuses it, and only `AI4SNOW_TRANSPORT=fetch`, Node's
 built-in fetch, follows it. A corporate TLS-inspection CA is trusted with
-`NODE_EXTRA_CA_CERTS=<pem file>`, or on Node 23.8+ with `NODE_OPTIONS=--use-system-ca`.
+`NODE_EXTRA_CA_CERTS=<pem file>`, or, on Node 22.15+ and 23.8+, with `NODE_OPTIONS=--use-system-ca`.
 `NODE_TLS_REJECT_UNAUTHORIZED=0` (certificate checks off) is refused with exit 64; set
 `AI4SNOW_ALLOW_INSECURE_TLS=1` only if you accept that risk. Cookies the instance deletes
 (`Max-Age=0`, a past `Expires`) are dropped.

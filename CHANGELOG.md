@@ -684,6 +684,13 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   cut only where the JSON shows that another line begins, never inside a stored result, and a
   line that would need more than 1,024 pieces is not cut, so entries that earlier versions glued
   come back wherever the line shows where they begin (FIX-022).
+- `doctor` (FIX-018): a profile, folder, default or skill file that cannot be read fails its check
+  with the error code (knowledge warns); it ended `doctor` with exit 70, or read as none there. The
+  folders check also warns when `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `LOCALAPPDATA` puts the folders
+  inside the working folder, also through a link, and names the variable. `--use-system-ca` is no
+  longer called unsupported on Node 22, which has it from 22.15. The shadowing check counts only a
+  file that a shell would run as `ai-4-snow` before the installed one, never a folder, and for
+  cmd.exe every extension of PATHEXT.
 - The did-you-mean of the KB rules offers a name written in other letter case first:
   `new GlideRecord('Incident')` now suggests `incident` first, where it never offered it (only
   other tables, such as `incident_task`), and `--scope X_ACME_WO` names `x_acme_wo` in its

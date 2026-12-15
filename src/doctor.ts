@@ -4,9 +4,10 @@
 // no proxy credentials, no NODE_OPTIONS values, and the OpenSSL variables and SSLKEYLOGFILE by
 // name only. Exit 0 without a `fail`, else 64.
 
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { accessSync, constants, opendirSync, readdirSync, readFileSync, realpathSync, statSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { AclReader } from "./acl.js";
 import {
   AGENT_TARGETS,
@@ -25,6 +26,7 @@ import {
   type SkillTarget,
 } from "./agent-install.js";
 import {
+  configHome,
   defaultInstanceName,
   instancesDir,
   listInstanceNames,
@@ -42,15 +44,15 @@ import {
 } from "./config.js";
 import { CliError } from "./errors.js";
 import { commandFlagNames, insecureTlsProblem, nodeEnvProxy, nodeOptionNames, proxyProblem, proxySetting, RISKY_NODE_FLAG } from "./http.js";
-import { inventoryKeys } from "./keys.js";
+import { inventoryKeys, STATE_DIR, STORIES_DIR } from "./keys.js";
 import { historyResultsWarning } from "./history.js";
 import { assessStaleness, readLive, staleAdvice } from "./knowledge/identity.js";
-import { knowledgeDir, readCurrent, readIdentity, replacedBuilds } from "./knowledge/store.js";
+import { BUILD_ID, BUILDS_DIR, CURRENT_FILE, knowledgeDir, readCurrent, readIdentity, replacedBuilds } from "./knowledge/store.js";
 import { checkNodeVersion, MIN_NODE } from "./node-guard.js";
 import type { IoDetail } from "./output.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import type { ProbeResult } from "./runner.js";
-import { activeAuthFailure } from "./session.js";
+import { activeAuthFailure, authFailFile } from "./session.js";
 import { packageVersion } from "./version.js";
 
 export type CheckStatus = "ok" | "warn" | "fail";
@@ -134,12 +136,54 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function versionAtLeast(version: string, major: number, minor: number): boolean {
-  const [a = 0, b = 0] = version
-    .replace(/^v/, "")
-    .split(".")
-    .map((n) => Number.parseInt(n, 10) || 0);
-  return a > major || (a === major && b >= minor);
+/** The code of an error that a system call gave (EACCES, EISDIR, …); undefined for an error of ours or a fault in the code. */
+export function fileErrorCode(error: unknown): string | undefined {
+  const { code, syscall } = (error ?? {}) as NodeJS.ErrnoException;
+  return typeof syscall === "string" && typeof code === "string" ? code : undefined;
+}
+
+/** What `file` is, or undefined when nothing is there; throws when that cannot be told (EACCES, ELOOP, …), which `existsSync` takes for "nothing". */
+function entryAt(file: string): Stats | undefined {
+  try {
+    return statSync(file);
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR"].includes(fileErrorCode(error) ?? "")) return undefined;
+    throw error;
+  }
+}
+
+/** Why the names and files in the folder `dir` cannot be read, as an error code (ENOTDIR: it is no folder); undefined when they can, or when nothing is there. */
+function unreadableFolder(dir: string): string | undefined {
+  try {
+    const entry = entryAt(dir);
+    if (!entry) return undefined;
+    if (!entry.isDirectory()) return "ENOTDIR";
+    accessSync(dir, constants.X_OK);
+    opendirSync(dir).closeSync();
+    return undefined;
+  } catch (error) {
+    const code = fileErrorCode(error);
+    if (code === undefined) throw error;
+    return code;
+  }
+}
+
+/** "<what> cannot be read (EACCES)" for a file-system error; any other error is a fault of ai-4-snow and is thrown again. */
+function unreadable(what: string, error: unknown): string {
+  const code = fileErrorCode(error);
+  if (code === undefined) throw error;
+  return `${what} cannot be read (${code})`;
+}
+
+const ACCESS_HINT = "give your account read access to it (its owner and permissions), or repair or remove what is there";
+
+/** FIX-018: a check that meets a file-system error fails with its code, and the other checks still run. */
+function guarded(check: string, run: () => DoctorCheck | DoctorCheck[]): DoctorCheck[] {
+  try {
+    return [run()].flat();
+  } catch (error) {
+    return [fail(check, unreadable((error as NodeJS.ErrnoException).path ?? "a file or folder", error), ACCESS_HINT)];
+  }
 }
 
 export function nodeCheck(nodeVersion: string, platform: NodeJS.Platform): DoctorCheck {
@@ -214,30 +258,62 @@ export function nodeOptionsCheck(env: Env, execArgv: readonly string[] = []): Do
   return ok("node-options", `${shown}${fromCommand.length ? `; node started with ${fromCommand.join(", ")}` : ""}`);
 }
 
-/** True when `child` is `parent` or inside it. */
-function inside(child: string, parent: string, platform: NodeJS.Platform): boolean {
+/** `file` without links and in the letter case on disk, as far as it exists; what does not exist yet is kept as written. */
+function realPath(file: string): string {
+  for (let at = file; ; at = path.dirname(at)) {
+    try {
+      return path.join(realpathSync.native(at), path.relative(at, file));
+    } catch {
+      if (path.dirname(at) === at) return file;
+    }
+  }
+}
+
+/** True when `child` is `parent` or inside it, as written or behind links; a relative path counts from the working folder. */
+function inside(child: string, parent: string, platform: NodeJS.Platform, cwd: string): boolean {
   const p = platform === "win32" ? path.win32 : path.posix;
-  const rel = p.relative(p.resolve(parent), p.resolve(child));
-  return rel === "" || (!rel.startsWith("..") && !p.isAbsolute(rel));
+  const within = (from: string, to: string): boolean => {
+    const rel = p.relative(from, to);
+    return rel !== ".." && !rel.startsWith(`..${p.sep}`) && !p.isAbsolute(rel);
+  };
+  const [from, to] = [p.resolve(cwd, parent), p.resolve(cwd, child)];
+  return within(from, to) || (platform === process.platform && within(realPath(from), realPath(to)));
+}
+
+/** The variable that chose each folder (as resolvePaths reads them), when it is not where it is without any. */
+function relocations(env: Env, platform: NodeJS.Platform): { dir: string; by: string }[] {
+  const { configDir, dataDir } = pathsFor(env, platform);
+  const usual = pathsFor({}, platform);
+  const system = platform === "win32" ? ["LOCALAPPDATA", "LOCALAPPDATA"] : ["XDG_CONFIG_HOME", "XDG_DATA_HOME"];
+  return [
+    { dir: configDir, usual: usual.configDir, names: ["AI4SNOW_CONFIG", "AI4SNOW_HOME", system[0]!] },
+    { dir: dataDir, usual: usual.dataDir, names: ["AI4SNOW_DATA", "AI4SNOW_HOME", system[1]!] },
+  ].flatMap((folder) => {
+    const by = folder.names.find((name) => env[name]);
+    return by && folder.dir !== folder.usual ? [{ dir: folder.dir, by }] : [];
+  });
 }
 
 export function foldersCheck(env: Env, platform: NodeJS.Platform, cwd: string): DoctorCheck {
   const { configDir, dataDir } = pathsFor(env, platform);
   const overrides = ["AI4SNOW_HOME", "AI4SNOW_CONFIG", "AI4SNOW_DATA"].filter((name) => env[name]);
   const detail = `config ${configDir}, data ${dataDir}${overrides.length ? ` (set by ${overrides.join(", ")})` : ""}`;
-  const notDirs = [configDir, dataDir].filter((dir) => existsSync(dir) && !statSync(dir).isDirectory());
+  const unusable = [configDir, dataDir].map((dir) => ({ dir, code: unreadableFolder(dir) })).filter(({ code }) => code);
+  const notDirs = unusable.filter(({ code }) => code === "ENOTDIR").map(({ dir }) => dir);
   if (notDirs.length) return fail("folders", `${detail}; not a folder: ${notDirs.join(", ")}`, "move the file away; ai-4-snow creates its folders when needed");
+  if (unusable.length) return fail("folders", `${detail}; ${unusable.map(({ dir, code }) => `${dir} cannot be read (${code})`).join(", ")}`, ACCESS_HINT);
   // Only a relocation counts, and not from the home folder or above, where the defaults live.
   const homes = [env.HOME, env.USERPROFILE, homedir()].filter((dir): dir is string => Boolean(dir));
-  if (overrides.length && !homes.some((home) => inside(home, cwd, platform)) && [configDir, dataDir].some((dir) => inside(dir, cwd, platform))) {
+  const within = homes.some((home) => inside(home, cwd, platform, cwd)) ? [] : relocations(env, platform).filter(({ dir }) => inside(dir, cwd, platform, cwd));
+  if (within.length) {
     return warn(
       "folders",
-      `${detail}; inside the working folder`,
+      `${detail}; inside the working folder through ${[...new Set(within.map(({ by }) => by))].join(" and ")}`,
       "profiles, history and knowledge do not belong in a repository: check who set the variable (editor or terminal settings of the workspace) and point it outside",
     );
   }
   const roaming = env.APPDATA;
-  if (platform === "win32" && roaming && [configDir, dataDir].some((dir) => inside(dir, roaming, platform))) {
+  if (platform === "win32" && roaming && [configDir, dataDir].some((dir) => inside(dir, roaming, platform, cwd))) {
     return warn(
       "folders",
       `${detail}; under %APPDATA%, which roams to file servers and backups`,
@@ -252,7 +328,7 @@ export function layoutCheck(env: Env, platform: NodeJS.Platform): DoctorCheck {
   const left = [
     ...LEGACY_DATA.filter((item) => path.join(legacyDir, item) !== path.join(dataDir, item)),
     ...LEGACY_CONFIG.filter((item) => path.join(legacyDir, item) !== path.join(configDir, item)),
-  ].filter((item) => existsSync(path.join(legacyDir, item)));
+  ].filter((item) => entryAt(path.join(legacyDir, item)));
   if (left.length) return warn("layout", `files of the old single-folder layout are not used: ${left.join(", ")}`, "ai-4-snow migrate");
   return ok("layout", "no files of the old layout");
 }
@@ -268,9 +344,18 @@ const ACL_HINT =
   'icacls "<instances folder>" /grant:r "%USERDOMAIN%\\%USERNAME%:(OI)(CI)F" /remove:g *S-1-1-0 *S-1-5-11 *S-1-5-32-545 /inheritance:r ' +
   '&& icacls "<instances folder>\\*.env" /reset';
 
+/** Why the profiles cannot be listed or opened at all, for each check that would otherwise say there are none. */
+function unreadableInstances(env: Env): string | undefined {
+  const dir = instancesDir(env);
+  const code = unreadableFolder(dir);
+  return code && `the instances folder ${dir} cannot be read (${code})`;
+}
+
 export function permissionsCheck(env: Env, platform: NodeJS.Platform, readAcl?: AclReader): DoctorCheck {
+  const closed = unreadableInstances(env);
+  if (closed) return fail("permissions", closed, ACCESS_HINT);
+  if (!entryAt(instancesDir(env))) return ok("permissions", "no instances folder yet");
   const names = listInstanceNames(env);
-  if (!existsSync(instancesDir(env))) return ok("permissions", "no instances folder yet");
   const warnings = permissionWarnings(names, env, platform, readAcl);
   const exposed = warnings.filter((w) => !/could not be checked/.test(w));
   if (exposed.length)
@@ -284,6 +369,11 @@ export function permissionsCheck(env: Env, platform: NodeJS.Platform, readAcl?: 
  * count, never a value: the installation key, the instance keys' salts and the story keys.
  */
 export function keysCheck(env: Env, platform: NodeJS.Platform, home: string): DoctorCheck {
+  const closed = [STATE_DIR, STORIES_DIR].flatMap((name) => {
+    const code = unreadableFolder(path.join(home, name));
+    return code ? [`${path.join(home, name)} cannot be read (${code})`] : [];
+  });
+  if (closed.length) return fail("keys", closed.join(", "), ACCESS_HINT);
   const keys = inventoryKeys({ configDir: pathsFor(env, platform).configDir, dataDir: home }, platform);
   const install = {
     absent: "no installation key yet (the first history line that keeps a fingerprint creates it)",
@@ -417,23 +507,17 @@ export interface CaCheckOptions {
  * in every result the check gives; the build's default alone is only named, since nothing in the
  * environment chose it.
  */
-export function caCheck(env: Env, nodeVersion: string, options: CaCheckOptions = {}): DoctorCheck {
+export function caCheck(env: Env, options: CaCheckOptions = {}): DoctorCheck {
   const { opensslDefault = opensslStoreIsDefault(), platform = process.platform, execArgv = [] } = options;
   const sources: string[] = [];
   const fromEnv = nodeOptionNames(env.NODE_OPTIONS);
   const flags = [...fromEnv, ...commandFlagNames(execArgv)];
-  const systemFlag = flags.includes("--use-system-ca");
-  const system = systemFlag ? "--use-system-ca" : env.NODE_USE_SYSTEM_CA === "1" ? "NODE_USE_SYSTEM_CA=1" : undefined;
+  // Node without --use-system-ca does not start with it, so a Node that runs this supports it.
+  const system = flags.includes("--use-system-ca") ? "--use-system-ca" : env.NODE_USE_SYSTEM_CA === "1" ? "NODE_USE_SYSTEM_CA=1" : undefined;
   const openssl = opensslSetup(env, flags, opensslDefault, system !== undefined && platform !== "win32" && platform !== "darwin");
   const named = (detail: string): string => [detail, ...(openssl.store ? [openssl.store] : []), ...(openssl.conf ? [openssl.conf] : [])].join("; ");
   const hinted = (hint: string): string => [hint, ...openssl.hints].join("; ");
   if (system) {
-    if (systemFlag && !versionAtLeast(nodeVersion, 23, 8))
-      return warn(
-        "ca",
-        named(`${fromEnv.includes("--use-system-ca") ? "NODE_OPTIONS has" : "node started with"} --use-system-ca, which Node ${nodeVersion} does not support`),
-        hinted("use Node 23.8 or newer, or NODE_EXTRA_CA_CERTS=<pem file>"),
-      );
     const read =
       platform === "darwin" ? "the keychain" : platform === "win32" ? "the Windows certificate store" : (openssl.chosen ?? "OpenSSL's default file and folder");
     sources.push(`the system store (${system}: ${read})`);
@@ -497,24 +581,55 @@ export function transportCheck(env: Env): DoctorCheck {
   return warn("transport", `AI4SNOW_TRANSPORT=${value} is not a known value; the own HTTPS transport is used`, "unset AI4SNOW_TRANSPORT");
 }
 
-const SHADOW_NAMES = ["ai-4-snow", "ai-4-snow.cmd", "ai-4-snow.bat", "ai-4-snow.exe", "ai-4-snow.com", "ai-4-snow.ps1"];
+/** What cmd.exe runs without its extension when PATHEXT is not set. */
+const CMD_EXTENSIONS = ".com;.exe;.bat;.cmd;.vbs;.vbe;.js;.jse;.wsf;.wsh;.msc";
 
-/** A program of the same name in the working folder that a shell may run instead of the CLI (SEC-R-10). */
+/** This program, which the installed `ai-4-snow` links to on POSIX (npm writes shims on Windows). */
+const PROGRAM = fileURLToPath(new URL("./bin.js", import.meta.url));
+
+/** Whether a shell would run `file`: a file, on POSIX one that this account may execute. One that cannot be looked at does not run either. */
+function runnable(file: string, platform: NodeJS.Platform): boolean {
+  try {
+    if (!statSync(file).isFile()) return false;
+    if (platform !== "win32") accessSync(file, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A program of the same name in the working folder that a shell runs instead of the CLI
+ * (SEC-R-10): for cmd.exe one with an extension it runs, since it looks there before PATH (unless
+ * NoDefaultCurrentDirectoryInExePath is set); for any other shell one that PATH leads to first.
+ */
 export function shadowingCheck(env: Env, platform: NodeJS.Platform, cwd: string): DoctorCheck {
-  const found = SHADOW_NAMES.filter((name) => existsSync(path.join(cwd, name)));
-  const pathValue = env.PATH ?? env.Path ?? "";
-  const relative = pathValue
-    .split(platform === "win32" ? ";" : ":")
-    .filter(
-      (entry, i, all) =>
-        (entry === "" && all.length > 1) || (entry !== "" && !(platform === "win32" ? path.win32.isAbsolute(entry) : path.posix.isAbsolute(entry))),
-    );
-  // cmd.exe and Windows PowerShell's `&` look in the working folder before PATH.
-  if (found.length && (platform === "win32" || relative.length)) {
+  const windows = platform === "win32";
+  const p = windows ? path.win32 : path.posix;
+  const pathValue = env.PATH ?? env.Path;
+  // An empty entry is the working folder on POSIX, and nothing on Windows.
+  const entries = pathValue === undefined ? [] : pathValue.split(windows ? ";" : ":").filter((entry) => entry !== "" || !windows);
+  const relative = entries.filter((entry) => !p.isAbsolute(entry));
+  const extensions = (env.PATHEXT || CMD_EXTENSIONS)
+    .split(";")
+    .map((ext) => ext.trim().toLowerCase())
+    .filter((ext) => /^\.[a-z0-9_]+$/.test(ext));
+  const named = (list: string[]): string[] => list.map((ext) => `ai-4-snow${ext}`);
+  // What PowerShell and Git Bash run, too.
+  const throughPath = named(windows ? [...extensions, "", ".ps1"] : [""]);
+  const here = (dir: string): boolean => dir === p.resolve(cwd) || (platform === process.platform && realPath(dir) === realPath(cwd));
+  const first = entries.map((entry) => p.resolve(cwd, entry)).find((dir) => here(dir) || throughPath.some((name) => runnable(path.join(dir, name), platform)));
+  const names = [
+    ...(windows && env.NoDefaultCurrentDirectoryInExePath === undefined ? named(extensions) : []),
+    ...(first !== undefined && here(first) ? throughPath : []),
+  ];
+  // The installed program, run from the folder it is linked in, is no shadow of itself.
+  const found = [...new Set(names)].filter((name) => runnable(path.join(cwd, name), platform) && realPath(path.join(cwd, name)) !== realPath(PROGRAM));
+  if (found.length) {
     return fail(
       "shadowing",
       `the working folder has ${found.join(", ")}, which runs instead of the installed ai-4-snow`,
-      "do not run ai-4-snow from this folder; remove the file or call the CLI by its full path",
+      "do not run ai-4-snow from this folder, or call the CLI by its full path; remove the file only if it is not the installed program",
     );
   }
   if (relative.length)
@@ -523,7 +638,7 @@ export function shadowingCheck(env: Env, platform: NodeJS.Platform, cwd: string)
       "PATH has relative entries, so a program in the working folder can run instead of the installed one",
       'remove the relative entries ("." or empty) from PATH',
     );
-  return ok("shadowing", "no program named ai-4-snow in the working folder");
+  return ok("shadowing", "no other program named ai-4-snow in the working folder");
 }
 
 interface Finding {
@@ -539,10 +654,16 @@ function inspectSkillDir(dir: string, packaged: Map<string, string>, version: st
     installed = markdownFiles(dir);
   } catch (error) {
     // A link inside the skill folder is reported, never followed, and never stops the report.
-    return [{ status: "fail", text: message(error) }];
+    return [{ status: "fail", text: error instanceof CliError ? message(error) : unreadable((error as NodeJS.ErrnoException).path ?? "the folder", error) }];
   }
   for (const rel of installed) {
-    const text = readFileSync(path.join(dir, ...rel.split("/")), "utf8");
+    let text: string;
+    try {
+      text = readFileSync(path.join(dir, ...rel.split("/")), "utf8");
+    } catch (error) {
+      findings.push({ status: "fail", text: unreadable(rel, error) });
+      continue;
+    }
     const mark = inspectFile(text, released);
     const source = packaged.get(rel);
     if (!mark) {
@@ -590,7 +711,12 @@ export function skillChecks(env: Env, platform: NodeJS.Platform, cwd: string, re
   for (const { scope, root } of roots) {
     for (const target of targets) {
       const dir = skillDir(scope, root, target);
-      if (!existsSync(dir) || !statSync(dir).isDirectory()) continue;
+      try {
+        if (!entryAt(dir)?.isDirectory()) continue;
+      } catch (error) {
+        checks.push(fail("skill", unreadable(`${scope} skill (${target}): the folder`, error), ACCESS_HINT, { path: dir }));
+        continue;
+      }
       const findings = inspectSkillDir(dir, packaged, version, released);
       const status = worst(findings.map((f) => f.status));
       const detail = `${scope} skill (${target}): ${findings.length ? findings.map((f) => f.text).join("; ") : `v${version}, intact`}`;
@@ -598,10 +724,16 @@ export function skillChecks(env: Env, platform: NodeJS.Platform, cwd: string, re
     }
   }
   const agentsMd = path.join(cwd, "AGENTS.md");
-  if (existsSync(agentsMd) && statSync(agentsMd).isFile()) {
+  let agents: string | undefined;
+  try {
+    if (entryAt(agentsMd)?.isFile()) agents = readFileSync(agentsMd, "utf8");
+  } catch (error) {
+    checks.push(fail("skill", unreadable("AGENTS.md", error), ACCESS_HINT, { path: agentsMd }));
+  }
+  if (agents !== undefined) {
     let block: ReturnType<typeof inspectBlock>;
     try {
-      block = inspectBlock(readFileSync(agentsMd, "utf8"), released);
+      block = inspectBlock(agents, released);
     } catch (error) {
       block = undefined;
       checks.push(fail("skill", `AGENTS.md: ${message(error)}`, skillHint("fail", "project"), { path: agentsMd }));
@@ -635,8 +767,18 @@ export function skillChecks(env: Env, platform: NodeJS.Platform, cwd: string, re
 }
 
 export function defaultCheck(env: Env): DoctorCheck {
-  const name = defaultInstanceName(env);
   const source = env.AI4SNOW_INSTANCE?.trim() ? "AI4SNOW_INSTANCE" : "ai-4-snow use";
+  const closed = unreadableInstances(env);
+  if (closed) return fail("default", closed, ACCESS_HINT);
+  const file = path.join(configHome(env), "default");
+  let name: string | undefined;
+  try {
+    // A link that loops is no file to defaultInstanceName.
+    if (source !== "AI4SNOW_INSTANCE") entryAt(file);
+    name = defaultInstanceName(env);
+  } catch (error) {
+    return fail("default", unreadable(`the file ${file}`, error), ACCESS_HINT);
+  }
   if (!name) return ok("default", "no default instance: commands need -i <name>");
   if (!listInstanceNames(env).includes(name)) {
     return fail(
@@ -652,6 +794,8 @@ export function defaultCheck(env: Env): DoctorCheck {
 export function profileCheck(name: string, env: Env): { check: DoctorCheck; host?: string } {
   const file = path.join(instancesDir(env), `${name}.env`);
   const at = { instance: name };
+  const closed = unreadableInstances(env);
+  if (closed) return { check: fail("profile", closed, ACCESS_HINT, at) };
   if (!listInstanceNames(env).includes(name)) {
     const known = listInstanceNames(env);
     return {
@@ -670,7 +814,7 @@ export function profileCheck(name: string, env: Env): { check: DoctorCheck; host
     isProtected = parseProtected(values.SN_PROTECTED, file);
     parseDataClass(values.SN_DATA_CLASS, file);
   } catch (error) {
-    if (!(error instanceof CliError)) throw error;
+    if (!(error instanceof CliError)) return { check: fail("profile", unreadable(`the instance file ${file}`, error), ACCESS_HINT, at) };
     return { check: fail("profile", message(error), "the user fixes the instance file in their own editor", at) };
   }
   let host: string;
@@ -701,6 +845,13 @@ export function profileCheck(name: string, env: Env): { check: DoctorCheck; host
 }
 
 function authCheck(name: string, home: string, now: () => number): DoctorCheck {
+  const file = authFailFile(home, name);
+  try {
+    // The CLI takes a record it cannot read for none, so nothing else says that its backoff does not work.
+    if (entryAt(file)) readFileSync(file);
+  } catch (error) {
+    return fail("auth", unreadable(`the record of failed sign-ins ${file}`, error), ACCESS_HINT, { instance: name });
+  }
   const active = activeAuthFailure(home, name, now);
   if (!active) return ok("auth", "no recent failed sign-in", { instance: name });
   const minutes = Math.max(1, Math.ceil(active.remainingMs / 60_000));
@@ -712,7 +863,41 @@ function authCheck(name: string, home: string, now: () => number): DoctorCheck {
   );
 }
 
-function knowledgeCheck(name: string, host: string | undefined, env: Env, home: string, now: () => number): DoctorCheck {
+/** The first part of the knowledge in `root` that cannot be read, with its code: a build the reader cannot open is no build to it. */
+function unreadableKnowledge(root: string): string | undefined {
+  const builds = path.join(root, BUILDS_DIR);
+  for (const dir of [root, builds]) {
+    const code = unreadableFolder(dir);
+    if (code) return `${dir} (${code})`;
+  }
+  const ids = entryAt(builds) ? readdirSync(builds).filter((id) => BUILD_ID.test(id)) : [];
+  const all = ids.map((id) => path.join(builds, id));
+  for (const dir of all) {
+    const code = unreadableFolder(dir);
+    if (code) return `${dir} (${code})`;
+  }
+  for (const file of [path.join(root, CURRENT_FILE), ...all.map((dir) => path.join(dir, "meta.json"))]) {
+    try {
+      if (entryAt(file)) readFileSync(file);
+    } catch (error) {
+      return `${file} (${fileErrorCode(error) ?? "error"})`;
+    }
+  }
+  return undefined;
+}
+
+/** What there is to say about the knowledge in use, with any part of the folder that cannot be read. */
+function knowledgeCheck(name: string, host: string | undefined, home: string, now: () => number): DoctorCheck {
+  const closed = unreadableKnowledge(knowledgeDir(name, home));
+  const check = currentKnowledgeCheck(name, host, home, now);
+  if (!closed) return check ?? ok("knowledge", "no knowledge yet (discover builds it, with the user's consent)", { instance: name });
+  if (!check) return warn("knowledge", `the knowledge could not be read: ${closed}`, ACCESS_HINT, { instance: name });
+  const hint = [...(check.hint ? [check.hint] : []), ACCESS_HINT].join("; ");
+  return warn("knowledge", `${check.detail}; a part of the knowledge could not be read: ${closed}`, hint, { instance: name });
+}
+
+/** The check of the build in use; undefined when there is none. */
+function currentKnowledgeCheck(name: string, host: string | undefined, home: string, now: () => number): DoctorCheck | undefined {
   const at = { instance: name };
   try {
     // Read where it is, never converted (R-09, FIX-023): an old flat layout, also one a failed
@@ -722,7 +907,7 @@ function knowledgeCheck(name: string, host: string | undefined, env: Env, home: 
     const root = knowledgeDir(name, home);
     const build = current?.build;
     const meta = current?.meta;
-    if (!build || !meta) return ok("knowledge", "no knowledge yet (discover builds it, with the user's consent)", at);
+    if (!build || !meta) return undefined;
     const waiting = replacedNote(name, home, now());
     let stored = meta.host;
     try {
@@ -782,30 +967,38 @@ export async function runDoctor(inputs: DoctorInputs): Promise<DoctorOutput> {
   // -i names a profile, by the rule every command applies (no path, no ".."), before anything is read: else exit 64 (FIX-023).
   if (inputs.instance !== undefined) resolveInstanceName(inputs.instance, env);
   const tls = tlsCheck(env);
-  const checks: DoctorCheck[] = [
-    nodeCheck(nodeVersion, platform),
-    nodeOptionsCheck(env, inputs.execArgv ?? []),
-    foldersCheck(env, platform, cwd),
-    layoutCheck(env, platform),
-    permissionsCheck(env, platform, inputs.readAcl),
-    keysCheck(env, platform, home),
-    tls,
-    caCheck(env, nodeVersion, { platform, execArgv: inputs.execArgv ?? [] }),
-    proxyCheck(env),
-    transportCheck(env),
-    shadowingCheck(env, platform, cwd),
-    ...skillChecks(env, platform, cwd),
-    defaultCheck(env),
+  const execArgv = inputs.execArgv ?? [];
+  const local: [string, () => DoctorCheck | DoctorCheck[]][] = [
+    ["node", () => nodeCheck(nodeVersion, platform)],
+    ["node-options", () => nodeOptionsCheck(env, execArgv)],
+    ["folders", () => foldersCheck(env, platform, cwd)],
+    ["layout", () => layoutCheck(env, platform)],
+    ["permissions", () => permissionsCheck(env, platform, inputs.readAcl)],
+    ["keys", () => keysCheck(env, platform, home)],
+    ["tls", () => tls],
+    ["ca", () => caCheck(env, { platform, execArgv })],
+    ["proxy", () => proxyCheck(env)],
+    ["transport", () => transportCheck(env)],
+    ["shadowing", () => shadowingCheck(env, platform, cwd)],
+    ["skill", () => skillChecks(env, platform, cwd)],
+    ["default", () => defaultCheck(env)],
   ];
-  const known = listInstanceNames(env);
+  const checks: DoctorCheck[] = local.flatMap(([check, run]) => guarded(check, run));
+  const closed = unreadableInstances(env);
+  const known = closed ? [] : listInstanceNames(env);
   const names = inputs.instance !== undefined ? [inputs.instance] : known;
-  if (!names.length) checks.push(warn("profile", "no instances configured", "the user creates one: ai-4-snow add <name> --host <host> --user <user>"));
+  if (!names.length)
+    checks.push(
+      closed
+        ? fail("profile", closed, ACCESS_HINT)
+        : warn("profile", "no instances configured", "the user creates one: ai-4-snow add <name> --host <host> --user <user>"),
+    );
   let profileOk = false;
   for (const name of names) {
     const profile = profileCheck(name, env);
     checks.push(profile.check);
     // A name without a profile: its sign-in record and knowledge are not read (FIX-023).
-    if (known.includes(name)) checks.push(authCheck(name, home, now), knowledgeCheck(name, profile.host, env, home, now));
+    if (known.includes(name)) checks.push(authCheck(name, home, now), knowledgeCheck(name, profile.host, home, now));
     profileOk = profile.check.status === "ok";
   }
   if (inputs.probe && inputs.instance !== undefined) checks.push(await probeCheck(inputs, inputs.instance, profileOk, tls.status !== "fail"));

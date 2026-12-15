@@ -22,6 +22,14 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   once. `history show` and `list` are marked `untrusted`, pass the tripwire and stay within the
   stdout budget (`truncated: true`); `history list --limit` is at most 200. A set
   `AI4SNOW_HISTORY_RESULTS` gets one warning in `run` and `doctor`.
+- `probe` and `doctor --online` journal every sign-in on every profile, a failed one included (a
+  refused login, a transport error, a timeout): a `started` line before the request (instance,
+  host, user, CLI version, flags, `--reason`, `--ticket`) and a `finished` line with its outcome,
+  under one id, as the commands that post scripts do. Before, only a protected instance journaled
+  them. There the `started` line must still be written first, or nothing signs in (exit 2,
+  `failure: "io"`); elsewhere a line that cannot be written is a warning on stderr, the sign-in
+  goes on, and it gets no `finished` line. `probe --no-history` writes no line, and `doctor`
+  without `--online` still writes nothing (B-277, OD-38 U9).
 - One instance key for every store (B-025, OD-56): the key of the profile's host, never the
   profile's name, so profiles on one host are aliases. A history fingerprint is now
   `<keyId>:<hex>`, an HMAC under HKDF-SHA256 of the installation key (`history.key`) with the

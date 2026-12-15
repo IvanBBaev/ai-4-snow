@@ -238,7 +238,7 @@ test("the flag files' calls carry what their packages need: the POST's context (
       1,
     ],
     [/sendProbe\([\s\S]*?\{ command: "(probe|doctor)", id, writeMode: false, stderr: ctx\.io\.stderr \}/g, 3],
-    [/journalAhead\(ctx, profile, \(\) => startedLine\([^)]*\), (writeMode|false)/g, 2],
+    [/journalAhead\(ctx, profile, \(\) => startedLine\([^)]*\), (writeMode|false)/g, 3],
     [/approveGate\(approval\);/g, 2],
     [/\.\.\.approveFields\(approval\)/g, 2],
   ]) {

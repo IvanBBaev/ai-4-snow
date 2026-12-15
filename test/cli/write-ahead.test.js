@@ -545,7 +545,7 @@ test("B-024: --help names write mode on run's --no-history and --raw lines only;
   const probe = await runCli(["probe", "--help"]);
   assert.equal(
     probe.stdout.split("\n").find((line) => line.trimStart().startsWith("--no-history")),
-    `  ${"--no-history".padEnd(24)}Do not append probe --capabilities to the local history; refused on a protected instance`,
+    `  ${"--no-history".padEnd(24)}Do not append the probe (its sign-in, or --capabilities) to the local history; refused on a protected instance`,
   );
   // The flag still works there: probe --capabilities on an unprotected profile writes no journal line with it, and one without it.
   for (const [extra, journaled] of [

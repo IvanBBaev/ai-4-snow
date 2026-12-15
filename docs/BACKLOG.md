@@ -19900,6 +19900,39 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      both.
 - **Tests to add:** none beyond the change.
 
+### FIX-101 — The body-timeout case in `test/http.test.js` gives its headers a budget a loaded runner meets
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** B-122 ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-099's stress run for its AC 1 (2026-12-15) and that item's review. The case "a
+  body that stalls fails with the body timeout code", from B-105, gives the request
+  `[REQUEST_TIMEOUT]: 150`, and its https server runs in the test process. The transport starts
+  one deadline for the connection (or the tunnel), the TLS handshake and the headers, which fails
+  with `UND_ERR_HEADERS_TIMEOUT` (B-122); once the headers arrive, the same budget guards the
+  body, restarted on every chunk, and a stall fails with `UND_ERR_BODY_TIMEOUT`. In 20 rounds of
+  four runs of the file in parallel on Node 22.13.0, 1 of 80 runs failed the case at 177 ms, with
+  `fetch failed` and a cause other than `UND_ERR_BODY_TIMEOUT`. In that round the next case took
+  240–300 ms against about 30 ms idle, and over the 80 runs the case's passing runs reached
+  265 ms, its 150 ms stall included, so the headers' 150 ms deadline fired first. B-122 gave the
+  other timeout cases slack (`STALL_MS`, `SLACK_MS`); this case kept its 150 ms. A gating test
+  that fails under load can fail the full tier or the nightly on the cut SHA, as with FIX-061 and
+  FIX-099.
+- **Files:** `test/http.test.js`; `src/http.ts` stays as it is.
+- **What to do:**
+  1. The case gives the request a budget that the handshake and the headers meet on a loaded
+     runner, so that the body's stall is what times out. The assertion stays on
+     `UND_ERR_BODY_TIMEOUT`.
+  2. A request still pending past that budget and B-122's slack fails the case at a guard, as in
+     B-122's cases, and the case closes its server's connections after it. Today a transport that
+     no longer timed out a stalled body would leave the case pending on the connection its server
+     holds open: the file would hang, or time out as a whole under `npm test`'s `--test-timeout`,
+     instead of failing the case.
+- **Acceptance criteria:**
+  1. In 20 rounds of four runs of the file in parallel, on Node 22.13.0, the case passes all 80
+     runs.
+  2. The case still fails if the transport no longer times out a stalled body. The Outcome shows
+     how this was checked.
+- **Tests to add:** none beyond the change.
+
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no

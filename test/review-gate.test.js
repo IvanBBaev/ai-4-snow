@@ -1,13 +1,15 @@
 // The review gate (B-120; OD-26 Q31 as amended, OD-38 C16) on temporary git repositories: when a
 // branch needs a review record, what the record must carry, its patch-id through the record, a
 // `done`, a rebase and a later fix, and the lint of the records. The repositories hold the real
-// review-paths.txt, and the records are filled in from the real TEMPLATE.md. The last test lints
-// the repository's own list and records, so `npm test` does it on every branch and nightly on main.
+// review-paths.txt, and the records are filled in from the real TEMPLATE.md. The last tests
+// lint the repository's own list and records and hold the list against src/, so `npm test` does both on
+// every branch and nightly on main.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 import { tempDir } from "./support/tmp.mjs";
 import {
   GateError,
@@ -707,7 +709,12 @@ test("the repository's own review-paths.txt and records lint clean, and the list
     "src/agent-install.ts",
     "src/knowledge/extract.ts",
     "src/policy.ts",
-    "src/mask/rules.ts",
+    ...["mask", "mask-broken", "mask/rules", "history-view", "history-clean", "history-resolve"].map((name) => `src/${name}.ts`),
+    ...["keys", "input-hash", "node-guard"].map((name) => `src/${name}.ts`),
+    ...["write-ahead", "out", "add", "all-domains", "approve"].map((name) => `src/flags/${name}.ts`),
+    ...["grep", "view", "domains", "pages/core", "pages/mermaid", "pages/flow", "pages/objects", "pages/policies", "pages/table"].map(
+      (name) => `src/knowledge/${name}.ts`,
+    ),
     "src/fs/atomic.ts",
     PATHS_FILE,
     "scripts/review-gate.mjs",
@@ -716,6 +723,7 @@ test("the repository's own review-paths.txt and records lint clean, and the list
     "scripts/ci-tier.mjs",
     "scripts/ci-audit.mjs",
     "test/repo-hygiene.test.js",
+    "test/review-gate.test.js",
   ];
   const contract = [
     ...["protocol", "page", "script-input", "output", "untrusted", "errors", "runner", "bin"].map((name) => `src/${name}.ts`),
@@ -724,10 +732,100 @@ test("the repository's own review-paths.txt and records lint clean, and the list
     "skills/ai-4-snow/SKILL.md",
     "src/doctor.ts",
     "src/doctor/checks.ts",
+    "src/flags/timeout.ts",
+    "src/rollback-handles.ts",
+    "src/horizon-defaults.json",
     "test/golden/instance.js",
     "scripts/coverage-floors.json",
   ];
   for (const file of security) assert.equal(classOf(file), "security", file);
   for (const file of contract) assert.equal(classOf(file), "contract", file);
   for (const file of ["docs/BACKLOG.md", "README.md", "src/cli.ts", "test/redact.test.js", `${RECORDS_DIR}/B-257.md`]) assert.equal(classOf(file), null, file);
+});
+
+/** Modules the test below finds that need no line of their own in review-paths.txt, and why. */
+const NO_REVIEW_PATH = {
+  "src/cli.ts": "B-120 leaves the command line off the list as a whole, though it calls redact.ts for what a run prints",
+  "src/flags/not-built.ts": "refuses whatever no item has built yet, and nothing else",
+  "src/knowledge/discover.ts": "takes the masking's version number only; its scripts and its reading of rows are in extract.ts",
+  "src/rollback-text.ts": "the sentences about a rollback, and which of them a failed write gets",
+  "src/version.ts": "the package's version",
+};
+
+/** The files of the repository that a module's `text` imports or re-exports from, by path; types alone do not count. */
+function importsOf(file, text) {
+  const found = new Set();
+  const visit = (node) => {
+    const declares = ts.isImportDeclaration(node) || ts.isExportDeclaration(node);
+    const typesOnly = ts.isImportDeclaration(node) ? node.importClause?.isTypeOnly : ts.isExportDeclaration(node) && node.isTypeOnly;
+    const calls = ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword;
+    const from = declares ? node.moduleSpecifier : calls ? node.arguments[0] : undefined;
+    if (from && !typesOnly && ts.isStringLiteralLike(from) && from.text.startsWith(".")) {
+      found.add(path.posix.join(path.posix.dirname(file), from.text).replace(/\.js$/, ".ts"));
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(file, text, ts.ScriptTarget.Latest));
+  return [...found];
+}
+
+const SOURCES = readdirSync(path.join(REPO_ROOT, "src"), { recursive: true })
+  .map((name) => `src/${name.split(path.sep).join("/")}`)
+  .filter((file) => file.endsWith(".ts"))
+  .sort()
+  .map((file) => ({ file, imports: importsOf(file, readFileSync(path.join(REPO_ROOT, file), "utf8")) }));
+
+/** The modules that mask. */
+const MASKING = /^src\/(?:mask[^/]*|mask\/.+|redact)\.ts$/;
+
+/** The files the list does not hold though a `security` module imports them or they import the masking, each with the reason. */
+function unlisted(rules) {
+  const classOf = (file) => listedPaths([file], rules)[0]?.cls;
+  const missing = {};
+  const add = (file, why) => {
+    if (!classOf(file)) (missing[file] ??= []).push(why);
+  };
+  for (const { file, imports } of SOURCES) {
+    if (classOf(file) === "security") for (const imported of imports) add(imported, `imported by ${file}`);
+    for (const imported of imports) if (MASKING.test(imported)) add(file, `imports ${imported}`);
+  }
+  return missing;
+}
+
+test("FIX-137: every file that a security module of src/ imports, and every module that imports the masking, is in review-paths.txt, or is named here with the reason why not", () => {
+  const missing = unlisted(readReviewPaths(REPO_ROOT));
+  const unnamed = Object.fromEntries(Object.entries(missing).filter(([file]) => !Object.hasOwn(NO_REVIEW_PATH, file)));
+  assert.deepEqual(unnamed, {}, `add to ${PATHS_FILE}: ${JSON.stringify(unnamed)}`);
+  for (const file of Object.keys(NO_REVIEW_PATH)) assert.ok(missing[file], `${file} needs no exception any more: drop it from NO_REVIEW_PATH`);
+});
+
+test("FIX-137: without their lines, a part of the masking, the history's keys, a data file and a module that masks are each found", () => {
+  const without = parseReviewPaths(
+    PATHS.replace("src/mask*.ts ", "src/mask.ts ")
+      .split("\n")
+      .filter((line) => !/^src\/(keys\.ts|masking\.json|knowledge\/\{grep,view,domains\}\.ts) /.test(line))
+      .join("\n"),
+  );
+  const missing = unlisted(without);
+  assert.ok(missing["src/mask-broken.ts"].includes("imported by src/mask.ts"));
+  assert.ok(missing["src/keys.ts"].includes("imported by src/history.ts"));
+  assert.ok(missing["src/masking.json"].includes("imported by src/mask.ts"));
+  assert.deepEqual(missing["src/knowledge/grep.ts"], ["imports src/mask.ts"]);
+});
+
+test("FIX-137: importsOf reads the forms of import an ES module has, and no import of types alone", () => {
+  const forms = {
+    'import { a } from "./x.js";': ["src/a/x.ts"],
+    "import { a } from './x.js';": ["src/a/x.ts"],
+    'import {\n  a, // the key; never "printed"\n  b,\n} from "../x.js";': ["src/x.ts"],
+    'import "./x.js";': ["src/a/x.ts"],
+    'import x, { type Y } from "./x.js";': ["src/a/x.ts"],
+    'import data from "../x.json" with { type: "json" };': ["src/x.json"],
+    'export { a } from "./x.js";\nexport * from "./y.js";': ["src/a/x.ts", "src/a/y.ts"],
+    'const x = async () => (await import(/* late */ "./x.js")).a;': ["src/a/x.ts"],
+    "const x = import(`./x.js`);": ["src/a/x.ts"],
+    'import type { A } from "./x.js";\nexport type { B } from "./y.js";\nlet c: import("./z.js").C;': [],
+    'import fs from "node:fs";\n// import { a } from "./x.js";\nconst text = \'import { a } from "./x.js";\';': [],
+  };
+  for (const [text, want] of Object.entries(forms)) assert.deepEqual(importsOf("src/a/m.ts", text), want, text);
 });

@@ -954,7 +954,9 @@ test("skill: an AGENTS.md that links to a file of the project is checked; one th
   linkTo(`short${path.sep}${up}`);
   assert.deepEqual(await agents(), left);
   linkTo(`short${path.sep}${path.join("..", "..", "CLAUDE.md")}`);
-  assert.match((await agents()).detail, /block was changed after it was installed/);
+  // Windows may take such a ".." off the text of the link: doctor does not say what it cannot be sure of.
+  if (process.platform === "win32") assert.deepEqual(await agents(), left);
+  else assert.match((await agents()).detail, /block was changed after it was installed/);
   linkTo("missing.md");
   assert.equal((await agents()).status, "ok");
   linkTo("AGENTS.md");

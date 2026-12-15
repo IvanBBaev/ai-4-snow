@@ -26,7 +26,7 @@
 // knowledge snapshot v2, which does not exist yet; it is not implemented.
 
 import type { AnyNode, CallExpression, MemberExpression, NewExpression, Statement } from "../../../vendor/acorn/acorn.mjs";
-import { HOT_TABLES, hotTable, matchesPattern } from "../api.js";
+import { HOT_TABLES, hotTable, matchesTable } from "../api.js";
 import { isFunction, staticPropertyName } from "../ast.js";
 import hotTablesData from "../data/hot-tables.json" with { type: "json" };
 import { ENCODED_QUERY_OPERATORS } from "../encoded-query.js";
@@ -105,7 +105,8 @@ export const FULL_SCAN_CONSENT = "Only if the user asks for the full scan, rerun
 
 /** The huge-table entry for `table`, if a query on it needs a time window. */
 export function hugeTable(table: string): HugeTable | undefined {
-  return HUGE_TABLES.find((e) => matchesPattern(e.table, table));
+  const name = table.trim();
+  return HUGE_TABLES.find((e) => matchesTable(e.table, name));
 }
 
 const isHuge = (table: string): boolean => hugeTable(table) !== undefined;
@@ -140,7 +141,7 @@ export function hugeTableTextFinding(source: Source, literals: ReadonlyArray<{ s
         !/^\s*(?:\)|,\s*(?:null\b|undefined\b|void\b|''|""|``))/.test(source.text.slice(literals[i + 1]!.end))),
   );
   if (window) return undefined;
-  const hit = literals.find((literal) => /^[A-Za-z0-9_]+$/.test(literal.value) && hugeTable(literal.value) !== undefined);
+  const hit = literals.find((literal) => /^[A-Za-z0-9_]+$/.test(literal.value.trim()) && hugeTable(literal.value) !== undefined);
   if (!hit) return undefined;
   const { line, column } = source.positionAt(hit.start);
   return {

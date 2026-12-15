@@ -1177,7 +1177,7 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     }
     // The never list's rows come from the text's names (below), whatever the write is tied to.
     for (const table of tables) {
-      for (const t of tableEffects(normalizeNeverName(table))) for (const rule of t.rules) hit(offset, rule, `${what} on ${table}`, t.effect);
+      for (const t of tableEffects(table)) for (const rule of t.rules) hit(offset, rule, `${what} on ${table}`, t.effect);
     }
   }
 

@@ -22,7 +22,17 @@ import { sentLine } from "../flags/timeout.js";
 import { MASK_VERSION } from "../mask.js";
 import type { NetworkCause } from "../net-errors.js";
 import { freshAttribution, type Attribution, type Precondition } from "../protocol.js";
-import { failureDetail, withExecutor, type FailureDetail, type FailureKind, type PostInfo, type ScriptExecutor, type SessionOutcome } from "../runner.js";
+import {
+  failureDetail,
+  HOOK_FAILURES,
+  withExecutor,
+  type FailureDetail,
+  type FailureKind,
+  type PostInfo,
+  type Ran,
+  type ScriptExecutor,
+  type SessionOutcome,
+} from "../runner.js";
 import type { FetchLike } from "../session.js";
 import {
   DATASETS,
@@ -94,7 +104,8 @@ export type DiscoverResult =
       message: string;
       /** precondition: the refusal that stopped it before any page (B-268). */
       precondition?: Precondition;
-      ran?: "no";
+      /** Only with a precondition or a POST hook's refusal (FIX-080): "unknown" once a script of the session was sent. */
+      ran?: Ran;
       cause?: NetworkCause;
       /** busy: when the discover holding the lock started. */
       startedAt?: string;
@@ -315,6 +326,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       throw error;
     }
   });
+  notes.push(...(outcome.warnings ?? []));
   const withNotes = (result: DiscoverResult): DiscoverResult => (notes.length ? { ...result, warnings: [...notes, ...(result.warnings ?? [])] } : result);
   const failed = (result: Extract<DiscoverResult, { ok: false }>): DiscoverResult => {
     if (!hasCheckpoint(root)) return withNotes(result);
@@ -331,6 +343,8 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       message: outcome.message,
       ...failureDetail(outcome),
       ...(outcome.cause ? { cause: outcome.cause } : {}),
+      ...(outcome.precondition ? { precondition: outcome.precondition } : {}),
+      ...(outcome.precondition || (HOOK_FAILURES as readonly string[]).includes(outcome.failure) ? { ran: outcome.ran } : {}),
     });
   if ("lost" in outcome.value) throw outcome.value.lost;
   if ("production" in outcome.value) {

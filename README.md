@@ -998,8 +998,8 @@ The first Ctrl+C (SIGINT), SIGTERM or SIGHUP stops the session (B-033). While a 
 out, ai-4-snow sends that cancel once (abandoned after 3 s), then signs out (abandoned after
 2 s), and sends nothing else; `run` then exits 4 with `failure: "interrupted"`, `ran: "unknown"`
 and `cancel`. An interrupt while another outcome's cancel runs leaves that cancel 3 s, so it and
-the sign-out end within the grace below. Before the POST, or between two scripts of one session,
-it only signs out (`ran: "no"`, exit 2). Whether the cancel endpoint stops the script is not
+the sign-out end within the grace below. Before the POST it only signs out (`ran: "no"`, exit 2),
+and so it does between two of `discover`'s scripts (exit 2). Whether the cancel endpoint stops the script is not
 verified on a live instance yet (PDI-9). A second Ctrl+C ends the process at once, without a
 cancel or a sign-out; the 6 s grace after the first skips them only when the outcome is not
 printed by then. On Windows, Ctrl+C in a console works the same way; closing the window or

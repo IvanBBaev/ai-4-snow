@@ -540,8 +540,8 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   published another during a run could leave the analysis on the old build and `kb`, `stale` and the
   domain on the new one. A build that could not be used (another host, a clone, a `meta.json` that is
   gone or does not read) or that lacks a file the checks read is now a warning that names it, in
-  `check`, `run` and the dry run. Only the checks that need the missing file are skipped; a script
-  that writes is still refused for each table when `tables.tsv` is gone.
+  `check`, `run` and the dry run. Only the checks that need the missing file are skipped; without
+  `tables.tsv` a write is judged as before, so it may be refused for a table that exists.
 - The message of a `discover` stopped between two of its scripts no longer says that the script did
   not run: an earlier one was sent. Its exit stays 2 (FIX-080).
 - A time window needs a value (FIX-126): one whose value can only be `null`, `undefined` or a blank

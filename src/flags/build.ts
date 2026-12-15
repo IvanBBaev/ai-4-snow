@@ -78,7 +78,7 @@ function missingFiles({ build, meta }: CurrentKnowledge): string[] {
 /** What a build without these files does to the verdict (judgeWith and judgeTarget in cli.ts). */
 function effectOf(gone: readonly string[]): string {
   const skipped = "the checks that need it were skipped";
-  return gone.includes("tables") ? `${skipped} for a script that reads, and one that writes is refused for each table it names` : skipped;
+  return gone.includes("tables") ? `${skipped} for a script that reads; a write may be refused for a table that exists` : skipped;
 }
 
 /**

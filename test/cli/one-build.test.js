@@ -132,7 +132,7 @@ const REASON = ["--write", "--reason", "test"];
 const said = (ctx, file, effect) =>
   `knowledge build ${ctx.build} of instance "dev" is not whole (no ${file}.tsv): ${effect}. Ask the user whether to rebuild it: ai-4-snow discover -i dev`;
 const SKIPPED = "the checks that need it were skipped";
-const PARTLY = `${SKIPPED} for a script that reads, and one that writes is refused for each table it names`;
+const PARTLY = `${SKIPPED} for a script that reads; a write may be refused for a table that exists`;
 const damaged = (file, extracted) => {
   const ctx = setup(extracted);
   rmSync(path.join(ctx.dir(ctx.build), `${file}.tsv`));
@@ -177,6 +177,14 @@ test("a build without script_includes.tsv is named, and its names are unknown, n
   const { json } = await judge(ctx, "var h = new x_acme_app.Helper();\nreturn h.run();\n");
   assert.deepEqual(json.warnings, [said(ctx, "script_includes", SKIPPED)]);
   assert.equal(json.analysis.knowledge.build, ctx.build);
+});
+
+test("a build without tables.tsv: a script that only reads is still refused for its table with --write, as any write", async () => {
+  const ctx = damaged("tables");
+  assert.deepEqual(rules((await judge(ctx, READ)).json), []);
+  const { exit, json } = await judge(ctx, READ, ...REASON);
+  assert.equal(exit, 3);
+  assert.deepEqual(rules(json), ["KB-UNKNOWN-TABLE"]);
 });
 
 test("a build without tables.tsv: a name that no table can have still blocks a script that reads", async () => {

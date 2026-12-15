@@ -121,7 +121,7 @@ const SCRIPTS = {
   // Unknown effects (I2-OPS-11): the analyzer cannot see what custom code does, so these pass as reads.
   INCLUDE: "new x_acme_app.Cleanup().purgeAll();\nreturn 1;",
   GS_INCLUDE: "gs.include('CleanupUtil');\nreturn 1;",
-  // Rhino-only syntax: the script does not parse, so only a text scan judges it (no PERF rule, no with-statement check).
+  // Rhino-only syntax: the script does not parse, so only a text scan judges it (no PERF rule).
   RHINO_PERF: "for each (var k in [1]) {}\nvar gr = new GlideRecord('task');\ngr.query();\nvar n = 0;\nwhile (gr.next()) {\n  n++;\n}\nreturn n;",
   RHINO_WITH:
     "for each (var k in [1]) {}\nvar gr = new GlideRecord('incident');\ngr.get('number', 'INC0000001');\nwith (gr) { setValue('state', 7); update(); }\nreturn 1;",
@@ -267,7 +267,8 @@ const MATRIX = [
     "run",
     "--force on Rhino-only syntax around a with-statement write",
     ["SCRIPT:RHINO_WITH", "-i", "prod", ...CONFIRM, "--force"],
-    { exit: 3, failure: "blocked" },
+    // The text scan sees the bare name called inside `with` (B-036), so the write itself is refused.
+    { exit: 3, failure: "protected", confirm: false, refused: ["WRITE-UNRESOLVED-TABLE"] },
   ],
   [
     "run",
@@ -279,19 +280,19 @@ const MATRIX = [
     "run",
     "an aliased A4S.mustUpdate",
     ["SCRIPT:HELPER_ALIAS", "-i", "prod", ...CONFIRM],
-    { exit: 3, failure: "protected", confirm: false, refused: ["WRITE-DML", "WRITE-UPDATESET", "EXEC-DYNAMIC-MEMBER"] },
+    { exit: 3, failure: "protected", confirm: false, refused: ["WRITE-DML", "WRITE-UPDATESET", "EXEC-DYNAMIC-MEMBER", "WRITE-UNRESOLVED-TABLE"] },
   ],
   [
     "run",
     "A4S.mustUpdate.call",
     ["SCRIPT:HELPER_CALL", "-i", "prod", ...CONFIRM],
-    { exit: 3, failure: "protected", confirm: false, refused: ["WRITE-DML", "WRITE-UPDATESET", "EXEC-DYNAMIC-MEMBER"] },
+    { exit: 3, failure: "protected", confirm: false, refused: ["WRITE-DML", "WRITE-UPDATESET", "EXEC-DYNAMIC-MEMBER", "WRITE-UNRESOLVED-TABLE"] },
   ],
   [
     "run",
     "a destructured A4S.mustUpdate",
     ["SCRIPT:HELPER_DESTRUCTURE", "-i", "prod", ...CONFIRM],
-    { exit: 3, failure: "protected", confirm: false, refused: ["WRITE-DML", "WRITE-UPDATESET"] },
+    { exit: 3, failure: "protected", confirm: false, refused: ["WRITE-DML", "WRITE-UPDATESET", "WRITE-UNRESOLVED-TABLE"] },
   ],
   ["run", "--force on the wrapper's internals (an insert)", ["SCRIPT:WRAPPER_INSERT", "-i", "prod", ...CONFIRM, "--force"], { exit: 3 }],
   [
@@ -316,7 +317,7 @@ const MATRIX = [
     "run",
     "A4S.mustUpdate through a parameter",
     ["SCRIPT:HELPER_PARAM", "-i", "prod", ...CONFIRM],
-    { exit: 3, failure: "protected", confirm: false, refused: ["WRITE-DML", "WRITE-UPDATESET"] },
+    { exit: 3, failure: "protected", confirm: false, refused: ["WRITE-DML", "WRITE-UPDATESET", "WRITE-UNRESOLVED-TABLE"] },
   ],
   ["run", "no ticket, unconfirmed", ["SCRIPT:READ", "-i", "prod"], { exit: 3, failure: "protected", confirm: true }],
   ["run", "--ticket waived", ["SCRIPT:READ", "-i", "prod", ...NO_TICKET, "--ticket", "Waived"], { exit: 64, failure: "usage" }],
@@ -342,7 +343,7 @@ const MATRIX = [
     "check",
     "an aliased A4S.mustUpdate",
     ["SCRIPT:HELPER_ALIAS", "-i", "prod", ...NO_TICKET],
-    { exit: 3, refused: ["WRITE-DML", "WRITE-UPDATESET", "EXEC-DYNAMIC-MEMBER"] },
+    { exit: 3, refused: ["WRITE-DML", "WRITE-UPDATESET", "EXEC-DYNAMIC-MEMBER", "WRITE-UNRESOLVED-TABLE"] },
   ],
   ["check", "--force on the wrapper's internals (a forged marker)", ["SCRIPT:WRAPPER_MARKER", "-i", "prod", "--force"], { exit: 3 }],
   ["check", "--force on the wrapper's scope through __parent__", ["SCRIPT:SCOPE_PARENT", "-i", "prod", "--force"], { exit: 3 }],

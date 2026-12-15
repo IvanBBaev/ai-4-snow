@@ -20,6 +20,7 @@ import { queryScriptRule } from "./rules/query-script.js";
 import { targetsRule, type TargetsSink } from "./rules/targets.js";
 import { knowledgeHooks } from "./rules/records.js";
 import { trailerFindings } from "./rules/trailer.js";
+import { unresolvedTableRules } from "./rules/unresolved-table.js";
 import { writeRule } from "./rules/write.js";
 import type { Comment, Program } from "../../vendor/acorn/acorn.mjs";
 import { createSource, type Source } from "./source.js";
@@ -57,7 +58,8 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
             esRule({ es, source, global: options.scope === "global" }),
             writeRule({ rollback: options.rollback, ...hooks }),
             dangerousRule(),
-            neverRule(),
+            neverRule({ files: options.files }),
+            ...unresolvedTableRules({ raw: options.raw, frame: options.frame }),
             queryScriptRule(),
             dataRule(),
             kbRule(options.knowledge, { raw: options.raw }),
@@ -68,7 +70,7 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
           ],
           { source },
         ).findings
-      : [...unparsedFindings(source, parsed.error, { raw: options.raw }), ...fallbackFindings(source, { raw: options.raw })];
+      : [...unparsedFindings(source, parsed.error, { raw: options.raw }), ...fallbackFindings(source, { raw: options.raw, files: options.files })];
     return { engine: ENGINE_VERSION, target: { es }, parsed: parsed.ok, findings, ...(sink.targets ? { targets: sink.targets } : {}) };
   });
   // In a frame, a script the analyzer could not read through is refused whole (B-967).

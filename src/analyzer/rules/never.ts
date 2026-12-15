@@ -33,8 +33,8 @@
 // and no flag or comment lowers it. The analyzer is an accident guard (R-10): a name the script
 // spells neither whole nor in part (`join`, `fromCharCode`), code in a string (`eval`,
 // evaluators, `new Function`), Java (`Packages`) and a property name it cannot resolve stay with
-// the rules that see them (EXEC-DYNAMIC, EXEC-JAVA, WRITE-PROPERTY, …);
-// test/analyzer/bypass.test.js pins those gaps (FIX-048, B-036).
+// the rules that see them (WRITE-UNRESOLVED-TABLE, EXEC-DYNAMIC, EXEC-JAVA, WRITE-PROPERTY, …);
+// test/analyzer/bypass.test.js pins them (FIX-048 closes the property names).
 
 import type {
   AnyNode,
@@ -53,7 +53,7 @@ import { parseEncodedQuery } from "../encoded-query.js";
 import { takenFlow } from "../invocations.js";
 import { POLICY_PROPERTY_RULE, type PolicyFinding, type RuleDef } from "../policy/prerun.js";
 import type { Binding, ScopeAnalysis } from "../scope.js";
-import type { Confidence, Position } from "../types.js";
+import type { AnalyzeOptions, Confidence, Position } from "../types.js";
 import { aliasedGlobalName, globalName, type AbstractValue, type Values } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import {
@@ -132,7 +132,7 @@ const LISTED = `it is on ai-4-snow's never list (version ${NEVER_LIST.version}),
 /** The fix of every never finding. */
 export const NEVER_FIX = "Remove this write. If the change is needed, a person makes it in the instance; ai-4-snow never sends it.";
 
-function verbOf(ops: readonly NeverOp[]): string {
+export function verbOf(ops: readonly NeverOp[]): string {
   if (ops.length === 1) return ops[0] === "insert" ? "inserts a record into" : ops[0] === "update" ? "updates records of" : "deletes records of";
   return ops.length === 2 && ops.includes("insert") && ops.includes("update") ? "inserts or updates records of" : "writes records of";
 }
@@ -149,8 +149,8 @@ export function neverTableMessage(what: string, ops: readonly NeverOp[], table: 
 }
 
 /** B-287's words for the reserved `ai4snow.policy` (OD-31). */
-const policyMessage = (what: string): string =>
-  `${what} writes the property ai4snow.policy, which is reserved for the instance owner: ai-4-snow never creates or edits it, and no flag unlocks that.`;
+const POLICY_WHY = "which is reserved for the instance owner: ai-4-snow never creates or edits it, and no flag unlocks that.";
+const policyMessage = (what: string): string => `${what} writes the property ai4snow.policy, ${POLICY_WHY}`;
 
 /** A write of a listed property, named by the pattern it matched. */
 export function neverPropertyMessage(what: string, hit: NeverHit<NeverPropertyMatcher>): string {
@@ -158,26 +158,34 @@ export function neverPropertyMessage(what: string, hit: NeverHit<NeverPropertyMa
   return `${what} writes ${described(hit)}, ${rowWhat(hit.row.rule)}: ${LISTED}.`;
 }
 
+/**
+ * Where a listed name stands that the analyzer cannot tie to a write: the script names it whole, a
+ * table argument of it may spell it, or a `--file` the script is given names it (FIX-064).
+ */
+export type NameSource = "script" | "argument" | "file";
+
+/** `a script <how>`: how the script comes to a listed name. */
+const namedBy = (hit: NeverHit, from: NameSource): string =>
+  `${from === "argument" ? "whose table argument may spell" : from === "file" ? "given a --file that names" : "that names"} ${described(hit)}`;
+
 /** A `sys_properties` write in a script that names a listed property somewhere. */
-export function neverMentionMessage(what: string, hit: NeverHit<NeverPropertyMatcher>): string {
-  if (hit.row.rule === POLICY_PROPERTY_RULE) return policyMessage(what);
-  return `${what} writes a sys_properties record in a script that names ${described(hit)}, ${rowWhat(hit.row.rule)}: ${LISTED}.`;
+export function neverMentionMessage(what: string, hit: NeverHit<NeverPropertyMatcher>, from: NameSource = "script"): string {
+  const policy = hit.row.rule === POLICY_PROPERTY_RULE;
+  if (policy && from === "script") return policyMessage(what);
+  const why = policy ? POLICY_WHY : `${rowWhat(hit.row.rule)}: ${LISTED}.`;
+  return `${what} writes a sys_properties record in a script ${namedBy(hit, from)}, ${why}`;
 }
 
-/** How a script names a listed table for a write the analyzer cannot tie to one: a whole name, or a table argument that may spell it. */
-const namedBy = (hit: NeverHit<NeverTableMatcher>, partial: boolean): string =>
-  partial ? `whose table argument may spell ${described(hit)}` : `that names ${described(hit)}`;
-
-/** A write to a table the analyzer cannot resolve, in a script that names a listed table (or whose table argument may spell one). */
-export function neverUnresolvedMessage(what: string, ops: readonly NeverOp[], hit: NeverHit<NeverTableMatcher>, partial = false): string {
-  return `${what} ${verbOf(ops)} a table the analyzer cannot determine, in a script ${namedBy(hit, partial)}, ${rowWhat(hit.row.rule)}: ${LISTED}.`;
+/** A write to a table the analyzer cannot resolve, in a script that comes to a listed table's name. */
+export function neverUnresolvedMessage(what: string, ops: readonly NeverOp[], hit: NeverHit<NeverTableMatcher>, from: NameSource = "script"): string {
+  return `${what} ${verbOf(ops)} a table the analyzer cannot determine, in a script ${namedBy(hit, from)}, ${rowWhat(hit.row.rule)}: ${LISTED}.`;
 }
 
-/** A write to a table the analyzer cannot resolve, in a script that names sys_properties and a listed property. */
-export function neverUnresolvedPropertyMessage(what: string, hit: NeverHit<NeverPropertyMatcher>): string {
-  const where = `${what} writes records of a table the analyzer cannot determine, in a script that names sys_properties and`;
+/** A write to a table the analyzer cannot resolve, in a script that names sys_properties and a listed property; `inFiles`: one of the two only in a `--file`. */
+export function neverUnresolvedPropertyMessage(what: string, hit: NeverHit<NeverPropertyMatcher>, inFiles = false): string {
+  const where = `${what} writes records of a table the analyzer cannot determine, in a script that names${inFiles ? ", itself or in a --file," : ""} sys_properties and`;
   if (hit.row.rule === POLICY_PROPERTY_RULE) {
-    return `${where} ai4snow.policy, which is reserved for the instance owner: ai-4-snow never creates or edits it, and no flag unlocks that.`;
+    return `${where} ai4snow.policy, ${POLICY_WHY}`;
   }
   return `${where} ${described(hit)}, ${rowWhat(hit.row.rule)}: ${LISTED}.`;
 }
@@ -201,8 +209,8 @@ export function neverMentionEffect(hit: NeverHit<NeverPropertyMatcher>): string 
 }
 
 /** A write the scan cannot tie to a table or a property, in a script whose text names a listed one. */
-export function neverNamedEffect(hit: NeverHit, partial = false): string {
-  const how = partial ? `whose table argument may spell ${described(hit)}` : `whose text names ${described(hit)}`;
+export function neverNamedEffect(hit: NeverHit, from: NameSource = "script"): string {
+  const how = from === "script" ? `whose text names ${described(hit)}` : namedBy(hit, from);
   return `writes in a script ${how}, ${rowWhat(hit.row.rule)}, and the scan cannot tell what it writes; ${LISTED}`;
 }
 
@@ -282,12 +290,24 @@ const isFieldElement = (v: AbstractValue): v is Extract<AbstractValue, { kind: "
  * The ops of a call whose method name is one of `names` (each value of a computed key): those of
  * its write methods; every op when a name is not a known string (fail closed).
  */
-function opsOfNames(names: readonly AbstractValue[]): readonly NeverOp[] {
+export function opsOfNames(names: readonly AbstractValue[]): readonly NeverOp[] {
   if (!names.every((v) => v.kind === "Str")) return NEVER_OPS;
   const ops = new Set<NeverOp>();
   for (const v of names)
     if (NEVER_DML_METHODS.has((v as { value: string }).value)) for (const op of neverMethodOps((v as { value: string }).value)) ops.add(op);
   return NEVER_OPS.filter((op) => ops.has(op));
+}
+
+/** The ops of `target` run with a record as `this`: a method a record has by name counts as that method, anything else as every op. */
+export function opsOfThisCall(target: AnyNode, ctx: WalkContext): readonly NeverOp[] {
+  if (target.type !== "MemberExpression") return NEVER_OPS;
+  const name = memberName(target, ctx);
+  const owner = globalName(target.object, ctx.scopes) ?? aliasedGlobalName(target.object, ctx.scopes);
+  const ownMethod =
+    recordTables(ctx.values.valueOf(target.object)).length > 0 ||
+    (owner !== undefined && RECORD_CLASSES.has(stripGlobal(owner).replace(/\.prototype$/, "")) && owner.endsWith(".prototype"));
+  if (name === undefined || !ownMethod) return NEVER_OPS;
+  return NEVER_DML_METHODS.has(name) ? neverMethodOps(name) : [];
 }
 
 /** True when a function's own body (not a nested function's) returns a value. */
@@ -302,7 +322,7 @@ function returnsValue(fn: AnyNode): boolean {
 }
 
 /** A function the script defines: the walk sees its body. */
-function isScriptFunction(callee: AnyNode, scopes: ScopeAnalysis): boolean {
+export function isScriptFunction(callee: AnyNode, scopes: ScopeAnalysis): boolean {
   if (callee.type === "FunctionExpression" || callee.type === "ArrowFunctionExpression") return true;
   if (callee.type !== "Identifier") return false;
   const binding = scopes.resolve(callee);
@@ -315,7 +335,7 @@ function isScriptFunction(callee: AnyNode, scopes: ScopeAnalysis): boolean {
 }
 
 /** A member write target: `x.f = …`, `x.f++`, `for (x.f in …)`, `({ a: x.f } = …)`. */
-function isAssignTarget(node: MemberExpression, ctx: WalkContext): boolean {
+export function isAssignTarget(node: MemberExpression, ctx: WalkContext): boolean {
   const parent = ctx.parent;
   const key = ctx.key;
   if (!parent) return false;
@@ -358,15 +378,17 @@ interface FieldSite extends WriteSite {
   /** The table written; null when the analyzer cannot resolve it and the script names the matcher's table. */
   table: string | null;
   hit: NeverHit<NeverTableMatcher>;
-  /** The script's table argument may spell the matcher's table (null table only). */
-  partial?: boolean;
+  /** With a table the analyzer cannot resolve: how the script comes to the listed name. */
+  from?: NameSource;
 }
 
 /** What a call passes as the name of a field or a property: one known string, or none it can tell. */
 type FirstName = { node: AnyNode | null | undefined } | { text: string | undefined };
 
 /** The never list's rows that apply outside a frame, as one rule of the shared walk. */
-export function neverRule(): WalkRule {
+export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule {
+  /** The `--file` texts, read as strings of the script for a write it cannot tie to a name (FIX-064). */
+  const files = Object.values(options.files ?? {});
   const reported = new Set<string>();
   const propertySites: Site[] = [];
   const fieldSites: FieldSite[] = [];
@@ -648,21 +670,10 @@ export function neverRule(): WalkRule {
    * op. A literal, `this` or a value the analyzer cannot type counts for nothing here.
    */
   const thisCall = (ctx: WalkContext, node: CallExpression, callee: MemberExpression, site: Site): void => {
-    const target = unwrap(callee.object);
     const thisArg = node.arguments[0];
     if (!thisArg || thisArg.type === "SpreadElement") return;
     const records = typedTables(ctx.values.valueOf(thisArg));
-    if (records.length === 0) return;
-    let ops: readonly NeverOp[] = NEVER_OPS;
-    if (target.type === "MemberExpression") {
-      const name = memberName(target, ctx);
-      const owner = globalName(target.object, ctx.scopes) ?? aliasedGlobalName(target.object, ctx.scopes);
-      const ownMethod =
-        recordTables(ctx.values.valueOf(target.object)).length > 0 ||
-        (owner !== undefined && RECORD_CLASSES.has(stripGlobal(owner).replace(/\.prototype$/, "")) && owner.endsWith(".prototype"));
-      if (name !== undefined && ownMethod) ops = NEVER_DML_METHODS.has(name) ? neverMethodOps(name) : [];
-    }
-    recordWrite(ctx, site, ops, records);
+    if (records.length > 0) recordWrite(ctx, site, opsOfThisCall(unwrap(callee.object), ctx), records);
   };
 
   /**
@@ -1134,9 +1145,10 @@ export function neverRule(): WalkRule {
    * What the strings that may name a table name (the v4 rule): the listed tables a whole word of
    * them names (a token that starts with a prefix row's stem counts), and the values of encoded
    * queries; the ones a table argument may spell in parts, some of them known and all of those
-   * table-name characters, marked partial; and whether they name `sys_properties` that way.
+   * table-name characters; the ones a `--file` names as the script's strings do; and whether they
+   * name `sys_properties` that way, and where.
    */
-  const tableNames = (ctx: FinishContext): { named: Array<{ hit: NeverHit<NeverTableMatcher>; partial: boolean }>; sysProperties: boolean } => {
+  const tableNames = (ctx: FinishContext): { named: Array<{ hit: NeverHit<NeverTableMatcher>; from: NameSource }>; sysProperties?: NameSource } => {
     const texts = tableStrings.flatMap((node) => runsOf(partsOf(node, ctx)));
     const maySpell = spelledNameTest(spelledArguments(ctx));
     for (const root of queryRoots) {
@@ -1144,17 +1156,20 @@ export function neverRule(): WalkRule {
         for (const group of parseEncodedQuery(query).groups) for (const term of group.terms) if (term.value !== undefined) texts.push(term.value);
       }
     }
-    const named = neverNamesIn(texts).tables.map((hit) => ({ hit, partial: false }));
-    for (const hit of neverSpelledTableHits(maySpell)) if (!named.some((known) => known.hit.matcher === hit.matcher)) named.push({ hit, partial: true });
-    const sysProperties =
-      texts.some(
-        (text) =>
-          text
-            .toLowerCase()
-            .match(/[a-z0-9_]+/g)
-            ?.includes("sys_properties") === true,
-      ) || maySpell("sys_properties");
-    return { named, sysProperties };
+    const named: Array<{ hit: NeverHit<NeverTableMatcher>; from: NameSource }> = [];
+    const add = (hits: Iterable<NeverHit<NeverTableMatcher>>, from: NameSource): void => {
+      for (const hit of hits) if (!named.some((known) => known.hit.matcher === hit.matcher)) named.push({ hit, from });
+    };
+    add(neverNamesIn(texts).tables, "script");
+    add(neverSpelledTableHits(maySpell), "argument");
+    add(neverNamesIn(files).tables, "file");
+    const namesIt = (text: string): boolean =>
+      text
+        .toLowerCase()
+        .match(/[a-z0-9_]+/g)
+        ?.includes("sys_properties") === true;
+    const sysProperties = texts.some(namesIt) ? "script" : maySpell("sys_properties") ? "argument" : files.some(namesIt) ? "file" : undefined;
+    return { named, ...(sysProperties ? { sysProperties } : {}) };
   };
 
   /** True when `node` is an operand of a `+` around it: only the outermost `+` of a tree is kept. */
@@ -1231,28 +1246,37 @@ export function neverRule(): WalkRule {
     },
     finish(ctx) {
       // The listed properties the script's strings spell (B-287's check): read once, when needed.
-      let mentioned: NeverHit<NeverPropertyMatcher>[] | undefined;
-      const mentions = (): NeverHit<NeverPropertyMatcher>[] => {
+      let mentioned: Array<{ hit: NeverHit<NeverPropertyMatcher>; from: NameSource }> | undefined;
+      const mentions = (): Array<{ hit: NeverHit<NeverPropertyMatcher>; from: NameSource }> => {
         if (mentioned) return mentioned;
-        const byMatcher = new Map<string, NeverHit<NeverPropertyMatcher>>();
-        for (const text of stringValues(ctx)) {
-          for (const hit of neverPropertyMentions(text)) if (!byMatcher.has(hit.matcher.id)) byMatcher.set(hit.matcher.id, hit);
-        }
+        const byMatcher = new Map<string, { hit: NeverHit<NeverPropertyMatcher>; from: NameSource }>();
+        const add = (texts: readonly string[], from: NameSource): void => {
+          for (const text of texts) {
+            for (const hit of neverPropertyMentions(text)) if (!byMatcher.has(hit.matcher.id)) byMatcher.set(hit.matcher.id, { hit, from });
+          }
+        };
+        add(stringValues(ctx), "script");
+        add(files, "file");
         return (mentioned = [...byMatcher.values()]);
       };
-      for (const site of propertySites) for (const hit of mentions()) report(ctx, hit.row.rule, neverMentionMessage(site.what, hit), site.position);
+      for (const site of propertySites)
+        for (const { hit, from } of mentions()) report(ctx, hit.row.rule, neverMentionMessage(site.what, hit, from), site.position);
       // A write to a table the analyzer cannot resolve (fail closed): the rows of the listed tables
-      // the script's strings name, out of the positions that name no table; in a script that also
-      // names sys_properties, the rows of the listed properties it spells.
+      // the script's strings name, out of the positions that name no table, or a `--file` names; in
+      // a script that also names sys_properties, the rows of the listed properties it spells.
       if (unresolvedSites.length > 0) {
         const { named, sysProperties } = tableNames(ctx);
         for (const site of unresolvedSites) {
-          for (const { hit, partial } of named) {
+          for (const { hit, from } of named) {
             if (!hit.matcher.ops.some((op) => site.ops.includes(op))) continue;
-            if (hit.matcher.fields) fieldSites.push({ ...site, table: null, hit, partial });
-            else report(ctx, hit.row.rule, neverUnresolvedMessage(site.what, site.ops, hit, partial), site.position, "medium");
+            if (hit.matcher.fields) fieldSites.push({ ...site, table: null, hit, from });
+            else report(ctx, hit.row.rule, neverUnresolvedMessage(site.what, site.ops, hit, from), site.position, "medium");
           }
-          if (sysProperties) for (const hit of mentions()) report(ctx, hit.row.rule, neverUnresolvedPropertyMessage(site.what, hit), site.position, "medium");
+          if (!sysProperties) continue;
+          for (const { hit, from } of mentions()) {
+            const inFiles = sysProperties === "file" || from === "file";
+            report(ctx, hit.row.rule, neverUnresolvedPropertyMessage(site.what, hit, inFiles), site.position, "medium");
+          }
         }
       }
       if (fieldSites.length > 0 && !unnamedField) {
@@ -1264,9 +1288,12 @@ export function neverRule(): WalkRule {
         const unnamed = matcher.fieldNamedAtRunTime === true && unnamedField;
         if (named.length === 0 && !unnamed) continue;
         const sets = [...named, ...(unnamed ? ["a field the analyzer cannot name"] : [])].join(" and ");
-        const by = site.partial ? `whose table argument may spell ${described(site.hit)} and that` : `that names ${described(site.hit)} and`;
-        const where =
-          site.table === null ? `a table the analyzer cannot determine, in a script ${by} sets ${sets}` : `${site.table} in a script that sets ${sets}`;
+        const from = site.from ?? "script";
+        const by =
+          from === "file"
+            ? `that sets ${sets}, ${namedBy(site.hit, from)}`
+            : `${namedBy(site.hit, from)} and ${from === "argument" ? "that " : ""}sets ${sets}`;
+        const where = site.table === null ? `a table the analyzer cannot determine, in a script ${by}` : `${site.table} in a script that sets ${sets}`;
         const message = `${site.what} ${verbOf(site.ops)} ${where}, ${rowWhat(site.hit.row.rule)}: ${LISTED}.`;
         report(ctx, site.hit.row.rule, message, site.position, named.length > 0 && site.table !== null ? undefined : "medium");
       }

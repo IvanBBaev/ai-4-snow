@@ -9,7 +9,8 @@
 // A finding of the never list (B-019, src/never/) blocks on every profile: no flag, comment or
 // downgrade lowers it, `--allow` of its rule is a usage error, and it is not counted as a write
 // the profile refused (the list refuses it), so its decision is `block`, never `protected`.
-// Inside a story frame, FRAME-READ-STRICT (B-967, rules/frame.ts) is held the same way.
+// Inside a story frame the list has rows of its own (WRITE-UNRESOLVED-TABLE, B-036; elsewhere a
+// tier-X rule `--allow` unlocks), and FRAME-READ-STRICT (B-967, rules/frame.ts) is held the same way.
 // A script the analyzer could not parse is never forced onto a protected instance, and elsewhere
 // only together with `--write` (FIX-009): only a text scan judged it, so neither the load guard nor
 // the exact write rules ran, and a write the scan missed runs as a write or not at all. The PERF
@@ -18,7 +19,7 @@
 // The policy runs on ungrouped findings, one per occurrence; grouping into `lines` is
 // done later by the output layer.
 
-import { NEVER_RULES } from "../../never/index.js";
+import { neverRules } from "../../never/index.js";
 import { sanitiseReason } from "../../protocol.js";
 import type { Finding, Resolve } from "../types.js";
 
@@ -221,9 +222,10 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
   // 1. Default actions come from the rules, for the context they ran in. No write runs on a
   // protected instance, so whether it could be rolled back does not matter there. A never
   // finding blocks, whatever the rule that reported it said.
+  const never = neverRules({ frame: context.frame !== undefined });
   let findings: PolicyFinding[] = input.findings.filter((f) => !(context.protected && f.rule === "WRITE-NO-ROLLBACK")).map((f) => ({ ...f }));
   for (const f of findings) {
-    if (NEVER_RULES.has(f.rule)) holdNever(f);
+    if (never.has(f.rule)) holdNever(f);
     else if (f.rule === FRAME_RULE) holdFrame(f);
   }
   const hasWriteTier = findings.some((f) => tierOf(f.rule) !== "R");
@@ -348,8 +350,10 @@ function usageErrors(flags: PolicyFlags, rules: ReadonlyMap<string, RuleDef>, co
   // A protected instance refuses the write itself (OD-11), so it never asks for its reason.
   if (flags.write && !hasReason && !context.protected) errors.push('--write needs --reason "<why the change is made>"');
   if (flags.allowProtected && !hasReason) errors.push('a confirmed run on a protected instance needs --reason "<why the run is needed>"');
+  const inFrame = context.frame !== undefined;
   for (const id of flags.allow) {
-    if (NEVER_RULES.has(id)) errors.push(`--allow ${id}: ${id} is on the never list; no flag unlocks it`);
+    if (neverRules().has(id)) errors.push(`--allow ${id}: ${id} is on the never list; no flag unlocks it`);
+    else if (neverRules({ frame: inFrame }).has(id)) errors.push(`--allow ${id}: ${id} is on the never list in a story frame; no flag unlocks it`);
     else if (id === FRAME_RULE) errors.push(`--allow ${id}: ${id} refuses a script in a story frame whatever the flags; no flag unlocks it`);
     else if (!rules.has(id)) errors.push(`--allow ${id}: unknown rule ID`);
   }
@@ -373,7 +377,7 @@ const UNPARSED_RULES: ReadonlySet<string> = new Set(["ES-SYNTAX", RHINO_RULE, "A
  * not parse (B-227).
  */
 export function isSuppressible(def: RuleDef | undefined, context: Pick<PolicyContext, "protected">): boolean {
-  if (!def || !def.suppressible || def.tier !== "R" || NEVER_RULES.has(def.id)) return false;
+  if (!def || !def.suppressible || def.tier !== "R" || neverRules().has(def.id)) return false;
   if (context.protected && UNPARSED_RULES.has(def.id)) return false;
   return def.id !== "ES-SYNTAX" && !def.id.startsWith("DATA-SECRET-");
 }

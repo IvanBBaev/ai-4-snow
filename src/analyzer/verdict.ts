@@ -31,6 +31,7 @@ import { NEVER_RULE_DEFS } from "./rules/never.js";
 import { FULL_SCAN_CONSENT, PERF_RULES } from "./rules/perf.js";
 import { QUERY_SCRIPT_RULES } from "./rules/query-script.js";
 import { TRAILER_RULES } from "./rules/trailer.js";
+import { UNRESOLVED_TABLE_RULE, UNRESOLVED_TABLE_RULES } from "./rules/unresolved-table.js";
 import { WRITE_TIER_RULES } from "./rules/write.js";
 import { parseSuppressions, SUPPRESS_RULES, unusedSuppressions } from "./suppress.js";
 import type { EsLevel, Finding, WriteTargets } from "./types.js";
@@ -43,6 +44,7 @@ export const RULE_CATALOG: RuleCatalog = new Map<string, RuleDef>(
     ...WRITE_TIER_RULES,
     ...DANGEROUS_RULES,
     ...NEVER_RULE_DEFS,
+    ...UNRESOLVED_TABLE_RULES,
     ...QUERY_SCRIPT_RULES,
     ...DATA_RULES,
     ...KB_RULES,
@@ -60,6 +62,12 @@ export const MAX_SHOWN_FINDINGS = 10;
 
 /** The first sentence of `next` when the analyzer failed (ANALYZER-INTERNAL): nothing was sent. */
 const ANALYZER_FAILED = "The analyzer failed on this script (a bug in ai-4-snow), so it was not checked and not sent. Report the failure to the user.";
+
+/** What `next` asks for before the consent to a write on a table the analyzer cannot resolve (B-036): the person sees which tables, and how many records. */
+const COUNT_FIRST =
+  "The analyzer cannot tell which table this script writes. First run a read-only script that prints, for each table its parameters name, " +
+  "A4S.count(table, query) with the write's own query, and show the user the tables and the counts. " +
+  "Naming the table as a literal where the record is created removes WRITE-UNRESOLVED-TABLE instead.";
 
 export interface Verdict {
   decision: Decision;
@@ -121,6 +129,8 @@ export interface JudgeOptions {
   knowledge?: AnalyzerKnowledge;
   /** The resolved target (target.ts); es5 in the global scope when absent. */
   target?: { es: EsLevel; scope: string };
+  /** The text of each `--file` by its parameter's name, for the never list (FIX-064). */
+  files?: Readonly<Record<string, string>>;
 }
 
 export function scriptHash(script: string): string {
@@ -217,6 +227,7 @@ export function nextStep(
   if (fix.length) parts.push(`Fix the ${fix.length} finding(s) with resolve=fix and run again.`);
   // FIX-009: the text scan can miss a write, so an unparsed script is forced only as an approved write.
   if (force.needsWrite) parts.push("The analyzer could not parse this script, so it may write unseen: --force is accepted only together with --write.");
+  if (approve.some((f) => f.rule === UNRESOLVED_TABLE_RULE)) parts.push(COUNT_FIRST);
   if (approve.length || force.needsWrite) {
     const unlocks = [...approve.map((f) => f.unlock ?? ""), ...(force.needsWrite ? ["--force --write"] : [])];
     const flags = [...new Set(unlocks.flatMap((unlock) => unlock.split(" --").map((part, i) => (i ? `--${part}` : part))))].filter(Boolean);
@@ -319,8 +330,12 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
     ...(knowledge ? { knowledge } : {}),
     ...(target ? { es: target.es, scope: target.scope } : {}),
     ...(options.context.frame ? { frame: true } : {}),
+    ...(options.files ? { files: options.files } : {}),
   });
-  const inline = parseSuppressions(comments, source, RULE_CATALOG, { protected: options.context.protected });
+  const inline = parseSuppressions(comments, source, RULE_CATALOG, {
+    protected: options.context.protected,
+    frame: options.context.frame !== undefined,
+  });
   const policy = decidePrerun({
     findings: [...analysis.findings, ...inline.findings],
     rules: RULE_CATALOG,

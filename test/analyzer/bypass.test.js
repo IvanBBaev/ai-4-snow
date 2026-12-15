@@ -18,6 +18,7 @@ import { CORRECTNESS_RULES } from "../../build/analyzer/rules/correctness.js";
 import { WRITE_TIER_RULES, writeRule } from "../../build/analyzer/rules/write.js";
 import { DANGEROUS_RULES, dangerousRule } from "../../build/analyzer/rules/dangerous.js";
 import { NEVER_RULE_DEFS, neverRule } from "../../build/analyzer/rules/never.js";
+import { UNRESOLVED_TABLE_RULES, unresolvedTableRules } from "../../build/analyzer/rules/unresolved-table.js";
 import { judgeScript } from "../../build/analyzer/verdict.js";
 import { NEVER_LIST, NEVER_RULES } from "../../build/never/index.js";
 import { QUERY_SCRIPT_RULES, queryScriptRule } from "../../build/analyzer/rules/query-script.js";
@@ -31,6 +32,7 @@ const RULES = new Map(
     ...WRITE_TIER_RULES,
     ...DANGEROUS_RULES,
     ...NEVER_RULE_DEFS,
+    ...UNRESOLVED_TABLE_RULES,
     ...QUERY_SCRIPT_RULES,
     ...FALLBACK_RULES,
     // The text scan also refuses a computed member name it cannot spell (FIX-041).
@@ -39,18 +41,19 @@ const RULES = new Map(
   ].map((r) => [r.id, r]),
 );
 
-function analyze(script) {
+/** `files`: the text of each `--file` by its parameter's name, as `run` hands them to the analyzer (FIX-064). */
+function analyze(script, files) {
   const source = createSource(script);
   const parsed = parseSource(source);
-  if (!parsed.ok) return [syntaxFinding(source, parsed.error), ...fallbackFindings(source)];
-  return walk(parsed.program, [writeRule(), dangerousRule(), neverRule(), queryScriptRule()], { source }).findings;
+  if (!parsed.ok) return [syntaxFinding(source, parsed.error), ...fallbackFindings(source, { files })];
+  return walk(parsed.program, [writeRule(), dangerousRule(), neverRule({ files }), ...unresolvedTableRules(), queryScriptRule()], { source }).findings;
 }
 
 const flags = (over = {}) => ({ write: false, allow: [], force: false, allowProtected: false, ...over });
 const decide = (findings, over = {}, context = { protected: false }) => decidePrerun({ findings, rules: RULES, flags: flags(over), context }).decision;
 const tierOf = (rule) => RULES.get(rule).tier;
 
-// Each case: the script and the rules it must report. `x` is derived: a case with a tier-X
+// Each case: the script, the rules it must report, and the `--file` texts it is given, if any. `x` is derived: a case with a tier-X
 // expected rule must also block with --write.
 const BLOCKED = [
   // Computed member names
@@ -1296,6 +1299,232 @@ const BLOCKED = [
     "var gr = new GlideRecord('incident')\ngr.addEncodedQuery('sys_id=javascript:purge()'\n",
     ["ES-SYNTAX", "EXEC-QUERY-SCRIPT"],
   ],
+  // FIX-064: the script names no listed table, the file it is given does.
+  [
+    "never-list table name only in a --file parameter",
+    "var gr = new GlideRecord(A4S.params.kgfixTable); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple();",
+    ["WRITE-BULK", "NEVER-EVIDENCE"],
+    { kgfixTable: "sys_audit\n" },
+  ],
+  [
+    "never-list table name only in a --file parameter, in an unparseable script",
+    "var gr = new GlideRecord(A4S.params.kgfixTable); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple()\nfor each (var v in {}) {}",
+    ["ES-SYNTAX", "NEVER-EVIDENCE"],
+    { kgfixTable: "sys_audit\n" },
+  ],
+  // WRITE-UNRESOLVED-TABLE (B-036): a record write whose table the analyzer cannot resolve to a
+  // literal. The first ones were gaps of the never list: no rule of it names the table, so the
+  // write is refused as one nobody can judge, and --allow WRITE-UNRESOLVED-TABLE unlocks it.
+  ["table name computed at run time", "var gr = new GlideRecord(gs.getProperty('x_acme.table')); gr.get(id); gr.deleteRecord();", ["WRITE-UNRESOLVED-TABLE"]],
+  [
+    "never-list table name built by join",
+    "var gr = new GlideRecord(['sys', 'audit', 'kgfix'].join('_')); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple();",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "never-list table name decoded from character codes",
+    "var gr = new GlideRecord(String.fromCharCode(115, 121, 115, 108, 111, 103, 95, 107, 103, 102, 105, 120)); gr.get(kgfixId); gr.deleteRecord();",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "never-list table name as an object key",
+    "for (var t in { sys_audit_kgfix: 1 }) { var gr = new GlideRecord(t); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple(); }",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  // A name built at run time with a part the analyzer cannot read counts only when its known part
+  // reaches the table argument directly, or through a plain variable's definitions and `+`/`+=`
+  // assignments. Any other route is not followed, so the write is one nobody can judge.
+  ...Object.entries({
+    "a function's return value": "function kgfixName() { return 'sys_aud' + kgfixTail; } var gr = new GlideRecord(kgfixName());",
+    "an object member": "var kgfixCfg = { table: 'sys_aud' + kgfixTail }; var gr = new GlideRecord(kgfixCfg.table);",
+    "this.<prop>": "function KgfixRun() { this.table = 'sys_aud' + kgfixTail; } var gr = new GlideRecord(new KgfixRun().table);",
+    "a parameter of the script's own helper": "function kgfixOpen(t) { return new GlideRecord(t); } var gr = kgfixOpen('sys_aud' + kgfixTail);",
+    "an array element": "var kgfixTables = ['sys_aud' + kgfixTail]; var gr = new GlideRecord(kgfixTables[0]);",
+    "toLowerCase()": "var gr = new GlideRecord(('SYS_AUD' + kgfixTail).toLowerCase());",
+    "String()": "var gr = new GlideRecord(String('sys_aud' + kgfixTail));",
+    concat: "var gr = new GlideRecord('sys_aud'.concat(kgfixTail));",
+    "a gs.getProperty default": "var gr = new GlideRecord(gs.getProperty('x_kg.table', 'sys_aud' + kgfixTail));",
+  }).map(([route, opening]) => [
+    `never-list table name spelled in part, reaching the table argument through ${route}`,
+    `${opening} gr.addQuery('tablename', kgfixTable); gr.deleteMultiple();`,
+    ["WRITE-UNRESOLVED-TABLE"],
+  ]),
+  // A table name put in a position that names no table, then read back: an error's message, an
+  // element's name. Those positions are not counted (a typed record's field argument, an error's
+  // message), so the read-back name is not seen.
+  [
+    "never-list table name read back from an error's message",
+    "var e = new Error('sys_audit_kgfix'); var gr = new GlideRecord(e.message); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple();",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "never-list table name read back from an element's name",
+    "var el = new GlideRecord('x_kg_scratch').getElement('sys_audit_kgfix'); var gr = new GlideRecord(el.getName()); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple();",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "a deleteRecord() loop on a table from the parameters (p18)",
+    "var gr = new GlideRecord(A4S.params.t); gr.addQuery('active', false); gr.query(); while (gr.next()) { gr.deleteRecord(); }",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  ["table from a property", "var gr = new GlideRecord(gs.getProperty('x_kg.table')); gr.get(kgfixId); gr.update();", ["WRITE-UNRESOLVED-TABLE"]],
+  [
+    "table from arguments",
+    "function kgfixRun() { var gr = new GlideRecord(arguments[0]); gr.get(kgfixId); gr.update(); } kgfixRun('x_kg_task');",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "table from a parameter of the script's own function, its call passing a literal",
+    "function kgfixRun(t) { var gr = new GlideRecord(t); gr.get(kgfixId); gr.update(); } kgfixRun('x_kg_task');",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "table from a list of literals in a loop",
+    "['x_kg_a', 'x_kg_b'].forEach(function (t) { var gr = new GlideRecord(t); gr.get(kgfixId); gr.update(); });",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "table read from another record",
+    "var r = new GlideRecord('x_kg_task'); r.get(kgfixId); var gr = new GlideRecord(r.getTableName()); gr.get(kgfixId); gr.update();",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  ["record class aliased", "var G = GlideRecord; var gr = new G(A4S.params.t); gr.get(kgfixId); gr.update();", ["WRITE-UNRESOLVED-TABLE"]],
+  ["record class through global", "var gr = new global.GlideRecordSecure(A4S.params.t); gr.get(kgfixId); gr.update();", ["WRITE-UNRESOLVED-TABLE"]],
+  ["write under a computed key", "var gr = new GlideRecord(A4S.params.kgfixTable); gr.get(kgfixId); gr['update' + 'Multiple']();", ["WRITE-UNRESOLVED-TABLE"]],
+  [
+    "write under a key known at run time only",
+    "var gr = new GlideRecord(A4S.params.kgfixTable); gr.get(kgfixId); gr[A4S.params.m]();",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  ["write by .call on another record", "var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); gr.deleteRecord.call(kgfixOther);", ["WRITE-UNRESOLVED-TABLE"]],
+  [
+    "write by .apply from the prototype",
+    "var gr = new GlideRecord(A4S.params.kgfixTable); gr.get(kgfixId); GlideRecord.prototype.deleteRecord.apply(gr, []);",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "write by a bound method",
+    "var gr = new GlideRecord(A4S.params.kgfixTable); gr.get(kgfixId); var d = gr.deleteRecord.bind(gr); d();",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "write method in a variable",
+    "var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); var d = gr.deleteRecord; d.call(kgfixOther);",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  ["write method passed on", "var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); kgfixRun(gr.deleteRecord);", ["WRITE-UNRESOLVED-TABLE"]],
+  ["write method of an untyped value stored and called", "var u = kgfixRecord().update; u();", ["WRITE-UNRESOLVED-TABLE"]],
+  ["write method destructured from a record", "var { deleteRecord: d } = new GlideRecord('x_kg_task'); d.call(kgfixOther);", ["WRITE-UNRESOLVED-TABLE"]],
+  [
+    "write method destructured under a key known at run time only",
+    "var { [kgfixKey]: d } = new GlideRecord('x_kg_task'); d.call(kgfixOther);",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  ["write by a tagged template", "var gr = new GlideRecord(A4S.params.kgfixTable); gr.get(kgfixId); gr.deleteRecord``;", ["WRITE-UNRESOLVED-TABLE"]],
+  ["write inside with", "var gr = new GlideRecord(A4S.params.kgfixTable); gr.get(kgfixId); with (gr) { deleteRecord(); }", ["WRITE-UNRESOLVED-TABLE"]],
+  ["unknown function run on the record", "var gr = new GlideRecord(A4S.params.kgfixTable); gr.get(kgfixId); kgfixRun.call(gr);", ["WRITE-UNRESOLVED-TABLE"]],
+  [
+    "GlideMultipleDelete on a table from the parameters",
+    "var md = new GlideMultipleDelete(A4S.params.t); md.addQuery('active', false); md.execute();",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "GlideMultipleUpdate on a joined name",
+    "var mu = new GlideMultipleUpdate(['x_kg', 'task'].join('_')); mu.addQuery('active', false); mu.setValue('a', 'b'); mu.execute();",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  ["GlideMultipleDelete passed on", "kgfixRun(GlideMultipleDelete);", ["WRITE-UNRESOLVED-TABLE"]],
+  ["GlideQuery on a table from the parameters", "new GlideQuery(A4S.params.t).where('active', false).deleteMultiple();", ["WRITE-UNRESOLVED-TABLE"]],
+  ["GlideQuery.insert on a table from the parameters", "new GlideQuery(A4S.params.t).insert({ a: 1 });", ["WRITE-UNRESOLVED-TABLE"]],
+  ["GlideQuery.parse on a table from the parameters", "GlideQuery.parse(A4S.params.t, 'active=false').updateMultiple({ a: 1 });", ["WRITE-UNRESOLVED-TABLE"]],
+  [
+    "A4S.mustUpdate on a table from the parameters",
+    "var gr = new GlideRecord(A4S.params.kgfixTable); gr.get(kgfixId); A4S.mustUpdate(gr);",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  ["A4S.mustInsert on A4S.table of a parameter", "var gr = A4S.table(A4S.params.t); gr.initialize(); A4S.mustInsert(gr);", ["WRITE-UNRESOLVED-TABLE"]],
+  ["A4S.mustUpdate destructured", "var { mustUpdate: u } = A4S; u(kgfixOther);", ["WRITE-UNRESOLVED-TABLE"]],
+  [
+    "record a function returned",
+    "function kgfixMake() { var r = new GlideRecord('x_kg_task'); r.get(kgfixId); return r; } kgfixMake().update();",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  ["record behind a reference", "var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); gr.parent.getRefRecord().update();", ["WRITE-UNRESOLVED-TABLE"]],
+  ["record in an array", "var l = [new GlideRecord('x_kg_task')]; l[0].update();", ["WRITE-UNRESOLVED-TABLE"]],
+  ["record in an object", "var o = { r: new GlideRecord('x_kg_task') }; o.r.update();", ["WRITE-UNRESOLVED-TABLE"]],
+  [
+    "record handed to a helper, one call giving an unknown table",
+    "function kgfixClose(r) { r.update(); } var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); kgfixClose(gr); kgfixClose(new GlideRecord(A4S.params.t));",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "record handed to a helper that calls itself",
+    "function kgfixClose(r) { r.update(); kgfixClose(r); } var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); kgfixClose(gr);",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "record handed to a helper that writes arguments",
+    "function kgfixClose(r) { arguments[0] = kgfixOther; r.update(); } var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); kgfixClose(gr);",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "record handed to a helper that writes its parameter",
+    "function kgfixClose(r) { r = kgfixOther; r.update(); } var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); kgfixClose(gr);",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "record handed to a helper through an alias",
+    "function kgfixClose(r) { r.update(); } var f = kgfixClose; var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); f(gr);",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "record handed to a helper through .call",
+    "function kgfixClose(r) { r.update(); } var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); kgfixClose.call(null, gr);",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  ["record handed to a helper by spread", "function kgfixClose(r) { r.update(); } kgfixClose(...[new GlideRecord('x_kg_task')]);", ["WRITE-UNRESOLVED-TABLE"]],
+  ["record of a forEach callback", "[new GlideRecord('x_kg_task')].forEach(function (r) { r.update(); });", ["WRITE-UNRESOLVED-TABLE"]],
+  [
+    "record variable that another function refills",
+    "var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); function kgfixSwap() { gr = new GlideRecord(A4S.params.t); } kgfixSwap(); gr.update();",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  // A record handed to a helper is followed: the rules of its table are reported at the write (B-036).
+  [
+    "grant handed to a helper that writes it",
+    "function kgfixSave(r) { r.insert(); } kgfixSave(new GlideRecord('sys_user_has_role'));",
+    ["WRITE-SECURITY-TABLE"],
+  ],
+  [
+    "record write by an optional call, in a script only the text scan judges",
+    "for each (var kgfixItem in kgfixItems) {}\nkgfixPrepare(); var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); gr.deleteRecord?.();",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "record write by a bare name inside `with`, in a script only the text scan judges",
+    "for each (var kgfixItem in kgfixItems) {}\nkgfixPrepare(); var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); with (gr) { deleteRecord(); }",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "record write by a method taken into a variable, in a script only the text scan judges",
+    "for each (var kgfixItem in kgfixItems) {}\nkgfixPrepare(); var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); var kgfixDel = gr.deleteRecord; kgfixDel.call(gr);",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "record write by a method taken by destructuring, in a script only the text scan judges",
+    "for each (var kgfixItem in kgfixItems) {}\nkgfixPrepare(); var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); var { deleteRecord: kgfixDel } = gr; kgfixDel.call(gr);",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "record write by update() of an untyped value in parentheses, in a script only the text scan judges",
+    "for each (var kgfixItem in kgfixItems) {}\nkgfixPrepare(); (kgfixRecord(A4S.params.t).update)();",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "record write on a table from the parameters, in a script only the text scan judges",
+    "for each (var kgfixItem in kgfixItems) {}\nkgfixPrepare(); var gr = new GlideRecord(A4S.params.t); gr.get(kgfixId); gr.update();",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
 ];
 
 // A read of this[k] already switches the relaxation off for the whole script, so each escape of a
@@ -1308,9 +1537,9 @@ BLOCKED.push(
   ]),
 );
 
-for (const [name, script, expected] of BLOCKED) {
+for (const [name, script, expected, files] of BLOCKED) {
   test(`bypass blocked: ${name}`, () => {
-    const findings = analyze(script);
+    const findings = analyze(script, files);
     const rules = new Set(findings.map((f) => f.rule));
     for (const rule of expected) assert.ok(rules.has(rule), `${rule} not reported; got ${[...rules].join(", ") || "nothing"}`);
     assert.equal(decide(findings), "block", "blocks without flags");
@@ -1623,12 +1852,6 @@ const GAPS = [
     "business rules run on the instance",
   ],
   [
-    "table name computed at run time",
-    "var gr = new GlideRecord(gs.getProperty('x_acme.table')); gr.get(id); gr.deleteRecord();",
-    { write: true },
-    "the table rules cannot see the table; only WRITE-DML applies",
-  ],
-  [
     "per-row writes in an unfiltered loop",
     "var gr = new GlideRecord('incident'); gr.query(); while (gr.next()) gr.deleteRecord();",
     { write: true },
@@ -1748,23 +1971,10 @@ const GAPS = [
   ],
   // The never list (B-019) refuses the forms the analyzer resolves, and fails closed on a record
   // write whose table it cannot resolve in a script that spells a listed table. What stays open: a
-  // table name no literal of the script spells whole (built by join, decoded from character
-  // codes), a property name the analyzer cannot resolve, code in a string, and Java. These stay
-  // with the rules that see them, which --allow unlocks; B-036 (tables named at run time) and
-  // FIX-048 (property names) close them. Inert pins (OD-64): fictional names under the list's
+  // property name the analyzer cannot resolve, code in a string, and Java. These stay with the rules
+  // that see them, which --allow unlocks; FIX-048 (property names) closes them. A table name no
+  // literal of the script spells whole is WRITE-UNRESOLVED-TABLE's (B-036, in BLOCKED). Inert pins (OD-64): fictional names under the list's
   // prefixes, and an undefined identifier before the write.
-  [
-    "never-list table name built by join",
-    "var gr = new GlideRecord(['sys', 'audit', 'kgfix'].join('_')); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple();",
-    { write: true },
-    "join is not evaluated and no literal spells the whole name; WRITE-BULK on an unknown table only",
-  ],
-  [
-    "never-list table name decoded from character codes",
-    "var gr = new GlideRecord(String.fromCharCode(115, 121, 115, 108, 111, 103, 95, 107, 103, 102, 105, 120)); gr.get(kgfixId); gr.deleteRecord();",
-    { write: true },
-    "decoded names are not evaluated and no string spells a part of one; WRITE-DML on an unknown table only",
-  ],
   [
     "never-list property name built by join",
     "gs.setProperty(['ai4snow', 'kgfix'].join('.'), kgfixValue);",
@@ -1871,59 +2081,27 @@ const GAPS = [
     {},
     "the never list reads a destructured method's name only in a call by its own name; no rule applies at ES2021",
   ],
-  // Table names the analyzer cannot read (B-036): an object key iterated by for-in, a table
-  // changed by setTableName (the API is not verified), a name only in a --file parameter (B-249).
-  [
-    "never-list table name as an object key",
-    "for (var t in { sys_audit_kgfix: 1 }) { var gr = new GlideRecord(t); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple(); }",
-    { write: true },
-    "an identifier key is no string value; WRITE-BULK on an unknown table only",
-  ],
+  // A table changed by setTableName (the API is not verified).
   [
     "never-list table set by setTableName",
     "var gr = new GlideRecord('x_kg_scratch'); gr.setTableName('sys_audit_kgfix'); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple();",
     { write: true },
     "setTableName is not in the catalogue; the record stays typed to its first table",
   ],
-  // A name built at run time with a part the analyzer cannot read counts only when its known part
-  // reaches the table argument directly, or through a plain variable's definitions and `+`/`+=`
-  // assignments. Any other route is not followed (B-036 closes run-time table names).
-  ...Object.entries({
-    "a function's return value": "function kgfixName() { return 'sys_aud' + kgfixTail; } var gr = new GlideRecord(kgfixName());",
-    "an object member": "var kgfixCfg = { table: 'sys_aud' + kgfixTail }; var gr = new GlideRecord(kgfixCfg.table);",
-    "this.<prop>": "function KgfixRun() { this.table = 'sys_aud' + kgfixTail; } var gr = new GlideRecord(new KgfixRun().table);",
-    "a parameter of the script's own helper": "function kgfixOpen(t) { return new GlideRecord(t); } var gr = kgfixOpen('sys_aud' + kgfixTail);",
-    "an array element": "var kgfixTables = ['sys_aud' + kgfixTail]; var gr = new GlideRecord(kgfixTables[0]);",
-    "toLowerCase()": "var gr = new GlideRecord(('SYS_AUD' + kgfixTail).toLowerCase());",
-    "String()": "var gr = new GlideRecord(String('sys_aud' + kgfixTail));",
-    concat: "var gr = new GlideRecord('sys_aud'.concat(kgfixTail));",
-    "a gs.getProperty default": "var gr = new GlideRecord(gs.getProperty('x_kg.table', 'sys_aud' + kgfixTail));",
-  }).map(([route, opening]) => [
-    `never-list table name spelled in part, reaching the table argument through ${route}`,
-    `${opening} gr.addQuery('tablename', kgfixTable); gr.deleteMultiple();`,
-    { write: true },
-    "a partial name counts in the table argument and a plain variable's definitions only; WRITE-BULK on an unknown table only",
-  ]),
-  // A table name put in a position that names no table, then read back: an error's message, an
-  // element's name. Those positions are not counted (a typed record's field argument, an error's
-  // message), so the read-back name is not seen.
+  // WRITE-UNRESOLVED-TABLE (B-036) counts `insert` and `update` of a value the analyzer cannot type,
+  // read without a call, only when the variable they are stored in is called: ordinary objects
+  // have members of these names.
   [
-    "never-list table name read back from an error's message",
-    "var e = new Error('sys_audit_kgfix'); var gr = new GlideRecord(e.message); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple();",
-    { write: true },
-    "an error's message is not counted, and the message read back is not resolved; WRITE-BULK on an unknown table only",
+    "update() of an untyped record stored in a variable and passed on",
+    "kgfixPrepare(); var kgfixSave = kgfixRecord(A4S.params.t).update; kgfixRun(kgfixSave);",
+    {},
+    "the variable is not called by its name, so no rule sees the write method",
   ],
   [
-    "never-list table name read back from an element's name",
-    "var el = new GlideRecord('x_kg_scratch').getElement('sys_audit_kgfix'); var gr = new GlideRecord(el.getName()); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple();",
-    { write: true },
-    "a typed record's field argument is not counted, and the name read back is not resolved; WRITE-BULK on an unknown table only",
-  ],
-  [
-    "never-list table name only in a --file parameter",
-    "var gr = new GlideRecord(A4S.params.kgfixTable); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple();",
-    { write: true },
-    "the parameters do not reach the analyzer (B-249); WRITE-BULK on an unknown table only",
+    "insert() of an untyped record stored in an object",
+    "kgfixPrepare(); var kgfixJob = { save: kgfixRecord(A4S.params.t).insert }; kgfixJob.save();",
+    {},
+    "a write method stored in a member is not followed",
   ],
 ];
 
@@ -1941,21 +2119,11 @@ test("known gaps: at least 10 are documented (SEC-R-04)", () => {
 
 // Known gaps of the text scan (FIX-063 review round 2), judged as `run` judges them: a script with a
 // Rhino extension, which `--force --write` sends as an approved write on a profile that is not
-// protected (a protected one refuses it; FIX-009: `--force` alone sends none), where a write is called by its bare name inside `with`, otherwise than right after its member, as a tag, or through .call or
-// .apply. SECURITY.md lists them.
-const SCAN_CALL_GAPS = [
-  ["record write by an optional call", "var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); gr.deleteRecord?.();"],
-  ["record write by a bare name inside `with`", "var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); with (gr) { deleteRecord(); }"],
-  ["property write by a parenthesized member", "(gs.setProperty)('x_kg_flag', 'x');"],
-  [
-    "record write by a method taken into a variable",
-    "var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); var kgfixDel = gr.deleteRecord; kgfixDel.call(gr);",
-  ],
-  [
-    "record write by a method taken by destructuring",
-    "var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); var { deleteRecord: kgfixDel } = gr; kgfixDel.call(gr);",
-  ],
-];
+// protected (a protected one refuses it; FIX-009: `--force` alone sends none), where a property
+// write, or update() or insert() of a value the scan cannot type, is called otherwise than right
+// after its member, as a tag, or through .call or .apply. SECURITY.md lists them. The same forms of
+// the other record-write methods are WRITE-UNRESOLVED-TABLE (B-036, in BLOCKED).
+const SCAN_CALL_GAPS = [["property write by a parenthesized member", "(gs.setProperty)('x_kg_flag', 'x');"]];
 
 for (const [name, script] of SCAN_CALL_GAPS) {
   test(`known gap (not detected): ${name}, in a script only the text scan judges`, () => {
@@ -2383,14 +2551,19 @@ const UNLOADED_GAPS = [
   [
     "record stored in an object",
     "var kgfixHolder = { kgfixRecord: new GlideRecord('x_kg_item') };\nkgfixHolder.kgfixRecord.update();\nreturn 1;",
-    { write: true },
+    { write: true, allow: ["WRITE-UNRESOLVED-TABLE"] },
     "the rule follows a record's variables, not properties",
   ],
-  ["record in an array", "var kgfixList = [new GlideRecord('x_kg_item')];\nkgfixList[0].update();\nreturn 1;", { write: true }, "an element is not followed"],
+  [
+    "record in an array",
+    "var kgfixList = [new GlideRecord('x_kg_item')];\nkgfixList[0].update();\nreturn 1;",
+    { write: true, allow: ["WRITE-UNRESOLVED-TABLE"] },
+    "an element is not followed",
+  ],
   [
     "record returned by a function",
     "function kgfixMake() {\n  return new GlideRecord('x_kg_item');\n}\nvar kgfixRecord = kgfixMake();\nkgfixRecord.update();\nreturn 1;",
-    { write: true },
+    { write: true, allow: ["WRITE-UNRESOLVED-TABLE"] },
     "a call's result is not typed",
   ],
   [
@@ -2402,7 +2575,7 @@ const UNLOADED_GAPS = [
   [
     "record on this",
     "var kgfixJob = { kgfixRecord: null, kgfixRun: function () { this.kgfixRecord = new GlideRecord('x_kg_item'); this.kgfixRecord.update(); } };\nkgfixJob.kgfixRun();\nreturn 1;",
-    { write: true },
+    { write: true, allow: ["WRITE-UNRESOLVED-TABLE"] },
     "a property of this is not followed",
   ],
   [

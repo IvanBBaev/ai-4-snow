@@ -112,7 +112,16 @@ export function aliasedGlobalName(expr: AnyNode, scopes: ScopeAnalysis): string 
   }
   if (expr.type !== "Identifier") return undefined;
   const binding = scopes.resolve(expr);
-  if (!binding || binding.definitions.length === 0) return undefined;
+  if (!binding) return undefined;
+  // Once per variable: a script may name one variable as often as it writes it.
+  if (!aliases.has(binding)) aliases.set(binding, aliasOf(binding, scopes));
+  return aliases.get(binding);
+}
+
+const aliases = new WeakMap<Binding, string | undefined>();
+
+/** The global every write of a variable gives it, if they all give one. */
+function aliasOf(binding: Binding, scopes: ScopeAnalysis): string | undefined {
   let name: string | undefined;
   for (const definition of binding.definitions) {
     if ((definition.kind !== "init" && definition.kind !== "assign") || !definition.value) return undefined;

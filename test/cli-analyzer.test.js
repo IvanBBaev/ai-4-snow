@@ -516,12 +516,13 @@ test("a member read by a computed name the analyzer cannot resolve, from a funct
 
 test("the wrapper's write helpers taken without a call, through an alias or destructured count as writes", async () => {
   // Destructuring is ES2015: in the es5 global scope it also gets ES-LEVEL, which only --force lowers.
-  for (const [script, extra] of [
-    [`${INSERT}var f = A4S.mustInsert;\nf(gr);\nreturn 1;`, []],
-    [`${INSERT}var h = A4S;\nh.mustInsert(gr);\nreturn 1;`, []],
-    [`${INSERT}A4S.mustInsert.call(null, gr);\nreturn 1;`, []],
-    [`${INSERT}A4S.mustInsert.apply(null, [gr]);\nreturn 1;`, []],
-    [`${INSERT}var { mustInsert } = A4S;\nmustInsert(gr);\nreturn 1;`, ["--force"]],
+  // `taken`: the record a helper taken without a call gets is not followed (B-036).
+  for (const [script, extra, taken] of [
+    [`${INSERT}var f = A4S.mustInsert;\nf(gr);\nreturn 1;`, [], true],
+    [`${INSERT}var h = A4S;\nh.mustInsert(gr);\nreturn 1;`, [], false],
+    [`${INSERT}A4S.mustInsert.call(null, gr);\nreturn 1;`, [], true],
+    [`${INSERT}A4S.mustInsert.apply(null, [gr]);\nreturn 1;`, [], true],
+    [`${INSERT}var { mustInsert } = A4S;\nmustInsert(gr);\nreturn 1;`, ["--force"], true],
   ]) {
     const blocked = await run(script, extra);
     assert.deepEqual([blocked.exit, blocked.json.failure, blocked.json.analysis.decision], [3, "blocked", "block"], script);
@@ -529,10 +530,16 @@ test("the wrapper's write helpers taken without a call, through an alias or dest
       blocked.json.analysis.findings.some((f) => f.rule === "WRITE-DML" && f.action === "block"),
       script,
     );
+    assert.equal(
+      blocked.json.analysis.findings.some((f) => f.rule === "WRITE-UNRESOLVED-TABLE" && f.action === "block"),
+      taken,
+      script,
+    );
     assert.deepEqual(blocked.instance.calls, []);
-    // Once the user approves the write (and, for a helper taken without a call, the dynamic
-    // member), the run is a write: rollback is recorded.
-    const sent = await run(script, [...extra, "--write", "--reason", "user asked", "--allow", "EXEC-DYNAMIC-MEMBER"]);
+    // Once the user approves the write (and, for a helper taken without a call, the dynamic member
+    // and the unresolved table), the run is a write: rollback is recorded.
+    const allow = ["EXEC-DYNAMIC-MEMBER", ...(taken ? ["WRITE-UNRESOLVED-TABLE"] : [])].join(",");
+    const sent = await run(script, [...extra, "--write", "--reason", "user asked", "--allow", allow]);
     assert.equal(sent.exit, 0, sent.stdout);
     assert.equal(sent.instance.calls[2].body.get("record_for_rollback"), "on");
   }

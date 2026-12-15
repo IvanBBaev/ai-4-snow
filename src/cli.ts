@@ -2151,6 +2151,7 @@ const COMMANDS: readonly Command[] = [
           // OD-30 (U16): check judges the script; the protected confirmation is named, not a block.
           context: { protected: isProtected, ...(isProtected ? { confirmationLater: true } : {}) },
           ...(knowledge ? { knowledge } : {}),
+          ...(files ? { files: files.params } : {}),
           includeInfo: true,
           all: Boolean(ctx.values.all),
         }),
@@ -2947,6 +2948,7 @@ const COMMANDS: readonly Command[] = [
           // A dry run judges like check (OD-30, U16): the missing confirmation is no block there.
           context: { protected: profile.protected, ...(profile.protected && values["dry-run"] ? { confirmationLater: true } : {}) },
           ...(schemaKnowledge ? { knowledge: schemaKnowledge } : {}),
+          ...(fileParams ? { files: fileParams.params } : {}),
           includeInfo: Boolean(values.verbose),
         }),
       );

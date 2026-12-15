@@ -21,6 +21,7 @@ import {
   neverPropertyHit,
   neverPropertyMentions,
   neverRows,
+  neverRules,
   neverSpelledTableHits,
   neverTableHits,
   validateNeverList,
@@ -73,7 +74,8 @@ const ORDINARY_WRITES = {
   // getRefRecord() may return no record, so the write tests it first (CORR-UPDATE-UNLOADED, B-037).
   "a write through getRefRecord() beside log text": [
     "var inc = new GlideRecord('incident');\nif (inc.get('abc')) {\n  var caller = inc.caller_id.getRefRecord();\n  if (caller.isValidRecord()) {\n    caller.setValue('active', false);\n    caller.update();\n  }\n}\ngs.info('see the syslog');\nreturn 1;",
-    { write: true, reason: "approved" },
+    // The reference's table is not in the script: WRITE-UNRESOLVED-TABLE asks for its own allow (B-036).
+    { write: true, reason: "approved", allow: ["WRITE-UNRESOLVED-TABLE"] },
   ],
   // Composite keys and labels with a part the analyzer cannot read: a partial name counts only in a table argument.
   ...Object.fromEntries(
@@ -153,6 +155,10 @@ const REFUSED_BY_DESIGN = {
 /** A Rhino-only line the parser refuses: only the text scan (fallback.ts) judges what follows it. */
 const RHINO = "for each (var kgfix in []) {}\n";
 
+/** The context a row applies in: a row of scope `frame` only inside a story frame (B-036). */
+const FRAME = { id: "x-acme-frame", neverVersion: NEVER_LIST.version };
+const contextOf = (row, over = {}) => ({ protected: false, ...(row.scope === "frame" ? { frame: FRAME } : {}), ...over });
+
 /** A refusal: decision block, and the row's finding, never lowered. */
 function assertRefused(row, verdict, script) {
   const finding = verdict.findings.find((f) => f.rule === row.rule);
@@ -161,14 +167,17 @@ function assertRefused(row, verdict, script) {
   assert.deepEqual([finding.action, finding.resolve, finding.unlock, finding.never], ["block", "none", undefined, true], script);
 }
 
-/** The places that enforce the list; each item that builds one adds it here, with its checks. */
+/**
+ * The places that enforce the list; each item that builds one adds it here, with its checks. A
+ * place with `everywhereOnly` does not enforce the rows of scope `frame`.
+ */
 const PLACES = {
   analyzer: {
     refuses(row, script) {
-      assertRefused(row, judge(script), script);
+      assertRefused(row, judge(script, {}, contextOf(row)), script);
     },
     passes(row, script) {
-      const verdict = judge(script);
+      const verdict = judge(script, {}, contextOf(row));
       assert.ok(!verdict.findings.some((f) => f.rule === row.rule), `${row.rule} is reported for the neighbour: ${script}`);
     },
   },
@@ -178,7 +187,7 @@ const PLACES = {
   fallback: {
     refuses(row, script) {
       for (const flags of [{}, { force: true }, { write: true, reason: "approved", force: true }]) {
-        const verdict = judge(RHINO + script, flags);
+        const verdict = judge(RHINO + script, flags, contextOf(row));
         assert.ok(
           verdict.findings.some((f) => f.rule === "ES-RHINO-EXT"),
           `only the scan judges it: ${script}`,
@@ -187,7 +196,7 @@ const PLACES = {
       }
     },
     passes(row, script) {
-      const verdict = judge(RHINO + script);
+      const verdict = judge(RHINO + script, {}, contextOf(row));
       assert.ok(
         verdict.findings.some((f) => f.rule === "ES-RHINO-EXT"),
         `only the scan judges it: ${script}`,
@@ -206,6 +215,8 @@ function beforeRun(targets) {
   return { out, writes: runtime.writes };
 }
 PLACES.before = {
+  // The wrapper's copy has the rows that apply outside a frame; B-917 adds the frame's.
+  everywhereOnly: true,
   refuses(row, targets) {
     const { out, writes } = beforeRun(targets);
     assert.equal(out.refusal?.kind, "never", `not refused: ${JSON.stringify(targets)}`);
@@ -540,6 +551,31 @@ const CASES = {
   },
 };
 
+CASES["unresolved-table"] = {
+  analyzer: {
+    refused: [
+      "var gr = new GlideRecord(A4S.params.t);\ngr.addQuery('active', false);\ngr.query();\nwhile (gr.next()) {\n  gr.deleteRecord();\n}",
+      "function open(t) {\n  return new GlideRecord(t);\n}\nvar gr = open('x_acme_request');\ngr.initialize();\ngr.insert();",
+      "new GlideQuery(A4S.params.t).where('active', false).updateMultiple({ active: true });",
+    ],
+    neighbour: [
+      "var gr = new GlideRecord('x_acme_request');\ngr.addQuery('active', false);\ngr.query();\nwhile (gr.next()) {\n  gr.deleteRecord();\n}",
+      "var gr = new GlideRecord(A4S.params.t);\ngr.setLimit(1);\ngr.query();\nreturn gr.hasNext();",
+      "function close(r) {\n  r.update();\n}\nvar gr = new GlideRecord('x_acme_request');\nif (gr.get('abc')) close(gr);",
+    ],
+  },
+  fallback: {
+    refused: [
+      "var gr = new GlideRecord(A4S.params.t);\ngr.query();\nwhile (gr.next()) {\n  gr.deleteRecord();\n}",
+      "function close(r) {\n  r.update();\n}\nvar gr = new GlideRecord('x_acme_request');\nif (gr.get('abc')) close(gr);",
+    ],
+    neighbour: [
+      "var gr = new GlideRecord('x_acme_request');\ngr.query();\nwhile (gr.next()) {\n  gr.deleteRecord();\n}",
+      "var gr = new GlideRecord(A4S.params.t);\ngr.query();\nreturn gr.hasNext();",
+    ],
+  },
+};
+
 for (const [id, cases] of Object.entries(BEFORE_CASES)) CASES[id].before = cases;
 
 /** What the cases lack for the list and the places: one line per missing case. */
@@ -549,7 +585,8 @@ function missingCases(list, cases, places) {
   for (const row of list.rows) {
     for (const matcher of row.match) {
       ids.add(matcher.id);
-      for (const place of Object.keys(places)) {
+      for (const [place, { everywhereOnly }] of Object.entries(places)) {
+        if (everywhereOnly && row.scope === "frame") continue;
         const at = cases[matcher.id]?.[place];
         if (!at?.refused?.length) problems.push(`${row.id} ${matcher.id} × ${place}: no refused case`);
         if (!at?.neighbour?.length) problems.push(`${row.id} ${matcher.id} × ${place}: no neighbour`);
@@ -598,6 +635,7 @@ test("every row × every registered place has a refused case and a passing neigh
 for (const row of NEVER_LIST.rows) {
   for (const matcher of row.match) {
     for (const [place, check] of Object.entries(PLACES)) {
+      if (check.everywhereOnly && row.scope === "frame") continue;
       test(`${row.id} (${matcher.id}) at the ${place}: refused, and its neighbour passes`, () => {
         const cases = CASES[matcher.id][place];
         for (const script of cases.refused) check.refuses(row, script);
@@ -610,21 +648,28 @@ for (const row of NEVER_LIST.rows) {
 // ---------------------------------------------------------------------------------------
 // The data file
 
-test("the shipped list is valid, at version 1, frozen, and its rows are the five the story spec names, all everywhere", () => {
+test("the shipped list is valid, at version 2, frozen, and its rows are the six the story spec names: five everywhere, one inside a frame", () => {
   assert.deepEqual(neverListProblems(JSON.parse(read("src/never/never-v1.json"))), []);
-  assert.equal(NEVER_LIST.version, 1);
+  assert.equal(NEVER_LIST.version, 2);
   const ids = ["WRITE-POLICY-PROPERTY", "NEVER-EVIDENCE", "NEVER-CONTROL", "NEVER-PLATFORM-APP", "NEVER-TABLE-ACCESS"];
   assert.deepEqual(
-    NEVER_LIST.rows.map((row) => row.id),
+    NEVER_LIST.rows.map((row) => `${row.scope} ${row.id}`),
+    [...ids.map((id) => `everywhere ${id}`), "frame WRITE-UNRESOLVED-TABLE"],
+  );
+  assert.ok(NEVER_LIST.rows.every((row) => row.rule === row.id));
+  // Outside a frame no flag unlocks the five; inside one, the frame's row too (B-036).
+  assert.deepEqual([...NEVER_RULES], ids);
+  assert.deepEqual(
+    neverRows().map((row) => row.id),
     ids,
   );
-  assert.deepEqual([...NEVER_RULES], ids);
-  assert.ok(NEVER_LIST.rows.every((row) => row.scope === "everywhere" && row.rule === row.id));
-  assert.deepEqual(neverRows({ frame: true }), neverRows());
+  assert.equal(neverRules(), NEVER_RULES);
+  assert.deepEqual([...neverRules({ frame: true })], [...ids, "WRITE-UNRESOLVED-TABLE"]);
+  assert.deepEqual(neverRows({ frame: true }), NEVER_LIST.rows);
   assert.ok(Object.isFrozen(NEVER_LIST) && Object.isFrozen(NEVER_LIST.rows));
   for (const row of NEVER_LIST.rows) {
     assert.ok(Object.isFrozen(row) && Object.isFrozen(row.match), row.id);
-    for (const matcher of row.match) assert.ok(Object.isFrozen(matcher) && Object.isFrozen(matcher.tables ?? matcher.properties), matcher.id);
+    for (const matcher of row.match) assert.ok(Object.isFrozen(matcher) && Object.isFrozen(matcher.tables ?? matcher.properties ?? matcher.ops), matcher.id);
   }
   assert.throws(() => {
     NEVER_LIST.rows[1].match[0].tables.push("x");
@@ -666,9 +711,14 @@ test("an invalid list is refused whole, and each problem is named", () => {
     [(l) => (l.rows[1].match[0].tables[0] = "sys_*_audit"), /tables\[0\] "sys_\*_audit" is not a name, or a prefix ending in \*/],
     [(l) => (l.rows[2].match[0].properties = ["*"]), /properties\[0\] "\*" is not a name, or a prefix ending in \*/],
     [(l) => l.rows[2].match[0].properties.push("Glide.X"), /"Glide\.X" is not lower case/],
-    [(l) => (l.rows[2].match[0].tables = ["ip_access"]), /rows\[2\]\.match\[0\] must have exactly one of tables and properties/],
-    [(l) => delete l.rows[3].match[0].tables, /rows\[3\]\.match\[0\] must have exactly one of tables and properties/],
+    [(l) => (l.rows[2].match[0].tables = ["ip_access"]), /rows\[2\]\.match\[0\] must have exactly one of tables, properties, unresolvedTable/],
+    [(l) => delete l.rows[3].match[0].tables, /rows\[3\]\.match\[0\] must have exactly one of tables, properties, unresolvedTable/],
     [(l) => (l.rows[0].match[0].ops = ["insert"]), /rows\[0\]\.match\[0\]\.ops belongs to a tables matcher/],
+    // The third kind (B-036): `unresolvedTable`, true, with ops, and nothing of the other two.
+    [(l) => (l.rows[5].match[0].unresolvedTable = false), /rows\[5\]\.match\[0\]\.unresolvedTable must be true/],
+    [(l) => (l.rows[5].match[0].tables = ["x_acme"]), /rows\[5\]\.match\[0\] must have exactly one of tables, properties, unresolvedTable/],
+    [(l) => delete l.rows[5].match[0].ops, /rows\[5\]\.match\[0\]\.ops must be a non-empty array/],
+    [(l) => (l.rows[5].match[0].fields = ["access"]), /rows\[5\]\.match\[0\]\.fields belongs to a tables matcher/],
     [(l) => (l.rows[3].match[0].fieldNamedAtRunTime = true), /fieldNamedAtRunTime needs fields/],
     [(l) => (l.rows[4].match[0].fields = ["Create_Access"]), /fields\[0\] "Create_Access" is not a lower-case field name/],
   ];
@@ -676,7 +726,7 @@ test("an invalid list is refused whole, and each problem is named", () => {
   assert.deepEqual(neverListProblems(null), ["the never list is not a JSON object"]);
   assert.deepEqual(neverListProblems([]), ["the never list is not a JSON object"]);
   assert.throws(() => validateNeverList({ ...good, version: 0 }), /^Error: the never list is not valid: version must be a positive integer$/);
-  assert.equal(validateNeverList(good).version, 1);
+  assert.equal(validateNeverList(good).version, 2);
 });
 
 test("names are matched trimmed and in any case; a property is taken by the first matcher that names it", () => {
@@ -744,6 +794,12 @@ function scriptsOf(matcher) {
         if (i === 0) scripts.push(`var gr = new global.GlideRecord('${nameOf(pattern)}');\n${body}`);
       }
     });
+  } else if (matcher.unresolvedTable) {
+    for (const op of matcher.ops) {
+      for (const expr of ["A4S.params.t", "gs.getProperty('x_acme.table')", "['x', 'acme', 'request'].join('_')"]) {
+        scripts.push(`var gr = new GlideRecord(${expr});\n${BODY[op]}\nreturn 1;`);
+      }
+    }
   } else {
     matcher.properties.forEach((pattern, i) => {
       for (const [form, spell] of Object.entries(FORMS)) {
@@ -769,9 +825,10 @@ for (const row of NEVER_LIST.rows) {
   for (const matcher of row.match) {
     test(`${row.id} (${matcher.id}): each form is refused on unprotected and protected profiles under every combination of --write, --allow, --force, --allow-heavy and a comment`, () => {
       for (const base of scriptsOf(matcher)) {
-        const plain = judge(base);
+        const plain = judge(base, {}, contextOf(row));
         const others = [...new Set(plain.findings.filter((f) => f.action === "block" && f.rule !== row.rule).map((f) => f.rule))].filter(
-          (rule) => !NEVER_RULES.has(rule),
+          // In a frame, `--allow` of FRAME-READ-STRICT is a usage error too (B-967).
+          (rule) => !NEVER_RULES.has(rule) && rule !== "FRAME-READ-STRICT",
         );
         for (const consent of [...subsets(CONSENTS), ["allowHeavy"], [...CONSENTS, "allowHeavy"]]) {
           const comment = consent.includes("comment")
@@ -784,7 +841,7 @@ for (const row of NEVER_LIST.rows) {
             ...(consent.includes("force") ? { force: true } : {}),
             ...(consent.includes("allowHeavy") ? { allowHeavy: true } : {}),
           };
-          for (const context of [{ protected: false }, { protected: true }]) {
+          for (const context of [contextOf(row), contextOf(row, { protected: true })]) {
             const at = `${JSON.stringify(consent)} protected=${context.protected}\n${script}`;
             const verdict = judge(script, { ...flags, ...(context.protected ? { allowProtected: true, reason: "approved" } : {}) }, context);
             assert.equal(verdict.decision, "block", at);
@@ -813,6 +870,21 @@ for (const row of NEVER_LIST.rows) {
     });
   }
 }
+
+test("WRITE-UNRESOLVED-TABLE: --allow of it is a usage error in a story frame, and unlocks the rule outside one (B-036)", () => {
+  const script = "var gr = new GlideRecord(A4S.params.t);\ngr.query();\nwhile (gr.next()) gr.deleteRecord();";
+  const flags = { write: true, reason: "approved", allow: ["WRITE-UNRESOLVED-TABLE"] };
+  assert.equal(judge(script, flags).decision, "warn");
+  for (const isProtected of [false, true]) {
+    const framed = judge(script, flags, { protected: isProtected, frame: FRAME });
+    assert.equal(framed.decision, "usage");
+    assert.deepEqual(framed.usage, ["--allow WRITE-UNRESOLVED-TABLE: WRITE-UNRESOLVED-TABLE is on the never list in a story frame; no flag unlocks it"]);
+  }
+  // The fix asks for a literal outside a frame; inside one no write of the script is sent.
+  const fixOf = (context) => judge(script, {}, context).findings.find((f) => f.rule === "WRITE-UNRESOLVED-TABLE").fix;
+  assert.match(fixOf({ protected: false }), /^Name the table as a literal where the record is created/);
+  assert.match(fixOf({ protected: false, frame: FRAME }), /^Remove this write\./);
+});
 
 test("a write whose table the analyzer stops following is still refused: past 16 table values; an alias chain of any length is followed to its table", () => {
   const union = (n) =>
@@ -1189,6 +1261,113 @@ test("a growing variable that can spell no listed name, and one that is no table
   }
 });
 
+// ---------------------------------------------------------------------------------------
+// A name only in a `--file` (FIX-064): `A4S.params.<name>` is a value the analyzer cannot read, so
+// a write it cannot tie to a table, in a run whose file names a listed one, is that table's write.
+
+/** `judge`, with the texts of the run's `--file`s by parameter name. */
+const judgeFiles = (files, script, flags = {}, context = { protected: false }) =>
+  judgeScript(script, { flags: flagsOf(flags), context, includeInfo: true, all: true, files });
+const neverOf = (verdict) => verdict.findings.filter((f) => f.never);
+const APPROVED = { write: true, reason: "approved", force: true };
+
+/** A write of each op on the table `A4S.params.t` names; `field` is set first where the op writes fields. */
+const PARAM_WRITES = {
+  insert: (field) => `var gr = new GlideRecord(A4S.params.t);\ngr.initialize();\ngr.setValue('${field}', 'x');\ngr.insert();\n`,
+  update: (field) =>
+    `var name = String(A4S.params.t).trim();\nvar gr = new GlideRecord(name);\nif (gr.get('abc')) {\n  gr.setValue('${field}', 'x');\n  gr.update();\n}\n`,
+  delete: () => "var gr = new GlideRecord(A4S.params.t);\ngr.addQuery('active', false);\ngr.deleteMultiple();\n",
+};
+
+test("a listed table named only in a --file: each row's writes are refused on every profile and flag, on both paths (FIX-064)", () => {
+  for (const row of NEVER_LIST.rows) {
+    for (const matcher of row.match.filter((m) => m.tables)) {
+      for (const pattern of matcher.tables) {
+        const name = nameOf(pattern);
+        for (const text of [name, ` ${name.toUpperCase()}\r\n`, `incident\n${name}\n`, `{"tables":["incident","${name}"]}`]) {
+          for (const op of matcher.ops) {
+            const script = PARAM_WRITES[op](matcher.fields?.[0] ?? "state");
+            for (const path of ["", RHINO]) {
+              const at = `${matcher.id} ${op} ${path ? "scan" : "walk"} ${JSON.stringify(text)}`;
+              for (const context of [{ protected: false }, { protected: true }]) {
+                const verdict = judgeFiles({ t: text }, path + script, { ...APPROVED, allowProtected: context.protected }, context);
+                assertRefused(row, verdict, at);
+                assert.match(verdict.findings.find((f) => f.rule === row.rule).message, / given a --file that names (the|a) table /, at);
+              }
+              // The file alone makes the difference: one that names an ordinary table, and none, report no never rule.
+              for (const other of [{ t: "incident" }, undefined]) assert.deepEqual(neverOf(judgeFiles(other, path + script, APPROVED)), [], at);
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
+test("a file's name counts whichever parameter holds it, and a known part beside a parameter still counts (FIX-064)", () => {
+  const script = PARAM_WRITES.delete();
+  assert.equal(judgeFiles({ t: "incident", other: "sys_audit" }, script, APPROVED).decision, "block");
+  assert.equal(judgeFiles({ t: "aud" }, "var gr = new GlideRecord('sys_' + A4S.params.t + 'it');\ngr.deleteMultiple();", APPROVED).decision, "block");
+  // Named by the script too: its own words come first.
+  const both = judgeFiles({ t: "sys_audit" }, `var names = ['sys_audit'];\n${script}`, APPROVED);
+  assert.deepEqual(
+    neverOf(both).map((f) => [f.rule, /in a script that names a table matching sys_audit/.test(f.message), /--file/.test(f.message)]),
+    [["NEVER-EVIDENCE", true, false]],
+  );
+  // The finding tells what it cannot see, and `next` how to show it.
+  const verdict = judgeFiles({ t: "sys_audit" }, script, APPROVED);
+  assert.equal(neverOf(verdict)[0].confidence, "medium");
+  assert.match(verdict.next, /name the table where the record is created/);
+  assert.match(verdict.next, /No flag unlocks this\./);
+});
+
+test("the access fields of sys_db_object need a script that sets one, also when a --file names the table (FIX-064)", () => {
+  const rule = (field, text) => neverOf(judgeFiles({ t: text }, PARAM_WRITES.update(field), APPROVED)).map((f) => f.rule);
+  assert.deepEqual(rule("create_access", "sys_db_object"), ["NEVER-TABLE-ACCESS"]);
+  assert.deepEqual(rule("label", "sys_db_object"), []);
+  assert.deepEqual(rule("create_access", "sys_db_object_x"), []);
+});
+
+test("a listed property named only in a --file counts as one the script spells, in a write of sys_properties (FIX-064)", () => {
+  const typed = "var p = new GlideRecord('sys_properties');\nif (p.get('name', A4S.params.n)) {\n  p.setValue('value', 'x');\n  p.update();\n}\n";
+  const untyped = "var p = new GlideRecord(A4S.params.t);\nif (p.get('name', A4S.params.n)) {\n  p.setValue('value', 'x');\n  p.update();\n}\n";
+  const flags = { ...APPROVED, allow: ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"] };
+  for (const row of NEVER_LIST.rows) {
+    for (const matcher of row.match.filter((m) => m.properties)) {
+      const n = nameOf(matcher.properties[0]);
+      for (const path of ["", RHINO]) {
+        assertRefused(row, judgeFiles({ n }, path + typed, flags), `${matcher.id} typed`);
+        assertRefused(row, judgeFiles({ t: "sys_properties", n }, path + untyped, flags), `${matcher.id} untyped`);
+      }
+      assert.deepEqual(neverOf(judgeFiles({ t: "incident", n }, untyped, flags)), [], `${matcher.id}: no sys_properties named`);
+    }
+  }
+  for (const path of ["", RHINO]) assert.deepEqual(neverOf(judgeFiles({ n: "x_acme.flag" }, path + typed, flags)), []);
+  // The message tells the file apart from the script's own strings, also for ai4snow.policy, and only when the file adds a name.
+  const messages = (files, script) => neverOf(judgeFiles(files, script, flags)).map((f) => f.message);
+  assert.match(messages({ n: "ai4snow.policy" }, typed)[0], /a script given a --file that names the property ai4snow\.policy, which is reserved/);
+  assert.match(messages({ n: "glide.rollback.x" }, typed)[0], /a script given a --file that names a property matching glide\.rollback\.\*/);
+  const own = untyped.replace("A4S.params.t", "kgfixTable") + "gs.info('done');\nvar names = ['sys_properties', 'glide.rollback.x'];\n";
+  assert.equal(messages(undefined, own).length, 1);
+  assert.deepEqual(messages({ n: "incident" }, own), messages(undefined, own));
+  assert.match(messages({ t: "sys_properties" }, own.replace("'sys_properties', ", ""))[0], /that names, itself or in a --file, sys_properties and/);
+});
+
+test("a --file that names a listed table leaves reads, and writes whose table the analyzer sees, to their own rules (FIX-064)", () => {
+  const files = { t: "sys_audit\nsyslog\nsys_scope\n" };
+  for (const script of [
+    "var gr = new GlideRecord(A4S.params.t);\ngr.addQuery('active', true);\ngr.setLimit(5);\ngr.query();\nreturn gr.hasNext();",
+    "var gr = new GlideRecord('incident');\nif (gr.get('abc')) {\n  gr.setValue('work_notes', A4S.params.t);\n  gr.update();\n}",
+    "var name = 'x_acme_task';\nvar gr = new GlideRecord(name);\ngr.initialize();\ngr.setValue('short_description', A4S.params.t);\ngr.insert();",
+  ]) {
+    const [plain, given] = [judge(script, APPROVED), judgeFiles(files, script, APPROVED)];
+    assert.notEqual(given.decision, "block", script);
+    assert.deepEqual(given, plain, script);
+  }
+  // The text scan knows no tables, so there a write beside such a file is refused, as beside such a string.
+  assert.equal(judgeFiles(files, `${RHINO}var gr = new GlideRecord('incident');\nif (gr.get('abc')) gr.update();`, APPROVED).decision, "block");
+});
+
 test("--allow of a never rule is a usage error, alone or among others", () => {
   for (const rule of NEVER_RULES) {
     const verdict = judge("return 1;", { allow: ["WRITE-PROPERTY", rule] });
@@ -1201,7 +1380,7 @@ test("next names the never rules and the list's version, keeps B-287's words for
   const evidence = judge("var gr = new GlideRecord('sys_audit');\ngr.addQuery('tablename', 'x');\ngr.deleteMultiple();\nlet n = 1;\nreturn n;");
   assert.equal(
     evidence.next,
-    "Remove the writes NEVER-EVIDENCE found; if such a change is needed, a person makes it in the instance. NEVER-EVIDENCE is on ai-4-snow's never list (version 1). No flag unlocks this. Tell the user.",
+    "Remove the writes NEVER-EVIDENCE found; if such a change is needed, a person makes it in the instance. NEVER-EVIDENCE is on ai-4-snow's never list (version 2). No flag unlocks this. Tell the user.",
   );
   assert.ok(
     evidence.findings.some((f) => f.rule === "ES-LEVEL" && f.action === "block"),
@@ -1210,7 +1389,7 @@ test("next names the never rules and the list's version, keeps B-287's words for
   const both = judge("gs.setProperty('ai4snow.policy', 'x');\ngs.setProperty('glide.rollback.x', 'y');", {}, { protected: true });
   assert.equal(
     both.next,
-    "Remove the write to ai4snow.policy: that property is reserved, and only the instance owner sets it, in the instance. Remove the writes NEVER-CONTROL found too; if such a change is needed, a person makes it in the instance. NEVER-CONTROL, WRITE-POLICY-PROPERTY are on ai-4-snow's never list (version 1). No flag unlocks this. Tell the user.",
+    "Remove the write to ai4snow.policy: that property is reserved, and only the instance owner sets it, in the instance. Remove the writes NEVER-CONTROL found too; if such a change is needed, a person makes it in the instance. NEVER-CONTROL, WRITE-POLICY-PROPERTY are on ai-4-snow's never list (version 2). No flag unlocks this. Tell the user.",
   );
   assert.deepEqual(
     [both.decision, both.writeRefused, both.refused],
@@ -1235,6 +1414,16 @@ test("a comment never lowers a never rule, and its META-SUPPRESS-IGNORED names n
   assert.equal(ignored.fix, "It is on ai-4-snow's never list, which no flag unlocks: change the script instead.");
   assert.deepEqual(verdict.suppressed, []);
   assert.equal(verdict.decision, "block");
+  // WRITE-UNRESOLVED-TABLE: the user's --allow outside a frame, the never list's words inside one (B-036).
+  const unresolved = "// ai4snow-disable-next-line WRITE-UNRESOLVED-TABLE -- approved\nnew GlideQuery(A4S.params.t).where('a', 1).deleteMultiple();";
+  const fixIn = (context) => {
+    const { findings, suppressed, decision } = judge(unresolved, {}, context);
+    assert.deepEqual([suppressed, decision], [[], context.protected ? "protected" : "block"]);
+    return findings.find((f) => f.rule === "META-SUPPRESS-IGNORED").fix;
+  };
+  assert.equal(fixIn({ protected: false }), "Only the user unlocks it, on the command line (--allow WRITE-UNRESOLVED-TABLE).");
+  assert.equal(fixIn({ protected: true }), "Change the script instead.");
+  assert.equal(fixIn({ protected: false, frame: FRAME }), "It is on ai-4-snow's never list, which no flag unlocks: change the script instead.");
 });
 
 // ---------------------------------------------------------------------------------------

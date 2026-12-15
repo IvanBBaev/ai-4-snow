@@ -31,6 +31,23 @@
 // cannot name (`gr[m]()`) or that runs a function with another `this` (`.call`, `.apply`,
 // `.bind`), which counts as every op; a tagged template counts as a call.
 //
+// WRITE-UNRESOLVED-TABLE (B-036) counts a record write whose record the scan cannot tie to tables
+// it spells: the record is created there, or held in a variable whose every assignment creates one
+// (`new GlideRecord('x_acme_t')`, `A4S.table(…)`, GlideQuery). A variable, of a record or of a
+// table's name, is followed only when its name is plain (`isPlain`): every occurrence that may bind
+// or write it is an assignment the scan lists, and each value of a table's name is spelled whole
+// (`'x_acme_{0}'.replace(…)` is not). A parameter (of a method under any name too), a loop
+// or catch variable, a pattern anywhere, a function or class of that name, a member of that name
+// written (`this.gr = …`), and an identifier escape or an `import` in the script leave it open. So
+// are a method taken without a call, `.call`, any write in a script with a `with`, a record class
+// the script replaces and a GlideMultiple* global without a spelled table (fail closed); the rules
+// of a tied table are reported at the write. The never list's own matching does not use that
+// test: for it, more spellings is the strict side. The scan does not report what it cannot tell
+// from ordinary code: a call of a computed member (`x[m]()`) on a value that is not created as a
+// record (META-WRAPPER-INTERNAL refuses it), `f.call(x)` of a function not named as a write method,
+// and `insert` or `update` of such a value read without a call, unless it is called in place or
+// stored in a variable the script calls; nor those two words as an object's keys.
+//
 // It also reports PERF-HUGE-TABLE (FIX-006) when a string literal is a huge table's name and no
 // string literal holds a `sys_created_on` window (perf.ts `hugeTableTextFinding`): the scan
 // cannot read a query's filter.
@@ -47,7 +64,7 @@ import {
   neverTableHits,
   normalizeNeverName,
   type NeverOp,
-  type NeverTableMatcher,
+  type NeverMatcher,
 } from "../never/index.js";
 import { HEAVY_RULE, type PolicyFinding, type RuleDef } from "./policy/prerun.js";
 import { hugeTableTextFinding } from "./rules/perf.js";
@@ -68,8 +85,10 @@ import {
   neverNamedEffect,
   neverPropertyEffect,
   neverTableEffect,
+  type NameSource,
 } from "./rules/never.js";
 import { QUERY_METHODS, QUERY_SCRIPT_RULE, QUERY_SCRIPT_WHY, reachesDefiner, RECORD_GETTERS, shownScript } from "./rules/query-script.js";
+import { UNRESOLVED_TABLE_RULE, unresolvedTableEffect } from "./rules/unresolved-table.js";
 import { scannedNames } from "./scan-names.js";
 import type { Source } from "./source.js";
 import { spelledNameTest } from "./spelled.js";
@@ -82,6 +101,12 @@ const STRING_TESTS: ReadonlySet<string> = new Set(["indexOf", "lastIndexOf", "st
 
 /** How many times the scan looks again for a keyword across literals after setting aside literals no text can join; past it, it does not pass. */
 const MAX_ACROSS_ROUNDS = 64;
+
+/** Brackets around a name the scan looks at to tell whether it is in a pattern or a list of parameters; past it, the name counts as one of them. */
+const MAX_BRACKETS = 64;
+
+/** How far back the scan looks for the variable a value is written to; past it, the value counts as called. */
+const MAX_VALUE_SCAN = 512;
 
 /** How far back the scan looks for the `(` of a literal's call; past it the literal is judged as a part. */
 const MAX_ARGUMENTS_SCAN = 4096;
@@ -333,6 +358,19 @@ const OTHER_WRITES: readonly RegExp[] = [
   /\bfor\s*(?:each\s*)?\(\s*(?:var\s+|let\s+|const\s+)?([A-Za-z_$][\w$]*)\s+(?:in|of)\b/g,
 ];
 const IDENTIFIER = /[A-Za-z_$][\w$]*/g;
+/** A name that is called, directly, as a tag, or through `.call`, `.apply` or `.bind`. */
+const CALLED_NAME = /(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?:(?:\?\.\s*)?\(|`|(?:\?\s*)?\.\s*(?:call|apply|bind)\b)/g;
+/** What may follow an expression that is the whole value of an assignment: the end of the expression, or the next statement's first word. */
+const VALUE_END = /(?!(?:in|instanceof)\b)[;,)}\w$]/y;
+/** What writes the name or member before it, a first `=` apart: a compound assignment, `++` or `--`, or the `in` or `of` of a loop head; sticky. */
+const WRITES_NAME = /\s*(?:(?:\*\*|<<|>>>?|&&|\|\||\?\?|[-+*/%&|^])=(?!=)|\+\+|--|(?:in|of)\b)/y;
+/** `=`, not `==`, `===` or `=>`; sticky. */
+const PLAIN_ASSIGN = /\s*=(?![=>])/y;
+/**
+ * Text the masker may read otherwise than Rhino: an XML literal, whose text may hold a quote, and
+ * a regular expression after `)` or `]`, which it takes for a division.
+ */
+const MISREAD = /(?:[=(,[:?&|;{}]|(?<![\w$.])return)\s*<(?=[\p{L}>!?_@{])|[)\]]\s*\/(?![/*=])[^\n]{0,512}['"`]/u;
 /** `new` and the wrapper's `A4S.table(`: what may name the table of a record. */
 const NEW_AT = /(?<![\w$.])new\s+/g;
 const TABLE_HELPER = /(?<![\w$.])A4S\s*\.\s*table\s*\(/g;
@@ -351,6 +389,11 @@ const RECORD_CLASSES: ReadonlySet<string> = new Set([
   "GlideMultipleUpdate",
   "GlideMultipleDelete",
 ]);
+/** The classes whose instances have record-write methods, and the calls that return one. */
+const WRITABLE_CLASSES: ReadonlySet<string> = new Set(["GlideRecord", "GlideRecordSecure", "GlideQuery"]);
+const WRITABLE_CALLS: ReadonlySet<string> = new Set(["A4S.table", "GlideQuery.parse"]);
+/** Record-write methods whose name is an ordinary word too: named alone, they count only where the scan sees a way to take one. */
+const COMMON_WRITE_NAMES: ReadonlySet<string> = new Set(["insert", "update"]);
 /** The characters of a table name: a known part with any other cannot be part of one. */
 const TABLE_NAME_PART = /^[A-Za-z0-9_]*$/;
 
@@ -386,7 +429,7 @@ interface Hit {
 }
 
 /** The safety findings of an unparseable script, in source order. */
-export function fallbackFindings(source: Source, options: { raw?: boolean } = {}): Finding[] {
+export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "raw" | "files"> = {}): Finding[] {
   const masked = maskSource(source.text);
   const { text: m, strings, templates } = masked;
   const templateAt = new Map(templates.map((t) => [t.start, t]));
@@ -492,6 +535,13 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
           a.flatMap((x) => b.map((y) => joined(x, y))),
         );
 
+  /** Whether a value assigned to a variable ends at offset `end`: nothing goes on with it (a member, a call, an operator), on the next line either. */
+  function isValueEnd(end: number): boolean {
+    const after = skip(end);
+    VALUE_END.lastIndex = after;
+    return after >= m.length || VALUE_END.test(m);
+  }
+
   /** The end of an operand the scan cannot spell: the next `+`, `,`, `?`, `:` or closing bracket outside brackets. */
   function operandEnd(k: number): number {
     let depth = 0;
@@ -511,16 +561,29 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
     return Math.min(m.length, k + MAX_OPERAND);
   }
 
-  const spelled = new Map<string, Spelling[]>();
+  /**
+   * A record's table is being told (B-036), not the never list's names: there a name counts only
+   * when it is plain (see `isPlain`), as a spelling too few hides a write. For the never list a
+   * spelling too many is the strict side.
+   */
+  let tying = false;
+  const spelledNames = new Map<string, Spelling[]>();
+  const tiedNames = new Map<string, Spelling[]>();
   const spelling = new Set<string>();
   function variableSpellings(name: string, depth: number): Spelling[] {
+    if (tying && !isPlain(name)) return UNKNOWN_SPELLING;
+    const spelled = tying ? tiedNames : spelledNames;
     const known = spelled.get(name);
     if (known) return known;
     const sites = assignedAt.get(name);
     if (!sites || writtenOtherwise.has(name) || sites.length > MAX_SPELLINGS || spelling.has(name) || depth >= MAX_SPELL_DEPTH) return UNKNOWN_SPELLING;
     spelling.add(name);
     let out: Spelling[] = [];
-    for (const at of sites) out = union(out, spellExpression(at, depth + 1).spellings);
+    for (const at of sites) {
+      const { spellings, end } = spellExpression(at, depth + 1);
+      // `'x_acme_{0}'.replace(…)`: what is spelled is a part of the value.
+      out = union(out, tying && !isValueEnd(end) ? UNKNOWN_SPELLING : spellings);
+    }
     spelling.delete(name);
     spelled.set(name, out);
     return out;
@@ -707,8 +770,419 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
     if (normalizeNeverName(table) === "sys_properties") propertyWrites.push({ offset, what });
   }
 
-  /** A call of `method` at `offset`; `paren` is its `(` when the arguments can be read. */
-  function methodCall(offset: number, method: string, receiver: string | undefined, paren: number | undefined): void {
+  // Which tables a written record is on (B-036): see the module comment.
+  const brackets = new Map<number, number>();
+  /** Each bracket's offset in source order, and the bracket that is open just past it; the one each opening bracket is directly in. */
+  const marks: number[] = [];
+  const openAt: Array<number | undefined> = [];
+  const outer = new Map<number, number | undefined>();
+  const openings: number[] = [];
+  for (let k = 0; k < m.length; k++) {
+    if ("([{".includes(m[k]!)) {
+      outer.set(k, openings[openings.length - 1]);
+      openings.push(k);
+      marks.push(k);
+      openAt.push(k);
+    } else if (")]}".includes(m[k]!) && openings.length > 0) {
+      const open = openings.pop()!;
+      brackets.set(open, k);
+      brackets.set(k, open);
+      marks.push(k);
+      openAt.push(openings[openings.length - 1]);
+    }
+  }
+  /** Any name may be a member of the object of a `with`, so no record is tied. */
+  const hasWith = /(?<![\w$.])with\s*\(/.test(m);
+  const patterns = new Map<number, boolean>();
+  /** Whether the bracket that closes at `close` is a pattern: what it names is written. */
+  const isPattern = (close: number): boolean => {
+    let answer = patterns.get(close);
+    if (answer === undefined) patterns.set(close, (answer = closesPattern(close)));
+    return answer;
+  };
+  const closesPattern = (close: number): boolean => {
+    if (!/[\]}]/.test(m[close] ?? "")) return false;
+    const rest = skip(close + 1);
+    if (!(m[rest] === "=" && m[rest + 1] !== "=" && m[rest + 1] !== ">") && !/^(?:of|in)$/.test(wordAt(rest) ?? "")) return false;
+    const before = back((brackets.get(close) ?? 0) - 1);
+    // After `)` or `}`, `[a] = b` may be a member's write or a statement of its own (fail closed).
+    return m[close] === "}" || m[before] === ")" || m[before] === "}" || !memberBracket(before);
+  };
+  /** A pattern takes members (`var { update } = gr`, `[gr] = list`): it writes variables the scan does not list. */
+  const hasPattern = [...m.matchAll(/[\]}]/g)].some((match) => isPattern(match.index));
+
+  const bindings = new Map<number, "all" | "ends" | undefined>();
+  /**
+   * Whether the parenthesis at `open` may hold names it binds or writes: the parameters of a
+   * function, a method (under any name, `if` and a string too) or an arrow function, a catch or
+   * `let` clause, or a name in parentheses that is assigned.
+   */
+  const bindsNames = (open: number): "all" | "ends" | undefined => {
+    if (!bindings.has(open)) bindings.set(open, bindingKind(open));
+    return bindings.get(open);
+  };
+  const bindingKind = (open: number): "all" | "ends" | undefined => {
+    const close = brackets.get(open);
+    let word = back(open - 1);
+    const wordStart = (end: number): number => {
+      let from = end + 1;
+      while (from > 0 && isWordChar(m[from - 1]!)) from--;
+      return from;
+    };
+    // A parenthesis never closed, as a syntax error leaves one: only a member's call surely holds no parameters.
+    if (close === undefined) return m[back(wordStart(word) - 1)] === "." ? undefined : "all";
+    for (let steps = 0; steps < 2; steps++) {
+      const from = wordStart(word);
+      const text = m.slice(from, word + 1);
+      if (text === "function" || (steps === 0 && (text === "catch" || text === "let"))) return "all";
+      word = back(from - 1);
+      if (m[word] === "*") word = back(word - 1);
+    }
+    const after = skip(close + 1);
+    return m[after] === "{" || (m[after] === "=" && m[after + 1] !== "=") ? "ends" : undefined;
+  };
+  /** The open brackets around offset `k`, innermost first; one more than MAX_BRACKETS at most. */
+  const around = (k: number): number[] => {
+    let low = 0;
+    let high = marks.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (marks[middle]! < k) low = middle + 1;
+      else high = middle;
+    }
+    const out: number[] = [];
+    for (let at = low > 0 ? openAt[low - 1] : undefined; at !== undefined && out.length <= MAX_BRACKETS; at = outer.get(at)) out.push(at);
+    return out;
+  };
+  /** Whether what stands between `start` and `end` is in a pattern or among the names a parenthesis binds. */
+  const isBound = (start: number, end: number): boolean => {
+    const enclosing = around(start);
+    if (enclosing.length > MAX_BRACKETS) return true;
+    const next = m[skip(end)];
+    for (const open of enclosing) {
+      if (m[open] !== "(") {
+        if (isPattern(brackets.get(open) ?? -1)) return true;
+        // `if (seen[t]) {`: the key of a member is only read.
+        if (m[open] === "[" && memberBracket(back(open - 1))) return false;
+        continue;
+      }
+      const binds = bindsNames(open);
+      return binds === "all" || (binds === "ends" && (next === undefined || ",)=]}".includes(next)));
+    }
+    return false;
+  };
+
+  /** Whether the script writes a member of what may be the global object under a name the scan cannot read (`this[k] = v`): any variable may be it. */
+  let unnamedWrite = false;
+  /** `this` or `global` used otherwise than for a member of it: any value may then be the global object. */
+  const passesGlobal =
+    /(?<![\w$.])(?:this|global|globalThis)(?:\s*\??\.\s*global(?:This)?)*(?![\w$])(?!\s*(?:\??\.|\[))/.test(m) ||
+    strings.some((s) => /^global(?:This)?$/.test(s.value) && m[back(s.start - 1)] === "[");
+  /** Member names the script writes. */
+  const rewrittenMembers = new Set<string>();
+  /** Names some occurrence of which may bind or write them otherwise than by the assignments `assignedAt` lists. */
+  let boundNames: Set<string> | undefined;
+  function findBoundNames(): Set<string> {
+    const out = new Set<string>();
+    const isWrite = (end: number): boolean => {
+      WRITES_NAME.lastIndex = end;
+      PLAIN_ASSIGN.lastIndex = end;
+      return WRITES_NAME.test(m) || PLAIN_ASSIGN.test(m) || (m[skip(end)] === "=" && m[skip(end) + 1] === ">");
+    };
+    const isUpdated = (start: number): boolean => {
+      const before = back(start - 1);
+      return (
+        ((m[before] === "+" || m[before] === "-") && m[before - 1] === m[before]) ||
+        (isWordChar(m[before] ?? " ") && /(?<![\w$.])(?:delete|function|class|import|as)$/.test(m.slice(Math.max(0, before - 9), before + 1))) ||
+        // `function* gr()`.
+        (m[before] === "*" && /(?<![\w$.])function\s*$/.test(m.slice(Math.max(0, before - 24), before)))
+      );
+    };
+    for (const match of m.matchAll(WORD)) {
+      const name = match[0];
+      if (/^\d/.test(name) || rewrittenMembers.has(name)) continue;
+      let start = match.index;
+      let end = start + name.length;
+      const before = back(start - 1);
+      if (m[before] === "." && m[before - 1] !== ".") {
+        // A member of that name, of the global object perhaps: `this.gr = …`, `[global.gr] = …`.
+        const from = chainStart(m[before - 1] === "?" ? before - 1 : before);
+        if (from === undefined ? isWrite(end) : isWrite(end) || isUpdated(from) || isBound(from, end) || isGroupWritten(from, end)) {
+          out.add(name);
+          rewrittenMembers.add(name);
+        }
+        continue;
+      }
+      let isGrouped = false;
+      while (m[back(start - 1)] === "(" && m[skip(end)] === ")") {
+        start = back(start - 1);
+        end = skip(end) + 1;
+        isGrouped = true;
+      }
+      WRITES_NAME.lastIndex = end;
+      const isOtherWrite = isGrouped ? isWrite(end) : WRITES_NAME.test(m) || (m[skip(end)] === "=" && m[skip(end) + 1] === ">");
+      if (isOtherWrite || isUpdated(start) || isBound(match.index, match.index + name.length)) out.add(name);
+    }
+    // `global['gr'] = …`, and a member under a name the scan cannot read.
+    for (let close = m.indexOf("]"); close !== -1; close = m.indexOf("]", close + 1)) {
+      const open = brackets.get(close);
+      if (open === undefined || !memberBracket(back(open - 1))) continue;
+      const from = chainStart(open);
+      const written = isWrite(close + 1) || (from !== undefined && (isUpdated(from) || isBound(from, close + 1) || isGroupWritten(from, close + 1)));
+      if (!written) continue;
+      const key = stringAt.get(skip(open + 1));
+      if (key && skip(key.end) === close) {
+        out.add(key.value);
+        rewrittenMembers.add(key.value);
+      } else if (!NUMBER_KEY.test(m.slice(open + 1, close).trim())) {
+        const root = from === undefined ? undefined : wordAt(from);
+        // `this.global[k]` too: that member is the global object.
+        const isGlobal = /(?:^|\.)\s*(?:this|global|globalThis)\s*$/.test(m.slice(Math.max(from ?? 0, open - 32), open));
+        unnamedWrite ||= passesGlobal || isGlobal || root === undefined || /^(?:this|global|globalThis)$/.test(root);
+      }
+    }
+    return out;
+  }
+  /** `(this.gr) = …`: what is in the parentheses is written. */
+  function isGroupWritten(start: number, end: number): boolean {
+    let from = start;
+    let to = end;
+    while (m[back(from - 1)] === "(" && m[skip(to)] === ")") {
+      from = back(from - 1);
+      to = skip(to) + 1;
+    }
+    if (from === start) return false;
+    WRITES_NAME.lastIndex = to;
+    PLAIN_ASSIGN.lastIndex = to;
+    return WRITES_NAME.test(m) || PLAIN_ASSIGN.test(m);
+  }
+  /** An identifier with an escape may be any name, and text the masker may misread may hold any write: no name is plain. */
+  const isOpaque = m.includes("\\") || /(?<![\w$.])import(?![\w$])/.test(m) || MISREAD.test(m);
+  /**
+   * Whether a name is only ever written by the assignments the scan lists (B-036): no occurrence
+   * of it is a parameter, a loop or catch variable, in a pattern, a function or class of the
+   * script, written in another way, or a member of that name written, which may be the global
+   * object's. Fails closed: `if (gr) {` reads as a method named `if`.
+   */
+  function isPlain(name: string): boolean {
+    if (isOpaque || hasPattern) return false;
+    boundNames ??= findBoundNames();
+    return !boundNames.has(name) && !writtenOtherwise.has(name) && !unnamedWrite;
+  }
+  /** Whether a platform global may be another value: the script writes or binds its name. */
+  const isReplaced = (name: string): boolean => assignedAt.has(name) || !isPlain(name);
+
+  interface Creation {
+    tables: string[];
+    /** A GlideQuery: its other methods give the query back. */
+    query: boolean;
+    /** Just past the call's `)`. */
+    end: number;
+  }
+
+  const tablesAt = new Map<number, string[] | undefined>();
+  /** Every name the first argument of the call at `paren` may spell; undefined when the scan cannot spell one. */
+  function spelledTables(paren: number): string[] | undefined {
+    if (hasWith) return undefined;
+    if (tablesAt.has(paren)) return tablesAt.get(paren);
+    tying = true;
+    const { spellings, end } = spellExpression(skip(paren + 1), 0);
+    tying = false;
+    const isWhole = m[skip(end)] === "," || m[skip(end)] === ")";
+    const tables = isWhole && spellings.every((sp) => sp.length > 0 && !sp.includes(null)) ? spellings.map((sp) => sp.join("")) : undefined;
+    tablesAt.set(paren, tables);
+    return tables;
+  }
+
+  /** The record created at offset `k`, when the scan can spell every name its table may have. */
+  function creationAt(k: number): Creation | undefined {
+    const isNew = wordAt(k) === "new";
+    const chain = chainAt(isNew ? k + "new".length : k);
+    if (!chain || m[chain.end] !== "(") return undefined;
+    const name = stripGlobal(chain.name);
+    if (!(isNew ? WRITABLE_CLASSES : WRITABLE_CALLS).has(name)) return undefined;
+    // `GlideRecord = …`, `global.GlideRecord = …` and `A4S.table = …` give another function.
+    const [root, ...members] = chain.name.split(".");
+    if (isReplaced(root!) || isReplaced(name.split(".")[0]!) || members.some((member) => rewrittenMembers.has(member))) return undefined;
+    const tables = spelledTables(chain.end);
+    const close = brackets.get(chain.end);
+    return tables && close !== undefined ? { tables, query: name.startsWith("GlideQuery"), end: close + 1 } : undefined;
+  }
+
+  /** The offset past the calls chained from `end` (`.where(…).limit(1)`). */
+  function chainEnd(end: number): number {
+    for (let at = end; ;) {
+      const dot = skip(at);
+      const word = m[dot] === "." ? wordAt(skip(dot + 1)) : undefined;
+      if (word === undefined) return at;
+      const close = brackets.get(skip(skip(dot + 1) + word.length));
+      if (close === undefined || close < dot) return at;
+      at = close + 1;
+    }
+  }
+
+  const variableRecords = new Map<string, { tables: string[]; query: boolean } | undefined>();
+  /** The tables of the records a variable holds, when its every assignment creates one. */
+  function variableRecord(name: string): { tables: string[]; query: boolean } | undefined {
+    if (variableRecords.has(name)) return variableRecords.get(name);
+    const sites = isPlain(name) ? (assignedAt.get(name) ?? []) : [];
+    // Past the bound the variable is not tied, so the scan stays linear.
+    const created = sites.length > MAX_SPELLINGS ? [] : sites.map(creationAt);
+    const whole = created.every((c) => c !== undefined && isValueEnd(c.query ? chainEnd(c.end) : c.end));
+    const known = whole && created.length > 0 ? (created as Creation[]) : undefined;
+    const record = known && { tables: [...new Set(known.flatMap((c) => c.tables))], query: known.every((c) => c.query) };
+    variableRecords.set(name, record);
+    return record;
+  }
+
+  /** Back over the calls and members chained before the `.` or `[` at `dot`: the offset of the name, or the `new`, they start at. */
+  function chainStart(dot: number): number | undefined {
+    let k = back(dot - 1);
+    for (let steps = 0; steps <= MAX_CHAIN * 2; steps++) {
+      if (m[k] === ")") k = back((brackets.get(k) ?? 0) - 1);
+      let from = k + 1;
+      while (from > 0 && isWordChar(m[from - 1]!)) from--;
+      if (from > k) return undefined;
+      const before = back(from - 1);
+      if (m[before] === "." && m[before - 1] !== ".") {
+        k = back(before - (m[before - 1] === "?" ? 2 : 1));
+        continue;
+      }
+      const newAt = before - 2;
+      return newAt >= 0 && wordAt(newAt) === "new" && !isWordChar(m[newAt - 1] ?? " ") ? newAt : from;
+    }
+    return undefined;
+  }
+
+  /** `x.update?.(…)`: a call `callAfter` does not read. */
+  const isOptionalCall = (end: number): boolean => m[skip(end)] === "?" && m[skip(end) + 1] === "." && m[skip(skip(end) + 2)] === "(";
+  let calledNames: ReadonlySet<string> | undefined;
+  /**
+   * Whether `insert` or `update`, ordinary words too, is read at `dot` as a record's method (`end`
+   * is just past the member): from a record the script creates, or called or stored in a variable
+   * the script calls (`(x.update)()`, `u = x.update; u()`).
+   */
+  function isCommonWriteTaken(dot: number, end: number): boolean {
+    const start = chainStart(dot);
+    if (start === undefined) return true;
+    if (isCreatedRecord(start)) return !isDiscarded(start, end);
+    return isCalledLater(start, end);
+  }
+  /** Whether the name or the creation at `start` may be a record the script creates: a record class, or one the scan does not know. */
+  function isCreatedRecord(start: number): boolean {
+    const chain = chainAt(wordAt(start) === "new" ? start + "new".length : start);
+    // A computed or parenthesized class.
+    if (!chain) return true;
+    if (wordAt(start) === "new") return mayCreateRecord(chain.name);
+    if (WRITABLE_CALLS.has(stripGlobal(chain.name)) && m[chain.end] === "(") return true;
+    return holdsCreated(decodeEscapes(wordAt(start) ?? ""));
+  }
+  const createdIn = new Map<string, boolean>();
+  /** Whether some assignment of a variable creates a record (see `isCreatedRecord`). */
+  function holdsCreated(name: string): boolean {
+    let holds = createdIn.get(name);
+    if (holds === undefined) {
+      holds =
+        [...(variables.get(name)?.values() ?? [])].some((r) => r.name !== undefined && mayCreateRecord(r.name)) ||
+        (assignedAt.get(name) ?? []).some((at) => WRITABLE_CALLS.has(stripGlobal(chainAt(at)?.name ?? "")));
+      createdIn.set(name, holds);
+    }
+    return holds;
+  }
+  /** Whether the member from `start` to `end` is a statement of its own, whose value goes nowhere. */
+  function isDiscarded(start: number, end: number): boolean {
+    const before = back(start - 1);
+    const after = skip(end);
+    return (before < 0 || ";{}".includes(m[before]!)) && (after >= m.length || ";}".includes(m[after]!));
+  }
+  /** Whether the value from `start` to `end` is called in parentheses, or written to a variable the script calls. */
+  function isCalledLater(start: number, end: number): boolean {
+    if (isThisCall(end)) return true;
+    calledNames ??= new Set([...m.matchAll(CALLED_NAME)].map((match) => match[1]!));
+    let k = back(start - 1);
+    for (const first = k; k >= 0; k = back(k - 1)) {
+      if (first - k > MAX_VALUE_SCAN) return true;
+      const c = m[k]!;
+      if (")]}".includes(c)) {
+        const open = brackets.get(k);
+        // A `}` may end the statement before this one.
+        if (open === undefined || c === "}") return false;
+        k = open;
+      } else if (c === "(") {
+        const close = brackets.get(k);
+        if (close === undefined) return true;
+        // `(x.update)()`; not the call of a function the value is given to, nor what follows it.
+        if (close >= end && !isCallParen(k) && (callAfter(close + 1) || isOptionalCall(close + 1) || isThisCall(close + 1))) return true;
+      } else if (c === "=" && m[k - 1] !== "=" && m[k + 1] !== "=" && !"!<>".includes(m[k - 1] ?? " ")) {
+        if (m[k + 1] === ">") return false;
+        let to = back(k - 1);
+        while (to >= 0 && "|&?".includes(m[to]!)) to = back(to - 1);
+        let from = to + 1;
+        while (from > 0 && isWordChar(m[from - 1]!)) from--;
+        const name = m.slice(from, to + 1);
+        // `(u) = …`: which variable is not read.
+        if (name === "" ? m[to] === ")" : m[back(from - 1)] !== "." && calledNames.has(name)) return true;
+        k = from;
+      } else if (c === ";" || c === "{" || c === "[") return false;
+    }
+    return false;
+  }
+  /** Whether the `(` at `open` is a call's, or a statement's (`if (`), and no expression in parentheses. */
+  function isCallParen(open: number): boolean {
+    const before = back(open - 1);
+    if (before < 0) return false;
+    if (")]".includes(m[before]!)) return true;
+    if (!isWordChar(m[before]!)) return false;
+    let from = before;
+    while (from > 0 && isWordChar(m[from - 1]!)) from--;
+    return !REGEX_KEYWORDS.has(m.slice(from, before + 1));
+  }
+  /** Whether `.call`, `.apply` or `.bind` follows offset `end`, after `?.` or by a literal name too. */
+  function isThisCall(end: number): boolean {
+    let k = skip(end);
+    if (m[k] === "?" && m[k + 1] === ".") k = skip(k + 2);
+    else if (m[k] === ".") k = skip(k + 1);
+    else if (m[k] !== "[") return false;
+    const name = m[k] === "[" ? stringAt.get(skip(k + 1))?.value : decodeEscapes(wordAt(k) ?? "");
+    return name === "call" || name === "apply" || name === "bind";
+  }
+
+  /** The tables of the record whose member the `.` or `[` at `dot` reads; undefined when the scan cannot tie it. */
+  function receiverTables(dot: number): string[] | undefined {
+    const start = hasWith ? undefined : chainStart(dot);
+    if (start === undefined) return undefined;
+    const created = creationAt(start);
+    if (created) return created.query || skip(created.end) === dot ? created.tables : undefined;
+    const name = wordAt(start);
+    const held = name === undefined ? undefined : variableRecord(decodeEscapes(name));
+    return held && (held.query || skip(start + name!.length) === dot) ? held.tables : undefined;
+  }
+
+  /** The tables of the record a wrapper helper gets (`A4S.mustUpdate(gr)`). */
+  function argumentTables(paren: number | undefined): string[] | undefined {
+    if (paren === undefined || hasWith || isReplaced("A4S")) return undefined;
+    const at = skip(paren + 1);
+    const isWhole = (end: number): boolean => m[skip(end)] === "," || m[skip(end)] === ")";
+    const created = creationAt(at);
+    if (created) return isWhole(created.end) ? created.tables : undefined;
+    const name = wordAt(at);
+    return name !== undefined && isWhole(at + name.length) ? variableRecord(decodeEscapes(name))?.tables : undefined;
+  }
+
+  /** A record write on `tables`: the rules of each, or WRITE-UNRESOLVED-TABLE when the scan cannot tie the record. */
+  function tableWrite(offset: number, what: string, ops: readonly NeverOp[], tables: readonly string[] | undefined): void {
+    if (!tables) {
+      hit(offset, UNRESOLVED_TABLE_RULE, what, unresolvedTableEffect(ops));
+      return;
+    }
+    // The never list's rows come from the text's names (below), whatever the write is tied to.
+    for (const table of tables) {
+      for (const t of tableEffects(normalizeNeverName(table))) for (const rule of t.rules) hit(offset, rule, `${what} on ${table}`, t.effect);
+    }
+  }
+
+  /** A call of `method` at `offset`, read from its receiver by the `.` or `[` at `dot`; `paren` is its `(` when the arguments can be read. */
+  function methodCall(offset: number, method: string, receiver: string | undefined, paren: number | undefined, dot: number): void {
     for (const r of receiversOf(receiver)) {
       let entries = r.name ? lookupMethod(r.name, method) : [];
       const untyped = entries.length === 0 && !(r.name && knownClass(r.name));
@@ -720,12 +1194,39 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
         if (!holds(entry.when, paren)) continue;
         if (entry.rule) hit(offset, entry.rule, `${method}()`, entry.effect);
         if (entry.rule === "WRITE-PROPERTY") propertyWrite(offset, `${method}()`, paren);
-        if (entry.dml) writes.push({ offset, what: `${method}()`, ops: neverMethodOps(entry.method) });
+        if (entry.dml) {
+          writes.push({ offset, what: `${method}()`, ops: neverMethodOps(entry.method) });
+          // Through `.call` or `.apply` the record is the one given there.
+          const through = paren === undefined && m[skip(offset + method.length)] === ".";
+          const tables = through ? undefined : entry.class !== "A4S" ? receiverTables(dot) : receiver === "A4S" ? argumentTables(paren) : undefined;
+          tableWrite(offset, `${method}()`, neverMethodOps(entry.method), tables);
+        }
         if (!entry.dml || r.table === null) continue;
         for (const t of tableEffects(r.table)) for (const rule of t.rules) hit(offset, rule, `${method}() on ${r.table}`, t.effect);
         neverWrite(offset, `${method}() on ${r.table}`, neverMethodOps(entry.method), r.table);
       }
     }
+  }
+
+  /** Whether the name is a key of an object literal (`{ insert: 0 }`), not one a pattern takes. */
+  function isLiteralKey(start: number, end: number): boolean {
+    const colon = skip(end);
+    return !hasWith && m[colon] === ":" && keyBefore(back(start - 1)) && !isPatternAround(start);
+  }
+  /** Whether the name at `start` is directly in braces of a parameter list (`function f({ update: u }) {`). */
+  function isParameterKey(start: number): boolean {
+    const [open] = around(start);
+    return open !== undefined && m[open] === "{" && keyBefore(back(start - 1)) && isPatternAround(start);
+  }
+  /** Whether any braces or brackets around offset `k` are a pattern or stand in a list of parameters. */
+  function isPatternAround(k: number): boolean {
+    const enclosing = around(k);
+    if (enclosing.length > MAX_BRACKETS) return true;
+    for (const open of enclosing) {
+      if (m[open] === "(") return bindsNames(open) !== undefined;
+      if (isPattern(brackets.get(open) ?? -1)) return true;
+    }
+    return false;
   }
 
   /** The `(` of a call through `x.m(…)`, `x.m.call(…)` or `x.m.apply(…)`; undefined for no call. A tag (`x.m``…```) is a call too. */
@@ -836,7 +1337,17 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
     if (!options.raw) printPathWrite(start, start + raw.length, name, isMember, before);
     // A record-write method named anywhere, called or not (`var f = gr.deleteMultiple`, inside `with`).
     if (NEVER_DML_METHODS.has(name)) {
-      writes.push({ offset: start, what: callAfter(start + raw.length) ? `${name}()` : name, ops: neverMethodOps(name) });
+      const call = callAfter(start + raw.length);
+      writes.push({ offset: start, what: call ? `${name}()` : name, ops: neverMethodOps(name) });
+      // Taken as a value (`var f = gr.deleteRecord`, `var { deleteRecord: f } = gr`) or called by its
+      // bare name, which inside `with` is the record's: not tied to a table.
+      const isCommon = COMMON_WRITE_NAMES.has(name);
+      const taken = isMember
+        ? !call &&
+          !assigned(start + raw.length) &&
+          (!isCommon || isOptionalCall(start + raw.length) || isCommonWriteTaken(m[before - 1] === "?" ? before - 1 : before, start + raw.length))
+        : (hasWith || hasPattern || !isCommon || isParameterKey(start)) && !isLiteralKey(start, start + raw.length);
+      if (taken) tableWrite(start, `${name}, taken as a value`, neverMethodOps(name), undefined);
     }
     if (isMember) {
       const call = callAfter(start + raw.length);
@@ -846,7 +1357,7 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
       }
       const dot = m[before - 1] === "?" ? before - 1 : before;
       const receiver = receiverBefore(dot);
-      methodCall(start, name, receiver, call.paren);
+      methodCall(start, name, receiver, call.paren, dot);
       // `GlideProperties.set(name, …)`: a property write, matched here whatever the catalogue holds.
       if (name === "set" && stripGlobal(receiver ?? "") === "GlideProperties") propertyWrite(start, "GlideProperties.set()", call.paren);
       // `f.call(gr)`: a function run with another `this` may call any of its methods.
@@ -880,6 +1391,13 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
         const paren = entry.tableArg === 0 ? skip(ends[len - 1]!) : -1;
         const table = paren >= 0 && m[paren] === "(" ? literalsAt(skip(paren + 1)) : undefined;
         if (table !== undefined) neverWrite(start, `${full} on ${table}`, neverGlobalOps(full), table);
+        if (entry.tableArg !== undefined)
+          tableWrite(
+            start,
+            full,
+            neverGlobalOps(full),
+            paren >= 0 && m[paren] === "(" && !isReplaced(name) && !isReplaced(full) ? spelledTables(paren) : undefined,
+          );
       }
     }
   }
@@ -896,13 +1414,29 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
     const owner = options.raw || !assigned(close + 1) ? undefined : ownerName(receiverBefore(open));
     const what = owner === undefined ? undefined : printPathMember(owner, s.value);
     if (what) internal(s.start, (at, snippet) => printPathFinding(what, at, snippet));
-    if (NEVER_DML_METHODS.has(s.value)) writes.push({ offset: s.start, what: s.value, ops: neverMethodOps(s.value) });
     const call = callAfter(close + 1);
-    if (call) methodCall(s.start, s.value, receiverBefore(open), call.paren);
+    // `new global['GlideMultipleDelete'](t)`.
+    for (const entry of CATALOGUE.globals) {
+      if (entry.name === s.value && entry.tableArg !== undefined) tableWrite(s.start, s.value, neverGlobalOps(s.value), undefined);
+    }
+    if (NEVER_DML_METHODS.has(s.value)) {
+      writes.push({ offset: s.start, what: s.value, ops: neverMethodOps(s.value) });
+      const through = call && call.paren === undefined && m[skip(close + 1)] === ".";
+      const isTaken = !call && !assigned(close + 1) && memberBracket(back(open - 1));
+      if (through || (isTaken && (!COMMON_WRITE_NAMES.has(s.value) || isOptionalCall(close + 1) || isCommonWriteTaken(open, close + 1)))) {
+        tableWrite(s.start, `${s.value}, taken as a value`, neverMethodOps(s.value), undefined);
+      }
+    }
+    if (call) methodCall(s.start, s.value, receiverBefore(open), call.paren, open);
   }
   // A call whose method the scan cannot name (`gr[m]()`, `gr['delete' + 'Multiple']()`): any write, every op.
   for (let close = m.indexOf("]"); close !== -1; close = m.indexOf("]", close + 1)) {
-    if (!literalKeys.has(close) && callAfter(close + 1)) writes.push({ offset: close, what: "a computed call", ops: NEVER_OPS });
+    if (literalKeys.has(close) || !callAfter(close + 1)) continue;
+    writes.push({ offset: close, what: "a computed call", ops: NEVER_OPS });
+    // On a value created as a record whose table the scan cannot spell, it may be a write (B-036).
+    const open = brackets.get(close) ?? 0;
+    const isRecord = receiversOf(receiverBefore(open)).some((r) => r.name !== undefined && WRITABLE_CLASSES.has(r.name));
+    if (isRecord && !receiverTables(open)) tableWrite(close, "A computed call", NEVER_OPS, undefined);
   }
   if (!options.raw) computedNames();
 
@@ -966,10 +1500,11 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
   }
 
   // Only this scan judges the script, so it fails closed (B-019): a write anywhere in a script whose
-  // code or strings (not its comments) name a listed table or property counts as a write of it, for
-  // the ops of the write; so does a table argument that may spell a listed name in parts, some of
-  // them known (`p + 'audit'` with `p` not known), also through a variable that grows (FIX-065). A property row counts for every write: a
-  // record write the scan cannot type may be one of `sys_properties`.
+  // code or strings (not its comments), or a `--file` it is given (FIX-064), name a listed table or
+  // property counts as a write of it, for the ops of the write; so does a table argument that may
+  // spell a listed name in parts, some of them known (`p + 'audit'` with `p` not known), also through
+  // a variable that grows (FIX-065). A property row counts for every write: a record write the scan
+  // cannot type may be one of `sys_properties`.
   if (writes.length > 0) {
     const tableArgs = tableArguments();
     // Only a spelling whose parts are table-name characters may be a table's name.
@@ -983,11 +1518,22 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
       ...joinedStrings(),
       ...spelledTables.map((sp) => sp.join("")),
     ]);
-    const spelledInPart = new Set<NeverTableMatcher>();
+    const sources = new Map<NeverMatcher, NameSource>();
     for (const h of neverSpelledTableHits(spelledNameTest(scannedNames(masked, tableArgs)))) {
       if (named.tables.some((known) => known.matcher === h.matcher)) continue;
       named.tables.push(h);
-      spelledInPart.add(h.matcher);
+      sources.set(h.matcher, "argument");
+    }
+    const inFiles = neverNamesIn(Object.values(options.files ?? {}));
+    for (const h of inFiles.tables) {
+      if (named.tables.some((known) => known.matcher === h.matcher)) continue;
+      named.tables.push(h);
+      sources.set(h.matcher, "file");
+    }
+    for (const h of inFiles.properties) {
+      if (named.properties.some((known) => known.matcher === h.matcher)) continue;
+      named.properties.push(h);
+      sources.set(h.matcher, "file");
     }
     // One finding per rule and line.
     const lines = new Set([...hits.values()].map((h) => `${source.positionAt(h.offset).line}|${h.rule}`));
@@ -999,10 +1545,9 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
     };
     for (const write of writes) {
       for (const h of named.tables) {
-        if (write.ops?.some((op) => h.matcher.ops.includes(op)))
-          coarse(write.offset, h.row.rule, write.what, neverNamedEffect(h, spelledInPart.has(h.matcher)));
+        if (write.ops?.some((op) => h.matcher.ops.includes(op))) coarse(write.offset, h.row.rule, write.what, neverNamedEffect(h, sources.get(h.matcher)));
       }
-      for (const h of named.properties) coarse(write.offset, h.row.rule, write.what, neverNamedEffect(h));
+      for (const h of named.properties) coarse(write.offset, h.row.rule, write.what, neverNamedEffect(h, sources.get(h.matcher)));
     }
   }
 
@@ -1279,7 +1824,7 @@ export function analyzeFailClosed(source: Source, options: AnalyzeOptions, analy
   } catch (error) {
     let findings: Finding[] = [];
     try {
-      findings = fallbackFindings(source, { raw: options.raw });
+      findings = fallbackFindings(source, { raw: options.raw, files: options.files });
     } catch {
       // The internal finding alone still blocks.
     }

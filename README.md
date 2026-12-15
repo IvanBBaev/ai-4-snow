@@ -373,8 +373,8 @@ stale knowledge, a suppression comment nor `--force` lowers it.
 
 The analyzer treats `A4S.mustInsert(gr)` / `A4S.mustUpdate(gr)` as writes on `gr`'s table (the
 helpers reached through an alias or a parameter too; taken without a call, through
-`.call`/`.apply`/`.bind` or destructured, as a write of an unknown table, plus
-`EXEC-DYNAMIC-MEMBER` when taken), and `A4S.count(table, query)` as
+`.call`/`.apply`/`.bind` or destructured, as a write of an unknown table
+(`WRITE-UNRESOLVED-TABLE`), plus `EXEC-DYNAMIC-MEMBER` when taken), and `A4S.count(table, query)` as
 `new GlideAggregate(table)` with `addEncodedQuery(query)`: the `KB-*` checks, the encoded-query
 checks and the table rules (`PERF-HUGE-TABLE`, `PERF-HOT-TABLE-SCAN`) apply to it as to that
 GlideAggregate. The wrapper of a protected instance has neither write helper: it is read-only.
@@ -542,14 +542,27 @@ instance. Warnings do not stop the run; they come back in `analysis`.
   finding has `never: true` and no `unlock`, `next` says "No flag unlocks this", no flag or
   comment lifts it, and `--allow` of its rule exits 64. Reads, `gs.info` and `gs.log` run, and
   `analysis.neverList.version` names the list's version. A write whose table the analyzer cannot
-  see is refused when any string of the script names a listed table (outside a record's field
-  arguments, `gs`'s log text and an error's message), and `next` says how to make the table
-  visible; a script that only the text scan judges is refused when it writes and its code or
-  strings name a listed table or property. It is an accident guard: a table name built at run
-  time, a property name the analyzer cannot resolve and code in a string are not seen. A
-  write-mode run's wrapper checks the script's literal write targets against a copy of the list
-  once more before its first line (B-034): a match exits 3 with `failure: "precondition"`,
+  see is refused when any string of the script, or the text of a `--file` it is given, names a
+  listed table (outside a record's field arguments, `gs`'s log text and an error's message), and
+  `next` says how to make the table visible; a script that only the text scan judges is refused
+  when it writes and its code or strings, or such a file, name a listed table or property. It is an
+  accident guard: a property name the analyzer cannot resolve and code in a string are not seen,
+  and a write on a listed table whose name is built at run time is refused as the next item's
+  finding, not as the list's. A write-mode run's wrapper checks the script's literal write targets
+  against a copy of the list once more before its first line (B-034): a match exits 3 with
+  `failure: "precondition"`,
   `precondition.kind: "never"`, `ran: "no"`.
+- A write on a table the analyzer cannot resolve to a literal name is `WRITE-UNRESOLVED-TABLE`
+  ([SECURITY.md](SECURITY.md#writes-on-a-table-the-analyzer-cannot-resolve), B-036), one finding
+  per write beside the write's own: a `deleteRecord()` loop on
+  `new GlideRecord(A4S.params.table)`, say, or a table name a function's parameter, a property or
+  a `join` gives, even where the script itself passes a literal. `next` first asks for a
+  read-only run of `A4S.count(table, query)`, so the user sees the tables and how many records
+  match, then names `--allow WRITE-UNRESOLVED-TABLE` beside `--write`. Naming the table as a
+  literal where the record is created removes the finding. A protected instance refuses it
+  whatever the flags; in a story frame it is a row of the never list. Reads are not concerned, but
+  `update()` called on an object of the script's own class, whose type the analyzer cannot tell
+  from a record's, is (tier X now, tier W before).
 - Story frames ([SECURITY.md](SECURITY.md#strict-reads-in-a-story-frame-frame-read-strict),
   B-967): inside a story frame an agent's script passes only with FRAME-READ-STRICT's positive
   list of read APIs (GlideRecord, GlideRecordSecure and GlideAggregate reads, a field's reads,

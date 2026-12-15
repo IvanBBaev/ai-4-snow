@@ -2693,10 +2693,58 @@ for (const [name, script, why] of FRAME_GAPS) {
 const KGFIX_WINDOW = "kgfixLogs.addQuery('sys_created_on', '>=', gs.hoursAgoStart(1));";
 const HUGE_TABLE_GAPS = [
   [
-    "a table name built by join",
-    "var kgfixLogs = new GlideRecord(['sys', 'log'].join(''));\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    "a table name with a part the script does not hold",
+    "var kgfixLogs = new GlideRecord(['sys', A4S.params.kgfix_part].join(''));\nkgfixLogs.query();\nreturn kgfixLogs.next();",
     {},
-    "a table built at run time is unknown, and no table rule applies to it",
+    "a table the script does not name is unknown, and no table rule applies to it",
+  ],
+  [
+    "a table kept on an instance a constructor makes",
+    "function KgfixReader(t) {\n  this.t = t;\n}\nvar kgfixReader = new KgfixReader('syslog');\nvar kgfixLogs = new GlideRecord(kgfixReader.t);\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "what `new` makes is not followed",
+  ],
+  [
+    "a table read from arguments",
+    "function kgfixScan() {\n  var kgfixLogs = new GlideRecord(arguments[0]);\n  kgfixLogs.query();\n  return kgfixLogs.next();\n}\nreturn kgfixScan('syslog');",
+    {},
+    "`arguments` is not followed to the call",
+  ],
+  [
+    "a table name a pattern with a repetition leaves",
+    "var kgfixLogs = new GlideRecord('sys__log'.replace(/_+/, ''));\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "only a pattern that is matched in one pass is applied",
+  ],
+  [
+    "a table name whose parts a loop adds to a list",
+    "var kgfixParts = [];\n['sys', 'log'].forEach(function (p) { kgfixParts.push(p); });\nvar kgfixLogs = new GlideRecord(kgfixParts.join(''));\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "a call that adds an element is followed once, not once per turn of its loop",
+  ],
+  [
+    "a table name put in order by a function",
+    "var kgfixParts = ['log', 'sys'].sort(function (a, b) { return a < b ? 1 : -1; });\nvar kgfixLogs = new GlideRecord(kgfixParts.join(''));\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "the order a function gives is not computed",
+  ],
+  [
+    "a table name joined from an object's keys",
+    "var kgfixParts = { sys: 1, log: 1 };\nvar kgfixLogs = new GlideRecord(Object.keys(kgfixParts).join(''));\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "the order of an object's keys is not followed",
+  ],
+  [
+    "a table name padded to its length",
+    "var kgfixLogs = new GlideRecord('sys'.padEnd(6, 'log'));\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "only the string methods that FIX-124 lists are followed",
+  ],
+  [
+    "a table name read from JSON text",
+    'var kgfixTables = JSON.parse(\'{"log":"syslog"}\');\nvar kgfixLogs = new GlideRecord(kgfixTables.log);\nkgfixLogs.query();\nreturn kgfixLogs.next();',
+    {},
+    "what JSON.parse makes is not followed",
   ],
   [
     "a record variable that first holds null",

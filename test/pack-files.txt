@@ -37,6 +37,7 @@ build/analyzer/rules/kb.js
 build/analyzer/rules/negated-text.js
 build/analyzer/rules/never.js
 build/analyzer/rules/perf.js
+build/analyzer/rules/points-to.js
 build/analyzer/rules/query-script.js
 build/analyzer/rules/records.js
 build/analyzer/rules/runs.js

@@ -35,7 +35,10 @@ export class UiSession {
     private readonly requestTimeoutMs?: number,
   ) {}
 
-  /** Sends one request; `signal` overrides the session's own (cancel and logout use a fresh one). */
+  /**
+   * Sends one request; `signal` overrides the session's own (cancel and logout use a fresh one). It
+   * stays async: the runner reads a throw, unlike a rejection, as a request that was not sent (FIX-077).
+   */
   async send(
     method: "GET" | "POST",
     page: string,

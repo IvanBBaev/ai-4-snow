@@ -57,13 +57,14 @@
 import type { AnyNode, CallExpression, MemberExpression, NewExpression, ObjectPattern, TaggedTemplateExpression } from "../../../vendor/acorn/acorn.mjs";
 import type { ChoiceDef, FieldDef, Schema } from "../../knowledge/schema.js";
 import { effectsAt } from "../api.js";
-import { isFunction, staticPropertyName, valueFlow, type CallNode } from "../ast.js";
+import { calledMember, isFunction, staticPropertyName, valueFlow, type CallNode } from "../ast.js";
 import { parseEncodedQuery, type FieldRole } from "../encoded-query.js";
+import { memberNameOf } from "../invocations.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import type { Binding } from "../scope.js";
 import { suggest } from "../suggest.js";
 import type { Confidence } from "../types.js";
-import { aliasedGlobalName, globalName, MAX_UNION, type ValueSet } from "../values.js";
+import { aliasedGlobalName, globalName, isUntyped, MAX_UNION, type ValueSet } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import { conditions, SESSION_USER_ID, type ConditionUse, type RecordKeys } from "./conditions.js";
 import { composeRules, UNKNOWN_OPERAND } from "./records.js";
@@ -470,9 +471,10 @@ function recordKeys(expr: AnyNode | undefined, ctx: FinishContext): RecordKeys {
         return visit(n.expressions[n.expressions.length - 1]!);
       case "AssignmentExpression":
         return n.operator === "=" && visit(n.right);
-      case "CallExpression": {
-        const callee = unwrap(n.callee);
-        if (callee.type !== "MemberExpression") return false;
+      case "CallExpression":
+      case "TaggedTemplateExpression": {
+        const callee = calledMember(n);
+        if (!callee) return false;
         const owner = globalName(callee.object, ctx.scopes) ?? aliasedGlobalName(callee.object, ctx.scopes);
         const method = staticPropertyName(callee);
         if ((owner === "A4S" && method === "table") || ((owner === "GlideQuery" || owner === "global.GlideQuery") && method === "parse")) {
@@ -868,14 +870,14 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
   const takenMethod = (name: string | undefined, object: AnyNode | undefined, at: AnyNode, ctx: WalkContext): void => {
     const line = lineOf(at);
     const a4s = object !== undefined && (globalName(object, ctx.scopes) ?? aliasedGlobalName(object, ctx.scopes)) === "A4S";
-    const untyped = object === undefined || ctx.valueOf(object).some((v) => v.kind === "Unknown");
+    const untyped = object === undefined || ctx.valueOf(object).some(isUntyped);
     if (a4s ? name === undefined || name === "mustUpdate" : name === "mustUpdate" && untyped) {
       noteWrite(ctx, { what: "A4S.mustUpdate()", bulk: true, unread: true, record: undefined, start: at.start, line });
       return;
     }
     if (a4s || name === "mustUpdate") return;
     if (name !== undefined && ROW_CALLBACKS.has(name)) {
-      const stream = object === undefined || ctx.valueOf(object).some((v) => v.kind === "GQ" || v.kind === "Unknown");
+      const stream = object === undefined || ctx.valueOf(object).some((v) => v.kind === "GQ" || isUntyped(v));
       if (stream && !(object && optional(object, ctx))) iterations.push({ record: object, kind: "unplaced", node: at, fn: ctx.fn.node });
       return;
     }
@@ -932,7 +934,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       for (const arg of node.arguments) if (isFunction(unwrap(arg))) onceRun.set(unwrap(arg), { fn: ctx.fn.node, looped: ctx.loops.length > 0 });
       return;
     }
-    if (ROW_CALLBACKS.has(name) && ctx.valueOf(record).some((v) => v.kind === "GQ" || v.kind === "Unknown")) {
+    if (ROW_CALLBACKS.has(name) && ctx.valueOf(record).some((v) => v.kind === "GQ" || isUntyped(v))) {
       for (const arg of node.arguments) {
         const fn = arg.type === "SpreadElement" ? undefined : callbackOf(arg, ctx);
         if (fn) iterations.push({ record, kind: "callback", node: fn, fn: ctx.fn.node });
@@ -947,7 +949,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     // The wrapper's update helper: on A4S, or on a value the analyzer cannot type, which the write
     // rule's catalogue counts as A4S's (B-227; review round 2).
     const a4s = (globalName(record, ctx.scopes) ?? aliasedGlobalName(record, ctx.scopes)) === "A4S";
-    const helper = name === "mustUpdate" && (a4s || ctx.valueOf(record).some((v) => v.kind === "Unknown"));
+    const helper = name === "mustUpdate" && (a4s || ctx.valueOf(record).some(isUntyped));
     if (!BULK_WRITES.has(name) && !ROW_WRITES.has(name) && !helper) return;
     // The write rule's catalogue decides whether the call writes, on a typed or an untyped receiver.
     const matches = effectsAt(node, ctx).filter(
@@ -1030,6 +1032,13 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     enter: {
       CallExpression: visitCall,
       NewExpression: visitNew,
+      // `` A4S.table`incident` `` is A4S.table('incident') (FIX-108).
+      TaggedTemplateExpression(node, ctx) {
+        const tag = calledMember(node);
+        if (!tag || node.quasi.expressions.length > 0) return;
+        if (globalName(tag.object, ctx.scopes) === "A4S" && memberNameOf(tag, ctx.values) === "table") tableUse(ctx, node.quasi, "A4S.table");
+        else if (ctx.values.implicitAggregate(node)) tableUse(ctx, node.quasi, "A4S.count");
+      },
       MemberExpression: visitMember,
     },
     finish(ctx) {

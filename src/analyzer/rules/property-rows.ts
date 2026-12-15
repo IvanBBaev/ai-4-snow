@@ -26,7 +26,7 @@ import { isFunction, staticPropertyName, unwrap } from "../ast.js";
 import { parseEncodedQuery, type QueryTerm } from "../encoded-query.js";
 import { neverPropertyHit, neverPropertyMayStart, normalizeNeverName } from "../../never/index.js";
 import type { Binding, Scope, ScopeAnalysis } from "../scope.js";
-import { aliasedGlobalName, globalName } from "../values.js";
+import { aliasedGlobalName, globalName, mayBeOther } from "../values.js";
 import { walk, type FinishContext, type WalkContext, type WalkRule } from "../walk.js";
 import { globalNames, valueParts } from "./global-names.js";
 import { armsOf, recordTracker, type MemberUse, type RecordUse } from "./records.js";
@@ -144,7 +144,7 @@ export function propertyRows(program: Program, scopes: ScopeAnalysis, options: {
     ctx.values.bindingValue(binding).some((v) => v.kind === "GR" && (v.table === null || normalizeNeverName(v.table) === PROPERTIES_TABLE));
 
   const isOfOtherTable = (object: AnyNode, ctx: WalkContext): boolean =>
-    ctx.values.valueOf(object).every((v) => v.kind === "GR" && v.table !== null && normalizeNeverName(v.table) !== PROPERTIES_TABLE);
+    ctx.values.valueOf(object).every((v) => v.kind === "GR" && !mayBeOther(v) && v.table !== null && normalizeNeverName(v.table) !== PROPERTIES_TABLE);
 
   const define = (node: AnyNode, ctx: WalkContext): void => {
     const around = ctx.ancestors;
@@ -561,6 +561,8 @@ export function propertyRows(program: Program, scopes: ScopeAnalysis, options: {
     mayChange: (expr) => globals.mayChange(expr, ctx),
     namesOf(record, method, args) {
       const node = unwrap(record);
+      // What a tag returned may be another record (FIX-108).
+      if (ctx.valueOf(node).some(mayBeOther)) return undefined;
       if (ctx.valueOf(node).every((v) => v.kind === "GQ")) return queryNames(node, method, args);
       const binding = node.type === "Identifier" ? scopes.resolve(node) : undefined;
       return binding && rowsOf(binding);

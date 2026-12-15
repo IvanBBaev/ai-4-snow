@@ -22,7 +22,7 @@ import type { AnyNode, ArrayExpression, CallExpression, Identifier, MemberExpres
 import { childrenOf, isFunction, staticPropertyName, valueFlow } from "../ast.js";
 import { QUERY_SCRIPT_DATA } from "../encoded-query.js";
 import type { Binding } from "../scope.js";
-import { aliasedGlobalName, globalName, MAX_UNION } from "../values.js";
+import { aliasedGlobalName, chainStep, globalName, MAX_UNION } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import { unseenNegation } from "./negated-text.js";
 import { UNKNOWN_OPERAND, unwrap } from "./records.js";
@@ -1369,7 +1369,7 @@ export function conditions(): Conditions {
       };
       const readFrom = (node: AnyNode): boolean => {
         // What a stream's own function returns is not followed.
-        if (ctx.valueOf(node).some((v) => v.kind === "GQ" && v.chain.some((m) => STREAM_RESULTS.has(m)))) return false;
+        if (ctx.valueOf(node).some((v) => v.kind === "GQ" && v.chain.some((step) => STREAM_RESULTS.has(chainStep(step).method)))) return false;
         const of = keysOf(rowRecord(node));
         if (of === "unknown") return false;
         found.push(of);

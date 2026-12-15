@@ -21,7 +21,8 @@
 
 import type { AnyNode, MemberExpression, ObjectPattern } from "../../../vendor/acorn/acorn.mjs";
 import { stripGlobal } from "../api.js";
-import { isAssignTarget, staticPropertyName } from "../ast.js";
+import { calledMember, isAssignTarget, staticPropertyName } from "../ast.js";
+import { memberNameOf } from "../invocations.js";
 import type { Binding } from "../scope.js";
 import { aliasedGlobalName, globalName } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
@@ -96,9 +97,14 @@ export function valueParts(node: AnyNode): readonly AnyNode[] {
   switch (node.type) {
     case "NewExpression":
       return node.arguments[0] ? [node.callee, node.arguments[0]] : [node.callee];
+    // A tag gives its call's value (FIX-108): a template's text is its table, and one with `${…}` names none.
+    case "TaggedTemplateExpression": {
+      const tag = calledMember(node);
+      return tag ? [tag] : [];
+    }
     case "CallExpression": {
-      const callee = node.callee;
-      if (callee.type !== "MemberExpression") return [];
+      const callee = calledMember(node);
+      if (!callee) return [];
       const name = callee.property.type === "Identifier" && !callee.computed ? callee.property.name : undefined;
       const table = node.arguments[0];
       return table && (name === undefined || TABLE_METHODS.has(name)) ? [callee, table] : [callee];
@@ -277,11 +283,12 @@ export function globalNames(options: { raw?: boolean } = {}): GlobalNames {
       const binding = ctx.scopes.resolve(node);
       return binding ? bindingMayChange(binding, ctx) : written.has(node.name);
     }
-    if (node.type !== "MemberExpression" || node.computed || node.property.type !== "Identifier") return false;
+    const name = node.type === "MemberExpression" ? memberNameOf(node, ctx.values) : undefined;
+    if (node.type !== "MemberExpression" || name === undefined) return false;
     // `A4S.table`, `GlideQuery.parse` and `global.GlideRecord`: a platform global's member, replaced.
     const owner = globalName(node.object, ctx.scopes) ?? aliasedGlobalName(node.object, ctx.scopes);
     if (owner === undefined) return false;
-    return replaced.has(`${stripGlobal(owner)}.${node.property.name}`) || (GLOBAL_OBJECTS.has(owner) && written.has(node.property.name));
+    return replaced.has(`${stripGlobal(owner)}.${name}`) || (GLOBAL_OBJECTS.has(owner) && written.has(name));
   };
 
   const mayChange = (expr: AnyNode, ctx: FinishContext): boolean => {

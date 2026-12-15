@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSource, parseSource } from "../../build/analyzer/index.js";
 import { analyzeScopes } from "../../build/analyzer/scope.js";
-import { createValues, describeValue, globalName, MAX_UNION } from "../../build/analyzer/values.js";
+import { createValues, describeValue, globalName, MAX_UNION, mayBeOther, UNKNOWN } from "../../build/analyzer/values.js";
 
 // The abstract value of the last statement's expression, rendered with describeValue.
 const valueOfLast = (script) => {
@@ -55,6 +55,168 @@ test("GQ: the chain of calls on a GlideQuery", () => {
   assert.deepEqual(valueOfLast("new GlideQuery('incident')"), ["GQ{incident}"]);
   assert.deepEqual(valueOfLast("new GlideQuery('incident').where('active', true).deleteMultiple()"), ["GQ{incident.where.deleteMultiple}"]);
   assert.deepEqual(valueOfLast("var q = new GlideQuery('task'); q.where('x', 1).select()"), ["GQ{task.where.select}"]);
+});
+
+test("a tagged template's value is its tag's call's, with the template's text as the first argument (FIX-108)", () => {
+  assert.deepEqual(valueOfLast("A4S.table`incident`"), ["GR{``GlideRecord,incident}"]);
+  assert.deepEqual(valueOfLast("(A4S?.table)`incident`"), ["GR{``GlideRecord,incident}"]);
+  assert.deepEqual(valueOfLast("var gr = A4S.table`incident`; gr"), ["GR{``GlideRecord,incident}"]);
+  assert.deepEqual(valueOfLast("A4S.table`inci\\x64ent`"), ["GR{``GlideRecord,incident}"]);
+  assert.deepEqual(valueOfLast("GlideQuery.parse`incident`"), ["GQ{``incident}"]);
+  assert.deepEqual(valueOfLast("gs.getUser``"), ["User{``}"]);
+  assert.deepEqual(valueOfLast("gs.getSession``"), ["Session{``}"]);
+  assert.deepEqual(valueOfLast("new GlideRecord('incident').getElement`caller_id`"), ["Element{``incident,caller_id}"]);
+});
+
+test("what a tag returns is marked, and so is what is read from it; a call's value is not (FIX-108)", () => {
+  assert.deepEqual(valueOfLast("var gr = A4S.table`incident`; gr.caller_id.manager"), ["Element{``incident,caller_id.manager}"]);
+  assert.deepEqual(valueOfLast("A4S.table`incident`.getElement('caller_id.manager')"), ["Element{``incident,caller_id.manager}"]);
+  assert.deepEqual(valueOfLast("A4S.table`incident`.caller_id.getRefRecord()"), ["GR{``GlideRecord,?}"]);
+  assert.deepEqual(valueOfLast("A4S.table('incident').caller_id.getRefRecord``"), ["GR{``GlideRecord,?}"]);
+  // A tag's record and a call's are two values, and so are their fields, also in a variable that depends on itself.
+  assert.deepEqual(valueOfLast("var a = new GlideRecord('incident').x, b; while (f()) { a = b; b = f() ? a : A4S.table`incident`.x.y; } a"), [
+    "Element{incident,x}",
+    "?",
+    "Element{``incident,x.y}",
+  ]);
+  assert.deepEqual(valueOfLast("var gr = f() ? A4S.table`incident` : A4S.table('incident'); gr"), ["GR{``GlideRecord,incident}", "GR{GlideRecord,incident}"]);
+  assert.equal(mayBeOther({ kind: "GR", class: "GlideRecord", table: "incident", tagged: true }), true);
+  assert.equal(mayBeOther({ kind: "GR", class: "GlideRecord", table: "incident" }), false);
+  assert.equal(mayBeOther(UNKNOWN), false);
+});
+
+test("a template with ${…} or an invalid escape gives its tag a value the analyzer cannot read (FIX-108)", () => {
+  assert.deepEqual(valueOfLast("A4S.table`inci${x}dent`"), ["GR{``GlideRecord,?}"]);
+  assert.deepEqual(valueOfLast("A4S.table`${'incident'}`"), ["GR{``GlideRecord,?}"]);
+  assert.deepEqual(valueOfLast("A4S.table`\\u`"), ["GR{``GlideRecord,?}"]);
+  assert.deepEqual(valueOfLast("GlideQuery.parse`${x}`"), ["GQ{``?}"]);
+  assert.deepEqual(valueOfLast("new GlideRecord('incident').getElement`${x}`"), ["?"]);
+  assert.deepEqual(valueOfLast("tag`incident`"), ["?"]);
+});
+
+test("GQ: a step run by a tag keeps the table and is marked, as its filter is not read (FIX-108)", () => {
+  assert.deepEqual(valueOfLast("new GlideQuery('incident').where`active=1`.select()"), ["GQ{``incident.where``.select}"]);
+});
+
+test("a tag's value stays partly unknown where the script may have changed what the tag returns (FIX-108)", () => {
+  const typed = ["GR{``GlideRecord,incident}"];
+  const helper = "A4S.table`incident`";
+  // The script puts a value of its own in a member, or reaches a function that can.
+  for (const before of [
+    "A4S.table = f;",
+    "A4S['table'] = f;",
+    "(0, A4S).table = f;",
+    "A4S.table ||= f;",
+    "var a = A4S, b = a; b.table = f;",
+    "(function (o) { o.table = f; })(A4S);",
+    "[A4S.table] = [f];",
+    "[A4S.table = f] = [];",
+    "({ x: A4S.table } = { x: f });",
+    "({ ...A4S.table } = f);",
+    "[...A4S.table] = f;",
+    "for (A4S.table of [f]);",
+    "for (A4S.table in f);",
+    "Object.assign(A4S, { table: f });",
+    "Object['defineProperty'](A4S, 'table', { value: f });",
+    "Object['define' + 'Property'](A4S, 'table', { value: f });",
+    "Object[A4S.params.m](A4S, 'table', { value: f });",
+    "var O = Object; O[A4S.params.m](A4S, 'table', { value: f });",
+    "var { assign: put } = Object; put(A4S, { table: f });",
+    "var { [A4S.params.m]: put } = {}; put(A4S, { table: f });",
+    "Reflect.set(A4S, 'table', f);",
+    "A4S.__defineGetter__('table', f);",
+    "this[A4S.params.m].set(A4S, 'table', f);",
+    "global['Object'].assign(A4S, { table: f });",
+    "class K extends f { table = f; }",
+    "JSON.parse('[]', f);",
+    "JSON.parse(...f);",
+    "var read = JSON.parse; read('[]', f);",
+    "f(JSON);",
+    "f(Object);",
+    "f(global);",
+    "f(this);",
+    "f('assign');",
+    "f('Ob' + 'ject'); f(f['Ob' + 'ject']);",
+    "f(f[A4S.params.m]);",
+    "var { ['as' + 'sign']: put } = f;",
+    "Object.extend(A4S, {});",
+    "var o = {}; for (o of [A4S]) o.n = f;",
+    "(function (o) { o = {}; o.n = f; })(A4S);",
+    "var i = 0; i = A4S.params.m; f(f[i]);",
+    "var gr = new GlideRecord('incident'); gr.state = f();",
+    "var gr = new GlideRecord('incident'); gr.state = A4S.params;",
+    // Not a named run parameter, or a text of `gs` that may give back what it is given.
+    "var gr = new GlideRecord('incident'); gr.state = A4S.params.states[0];",
+    "var gr = new GlideRecord('incident'); gr.state = A4S.params['state'];",
+    "var gr = new GlideRecord('incident'); gr.state = A4S.params.states.pop;",
+    "var gr = new GlideRecord('incident'); gr.state = A4S.params.states.pop.bind;",
+    "var gr = new GlideRecord('incident'); var i = 0; gr.state = A4S.params.states[i];",
+    "var gr = new GlideRecord('incident'); gr.state = A4S.params.toSource;",
+    "var gr = new GlideRecord('incident'); gr.state = A4S.other.state;",
+    "var gr = new GlideRecord('incident'); gr.state = my.params.state;",
+    "var gr = new GlideRecord('incident'); gr.state = gs.getProperty('x_acme.state', f);",
+    "var gr = new GlideRecord('incident'); gr.state = gs.getProperty(...f);",
+    "var gr = new GlideRecord('incident'); gr.state = gs.getSession();",
+    "var my = { getUserID: f }; var gr = new GlideRecord('incident'); gr.state = my.getUserID();",
+    "with (f) {}",
+    // A global of the platform, which the helper and the classes look up when they run.
+    "GlideRecord = f;",
+    "[GlideRecord] = [f];",
+    "for (GlideRecord of [f]);",
+    "(function () { GlideRecord = f; })();",
+    "MyScriptInclude = f;",
+    "sn_ws = f;",
+    "gs = f;",
+    "var GlideRecord = f;",
+    "function GlideQuery() {}",
+    "var gs = f;",
+  ])
+    assert.deepEqual(valueOfLast(`${before} ${helper}`), [...typed, "?"], before);
+  // An ordinary script changes nothing a tag returns.
+  for (const before of [
+    "var out = {}; out.n = f(); out['m'] = f();",
+    "var gr = new GlideRecord('incident'); gr.state = 2; gr.short_description = 'a' + f(); gr.setValue('state', f());",
+    "var ids = ['a']; for (var i = 0; i < ids.length; i++) f(ids[i], ids[0]);",
+    "Object.keys({}).forEach(function (k) { f(k); });",
+    "this.n = 1; global.n = 1;",
+    "i = 0; row = f(); var MyUtil = f(); var current = f();",
+    "var list = []; list[0] = f(); for (var i = 0; i < 3; i++) list[i] = f();",
+    "var gr = new GlideRecord('incident'); gr.caller_id = A4S.params.u; gr.short_description = A4S.params.name; gr.state = A4S.params.row.state; gr.opened_by = gs.getUserID();",
+    "var gr = new GlideRecord('incident'); gr.state = gs.getProperty('x_acme.state', A4S.params.state); gr.urgency = gs.getProperty('x_acme.urgency', '2');",
+    "f(JSON.stringify(JSON.parse('{}')));",
+  ])
+    assert.deepEqual(valueOfLast(`${before} ${helper}`), typed, before);
+  assert.deepEqual(valueOfLast("A4S.table = f; GlideQuery.parse`incident`"), ["GQ{``incident}", "?"]);
+});
+
+test("GQ: the result of a step that the script's own function or value makes is partly unknown once a tag takes part (FIX-108)", () => {
+  assert.deepEqual(valueOfLast("GlideQuery.parse`incident`.where('a', 1).selectOne('a').isPresent()"), ["GQ{``incident.where.selectOne.isPresent}"]);
+  assert.deepEqual(valueOfLast("GlideQuery.parse`incident`.selectOne('a').map(f).get()"), ["GQ{``incident.selectOne.map.get}", "?"]);
+  assert.deepEqual(valueOfLast("new GlideQuery('incident').selectOne('a').orElse`a`"), ["GQ{``incident.selectOne.orElse``}", "?"]);
+  assert.deepEqual(valueOfLast("new GlideQuery('incident').selectOne('a').map(f).isPresent``"), ["GQ{``incident.selectOne.map.isPresent``}", "?"]);
+  assert.deepEqual(valueOfLast("GlideQuery.parse`incident`.select('a').toArray(5)"), ["GQ{``incident.select.toArray}", "?"]);
+  assert.deepEqual(valueOfLast("GlideQuery.parse`incident`.select('a').filter(f).forEach(f)"), ["GQ{``incident.select.filter.forEach}"]);
+  assert.deepEqual(valueOfLast("new GlideQuery('incident').select`a`.find(f)"), ["GQ{``incident.select``.find}", "?"]);
+  // A query of a tag and one of a call are two values, also in a variable that depends on itself.
+  assert.deepEqual(valueOfLast("var q = new GlideQuery('incident'), p; while (f()) { q = p; p = f() ? q : GlideQuery.parse`incident`.where('a', 1); } q"), [
+    "GQ{incident}",
+    "?",
+    "GQ{``incident.where}",
+  ]);
+  assert.deepEqual(valueOfLast("new GlideQuery('incident').where``.select('a').reduce(f, 0)"), ["GQ{``incident.where``.select.reduce}", "?"]);
+});
+
+test("the value of each step of a chain is computed once, for calls and tags, so a long chain stays linear (FIX-108)", () => {
+  for (const step of [".where('active', true)", ".where`active`"]) {
+    const parsed = parseSource(createSource(`new GlideQuery('incident')${step.repeat(3)}`));
+    const values = createValues(analyzeScopes(parsed.program));
+    const outer = parsed.program.body[0].expression;
+    const inner = (outer.callee ?? outer.tag).object;
+    const value = values.valueOf(outer);
+    assert.equal(value[0].chain.length, 3);
+    assert.equal(values.valueOf(outer), value);
+    assert.equal(values.valueOf(inner), values.valueOf(inner));
+  }
 });
 
 test("Element: a field of a GR, followed through dot-walks", () => {

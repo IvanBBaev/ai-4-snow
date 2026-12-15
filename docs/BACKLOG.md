@@ -20974,6 +20974,36 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   certain; a bound update there stays uncertain, as it is today.
 - **Tests to add:** the three forms and the two neighbours.
 
+### FIX-137 — Modules that came later join the review paths, and a test finds the next one that does not
+- **Wave:** FIX · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-120 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-118 moved a part of the masking to `src/mask-broken.ts`, which no line of
+  `docs/review-records/review-paths.txt` matches, so a change to that file alone, in an item of class
+  `standard`, needs no independent review. B-120 asks each new module of OD-26's areas to join the list in
+  its own item, and nothing checks it. A comparison of the list with `src/` on 2026-12-15 found more:
+  - the keys of the history's fingerprints (`src/keys.ts`, B-025) and the hash that an approval binds to
+    (`src/input-hash.ts`, B-017);
+  - parts of `src/cli.ts` that B-919 moved to files of their own: the journal line before a POST
+    (`src/flags/write-ahead.ts`), the `--out` and spill files (`src/flags/out.ts`), the way of a POST
+    (`src/flags/timeout.ts`), `add`'s protected or not (`src/flags/add.ts`); and B-340's check of the data
+    policy (`src/flags/all-domains.ts`);
+  - the refusal of node's own flags (`src/node-guard.ts`, FIX-017), and the script that reads a run's
+    rollback handles (`src/rollback-handles.ts`, B-028): the list says that it holds every generator
+    of a posted script.
+- **Files:** `docs/review-records/review-paths.txt`, `test/review-gate.test.js`; the gate stays as it is.
+- **What to do:**
+  1. The modules above join the list. The masking's and the history's lines match by name, so a file
+     split off either is listed from its first commit.
+  2. A test fails when a module of `src/` that the list gives as `security` imports one that the list
+     does not hold, and names both. Imports of types alone do not count. The exceptions stand in the
+     test, each with its reason.
+- **Acceptance criteria:**
+  1. A change to each module above needs a record, whatever its item's class.
+  2. On the list as it was, the test names `src/mask-broken.ts`, `src/keys.ts`, `src/input-hash.ts` and
+     `src/flags/out.ts`.
+  3. No path leaves the list.
+- **Tests to add:** the test of point 2; the modules of point 1 in the test of the list's own content.
+
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no

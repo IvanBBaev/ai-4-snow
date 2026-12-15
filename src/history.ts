@@ -38,7 +38,6 @@ import {
   readSync,
   renameSync,
   rmSync,
-  statSync,
   type BigIntStats,
   writeFileSync,
   writeSync,
@@ -995,13 +994,24 @@ function signatureOf(stat: BigIntStats): string {
   return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
 }
 
-/** The cache's look-up: a stat of the path; what is stored comes from the descriptor read (firstLineOf). */
+/**
+ * The cache's signature of a file: an `fstat` of a descriptor, as firstLineOf takes it. A stat of
+ * the path is not comparable with it everywhere: on Windows under Node 22 the two disagree.
+ */
 function statSignature(file: string): string | undefined {
+  let fd: number;
   try {
-    const stat = statSync(file, { bigint: true });
+    fd = openSync(file, "r");
+  } catch {
+    return undefined;
+  }
+  try {
+    const stat = fstatSync(fd, { bigint: true });
     return stat.isFile() ? signatureOf(stat) : undefined;
   } catch {
     return undefined;
+  } finally {
+    closeSync(fd);
   }
 }
 

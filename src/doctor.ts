@@ -7,6 +7,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import type { AclReader } from "./acl.js";
 import {
   AGENT_TARGETS,
   BLOCK_BODY,
@@ -36,7 +37,6 @@ import {
   readInstanceFile,
   resolveInstanceName,
   ticketWaiverOf,
-  type AclReader,
   type Env,
   type InstanceProfile,
 } from "./config.js";
@@ -257,19 +257,24 @@ export function layoutCheck(env: Env, platform: NodeJS.Platform): DoctorCheck {
   return ok("layout", "no files of the old layout");
 }
 
+/**
+ * For cmd.exe: the folder for the user alone, then its profiles back to what they inherit from it.
+ * Never the folder without (OI)(CI): its files could end up with no access at all. One line, since
+ * the second command would open a closed profile if the first one had failed. The account with its
+ * domain: the name alone can be another, local account.
+ */
+const ACL_HINT =
+  "give only your account access, and remove any other group that icacls lists for the folder; in cmd, as one line: " +
+  'icacls "<instances folder>" /grant:r "%USERDOMAIN%\\%USERNAME%:(OI)(CI)F" /remove:g *S-1-1-0 *S-1-5-11 *S-1-5-32-545 /inheritance:r ' +
+  '&& icacls "<instances folder>\\*.env" /reset';
+
 export function permissionsCheck(env: Env, platform: NodeJS.Platform, readAcl?: AclReader): DoctorCheck {
   const names = listInstanceNames(env);
   if (!existsSync(instancesDir(env))) return ok("permissions", "no instances folder yet");
-  const warnings = readAcl ? permissionWarnings(names, env, platform, readAcl) : permissionWarnings(names, env, platform);
+  const warnings = permissionWarnings(names, env, platform, readAcl);
   const exposed = warnings.filter((w) => !/could not be checked/.test(w));
   if (exposed.length)
-    return fail(
-      "permissions",
-      exposed.join("; "),
-      platform === "win32"
-        ? "remove Everyone/Users from the ACL: icacls <file> /inheritance:r /grant:r %USERNAME%:F"
-        : "chmod 700 the instances folder and chmod 600 its .env files",
-    );
+    return fail("permissions", exposed.join("; "), platform === "win32" ? ACL_HINT : "chmod 700 the instances folder and chmod 600 its .env files");
   if (warnings.length) return warn("permissions", warnings.join("; "), "check the ACL by hand with icacls");
   return ok("permissions", `the instances folder and ${names.length} profile(s) are private to you`);
 }

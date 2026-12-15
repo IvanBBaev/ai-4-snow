@@ -10,6 +10,7 @@
 // (FIX-043). It returns real Response objects, so the session code does not know which
 // transport runs.
 
+import { X509Certificate } from "node:crypto";
 import http, { type ClientRequest } from "node:http";
 import https from "node:https";
 import net, { isIP, type Socket } from "node:net";
@@ -118,7 +119,7 @@ export function proxySetting(env: Env): ProxySetting | undefined {
   } catch {
     return { ...setting, problem: `${variable} has a malformed %-escape in its user name or password (write % as %25)` };
   }
-  const host = url.hostname.replace(/^\[(.*)\]$/, "$1");
+  const host = unbracketed(url.hostname);
   return { ...setting, route: { host, port: Number(url.port || 80), ...(auth ? { auth } : {}) } };
 }
 
@@ -134,6 +135,42 @@ export function proxyFor(url: URL, env: Env): ProxyRoute | undefined {
   const setting = proxySetting(env);
   if (setting?.problem) throw fetchError(setting.problem, "EPROXY");
   return setting?.route;
+}
+
+/** A URL's host name as a connection takes it: an IPv6 literal without its brackets. */
+const unbracketed = (hostname: string): string => hostname.replace(/^\[(.*)\]$/, "$1");
+
+/**
+ * The certificate check of an IPv6 host. Node's own takes the address for a host name in several
+ * releases of 22, 24 and 26 (FIX-097's Outcome lists them) and refuses every certificate, also one
+ * that names it. OpenSSL's check of the same certificate decides instead; Node's refusal keeps its
+ * wording and code. The chain is verified as always, before this. Never throws: an exception in
+ * this callback would end the process, not the request.
+ */
+export function checkIpv6Identity(host: string, cert: tls.PeerCertificate): Error | undefined {
+  try {
+    if (new X509Certificate(cert.raw).checkIP(host) !== undefined) return undefined;
+    const refusal = tls.checkServerIdentity(host, cert);
+    if (refusal) return refusal;
+  } catch {
+    /* a certificate that cannot be read names nothing */
+  }
+  return Object.assign(new Error(`the certificate does not name ${host}`), { code: "ERR_TLS_CERT_ALTNAME_INVALID" });
+}
+
+/**
+ * What a TLS connection to the instance opens to and checks its certificate against, directly or
+ * in a tunnel: its host, a name or an IP alike (FIX-001, FIX-097). SNI carries a host name only;
+ * TLS refuses an IP address there (Node 26 throws).
+ */
+function instanceTls(hostname: string, ca: TransportOptions["ca"]): tls.ConnectionOptions {
+  const host = unbracketed(hostname);
+  return {
+    host,
+    ...(isIP(host) ? {} : { servername: host }),
+    ...(isIP(host) === 6 ? { checkServerIdentity: (_name: string, cert: tls.PeerCertificate) => checkIpv6Identity(host, cert) } : {}),
+    ...(ca ? { ca } : {}),
+  };
 }
 
 /** `host:port` for messages, with an IPv6 literal in brackets. */
@@ -177,10 +214,8 @@ function tunnel(route: ProxyRoute, host: string, port: number, ca: TransportOpti
         fail(fetchError(`proxy CONNECT answered HTTP ${response.statusCode}`, "EPROXY"));
         return;
       }
-      // The instance's certificate is checked against the instance's host, a name or an IP alike:
-      // without `host`, TLS would check it against the socket's host, which is the proxy's.
-      const name = host.replace(/^\[(.*)\]$/, "$1");
-      const connected = tls.connect({ socket, host: name, ...(isIP(name) ? {} : { servername: name }), ...(ca ? { ca } : {}) });
+      // Without `host`, TLS would check the certificate against the socket's host, which is the proxy's.
+      const connected = tls.connect({ socket, ...instanceTls(host, ca) });
       secure = connected;
       // Kept after the handshake: a late error must not go unhandled before the request takes the socket.
       connected.on("error", fail);
@@ -246,8 +281,7 @@ export function createTransport(options: TransportOptions): FetchLike {
           return;
         }
         try {
-          // SNI carries a host name only; TLS refuses an IP address there (Node 26 throws).
-          const direct = { host: url.hostname, port, ...(isIP(url.hostname) ? {} : { servername: url.hostname }), ...(options.ca ? { ca: options.ca } : {}) };
+          const direct = { port, ...instanceTls(url.hostname, options.ca) };
           request = https.request({
             method: init.method ?? "GET",
             host: url.hostname,

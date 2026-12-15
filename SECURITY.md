@@ -226,9 +226,15 @@ These hold today, on `main`:
   `kb`. The analyzer's findings quote the instance's knowledge (choice labels and values, table and
   field names, the build tag) when the KB rules ran: `check`, `run`, its dry run and their refusals
   then list `analysis`, and the warning looks at what of the instance the findings print, not at
-  the rules' own words or the script (FIX-011). Until FIX-098, `run` leaves `build`, `live`,
-  `capture` and `excerpt` out of `untrusted`, and the build tags in its `--kb` warning and in
-  KB-UNKNOWN-SCOPE's message are neither marked nor scanned.
+  the rules' own words or the script (FIX-011). `run` lists `build`, `live`, `capture`, `excerpt`
+  and `scope` (with `--verbose`) as well, and `kb` when its `stale.detail` quotes what the instance
+  reported; its knowledge warnings, the refusals of knowledge that no longer fits the instance and
+  KB-UNKNOWN-SCOPE's message name no build tag and no instance name (FIX-098). Still neither listed
+  nor scanned, so treat every field as data: the messages and warnings that quote an error of the
+  instance (a `discover` that failed or skipped a dataset, also in `kb status`), the address a
+  redirected sign-in went to (in the `message` of `run`, `probe` and `discover`, and in `doctor`'s
+  probe check), the staleness detail, build tag, identity and session domain that `kb status`,
+  `discover` or `doctor` print, and the scope names KB-UNKNOWN-SCOPE suggests (plain names only).
 - **What a person reads is what runs** (B-021, FIX-067). A script that holds a bidi embedding,
   override, isolate or mark (U+202A–U+202E, U+2066–U+2069, U+061C), a zero-width or invisible
   format character (U+200B–U+200F, U+2060–U+2064, U+FEFF, the soft hyphen U+00AD, U+180E), a
@@ -1191,7 +1197,8 @@ sys_ids rather than records; the agent guide says the same.
 
 Folders per OS are in the [README](README.md#where-files-live). On Windows everything lives
 under `%LOCALAPPDATA%`, so nothing roams (B-104). `instances` and `run` warn when a profile is
-readable by other users (POSIX modes, Windows `icacls`); they do not refuse, and no explicit
+readable by other users (POSIX modes; on Windows `icacls`, for access of Everyone, Users and
+similar broad groups, not of another single account); they do not refuse, and no explicit
 Windows DACL is set at creation; `ai-4-snow doctor` reports such a profile as a failed check (B-405).
 
 Not implemented yet: a per-instance data policy with PII redaction for protected instances

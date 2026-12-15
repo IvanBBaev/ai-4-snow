@@ -3,6 +3,7 @@
 LICENSE
 NOTICE
 README.md
+build/acl.js
 build/agent-install.js
 build/agent-recipe.js
 build/analyzer/api.js

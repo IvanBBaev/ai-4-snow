@@ -525,6 +525,13 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Fixed
 
+- On Windows, the check of who can read a profile (`doctor`, `instances`, `run`) finds access for
+  Everyone, Users and Authenticated Users in every language of Windows and on a path with spaces
+  (FIX-016). It read English names only and missed the first entry on such a path, so it called an
+  open profile private to you. It reads SIDs now, and also finds Guests, Domain Users, INTERACTIVE,
+  NETWORK and the like, and a file without an access list; an entry that only denies is no access.
+  `doctor`'s hint closes the instances folder and its profiles, and removes the own entries of
+  Everyone, Authenticated Users and Users, too.
 - The result of `probe --capabilities` ends at the first run or `discover` that reports another
   build tag, `instance_name` or `instance_id`, also on an instance without knowledge
   (FIX-005). There `check` and `run` kept judging global scripts as es2021 after an upgrade or a
@@ -594,6 +601,11 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   remaining rows; a spilled summary keeps all three. The rollback and execution history links
   are read only from the page's own status header, never from the script's output, and a
   rollback context counts only for a run that asked for rollback recording (B-255).
+- An instance given as an IPv6 address (`SN_INSTANCE=https://[2001:db8::1]` with
+  `SN_CUSTOM_DOMAIN=true`) is reached, directly and through a proxy, when its certificate names the
+  address (FIX-097). A direct connection took the address with its brackets and failed with
+  `ENOTFOUND`, and the certificate check of some Node releases (22.23 among them) refuses every
+  certificate for an IPv6 address; OpenSSL's check of the same certificate decides now.
 - A request through an `HTTPS_PROXY` tunnel no longer waits past its timeout or an interrupt
   when the proxy answers the CONNECT and then stays silent, or when the instance never finishes
   the TLS handshake: the request's deadline now starts before the CONNECT, and a timeout or an
@@ -638,6 +650,12 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   its value, instead of failing in the transport with a misleading error; an IPv6 proxy address
   (`http://[::1]:3128`) works; and a refused setting no longer stops a `run`, `probe` or
   `discover` that `NO_PROXY` sends directly to the instance (FIX-001).
+- `run` lists `build`, `live`, `capture`, `excerpt` and (with `--verbose`) `scope` in `untrusted`, a
+  spilled summary those it keeps, and `kb` when `kb.stale` quotes what the instance reported; text in them that
+  looks like instructions adds the warning (FIX-098). The warnings about another platform build and
+  about a suspected clone, and the refusals of knowledge that no longer fits the instance, no longer
+  quote build tags, instance names or ids (see `build`, `live`, `kb.stale.detail` or `kb status`),
+  nor does the refusal of an unknown `--scope`, which suggests only plain names.
 - The analyzer no longer fails on a value that holds itself (`item = {prev: item}` in a `next()`
   loop) or on a long chain of variables, and two long names no longer exhaust the heap before any
   JSON is printed: `CORR-UNDEFINED-VAR` takes a name for a typo only up to 64 characters, in

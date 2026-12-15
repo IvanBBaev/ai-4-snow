@@ -689,7 +689,9 @@ function ordered(output: Output, verbose: boolean): Record<string, unknown> {
     .filter((key) => verbose || !hiddenWithoutVerbose(source, key))
     .map((key, position) => ({ key, position }))
     .sort((a, b) => rank(a.key) - rank(b.key) || a.position - b.position);
-  return Object.fromEntries(keys.map(({ key }) => [key, source[key]]));
+  // A hidden field is not listed as untrusted either (`scope`, FIX-098).
+  const listed = (value: unknown): unknown => (Array.isArray(value) ? value.filter((field) => verbose || !hiddenWithoutVerbose(source, field)) : value);
+  return Object.fromEntries(keys.map(({ key }) => [key, key === "untrusted" ? listed(source[key]) : source[key]]));
 }
 
 /**

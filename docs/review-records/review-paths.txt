@@ -5,9 +5,11 @@
 # `security` or `contract` needs one whatever it touches.
 #
 # One glob and its class per line: `**` spans folders, `*` and `?` stay within one, `{a,b}` is one
-# of its parts. A new module in these areas joins this list in its own item. The enforcement chain
-# is listed too: this list, the gate, the workflows, the plan and the audit that decide which jobs
-# run and whether main is green, and the test that pins the workflows. A branch is also checked
+# of its parts. A new module in these areas joins this list in its own item; test/review-gate.test.js
+# finds one that a `security` module here imports, or that imports the masking, and that the list
+# does not hold. The enforcement chain is listed too: this list, the gate, the workflows, the plan and
+# the audit that decide which jobs run and whether main is green, and the tests that pin the list and
+# the workflows. A branch is also checked
 # against this list at its merge base with main, so the list cannot loosen without a review. CI
 # runs the branch's own copy of the gate and the workflows, so a branch that changes them answers
 # only through its record: that is the limit until B-119's merge script runs main's gate.
@@ -22,12 +24,12 @@ src/agent-recipe.ts                                                    security
 src/agent-install.ts                                                   security
 src/knowledge/extract.ts                                               security
 # Modules of these areas that came later: the data class and its store registry (B-229), masking
-# and its patterns (B-250), the guard on the local files a command line names (B-251), the shared
-# file module (B-124), the instance key (B-902, from src/knowledge/identity.ts), signatures
-# (src/approval) and the never list (B-019)
+# (every src/mask*.ts) and its patterns (B-250), the guard on the local files a command line
+# names (B-251), the shared file module (B-124), the instance key (B-902, from
+# src/knowledge/identity.ts), signatures (src/approval) and the never list (B-019)
 src/policy.ts                                                          security
 src/stores.ts                                                          security
-src/mask.ts                                                            security
+src/mask*.ts                                                           security
 src/masking.json                                                       security
 src/mask/**                                                            security
 src/local-file.ts                                                      security
@@ -35,26 +37,42 @@ src/fs/**                                                              security
 src/identity.ts                                                        security
 src/approval/**                                                        security
 src/never/**                                                           security
-# What history show and list print of the journal, masked (FIX-119)
-src/history-view.ts                                                    security
-# How far a history file is known clean, which decides what the sweep reads (FIX-131)
-src/history-clean.ts                                                   security
+# The history's other files, by name: what show and list print, masked (FIX-119), how far a file is
+# known clean, which decides what the sweep reads (FIX-131), and `history resolve` (B-921)
+src/history-*.ts                                                       security
+# The keys of the history's fingerprints and their salts (B-025), and a run's canonical input and its
+# hash, which an approval binds to (B-017)
+src/keys.ts                                                            security
+src/input-hash.ts                                                      security
+# Parts of the command line that decide for these areas: the journal line before a POST, where a run
+# document is written, `add`'s protected or not, and the data policy's check of --all-domains
+src/flags/{write-ahead,out,add,all-domains}.ts                         security
+# The refusal of node's own flags, which can print a password or load code (FIX-017)
+src/node-guard.ts                                                      security
+# What masks stored knowledge again when it is shown, so an older build shows no less masked value
+# (B-250); what cleans the instance's strings for a page and a diagram's labels (core, mermaid); and
+# what withholds the names of domains a build did not keep or may not show (B-340)
+src/knowledge/{grep,view,domains}.ts                                   security
+src/knowledge/pages/{core,mermaid,flow,objects,policies,table}.ts      security
 # The approval of a write outside a story (B-931): the binding, and the flag file that checks it
 # before any request
 src/approve-hash.ts                                                    security
 src/flags/approve.ts                                                   security
+# Who can read the profiles on Windows (FIX-016)
+src/acl.ts                                                             security
 # The one parse of argv that dispatch, the guard shim and the eval's graders share, with the person's
 # commands' refusal (B-142), and the guard shim itself
 src/invocation.ts                                                      security
 tools/guard/**                                                         security
-# The enforcement chain: the list and the gate, CI's workflows, the plan and the audit, and the test
-# that pins the workflows
+# The enforcement chain: the list and the gate, CI's workflows, the plan and the audit, and the tests
+# that pin the list and the workflows
 docs/review-records/review-paths.txt                                   security
 scripts/review-gate.mjs                                                security
 .github/workflows/**                                                   security
 scripts/ci-tier.mjs                                                    security
 scripts/ci-audit.mjs                                                   security
 test/repo-hygiene.test.js                                              security
+test/review-gate.test.js                                               security
 
 # contract: OD-26's formats and the run path as mapped today
 src/{protocol,page,script-input,output,untrusted,errors,runner,bin}.ts contract
@@ -62,6 +80,8 @@ src/{protocol,page,script-input,output,untrusted,errors,runner,bin}.ts contract
 src/reason.ts                                                          contract
 schemas/**                                                             contract
 src/knowledge/{store,index-db,staging}.ts                              contract
+# The only ways `run` and `probe` reach the runner, with the single flight around a POST (B-233, B-023)
+src/flags/timeout.ts                                                   contract
 # OD-38 (C16): doctor, incremental discover, the goldens, the skill and the coverage floors (B-130)
 src/doctor.ts                                                          contract
 src/doctor/**                                                          contract
@@ -70,7 +90,10 @@ test/golden/**                                                         contract
 skills/**                                                              contract
 scripts/coverage-floors.json                                           contract
 # Every generator of a posted script: the wrapper (src/protocol.ts) and discover's scripts
-# (src/knowledge/extract.ts) are above; the prelude's slots (B-279)
+# (src/knowledge/extract.ts) are above; the read of a run's rollback handles, with the
+# retention it assumes for a property the instance does not set (B-028), and the prelude's slots (B-279)
+src/rollback-handles.ts                                                contract
+src/horizon-defaults.json                                              contract
 src/prelude/**                                                         contract
 # The story spine (B-902): canon.v1, the kinds and the story modules
 src/canon.ts                                                           contract

@@ -629,6 +629,18 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Security
 
+- A write method run without being called by its name is judged as its call: through `.call`,
+  `.apply`, `.bind` (called, or used as a tag) or `Reflect.apply`, in parentheses and an optional
+  chain, under a joined name, and through variables the method is kept in. It gets the write's own
+  findings (`WRITE-DML`, `WRITE-BULK`, `WRITE-UPDATESET`, `WRITE-SECURITY-TABLE`,
+  `WRITE-PROPERTY`, `WRITE-UNFILTERED-BULK`, the `SIDE-*` rules, `CORR-UPDATE-UNLOADED`, the never
+  list) for the record it is run on, and counts for `WRITE-NO-ROLLBACK`; a record the analyzer
+  cannot tell is any table. A method of a record it knows that it does not follow to its call counts
+  where it is taken. The other methods the rules judge (an event, an outbound call, …) follow the
+  same way, so one kept in a variable (`var write = o.write || log; write('x')`) is judged as
+  `o.write('x')` is. Before,
+  `--allow EXEC-DYNAMIC-MEMBER` alone sent most of these, with no `--write`, no reason and no
+  rollback warning (FIX-106).
 - A write method used as the tag of a template literal (`` gr.update`x` ``, `` gr.deleteMultiple`x` ``)
   is judged as its call, also on an alias, under a joined name and in an optional chain in
   parentheses: it gets the write's own findings (`WRITE-DML`, `WRITE-BULK`, `WRITE-UPDATESET`,

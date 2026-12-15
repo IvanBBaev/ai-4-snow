@@ -30,8 +30,9 @@ import type {
   MemberExpression,
   ReturnStatement,
 } from "../../../vendor/acorn/acorn.mjs";
-import { scopeNamespace, serverGlobal } from "../api.js";
+import { scopeNamespace, serverGlobal, stripGlobal } from "../api.js";
 import { calledMember, childrenOf, isFunction, isLoop, isVariableName, staticPropertyName, type CallNode } from "../ast.js";
+import { memberNameOf, methodRuns, runsPartly } from "../invocations.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import type { Binding, Definition, Scope, ScopeAnalysis } from "../scope.js";
 import type { Position } from "../types.js";
@@ -1531,6 +1532,8 @@ interface RecordRef {
    */
   use: "alias" | "handed" | "call" | "member";
   method?: string;
+  /** The methods one call may run on the record, when it may run several (FIX-106). */
+  methods?: ReadonlyArray<string | undefined>;
   /** Where the method is named; the write's own `at` for the write itself. */
   at?: AnyNode;
   /** The variables the record is stored in on the way: `var g2 = gr || null`, `(x = gr).initialize()`. */
@@ -1566,8 +1569,10 @@ interface Made {
   unloaded: boolean;
 }
 
-const methodName = (member: MemberExpression, values: Values): string | undefined =>
-  staticPropertyName(member) ?? (member.computed ? values.stringOf(member.property) : undefined);
+const methodName = memberNameOf;
+
+/** The objects that hold a record's methods: `GlideRecord.prototype.update.call(gr)`. */
+const RECORD_PROTOTYPES: ReadonlySet<string> = new Set(["GlideRecord.prototype", "GlideRecordSecure.prototype"]);
 
 /** A value that may be a GlideRecord or GlideRecordSecure; a GlideAggregate's or GlideQuery's write is other rules'. */
 const mayBeRecord = (values: ValueSet): boolean => values.some((v) => v.kind === "GR" && v.class !== "GlideAggregate");
@@ -1631,6 +1636,19 @@ function recordCall(call: CallNode, scopes: ScopeAnalysis, values: Values): Reco
     return method === undefined ? undefined : { method, record: arg, at: inner.property };
   }
   return { method: name, record: inner, at: callee.property };
+}
+
+/** The record methods a call runs without calling them by their name: a bound one, one kept in variables, or through `Reflect.apply` (FIX-106). */
+function recordRuns(call: CallNode, scopes: ScopeAnalysis, values: Values): RecordCall[] {
+  const runs: RecordCall[] = [];
+  for (const run of methodRuns(call, { scopes, values })) {
+    const method = methodName(run.member, values);
+    if (!run.detached || method === undefined || !run.on) continue;
+    const owner = globalThrough(run.member.object, scopes);
+    const own = mayBeRecord(values.valueOf(run.member.object)) || (owner !== undefined && RECORD_PROTOTYPES.has(stripGlobal(owner)));
+    if (own) runs.push({ method, record: valueNode(run.on), at: run.at });
+  }
+  return runs;
 }
 
 /** True for `x = v`, `x ||= v`, `x &&= v` and `x ??= v` on a variable: the expression's value is x's. */
@@ -1864,7 +1882,13 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
       case "NewExpression": {
         if (parent.callee === child) return stored;
         const call = parent.type === "CallExpression" ? recordCall(parent, ctx.scopes, ctx.values) : undefined;
-        return call?.record === node ? { ...ref, site: parent, use: "call", method: call.method, at: call.at } : { ...ref, use: "handed" };
+        if (call?.record === node) return { ...ref, site: parent, use: "call", method: call.method, at: call.at };
+        // `Reflect.apply(gr.update, gr, [])`, or a method kept in a variable that may hold more than one.
+        const runs = parent.type === "CallExpression" ? recordRuns(parent, ctx.scopes, ctx.values).filter((run) => run.record === node) : [];
+        if (parent.type !== "CallExpression" || runs.length === 0) return { ...ref, use: "handed" };
+        const methods: Array<string | undefined> = runs.map((run) => run.method);
+        if (runsPartly(parent, ctx)) methods.push(undefined);
+        return { ...ref, site: parent, use: "call", methods, at: runs[0]!.at };
       }
       // `var g = gr`: an alias when g is written once (plainAlias), else another variable that may hold the record.
       case "VariableDeclarator": {
@@ -1903,11 +1927,16 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
   };
 
   const noteWrite = (node: CallNode, ctx: WalkContext): void => {
-    const call = recordCall(node, ctx.scopes, ctx.values);
-    if (!call || !UNLOADED_WRITES.has(call.method) || !isRecord(call.record, ctx)) return;
-    const binding = call.record.type === "Identifier" ? ctx.binding(call.record) : undefined;
-    if (call.record.type === "Identifier" && !binding) return;
-    writes.push({ call: node, method: call.helper ?? call.method, record: call.record, binding, at: call.at, ancestors: ctx.ancestors, fn: ctx.fn.node });
+    const own = recordCall(node, ctx.scopes, ctx.values);
+    const calls = own && UNLOADED_WRITES.has(own.method) ? [own] : recordRuns(node, ctx.scopes, ctx.values);
+    const seen = new Set<AnyNode | Binding>();
+    for (const call of calls) {
+      if (!UNLOADED_WRITES.has(call.method) || !isRecord(call.record, ctx)) continue;
+      const binding = call.record.type === "Identifier" ? ctx.binding(call.record) : undefined;
+      if ((call.record.type === "Identifier" && !binding) || seen.has(binding ?? call.record)) continue;
+      seen.add(binding ?? call.record);
+      writes.push({ call: node, method: call.helper ?? call.method, record: call.record, binding, at: call.at, ancestors: ctx.ancestors, fn: ctx.fn.node });
+    }
   };
 
   const rule: WalkRule = {
@@ -2031,6 +2060,7 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
           const p = point(ref.site, ref.fn, ref.at ?? ref.node, binding);
           // Handed to other code, or stored in a variable that is not one of the record's: it may be loaded there.
           if (ref.use === "handed" || (ref.use === "alias" && !ref.holders.every((held) => members.has(held)))) loads.push(p);
+          else if (ref.methods) for (const method of ref.methods) called(p, method);
           else if (ref.use === "member" || ref.use === "call") called(p, ref.method);
         }
       };

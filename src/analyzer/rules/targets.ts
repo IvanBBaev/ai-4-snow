@@ -117,6 +117,13 @@ export function targetsRule(sink: TargetsSink): WalkRule {
       if (entry.kind !== "method") continue;
       if (entry.dml) {
         addOps(match.tables, neverMethodOps(entry.method));
+        // A GlideQuery write run without its call (FIX-106): the fields of its own first argument, as below.
+        if (match.run && entry.class === "GlideQuery" && GLIDE_QUERY_WRITES.has(entry.method))
+          objectFields(
+            match.tables.filter((table) => table !== null),
+            match.run.args[0],
+            ctx,
+          );
         // The wrapper's helpers (`A4S.mustInsert(gr)`): the record is the argument.
         if (entry.class === "A4S") {
           const arg = node.arguments[0];
@@ -124,7 +131,7 @@ export function targetsRule(sink: TargetsSink): WalkRule {
         }
       }
       if (entry.rule === "WRITE-PROPERTY") {
-        const arg = node.arguments[0];
+        const arg = match.run ? match.run.args[0] : node.arguments[0];
         if (arg && arg.type !== "SpreadElement") {
           for (const v of ctx.values.valueOf(arg)) if (v.kind === "Str") properties.add(normalizeNeverName(v.value));
         }

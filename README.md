@@ -527,9 +527,12 @@ instance. Warnings do not stop the run; they come back in `analysis`.
   for an approval: the refused ones carry `resolve: "none"` (nothing unlocks them), not
   `"approve"`. A write method used as the tag of a template (`` gr.update`x` ``) is that write
   (FIX-070): it needs `--write --reason` as its call does, with the same table rules and the same
-  rollback warning, and `--allow EXEC-DYNAMIC-MEMBER` too. A write method run through `.call`,
-  `.apply`, `.bind` or `Reflect.apply` gets `EXEC-DYNAMIC-MEMBER` but no write finding so far (the
-  wrapper's helpers do), and a read method used as a tag no `DATA-SECRET-*` finding (SECURITY.md,
+  rollback warning, and `--allow EXEC-DYNAMIC-MEMBER` too. So is a write method run through `.call`,
+  `.apply`, `.bind` or `Reflect.apply`, also from a variable it is kept in (FIX-106): it writes the
+  record it is run on, or any table when the analyzer cannot tell which. A method of a record the
+  analyzer knows, put where it does not follow it (an array, other code), counts as that write where
+  it is taken. A read method
+  used as a tag, or run in one of these ways, gets no `DATA-SECRET-*` finding so far (SECURITY.md,
   Analyzer limits).
 - The never list ([SECURITY.md](SECURITY.md#the-never-list), B-019): a script that changes or
   deletes the instance's evidence (execution history, rollback, update, audit, history and log

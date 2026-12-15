@@ -12,8 +12,9 @@
 // receiver only in a script that names its class (FIX-063). Plain values (strings, array
 // and object literals) have no effects.
 
-import type { AnyNode, CallExpression, NewExpression } from "../../vendor/acorn/acorn.mjs";
-import { calledMember, childrenOf, isVariableName, staticPropertyName, type CallNode } from "./ast.js";
+import type { AnyNode, CallExpression, MemberExpression, NewExpression } from "../../vendor/acorn/acorn.mjs";
+import { childrenOf, isVariableName, staticPropertyName, type CallNode } from "./ast.js";
+import { argumentsFrom, memberNameOf, methodRuns, type Argument, type MethodRun } from "./invocations.js";
 import type { ScopeAnalysis } from "./scope.js";
 import type { EsLevel } from "./types.js";
 import { aliasedGlobalName, globalName, type Values } from "./values.js";
@@ -258,6 +259,11 @@ export interface EffectMatch {
   readonly receiver?: string;
   /** For a `dml` method or a global with `tableArg`: the tables written, null when not known. */
   readonly tables: readonly (string | null)[];
+  /**
+   * The method's run, for a call that runs it without calling it by its name (`gr.update.call(gr)`,
+   * a bound method, one kept in a variable) (FIX-106); absent for a call or a tag of the member.
+   */
+  readonly run?: MethodRun;
 }
 
 interface Receiver {
@@ -268,7 +274,9 @@ interface Receiver {
 /**
  * The catalogue entries a node triggers. Method entries match on a call
  * (`gr.deleteRecord()`, `gr['update']()`) and on a template with the method as its tag, which
- * calls it (`gr.update`x``, FIX-070), in parentheses and an optional chain too; global entries match on the exact reference
+ * calls it (`gr.update`x``, FIX-070), in parentheses and an optional chain too, and on a call that
+ * runs the method another way (`gr.update.call(gr)`, `Reflect.apply`, a bound or stored method:
+ * invocations.ts, FIX-106), with its `run`. Global entries match on the exact reference
  * (`eval`, `sn_ws.RESTMessageV2`, the `Packages` of `Packages.java.io.File`). Calls with a
  * non-literal member name are not resolved here (EXEC-DYNAMIC-MEMBER).
  */
@@ -298,9 +306,16 @@ function globalTables(entry: GlobalEntry, node: AnyNode, ctx: EffectContext): Ar
   return ctx.values.valueOf(arg).map((v) => (v.kind === "Str" ? v.value : null));
 }
 
+const PROTOTYPE = ".prototype";
+
 function receiversOf(object: AnyNode, ctx: EffectContext): Receiver[] {
   const name = globalName(object, ctx.scopes) ?? aliasedGlobalName(object, ctx.scopes);
-  if (name !== undefined) return [{ name: stripGlobal(name), table: null }];
+  if (name !== undefined) {
+    // `GlideRecord.prototype.update` is GlideRecord's method.
+    const bare = stripGlobal(name);
+    const owner = bare.endsWith(PROTOTYPE) ? bare.slice(0, -PROTOTYPE.length) : undefined;
+    return [{ name: owner !== undefined && knownClass(owner) ? owner : bare, table: null }];
+  }
   const receivers: Receiver[] = [];
   for (const value of ctx.values.valueOf(object)) {
     switch (value.kind) {
@@ -341,8 +356,34 @@ function receiversOf(object: AnyNode, ctx: EffectContext): Receiver[] {
 const A4S_WRITE_HELPERS: Readonly<Record<string, string>> = { mustInsert: "insert", mustUpdate: "update" };
 
 function methodEffects(node: CallNode, ctx: EffectContext): EffectMatch[] {
-  const callee = calledMember(node);
-  if (!callee) return [];
+  return methodRuns(node, ctx).flatMap((run) => (run.detached ? detachedEffects(run, ctx) : calledEffects(node, run.member, ctx)));
+}
+
+/**
+ * The effects of a method that runs on `run.on` without a call of the member itself. The method is
+ * the one of the member's object, so that object gives the class; the records written are the ones
+ * of `run.on`. When the analyzer does not know their table, they may be any, the object's own too.
+ * The wrapper's write helpers stay with the write rule, which counts them where they are taken (B-227).
+ */
+function detachedEffects(run: MethodRun, ctx: EffectContext): EffectMatch[] {
+  const method = memberNameOf(run.member, ctx.values);
+  if (method === undefined) return [];
+  const own = receiversOf(run.member.object, ctx);
+  const on = run.on ? ctx.values.valueOf(run.on) : [];
+  const tables = new Set<string | null>();
+  for (const value of on) if ((value.kind === "GR" || value.kind === "GQ") && value.table !== null) tables.add(value.table);
+  if (on.length === 0 || !on.every((value) => (value.kind === "GR" || value.kind === "GQ") && value.table !== null)) {
+    tables.add(null);
+    for (const receiver of own) tables.add(receiver.table);
+  }
+  const names = new Set(own.map((receiver) => receiver.name));
+  const receivers = [...names].flatMap((name) => [...tables].map((table): Receiver => ({ ...(name === undefined ? {} : { name }), table })));
+  return effectsOn(receivers, method, run.args, ctx)
+    .filter((match) => !(match.entry.kind === "method" && match.entry.class === "A4S"))
+    .map((match) => ({ ...match, run }));
+}
+
+function calledEffects(node: CallNode, callee: MemberExpression, ctx: EffectContext): EffectMatch[] {
   // A tag's first argument is the list of the template's strings: no record and no boolean, so a
   // helper writes in an unknown table and every argument condition holds (fail closed).
   if (node.type === "TaggedTemplateExpression") return memberEffects(callee, undefined, ctx);
@@ -369,12 +410,13 @@ export function memberEffects(
   call: CallExpression | NewExpression | undefined,
   ctx: EffectContext,
 ): EffectMatch[] {
-  const method = staticPropertyName(callee) ?? (callee.computed ? ctx.values.stringOf(callee.property) : undefined);
+  const method = memberNameOf(callee, ctx.values);
   if (method === undefined) return [];
-  return effectsOn(receiversOf(callee.object, ctx), method, call, ctx);
+  return effectsOn(receiversOf(callee.object, ctx), method, call && argumentsFrom(call.arguments, 0), ctx);
 }
 
-function effectsOn(receivers: readonly Receiver[], method: string, call: CallExpression | NewExpression | undefined, ctx: EffectContext): EffectMatch[] {
+/** The entries `method` triggers on each receiver. An argument that `args` does not hold may be anything: its condition holds (fail closed). */
+function effectsOn(receivers: readonly Receiver[], method: string, args: readonly Argument[] | undefined, ctx: EffectContext): EffectMatch[] {
   const matches = new Map<string, { entry: MethodEntry; via: "class" | "bare"; receiver?: string; tables: Array<string | null> }>();
   for (const receiver of receivers) {
     let entries = receiver.name ? lookupMethod(receiver.name, method) : [];
@@ -384,7 +426,7 @@ function effectsOn(receivers: readonly Receiver[], method: string, call: CallExp
       via = "bare";
     }
     for (const entry of entries) {
-      if (entry.when && call && !conditionHolds(entry.when, call, ctx)) continue;
+      if (entry.when && args && !conditionHolds(entry.when, args, ctx)) continue;
       const key = `${entry.id}|${via}|${receiver.name ?? ""}`;
       const match = matches.get(key) ?? { entry, via, ...(receiver.name ? { receiver: receiver.name } : {}), tables: [] };
       if (entry.dml && !match.tables.includes(receiver.table)) match.tables.push(receiver.table);
@@ -463,9 +505,9 @@ function knownRuns(root: AnyNode, values: Values): string[] {
   return runs;
 }
 
-function conditionHolds(condition: ArgCondition, node: CallExpression | NewExpression, ctx: EffectContext): boolean {
-  const arg = node.arguments[condition.arg];
-  if (!arg || arg.type === "SpreadElement") return true;
+function conditionHolds(condition: ArgCondition, args: readonly Argument[], ctx: EffectContext): boolean {
+  const arg = args[condition.arg];
+  if (!arg) return true;
   if (condition.equals !== undefined) {
     return !(arg.type === "Literal" && typeof arg.value === "boolean" && arg.value !== condition.equals);
   }

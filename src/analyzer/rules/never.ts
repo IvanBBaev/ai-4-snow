@@ -38,8 +38,9 @@
 
 import type { AnyNode, CallExpression, MemberExpression, NewExpression, ObjectPattern, TaggedTemplateExpression } from "../../../vendor/acorn/acorn.mjs";
 import { CATALOGUE, effectsAt, knownClass, matchesPattern, memberEffects, serverGlobal, stripGlobal, type EffectMatch } from "../api.js";
-import { childrenOf, isFunction, staticPropertyName, valueFlow } from "../ast.js";
+import { childrenOf, isFunction, staticPropertyName, type CallNode } from "../ast.js";
 import { parseEncodedQuery } from "../encoded-query.js";
+import { takenFlow } from "../invocations.js";
 import { POLICY_PROPERTY_RULE, type PolicyFinding, type RuleDef } from "../policy/prerun.js";
 import type { ScopeAnalysis } from "../scope.js";
 import type { Confidence, Position } from "../types.js";
@@ -787,9 +788,30 @@ export function neverRule(): WalkRule {
     if (arg) tableArgs.push(arg.type === "SpreadElement" ? arg.argument : arg);
   };
 
+  /**
+   * A write method a call runs on a record other than the method's own (`gr.deleteRecord.call(other)`,
+   * a bound or stored one, `Reflect.apply`) writes that record's table (FIX-106).
+   */
+  const detachedRuns = (node: CallNode, ctx: WalkContext): void => {
+    const matches = effectsAt(node, ctx).filter((match) => match.run !== undefined);
+    for (const run of new Set(matches.map((match) => match.run!))) {
+      const name = memberName(run.member, ctx);
+      if (name === undefined || !isWriteMethodName(name)) continue;
+      const site = { position: positionOf(run.at), what: `${sourceName(run.member) || name} (run without calling it by its name)` };
+      writeMatches(
+        ctx,
+        matches.filter((match) => match.run === run),
+        site,
+        { node: run.args[0] },
+        [run.args[0]],
+      );
+    }
+  };
+
   const visitCall = (node: CallExpression, ctx: WalkContext): void => {
     if (node.arguments.length > 0) calls.push(node);
     noteArgumentPositions(node, ctx);
+    detachedRuns(node, ctx);
     if (isTableHelper(node, ctx)) noteTableArgument(node.arguments[0]);
     const callee = unwrap(node.callee);
     const first: FirstName = { node: node.arguments[0] };
@@ -823,6 +845,7 @@ export function neverRule(): WalkRule {
 
   /** `gr.deleteMultiple```: a tag is called with the template's parts, so it counts as a call of the method. */
   const visitTagged = (node: TaggedTemplateExpression, ctx: WalkContext): void => {
+    detachedRuns(node, ctx);
     const tag = unwrap(node.tag);
     const first: FirstName = { text: templateText(node) };
     if (tag.type === "Identifier") {
@@ -869,7 +892,9 @@ export function neverRule(): WalkRule {
     if ((parent?.type === "CallExpression" || parent?.type === "NewExpression") && parent.callee === node) return;
     if (parent?.type === "TaggedTemplateExpression" && parent.tag === node) return;
     const name = memberName(node, ctx);
-    if (name === undefined || !isWriteMethodName(name) || valueFlow(node, ctx.ancestors) === undefined) return;
+    if (name === undefined || !isWriteMethodName(name)) return;
+    const flow = takenFlow(node, ctx);
+    if (flow === undefined) return;
     const site = { position: positionOf(node.property), what: `${sourceName(node) || name} (taken without a call)` };
     // `.call(this, a, b)` and `.apply(this, [a, b])`: the call's own arguments.
     const call = ctx.ancestors[ctx.ancestors.length - 2];
@@ -879,7 +904,8 @@ export function neverRule(): WalkRule {
       if (via !== "apply") args.push(...call.arguments.slice(1));
       else if (call.arguments[1]?.type === "ArrayExpression") args.push(...call.arguments[1].elements);
     }
-    writeMatches(ctx, memberEffects(node, undefined, ctx), site, { node: args[0] }, [args[0]]);
+    const matches = memberEffects(node, undefined, ctx).filter((match) => flow !== "escaped" || match.via === "class");
+    writeMatches(ctx, matches, site, { node: args[0] }, [args[0]]);
   };
 
   /** `var { deleteMultiple: d } = gr;`: a write method of the record, taken by destructuring. */

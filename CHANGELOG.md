@@ -21,6 +21,17 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `LIKE` or `sys_id` filter, no name on an insert, a record handed to other code). A literal name,
   or a name with a literal start of your own (`'x_acme.' + key`), keeps its verdict, as do reads.
   In a script that does not parse, only a whole literal name does (FIX-048).
+- A user preference write that the script does not tie to literal, unlisted names on its record's
+  own path is refused whatever the flags (exit 3, nothing sent), as `WRITE-UPDATESET-SWITCH`; before,
+  a literal name on any preference record of the script was enough. Refused now: in a script that
+  names `sys_user_preference`, a write of a table the analyzer cannot resolve, unless that record has
+  such a name of its own; a record whose name filter runs in one branch only or after the query, one
+  a helper reloads by another field, one returned by a function or kept in an object, and one whose
+  `name` element goes to code the analyzer does not see (a replacer of `JSON.stringify` too); a GlideQuery update that gives a name to
+  rows another filter selects. A method chosen at run time with a name the analyzer cannot resolve
+  (`u[m](n, v)`) is refused the same way in a script that names a GlideUser or its preferences, and on
+  a value that other code hands the script; before, one that a loop over the object gives
+  (`for (k in u) u[k](n, v)`) or that is one of two names was sent. A helper of the script that writes a record with a literal, unlisted name passes now (FIX-111).
 - A write on a table the analyzer cannot resolve to a literal name is the new tier-X finding
   `WRITE-UNRESOLVED-TABLE`, beside the write's own: a `deleteRecord()` loop on
   `new GlideRecord(A4S.params.table)`, a name from a parameter, a property or a `join`, a record a

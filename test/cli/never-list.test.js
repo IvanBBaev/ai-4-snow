@@ -509,6 +509,12 @@ const SWITCH_FORMS = [
   // Review round 1: a name filter widened by an OR on another field; a method chosen at run time.
   "var p = new GlideRecord('sys_user_preference');\np.addQuery('name', 'x_acme.rows').addOrCondition('user', 'abc');\np.query();\nwhile (p.next()) {\n  p.value = 'abc';\n  p.update();\n}\nreturn 1;",
   "gs.getUser()[gs.getProperty('x_acme.method')]('sys_update_set', 'abc');\nreturn 1;",
+  // FIX-111: a record the script does not tie to literal, unlisted names on its own path, and a method chosen at run time.
+  "var a = new GlideRecord('sys_user_preference');\na.addQuery('name', 'x_acme.rows');\na.query();\nvar b = new GlideRecord(gs.getProperty('x_acme.table'));\nif (b.get('abc')) {\n  b.value = '1';\n  b.update();\n}\nreturn 1;",
+  "var p = new GlideRecord('sys_user_preference');\nif (gs.hasRole('x_acme.user')) p.addQuery('name', 'x_acme.rows');\nelse p.addQuery('user', 'abc');\np.query();\nif (p.next()) {\n  p.value = '1';\n  p.update();\n}\nreturn 1;",
+  "function load(r) {\n  r.get('abc');\n}\nvar p = new GlideRecord('sys_user_preference');\np.addQuery('name', 'x_acme.rows');\np.query();\nload(p);\np.value = '1';\np.update();\nreturn 1;",
+  "var p = new GlideRecord('sys_user_preference');\np.initialize();\np.name = 'x_acme.rows';\nx_acme_tools.Names.rename(p.name);\np.insert();\nreturn 1;",
+  "var u = x_acme_tools.Users.current();\nu[gs.getProperty('x_acme.method')](gs.getProperty('x_acme.name'), '1');\nreturn 1;",
 ];
 
 /** Each lifecycle form: a state update of sys_update_set, an insert into sys_update_xml, the remote and preview tables, the API, unknown classes. */

@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url";
 import { createRuntime } from "../eval/fake-glide/index.mjs";
 import { createSource, parseSource } from "../build/analyzer/index.js";
 import { neverRule } from "../build/analyzer/rules/never.js";
+import { MAX_FOLLOWED, preferenceRows } from "../build/analyzer/rules/property-rows.js";
+import { analyzeScopes } from "../build/analyzer/scope.js";
 import { judgeScript } from "../build/analyzer/verdict.js";
 import { walk } from "../build/analyzer/walk.js";
 import { newNonce, parseOutput, wrapScript } from "../build/protocol.js";
@@ -1837,6 +1839,60 @@ test("the never rule stays linear on a variable written and read thousands of ti
       `var p = new GlideRecord('sys_user_preference');\np.initialize();\np.name = 'x_kg.rows';\n${lines(n, (i) => `function f${n - i}(r) { f${n - i + 1}(r); }`)}\nfunction f${n + 1}(r) { kgfixLib.rename(r); }\nf1(p);\np.insert();`,
       { "WRITE-UPDATESET-SWITCH": 1 },
     ],
+    [
+      // FIX-111: a record's uses, its aliases and the functions it is given to, each read once.
+      "a preference record used, aliased and given to a helper thousands of times",
+      `var p = new GlideRecord('sys_user_preference');\nfunction fill(r) {\n  r.value = '1';\n}\nfunction save(r) {\n  r.update();\n}\np.addQuery('name', 'x_kg.rows');\np.query();\n${lines(n, (i) => `var a${i} = p;\na${i}.value = '1';\nfill(a${i});\nsave(p);\ngs.info(p.name);`)}`,
+      {},
+    ],
+    [
+      "a preference record given to functions that each call the next two",
+      `var p = new GlideRecord('sys_user_preference');\np.addQuery('name', 'x_kg.rows');\np.query();\n${lines(40, (i) => `function a${i}(r) {\n  ${i === 39 ? "r.name = 'x_kg.a'" : `a${i + 1}(r);\n  b${i + 1}(r)`};\n}\nfunction b${i}(r) {\n  ${i === 39 ? "r.name = 'x_kg.b'" : `a${i + 1}(r);\n  b${i + 1}(r)`};\n}`)}\n${lines(n, () => "a0(p);")}\np.update();`,
+      {},
+    ],
+    [
+      "a name of its own read in each of thousands of functions that call each other",
+      `${lines(n, (i) => `function f${i}() {\n  ${i === 0 ? "" : `f${i - 1}();`}\n  var p = new GlideRecord('sys_user_preference');\n  if (p.get('name', N${i})) p.update();\n}\nvar N${i} = 'x_kg.rows';`)}\nf${n - 1}();`,
+      {},
+    ],
+    [
+      "thousands of functions, each with a name that a function in it reads",
+      lines(
+        n,
+        (i) =>
+          `function f${i}() {\n  var NAME = 'x_kg.rows';\n  function g() {\n    var p = new GlideRecord('sys_user_preference');\n    if (p.get('name', NAME)) p.update();\n  }\n  g();\n}\nf${i}();`,
+      ),
+      {},
+    ],
+    [
+      "thousands of records, each with a name filter in both branches of an if",
+      lines(
+        n,
+        (i) =>
+          `var p${i} = new GlideRecord('sys_user_preference');\nif (A4S.params.a) p${i}.addQuery('name', 'x_kg.rows');\nelse p${i}.addQuery('name', 'x_kg.cols');\np${i}.query();\np${i}.next();\np${i}.update();`,
+      ),
+      {},
+    ],
+    [
+      "names read in functions that each call the next",
+      `var NAME = 'x_kg.rows';\n${lines(n, (i) => `function f${i}() {\n  ${i === 0 ? "" : `f${i - 1}();`}\n  var p = new GlideRecord('sys_user_preference');\n  if (p.get('name', NAME)) p.update();\n}`)}\nf${n - 1}();`,
+      {},
+    ],
+    [
+      "a name filter in thousands of nested and chained ifs",
+      `var p = new GlideRecord('sys_user_preference');\n${lines(n, () => "if (A4S.params.a) p.addQuery('name', 'x_kg.rows');\nelse p.addQuery('name', 'x_kg.cols');\np.query();\np.next();\np.value = '1';\np.update();")}`,
+      {},
+    ],
+    [
+      "thousands of methods chosen at run time, of values the script's functions pass on",
+      `var u0 = kgfixUser();\n${lines(n, (i) => `function g${i}(v) {\n  return v;\n}\nvar u${i + 1} = g${i}(u${i});\nu${i + 1}[kgfixM](kgfixN, '1');`)}`,
+      { "WRITE-UPDATESET-SWITCH": n },
+    ],
+    [
+      "one name with thousands of functions, called thousands of times",
+      `var f;\nvar v = kgfixUser();\n${lines(n, () => "f = function (x) {\n  return x;\n};\nv = f(v);")}\nv[kgfixM](kgfixN, '1');`,
+      { "WRITE-UPDATESET-SWITCH": 1 },
+    ],
   ];
   for (const [name, script, expected] of cases) {
     const source = createSource(script);
@@ -1850,6 +1906,183 @@ test("the never rule stays linear on a variable written and read thousands of ti
     assert.deepEqual(counts, expected, name);
     assert.ok(ms < budgetMs(1500), `${name}: ${Math.round(ms)} ms`);
   }
+});
+
+// FIX-111: what a preference write needs to be tied to literal, unlisted names on its record's own path.
+const PREFERENCE = "var p = new GlideRecord('sys_user_preference');\n";
+const NAMED = `${PREFERENCE}p.addQuery('name', 'x_acme.rows');\np.query();\n`;
+const WRITTEN = "p.value = '1';\np.update();\n";
+
+/** Ordinary scripts that save a preference with a literal, unlisted name. */
+const TIED_PREFERENCES = {
+  "an insert or an update of one user's preference": `${PREFERENCE}p.addQuery('name', 'x_acme.rows');\np.addQuery('user', gs.getUserID());\np.setLimit(1);\np.query();\nif (p.next()) {\n${WRITTEN}} else {\n  p.initialize();\n  p.user = gs.getUserID();\n  p.name = 'x_acme.rows';\n  p.value = '1';\n  p.insert();\n}`,
+  "the same through A4S.mustUpdate": `${NAMED}if (p.next()) {\n  p.value = '1';\n  A4S.mustUpdate(p);\n}`,
+  "a name in both branches of an if": `${PREFERENCE}if (A4S.params.a) {\n  p.addQuery('name', 'x_acme.rows');\n} else {\n  p.addQuery('name', 'x_acme.cols');\n}\np.query();\nwhile (p.next()) {\n${WRITTEN}}`,
+  "a name in both bare branches of an if": `${PREFERENCE}if (A4S.params.a) p.addQuery('name', 'x_acme.rows');\nelse if (A4S.params.b) p.addQuery('name', 'x_acme.cols');\nelse p.addQuery('name', 'x_acme.size');\np.query();\nwhile (p.next()) {\n${WRITTEN}}`,
+  "a name kept in a variable, beside another table's write": `var name = 'x_acme.rows';\n${PREFERENCE}p.addQuery('name', name);\np.query();\nif (p.next()) {\n${WRITTEN}}\nvar t = new GlideRecord('x_acme_t');\nif (t.get('abc')) {\n  t.state = '1';\n  t.update();\n}`,
+  "a name given in both branches of an if": `var name;\nif (A4S.params.a) {\n  name = 'x_acme.rows';\n} else if (A4S.params.b) name = 'x_acme.cols';\nelse name = 'x_acme.size';\n${PREFERENCE}p.addQuery('name', name);\np.query();\nif (p.next()) {\n${WRITTEN}}`,
+  "a name given below the function that reads it": `function main() {\n${PREFERENCE}p.addQuery('name', NAME);\np.query();\nif (p.next()) {\n${WRITTEN}}\n}\nvar NAME = 'x_acme.rows';\nmain();`,
+  "a record per user, made in a loop":
+    "var users = ['a', 'b'];\nfor (var i = 0; i < users.length; i++) {\n  var p = new GlideRecord('sys_user_preference');\n  p.addQuery('name', 'x_acme.rows');\n  p.addQuery('user', users[i]);\n  p.query();\n  if (!p.next()) {\n    p.initialize();\n    p.user = users[i];\n    p.name = 'x_acme.rows';\n    p.insert();\n  }\n}",
+  "a record in a function of the script": `function save(v) {\n${NAMED}if (p.next()) {\n  p.value = v;\n  p.update();\n}\n}\nsave('1');\nsave('2');`,
+  "a variable that starts empty": `var p = null;\np = new GlideRecord('sys_user_preference');\nif (p.get('name', 'x_acme.rows')) {\n${WRITTEN}}`,
+  "the name logged and returned": `${NAMED}if (p.next()) {\n${WRITTEN}gs.info('saved ' + p.name);\ngs.info(p.name);\nreturn { name: p.name, text: String(p.name) };\n}`,
+  "the names in a list the script returns": `${NAMED}var out = [];\nwhile (p.next()) {\n${WRITTEN}out.push({ name: p.name, value: p.value });\n}\nreturn { rows: out, count: out.length };`,
+  "the names in a list made a text": `${NAMED}var out = [];\nwhile (p.next()) {\n${WRITTEN}out.push(p.name);\n}\ngs.info(out.join(', '));\nreturn JSON.stringify(out);`,
+  // AC2: a helper that writes a record named by a literal, unlisted name.
+  "a helper that updates the record": `${NAMED}function save(r) {\n  r.value = '1';\n  r.update();\n}\nif (p.next()) save(p);`,
+  "a helper that updates this record and another table's": `${NAMED}function save(r, v) {\n  r.setValue('value', v);\n  r.update();\n}\nvar t = new GlideRecord('x_acme_t');\nif (t.get('abc')) save(t, '1');\nif (p.next()) save(p, '2');`,
+  "a helper that inserts the record": `${PREFERENCE}p.initialize();\np.name = 'x_acme.rows';\nvar add = function (r) {\n  r.value = '1';\n  return r.insert();\n};\nreturn add(p);`,
+  "a helper that runs the query": `${PREFERENCE}p.addQuery('name', 'x_acme.rows');\nfunction first(r) {\n  r.addQuery('name', 'x_acme.rows');\n  r.query();\n  return r.next();\n}\nif (first(p)) {\n${WRITTEN}}`,
+  "a helper that calls another": `${NAMED}function save(r) {\n  r.update();\n}\nfunction fill(r) {\n  r.value = '1';\n  save(r);\n}\nif (p.next()) fill(p);`,
+  "a GlideQuery insert and an insertOrUpdate by name":
+    "new GlideQuery('sys_user_preference').insert({ name: 'x_acme.rows', value: '1' });\nnew GlideQuery('sys_user_preference').insertOrUpdate({ name: 'x_acme.cols', value: '1' });",
+  "a query of a run-time table narrowed to a literal name":
+    "new GlideQuery(A4S.params.t).where('name', 'x_acme.rows').updateMultiple({ value: '1' });\nvar other = 'sys_user_preference';",
+  "a record used again for another name": `${NAMED}if (p.next()) {\n${WRITTEN}}\np.initialize();\np.addQuery('name', 'x_acme.cols');\np.query();\nif (p.next()) {\n${WRITTEN}}`,
+  "a name in both branches of an if inside a labelled block": `${PREFERENCE}a: {\n  if (A4S.params.a) {\n    p.addQuery('name', 'x_acme.rows');\n  } else {\n    p.addQuery('name', 'x_acme.cols');\n  }\n  p.query();\n  if (p.next()) {\n${WRITTEN}}\n}`,
+  "a name above the function that reads it, run as a callback and by itself": `var NAME = 'x_acme.rows';\nfunction save(n) {\n  if (n > 1) save(n - 1);\n${PREFERENCE}p.addQuery('name', NAME);\np.query();\nif (p.next()) {\n${WRITTEN}}\n}\n[1, 2].forEach(save);\nsave(3);`,
+  "the sys_id returned by a function, logged by other code and used as a key": `${NAMED}var seen = {};\nvar ids = [];\nfunction save() {\n  ${WRITTEN}seen[p.sys_id] = true;\n  ids.push(p.sys_id);\n  new x_acme.Audit().log(p.sys_id);\n  return p.sys_id;\n}\nif (p.next()) return save();`,
+  "the name returned by the script's own function": `function main() {\n${NAMED}var out = [];\nwhile (p.next()) {\n${WRITTEN}out.push({ name: p.name });\n}\nreturn out;\n}\nvar rows = main();\nfor (var i = 0; i < rows.length; i++) gs.info(rows[i].name);\nreturn JSON.stringify(rows, null, 2);`,
+  "the name returned by an immediate function": `return (function () {\n${NAMED}if (p.next()) {\n${WRITTEN}}\nreturn { name: p.name };\n})();`,
+  "the name as a key and in a variable with a start value": `${NAMED}var last = '';\nvar n = {};\nwhile (p.next()) {\n  last = p.name;\n  n[p.name] = (n[p.name] || 0) + 1;\n${WRITTEN}}\ngs.info(last);`,
+  "the names in a list beside a count, in an object": `${NAMED}var r = { names: [], count: 0 };\nvar s = {};\ns.names = [];\nwhile (p.next()) {\n${WRITTEN}r.names.push(p.name);\nr.count++;\ns.names.push({ name: p.name });\n}\nfor (var i = 0; i < s.names.length; i++) gs.info(i);\nreturn r;`,
+  "the names in a list returned under its own name": `${NAMED}var r = { names: [], errors: [] };\nwhile (p.next()) {\n${WRITTEN}r.names.push(p.name);\n}\ngs.info(JSON.stringify({ names: r.names }));\nreturn { ok: r.errors.length === 0, names: r.names };`,
+  "the sys_id logged by other code, beside a change of another field": `${NAMED}if (p.next()) {\n  p.value.setValue('1');\n  p.update();\n  x_acme.Log.add(p.sys_id);\n}`,
+  "the names in a sorted copy of a list": `function main() {\n${NAMED}var l = [];\nwhile (p.next()) {\n${WRITTEN}l.push({ name: p.name });\n}\nfor (var i = 0; i < l.length; i++) {\n  var row = l[i];\n  gs.info(row.name);\n}\nreturn l.slice(0, 5).reverse();\n}\nreturn main();`,
+  "the names in a list of an object, sorted and walked": `${NAMED}var o = { rows: [] };\nvar l = [];\nwhile (p.next()) {\n${WRITTEN}o.rows.push({ name: p.name });\nl.push(p.name);\n}\nl.sort();\nfor (var x of l) gs.info(x);\nl.forEach(function (y) {\n  gs.info(y);\n});\ngs.info(JSON.stringify(o));`,
+};
+
+/** Writes the analyzer does not tie to such names. */
+const UNTIED_PREFERENCES = {
+  "a record of a run-time table in a helper": `${NAMED}function open(t) {\n  var r = new GlideRecord(t);\n  r.get('abc');\n  r.update();\n}\nopen(A4S.params.t);`,
+  "a record other code returns": `${NAMED}var r = kgfixLib.open();\nr.update();`,
+  "a helper that one of its calls gives a record loaded by sys_id": `${NAMED}p.next();\nvar o = new GlideRecord('sys_user_preference');\no.get('abc');\nfunction save(r) {\n  r.update();\n}\nsave(p);\nsave(o);`,
+  "a helper that is also handed to other code": `${NAMED}p.next();\nfunction save(r) {\n  r.update();\n}\nsave(p);\nkgfixLib.each(save);`,
+  "a helper with the record in its arguments": `${NAMED}p.next();\nfunction load() {\n  arguments[0].get('abc');\n}\nload(p);\n${WRITTEN}`,
+  "a filter added after the query": `${PREFERENCE}p.addQuery('user', 'abc');\np.query();\np.next();\np.addQuery('name', 'x_acme.rows');\n${WRITTEN}`,
+  "a filter in a try that may fail before it": `${PREFERENCE}try {\n  kgfixCheck();\n  p.addQuery('name', 'x_acme.rows');\n} catch (e) {}\np.query();\np.next();\n${WRITTEN}`,
+  "a name given in one branch of an if": `var name;\nif (A4S.params.a) name = 'x_acme.rows';\n${PREFERENCE}p.addQuery('name', name);\np.query();\np.next();\n${WRITTEN}`,
+  "a function called before the name it reads has its value": `function main() {\n${PREFERENCE}p.addQuery('name', NAME);\np.query();\np.next();\n${WRITTEN}}\nmain();\nvar NAME = 'x_acme.rows';\nmain();`,
+  "a function declared below its call, before the name it reads": `main();\nvar NAME = 'x_acme.rows';\nfunction main() {\n${PREFERENCE}p.addQuery('name', NAME);\np.query();\np.next();\n${WRITTEN}}`,
+  "the same through another function": `go();\nvar NAME = 'x_acme.rows';\nfunction go() {\n  main();\n}\nfunction main() {\n${PREFERENCE}p.addQuery('name', NAME);\np.query();\np.next();\n${WRITTEN}}`,
+  "a name given in both branches of a labelled if that one leaves early": `var name;\na: if (A4S.params.a) {\n  if (A4S.params.b) break a;\n  name = 'x_acme.rows';\n} else name = 'x_acme.cols';\n${PREFERENCE}p.addQuery('name', name);\np.query();\np.next();\n${WRITTEN}`,
+  "a list taken from a variable that other code gets": `${NAMED}p.next();\nvar r = { rows: [] };\nvar o = { rows: [] };\nkgfixLib.fill(r);\no.rows = r.rows;\no.rows.push(p.name);\n${WRITTEN}`,
+  "a list taken from a list of other code": `${NAMED}p.next();\nvar g = [kgfixLib.list()];\nif (!g[0]) g[0] = [];\ng[0].push(p.name);\n${WRITTEN}`,
+  "a sys_id the script itself changes in a list": `${NAMED}p.next();\n[p.sys_id].forEach(function (id) {\n  id.setValue(A4S.params.id);\n});\n${WRITTEN}`,
+  "a sys_id the script itself changes in an object": `${NAMED}p.next();\nvar o = { id: p.sys_id };\no.id.setValue(A4S.params.id);\n${WRITTEN}`,
+  "a sys_id the script itself changes": `${NAMED}p.next();\nvar id = p.sys_id;\nid.setValue(A4S.params.id);\n${WRITTEN}`,
+  "a name given to rows another filter selects": `${PREFERENCE}p.addQuery('user', 'abc');\np.query();\np.next();\np.name = 'x_acme.rows';\np.update();`,
+  "a list's push replaced by other code": `${NAMED}p.next();\nvar l = [];\nl.push = kgfixLib.rename;\nl.push(p.name);\n${WRITTEN}`,
+  "gs.info replaced by other code": `${NAMED}p.next();\ngs.info = kgfixLib.rename;\ngs.info(p.name);\n${WRITTEN}`,
+  "a GlideQuery that renames what another filter selects":
+    "new GlideQuery('sys_user_preference').where('user', 'abc').updateMultiple({ name: 'x_acme.rows' });",
+  "a GlideQuery that names a row by its sys_id": "new GlideQuery('sys_user_preference').insertOrUpdate({ sys_id: kgfixId, name: 'x_acme.rows' });",
+  "a GlideQuery filtered in one branch":
+    "var q = new GlideQuery('sys_user_preference');\nif (A4S.params.a) {\n  q = q.where('name', 'x_acme.rows');\n} else {\n  q = q.where('user', 'abc');\n}\nq.updateMultiple({ value: '1' });",
+};
+
+/** Calls of a method chosen at run time that are no preference write. */
+const OTHER_CHOSEN_CALLS = {
+  "a function of the script's own table":
+    "gs.getUser().getID();\nvar h = {\n  a: function (x) {\n    return x;\n  },\n};\nreturn h[A4S.params.k](A4S.params.v);",
+  "a method of the platform's own object": "gs.getUser().getID();\nreturn gs[A4S.params.level](A4S.params.text);",
+  "a record's method": "gs.getUser().getID();\nvar gr = new GlideRecord('incident');\nif (gr.get('abc')) return gr[A4S.params.m](A4S.params.f);",
+  "a method whose name cannot be a preference's": "var o = kgfixObject();\nreturn o['get' + A4S.params.m](A4S.params.n);",
+  "a method with a literal, unlisted name": "var o = kgfixObject();\nreturn o[A4S.params.m]('x_acme.rows', '1');",
+  "a method with a number": "var o = kgfixObject();\nreturn o[A4S.params.m](5);",
+  "a method without an argument": "var o = kgfixObject();\nreturn o[A4S.params.m]();",
+  "an element of a list other code gives, read": "var rows = kgfixRows();\nvar row = rows[A4S.params.i];\nreturn row.x;",
+  "a method of an object the script made of other code's class": "var t = new x_acme_tools.KgfixText();\nreturn t[A4S.params.m](A4S.params.v);",
+  "a copy of an object's own members":
+    "gs.getUser().getID();\nvar o = kgfixRow();\nvar r = {};\nfor (var k in o) {\n  if (Object.prototype.hasOwnProperty.call(o, k)) r[k] = o[k];\n}\nreturn r;",
+  "the first of an object's own members":
+    "function first(o) {\n  for (var k in o) {\n    if (Object.prototype.hasOwnProperty.call(o, k)) return o[k];\n  }\n  return null;\n}\nreturn first(x_acme.Util.row());",
+  "a method of a parsed text": "var o = JSON.parse(A4S.params.text);\nreturn o[A4S.params.m](A4S.params.v);",
+};
+
+test("a preference write tied to literal, unlisted names on its record's own path keeps its verdict (FIX-111)", () => {
+  for (const [name, script] of Object.entries({ ...TIED_PREFERENCES, ...OTHER_CHOSEN_CALLS })) {
+    const verdict = judge(script);
+    assert.deepEqual(
+      neverOf(verdict).map((f) => f.message),
+      [],
+      name,
+    );
+    assert.ok(!verdict.findings.some((f) => /PARSE|ANALYZER-INTERNAL/.test(f.rule)), name);
+  }
+});
+
+test("a preference write the analyzer cannot tie to such names is refused under every flag, on a protected profile too (FIX-111)", () => {
+  const row = { rule: "WRITE-UPDATESET-SWITCH" };
+  for (const script of Object.values(UNTIED_PREFERENCES)) {
+    for (const context of [{ protected: false }, { protected: true }]) {
+      const others = [...new Set(judge(script).findings.map((f) => f.rule))].filter((rule) => rule !== row.rule);
+      for (const flags of [{}, { write: true, reason: "approved", force: true, allowProtected: context.protected, allow: others }]) {
+        assertRefused(row, judge(script, flags, context), script);
+      }
+    }
+  }
+});
+
+test("one name with thousands of functions, each call given a preference record or its name, is read once for each function (FIX-111)", () => {
+  // The rows alone: other parts of the never rule read each function at each call.
+  for (const [given, body] of [
+    ["p", "r.value = '1';"],
+    ["p.name", "gs.info(r);"],
+  ]) {
+    const script = `${NAMED}var f;\n${`f = function (r) {\n  ${body}\n};\nf(${given});\n`.repeat(8000)}p.update();`;
+    const { ok, program } = parseSource(createSource(script), { es: "es2021" });
+    assert.ok(ok);
+    const scopes = analyzeScopes(program);
+    const { callee } = program.body[program.body.length - 1].expression;
+    const started = performance.now();
+    assert.equal(preferenceRows(program, scopes).isNamed(callee.object), true, given);
+    const ms = performance.now() - started;
+    assert.ok(ms < budgetMs(1500), `${given}: ${Math.round(ms)} ms`);
+  }
+});
+
+test("a record is followed through a bounded number of aliases and functions; past it the write is refused (FIX-111)", () => {
+  const lines = (count, line) => Array.from({ length: count }, (_, i) => line(i)).join("\n");
+  const chain = (n) =>
+    `${NAMED}p.next();\n${lines(n, (i) => `function f${i}(r) {\n  ${i === n - 1 ? "r.value = '1'" : `f${i + 1}(r)`};\n}`)}\nf0(p);\np.update();`;
+  const aliases = (n) => `${NAMED}p.next();\nvar a0 = p;\n${lines(n - 1, (i) => `var a${i + 1} = a${i};`)}\na${n - 1}.update();`;
+  const refused = (script) => neverOf(judge(script)).length > 0;
+  for (const make of [chain, aliases]) {
+    assert.deepEqual([refused(make(MAX_FOLLOWED - 2)), refused(make(MAX_FOLLOWED + 1))], [false, true], make(3));
+  }
+  // A function that gives the record to itself is not followed.
+  assert.ok(refused(`${NAMED}p.next();\nfunction again(r, n) {\n  if (n) again(r, n - 1);\n}\nagain(p, 3);\np.update();`));
+});
+
+test("only the text scan judges the script: a method chosen at run time counts as a preference write of its first argument (FIX-111)", () => {
+  const row = { rule: "WRITE-UPDATESET-SWITCH" };
+  for (const script of [
+    "var u = kgfixUser();\nu[kgfixM](kgfixName, '1');",
+    "var u = kgfixUser();\nu[kgfixM].call(u, kgfixName, '1');",
+    "var u = kgfixUser();\nvar f = u[kgfixM];\nf.call(u, kgfixName, '1');",
+    "var u = kgfixUser();\nvar { [kgfixM]: f } = u;\nf.call(u, kgfixName, '1');",
+    "var u = gs[kgfixM]();\nu[kgfixN](kgfixName, '1');",
+    "var u = global.kgfixUser();\nu['set' + kgfixM](kgfixName, '1');",
+    "gs.getUser()[A4S.params.m](A4S.params.n, '1');",
+    "var u = gs.getUser();\nif (kgfixA) ((u[kgfixM]))(kgfixName, '1');",
+    "var u = gs.getUser();\n[kgfixName].forEach(u[kgfixM], u);",
+    "[kgfixName]['forEach']((gs.getUser()[kgfixM]), kgfixU);",
+    "function set(u, m, n) {\n  u[m](n, '1');\n}\nset(gs.getUser(), 'a', 'b');",
+  ])
+    PLACES.fallback.refuses(row, script);
+  for (const script of [
+    "var u = kgfixUser();\nu[kgfixM]('x_acme.rows', '1');",
+    "var u = kgfixUser();\nu['get' + kgfixM](kgfixName);",
+    "var rows = kgfixRows();\ngs.info(rows[0](kgfixName));",
+    "gs.getUser().getID();\ngs[A4S.params.level](A4S.params.text);",
+    "gs.getUser().getID();\nvar h = { a: 1 };\nh[A4S.params.k](A4S.params.v);",
+    "gs.getUser().getID();\nvar rows = kgfixRows();\nvar o = {};\ngs.info(rows.filter((x) => o[x]).length);",
+    "gs.getUser().getID();\nvar rows = kgfixRows();\nif (rows[A4S.params.i]) (kgfixLog)(A4S.params.v);",
+    "var o = JSON.parse(A4S.params.text);\no[A4S.params.m](A4S.params.v);",
+  ])
+    PLACES.fallback.passes(row, script);
 });
 
 test("a property message names the list's pattern, never the name the script built", () => {
@@ -2003,9 +2236,9 @@ test("a coarse refusal's next says how to let the analyzer see the table; a scan
   assert.doesNotMatch(exact.next, /inline the helper|fix the syntax/);
 });
 
-test("B-259: a preference written through a helper is refused, and next says to write the record where it is created, or to inline the helper", () => {
+test("B-259: a preference loaded by sys_id and written through a helper is refused, and next says to write the record where it is created, or to inline the helper", () => {
   const helper = judge(
-    "var p = new GlideRecord('sys_user_preference');\np.addQuery('name', 'x_acme.rows');\np.query();\nfunction save(r) {\n  r.value = '1';\n  r.update();\n}\nif (p.next()) save(p);",
+    "var p = new GlideRecord('sys_user_preference');\nfunction save(r) {\n  r.value = '1';\n  r.update();\n}\nif (p.get(A4S.params.id)) save(p);",
   );
   assert.equal(helper.findings.find((f) => f.rule === "WRITE-UPDATESET-SWITCH")?.confidence, "medium");
   assert.match(helper.next, /write the record where it is created, or inline the helper, so it can check it\. .*No flag unlocks this\./);
@@ -2024,7 +2257,7 @@ test("B-259: a preference that a GlideQuery insert's object names is not refused
 
 test("B-259 review round 2: inside a story frame the never words give no hint to restructure a write", () => {
   const script =
-    "var p = new GlideRecord('sys_user_preference');\np.addQuery('name', 'x_acme.rows');\np.query();\nfunction save(r) {\n  r.value = '1';\n  r.update();\n}\nif (p.next()) save(p);\nreturn 1;";
+    "var p = new GlideRecord('sys_user_preference');\nfunction save(r) {\n  r.value = '1';\n  r.update();\n}\nif (p.get(A4S.params.id)) save(p);\nreturn 1;";
   const frame = { id: "x_acme_frame_0001", neverVersion: NEVER_LIST.version };
   const framed = judge(script, {}, { protected: false, frame });
   assert.ok(framed.next.includes("WRITE-UPDATESET-SWITCH") && framed.next.includes("No flag unlocks this"), framed.next);

@@ -84,7 +84,7 @@ import {
 import { calledMember, childrenOf, isAssignTarget, isFunction, isVariableName, staticPropertyName, type CallNode } from "../ast.js";
 import { parseEncodedQuery, type EncodedQuery, type QueryTerm } from "../encoded-query.js";
 import { UNTYPED_METHODS, frameRow } from "../frame-list.js";
-import { takenFlow, takenMethod } from "../invocations.js";
+import { argumentsFrom, memberNameOf, methodRuns, takenFlow, takenMethod, type Argument } from "../invocations.js";
 import { POLICY_PROPERTY_RULE, type PolicyFinding, type RuleDef } from "../policy/prerun.js";
 import type { Binding, Definition, ScopeAnalysis } from "../scope.js";
 import type { AnalyzeOptions, Confidence, Position } from "../types.js";
@@ -122,7 +122,9 @@ import {
 } from "../../never/index.js";
 import { UNKNOWN_NAME, propertyNameTest, spelledNameTest, textName, type SpelledName } from "../spelled.js";
 import { PASSES_VALUE, valueParts } from "./global-names.js";
-import { propertyRows, type PropertyRows } from "./property-rows.js";
+import { handedValues } from "./handed-values.js";
+import { ELEMENT_CALLBACKS } from "./points-to.js";
+import { preferenceRows, propertyRows, type PreferenceRows, type PropertyRows } from "./property-rows.js";
 
 /** The never list's rules, for the policy's rule catalogue: tier X, never lowered by a comment. */
 export const NEVER_RULE_DEFS: readonly RuleDef[] = [...NEVER_RULES].map((id) => ({ id, tier: "X" as const, suppressible: false }));
@@ -865,6 +867,10 @@ export function neverClassWordMember(key: string): { name: string; hit: NeverHit
 
 /** The comparison operators that select a preference by its name: anything else selects names the analyzer cannot list. */
 const NAME_EQUALITY: ReadonlySet<string> = new Set(["=", "IN"]);
+/** What a script says when it reaches a GlideUser or its preferences (FIX-111). */
+export const USER_WORDS: readonly string[] = ["getUser", "GlideUser", "setPreference", "savePreference", NEVER_PREFERENCE_TABLE];
+/** The methods of a GlideUser that write a preference, as the test of a spelled name reads them. */
+const PREFERENCE_METHODS: readonly string[] = ["setpreference", "savepreference"];
 /** The field that holds a user preference's name. */
 const PREFERENCE_NAME_FIELD = "name";
 /** The methods that filter a record or a GlideQuery by a field: `(field, value)`, `(field, op, value)`. */
@@ -975,6 +981,28 @@ interface PreferenceSite extends WriteSite {
   unresolved?: boolean;
   /** A GlideQuery write whose object sets the name. */
   namedByObject?: boolean;
+}
+
+/**
+ * A call, on values the analyzer cannot type, of a method whose name it cannot tell, with a first
+ * argument that may be any name (FIX-111): `u[m](name, v)`. Judged once the script's names are known.
+ */
+interface ChosenCallSite extends Site {
+  readonly on: readonly AnyNode[];
+  /** The expression that names the method. */
+  readonly method?: AnyNode;
+  /** What the method is read from, a member or a function's result: it counts when the script puts one chosen at run time there. */
+  readonly keptMethod?: AnyNode;
+}
+
+/** A method chosen at run time (the expression that names it) that the script puts in a member of an object, or returns. */
+interface PlacedMethod {
+  readonly method: AnyNode;
+  /** The member's name; undefined when the analyzer cannot tell it, and then `object` is the variable it is put in. */
+  readonly name?: string | undefined;
+  readonly object?: Binding | undefined;
+  /** The function that returns it. */
+  readonly fn?: AnyNode;
 }
 
 /** A member of a value the analyzer cannot type, whose name a call matcher of a class has (B-259). */
@@ -1100,6 +1128,13 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
   const unnamedMembers: Site[] = [];
   /** Writes of user preference records. */
   const preferenceSites: PreferenceSite[] = [];
+  /** Calls of a method chosen at run time, of values the analyzer cannot type (FIX-111). */
+  const chosenCalls: ChosenCallSite[] = [];
+  /** What each function returns, and what is put into a member, for the values unseen code hands the script. */
+  const returned: Array<{ fn: AnyNode; value: AnyNode }> = [];
+  const stored: Array<{ object: AnyNode; value: AnyNode }> = [];
+  /** The methods chosen at run time that the script keeps, for the calls that run one from where it is kept. */
+  const placed: PlacedMethod[] = [];
   /** The literal names the script gives a record that may be a user preference (filters and sets). */
   const preferenceNames = new Set<string>();
   /** Why a preference name the script gives is known only at run time, if one is. */
@@ -1237,8 +1272,9 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
   /**
    * A method of a GlideUser the analyzer cannot name (`u[m](name, v)`, review round 1): when it may
    * be `setPreference` or `savePreference`, it is a preference write of its first argument, as
-   * `gr[m]()` counts as every op of a record. On a value the analyzer cannot type it counts only
-   * with a listed literal name: such a call of any object would otherwise be one.
+   * `gr[m]()` counts as every op of a record. On a value the analyzer cannot type it counts here
+   * only with a listed literal name: such a call of any object would otherwise be one. With a name
+   * the analyzer cannot resolve it waits for the end of the walk (`chosenCall`).
    */
   const dynamicUserCall = (ctx: WalkContext, object: AnyNode, property: AnyNode, site: Site, first: FirstName): void => {
     const values = ctx.values.valueOf(object);
@@ -1254,6 +1290,53 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
       const hit = neverPreferenceHit(text);
       if (hit) report(ctx, hit.row.rule, neverPreferenceMessage(site.what, hit), site.position, "medium");
     }
+  };
+
+  /** Notes each method of a value that may be a GlideUser, chosen at run time, that `value` may be. */
+  const notePlaced = (value: AnyNode, ctx: WalkContext, where: () => Omit<PlacedMethod, "method">): void => {
+    for (const root of valueRoots(value)) {
+      if (root.type !== "MemberExpression" || !root.computed) continue;
+      if (!ctx.values.valueOf(root.property).some((v) => v.kind !== "Str" || PREFERENCE_METHODS.includes(v.value.toLowerCase()))) continue;
+      if (ctx.values.valueOf(root.object).some((v) => isUserValue(v) || isUntyped(v))) placed.push({ ...where(), method: root.property });
+    }
+  };
+
+  /** True when a value may be a text, so a preference's name: not one the analyzer knows as a record, a function or another object. */
+  const mayBeText = (node: AnyNode, ctx: WalkContext): boolean => {
+    const value = unwrap(node);
+    if (value.type === "Literal") return typeof value.value === "string";
+    if (isFunction(value)) return false;
+    if (value.type === "ObjectExpression")
+      return value.properties.some((property) => propertyKey(property, ctx) === undefined || propertyKey(property, ctx) === "toString");
+    return ctx.values
+      .valueOf(value)
+      .some((v) => mayBeOther(v) || v.kind === "Str" || v.kind === "Element" || v.kind === "Plain" || v.kind === "Unknown" || isTextObject(v));
+  };
+  /** True for an object the platform may read as a text: `new String(n)`, or one of a class the analyzer does not know. */
+  const isTextObject = (value: AbstractValue): boolean => {
+    if (value.kind !== "Class") return false;
+    const name = stripGlobal(value.name);
+    return name.split(".").pop() === "String" || (knownClass(name) === undefined && serverGlobal(name) === undefined);
+  };
+
+  /**
+   * A call of a method chosen at run time (FIX-111), of one of the values `on`, that may be
+   * `setPreference` or `savePreference` with a name the analyzer cannot resolve: kept for the end of
+   * the walk. A GlideUser the analyzer types is judged where the method is named (`dynamicUserCall`).
+   */
+  const chosenCall = (
+    ctx: WalkContext,
+    on: readonly AnyNode[],
+    method: AnyNode | undefined,
+    site: Site & Pick<ChosenCallSite, "keptMethod">,
+    args: readonly Argument[],
+  ): void => {
+    const name = args[0];
+    if (args.length === 0 || (name && (!mayBeText(name, ctx) || stringsOf(name, ctx) !== undefined))) return;
+    if (method && ctx.values.valueOf(method).every((v) => v.kind === "Str" && v.value !== "setPreference" && v.value !== "savePreference")) return;
+    // A method of the platform's own objects (`gs[level](text)`, `Math[f](x)`) is none of a GlideUser's.
+    const open = on.filter((object) => ctx.values.valueOf(object).some((v) => isUserValue(v) || (isUntyped(v) && platformOwner(object, ctx) === undefined)));
+    if (open.length > 0) chosenCalls.push({ ...site, on: open, ...(method ? { method } : {}) });
   };
 
   /**
@@ -1623,12 +1706,24 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
     return named;
   };
 
+  /** True when the object of a GlideQuery's insertOrUpdate may choose the row by its sys_id. */
+  const setsRow = (arg: AnyNode | null | undefined, ctx: WalkContext): boolean => {
+    const object = arg && unwrap(arg);
+    if (object?.type !== "ObjectExpression") return true;
+    return object.properties.some((property) => {
+      const key = propertyKey(property, ctx);
+      return key === undefined || normalizeNeverName(key) === "sys_id";
+    });
+  };
+
   /** The `name` key of a GlideQuery write's object; true when it sets one (or may: a key the analyzer cannot read). */
-  const notePreferenceObject = (arg: AnyNode | null | undefined, ctx: WalkContext, guessed: boolean): boolean => {
+  const notePreferenceObject = (arg: AnyNode | null | undefined, ctx: WalkContext, guessed: boolean, isQuery: boolean): boolean => {
     const object = arg && arg.type !== "SpreadElement" ? unwrap(arg) : undefined;
     if (object?.type !== "ObjectExpression") {
-      preferenceRunTime ??= "written from an object the analyzer cannot read";
-      return true;
+      // `r.update()` of a value the analyzer cannot type: a record's takes no object, and a query's
+      // is refused as a write on a value that is no record the script names (FIX-111).
+      if (isQuery) preferenceRunTime ??= "written from an object the analyzer cannot read";
+      return isQuery;
     }
     let named = false;
     for (const property of object.properties) {
@@ -1851,7 +1946,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
     const node = receiver && unwrap(receiver);
     const binding = node?.type === "Identifier" ? ctx.scopes.resolve(node) : undefined;
     if (binding && ctx.facts(binding, PREFERENCE_NAMED).length > 0) {
-      return "whose variable the script names, but which may hold another record (the variable is written again, or the record loaded by sys_id or another field)";
+      return "whose variable the script names, but which may hold another record (the variable is written again, the record is loaded by sys_id, by another field or in one branch only, or it goes where the analyzer does not follow it)";
     }
     return "that the script neither selects nor names by a literal preference name";
   };
@@ -1880,16 +1975,81 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
   };
 
   /**
-   * True when every variable of the script that may hold a user preference record names its
-   * preference: what a write the analyzer cannot tie to a record (a helper's) needs, since any of
-   * them may reach it.
+   * True when a preference write is tied to literal, unlisted names on its own path (FIX-111): a
+   * GlideQuery by the chain it is built from, or by the object an insert writes; a record by the
+   * rows the script loads it with and the names it gives it (property-rows.ts).
    */
-  let everyNamed: boolean | undefined;
-  const everyPreferenceRecordNamed = (ctx: FinishContext): boolean =>
-    (everyNamed ??= ctx.scopes.bindings.every((binding) => {
-      if (binding.definitions.length === 0 || !ctx.values.bindingValue(binding).some(isPreferenceRecord)) return true;
-      return bindingNamed(binding, ctx, 0);
-    }));
+  const isTied = (site: PreferenceSite, ctx: FinishContext, rows: () => PreferenceRows): boolean => {
+    if (site.shadowed) return false;
+    if (site.namedByObject) return true;
+    if (site.receiver === undefined) return false;
+    // A query narrowed step by step (`q = q.where(…)`) has a value the analyzer cannot type among its own.
+    return ctx.values.valueOf(site.receiver).some((v) => v.kind === "GQ") ? recordNamed(site.receiver, ctx, 0, site.reaching) : rows().isNamed(site.receiver);
+  };
+
+  /** True for a global whose code the analyzer does not know: not the platform's, not ECMAScript's. */
+  const isUnseenGlobal = (name: string): boolean =>
+    serverGlobal(name) === undefined && knownClass(name) === undefined && !CATALOGUE.globals.some((entry) => entry.name === name);
+
+  /**
+   * The calls of a method chosen at run time that may write a user preference under a name the
+   * analyzer cannot resolve (FIX-111): in a script that reaches a GlideUser or names its
+   * preferences, and of a value that code the analyzer does not see hands the script, which may be
+   * a GlideUser the script never names.
+   */
+  const chosenPreferenceCalls = (ctx: FinishContext): ChosenCallSite[] => {
+    const fitsOf = (methods: readonly AnyNode[]) => PREFERENCE_METHODS.map(propertyNameTest(spelledArguments(methods, ctx, true)));
+    const fits = fitsOf(chosenCalls.flatMap(({ method }) => (method ? [method] : [])));
+    const isPlacedFit = fitsOf(placed.map(({ method }) => method));
+    const kept = placed.filter((_, i) => isPlacedFit.some((matches) => matches[i]));
+    const keptNames = new Set(kept.map(({ name }) => name));
+    const keptObjects = new Set(kept.map(({ object }) => object));
+    const keptFunctions = new Set(kept.map(({ fn }) => fn));
+    /** True when the script puts a method chosen at run time where `from` reads one: under that name, in that object, or as that function's result. */
+    const isPlaced = (from: AnyNode): boolean => {
+      if (from.type === "CallExpression") return scriptFunctions(from.callee, ctx.scopes).some((fn) => keptFunctions.has(fn));
+      if (from.type !== "MemberExpression") return false;
+      const name = memberNameOf(from, ctx.values);
+      if (name !== undefined && keptNames.has(name)) return true;
+      const object = unwrap(from.object);
+      const binding = object.type === "Identifier" ? ctx.scopes.resolve(object) : undefined;
+      return binding !== undefined && keptObjects.has(binding);
+    };
+    let at = 0;
+    const open = chosenCalls.filter(({ method, keptMethod }) => {
+      if (!method) return !keptMethod || isPlaced(keptMethod);
+      const index = at++;
+      return fits.some((matches) => matches[index]);
+    });
+    if (open.length === 0 || USER_WORDS.some((word) => namesClass(ctx, word))) return open;
+    const isHanded = handedValues(
+      ctx.scopes,
+      {
+        calls: calls.map((call) =>
+          call.type === "TaggedTemplateExpression"
+            ? { callee: call.tag, args: [call.quasi, ...call.quasi.expressions] }
+            : { callee: call.callee, args: call.arguments },
+        ),
+        returns: returned,
+        stored,
+        defaults,
+      },
+      {
+        functionsOf: (callee) => scriptFunctions(callee, ctx.scopes),
+        rootsOf: valueRoots,
+        isUnseen: isUnseenGlobal,
+        // `gs[m]()` and `gs.getSession()[m]()` may give the session's user.
+        isUnread: (member) =>
+          member.type === "MemberExpression" &&
+          member.computed &&
+          staticPropertyName(member) === undefined &&
+          ctx.values.stringOf(member.property) === undefined &&
+          (stripGlobal(globalName(member.object, ctx.scopes) ?? aliasedGlobalName(member.object, ctx.scopes) ?? "") === "gs" ||
+            ctx.values.valueOf(member.object).some((v) => v.kind === "Session")),
+      },
+    );
+    return open.filter(({ on }) => on.some(isHanded));
+  };
 
   /** True when a method matched by its name alone is a map's own (`new Map().set(k, v)`). */
   const isMapMethod = (match: EffectMatch): boolean => match.via === "bare" && (match.receiver === "Map" || match.receiver === "WeakMap");
@@ -1953,9 +2113,12 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
         tables.some((t) => t === null || normalizeNeverName(t) === NEVER_PREFERENCE_TABLE) &&
         "node" in first &&
         GLIDE_QUERY_WRITES.has(entry.method) &&
-        notePreferenceObject(first.node, ctx, guesses.includes(match));
+        notePreferenceObject(first.node, ctx, guesses.includes(match), match.via === "class" && !guesses.includes(match)) &&
+        // An update's object renames the rows its chain selects; so does an insertOrUpdate of a sys_id (FIX-111).
+        neverMethodOps(entry.method).includes("insert") &&
+        !(entry.method === "insertOrUpdate" && setsRow(first.node, ctx));
       // The wrapper's helpers get the record as their argument.
-      const receiver = entry.class === "A4S" && records[0] ? records[0] : site.receiver;
+      const receiver = entry.class === "A4S" && records[0] ? records[0] : (call?.record ?? site.receiver);
       recordWrite(
         ctx,
         { ...site, ...(receiver ? { receiver } : {}), ...(namedByObject ? { namedByObject: true } : {}) },
@@ -3304,6 +3467,12 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
    * a bound or stored one, `Reflect.apply`) writes that record's table (FIX-106).
    */
   const detachedRuns = (node: CallNode, ctx: WalkContext): void => {
+    // `u[m].call(u, name, v)`, also through a variable the method is kept in (FIX-111).
+    for (const run of methodRuns(node, ctx)) {
+      if (!run.detached || memberName(run.member, ctx) !== undefined) continue;
+      const what = `${sourceName(run.member.object) || "a value"}[…] (run without calling it by its name)`;
+      chosenCall(ctx, run.on ? [run.on, run.member.object] : [run.member.object], run.member.property, { position: positionOf(run.at), what }, run.args);
+    }
     const matches = effectsAt(node, ctx).filter((match) => match.run !== undefined);
     for (const run of new Set(matches.map((match) => match.run!))) {
       const name = memberName(run.member, ctx);
@@ -3352,9 +3521,31 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
       else if (ownsPropertyMethod(callee.object, ctx)) propertyWrite(ctx, site, first, false);
       computedFieldCall(ctx, callee.object, callee.property);
       dynamicUserCall(ctx, callee.object, callee.property, site, first);
+      chosenCall(ctx, [callee.object], callee.property, site, argumentsFrom(node.arguments, 0));
       return;
     }
+    const callback = ELEMENT_CALLBACKS.has(name) && node.arguments[0] ? unwrap(node.arguments[0]) : undefined;
+    if (callback?.type === "MemberExpression" && memberName(callback, ctx) === undefined) {
+      // `[name].forEach(u[m], u)`: the method gets each element as its first argument.
+      const self = node.arguments[1];
+      const on = self && self.type !== "SpreadElement" ? [self, callback.object] : [callback.object];
+      chosenCall(ctx, on, callback.property, { position: site.position, what: `${sourceName(callback.object) || "a value"}[…] (run by ${name}())` }, [
+        undefined,
+      ]);
+    }
     if (THIS_METHODS.has(name)) {
+      // `var { [m]: f } = u; f.call(u, name, v)`: a method taken under a key the analyzer cannot tell (FIX-111).
+      const taken = unwrap(callee.object);
+      const binding = taken.type === "Identifier" ? ctx.scopes.resolve(taken) : undefined;
+      // `o.f.call(u, name, v)` and `pick(u).call(u, name, v)`, in a script that keeps or returns such a method.
+      const isKept =
+        unwrap(node.arguments[0] ?? taken).type !== "ThisExpression" &&
+        (taken.type === "CallExpression" || (taken.type === "MemberExpression" && memberName(taken, ctx) !== undefined));
+      if (node.arguments[0] && (isKept || (binding && destructuredKeys(binding, ctx).includes(undefined)))) {
+        const list = node.arguments[1] && unwrap(node.arguments[1]);
+        const args = name !== "apply" ? argumentsFrom(node.arguments, 1) : list?.type === "ArrayExpression" ? argumentsFrom(list.elements, 0) : [undefined];
+        chosenCall(ctx, [node.arguments[0]], undefined, isKept ? { ...site, keptMethod: taken } : site, args);
+      }
       thisCall(ctx, node, callee, site);
       thisCallOnClass(ctx, node, callee, site);
     }
@@ -3399,6 +3590,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
       recordWrite(ctx, site, opsOfNames(ctx.values.valueOf(tag.property)), typedTables(ctx.values.valueOf(tag.object)));
       computedFieldCall(ctx, tag.object, tag.property);
       dynamicUserCall(ctx, tag.object, tag.property, site, first);
+      if (templateText(node) === undefined) chosenCall(ctx, [tag.object], tag.property, site, [undefined]);
       if (mayPickProperty(tag.object, tag.property, ctx)) propertyWrite(ctx, site, first, true);
       return;
     }
@@ -3902,6 +4094,13 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
       AssignmentExpression(node, ctx) {
         if (node.left.type === "MemberExpression") {
           escapes.push(node.right);
+          stored.push({ object: node.left.object, value: node.right });
+          const { left } = node;
+          notePlaced(node.right, ctx, () => {
+            const name = memberName(left, ctx);
+            const object = unwrap(left.object);
+            return name === undefined && object.type === "Identifier" ? { object: ctx.scopes.resolve(object) } : { name };
+          });
           noteEscape(node.right, ctx);
         }
         const [outer, body, statement] = [undefined, undefined, undefined, ...ctx.ancestors].slice(-3);
@@ -3924,10 +4123,11 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
         defaults.push(node);
       },
       ArrayExpression(node, ctx) {
-        for (const element of node.elements) {
+        for (const [index, element] of node.elements.entries()) {
           if (!element) continue;
           escapes.push(element);
           noteEscape(element, ctx);
+          notePlaced(element, ctx, () => ({ name: String(index) }));
         }
       },
       ObjectExpression(node, ctx) {
@@ -3935,12 +4135,20 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
           const value = property.type === "SpreadElement" ? property.argument : property.value;
           escapes.push(value);
           noteEscape(value, ctx);
+          if (property.type === "Property") notePlaced(value, ctx, () => ({ name: propertyKey(property, ctx) }));
         }
       },
       ReturnStatement(node, ctx) {
         if (!node.argument) return;
         escapes.push(node.argument);
+        returned.push({ fn: ctx.fn.node, value: node.argument });
+        notePlaced(node.argument, ctx, () => ({ fn: ctx.fn.node }));
         noteEscape(node.argument, ctx);
+      },
+      ArrowFunctionExpression(node, ctx) {
+        if (!node.expression) return;
+        returned.push({ fn: node, value: node.body });
+        notePlaced(node.body, ctx, () => ({ fn: node }));
       },
       ThrowStatement(node, ctx) {
         escapes.push(node.argument);
@@ -4056,13 +4264,16 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
       // The user preferences (B-259): a sys_user_preference write (or one of a table the analyzer
       // cannot resolve, in a script that names that table) is refused when a name the script gives
       // such a record is listed, is known only at run time, or when the record it writes is neither
-      // selected nor named by a literal name (an update of every preference of a user).
+      // selected nor named by a literal name on the write's own path (FIX-111; an update of every
+      // preference of a user).
       const preferences: PreferenceSite[] = [...preferenceSites];
       if (names?.userPreferences) for (const site of unresolvedSites) preferences.push({ ...site, unresolved: true });
       if (preferences.length > 0) {
         if (preferenceRunTime === undefined) {
           if (preferenceHandedOver(ctx)) preferenceRunTime = "handed to code the analyzer does not follow, which may give it any name";
         }
+        let rows: PreferenceRows | undefined;
+        const readRows = (): PreferenceRows => (rows ??= preferenceRows(ctx.program, ctx.scopes, { raw: options.raw }));
         const hits = new Map<string, NeverHit<NeverPreferenceMatcher>>();
         for (const name of preferenceNames) {
           const hit = neverPreferenceHit(name);
@@ -4074,19 +4285,19 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
           for (const hit of hits.values())
             report(ctx, hit.row.rule, neverPreferenceMessage(what, hit), site.position, site.unresolved ? "medium" : undefined, table);
           if (hits.size > 0) continue;
-          const named =
-            !site.shadowed &&
-            (site.namedByObject === true ||
-              (site.unresolved || site.receiver === undefined
-                ? (preferenceNames.size > 0 && everyPreferenceRecordNamed(ctx)) ||
-                  (site.receiver !== undefined && recordNamed(site.receiver, ctx, 0, site.reaching))
-                : recordNamed(site.receiver, ctx, 0, site.reaching)));
           // A filter does not decide the name of a record the script names by a literal and inserts (review round 2).
           const select = site.ops.every((op) => op === "insert") && insertNamedBySet(site, ctx) ? undefined : preferenceSelectRunTime;
-          const why = preferenceRunTime ?? select ?? (named ? undefined : unnamedReason(site.receiver, ctx));
+          const why = preferenceRunTime ?? select ?? (isTied(site, ctx, readRows) ? undefined : unnamedReason(site.receiver, ctx));
           if (why === undefined) continue;
           for (const hit of neverPreferenceRunTimeHits())
             report(ctx, hit.row.rule, neverPreferenceRunTimeMessage(what, hit, why), site.position, "medium", table);
+        }
+      }
+      if (chosenCalls.length > 0) {
+        for (const site of chosenPreferenceCalls(ctx)) {
+          const what = `${site.what}, a method the analyzer cannot name of a value that may be a GlideUser,`;
+          for (const hit of neverPreferenceRunTimeHits())
+            report(ctx, hit.row.rule, neverPreferenceRunTimeMessage(what, hit, "whose name the analyzer cannot resolve"), site.position, "medium");
         }
       }
       // Property writes the analyzer cannot tell from a listed one (FIX-048). A script that spells a

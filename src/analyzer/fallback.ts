@@ -91,6 +91,7 @@ import {
 } from "../never/index.js";
 import { HEAVY_RULE, POLICY_PROPERTY_RULE, type PolicyFinding, type RuleDef } from "./policy/prerun.js";
 import { hugeTableTextFinding } from "./rules/perf.js";
+import { ELEMENT_CALLBACKS } from "./rules/points-to.js";
 import {
   computedMemberFinding,
   printPathFinding,
@@ -112,6 +113,7 @@ import {
   CLASS_ARGUMENT_CALLEES,
   PROPERTY_NAME_FIX,
   PROPERTY_ROW_FIX,
+  USER_WORDS,
   neverGlobalOps,
   neverMentionEffect,
   neverMethodOps,
@@ -235,6 +237,13 @@ const REGEX_KEYWORDS = new Set(["return", "typeof", "instanceof", "in", "of", "n
 const ARRAY_AFTER: ReadonlySet<string> = new Set([...REGEX_KEYWORDS, "var", "let", "const"]);
 /** A computed key that is a number literal (`[0]`, `[-1]`, `[1e3]`): no member's name (FIX-041). */
 const NUMBER_KEY = /^[-+]?\.?\d[\w.]*$/;
+/** The keywords a value in parentheses may follow: `return (u[m])(n)`. */
+const GROUP_KEYWORDS: ReadonlySet<string> = new Set("return typeof void delete new in of instanceof case do else throw yield await".split(" "));
+const MAX_KEYWORD = Math.max(...[...GROUP_KEYWORDS].map((word) => word.length));
+/** Parentheses read around an argument, at most. */
+const MAX_GROUPS = 8;
+/** Text read back from a member to the call it is an argument of, at most. */
+const MAX_HEAD = 200;
 /** Keywords a `(` may follow: no call of a method by its bare name. */
 const CALL_KEYWORDS: ReadonlySet<string> = new Set([...REGEX_KEYWORDS, "if", "for", "while", "switch", "catch", "function", "with", "super", "import"]);
 const isLineBreak = (c: string | undefined): boolean => c === "\n" || c === "\r" || c === "\u2028" || c === "\u2029";
@@ -2577,6 +2586,7 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     if (isRecord && !tables) tableWrite(close, "A computed call", NEVER_OPS, undefined);
     rowWrite(close, "A computed call", tables);
   }
+  chosenPreferenceCalls();
   /** Members by a computed name the scan cannot spell, where it stands (B-259 review round 8). */
   const unspelledMembers: number[] = [];
   computedNames();
@@ -2587,6 +2597,110 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     const isMember = m[open] === "[" && m[close] === "]" && memberBracket(back(open - 1));
     // `gs['setProperty'](…)` is judged as the call it is.
     if (!isMember || !(callAfter(close + 1) || assigned(close + 1))) takenProperty(s.start, s.value);
+  }
+
+  /**
+   * `u[m](name, v)` (FIX-111): a method the scan cannot name, or one it spells as a preference
+   * method, of a receiver it does not type as another known object. It is a preference write of its
+   * first argument in a script whose text names a GlideUser or its preferences, or a global no
+   * catalogue knows, which may hand the script a GlideUser. A record's write is judged above.
+   */
+  function chosenPreferenceCalls(): void {
+    let reaches: boolean | undefined;
+    const runsWithThis = anyMethodCalls.some((offset) => m[offset] !== "]") || namesClass("Reflect");
+    for (const [close, open] of brackets) {
+      if (m[close] !== "]" || literalKeys.has(close) || NUMBER_KEY.test(m.slice(open + 1, close).trim())) continue;
+      // `(u[m])(name, v)`: past the parentheses around it, not those of a call or a condition.
+      let last = close;
+      for (let end = skip(last + 1); m[end] === ")" && isGroup(end); end = skip(last + 1)) last = end;
+      const at = skip(last + 1);
+      const before = back(open - 1);
+      // `{ [m]: f }` may take the method as `var f = u[m]` does.
+      const isKey = (m[before] === "{" || m[before] === ",") && m[at] === ":";
+      if (!isKey && !memberBracket(before)) continue;
+      const optional = m.startsWith("?.", at) ? skip(at + 2) : at;
+      const call = m[optional] === "(" ? { paren: optional } : callAfter(last + 1);
+      // `var f = u[m]; f.call(u, name)`: taken, in a script that runs a function with another `this`;
+      // `[name].forEach(u[m], u)`: run for each element.
+      const isTaken =
+        m[at] === "." ? wordAt(skip(at + 1)) === "bind" : ((runsWithThis && !assigned(last + 1)) || isElementCallback(open)) && !dataRead(last + 1);
+      if ((!call && !isTaken) || (call?.paren !== undefined && m[skip(call.paren + 1)] === ")")) continue;
+      const key = skip(open + 1);
+      const { spellings, end } = spellExpression(key, 0);
+      const names = skip(end) === close ? spellings : UNKNOWN_SPELLING;
+      if (!names.some((name) => maySpell(name, "setPreference") || maySpell(name, "savePreference"))) continue;
+      const receiver = receiverBefore(open);
+      const receivers = receiversOf(receiver);
+      if (knownReceiver(receiver, receivers) && !receivers.some((r) => stripGlobal(r.name ?? "") === "GlideUser")) continue;
+      if (receiver !== undefined && isOwnObject(receiver)) continue;
+      reaches ??= USER_WORDS.some(namesClass) || escapedWords.some((word) => USER_WORDS.includes(word)) || namesUnseenGlobal();
+      if (!reaches) return;
+      preferenceWrite(close, "a computed call, which may be GlideUser.setPreference,", call?.paren);
+    }
+  }
+
+  /** True when a member's `[` stands in the arguments of a call that runs a function for each element (`list.forEach(u[m], u)`). */
+  function isElementCallback(at: number): boolean {
+    let paren = outer.get(at);
+    for (let i = 0; i < MAX_GROUPS && paren !== undefined && m[paren] === "("; i++, paren = outer.get(paren)) {
+      const before = back(paren - 1);
+      const head = m.slice(Math.max(paren, at - MAX_HEAD), at);
+      const key = m[before] === "]" ? stringAt.get(skip(brackets.get(before)! + 1))?.value : undefined;
+      const word = key ?? /[\w$]+$/.exec(m.slice(Math.max(0, before - MAX_KEYWORD), before + 1))?.[0];
+      // `list.filter((x) => o[x])` gets the arrow function, and `Array.from(o[k])` a list.
+      if (word !== undefined)
+        return (
+          (key !== undefined || m[back(before - word.length)] === ".") &&
+          !head.includes("=>") &&
+          (ELEMENT_CALLBACKS.has(word) || (word === "from" && head.includes(",")))
+        );
+    }
+    return false;
+  }
+
+  /** True when the `)` at an offset closes parentheses around an expression: not a call's, a condition's or a parameter list's. */
+  function isGroup(end: number): boolean {
+    const open = brackets.get(end);
+    if (open === undefined) return false;
+    const before = back(open - 1);
+    const word = /[\w$]+$/.exec(m.slice(Math.max(0, before - MAX_KEYWORD), before + 1))?.[0];
+    return word === undefined ? m[before] !== "]" && m[before] !== "`" : GROUP_KEYWORDS.has(word);
+  }
+
+  /** True when a spelling, whose unknown parts may be any text, may be `name`. */
+  function maySpell(spelling: Spelling, name: string): boolean {
+    return new RegExp(`^${spelling.map((part) => (part === null ? ".*" : part.replace(/[^\w]/g, "\\$&"))).join("")}$`).test(name);
+  }
+
+  /** True for a variable whose every assignment is an object, an array or a function written there. */
+  function isOwnObject(name: string): boolean {
+    const sites = assignedAt.get(name);
+    return sites !== undefined && !writtenOtherwise.has(name) && sites.every((at) => m[at] === "{" || m[at] === "[" || wordAt(at) === "function");
+  }
+
+  /**
+   * True when the script calls, or reads a member of, a global it does not declare and no catalogue
+   * knows (`global.kgLib` too), or takes a member of `gs` under a computed name.
+   */
+  function namesUnseenGlobal(): boolean {
+    for (const match of m.matchAll(WORD)) {
+      let name = decodeEscapes(match[0]);
+      // `for each (…)`, a Rhino extension.
+      if (name === "each" && wordAt(back(match.index - 1) - 2) === "for") continue;
+      if (/^\d/.test(name) || CALL_KEYWORDS.has(name) || declared.has(name) || name === "this" || name === "arguments") continue;
+      const before = back(match.index - 1);
+      if (m[before] === "." && m[before - 1] !== ".") continue;
+      let next = skip(match.index + match[0].length);
+      if (m[next] === "[" && (name === "gs" || name === "global" || name === "globalThis")) return true;
+      if ((name === "global" || name === "globalThis") && m[next] === ".") {
+        const member = skip(next + 1);
+        name = wordAt(member) ?? name;
+        next = skip(member + name.length);
+      }
+      if (!"([.`?".includes(m[next] ?? " ")) continue;
+      if (serverGlobal(name) === undefined && knownClass(name) === undefined && !CATALOGUE.globals.some((entry) => entry.name === name)) return true;
+    }
+    return false;
   }
 
   /** True for the name of a property-write method, where this script may have one. */

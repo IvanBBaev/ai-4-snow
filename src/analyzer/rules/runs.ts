@@ -208,13 +208,13 @@ export function runs(options: { raw?: boolean } = {}): Runs {
     const once = direct.get(fn);
     let answer: RunEntry[] | undefined = once ? [once] : [];
     for (const binding of bindingsOfFunction.get(fn) ?? []) {
+      if (binding.definitions.length !== 1) {
+        answer = undefined;
+        break;
+      }
       const named = new Set<AnyNode>([...binding.declarations, ...binding.definitions.map((d) => d.target)]);
       const global = binding.scope === ctx.scopes.program || binding.scope === ctx.scopes.global;
-      if (
-        binding.definitions.length !== 1 ||
-        (global && globalNames.has(binding.name)) ||
-        !binding.references.every((id) => named.has(id) || callees.has(id))
-      ) {
+      if ((global && globalNames.has(binding.name)) || !binding.references.every((id) => named.has(id) || callees.has(id))) {
         answer = undefined;
         break;
       }

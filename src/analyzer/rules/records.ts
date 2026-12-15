@@ -8,7 +8,7 @@
 // `filterOf()` reads the conditions of a record's query into a small OR-of-ANDs model;
 // `encodedQueryFilter()` reads the query of an `A4S.count(table, query)` the same way (B-253).
 
-import type { AnyNode, CallExpression, Expression, MemberExpression } from "../../../vendor/acorn/acorn.mjs";
+import type { AnyNode, CallExpression, MemberExpression } from "../../../vendor/acorn/acorn.mjs";
 import type { Schema } from "../../knowledge/schema.js";
 import { calledMember, staticPropertyName } from "../ast.js";
 import { isScriptType } from "../api.js";
@@ -338,7 +338,8 @@ export function recordTracker(): RecordTracker {
   return { rule, membersOf, records, escaped: (binding) => escapes.has(binding), writeAt: (node) => writes.get(node), conditionOf };
 }
 
-function isFreshRecord(expr: Expression, values: Values, ctx: FinishContext): boolean {
+/** True for `new GlideRecord(…)` and `A4S.table(…)`: a record made in place. */
+export function isFreshRecord(expr: AnyNode, values: Values, ctx: FinishContext): boolean {
   const e = unwrap(expr);
   if (e.type === "NewExpression") return values.valueOf(e).every((v) => v.kind === "GR");
   const callee = e.type === "CallExpression" || e.type === "TaggedTemplateExpression" ? calledMember(e) : undefined;

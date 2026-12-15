@@ -558,25 +558,47 @@ whose code or strings name a switch method (`setCurrentUpdateSetId`), counts as 
 computed call counts as a write of a listed table the script names (review round 8). A GlideUser's
 method chosen at run time (`u[m](name, v)`, also on `new GlideUser()`) is a
 preference write of its first argument, and so is such a method of a value the analyzer cannot type
-when that name is listed. A `sys_user_preference` insert, update or delete is refused when a name
+when that name is listed. When the analyzer cannot resolve that name either, the call is refused in a
+script that names `getUser`, `GlideUser`, `setPreference`, `savePreference` or `sys_user_preference`,
+and on a value that code the analyzer does not see hands the script (a call of a script include, a
+member of it, what it gives a function of the script), unless a known part of the method's name rules
+out both preference methods (FIX-111). The method may also be run through `call`, `apply`, `bind` or
+`Reflect.apply`, from a variable, or by a list's `forEach`; one that the script puts in an object or
+returns from a function that it calls by name counts where `call` or `apply` runs it straight from there. A `sys_user_preference` insert, update or delete is refused when a name
 the script gives such a record (a set name, an equality or `IN` filter, an encoded query, a
 GlideQuery `where` or write object) is listed or known only at run time (a field the analyzer cannot
 name, a value that spells `javascript:`, which the instance evaluates, a filter by any other
 operator, an OR that joins the name filter to another condition: `addOrCondition`, `orWhere`, `^OR`,
 `^NQ`; a template, a record handed to code it does not follow, also by the script's own functions,
-a tag's values or a parameter's default, or thrown: review round 8), or when the record it writes is
-neither selected nor named by a literal name (an update of every preference of a user; a record
-loaded by `sys_id` or another field, also through an alias of its variable, by a method chosen at
-run time or by a bare `get` inside `with`; a variable that holds another record than the one named).
+a tag's values or a parameter's default, or thrown: review round 8), or when the script does not tie
+the record it writes to literal, unlisted names on that record's own path (FIX-111). A record is
+tied when the script makes it in place, keeps it in one variable, and each row it loads is selected
+by such a name: by `get('name', …)`, or by a condition on the name that runs before the query on
+every path to it (in both branches of an `if` too, unless a label or a loop's bare body lets one of
+them leave early), with no `get`, `initialize` or `newRecord` between them; a name kept in a variable
+must have its value wherever the function that reads it may be entered from; an insert needs at least one such name, set or loaded. The analyzer follows the record
+through plain aliases and into the parameters of the script's own functions, up to 64 one after the
+other, so a helper may write it when each call of the helper gives it a tied record or one of another
+literal table; a function that gives the record to itself is not followed. So an update of every
+preference of a user is refused, and so are a filter in one branch only, a reload by `sys_id` or
+another field (in a helper too), a record a function returns or an object holds, and the record's
+`name` element where it goes to code the analyzer does not see, a replacer of `JSON.stringify` too:
+the element may be read, made a text, kept in a variable, a list or an object the script only fills,
+and returned by the script or by its own function where the result is used in these ways. A list or
+an object is followed only in a script that gives no object a method of its own under a name a list
+or an element has (`push`, `getValue`). The record's `sys_id` element may go to other code, as scripts
+log it and look it up; in a script that changes an element itself (`e.setValue(v)` on a value that may
+be one) it is held to the same rule as `name`.
 A GlideQuery is immutable: only the chain a write is built from names it, so a `where` called as a
-statement names nothing, and `q = q.where('name', …)` before the write in the same block does. A
+statement names nothing, and `q = q.where('name', …)` before the write in the same block does; the
+object of an update names no row, as it renames the ones the chain selects. A
 filter's run-time name does not refuse an insert whose record the script names by a literal set; a
 record a filter loaded and then inserts keeps it. The names given to such records are checked
 script-wide, so a listed name in a filter or a set anywhere in the script refuses every such write.
 A write of a table the analyzer cannot resolve, in a script that names `sys_user_preference` (for a
-read too), counts as such a write: named only when every preference record of the script is named by
-a literal name, or its own record is, and never on a value the analyzer cannot type (a helper's
-parameter), which may be a GlideQuery write of an object it cannot read; as with the never list's
+read too), counts as such a write, whatever the script's other records are named (FIX-111): it needs
+a literal, unlisted name of its own, and on a value the analyzer cannot type (a helper's parameter)
+the value must be a tied record in every call; otherwise, as with the never list's
 tables, write the record where it is created, or inline the helper. Inside `with` on a value the
 analyzer cannot type, a variable the script declares may be that value's member at run time, so a
 record write through it counts as a write of a table the analyzer cannot resolve, and as one of an
@@ -606,7 +628,9 @@ destructured or a bare name inside `with`, counts on any use: it may be that nam
 `global.AbstractAjaxProcessor`) is no namespace object, its own read judged where it stands, and a
 lower-case class word stays a method's name there (`tx.commit()`). The text scan refuses every
 `sys_user_preference` record write, whose name it
-cannot tell; in a script whose text, literals joined by `+` or escaped identifiers name a call
+cannot tell, and counts a method it cannot name (`u[m](n, v)`) of a receiver it does not type as a
+preference write of its first argument in a script whose text names a GlideUser or its preferences,
+or a global no catalogue knows (FIX-111); in a script whose text, literals joined by `+` or escaped identifiers name a call
 matcher's class, it counts that class's calls on every receiver it cannot type as another known
 class (a parameter, a member path, `new` of a local alias) and a method called by its bare name
 (inside `with`); a member by a computed name it spells counts as each name, and one it cannot spell
@@ -1187,9 +1211,8 @@ names its facts.
 | A write of a never-list table, property or preference sent to the instance's own REST API (the Table API) by an outbound call the person allowed (`SIDE-OUTBOUND`) | the analyzer judges the script's own calls, not the URL or body of the request an approved outbound call sends; the call itself stays `SIDE-OUTBOUND` (X) |
 | A `GlideUpdateManager2` method other than `saveRecord` and `loadXML` on a value the analyzer cannot type (a helper's parameter or return value, a member, an array's element, a subclass, the class read through `this` or by a computed name), in a script that parses | the analyzer knows the class there only by a method's name, and `loadXML` is the one it knows besides `saveRecord`; on an object it types, each method but `saveRecord` is refused. In a script that does not parse, what stays open is the class or its variable reached without its name in the text: by a name built at run time, or by a walk over the members of the object that holds it (FIX-114) |
 | An update-set API of another class whose name holds no class word (`UpdateSet`, `Upgrade`, `Backout`, `Commit`) | no catalogue names it, so nothing tells it from any other class |
-| A write of a record whose table the analyzer cannot resolve (`new GlideRecord(gs.getProperty(…))`) that is a user preference, in a script whose preference records all have literal, unlisted names | the names are checked script-wide: such a write counts as a preference write only when a preference record of the script is unnamed, or a name it gives one is listed or known only at run time (FIX-NEW-preference-record-flow); it is WRITE-UNRESOLVED-TABLE's (X, B-036), which `--allow WRITE-UNRESOLVED-TABLE` unlocks outside a story frame |
-| A name filter of a `sys_user_preference` record off the path to the write (in one branch of an `if`, another selection in the other), or a reload of a named record by `sys_id` in a helper the record is handed to; the record's `name` element handed to code the analyzer does not see (`lib.rename(p.name)`) | a name filter names the record's variable wherever it stands in the script, a load inside a helper of the script is not followed, and only the record handed over counts, not its element (FIX-NEW-preference-record-flow) |
-| A preference method chosen at run time on a value the analyzer cannot type, with a name it cannot resolve (`u[m](n, v)`) | neither the object, the method nor the name is known; only `EXEC-DYNAMIC-MEMBER` applies, which `--allow` unlocks (FIX-NEW-dynamic-preference-method) |
+| A preference written by a method chosen at run time (`u[m](n, v)`) under a name the analyzer cannot resolve: in any script, where the script gives the method to other code, or runs it in a way the analyzer does not follow, such as from a variable that a list's `forEach` gets, bound or taken into another variable after it was kept in an object, through a function of the script that gets it as a parameter, by a call of the object it was put in, or with `this` as its object; in a script that names neither a GlideUser, nor its preference methods, nor `sys_user_preference`, on an object the script made of a class of other code, or on a value that reaches the method through `arguments`, through `call` or `apply` of a function of the script, or from a global called under another name | the call is not in the script's text, or not tied to the method there; in a script of the second kind the call is refused only on a value that other code hands it, which the analyzer follows through variables, parameters, returns, lists and objects (FIX-111). `EXEC-DYNAMIC-MEMBER` and `META-WRAPPER-INTERNAL` still judge the member itself |
+| The `sys_id` element of a `sys_user_preference` record given to code the analyzer does not see, in a script that changes no element itself; the `name` element given to a list in a script that replaces a method of a list's prototype under a name the analyzer cannot tell, by a pattern, or by `Object.defineProperty` or `Object.assign` | a script hands on a record's `sys_id` to log it or to look it up; the analyzer knows a replaced method by its name (FIX-111) |
 | An update or a delete of a record nothing loaded, in a form the analyzer does not follow: a record kept in an object, an array or on `this`, returned by a function, or handed to a function that writes it; a function the record is handed to that unloads it between the load and the write; the write's own function called again between them; an alias kept from an earlier loop iteration; a method name built at run time, a method kept in an object or an array, a bound `get()` or `next()` run between the load and the write, or a bound method handed to other code or bound again into its own variable (`EXEC-DYNAMIC-MEMBER` blocks these unless allowed) | `CORR-UPDATE-UNLOADED` (B-037) follows a record's own variables, their plain aliases and the other variables that may hold it, by source order and structure within the write's function, and does not follow calls; the wrapper's update helper refuses a record that was not loaded at run time, before it updates |
 | An update or a delete of a record nothing loaded, in a script that does not parse, where something in the text counts as its load: a load anywhere on a variable of that name, also after the write, in another function or on another path; a `next()` whose result nothing tests; a `get()` whose result goes into an expression or a variable that nothing tests (`void gr.get(id)`, a `get()` after a statement label); where the variable is also given a value the scan does not know (a function's result, a `?:`, a value in parentheses) or is the name of a parameter, a loop's or a `catch`'s variable or a pattern's name anywhere in the text; where the record is handed to other code beside a load on a name that holds no record the scan knows; where the record has no variable of its own (`new GlideRecord(t).update()`); where, in a function in parentheses, a regular expression after a `)` holds a `}` (the scan takes it for the function's end, and an unused `get()` after it for an argument); or where the write is in a form the scan does not read: a method named at run time, or one in parentheses (`(gr.update)()`) or on an expression (`(0, gr).update()`), called by its bare name inside `with`, taken into a variable, bound, run through `Reflect.apply` or the prototype (`WRITE-UNRESOLVED-TABLE` blocks all these but the first unless allowed), or by `A4S.mustUpdate` | the text scan judges such a script without its paths (FIX-088): it reports `CORR-UPDATE-UNLOADED` for a variable that holds only records made in place and that nothing in the text loads, a `get()` that stands as a statement of its own counted as no load, and no flag lowers it. A load it cannot see (by code outside the script, by a `get()` alone in the braces of an E4X literal, or on a line whose E4X literal holds `//` or a quote, which the scan takes for a comment or a string) does not count, so such a write is refused until the script tests `gr.isValidRecord()`. `A4S.mustUpdate` refuses a record that was not loaded at run time |
 | A field written as its label (FIX-034) in a form the KB rules do not read: on a value the analyzer cannot type at all (a record handed to a function), in an alternative added by `addOrCondition` or `addCondition`, as a key of a value GlideQuery writes (`update`, `updateMultiple`, `insert`), in a condition of `GlideMultipleUpdate` or `GlideMultipleDelete`, as a field term of `applyEncodedQuery`, in an encoded query after a value built at run time that the analyzer cannot read (on a bulk write `KB-UNREAD-CONDITION` refuses it, FIX-120); or a name from a place the value model does not follow: a helper's parameter (`function q(f, v) { gr.addQuery(f, v); } q('Assignment group', 'x')`), an array's element (`fs[0]`), an object's property (`o.f`), a function's result, a `forEach` callback's parameter, a variable written with more than 16 literals, a `for…in` key, a name built by a call (`String('…')`, `'…'.trim()`, `join`) or taken from `A4S.params` | the label checks read the literal names of filters, write targets, reads and encoded queries (one built at run time up to its first value they cannot read) on a record or query the analyzer types, whatever its table and also when it may be `null`; of a variable, the literals written to it, up to 16 (a larger union is a value the analyzer cannot tell); FIX-034's Outcome drafts the rest |

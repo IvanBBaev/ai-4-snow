@@ -2830,6 +2830,126 @@ const BLOCKED = [
     "function kgfixRun(C) { return new C(); } try { throw SNC; } catch (e) { kgfixRun(e.UpdateSetMover); }",
     ["WRITE-UPDATESET-LIFECYCLE"],
   ],
+  // FIX-111: a preference write is tied to literal, unlisted names on its record's own path. The five
+  // forms below were in GAPS.
+  [
+    "record of a run-time table written beside preference records named by literal, unlisted names",
+    "kgfixPrepare(); var a = new GlideRecord('sys_user_preference'); a.addQuery('name', 'x_kg_rows'); a.query(); var b = new GlideRecord(gs.getProperty('x_kg.table')); if (b.get(kgfixId)) { b.value = ''; b.update(); }",
+    ["WRITE-UPDATESET-SWITCH", "WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "preference name filter in one branch, another selection in the other",
+    "kgfixPrepare(); var p = new GlideRecord('sys_user_preference'); if (kgfixByName) p.addQuery('name', 'x_kg.rows'); else p.addQuery('user', kgfixUid); p.query(); while (p.next()) { p.value = kgfixSetId; p.update(); }",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "named preference record reloaded by sys_id in a helper",
+    "kgfixPrepare(); function kgfixLoad(r, id) { r.get(id); } var p = new GlideRecord('sys_user_preference'); p.addQuery('name', 'x_kg.rows'); p.query(); kgfixLoad(p, kgfixPrefId); p.value = kgfixSetId; p.update();",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "name field of a preference record handed to code the analyzer does not see",
+    "kgfixPrepare(); var p = new GlideRecord('sys_user_preference'); p.initialize(); p.name = 'x_kg.pref'; p.user = kgfixUserId; kgfixLib.rename(p.name); p.insert();",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "preference method chosen at run time on a value the analyzer cannot type, with a name it cannot resolve",
+    "kgfixPrepare(); var u = kgfixUser(); u[kgfixMethod](kgfixName, kgfixSetId);",
+    ["WRITE-UPDATESET-SWITCH", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  // Further ways off the path to the write, and of a method chosen at run time.
+  ...[
+    ["filtered in a branch without an else", "if (kgfixByName) p.addQuery('name', 'x_kg.rows'); p.query(); p.next();"],
+    [
+      "filtered in one case of a switch",
+      "switch (kgfixK) { case 1: p.addQuery('name', 'x_kg.rows'); break; default: p.addQuery('user', kgfixUid); } p.query(); p.next();",
+    ],
+    ["loaded by name in one branch, by sys_id in the other", "if (kgfixByName) p.get('name', 'x_kg.rows'); else p.get(kgfixId);"],
+    ["cleared in a helper before its query", "function kgfixClear(r) { r.initialize(); } p.addQuery('name', 'x_kg.rows'); kgfixClear(p); p.query(); p.next();"],
+    [
+      "reloaded two helpers on",
+      "function kgfixB(s) { s.get('sys_id', kgfixId); } function kgfixA(r) { kgfixB(r); } p.addQuery('name', 'x_kg.rows'); p.query(); kgfixA(p);",
+    ],
+    ["reloaded by a helper run through .call", "function kgfixA(r) { r.get(kgfixId); } p.addQuery('name', 'x_kg.rows'); p.query(); kgfixA.call(null, p);"],
+    [
+      "filtered in both branches of a labelled if that one of them leaves early",
+      "a: if (kgfixA) { if (kgfixB) break a; p.addQuery('name', 'x_kg.rows'); } else { p.addQuery('name', 'x_kg.cols'); } p.query(); p.next();",
+    ],
+    [
+      "filtered in both branches of a loop's bare if that one of them leaves early",
+      "do if (kgfixA) { if (kgfixB) continue; p.addQuery('name', 'x_kg.rows'); } else { p.addQuery('name', 'x_kg.cols'); } while (false); p.query(); p.next();",
+    ],
+    ["cleared after its query and queried again", "p.addQuery('name', 'x_kg.rows'); p.query(); p.initialize(); p.query(); p.next();"],
+    [
+      "reloaded through a running function's arguments",
+      "function kgfixA(r) { kgfixA.arguments[0].get(kgfixId); } p.addQuery('name', 'x_kg.rows'); p.query(); kgfixA(p);",
+    ],
+    ["given to a replacer of JSON.stringify", "p.addQuery('name', 'x_kg.rows'); p.query(); p.next(); JSON.stringify(p, kgfixLib.load);"],
+    ["reloaded by a function of the script that closes over it", "function kgfixA() { p.get(kgfixId); } p.addQuery('name', 'x_kg.rows'); p.query(); kgfixA();"],
+  ].map(([how, body]) => [
+    `preference record ${how}`,
+    `var p = new GlideRecord('sys_user_preference'); ${body} p.value = kgfixSetId; p.update();`,
+    ["WRITE-UPDATESET-SWITCH"],
+  ]),
+  ...[
+    ["through a variable", "var n = p.name; kgfixLib.rename(n);"],
+    ["through the script's own function", "function kgfixF(e) { kgfixLib.rename(e); } kgfixF(p.name);"],
+    ["by getElement", "kgfixLib.rename(p.getElement('name'));"],
+    ["in an object", "kgfixLib.rename({ n: p.name });"],
+    ["in a list", "var l = []; l.push(p.name); kgfixLib.rename(l);"],
+    ["by a tag", "kgfixLib.rename`${p.name}`;"],
+    ["to a replacer of JSON.stringify", "JSON.stringify(p.name, kgfixLib.rename);"],
+    ["to a replacer of JSON.stringify, in a list", "var l = []; l.push(p.name); JSON.stringify(l, kgfixLib.rename);"],
+    ["in an object whose text other code makes", "var l = []; l.push([{ n: p.name, toString: kgfixLib.rename }]); gs.info(l);"],
+    ["by a function of the script that returns it", "function kgfixF() { return { n: p.name }; } var r = kgfixF(); kgfixLib.rename(r);"],
+    ["by the script's own loop over a list", "var l = []; l.push({ n: p.name }); l.forEach(function (e) { kgfixLib.rename(e.n); });"],
+    ["by a list whose forEach other code replaced", "var l = [p.name]; l.forEach = kgfixLib.rename; l.forEach(function (x) {});"],
+    ["by an object's own method of a list's name", "var o = { n: p.name, join: function () { kgfixLib.rename(this.n); } }; o.join();"],
+    [
+      "by an object's own method of an element's name",
+      "var l = []; l.push({ n: p.name, getValue: function () { kgfixLib.rename(this.n); } }); l[0].getValue();",
+    ],
+    ["by a list whose prototype's push is replaced", "Array.prototype.push = kgfixLib.rename; var l = []; l.push(p.name);"],
+    ["by a list that other code made, put in an object through another list", "var o = { l: [] }; var a = [o]; a[0].l = kgfixLib.list(); o.l.push(p.name);"],
+    ["by a copy of a list", "var l = []; l.push(p.name); kgfixLib.rename(l.slice(0));"],
+    ["by a list that other code made, in an object", "var o = { l: [] }; o.l = kgfixLib.list(); o.l.push(p.name);"],
+    ["by a pattern", "var { name: n } = p; kgfixLib.rename(n);"],
+  ].map(([how, body]) => [
+    `name field of a preference record handed on ${how}`,
+    `var p = new GlideRecord('sys_user_preference'); p.initialize(); p.name = 'x_kg.pref'; ${body} p.insert();`,
+    ["WRITE-UPDATESET-SWITCH"],
+  ]),
+  ...[
+    ["through .call", "var u = kgfixUser(); u[kgfixM].call(u, kgfixName, '1');"],
+    ["kept in a variable", "var u = kgfixUser(); var f = u[kgfixM]; f.call(u, kgfixName, '1');"],
+    ["through Reflect.apply", "var u = kgfixUser(); Reflect.apply(u[kgfixM], u, [kgfixName, '1']);"],
+    ["bound", "var u = kgfixUser(); u[kgfixM].bind(u)(kgfixName, '1');"],
+    ["taken by a computed key", "var u = kgfixUser(); var { [kgfixM]: f } = u; f.call(u, kgfixName, '1');"],
+    ["on what a function of the script returns", "function kgfixWho() { return kgfixLib.user(); } kgfixWho()['set' + kgfixS](kgfixName, '1');"],
+    ["on a parameter, in a script that reaches a GlideUser", "function kgfixSet(u, m, n) { u[m](n, '1'); } kgfixSet(gs.getUser(), kgfixM, kgfixName);"],
+    [
+      "on a parameter, in a script that names a preference method",
+      "gs.info('setPreference'); function kgfixSet(u, m, n) { u[m](n, '1'); } kgfixSet(kgfixU, kgfixM, kgfixName);",
+    ],
+    [
+      "as a text object, in a script that reaches a GlideUser",
+      "function kgfixSet(u, n) { for (var k in u) u[k](new String(n), '1'); } kgfixSet(gs.getUser(), kgfixName);",
+    ],
+    [
+      "kept in an object, in a script that reaches a GlideUser",
+      "function kgfixSet(u, n) { for (var k in u) { var o = { f: u[k] }; o.f.call(u, n, '1'); } } kgfixSet(gs.getUser(), kgfixName);",
+    ],
+    [
+      "returned by a function, in a script that reaches a GlideUser",
+      "function kgfixPick(u) { for (var k in u) return u[k]; } function kgfixSet(u, n) { kgfixPick(u).call(u, n, '1'); } kgfixSet(gs.getUser(), kgfixName);",
+    ],
+    [
+      "run for each element of a list, in a script that reaches a GlideUser",
+      "function kgfixSet(u, n) { for (var k in u) [n].forEach(u[k], u); } kgfixSet(gs.getUser(), kgfixName);",
+    ],
+    ["on what other code gives a function of the script", "kgfixLib.withUser(function (u) { for (var k in u) u[k](kgfixName, '1'); });"],
+    ["on an element of a list other code gives", "kgfixLib.users().forEach(function (u) { u[kgfixM](kgfixName, '1'); });"],
+  ].map(([how, body]) => [`preference method and name chosen at run time ${how}`, body, ["WRITE-UPDATESET-SWITCH"]]),
 ];
 
 // A property the analyzer cannot tell from ai4snow.policy or another listed one (FIX-048): eleven of
@@ -4127,11 +4247,9 @@ const GAPS = [
   // open: an update set object from code the analyzer does not see, in a script that never names
   // the class (a script include's return value); a class by a name the analyzer cannot resolve;
   // code in a string; a method of GlideUpdateManager2 but loadXML on an object of it the walk
-  // cannot type (FIX-114); a record of a run-time table written beside preference
-  // records named by literal names; a name filter off the path to the write, or a reload in a
-  // helper; a preference method and name both chosen at run time on an untyped value; a MID or
-  // code table named at run time. Inert pins (OD-64): fictional names, and an undefined identifier
-  // before the call.
+  // cannot type (FIX-114); a preference method and name both chosen at run time, on a value the
+  // analyzer does not follow (FIX-111); a MID or code table named at run time. Inert pins (OD-64):
+  // fictional names, and an undefined identifier before the call.
   [
     "update set switched on an object from code the analyzer does not see",
     "kgfixPrepare(); var us = x_kg_tools.KgfixSets.current(); us.set(kgfixSetId);",
@@ -4157,24 +4275,6 @@ const GAPS = [
     "the walk types no function's value: in a script that names the class it knows loadXML there, not every method (FIX-114)",
   ],
   [
-    "record of a run-time table written beside preference records named by literal, unlisted names",
-    "kgfixPrepare(); var a = new GlideRecord('sys_user_preference'); a.addQuery('name', 'x_kg_rows'); a.query(); var b = new GlideRecord(gs.getProperty('x_kg.table')); if (b.get(kgfixId)) { b.value = ''; b.update(); }",
-    { write: true, allow: ["WRITE-UNRESOLVED-TABLE"] },
-    "the names are checked script-wide: a write of a table the analyzer cannot resolve counts as a preference write only when a preference record of the script is unnamed, or its name is listed or known at run time; WRITE-UNRESOLVED-TABLE (X, B-036) only",
-  ],
-  [
-    "preference name filter in one branch, another selection in the other",
-    "kgfixPrepare(); var p = new GlideRecord('sys_user_preference'); if (kgfixByName) p.addQuery('name', 'x_kg.rows'); else p.addQuery('user', kgfixUid); p.query(); while (p.next()) { p.value = kgfixSetId; p.update(); }",
-    { write: true },
-    "a name filter names the record wherever it stands, not only on the path to the write (FIX-NEW-preference-record-flow)",
-  ],
-  [
-    "named preference record reloaded by sys_id in a helper",
-    "kgfixPrepare(); function kgfixLoad(r, id) { r.get(id); } var p = new GlideRecord('sys_user_preference'); p.addQuery('name', 'x_kg.rows'); p.query(); kgfixLoad(p, kgfixPrefId); p.value = kgfixSetId; p.update();",
-    { write: true },
-    "a load in a helper the record is handed to is not followed (FIX-NEW-preference-record-flow)",
-  ],
-  [
     "class-word member of a value taken as a plain value and constructed by code the analyzer does not follow",
     "kgfixPrepare(); var v = kgfixObject(); kgfixRun(v.KgfixUpdateSetTool);",
     {},
@@ -4185,12 +4285,6 @@ const GAPS = [
     "kgfixPrepare(); var v = kgfixObject(); new v.kgfixupdatesettool().run();",
     {},
     "only a member whose name starts with a capital counts on a value that is no namespace",
-  ],
-  [
-    "name field of a preference record handed to code the analyzer does not see",
-    "kgfixPrepare(); var p = new GlideRecord('sys_user_preference'); p.initialize(); p.name = 'x_kg.pref'; p.user = kgfixUserId; kgfixLib.rename(p.name); p.insert();",
-    { write: true },
-    "an element handed over is no record handed over: only the record counts (FIX-NEW-preference-record-flow)",
   ],
   [
     "class-word member of a namespace's capitalised member held in an array, read as a value",
@@ -4211,10 +4305,28 @@ const GAPS = [
     "beside a namespace put where the walk does not follow it, only a member whose name starts with a capital counts (review round 8)",
   ],
   [
-    "preference method chosen at run time on a value the analyzer cannot type, with a name it cannot resolve",
-    "kgfixPrepare(); var u = kgfixUser(); u[kgfixMethod](kgfixName, kgfixSetId);",
+    "preference method and name chosen at run time on an object the script made of other code's class",
+    "kgfixPrepare(); var u = new x_kg_tools.KgfixUser(); for (var k in u) u[k](kgfixName, kgfixSetId);",
     { allow: ["EXEC-DYNAMIC-MEMBER"] },
-    "neither the object, the method nor the name is known: EXEC-DYNAMIC-MEMBER only (FIX-NEW-dynamic-preference-method)",
+    "the script names no GlideUser, and only a value that other code hands it counts, as far as the analyzer follows it (FIX-111)",
+  ],
+  [
+    "preference method and name chosen at run time on a value read through arguments",
+    "kgfixPrepare(); function kgfixSet() { var u = arguments[0]; for (var k in u) u[k](kgfixName, kgfixSetId); } kgfixSet(kgfixUser());",
+    { allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "the script names no GlideUser, and only a value that other code hands it counts, as far as the analyzer follows it (FIX-111)",
+  ],
+  [
+    "preference method chosen at run time and given to other code",
+    "kgfixPrepare(); var u = kgfixUser(); for (var k in u) kgfixLib.run(u, u[k], kgfixName);",
+    { allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "the call is in other code: a method chosen at run time counts where the script calls it (FIX-111)",
+  ],
+  [
+    "sys_id field of a preference record handed to code the analyzer does not see",
+    "kgfixPrepare(); var p = new GlideRecord('sys_user_preference'); p.addQuery('name', 'x_kg.rows'); p.query(); if (p.next()) { kgfixLib.log(p.sys_id); p.value = '1'; p.update(); }",
+    { write: true },
+    "a script hands on a record's sys_id to log or to look up, so only the name field counts there (FIX-111)",
   ],
   [
     "MID or code table named at run time",

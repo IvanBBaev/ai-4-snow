@@ -718,7 +718,7 @@ test("the repository's own review-paths.txt and records lint clean, and the list
     "test/repo-hygiene.test.js",
   ];
   const contract = [
-    ...["protocol", "page", "script-input", "output", "untrusted", "errors", "runner", "bin"].map((name) => `src/${name}.ts`),
+    ...["protocol", "reason", "page", "script-input", "output", "untrusted", "errors", "runner", "bin"].map((name) => `src/${name}.ts`),
     "schemas/run.v1.json",
     ...["store", "index-db", "staging", "incremental"].map((name) => `src/knowledge/${name}.ts`),
     "skills/ai-4-snow/SKILL.md",

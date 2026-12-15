@@ -58,6 +58,8 @@ test/repo-hygiene.test.js                                              security
 
 # contract: OD-26's formats and the run path as mapped today
 src/{protocol,page,script-input,output,untrusted,errors,runner,bin}.ts contract
+# The reason, the ticket and its waiver as the trailer keeps them, from protocol.ts (FIX-138)
+src/reason.ts                                                          contract
 schemas/**                                                             contract
 src/knowledge/{store,index-db,staging}.ts                              contract
 # OD-38 (C16): doctor, incremental discover, the goldens, the skill and the coverage floors (B-130)

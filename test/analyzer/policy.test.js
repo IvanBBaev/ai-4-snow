@@ -453,7 +453,8 @@ test("--write refuses a certain KB warning by rule name only: every KB rule's de
     "KB-FIELD-ON-CHILD": ["block", "block"],
     "KB-CHOICE-VALUE": ["warn", "block"],
     "KB-REFERENCE-LITERAL": ["warn", "block"],
-    "KB-ENCODED-QUERY": ["warn", "warn"],
+    // FIX-034: a field term of an encoded query written as a label is certain.
+    "KB-ENCODED-QUERY": ["warn", "block"],
     "KB-UNREAD-CONDITION": ["warn", "block"],
     "KB-STALE": ["warn", "warn"],
   });

@@ -17,6 +17,13 @@
 // name in a filter or write-target position with a character outside [a-z0-9_.], as a label
 // has (`Assignment group`, `Priority`), is no field name either: with or without knowledge its
 // KB-UNKNOWN-FIELD is `certain`, a warning that --write refuses and nothing lowers (FIX-008).
+// So is such a name in a read position, and a field term of an encoded query written so, whose
+// finding is KB-ENCODED-QUERY. Such a name is reported on any record or query, also one whose
+// table is not a literal or that may also hold a value the analyzer cannot tell, for every literal
+// its argument may hold, and in a query built at run time up to the first value the analyzer
+// cannot read. Such a name, and a member read with capitals, is asserted before the script's
+// first line in write mode only (--write, or a write or tier-X operation the analyzer found;
+// verdict.ts), so a read with one warns and runs (FIX-034).
 // `A4S.count(table, query)` is checked as `new GlideAggregate(table)` with
 // `addEncodedQuery(query)`. A field name with capitals is looked up in lower case: `Active` is
 // reported against `active` (FIX-010).
@@ -71,7 +78,7 @@ import type { Confidence } from "../types.js";
 import { aliasedGlobalName, globalName, isUntyped, MAX_UNION, type ValueSet } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import { conditions, SESSION_USER_ID, type ConditionUse, type RecordKeys } from "./conditions.js";
-import { composeRules, UNKNOWN_OPERAND } from "./records.js";
+import { composeRules, stringFragments, UNKNOWN_OPERAND } from "./records.js";
 import { runs, type Runs } from "./runs.js";
 import { recordBindingKey } from "./write.js";
 
@@ -130,6 +137,8 @@ interface FieldUse extends Use {
   own?: true;
   /** A member with capitals: reported only where its lower-case name is a field, since a method reference (`gr.getValue`) reads the same way. */
   caseOnly?: boolean;
+  /** A field term of an encoded query written as a label: reported as KB-ENCODED-QUERY (FIX-034). */
+  encoded?: true;
 }
 
 const FIELD_PATH = /^[a-z0-9_]+(?:\.[a-z0-9_]+)*$/;
@@ -154,9 +163,6 @@ const SYSTEM_FIELDS: ReadonlySet<string> = new Set([
 /** Names that are not dictionary fields but are valid on a record: catalog variables, metadata. */
 const PSEUDO_FIELDS: ReadonlySet<string> = new Set(["variables", "sys_meta", "variable_pool"]);
 
-/** Filter and write-target positions, where a field written as its label is a certain miss (FIX-008). */
-const LABEL_ROLES: ReadonlySet<Role> = new Set<Role>(["filter", "write", "order", "group"]);
-
 /** The first segment of a field path, before any pseudo-field, that no field name can be: one with a character outside [a-z0-9_]. */
 function labelAt(path: string): number | undefined {
   const segments = path.split(".");
@@ -167,6 +173,16 @@ function labelAt(path: string): number | undefined {
   }
   return undefined;
 }
+
+/** The position of an encoded query's field. */
+const roleOf = (role: FieldRole): Role => (role === "orderBy" ? "order" : role === "groupBy" ? "group" : "filter");
+
+/**
+ * A member that is a label: written, one no field name can be (FIX-008); read, one that no method's
+ * name can be either, as with a space (`gr['Assignment group']`), since a method reference with
+ * capitals (`gr.getValue`) reads the same way (FIX-010, FIX-034).
+ */
+const memberLabel = (path: string, role: Role): boolean => labelAt(path) !== undefined && (role === "write" || /[^A-Za-z0-9_$.]/.test(path));
 
 /** Lower-case GlideRecord members that a dotted access may name without calling them. */
 const RECORD_MEMBERS: ReadonlySet<string> = new Set([
@@ -531,14 +547,32 @@ function sourceName(node: AnyNode): string {
   return "";
 }
 
+/**
+ * A receiver one of whose values is a `kind`: its distinct literal tables, and `open` when some value's table is not a
+ * literal or the receiver may also hold a value the analyzer cannot tell (`var gr = null`), so only labels are read
+ * (FIX-034). Undefined when no value is a `kind`, or one is another known kind.
+ */
+function receiverOf(values: ValueSet, kind: "GR" | "GQ"): { tables: string[]; open: boolean } | undefined {
+  const tables: string[] = [];
+  let open = false;
+  let typed = false;
+  for (const value of values) {
+    if (value.kind === "Unknown") {
+      open = true;
+      continue;
+    }
+    if (value.kind !== kind) return undefined;
+    typed = true;
+    if (value.table === null) open = true;
+    else if (!tables.includes(value.table)) tables.push(value.table);
+  }
+  return typed ? { tables, open } : undefined;
+}
+
 /** The distinct tables of a receiver whose every value is a `kind` with a literal table. */
 function tablesOf(values: ValueSet, kind: "GR" | "GQ"): string[] | undefined {
-  const tables: string[] = [];
-  for (const value of values) {
-    if (value.kind !== kind || value.table === null) return undefined;
-    if (!tables.includes(value.table)) tables.push(value.table);
-  }
-  return tables.length ? tables : undefined;
+  const receiver = receiverOf(values, kind);
+  return receiver && !receiver.open && receiver.tables.length ? receiver.tables : undefined;
 }
 
 /** How a field resolved on one table; `column` is the field a name with capitals means in lower case. */
@@ -586,29 +620,50 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     tables: string[],
     how: string,
     role: Role,
-    extra: { op?: string | undefined; value?: AnyNode | undefined; receiver?: AnyNode } = {},
+    extra: { op?: string | undefined; value?: AnyNode | undefined; receiver?: AnyNode; open?: boolean } = {},
   ): void => {
     if (!node) return;
-    const name = ctx.values.stringOf(node);
-    if (name === undefined) return;
-    const path = name.split("$")[0] ?? name;
-    const label = LABEL_ROLES.has(role) && labelAt(path) !== undefined;
-    if (TEXT_QUERY_FIELDS.has(path) || !(label || FIELD_PATH.test(path.toLowerCase()))) return;
-    const use: FieldUse = { node, how: `${how}('${name}')`, tables, path, role };
-    if (extra.op !== undefined && extra.value) {
-      const op = extra.op.toUpperCase();
-      const values = literals(extra.value, ctx, LIST_OPERATORS.has(op));
-      if (values) Object.assign(use, { op, values });
+    // Every literal the name may hold. One of several, or a name on a record whose table is not a
+    // literal, is kept only as a label, which no table has as a field (FIX-034).
+    const held = ctx.valueOf(node);
+    const possible = extra.open === true || held.length > 1;
+    for (const value of held) {
+      if (value.kind !== "Str") continue;
+      const name = value.value;
+      const path = name.split("$")[0] ?? name;
+      const label = labelAt(path) !== undefined;
+      if (TEXT_QUERY_FIELDS.has(path) || !(label || (!possible && FIELD_PATH.test(path.toLowerCase())))) continue;
+      const use: FieldUse = { node, how: `${how}('${name}')`, tables, path, role };
+      if (extra.op !== undefined && extra.value) {
+        const op = extra.op.toUpperCase();
+        const values = literals(extra.value, ctx, LIST_OPERATORS.has(op));
+        if (values) Object.assign(use, { op, values });
+      }
+      if (role === "filter" && extra.receiver) {
+        const binding = recordBindingKey(extra.receiver, ctx.scopes);
+        if (binding !== undefined) use.binding = binding;
+        use.record = extra.receiver;
+      }
+      fieldUses.push(use);
     }
-    if (role === "filter" && extra.receiver) {
-      const binding = recordBindingKey(extra.receiver, ctx.scopes);
-      if (binding !== undefined) use.binding = binding;
-      use.record = extra.receiver;
-    }
-    fieldUses.push(use);
   };
 
-  const recordCall = (node: CallExpression, method: string, receiver: AnyNode, tables: string[], ctx: WalkContext): void => {
+  // FIX-034: the labels of an encoded query, on any record, in every literal the query may hold. A
+  // query built with a value the analyzer cannot read is read up to that value (review round 1):
+  // a label needs an operator after it, so a name the value may go on is none.
+  const queryLabels = (ctx: WalkContext, node: AnyNode, how: string, tables: string[]): void => {
+    const held = ctx.valueOf(node);
+    const queries = held.flatMap((value) => (value.kind === "Str" ? [value.value] : []));
+    if (queries.length < held.length) queries.push(stringFragments(node, (n) => ctx.values.stringOf(n))[0]?.split(UNKNOWN_OPERAND)[0] ?? "");
+    for (const query of queries) {
+      for (const ref of parseEncodedQuery(query).labels)
+        if (labelAt(ref.name) !== undefined)
+          fieldUses.push({ node, how: `${how} field '${ref.name}'`, tables, path: ref.name, role: roleOf(ref.role), encoded: true });
+    }
+  };
+
+  // `open`: a record whose table is not a literal, read for labels only (FIX-034).
+  const recordCall = (node: CallExpression, method: string, receiver: AnyNode, tables: string[], ctx: WalkContext, open = false): void => {
     const args = node.arguments.map((a) => (a.type === "SpreadElement" ? undefined : a));
     if (method === "isValid") {
       for (const table of tables) guardedTables.add(table);
@@ -620,42 +675,45 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       if (name) for (const table of tables) guardedFields.add(`${table}.${name}`);
       return;
     }
-    if (method === "addEncodedQuery" || (method === "addQuery" && args.length === 1)) {
+    // `query(field, value)` and `query(encodedQuery)` filter as addQuery does, also as `_query` (FIX-034 review).
+    const filter = method === "addQuery" || method === "query" || method === "_query";
+    if (method === "addEncodedQuery" || (filter && args.length === 1)) {
+      if (args[0]) queryLabels(ctx, args[0], `${method}()`, tables);
       const query = args[0] && ctx.values.stringOf(args[0]);
-      if (query === undefined || !args[0]) return;
+      if (open || query === undefined || !args[0]) return;
       const binding = recordBindingKey(receiver, ctx.scopes);
       queryUses.push({ node: args[0], how: `${method}()`, query, tables, ...(binding !== undefined ? { binding } : {}), record: receiver });
       return;
     }
-    if (method === "addQuery" || (method === "get" && args.length === 2)) {
+    if (filter || (method === "get" && args.length === 2)) {
       const three = args.length >= 3;
       const op = three ? args[1] && ctx.values.stringOf(args[1]) : "=";
-      field(ctx, args[0], tables, method, "filter", { op, value: three ? args[2] : args[1], receiver });
+      field(ctx, args[0], tables, method, "filter", { op, value: three ? args[2] : args[1], receiver, open });
       return;
     }
     const role = RECORD_FIELD_METHODS[method];
     if (role) {
-      field(ctx, args[0], tables, method, role, { receiver });
+      field(ctx, args[0], tables, method, role, { receiver, open });
       return;
     }
     const aggregate = AGGREGATE_FIELD_METHODS[method];
-    if (aggregate) field(ctx, args[1], tables, method, aggregate);
+    if (aggregate) field(ctx, args[1], tables, method, aggregate, { open });
   };
 
-  const queryCall = (node: CallExpression, method: string, receiver: AnyNode, tables: string[], ctx: WalkContext): void => {
+  const queryCall = (node: CallExpression, method: string, receiver: AnyNode, tables: string[], ctx: WalkContext, open = false): void => {
     const args = node.arguments.map((a) => (a.type === "SpreadElement" ? undefined : a));
     if (method === "where" || method === "orWhere") {
       const three = args.length >= 3;
       const op = three ? args[1] && ctx.values.stringOf(args[1]) : "=";
-      field(ctx, args[0], tables, method, "filter", { op, value: three ? args[2] : args[1], receiver });
+      field(ctx, args[0], tables, method, "filter", { op, value: three ? args[2] : args[1], receiver, open });
       return;
     }
     if (method === "select" || method === "selectOne") {
-      for (const arg of args) field(ctx, arg, tables, method, "read");
+      for (const arg of args) field(ctx, arg, tables, method, "read", { open });
       return;
     }
     const role = QUERY_FIELD_METHODS[method];
-    if (role) field(ctx, args[0], tables, method, role, { receiver });
+    if (role) field(ctx, args[0], tables, method, role, { receiver, open });
   };
 
   const tableUse = (ctx: WalkContext, node: AnyNode | undefined, how: string): void => {
@@ -689,17 +747,29 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       tableUse(ctx, first, "A4S.count");
       const tables = tablesOf(count.record, "GR");
       const query = count.query && ctx.values.stringOf(count.query);
+      if (count.query) queryLabels(ctx, count.query, "A4S.count()", receiverOf(count.record, "GR")?.tables ?? []);
       if (tables && count.query && query !== undefined) queryUses.push({ node: count.query, how: "A4S.count()", query, tables, own: true });
       return;
     }
-    const receiver = ctx.valueOf(object);
-    const records = tablesOf(receiver, "GR");
-    if (records) {
-      recordCall(node, method, object, records, ctx);
+    // GlideQuery.parse(table, query): the labels of its query (FIX-034).
+    const owner = global ?? aliasedGlobalName(object, ctx.scopes);
+    if ((owner === "GlideQuery" || owner === "global.GlideQuery") && method === "parse") {
+      const query = node.arguments[1]?.type === "SpreadElement" ? undefined : node.arguments[1];
+      const tables = first ? ctx.valueOf(first).flatMap((v) => (v.kind === "Str" ? [v.value] : [])) : [];
+      if (query) queryLabels(ctx, query, "GlideQuery.parse()", tables);
       return;
     }
-    const queries = tablesOf(receiver, "GQ");
-    if (queries) queryCall(node, method, object, queries, ctx);
+    // A record or query whose table is not a literal (`new GlideRecord(t)`, `getRefRecord()`), or
+    // that may also hold a value the analyzer cannot tell (`var gr = null`), is read for labels
+    // only, and no check of it vouches for a table or a field (FIX-034).
+    const receiver = ctx.valueOf(object);
+    const onRecord = receiverOf(receiver, "GR");
+    if (onRecord) {
+      if (!onRecord.open || (method !== "isValid" && method !== "isValidField")) recordCall(node, method, object, onRecord.tables, ctx, onRecord.open);
+      return;
+    }
+    const onQuery = receiverOf(receiver, "GQ");
+    if (onQuery) queryCall(node, method, object, onQuery.tables, ctx, onQuery.open);
   };
 
   const visitNew = (node: NewExpression, ctx: WalkContext): void => {
@@ -708,6 +778,25 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     if (!value || (value.kind !== "GR" && value.kind !== "GQ")) return;
     const first = node.arguments[0]?.type === "SpreadElement" ? undefined : node.arguments[0];
     tableUse(ctx, first, `new ${value.kind === "GR" ? value.class : "GlideQuery"}`);
+  };
+
+  // FIX-034: a member under a computed key that may hold several literals (`gr[f]`), on a record or
+  // a field of one: each label among the literals.
+  const memberLabels = (node: MemberExpression, role: Role, ctx: WalkContext): void => {
+    const tables: string[] = [];
+    const prefixes = new Set<string>();
+    for (const value of ctx.valueOf(node.object)) {
+      if (value.kind === "Unknown") continue;
+      if (value.kind !== "GR" && value.kind !== "Element") return;
+      prefixes.add(value.kind === "Element" ? `${value.field}.` : "");
+      if (value.table !== null && !tables.includes(value.table)) tables.push(value.table);
+    }
+    const [prefix] = prefixes;
+    if (prefix === undefined || prefixes.size > 1) return;
+    for (const key of ctx.valueOf(node.property)) {
+      const path = key.kind === "Str" ? `${prefix}${key.value}` : undefined;
+      if (path !== undefined && memberLabel(path, role)) fieldUses.push({ node: node.property, how: path, tables, path, role });
+    }
   };
 
   // `gr.caller_id.name`: the longest member chain that is not itself a method call.
@@ -719,19 +808,33 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       const grand = ancestors[ancestors.length - 2];
       if (!(grand?.type === "CallExpression" && grand.callee === parent)) return;
     }
+    const role: Role = parent?.type === "AssignmentExpression" && parent.left === node ? "write" : "read";
+    if (node.computed && ctx.valueOf(node.property).length > 1) {
+      memberLabels(node, role, ctx);
+      return;
+    }
     const values = ctx.valueOf(node);
+    // A record that may also be a value the analyzer cannot tell is read for labels only (FIX-034);
+    // one that may be another known value is not read.
+    if (ctx.valueOf(node.object).some((v) => v.kind !== "GR" && v.kind !== "Element" && v.kind !== "Unknown")) return;
     const tables: string[] = [];
     let path: string | undefined;
+    let open = false;
     for (const value of values) {
-      if (value.kind !== "Element" || value.table === null || (path !== undefined && path !== value.field)) return;
+      if (value.kind === "Unknown") {
+        open = true;
+        continue;
+      }
+      if (value.kind !== "Element" || (path !== undefined && path !== value.field)) return;
       path = value.field;
-      if (!tables.includes(value.table)) tables.push(value.table);
+      if (value.table === null) open = true;
+      else if (!tables.includes(value.table)) tables.push(value.table);
     }
     if (path === undefined || RECORD_MEMBERS.has(path.split(".")[0] ?? "")) return;
-    const role: Role = parent?.type === "AssignmentExpression" && parent.left === node ? "write" : "read";
-    // A write to a member that no field name can be (FIX-008); a read with capitals may be a method (FIX-010).
-    const label = role === "write" && labelAt(path) !== undefined;
-    if (!label && !FIELD_PATH.test(path.toLowerCase())) return;
+    // A member that no field name can be (FIX-008), also on a record whose table is not a literal
+    // (FIX-034); a read with capitals may be a method (FIX-010).
+    const label = memberLabel(path, role);
+    if (!label && (open || !FIELD_PATH.test(path.toLowerCase()))) return;
     fieldUses.push({
       node: node.property,
       how: sourceName(node) || path,
@@ -1099,7 +1202,9 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       // write-target position. No field has such a name, so the miss is certain, with or without
       // knowledge: neither stale knowledge, a comment, a guard nor --force lowers it. With
       // knowledge, `meant` is what the record's table has: the field whose label it is, the field
-      // it is in lower case, or a did-you-mean.
+      // it is in lower case, or a did-you-mean. FIX-034: the same in a read position and in an
+      // encoded query (KB-ENCODED-QUERY). A name the wrapper can check (`Priority`) is asserted on
+      // that table in write mode only (verdict.ts), so a read with one warns and runs.
       const reportLabel = (use: FieldUse, at: number, meant?: { table: string; names: string[]; how: "label" | "case" | "near" }): void => {
         const segments = use.path.split(".");
         const segment = segments[at] ?? "";
@@ -1114,7 +1219,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
               ? ` It is the label of ${full.join(", ")}.`
               : ` In lower case it is ${full.join(", ")}.`;
         report(
-          "KB-UNKNOWN-FIELD",
+          use.encoded ? "KB-ENCODED-QUERY" : "KB-UNKNOWN-FIELD",
           use,
           `${use.how}: '${segment}' is not a field name: field names have only lower-case letters, digits and _.${means}${consequence(use.role)}`,
           {
@@ -1132,9 +1237,11 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       };
       const reportLabels = (meaning?: (table: string, use: FieldUse, at: number) => Parameters<typeof reportLabel>[2]): void => {
         for (const use of fieldUses) {
-          const at = LABEL_ROLES.has(use.role) ? labelAt(use.path) : undefined;
+          // A member read with capitals may be a method reference (FIX-010).
+          const at = use.caseOnly ? undefined : labelAt(use.path);
           if (at === undefined) continue;
-          if (meaning) for (const table of use.tables) reportLabel(use, at, meaning(table, use, at));
+          // A record whose table is not a literal has no table to say what the label means.
+          if (meaning && use.tables.length) for (const table of use.tables) reportLabel(use, at, meaning(table, use, at));
           else reportLabel(use, at);
         }
       };
@@ -1152,10 +1259,11 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
         (options.raw
           ? "; --raw cannot check it on the instance."
           : ": the run checks it on the instance before the script's first line and stops if it is missing.");
-      // FIX-010: a name with capitals is no newer field, but the run checks it all the same.
+      // FIX-010: a name with capitals is no newer field, but a run in write mode checks it all the
+      // same; a read is not stopped for it (FIX-034, schemaAssertions in verdict.ts).
       const lowerCase = options.raw
         ? " --raw cannot check it on the instance."
-        : " The run checks it on the instance before the script's first line and stops if it is missing.";
+        : " In write mode the run checks it on the instance before the script's first line and stops if it is missing.";
       const touched = new Set(tableUses.map((u) => u.table).filter((t) => schema.hasTable(t)));
 
       // A table guard (isValid(), gs.tableExists()) proves only that the table exists: it never
@@ -1579,7 +1687,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       };
 
       const checkField = (use: FieldUse): void => {
-        if (LABEL_ROLES.has(use.role) && labelAt(use.path) !== undefined) return;
+        if (!use.caseOnly && labelAt(use.path) !== undefined) return;
         const results = use.tables.map((table) => resolve(table, use.path));
         const ok = results.find((r): r is Extract<Resolution, { ok: true }> => r.ok);
         if (ok) {
@@ -1794,9 +1902,10 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
         for (const text of query.texts) {
           let parsed = parsedTexts.get(text);
           if (!parsed) parsedTexts.set(text, (parsed = parseEncodedQuery(text)));
-          // A query that does not parse is read only where nothing in it negates or is unknown.
+          // A query that does not parse is read only where nothing in it negates or is unknown; nor
+          // is one with a field written as a label (FIX-034), whose condition the platform drops.
           // The conditions of a related list query are not read, nor is `<>`, which reads as `<`.
-          const unparsed = parsed.errors.length > 0 || text.includes("RLQUERY") || text.includes("<>");
+          const unparsed = parsed.errors.length > 0 || parsed.labels.length > 0 || text.includes("RLQUERY") || text.includes("<>");
           if ((unparsed && (text.includes(UNKNOWN_OPERAND) || /!|<>|NOT/i.test(text))) || negatesAfterUnknown(text)) {
             unreadQuery();
             continue;
@@ -1822,8 +1931,6 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
         if (writes.length === 0) return;
         for (const use of filters.uses) checkCondition(use);
       };
-
-      const roleOf = (role: FieldRole): Role => (role === "orderBy" ? "order" : role === "groupBy" ? "group" : "filter");
 
       // FIX-008: a field written as its label needs no knowledge to be reported; a knowledge read
       // that fails only loses what it means.

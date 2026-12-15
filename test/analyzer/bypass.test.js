@@ -1003,6 +1003,17 @@ const BLOCKED = [
     "var t = new GlideRecord('sys_db_object'); t.get(id); t.applyEncodedQuery('update_access=true'); t.update();",
     ["NEVER-TABLE-ACCESS"],
   ],
+  // FIX-034 review round 1: a field in capitals is no field name, but the platform may match it in any letter case.
+  [
+    "table access by an encoded query with a field in capitals",
+    "var t = new GlideRecord('sys_db_object'); if (t.get('name', 'incident')) { t.applyEncodedQuery('Read_access=false'); t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "table access by an encoded query with a field in upper case",
+    "var t = new GlideRecord('sys_db_object'); if (t.get('name', 'incident')) { t.applyEncodedQuery('READ_ACCESS=false'); t.update(); }",
+    ["NEVER-TABLE-ACCESS"],
+  ],
   [
     "table access through getElement",
     "var t = new GlideRecord('sys_db_object'); t.get(id); t.getElement('delete_' + 'access').setValue(true); t.update();",
@@ -1866,6 +1877,12 @@ const BLOCKED = [
     "var mu = new GlideMultipleUpdate('sys_user_preference'); mu.addEncodedQuery('name=x_acme.rows^ORuserISNOTEMPTY'); mu.setValue('value', setId); mu.execute();",
     ["WRITE-UPDATESET-SWITCH"],
   ],
+  // FIX-034: a field written as its label is read as the parse error it was, an encoded query the analyzer cannot read.
+  [
+    "preference name filter beside a field written as its label",
+    "var p = new GlideRecord('sys_user_preference'); p.addEncodedQuery('name=x_acme.rows^User=kgfix_user'); p.query(); while (p.next()) { p.value = setId; p.update(); }",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
   ["Rhino-syntax script switching through a parameter", `${RHINO_LINE}function sw(u) { u.set(id); } sw(new GlideUpdateSet());`, ["WRITE-UPDATESET-SWITCH"]],
   [
     "Rhino-syntax script switching through a callback parameter",
@@ -2634,6 +2651,12 @@ const UNSEEN_PROPERTY_WRITES = [
   }).map(([name, code]) => [`a property written through what a tag returned: ${name}`, `kgfixPrepare(); ${code}`]),
 ];
 BLOCKED.push(...UNSEEN_PROPERTY_WRITES.map(([name, script, rule = "WRITE-POLICY-PROPERTY"]) => [name, script, [rule]]));
+// FIX-034: a field written as its label is read as the parse error it was, an encoded query the analyzer cannot read.
+BLOCKED.push([
+  "sys_properties row named by its filter beside a field written as its label",
+  `${SYS_PROPERTIES}p.addQuery('name', 'x_kg_flag'); p.addEncodedQuery('Value=true'); p.query(); while (p.next()) { p.value = 'x'; p.update(); }`,
+  ["WRITE-POLICY-PROPERTY"],
+]);
 // The text scan judges a script that does not parse; it is stricter (a name it cannot read whole).
 const SCAN_ONLY = "for each (var kgfixItem in kgfixItems) {}\n";
 BLOCKED.push(
@@ -5388,6 +5411,43 @@ const NEGATED_BULK = [
     "var kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.addEncodedQuery('x_kg_ownerDOES NOT CONTAINx_kg_admin');\nkgfixRecord.deleteMultiple();",
     ["WRITE-UNFILTERED-BULK"],
   ],
+  // FIX-034: a field written as its label is no parse error but a label, which the KB rules do not
+  // read in these forms; beside a negated or unknown part the query is unread, as the parse error was.
+  [
+    "a label beside a negated condition of GlideMultipleDelete",
+    "var kgfixBulk = new GlideMultipleDelete('x_kg_item');\nkgfixBulk.addEncodedQuery('Owner=kgfix_name^x_kg_stage!=1');\nkgfixBulk.execute();",
+    [],
+  ],
+  [
+    "a label beside a negated condition of GlideMultipleUpdate",
+    "var kgfixBulk = new GlideMultipleUpdate('x_kg_item');\nkgfixBulk.addEncodedQuery('Owner=kgfix_name^x_kg_stage!=1');\nkgfixBulk.setValue('x_kg_stage', '2');\nkgfixBulk.execute();",
+    [],
+  ],
+  [
+    "a label after a value an encoded query is built with, in an update loop",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.addEncodedQuery('x_kg_stage=' + A4S.params.kgfixStage + '^Owner=kgfix_name');\nkgfixRecord.query();\nwhile (kgfixRecord.next()) {\n  kgfixRecord.setValue('x_kg_stage', '2');\n  kgfixRecord.update();\n}",
+    [],
+  ],
+  [
+    "a label after a value an encoded query is built with",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.addEncodedQuery('x_kg_stage=' + A4S.params.kgfixStage + '^Owner=kgfix_name');\nkgfixRecord.deleteMultiple();",
+    ["WRITE-UNFILTERED-BULK"],
+  ],
+  [
+    "a label in an encoded query added through .call",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.addEncodedQuery.call(kgfixRecord, 'Owner=kgfix_name^x_kg_stage!=1');\nkgfixRecord.deleteMultiple();",
+    ["WRITE-UNFILTERED-BULK", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "a label in an encoded query added through Reflect.apply",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nReflect.apply(kgfixRecord.addEncodedQuery, kgfixRecord, ['Owner=kgfix_name^x_kg_stage!=1']);\nkgfixRecord.deleteMultiple();",
+    ["WRITE-UNFILTERED-BULK"],
+  ],
+  [
+    "a label in an encoded query built step by step",
+    "var kgfixQuery = 'x_kg_stage=1';\nkgfixQuery += '^Owner=kgfix_name^x_kg_owner=' + A4S.params.kgfixOwner;\nvar kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.addEncodedQuery(kgfixQuery);\nkgfixRecord.deleteMultiple();",
+    ["WRITE-UNFILTERED-BULK"],
+  ],
   [
     "a condition object of one of two conditions",
     "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixCondition = kgfixRecord.addQuery('x_kg_stage', 1);\nif (A4S.params.kgfixPick) kgfixCondition = kgfixRecord.addQuery('x_kg_stage', 2);\nkgfixCondition.addOrCondition('x_kg_owner', '!=', 'x_kg_admin');\nkgfixRecord.deleteMultiple();",
@@ -6106,3 +6166,191 @@ test("a read method whose call is not read completely may read a secret, whateve
     assert.deepEqual(secretRules(judgeTagged(script)), rules, script.slice(-160));
   }
 });
+
+// ---------------------------------------------------------------------------------------
+// FIX-034: a field written as its label (or with capitals) is no field name, so a condition on it
+// is dropped and the write reaches every row the other conditions select. In every position the KB
+// rules read, on any record or query (also one whose table is not a literal or that may be null)
+// and for every literal a name or query variable written with literals may hold, its finding is
+// certain: judged like FIX-095's forms, with kb-mini's knowledge and --write, it blocks, and
+// neither --force, a suppression comment, stale knowledge nor an --allow lowers it; a protected
+// profile refuses it as a write. Its known gaps follow: each passes an approved write, and
+// SECURITY.md lists them. Names are fictional (OD-64 E4-Q1): x_kg_item's fields x_kg_owner and
+// x_kg_stage, labelled `Owner` and `Stage`.
+
+const LABEL_RULES = new Set(["KB-UNKNOWN-FIELD", "KB-ENCODED-QUERY"]);
+const KG_ITEM = "var kgfixRec = new GlideRecord('x_kg_item');\n";
+const LABELLED = [
+  ["addQuery", `${KG_ITEM}kgfixRec.addQuery('Owner', 'kgfix_name');\nkgfixRec.deleteMultiple();`],
+  ["addEncodedQuery", `${KG_ITEM}kgfixRec.addEncodedQuery('x_kg_stage=1^Owner=kgfix_name');\nkgfixRec.deleteMultiple();`],
+  ["a one-argument addQuery", `${KG_ITEM}kgfixRec.addQuery('Stage=1');\nkgfixRec.setValue('x_kg_stage', 2);\nkgfixRec.updateMultiple();`],
+  ["GlideQuery.parse", "GlideQuery.parse('x_kg_item', 'x_kg_stage=1^Owner=kgfix_name').deleteMultiple();", ["WRITE-UNFILTERED-BULK"]],
+  ["a field assignment", `${KG_ITEM}if (kgfixRec.get(A4S.params.kgfixId)) {\n  kgfixRec['Stage'] = 2;\n  kgfixRec.update();\n}`],
+  [
+    "a read written back",
+    `${KG_ITEM}kgfixRec.addQuery('x_kg_stage', 1);\nkgfixRec.query();\nwhile (kgfixRec.next()) {\n  kgfixRec.setValue('x_kg_owner', kgfixRec.getValue('Owner'));\n  kgfixRec.update();\n}`,
+  ],
+  [
+    "a record whose table is a parameter",
+    "function kgfixWipe(kgfixTable) {\n  var kgfixRec = new GlideRecord(kgfixTable);\n  kgfixRec.addQuery('Owner', 'kgfix_name');\n  kgfixRec.deleteMultiple();\n}\nkgfixWipe('x_kg_item');",
+  ],
+  [
+    "a table from A4S.params or a literal",
+    "var kgfixRec = new GlideRecord(A4S.params.kgfixTable || 'x_kg_item');\nkgfixRec.addQuery('Owner', 'kgfix_name');\nkgfixRec.deleteMultiple();",
+  ],
+  [
+    "a record from getRefRecord()",
+    "var kgfixInc = new GlideRecord('incident');\nif (kgfixInc.get(A4S.params.kgfixId)) {\n  var kgfixUser = kgfixInc.caller_id.getRefRecord();\n  kgfixUser.setValue('Email', 'kgfix@example.com');\n  kgfixUser.update();\n}",
+  ],
+  [
+    "GlideQuery on a parameter",
+    "function kgfixWipe(kgfixTable) {\n  new GlideQuery(kgfixTable).where('Owner', 'kgfix_name').deleteMultiple();\n}\nkgfixWipe('x_kg_item');",
+  ],
+  [
+    "an encoded query on a parameter's record",
+    "function kgfixWipe(kgfixTable) {\n  var kgfixRec = new GlideRecord(kgfixTable);\n  kgfixRec.addEncodedQuery('Owner=kgfix_name');\n  kgfixRec.deleteMultiple();\n}\nkgfixWipe('x_kg_item');",
+  ],
+  [
+    "a name variable with two literals",
+    `var kgfixField = 'x_kg_owner';\nif (A4S.params.kgfixAll) kgfixField = 'Owner';\n${KG_ITEM}kgfixRec.addQuery(kgfixField, 'kgfix_name');\nkgfixRec.deleteMultiple();`,
+  ],
+  [
+    "a key variable with two literals",
+    `var kgfixField = 'x_kg_stage';\nif (A4S.params.kgfixAll) kgfixField = 'Stage';\n${KG_ITEM}if (kgfixRec.get(A4S.params.kgfixId)) {\n  kgfixRec[kgfixField] = 2;\n  kgfixRec.update();\n}`,
+  ],
+  [
+    "a query variable with two literals",
+    `var kgfixQuery = 'x_kg_owner=kgfix_name';\nif (A4S.params.kgfixAll) kgfixQuery = 'Owner=kgfix_name';\n${KG_ITEM}kgfixRec.addEncodedQuery(kgfixQuery);\nkgfixRec.deleteMultiple();`,
+  ],
+  // Review round 1's forms.
+  [
+    "a record that may be null",
+    "var kgfixRec = null;\nkgfixRec = new GlideRecord('x_kg_item');\nkgfixRec.addQuery('Owner', 'kgfix_name');\nkgfixRec.deleteMultiple();",
+  ],
+  ["query(field, value)", `${KG_ITEM}kgfixRec.query('Owner', 'kgfix_name');\nwhile (kgfixRec.next()) kgfixRec.deleteRecord();`],
+  ["query(encodedQuery)", `${KG_ITEM}kgfixRec.query('Owner=kgfix_name');\nwhile (kgfixRec.next()) kgfixRec.deleteRecord();`],
+  ["an encoded query built with a parameter", `${KG_ITEM}kgfixRec.addEncodedQuery('Owner=' + A4S.params.kgfixName);\nkgfixRec.deleteMultiple();`],
+  [
+    "a member read under a key with a space",
+    `${KG_ITEM}kgfixRec.addQuery('x_kg_stage', 1);\nkgfixRec.query();\nwhile (kgfixRec.next()) {\n  kgfixRec.setValue('x_kg_owner', kgfixRec['Owner name']);\n  kgfixRec.update();\n}`,
+  ],
+];
+
+const LABEL_SUPPRESSED = "// ai4snow-disable-file KB-UNKNOWN-FIELD, KB-ENCODED-QUERY -- the user says the label works\n";
+for (const [name, script, allow = []] of LABELLED) {
+  test(`label refused with --write: ${name}`, () => {
+    for (const [how, verdict, decision] of [
+      ["--write", judgeNegated(script, { over: { allow } }), "block"],
+      ["--force", judgeNegated(script, { over: { allow, force: true } }), "block"],
+      ["a suppression comment", judgeNegated(LABEL_SUPPRESSED + script, { over: { allow } }), "block"],
+      ["stale knowledge", judgeNegated(script, { over: { allow }, stale: "the knowledge is 45 days old" }), "block"],
+      ["protected", judgeNegated(script, { over: { allowProtected: true }, context: { protected: true } }), "protected"],
+    ]) {
+      const refused = verdict.findings.filter((f) => LABEL_RULES.has(f.rule));
+      assert.ok(refused.length > 0, `${how}: no label finding; got ${verdict.findings.map((f) => f.rule).join(", ") || "nothing"}`);
+      assert.deepEqual(
+        [verdict.decision, refused.map((f) => `${f.action}/${f.resolve}`), verdict.forced.filter((rule) => LABEL_RULES.has(rule))],
+        [decision, refused.map(() => "block/fix"), []],
+        how,
+      );
+    }
+  });
+}
+
+// Inert pins (OD-64 E4-Q1, B-529): a label in a form the KB rules do not read gets no finding, so
+// its write passes once approved.
+const LABELLED_GAPS = [
+  [
+    "a record handed to a function",
+    "function kgfixWipe(kgfixRec) {\n  kgfixRec.addQuery('Owner', 'kgfix_name');\n  kgfixRec.deleteMultiple();\n}\nkgfixWipe(new GlideRecord('x_kg_item'));",
+    [],
+    "the label checks read the names of a record or query the analyzer types; a parameter is not typed",
+  ],
+  [
+    "an alternative added by addOrCondition",
+    `${KG_ITEM}kgfixRec.addQuery('x_kg_stage', 1).addOrCondition('Owner', 'kgfix_name');\nkgfixRec.deleteMultiple();`,
+    [],
+    "the KB rules read no condition that addOrCondition or addCondition adds",
+  ],
+  [
+    "a key of GlideQuery's update object",
+    "new GlideQuery('x_kg_item').where('x_kg_stage', 1).updateMultiple({ Stage: 2 });",
+    [],
+    "the KB rules read the conditions and the fields GlideQuery selects, not the keys of the values it writes",
+  ],
+  [
+    "a condition of GlideMultipleDelete",
+    "var kgfixBulk = new GlideMultipleDelete('x_kg_item');\nkgfixBulk.addQuery('Owner', 'kgfix_name');\nkgfixBulk.execute();",
+    [],
+    "the KB rules read no condition of GlideMultipleUpdate or GlideMultipleDelete",
+  ],
+  [
+    "a field term of applyEncodedQuery",
+    `${KG_ITEM}kgfixRec.initialize();\nkgfixRec.applyEncodedQuery('Stage=2');\nkgfixRec.insert();`,
+    [],
+    "the KB rules read the encoded queries that filter, not the one applyEncodedQuery writes from",
+  ],
+  // Review round 1: a name from a place the value model does not follow has no literal to read.
+  [
+    "a name a helper takes as its parameter",
+    `${KG_ITEM}function kgfixWhere(kgfixField, kgfixValue) {\n  kgfixRec.addQuery(kgfixField, kgfixValue);\n}\nkgfixWhere('Owner', 'kgfix_name');\nkgfixRec.deleteMultiple();`,
+    ["WRITE-UNFILTERED-BULK"],
+    "a call's arguments are not followed into the function's parameters",
+  ],
+  [
+    "a name from an array's element",
+    `var kgfixFields = ['Owner'];\n${KG_ITEM}kgfixRec.addQuery(kgfixFields[0], 'kgfix_name');\nkgfixRec.deleteMultiple();`,
+    ["WRITE-UNFILTERED-BULK"],
+    "an array's elements have no values of their own",
+  ],
+  [
+    "a name from an object's property",
+    `var kgfixNames = { owner: 'Owner' };\n${KG_ITEM}kgfixRec.addQuery(kgfixNames.owner, 'kgfix_name');\nkgfixRec.deleteMultiple();`,
+    ["WRITE-UNFILTERED-BULK"],
+    "an object's properties have no values of their own",
+  ],
+  [
+    "a name a function returns",
+    `function kgfixName() {\n  return 'Owner';\n}\n${KG_ITEM}kgfixRec.addQuery(kgfixName(), 'kgfix_name');\nkgfixRec.deleteMultiple();`,
+    ["WRITE-UNFILTERED-BULK"],
+    "a call's result is not followed into the function",
+  ],
+  [
+    "a name given to a forEach callback",
+    `${KG_ITEM}['Owner'].forEach(function (kgfixField) {\n  kgfixRec.addQuery(kgfixField, 'kgfix_name');\n});\nkgfixRec.deleteMultiple();`,
+    ["WRITE-UNFILTERED-BULK"],
+    "a callback's parameters have no values",
+  ],
+  [
+    "a name variable with more than 16 literals",
+    `var kgfixField = 'Owner';\n${Array.from({ length: 16 }, (_, i) => `if (A4S.params.kgfixPick === ${i}) kgfixField = 'x_kg_f${i}';\n`).join("")}${KG_ITEM}kgfixRec.addQuery(kgfixField, 'kgfix_name');\nkgfixRec.deleteMultiple();`,
+    ["WRITE-UNFILTERED-BULK"],
+    "a union of more than MAX_UNION (16) values is one value the analyzer cannot tell",
+  ],
+  [
+    "a for…in key",
+    `var kgfixValues = { Owner: 'kgfix_name' };\n${KG_ITEM}for (var kgfixField in kgfixValues) kgfixRec.addQuery(kgfixField, kgfixValues[kgfixField]);\nkgfixRec.deleteMultiple();`,
+    ["WRITE-UNFILTERED-BULK"],
+    "a for…in key has no value",
+  ],
+  [
+    "a name built by String()",
+    `${KG_ITEM}kgfixRec.addQuery(String('Owner'), 'kgfix_name');\nkgfixRec.deleteMultiple();`,
+    ["WRITE-UNFILTERED-BULK"],
+    "a call's result is not evaluated, String's neither",
+  ],
+  [
+    "a name built by trim()",
+    `${KG_ITEM}kgfixRec.addQuery('Owner '.trim(), 'kgfix_name');\nkgfixRec.deleteMultiple();`,
+    ["WRITE-UNFILTERED-BULK"],
+    "a string method's result is not evaluated",
+  ],
+];
+
+for (const [name, script, allow, why] of LABELLED_GAPS) {
+  test(`known gap of FIX-034 (not refused): ${name}`, () => {
+    const verdict = judgeNegated(script, { over: { allow } });
+    assert.ok(!verdict.findings.some((f) => LABEL_RULES.has(f.rule) && f.action === "block"), why);
+    assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${why}: expected the gap to pass, got ${verdict.decision}`);
+  });
+}

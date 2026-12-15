@@ -1498,7 +1498,8 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}): 
     let named = false;
     for (const text of texts) {
       const parsed = parseEncodedQuery(text);
-      if (parsed.errors.length > 0) runTimeName("selected by an encoded query the analyzer cannot read", select);
+      // A field written as a label (FIX-034) is read as the parse error it was: the platform may match it in any letter case.
+      if (parsed.errors.length > 0 || parsed.labels.length > 0) runTimeName("selected by an encoded query the analyzer cannot read", select);
       if (encodedQueryWidens(parsed)) {
         runTimeName("selected by an encoded query whose OR (^OR, ^NQ) joins its name filter to another condition, which may select any preference", select);
       }
@@ -1876,7 +1877,8 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}): 
         return;
       }
       const query = parseEncodedQuery(firstName);
-      if (query.errors.length > 0) unnamedField = true;
+      // A field written as a label (FIX-034) is a field the analyzer cannot name: the platform may match it in any letter case.
+      if (query.errors.length > 0 || query.labels.length > 0) unnamedField = true;
       for (const field of query.fields) noteField(field.path[0]);
       return;
     }

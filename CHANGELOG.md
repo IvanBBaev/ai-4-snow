@@ -1491,6 +1491,21 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   operation the analyzer found, so a write `--allow` runs without `--write` (`gr[m]()`, `eval()`)
   counts too, as does any write the analyzer cannot rule out. Only a read keeps its check: it is
   neither reported nor asserted, so it keeps its own answer for a missing table (FIX-123).
+- A field written as its label, or with capitals, is a certain miss wherever the KB rules read a
+  name: as a field of an encoded query (`addEncodedQuery('Assignment group=network')`, a
+  one-argument `addQuery`, `A4S.count`, `GlideQuery.parse`, `ORDERBY`, `GROUPBY`), its
+  `KB-ENCODED-QUERY` is refused with `--write` (exit 3, nothing sent), with or without knowledge,
+  on every profile, and neither `--force`, a suppression comment nor stale knowledge lowers it;
+  before, it was a parse warning, with knowledge only, and an `updateMultiple()` over it updated
+  every row. In a read (`getValue('Assignment group')`, `gr['Assignment group']`) it warns and,
+  with knowledge, names the field. FIX-008's refusal now holds on any record or query, also one
+  whose table the analyzer cannot tell (a helper's parameter, `A4S.params.table || 'incident'`,
+  `getRefRecord()`) or that may be `null`, in `query(field, value)`, `query(encodedQuery)` and
+  `_query`, in an encoded query built at run time up to its first value the analyzer cannot read,
+  and for every literal (up to 16) a name, key or query variable written with literals may hold
+  (`var f = 'Assignment group'; if (…) f = 'Caller';` passed). A run in read mode checks no such
+  name, nor a member read with capitals, on the instance before the script's first line any more,
+  so a read with one warns and runs instead of stopping (FIX-034).
 
 ## [0.1.0] - 2026-12-12
 

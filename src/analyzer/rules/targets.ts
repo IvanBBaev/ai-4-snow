@@ -160,7 +160,8 @@ export function targetsRule(sink: TargetsSink): WalkRule {
       const query = name === "applyEncodedQuery" ? argText(node.arguments[0], ctx) : undefined;
       const parsed = query === undefined ? undefined : parseEncodedQuery(query);
       if (records.length > 0) {
-        if (!parsed || parsed.errors.length > 0) addField(records, undefined);
+        // A field written as a label (FIX-034) is one the analyzer cannot name, as the never rule reads it.
+        if (!parsed || parsed.errors.length > 0 || parsed.labels.length > 0) addField(records, undefined);
         for (const field of parsed?.fields ?? []) addField(records, field.path[0]);
       }
     }

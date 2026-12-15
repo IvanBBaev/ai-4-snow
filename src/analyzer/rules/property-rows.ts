@@ -334,8 +334,9 @@ export function propertyRows(program: Program, scopes: ScopeAnalysis, options: {
     if (!queries || queries.length > MAX_VALUES) return "unread";
     let keeps: "named" | "open" = "named";
     for (const query of queries) {
-      const { errors, groups } = parseEncodedQuery(query);
-      if (errors.length > 0) return "unread";
+      const { errors, labels, groups } = parseEncodedQuery(query);
+      // A field written as a label (FIX-034) is read as the parse error it was: the platform may match it in any letter case.
+      if (errors.length > 0 || labels.length > 0) return "unread";
       const isNamed = groups.map(({ terms }) => {
         const clauses: QueryTerm[][] = [];
         for (const term of terms) {

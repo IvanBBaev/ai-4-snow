@@ -168,11 +168,12 @@ export const KB_WRITE_REFUSAL: ReadonlySet<string> = new Set(["KB-UNKNOWN-TABLE"
 /**
  * KB rules whose certain warning refuses a run with --write too: a negated condition whose value its
  * field cannot hold, or is not known to, or that the analyzer cannot read, on a query the script
- * writes in bulk, which then may reach every row the other conditions select (FIX-095, FIX-120).
- * By name: a certain warning of another KB rule is refused only once a decision adds it here
+ * writes in bulk, which then may reach every row the other conditions select (FIX-095, FIX-120); a
+ * field term of an encoded query written as a label, which no field has as a name (FIX-034). By
+ * name: a certain warning of another KB rule is refused only once a decision adds it here
  * (`test/analyzer/policy.test.js` pins the list).
  */
-export const KB_CERTAIN_WRITE_REFUSAL: ReadonlySet<string> = new Set(["KB-REFERENCE-LITERAL", "KB-CHOICE-VALUE", "KB-UNREAD-CONDITION"]);
+export const KB_CERTAIN_WRITE_REFUSAL: ReadonlySet<string> = new Set(["KB-REFERENCE-LITERAL", "KB-CHOICE-VALUE", "KB-UNREAD-CONDITION", "KB-ENCODED-QUERY"]);
 
 /** Rules the policy itself emits. Catalogue entries with the same ID take precedence. */
 export const POLICY_RULES: readonly RuleDef[] = [

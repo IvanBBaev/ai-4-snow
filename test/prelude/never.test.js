@@ -256,6 +256,15 @@ test("the analysis's literal targets: tables with their ops, the fields set on t
     "var g = new GlideRecord('sys_db_object');\ng.get('x');\ng.applyEncodedQuery(q);\ng.update();",
   ])
     assert.deepEqual(targetsOf(script).tables, [{ table: "sys_db_object", ops: ["update"], fieldsUnknown: true }], script);
+  // A field in capitals or written as a label (FIX-034) is no field name, but the platform may match it in any letter case:
+  // it is a field the analysis cannot name, so before() refuses the write as the never rule does.
+  for (const query of ["Read_access=false", "READ_ACCESS=false", "Read access=false"]) {
+    const script = `var t = new GlideRecord('sys_db_object');\nif (t.get('name', 'incident')) {\n  t.applyEncodedQuery('${query}');\n  t.update();\n}`;
+    const targets = targetsOf(script);
+    assert.deepEqual(targets.tables, [{ table: "sys_db_object", ops: ["update"], fieldsUnknown: true }], query);
+    const out = runIn(createRuntime(), script, { write: true, targets });
+    assert.deepEqual([out.refusal?.kind, out.refusal?.detail.target], ["never", "sys_db_object.<a field named at run time>"], query);
+  }
   // `with (record)`: the names the block assigns and the script does not bind count as fields, as in the never rule, so
   // both places pass the label and both refuse create_access.
   const withLabel = "var g = new GlideRecord('sys_db_object');\nif (g.get('x')) {\n  with (g) { label = 'y'; }\n  g.update();\n}";

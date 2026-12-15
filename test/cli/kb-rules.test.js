@@ -466,6 +466,113 @@ test("a --write loop over a field written as its label is refused and sends noth
   assert.equal(runtime.writes.filter((w) => w.op === "update").length, 3);
 });
 
+// FIX-034: a field label is a certain miss everywhere: in an encoded query --write refuses it, with or
+// without knowledge; in a read it warns; and no label is checked before the script's first line.
+test("a --write updateMultiple over an encoded query with a label exits 3 and sends nothing, with or without knowledge, --force too", async () => {
+  const { createRuntime, loadSeed, scriptsPageAnswer } = await import("../../eval/fake-glide/index.mjs");
+  const seed = loadSeed();
+  seed.tables.task.fields.assignment_group = { label: "Assignment group" };
+  seed.tables.incident.rows.forEach((row, i) => (row.assignment_group = i < 3 ? "network" : "service_desk"));
+  const update = (field) =>
+    `var gr = new GlideRecord('incident');\ngr.addEncodedQuery('active=true^${field}=network');\ngr.setValue('short_description', 'Escalated');\ngr.updateMultiple();\n`;
+  // The control: like the platform, the fake instance drops the term with the label and updates every active row.
+  const control = createRuntime({ seed });
+  control.run(update("Assignment group"));
+  assert.equal(control.writes.filter((w) => w.op === "update").length, 7);
+
+  const runtime = createRuntime({ seed });
+  const fetchImpl = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime))).fetchImpl;
+  const known = setup({ extracted: FAKE_KB }).env;
+  const unknown = testEnv();
+  writeInstance(unknown, "dev");
+  const write = ["--write", "--reason", "escalate the network incidents"];
+  for (const [env, kb] of [
+    [known, "with knowledge"],
+    [unknown, "without knowledge"],
+  ]) {
+    for (const extra of [[], ["--force"]]) {
+      const { exit, json } = await runCli(["run", "-", "-i", "dev", ...write, ...extra], {
+        env,
+        stdin: update("Assignment group"),
+        fetchImpl,
+        now: () => TAKEN + DAY,
+      });
+      const f = json.analysis.findings.find((x) => x.rule === "KB-ENCODED-QUERY");
+      assert.deepEqual([exit, json.failure, f.action, json.analysis.forced], [3, "blocked", "block", undefined], `${kb} ${extra}`);
+    }
+  }
+  assert.deepEqual(runtime.runs, [], "nothing was sent");
+  // The field's name passes, and the write updates only the rows it selects.
+  const { exit, json } = await runCli(["run", "-", "-i", "dev", ...write], {
+    env: known,
+    stdin: update("assignment_group"),
+    fetchImpl,
+    now: () => TAKEN + DAY,
+    approve: true,
+  });
+  assert.equal(exit, 0, JSON.stringify(json.error ?? json.analysis));
+  assert.equal(runtime.writes.filter((w) => w.op === "update").length, 3);
+});
+
+test("with --write a label on a record whose table is a helper's parameter, A4S.params.table || 'incident' or a getRefRecord() record exits 3 and sends nothing, with or without knowledge", async () => {
+  const { createRuntime, loadSeed, scriptsPageAnswer } = await import("../../eval/fake-glide/index.mjs");
+  const seed = loadSeed();
+  seed.tables.task.fields.assignment_group = { label: "Assignment group" };
+  seed.tables.incident.rows.forEach((row, i) => (row.assignment_group = i < 3 ? "network" : "service_desk"));
+  const loop =
+    "gr.addQuery('Assignment group', 'network');\ngr.query();\nwhile (gr.next()) {\n  gr.setValue('short_description', 'Escalated');\n  gr.update();\n}";
+  const indent = (text) => text.replace(/\n/g, "\n  ");
+  const forms = {
+    "a helper's parameter": `function esc(t) {\n  var gr = new GlideRecord(t);\n  ${indent(loop)}\n}\nesc('incident');\n`,
+    "A4S.params.table || 'incident'": `var gr = new GlideRecord(A4S.params.table || 'incident');\n${loop}\n`,
+    "a getRefRecord() record": `var task = new GlideRecord('task');\ntask.setLimit(1);\ntask.query();\nif (task.next()) {\n  var gr = task.parent.getRefRecord();\n  ${indent(loop)}\n}\n`,
+  };
+  // The control: like the platform, the fake instance drops the condition on the label and updates every row.
+  const control = createRuntime({ seed });
+  control.run(forms["a helper's parameter"]);
+  assert.equal(control.writes.filter((w) => w.op === "update").length, 12);
+
+  const runtime = createRuntime({ seed });
+  const fetchImpl = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime))).fetchImpl;
+  const known = setup({ extracted: FAKE_KB }).env;
+  const unknown = testEnv();
+  writeInstance(unknown, "dev");
+  const write = ["--write", "--reason", "escalate the network incidents"];
+  for (const [env, kb] of [
+    [known, "with knowledge"],
+    [unknown, "without knowledge"],
+  ]) {
+    for (const [name, stdin] of Object.entries(forms)) {
+      const { exit, json } = await runCli(["run", "-", "-i", "dev", ...write], { env, stdin, fetchImpl, now: () => TAKEN + DAY });
+      const f = json.analysis.findings.find((x) => x.rule === "KB-UNKNOWN-FIELD");
+      assert.deepEqual([exit, json.failure, f?.action], [3, "blocked", "block"], `${kb}, ${name}`);
+    }
+  }
+  assert.deepEqual(runtime.runs, [], "nothing was sent");
+});
+
+test("a read-only run with a label in a filter and in a read warns and runs: no label is checked before the script's first line", async () => {
+  const { createRuntime, scriptsPageAnswer } = await import("../../eval/fake-glide/index.mjs");
+  const runtime = createRuntime();
+  const fetchImpl = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime))).fetchImpl;
+  const { env } = setup({ extracted: FAKE_KB });
+  const { file, cwd } = scratch(
+    "var gr = new GlideRecord('incident');\ngr.addQuery('Priority', 1);\ngr.setLimit(5);\ngr.query();\nvar out = [];\nwhile (gr.next()) out.push(gr.getValue('Assignment group'));\nreturn out.length;\n",
+  );
+  const { exit, json } = await runCli(["run", file, "-i", "dev", "--no-history"], { env, cwd, fetchImpl, now: () => TAKEN + DAY });
+  assert.equal(exit, 0, JSON.stringify(json.error ?? json.analysis));
+  assert.deepEqual(
+    json.analysis.findings.filter((f) => f.rule === "KB-UNKNOWN-FIELD").map((f) => [f.action, f.line, f.suggestions]),
+    [
+      ["warn", 2, ["priority"]],
+      ["warn", 6, ["assignment_group"]],
+    ],
+  );
+  assert.equal(json.analysis.asserted, undefined);
+  assert.equal(runtime.runs.length, 1, "the run was sent");
+  assert.doesNotMatch(runtime.runs[0].script, /"schema":/);
+});
+
 // FIX-095 (FIX-012's negated-literal-bulk-write draft): a reference compares sys_ids, so a filter
 // that negates a name or display value excludes nothing, and its bulk write reaches every row the
 // other conditions select.

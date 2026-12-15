@@ -359,7 +359,9 @@ Whenever the instance's knowledge does not list a table or field the script uses
 `KB-UNKNOWN-TABLE`, `KB-UNKNOWN-FIELD` and `KB-FIELD-ON-CHILD` findings: a typo, or a name newer
 than the knowledge build), stale or current, and whatever the policy did with the finding
 (warned, forced or suppressed), `run` puts those names into the wrapper's parameter literal and
-the prelude checks them **before the script's first line** (`isValid()` / `isValidField()`). For
+the prelude checks them **before the script's first line** (`isValid()` / `isValidField()`), all
+but a field written as its label or with capitals, which no field has as a name: only a run in
+write mode checks it (FIX-034). For
 a record that may be on several tables (a variable written with more than one), a name none of
 them has is checked on every one; a name one of them has is not reported, since a variable
 reused for another table reads that way. A missing name fails the run (exit 1) with no line
@@ -690,10 +692,22 @@ instance. Warnings do not stop the run; they come back in `analysis`.
   field it checks with `isValidField()` on that record's table. A field name with capitals is
   looked up in lower case (`Active` is
   reported against `active`). A field written as its label, or with any character but lower-case
-  letters, digits and `_` (`"Assignment group"`, `"Priority"`), in a filter or as a write target
-  is no field name: its `KB-UNKNOWN-FIELD` comes with or without knowledge (with knowledge it
-  names the field whose label it is) and is certain: a warning on a read, refused with `--write`
-  on every profile, and neither stale knowledge, a suppression comment nor `--force` lowers it.
+  letters, digits and `_` (`"Assignment group"`, `"Priority"`), is no field name wherever it is
+  written: in a filter (also `query(field, value)` and `_query`), as a write target, in a read
+  (`getValue`, `getDisplayValue`, `getElement`, GlideQuery's `select`, a member under a key no
+  method's name can have, `gr['Assignment group']`) and as a field of an encoded query
+  (`addEncodedQuery`, a one-argument `addQuery` or `query`, `A4S.count`, `GlideQuery.parse`, also
+  `ORDERBY` and `GROUPBY`; a query built at run time up to its first value they cannot read), on
+  any record or query, also one whose table they cannot tell (a helper's parameter,
+  `A4S.params.table || 'incident'`, `getRefRecord()`) or that may be `null`, and in every literal
+  (up to 16) a name or query variable written with literals may hold; SECURITY.md lists the forms
+  they do not read. Its `KB-UNKNOWN-FIELD` (`KB-ENCODED-QUERY` in an encoded query) comes with or
+  without knowledge (with knowledge it names the field whose label it is) and is certain: a
+  warning on a read, refused with `--write` on every profile, and neither stale knowledge, a
+  suppression comment nor `--force` lowers it. A run in read mode checks no such name, nor a
+  member read with capitals, before the script's first line, so a read with one warns and runs; in
+  write mode (`--write`, or a write or tier-X operation the analyzer found) one the wrapper can
+  check (`Priority`) is checked (FIX-034).
   A negated condition (`!=`, `NOT IN`, `NOT LIKE`, `DOES NOT CONTAIN`, in `addQuery`, GlideQuery's
   `where` or an encoded query, its list in a string or an array) whose value the knowledge proves
   the field cannot hold (no sys_id, or text no sys_id contains, against a reference, a record's
@@ -731,7 +745,9 @@ instance. Warnings do not stop the run; they come back in `analysis`.
   While the knowledge is stale the others are only information (`KB-STALE`), except on a
   protected instance.
   The tables and fields of `KB-UNKNOWN-TABLE`, `KB-UNKNOWN-FIELD` and `KB-FIELD-ON-CHILD` may be
-  newer than the build (the message says so), so every run that sends them checks them on the
+  newer than the build (the message says so; a field written as its label cannot be, and is
+  checked only in write mode, where the wrapper can check it), so every run that sends them checks
+  them on the
   instance first (see the helpers above). `analysis.knowledge` names the build they were checked
   against; without knowledge the KB rules report only fields written as labels. A build that
   cannot be used (another host, a clone, a `meta.json` that is gone or does not read), or that lacks a

@@ -155,7 +155,7 @@ test("^EQ terminator and RLQUERY blocks parse without field checks", () => {
 });
 
 test("empty query has no groups and no errors", () => {
-  assert.deepEqual(parseEncodedQuery(""), { groups: [], orderBy: [], groupBy: [], fields: [], errors: [] });
+  assert.deepEqual(parseEncodedQuery(""), { groups: [], orderBy: [], groupBy: [], fields: [], labels: [], errors: [] });
 });
 
 test("flags == with its position", () => {
@@ -197,12 +197,52 @@ test("flags a dangling ^OR at the end, at the start and after ^NQ", () => {
 
 test("flags missing and malformed fields, empty ^NQ and unclosed RLQUERY", () => {
   assert.deepEqual(codes(parseEncodedQuery("=true")), ["missing-field"]);
-  assert.deepEqual(codes(parseEncodedQuery("Active=true")), ["missing-field"]);
+  // A name with capitals and an operator is a label (FIX-034, below); with no operator, a missing field.
+  assert.deepEqual(codes(parseEncodedQuery("Active")), ["missing-field"]);
   assert.deepEqual(codes(parseEncodedQuery("caller_id..name=x")), ["invalid-field"]);
   assert.deepEqual(codes(parseEncodedQuery("active=true^ORDERBY")), ["invalid-field"]);
   assert.deepEqual(codes(parseEncodedQuery("active=true^NQ")), ["empty-query"]);
   assert.deepEqual(codes(parseEncodedQuery("active=true^NQ^NQstate=1")), ["empty-query"]);
   assert.deepEqual(codes(parseEncodedQuery("RLQUERYsys_user_grmember.user,>=1^group=abc")), ["unclosed-related"]);
+});
+
+test("a field written as a label, or with capitals, is a label and no parse error: before its operator, in an ORDERBY or a GROUPBY (FIX-034)", () => {
+  const labels = (q) => parseEncodedQuery(q).labels.map((l) => [l.name, l.role, at(q, l)]);
+  const q = "active=true^Assignment group=network^ORPriority<=2^caller_id.First name=Abel^Short descriptionLIKEprinter^Number STARTSWITHINC";
+  assert.deepEqual(labels(q), [
+    ["Assignment group", "condition", "Assignment group"],
+    ["Priority", "condition", "Priority"],
+    ["caller_id.First name", "condition", "caller_id.First name"],
+    ["Short description", "condition", "Short description"],
+    ["Number", "condition", "Number"],
+  ]);
+  assert.deepEqual(codes(parseEncodedQuery(q)), []);
+  const ordering = "active=true^ORDERBYDESCOpened at^GROUPBYCategory";
+  assert.deepEqual(labels(ordering), [
+    ["Opened at", "orderBy", "Opened at"],
+    ["Category", "groupBy", "Category"],
+  ]);
+  assert.deepEqual(codes(parseEncodedQuery(ordering)), []);
+  // Lower-case names, a misspelt operator, a term with no operator: no label.
+  for (const query of ["active=true^ORDERBYopened_at", "priorityGREATER2", "Active", "=true"]) assert.deepEqual(labels(query), [], query);
+  // An operator the parser does not know stays one, though an operator's letters are inside it (FIX-120's unread condition).
+  assert.deepEqual([labels("assigned_toDOES NOT CONTAINadmin"), codes(parseEncodedQuery("assigned_toDOES NOT CONTAINadmin"))], [[], ["unknown-operator"]]);
+  // Review round 2: that holds after a field name only; a term that starts with a character no field has is a label
+  // whatever operator follows it, also one right after a capital.
+  for (const [query, name] of [
+    ["Sys IDINabc,def", "Sys ID"],
+    ["Caller IDISEMPTY", "Caller ID"],
+    ["PRIORITYIN1,2", "PRIORITY"],
+  ])
+    assert.deepEqual([labels(query).map(([label]) => label), codes(parseEncodedQuery(query))], [[name], []], query);
+  // Review round 1: a label that starts in lower case is no field, nor is its lower-case start.
+  for (const [query, name] of [
+    ["assignment group=network", "assignment group"],
+    ["u_Priority=1", "u_Priority"],
+  ]) {
+    const parsed = parseEncodedQuery(query);
+    assert.deepEqual([labels(query).map(([label]) => label), parsed.fields, codes(parsed)], [[name], [], []], query);
+  }
 });
 
 // ---------------------------------------------------------------------------------------

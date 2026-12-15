@@ -71,6 +71,12 @@ export interface EncodedQuery {
   groupBy: FieldRef[];
   /** Every field reference in source order: conditions, compared fields, ORDERBY, GROUPBY. */
   fields: FieldRef[];
+  /**
+   * The field of a condition, an ORDERBY or a GROUPBY written with a character outside [a-z0-9_.]
+   * (a label, `Assignment group`, or capitals, `Priority`): no field has such a name, so the term
+   * is a certain miss and no parse error (FIX-034).
+   */
+  labels: FieldRef[];
   errors: QueryError[];
 }
 
@@ -132,8 +138,28 @@ function fieldRef(name: string, start: number, role: FieldRole): FieldRef {
   return { name, path: name.split("."), role, start, end: start + name.length };
 }
 
+/** Text that no field name can be: a label or capitals (FIX-034). */
+const LABEL = /[^a-z0-9_.]/;
+
+/**
+ * The field of a condition written as a label: the text before the condition's first operator,
+ * when it has a character outside [a-z0-9_.]; undefined when no operator follows such text.
+ * `afterField`: the text starts with a field name and no operator follows it, so an operator of
+ * letters right after a capital is part of a word (`IN` in `DOES NOT CONTAIN`), an operator the
+ * parser does not know, and not the condition's.
+ */
+function labelOf(text: string, afterField = false): string | undefined {
+  for (let at = 1; at < text.length; at++) {
+    const glued = afterField && /[A-Z]/.test(text.charAt(at - 1));
+    if (!OPERATORS_LONGEST_FIRST.some((o) => text.startsWith(o, at) && !(glued && /^[A-Z]/.test(o)))) continue;
+    const name = text.slice(0, at).trimEnd();
+    return LABEL.test(name) ? name : undefined;
+  }
+  return undefined;
+}
+
 export function parseEncodedQuery(query: string): EncodedQuery {
-  const result: EncodedQuery = { groups: [], orderBy: [], groupBy: [], fields: [], errors: [] };
+  const result: EncodedQuery = { groups: [], orderBy: [], groupBy: [], fields: [], labels: [], errors: [] };
   const report: Report = (code, message, start, end) => {
     result.errors.push({ code, message, start, end });
   };
@@ -206,11 +232,12 @@ function parseOrdering(seg: Segment, result: EncodedQuery, report: Report): void
   const text = seg.text;
   const keyword = text.startsWith("ORDERBYDESC") ? "ORDERBYDESC" : text.slice(0, 7);
   const name = text.slice(keyword.length);
+  const isGroupBy = keyword === "GROUPBY";
   if (!FIELD.test(name)) {
-    report("invalid-field", `${keyword} needs a field name, got "${name}"`, seg.start, seg.end);
+    if (LABEL.test(name)) result.labels.push(fieldRef(name, seg.start + keyword.length, isGroupBy ? "groupBy" : "orderBy"));
+    else report("invalid-field", `${keyword} needs a field name, got "${name}"`, seg.start, seg.end);
     return;
   }
-  const isGroupBy = keyword === "GROUPBY";
   const ref = fieldRef(name, seg.start + keyword.length, isGroupBy ? "groupBy" : "orderBy");
   result.fields.push(ref);
   if (isGroupBy) result.groupBy.push(ref);
@@ -233,21 +260,29 @@ function parseTextQuery(seg: Segment, isOr: boolean, head: number): QueryTerm {
 function parseCondition(query: string, seg: Segment, isOr: boolean, result: EncodedQuery, report: Report): QueryTerm {
   const text = seg.text;
   const term: QueryTerm = { kind: "condition", or: isOr, start: seg.start, end: seg.end, script: false };
+  // A field written as a label is no parse error but a label (FIX-034).
+  const label = (afterField = false): boolean => {
+    const written = labelOf(text, afterField);
+    if (written !== undefined) result.labels.push(fieldRef(written, seg.start, "condition"));
+    return written !== undefined;
+  };
   const name = FIELD_RUN.exec(text)?.[0] ?? "";
   if (name === "") {
-    report("missing-field", `condition "${text}" does not start with a field name`, seg.start, seg.end);
+    if (!label()) report("missing-field", `condition "${text}" does not start with a field name`, seg.start, seg.end);
     return term;
   }
   if (!FIELD.test(name)) {
-    report("invalid-field", `"${name}" is not a valid field or dot-walk`, seg.start, seg.start + name.length);
+    if (!label()) report("invalid-field", `"${name}" is not a valid field or dot-walk`, seg.start, seg.start + name.length);
     return term;
   }
-  term.field = fieldRef(name, seg.start, "condition");
-  result.fields.push(term.field);
 
   // The field and operator never contain `^`, so offsets in `text` equal raw offsets up to the value.
   const opStart = name.length;
   const op = OPERATORS_LONGEST_FIRST.find((o) => text.startsWith(o, opStart));
+  // A label that starts in lower case (`assignment group=x`, `u_Priority=1`): its start is no field.
+  if (!op && label(true)) return term;
+  term.field = fieldRef(name, seg.start, "condition");
+  result.fields.push(term.field);
   if (!op) {
     const rest = text.slice(opStart);
     const word = /^(?:[A-Z_ ]+|[^A-Za-z0-9]+)/.exec(rest)?.[0] ?? rest.slice(0, 1);

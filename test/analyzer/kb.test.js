@@ -701,6 +701,13 @@ test("the certain KB findings over the fixtures are pinned", () => {
     "KB-CHOICE-VALUE kb-mini/KB-CHOICE-VALUE/pos-negated-bulk.js:25",
     "KB-CHOICE-VALUE kb-mini/KB-CHOICE-VALUE/pos-negated-bulk.js:28",
     "KB-CHOICE-VALUE kb-mini/KB-CHOICE-VALUE/pos-negated-bulk.js:8",
+    "KB-ENCODED-QUERY kb-mini/KB-ENCODED-QUERY/pos-label.js:13",
+    "KB-ENCODED-QUERY kb-mini/KB-ENCODED-QUERY/pos-label.js:15",
+    "KB-ENCODED-QUERY kb-mini/KB-ENCODED-QUERY/pos-label.js:19",
+    "KB-ENCODED-QUERY kb-mini/KB-ENCODED-QUERY/pos-label.js:28",
+    "KB-ENCODED-QUERY kb-mini/KB-ENCODED-QUERY/pos-label.js:5",
+    "KB-ENCODED-QUERY kb-mini/KB-ENCODED-QUERY/pos-label.js:7",
+    "KB-ENCODED-QUERY kb-mini/KB-ENCODED-QUERY/pos-label.js:9",
     "KB-REFERENCE-LITERAL kb-mini/KB-REFERENCE-LITERAL/pos-negated-bulk.js:11",
     "KB-REFERENCE-LITERAL kb-mini/KB-REFERENCE-LITERAL/pos-negated-bulk.js:11",
     "KB-REFERENCE-LITERAL kb-mini/KB-REFERENCE-LITERAL/pos-negated-bulk.js:16",
@@ -721,10 +728,22 @@ test("the certain KB findings over the fixtures are pinned", () => {
     "KB-UNKNOWN-FIELD fixtures/KB-UNKNOWN-FIELD/pos-label.js:24",
     "KB-UNKNOWN-FIELD fixtures/KB-UNKNOWN-FIELD/pos-label.js:7",
     "KB-UNKNOWN-FIELD fixtures/KB-UNKNOWN-FIELD/pos-label.js:9",
+    "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-capitals.js:13",
     "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-capitals.js:20",
     "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-capitals.js:22",
     "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-capitals.js:5",
     "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-capitals.js:7",
+    "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-label-open.js:10",
+    "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-label-open.js:17",
+    "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-label-open.js:23",
+    "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-label-open.js:28",
+    "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-label-open.js:35",
+    "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-label-open.js:35",
+    "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-label-open.js:6",
+    "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-label-read.js:10",
+    "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-label-read.js:12",
+    "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-label-read.js:14",
+    "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-label-read.js:18",
     "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-label.js:10",
     "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-label.js:14",
     "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-label.js:16",
@@ -1146,9 +1165,13 @@ test("a field name with capitals is looked up in lower case and reported against
   const read = judge(script);
   const [f] = kbFindings(read.findings);
   assert.deepEqual([f.rule, f.action, f.line, f.suggestions], ["KB-UNKNOWN-FIELD", "warn", 4, ["active"]]);
-  assert.match(f.message, /^getValue\('Active'\): incident has no field 'Active': field names are lower case, and its field is 'active'\. /);
-  assert.equal(f.fix, "Use active: field names are lower case.");
-  assert.deepEqual([read.schemaAssertions, read.schemaSuggestions], [{ incident: ["Active"] }, { "incident.Active": ["incident.active"] }]);
+  // FIX-034: in a read position too a name with capitals is a label, a certain miss that is never asserted.
+  assert.equal(
+    f.message,
+    "getValue('Active'): 'Active' is not a field name: field names have only lower-case letters, digits and _. It is the label of incident.active.",
+  );
+  assert.equal(f.fix, "Use active.");
+  assert.deepEqual([read.schemaAssertions, read.schemaSuggestions], [undefined, undefined]);
   assert.equal(judge(script, { flags: { write: true, reason: "r" } }).decision, "block");
   // A misspelt name with capitals gets the did-you-mean of its lower-case form.
   assert.deepEqual(kbFindings(judge(script.replace("'Active'", "'Actve'")).findings)[0].suggestions, ["active"]);
@@ -1196,6 +1219,383 @@ test("a field written as its label is a certain miss, with or without knowledge:
     // The field's name passes.
     assert.deepEqual(flagged(run(loop("assignment_group"), write)), [], at);
   }
+});
+
+// FIX-034: a label is a certain miss everywhere: a field term of an encoded query (KB-ENCODED-QUERY),
+// a read position, a record whose table is not a literal, and every literal a name may hold. None is
+// asserted before the script's first line, so a read with one warns and runs.
+const judgeWith =
+  (kb) =>
+  (script, { stale, ...options } = {}) =>
+    judgeScript(script, {
+      flags: flags(options.flags),
+      context: { protected: false, ...options.context },
+      includeInfo: true,
+      all: true,
+      ...(kb ? { knowledge: { ...kb, ...(stale ? { stale } : {}) } } : {}),
+    });
+const WRITE = { flags: { write: true, reason: "r" } };
+/** Each way to lower a refusal; a certain label stays refused by all (a protected profile refuses it as a write). */
+const lowering = (kb) => [
+  ["--write", WRITE],
+  ["--force", { flags: { write: true, reason: "r", force: true } }],
+  ["protected", { flags: { write: true, reason: "r", allowProtected: true }, context: { protected: true } }],
+  ...(kb ? [["stale knowledge", { ...WRITE, stale: "build" }]] : []),
+];
+const refusedOrProtected = (verdict, how) => verdict.decision === "block" || (how === "protected" && verdict.decision === "protected");
+/** The label findings as `action:line:name`. */
+const labelFindings = (verdict) =>
+  verdict.findings
+    .filter((f) => f.rule === "KB-UNKNOWN-FIELD" || f.rule === "KB-ENCODED-QUERY")
+    .map((f) => `${f.action}:${f.line}:${/'([^']+)' is not a field name/.exec(f.message)?.[1]}`);
+/** Each case's labels (`line:name`) are refused with --write, with and without knowledge, and nothing lowers them. */
+const refusesLabels = (cases) => {
+  for (const kb of [knowledge, undefined]) {
+    const run = judgeWith(kb);
+    const at = kb ? "with knowledge" : "without knowledge";
+    for (const [what, script, labels] of cases) {
+      for (const [how, options] of lowering(kb)) {
+        const verdict = run(script, options);
+        assert.ok(refusedOrProtected(verdict, how), `${at}, ${what}, ${how}: ${verdict.decision}`);
+        assert.deepEqual(
+          [[...new Set(labelFindings(verdict))].sort(), verdict.forced.filter((rule) => rule.startsWith("KB-"))],
+          [labels.map((l) => `block:${l}`).sort(), []],
+          `${at}, ${what}, ${how}`,
+        );
+      }
+    }
+  }
+};
+
+test("FIX-034: a field term of an encoded query written as a label is refused with --write, with or without knowledge, and nothing lowers it; a read warns", () => {
+  const update = (query) => `var gr = new GlideRecord('incident');\ngr.addEncodedQuery('${query}');\ngr.setValue('priority', 1);\ngr.updateMultiple();`;
+  const comment = "// ai4snow-disable-next-line KB-ENCODED-QUERY -- the label works in the list view\n";
+  const flagged = (verdict) => verdict.findings.filter((f) => f.rule === "KB-ENCODED-QUERY").map((f) => `${f.action}@${f.line}`);
+  for (const kb of [knowledge, undefined]) {
+    const run = judgeWith(kb);
+    const at = kb ? "with knowledge" : "without knowledge";
+    for (const [how, options] of lowering(kb)) {
+      const verdict = run(update("active=true^Assignment group=network"), options);
+      assert.ok(refusedOrProtected(verdict, how), `${at}, ${how}: ${verdict.decision}`);
+      assert.deepEqual([flagged(verdict), verdict.forced], [["block@2"], []], `${at}, ${how}`);
+    }
+    const commented = run(update("Assignment group=network").replace("gr.addEncodedQuery", `${comment}gr.addEncodedQuery`), WRITE);
+    assert.deepEqual([commented.decision, flagged(commented)], ["block", ["block@3"]], `${at}, a comment`);
+    // The other query positions: a one-argument addQuery, GlideQuery.parse, an ORDERBY.
+    for (const [how, script, line] of [
+      ["addQuery", "var gr = new GlideRecord('incident');\ngr.addQuery('Priority<=2');\ngr.deleteMultiple();", 2],
+      ["GlideQuery.parse", "GlideQuery.parse('incident', 'active=true^Assignment group=network').deleteMultiple();", 1],
+      ["an ORDERBY", update("active=true^ORDERBYOpened at"), 2],
+    ])
+      assert.deepEqual(flagged(run(script, WRITE)), [`block@${line}`], `${at}, ${how}`);
+    // A read warns, and with knowledge names the column: A4S.count reads.
+    const read = run("return A4S.count('incident', 'active=true^Assignment group=network');");
+    const [f] = read.findings.filter((x) => x.rule === "KB-ENCODED-QUERY");
+    assert.deepEqual([read.decision, f.action, f.line, read.schemaAssertions], ["warn", "warn", 1, undefined], at);
+    assert.match(
+      f.message,
+      /^A4S\.count\(\) field 'Assignment group': 'Assignment group' is not a field name: field names have only lower-case letters, digits and _\./,
+      at,
+    );
+    assert.deepEqual(f.suggestions, kb ? ["assignment_group"] : undefined, at);
+    if (kb) assert.match(f.message, / It is the label of incident\.assignment_group\. The platform ignores a condition on an unknown field/);
+    // The field's name passes.
+    assert.deepEqual(flagged(run(update("active=true^assignment_group=network"), WRITE)), [], at);
+  }
+});
+
+test("FIX-034: a label in a read position warns, naming the column with knowledge; no label is asserted, so a read with one warns and runs", () => {
+  const read = [
+    "var gr = new GlideRecord('incident');",
+    "gr.addQuery('Priority', 1);",
+    "gr.setLimit(5);",
+    "gr.query();",
+    "var out = [];",
+    "while (gr.next()) out.push([gr.getValue('Assignment group'), gr.getDisplayValue('Caller'), gr.getElement('Short description').toString()]);",
+    "return out;",
+  ].join("\n");
+  for (const kb of [knowledge, undefined]) {
+    const run = judgeWith(kb);
+    const at = kb ? "with knowledge" : "without knowledge";
+    const verdict = run(read);
+    const found = verdict.findings.filter((f) => f.rule === "KB-UNKNOWN-FIELD");
+    assert.deepEqual(
+      [verdict.decision, labelFindings(verdict), verdict.schemaAssertions],
+      ["warn", ["warn:2:Priority", "warn:6:Assignment group", "warn:6:Caller", "warn:6:Short description"], undefined],
+      at,
+    );
+    assert.deepEqual(
+      found.map((f) => f.suggestions),
+      kb ? [["priority"], ["assignment_group"], ["caller_id"], ["short_description"]] : [undefined, undefined, undefined, undefined],
+      at,
+    );
+    if (kb)
+      assert.equal(
+        found[1].message,
+        "getValue('Assignment group'): 'Assignment group' is not a field name: field names have only lower-case letters, digits and _. It is the label of incident.assignment_group.",
+      );
+    // Certain, as FIX-008's filter: stale knowledge does not lower it, and --write refuses it.
+    if (kb) assert.deepEqual(labelFindings(run(read, { stale: "build" })), labelFindings(verdict));
+    assert.equal(run(read, WRITE).decision, "block", at);
+  }
+});
+
+test("FIX-034: a label is refused with --write on any record or query, also one whose table is not a literal, and for every literal its name may hold", () => {
+  const loop = "gr.query();\nwhile (gr.next()) {\n  gr.setValue('short_description', 'Escalated');\n  gr.update();\n}";
+  const cases = [
+    // [what, script, the labels as line:name]
+    [
+      "a table parameter",
+      `function esc(t) {\n  var gr = new GlideRecord(t);\n  gr.addQuery('Assignment group', 'network');\n  ${loop.replace(/\n/g, "\n  ")}\n}\nesc('incident');`,
+      ["3:Assignment group"],
+    ],
+    [
+      "A4S.params.table || a literal",
+      `var gr = new GlideRecord(A4S.params.table || 'incident');\ngr.addQuery('Assignment group', 'network');\n${loop}`,
+      ["2:Assignment group"],
+    ],
+    [
+      "a record from getRefRecord()",
+      "var inc = new GlideRecord('incident');\nif (!inc.get(A4S.params.id)) return;\nvar gr = inc.caller_id.getRefRecord();\ngr.setValue('Email', 'kgfix@example.com');\ngr.update();",
+      ["4:Email"],
+    ],
+    [
+      "GlideQuery on a parameter",
+      "function esc(t) {\n  new GlideQuery(t).where('Assignment group', 'network').updateMultiple({ priority: 1 });\n}\nesc('incident');",
+      ["2:Assignment group"],
+    ],
+    [
+      "a field assignment on a parameter's record",
+      "function esc(t) {\n  var gr = new GlideRecord(t);\n  if (!gr.get(A4S.params.id)) return;\n  gr['Assignment group'] = 'network';\n  gr.update();\n}\nesc('incident');",
+      ["4:Assignment group"],
+    ],
+    [
+      "an encoded query on a parameter's record",
+      "function esc(t) {\n  var gr = new GlideRecord(t);\n  gr.addEncodedQuery('active=true^Assignment group=network');\n  gr.deleteMultiple();\n}\nesc('incident');",
+      ["3:Assignment group"],
+    ],
+    [
+      "a key with two literals",
+      "var f = 'Short description';\nif (A4S.params.x) f = 'Caller';\nvar gr = new GlideRecord('incident');\nif (gr.get(A4S.params.id)) {\n  gr[f] = 'x';\n  gr.update();\n}",
+      ["5:Short description", "5:Caller"],
+    ],
+    [
+      "a query with two literals",
+      "var q = 'active=true^Assignment group=network';\nif (A4S.params.x) q = 'active=true';\nvar gr = new GlideRecord('incident');\ngr.addEncodedQuery(q);\ngr.deleteMultiple();",
+      ["4:Assignment group"],
+    ],
+  ];
+  refusesLabels(cases);
+});
+
+// FIX-034's two forms of a name variable that holds several literals. A variable's value is the union
+// of the values written to it: (a) writes one literal more than once, a single value that FIX-008's
+// check read and refused; (b) writes two different literals, and the check read a name only when it
+// was a single string, so (b) passed with --write and updated every row.
+test("FIX-034: a name variable that holds several literals is refused with --write for each label among them", () => {
+  const tail = "var gr = new GlideRecord('incident');\ngr.addQuery(f, 'network');\ngr.updateMultiple();";
+  const held = (first, other) => `var f = '${first}';\nif (A4S.params.x) f = '${other}';\n${tail}`;
+  for (const kb of [knowledge, undefined]) {
+    const run = judgeWith(kb);
+    const at = kb ? "with knowledge" : "without knowledge";
+    for (const [what, script, labels] of [
+      ["(a) one literal written twice", held("Assignment group", "Assignment group"), ["4:Assignment group"]],
+      ["(b) two different literals", held("Assignment group", "Caller"), ["4:Assignment group", "4:Caller"]],
+      ["a label beside a field name", held("assignment_group", "Caller"), ["4:Caller"]],
+    ]) {
+      const verdict = run(script, WRITE);
+      assert.deepEqual([verdict.decision, labelFindings(verdict)], ["block", labels.map((l) => `block:${l}`)], `${at}, ${what}`);
+    }
+    if (kb)
+      assert.deepEqual(
+        run(held("Assignment group", "Caller"), WRITE)
+          .findings.filter((f) => f.rule === "KB-UNKNOWN-FIELD")
+          .map((f) => f.suggestions),
+        [["assignment_group"], ["caller_id"]],
+      );
+    // Two field names are not checked against the knowledge, as on main: which one the run uses is not known.
+    const names = run(held("assignment_group", "caller_id"), WRITE);
+    assert.deepEqual([names.decision, labelFindings(names)], ["warn", []], at);
+  }
+});
+
+// FIX-034 review round 1: the forms the first round missed.
+test("FIX-034 review: a member read with capitals is asserted before line 1 on a --write run, forced, suppressed or stale; a read is not stopped for it", () => {
+  const loop =
+    "var gr = new GlideRecord('incident');\ngr.addQuery('active', true);\ngr.query();\nwhile (gr.next()) {\n  gr.setValue('assignment_group', gr.Assignment_group);\n  gr.update();\n}";
+  for (const [how, script, options] of [
+    ["--force", loop, { flags: { write: true, reason: "r", force: true } }],
+    ["stale knowledge", loop, { ...WRITE, stale: "build" }],
+    ["a suppression comment", `// ai4snow-disable-file KB-UNKNOWN-FIELD -- the user says it works\n${loop}`, WRITE],
+  ]) {
+    const verdict = judge(script, options);
+    assert.deepEqual(
+      [verdict.decision, verdict.schemaAssertions, verdict.schemaSuggestions],
+      ["warn", { incident: ["Assignment_group"] }, { "incident.Assignment_group": ["incident.assignment_group"] }],
+      how,
+    );
+  }
+  // FIX-034's item 3: without --write the name is a warning that the run does not check first.
+  const read = judge("var gr = new GlideRecord('incident');\ngr.setLimit(1);\ngr.query();\nreturn gr.next() ? gr.Assignment_group + '' : null;");
+  const [f] = kbFindings(read.findings);
+  assert.deepEqual([read.decision, f.rule, f.action, f.line, read.schemaAssertions], ["warn", "KB-UNKNOWN-FIELD", "warn", 4, undefined]);
+  assert.match(
+    f.message,
+    /field names are lower case, and its field is 'assignment_group'\. In write mode the run checks it on the instance before the script's first line and stops if it is missing\.$/,
+  );
+});
+
+test("FIX-034 review: a record or query that may also hold a value the analyzer cannot tell is read for its labels", () => {
+  const loop = "gr.query();\nwhile (gr.next()) {\n  gr.setValue('short_description', 'Escalated');\n  gr.update();\n}";
+  refusesLabels([
+    [
+      "var gr = null",
+      "var gr = null;\ngr = new GlideRecord('incident');\ngr.addQuery('Assignment group', 'network');\ngr.updateMultiple();",
+      ["3:Assignment group"],
+    ],
+    [
+      "an encoded query",
+      "var gr = null;\ngr = new GlideRecord('incident');\ngr.addEncodedQuery('active=true^Assignment group=network');\ngr.deleteMultiple();",
+      ["3:Assignment group"],
+    ],
+    [
+      "a record or undefined, in an update loop",
+      `var gr = A4S.params.x ? new GlideRecord('incident') : undefined;\ngr.addQuery('Assignment group', 'network');\n${loop}`,
+      ["2:Assignment group"],
+    ],
+    [
+      "a record a function's result may replace",
+      "function other() {\n  return new GlideRecord('incident');\n}\nvar gr = new GlideRecord('incident');\nif (A4S.params.x) gr = other();\ngr.addQuery('Assignment group', 'network');\ngr.deleteMultiple();",
+      ["6:Assignment group"],
+    ],
+    [
+      "a record set in try and nulled in catch",
+      "var gr;\ntry {\n  gr = new GlideRecord('incident');\n} catch (e) {\n  gr = null;\n}\ngr.addQuery('Assignment group', 'network');\ngr.deleteMultiple();",
+      ["7:Assignment group"],
+    ],
+    [
+      "a GlideQuery reassigned from its own where",
+      "var q = new GlideQuery('incident');\nif (A4S.params.x) q = q.where('Priority', 1);\nq.updateMultiple({ short_description: 'Escalated' });",
+      ["2:Priority"],
+    ],
+    [
+      "a member written on a record that may be null",
+      "var gr = null;\ngr = new GlideRecord('incident');\nif (gr.get(A4S.params.id)) {\n  gr['Assignment group'] = 'network';\n  gr.update();\n}",
+      ["4:Assignment group"],
+    ],
+  ]);
+  // Only labels are read there: a field name is not judged against a table the record may not be
+  // on, and a member of a value that may be another known kind is not read.
+  for (const kb of [knowledge, undefined]) {
+    const run = judgeWith(kb);
+    for (const script of [
+      "var gr = null;\ngr = new GlideRecord('incident');\ngr.addQuery('actve', true);\ngr.query();\nreturn gr.getRowCount();",
+      "var m = A4S.params.x ? new GlideRecord('incident') : { 'Some key': 1 };\nreturn m['Some key'];",
+    ])
+      assert.deepEqual(kbFindings(run(script).findings), [], script);
+  }
+});
+
+test("FIX-034 review: query() and _query() with arguments filter as addQuery does, so a label in them is refused with --write", () => {
+  const each = "while (gr.next()) gr.deleteRecord();";
+  refusesLabels([
+    ["query(field, value)", `var gr = new GlideRecord('incident');\ngr.query('Assignment group', 'network');\n${each}`, ["2:Assignment group"]],
+    ["query(encodedQuery)", `var gr = new GlideRecord('incident');\ngr.query('active=true^Assignment group=network');\n${each}`, ["2:Assignment group"]],
+    ["_query(field, value)", `var gr = new GlideRecord('incident');\ngr._query('Assignment group', 'network');\n${each}`, ["2:Assignment group"]],
+  ]);
+  // A read warns and runs: the label is not asserted.
+  for (const kb of [knowledge, undefined]) {
+    const read = judgeWith(kb)("var gr = new GlideRecord('incident');\ngr.query('Priority=1');\nreturn gr.getRowCount();");
+    assert.deepEqual([read.decision, labelFindings(read), read.schemaAssertions], ["warn", ["warn:2:Priority"], undefined]);
+  }
+});
+
+test("FIX-034 review: an encoded query built with a value the analyzer cannot read is read for labels up to that value", () => {
+  const built = (query) =>
+    `var gr = new GlideRecord('incident');\ngr.addEncodedQuery(${query});\ngr.query();\nwhile (gr.next()) {\n  gr.setValue('short_description', 'Escalated');\n  gr.update();\n}`;
+  refusesLabels([
+    ["a parameter appended", built("'Assignment group=' + A4S.params.group"), ["2:Assignment group"]],
+    ["a template literal", built("`active=true^Assignment group=${A4S.params.group}`"), ["2:Assignment group"]],
+    ["gs.getUserID() appended", built("'Assigned to=' + gs.getUserID()"), ["2:Assigned to"]],
+  ]);
+  // A label needs an operator after it, so a name that the value may go on is none.
+  for (const kb of [knowledge, undefined]) assert.deepEqual(labelFindings(judgeWith(kb)(built("'active=true^Assignment' + A4S.params.rest"), WRITE)), []);
+});
+
+test("FIX-034 review: a label that starts in lower case asserts no field before line 1, so a read with one warns and runs", () => {
+  for (const kb of [knowledge, undefined]) {
+    for (const [query, name] of [
+      ["assignment group=network", "assignment group"],
+      ["u_Priority=1", "u_Priority"],
+    ]) {
+      const read = judgeWith(kb)(`var gr = new GlideRecord('incident');\ngr.addEncodedQuery('${query}');\ngr.setLimit(1);\ngr.query();\nreturn gr.next();`);
+      assert.deepEqual(
+        [read.decision, kbFindings(read.findings).map((f) => f.rule), labelFindings(read), read.schemaAssertions],
+        ["warn", ["KB-ENCODED-QUERY"], [`warn:2:${name}`], undefined],
+        query,
+      );
+    }
+  }
+});
+
+test("FIX-034 review: a member read under a key no method's name can have is a label, and so is each such literal of a key variable", () => {
+  const loop = (value) =>
+    `var gr = new GlideRecord('incident');\ngr.addQuery('active', true);\ngr.query();\nwhile (gr.next()) {\n  gr.setValue('short_description', ${value});\n  gr.update();\n}`;
+  refusesLabels([
+    ["a key with a space", loop("gr['Assignment group']"), ["5:Assignment group"]],
+    [
+      "a key variable with two labels",
+      `var f = 'Assignment group';\nif (A4S.params.x) f = 'Short description';\n${loop("gr[f]")}`,
+      ["7:Assignment group", "7:Short description"],
+    ],
+  ]);
+  // A method's name reads the same way as a member with capitals: neither is a label.
+  const read = (key) =>
+    `var m = A4S.params.x ? 'getValue' : 'getDisplayValue';\nvar gr = new GlideRecord('incident');\ngr.setLimit(1);\ngr.query();\nreturn gr.next() ? typeof gr[${key}] : null;`;
+  for (const kb of [knowledge, undefined]) for (const key of ["m", "'getValue'"]) assert.deepEqual(kbFindings(judgeWith(kb)(read(key)).findings), [], key);
+});
+
+// FIX-034 review round 2: what the first round's fixes took from main.
+test("FIX-034 review: an encoded query with a label beside a negated or unknown part is an unread condition on a bulk write, as its parse error was", () => {
+  const each = "gr.query();\nwhile (gr.next()) {\n  gr.setValue('short_description', 'Escalated');\n  gr.update();\n}";
+  for (const [what, script] of [
+    ["GlideMultipleDelete", "var m = new GlideMultipleDelete('incident');\nm.addEncodedQuery('Priority=1^state!=7');\nm.execute();"],
+    [
+      "GlideMultipleUpdate",
+      "var m = new GlideMultipleUpdate('incident');\nm.addEncodedQuery('Priority=1^state!=7');\nm.setValue('short_description', 'Escalated');\nm.execute();",
+    ],
+    ["a label after a value built at run time", `var gr = new GlideRecord('incident');\ngr.addEncodedQuery('state=' + A4S.params.s + '^Priority=1');\n${each}`],
+  ]) {
+    const verdict = judge(script, WRITE);
+    const unread = verdict.findings.filter((f) => f.rule === "KB-UNREAD-CONDITION");
+    assert.deepEqual([verdict.decision, unread.map((f) => f.action)], ["block", ["block"]], what);
+  }
+});
+
+test("FIX-034 review: in write mode without --write (an allowed tier-X operation) a label and a member read with capitals are checked before line 1", () => {
+  const allowed = { flags: { allow: ["EXEC-DYNAMIC-MEMBER"], reason: "r" } };
+  const loop = (filter, body) =>
+    `var gr = new GlideRecord('incident');\ngr.addQuery(${filter}, true);\ngr.query();\nwhile (gr.next()) {\n  ${body}gr[A4S.params.m]();\n}`;
+  for (const [what, script, asserted] of [
+    ["a member read with capitals", loop("'active'", "gr.setValue('assignment_group', gr.Assignment_group);\n  "), { incident: ["Assignment_group"] }],
+    ["a label in a filter", loop("'Priority'", ""), { incident: ["Priority"] }],
+  ]) {
+    const verdict = judge(script, allowed);
+    assert.deepEqual([verdict.mode, verdict.decision, verdict.schemaAssertions], ["write", "warn", asserted], what);
+    // In read mode the same name is not checked first: a read with one warns and runs.
+    const read = judge(script.replace("gr[A4S.params.m]();", "gs.info(gr.getUniqueValue());"));
+    assert.deepEqual([read.mode, read.decision, read.schemaAssertions], ["read", "warn", undefined], what);
+  }
+});
+
+test("FIX-034 review: a term that starts with a character no field has is a label whatever operator follows it", () => {
+  const update = (query) =>
+    `var gr = new GlideRecord('incident');\ngr.addEncodedQuery('${query}');\ngr.setValue('short_description', 'Escalated');\ngr.updateMultiple();`;
+  refusesLabels([
+    ["IN after a capital", update("Sys IDINabc,def"), ["2:Sys ID"]],
+    ["ISEMPTY after a capital", update("Caller IDISEMPTY"), ["2:Caller ID"]],
+    ["a label in capitals", update("PRIORITYIN1,2"), ["2:PRIORITY"]],
+  ]);
 });
 
 test("with --raw no wrapper checks a name the knowledge lacks: a write on one stays refused with stale knowledge", () => {

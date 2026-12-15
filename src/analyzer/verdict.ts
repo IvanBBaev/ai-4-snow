@@ -296,10 +296,16 @@ export function nextStep(
 
 const sortedEntries = <T>(map: Map<string, T>): Array<[string, T]> => [...map].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 
-/** The schemaRef of a finding when the wrapper can assert it: plain table and field names only. */
-const assertable = (f: PolicyFinding): PolicyFinding["schemaRef"] => {
+/**
+ * The schemaRef of a finding when the wrapper can assert it: plain table and field names only. A
+ * field name with capitals, which no field has, is asserted in write mode only ({@link inWriteMode}):
+ * its check stops the run, and a read with one warns and runs (FIX-034).
+ */
+const assertable = (f: PolicyFinding, write: boolean): PolicyFinding["schemaRef"] => {
   const ref = f.schemaRef;
-  return ref && SCHEMA_NAME.test(ref.table) && (ref.field === undefined || SCHEMA_NAME.test(ref.field)) ? ref : undefined;
+  return ref && SCHEMA_NAME.test(ref.table) && (ref.field === undefined || (SCHEMA_NAME.test(ref.field) && (write || !/[A-Z]/.test(ref.field))))
+    ? ref
+    : undefined;
 };
 
 /** A protected instance refuses every flag these sentences offer (B-227), so its findings drop them. */
@@ -312,11 +318,11 @@ function withoutFlagAdvice(f: PolicyFinding): void {
   }
 }
 
-/** table → fields of the KB-UNKNOWN-* findings (suppressed ones too: the platform decides). */
-export function schemaAssertions(findings: readonly PolicyFinding[]): Record<string, string[]> | undefined {
+/** table → fields of the KB-UNKNOWN-* findings (suppressed ones too: the platform decides); `write`: the run is in write mode. */
+export function schemaAssertions(findings: readonly PolicyFinding[], write = false): Record<string, string[]> | undefined {
   const out = new Map<string, Set<string>>();
   for (const f of findings) {
-    const ref = assertable(f);
+    const ref = assertable(f, write);
     if (!ref) continue;
     const fields = out.get(ref.table) ?? new Set<string>();
     if (ref.field !== undefined) fields.add(ref.field);
@@ -327,10 +333,10 @@ export function schemaAssertions(findings: readonly PolicyFinding[]): Record<str
 }
 
 /** `table` or `table.field` → the did-you-mean of the asserted KB-UNKNOWN-* names, at most 3 per name. */
-export function schemaSuggestions(findings: readonly PolicyFinding[]): Record<string, string[]> | undefined {
+export function schemaSuggestions(findings: readonly PolicyFinding[], write = false): Record<string, string[]> | undefined {
   const out = new Map<string, string[]>();
   for (const f of findings) {
-    const ref = assertable(f);
+    const ref = assertable(f, write);
     if (!ref?.suggestions?.length) continue;
     const name = ref.field === undefined ? ref.table : `${ref.table}.${ref.field}`;
     const names = out.get(name) ?? [];
@@ -438,10 +444,10 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
     needsWrite: policy.forceNeedsWrite,
     raw: Boolean(options.raw),
   });
-  // B-253: every name the knowledge flags is asserted, stale or not, forced, suppressed or not;
-  // --raw posts no wrapper, so nothing can assert.
-  const assertions = !options.raw && knowledge ? schemaAssertions(analysis.findings) : undefined;
-  const suggestions = assertions ? schemaSuggestions(analysis.findings) : undefined;
+  // B-253: every name the knowledge flags is asserted, stale or not, forced, suppressed or not (a
+  // name with capitals in write mode only, FIX-034); --raw posts no wrapper, so nothing can assert.
+  const assertions = !options.raw && knowledge ? schemaAssertions(analysis.findings, inWriteMode(options.flags.write, mode)) : undefined;
+  const suggestions = assertions ? schemaSuggestions(analysis.findings, inWriteMode(options.flags.write, mode)) : undefined;
   const judged = knowledge && { build: knowledge.build, stale: Boolean(knowledge.stale) };
   if (judged) {
     // FIX-011: of the strings the knowledge answered, those the shown findings print.

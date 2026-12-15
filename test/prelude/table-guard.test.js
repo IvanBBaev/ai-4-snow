@@ -78,10 +78,12 @@ test("on: every table row of the list is refused at each class, trimmed and in a
   const names = rows.flatMap((row) => row.match.filter(isTableMatcher).flatMap((m) => m.tables.map((pattern) => [row.id, pattern.replace(/\*$/, "")])));
   assert.ok(names.length > 10);
   const runtime = createRuntime();
-  for (const [row, name] of names) {
+  for (const [, name] of names) {
     const { out, writes } = run("new GlideRecord(A4S.params.t);", { params: { t: name }, runtime });
-    // The first row in file order that lists the table names it.
-    assert.ok(out.error.message.startsWith(`${row}: `), `${name}: ${out.error.message}`);
+    // The first row in file order that lists the table names it: sys_update_xml is NEVER-EVIDENCE's
+    // before it is B-259's WRITE-UPDATESET-LIFECYCLE's.
+    const [first] = names.find(([, other]) => other === name);
+    assert.ok(out.error.message.startsWith(`${first}: `), `${name}: ${out.error.message}`);
     assert.deepEqual(writes, []);
   }
   for (const open of [

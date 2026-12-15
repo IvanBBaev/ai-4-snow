@@ -30,6 +30,16 @@
 // `setProperty`, `GlideProperties.set`, a GlideMultiple* global, and a call whose method the scan
 // cannot name (`gr[m]()`) or that runs a function with another `this` (`.call`, `.apply`,
 // `.bind`), which counts as every op; a tagged template counts as a call.
+// The update set's rows (B-259) are matched the same way: a member whose name a call matcher has,
+// on a receiver typed by an assignment, a `new` right before it or a global name (any receiver for
+// the patterns of every receiver); in a script whose text names the matcher's class, on every
+// receiver the scan does not type as another known class (a parameter, a member path, `new` of a
+// local alias), and a method called by its bare name (inside `with`); a global the script does not
+// declare whose name holds a class word and that no catalogue names, and such a member of a
+// namespace or another global; a preference method with a name the scan spells (one it cannot
+// spell in full fails closed); and every `sys_user_preference` record write, whose name the scan
+// cannot tell. A computed call or a function run with another `this`, in a script whose text names
+// a class of the call matchers, counts as every method of that class.
 //
 // WRITE-UNRESOLVED-TABLE (B-036) counts a record write whose record the scan cannot tie to tables
 // it spells: the record is created there, or held in a variable whose every assignment creates one
@@ -57,8 +67,13 @@ import { CATALOGUE, knownClass, lookupBareMethod, lookupMethod, serverGlobal, st
 import { keywordAcross, keywordMatches, partsShown, sequenceProblem, stringScriptProblem, type QueryPiece } from "./encoded-query.js";
 import {
   NEVER_OPS,
+  NEVER_PREFERENCE_TABLE,
   NEVER_RULES,
+  neverCallHit,
+  neverClassCallHits,
   neverNamesIn,
+  neverPreferenceHit,
+  neverPreferenceRunTimeHits,
   neverPropertyHit,
   neverPropertyMentions,
   neverSpelledTableHits,
@@ -81,10 +96,19 @@ import {
 } from "./rules/correctness.js";
 import {
   NEVER_DML_METHODS,
+  neverCallEffect,
+  neverClassEffect,
+  neverClassReference,
+  neverClassWordMember,
+  isNamespaceName,
+  BUILTIN_METHODS,
+  CLASS_ARGUMENT_CALLEES,
   neverGlobalOps,
   neverMentionEffect,
   neverMethodOps,
   neverNamedEffect,
+  neverPreferenceEffect,
+  neverPreferenceRunTimeEffect,
   neverPropertyEffect,
   neverTableEffect,
   type NameSource,
@@ -194,6 +218,8 @@ const REGEX_KEYWORDS = new Set(["return", "typeof", "instanceof", "in", "of", "n
 const ARRAY_AFTER: ReadonlySet<string> = new Set([...REGEX_KEYWORDS, "var", "let", "const"]);
 /** A computed key that is a number literal (`[0]`, `[-1]`, `[1e3]`): no member's name (FIX-041). */
 const NUMBER_KEY = /^[-+]?\.?\d[\w.]*$/;
+/** Keywords a `(` may follow: no call of a method by its bare name. */
+const CALL_KEYWORDS: ReadonlySet<string> = new Set([...REGEX_KEYWORDS, "if", "for", "while", "switch", "catch", "function", "with", "super", "import"]);
 const isLineBreak = (c: string | undefined): boolean => c === "\n" || c === "\r" || c === "\u2028" || c === "\u2029";
 const isSpace = (c: string | undefined): boolean => c !== undefined && /\s/.test(c);
 const isWordChar = (c: string): boolean => /[\w$\\]/.test(c) || (c.charCodeAt(0) >= 0x80 && !/\s/.test(c));
@@ -374,6 +400,69 @@ const PLAIN_ASSIGN = /\s*=(?![=>])/y;
  * a regular expression after `)` or `]`, which it takes for a division.
  */
 const MISREAD = /(?:[=(,[:?&|;{}]|(?<![\w$.])return)\s*<(?=[\p{L}>!?_@{])|[)\]]\s*\/(?![/*=])[^\n]{0,512}['"`]/u;
+/** The names a parameter list (or a single name) binds: not those its defaults read (`a = SNC`, `{ b = f(x) }`), review round 3. */
+function bindingNames(list: string): string[] {
+  let kept = "";
+  let depth = 0;
+  let defaultAt = -1;
+  for (let i = 0; i < list.length; i++) {
+    const c = list[i]!;
+    if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c)) {
+      depth--;
+      if (defaultAt >= 0 && depth < defaultAt) defaultAt = -1;
+    } else if (c === "," && depth === defaultAt) defaultAt = -1;
+    else if (c === "=" && defaultAt < 0 && !"=>".includes(list[i + 1] ?? "") && !"=!<>".includes(list[i - 1] ?? "")) {
+      defaultAt = depth;
+      continue;
+    }
+    if (defaultAt < 0) kept += c;
+  }
+  return kept.match(IDENTIFIER) ?? [];
+}
+/** A declaration of a name: the script's own, never a global of the platform (B-259). */
+const DECLARATION = /(?<![\w$.])(?:var|let|const|function|class)\s+([A-Za-z_$][\w$]*)/g;
+/** The end of an object pattern a value is assigned to (`var {…} = v`, `({…} = v)`), review round 3. */
+const PATTERN_END = /\}\s*=(?![=>])/g;
+/** A function's parameter list, whose object patterns bind names (review round 3); an arrow's is found by its `=>`. */
+const PARAMETERS = /(?<![\w$.])function\b[^(]{0,200}\(/g;
+const ARROW = /=>/g;
+/** The head of a `with` statement, to its parenthesis. */
+const WITH_HEAD = /(?<![\w$.])with\s*\(/g;
+/** A word that is no member (`SNC`, not `o.SNC`). */
+const FREE_WORD = new RegExp(`(?<![\\p{ID_Continue}$.\\\\])${WORD.source}`, "gu");
+/** FREE_WORD at one offset only (sticky). */
+const FREE_AT = new RegExp(FREE_WORD.source, "uy");
+/** A member read (`.X`), not a spread. */
+const MEMBER_WORD = new RegExp(`(?<!\\.)\\.\\s*(${WORD.source})`, "gu");
+/** Keywords that stand before an operand, not in it (`new (f().X)()`, `return (a).X`). */
+const OPERAND_KEYWORDS: ReadonlySet<string> = new Set([
+  "new",
+  "return",
+  "typeof",
+  "void",
+  "delete",
+  "in",
+  "of",
+  "instanceof",
+  "case",
+  "throw",
+  "yield",
+  "await",
+  "else",
+  "do",
+  "if",
+  "while",
+  "for",
+  "switch",
+  "catch",
+  "with",
+  "function",
+]);
+/** The statements whose head is a parenthesised part before a block: no function. */
+const STATEMENT_HEADS: ReadonlySet<string> = new Set(["if", "while", "for", "switch", "catch", "with"]);
+/** Characters that continue an expression across a line break. */
+const CONTINUES = /[.?:|&+\-*/%^=<>!,(]/;
 /** `new` and the wrapper's `A4S.table(`: what may name the table of a record. */
 const NEW_AT = /(?<![\w$.])new\s+/g;
 const TABLE_HELPER = /(?<![\w$.])A4S\s*\.\s*table\s*\(/g;
@@ -383,6 +472,8 @@ const MAX_SPELLINGS = 16;
 const MAX_SPELL_DEPTH = 8;
 /** Characters of one operand the scan skips at most to find its end. */
 const MAX_OPERAND = 512;
+/** A word that may name a method, in code or in a string. */
+const METHOD_WORD = /[A-Za-z_$][\w$]*/g;
 /** The classes whose first argument is a record's table. */
 const RECORD_CLASSES: ReadonlySet<string> = new Set([
   "GlideRecord",
@@ -429,6 +520,8 @@ interface Hit {
   rule: string;
   what: string;
   effects: string[];
+  /** The table the finding is about, when the scan knows it (B-259). */
+  table?: string;
 }
 
 /** The safety findings of an unparseable script, in source order. */
@@ -512,9 +605,12 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
   const writtenOtherwise = new Set<string>();
   for (const pattern of OTHER_WRITES) {
     for (const match of m.matchAll(pattern)) {
-      for (const group of match.slice(1)) for (const name of group?.match(IDENTIFIER) ?? []) writtenOtherwise.add(name);
+      for (const group of match.slice(1)) for (const name of bindingNames(group ?? "")) writtenOtherwise.add(name);
     }
   }
+  /** The names the script declares or assigns: its own, not the platform's (B-259). */
+  const declared = new Set<string>([...assignedAt.keys(), ...writtenOtherwise]);
+  for (const match of m.matchAll(DECLARATION)) declared.add(match[1]!);
   const key = (spelling: Spelling): string => JSON.stringify(spelling);
   const union = (a: readonly Spelling[], b: readonly Spelling[]): Spelling[] => {
     const out = new Map<string, Spelling>();
@@ -704,6 +800,32 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     return [{ name: stripGlobal(name), table: null }];
   }
 
+  /** The class of `new <Class>(…)` that ends just before offset `dot` (`new GlideUpdateSet().set`), within a bounded look back. */
+  function newBefore(dot: number): string | undefined {
+    const close = back(dot - 1);
+    if (m[close] !== ")") return undefined;
+    // The `(` that the parentheses alone pair with it, within the look back (review round 5: a lookup).
+    const open = parenOpenOf[close] ?? -1;
+    if (open < 0 || open <= close - MAX_OPERAND) return undefined;
+    // The dotted class name right before `(`, then `new` right before it.
+    let k = back(open - 1);
+    const names: string[] = [];
+    while (names.length < MAX_CHAIN) {
+      let start = k + 1;
+      while (start > 0 && isWordChar(m[start - 1]!)) start--;
+      const word = start <= k ? m.slice(start, k + 1) : "";
+      if (word === "" || /^\d/.test(word)) return undefined;
+      names.unshift(decodeEscapes(word));
+      const before = back(start - 1);
+      if (m[before] === "." && m[before - 1] !== ".") {
+        k = back(before - 1);
+        continue;
+      }
+      return before >= 2 && m.slice(before - 2, before + 1) === "new" && !isWordChar(m[before - 3] ?? " ") ? names.join(".") : undefined;
+    }
+    return undefined;
+  }
+
   function holds(condition: ArgCondition | undefined, paren: number | undefined): boolean {
     if (!condition || paren === undefined || condition.arg !== 0) return true;
     const arg = skip(paren + 1);
@@ -717,9 +839,9 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
   }
 
   const hits = new Map<string, Hit>();
-  const hit = (offset: number, rule: string, what: string, effect: string): void => {
+  const hit = (offset: number, rule: string, what: string, effect: string, table?: string): void => {
     const found = hits.get(`${offset}|${rule}`);
-    if (!found) hits.set(`${offset}|${rule}`, { offset, rule, what, effects: [effect] });
+    if (!found) hits.set(`${offset}|${rule}`, { offset, rule, what, effects: [effect], ...(table !== undefined ? { table } : {}) });
     else if (!found.effects.includes(effect)) found.effects.push(effect);
   };
 
@@ -768,9 +890,879 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
   /** The never list's rows for a record write the scan found (B-019). */
   function neverWrite(offset: number, what: string, ops: readonly NeverOp[], table: string): void {
     for (const op of ops) {
-      for (const h of neverTableHits(table, op)) hit(offset, h.row.rule, what, neverTableEffect(ops, table, h.row.rule, h.matcher.fields !== undefined));
+      for (const h of neverTableHits(table, op)) hit(offset, h.row.rule, what, neverTableEffect(ops, table, h.row.rule, h.matcher.fields !== undefined), table);
     }
     if (normalizeNeverName(table) === "sys_properties") propertyWrites.push({ offset, what });
+    // A user preference record (B-259): the scan cannot tell which preference it names.
+    if (normalizeNeverName(table) === NEVER_PREFERENCE_TABLE)
+      preferenceRunTime(offset, what, "(a sys_user_preference record) whose name the scan cannot tell", table);
+  }
+
+  /** A preference write whose name the scan cannot tell (B-259): the matchers that take one fail closed. */
+  function preferenceRunTime(offset: number, what: string, why: string, table?: string): void {
+    for (const h of neverPreferenceRunTimeHits()) hit(offset, h.row.rule, what, neverPreferenceRunTimeEffect(h, why), table);
+  }
+
+  /** A preference method's write (`setPreference(name, …)`, B-259): each name the scan can spell; one it cannot spell in full fails closed. */
+  function preferenceWrite(offset: number, what: string, paren: number | undefined): void {
+    writes.push({ offset, what });
+    if (paren === undefined) return preferenceRunTime(offset, what, "whose name the scan cannot read");
+    const { spellings, end } = spellExpression(skip(paren + 1), 0);
+    if (m[skip(end)] !== "," && m[skip(end)] !== ")") return preferenceRunTime(offset, what, "whose name the scan cannot read");
+    for (const spelling of spellings) {
+      if (spelling.some((part) => part === null)) {
+        preferenceRunTime(offset, what, "whose name the scan cannot read");
+        continue;
+      }
+      const listed = neverPreferenceHit(spelling.join(""));
+      if (listed) hit(offset, listed.row.rule, what, neverPreferenceEffect(listed));
+    }
+  }
+
+  /** Members of receivers the scan cannot type, whose name a call matcher of a class has (B-259). */
+  const untypedRefs: Array<{ offset: number; method: string }> = [];
+  /** Computed calls and calls through `.call`, `.apply` or `.bind`: any method of any object (B-259). */
+  const anyMethodCalls: number[] = [];
+
+  /**
+   * A receiver the scan types as a known class or object (review round 1): a variable whose every
+   * assignment is `new` of a class or global a catalogue or the server globals name, or such a
+   * global itself (`gs`, `GlideProperties`, `sn_ws.RESTMessageV2`). A parameter, a catch or loop
+   * variable, a member path (`o.u`, `this.u`), `new` of a local alias or of a script include, and
+   * anything else, may be any object.
+   */
+  function knownReceiver(receiver: string | undefined, receivers: readonly Receiver[]): boolean {
+    if (receiver === undefined) return false;
+    // An ECMAScript built-in (`JSON`, `Math`): its members are its own.
+    if (receivers.length === 0) return true;
+    if (!receiver.includes(".") && writtenOtherwise.has(receiver)) return false;
+    return receivers.every((r) => {
+      if (r.name === undefined) return false;
+      if (knownClass(r.name) !== undefined || CATALOGUE.globals.some((e) => e.name === r.name) || CATALOGUE.methods.some((e) => e.class === r.name))
+        return true;
+      return !r.name.includes(".") && serverGlobal(r.name) !== undefined;
+    });
+  }
+
+  // Class words (B-259, review round 3): any member of a namespace, or of a local that spells one,
+  // counts on any use; a capitalised member of any other value, or a local holding one, counts
+  // where it is used as a class. Each structure below is built in one pass, or once per word, so
+  // that the scan stays linear (B-209, review round 5): a walk the reads below take is a lookup.
+
+  const n = m.length;
+  /** How far a pattern or a parenthesised part is read from where it starts; an expression is read whole (review round 8). */
+  const REACH = MAX_OPERAND * 4;
+
+  // Bracket pairs, of any kind against any kind as the walks count them, braces alone as a block's
+  // end counts them, and parentheses alone as `newBefore` counts them; the next `{` from each offset.
+  const closeOf = new Int32Array(n).fill(-1);
+  const openOf = new Int32Array(n).fill(-1);
+  const braceClose = new Int32Array(n).fill(-1);
+  const parenOpenOf = new Int32Array(n).fill(-1);
+  const nextBrace = new Int32Array(n + 1).fill(n);
+  {
+    const opens: number[] = [];
+    const braces: number[] = [];
+    const parens: number[] = [];
+    for (let at = 0; at < n; at++) {
+      const c = m.charCodeAt(at);
+      if (c === 0x28 || c === 0x5b || c === 0x7b) {
+        opens.push(at);
+        if (c === 0x7b) braces.push(at);
+        if (c === 0x28) parens.push(at);
+      } else if (c === 0x29 || c === 0x5d || c === 0x7d) {
+        const open = opens.pop();
+        if (open !== undefined) {
+          closeOf[open] = at;
+          openOf[at] = open;
+        }
+        const brace = c === 0x7d ? braces.pop() : undefined;
+        if (brace !== undefined) braceClose[brace] = at;
+        const paren = c === 0x29 ? parens.pop() : undefined;
+        if (paren !== undefined) parenOpenOf[at] = paren;
+      }
+    }
+    for (let at = n - 1; at >= 0; at--) nextBrace[at] = m.charCodeAt(at) === 0x7b ? at : nextBrace[at + 1]!;
+  }
+
+  /** The offset of the bracket that closes the one at `open`, or -1 (within the reach). */
+  function matchingClose(open: number): number {
+    const close = closeOf[open] ?? -1;
+    return close >= 0 && close < open + REACH ? close : -1;
+  }
+
+  /** The offset of the brace that closes the block opening at `open`, or the script's end. */
+  function blockEnd(open: number): number {
+    const close = braceClose[open] ?? -1;
+    return close >= 0 ? close : n;
+  }
+
+  /** The offset of the bracket that opens the one that closes at `close`, or -1 (within the reach). */
+  function matchingOpen(close: number): number {
+    const open = openOf[close] ?? -1;
+    return open >= 0 && open > close - REACH ? open : -1;
+  }
+
+  // Where the expression that starts at each offset ends, from the script's end back: a literal is
+  // passed whole, a bracket of any kind opens or closes a level, and the expression ends at the
+  // first closing bracket, `,` or `;`, or line break no operator continues, at its own level.
+  // `endAt` holds that place, `closeAt` the first closing bracket at the level; -1 for none.
+  const endAt = new Int32Array(n + 1).fill(-1);
+  const closeAt = new Int32Array(n + 1).fill(-1);
+  /** Where the string literal that starts at each offset ends; -1 where none starts. */
+  const stringEnd = new Int32Array(n).fill(-1);
+  for (const s of strings) if (s.start < n) stringEnd[s.start] = s.end;
+  {
+    const literalEnd = new Int32Array(n).fill(-1);
+    for (const t of templates) if (t.start < n) literalEnd[t.start] = Math.min(t.end, n);
+    for (const s of strings) if (s.start < n) literalEnd[s.start] = Math.min(s.end, n);
+    const isSpaceCode = (c: number): boolean => c === 0x20 || (c >= 0x09 && c <= 0x0d) || (c > 0x7f && isSpace(String.fromCharCode(c)));
+    // The last character before each offset that is not a space (`back`).
+    const before = new Int32Array(n + 1).fill(-1);
+    for (let at = 0; at < n; at++) before[at + 1] = isSpaceCode(m.charCodeAt(at)) ? before[at]! : at;
+    let after = n;
+    for (let at = n - 1; at >= 0; at--) {
+      const c = m.charCodeAt(at);
+      const skipTo = literalEnd[at]!;
+      if (skipTo >= 0) {
+        endAt[at] = endAt[skipTo]!;
+        closeAt[at] = closeAt[skipTo]!;
+      } else if (c === 0x29 || c === 0x5d || c === 0x7d) {
+        endAt[at] = at;
+        closeAt[at] = at;
+      } else if (c === 0x28 || c === 0x5b || c === 0x7b) {
+        const close = closeAt[at + 1]!;
+        endAt[at] = close < 0 ? -1 : endAt[close + 1]!;
+        closeAt[at] = close < 0 ? -1 : closeAt[close + 1]!;
+      } else if (c === 0x2c || c === 0x3b || (isLineBreak(m[at]) && !CONTINUES.test(m[after] ?? "") && !CONTINUES.test(m[before[at]!] ?? ""))) {
+        endAt[at] = at;
+        closeAt[at] = closeAt[at + 1]!;
+      } else {
+        endAt[at] = endAt[at + 1]!;
+        closeAt[at] = closeAt[at + 1]!;
+      }
+      if (!isSpaceCode(c)) after = at;
+    }
+  }
+
+  /**
+   * The end of the expression that starts at offset `k`: the next `,` or `;`, a closing bracket, or
+   * a line break no operator continues, outside brackets; the script's end when none comes. Read
+   * whole, however long (review round 8): a value cut at the reach once hid a namespace behind a
+   * long string, a deep `?:` or a long argument list, and the windows it bounds are read through
+   * the words' running counts, not word by word.
+   */
+  function expressionEnd(k: number): number {
+    const end = k >= 0 && k < n ? endAt[k]! : -1;
+    return end >= 0 ? end : n;
+  }
+
+  /**
+   * Where the operand whose member is read at `dot` starts (`f(a).b[0]` in `f(a).b[0].X`): back over
+   * calls, indexes and dotted names. `capped` when the look back stops before it finds the start:
+   * past MAX_CHAIN * 2 steps, or at a bracket whose opener it cannot find; the operand may then be a
+   * namespace (review round 7).
+   */
+  function operandStart(dot: number): { head: number; capped: boolean } {
+    let k = back(dot - 1);
+    let head = k + 1;
+    for (let steps = 0; steps < MAX_CHAIN * 2 && k >= 0; steps++) {
+      if (m[k] === ")" || m[k] === "]") {
+        const open = matchingOpen(k);
+        if (open < 0) return { head, capped: true };
+        head = open;
+        k = back(open - 1);
+        // A call's function or an indexed value goes on; a keyword or an operator ends the operand.
+        if (!isWordChar(m[k] ?? " ") && m[k] !== ")" && m[k] !== "]") return { head, capped: false };
+        continue;
+      }
+      let w = k;
+      while (w >= 0 && isWordChar(m[w]!)) w--;
+      if (w === k || OPERAND_KEYWORDS.has(m.slice(w + 1, k + 1))) return { head, capped: false };
+      head = w + 1;
+      const before = back(w);
+      if (m[before] !== "." || m[before - 1] === ".") return { head, capped: false };
+      k = back(before - 1);
+    }
+    return { head, capped: k >= 0 };
+  }
+
+  /** True when the member read by a literal key between `open` and `close` (`v['UpdateSetMover']`) is used as a class: built by `new`, called, a tag's function, or a call through it. */
+  function keyClassUse(open: number, close: number): boolean {
+    const after = skip(close + 1);
+    const { head, capped } = operandStart(open);
+    if (capped || m[after] === "(" || m[after] === "`" || newAt(head)) return true;
+    const paren = back(head - 1);
+    if (m[paren] === "(" && CLASS_ARGUMENT_CALLEES.has(stripGlobal(receiverBefore(paren) ?? "")) && (m[after] === "," || m[after] === ")")) return true;
+    if (m[after] !== ".") return false;
+    const word = wordAt(skip(after + 1));
+    if (word === undefined) return false;
+    const chain = chainFrom(skip(after + 1), decodeEscapes(word), skip(after + 1) + word.length);
+    return chain.capped || chainClassUse(["", ...chain.names], [close + 1, ...chain.ends], 0, close + 1);
+  }
+
+  /** True when the word ending just before offset `start` is `new`. */
+  const newAt = (start: number): boolean => {
+    const k = back(start - 1);
+    return m.slice(Math.max(0, k - 2), k + 1) === "new" && !isWordChar(m[k - 3] ?? " ");
+  };
+
+  /**
+   * True when `names[index]` of the dotted chain that starts at offset `start` is used as a class
+   * (review round 3): the chain built by `new` or as the first argument of `Reflect.construct`,
+   * `Reflect.apply` or `Object.extendsObject`; called or a tag's function (also in parentheses);
+   * its `prototype` read; a call through it, except an ECMAScript method called directly on it.
+   */
+  function chainClassUse(names: readonly string[], ends: readonly number[], index: number, start: number): boolean {
+    if (newAt(start)) return true;
+    const open = back(start - 1);
+    if (m[open] === "(" && CLASS_ARGUMENT_CALLEES.has(stripGlobal(receiverBefore(open) ?? ""))) return true;
+    const end = skip(ends[names.length - 1]!);
+    const after = m[end];
+    if (index === names.length - 1) return after === "(" || after === "`" || (after === ")" && m[skip(end + 1)] === "(");
+    if (names[index + 1] === "prototype") return true;
+    if (after !== "(" && after !== "`") return false;
+    return !(index + 2 === names.length && after === "(" && BUILTIN_METHODS.has(names[index + 1]!));
+  }
+
+  /** The dotted chain that starts with the word at offset `start`: its names and where each ends, up to MAX_CHAIN names (`capped` when it goes on). */
+  function chainFrom(start: number, first: string, firstEnd: number): { names: string[]; ends: number[]; capped: boolean } {
+    const names = [first];
+    const ends = [firstEnd];
+    let k = skip(firstEnd);
+    while (m[k] === "." && m[k + 1] !== ".") {
+      const w = skip(k + 1);
+      const word = wordAt(w);
+      if (word === undefined || /^\d/.test(word)) break;
+      if (names.length === MAX_CHAIN) return { names, ends, capped: true };
+      names.push(decodeEscapes(word));
+      ends.push(w + word.length);
+      k = skip(w + word.length);
+    }
+    return { names, ends, capped: false };
+  }
+
+  /**
+   * In a chain longer than MAX_CHAIN, whose end the scan does not read (review round 6): a member it
+   * read, whose use it cannot tell, counts as used as a class (a capitalised class word); a member
+   * past the cap, read to the chain's end, counts as a namespace's (a class word in any case).
+   */
+  function classWordPastCap(chain: { names: readonly string[]; ends: readonly number[] }): { what: string; key: string; namespace: boolean } | undefined {
+    for (let i = 1; i < chain.names.length; i++) {
+      const key = chain.names[i]!;
+      if (/^[A-Z]/.test(key) && neverClassReference(undefined, key)) return { what: chain.names.slice(0, i + 1).join("."), key, namespace: false };
+    }
+    let k = skip(chain.ends[chain.ends.length - 1]!);
+    while (m[k] === "." && m[k + 1] !== ".") {
+      const w = skip(k + 1);
+      const word = wordAt(w);
+      if (word === undefined || /^\d/.test(word)) break;
+      const key = decodeEscapes(word);
+      if (neverClassWordMember(key)) return { what: `${chain.names.join(".")}….${key}`, key, namespace: true };
+      k = skip(w + word.length);
+    }
+    return undefined;
+  }
+
+  /** A class-word hit for a chain past the cap (review round 6), where none is reported at `offset` yet: it adds nothing to one. */
+  function pastCapHit(offset: number, what: string, key: string, namespace: boolean): void {
+    const found = namespace ? neverClassWordMember(key) : neverClassReference(undefined, key);
+    if (found && !hits.has(`${offset}|${found.hit.row.rule}`)) classWordHit(offset, what, key, namespace);
+  }
+
+  /** A class-word hit at `offset`: a member of a namespace in any case, or a capitalised one of another value. */
+  function classWordHit(offset: number, what: string, key: string, namespace: boolean): boolean {
+    const found = namespace ? neverClassWordMember(key) : /^[A-Z]/.test(key) ? neverClassReference(undefined, key) : undefined;
+    if (found) hit(offset, found.hit.row.rule, what, neverClassEffect(what, found.hit));
+    return found !== undefined;
+  }
+
+  /** A destructuring pattern's binding: its key, the name it binds and where the key stands. */
+  interface PatternBinding {
+    key?: string;
+    name?: string;
+    offset: number;
+  }
+  /** A destructuring pattern between brackets: its bindings, and its nested patterns where they stand. */
+  interface PatternNode {
+    items: Array<PatternBinding | PatternNode>;
+    /** A pattern longer than the reach, which the scan once did not read (review round 6): read, and taken as a namespace's. */
+    doubtful: boolean;
+  }
+  const isPatternNode = (item: PatternBinding | PatternNode): item is PatternNode => "items" in item;
+  /** Each pattern once, by its opening bracket. */
+  const patternNodes = new Map<number, PatternNode>();
+
+  /**
+   * The keys a destructuring pattern between `open` and `close` binds, with the names they bind and
+   * where each key stands (`{ a: { X: C }, Y }`: a, X→C, Y→Y), at any depth; a bound name is the
+   * script's own. Read once per pattern, a nested one as its own, without recursion: a nested
+   * pattern joins its parent at once and is read from a worklist, however deep (review round 7).
+   */
+  function patternNode(open: number, close: number): PatternNode {
+    const known = patternNodes.get(open);
+    if (known) return known;
+    const root: PatternNode = { items: [], doubtful: matchingClose(open) < 0 };
+    patternNodes.set(open, root);
+    const work: Array<{ node: PatternNode; open: number; close: number }> = [{ node: root, open, close }];
+    while (work.length > 0) {
+      const { node, open: from0, close: to } = work.pop()!;
+      const parts: Array<[number, number]> = [];
+      let depth = 0;
+      let from = from0 + 1;
+      for (let at = from0 + 1; at < to; at++) {
+        const c = m[at]!;
+        if (depth === 0 && "([{".includes(c) && closeOf[at]! > at && closeOf[at]! < to) at = closeOf[at]!;
+        else if ("([{".includes(c)) depth++;
+        else if (")]}".includes(c)) depth--;
+        else if (c === "," && depth === 0) {
+          parts.push([from, at]);
+          from = at + 1;
+        }
+      }
+      parts.push([from, to]);
+      for (const [a, b] of parts) {
+        const k = skip(a);
+        if (k >= b) continue;
+        if (m.startsWith("...", k)) {
+          const rest = wordAt(skip(k + 3));
+          if (rest) node.items.push({ name: decodeEscapes(rest), offset: k });
+          continue;
+        }
+        // The key: a name, a string, or a computed one (`[k]`, not known); an array pattern's element has none.
+        let key: string | undefined;
+        let keyEnd = k;
+        const literal = stringAt.get(k);
+        const word = m[k] === "{" || m[k] === "[" || literal ? undefined : wordAt(k);
+        if (literal) {
+          key = literal.value;
+          keyEnd = skip(literal.end);
+        } else if (word) {
+          key = decodeEscapes(word);
+          keyEnd = skip(k + word.length);
+        } else if (m[k] === "[" && closeOf[k]! > k && m[skip(closeOf[k]! + 1)] === ":") keyEnd = skip(closeOf[k]! + 1);
+        const valueAt = m[keyEnd] === ":" ? skip(keyEnd + 1) : key === undefined ? k : -1;
+        if (valueAt < 0) {
+          node.items.push({ key, name: key, offset: k });
+          continue;
+        }
+        if (m[valueAt] === "{" || m[valueAt] === "[") {
+          if (key !== undefined) node.items.push({ key, offset: k });
+          const inner = closeOf[valueAt]!;
+          if (inner > valueAt) {
+            let child = patternNodes.get(valueAt);
+            if (!child) {
+              child = { items: [], doubtful: matchingClose(valueAt) < 0 };
+              patternNodes.set(valueAt, child);
+              work.push({ node: child, open: valueAt, close: inner });
+            }
+            node.items.push(child);
+          }
+          continue;
+        }
+        const name = wordAt(valueAt);
+        node.items.push({ ...(key !== undefined ? { key } : {}), ...(name ? { name: decodeEscapes(name) } : {}), offset: k });
+      }
+    }
+    return root;
+  }
+
+  /**
+   * Each binding of a pattern and its nested ones, in the pattern's order (`reversed`: the other
+   * way), skipping the patterns in `seen` and adding the ones it reads: a pattern read once is read.
+   * `plain` leaves out the nested patterns longer than the reach.
+   */
+  function eachBinding(
+    root: PatternNode,
+    seen: Set<PatternNode>,
+    visit: (binding: PatternBinding) => void,
+    { reversed = false, plain = false }: { reversed?: boolean; plain?: boolean } = {},
+  ): void {
+    if (seen.has(root)) return;
+    seen.add(root);
+    const stack: Array<{ node: PatternNode; at: number }> = [{ node: root, at: 0 }];
+    while (stack.length > 0) {
+      const top = stack[stack.length - 1]!;
+      if (top.at >= top.node.items.length) {
+        stack.pop();
+        continue;
+      }
+      const item = top.node.items[reversed ? top.node.items.length - 1 - top.at : top.at]!;
+      top.at++;
+      if (!isPatternNode(item)) visit(item);
+      else if (!seen.has(item) && !(plain && item.doubtful)) {
+        seen.add(item);
+        stack.push({ node: item, at: 0 });
+      }
+    }
+  }
+
+  // The bodies of the script's functions (`function f(…) {…}`, a method's `m(…) {…}`), not an
+  // arrow's: `this` outside them is the global object (review round 3). `fnDepth` counts the
+  // bodies around each offset.
+  const fnDepth = new Int32Array(n + 1);
+  {
+    const open: Array<number | undefined> = [];
+    for (let at = 0; at < n; at++) {
+      if (stringEnd[at]! >= 0) {
+        at = stringEnd[at]! - 1;
+        continue;
+      }
+      if (m[at] === "{") {
+        const paren = back(at - 1);
+        let body = false;
+        if (m[paren] === ")") {
+          const params = matchingOpen(paren);
+          const w = back(params - 1);
+          let ws = w;
+          while (ws >= 0 && isWordChar(m[ws]!)) ws--;
+          body = params >= 0 && ws < w && !STATEMENT_HEADS.has(m.slice(ws + 1, w + 1));
+        }
+        open.push(body ? at : undefined);
+      } else if (m[at] === "}") {
+        const from = open.pop();
+        if (from !== undefined) {
+          fnDepth[from + 1] = fnDepth[from + 1]! + 1;
+          fnDepth[at] = fnDepth[at]! - 1;
+        }
+      }
+    }
+    for (let at = 1; at <= n; at++) fnDepth[at] = fnDepth[at]! + fnDepth[at - 1]!;
+  }
+  function insideFunction(offset: number): boolean {
+    return offset >= 0 && offset < n && fnDepth[offset]! > 0;
+  }
+
+  /** Locals written with a value that spells a namespace or the global object (`var s = SNC`): any member counts on any use. */
+  const namespaceLocals = new Set<string>();
+  /** Locals that may hold a capitalised class-word member (`var C = v.UpdateSetMover`, `var { UpdateSetMover: C } = v`): counted where used as a class. */
+  const aliasKeys = new Map<string, string>();
+  // Destructuring patterns, declared or assigned (`var {…} = v`, `({…} = v)`), nested too, and a
+  // function's parameter patterns: a key of a value that spells a namespace counts at once; a
+  // capitalised class-word key binds a name counted where it is used as a class.
+  // A pattern the scan once could not read, longer than the reach (review round 6), is read and
+  // taken as destructured from a namespace: its keys count on any use, the names it binds are
+  // namespace locals, and none becomes the script's own.
+  const patterns: Array<{ node: PatternNode; source?: [number, number]; doubtful?: boolean }> = [];
+  for (const match of m.matchAll(PATTERN_END)) {
+    const open = openOf[match.index]!;
+    if (open < 0) continue;
+    const k = skip(match.index + match[0].length);
+    const node = patternNode(open, match.index);
+    patterns.push({ node, source: [k, expressionEnd(k)], ...(node.doubtful ? { doubtful: true } : {}) });
+  }
+  // A parameter list (a function's, then an arrow's, each in text order) is read from its `(`:
+  // each `{…}` in it is a pattern, passed whole, up to a `{` that does not close. A `{` that lists
+  // nested in each other read is one pattern, kept where the last list to read it stands: the
+  // innermost function's, or the outermost arrow's, whose `=>` comes last. A list reads a `{` when
+  // the `{`s it passes lead to it, and a list inside it then reads it too; whether they lead there
+  // is a walk up a tree whose parent of a `{` is the next `{` after its pattern (review round 5).
+  // The lists and their patterns are read twice: within the reach, as the scan always read them,
+  // and without it; a `{` only the second reading reaches is a pattern the first could not read.
+  const parameterRoots = (closeFrom: (open: number) => number, openFrom: (close: number) => number): Array<{ at: number; order: number }> => {
+    const lists: Array<{ paren: number; close: number; arrow: boolean; order: number }> = [];
+    for (const match of m.matchAll(PARAMETERS)) {
+      const paren = match.index + match[0].length - 1;
+      const close = closeFrom(paren);
+      if (close > paren) lists.push({ paren, close, arrow: false, order: lists.length });
+    }
+    for (const match of m.matchAll(ARROW)) {
+      const close = back(match.index - 1);
+      const paren = m[close] === ")" ? openFrom(close) : -1;
+      if (paren >= 0) lists.push({ paren, close, arrow: true, order: lists.length });
+    }
+    if (lists.length === 0) return [];
+    const braces: number[] = [];
+    for (let at = nextBrace[0]!; at < n; at = nextBrace[at + 1]!) braces.push(at);
+    const indexOf = new Map(braces.map((at, i) => [at, i]));
+    // The `{` a list passes to after a pattern, as an index; -1 where the walk stops.
+    const parentOf = braces.map((at) => {
+      const close = closeFrom(at);
+      return close < 0 ? -1 : (indexOf.get(nextBrace[close + 1]!) ?? -1);
+    });
+    const firstChild = new Int32Array(braces.length).fill(-1);
+    const nextSibling = new Int32Array(braces.length).fill(-1);
+    for (let i = braces.length - 1; i >= 0; i--) {
+      const parent = parentOf[i]!;
+      if (parent < 0) continue;
+      nextSibling[i] = firstChild[parent]!;
+      firstChild[parent] = i;
+    }
+    const enter = new Int32Array(braces.length);
+    const leave = new Int32Array(braces.length);
+    let clock = 0;
+    for (let root = braces.length - 1; root >= 0; root--) {
+      if (parentOf[root]! >= 0) continue;
+      const stack = [root];
+      enter[root] = clock++;
+      while (stack.length > 0) {
+        const top = stack[stack.length - 1]!;
+        const child = firstChild[top]!;
+        if (child >= 0) {
+          firstChild[top] = nextSibling[child]!;
+          enter[child] = clock++;
+          stack.push(child);
+        } else {
+          leave[top] = clock;
+          stack.pop();
+        }
+      }
+    }
+    /** True when the list reads the `{` of index `i`: it closes, and the `{`s the list passes from its first lead to it. */
+    const reads = (list: { paren: number; close: number }, i: number): boolean => {
+      const first = indexOf.get(nextBrace[list.paren + 1]!);
+      return first !== undefined && braces[i]! < list.close && closeFrom(braces[i]!) >= 0 && enter[i]! <= enter[first]! && enter[first]! < leave[i]!;
+    };
+    // The lists around each `{`, outermost first, of each kind (lists nest, as brackets do).
+    const byParen = [...lists].sort((a, b) => a.paren - b.paren);
+    const functions: typeof lists = [];
+    const arrows: typeof lists = [];
+    const kept: Array<{ at: number; order: number }> = [];
+    let next = 0;
+    braces.forEach((at, i) => {
+      for (; next < byParen.length && byParen[next]!.paren < at; next++) {
+        const list = byParen[next]!;
+        const stack = list.arrow ? arrows : functions;
+        while (stack.length > 0 && stack[stack.length - 1]!.close < list.paren) stack.pop();
+        stack.push(list);
+      }
+      for (const stack of [functions, arrows]) while (stack.length > 0 && stack[stack.length - 1]!.close <= at) stack.pop();
+      // An outer list that reads the `{` makes each list inside it read it too: the reading arrows
+      // are the innermost ones.
+      let lo = 0;
+      let hi = arrows.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (reads(arrows[mid]!, i)) hi = mid;
+        else lo = mid + 1;
+      }
+      const innermost = functions[functions.length - 1];
+      if (lo < arrows.length) kept.push({ at, order: arrows[lo]!.order });
+      else if (innermost && reads(innermost, i)) kept.push({ at, order: innermost.order });
+    });
+    return kept.sort((a, b) => a.order - b.order || a.at - b.at);
+  };
+  const withinReach = parameterRoots(matchingClose, matchingOpen);
+  for (const { at } of withinReach) patterns.push({ node: patternNode(at, matchingClose(at)) });
+  const readWithin = new Set(withinReach.map(({ at }) => at));
+  for (const { at } of parameterRoots(
+    (open) => closeOf[open] ?? -1,
+    (close) => openOf[close] ?? -1,
+  )) {
+    if (!readWithin.has(at)) patterns.push({ node: patternNode(at, closeOf[at]!), doubtful: true });
+  }
+  const bound = new Set<string>();
+  const declaredPatterns = new Set<PatternNode>();
+  for (const { node, doubtful } of patterns) {
+    if (doubtful) continue;
+    eachBinding(
+      node,
+      declaredPatterns,
+      (binding) => {
+        if (binding.name === undefined) return;
+        declared.add(binding.name);
+        bound.add(binding.name);
+      },
+      { plain: true },
+    );
+  }
+  /** The patterns taken as destructured from a namespace for their length: the roots, and those nested in any pattern. */
+  const doubtfulPatterns = [...patterns.filter((root) => root.doubtful).map(({ node }) => node), ...[...patternNodes.values()].filter((node) => node.doubtful)];
+  const doubtfulNames: string[] = [];
+  const doubtfulSeen = new Set<PatternNode>();
+  for (const node of doubtfulPatterns) {
+    eachBinding(node, doubtfulSeen, (binding) => {
+      if (binding.name === undefined) return;
+      bound.add(binding.name);
+      doubtfulNames.push(binding.name);
+    });
+  }
+
+  // The words outside members (`SNC`, not `o.SNC`), once each, as FREE_WORD reads them: where each
+  // starts and ends, its name, and whether it may give a namespace: `this` outside a function, or
+  // a namespace's name the script does not declare (`static`), or a local that may hold one, when
+  // no call ends the chain it starts (`x_acme_tools.Util.make()` gives what the call returns).
+  const namespaceNames = new Map<string, boolean>();
+  const namespaceName = (word: string): boolean => {
+    let known = namespaceNames.get(word);
+    if (known === undefined) namespaceNames.set(word, (known = isNamespaceName(word)));
+    return known;
+  };
+  const wordStart: number[] = [];
+  const wordEnd: number[] = [];
+  const wordRaw: string[] = [];
+  const wordName: string[] = [];
+  /** 0: the word gives no namespace; 1: it does; 2: it does once it is a namespace local. */
+  const wordGives: number[] = [];
+  const wordsOf = new Map<string, number[]>();
+  /** True when no call ends the chain the word `name` starts at `at` (`raw` as written). */
+  const uncalled = (at: number, raw: string, name: string): boolean => {
+    const chain = chainFrom(at, name, at + raw.length);
+    return m[skip(chain.ends[chain.names.length - 1]!)] !== "(";
+  };
+  for (const match of m.matchAll(FREE_WORD)) {
+    const name = decodeEscapes(match[0]);
+    const at = match.index;
+    let gives = 0;
+    if (name === "this") gives = !insideFunction(at) && uncalled(at, match[0], name) ? 1 : 0;
+    else if (namespaceName(name) && !declared.has(name)) gives = uncalled(at, match[0], name) ? 1 : 0;
+    else if ((assignedAt.has(name) || bound.has(name)) && uncalled(at, match[0], name)) gives = 2;
+    if (gives === 2) {
+      const words = wordsOf.get(name);
+      if (words) words.push(wordStart.length);
+      else wordsOf.set(name, [wordStart.length]);
+    }
+    wordStart.push(at);
+    wordEnd.push(at + match[0].length);
+    wordRaw.push(match[0]);
+    wordName.push(name);
+    wordGives.push(gives);
+  }
+  /** The first index whose value is at least (`after`: more than) `value`, in an ascending list. */
+  const firstIndex = (values: readonly number[], value: number, after = false): number => {
+    let lo = 0;
+    let hi = values.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (values[mid]! < value || (after && values[mid]! === value)) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  /** The words a window between `from` and `to` holds whole: their first index and one past their last. */
+  const wordsIn = (from: number, to: number): [number, number] => {
+    const first = firstIndex(wordStart, from);
+    return [first, Math.max(first, firstIndex(wordEnd, to, true))];
+  };
+  /** The word a window reads cut at its end `to` (`x_acme_tools` cut to `x_acme_to`): where it stands, as written and its name. */
+  const cutWord = (from: number, to: number): { at: number; raw: string; name: string } | undefined => {
+    const i = firstIndex(wordEnd, to, true);
+    if (i >= wordStart.length || wordStart[i]! >= to || wordStart[i]! < from) return undefined;
+    WORD_AT.lastIndex = 0;
+    const raw = WORD_AT.exec(m.slice(wordStart[i], to))?.[0];
+    return raw ? { at: wordStart[i]!, raw, name: decodeEscapes(raw) } : undefined;
+  };
+  /** True when a word gives a namespace now (a cut word's chain cannot end in a call). */
+  const givesNamespace = (at: number, name: string): boolean =>
+    name === "this" ? !insideFunction(at) : namespaceLocals.has(name) || (namespaceName(name) && !declared.has(name));
+
+  // A namespace passes from local to local (`var s = SNC; var t = s;`, `var { Tools: T } = SNC`):
+  // each assignment's value and each pattern's source is a window; a window that holds a word
+  // giving a namespace makes its names namespace locals, which may make more windows do so. The
+  // windows are kept by where they start, in a tree of the farthest end among the windows not yet
+  // spelling one, so that a new local's words find every window around them at once.
+  const windows: Array<{ from: number; to: number; name?: string; node?: PatternNode }> = [];
+  for (const [name, sites] of assignedAt) for (const k of sites) windows.push({ from: k, to: expressionEnd(k), name });
+  for (const { node, source } of patterns) if (source) windows.push({ from: source[0], to: source[1], node });
+  const order = Array.from(windows.keys()).sort((a, b) => windows[a]!.from - windows[b]!.from);
+  const starts = order.map((w) => windows[w]!.from);
+  const leafOf = new Int32Array(windows.length);
+  let leaves = 1;
+  while (leaves < order.length) leaves *= 2;
+  const reach = new Int32Array(2 * leaves).fill(-1);
+  order.forEach((w, j) => {
+    reach[leaves + j] = windows[w]!.to;
+    leafOf[w] = j;
+  });
+  for (let j = leaves - 1; j >= 1; j--) reach[j] = Math.max(reach[2 * j]!, reach[2 * j + 1]!);
+  const windowSpells = new Uint8Array(windows.length);
+  const queue: string[] = [];
+  const namedPatterns = new Set<PatternNode>();
+  const addLocal = (name: string): void => {
+    if (namespaceLocals.has(name)) return;
+    namespaceLocals.add(name);
+    queue.push(name);
+  };
+  const spells = (w: number): void => {
+    if (windowSpells[w]) return;
+    windowSpells[w] = 1;
+    let j = leaves + leafOf[w]!;
+    reach[j] = -1;
+    for (j >>= 1; j >= 1; j >>= 1) reach[j] = Math.max(reach[2 * j]!, reach[2 * j + 1]!);
+    const window = windows[w]!;
+    if (window.name !== undefined) addLocal(window.name);
+    else
+      eachBinding(window.node!, namedPatterns, (binding) => {
+        if (binding.name !== undefined) addLocal(binding.name);
+      });
+  };
+  /** Every window not yet spelling a namespace that holds the word between `start` and `end`. */
+  const windowsAround = (start: number, end: number): number[] => {
+    const count = firstIndex(starts, start, true);
+    const found: number[] = [];
+    const stack = count > 0 ? [1, 0, leaves] : [];
+    while (stack.length > 0) {
+      const hi = stack.pop()!;
+      const lo = stack.pop()!;
+      const node = stack.pop()!;
+      if (lo >= count || reach[node]! < end) continue;
+      if (node >= leaves) found.push(order[node - leaves]!);
+      else stack.push(2 * node, lo, (lo + hi) >> 1, 2 * node + 1, (lo + hi) >> 1, hi);
+    }
+    return found;
+  };
+  // The names a pattern too long for the reach binds are namespace locals from the start.
+  for (const name of doubtfulNames) addLocal(name);
+  const givingNow = new Int32Array(wordStart.length + 1);
+  for (let i = 0; i < wordStart.length; i++) givingNow[i + 1] = givingNow[i]! + (wordGives[i] === 1 ? 1 : 0);
+  const cutWaiting = new Map<string, number[]>();
+  windows.forEach(({ from, to }, w) => {
+    const [first, last] = wordsIn(from, to);
+    if (givingNow[last]! - givingNow[first]! > 0) return spells(w);
+    const cut = cutWord(from, to);
+    if (!cut) return;
+    if (givesNamespace(cut.at, cut.name)) return spells(w);
+    const waiting = cutWaiting.get(cut.name);
+    if (waiting) waiting.push(w);
+    else cutWaiting.set(cut.name, [w]);
+  });
+  while (queue.length > 0) {
+    const name = queue.pop()!;
+    if (name === "this") continue;
+    for (const i of wordsOf.get(name) ?? []) for (const w of windowsAround(wordStart[i]!, wordEnd[i]!)) spells(w);
+    for (const w of cutWaiting.get(name) ?? []) spells(w);
+  }
+
+  // Each word's final answer, for the windows read from here on.
+  const giving = new Int32Array(wordStart.length + 1);
+  for (let i = 0; i < wordStart.length; i++)
+    giving[i + 1] = giving[i]! + (wordGives[i] === 1 || (wordGives[i] === 2 && namespaceLocals.has(wordName[i]!)) ? 1 : 0);
+
+  /**
+   * True when an expression's text may give a namespace or the global object (`SNC`, `x_acme_tools`,
+   * `global.SNC`, a branch of `?:` or `||`, a local that holds one, `this` outside a function): a
+   * namespace's name outside a member, not called (`x_acme_tools.Util.make()` gives what the call
+   * returns). The window's first word counts even where the text before it makes it a member
+   * (`...a.b().X`), and its last as cut at its end.
+   */
+  function spellsNamespace(from: number, to: number): boolean {
+    if (to <= from) return false;
+    FREE_AT.lastIndex = from;
+    const whole = FREE_AT.test(m) ? undefined : wordAt(from);
+    if (whole) {
+      WORD_AT.lastIndex = 0;
+      const raw = from + whole.length <= to ? whole : WORD_AT.exec(m.slice(from, to))?.[0];
+      if (raw) {
+        const name = decodeEscapes(raw);
+        if (givesNamespace(from, name) && uncalled(from, raw, name)) return true;
+      }
+    }
+    const [first, last] = wordsIn(from, to);
+    if (giving[last]! - giving[first]! > 0) return true;
+    const cut = cutWord(from, to);
+    return cut !== undefined && givesNamespace(cut.at, cut.name);
+  }
+
+  // The member reads (`.X`) once, as MEMBER_WORD reads them: the capitalised class-word keys a
+  // value may be (`v.UpdateSetMover`, not `v.Commits.length`), and for each read the last such
+  // key up to it.
+  const memberDot: number[] = [];
+  const memberKey: number[] = [];
+  const memberEnd: number[] = [];
+  const memberName: string[] = [];
+  const lastKeyBy: number[] = [-1];
+  /** True when a member read gives a capitalised class word as a value. */
+  const classWordKey = (key: string): boolean => /^[A-Z]/.test(key) && neverClassReference(undefined, key) !== undefined;
+  for (const match of m.matchAll(MEMBER_WORD)) {
+    const end = match.index + match[0].length;
+    const key = decodeEscapes(match[1]!);
+    const after = m[skip(end)];
+    const gives = after !== "." && after !== "[" && after !== "(" && after !== "`" && classWordKey(key);
+    lastKeyBy.push(gives ? memberDot.length : lastKeyBy[lastKeyBy.length - 1]!);
+    memberDot.push(match.index);
+    memberKey.push(end - match[1]!.length);
+    memberEnd.push(end);
+    memberName.push(key);
+  }
+  /** The last capitalised class-word key an expression's text between `from` and `to` gives as its value: what a local written with it may hold. */
+  function lastClassWordMember(from: number, to: number): string | undefined {
+    if (to <= from) return undefined;
+    const i = firstIndex(memberEnd, to, true);
+    if (i < memberDot.length && memberDot[i]! >= from && memberDot[i]! < to && memberKey[i]! < to) {
+      WORD_AT.lastIndex = 0;
+      const raw = WORD_AT.exec(m.slice(memberKey[i], to))?.[0];
+      const key = raw === undefined ? undefined : decodeEscapes(raw);
+      if (key !== undefined && classWordKey(key)) return key;
+    }
+    const last = lastKeyBy[i]!;
+    return last >= 0 && memberDot[last]! >= from ? memberName[last] : undefined;
+  }
+
+  for (const [name, sites] of assignedAt) {
+    for (const k of sites) {
+      const key = lastClassWordMember(k, expressionEnd(k));
+      if (key !== undefined) aliasKeys.set(name, key);
+    }
+  }
+  // A key destructured from a value that spells a namespace counts at once, once per binding.
+  // Otherwise a capitalised class-word key binds a name counted where it is used as a class: of
+  // the patterns read in order, the last binding of a name decides, so they are read back from
+  // the last, a nested pattern once.
+  const fromNamespace = patterns.map(({ source, doubtful }) => doubtful === true || (source !== undefined && spellsNamespace(source[0], source[1])));
+  const destructuredPatterns = new Set<PatternNode>();
+  const destructuredKey = (binding: PatternBinding): void => {
+    if (binding.key) classWordHit(binding.offset, `${binding.key} (destructured)`, binding.key, true);
+  };
+  patterns.forEach(({ node }, i) => {
+    if (fromNamespace[i]) eachBinding(node, destructuredPatterns, destructuredKey);
+  });
+  for (const node of doubtfulPatterns) eachBinding(node, destructuredPatterns, destructuredKey);
+  const aliasPatterns = new Set<PatternNode>();
+  const decided = new Set<string>();
+  for (let i = patterns.length - 1; i >= 0; i--) {
+    if (fromNamespace[i]) continue;
+    eachBinding(
+      patterns[i]!.node,
+      aliasPatterns,
+      (binding) => {
+        if (!binding.key || !binding.name || decided.has(binding.name) || !/^[A-Z]/.test(binding.key) || !neverClassReference(undefined, binding.key)) return;
+        decided.add(binding.name);
+        aliasKeys.set(binding.name, binding.key);
+      },
+      { reversed: true, plain: true },
+    );
+  }
+  // A bare name inside `with` on a value that spells a namespace (`with (SNC) { … }`) may be the
+  // namespace's member, declared or not: any use (review round 3). A word read in an earlier body
+  // is not read again.
+  const nextUnread = new Int32Array(wordStart.length + 1).map((_, i) => i);
+  const unread = (i: number): number => {
+    let root = i;
+    while (nextUnread[root]! !== root) root = nextUnread[root]!;
+    while (nextUnread[i]! !== root) {
+      const up = nextUnread[i]!;
+      nextUnread[i] = root;
+      i = up;
+    }
+    return root;
+  };
+  const withWord = (at: number, raw: string, name: string): void => {
+    if (/^[a-z_$]/.test(raw) && m[skip(at + raw.length)] !== ":") classWordHit(at, `${name} (inside with)`, name, true);
+  };
+  for (const match of m.matchAll(WITH_HEAD)) {
+    const paren = match.index + match[0].length - 1;
+    // The object read whole, however long (review round 8).
+    const close = closeOf[paren] ?? -1;
+    if (close < 0 || !spellsNamespace(paren + 1, close)) continue;
+    const bodyAt = skip(close + 1);
+    const bodyEnd = m[bodyAt] === "{" ? blockEnd(bodyAt) : expressionEnd(bodyAt);
+    for (let i = unread(firstIndex(wordStart, bodyAt)); i < wordStart.length && wordEnd[i]! <= bodyEnd; i = unread(i + 1)) {
+      withWord(wordStart[i]!, wordRaw[i]!, wordName[i]!);
+      nextUnread[i] = i + 1;
+    }
+    const cut = cutWord(bodyAt, bodyEnd);
+    if (cut) withWord(cut.at, cut.raw, cut.name);
+  }
+
+  /** A member `method` of `receiver` against the update set's call matchers (B-259). */
+  function callReference(offset: number, method: string, receiver: string | undefined): void {
+    if (method === "prototype") return;
+    const receivers = receiversOf(receiver);
+    for (const r of receivers) {
+      const h = neverCallHit(r.name, method);
+      if (h) hit(offset, h.row.rule, `${method}()`, neverCallEffect(h));
+    }
+    if (!knownReceiver(receiver, receivers)) untypedRefs.push({ offset, method });
   }
 
   // Which tables a written record is on (B-036): see the module comment.
@@ -796,11 +1788,11 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
   }
   /** Any name may be a member of the object of a `with`, so no record is tied. */
   const hasWith = /(?<![\w$.])with\s*\(/.test(m);
-  const patterns = new Map<number, boolean>();
+  const patternAt = new Map<number, boolean>();
   /** Whether the bracket that closes at `close` is a pattern: what it names is written. */
   const isPattern = (close: number): boolean => {
-    let answer = patterns.get(close);
-    if (answer === undefined) patterns.set(close, (answer = closesPattern(close)));
+    let answer = patternAt.get(close);
+    if (answer === undefined) patternAt.set(close, (answer = closesPattern(close)));
     return answer;
   };
   const closesPattern = (close: number): boolean => {
@@ -1197,6 +2189,7 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
         if (!holds(entry.when, paren)) continue;
         if (entry.rule) hit(offset, entry.rule, `${method}()`, entry.effect);
         if (entry.rule === "WRITE-PROPERTY") propertyWrite(offset, `${method}()`, paren);
+        if (entry.rule === "WRITE-PREFERENCE") preferenceWrite(offset, `${method}()`, paren);
         if (entry.dml) {
           writes.push({ offset, what: `${method}()`, ops: neverMethodOps(entry.method) });
           // Through `.call` or `.apply` the record is the one given there.
@@ -1205,7 +2198,7 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
           tableWrite(offset, `${method}()`, neverMethodOps(entry.method), tables);
         }
         if (!entry.dml || r.table === null) continue;
-        for (const t of tableEffects(r.table)) for (const rule of t.rules) hit(offset, rule, `${method}() on ${r.table}`, t.effect);
+        for (const t of tableEffects(r.table)) for (const rule of t.rules) hit(offset, rule, `${method}() on ${r.table}`, t.effect, r.table);
         neverWrite(offset, `${method}() on ${r.table}`, neverMethodOps(entry.method), r.table);
       }
     }
@@ -1326,11 +2319,14 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       fn,
     );
   }
+  /** Identifiers written with escapes, decoded (`Glide\u0055pdateSet`): names the scan reads as their text (review round 2). */
+  const escapedWords: string[] = [];
   for (const match of m.matchAll(WORD)) {
     const start = match.index;
     const raw = match[0];
     if (/^\d/.test(raw)) continue;
     const name = decodeEscapes(raw);
+    if (name !== raw) escapedWords.push(name);
     const before = back(start - 1);
     const isMember = m[before] === "." && m[before - 1] !== ".";
     if (!isMember && !options.raw && WRAPPER_INTERNALS.includes(name)) internal(start, (at, snippet) => wrapperInternalFinding(name, at, snippet));
@@ -1354,17 +2350,39 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     }
     if (isMember) {
       const call = callAfter(start + raw.length);
+      const dot = m[before - 1] === "?" ? before - 1 : before;
+      const spelled = receiverBefore(dot);
+      const receiver = spelled ?? newBefore(dot);
+      // The update set's calls (B-259): a member by its name, called or not.
+      callReference(start, name, receiver);
+      // A capitalised class-word member of a value the scan cannot spell (`f().X`, `a[0].X`), used as a class (review round 3).
+      // A namespace the operand spells (`(c ? SNC : o).X`) counts on any use.
+      if (spelled === undefined && (m[back(dot - 1)] === ")" || m[back(dot - 1)] === "]")) {
+        const { head, capped } = operandStart(dot);
+        const chain = chainFrom(start, name, start + raw.length);
+        // An operand longer than the look back may be a namespace's member (review round 7).
+        const namespace = capped || spellsNamespace(head, dot);
+        for (let index = 0; index < chain.names.length; index++) {
+          if (!namespace && !chainClassUse(chain.names, chain.ends, index, head)) continue;
+          if (classWordHit(start, `….${chain.names.slice(0, index + 1).join(".")}`, chain.names[index]!, namespace)) break;
+        }
+        const past = chain.capped ? classWordPastCap({ names: ["", ...chain.names], ends: [start, ...chain.ends] }) : undefined;
+        if (past) pastCapHit(start, `…${past.what}`, past.key, past.namespace);
+      }
       if (!call) {
         if (name === "setProperty") writes.push({ offset: start, what: name });
+        // A preference method taken without a call: the name it writes is not seen (B-259).
+        if (name === "setPreference" || name === "savePreference") preferenceWrite(start, name, undefined);
         continue;
       }
-      const dot = m[before - 1] === "?" ? before - 1 : before;
-      const receiver = receiverBefore(dot);
       methodCall(start, name, receiver, call.paren, dot);
       // `GlideProperties.set(name, …)`: a property write, matched here whatever the catalogue holds.
       if (name === "set" && stripGlobal(receiver ?? "") === "GlideProperties") propertyWrite(start, "GlideProperties.set()", call.paren);
       // `f.call(gr)`: a function run with another `this` may call any of its methods.
-      if (name === "call" || name === "apply" || name === "bind") writes.push({ offset: start, what: `${name}()`, ops: NEVER_OPS });
+      if (name === "call" || name === "apply" || name === "bind") {
+        writes.push({ offset: start, what: `${name}()`, ops: NEVER_OPS });
+        anyMethodCalls.push(start);
+      }
       continue;
     }
     if (name === "setProperty") {
@@ -1372,18 +2390,59 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       if (call) propertyWrite(start, `${name}()`, call.paren);
       else writes.push({ offset: start, what: name });
     }
-    // A global reference: every prefix of the member chain it starts (`Packages`, `sn_ws.RESTMessageV2`).
-    const names = [name];
-    const ends = [start + raw.length];
-    let k = skip(start + raw.length);
-    while (names.length < MAX_CHAIN && m[k] === "." && m[k + 1] !== ".") {
-      const w = skip(k + 1);
-      const word = wordAt(w);
-      if (word === undefined || /^\d/.test(word)) break;
-      names.push(decodeEscapes(word));
-      ends.push(w + word.length);
-      k = skip(w + word.length);
+    // A preference method called by its bare name (inside `with`, B-259).
+    if ((name === "setPreference" || name === "savePreference") && !declared.has(name)) {
+      const call = callAfter(start + raw.length);
+      preferenceWrite(start, call ? `${name}()` : name, call?.paren);
     }
+    // A method called by its bare name, inside `with` (review round 1): an update set's method in a
+    // script that names the class, any object's for a pattern of every receiver. A name the script
+    // declares, a server global, a class (a capital, or after `new`) is no such method.
+    if (
+      /^[a-z_$]/.test(name) &&
+      !CALL_KEYWORDS.has(name) &&
+      !declared.has(name) &&
+      serverGlobal(name) === undefined &&
+      m.slice(Math.max(0, back(start - 1) - 2), back(start - 1) + 1) !== "new" &&
+      callAfter(start + raw.length)
+    ) {
+      callReference(start, name, undefined);
+    }
+    // A global reference: every prefix of the member chain it starts (`Packages`, `sn_ws.RESTMessageV2`).
+    const { names, ends, capped } = chainFrom(start, name, start + raw.length);
+    // A class whose name holds a class word that no catalogue names (B-259): fail closed. A word
+    // the script declares, or one before `:` (an object key or a label), names no class. A name a
+    // pattern too long to read binds is a namespace local, though not the script's own (review
+    // round 8).
+    const local = declared.has(name) || namespaceLocals.has(name);
+    if (!local && m[skip(ends[names.length - 1]!)] !== ":") {
+      // The global itself: created by `new`, called or a member read from; a member of another
+      // global than a namespace: used as a class (review round 3). `this` outside a function is
+      // the global object.
+      const headUse = names.length > 1 || m[skip(start + raw.length)] === "(" || newAt(start);
+      const owner = (len: number): string =>
+        (name === "this" && !insideFunction(start) ? ["global", ...names.slice(1, len - 1)] : names.slice(0, len - 1)).join(".");
+      for (let len = 1; len <= names.length; len++) {
+        const classUse = len === 1 ? headUse : chainClassUse(names, ends, len - 1, start);
+        const found = neverClassReference(len === 1 ? undefined : owner(len), names[len - 1]!, classUse);
+        if (!found) continue;
+        hit(start, found.hit.row.rule, found.name, neverClassEffect(found.name, found.hit));
+        break;
+      }
+    } else if (local) {
+      // A local (review round 3): a member of one that spells a namespace counts on any use; a
+      // capitalised member of another, or a local holding a class-word member, where used as a class.
+      const namespace = namespaceLocals.has(name);
+      let found = false;
+      for (let len = 2; len <= names.length && !found; len++) {
+        if (namespace || chainClassUse(names, ends, len - 1, start)) found = classWordHit(start, names.slice(0, len).join("."), names[len - 1]!, namespace);
+      }
+      const key = aliasKeys.get(name);
+      if (!found && key !== undefined && chainClassUse(names, ends, 0, start)) classWordHit(start, `${name} (${key})`, key, false);
+    }
+    // A chain longer than the scan reads: a member past its reach counts as a namespace's (review round 6).
+    const past = capped ? classWordPastCap({ names, ends }) : undefined;
+    if (past) pastCapHit(start, past.what, past.key, past.namespace);
     for (let len = 1; len <= names.length; len++) {
       const full = stripGlobal(names.slice(0, len).join("."));
       for (const entry of CATALOGUE.globals) {
@@ -1430,25 +2489,46 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
         tableWrite(s.start, `${s.value}, taken as a value`, neverMethodOps(s.value), undefined);
       }
     }
-    if (call) methodCall(s.start, s.value, receiverBefore(open), call.paren, open);
+    const spelled = receiverBefore(open);
+    const receiver = spelled ?? newBefore(open);
+    callReference(s.start, s.value, receiver);
+    // A class word by a literal key (review round 3): any member of a namespace or of a local that
+    // spells one (`SNC['UpdateSetMover']`), or of an operand the scan cannot spell that spells one
+    // or is longer than its look back (`x_kg_app['k']['UpdateSetMover']`, review round 7); a
+    // capitalised one of another value, used as a class.
+    const root = receiver?.split(".")[0];
+    const operand = spelled === undefined ? operandStart(open) : undefined;
+    if (
+      (root !== undefined && (isNamespaceName(stripGlobal(receiver!)) || namespaceLocals.has(root) || (!declared.has(root) && isNamespaceName(receiver!)))) ||
+      (operand !== undefined && (operand.capped || spellsNamespace(operand.head, open)))
+    )
+      classWordHit(s.start, `${receiver ?? "…"}['${s.value}']`, s.value, true);
+    else if (keyClassUse(open, close)) classWordHit(s.start, `…['${s.value}']`, s.value, false);
+    if (call) methodCall(s.start, s.value, receiver, call.paren, open);
   }
   // A call whose method the scan cannot name (`gr[m]()`, `gr['delete' + 'Multiple']()`): any write, every op.
   for (let close = m.indexOf("]"); close !== -1; close = m.indexOf("]", close + 1)) {
     if (literalKeys.has(close) || !callAfter(close + 1)) continue;
     writes.push({ offset: close, what: "a computed call", ops: NEVER_OPS });
+    anyMethodCalls.push(close);
     // On a value created as a record whose table the scan cannot spell, it may be a write (B-036).
     const open = brackets.get(close) ?? 0;
     const isRecord = receiversOf(receiverBefore(open)).some((r) => r.name !== undefined && WRITABLE_CLASSES.has(r.name));
     if (isRecord && !receiverTables(open)) tableWrite(close, "A computed call", NEVER_OPS, undefined);
   }
-  if (!options.raw) computedNames();
+  /** Members by a computed name the scan cannot spell, where it stands (B-259 review round 8). */
+  const unspelledMembers: number[] = [];
+  computedNames();
 
   /**
    * A member read by a computed name other than one string literal (FIX-041): `x[k]`, `x?.[k]`, and
    * a computed key `{ [k]: v }`, which may destructure. A name the scan spells (literals joined by
    * `+`, a variable it spells) blocks as a scope member does by name; any other name blocks
    * whatever the receiver, since the scan cannot tell a function, `arguments` or `this` from an
-   * array or a record. A number literal is no name, and a member only assigned is not read.
+   * array or a record. A number literal is no name, and a member only assigned is not read. A
+   * member's name the scan spells is matched against the update set's calls as a name written
+   * out is, and one it cannot spell is kept for the script's names, also on a raw run (B-259
+   * review round 8).
    */
   function computedNames(): void {
     const closeOf = new Map<number, number>();
@@ -1470,6 +2550,12 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
         skip(spelled.end) === close && spelled.spellings.every((sp) => sp.every((part) => part !== null))
           ? spelled.spellings.map((sp) => sp.join(""))
           : undefined;
+      if (member) {
+        const receiver = receiverBefore(at) ?? newBefore(at);
+        if (names !== undefined) for (const name of new Set(names)) callReference(key, name, receiver);
+        else if (read && !dataRead(close + 1)) unspelledMembers.push(key);
+      }
+      if (options.raw) continue;
       if (names === undefined) {
         if (read) internal(key, (where, snippet) => computedMemberFinding(where, snippet, "scanned"));
         continue;
@@ -1477,6 +2563,14 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       const name = names.find((n) => SCOPE_MEMBERS.has(n) && (n !== "caller" || read));
       if (name !== undefined) internal(key, (where, snippet) => scopeMemberFinding(name, where, snippet));
     }
+  }
+
+  /** True when the member that ends before offset `end` is read for a member of its own other than `call`, `apply` or `bind` (`rows[i].name`): data, no method. */
+  function dataRead(end: number): boolean {
+    const k = skip(end);
+    if (m[k] !== "." || m[k + 1] === ".") return false;
+    const word = wordAt(skip(k + 1));
+    return word !== undefined && word !== "call" && word !== "apply" && word !== "bind";
   }
 
   /**
@@ -1500,6 +2594,49 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     const named = new Map<string, ReturnType<typeof neverPropertyMentions>[number]>();
     for (const s of strings) for (const h of neverPropertyMentions(s.value)) if (!named.has(h.matcher.id)) named.set(h.matcher.id, h);
     for (const write of propertyWrites) for (const h of named.values()) hit(write.offset, h.row.rule, write.what, neverMentionEffect(h));
+  }
+
+  // The update set's calls on receivers the scan cannot type (B-259): in a script whose code or
+  // strings name the class of a call matcher, a member by a name of that class's own patterns (not
+  // every method), and a computed call or a function run with another `this` as every method of it.
+  // The class may be spelled in literals joined by `+` or with escapes in an identifier (review round 2).
+  const callClasses = [
+    ...new Set(
+      neverNamesIn([m, ...strings.map((s) => s.value), ...templates.flatMap((t) => t.quasis), ...joinedStrings(), ...escapedWords]).calls.map((h) =>
+        h.pattern.slice(0, h.pattern.lastIndexOf(".")),
+      ),
+    ),
+  ];
+  for (const cls of callClasses) {
+    const how = `in a script that names ${cls}`;
+    for (const ref of untypedRefs) {
+      const h = neverCallHit(cls, ref.method);
+      if (h && !h.pattern.startsWith("*.") && !h.pattern.endsWith(".*"))
+        hit(ref.offset, h.row.rule, `${ref.method}()`, neverCallEffect(h, `on a value the scan cannot type, ${how}`));
+    }
+    for (const offset of anyMethodCalls) {
+      for (const h of neverClassCallHits(cls)) hit(offset, h.row.rule, "a call the scan cannot follow", neverCallEffect(h, `any method of it, ${how}`));
+    }
+  }
+  // A member by a name the scan cannot spell (`gs[k]`, called or not), in a script whose code or
+  // strings name a method of a call matcher on every receiver (`setCurrentUpdateSetId`): that call
+  // (B-259 review round 8), as a computed call is a write of a listed table the script names (B-019).
+  if (unspelledMembers.length > 0) {
+    const named = new Map<string, { h: NonNullable<ReturnType<typeof neverCallHit>>; word: string }>();
+    const seen = new Set<string>();
+    for (const text of [m, ...strings.map((s) => s.value), ...templates.flatMap((t) => t.quasis), ...joinedStrings(), ...escapedWords]) {
+      for (const word of text.match(METHOD_WORD) ?? []) {
+        const lower = word.toLowerCase();
+        if (seen.has(lower)) continue;
+        seen.add(lower);
+        const h = neverCallHit(undefined, word);
+        if (h && !named.has(h.matcher.id)) named.set(h.matcher.id, { h, word });
+      }
+    }
+    for (const offset of unspelledMembers) {
+      for (const { h, word } of named.values())
+        hit(offset, h.row.rule, "a member the scan cannot name", neverCallEffect(h, `by a name the scan cannot spell, in a script that names ${word}`));
+    }
   }
 
   // Only this scan judges the script, so it fails closed (B-019): a write anywhere in a script whose
@@ -1546,11 +2683,31 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       lines.add(key);
       hit(offset, rule, what, effect);
     };
+    // A preference row (B-259): a listed preference the text names, and a write the scan cannot tie
+    // to a table in a script that names sys_user_preference, whose preference it cannot tell.
+    const preferenceTable = [m, ...strings.map((s) => s.value), ...templates.flatMap((t) => t.quasis), ...joinedStrings()].some(
+      (text) =>
+        text
+          .toLowerCase()
+          .match(/[a-z0-9_]+/g)
+          ?.includes(NEVER_PREFERENCE_TABLE) === true,
+    );
     for (const write of writes) {
       for (const h of named.tables) {
         if (write.ops?.some((op) => h.matcher.ops.includes(op))) coarse(write.offset, h.row.rule, write.what, neverNamedEffect(h, sources.get(h.matcher)));
       }
       for (const h of named.properties) coarse(write.offset, h.row.rule, write.what, neverNamedEffect(h, sources.get(h.matcher)));
+      for (const h of named.preferences) coarse(write.offset, h.row.rule, write.what, neverNamedEffect(h));
+      if (preferenceTable && write.ops) {
+        for (const h of neverPreferenceRunTimeHits()) {
+          coarse(
+            write.offset,
+            h.row.rule,
+            write.what,
+            neverPreferenceRunTimeEffect(h, "in a script whose text names sys_user_preference, and the scan cannot tell which preference"),
+          );
+        }
+      }
     }
   }
 
@@ -1794,6 +2951,7 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
           message: `${h.what}: ${h.effects.join("; or ")}. The script does not parse, so a text scan found this; ` + "fix the syntax for an exact check.",
           confidence: "medium",
           ...(never ? { never: true as const } : {}),
+          ...(h.table !== undefined ? { table: h.table } : {}),
         };
       }),
     ...unloaded,
@@ -1824,30 +2982,66 @@ export function internalFinding(error: unknown, writes = false): Finding {
 }
 
 /**
+ * The ANALYZER-INTERNAL finding when the text scan failed too (B-259 review round 7): nothing
+ * checked the script, so it names no flag and no flag sends it (`resolve: "none"`), even where the
+ * parse error beside it is one `--force` may lower. The analyzer's own failure, if any, is named
+ * with it.
+ */
+export function scanFailedFinding(scanError: unknown, analyzerError?: unknown): Finding {
+  const failed =
+    analyzerError === undefined
+      ? `The text scan failed on this script (${errorMessage(scanError)})`
+      : `The analyzer failed on this script (${errorMessage(analyzerError)}), and so did its text scan (${errorMessage(scanError)})`;
+  return {
+    rule: ANALYZER_INTERNAL,
+    action: "block",
+    resolve: "none",
+    line: 0,
+    column: 0,
+    snippet: "",
+    message: `${failed}, so nothing checked it, and no flag sends it. This is a bug in ai-4-snow, not in the script.`,
+  };
+}
+
+/** The text scan's findings; when the scan itself fails, an ANALYZER-INTERNAL that no flag lowers in their place (B-259 review round 7). */
+export function scanOrRefuse(source: Source, options: Pick<AnalyzeOptions, "raw" | "files"> = {}): { findings: Finding[]; error?: unknown } {
+  try {
+    return { findings: fallbackFindings(source, options) };
+  } catch (error) {
+    return { findings: [scanFailedFinding(error)], error };
+  }
+}
+
+/** The message and stack of a failure, for the history entry. */
+export function internalErrorOf(error: unknown): NonNullable<Analysis["internalError"]> {
+  return {
+    message: errorMessage(error),
+    ...(error instanceof Error && error.stack ? { stack: error.stack } : {}),
+  };
+}
+
+/**
  * Runs `analyze` and turns any exception into an ANALYZER-INTERNAL analysis, with the
- * fallback scan's findings when that scan still works. `internalError` carries the stack
- * for the history entry.
+ * fallback scan's findings when that scan still works; when it fails too, one ANALYZER-INTERNAL
+ * that no flag lowers (B-259 review round 7). `internalError` carries the stack for the history
+ * entry.
  */
 export function analyzeFailClosed(source: Source, options: AnalyzeOptions, analyze: () => Analysis): Analysis {
   try {
     return analyze();
   } catch (error) {
-    let findings: Finding[] = [];
-    try {
-      findings = fallbackFindings(source, { raw: options.raw, files: options.files });
-    } catch {
-      // The internal finding alone still blocks.
-    }
+    const scan = scanOrRefuse(source, { raw: options.raw, files: options.files });
     return {
       engine: ENGINE_VERSION,
       target: { es: options.es ?? DEFAULT_ES_LEVEL },
       parsed: false,
       // A W or X finding waits for an approval; with one of the never list, no flag unlocks the script.
-      findings: [internalFinding(error, findings.some((f) => f.resolve === "approve") && !findings.some((f) => f.never)), ...findings],
-      internalError: {
-        message: errorMessage(error),
-        ...(error instanceof Error && error.stack ? { stack: error.stack } : {}),
-      },
+      // When the text scan fails too, one ANALYZER-INTERNAL that no flag lowers (B-259 review round 7).
+      findings:
+        scan.error === undefined
+          ? [internalFinding(error, scan.findings.some((f) => f.resolve === "approve") && !scan.findings.some((f) => f.never)), ...scan.findings]
+          : [scanFailedFinding(scan.error, error)],
+      internalError: internalErrorOf(error),
     };
   }
 }

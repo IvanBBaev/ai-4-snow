@@ -1744,6 +1744,8 @@ function findingMasker(script: string, quoted: boolean): (finding: Finding) => S
       message: mask(finding.message),
       ...(finding.fix !== undefined ? { fix: mask(finding.fix) } : {}),
       ...(finding.suggestions ? { suggestions: finding.suggestions.map(mask) } : {}),
+      // A table the script names (B-259), masked like the message that names it too.
+      ...(finding.table !== undefined ? { table: mask(finding.table) } : {}),
     };
     if (quoted) {
       shown.snippet = maskLine(finding.snippet);

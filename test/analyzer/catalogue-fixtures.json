@@ -100,6 +100,7 @@
   "JavaImporter": "var imp = new JavaImporter(java.io);",
   "GlideRunScriptJob": "new GlideRunScriptJob().scheduleScript(code);",
   "ScheduleOnce": "var so = new ScheduleOnce(); so.script = code; so.schedule();",
+  "JavascriptProbe": "var probe = new JavascriptProbe(mid); probe.setJavascript(code); probe.create();",
   "GlideCertificateEncryption": "var ce = new GlideCertificateEncryption();",
   "sn_kmf_ns.*": "var op = new sn_kmf_ns.KMFCryptoOperation('global.fixture_key', 'SYMMETRIC_ENCRYPTION');",
   "GlideImpersonate": "var imp = new GlideImpersonate();",
@@ -109,7 +110,6 @@
   "table:sys_security_acl*": "var gr = new GlideRecord('sys_security_acl_role'); gr.addQuery('sys_id', id); gr.deleteMultiple();",
   "table:sys_user": "var gr = new GlideRecord('sys_user'); gr.get(id); gr.locked_out = false; gr.update();",
   "table:sys_properties": "var gr = new GlideRecord('sys_properties'); gr.get('name', 'x'); gr.value = 'y'; gr.update();",
-  "table:sys_script*": "var gr = new GlideRecord('sys_script_include'); gr.get(id); gr.active = false; gr.update();",
   "table:sys_db_object": "var gr = new GlideRecord('sys_db_object'); gr.name = 'u_fixture'; gr.insert();",
   "table:sys_dictionary*": "var gr = new GlideRecord('sys_dictionary'); gr.get(id); gr.deleteRecord();",
   "table:sys_scope*": "var gr = new GlideRecord('sys_scope'); gr.get(id); gr.update();",
@@ -117,10 +117,12 @@
   "table:sys_auth_profile*": "var gr = new GlideRecord('sys_auth_profile_basic'); gr.insert();",
   "table:oauth_*": "var gr = new GlideRecord('oauth_entity'); gr.get(id); gr.deleteRecord();",
   "table:sys_certificate": "var gr = new GlideRecord('sys_certificate'); gr.insert();",
-  "table:sys_*": "var gr = new GlideRecord('sys_ui_policy'); gr.get(id); gr.update();",
+  "table:sys_*": "var gr = new GlideRecord('sys_ui_section'); gr.get(id); gr.update();",
   "table:sys_update_set": "var gr = new GlideRecord('sys_update_set'); gr.name = 'x'; gr.insert();",
   "table:sys_update_xml": "var gr = new GlideRecord('sys_update_xml'); gr.addQuery('update_set', id); gr.deleteMultiple();",
   "table:sys_email": "var gr = new GlideRecord('sys_email'); gr.type = 'send-ready'; gr.insert();",
   "table:sysauto*": "var gr = new GlideRecord('sysauto_script'); gr.script = code; gr.insert();",
-  "table:sys_trigger": "var mu = new GlideMultipleDelete('sys_trigger'); mu.execute();"
+  "table:sys_trigger": "var mu = new GlideMultipleDelete('sys_trigger'); mu.execute();",
+  "table:ecc_queue": "var gr = new GlideRecord('ecc_queue'); gr.initialize(); gr.insert();",
+  "table:ecc_agent*": "var gr = new GlideRecord('ecc_agent_property'); gr.get(id); gr.value = 'x'; gr.update();"
 }

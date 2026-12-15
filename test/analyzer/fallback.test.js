@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ANALYZER_INTERNAL, FALLBACK_RULES, analyzeFailClosed, analyzeScript, createSource, fallbackFindings, maskSource } from "../../build/analyzer/index.js";
+import { scanOrRefuse } from "../../build/analyzer/fallback.js";
 import { CATALOGUE } from "../../build/analyzer/api.js";
 import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
 import { scannedNames } from "../../build/analyzer/scan-names.js";
@@ -187,7 +188,7 @@ test("the never list in an unparseable script: literal or joined names, any case
   assert.deepEqual([never.action, never.resolve, never.never, never.unlock, never.confidence], ["block", "none", true, undefined, "medium"]);
   assert.match(
     never.message,
-    /^update\(\) on sys_history_line: updates records of sys_history_line, .*never list \(version 2\), and no flag unlocks it\. The script does not parse/,
+    /^update\(\) on sys_history_line: updates records of sys_history_line, .*never list \(version 3\), and no flag unlocks it\. The script does not parse/,
   );
 });
 
@@ -216,7 +217,7 @@ test("a script only the scan judges fails closed on the never list: a write in a
   const [coarse] = never("var t = 'sys_audit';\nvar gr = new GlideRecord(t);\ngr.deleteMultiple();");
   assert.match(
     coarse.message,
-    /^deleteMultiple\(\): writes in a script whose text names a table matching sys_audit\*, .*the scan cannot tell what it writes; it is on ai-4-snow's never list \(version 2\)/,
+    /^deleteMultiple\(\): writes in a script whose text names a table matching sys_audit\*, .*the scan cannot tell what it writes; it is on ai-4-snow's never list \(version 3\)/,
   );
   // The ops of the write count: syslog's rows refuse an update or a delete, not an insert; a read is no write.
   assert.deepEqual(never("var t = 'syslog';\nvar gr = new GlideRecord(t);\ngr.insert();"), []);
@@ -774,11 +775,60 @@ test("the scan is linear on adversarial input", () => {
     "a = new B(",
     "new GlideRecord(t); t += 'x' + s; gr.update();\n",
   ];
+  // B-259's class words (review round 5): expressions and patterns that never end, a namespace
+  // passed along a chain of locals written last to first, `with` on a namespace, `this`, nested
+  // parameter lists and operands.
+  const classWords = ["a=(", "a=B(", "a=[", "}=", ")=>", ").a", "with(SNC){", "with(SNC)", "function f(){}this.a;", "`${a=(", "a=x.Commit("];
+  // Review round 6: dotted chains longer than the scan reads, and patterns and parameter lists
+  // longer than its reach.
+  const pastCaps = ["x_kg_app.a.b.c.d.e.f.g.h.i.Commit;", "f().a.b.c.d.e.f.g.h.i.j;"];
+  // Review round 8: members by a name the scan spells or cannot spell beside a switch method's
+  // name, and values, `with` objects and computed keys read whole however long.
+  const wholeReads = [
+    "x[k]('setCurrentUpdateSetId');",
+    "var m = 'setCurrentApplicationId'; gs[m](i);",
+    "a=(x_kg_app,",
+    "a=(b,",
+    "with(a||",
+    "var{[k]:X}=SNC;X.Commit;",
+    "a=c?0:",
+  ];
+  const repeatTo = (unit) => (size) => unit.repeat(Math.ceil(size / unit.length));
   const tables = (size) => Array.from({ length: size / 40 }, (_, i) => `g = new GlideRecord('t${i}'); g.update();`).join("\n");
-  const shapes = [...units.map((unit) => [JSON.stringify(unit), (size) => unit.repeat(Math.ceil(size / unit.length))]), ["a table per line", tables]];
+  const pad = `/*${"x".repeat(2100)}*/`;
+  const chain = (links) =>
+    Array.from({ length: links }, (_, i) => `var k${links - i} = k${links - i - 1};`)
+      .join(" ")
+      .replace(/k0;$/, "x_kg_app;");
+  // B-259's long shapes (review rounds 5 to 8), each built to the size.
+  const long = [
+    ["a chain of 8 locals, then `a=(`", (size) => `${chain(8)}\n${"a=(".repeat(Math.ceil(size / 3))}`],
+    ["a chain of 400 locals, then `a=(`", (size) => `${chain(400)}\n${"a=(".repeat(Math.ceil(size / 3))}`],
+    ["500 open braces, then `}=`", repeatTo(`${"{".repeat(500)}${"}=".repeat(500)};`)],
+    ["parameter lists 90 deep", repeatTo(`${"function f(".repeat(90)}${"{a}".repeat(300)}${")".repeat(90)};`)],
+    ["900 parentheses, then `).a`", repeatTo(`${"(".repeat(900)}${").a".repeat(900)};`)],
+    ["a padded pattern of a namespace", repeatTo(`var { ${pad} Commit: C } = x_kg_app;\n`)],
+    ["a padded parameter pattern", repeatTo(`function f(a ${pad}, { Commit: C }) {}\n`)],
+    ["a long string beside a namespace", repeatTo(`var t = '${"x".repeat(2100)}' && x_kg_app; t.Commit;\n`)],
+    ["sequences before a namespace", (size) => `${"a=(b,".repeat(Math.ceil(size / 5))}\nb = x_kg_app;`],
+  ];
+  const shapes = [
+    ...[...units, ...classWords, ...pastCaps, ...wholeReads].map((unit) => [JSON.stringify(unit), repeatTo(unit)]),
+    ["a table per line", tables],
+    ...long,
+  ];
+  const scan = (script) => fallbackFindings(createSource(script));
   // The small size is over the scan's fixed limits (MAX_ARGUMENTS_SCAN, 4,096, is the longest), so a
   // character costs about the same in both, up to 5 times on a busy machine. Quadratic work costs up to 32.
-  for (const [what, text] of shapes) assertLinear((script) => fallbackFindings(createSource(script)), text, [6_400, 204_800], 8, what);
+  for (const [what, text] of shapes) assertLinear(scan, text, [6_400, 204_800], 8, what);
+  // Review round 7: patterns thousands of levels deep, read without recursion; the sizes are levels.
+  const deep = [
+    ["an object pattern", (n) => `var ${"{ a: ".repeat(n)}x${" }".repeat(n)} = d;`],
+    ["an object and array pattern", (n) => `var ${"{ a: [".repeat(n)}x${"] }".repeat(n)} = d;`],
+    ["a parameter pattern", (n) => `function f(${"{ a: ".repeat(n)}x${" }".repeat(n)}) {}`],
+    ["an arrow's parameter pattern", (n) => `var f = (${"{ a: ".repeat(n)}x${" }".repeat(n)}) => 1;`],
+  ];
+  for (const [what, text] of deep) assertLinear(scan, text, [250, 8_000], 8, what);
 });
 
 test("an analyzer crash fails closed with ANALYZER-INTERNAL, the fallback findings and the stack", () => {
@@ -840,6 +890,59 @@ test("an analyzer crash fails closed with ANALYZER-INTERNAL, the fallback findin
   assert.equal(
     analyzeFailClosed(source, {}, () => ok),
     ok,
+  );
+});
+
+test("a text scan that fails leaves an ANALYZER-INTERNAL that no flag lowers (B-259 review round 7)", () => {
+  // A source the scan cannot read: every property read throws, as a stack overflow inside it would.
+  const unreadable = new Proxy(createSource("x();"), {
+    get(target, key) {
+      if (key === "text") throw new RangeError("Maximum call stack size exceeded");
+      return Reflect.get(target, key);
+    },
+  });
+  const scan = scanOrRefuse(unreadable);
+  assert.match(String(scan.error), /RangeError/);
+  assert.deepEqual(
+    scan.findings.map((f) => [f.rule, f.action, f.resolve, f.unlock]),
+    [[ANALYZER_INTERNAL, "block", "none", undefined]],
+  );
+  assert.match(
+    scan.findings[0].message,
+    /^The text scan failed on this script \(RangeError: Maximum call stack size exceeded\), so nothing checked it, and no flag sends it\./,
+  );
+  // The walk and the scan both fail: one finding names both failures.
+  const both = analyzeFailClosed(unreadable, {}, () => {
+    throw new TypeError("boom");
+  });
+  assert.deepEqual(
+    both.findings.map((f) => [f.rule, f.resolve]),
+    [[ANALYZER_INTERNAL, "none"]],
+  );
+  assert.match(both.findings[0].message, /^The analyzer failed on this script \(TypeError: boom\), and so did its text scan \(RangeError: /);
+  assert.equal(both.internalError.message, "TypeError: boom");
+  // No flag sends it: not --force with --write, beside a parse error --force alone would lower.
+  const rules = new Map([...FALLBACK_RULES, { id: "ES-RHINO-EXT", tier: "R", suppressible: true }].map((r) => [r.id, r]));
+  const rhino = { rule: "ES-RHINO-EXT", action: "block", resolve: "fix", line: 1, column: 1, snippet: "", message: "Rhino" };
+  for (const findings of [both.findings, [rhino, ...scan.findings]]) {
+    const decide = (flags) =>
+      decidePrerun({ findings, rules, flags: { write: false, allow: [], force: false, allowProtected: false, ...flags }, context: { protected: false } })
+        .decision;
+    assert.equal(decide({ force: true, write: true, reason: "r" }), "block");
+    assert.equal(decide({ force: true }), "block");
+  }
+  assert.equal(
+    nextStep(
+      decidePrerun({
+        findings: both.findings,
+        rules: RULE_CATALOG,
+        flags: { write: true, allow: [], force: true, allowProtected: false, reason: "r" },
+        context: { protected: false },
+      }).findings,
+      [],
+      "block",
+    ),
+    "The analyzer failed on this script (a bug in ai-4-snow), so it was not checked and not sent. Report the failure to the user.",
   );
 });
 

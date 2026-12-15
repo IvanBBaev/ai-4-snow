@@ -6,9 +6,10 @@
     "A matcher: its own `id`, `source` and `verified`, and exactly one kind: `tables` with `ops` (insert, update, delete), optionally narrowed to a write that sets one of `fields` (or, with `fieldNamedAtRunTime`, a field the analyzer cannot name); `properties` (a write of a system property by that name); or `unresolvedTable` (true) with `ops` (a record write on a table the analyzer cannot resolve to a literal name).",
     "Patterns are lower case; a trailing `*` matches by prefix. Names are compared trimmed and in lower case. A property name is taken by the first matcher, in file order, that matches it: `ai4snow.policy` is WRITE-POLICY-PROPERTY, not NEVER-CONTROL.",
     "Version 2 (B-036, OD-53 I4-Q13) added WRITE-UNRESOLVED-TABLE, the first row of scope `frame`: outside a frame `--allow WRITE-UNRESOLVED-TABLE` unlocks that rule.",
-    "OD-66 (E6-Q12): no `glide.security.*` row as a whole; only the Scripting Governance prefixes below. verified: false marks names no family has confirmed yet (NEVER-TABLE-ACCESS until B-904's descriptor and PDI-7)."
+    "OD-66 (E6-Q12): no `glide.security.*` row as a whole; only the Scripting Governance prefixes below. verified: false marks names no family has confirmed yet (NEVER-TABLE-ACCESS until B-904's descriptor and PDI-7).",
+    "Version 3 (B-259; OD-43, OD-42 D6 2): switching the update set or the application, and the update set's lifecycle. Three more kinds of matcher: `calls` (`class.method`, the class `*` for any receiver, a method prefix ending in `*` or `*` for any method; `except` leaves a call to the next matcher), `preferences` (a user preference by name, through setPreference, savePreference or a sys_user_preference record; with `nameAtRunTime`, a name the place cannot resolve too), and `classWords` (a reference to a class whose name holds the word, in any case, that no catalogue of the place names). A call or a preference is taken by the first matcher, in file order, that matches it."
   ],
-  "version": 2,
+  "version": 3,
   "rows": [
     {
       "id": "WRITE-POLICY-PROPERTY",
@@ -112,6 +113,59 @@
         }
       ],
       "source": "OD-53 (I4-U3, SEC)",
+      "verified": false
+    },
+    {
+      "id": "WRITE-UPDATESET-SWITCH",
+      "scope": "everywhere",
+      "rule": "WRITE-UPDATESET-SWITCH",
+      "match": [
+        {
+          "id": "switch-update-set",
+          "calls": ["glideupdateset.set", "*.setcurrentupdateset*"],
+          "source": "OD-43 (D5, I3-U2), OD-42 (D6) 2; I3-SEC (H-4)",
+          "verified": false
+        },
+        { "id": "switch-application", "calls": ["*.setcurrentapplication*"], "source": "OD-43 (D5), OD-42 (D6) 2", "verified": false },
+        {
+          "id": "switch-preferences",
+          "preferences": ["sys_update_set", "updatesetforscope*", "apps.current_app"],
+          "nameAtRunTime": true,
+          "source": "OD-43 (D5), OD-42 (D6) 2, OD-53 (I4-U3, PLAT); the preferences' semantics wait for B-219d (P15)",
+          "verified": false
+        }
+      ],
+      "source": "OD-43 (D5, I3-U2), OD-42 (D6) 2, OD-53 (I4-U3)",
+      "verified": false
+    },
+    {
+      "id": "WRITE-UPDATESET-LIFECYCLE",
+      "scope": "everywhere",
+      "rule": "WRITE-UPDATESET-LIFECYCLE",
+      "match": [
+        {
+          "id": "update-set-records",
+          "tables": ["sys_update_set*", "sys_remote_update_set*", "sys_update_preview_*"],
+          "ops": ["insert", "update", "delete"],
+          "source": "OD-43 (D5, I3-U2), OD-42 (D6) 2",
+          "verified": false
+        },
+        { "id": "update-set-capture-insert", "tables": ["sys_update_xml"], "ops": ["insert"], "source": "OD-42 (D6) 2, 3; OD-53 (I4-U3)", "verified": true },
+        {
+          "id": "update-set-api",
+          "calls": ["glideupdateset.create", "glideupdateset.*"],
+          "except": ["glideupdateset.get"],
+          "source": "OD-43 (D5, I3-U2), OD-42 (D6) 2",
+          "verified": false
+        },
+        {
+          "id": "update-set-classes",
+          "classWords": ["updateset", "upgrade", "backout", "commit"],
+          "source": "OD-43 (I3-U2: fail closed on unknown classes named with UpdateSet, Upgrade, Backout or Commit)",
+          "verified": false
+        }
+      ],
+      "source": "OD-43 (D5, I3-U2), OD-42 (D6) 2, OD-53 (I4-U3)",
       "verified": false
     },
     {

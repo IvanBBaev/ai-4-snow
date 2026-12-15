@@ -4,7 +4,16 @@
 import { CATALOGUE } from "../../build/analyzer/api.js";
 import { tokenizer } from "../../vendor/acorn/acorn.mjs";
 
-const WRITE_RULES = new Set(["WRITE-DML", "WRITE-BULK", "WRITE-PROPERTY", "WRITE-PREFERENCE", "WRITE-UPDATESET", "WRITE-SCHEMA", "WRITE-SECURITY-TABLE"]);
+const WRITE_RULES = new Set([
+  "WRITE-DML",
+  "WRITE-BULK",
+  "WRITE-PROPERTY",
+  "WRITE-PREFERENCE",
+  "WRITE-UPDATESET",
+  "WRITE-UPDATESET-ADD",
+  "WRITE-SCHEMA",
+  "WRITE-SECURITY-TABLE",
+]);
 /** Method names too common to mean a write on their own: their class name is the token instead. */
 const GENERIC_METHODS = new Set(["set", "create", "execute", "get"]);
 

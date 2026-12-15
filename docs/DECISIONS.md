@@ -1004,7 +1004,7 @@ status. D1–D4 continue as owner decisions in the review's OD list.
     sha256 of a short value (a count, a name) confirms a guess, and no value is left to compute
     an HMAC from.
   - Residuals: lines that an older ai-4-snow appends after the marker keep the old form on disk
-    (readers scrub them); a `history purge --before` at the same moment as a run can still lose
+    (readers scrub them; since FIX-131 the next history command scrubs them on disk too); a `history purge --before` at the same moment as a run can still lose
     that run's line, as before (appends to a scrubbed file take no lock); while a file cannot be
     scrubbed, every history command warns again; a broken line whose start is a started line or
     no history line keeps its text, a line glued onto it included; a file copied into the old

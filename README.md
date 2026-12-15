@@ -1204,7 +1204,12 @@ masked) and its host's key exists and is bound to that host, and goes otherwise,
 what version 3 keeps of a line over 64 MiB; `inputHash` and
 each file's `sha256` go (version 2 emptied their values in a torn line it kept as text; version 3
 drops that line, below); the lines keep `v: 2`, and readers take both. A line an older CLI
-appends after the new marker keeps its plain hashes on disk; no reader shows them. A process reads a file's
+appends after the new marker, with plain hashes or an old result's value, stays on disk only until the
+next command that reads or writes history (FIX-131): it reads the lines added to a file since the file was last
+found clean, once, and scrubs the file again when one of them needs it (the cases where such a line still
+stays, the old layout's folder among them, are in [SECURITY.md](SECURITY.md#data-handling)). How far a file is known
+clean is noted beside it, in `<instance>.jsonl.clean` (sizes, times and a short digest, no text; delete
+it and the next command reads the whole file once). A process reads a file's
 first line once and again only when the file changed, so a run sweeps the history once. History written before B-252 is
 scrubbed by the next history read or write, which checks every file of the history folder (one
 restored from a backup later too) and, until it is done, of the old layout's (`history` in
@@ -1215,7 +1220,8 @@ its id, time and outcome, and the file then starts with a `{"kind":"scrubbed","s
 show` never prints an old value either. The scrub is at version 3 (FIX-057; version 2 is
 B-239's, which drops the plain hashes above): a file that version 1 (B-252) or 2 marked, and the
 old layout's folder, are scrubbed once more, with both rules in one rewrite, and a file version 3
-marked is not rewritten again. Version 3 keeps no part of a line as it was unless it is JSON, and
+marked is rewritten again only when a line in it needs the scrub (one an older CLI added, or an
+append cut short). Version 3 keeps no part of a line as it was unless it is JSON, and
 B-239's rule holds in every line it keeps or writes. A part it cannot parse becomes what
 `history` shows of it: the placeholder above, or, of a line over 64 MiB that holds no result, its
 leading members that are plain values or objects of plain values, never a plain hash, and its

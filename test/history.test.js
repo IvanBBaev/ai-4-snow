@@ -682,7 +682,7 @@ test("FIX-022: a journal saved without its final newline keeps the next run's en
   );
 });
 
-test("FIX-022: after an append cut short the next one starts on a line of its own; the torn line is judged as before", () => {
+test("FIX-022: after an append cut short the next one starts on a line of its own; the torn line becomes its placeholder (FIX-131)", () => {
   const home = tempDir("ai4snow-htorn-");
   const file = historyFile("dev", home);
   appendHistory("dev", started("r1", "2026-01-02T00:00:00.000Z"), home);
@@ -691,7 +691,12 @@ test("FIX-022: after an append cut short the next one starts on a line of its ow
   const torn = whole.slice(0, whole.indexOf('"shape"'));
   nodeFs.appendFileSync(file, torn);
   appendHistory("dev", started("r2", "2026-01-03T00:00:00.000Z"), home);
-  assert.deepEqual(readFileSync(file, "utf8").split("\n").slice(2), [torn, JSON.stringify(started("r2", "2026-01-03T00:00:00.000Z")), ""]);
+  const placeholder = { ...finishedLine("r1", "2026-01-02T00:00:01.000Z"), result: { unreadable: Buffer.byteLength(torn) } };
+  assert.deepEqual(
+    readFileSync(file, "utf8").split("\n").slice(2),
+    [JSON.stringify(placeholder), JSON.stringify(started("r2", "2026-01-03T00:00:00.000Z")), ""],
+    "the scrub rewrites the line it cannot parse, in a file it marked before too (FIX-131)",
+  );
   assert.deepEqual(
     readHistory("dev", home).map((record) => [record.id, record.status, record.ok, record.ran]),
     [
@@ -930,6 +935,8 @@ test("FIX-022: a line that would be cut into more than maxPieces pieces is not c
     ["s1", "s2", "s3", "s4"],
     "the default bound is far above",
   );
+  // The sweep with the default bound put each entry on a line of its own (FIX-131): the glued line again, for the lower bound.
+  writeFileSync(over.file, `${MARKER}\n${[1, 2, 3, 4].map(entry).join("")}\n`);
   assert.deepEqual(runs(over.home, { maxPieces: 3 }), [], "one piece that is not JSON and starts with a started line: readers skip it");
   assert.deepEqual(purgeHistory("dev", over.home, Date.parse("2026-01-01"), { maxPieces: 3 }), { removed: 0, kept: 1 });
   assert.deepEqual(
@@ -1107,7 +1114,7 @@ process.stdout.write(String(n));`;
   assert.equal(ids.filter((id) => id.startsWith("old")).length, 1500);
 });
 
-test("B-024 (AC 3): an append cut short by a full disk leaves a torn last line, read as a placeholder; the next append ends it and stays whole", () => {
+test("B-024 (AC 3): an append cut short by a full disk leaves a torn last line, read as a placeholder and rewritten as one (FIX-131); the next append stays whole", () => {
   const home = tempDir("ai4snow-hfull-");
   const file = historyFile("dev", home);
   appendHistory("dev", started("r1", "2026-01-02T00:00:00.000Z"), home);
@@ -1124,8 +1131,10 @@ test("B-024 (AC 3): an append cut short by a full disk leaves a torn last line, 
   };
   assert.throws(() => appendHistory("dev", finishedLine("r1", "2026-01-02T00:00:01.000Z"), home, { fs: full }), { code: "ENOSPC" });
   const r2 = started("r2", "2026-01-03T00:00:00.000Z");
+  assert.equal(readFileSync(file, "utf8").split("\n")[2], whole.slice(0, cut), "torn");
   appendHistory("dev", r2, home);
-  assert.deepEqual(readFileSync(file, "utf8").split("\n").slice(2), [whole.slice(0, cut), JSON.stringify(r2), ""]);
+  const placeholder = { ...finishedLine("r1", "2026-01-02T00:00:01.000Z"), result: { unreadable: cut } };
+  assert.deepEqual(readFileSync(file, "utf8").split("\n").slice(2), [JSON.stringify(placeholder), JSON.stringify(r2), ""]);
   assert.deepEqual(
     readHistory("dev", home).map((record) => [record.id, record.status, record.ok, record.ran, record.finished?.result]),
     [
@@ -1854,7 +1863,7 @@ test("FIX-057: purge --before scrubs what it keeps as the sweep does, takes a dr
   const late = glue(cutAfter(started(b, "2026-01-05T00:00:00.000Z"), "flags"), oldValue(b, "2026-01-05T00:00:01.000Z", "canary-purge-late"));
   const dated = droppedOf("x".repeat(20), { at: "2026-01-01T00:00:00.000Z" });
   const timeless = droppedOf("y".repeat(30));
-  // A file scrub version 3 marked, with two parts it would have dropped put back by hand: the sweep leaves it alone.
+  // A file scrub version 3 marked, with two parts it would have dropped put back by hand: the sweep rewrites it first (FIX-131).
   const lines = [JSON.stringify(dated), JSON.stringify(timeless), early, late, JSON.stringify(started(z, "2026-01-06T00:00:00.000Z"))];
   const { home, file } = journal(`${MARKER}\n${lines.join("\n")}\n`);
   assert.deepEqual(purgeHistory("dev", home, Date.parse("2026-01-03")), { removed: 2, kept: 3 });

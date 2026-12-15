@@ -67,7 +67,7 @@ const GUARD: Rule = deepFreeze({ sweep: false, keeps: "a guard that holds no ins
 const REGISTRY: Record<StoreId, StoreDefinition> = {
   journal: {
     id: "journal",
-    title: "the journal (history/<instance>.jsonl)",
+    title: "the journal (history/<instance>.jsonl, and beside it the note of how far it is known clean)",
     locations: ["data"],
     raise: {
       sweep: false,
@@ -171,6 +171,9 @@ function historyOwner([name, ...rest]: string[]): Ownership | undefined {
   if (name === undefined) return folder();
   if (rest.length) return undefined;
   if (name === ".legacy-scrubbed") return own("journal");
+  // How far a journal is known clean (src/history-clean.ts), and that note's temporary file (src/fs/atomic.ts).
+  const note = /^(?:([^.]+)\.jsonl\.clean|\.([^.]+)\.jsonl\.clean\.[0-9a-f]{16}\.tmp)$/.exec(name);
+  if (note) return own("journal", note[1] ?? note[2]);
   const match = /^([^.]+)\.jsonl(\.lock(\.[^.]+)?|\.tmp-\d+)?$/.exec(name);
   if (!match?.[1]) return undefined;
   if (match[3] !== undefined && !LOCK_SIBLING.test(match[3])) return undefined;

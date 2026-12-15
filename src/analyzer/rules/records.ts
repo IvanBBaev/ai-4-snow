@@ -212,12 +212,20 @@ export interface RecordTracker {
   escaped(binding: Binding): boolean;
   /** The arms (see {@link MemberUse.arms}) around a declarator or an assignment, and the function it is in. */
   writeAt(node: AnyNode): { arms: readonly AnyNode[]; fn: AnyNode } | undefined;
+  /** The condition of an `addQuery(field, …)` call, read once for all the queries it filters. */
+  conditionOf(call: CallExpression, ctx: ArgReader): Readonly<Condition>;
 }
 
 export function recordTracker(): RecordTracker {
   const members = new Map<Binding, MemberUse[]>();
   const escapes = new Set<Binding>();
   const writes = new Map<AnyNode, { arms: AnyNode[]; fn: AnyNode }>();
+  const conditions = new Map<CallExpression, Condition>();
+  const conditionOf = (call: CallExpression, ctx: ArgReader): Condition => {
+    let condition = conditions.get(call);
+    if (!condition) conditions.set(call, (condition = fieldCondition(call, ctx)));
+    return condition;
+  };
 
   const rule: WalkRule = {
     name: "records",
@@ -326,7 +334,7 @@ export function recordTracker(): RecordTracker {
     return out;
   };
 
-  return { rule, membersOf, records, escaped: (binding) => escapes.has(binding), writeAt: (node) => writes.get(node) };
+  return { rule, membersOf, records, escaped: (binding) => escapes.has(binding), writeAt: (node) => writes.get(node), conditionOf };
 }
 
 function isFreshRecord(expr: Expression, values: Values, ctx: FinishContext): boolean {
@@ -513,7 +521,7 @@ export function filterOf(record: RecordUse, tracker: RecordTracker, ctx: FinishC
           else addEncoded(call);
           break;
         }
-        const clause = [fieldCondition(call, ctx)];
+        const clause = [tracker.conditionOf(call, ctx)];
         // A field argument the analyzer cannot read is a field name, never a condition: its
         // text names no window (FIX-006).
         if (clause[0]!.field === undefined) unknown();
@@ -578,7 +586,7 @@ function cross(left: Condition[][][], right: Condition[][][]): Condition[][][] {
 function orAlternatives(use: MemberUse, clause: Condition[], tracker: RecordTracker, ctx: FinishContext, depth = 0): boolean {
   if (depth > MAX_STORED_CONDITIONS) return false;
   const follow = (name: string | undefined, call: CallExpression | undefined): boolean => {
-    if (name === "addOrCondition" && call) clause.push(fieldCondition(call, ctx));
+    if (name === "addOrCondition" && call) clause.push(tracker.conditionOf(call, ctx));
     else if (name !== "addCondition") return false;
     return true;
   };

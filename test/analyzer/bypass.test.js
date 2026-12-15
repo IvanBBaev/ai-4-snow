@@ -10,6 +10,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createSource, parseSource, syntaxFinding, fallbackFindings, FALLBACK_RULES } from "../../build/analyzer/index.js";
 import { walk } from "../../build/analyzer/walk.js";
 import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
@@ -20,6 +21,10 @@ import { NEVER_RULE_DEFS, neverRule } from "../../build/analyzer/rules/never.js"
 import { judgeScript } from "../../build/analyzer/verdict.js";
 import { NEVER_LIST, NEVER_RULES } from "../../build/never/index.js";
 import { QUERY_SCRIPT_RULES, queryScriptRule } from "../../build/analyzer/rules/query-script.js";
+import { openSchema } from "../../build/knowledge/schema.js";
+import { writeKnowledge } from "../../build/knowledge/store.js";
+import { plausible } from "../support/knowledge.mjs";
+import { closeBeforeCleanup, tempDir } from "../support/tmp.mjs";
 
 const RULES = new Map(
   [
@@ -2455,6 +2460,496 @@ for (const [name, script, over, why] of HUGE_TABLE_GAPS) {
     const { raw, ...given } = over;
     const verdict = judgeScript(script, { flags: flags(given), context: { protected: false }, ...(raw ? { raw } : {}) });
     assert.ok(!verdict.findings.some((f) => f.rule === "PERF-HUGE-TABLE"), why);
+    assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${why}: expected the gap to pass, got ${verdict.decision}`);
+  });
+}
+
+// ---------------------------------------------------------------------------------------
+// FIX-095: a bulk write whose filter negates a value its field cannot hold, by the knowledge (a
+// value that is no sys_id, or cannot be part of one, against a reference; a choice's label or no
+// stored value against a choice field), reaches every row the other conditions select. Each form
+// is judged by the whole analyzer with kb-mini's knowledge and refused with --write: its KB
+// finding blocks, and neither --force, a suppression comment, stale knowledge nor an --allow
+// lowers it; a protected profile refuses it as a write. Its known gaps follow: each passes an
+// approved write, and SECURITY.md lists them.
+
+const KB_MINI = JSON.parse(readFileSync(new URL("kb-mini/extracted.json", import.meta.url), "utf8"));
+// The gaps' tables are fictional (OD-64 E4-Q1): x_kg_item and x_kg_other, each with a reference and a choice field.
+const KG_TABLES = [
+  ["t_x_kg_item", "x_kg_item", "Kg item", "", "global", "0"],
+  ["t_x_kg_other", "x_kg_other", "Kg other", "", "global", "0"],
+];
+const KG_FIELDS = [
+  ...["x_kg_item", "x_kg_other"].flatMap((table) => [
+    [table, "x_kg_owner", "Owner", "reference", "sys_user", "40", "0", "0", "1", "0", "global"],
+    [table, "x_kg_stage", "Stage", "integer", "", "40", "0", "0", "1", "0", "global"],
+  ]),
+  // A reference whose stored value is a table's name (review round 1).
+  ["sys_dictionary", "reference", "Reference", "reference", "sys_db_object", "40", "0", "0", "1", "0", "global"],
+  // Review round 2: a list of references, and a document_id whose table x_kg_table names.
+  ["x_kg_item", "x_kg_watch", "Watch", "glide_list", "sys_user", "4000", "0", "0", "1", "0", "global"],
+  ["x_kg_item", "x_kg_table", "Table", "table_name", "", "80", "0", "0", "1", "0", "global"],
+  ["x_kg_item", "x_kg_doc", "Document", "document_id", "", "32", "0", "0", "1", "0", "global", "x_kg_table"],
+];
+const KG_CHOICES = [
+  ["x_kg_item", "x_kg_stage", "1", "Kg open", "1"],
+  ["x_kg_item", "x_kg_stage", "2", "Kg done", "2"],
+  // A whole-number list that stores 0 (review round 2).
+  ["x_kg_other", "x_kg_stage", "0", "Kg new", "0"],
+  ["x_kg_other", "x_kg_stage", "1", "Kg open", "1"],
+];
+let negatedKnowledge;
+/** kb-mini with the gaps' fictional tables, built on first use. */
+function negatedBulkKnowledge() {
+  if (!negatedKnowledge) {
+    const { tables, fields, choices } = KB_MINI.datasets;
+    const datasets = { ...KB_MINI.datasets, tables: [...tables, ...KG_TABLES], fields: [...fields, ...KG_FIELDS], choices: [...choices, ...KG_CHOICES] };
+    const home = tempDir("ai4snow-negated-bulk-");
+    const meta = writeKnowledge("mini", "mini.service-now.com", plausible({ ...KB_MINI, datasets }), 1, home);
+    negatedKnowledge = { schema: openSchema("mini", home), build: meta.buildId };
+    closeBeforeCleanup(() => negatedKnowledge.schema.close());
+  }
+  return negatedKnowledge;
+}
+const NEGATED_RULES = new Set(["KB-REFERENCE-LITERAL", "KB-CHOICE-VALUE"]);
+const judgeNegated = (script, { over = {}, stale, context = { protected: false } } = {}) =>
+  judgeScript(script, {
+    flags: flags({ write: true, reason: "approved write", ...over }),
+    context,
+    all: true,
+    knowledge: stale ? { ...negatedBulkKnowledge(), stale } : negatedBulkKnowledge(),
+  });
+
+const RECORD = "var gr = new GlideRecord('incident');\n";
+const NOT_ADMIN = "gr.addQuery('assigned_to', '!=', 'admin');\n";
+const EACH_ROW = "gr.query();\nwhile (gr.next()) ";
+// Review round 1's forms, on the fictional table.
+const KG_QUERY = "var kgfixRec = new GlideRecord('x_kg_item');\nkgfixRec.addQuery('x_kg_owner', '!=', 'kgfix_name');\nkgfixRec.query();\n";
+const KG_STREAM = "new GlideQuery('x_kg_item').where('x_kg_owner', '!=', 'kgfix_name').select('sys_id')";
+const KG_DROP = "    var kgfixRec = new GlideRecord('x_kg_item');\n    if (kgfixRec.get(row.sys_id)) kgfixRec.deleteRecord();\n";
+const KG_DROP_FN = `function kgfixDrop(row) {\n${KG_DROP}}\n`;
+// Review round 2's forms: a helper whose own loop steps the record (kb-mini's tables), and a stream's callback.
+const KG_INC = "var kgfixInc = new GlideRecord('incident');\nkgfixInc.addQuery('assigned_to', '!=', 'kgfix_name');\nkgfixInc.query();\n";
+const KG_DROP_TASKS = "  var kgfixTask = new GlideRecord('task');\n  kgfixTask.addQuery('parent', kgfixInc.getUniqueValue());\n  kgfixTask.deleteMultiple();\n";
+const KG_WANTED = (loop) => `function kgfixNextWanted() {\n  ${loop} {\n    if (kgfixInc.getValue('priority') !== '1') return true;\n  }\n  return false;\n}\n`;
+const KG_ROW_FN = "function (row) {\n  var d = new GlideRecord('x_kg_item');\n  if (d.get(row.sys_id)) d.deleteRecord();\n}";
+const NEGATED_BULK = [
+  ["!= then deleteMultiple()", `${RECORD}${NOT_ADMIN}gr.deleteMultiple();`],
+  ["!= then updateMultiple()", `${RECORD}${NOT_ADMIN}gr.setValue('priority', 1);\ngr.updateMultiple();`],
+  ["NOT IN with a list in a string", `${RECORD}gr.addQuery('assigned_to', 'NOT IN', 'admin,guest');\ngr.deleteMultiple();`],
+  ["NOT IN with an array", `${RECORD}gr.addQuery('assigned_to', 'NOT IN', ['admin', 'guest']);\ngr.deleteMultiple();`],
+  ["NOT LIKE", `${RECORD}gr.addQuery('assigned_to', 'NOT LIKE', 'admin');\ngr.deleteMultiple();`],
+  ["DOES NOT CONTAIN", `${RECORD}gr.addQuery('caller_id', 'DOES NOT CONTAIN', 'kgfix_name');\ngr.deleteMultiple();`],
+  ["an encoded query", `${RECORD}gr.addEncodedQuery('active=true^assigned_to!=admin');\ngr.deleteMultiple();`],
+  ["an encoded NOT LIKE", `${RECORD}gr.addEncodedQuery('active=true^assigned_toNOT LIKEadmin');\ngr.deleteMultiple();`],
+  ["a dot-walk to a reference", `${RECORD}gr.addQuery('caller_id.manager', '!=', 'admin');\ngr.deleteMultiple();`],
+  ["a choice's label", `${RECORD}gr.addQuery('state', '!=', 'Closed');\ngr.deleteMultiple();`],
+  ["text a whole-number choice field cannot hold", `${RECORD}gr.addQuery('state', 'NOT IN', ['6', 'Pending']);\ngr.deleteMultiple();`],
+  // Review round 1: a record's own sys_id (a GUID field) compared with names.
+  [
+    "a record's own sys_id against names",
+    "var gr = new GlideRecord('task');\ngr.addQuery('sys_id', 'NOT IN', 'kgfix_keep_a,kgfix_keep_b');\ngr.deleteMultiple();",
+  ],
+  ["a choice's label in DOES NOT CONTAIN", `${RECORD}gr.addQuery('state', 'DOES NOT CONTAIN', 'Closed');\ngr.deleteMultiple();`],
+  ["GlideQuery deleteMultiple()", "new GlideQuery('incident').where('assigned_to', '!=', 'admin').deleteMultiple();"],
+  [
+    "GlideQuery kept in a variable, updateMultiple()",
+    "var q = new GlideQuery('incident').where('assigned_to', 'NOT IN', ['admin']);\nq.updateMultiple({ priority: 1 });",
+  ],
+  ["GlideQuery orWhere", "new GlideQuery('incident').where('active', true).orWhere('assigned_to', '!=', 'admin').deleteMultiple();"],
+  ["GlideRecordSecure", "var gr = new GlideRecordSecure('incident');\ngr.addQuery('assigned_to', '!=', 'admin');\ngr.deleteMultiple();"],
+  ["A4S.table()", "var gr = A4S.table('incident');\ngr.addQuery('assigned_to', '!=', 'admin');\ngr.deleteMultiple();"],
+  ["a call after query()", `${RECORD}${NOT_ADMIN}gr.query();\ngr.deleteMultiple();`],
+  ["after an empty encoded query", `${RECORD}gr.addEncodedQuery('');\n${NOT_ADMIN}gr.deleteMultiple();`],
+  // A loop of per-row writes over the query.
+  ["a loop of deleteRecord()", `${RECORD}${NOT_ADMIN}${EACH_ROW}gr.deleteRecord();`],
+  ["a loop of update()", `${RECORD}${NOT_ADMIN}${EACH_ROW}{\n  gr.setValue('priority', 1);\n  gr.update();\n}`],
+  ["a loop of A4S.mustUpdate()", `${RECORD}${NOT_ADMIN}${EACH_ROW}{\n  gr.setValue('priority', 1);\n  A4S.mustUpdate(gr);\n}`],
+  ["a for loop", `${RECORD}${NOT_ADMIN}for (gr.query(); gr.next(); ) gr.deleteRecord();`],
+  ["a do-while loop", `${RECORD}${NOT_ADMIN}gr.query();\nif (gr.next()) {\n  do {\n    gr.deleteRecord();\n  } while (gr.next());\n}`],
+  ["the update clause of a for loop", `${RECORD}${NOT_ADMIN}for (gr.query(); gr.next(); gr.update()) {\n  gr.setValue('priority', 1);\n}`],
+  ["a loop that ends on its own test", `${RECORD}${NOT_ADMIN}gr.query();\nwhile (true) {\n  if (!gr.next()) break;\n  gr.deleteRecord();\n}`],
+  [
+    "another record deleted for each row",
+    `${RECORD}${NOT_ADMIN}${EACH_ROW}{\n  var d = new GlideRecord('incident');\n  if (d.get(gr.getUniqueValue())) d.deleteRecord();\n}`,
+  ],
+  [
+    "a bulk write for each row",
+    `${RECORD}${NOT_ADMIN}${EACH_ROW}{\n  var d = new GlideRecord('incident');\n  d.addQuery('sys_id', gr.getUniqueValue());\n  d.deleteMultiple();\n}`,
+  ],
+  ["a helper that deletes the record it is given, for each row", `function wipe(r) {\n  r.deleteRecord();\n}\n${RECORD}${NOT_ADMIN}${EACH_ROW}wipe(gr);`],
+  [
+    "a helper that deletes by sys_id, for each row",
+    `function drop(id) {\n  var d = new GlideRecord('incident');\n  if (d.get(id)) d.deleteRecord();\n}\n${RECORD}${NOT_ADMIN}${EACH_ROW}drop(gr.getUniqueValue());`,
+  ],
+  [
+    "a helper that steps the record",
+    `${RECORD}${NOT_ADMIN}gr.query();\nfunction step() {\n  return gr.next();\n}\nwhile (step()) {\n  var d = new GlideRecord('incident');\n  if (d.get(gr.getUniqueValue())) d.deleteRecord();\n}`,
+  ],
+  [
+    "a helper that loops over the record it is given",
+    `function each(r, fn) {\n  while (r.next()) fn(r.getUniqueValue());\n}\n${RECORD}${NOT_ADMIN}gr.query();\neach(gr, function (id) {\n  var d = new GlideRecord('incident');\n  if (d.get(id)) d.deleteRecord();\n});`,
+  ],
+  [
+    "a GlideQuery stream's forEach",
+    "new GlideQuery('incident').where('assigned_to', '!=', 'admin').select('sys_id').forEach(function (row) {\n  new GlideQuery('incident').where('sys_id', row.sys_id).deleteMultiple();\n});",
+  ],
+  // The record under another name, or a write the analyzer cannot read.
+  ["an alias", `${RECORD}${NOT_ADMIN}var g = gr;\ng.deleteMultiple();`],
+  ["a chain of aliases, the condition on the last", `${RECORD}var a = gr;\nvar b = a;\nb.addQuery('assigned_to', '!=', 'admin');\ngr.deleteMultiple();`],
+  ["a helper that bulk-deletes the record it is given", `function wipe(r) {\n  r.deleteMultiple();\n}\n${RECORD}${NOT_ADMIN}wipe(gr);`],
+  ["a record kept in an object", `${RECORD}${NOT_ADMIN}var box = { r: gr };\nbox.r.deleteMultiple();`],
+  ["a computed method name", `${RECORD}${NOT_ADMIN}gr['deleteMultiple']();`],
+  ["a joined method name", `${RECORD}${NOT_ADMIN}gr['delete' + 'Multiple']();`],
+  ["a method name the analyzer cannot read", `${RECORD}${NOT_ADMIN}gr[A4S.params.m]();`, ["EXEC-DYNAMIC-MEMBER"]],
+  ["a write method taken without a call", `${RECORD}${NOT_ADMIN}gr.deleteMultiple.call(gr);`, ["EXEC-DYNAMIC-MEMBER"]],
+  ["a write method kept in a variable", `${RECORD}${NOT_ADMIN}var del = gr.deleteRecord;\n${EACH_ROW}del.call(gr);`, ["EXEC-DYNAMIC-MEMBER"]],
+  ["an optional call", `${RECORD}${NOT_ADMIN}gr?.deleteMultiple?.();`],
+  ["a sequence receiver", `${RECORD}${NOT_ADMIN}(0, gr).deleteMultiple();`],
+  // Review round 1 (F1): a stream's callback the analyzer cannot resolve to one function is a step
+  // it cannot place, so a write that may repeat counts as run for each row.
+  [
+    "a stream callback bound with .bind(this)",
+    `var kgfixJob = {\n  kgfixDrop: function (row) {\n${KG_DROP}  },\n  kgfixRun: function () {\n    ${KG_STREAM}.forEach(this.kgfixDrop.bind(this));\n  },\n};\nkgfixJob.kgfixRun();`,
+  ],
+  [
+    "a stream callback that is an object's method",
+    `var kgfixJob = {\n  kgfixDrop: function (row) {\n${KG_DROP}  },\n};\n${KG_STREAM}.forEach(kgfixJob.kgfixDrop);`,
+  ],
+  ["a stream callback made by a factory", `function kgfixMake() {\n  return function (row) {\n${KG_DROP}  };\n}\n${KG_STREAM}.forEach(kgfixMake());`],
+  ["a stream callback chosen by ?:", `${KG_DROP_FN}${KG_STREAM}.forEach(A4S.params.kgfixPick ? kgfixDrop : kgfixDrop);`],
+  ["a stream callback taken from an array", `${KG_DROP_FN}var kgfixSteps = [kgfixDrop];\n${KG_STREAM}.forEach(kgfixSteps[0]);`],
+  ["a stream callback chosen by ||", `${KG_DROP_FN}${KG_STREAM}.forEach(A4S.params.kgfixFn || kgfixDrop);`],
+  ["a stream callback spread from an array", `${KG_DROP_FN}var kgfixArgs = [kgfixDrop];\n${KG_STREAM}.forEach(...kgfixArgs);`],
+  // F2: every loop of the function around the step steps through the rows, not the innermost only.
+  [
+    "a write in a loop around the loop that steps the record",
+    `${KG_QUERY}var kgfixMore = true;\nwhile (kgfixMore) {\n  for (var i = 0; i < 1; i++) kgfixMore = kgfixRec.next();\n  if (!kgfixMore) break;\n  var d = new GlideRecord('x_kg_item');\n  if (d.get(kgfixRec.getUniqueValue())) d.deleteRecord();\n}`,
+  ],
+  // F3: next() and A4S.mustUpdate taken without a call, as the write methods are.
+  [
+    "next taken without a call",
+    `${KG_QUERY}var kgfixStep = kgfixRec.next;\nwhile (kgfixStep.call(kgfixRec)) {\n  var d = new GlideRecord('x_kg_item');\n  if (d.get(kgfixRec.getUniqueValue())) d.deleteRecord();\n}`,
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "next taken by destructuring",
+    `${KG_QUERY}var { next: kgfixStep } = kgfixRec;\nwhile (kgfixStep.call(kgfixRec)) {\n  var d = new GlideRecord('x_kg_item');\n  if (d.get(kgfixRec.getUniqueValue())) d.deleteRecord();\n}`,
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "A4S.mustUpdate taken without a call",
+    `var kgfixMu = A4S.mustUpdate;\n${KG_QUERY}while (kgfixRec.next()) {\n  kgfixRec.setValue('x_kg_stage', 2);\n  kgfixMu(kgfixRec);\n}`,
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "A4S.mustUpdate taken by destructuring",
+    `var { mustUpdate: kgfixMu } = A4S;\n${KG_QUERY}while (kgfixRec.next()) {\n  kgfixRec.setValue('x_kg_stage', 2);\n  kgfixMu(kgfixRec);\n}`,
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  // A member of a typed record taken under a key the analyzer cannot read may be any write.
+  [
+    "a method taken under a key the analyzer cannot read",
+    `${KG_QUERY}var kgfixDrop = kgfixRec[A4S.params.kgfixWhich];\nwhile (kgfixRec.next()) kgfixDrop.call(kgfixRec);`,
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  // Review round 2 (R2-1): a helper whose own loop steps the record, called in a loop that writes
+  // another record, steps through the rows too.
+  ["a helper whose own while loop steps the record", `${KG_INC}${KG_WANTED("while (kgfixInc.next())")}while (kgfixNextWanted()) {\n${KG_DROP_TASKS}}`],
+  ["a helper whose own for loop steps the record", `${KG_INC}${KG_WANTED("for (; kgfixInc.next(); )")}while (kgfixNextWanted()) {\n${KG_DROP_TASKS}}`],
+  [
+    "a helper that steps the record, called through another helper",
+    `${KG_INC}${KG_WANTED("while (kgfixInc.next())")}function kgfixAdvance() {\n  return kgfixNextWanted();\n}\nwhile (kgfixAdvance()) {\n${KG_DROP_TASKS}}`,
+  ],
+  [
+    "a helper that steps the record, called again by a do-while loop",
+    `${KG_INC}${KG_WANTED("while (kgfixInc.next())")}if (kgfixNextWanted()) {\n  do {\n  ${KG_DROP_TASKS.trimEnd()}\n  } while (kgfixNextWanted());\n}`,
+  ],
+  // R2-2: mustUpdate on a value the analyzer cannot type is the wrapper's update helper.
+  [
+    "mustUpdate on a parameter that holds A4S",
+    `function kgfixSave(kgfixH, kgfixR) {\n  kgfixH.mustUpdate(kgfixR);\n}\n${KG_QUERY}while (kgfixRec.next()) {\n  kgfixRec.setValue('x_kg_stage', '2');\n  kgfixSave(A4S, kgfixRec);\n}`,
+  ],
+  [
+    "mustUpdate on A4S kept in an object",
+    `var kgfixBox = { a: A4S };\n${KG_QUERY}while (kgfixRec.next()) {\n  kgfixRec.setValue('x_kg_stage', '2');\n  kgfixBox.a.mustUpdate(kgfixRec);\n}`,
+  ],
+  [
+    "mustUpdate taken without a call from a value the analyzer cannot type",
+    `function kgfixSaver(kgfixH) {\n  return kgfixH.mustUpdate;\n}\nvar kgfixMu = kgfixSaver(A4S);\n${KG_QUERY}while (kgfixRec.next()) {\n  kgfixRec.setValue('x_kg_stage', '2');\n  kgfixMu.call(A4S, kgfixRec);\n}`,
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "mustUpdate on a copy of A4S",
+    `var kgfixCopy = Object.assign({}, A4S);\n${KG_QUERY}while (kgfixRec.next()) {\n  kgfixRec.setValue('x_kg_stage', '2');\n  kgfixCopy.mustUpdate(kgfixRec);\n}`,
+  ],
+  // R2-3: a stream's per-row method, or next, taken without a call is a step the analyzer cannot place.
+  ["a stream's forEach run by Reflect.apply", `var kgfixS = ${KG_STREAM};\nReflect.apply(kgfixS.forEach, kgfixS, [${KG_ROW_FN}]);`],
+  ["a stream's map run by Reflect.apply", `var kgfixS = ${KG_STREAM};\nReflect.apply(kgfixS.map, kgfixS, [${KG_ROW_FN}]);`],
+  ["a stream's forEach run by .call", `var kgfixS = ${KG_STREAM};\nkgfixS.forEach.call(kgfixS, ${KG_ROW_FN});`, ["EXEC-DYNAMIC-MEMBER"]],
+  ["a stream's forEach run by .apply", `var kgfixS = ${KG_STREAM};\nkgfixS.forEach.apply(kgfixS, [${KG_ROW_FN}]);`, ["EXEC-DYNAMIC-MEMBER"]],
+  [
+    "a stream's forEach kept in a variable",
+    `var kgfixS = ${KG_STREAM};\nvar kgfixEach = kgfixS.forEach;\nkgfixEach.call(kgfixS, ${KG_ROW_FN});`,
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "a stream's forEach read through Reflect.get",
+    `var kgfixS = ${KG_STREAM};\nReflect.get(kgfixS, 'forEach').call(kgfixS, ${KG_ROW_FN});`,
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "next read through Reflect.get",
+    `${KG_QUERY}var kgfixStep = Reflect.get(kgfixRec, 'next');\nwhile (kgfixStep.call(kgfixRec)) {\n  var d = new GlideRecord('x_kg_item');\n  if (d.get(kgfixRec.getUniqueValue())) d.deleteRecord();\n}`,
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  // R2-4: a member taken under a key the analyzer cannot read, run with the record as `this`.
+  [
+    "a method taken under a key the analyzer cannot read, run by Reflect.apply",
+    `${KG_QUERY}while (kgfixRec.next()) Reflect.apply(kgfixRec[A4S.params.kgfixWhich], kgfixRec, []);`,
+  ],
+  [
+    "a method taken under a key the analyzer cannot read, run by an element callback",
+    `${KG_QUERY}var kgfixF = kgfixRec[A4S.params.kgfixWhich];\nwhile (kgfixRec.next()) [1].forEach(kgfixF, kgfixRec);`,
+  ],
+  // R2-5: a document_id holds a sys_id, of a record of the table another field names.
+  [
+    "a document_id against a name",
+    "var kgfixRec = new GlideRecord('x_kg_item');\nkgfixRec.addQuery('x_kg_doc', '!=', 'kgfix_name');\nkgfixRec.deleteMultiple();",
+  ],
+  [
+    "a document_id against text no sys_id contains",
+    "var kgfixRec = new GlideRecord('x_kg_item');\nkgfixRec.addQuery('x_kg_doc', 'DOES NOT CONTAIN', 'kgfix_name');\nkgfixRec.deleteMultiple();",
+  ],
+  [
+    "a document_id against names in an array",
+    "var kgfixRec = new GlideRecord('x_kg_item');\nkgfixRec.addQuery('x_kg_doc', 'NOT IN', ['kgfix_name', 'kgfix_other']);\nkgfixRec.setValue('x_kg_stage', '2');\nkgfixRec.updateMultiple();",
+  ],
+  // A pattern whose value the analyzer cannot see (a parameter's) may take them from any record.
+  [
+    "next destructured in a parameter",
+    `function kgfixEach({ next: kgfixStep }, kgfixRow) {\n  while (kgfixStep.call(kgfixRow)) {\n    var d = new GlideRecord('x_kg_item');\n    if (d.get(kgfixRow.getUniqueValue())) d.deleteRecord();\n  }\n}\n${KG_QUERY}kgfixEach(kgfixRec, kgfixRec);`,
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "A4S.mustUpdate destructured in a parameter",
+    `function kgfixSave({ mustUpdate: kgfixMu }, kgfixRow) {\n  while (kgfixRow.next()) {\n    kgfixRow.setValue('x_kg_stage', 2);\n    kgfixMu(kgfixRow);\n  }\n}\n${KG_QUERY}kgfixSave(A4S, kgfixRec);`,
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+];
+
+const SUPPRESSED = "// ai4snow-disable-file KB-REFERENCE-LITERAL, KB-CHOICE-VALUE -- the user says the filter works\n";
+for (const [name, script, allow = []] of NEGATED_BULK) {
+  test(`negated value on a bulk write refused: ${name}`, () => {
+    for (const [how, verdict, decision] of [
+      ["--write", judgeNegated(script, { over: { allow } }), "block"],
+      ["--force", judgeNegated(script, { over: { allow, force: true } }), "block"],
+      ["a suppression comment", judgeNegated(SUPPRESSED + script, { over: { allow } }), "block"],
+      ["stale knowledge", judgeNegated(script, { over: { allow }, stale: "the knowledge is 45 days old" }), "block"],
+      ["protected", judgeNegated(script, { over: { allowProtected: true }, context: { protected: true } }), "protected"],
+    ]) {
+      const refused = verdict.findings.filter((f) => NEGATED_RULES.has(f.rule));
+      assert.ok(refused.length > 0, `${how}: no KB finding; got ${verdict.findings.map((f) => f.rule).join(", ") || "nothing"}`);
+      assert.deepEqual(
+        [verdict.decision, refused.map((f) => `${f.action}/${f.resolve}`), verdict.forced.filter((rule) => NEGATED_RULES.has(rule))],
+        [decision, refused.map(() => "block/fix"), []],
+        how,
+      );
+    }
+  });
+}
+
+// Review round 1 (F5, F6): a value the knowledge does not prove that no row holds, or a write that
+// reaches one row, is no certain miss: the finding warns and says what holds unless, and --write
+// does not refuse it for that finding (each row's --allow lifts its other refusals).
+const NEGATED_BULK_DOUBTS = [
+  [
+    "a value of a child table's choice list, on the parent",
+    "var gr = new GlideRecord('task');\ngr.addQuery('state', 'NOT IN', '6,8');\ngr.setValue('priority', 1);\ngr.updateMultiple();",
+    [],
+    /The choices of incident, whose rows the query reads too, have it\./,
+  ],
+  [
+    "a value that is no active choice value",
+    `${RECORD}gr.addQuery('state', '!=', '9');\ngr.deleteMultiple();`,
+    [],
+    /The knowledge lists active choices only\./,
+  ],
+  [
+    "the global scope's sys_id",
+    "var gr = new GlideRecord('sys_script_include');\ngr.addQuery('sys_scope', '!=', 'global');\ngr.setValue('active', false);\ngr.updateMultiple();",
+    ["WRITE-SECURITY-TABLE"],
+    /'global' is no hex sys_id, but some sys_scope records have a name for one/,
+  ],
+  [
+    "a table's name against a reference keyed by name",
+    "var gr = new GlideRecord('sys_dictionary');\ngr.addQuery('reference', '!=', 'sys_user');\ngr.setValue('mandatory', false);\ngr.updateMultiple();",
+    ["WRITE-SCHEMA", "WRITE-SECURITY-TABLE"],
+    /'sys_user' is no sys_id but a table's name, .* Unless reference holds names, it excludes no row\./,
+  ],
+  [
+    "a write that reaches one row (ifPresent)",
+    "new GlideQuery('incident').where('assigned_to', '!=', 'admin').selectOne('sys_id').ifPresent(function (row) {\n  var d = new GlideRecord('incident');\n  if (d.get(row.sys_id)) d.deleteRecord();\n});",
+    [],
+    /'admin' is not one, so the condition excludes nothing: it matches every row whose assigned_to has a value\.$/,
+  ],
+  [
+    "a write in an Optional's map",
+    "new GlideQuery('incident').where('assigned_to', '!=', 'admin').selectOne('sys_id').map(function (row) {\n  var d = new GlideRecord('incident');\n  if (d.get(row.sys_id)) d.deleteRecord();\n  return row;\n});",
+    [],
+    /'admin' is not one, so the condition excludes nothing: it matches every row whose assigned_to has a value\.$/,
+  ],
+  // Review round 2 (R2-4): a member taken under a key the analyzer cannot read is no write in a
+  // script with no write it cannot rule out: a read keeps its verdict.
+  [
+    "a field read under a key the analyzer cannot read, in a script that only reads",
+    `${KG_QUERY}var kgfixOut = [];\nwhile (kgfixRec.next()) kgfixOut.push(String(kgfixRec[A4S.params.kgfixField]));\nreturn kgfixOut;`,
+    [],
+    /'kgfix_name' is not one, so the condition excludes nothing: it matches every row whose x_kg_owner has a value\.$/,
+  ],
+  // R2-5: a document_id's table varies, so the global scope's `global` may be its sys_id.
+  [
+    "the global scope's sys_id against a document_id",
+    "var kgfixRec = new GlideRecord('x_kg_item');\nkgfixRec.addQuery('x_kg_doc', '!=', 'global');\nkgfixRec.deleteMultiple();",
+    [],
+    /'global' is no hex sys_id, but some records have a name for one \(the global scope's is 'global'\)\. Unless it is a record's sys_id, it excludes no row\./,
+  ],
+  // R2-6: number text equal to a stored value as a number; `global` in other letter case; text
+  // that is no number where 0 is a stored value.
+  [
+    "number text in another spelling",
+    `${RECORD}gr.addQuery('state', '!=', '7.0');\ngr.deleteMultiple();`,
+    [],
+    /As a number it is the stored value '7'\. Unless the comparison reads it as a number, it excludes no row\./,
+  ],
+  [
+    "the global scope's sys_id in capitals",
+    "var gr = new GlideRecord('sys_script_include');\ngr.addQuery('sys_scope', '!=', 'GLOBAL');\ngr.setValue('active', false);\ngr.updateMultiple();",
+    ["WRITE-SECURITY-TABLE"],
+    /'GLOBAL' is no hex sys_id, but in other letter case it is the name some sys_scope records have for one .* and the comparison ignores letter case, it excludes no row\./,
+  ],
+  [
+    "text that is no number where 0 is a stored value",
+    "var gr = new GlideRecord('x_kg_other');\ngr.addQuery('x_kg_stage', '!=', 'Kg later');\ngr.deleteMultiple();",
+    [],
+    /A comparison with a whole number may read text that is no number as 0, and '0' is a stored value\. Unless it is read as 0, it excludes no row\./,
+  ],
+];
+
+for (const [name, script, allow, said] of NEGATED_BULK_DOUBTS) {
+  test(`negated value on a bulk write not refused, by design: ${name}`, () => {
+    for (const over of [{ allow }, { allow, force: true }]) {
+      const verdict = judgeNegated(script, { over });
+      const found = verdict.findings.filter((f) => NEGATED_RULES.has(f.rule));
+      assert.ok(found.length > 0, `${JSON.stringify(over)}: no KB finding`);
+      // Not certain: with --write a certain finding blocks (or `--force` would not lift it).
+      assert.deepEqual(
+        [found.map((f) => `${f.action}/${f.resolve}`), verdict.decision === "block"],
+        [found.map(() => "warn/fix"), false],
+        `${JSON.stringify(over)}: ${verdict.findings.map((f) => `${f.rule}:${f.action}`).join(", ")}`,
+      );
+      assert.ok(
+        found.some((f) => said.test(f.message)),
+        found.map((f) => f.message).join("\n"),
+      );
+    }
+  });
+}
+
+// Inert pins (OD-64 E4-Q1, B-529): fictional names only, x_kg_* for tables and values and kgfix*
+// for functions and variables. A negated condition the KB rules do not read, or on a record whose
+// one table they cannot tell, gets no value check, so its bulk write passes once approved.
+const NEGATED_BULK_GAPS = [
+  [
+    "a negated alternative added by addOrCondition",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.addQuery('x_kg_stage', 1).addOrCondition('x_kg_owner', '!=', 'x_kg_admin');\nkgfixRecord.deleteMultiple();",
+    [],
+    "the KB rules read no condition that addOrCondition adds",
+  ],
+  [
+    "a negated condition in GlideQuery.parse",
+    "GlideQuery.parse('x_kg_item', 'x_kg_owner!=x_kg_admin').deleteMultiple();",
+    ["WRITE-UNFILTERED-BULK"],
+    "the KB rules read no query given to GlideQuery.parse",
+  ],
+  [
+    "a negated condition of GlideMultipleDelete",
+    "var kgfixBulk = new GlideMultipleDelete('x_kg_item');\nkgfixBulk.addQuery('x_kg_owner', '!=', 'x_kg_admin');\nkgfixBulk.execute();",
+    [],
+    "the KB rules read no condition of GlideMultipleUpdate or GlideMultipleDelete",
+  ],
+  [
+    "a list held in a variable",
+    "var kgfixNames = ['x_kg_admin'];\nvar kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.addQuery('x_kg_owner', 'NOT IN', kgfixNames);\nkgfixRecord.deleteMultiple();",
+    [],
+    "an array is read only where it is written as the condition's value",
+  ],
+  [
+    "a record the analyzer cannot type",
+    "function kgfixWipe(kgfixRecord) {\n  kgfixRecord.addQuery('x_kg_owner', '!=', 'x_kg_admin');\n  kgfixRecord.deleteMultiple();\n}\nkgfixWipe(new GlideRecord('x_kg_item'));",
+    [],
+    "the KB rules check the conditions of a record whose table they know",
+  ],
+  [
+    "a record on one of two tables",
+    "var kgfixRecord = new GlideRecord(A4S.params.kgfixPick ? 'x_kg_item' : 'x_kg_other');\nkgfixRecord.addQuery('x_kg_owner', '!=', 'x_kg_admin');\nkgfixRecord.deleteMultiple();",
+    [],
+    "a value is checked only on a record with one table",
+  ],
+  [
+    "a condition added through .call",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.addQuery.call(kgfixRecord, 'x_kg_owner', '!=', 'x_kg_admin');\nkgfixRecord.deleteMultiple();",
+    ["WRITE-UNFILTERED-BULK", "EXEC-DYNAMIC-MEMBER"],
+    "the KB rules read the conditions of query methods called directly; EXEC-DYNAMIC-MEMBER and WRITE-UNFILTERED-BULK block it unless allowed",
+  ],
+  [
+    "the rows' sys_ids deleted one by one after the loop",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.addQuery('x_kg_owner', '!=', 'x_kg_admin');\nkgfixRecord.query();\nvar kgfixIds = [];\nwhile (kgfixRecord.next()) kgfixIds.push(kgfixRecord.getUniqueValue());\nkgfixIds.forEach(function (kgfixId) {\n  var kgfixDrop = new GlideRecord('x_kg_item');\n  if (kgfixDrop.get(kgfixId)) kgfixDrop.deleteRecord();\n});",
+    [],
+    "a write is tied to the query by where it runs, not by where its values come from",
+  ],
+  [
+    "a negated condition added by addCondition",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixCondition = kgfixRecord.addQuery('x_kg_stage', 1);\nkgfixCondition.addCondition('x_kg_owner', '!=', 'x_kg_admin');\nkgfixRecord.deleteMultiple();",
+    [],
+    "the KB rules read no condition that addCondition adds",
+  ],
+  [
+    "a list built with join",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.addQuery('x_kg_owner', 'NOT IN', ['x_kg_admin', 'x_kg_guest'].join(','));\nkgfixRecord.deleteMultiple();",
+    [],
+    "a list is read where it is written as a string or an array, not where a call builds it",
+  ],
+  [
+    "a value passed with --file",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.addQuery('x_kg_owner', '!=', A4S.params.kgfixOwner);\nkgfixRecord.deleteMultiple();",
+    [],
+    "a value that reaches the script as a parameter (--file, A4S.params) is not seen by the value checks",
+  ],
+  [
+    "a query copied with getEncodedQuery()",
+    "var kgfixSource = new GlideRecord('x_kg_item');\nkgfixSource.addQuery('x_kg_owner', '!=', 'x_kg_admin');\nvar kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.addEncodedQuery(kgfixSource.getEncodedQuery());\nkgfixRecord.deleteMultiple();",
+    ["WRITE-UNFILTERED-BULK"],
+    "the KB rules tie a condition to the record it is added to, not to a copy of its query; WRITE-UNFILTERED-BULK blocks it unless allowed",
+  ],
+  [
+    "a value against a glide_list",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.addQuery('x_kg_watch', 'DOES NOT CONTAIN', 'kgfix_name');\nkgfixRecord.deleteMultiple();",
+    [],
+    "a glide_list holds sys_ids and, in some lists, email addresses or other text; the knowledge does not say which, so its values are not checked",
+  ],
+  [
+    "the rows' sys_ids deleted by another query",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.addQuery('x_kg_owner', '!=', 'x_kg_admin');\nkgfixRecord.query();\nvar kgfixIds = [];\nwhile (kgfixRecord.next()) kgfixIds.push(kgfixRecord.getUniqueValue());\nvar kgfixDrop = new GlideRecord('x_kg_item');\nkgfixDrop.addQuery('sys_id', 'IN', kgfixIds.join(','));\nkgfixDrop.deleteMultiple();",
+    [],
+    "a write is tied to the query by where it runs, not by where its values come from",
+  ],
+];
+
+for (const [name, script, allow, why] of NEGATED_BULK_GAPS) {
+  test(`known gap of FIX-095 (not refused): ${name}`, () => {
+    const verdict = judgeNegated(script, { over: { allow } });
+    assert.ok(!verdict.findings.some((f) => NEGATED_RULES.has(f.rule) && f.action === "block"), why);
     assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${why}: expected the gap to pass, got ${verdict.decision}`);
   });
 }

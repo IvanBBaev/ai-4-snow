@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
+import { KB_RULES } from "../../build/analyzer/rules/kb.js";
 
 const RULES = new Map(
   [
@@ -434,6 +435,27 @@ test("--write turns KB unknown table/field warnings into fixable blocks; choice 
   );
   assert.equal(r.decision, "block");
   assert.equal(decide({ findings: kb(), flags: { write: true, reason: "r", force: true } }).decision, "warn");
+});
+
+test("--write refuses a certain KB warning by rule name only: every KB rule's decision is pinned, so a new certain warning fails here until decided (FIX-095)", () => {
+  const rules = new Map(KB_RULES.map((r) => [r.id, r]));
+  const action = (rule, certain) =>
+    decidePrerun({
+      findings: [{ rule, action: "warn", resolve: "fix", line: 1, column: 1, snippet: "line 1", message: rule, ...(certain ? { certain: true } : {}) }],
+      rules,
+      flags: flagsOf({ write: true, reason: "r" }),
+      context: { protected: false },
+    }).findings.find((f) => f.rule === rule).action;
+  // [a warning, a certain warning] with --write.
+  assert.deepEqual(Object.fromEntries(KB_RULES.map(({ id }) => [id, [action(id, false), action(id, true)]])), {
+    "KB-UNKNOWN-TABLE": ["block", "block"],
+    "KB-UNKNOWN-FIELD": ["block", "block"],
+    "KB-FIELD-ON-CHILD": ["block", "block"],
+    "KB-CHOICE-VALUE": ["warn", "block"],
+    "KB-REFERENCE-LITERAL": ["warn", "block"],
+    "KB-ENCODED-QUERY": ["warn", "warn"],
+    "KB-STALE": ["warn", "warn"],
+  });
 });
 
 // --- Suppressions -----------------------------------------------------------------------

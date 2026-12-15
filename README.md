@@ -619,6 +619,25 @@ stop the run; they come back in `analysis`.
   is no field name: its `KB-UNKNOWN-FIELD` comes with or without knowledge (with knowledge it
   names the field whose label it is) and is certain: a warning on a read, refused with `--write`
   on every profile, and neither stale knowledge, a suppression comment nor `--force` lowers it.
+  A negated condition (`!=`, `NOT IN`, `NOT LIKE`, `DOES NOT CONTAIN`, in `addQuery`, GlideQuery's
+  `where` or an encoded query, its list in a string or an array) whose value the knowledge proves
+  the field cannot hold (no sys_id, or text no sys_id contains, against a reference, a record's
+  own sys_id or a `document_id`; a choice's label, or text a whole-number field cannot hold,
+  against a choice field) excludes nothing, so a bulk write of its query reaches every row the
+  other conditions select. On such a query (`deleteMultiple()`, `updateMultiple()`, GlideQuery's,
+  or `update()`, `deleteRecord()` or `mustUpdate()` that may run more than once on its record, or
+  in any loop around a step of its record, around a call of a function that steps it, or in a
+  function its stream calls per row, also through the script's functions; a write whose record
+  the analyzer cannot tell, or one beside a step or callback it cannot place, counts) its
+  `KB-REFERENCE-LITERAL` or `KB-CHOICE-VALUE` is certain in the same way (FIX-095). A member of a
+  record taken under a key the analyzer cannot read (`gr[name]`) counts as a write only in a script
+  with a write it cannot rule out, so a read keeps its verdict. A value the knowledge does not
+  prove void (a child table's or an inactive choice, a value in other letter case or, for a number,
+  in another spelling, text that is no number where 0 is stored, text that may match through `%`
+  or `_`, a table's name against a reference to `sys_db_object`, the global scope's `global`) stays
+  a warning that says when it excludes no row; a `glide_list` gets no value check. On a read or a
+  single-row write (also in an Optional's `ifPresent` or `map`) it stays a warning, and `NOT LIKE`,
+  `DOES NOT CONTAIN`, a record's own sys_id and a `document_id` get none.
   While the knowledge is stale the others are only information (`KB-STALE`), except on a
   protected instance.
   The tables and fields of `KB-UNKNOWN-TABLE`, `KB-UNKNOWN-FIELD` and `KB-FIELD-ON-CHILD` may be

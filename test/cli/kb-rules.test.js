@@ -395,6 +395,53 @@ test("a --write loop over a field written as its label is refused and sends noth
   assert.equal(runtime.writes.filter((w) => w.op === "update").length, 3);
 });
 
+// FIX-095 (FIX-012's negated-literal-bulk-write draft): a reference compares sys_ids, so a filter
+// that negates a name or display value excludes nothing, and its bulk write reaches every row the
+// other conditions select.
+test("a --write bulk delete or update whose filter negates a name on a reference exits 3 and sends nothing, --force too; with the sys_id it runs", async () => {
+  const { createRuntime, scriptsPageAnswer } = await import("../../eval/fake-glide/index.mjs");
+  const notAssignedTo = (value, bulk) => `var gr = new GlideRecord('incident');\ngr.addQuery('assigned_to', '!=', '${value}');\n${bulk}\n`;
+  const DELETE = "gr.deleteMultiple();";
+  const UPDATE = "gr.setValue('priority', 1);\ngr.updateMultiple();";
+  // The control: like the platform, the fake instance compares the sys_id, so the delete spares no incident.
+  const control = createRuntime();
+  control.run(notAssignedTo("admin", DELETE));
+  assert.deepEqual(control.rows("incident"), []);
+
+  const runtime = createRuntime();
+  const rows = runtime.rows("incident").length;
+  const fetchImpl = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime))).fetchImpl;
+  const { env } = setup({ extracted: FAKE_KB });
+  const write = ["run", "-", "-i", "dev", "--write", "--reason", "clean up the incidents of other assignees"];
+  for (const bulk of [DELETE, UPDATE]) {
+    for (const extra of [[], ["--force"]]) {
+      const { exit, json } = await runCli([...write, ...extra], { env, stdin: notAssignedTo("admin", bulk), fetchImpl, now: () => TAKEN + DAY, approve: true });
+      const f = kbFinding(json);
+      assert.deepEqual(
+        [exit, json.failure, json.ran, f.rule, f.action, json.analysis.forced],
+        [3, "blocked", "no", "KB-REFERENCE-LITERAL", "block", undefined],
+        `${bulk} ${extra}`,
+      );
+      assert.match(f.message, /'admin' is not one, so the condition excludes nothing: .* reaches every row the other conditions select\.$/);
+    }
+  }
+  const checked = await runCli(["check", "-", "-i", "dev", "--write", "--reason", "r"], { env, stdin: notAssignedTo("admin", DELETE), now: () => TAKEN + DAY });
+  assert.deepEqual([checked.exit, checked.json.decision, kbFinding(checked.json).action], [3, "block", "block"]);
+  assert.deepEqual(runtime.runs, [], "nothing was sent");
+  assert.equal(runtime.rows("incident").length, rows);
+  // The same filter with the sys_id runs, and spares that user's incidents.
+  const beth = runtime.rows("sys_user").find((u) => u.user_name === "beth.anglin").sys_id;
+  const hers = runtime.rows("incident").filter((row) => row.assigned_to === beth).length;
+  assert.ok(hers > 0 && hers < rows);
+  const { exit, json } = await runCli(write, { env, stdin: notAssignedTo(beth, DELETE), fetchImpl, now: () => TAKEN + DAY, approve: true });
+  assert.equal(exit, 0, JSON.stringify(json.error ?? json.analysis));
+  assert.deepEqual(json.analysis?.findings ?? [], [], "no finding");
+  assert.deepEqual(
+    runtime.rows("incident").map((row) => row.assigned_to),
+    Array(hers).fill(beth),
+  );
+});
+
 test("a name no table the record may be on has is checked on every one; a variable reused for another table is not flagged", async () => {
   const { createRuntime, loadSeed, scriptsPageAnswer } = await import("../../eval/fake-glide/index.mjs");
   // The instance has incident.u_xx (added after the build), sys_user has no such field, and the knowledge lists neither.

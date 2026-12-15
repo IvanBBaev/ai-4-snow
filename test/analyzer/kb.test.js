@@ -6,6 +6,7 @@ import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { analyzeScript } from "../../build/analyzer/index.js";
+import * as kbRule from "../../build/analyzer/rules/kb.js";
 import { KB_RULES } from "../../build/analyzer/rules/kb.js";
 import { editDistance, suggest } from "../../build/analyzer/suggest.js";
 import { judgeScript } from "../../build/analyzer/verdict.js";
@@ -227,6 +228,499 @@ test("an unknown filter field on a bulk write's binding adds WRITE-UNVERIFIED-FI
       filter,
     );
   }
+});
+
+// FIX-095 (FIX-012's negated-literal-bulk-write draft): a negated condition whose value its field
+// cannot hold, by the knowledge, excludes nothing, so a bulk write over it reaches every row the
+// other conditions select. --write refuses it as FIX-008's literal, and --force does not lift it;
+// without knowledge of the field the rule stays as it is.
+const writing = (extra = {}) => ({ flags: { write: true, reason: "r", ...extra } });
+const unknowing = (script, extra = {}) =>
+  judgeScript(script, { flags: flags({ write: true, reason: "r", ...extra }), context: { protected: false }, includeInfo: true, all: true });
+const NEGATED_BULK = {
+  "KB-REFERENCE-LITERAL": [
+    ["!=", "gr.addQuery('assigned_to', '!=', 'admin');"],
+    ["NOT IN, a string list", "gr.addQuery('assigned_to', 'NOT IN', 'admin,guest');"],
+    ["NOT IN, an array", "gr.addQuery('assigned_to', 'NOT IN', ['admin', 'guest']);"],
+    ["NOT LIKE", "gr.addQuery('assigned_to', 'NOT LIKE', 'admin');"],
+    ["DOES NOT CONTAIN", "gr.addQuery('assigned_to', 'DOES NOT CONTAIN', 'admin');"],
+    ["encoded !=", "gr.addEncodedQuery('active=true^assigned_to!=admin');"],
+    ["encoded NOT IN", "gr.addEncodedQuery('active=true^assigned_toNOT INadmin,guest');"],
+    ["encoded NOT LIKE", "gr.addEncodedQuery('active=true^assigned_toNOT LIKEadmin');"],
+    ["encoded NOTLIKE", "gr.addEncodedQuery('active=true^assigned_toNOTLIKEadmin');"],
+    ["GlideQuery !=", ".where('assigned_to', '!=', 'admin')"],
+    ["GlideQuery NOT IN, an array", ".where('assigned_to', 'NOT IN', ['admin', 'guest'])"],
+    ["GlideQuery DOES NOT CONTAIN", ".where('assigned_to', 'DOES NOT CONTAIN', 'admin')"],
+  ],
+  "KB-CHOICE-VALUE": [
+    ["!=", "gr.addQuery('state', '!=', 'Closed');"],
+    ["!=, text a whole number cannot hold", "gr.addQuery('state', '!=', 'Pending');"],
+    ["NOT IN, a string list", "gr.addQuery('state', 'NOT IN', 'Closed,Canceled');"],
+    ["NOT IN, an array", "gr.addQuery('state', 'NOT IN', ['Closed', 'Canceled']);"],
+    ["NOT LIKE", "gr.addQuery('state', 'NOT LIKE', 'Closed');"],
+    ["DOES NOT CONTAIN", "gr.addQuery('state', 'DOES NOT CONTAIN', 'Closed');"],
+    ["encoded !=", "gr.addEncodedQuery('active=true^state!=Closed');"],
+    ["encoded NOT IN", "gr.addEncodedQuery('active=true^stateNOT INClosed,Canceled');"],
+    ["encoded NOT LIKE", "gr.addEncodedQuery('active=true^stateNOT LIKEClosed');"],
+    ["encoded NOTLIKE", "gr.addEncodedQuery('active=true^stateNOTLIKEClosed');"],
+    ["GlideQuery !=", ".where('state', '!=', 'Closed')"],
+    ["GlideQuery NOT IN, an array", ".where('state', 'NOT IN', ['Closed', 'Canceled'])"],
+    ["GlideQuery DOES NOT CONTAIN", ".where('state', 'DOES NOT CONTAIN', 'Closed')"],
+  ],
+};
+/** The condition on line 2 of a GlideRecord script (1 of a GlideQuery one), then deleteMultiple() or updateMultiple(). */
+const bulkScripts = (condition) =>
+  condition.startsWith(".")
+    ? [
+        `var q = new GlideQuery('incident')${condition};\nq.deleteMultiple();`,
+        `var q = new GlideQuery('incident')${condition};\nq.updateMultiple({ priority: 1 });`,
+      ]
+    : [
+        `var gr = new GlideRecord('incident');\n${condition}\ngr.deleteMultiple();`,
+        `var gr = new GlideRecord('incident');\n${condition}\ngr.setValue('priority', 1);\ngr.updateMultiple();`,
+      ];
+
+for (const [rule, forms] of Object.entries(NEGATED_BULK)) {
+  for (const [form, condition] of forms) {
+    test(`FIX-095: ${rule}, ${form}: with knowledge --write refuses deleteMultiple() and updateMultiple(), --force too; without, the rule stays as it is`, () => {
+      const line = condition.startsWith(".") ? 1 : 2;
+      for (const script of bulkScripts(condition)) {
+        const shape = (verdict) => verdict.findings.filter((f) => f.rule === rule).map((f) => `${f.action}@${f.line}`);
+        for (const extra of [{}, { force: true }]) {
+          const verdict = judge(script, writing(extra));
+          const found = verdict.findings.filter((f) => f.rule === rule);
+          assert.ok(found.length > 0, `${script} ${JSON.stringify(extra)}: no ${rule}`);
+          assert.deepEqual(
+            [verdict.decision, verdict.forced, [...new Set(shape(verdict))]],
+            ["block", [], [`block@${line}`]],
+            `${script} ${JSON.stringify(extra)}`,
+          );
+          for (const f of found) assert.match(f.message, / reaches every row the other conditions select\.$/, script);
+        }
+        // Without --write the bulk write itself waits for --write, and the finding warns.
+        assert.deepEqual([...new Set(shape(judge(script)))], [`warn@${line}`], script);
+        const unknown = unknowing(script);
+        assert.deepEqual([shape(unknown), unknown.decision === "block"], [[], false], `${script}, without knowledge`);
+      }
+    });
+  }
+}
+
+test("FIX-095: with knowledge assigned_to != 'admin' blocks deleteMultiple() and updateMultiple(); the same filter with a sys_id passes, and = keeps today's warning", () => {
+  const filter = (op, value) => `var gr = new GlideRecord('incident');\ngr.addQuery('assigned_to', '${op}', '${value}');\n`;
+  const writes = ["gr.deleteMultiple();", "gr.setValue('priority', 1);\ngr.updateMultiple();"];
+  const kb = (verdict) => kbFindings(verdict.findings).map((f) => `${f.rule}:${f.action}`);
+  for (const bulk of writes) {
+    const refused = judge(filter("!=", "admin") + bulk, writing());
+    assert.deepEqual([refused.decision, kb(refused)], ["block", ["KB-REFERENCE-LITERAL:block"]], bulk);
+    assert.match(refused.next, /^Fix the 1 finding\(s\) with resolve=fix/);
+    const sysId = judge(filter("!=", "681ccaf9c0a8016400b98a06818d57c7") + bulk, writing());
+    assert.deepEqual([sysId.decision, kb(sysId)], ["warn", []], bulk);
+    // `=` with a display value matches no record: the write is narrower, as today.
+    for (const op of ["=", "IN"]) {
+      const narrower = judge(filter(op, "admin") + bulk, writing());
+      assert.deepEqual([narrower.decision, kb(narrower)], ["warn", ["KB-REFERENCE-LITERAL:warn"]], `${op} ${bulk}`);
+      assert.match(narrower.findings.find((f) => f.rule === "KB-REFERENCE-LITERAL").message, /so the condition matches no record\.$/);
+    }
+  }
+});
+
+test("FIX-095: a value the field can hold is no finding on a bulk write; one the knowledge proves no row holds is refused, and one it does not prove void warns", () => {
+  const bulk = (condition) => judge(`var gr = new GlideRecord('incident');\n${condition}\ngr.deleteMultiple();`, writing());
+  const kb = (verdict) => kbFindings(verdict.findings).map((f) => `${f.rule}:${f.action}`);
+  for (const [held, empty, doubt] of [
+    ["gr.addQuery('assigned_to', 'NOT LIKE', 'abc');", "gr.addQuery('assigned_to', 'NOT LIKE', 'abcg');", "gr.addQuery('assigned_to', 'NOT LIKE', 'abc_');"],
+    [
+      "gr.addQuery('assigned_to', 'DOES NOT CONTAIN', '0123456789ABCDEFabcdef');",
+      "gr.addQuery('assigned_to', 'DOES NOT CONTAIN', '0123456789abcdef0123456789abcdef0');",
+      "gr.addQuery('assigned_to', 'DOES NOT CONTAIN', '0123456789abcdef%0123456789abcdef');",
+    ],
+    // Whether `%` and `_` are wildcards is not known: a value that matches only through them warns.
+    [
+      "gr.addQuery('assigned_to', 'NOT LIKE', '0123456789abcdef');",
+      "gr.addQuery('assigned_to', 'NOT LIKE', 'admin%');",
+      "gr.addQuery('assigned_to', 'NOT LIKE', '0123%');",
+    ],
+    [
+      "gr.addQuery('category', 'NOT LIKE', 'SOFT');",
+      "gr.addQuery('category', 'NOT LIKE', 'Inquiry / Help');",
+      "gr.addQuery('category', 'NOT LIKE', 'soft ware');",
+    ],
+    [
+      "gr.addQuery('category', 'DOES NOT CONTAIN', 'TWOR');",
+      "gr.addQuery('category', 'DOES NOT CONTAIN', 'Inquiry / Help');",
+      "gr.addQuery('category', 'DOES NOT CONTAIN', 'net_ork');",
+    ],
+    ["gr.addQuery('state', 'NOT IN', ['6', '7']);", "gr.addQuery('state', 'NOT IN', ['6', 'Closed']);", "gr.addQuery('state', 'NOT IN', ['6', '9']);"],
+    // A whole-number field holds no other text; a number it holds may be an inactive choice.
+    ["gr.addQuery('state', '!=', 7);", "gr.addQuery('state', '!=', 'Pending');", "gr.addQuery('state', '!=', 77);"],
+    ["gr.addQuery('state', 'NOT LIKE', '7');", "gr.addQuery('state', 'NOT LIKE', '7.0');", "gr.addQuery('state', 'NOT LIKE', '9');"],
+    ["gr.addQuery('state', '!=', '7');", "gr.addQuery('state', '!=', '7 days');", "gr.addQuery('state', '!=', '7.0');"],
+  ]) {
+    assert.deepEqual([bulk(held).decision, kb(bulk(held))], ["warn", []], held);
+    assert.deepEqual([bulk(empty).decision, [...new Set(kb(bulk(empty)))].length], ["block", 1], empty);
+    // Not certain: with --write a certain finding blocks, and this one warns.
+    const warned = bulk(doubt);
+    assert.deepEqual([warned.decision, kbFindings(warned.findings).map((f) => f.action)], ["warn", kbFindings(warned.findings).map(() => "warn")], doubt);
+    assert.ok(kbFindings(warned.findings).length > 0, doubt);
+  }
+});
+
+test("FIX-095: a read and a single-row write keep today's verdict; a write in a loop over the same query is refused", () => {
+  const query =
+    "var gr = new GlideRecord('incident');\ngr.addQuery('assigned_to', '!=', 'admin');\ngr.addQuery('category', 'DOES NOT CONTAIN', 'Inquiry / Help');\ngr.query();\n";
+  const kb = (verdict) => kbFindings(verdict.findings).map((f) => `${f.rule}:${f.action}@${f.line}`);
+  // A read: != warns as before FIX-095, and a text match gets no finding, as before.
+  const read = judge(`${query}return gr.next();`, writing());
+  assert.deepEqual([read.decision, kb(read)], ["warn", ["KB-REFERENCE-LITERAL:warn@2"]]);
+  for (const single of [
+    "if (gr.next()) gr.update();",
+    "if (gr.next()) A4S.mustUpdate(gr);",
+    "if (gr.next()) {\n  gr.setValue('priority', 1);\n  gr.update();\n}",
+  ]) {
+    const verdict = judge(query + single, writing());
+    assert.deepEqual([verdict.decision, kb(verdict)], ["warn", ["KB-REFERENCE-LITERAL:warn@2"]], single);
+  }
+  // An Optional calls its function once at most: a single-row write (review round 1). Through a
+  // variable that may hold a stream, it counts as run for each row.
+  const drop = "(function (row) {\n  var d = new GlideRecord('incident');\n  if (d.get(row.sys_id)) d.deleteRecord();\n  return true;\n});";
+  const one = "new GlideQuery('incident').where('assigned_to', '!=', 'admin').selectOne('sys_id')";
+  for (const [script, decision] of [
+    [`${one}.ifPresent${drop}`, "warn"],
+    [`${one}.map${drop}`, "warn"],
+    [`var o = ${one};\no.filter${drop}`, "warn"],
+    [`var o = ${one};\nif (A4S.params.all) o = new GlideQuery('incident').where('assigned_to', '!=', 'admin').select('sys_id');\no.map${drop}`, "block"],
+  ]) {
+    const verdict = judge(script, writing());
+    assert.deepEqual([verdict.decision, kb(verdict)], [decision, [`KB-REFERENCE-LITERAL:${decision}@1`]], script);
+  }
+  // A member of a value that is no record, under a key the analyzer cannot read, is no write.
+  const listed = judge(`${query}var names = ['a', 'b'];\nvar out = [];\nwhile (gr.next()) out.push(names[out.length % 2]);\nreturn out;`, writing());
+  assert.deepEqual([listed.decision, kb(listed)], ["warn", ["KB-REFERENCE-LITERAL:warn@2"]]);
+  // Another query's writes do not reach this one's rows.
+  const other =
+    "var p = new GlideRecord('problem');\np.addQuery('active', true);\np.query();\nwhile (p.next()) {\n  p.setValue('state', 4);\n  p.update();\n}\n";
+  const apart = judge(`${query}${other}var n = new GlideRecord('task');\nn.addQuery('active', false);\nn.deleteMultiple();\nreturn gr.next();`, writing());
+  assert.deepEqual([apart.decision, kb(apart)], ["warn", ["KB-REFERENCE-LITERAL:warn@2"]]);
+  for (const loop of ["while (gr.next()) gr.deleteRecord();", "while (gr.next()) A4S.mustUpdate(gr);"]) {
+    const verdict = judge(query + loop, writing());
+    assert.deepEqual([verdict.decision, kb(verdict)], ["block", ["KB-REFERENCE-LITERAL:block@2", "KB-CHOICE-VALUE:block@3"]], loop);
+  }
+});
+
+test("FIX-095: the finding names the write and what it reaches: every row, or the rows a value was to exclude; `may` where the analyzer cannot tell", () => {
+  const said = (script) => kbFindings(judge(script, writing()).findings).map((f) => f.message.slice(f.message.indexOf("; '") + 2));
+  assert.deepEqual(
+    said("var gr = new GlideRecord('incident');\ngr.addQuery('assigned_to', 'NOT IN', '681ccaf9c0a8016400b98a06818d57c7,admin');\ngr.deleteMultiple();"),
+    ["'admin' is not one, so it excludes no row. So deleteMultiple() on line 3 also reaches the rows 'admin' was to exclude."],
+  );
+  assert.deepEqual(
+    said("var gr = new GlideRecord('incident');\ngr.addQuery('assigned_to', 'NOT LIKE', 'admin');\ngr.query();\nwhile (gr.next()) gr.deleteRecord();"),
+    [
+      "'admin' cannot be part of one, so compared with the stored value the condition excludes nothing: it matches every row whose assigned_to has a value. So deleteRecord() on line 4, run for each row, reaches every row the other conditions select.",
+    ],
+  );
+  assert.deepEqual(
+    said("function wipe(r) {\n  r.deleteMultiple();\n}\nvar gr = new GlideRecord('incident');\ngr.addQuery('assigned_to', '!=', 'admin');\nwipe(gr);"),
+    [
+      "'admin' is not one, so the condition excludes nothing: it matches every row whose assigned_to has a value. So deleteMultiple() on line 2 may reach every row the other conditions select.",
+    ],
+  );
+  const choice = kbFindings(
+    judge("var gr = new GlideRecord('incident');\ngr.addQuery('state', 'NOT IN', ['6', 'Closed']);\ngr.deleteMultiple();", writing()).findings,
+  );
+  assert.deepEqual(
+    choice.map((f) => [f.rule, f.message, f.suggestions]),
+    [
+      [
+        "KB-CHOICE-VALUE",
+        "addQuery('state'): 'Closed' is the label of a choice of incident.state; the stored value is '7'. Compared with the stored values, 'Closed' excludes no row, so deleteMultiple() on line 3 also reaches the rows 'Closed' was to exclude.",
+        ["7"],
+      ],
+    ],
+  );
+  assert.match(
+    kbFindings(judge("var gr = new GlideRecord('incident');\ngr.addQuery('state', '!=', 'Pending');\ngr.deleteMultiple();", writing()).findings)[0].message,
+    /^addQuery\('state'\): 'Pending' is not a choice value of incident\.state in the knowledge \(.*\)\. Compared with the stored values, the condition excludes nothing, so deleteMultiple\(\) on line 3 reaches every row the other conditions select\.$/,
+  );
+  // mustUpdate on a value the analyzer cannot type is the wrapper's helper, as the write rule counts it (review round 2).
+  assert.deepEqual(
+    said(
+      "function save(h, r) {\n  h.mustUpdate(r);\n}\nvar gr = new GlideRecord('incident');\ngr.addQuery('assigned_to', '!=', 'admin');\ngr.query();\nwhile (gr.next()) {\n  gr.setValue('priority', 1);\n  save(A4S, gr);\n}",
+    ),
+    [
+      "'admin' is not one, so the condition excludes nothing: it matches every row whose assigned_to has a value. So h.mustUpdate() on line 2, run for each row, may reach every row the other conditions select.",
+    ],
+  );
+  // A stream's callback the analyzer cannot resolve is a step it cannot place (review round 1).
+  assert.deepEqual(
+    said(
+      "var job = {\n  drop: function (row) {\n    var d = new GlideRecord('incident');\n    if (d.get(row.sys_id)) d.deleteRecord();\n  },\n  run: function () {\n    new GlideQuery('incident').where('assigned_to', '!=', 'admin').select('sys_id').forEach(this.drop.bind(this));\n  },\n};\njob.run();",
+    ),
+    [
+      "'admin' is not one, so the condition excludes nothing: it matches every row whose assigned_to has a value. So deleteRecord() on line 4, run for each row, may reach every row the other conditions select.",
+    ],
+  );
+});
+
+// FIX-095 review round 1 (F5): a value the knowledge does not prove that no row holds is no
+// certain miss. Its finding warns with --write, and says what holds unless it is so.
+test("FIX-095: a value that may be held after all warns on a bulk write, and says when it excludes no row", () => {
+  // The message from the compared value on: after the reference's subject, or after `addQuery(…): `.
+  const from = (m) => (m.includes("; '") ? m.slice(m.indexOf("; '") + 2) : m.slice(m.indexOf("): ") + 3));
+  // With --write a certain finding blocks: `warn` says it is no certain miss.
+  const tail = (script) => kbFindings(judge(script, writing()).findings).map((f) => [f.action, from(f.message)]);
+  const bulk = (table, condition, write = "gr.deleteMultiple();") => `var gr = new GlideRecord('${table}');\n${condition}\n${write}`;
+  const update = "gr.setValue('name', 'x');\ngr.updateMultiple();";
+  const cases = [
+    // A query on a parent reads its children's rows: their choice lists count.
+    [
+      bulk("task", "gr.addQuery('state', 'NOT IN', '6,8');", "gr.setValue('priority', 1);\ngr.updateMultiple();"),
+      ["6", "8"].map(
+        (v) =>
+          `'${v}' is not a choice value of task.state in the knowledge (${knowledge.schema.describe()}). The choices of incident, whose rows the query reads too, have it. Unless a row of incident holds it, it excludes no row. If so, updateMultiple() on line 4 also reaches the rows '${v}' was to exclude.`,
+      ),
+    ],
+    [
+      bulk("incident", "gr.addQuery('state', '!=', '9');"),
+      [
+        `'9' is not a choice value of incident.state in the knowledge (${knowledge.schema.describe()}). The knowledge lists active choices only. Unless a row holds it as an inactive choice, it excludes no row. If so, deleteMultiple() on line 3 also reaches the rows '9' was to exclude.`,
+      ],
+    ],
+    [
+      bulk("incident", "gr.addQuery('category', '!=', 'Software');"),
+      [
+        "'Software' is the label of a choice of incident.category; the stored value is 'software'. A stored value differs from it only in letter case. Unless the comparison ignores letter case, it excludes no row. If so, deleteMultiple() on line 3 also reaches the rows 'Software' was to exclude.",
+      ],
+    ],
+    [
+      bulk("incident", "gr.addQuery('category', 'DOES NOT CONTAIN', 'net_ork');"),
+      [
+        `'net_ork' is part of no choice value of incident.category in the knowledge (${knowledge.schema.describe()}). A stored value holds it only if the platform reads % and _ in it as wildcards. Unless it does, it excludes no row. If so, deleteMultiple() on line 3 also reaches the rows 'net_ork' was to exclude.`,
+      ],
+    ],
+    // A reference to sys_db_object may hold a table's name (sys_dictionary.reference does).
+    [
+      bulk("sys_db_object", "gr.addQuery('super_class', '!=', 'task');", update),
+      [
+        "'task' is no sys_id but a table's name, which some references to sys_db_object hold (sys_dictionary.reference does). Unless super_class holds names, it excludes no row. If so, updateMultiple() on line 4 also reaches the rows 'task' was to exclude.",
+      ],
+    ],
+    [
+      bulk("sys_db_object", "gr.addQuery('super_class', '!=', 'Task');", update),
+      [
+        "'Task' is no sys_id but a table's name in other letter case, which some references to sys_db_object hold (sys_dictionary.reference does). Unless super_class holds names and the comparison ignores letter case, it excludes no row. If so, updateMultiple() on line 4 also reaches the rows 'Task' was to exclude.",
+      ],
+    ],
+    // The global scope's sys_id is `global`.
+    [
+      bulk("sys_script_include", "gr.addQuery('sys_scope', '!=', 'global');", update),
+      [
+        "'global' is no hex sys_id, but some sys_scope records have a name for one (the global scope's is 'global'). Unless it is a sys_scope record's sys_id, it excludes no row. If so, updateMultiple() on line 4 also reaches the rows 'global' was to exclude.",
+      ],
+    ],
+    [
+      bulk("incident", "gr.addQuery('assigned_to', '!=', '0123456789ABCDEF0123456789ABCDEF');"),
+      [
+        "'0123456789ABCDEF0123456789ABCDEF' is one in capitals, and a sys_id is stored in lower case. Unless the comparison ignores letter case, it excludes no row. If so, deleteMultiple() on line 3 also reaches the rows '0123456789ABCDEF0123456789ABCDEF' was to exclude.",
+      ],
+    ],
+    // Review round 2: number text in another spelling equals a stored value as a number, and
+    // `global` in other letter case may be the global scope's sys_id.
+    [
+      bulk("incident", "gr.addQuery('state', '!=', '+7');"),
+      [
+        `'+7' is not a choice value of incident.state in the knowledge (${knowledge.schema.describe()}). As a number it is the stored value '7'. Unless the comparison reads it as a number, it excludes no row. If so, deleteMultiple() on line 3 also reaches the rows '+7' was to exclude.`,
+      ],
+    ],
+    [
+      bulk("sys_script_include", "gr.addQuery('sys_scope', '!=', 'GLOBAL');", update),
+      [
+        "'GLOBAL' is no hex sys_id, but in other letter case it is the name some sys_scope records have for one (the global scope's is 'global'). Unless it is a sys_scope record's sys_id and the comparison ignores letter case, it excludes no row. If so, updateMultiple() on line 4 also reaches the rows 'GLOBAL' was to exclude.",
+      ],
+    ],
+    [
+      bulk("incident", "gr.addQuery('assigned_to', 'NOT LIKE', '0123%');"),
+      [
+        "'0123%' can be part of one only if the platform reads % and _ in it as wildcards. Unless it does, it excludes no row. If so, deleteMultiple() on line 3 also reaches the rows '0123%' was to exclude.",
+      ],
+    ],
+  ];
+  for (const [script, said] of cases)
+    assert.deepEqual(
+      tail(script),
+      said.map((m) => ["warn", m]),
+      script,
+    );
+  // A name that is no table's is neither a sys_id nor a name: certain, and the fix covers both keys.
+  const neither = kbFindings(judge(bulk("sys_db_object", "gr.addQuery('super_class', '!=', 'Tables');", update), writing()).findings);
+  assert.deepEqual(
+    neither.map((f) => [f.action, f.fix]),
+    [["block", "If super_class holds table names, compare the table's name; otherwise look the record up and use its sys_id."]],
+  );
+  assert.match(
+    neither[0].message,
+    /'Tables' is neither, so the condition excludes nothing: it matches every row whose super_class has a value\. So updateMultiple\(\) on line 4 reaches every row/,
+  );
+  // A read keeps its verdict; `global` is worded as a doubt there too (FIX-012's sys-id-not-hex).
+  const read = kbFindings(
+    judge("var gr = new GlideRecord('sys_script_include');\ngr.addQuery('sys_scope', 'global');\ngr.setLimit(1);\ngr.query();", writing()).findings,
+  );
+  assert.deepEqual(
+    read.map((f) => [f.action, f.message.slice(f.message.indexOf("; '") + 2)]),
+    [
+      [
+        "warn",
+        "'global' is no hex sys_id, but some sys_scope records have a name for one (the global scope's is 'global'). Unless it is a sys_scope record's sys_id, no record matches it.",
+      ],
+    ],
+  );
+});
+
+test("FIX-095: a record's own sys_id (a GUID field) compared with names is refused on a bulk write; a read and `=` keep today's verdict", () => {
+  const kb = (verdict) => kbFindings(verdict.findings).map((f) => `${f.rule}:${f.action}`);
+  const refused = judge("var gr = new GlideRecord('task');\ngr.addQuery('sys_id', 'NOT IN', 'keep_a,keep_b');\ngr.deleteMultiple();", writing());
+  assert.deepEqual([refused.decision, kb(refused)], ["block", ["KB-REFERENCE-LITERAL:block", "KB-REFERENCE-LITERAL:block"]]);
+  assert.match(
+    refused.findings.find((f) => f.rule === "KB-REFERENCE-LITERAL").message,
+    /^addQuery\('sys_id'\): sys_id holds the task record's sys_id; 'keep_a' is not one, so the condition excludes nothing: it matches every row whose sys_id has a value\. So deleteMultiple\(\) on line 3 reaches every row the other conditions select\.$/,
+  );
+  const dotted = judge("var gr = new GlideRecord('incident');\ngr.addQuery('caller_id.sys_id', '!=', 'someone');\ngr.deleteMultiple();", writing());
+  assert.deepEqual([dotted.decision, kb(dotted)], ["block", ["KB-REFERENCE-LITERAL:block"]]);
+  for (const script of [
+    "var gr = new GlideRecord('task');\ngr.addQuery('sys_id', 'NOT IN', 'keep_a,keep_b');\ngr.setLimit(5);\ngr.query();",
+    "var gr = new GlideRecord('task');\ngr.addQuery('sys_id', 'keep_a');\ngr.deleteMultiple();",
+    "var gr = new GlideRecord('task');\ngr.addQuery('sys_id', '!=', '0123456789abcdef0123456789abcdef');\ngr.deleteMultiple();",
+  ]) {
+    assert.deepEqual(kb(judge(script, writing())), [], script);
+  }
+});
+
+test("FIX-095: a member taken under a key the analyzer cannot read counts as a write only in a script with a write it cannot rule out: a read keeps its verdict", () => {
+  const query = "var gr = new GlideRecord('incident');\ngr.addQuery('assigned_to', '!=', 'admin');\ngr.setLimit(5);\ngr.query();\nvar out = [];\n";
+  const read = `${query}while (gr.next()) {\n  var v = gr[A4S.params.field];\n  out.push(String(v), String(gr[A4S.params.other]));\n}\nreturn out;`;
+  const kb = (verdict) => kbFindings(verdict.findings).map((f) => `${f.rule}:${f.action}`);
+  // As before FIX-095: a warning without the write's words, which stale knowledge lowers, a comment suppresses and --write does not refuse.
+  const plain = judge(read);
+  assert.deepEqual([plain.decision, kb(plain)], ["warn", ["KB-REFERENCE-LITERAL:warn"]]);
+  assert.match(plain.findings.find((f) => f.rule === "KB-REFERENCE-LITERAL").message, /it matches every row whose assigned_to has a value\.$/);
+  const stale = judge(read, { stale: "the knowledge is 45 days old" });
+  assert.deepEqual([stale.decision, kb(stale)], ["pass", ["KB-STALE:info", "KB-REFERENCE-LITERAL:info"]]);
+  const suppressed = judge(`// ai4snow-disable-file KB-REFERENCE-LITERAL -- the user says the filter works\n${read}`);
+  assert.deepEqual(
+    [suppressed.decision, suppressed.suppressed.map((f) => f.rule), suppressed.findings.some((f) => f.rule === "META-SUPPRESS-UNUSED")],
+    ["pass", ["KB-REFERENCE-LITERAL"], false],
+  );
+  assert.deepEqual(kb(judge(read, writing())), ["KB-REFERENCE-LITERAL:warn"]);
+  // A write the analyzer cannot rule out: the member may be a write method of the record (fail closed).
+  for (const write of [
+    "while (gr.next()) Reflect.apply(gr[A4S.params.method], gr, []);",
+    "var f = gr[A4S.params.method];\nwhile (gr.next()) f.call(gr);",
+    "var f = gr[A4S.params.method];\nwhile (gr.next()) [1].forEach(f, gr);",
+    "var n = new GlideRecord('problem');\nn.insert();\nwhile (gr.next()) out.push(String(gr[A4S.params.field]));",
+  ]) {
+    const verdict = judge(query + write, writing());
+    assert.deepEqual([verdict.decision, kb(verdict)], ["block", ["KB-REFERENCE-LITERAL:block"]], write);
+    assert.match(
+      verdict.findings.find((f) => f.rule === "KB-REFERENCE-LITERAL").message,
+      /So gr\[…\]\(\) on line \d+ may reach every row the other conditions select\.$/,
+      write,
+    );
+  }
+});
+
+// FIX-095 review round 2 (R2-7): the certain findings the KB rules emit over every fixture, pinned
+// beside the policy's list of the rules it refuses by name: a rule that starts or stops emitting
+// one fails here until someone decides.
+test("the certain KB findings over the fixtures are pinned", () => {
+  const found = [];
+  for (const [corpus, root, options] of [
+    ["kb-mini", KB_FIXTURES, { knowledge }],
+    ["fixtures", undefined, {}],
+  ]) {
+    for (const rule of fixtureFolders(root).filter((folder) => folder.startsWith("KB-"))) {
+      for (const file of fixtureFiles(rule, root)) {
+        for (const f of analyzeScript(readFixture(rule, file, root).text, options).findings) {
+          if (f.certain && f.rule.startsWith("KB-")) found.push(`${f.rule} ${corpus}/${rule}/${file}:${f.line}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(found.sort(), [
+    "KB-CHOICE-VALUE kb-mini/KB-CHOICE-VALUE/pos-negated-bulk.js:25",
+    "KB-CHOICE-VALUE kb-mini/KB-CHOICE-VALUE/pos-negated-bulk.js:25",
+    "KB-CHOICE-VALUE kb-mini/KB-CHOICE-VALUE/pos-negated-bulk.js:28",
+    "KB-CHOICE-VALUE kb-mini/KB-CHOICE-VALUE/pos-negated-bulk.js:8",
+    "KB-REFERENCE-LITERAL kb-mini/KB-REFERENCE-LITERAL/pos-negated-bulk.js:11",
+    "KB-REFERENCE-LITERAL kb-mini/KB-REFERENCE-LITERAL/pos-negated-bulk.js:11",
+    "KB-REFERENCE-LITERAL kb-mini/KB-REFERENCE-LITERAL/pos-negated-bulk.js:16",
+    "KB-REFERENCE-LITERAL kb-mini/KB-REFERENCE-LITERAL/pos-negated-bulk.js:20",
+    "KB-REFERENCE-LITERAL kb-mini/KB-REFERENCE-LITERAL/pos-negated-bulk.js:25",
+    "KB-REFERENCE-LITERAL kb-mini/KB-REFERENCE-LITERAL/pos-negated-bulk.js:25",
+    "KB-REFERENCE-LITERAL kb-mini/KB-REFERENCE-LITERAL/pos-negated-bulk.js:25",
+    "KB-REFERENCE-LITERAL kb-mini/KB-REFERENCE-LITERAL/pos-negated-bulk.js:25",
+    "KB-REFERENCE-LITERAL kb-mini/KB-REFERENCE-LITERAL/pos-negated-bulk.js:28",
+    "KB-REFERENCE-LITERAL kb-mini/KB-REFERENCE-LITERAL/pos-negated-bulk.js:30",
+    "KB-REFERENCE-LITERAL kb-mini/KB-REFERENCE-LITERAL/pos-negated-bulk.js:34",
+    "KB-REFERENCE-LITERAL kb-mini/KB-REFERENCE-LITERAL/pos-negated-bulk.js:34",
+    "KB-REFERENCE-LITERAL kb-mini/KB-REFERENCE-LITERAL/pos-negated-bulk.js:7",
+    "KB-UNKNOWN-FIELD fixtures/KB-UNKNOWN-FIELD/pos-label.js:11",
+    "KB-UNKNOWN-FIELD fixtures/KB-UNKNOWN-FIELD/pos-label.js:13",
+    "KB-UNKNOWN-FIELD fixtures/KB-UNKNOWN-FIELD/pos-label.js:17",
+    "KB-UNKNOWN-FIELD fixtures/KB-UNKNOWN-FIELD/pos-label.js:19",
+    "KB-UNKNOWN-FIELD fixtures/KB-UNKNOWN-FIELD/pos-label.js:24",
+    "KB-UNKNOWN-FIELD fixtures/KB-UNKNOWN-FIELD/pos-label.js:7",
+    "KB-UNKNOWN-FIELD fixtures/KB-UNKNOWN-FIELD/pos-label.js:9",
+    "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-capitals.js:20",
+    "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-capitals.js:22",
+    "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-capitals.js:5",
+    "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-capitals.js:7",
+    "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-label.js:10",
+    "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-label.js:14",
+    "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-label.js:16",
+    "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-label.js:6",
+    "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-label.js:8",
+  ]);
+});
+
+test("FIX-095: past MAX_CHOICE_TABLES child tables, their choices are not read and a label is no certain miss", () => {
+  const wide = (n) => {
+    const schema = Object.create(knowledge.schema);
+    schema.descendants = (table) => (table === "incident" ? Array.from({ length: n }, (_, i) => `x_kg_child_${i}`) : knowledge.schema.descendants(table));
+    return { schema, build: knowledge.build };
+  };
+  const script = "var gr = new GlideRecord('incident');\ngr.addQuery('category', '!=', 'Inquiry / Help');\ngr.deleteMultiple();";
+  const found = (n) =>
+    kbFindings(
+      judgeScript(script, { flags: flags({ write: true, reason: "r" }), context: { protected: false }, includeInfo: true, all: true, knowledge: wide(n) })
+        .findings,
+    );
+  assert.deepEqual(
+    found(kbRule.MAX_CHOICE_TABLES).map((f) => f.action),
+    ["block"],
+  );
+  const past = found(kbRule.MAX_CHOICE_TABLES + 1);
+  assert.deepEqual(
+    past.map((f) => f.action),
+    ["warn"],
+  );
+  assert.match(
+    past[0].message,
+    new RegExp(`incident has more than ${kbRule.MAX_CHOICE_TABLES} child tables, whose choices were not read\\. Unless a row holds it`),
+  );
+});
+
+test("FIX-095: a record followed past MAX_RECORD_STEPS variables is unknown, so its bulk write counts against the negated query (fail closed)", () => {
+  const chain = (n) => {
+    const lines = ["var gr = new GlideRecord('incident');", "gr.addQuery('assigned_to', '!=', 'admin');", "var a0 = new GlideRecord('problem');"];
+    for (let i = 1; i <= n; i++) lines.push(`var a${i} = a${i - 1};`);
+    lines.push(`a${n}.addQuery('active', false);`, `a${n}.deleteMultiple();`, "gr.setLimit(1);", "gr.query();", "return gr.next();");
+    return lines.join("\n");
+  };
+  const actions = (n) => kbFindings(judge(chain(n), writing()).findings).map((f) => `${f.action}@${f.line}`);
+  // a<n> … a0 and the record made in place: n + 2 steps.
+  assert.deepEqual(actions(kbRule.MAX_RECORD_STEPS - 2), ["warn@2"]);
+  assert.deepEqual(actions(kbRule.MAX_RECORD_STEPS - 1), ["block@2"]);
 });
 
 test("stale knowledge lowers the KB findings to info and says so, except on a protected instance", () => {

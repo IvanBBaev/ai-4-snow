@@ -45,7 +45,8 @@ export interface PolicyFinding extends Finding {
   /**
    * The finding holds whatever the knowledge's state: no stale knowledge, comment or --force
    * lowers it. A table name no instance can have blocks (B-253); a field written as its label
-   * warns on a read and, like any unknown field, refuses --write (FIX-008).
+   * warns on a read and, like any unknown field, refuses --write (FIX-008); so does a negated
+   * condition whose value its field cannot hold, on a query the script writes in bulk (FIX-095).
    */
   certain?: boolean;
 }
@@ -156,6 +157,14 @@ export const RUNTIME_FAILURE_CORR: ReadonlySet<string> = new Set([
 /** KB rules that refuse a run with --write: the script would write with fields the instance may not have (B-315). */
 export const KB_WRITE_REFUSAL: ReadonlySet<string> = new Set(["KB-UNKNOWN-TABLE", "KB-UNKNOWN-FIELD", "KB-FIELD-ON-CHILD"]);
 
+/**
+ * KB rules whose certain warning refuses a run with --write too: a negated condition whose value its
+ * field cannot hold, on a query the script writes in bulk, which then reaches every row the other
+ * conditions select (FIX-095). By name: a certain warning of another KB rule is refused only once a
+ * decision adds it here (`test/analyzer/policy.test.js` pins the list).
+ */
+export const KB_CERTAIN_WRITE_REFUSAL: ReadonlySet<string> = new Set(["KB-REFERENCE-LITERAL", "KB-CHOICE-VALUE"]);
+
 /** Rules the policy itself emits. Catalogue entries with the same ID take precedence. */
 export const POLICY_RULES: readonly RuleDef[] = [
   { id: "WRITE-UNVERIFIED-FILTER", tier: "X", suppressible: false },
@@ -216,7 +225,7 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
   for (const f of findings) {
     if (f.action !== "warn") continue;
     if (context.protected && PROTECTED_PERF_ESCALATION.has(f.rule)) escalate(f, "fix");
-    else if (flags.write && KB_WRITE_REFUSAL.has(f.rule)) escalate(f, "fix");
+    else if (flags.write && (KB_WRITE_REFUSAL.has(f.rule) || (f.certain === true && KB_CERTAIN_WRITE_REFUSAL.has(f.rule)))) escalate(f, "fix");
     else if (hasWriteTier && RUNTIME_FAILURE_CORR.has(f.rule)) escalate(f, "fix");
   }
 

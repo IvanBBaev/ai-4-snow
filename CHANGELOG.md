@@ -1067,6 +1067,32 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   among them, which the format-character cleaning left in: a reason made only of them now meets
   neither `--write`'s reason requirement nor a protected confirmation's (exit 64, nothing sent), and
   the trailer and the history hold none of them (FIX-067).
+- With knowledge, a bulk write whose filter negates a value the field cannot hold is refused with
+  `--write` (exit 3, nothing sent), and neither `--force`, a suppression comment nor stale
+  knowledge lowers it: `addQuery('assigned_to', '!=', 'admin')` then `deleteMultiple()` ran with a
+  warning, and as a reference compares sys_ids the condition excluded nothing, so every row with an
+  assignee was deleted. The negated conditions are `!=`, `NOT IN`, `NOT LIKE` and
+  `DOES NOT CONTAIN` (in `addQuery`, GlideQuery's `where` and encoded queries); the values, those
+  the knowledge proves the field cannot hold: one that is no sys_id, or text no sys_id contains,
+  against a reference, a record's own sys_id or a `document_id`, and a choice's label or text a
+  whole-number field cannot hold against a choice field. A value it does not prove void (a child
+  table's or an inactive choice, a value in other letter case or, for a number, in another
+  spelling, text that is no number where 0 is stored, text that may match through `%` or `_`, a
+  table's name against a reference to `sys_db_object`, the global scope's `global`) keeps a
+  warning that says when it excludes no row; a `glide_list` gets no value check. The writes are
+  `deleteMultiple()`, `updateMultiple()`, GlideQuery's, and `update()`, `deleteRecord()` and
+  `mustUpdate()` (A4S's, or a value's the analyzer cannot type) that may run more than once on the
+  query's record, or in any loop around a step of the record, around a call of a function that
+  steps it, or in a function its stream calls per row (one the analyzer cannot resolve, or a
+  per-row method taken without a call, included), also through the script's own functions; a
+  write whose record the analyzer cannot tell counts, and a member taken under a key it cannot
+  read counts only in a script with a write it cannot rule out, so a read keeps its verdict. The
+  finding (`KB-REFERENCE-LITERAL`, `KB-CHOICE-VALUE`) names the write and says that it reaches
+  every row the other conditions select. The same filter with a sys_id or a stored value passes,
+  `=` and `IN` keep their warning, as a read and a single-row write (also in an Optional's
+  `ifPresent` or `map`) do, and a list given as an array is now read as one in a string is. The
+  policy refuses the certain warnings of these two rules by name, not every certain KB warning
+  (FIX-095).
 
 ## [0.1.0] - 2026-12-12
 

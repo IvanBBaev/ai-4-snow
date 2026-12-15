@@ -29,6 +29,10 @@
 // `setProperty`, `GlideProperties.set`, a GlideMultiple* global, and a call whose method the scan
 // cannot name (`gr[m]()`) or that runs a function with another `this` (`.call`, `.apply`,
 // `.bind`), which counts as every op; a tagged template counts as a call.
+//
+// It also reports PERF-HUGE-TABLE (FIX-006) when a string literal is a huge table's name and no
+// string literal holds a `sys_created_on` window (perf.ts `hugeTableTextFinding`): the scan
+// cannot read a query's filter.
 
 import { CATALOGUE, knownClass, lookupBareMethod, lookupMethod, serverGlobal, stripGlobal, tableEffects, type ArgCondition } from "./api.js";
 import { keywordAcross, keywordMatches, partsShown, sequenceProblem, stringScriptProblem, type QueryPiece } from "./encoded-query.js";
@@ -44,7 +48,8 @@ import {
   type NeverOp,
   type NeverTableMatcher,
 } from "../never/index.js";
-import type { PolicyFinding, RuleDef } from "./policy/prerun.js";
+import { HEAVY_RULE, type PolicyFinding, type RuleDef } from "./policy/prerun.js";
+import { hugeTableTextFinding } from "./rules/perf.js";
 import { printPathFinding, printPathMember, SCOPE_MEMBERS, scopeMemberFinding, WRAPPER_INTERNALS, wrapperInternalFinding } from "./rules/correctness.js";
 import {
   NEVER_DML_METHODS,
@@ -92,8 +97,11 @@ const ALONE_CALLS: ReadonlySet<string> = new Set([
 /** The text after a `javascript:` outside a string literal that a finding shows (cut again to 80 characters). */
 const SHOWN_REST = 120;
 
-/** Rules this module emits besides the catalogue's safety rules. */
-export const FALLBACK_RULES: readonly RuleDef[] = [{ id: ANALYZER_INTERNAL, tier: "R", suppressible: false }];
+/** Rules this module emits besides the catalogue's safety rules (PERF-HUGE-TABLE as perf.ts defines it). */
+export const FALLBACK_RULES: readonly RuleDef[] = [
+  { id: ANALYZER_INTERNAL, tier: "R", suppressible: false },
+  { id: HEAVY_RULE, tier: "R", suppressible: false },
+];
 
 export interface StringLiteral {
   /** Offset of the opening quote. */
@@ -880,6 +888,23 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
     }
   }
 
+  /** String literals joined by `+` (`'sys' + 'log'`), as one literal from the first one's start to the last one's end. */
+  function joinedLiterals(): StringLiteral[] {
+    const out: StringLiteral[] = [];
+    for (let i = 0; i < strings.length; i++) {
+      const first = strings[i]!;
+      let value = first.value;
+      let joined = false;
+      while (i + 1 < strings.length && m[skip(strings[i]!.end)] === "+" && skip(skip(strings[i]!.end) + 1) === strings[i + 1]!.start) {
+        i++;
+        value += strings[i]!.value;
+        joined = true;
+      }
+      if (joined) out.push({ start: first.start, end: strings[i]!.end, value });
+    }
+    return out;
+  }
+
   /** The values of string literals joined by `+` (`'sys_' + 'audit'`), wherever they stand. */
   function joinedStrings(): string[] {
     const out: string[] = [];
@@ -1072,6 +1097,14 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
     );
   }
 
+  // PERF-HUGE-TABLE (FIX-006): a huge table named in a literal, with no window in a literal.
+  const literals = [
+    ...strings,
+    ...joinedLiterals(),
+    ...templates.filter((t) => t.holes.length === 0 && t.quasis.length === 1).map((t) => ({ start: t.start, end: t.end, value: t.quasis[0]! })),
+  ].sort((a, b) => a.start - b.start);
+  const heavy = hugeTableTextFinding(source, literals);
+
   return [
     ...internals.sort((a, b) => a.line - b.line || a.column - b.column),
     ...[...hits.values()]
@@ -1091,6 +1124,7 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
           ...(never ? { never: true as const } : {}),
         };
       }),
+    ...(heavy ? [heavy] : []),
   ];
 }
 

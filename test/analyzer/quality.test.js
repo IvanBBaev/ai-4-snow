@@ -8,9 +8,11 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createSource, parseSource } from "../../build/analyzer/index.js";
+import { analyzeScript, createSource, parseSource } from "../../build/analyzer/index.js";
 import { editDistance } from "../../build/analyzer/rules/correctness.js";
-import { perfRule } from "../../build/analyzer/rules/perf.js";
+import { MAX_GLIDE_QUERY_PATHS, MAX_GLIDE_QUERY_STEPS, MAX_QUERIES_PER_RECORD, perfRule } from "../../build/analyzer/rules/perf.js";
+import { MAX_RUN_DEPTH, MAX_RUN_POINTS } from "../../build/analyzer/rules/runs.js";
+import { MAX_TABLE_ARG_DEPTH } from "../../build/analyzer/rules/table-args.js";
 import { judgeScript } from "../../build/analyzer/verdict.js";
 import { walk } from "../../build/analyzer/walk.js";
 import { openSchema } from "../../build/knowledge/schema.js";
@@ -132,6 +134,195 @@ test("PERF-GETROWCOUNT is only info on a table the row counts say is small", () 
   assert.deepEqual(
     findings.map((f) => `${f.rule}:${f.action}`),
     ["PERF-GETROWCOUNT:info"],
+  );
+});
+
+test("PERF-HUGE-TABLE reads the filters of 64 queries of one variable one by one; past that a query on a huge table blocks (medium), in linear time (FIX-006)", () => {
+  assert.equal(MAX_QUERIES_PER_RECORD, 64);
+  const window = "gr.addQuery('sys_created_on', '>=', gs.hoursAgoStart(1));";
+  const script = (queries) =>
+    ["var gr = new GlideRecord('syslog');", window, ...Array.from({ length: queries }, () => "gr.query();"), "return gr.next();"].join("\n");
+  // The analysis, not the verdict, which groups findings of one rule.
+  const heavy = (analysis) => analysis.findings.filter((f) => f.rule === "PERF-HUGE-TABLE").map((f) => `${f.line}:${f.confidence ?? "high"}`);
+  assert.deepEqual(heavy(analyzeScript(script(64))), []);
+  assert.deepEqual(heavy(analyzeScript(script(66))), ["67:medium", "68:medium"]);
+  assert.equal(judge(script(66)).decision, "block");
+  const started = performance.now();
+  const many = analyzeScript(script(20_000));
+  assert.ok(performance.now() - started < budgetMs(2000), `${Math.round(performance.now() - started)} ms`);
+  assert.equal(heavy(many).length, 20_000 - 64);
+});
+
+test("PERF-HUGE-TABLE follows a table through 31 helpers; past its depth bound the table is unknown, a known gap like any table the analyzer cannot name (FIX-006)", () => {
+  assert.equal(MAX_TABLE_ARG_DEPTH, 32);
+  const chain = (helpers) =>
+    [
+      "function h0(t) { var gr = new GlideRecord(t); gr.query(); return gr.next(); }",
+      ...Array.from({ length: helpers }, (_, i) => `function h${i + 1}(t) { return h${i}(t); }`),
+      `return h${helpers}('syslog');`,
+    ].join("\n");
+  const heavy = (script) => analyzeScript(script).findings.some((f) => f.rule === "PERF-HUGE-TABLE");
+  assert.equal(heavy(chain(31)), true);
+  assert.equal(heavy(chain(32)), false, "the documented gap");
+});
+
+test("PERF-HUGE-TABLE on a GlideQuery: past 16 paths or the step bound, the read's own table blocks with an unknown filter (FIX-006)", () => {
+  assert.deepEqual([MAX_GLIDE_QUERY_PATHS, MAX_GLIDE_QUERY_STEPS], [16, 4096]);
+  const heavy = (script) =>
+    analyzeScript(script, { es: "es2021" })
+      .findings.filter((f) => f.rule === "PERF-HUGE-TABLE")
+      .map((f) => f.confidence ?? "high");
+  const paths = (windowed) =>
+    [
+      "var q = new GlideQuery('syslog').where('sys_created_on', '>', gs.hoursAgoStart(1));",
+      ...Array.from({ length: windowed }, () => "if (A4S.params.a) q = new GlideQuery('syslog').where('sys_created_on', '>', gs.hoursAgoStart(1));"),
+      "q = new GlideQuery('syslog').where('sys_created_on', '>', gs.hoursAgoStart(1));",
+      "if (A4S.params.b) q = new GlideQuery('syslog');",
+      "return q.select('message').toArray(5);",
+    ].join("\n");
+  // 15 windowed paths and the open one are read; after 16 windowed ones the open one is cut off.
+  assert.deepEqual(heavy(paths(13)), ["high"]);
+  assert.deepEqual(heavy(paths(14)), ["medium"]);
+  assert.deepEqual(heavy(paths(13).replace("if (A4S.params.b) q = new GlideQuery('syslog');\n", "")), []);
+  // The same at the path bound when the table is a helper's argument.
+  const helper =
+    paths(14)
+      .replace("var q", "function g(t) {\nvar q")
+      .replace(/GlideQuery\('syslog'\)/g, "GlideQuery(t)") + "\n}\ng('syslog');";
+  assert.deepEqual(heavy(helper), ["medium"]);
+  // One step for the read's variable and one per definition: 4094 unknown ones and the GlideQuery fill the bound.
+  const steps = (unknown) =>
+    [
+      "var q;",
+      ...Array.from({ length: unknown }, () => "if (A4S.params.a) q = make();"),
+      "q = new GlideQuery('syslog');",
+      "return q.select('message').toArray(5);",
+    ].join("\n");
+  assert.deepEqual(heavy(steps(MAX_GLIDE_QUERY_STEPS - 2)), ["high"]);
+  assert.deepEqual(heavy(steps(MAX_GLIDE_QUERY_STEPS - 1)), ["medium"]);
+});
+
+test("PERF-HUGE-TABLE stays linear with many writes of a helper's table and many calls of the helper (FIX-006)", () => {
+  const script = (n) =>
+    [
+      "function h(t) {",
+      "  var gr = new GlideRecord(t);",
+      ...Array.from({ length: n }, () => "  if (A4S.params.a) gr = new GlideRecord(t);"),
+      ...Array.from({ length: 64 }, () => "  gr.query();"),
+      "}",
+      ...Array.from({ length: n }, () => "h('syslog');"),
+    ].join("\n");
+  const started = performance.now();
+  const findings = analyzeScript(script(2000)).findings.filter((f) => f.rule === "PERF-HUGE-TABLE");
+  assert.ok(performance.now() - started < budgetMs(1500), `${Math.round(performance.now() - started)} ms`);
+  assert.equal(findings.length, 64);
+});
+
+test("PERF-HUGE-TABLE stays linear with many writes in one helper and many calls of it before 64 queries (FIX-006)", () => {
+  // Each query asked, for every write, whether its function has run yet: cubic, 38 s at 4,000.
+  const script = (n) =>
+    [
+      "var gr = new GlideRecord('syslog');",
+      "function reset() {",
+      ...Array.from({ length: n }, () => "  if (A4S.params.a) gr = new GlideRecord('syslog');"),
+      "}",
+      ...Array.from({ length: 64 }, () => "gr.query();"),
+      ...Array.from({ length: n }, () => "reset();"),
+    ].join("\n");
+  const started = performance.now();
+  const findings = analyzeScript(script(4000)).findings.filter((f) => f.rule === "PERF-HUGE-TABLE");
+  assert.ok(performance.now() - started < budgetMs(1500), `${Math.round(performance.now() - started)} ms`);
+  assert.equal(findings.length, 64);
+});
+
+test("PERF-HUGE-TABLE stays linear with many conditions deep in nested ifs before 64 queries (FIX-006)", () => {
+  // Each condition's arms were compared with the query's one by one: 19 s at a depth of 600 with
+  // 6,000 conditions (about 10 s with 3,000).
+  const script = (depth, conditions) =>
+    [
+      "var gr = new GlideRecord('syslog');",
+      ...Array.from({ length: depth }, (_, i) => `if (A4S.params.a${i % 5}) {`),
+      ...Array.from({ length: conditions }, () => "gr.addQuery('level', 2);"),
+      ...Array.from({ length: 64 }, () => "gr.query();"),
+      ...Array.from({ length: depth }, () => "}"),
+    ].join("\n");
+  const started = performance.now();
+  const findings = analyzeScript(script(600, 3000)).findings.filter((f) => f.rule === "PERF-HUGE-TABLE");
+  assert.ok(performance.now() - started < budgetMs(1500), `${Math.round(performance.now() - started)} ms`);
+  assert.equal(findings.length, 64);
+});
+
+test("PERF-HUGE-TABLE stays linear with many records, 64 queries each, and many calls of a helper that writes them (FIX-006)", () => {
+  // Each query checked every call of the writing helper: 5 s at 100 records and 50,000 calls.
+  const records = 100;
+  const script = (calls) =>
+    [
+      ...Array.from(
+        { length: records },
+        (_, i) => `var g${i} = new GlideRecord('syslog');\ng${i}.addQuery('sys_created_on', '>=', gs.hoursAgoStart(1));\n` + `g${i}.query();\n`.repeat(64),
+      ),
+      "function reset() {",
+      ...Array.from({ length: records }, (_, i) => `  if (A4S.params.a) g${i} = new GlideRecord('syslog');`),
+      "}",
+      ...Array.from({ length: calls }, () => "reset();"),
+    ].join("\n");
+  const started = performance.now();
+  const findings = analyzeScript(script(50_000)).findings.filter((f) => f.rule === "PERF-HUGE-TABLE");
+  assert.ok(performance.now() - started < budgetMs(1500), `${Math.round(performance.now() - started)} ms`);
+  // Past 16 calls the helper may have run before each query (fail closed).
+  assert.equal(findings.length, records * 64);
+  // A function called 130,000 times is a finding, not an analyzer failure.
+  const many = analyzeScript(
+    [
+      "var gr = new GlideRecord('syslog');",
+      "gr.addQuery('sys_created_on', '>=', gs.hoursAgoStart(1));",
+      "function show() { gr.query(); }",
+      "show();\n".repeat(130_000),
+    ].join("\n"),
+  ).findings;
+  assert.deepEqual(
+    many.filter((f) => f.rule === "PERF-HUGE-TABLE" || f.rule.startsWith("ANALYZER")).map((f) => `${f.rule}:${f.confidence ?? "high"}`),
+    ["PERF-HUGE-TABLE:medium"],
+  );
+});
+
+test("PERF-HUGE-TABLE: with --raw a top-level function read through this or global may run there; wrapped it may not (FIX-006)", () => {
+  const script = [
+    "var gr = new GlideRecord('syslog');",
+    "function show() { gr.query(); while (gr.next()) gs.print(gr.getValue('message')); }",
+    "this.show();",
+    "gr.addQuery('sys_created_on', '>=', gs.hoursAgoStart(1));",
+    "show();",
+  ].join("\n");
+  const heavy = (options, text = script) =>
+    analyzeScript(text, options)
+      .findings.filter((f) => f.rule === "PERF-HUGE-TABLE")
+      .map((f) => f.confidence ?? "high");
+  // Wrapped, the script's functions are local: `this.show` is another function.
+  assert.deepEqual(heavy({}), []);
+  assert.deepEqual(heavy({ raw: true }), ["medium"]);
+  assert.deepEqual(heavy({ raw: true }, script.replace("this.show()", "global.show()")), ["medium"]);
+});
+
+test("PERF-HUGE-TABLE places a function's query at its calls: past 16 calls or 64 callers the window before them no longer counts (FIX-006)", () => {
+  assert.deepEqual([MAX_RUN_POINTS, MAX_RUN_DEPTH], [16, 64]);
+  const heavy = (script) =>
+    analyzeScript(script)
+      .findings.filter((f) => f.rule === "PERF-HUGE-TABLE")
+      .map((f) => f.confidence ?? "high");
+  const window = "var gr = new GlideRecord('syslog');\ngr.addQuery('sys_created_on', '>=', gs.hoursAgoStart(1));";
+  const calls = (n) => [window, "function show() { gr.query(); }", ...Array.from({ length: n }, () => "show();")].join("\n");
+  assert.deepEqual(heavy(calls(16)), []);
+  assert.deepEqual(heavy(calls(17)), ["medium"]);
+  const callers = (n) =>
+    [window, "function h0() { gr.query(); }", ...Array.from({ length: n }, (_, i) => `function h${i + 1}() { h${i}(); }`), `h${n}();`].join("\n");
+  assert.deepEqual(heavy(callers(63)), []);
+  assert.deepEqual(heavy(callers(64)), ["medium"]);
+  // A chain far longer stays a finding, not an analyzer failure.
+  const long = analyzeScript(callers(10_000)).findings;
+  assert.deepEqual(
+    long.filter((f) => f.rule === "PERF-HUGE-TABLE" || f.rule.startsWith("ANALYZER")).map((f) => `${f.rule}:${f.confidence ?? "high"}`),
+    ["PERF-HUGE-TABLE:medium"],
   );
 });
 

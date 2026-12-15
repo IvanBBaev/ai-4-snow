@@ -422,6 +422,30 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Fixed
 
+- `PERF-HUGE-TABLE` judges each query on its own (FIX-006): a reused variable keeps no earlier
+  query's window, and a condition added after `query()`, before a later write of the variable
+  that reaches the query (a conditional one, one later in the same loop or array callback or in
+  a function that may run more than once, one in a function that may already have run) or on a
+  path the query does not take (an `if`, a `switch` case, a function, a loop body) does not
+  limit it (the block then has medium confidence). A query in a function runs at the function's
+  calls: code written after the function but run before its call counts there, and a function
+  the analyzer cannot follow keeps no window from outside it. In a filter the analyzer cannot
+  read whole, adjacent known pieces are read as one string, and a field names a condition only
+  at the start of the query or right after a `^` that ends a term, with an operator after it,
+  and when the next condition term (past any `ORDERBY` or `GROUPBY` term) is no `^OR` (not after `ORDERBY`, `GROUPBY` or `^OR`, inside a value or after
+  an unknown part); a `^NQ`, or an unknown part where a term starts, names no window. An
+  operator other than an upper-case comparison with a value (`=`, `<`, `<=`, `>`, `>=`, `IN`,
+  `BETWEEN`, `ON`, `RELATIVE…`) names no window either: one the analyzer cannot read, a
+  pattern (`LIKE`), `DATEPART`, `DYNAMIC` or a comparison of two fields of the row
+  (`SAMEAS`); nor does a condition with no value (`''`, `null`). `sys_audit`'s key set holds
+  only with `tablename` and `documentkey` both, each by `=` or `IN`. Literal tables are followed through the elements
+  of an array (a named or inline callback, `reduce`, an index, `for … of`), a helper's call
+  arguments, a parameter's default value, each definition of a GlideQuery variable and
+  `GlideQuery.parse(table, query)`, which is now a GlideQuery for every rule (its write methods
+  get the table's write findings). `get(field, value)` on another field than `sys_id` and
+  GlideQuery `getBy({…})` are queries with a limit of 1. A script that does not parse gets the
+  rule from the text scan (medium) when a string literal is a huge table's name and no string
+  literal holds a `sys_created_on` condition. `--force` lowers none of them.
 - `--file __proto__=<path>` was read and listed in the history's `started` line but never sent (the
   name set the parameters' prototype instead of a key). A `--file` name that starts and ends with
   `__` (`__proto__`, Rhino's `__parent__`) now exits 64 before that file is read and before

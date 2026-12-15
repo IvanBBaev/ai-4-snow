@@ -637,7 +637,15 @@ stop the run; they come back in `analysis`.
   without a `sys_created_on` window (on `sys_audit`: or a filter on `tablename` and
   `documentkey`) is blocked (`PERF-HUGE-TABLE`), `A4S.count(table, query)` included. Add the
   window; only `--allow-heavy` sends the full scan (as a warning), never on a protected instance.
-  `--force` and suppression comments do not.
+  `--force` and suppression comments do not. Each query is judged on its own: a window counts
+  only when it is added after the last write of the variable before the query, before the
+  query and on its path (a later write in a loop, an array callback or a function that may run
+  more than once, or one in a function that may already have run, reaches it too); a query in a
+  function is placed at the function's calls. Literal tables are
+  followed through arrays, helpers' arguments, callbacks and default values; a table built at
+  run time (`join`, an object property) is not known, and no table rule applies to it. A script
+  that does not parse is blocked when a string in it is a huge table's name and no string holds
+  a `sys_created_on` condition.
 - `--write` always records the run for rollback (`record_for_rollback`): `--no-rollback` with it
   exits 64 (B-024); a tier-X write the analyzer found without `--write` records it only with
   `--rollback`. A write run that started and came back with a history id prints its `historyId` (the page's own

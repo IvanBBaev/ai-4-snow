@@ -279,6 +279,34 @@ test("a full scan of a huge table is refused (exit 3) until --allow-heavy; --for
   assert.equal(allowed.json.analysis.findings.find((f) => f.rule === "PERF-HUGE-TABLE").action, "warn");
 });
 
+// FIX-006: RETRO-7ba8d03's findings 1, 4 and 5; each blocks and --force sends none of them.
+test("PERF-HUGE-TABLE judges each query on its own and every table it can take; a script that does not parse is scanned for it; --force sends none", async () => {
+  const WINDOW = "addQuery('sys_created_on', '>=', gs.hoursAgoStart(1))";
+  for (const [script, confidence] of [
+    [`var gr = new GlideRecord('syslog');\ngr.${WINDOW};\ngr.query();\ngr = new GlideRecord('syslog');\ngr.query();\nreturn gr.next();`, undefined],
+    [`var gr = new GlideRecord('sysevent');\ngr.query();\ngr.${WINDOW};\nreturn gr.next();`, "medium"],
+    [`var gr = new GlideRecord('ecc_queue');\nif (A4S.params.recent) gr.${WINDOW};\ngr.query();\nreturn gr.next();`, "medium"],
+    ["var gr = new GlideRecord('syslog');\ngr.addEncodedQuery('level=2^ORDERBYsys_created_on' + A4S.params.more);\ngr.query();\nreturn gr.next();", "medium"],
+    ["var n = 0;\n['incident', 'syslog'].forEach(function (t) {\n  var gr = new GlideRecord(t);\n  gr.query();\n  n++;\n});\nreturn n;", undefined],
+    ["function scan(t) {\n  var gr = new GlideRecord(t);\n  gr.query();\n  return gr.next();\n}\nreturn scan('sys_email');", undefined],
+    ["var q = new GlideQuery('incident');\nq = new GlideQuery('syslog');\nreturn q.where('level', 2).select('message').toArray(10);", undefined],
+    ["return GlideQuery.parse('sysevent', 'state=ready').select('name').toArray(10);", undefined],
+    ["var gr = new GlideRecord('syslog');\nreturn gr.get('source', 'x');", undefined],
+    ["for each (var k in [1]) {}\nvar gr = new GlideRecord('syslog');\ngr.query();\nreturn gr.next();", "medium"],
+    [
+      "for each (var k in [1]) {}\nvar gr = new GlideRecord('syslog');\ngr.orderByDesc('sys_created_on');\ngr.setLimit(10);\ngr.query();\nreturn gr.next();",
+      "medium",
+    ],
+  ]) {
+    const { exit, json, instance } = await run(script, ["--force"]);
+    assert.deepEqual([exit, json.failure, json.ran], [3, "blocked", "no"], script);
+    assert.deepEqual(instance.calls, [], "nothing is sent");
+    const huge = json.analysis.findings.find((f) => f.rule === "PERF-HUGE-TABLE");
+    assert.deepEqual([huge?.action, huge?.resolve, huge?.unlock, huge?.confidence], ["block", "fix", "--allow-heavy", confidence], script);
+    assert.ok(!json.analysis.forced?.includes("PERF-HUGE-TABLE"), script);
+  }
+});
+
 test("attempt guard: attempt counts per file, repeat on an identical script, STOP after 3, reset by a pass", async () => {
   const { env, file } = setup(WRITE);
   const go = async () => {

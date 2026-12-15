@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
 import * as realFs from "node:fs";
 import path from "node:path";
 import { writeFileAtomic } from "../../build/fs/atomic.js";
@@ -153,6 +154,89 @@ test("writeFileAtomic never writes through a planted link at the temp name", { s
   realFs.symlinkSync(secret, path.join(dir, ".f.fixed.tmp"));
   assert.throws(() => writeFileAtomic(path.join(dir, "f"), "x", { randomName: () => "fixed" }), { code: "EEXIST" });
   assert.equal(realFs.readFileSync(secret, "utf8"), "keep");
+  assert.deepEqual(listing(dir), [".f.fixed.tmp", "secret"], "the link is not this call's to remove");
+});
+
+test("writeFileAtomic never removes a temp file it did not create, and takes another name (FIX-047)", () => {
+  const dir = tempDir("ai4snow-fs-");
+  const theirs = path.join(dir, ".f.taken.tmp");
+  realFs.writeFileSync(theirs, "theirs");
+  assert.throws(() => writeFileAtomic(path.join(dir, "f"), "x", { randomName: () => "taken" }), { code: "EEXIST" });
+  const names = ["taken", "taken", "free"];
+  writeFileAtomic(path.join(dir, "f"), "x", { randomName: () => names.shift() });
+  // A collision, then a failure of another kind: still nothing of this call's to remove.
+  const second = ["taken", "new"];
+  const fs = faulty({
+    openSync: ([file], real) => {
+      if (file.endsWith(".f.new.tmp")) throw fail("EACCES");
+      return real();
+    },
+  });
+  assert.throws(() => writeFileAtomic(path.join(dir, "f"), "y", { fs, randomName: () => second.shift() }), { code: "EACCES" });
+  assert.equal(realFs.readFileSync(theirs, "utf8"), "theirs");
+  assert.equal(realFs.readFileSync(path.join(dir, "f"), "utf8"), "x");
+  assert.deepEqual(listing(dir), [".f.taken.tmp", "f"]);
+});
+
+test("writeFileAtomic writes a file whose name leaves no room for the temp name's parts (FIX-047)", () => {
+  const dir = tempDir("ai4snow-fs-");
+  const temps = [];
+  const fs = faulty({
+    openSync: ([file], real) => {
+      if (file.endsWith(".tmp")) temps.push(path.basename(file));
+      return real();
+    },
+  });
+  // 255 bytes each: one byte a letter, Cyrillic of two bytes, and emoji of four, which are two units of a string.
+  for (const base of ["n".repeat(255), `n${"ж".repeat(127)}`, `nnn${"😀".repeat(63)}`, "n".repeat(233), "n".repeat(234)]) {
+    for (const text of ["one", "two"]) writeFileAtomic(path.join(dir, base), text, { fs });
+    assert.equal(realFs.readFileSync(path.join(dir, base), "utf8"), "two");
+    const temp = temps.at(-1);
+    assert.ok(Buffer.byteLength(temp) <= 255 && Buffer.byteLength(temp) > 255 - 4, temp);
+    assert.match(temp, /^\.n[nж😀]+\.[0-9a-f]{16}\.tmp$/u);
+  }
+  assert.ok(temps[6].startsWith(`.${"n".repeat(233)}.`), "a name that fits is kept whole");
+  assert.equal(listing(dir).length, 5);
+});
+
+test("writeFileAtomic: a folder fsync that fails is reported, and the new file is in place (FIX-047)", { skip: !posix }, () => {
+  const dir = tempDir("ai4snow-fs-");
+  const file = path.join(dir, "f");
+  writeFileAtomic(file, "old");
+  let syncs = 0;
+  const fs = faulty({
+    fsyncSync: (_args, real) => {
+      if (++syncs === 2) throw fail("EIO");
+      return real();
+    },
+  });
+  assert.throws(() => writeFileAtomic(file, "new", { fs, root: dir }), { name: "LocalIoError", code: "EIO", path: "f" });
+  assert.equal(realFs.readFileSync(file, "utf8"), "new");
+  assert.deepEqual(listing(dir), ["f"]);
+});
+
+test("appendLine refuses a FIFO at once, with and without a reader (FIX-047)", { skip: !posix }, () => {
+  const dir = tempDir("ai4snow-fs-");
+  const fifo = path.join(dir, "journal");
+  execFileSync("mkfifo", [fifo]);
+  // In a process of its own: an open that waits for a reader would stop this one for good.
+  const script = `import { constants, openSync } from "node:fs";
+import { appendLine } from ${JSON.stringify(new URL("../../build/fs/append.js", import.meta.url).href)};
+const [fifo, reader] = process.argv.slice(1);
+if (reader) openSync(fifo, constants.O_RDONLY | constants.O_NONBLOCK);
+try {
+  appendLine(fifo, "x");
+} catch (error) {
+  console.log(error.name, error.code);
+}`;
+  for (const [reader, expected] of [
+    ["", "LocalIoError ENXIO"],
+    ["reader", "LocalIoError EISDIR"],
+  ]) {
+    const { stdout, signal } = spawnSync(process.execPath, ["--input-type=module", "-e", script, fifo, reader], { encoding: "utf8", timeout: 20_000 });
+    assert.deepEqual([stdout.trim(), signal], [expected, null]);
+  }
+  assert.ok(realFs.lstatSync(fifo).isFIFO());
 });
 
 test("appendLine appends durable lines, 0600, and fsyncs the folder only on creation", () => {

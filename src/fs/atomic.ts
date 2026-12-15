@@ -49,9 +49,11 @@ export function fsyncDir(fs: FsOps, dir: string, platform: NodeJS.Platform = pro
 /**
  * Replaces `file` with `data` by rename: the bytes go to a temp file created exclusively (and not
  * through a link) under a random name in the same folder, with mode 0600, fsynced, then renamed
- * over `file` (retried on Windows) and the folder fsynced. On any failure the temp file is
- * removed and the previous `file` is intact; the failure is a LocalIoError. A link or a folder at
- * `file` is refused: the write never follows a link.
+ * over `file` (retried on Windows) and the folder fsynced. On any failure up to the rename the temp
+ * file is removed, never one this call did not create, and the previous `file` is intact. A failed
+ * fsync of the folder comes after the rename: it is a failure too, but `file` is the new one then,
+ * and a crash may still bring the previous one back. Every failure is a LocalIoError. A link or a
+ * folder at `file` is refused: the write never follows a link.
  */
 export function writeFileAtomic(file: string, data: string | Uint8Array, options: WriteFileAtomicOptions = {}): void {
   const { fs = nodeFs, root, platform = process.platform, sleep, randomName = () => randomBytes(8).toString("hex") } = options;
@@ -63,9 +65,10 @@ export function writeFileAtomic(file: string, data: string | Uint8Array, options
   try {
     refuseLinkOrFolder(fs, file);
     for (let attempt = 0; fd === undefined; attempt++) {
-      temp = path.join(dir, `.${path.basename(file)}.${randomName()}.tmp`);
+      const name = path.join(dir, tempName(path.basename(file), randomName()));
       try {
-        fd = fs.openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NOFOLLOW, mode);
+        fd = fs.openSync(name, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NOFOLLOW, mode);
+        temp = name;
       } catch (error) {
         if (errnoCode(error) !== "EEXIST" || attempt >= 4) throw error;
       }
@@ -101,6 +104,22 @@ export function writeFileAtomic(file: string, data: string | Uint8Array, options
   } catch (error) {
     throw toLocalIoError(error, "write", file, root);
   }
+}
+
+/** The longest name of a file: 255 bytes on Linux; APFS and Windows count characters, which are never more than the bytes. */
+const MAX_NAME_BYTES = 255;
+
+/** `.<base>.<random>.tmp`, with only the start of a base name that would make it too long. */
+function tempName(base: string, random: string): string {
+  const rest = `.${random}.tmp`;
+  let room = MAX_NAME_BYTES - Buffer.byteLength(`.${rest}`);
+  let start = "";
+  for (const char of base) {
+    room -= Buffer.byteLength(char);
+    if (room < 0) break;
+    start += char;
+  }
+  return `.${start}${rest}`;
 }
 
 function refuseLinkOrFolder(fs: FsOps, file: string): void {

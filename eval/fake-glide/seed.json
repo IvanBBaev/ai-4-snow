@@ -187,11 +187,100 @@
       "numberPrefix": "STN",
       "fields": { "number": {}, "text": { "maxLength": 1000 } }
     },
+    "x_acme_order": {
+      "label": "Acme Order",
+      "display": "number",
+      "key": "number",
+      "numberPrefix": "AO",
+      "fields": {
+        "number": {},
+        "short_description": { "label": "Short description", "maxLength": 160 },
+        "state": { "default": "open", "choices": { "open": "Open", "cancelled": "Cancelled" } },
+        "u_reason": { "label": "Reason", "maxLength": 1000 },
+        "u_approver": { "label": "Approver" }
+      },
+      "rows": [
+        { "number": "AO0000001", "short_description": "Spare parts for the lobby", "state": "open" },
+        { "number": "AO0000002", "short_description": "Second monitor", "state": "cancelled", "u_reason": "No longer needed" }
+      ]
+    },
     "sys_script_include": {
       "rows": [{ "name": "IncidentUtils", "api_name": "global.IncidentUtils", "active": true, "client_callable": false, "access": "public", "sys_scope": "global" }]
     },
     "sys_script": {
       "rows": [{ "collection": "incident", "name": "Set opened_at", "when": "before", "order": 100, "active": true, "action_insert": true, "action_update": false, "action_delete": false, "action_query": false, "sys_scope": "global" }]
+    },
+    "sys_ui_policy": {
+      "label": "UI Policy",
+      "display": "short_description",
+      "key": "short_description",
+      "fields": {
+        "table": {},
+        "short_description": { "maxLength": 100 },
+        "active": { "type": "boolean", "default": true },
+        "global": { "type": "boolean", "default": true },
+        "on_load": { "type": "boolean", "default": true },
+        "reverse_if_false": { "type": "boolean", "default": true },
+        "run_scripts": { "type": "boolean", "default": false },
+        "order": { "type": "integer" },
+        "conditions": { "maxLength": 1000 },
+        "script_true": { "type": "script" },
+        "sys_scope": { "reference": "sys_scope" }
+      },
+      "rows": [
+        { "table": "x_acme_order", "short_description": "Cancelled order needs a reason", "order": 100, "conditions": "state=cancelled^EQ", "script_true": "function onCondition() {}", "sys_scope": "global" }
+      ]
+    },
+    "sys_ui_policy_action": {
+      "label": "UI Policy Action",
+      "display": "field",
+      "fields": { "ui_policy": { "reference": "sys_ui_policy" }, "table": {}, "field": {}, "visible": {}, "mandatory": {}, "disabled": {} },
+      "rows": [
+        { "ui_policy": "Cancelled order needs a reason", "table": "x_acme_order", "field": "u_reason", "visible": "true", "mandatory": "true", "disabled": "ignore" },
+        { "ui_policy": "Cancelled order needs a reason", "table": "x_acme_order", "field": "u_approver", "visible": "ignore", "mandatory": "false", "disabled": "true" }
+      ]
+    },
+    "sys_data_policy2": {
+      "label": "Data Policy",
+      "display": "short_description",
+      "key": "short_description",
+      "fields": {
+        "model_table": {},
+        "short_description": { "maxLength": 100 },
+        "active": { "type": "boolean", "default": true },
+        "enforce_ui": { "type": "boolean", "default": false },
+        "conditions": { "maxLength": 1000 },
+        "sys_scope": { "reference": "sys_scope" }
+      },
+      "rows": [
+        { "model_table": "x_acme_order", "short_description": "Reason on import", "conditions": "state=cancelled^EQ", "sys_scope": "global" }
+      ]
+    },
+    "sys_data_policy_rule": {
+      "label": "Data Policy Rule",
+      "display": "field",
+      "fields": { "sys_data_policy": { "reference": "sys_data_policy2" }, "table": {}, "field": {}, "mandatory": {}, "disabled": {} },
+      "rows": [
+        { "sys_data_policy": "Reason on import", "table": "x_acme_order", "field": "u_reason", "mandatory": "true", "disabled": "ignore" }
+      ]
+    },
+    "sys_security_acl": {
+      "label": "Access Control",
+      "display": "name",
+      "fields": {
+        "name": {},
+        "operation": {},
+        "type": {},
+        "active": { "type": "boolean", "default": true },
+        "admin_overrides": { "type": "boolean", "default": true },
+        "condition": { "maxLength": 1000 },
+        "script": { "type": "script" },
+        "sys_scope": { "reference": "sys_scope" }
+      },
+      "rows": [
+        { "name": "x_acme_order", "operation": "read", "type": "record", "sys_scope": "global" },
+        { "name": "x_acme_order.u_reason", "operation": "write", "type": "record", "admin_overrides": false, "condition": "state=open^EQ", "script": "answer = gs.hasRole('x_acme.agent');", "sys_scope": "global" }
+      ]
     }
   },
   "generate": [

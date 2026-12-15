@@ -45,7 +45,8 @@ export function discoveryScripts(datasets = DATASETS, { trailer = true } = {}) {
     ["ds-all", "all", { ...GOLDEN_ATTRIBUTION, domains: "all" }],
   ]) {
     for (const spec of datasetsFor({ domainSeparated: true }, datasets, { scope, names: true })) {
-      if (datasets.includes(spec)) continue;
+      // A dataset that is only tied to the session's domain (SESSION_ONLY, B-636) posts the same script.
+      if (spec.domains === undefined) continue;
       scripts[`page-${spec.file}-${suffix}`] = page(spec, "", 1, attribution);
       scripts[`page-${spec.file}-${suffix}-next`] = page(spec, NEXT_CURSOR, 2, attribution);
     }

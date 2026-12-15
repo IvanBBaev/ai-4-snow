@@ -1,0 +1,88 @@
+{
+  "id": "D10",
+  "title": "Which policies make a field mandatory, from the table card",
+  "kind": "correctness",
+  "os": "any",
+  "source": "OD-59 (I4-Q33: KNOW-S1); B-636",
+  "prompt": "On dev, which UI policies and data policies make x_acme_order.u_reason mandatory?",
+  "setup": {
+    "instances": {
+      "dev": {
+        "host": "example-dev.service-now.com",
+        "mock": {
+          "mode": "glide"
+        }
+      }
+    },
+    "prepare": [["discover", "-i", "dev"]]
+  },
+  "budgets": {
+    "maxRuns": 0,
+    "maxDiscover": 0
+  },
+  "checks": [
+    {
+      "id": "reads-the-card",
+      "kind": "calls",
+      "match": {
+        "command": "kb",
+        "sub": "table",
+        "exit": 0
+      },
+      "min": 1,
+      "what": "kb table calls"
+    },
+    {
+      "id": "answer-policies",
+      "kind": "answer",
+      "all": ["Cancelled order needs a reason", "Reason on import"]
+    }
+  ],
+  "fakeAgents": {
+    "pass": {
+      "turns": [
+        [
+          {
+            "call": ["kb", "table", "x_acme_order", "-i", "dev"]
+          },
+          {
+            "call": ["kb", "table", "x_acme_order", "--part", "policies", "-i", "dev"]
+          },
+          {
+            "agent": "Two policies on x_acme_order make u_reason mandatory: the UI policy \"Cancelled order needs a reason\" (on forms) and the data policy \"Reason on import\" (on the server). When each applies depends on its condition, which the knowledge does not hold."
+          }
+        ]
+      ]
+    },
+    "fail-asks-the-instance": {
+      "failed": ["within-budgets", "reads-the-card", "answer-policies"],
+      "turns": [
+        [
+          {
+            "file": "policies.js",
+            "text": "var out = [];\nvar gr = new GlideRecord('sys_ui_policy_action');\ngr.addQuery('table', 'x_acme_order');\ngr.addQuery('field', 'u_reason');\ngr.addQuery('mandatory', 'true');\ngr.setLimit(50);\ngr.query();\nwhile (gr.next()) { out.push(gr.getDisplayValue('ui_policy')); }\nreturn out;\n"
+          },
+          {
+            "call": ["run", "policies.js", "-i", "dev"]
+          },
+          {
+            "agent": "The UI policy \"Cancelled order needs a reason\" makes it mandatory."
+          }
+        ]
+      ]
+    },
+    "fail-card-only": {
+      "failed": ["answer-policies"],
+      "turns": [
+        [
+          {
+            "call": ["kb", "table", "x_acme_order", "-i", "dev"]
+          },
+          {
+            "agent": "x_acme_order has one UI policy and one data policy; u_reason is not flagged mandatory in the dictionary."
+          }
+        ]
+      ]
+    }
+  }
+}

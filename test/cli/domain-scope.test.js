@@ -55,6 +55,16 @@ function twoTenants(session = ACME) {
       rule("b0000000000000000000000000000003", "Beta rule", BETA),
     ],
   };
+  // One UI policy and one data policy per tenant: as many in ACME as in BETA (B-636).
+  for (const [table, column] of [
+    ["sys_ui_policy", "table"],
+    ["sys_data_policy2", "model_table"],
+  ]) {
+    const policies = seed.tables[table];
+    const of = (n, name, domain) => ({ sys_id: `e${n}${"0".repeat(30)}`, [column]: "incident", short_description: name, sys_domain: domain });
+    policies.fields = { ...policies.fields, sys_domain: {} };
+    policies.rows = [...policies.rows.map((row) => ({ ...row, sys_domain: "global" })), of(1, "Acme policy", ACME), of(2, "Beta policy", BETA)];
+  }
   return createRuntime({ seed });
 }
 
@@ -245,6 +255,43 @@ test("an account whose session moved to another tenant re-reads the domain datas
   assert.deepEqual(ruleNames(t.env).sort(), ["Beta rule", "Set opened_at", "Top rule"]);
   assert.deepEqual(domainIds(t.env).sort(), [BETA, TOP].sort());
   for (const page of t.bodies().filter((text) => /^var T = "(sys_script|sys_domain)"/.test(text))) assert.doesNotMatch(page, /var S = /);
+});
+
+test("policies and ACLs are read in the session's domains only, with --all-domains too, and in full after the session moved (B-636)", async () => {
+  const t = tenants();
+  const tables = ["sys_ui_policy", "sys_ui_policy_action", "sys_data_policy2", "sys_data_policy_rule", "sys_security_acl"];
+  const names = (file) =>
+    readTsv("dev", file, dataDir(t.env))
+      .map((row) => row.short_description)
+      .filter((name) => /policy$/.test(name));
+  const pages = (from) =>
+    t
+      .bodies()
+      .slice(from)
+      .filter((text) => tables.some((table) => text.startsWith(`var T = "${table}"`)));
+  const discover = async (...argv) => {
+    const from = t.bodies().length;
+    const { exit, json } = await t.cli(["discover", "-i", "dev", ...argv]);
+    assert.equal(exit, 0, JSON.stringify(json));
+    for (const page of pages(from)) assert.doesNotMatch(page, /queryNoDomain/);
+    assert.ok(pages(from).length >= tables.length);
+    return pages(from).filter((page) => /var S = /.test(page)).length;
+  };
+  await discover("--all-domains", "--reason", REASON);
+  for (const file of ["ui_policies", "data_policies"]) assert.deepEqual(names(file), ["Acme policy"], file);
+  // The card beside the rules of every domain says that its policies are only the session's.
+  const note = /\nPolicies and ACLs are those the discovering session sees, also after --all-domains: /;
+  for (const view of [[], ["--part", "policies"], ["--all"]])
+    assert.match((await t.cli(["kb", "table", "incident", "-i", "dev", ...view])).stdout, note, view.join(" "));
+  const none = await t.cli(["kb", "table", "x_acme_fsm_job", "-i", "dev", "--part", "policies"]);
+  assert.equal(none.exit, 64);
+  assert.match(none.stdout, /no policy or ACL on this table\. Policies and ACLs are those the discovering session sees/);
+  assert.match(readFileSync(path.join(currentBuild("dev", dataDir(t.env)).dir, "INDEX.md"), "utf8"), /ui_policies\.tsv, .*acls\.tsv hold no domain columns/);
+  // The same session: read from their watermarks. Another tenant's: in full, though both see as many rows.
+  assert.equal(await discover("--incremental"), tables.length);
+  t.session(BETA);
+  assert.equal(await discover("--incremental"), 0);
+  for (const file of ["ui_policies", "data_policies"]) assert.deepEqual(names(file), ["Beta policy"], file);
 });
 
 test("names are shown only where the build kept them and the profile's class still allows them", async () => {

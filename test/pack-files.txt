@@ -112,6 +112,7 @@ build/knowledge/pages/mermaid.js
 build/knowledge/pages/object-cache.js
 build/knowledge/pages/objects.js
 build/knowledge/pages/overview.js
+build/knowledge/pages/policies.js
 build/knowledge/pages/process.js
 build/knowledge/pages/scope.js
 build/knowledge/pages/si.js
@@ -119,6 +120,7 @@ build/knowledge/pages/table.js
 build/knowledge/paths.js
 build/knowledge/row-index.js
 build/knowledge/schema.js
+build/knowledge/sources.js
 build/knowledge/staging.js
 build/knowledge/store.js
 build/knowledge/view.js

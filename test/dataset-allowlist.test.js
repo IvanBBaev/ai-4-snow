@@ -33,6 +33,13 @@ const ALLOWED_TABLES = new Set([
   "sys_script_vtable",
   // B-611: the domains of a domain-separated instance (names and hierarchy; configuration only).
   "sys_domain",
+  // B-636, reviewed by hand: UI policies and their actions, data policies and their rules, ACLs.
+  // Configuration only; the columns are pinned below (no condition, script, message or role).
+  "sys_ui_policy",
+  "sys_ui_policy_action",
+  "sys_data_policy2",
+  "sys_data_policy_rule",
+  "sys_security_acl",
   // The wrapper's capture context (B-217): one row of each by sys_id, names only.
   "sys_update_set",
 ]);
@@ -143,4 +150,22 @@ test("no dataset reads a script body or a secret field, and every condition and 
     if (spec.redact) assert.ok(STORED_RULES[spec.file], `${spec.file} has stored rules`);
   }
   for (const [name, script] of Object.entries(discoveryScripts())) assert.doesNotMatch(script, /getDecryptedValue|password2/, name);
+});
+
+test("UI policies, data policies and ACLs are read by name, target and flag only (B-636)", () => {
+  // Reviewed by hand, column by column. A condition, script, message or role column needs its own review (B-627).
+  const reviewed = {
+    sys_ui_policy: ["sys_id", "table", "short_description", "active", "global", "on_load", "reverse_if_false", "run_scripts", "order", "sys_scope"],
+    sys_ui_policy_action: ["sys_id", "ui_policy", "table", "field", "visible", "mandatory", "disabled"],
+    sys_data_policy2: ["sys_id", "model_table", "short_description", "active", "enforce_ui", "sys_scope"],
+    sys_data_policy_rule: ["sys_id", "sys_data_policy", "table", "field", "mandatory", "disabled"],
+    sys_security_acl: ["sys_id", "name", "operation", "type", "active", "admin_overrides", "sys_scope"],
+  };
+  for (const [table, fields] of Object.entries(reviewed)) {
+    const spec = DATASETS.find((d) => d.table === table);
+    assert.deepEqual(spec?.fields, fields, table);
+    assert.equal(spec.optional, true, `${table}: an instance without it only warns`);
+    // The only free text of the five, stored masked.
+    assert.deepEqual(spec.redact, fields.includes("short_description") ? { short_description: "text" } : undefined, table);
+  }
 });

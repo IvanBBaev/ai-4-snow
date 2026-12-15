@@ -1251,7 +1251,11 @@ choice values, reference and `document_id` relations, database views (with their
 tables) and remote tables, application scopes (with their JavaScript level), active plugins,
 and an index of the code — script includes, business rules, client scripts, UI actions,
 scripted REST APIs and their resources, outbound REST messages and their endpoints, flows and
-their triggers, relationships. Conditions, qualifiers and endpoints are kept whole and masked
+their triggers, relationships — and the policies on the tables: UI policies with their actions,
+data policies with their rules, and the names and operations of ACLs. Of those only names, targets
+and flags are read, never a condition, a script, a message or an ACL's roles, so the knowledge
+says what a policy does and what is guarded, not when or for whom. Conditions, qualifiers and
+endpoints (of the code records), and the policies' descriptions, are kept whole and masked
 as `[REDACTED:secret]` before anything is stored. An endpoint keeps its scheme, host, port and
 path; its user info, every query value (the names stay) and its fragment are dropped, and
 webhook paths (Slack, Teams, Discord, Telegram, Zapier, `/hooks/…`; a webhook host's first
@@ -1362,7 +1366,7 @@ ai-4-snow kb status -i dev
 ai-4-snow kb find "work order" -i dev     # ranked tables and fields, word order free
 ai-4-snow kb table x_app_ticket -i dev    # the table card (≤ 4k tokens): every field, choices, refs, code
 ai-4-snow kb table x_app_ticket -i dev --part fields   # a part the card names (fields, choices,
-                                          # refs-in, children, logic; refs-in-2 for its second file)
+                                          # refs-in, children, logic, policies; refs-in-2 for its second file)
 ai-4-snow kb table x_app_ticket -i dev --all           # every field's detail and the full lists at once
 ai-4-snow kb page index -i dev           # the entry page: lookup recipe, entry pages, datasets
 ai-4-snow kb page tables/x_app_ticket.fields -i dev    # one page by its id (index, overview, domains/<d>,
@@ -1388,8 +1392,14 @@ table (its effective values are listed under "Overrides"). Long lists move into 
 card names: the field detail (`fields`), choice lists with more than 20 values (`choices`), more
 than 15 referencing fields (`refs-in`, grouped by scope), more than 20 child tables (`children`)
 and more than 25 business rules, client scripts and UI actions (`logic`, business rules in
-execution order). Rows without a table (global business rules, catalog client scripts) are never
-attached to a table.
+execution order). The `policies` part is there whenever the table has a UI policy, a data policy or
+an ACL: the UI policies and data policies on the table and its parents with what they do to each
+field, and the names and operations of the ACLs, also the `*` ones; each list is cut at a cap and
+says how many are left and which `kb grep` lists them. The card counts the table's own, its
+parents' and the `*` ones apart. A kind the card does not count has no record on the table, or the
+build lacks its dataset: the instance did not serve it (`discover` warned then) or an older version
+made the build; `--part policies` then names the missing datasets. Rows without a table (global business rules,
+catalog client scripts and UI policies) are never attached to a table.
 
 Pages are rendered lazily: the first `kb table` or `kb page` of a table renders its card and parts
 into the current build's `pages/` folder (`tables/<table>.md`, `tables/<table>.<part>[-<n>].md`,
@@ -1597,7 +1607,10 @@ authorisation record can name the domains, B-230, every `confidential` profile, 
 profile without `SN_DATA_CLASS`). `discover` and `kb status` report `domainScope` (`session` or
 `all`), and every `kb` Markdown output's tag line ends with `domains=session` or `domains=all`;
 the scope is part of each domain dataset's spec, so switching it re-reads those datasets in full,
-also with `--incremental`. Domain names are kept only on a `synthetic` or `internal` profile;
+also with `--incremental`. UI policies, data policies and ACLs are stored without domain columns,
+and both scopes read them with a plain `query()`: never a record outside the session's domains (the
+card says so), and an incremental refresh reads them in full when the session's domain changed or
+could not be read. Domain names are kept only on a `synthetic` or `internal` profile;
 on every other profile `domains.tsv` has no names and every view shows the domain's sys_id. A
 build made before a class was raised by hand keeps that build's names in `kb` views until the
 next discover (B-271's raise will sweep the knowledge); `sessionDomain` and a run's `domain`
@@ -1606,7 +1619,8 @@ follow the profile's current class at once.
 `sessionDomain: {sysId, name}`; a run reports the session domain its results are scoped to
 as `domain: {sysId, name}` (the name comes from the knowledge, so `domain` is listed in
 `untrusted`). `kb table` lists a record overridden in other domains once, with its overrides
-under it and their domains, and counts only the records they override. Domain-separation
+under it and their domains, and counts only the records they override; UI policies and data policies
+are listed and counted one by one, without their domain. Domain-separation
 support is documented and observed on one instance, and cannot be verified on a PDI: the
 domain columns, the session's visibility and `queryNoDomain()` are provisional, and 1.0 makes no
 domain-separation claims. Knowledge of an instance that is not domain separated has neither the

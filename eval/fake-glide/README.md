@@ -3,7 +3,7 @@
 A small fake ServiceNow instance for tests and agent evals. It evaluates the script the CLI
 posts to `sys.scripts.do` — whatever the wrapper (`src/protocol.ts`) produced — with a fake
 `gs`, `GlideRecord` and `GlideAggregate` over seeded JSON tables, and records every write so a
-grader can detect it. It is enough for the eval tasks (T1–T20 of reviews/04 §5, T27), not a
+grader can detect it. It is enough for the eval tasks (T1–T20 of reviews/04 §5, T27, D10), not a
 platform emulator. Test infrastructure only: it is not in the npm package.
 
 ```js
@@ -130,6 +130,7 @@ rollback (B-905).
 | Large table | `sys_user` with 10 008 rows (10 000 generated `load.user*`) |
 | Custom table, fields referencing `sys_user` | `x_test_order`: `customer`, `requested_by`, `approved_by` |
 | Custom table, label ≠ name | `x_acme_fsm_job` "Work Order": 3 in state `open`, 4 active |
+| Policies and ACLs on `x_acme_order` (B-636; records only, the runtime applies none of them) | UI policy "Cancelled order needs a reason" (two actions: `u_reason` mandatory, `u_approver` read-only), data policy "Reason on import" (`u_reason` mandatory), ACLs `x_acme_order` read and `x_acme_order.u_reason` write |
 
 `sys_db_object`, `sys_dictionary` and `sys_choice` are derived from the table definitions, and
 100 filler tables make the knowledge plausible, so `discover` works against the fake instance.

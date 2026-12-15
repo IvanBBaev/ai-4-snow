@@ -5,11 +5,13 @@
 // instances read and store exactly as before.
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { DATASETS, DOMAINS_DATASET, extract } from "../build/knowledge/extract.js";
+import { DATASETS, datasetsFor, DOMAIN_SCOPED, DOMAINS_DATASET, extract, SESSION_ONLY } from "../build/knowledge/extract.js";
 import { groupVariants } from "../build/knowledge/domains.js";
-import { currentBuild, readTsv, writeKnowledge } from "../build/knowledge/store.js";
+import { planIncremental, specHash } from "../build/knowledge/incremental.js";
+import { MASK_VERSION } from "../build/mask.js";
+import { currentBuild, RAW_DIR, readTsv, writeKnowledge } from "../build/knowledge/store.js";
 import { loadKnowledge, tableView } from "../build/knowledge/view.js";
 import { tableCard } from "../build/knowledge/pages/table.js";
 import { keysetPage, knowledgeFixture, pageRequest } from "./support/knowledge.mjs";
@@ -222,4 +224,37 @@ test("an override whose base is not listed stays on its own; a cycle groups noth
     ],
   );
   assert.equal(overrides, 0);
+});
+
+test("an incremental refresh reads every domain-dependent dataset in full when the session's domain is unknown (B-636)", () => {
+  const dir = tempDir("ai4snow-unknown-domain-");
+  mkdirSync(path.join(dir, RAW_DIR));
+  const planned = (sessionDomain) => {
+    const info = { ...fixture.info, domainSeparated: true, sessionDomain };
+    const specs = datasetsFor(info);
+    const datasets = {};
+    for (const spec of specs) {
+      writeFileSync(path.join(dir, RAW_DIR, `${spec.file}.tsv`), "");
+      datasets[spec.file] = { count: 0, updated: "2026-12-01 10:00:00", spec: specHash(spec) };
+    }
+    const meta = {
+      host: "dev1.service-now.com",
+      platformBuild: info.build,
+      masking: MASK_VERSION,
+      identity: { instanceName: info.instanceName, instanceId: info.instanceId },
+      domainSeparated: true,
+      discoveredAt: "2026-12-01T10:00:00Z",
+      refresh: { mode: "full", datasets },
+    };
+    const plan = planIncremental({ base: { id: "b1", dir }, meta, host: meta.host, info, specs, now: Date.parse("2026-12-02T10:00:00Z"), maxAgeDays: 30 });
+    assert.ok(plan.since, JSON.stringify(plan));
+    return plan.since;
+  };
+  const known = planned(ACME);
+  const unknown = planned("");
+  assert.ok(unknown.fields, "the dictionary does not depend on the domain");
+  for (const file of [...SESSION_ONLY, ...DOMAIN_SCOPED]) {
+    assert.ok(known[file], file);
+    assert.equal(unknown[file], undefined, file);
+  }
 });

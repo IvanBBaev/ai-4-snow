@@ -105,6 +105,15 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Added
 
+- `discover` reads UI policies and their actions, data policies and their rules, and the names and
+  operations of ACLs: five new datasets (`ui_policies`, `ui_policy_actions`, `data_policies`,
+  `data_policy_rules`, `acls`) with names, targets and flags only, never a condition, a script, a
+  message or a role; a policy's description is masked as free text. All five are optional: a table
+  the instance does not serve only warns. The table card counts them, and its new `policies` part
+  (`kb table <table> --part policies`) lists what each policy does per field and which operations
+  have an ACL; the card and `kb table --all` count the table's own, its parents' and the `*` ones
+  apart. `discover --incremental` on an older build reads them
+  in full once (B-636, OD-59).
 - The history's line for a script the CLI generates itself (B-038, OD-56): `command: "story"`
   with `generated: {name, version}`, `story: {id, step}` and HMACs of the text and of its
   canonical input, never the text or a value of the input, and a `finished` line with the

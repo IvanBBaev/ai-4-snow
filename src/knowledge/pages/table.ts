@@ -1,20 +1,31 @@
 // Table card (reviews/08 §3.4, KNW-08): one ≤ 4k-token card per table with the dense signature
 // of every field (own first, then each ancestor), and the deterministic split rules T1–T7 that
 // move long lists into part files (<t>.fields.md, .choices.md, .refs-in.md, .children.md,
-// .logic.md). Reads the loaded knowledge only; instance strings go through sanitize().
+// .logic.md), and the policies part (B-636: policies.ts). Reads the loaded knowledge only; instance strings go through sanitize().
 
 import { domainLabel, GLOBAL_DOMAIN, groupVariants } from "../domains.js";
 import type { Row } from "../store.js";
 import { identifierName, pageFileName, slug, type Part } from "../paths.js";
-import { ancestry, byCodePoint, overridesOf, rowsWhere, type FieldOverrides, type IndexedDataset, type Knowledge, type Overridden } from "../view.js";
+import {
+  ancestry,
+  byCodePoint,
+  overridesOf,
+  rowsWhere,
+  type FieldOverrides,
+  type IndexedDataset,
+  type Knowledge,
+  type Overridden,
+  POLICY_DOMAINS_NOTE,
+} from "../view.js";
 import { maskText } from "../../mask.js";
+import { hasPolicies, policyCounts, policySections, tablePolicies, type TablePolicies } from "./policies.js";
 import { CARD_TEXT_MAX, estimateTokens, PART_TEXT_MAX, renderPage, sanitize, sourceHash, TOKEN_BUDGETS, type PageContext, type RenderedPage } from "./core.js";
 
 export const TABLE_TEMPLATE = "table@1";
 export const TABLE_PART_TEMPLATE = "table-part@1";
 
 /** The parts a table card may have, in card order. */
-export const TABLE_PARTS = ["fields", "choices", "refs-in", "children", "logic"] as const satisfies readonly Part[];
+export const TABLE_PARTS = ["fields", "choices", "refs-in", "children", "logic", "policies"] as const satisfies readonly Part[];
 export type TablePart = (typeof TABLE_PARTS)[number];
 
 /** Tokens kept free for the front-matter, the instance tag and the banner of a page. */
@@ -364,6 +375,7 @@ interface TableModel {
   tree: string[];
   descendants: number;
   logic: ReturnType<typeof logicVariants>;
+  policies: TablePolicies;
   joins: Row[];
   sources: TableSources;
 }
@@ -435,6 +447,7 @@ function tableModel(kb: Knowledge, name: string): TableModel | undefined {
   const descendants = tree.length ? countBelow(name, new Set([name])) : 0;
 
   const logic = logicVariants(kb, chain);
+  const policies = tablePolicies(kb, chain);
   const joins =
     table.kind === "view"
       ? [...(kb.views.get(name) ?? [])].sort((a, b) => Number(a.order || 0) - Number(b.order || 0) || byCodePoint(a.prefix ?? "", b.prefix ?? ""))
@@ -468,6 +481,8 @@ function tableModel(kb: Knowledge, name: string): TableModel | undefined {
   if (incoming.length > REFS_IN) parts["refs-in"] = { table: name, incoming: incoming.map((r) => [r.text, r.scope]).sort(byJson) };
   if (tree.length) parts.children = { table: name, tree, descendants };
   if (logic.brs.length + logic.cs.length + logic.ua.length + logic.overrides > LOGIC_ROWS) parts.logic = { table: name, chain, logic: logicSet };
+  // A table without any keeps the source hash it had before B-636, so its card is carried over.
+  if (hasPolicies(policies)) parts.policies = { table: name, chain, policies };
   const card = {
     table: name,
     row: table,
@@ -497,6 +512,7 @@ function tableModel(kb: Knowledge, name: string): TableModel | undefined {
     tree,
     descendants,
     logic,
+    policies,
     joins,
     sources: { card, parts },
   };
@@ -694,6 +710,10 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
     addParts("logic", `logic (on ${onText})`, sections);
   }
 
+  // B-636: the policies part exists whenever the table has a policy or an ACL; the card counts them.
+  const { policies } = model;
+  if (hasPolicies(policies)) addParts("policies", `policies (on ${chain.map(ident).join(" + ")})`, policySections(policies));
+
   // B-606 (ARCH-23): a database view's joins, and the remote-table marker.
   const kindLines =
     table.kind === "remote"
@@ -864,6 +884,14 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
           );
       }
     }
+
+    if (hasPart("policies"))
+      lines.push(
+        "",
+        `## Policies (what they do: ${partFiles("policies")})`,
+        policyCounts(policies, name),
+        ...(policies.separated ? [POLICY_DOMAINS_NOTE] : []),
+      );
 
     const names = TABLE_PARTS.filter(hasPart);
     if (names.length) {

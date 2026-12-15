@@ -61,8 +61,8 @@ Look things up cheapest first; every `kb` command reads local files only and pri
   `name[:type][→ref][[n]][*][!][^][~][(o)]` (legend on the card; `(o)`: a dictionary override
   applies, its effective values under "Overrides": use them, not the base field's), choice
   values, tables that reference it, business rules / client scripts / UI actions on it; for a
-  database view, its joined tables (fields are `<prefix>_<field>`). Long lists are in parts the
-  card names: read one with `--part <part>` (e.g. `--part fields`, `--part refs-in-2`).
+  database view, its joined tables (fields are `<prefix>_<field>`). Long lists are in parts the card
+  names: `--part <part>` (`fields`, `refs-in-2`; `policies`: UI/data policies per field, ACL names).
 - `kb page integrations/index`: REST APIs and messages; `kb page script-includes/<scope>/<sys_id>`
   or `flows/<scope>/<sys_id>` (sys_id from `kb grep`): how to call it, its triggers. No code bodies yet: coming (B-616, B-618).
 - Last resort: `ai-4-snow kb grep "<regex>" -i <name> [--in fields,choices]`, every hit tagged

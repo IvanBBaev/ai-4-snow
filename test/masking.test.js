@@ -1870,6 +1870,11 @@ const FIX_ROWS = {
     [id(20), MSG_2, "keyed", "GET", `https://api.example.com/v1/key/${s(8)}%2F${s(8)}%2B${s(4)}%3D/items`],
     [id(22), MSG_2, "hook", "POST", `https://hooks.slack.com/${entropic()}/B${s(10)}/${s()}`],
   ],
+  ui_policies: [[id(26), "incident", `Ask for a reason, u_token=${s()} for the vendor`, "1", "1", "1", "1", "0", "100", "global"]],
+  ui_policy_actions: [[id(27), id(26), "incident", "u_vendor", "true", "true", "ignore"]],
+  data_policies: [[id(28), "incident", `Vendor import (password: "${s()}")`, "1", "0", "global"]],
+  data_policy_rules: [[id(29), id(28), "incident", "u_vendor", "true", "ignore"]],
+  acls: [[id(30), "incident.u_vendor", "write", "record", "1", "1", "global"]],
   db_view_tables: [["j2", "v1", "t_task", "tsk", "200", `tsk_u_token LIKE '${s()}%' AND tsk_u_api_key NOT IN ('${s()}', '${s()}')`, "1"]],
 };
 
@@ -1950,6 +1955,11 @@ const PLANTED = plausible({
       [id(11), MSG_2, "user", "GET", "https://api.example.com/users/jane.doe@example.com/profile"],
       ...FIX_ROWS.rest_functions,
     ],
+    ui_policies: FIX_ROWS.ui_policies,
+    ui_policy_actions: FIX_ROWS.ui_policy_actions,
+    data_policies: FIX_ROWS.data_policies,
+    data_policy_rules: FIX_ROWS.data_policy_rules,
+    acls: FIX_ROWS.acls,
     db_views: [["v1", "u_incident_view", "Incident view", "global"]],
     db_view_tables: [["j1", "v1", "t_inc", "inc", "100", `inc_u_token='${secret(token(12))}'`, "0"], ...FIX_ROWS.db_view_tables],
   },
@@ -1994,13 +2004,18 @@ test("planted secrets never reach a stored file (TSV, raw/, index.db, pages) or 
     await kb("field", "incident.u_vendor"),
     await kb("grep", ".", "--max", "1000"),
     await kb("field", "incident.u_vault"),
+    await kb("table", "incident", "--part", "policies"),
   ];
   for (const out of shown) {
     assert.equal(out.exit, 0, out.stdout);
     assert.deepEqual(leaks(out.stdout), [], out.stdout);
     assert.doesNotMatch(out.stdout, /built before the current masking/, "a current build gets no warning");
   }
-  const [, chat, vendor, flow, card, all, view, fieldView, grep, vault] = shown.map((out) => out.stdout);
+  const [, chat, vendor, flow, card, all, view, fieldView, grep, vault, policies] = shown.map((out) => out.stdout);
+  // B-636: a policy's description is free text, masked where it is stored; its target and flags stay.
+  assert.ok(policies.includes(`Ask for a reason, u_token=${M}`), policies);
+  assert.ok(policies.includes(`Vendor import (password: "${M}")`), policies);
+  assert.match(policies, /- u_vendor: mandatory, visible\n/);
   // The comparison's literal is masked; the ternary's branches after it stay.
   assert.ok(grep.includes(`javascript:current.u_api_key == "${M}" ? "active=true" : "active=false"`), grep);
   assert.match(chat, new RegExp(`endpoint https://hooks\\.slack\\.com/services/${escape(M)} · `));
@@ -2063,7 +2078,18 @@ test("planted secrets never reach a stored file (TSV, raw/, index.db, pages) or 
       }
     }
   }
-  const masked = ["business_rules", "db_view_tables", "fields", "flow_triggers", "overrides", "rest_functions", "rest_messages", "ui_actions"];
+  const masked = [
+    "business_rules",
+    "data_policies",
+    "db_view_tables",
+    "fields",
+    "flow_triggers",
+    "overrides",
+    "rest_functions",
+    "rest_messages",
+    "ui_actions",
+    "ui_policies",
+  ];
   assert.deepEqual([...checked].sort(), [...masked.map((f) => `${f}.tsv`), ...masked.map((f) => `raw/${f}.tsv`)].sort());
 
   // Everything stored, including the pages just rendered.

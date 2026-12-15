@@ -148,6 +148,7 @@ import { PAGE_ID_FORMS, parsePageId, partLabels, servePage, tablePageRef, type P
 import { buildCoreSet, ENTRY_PAGE_ID_FORMS, parseEntryPageId, serveEntryPage } from "./knowledge/pages/entry.js";
 import { serveObjectPage } from "./knowledge/pages/object-cache.js";
 import { OBJECT_PAGE_ID_FORMS, parseObjectPageId } from "./knowledge/pages/objects.js";
+import { missingPoliciesHint } from "./knowledge/pages/policies.js";
 import { parsePartName, TABLE_PARTS } from "./knowledge/pages/table.js";
 import { DIAGRAM_COMMANDS, DIAGRAM_FLAGS, DIAGRAM_USAGE, diagramFlags, diagramPage, diagramView, isDiagramPageId } from "./knowledge/pages/diagram-views.js";
 import { failureDetail, postedScript, type FailureDetail, type ProbeResult } from "./runner.js";
@@ -340,7 +341,7 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   kb: ["--kb <build_id>", "The knowledge build the script was written from; checked first"],
   kind: ["--kind <table|field|any>", "kb find: what to look for (default any)"],
   all: ["--all", "kb table: every field with its detail and the full lists in one document; kb pages build: every table"],
-  part: ["--part <part>[-<n>]", "kb table, kb page: one part of the card (fields, choices, refs-in, children, logic); kb erd: a cluster"],
+  part: ["--part <part>[-<n>]", "kb table, kb page: one part of the card (fields, choices, refs-in, children, logic, policies); kb erd: a cluster"],
   in: ["--in <datasets>", "kb grep: only these datasets, e.g. fields,choices"],
   max: ["--max <n>", "kb grep: at most <n> hits (default 50); a hit over 2,000 characters is cut unless --max is 1"],
   limit: ["--limit <n>", "kb find: results (default 10); history list: newest runs (default 20)"],
@@ -2736,9 +2737,12 @@ const COMMANDS: readonly Command[] = [
           if (!served.found && !served.table) throw notFound();
           if (!served.found) {
             const have = partLabels(served.pages);
-            const hint = have.length
-              ? `ai-4-snow kb table ${arg} --part <part> -i ${name}, where <part> is one of: ${have.join(", ")}`
-              : `the card holds everything: ai-4-snow kb table ${arg} -i ${name}`;
+            const missing = wanted?.part === "policies" && !have.some((label) => label.startsWith("policies")) ? missingPoliciesHint(meta, name) : undefined;
+            const hint =
+              missing ??
+              (have.length
+                ? `ai-4-snow kb table ${arg} --part <part> -i ${name}, where <part> is one of: ${have.join(", ")}`
+                : `the card holds everything: ai-4-snow kb table ${arg} -i ${name}`);
             throw new KnowledgeError(`table "${arg}" has no part "${ctx.values.part}"`, hint);
           }
           view = served.body;

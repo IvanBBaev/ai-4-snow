@@ -51,7 +51,7 @@ test("snapshot: the wrapper's meta marker adds platformMessages, build and captu
   assert.equal(exit, 0);
   assert.equal(
     stable(stdout),
-    '{"v":1,"command":"run","ok":true,"instance":"dev","ran":"yes","returned":true,"result":1,"platformMessages":{"error":["Operation against file \'x\' was aborted by Business Rule \'y\'"]},"logs":[],"untrusted":["result","platformMessages","logs"],"knowledge":{"status":"missing","hint":"Knowledge for dev is missing. Ask the user whether to build it (about 2 minutes of read-only load): ai-4-snow discover -i dev"},"durationMs":0,"build":"glide-test-build","capture":{"updateSet":{"sysId":"11111111111111111111111111111111","name":"Default"},"application":{"sysId":"global","name":"Global"}}}\n',
+    '{"v":1,"command":"run","ok":true,"instance":"dev","ran":"yes","returned":true,"result":1,"platformMessages":{"error":["Operation against file \'x\' was aborted by Business Rule \'y\'"]},"logs":[],"untrusted":["result","platformMessages","logs","build","capture"],"knowledge":{"status":"missing","hint":"Knowledge for dev is missing. Ask the user whether to build it (about 2 minutes of read-only load): ai-4-snow discover -i dev"},"durationMs":0,"build":"glide-test-build","capture":{"updateSet":{"sysId":"11111111111111111111111111111111","name":"Default"},"application":{"sysId":"global","name":"Global"}}}\n',
   );
   const summary = await run(post, ["--out", path.join(tempDir("ai4snow-out-"), "full.json")]);
   assert.equal(summary.json.truncated, true);

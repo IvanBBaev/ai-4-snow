@@ -1,8 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { icaclsSave } from "../build/acl.js";
 import { permissionWarnings } from "../build/config.js";
+import { permissionsCheck } from "../build/doctor.js";
 import { resolvePaths } from "../build/paths.js";
 import { tempDir } from "./support/tmp.mjs";
 
@@ -61,20 +64,111 @@ test("POSIX: a 0644 .env or a 0755 instances folder gives a warning without a pa
   assert.ok(!warnings.join(" ").includes(home), "no filesystem path");
 });
 
-test("Windows: an ACL granting Users or Everyone gives a warning; a failed icacls only warns", () => {
-  const home = tempDir("ai4snow-acl-");
-  mkdirSync(path.join(home, "instances"));
+/** What `icacls <name> /save` writes for a list in SDDL: the name, then the list. */
+const saved = (list) => `dev.env\r\nD:${list}\r\n`;
+/** The list every profile has under %LOCALAPPDATA%: SYSTEM, Administrators and the user, inherited. */
+const PRIVATE = "(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;FA;;;S-1-5-21-1-2-3-1001)";
+
+/** A profile "dev" in a folder whose path holds spaces and letters outside ASCII; `judge(readAcl)` gives the warnings about it. */
+function windowsProfile() {
+  const home = path.join(tempDir("ai4snow-acl-"), "Everyone at Jörg & Аня");
+  mkdirSync(path.join(home, "instances"), { recursive: true });
   writeFileSync(path.join(home, "instances", "dev.env"), "x");
-  const env = { AI4SNOW_HOME: home };
-  const own = (file) => `${file} DESKTOP\\ann:(F)\n         NT AUTHORITY\\SYSTEM:(F)\n`;
-  assert.deepEqual(permissionWarnings(["dev"], env, "win32", own), []);
-  const open = (file) => `${file} BUILTIN\\Users:(RX)\n         DESKTOP\\ann:(F)\n`;
-  assert.equal(permissionWarnings(["dev"], env, "win32", open).length, 2);
-  const broken = () => {
+  return { home, judge: (readAcl) => permissionWarnings(["dev"], { AI4SNOW_HOME: home }, "win32", readAcl) };
+}
+const OPEN = (label) =>
+  `${label} can be read by other users of this machine (its ACL grants a group such as Everyone or Users access); restrict it to your account`;
+
+test("Windows: an ACL that grants a broad group anything gives a warning, by SID or alias, whatever the language of Windows (FIX-016)", () => {
+  const { home, judge } = windowsProfile();
+  const domain = "S-1-5-21-11-22-33";
+  // Everyone ("Jeder") and Users ("VORDEFINIERT\\Benutzer") first, then each other group, as SDDL names it.
+  const broad = ["WD", "BU", "AU", "IU", "NU", "AN", "BG", "RU", "DU", "DG", "S-1-1-0", "S-1-2-0", "S-1-2-1", "S-1-5-2", "S-1-5-4", "S-1-5-7"];
+  broad.push("S-1-5-11", "S-1-5-14", "S-1-5-15", "S-1-5-113", "S-1-18-1", "S-1-5-32-545", "S-1-5-32-546", "S-1-5-32-554", `${domain}-513`, `${domain}-514`);
+  for (const account of broad) {
+    for (const list of [`(A;;FR;;;${account})${PRIVATE}`, `PAI${PRIVATE}(A;OICIID;0x1200a9;;;${account})`]) {
+      const found = judge(() => saved(list));
+      assert.deepEqual(found, [OPEN("the instances folder"), OPEN("dev.env")], list);
+      assert.ok(!found.join(" ").includes(home), "no filesystem path");
+    }
+  }
+  // A conditional entry, and no list at all: everyone has full access.
+  assert.equal(judge(() => saved(`(XA;;FR;;;WD;(@User.Project == "x"))${PRIVATE}`)).length, 2);
+  assert.equal(judge(() => saved("NO_ACCESS_CONTROL")).length, 2);
+});
+
+test("Windows: an ACL of the user, SYSTEM and Administrators is private; so is an entry that denies, and one for a narrower group (FIX-016)", () => {
+  const { judge } = windowsProfile();
+  for (const list of [
+    PRIVATE,
+    "PAI(A;;FA;;;S-1-5-21-1-2-3-1001)",
+    `(D;;FW;;;WD)(OD;;FR;;;BU)(XD;;FR;;;AU;(@User.Project == "x"))${PRIVATE}`,
+    // Another single account and a group of the domain: not looked for.
+    `(A;;FR;;;S-1-5-21-1-2-3-1002)(A;;FR;;;S-1-5-21-11-22-33-1513)${PRIVATE}`,
+  ])
+    assert.deepEqual(
+      judge(() => saved(list)),
+      [],
+      list,
+    );
+});
+
+test("Windows: an ACL that cannot be read is said, never taken for private (FIX-016)", () => {
+  const { judge } = windowsProfile();
+  const unchecked = ["the ACL of the instances folder could not be checked", "the ACL of dev.env could not be checked"];
+  const failing = () => {
     throw new Error("icacls missing");
   };
-  assert.deepEqual(permissionWarnings(["dev"], env, "win32", broken), [
-    "the ACL of the instances folder could not be checked",
-    "the ACL of dev.env could not be checked",
-  ]);
+  for (const readAcl of [
+    failing,
+    () => "",
+    () => "dev.env\r\n",
+    () => saved(""),
+    () => saved("PAI"),
+    () => saved(`(A;FR;WD)${PRIVATE}`),
+    () => saved(`${PRIVATE}(A;FR;WD)`),
+    () => Buffer.from(saved(PRIVATE), "utf16le").toString("latin1"),
+  ])
+    assert.deepEqual(judge(readAcl), unchecked);
 });
+
+test("Windows: icacls runs by its full path and prints nothing (FIX-016)", () => {
+  const { command, args, options } = icaclsSave("C:\\p q\\dev.env", "C:\\t\\acl", "D:\\Windows");
+  assert.equal(command, "D:\\Windows\\System32\\icacls.exe");
+  assert.deepEqual(args, ["C:\\p q\\dev.env", "/save", "C:\\t\\acl", "/q"]);
+  assert.equal(options.stdio, "ignore");
+  assert.match(icaclsSave("x", "y").command, /\\System32\\icacls\.exe$/);
+});
+
+test(
+  "Windows: the real icacls tells an open profile from a private one, and doctor's hint closes it (FIX-016)",
+  { skip: process.platform === "win32" ? false : "Windows only" },
+  () => {
+    const { home, judge } = windowsProfile();
+    const dir = path.join(home, "instances");
+    const file = path.join(dir, "dev.env");
+    const icacls = (target, ...args) => execFileSync("icacls", [target, ...args], { stdio: "pipe" });
+    // The line of doctor's hint, run by cmd.exe as a user would: each command by itself, then the whole line.
+    const { hint } = permissionsCheck({ AI4SNOW_HOME: home }, "win32", () => saved("(A;;FR;;;WD)"));
+    const line = hint.slice(hint.indexOf('icacls "')).replaceAll("<instances folder>", dir);
+    const commands = line.split(" && ");
+    assert.equal(commands.length, 2, hint);
+    const cmd = (command) => {
+      execFileSync("cmd.exe", ["/d", "/s", "/c", `"${command}"`], { stdio: "pipe", windowsVerbatimArguments: true });
+      assert.equal(readFileSync(file, "utf8"), "x", "the user can still read the profile after each command");
+    };
+    commands.forEach(cmd);
+    assert.deepEqual(judge(), []);
+    for (const sid of ["S-1-1-0", "S-1-5-11", "S-1-5-32-545", "S-1-5-4", "S-1-5-32-546"]) {
+      icacls(file, "/grant", `*${sid}:(R)`);
+      assert.deepEqual(judge(), [OPEN("dev.env")], sid);
+      icacls(file, "/remove:g", `*${sid}`);
+      assert.deepEqual(judge(), [], sid);
+    }
+    for (const sid of ["S-1-1-0", "S-1-5-11", "S-1-5-32-545"]) icacls(file, "/grant", `*${sid}:(R)`);
+    icacls(dir, "/grant", "*S-1-1-0:(OI)(CI)(R)");
+    assert.deepEqual(judge(), [OPEN("the instances folder"), OPEN("dev.env")]);
+    cmd(line);
+    assert.deepEqual(judge(), []);
+  },
+);

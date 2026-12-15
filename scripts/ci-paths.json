@@ -18,6 +18,7 @@
     "src/agent-install.ts",
     "src/agent-recipe.ts",
     "src/bin.ts",
+    "src/acl.ts",
     "src/config.ts",
     "src/doctor.ts",
     "src/history.ts",

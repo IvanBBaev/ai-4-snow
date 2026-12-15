@@ -21007,6 +21007,35 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      coverage.
 - **Tests to add:** none beyond the change.
 
+### FIX-136 — The masking's timing tests fail on slower code, and stay clear of the 180 s a test file may take
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-118, FIX-132, FIX-135 · **Effort:** S · **Review:** standard ·
+  **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-135's survey of the time limits in the offline tests, on 2026-12-15:
+  - `--test-timeout=180000` counts for a whole test file, not only for each test in it. Under coverage
+    on CI's `check` leg the tests of `test/masking.test.js` add up to 76 to 164 s (median 101 s, 12
+    runs; 164 s in run 49546712907), and FIX-132's linearity test alone takes 58 to 128 s of that. A
+    runner a little slower fails the gate with no defect in the masking, as run 49471893318 did
+    before FIX-132, at 180 s.
+  - "the stricter reading is linear in the text's length (FIX-118)" (`test/mask-broken.test.js`)
+    gives each reading `budgetMs(3000)` of wall clock. A megabyte of `let` declarations takes 0.7 to
+    1.2 s of it on a busy developer machine, and up to 3.6 s of the 9 s under coverage.
+- **Files:** `test/masking.test.js`, `test/mask-linear-text.test.js`, `test/mask-linear-log.test.js`
+  and `test/support/mask-linear.mjs` (new), `test/mask-broken.test.js`; `src/` stays as it is.
+- **What to do:**
+  1. FIX-132's linearity test moves out of the file, with every shape, size and bound as it is: the
+     maskings of a text and a query in one file, those of a log line and a URL in another, so that
+     neither comes near the limit. It uses `test/support/timing.mjs`'s helper in place of its own copy.
+  2. FIX-118's linearity test compares the cost per character at two sizes with the same helper, as
+     FIX-135 does for the analyzer, and runs on Windows too. Its sizes allow for the lengths past
+     which the masking no longer parses a text (`MAX_PARSED`, `src/mask-broken.ts`).
+- **Acceptance criteria:**
+  1. With a step of the stricter reading made quadratic on purpose, FIX-118's test fails in every one
+     of at least 10 runs. The Outcome gives the numbers.
+  2. The unmodified code passes at least 20 runs with the machine kept busy, plain and under
+     coverage, and no test file of the masking takes more than half of the 180 s on CI's `check` leg.
+- **Tests to add:** none beyond the change.
+
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no

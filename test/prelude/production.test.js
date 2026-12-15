@@ -245,3 +245,15 @@ test("outside a frame the posted wrapper is the same, byte for byte", () => {
   assert.doesNotMatch(posted({}), /production-unknown/);
   assert.match(posted({ inFrame: true }), /production-unknown/);
 });
+
+test("discover through the CLI on an instance that says it is production: exit 3, ran no, one script sent", async () => {
+  const env = testEnv();
+  writeInstance(env, "dev");
+  const runtime = createRuntime();
+  runtime.setProperty(PROP, "true");
+  const instance = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime)));
+  // Its document is outside discover.v1.json, which has none of the three values (named in FIX-080's Outcome).
+  const { exit, json } = await runCli(["discover", "-i", "dev"], { env, fetchImpl: instance.fetchImpl, validate: false });
+  assert.deepEqual([exit, json.failure, json.ran, json.precondition?.kind], [3, "precondition", "no", "production"], JSON.stringify(json));
+  assert.equal(instance.log().filter((key) => key === "POST sys.scripts.do").length, 1);
+});

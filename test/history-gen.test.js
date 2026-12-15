@@ -31,6 +31,7 @@ import { instanceKey } from "../build/identity.js";
 import { deriveKey, keyedFingerprint } from "../build/keys.js";
 import { attributionTrailer, nonceTag, wrappedParts, wrapScript } from "../build/protocol.js";
 import { EVIDENCE_POSTS, evidenceTemplates } from "../build/story/evidence-templates.js";
+import { HOOK_FAILURES } from "../build/runner.js";
 import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
 import { SCHEMAS } from "./support/schema.mjs";
@@ -276,6 +277,9 @@ test("regenerate, registerGenerator, generatedLine and generatedFinishedLine ref
   const at = "2026-12-15T10:00:01.000Z";
   for (const outcome of [{ ok: false, failure: CANARY }, { ok: true, ran: "maybe" }, { ok: false, cancel: "x" }, { ok: "yes" }])
     assert.throws(() => generatedFinishedLine(RUN_ID, at, outcome), TypeError);
+  // FIX-080: the failures a POST hook may refuse with are codes as well.
+  for (const failure of [...HOOK_FAILURES, "precondition"])
+    assert.equal(generatedFinishedLine(RUN_ID, at, { ok: false, failure, ran: "no" }).outcome.failure, failure);
   assert.throws(() => generatedFinishedLine(RUN_ID, at, { ok: true }, { historyId: CANARY }), /sys_id/);
   assert.throws(() => generatedFinishedLine(RUN_ID, at, { ok: true }, { durationMs: 1.5 }), /whole milliseconds/);
   assert.throws(() => generatedFinishedLine(CANARY, at, { ok: true }), /run id/);

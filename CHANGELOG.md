@@ -529,6 +529,11 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   build tag, `instance_name` or `instance_id`, also on an instance without knowledge
   (FIX-005). There `check` and `run` kept judging global scripts as es2021 after an upgrade or a
   clone.
+- `run` and `check` read one knowledge build for the whole command (FIX-033): a `discover` that
+  published another during a run could leave the analysis on the old build and `kb`, `stale` and the
+  domain on the new one. A build that is there but not used (files partly deleted, another host, a
+  clone) is a warning that names it, in `check`, `run` and the dry run; the knowledge rules were
+  skipped without a word, or took the missing rows for unknown tables and fields.
 - The message of a `discover` stopped between two of its scripts no longer says that the script did
   not run: an earlier one was sent. Its exit stays 2 (FIX-080).
 - A time window needs a value (FIX-126): one whose value can only be `null`, `undefined` or a blank

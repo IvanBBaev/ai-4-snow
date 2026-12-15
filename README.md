@@ -699,7 +699,9 @@ instance. Warnings do not stop the run; they come back in `analysis`.
   The tables and fields of `KB-UNKNOWN-TABLE`, `KB-UNKNOWN-FIELD` and `KB-FIELD-ON-CHILD` may be
   newer than the build (the message says so), so every run that sends them checks them on the
   instance first (see the helpers above). `analysis.knowledge` names the build they were checked
-  against; without knowledge the KB rules report only fields written as labels.
+  against; without knowledge the KB rules report only fields written as labels. A build that is
+  there but not used (files partly deleted, another host, a clone) is a warning of `check`, `run`
+  and the dry run that names it and the reason (FIX-033).
 - Correctness and performance (`CORR-*`, `PERF-*`, read tier): mistakes that fail at run time
   block with `resolve: "fix"` (an undeclared name that is a typo of a declared one,
   `current`/`g_form` in a background script, `next()` without `query()`, `getAggregate` without
@@ -1643,8 +1645,9 @@ a hint to rebuild it.
 another instance (or of the host the profile pointed at before) exits 64 with
 `failure: "knowledge"` before any request, and so does a build that an older version of the
 masking masked, deleted or still kept for readers in flight, with a message that names the
-current build (FIX-040). A build the check accepted serves the whole run, also when a discover
-publishes another meanwhile; a match adds `kb: {checked, current}`, with a
+current build (FIX-040). A build the check accepted serves the whole run, and so does the
+current build without `--kb` (FIX-033), also when a discover publishes another meanwhile: the
+analysis, `kb`, the domain and the warnings describe that one build. A match adds `kb: {checked, current}`, with a
 warning when a newer build exists or when the run's build tag differs from the build's. On a
 domain-separated instance every run warns that results depend on the session's domain.
 

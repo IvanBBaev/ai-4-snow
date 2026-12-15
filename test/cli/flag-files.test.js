@@ -55,7 +55,6 @@ function assertNotBuilt(call, item, subject) {
 test("each flag file's hook its package has not filled refuses not-built with its item, writing nothing (B-919, AC 5)", async () => {
   // B-024 filled write-ahead.ts's writeModeStarted: test/cli/write-ahead.test.js covers it.
   const { dataClass } = await import("../../build/flags/add.js");
-  const { resolveOnce } = await import("../../build/flags/build.js");
   const home = tempDir("ai4snow-flags-");
   const ctx = {
     args: ["dev"],
@@ -64,12 +63,7 @@ test("each flag file's hook its package has not filled refuses not-built with it
     deps: { env: testEnv(), platform: process.platform, now: () => 0, cwd: () => home },
     home,
   };
-  for (const [item, call, subject] of [
-    ["B-271", () => dataClass(ctx, "dev")],
-    ["FIX-033", () => resolveOnce(ctx, "dev", undefined)],
-  ]) {
-    assertNotBuilt(call, item, subject);
-  }
+  assertNotBuilt(() => dataClass(ctx, "dev"), "B-271");
   assert.deepEqual(snapshot(home), {}, "no hook wrote a file");
 });
 
@@ -160,7 +154,7 @@ test("the moved code lives in its flag file, no longer in src/cli.ts, and no hoo
     "src/flags/out.ts": ["DEFAULT_MAX_STDOUT", "MIN_MAX_STDOUT", "function maxStdout(", "function writeSpill(", "--out not written: ", "spilled to "],
     "src/flags/timeout.ts": ["MIN_TIMEOUT_SEC", "MAX_TIMEOUT_SEC", "--timeout must be between"],
     "src/flags/add.ts": ["addInstance(", "--protected and --unprotected exclude each other"],
-    "src/flags/build.ts": ["findBuild(", "readMeta(", "currentBuild("],
+    "src/flags/build.ts": ["findBuild(", "readMeta(", "currentBuild(", "readCurrent(name, ctx.home, options)"],
   };
   for (const [file, texts] of Object.entries(moved)) {
     for (const text of texts) {
@@ -175,12 +169,13 @@ test("the moved code lives in its flag file, no longer in src/cli.ts, and no hoo
   // B-024 filled writeModeStarted: journalAhead calls it in write mode; src/cli.ts still names only journalAhead.
   assert.ok(!/\bwriteModeStarted\b/.test(cli), "src/cli.ts does not call writeModeStarted");
   assert.match(source("src/flags/write-ahead.ts"), /^ {2}if \(writeMode\) return writeModeStarted\(ctx, profile, line, warnings\);$/m);
-  for (const hook of ["dataClass", "resolveOnce"]) {
-    assert.ok(!new RegExp(`\\b${hook}\\b`).test(cli), `src/cli.ts does not call ${hook}`);
-    for (const file of FLAG_FILES) {
-      assert.ok(!new RegExp(`\\b${hook}\\(`).test(source(file).replace(new RegExp(`export function ${hook}\\(`), "")), `${file} does not call ${hook}`);
-    }
-  }
+  assert.ok(!/\bdataClass\b/.test(cli), "src/cli.ts does not call dataClass");
+  for (const file of FLAG_FILES) assert.ok(!/\bdataClass\(/.test(source(file).replace("export function dataClass(", "")), `${file} does not call dataClass`);
+  // FIX-033 filled resolveOnce: run and check call it once each, and only markLive asks for the current build again, for STALE.md.
+  const row = (name) => cli.match(new RegExp(`\\n {2}\\{\\n {4}name: "${name}",[\\s\\S]*?\\n {2}\\},\\n`))?.[0] ?? "";
+  for (const name of ["run", "check"]) assert.equal(row(name).split("resolveOnce(").length, 2, `${name} resolves its build once`);
+  assert.equal(cli.split("resolveOnce(").length, 3);
+  assert.equal(cli.split("liveKnowledge(").length, 2);
   // B-023 filled inFlight: its flag file's sendRun calls it, and nothing else does.
   assert.ok(!/\binFlight\b/.test(cli), "src/cli.ts does not call inFlight");
   for (const file of FLAG_FILES.filter((name) => name !== "src/flags/timeout.ts"))

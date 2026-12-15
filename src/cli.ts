@@ -39,18 +39,7 @@ import {
   type ApproveInput,
 } from "./flags/approve.js";
 import { notBuiltFlag } from "./flags/not-built.js";
-import {
-  checkBuild,
-  currentMeta,
-  domainBuild,
-  kbBuild,
-  kbBuildMeta,
-  kbCurrentBuild,
-  liveCheckedBuild,
-  liveKnowledge,
-  runBuild,
-  runBuildMeta,
-} from "./flags/build.js";
+import { currentMeta, kbBuild, kbBuildMeta, kbCurrentBuild, liveKnowledge, NOT_CHECKED, resolveOnce, type ResolvedBuild } from "./flags/build.js";
 import { maxStdout, outTarget, writeRunFile } from "./flags/out.js";
 import { sendProbe, sendRun, TIMEOUT_HELP, timeoutSeconds, UNRESOLVED_HELP } from "./flags/timeout.js";
 import { historyOptions, historyWrite, journalAhead, refuseWriteModeFlags, writeAhead, type WriteAheadFailure } from "./flags/write-ahead.js";
@@ -866,23 +855,17 @@ function sessionDomainField(ctx: Context, name: string, build: Snapshot, meta: K
  * B-611: on a domain-separated instance (by its knowledge), the session domain the run's results
  * are scoped to, from the run's meta marker; undefined otherwise or when the marker named none.
  */
-function runDomain(
-  ctx: Context,
-  name: string,
-  kb: ReturnType<typeof checkKb> | undefined,
-  meta: KnowledgeMeta | undefined,
-  result: { ran: string; live?: LiveIdentity },
-): DomainRef | undefined {
+function runDomain(ctx: Context, name: string, known: ResolvedBuild["known"], result: { ran: string; live?: LiveIdentity }): DomainRef | undefined {
   const id = result.live?.sessionDomain;
-  if (meta?.domainSeparated !== true || !id || result.ran === "no") return undefined;
-  return domainRef(domainNamesOf(ctx, name, domainBuild(ctx, name, kb)), id);
+  if (known?.meta?.domainSeparated !== true || !id || result.ran === "no") return undefined;
+  return domainRef(domainNamesOf(ctx, name, known.build), id);
 }
 
 /**
  * `run --kb <build_id>` (KNW-18): the knowledge build the script was written from must be a
  * build of the selected instance. Checked locally, before anything is sent.
  */
-function checkKb(ctx: Context, profile: InstanceProfile, id: string): { check: KbCheck; meta: KnowledgeMeta | undefined } {
+function checkKb(ctx: Context, profile: InstanceProfile, id: string): { check: KbCheck; build: Snapshot; meta: KnowledgeMeta | undefined } {
   const name = profile.name;
   const hint = `pass the buildId that "ai-4-snow kb status -i ${name}" prints`;
   if (!BUILD_ID.test(id)) throw new UsageError(`--kb takes a knowledge build id such as 20260102T030405Z-3f9a1c, not "${id}"`, hint);
@@ -917,30 +900,45 @@ function checkKb(ctx: Context, profile: InstanceProfile, id: string): { check: K
   if (stale && stale.reason === "identity") {
     throw new KnowledgeError(`knowledge build ${id} no longer matches instance "${name}": ${stale.detail}. Nothing was sent`, staleAdvice("identity", name));
   }
-  return { check: { checked: id, current: kbCurrentBuild(ctx, name)?.id === id }, meta };
+  return { check: { checked: id, current: kbCurrentBuild(ctx, name)?.id === id }, build, meta };
 }
 
 /**
  * B-315: the knowledge build the analyzer's KB rules check a script against: the `--kb` build
  * or the current one of the selected instance, and only while it describes the host the profile
  * points to (B-302), so a rule never reads another instance's schema. A build the instance no
- * longer matches (clone or reset) or that cannot be read is not used: the KB rules are skipped.
+ * longer matches (clone or reset) or that cannot be read is not used: the KB rules are skipped,
+ * and `warnings` gets the reason (FIX-033).
  */
-function analyzerKnowledge(ctx: Context, name: string, host: string, build: Snapshot | undefined, access: KnowledgeAccess = {}): SchemaKnowledge | undefined {
+function analyzerKnowledge(
+  ctx: Context,
+  name: string,
+  host: string,
+  build: Snapshot | undefined,
+  warnings: string[],
+  access: KnowledgeAccess = {},
+): SchemaKnowledge | undefined {
   if (!build) return undefined;
   let schema: Schema | undefined;
+  let reason = "cannot be read";
   try {
     schema = openSchema(name, ctx.home, build, access);
-    if (!schema) return undefined;
-    const identity = readIdentity(name, ctx.home, build);
-    const stale = staleness(ctx, name, build, schema.meta);
-    if (sameHost(schema.meta.host) === host.toLowerCase() && !(identity && identity.key !== instanceKey(host)) && !(stale && stale.reason === "identity")) {
-      return { schema, build: schema.meta.buildId || build.id, ...(stale ? { stale: stale.detail } : {}) };
+    if (schema) {
+      const identity = readIdentity(name, ctx.home, build);
+      const stale = staleness(ctx, name, build, schema.meta);
+      const otherHost = sameHost(schema.meta.host) !== host.toLowerCase() || (identity && identity.key !== instanceKey(host));
+      if (!otherHost && !(stale && stale.reason === "identity")) {
+        return { schema, build: schema.meta.buildId || build.id, ...(stale ? { stale: stale.detail } : {}) };
+      }
+      reason = otherHost ? "describes another host than the profile points at" : "no longer matches the instance (a clone or a reset)";
     }
   } catch {
     /* unreadable knowledge: the KB rules are skipped */
   }
   schema?.close();
+  warnings.push(
+    `knowledge build ${build.id} of instance "${name}" ${reason}: ${NOT_CHECKED}. Ask the user whether to rebuild it: ai-4-snow discover -i ${name}`,
+  );
   return undefined;
 }
 
@@ -973,33 +971,34 @@ function staleness(
 }
 
 /**
- * After a run (B-312): judges the knowledge by the run's live marker, sets `kb` on the output,
- * warns on a suspected clone (ARCH-16), then writes live.json and STALE.md. Local only.
+ * After a run (B-312): judges the build the run resolved (FIX-033) by the run's live marker, sets
+ * `kb` on the output, warns on a suspected clone (ARCH-16), then writes live.json and STALE.md.
+ * Local only.
  */
 function markLive(
   ctx: Context,
   profile: InstanceProfile,
   kb: ReturnType<typeof checkKb> | undefined,
+  known: ResolvedBuild["known"],
   result: { build?: string; live?: LiveIdentity },
   output: RunOutput,
 ): void {
+  if (!known?.meta) return;
   const name = profile.name;
-  const known = liveKnowledge(ctx, name);
-  const current = known?.build;
-  const meta = known?.meta;
-  if (!current || !meta) return;
   const host = new URL(profile.baseUrl).host;
   const root = knowledgeDir(name, ctx.home);
   const observed = liveRecord(host, ctx.deps.now(), result.build, result.live);
   const live = readLive(root, observed);
-  const checked = liveCheckedBuild(ctx, name, kb);
-  const stale = kb && checked && kb.meta ? staleness(ctx, name, checked, kb.meta, live) : staleness(ctx, name, current, meta, live);
-  output.kb = kb ? { ...kb.check, stale } : { build_id: current.id, stale };
+  const stale = staleness(ctx, name, known.build, known.meta, live);
+  output.kb = kb ? { ...kb.check, stale } : { build_id: known.build.id, stale };
   if (stale && stale.reason === "identity") {
     output.warnings = [...(output.warnings ?? []), `${stale.detail}; ${staleAdvice("identity", name)}`];
   }
-  // STALE.md is about the current build, which --kb may not have named.
-  const currentStale = !kb || checked?.id === current.id ? stale : staleness(ctx, name, current, meta, live);
+  // STALE.md is about the current build, which --kb may not have named, or a discover published during the run.
+  const now = liveKnowledge(ctx, name);
+  if (!now?.meta) return;
+  const { build: current, meta } = now;
+  const currentStale = known.build.id === current.id ? stale : staleness(ctx, name, current, meta, live);
   const key = readIdentity(name, ctx.home, current)?.key ?? name;
   recordLive(root, observed, currentStale ? staleMarkdown(name, key, meta.host, meta.buildId || current.id, currentStale) : undefined, meta.host);
 }
@@ -1064,8 +1063,8 @@ function withKnowledge<T>(name: string, home: string, build: Snapshot, view: (kb
 }
 
 /** Knowledge is built only by an explicit `discover` (R-05); run and probe just report it missing. */
-function knowledgeReport(ctx: Context, profile: InstanceProfile): KnowledgeReport | undefined {
-  if (currentMeta(ctx, profile.name)) return undefined;
+function knowledgeReport(profile: InstanceProfile, meta: KnowledgeMeta | undefined): KnowledgeReport | undefined {
+  if (meta) return undefined;
   return {
     status: "missing",
     hint: `Knowledge for ${profile.name} is missing. Ask the user whether to build it (about 2 minutes of read-only load): ai-4-snow discover -i ${profile.name}`,
@@ -2161,9 +2160,10 @@ const COMMANDS: readonly Command[] = [
       // `check -i <name>` (or the default instance): that instance's current knowledge, if any.
       // R-09 (OD-37): check may be auto-approved, so it writes nothing outside `.ai4snow/`: an old
       // layout is read where it is, not moved into a build, and no row index is written.
-      const build = checkBuild(ctx, name);
-      const target = judgeTarget(ctx, name, host, build, READ_ONLY);
-      const verdict = judgeWith(name && host ? analyzerKnowledge(ctx, name, host, build, READ_ONLY) : undefined, (knowledge) =>
+      const { rules, damage } = resolveOnce(ctx, name, undefined, { migrate: false });
+      const notices = damage ? [damage] : [];
+      const target = judgeTarget(ctx, name, host, rules, READ_ONLY);
+      const verdict = judgeWith(name && host ? analyzerKnowledge(ctx, name, host, rules, notices, READ_ONLY) : undefined, (knowledge) =>
         judgeScript(script, {
           target,
           raw: Boolean(ctx.values.raw),
@@ -2194,7 +2194,8 @@ const COMMANDS: readonly Command[] = [
               scope: target.scope,
             })
           : undefined;
-      const checkWarnings = files?.warnings.length ? { warnings: files.warnings } : {};
+      const warnings = [...(files?.warnings ?? []), ...notices];
+      const checkWarnings = warnings.length ? { warnings } : {};
       const approval: ApproveInput = { command: "check", values: ctx.values, script, verdict, ...(runInput ? { input: runInput } : {}), ...checkWarnings };
       ctx.deps.observeApproval?.(structuredClone(approval));
       approveGate(approval);
@@ -2512,7 +2513,7 @@ const COMMANDS: readonly Command[] = [
         { command: "probe", id, writeMode: false, stderr: ctx.io.stderr },
       );
       if (journal.file) historyWrite(ctx, profile, () => signInFinished(ctx, id, result));
-      const knowledge = result.ok ? knowledgeReport(ctx, profile) : undefined;
+      const knowledge = result.ok ? knowledgeReport(profile, currentMeta(ctx, profile.name)) : undefined;
       const probed: ProbeOutput = {
         v: 1,
         command: "probe",
@@ -2958,9 +2959,11 @@ const COMMANDS: readonly Command[] = [
         timeoutMs: timeoutSec * 1000,
         ...(fileParams ? { params: fileParams.params } : {}),
       };
-      const knowledgeBuild = runBuild(ctx, profile.name, kb);
-      const target = judgeTarget(ctx, profile.name, new URL(profile.baseUrl).host, knowledgeBuild);
-      const verdict = judgeWith(analyzerKnowledge(ctx, profile.name, new URL(profile.baseUrl).host, knowledgeBuild), (schemaKnowledge) =>
+      // FIX-033: resolved once; every step below that reads or names the knowledge takes this build.
+      const { known, rules, damage } = resolveOnce(ctx, profile.name, kb);
+      const notices = damage ? [damage] : [];
+      const target = judgeTarget(ctx, profile.name, new URL(profile.baseUrl).host, rules);
+      const verdict = judgeWith(analyzerKnowledge(ctx, profile.name, new URL(profile.baseUrl).host, rules, notices), (schemaKnowledge) =>
         judgeScript(script, {
           target,
           raw: Boolean(values.raw),
@@ -3019,9 +3022,9 @@ const COMMANDS: readonly Command[] = [
       const sent: Sent = { script, input: record, ...(fileParams ? { contents: fileParams.contents } : {}) };
       // B-931's gate and fields get the bytes about to be sent (B-017's input), before anything is printed or sent,
       // and of the profile its name and protection only, never its credentials; with --kb, whether it is the current build, and
-      // B-021's --file warnings, which its refusal carries.
+      // B-021's --file warnings and FIX-033's of the knowledge, which its refusal carries.
       const approvalProfile = { name: profile.name, protected: profile.protected };
-      const approvalWith = { ...(kb ? { kb: kb.check } : {}), ...(fileWarnings.length ? { warnings: fileWarnings } : {}) };
+      const approvalWith = { ...(kb ? { kb: kb.check } : {}), ...(fileWarnings.length || notices.length ? { warnings: [...fileWarnings, ...notices] } : {}) };
       const approval: ApproveInput = { command: "run", values, script, verdict, profile: approvalProfile, input: { hash: inputHash, record }, ...approvalWith };
       ctx.deps.observeApproval?.(structuredClone(approval));
       approveGate(approval);
@@ -3030,7 +3033,7 @@ const COMMANDS: readonly Command[] = [
         const { output: dry, refusal } = dryRunOutput(profile, input, verdict, target, {
           rollback,
           ...(waiver ? { waiver } : {}),
-          warnings: fileWarnings,
+          warnings: [...fileWarnings, ...notices],
           inputHash,
           wrapped: posted,
         });
@@ -3069,7 +3072,8 @@ const COMMANDS: readonly Command[] = [
         // The guard is advice; the run goes on.
       }
       warnNoDiscover(ctx);
-      const knowledge = knowledgeReport(ctx, profile);
+      // With --kb, checkKb found a build: the knowledge is not missing.
+      const knowledge = kb ? undefined : knowledgeReport(profile, known?.meta);
       // Write-ahead: the started line exists before anything is sent (SEC-R-05); on a protected
       // instance (OD-11, B-227), and in write mode on any profile (B-024: written and flushed under
       // the journal's lock), the run stops when it cannot be written. sendRun writes it once the
@@ -3153,8 +3157,7 @@ const COMMANDS: readonly Command[] = [
         platformMessages: result.platformMessages,
       });
       const showSecrets = secretsAllowed(policyFlags.allow, profile.protected);
-      const runMeta = runBuildMeta(ctx, profile.name, kb);
-      const domain = runDomain(ctx, profile.name, kb, runMeta, result);
+      const domain = runDomain(ctx, profile.name, known, result);
       const { capped, rollbackLink, followUp, unconfirmed, production: _production, ...answer } = result;
       const handles =
         writeMode && result.historyId && result.ran !== "no"
@@ -3215,7 +3218,7 @@ const COMMANDS: readonly Command[] = [
         ...shownTarget,
         host: new URL(profile.baseUrl).host,
       };
-      if (fileWarnings.length) output.warnings = [...fileWarnings, ...(output.warnings ?? [])];
+      if (fileWarnings.length || notices.length) output.warnings = [...fileWarnings, ...notices, ...(output.warnings ?? [])];
       if (handles?.warnings.length) output.warnings = [...(output.warnings ?? []), ...handles.warnings];
       if (capped) {
         output.warnings = [
@@ -3224,7 +3227,7 @@ const COMMANDS: readonly Command[] = [
             "Return less (aggregate, setLimit, fewer fields), or rerun with a larger --max-result only if the script is read-only: a rerun repeats its writes",
         ];
       }
-      const fromKnowledge = knowledgeWarnings(profile, kb, runMeta, result);
+      const fromKnowledge = knowledgeWarnings(profile, kb, known?.meta, result);
       if (fromKnowledge.length) output.warnings = [...(output.warnings ?? []), ...fromKnowledge];
       const exposed = permissionWarnings([profile.name], ctx.deps.env, ctx.deps.platform);
       if (exposed.length) output.warnings = [...exposed, ...(output.warnings ?? [])];
@@ -3232,7 +3235,7 @@ const COMMANDS: readonly Command[] = [
       if (ignoredResults) output.warnings = [...(output.warnings ?? []), ignoredResults];
       // The script ran (or may have): from here on, local failures are warnings, never the exit code.
       if (historyWarnings.length) output.warnings = [...(output.warnings ?? []), ...historyWarnings];
-      if (!knowledge) afterRun(ctx, output, "knowledge marker not written", () => markLive(ctx, profile, kb, result, output));
+      if (!knowledge) afterRun(ctx, output, "knowledge marker not written", () => markLive(ctx, profile, kb, known, result, output));
       afterRun(ctx, output, "capability record not voided", () => voidStaleCapability(ctx, profile, result));
       // B-025: a result is fingerprinted only under a key whose stores are this instance's own; a run that
       // never reached the instance (ran no) has no result, and binds nothing.

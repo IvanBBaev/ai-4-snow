@@ -154,7 +154,7 @@ import { DIAGRAM_COMMANDS, DIAGRAM_FLAGS, DIAGRAM_USAGE, diagramFlags, diagramPa
 import { failureDetail, HOOK_FAILURES, postedScript, type FailureDetail, type ProbeResult, type Ran } from "./runner.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import { insecureTlsProblem, protectedTransportProblem, proxyProblem } from "./http.js";
-import { judgeScript, readOnlyNext, type Verdict } from "./analyzer/verdict.js";
+import { inWriteMode, judgeScript, readOnlyNext, type Verdict } from "./analyzer/verdict.js";
 import { NEVER_LIST } from "./never/index.js";
 import { SCHEMA_NAME, type AnalyzerKnowledge } from "./analyzer/rules/kb.js";
 import { createSource } from "./analyzer/source.js";
@@ -3043,7 +3043,8 @@ const COMMANDS: readonly Command[] = [
       );
       if (verdict.decision === "usage") throw new UsageError(verdict.usage.join("; "));
       // B-255: write mode is --write, or a W/X write the analyzer found; a failed or unknown run in it is never re-run as it is.
-      const writeMode = policyFlags.write || verdict.mode === "write";
+      // judgeScript judges a table check by the same predicate (FIX-123).
+      const writeMode = inWriteMode(policyFlags.write, verdict.mode);
       refuseWriteModeFlags(values, verdict);
       // A protected instance gets the read-only wrapper, without A4S's write helpers (B-227); the dry run shows it too.
       // B-034: in write mode, before() checks the literal write targets against the never list.

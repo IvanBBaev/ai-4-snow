@@ -370,8 +370,12 @@ nonce, so it is `ran: "no"`: nothing ran, even in write mode, and there is no
 `writesMayHaveCommitted`; `next` says to fix the names and run it again. A script cannot forge it
 (a look-alike it prints after its first line is the script's own output). The names are listed in `analysis.asserted`. A name that exists on the instance
 passes, and the script runs. A table the script checks itself (`isValid()`, `gs.tableExists()`)
-is neither reported nor asserted, but its fields still are; a field it checks with
-`isValidField()` is neither, on that record's table only. `--raw` posts no wrapper and so asserts
+is neither reported nor asserted on a run in read mode, but its fields still are; in write mode
+(`--write`, or a write or tier-X operation the analyzer found, such as `gr[m]()` or `eval()` that
+`--allow` runs without `--write`), or beside a write the analyzer cannot rule out, such a check
+exempts no table the knowledge lacks, which is reported and asserted as an unchecked one is, and
+refused with `--write`. A field it checks with `isValidField()` is neither, on that record's table
+only. `--raw` posts no wrapper and so asserts
 nothing: there neither `--force`, a suppression comment nor stale knowledge lifts a write
 refused for these findings. A table name no instance can have (other characters than letters,
 digits and `_`) cannot be checked either: its `KB-UNKNOWN-TABLE` blocks (exit 3), and neither
@@ -679,8 +683,10 @@ instance. Warnings do not stop the run; they come back in `analysis`.
   can have blocks); with `--write`, each table or field they report as unknown refuses the script
   (exit 3). They do not report a name built at run time or on a record whose table they cannot
   tell, a view's or remote table's field, a table the script checks itself with `isValid()` or
-  `gs.tableExists()` (its fields are still checked), or a field it checks with `isValidField()`
-  on that record's table. A field name with capitals is looked up in lower case (`Active` is
+  `gs.tableExists()` on a run in read mode (its fields are still checked; in write mode, or beside
+  a write the analyzer cannot rule out, such a check exempts no table the knowledge lacks), or a
+  field it checks with `isValidField()` on that record's table. A field name with capitals is
+  looked up in lower case (`Active` is
   reported against `active`). A field written as its label, or with any character but lower-case
   letters, digits and `_` (`"Assignment group"`, `"Priority"`), in a filter or as a write target
   is no field name: its `KB-UNKNOWN-FIELD` comes with or without knowledge (with knowledge it

@@ -525,11 +525,10 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Fixed
 
-- An instance given as an IPv6 address (`SN_INSTANCE=https://[2001:db8::1]` with
-  `SN_CUSTOM_DOMAIN=true`) is reached, directly and through a proxy, when its certificate names the
-  address (FIX-097). A direct connection took the address with its brackets and failed with
-  `ENOTFOUND`, and the certificate check of some Node releases (22.23 among them) refuses every
-  certificate for an IPv6 address; OpenSSL's check of the same certificate decides now.
+- The result of `probe --capabilities` ends at the first run or `discover` that reports another
+  build tag, `instance_name` or `instance_id`, also on an instance without knowledge
+  (FIX-005). There `check` and `run` kept judging global scripts as es2021 after an upgrade or a
+  clone.
 - The message of a `discover` stopped between two of its scripts no longer says that the script did
   not run: an earlier one was sent. Its exit stays 2 (FIX-080).
 - A time window needs a value (FIX-126): one whose value can only be `null`, `undefined` or a blank
@@ -595,6 +594,11 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   remaining rows; a spilled summary keeps all three. The rollback and execution history links
   are read only from the page's own status header, never from the script's output, and a
   rollback context counts only for a run that asked for rollback recording (B-255).
+- An instance given as an IPv6 address (`SN_INSTANCE=https://[2001:db8::1]` with
+  `SN_CUSTOM_DOMAIN=true`) is reached, directly and through a proxy, when its certificate names the
+  address (FIX-097). A direct connection took the address with its brackets and failed with
+  `ENOTFOUND`, and the certificate check of some Node releases (22.23 among them) refuses every
+  certificate for an IPv6 address; OpenSSL's check of the same certificate decides now.
 - A request through an `HTTPS_PROXY` tunnel no longer waits past its timeout or an interrupt
   when the proxy answers the CONNECT and then stays silent, or when the instance never finishes
   the TLS handshake: the request's deadline now starts before the CONNECT, and a timeout or an

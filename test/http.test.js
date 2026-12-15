@@ -38,17 +38,22 @@ test("headers slower than the built-in 300 s cap would allow still arrive within
   await assert.rejects(transport(`https://127.0.0.1:${port}/x`, { [REQUEST_TIMEOUT]: 100 }), (error) => error.cause?.code === "UND_ERR_HEADERS_TIMEOUT");
 });
 
+// FIX-101: one budget for the handshake, the headers and then the stall, wide enough for the in-process server's
+// headers on a loaded runner; a body the transport no longer times out fails at the guard instead of hanging the file.
+const BODY_STALL_MS = 1_000;
+
 test("a body that stalls fails with the body timeout code", async () => {
   const { key, cert } = tlsMaterial();
-  const port = await listen(
-    https.createServer({ key, cert }, (_req, res) => {
-      res.write("start");
-    }),
-  );
-  await assert.rejects(
-    createTransport({ env: {}, ca: cert })(`https://127.0.0.1:${port}/`, { [REQUEST_TIMEOUT]: 150 }),
-    (error) => error.cause?.code === "UND_ERR_BODY_TIMEOUT",
-  );
+  const server = https.createServer({ key, cert }, (_req, res) => {
+    res.write("start");
+  });
+  const port = await listen(server);
+  try {
+    const request = createTransport({ env: {}, ca: cert })(`https://127.0.0.1:${port}/`, { [REQUEST_TIMEOUT]: BODY_STALL_MS });
+    await assert.rejects(within(request, BODY_STALL_MS + SLACK_MS, "the request"), (error) => error.cause?.code === "UND_ERR_BODY_TIMEOUT");
+  } finally {
+    server.closeAllConnections();
+  }
 });
 
 test("a whole run works over the transport: cookies, form, POST, logout", async () => {

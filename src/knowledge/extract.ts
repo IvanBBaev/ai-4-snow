@@ -407,7 +407,7 @@ export function triggerTarget(inputs: string): { table: string; condition: strin
   }
 }
 
-/** One stored value under its column rule. */
+/** One stored value under its column rule, masked until masking it again changes nothing (maskColumn, FIX-002). */
 function storedValue(rule: ColumnRule, value: string): string {
   if (rule === "omit") return "";
   if (rule !== "trigger") return maskColumn(rule, value);

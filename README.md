@@ -4,6 +4,17 @@
 Copilot, Claude Code, Codex, …). Nothing is installed on the instance, and there is no MCP
 server: any agent that can run a terminal command can use it.
 
+<!-- badges:start -->
+| [![status: pre-release](https://img.shields.io/badge/status-pre--release-orange?style=flat-square)](docs/ROADMAP.md) | [![version](https://img.shields.io/github/package-json/v/IvanBBaev/ai-4-snow?style=flat-square&label=version&color=blue)](package.json) | [![license](https://img.shields.io/badge/license-GPL--3.0--or--later-blue?style=flat-square)](LICENSE) | [![node](https://img.shields.io/badge/node-%3E%3D22.13-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org) | [![built with TypeScript](https://img.shields.io/badge/built%20with-TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org) |
+| :--: | :--: | :--: | :--: | :--: |
+| [![CI](https://img.shields.io/github/actions/workflow/status/IvanBBaev/ai-4-snow/ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI)](https://github.com/IvanBBaev/ai-4-snow/actions/workflows/ci.yml) | [![line coverage gate: at least 80 %](https://img.shields.io/badge/coverage%20gate-%E2%89%A5%2080%20%25%20lines-brightgreen?style=flat-square)](scripts/coverage.mjs) | [![last commit](https://img.shields.io/github/last-commit/IvanBBaev/ai-4-snow?style=flat-square&logo=git&logoColor=white&label=last%20commit)](https://github.com/IvanBBaev/ai-4-snow/commits/main) | [![commit activity](https://img.shields.io/github/commit-activity/m/IvanBBaev/ai-4-snow?style=flat-square&logo=github&logoColor=white&label=commits)](https://github.com/IvanBBaev/ai-4-snow/commits/main) | [![open issues](https://img.shields.io/github/issues/IvanBBaev/ai-4-snow?style=flat-square&logo=github&logoColor=white&label=issues)](https://github.com/IvanBBaev/ai-4-snow/issues) |
+| [![platform: ServiceNow](https://img.shields.io/badge/platform-ServiceNow-62D84E?style=flat-square)](https://www.servicenow.com/) | [![on the instance: nothing installed](https://img.shields.io/badge/on%20the%20instance-nothing%20installed-brightgreen?style=flat-square)](#ai-4-snow) | [![MCP server: none](https://img.shields.io/badge/MCP%20server-none-lightgrey?style=flat-square)](#ai-4-snow) | [![npm dependencies: 0](https://img.shields.io/badge/npm%20dependencies-0-brightgreen?style=flat-square&logo=npm&logoColor=white)](package.json) | [![output: JSON](https://img.shields.io/badge/output-JSON-informational?style=flat-square&logo=json&logoColor=white)](schemas/) |
+| [![agent: GitHub Copilot](https://img.shields.io/badge/agent-GitHub%20Copilot-24292F?style=flat-square&logo=githubcopilot&logoColor=white)](docs/agents.md) | [![agent: Claude Code](https://img.shields.io/badge/agent-Claude%20Code-D97757?style=flat-square&logo=claude&logoColor=white)](docs/agents.md) | [![agent: Codex](https://img.shields.io/badge/agent-Codex-412991?style=flat-square)](docs/agents.md) | [![contributions: DCO 1.1](https://img.shields.io/badge/contributions-DCO%201.1-blue?style=flat-square)](CONTRIBUTING.md) | [![website](https://img.shields.io/website?url=https%3A%2F%2Fivanbbaev.github.io%2Fai-4-snow%2F&up_message=online&style=flat-square&label=website)](https://ivanbbaev.github.io/ai-4-snow/) |
+| [![GitHub Sponsors](https://img.shields.io/badge/GitHub-Sponsor-EA4AAA?style=flat-square&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/IvanBBaev) | [![Ko-fi](https://img.shields.io/badge/Ko--fi-support-FF5E5B?style=flat-square&logo=kofi&logoColor=white)](https://ko-fi.com/ivanbbaev) | [![Donatree](https://img.shields.io/badge/Donatree-donate-2E7D32?style=flat-square)](https://donatr.ee/ivanbbaev/) | [![security policy](https://img.shields.io/badge/security-policy-blue?style=flat-square)](SECURITY.md) | [![updates: Dependabot](https://img.shields.io/badge/updates-Dependabot-025E8C?style=flat-square&logo=dependabot&logoColor=white)](.github/dependabot.yml) |
+<!-- badges:end -->
+
+**[Website](https://ivanbbaev.github.io/ai-4-snow/)** · [Install](#install) · [Agents](docs/agents.md) · [Roadmap](docs/ROADMAP.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Support](#support)
+
 What it gives the agent, and you:
 
 - **A live model of each instance.** `discover` builds local knowledge of the instance's real
@@ -846,9 +857,25 @@ name; `password_needs_reset` is kept) or when it looks like a credential (a PEM 
 Stripe, GitHub, …) and the user info and webhook paths of URLs. In `logs` and every other text
 the instance sends back (`platformLog`, `platformError`, `platformMessages`, an `error`'s
 `message` and `stack`), the value compared with or assigned to a secret-named identifier is
-redacted too (`password=…`, `token: …`, `token == "…"`, `api_key != …`), up to white space, a
-quote or one of `,;&`: a value there is data, whatever its shape; only a member of a script
-object (`current.u_x`) and a count of up to three digits after a bare `pass` (`pass: 5`) stay.
+redacted too (`password=…`, `token: …`, `token == "…"`, `api_key != …`, `token >= …`), also a
+literal compared first (`'…' == current.u_token`) and the values of an encoded query's terms
+(`u_tokenLIKE…`, each element of `u_tokenIN…,…`), up to white space, a quote or one of `,;&`
+(a term's value runs on over a `,`: with a word operator such as `LIKE` or `IN` also over the
+spaces after it, each element masked, ending at its `^`; with a sign such as `=` only over a `,`
+that no white space follows, so `u_token=a,b` is masked whole; in a string literal it runs to
+the term's `^` or the literal's end, whatever it holds: the literal is found by reading the
+quotes from the start of the text, a quote right before a term opens one where the reading finds
+none open (inside a literal of the other kind that term's value ends at its `^` or that
+literal's end), inside a literal a quote of the other kind or one after a backslash is text, and
+a value that holds a quote of the other kind is masked to its end while the reading goes on from
+that quote, so a comparison the value ran over is masked too; a quote at a value's start that
+would end it empty opens it, `^u_token='…'`, and a quoted value outside a literal is masked as its
+literal): a value there is data, whatever its shape; only a member of a script object
+(`current.u_x`) and a count of up to three digits after a bare `pass` (`pass: 5`) stay. A value
+that took the secret-named name glued to it (`u_tokenLIKE<value>token == '…'`) is read on as that
+name, as is a URL's marker when the URL's last part holds one, also with an operator after it, so
+the value compared with or assigned to it is masked too. A line is masked again until masking it
+again changes nothing.
 The output then carries `redactions: n`. Redaction never changes the exit code. Only
 `--allow DATA-SECRET-FIELD` turns it off, for that run's stdout and spill file; on a protected
 instance nothing turns it off. It is an accident guard, not a boundary: a script can still
@@ -1216,14 +1243,50 @@ scripted REST APIs and their resources, outbound REST messages and their endpoin
 their triggers, relationships. Conditions, qualifiers and endpoints are kept whole and masked
 as `[REDACTED:secret]` before anything is stored. An endpoint keeps its scheme, host, port and
 path; its user info, every query value (the names stay) and its fragment are dropped, and
-webhook paths (Slack, Teams, Discord, Telegram, Zapier, `/hooks/…`), vendor keys, the segment
-after `/key/` or `/token/`, `name=value` segments, e-mail addresses and random-looking segments
-of 20 or more characters are masked; 32-hex sys_ids, GUIDs and `${…}` placeholders stay. In a
-condition, qualifier or join clause, the value compared with or assigned to a secret-named
-field is masked (`u_token=…`, `current.u_api_key != "…"`, `setBasicAuth("u", "…")`), in an
-encoded query only up to its term's `^`, so `u_token=x^state=1` keeps `^state=1`; vendor tokens,
-credentials and the URLs in it are masked too; a value that is code (`previous.u_token`,
-`gs.getProperty(…)`) stays. A masked condition is not reusable verbatim.
+webhook paths (Slack, Teams, Discord, Telegram, Zapier, `/hooks/…`; a webhook host's first
+segments, which stay, go through the rules that follow as any other segment does), vendor keys,
+the segment after `/key/`, `/token/` or another secret-named segment (`/client_secret/…`)
+whatever it holds,
+a `%2F` in it, a sys_id or a GUID too (only an action word such as `/token/refresh` and a `${…}`
+placeholder stay), the rest of a segment after a secret-named or hook segment written behind a
+`%2F` inside it (`/v1/abc%2Ftoken%2F…`; the whole segment when it also holds a `name=value` or
+matrix value), the values of `name=value` segments (`sig=…`, `;token=…`, a `%2F` in them too),
+e-mail addresses and random-looking segments of 20 or more characters are masked; other 32-hex
+sys_ids, GUIDs and `${…}` placeholders stay, a placeholder also as a URL's scheme or base
+(`${protocol}://user:…@host/…` loses its user info and keeps its host). In a condition,
+qualifier or join clause, the value compared with or assigned to a secret-named field is masked
+whatever the operator (`u_token=…`, `u_tokenLIKE…`, `u_token>=…`, every element of
+`u_tokenIN…,…` or `IN ('…', '…')`, `current.u_api_key != "…"`,
+`addQuery('u_token', 'CONTAINS', '…')`, `setBasicAuth("u", "…")`), also with the literal first
+(`'…' == current.u_token`) or behind a getter (`gs.getProperty('x_acme.api_key', '') == '…'`). A
+quoted operator (`'CONTAINS'`, `'LIKE'`, `'>='`) is never the value; any other quoted word in
+capitals is an operator only in `addQuery`, `addOrCondition` or `addCondition` before a third
+argument, and in any other call it is the value; the literals in the arguments after a call's
+value are masked too, also joined ones (`g_form.setValue('u_password', '…', '…' + '…')`; the
+description of `gs.setProperty('x_acme.api_key', '…', '…')`). In an encoded query, a column's or
+one in a string literal, a value runs to its term's `^` (in a literal also to the literal's end,
+and on into a literal joined by `+`: `'u_tokenLIKE' + '…'`), whatever it holds, so
+`u_token=x^state=1` keeps `^state=1`, and each of its `,` or `@` parts is masked on its own; the
+literal is found by reading the quotes from the start of the text, skipping a condition's
+comments and regular expressions (`// it's`, `/['"]/`; in a comment a term after its `^` is read
+as one in a literal, up to a quote, its `^` or the comment's end), a quote right before a term
+opens one where the reading finds none open (inside a literal of the other kind, as in
+`"Run 'active=true first"`, the reading stays as it is and that term's value ends at its `^` or
+that literal's end, so a later comparison's literal is still masked), and inside a literal a
+quote of the other kind (`'short_descriptionLIKE"x"^u_tokenLIKE…'`) or one after a backslash is
+text; a value that holds such a quote is masked to its end and the reading goes on from that
+quote, so where the quotes pair wrongly the literal of a comparison the value ran over is masked
+too; a quote at a value's start that would end it empty opens it instead (`^u_token='…'`, also
+in a comment); outside a literal a term with a sign runs on over a `,` that no white space
+follows (`u_token=a,b`), and a quoted value is masked as its literal (`u_tokenLIKE'…'`). A value
+that took the secret-named name glued to it (`u_tokenLIKE<value>token == '…'`), a quoted secret
+name read as a value and a URL's marker when the URL's last part holds such a name, also with an
+operator after it (`${protocol}://host/key/<value>current.u_token == '…'`,
+`…/key/<value>password=='…'`), are read on as that name, so the value its operator takes is masked
+too. Vendor tokens, credentials and the URLs in it are masked too, a
+URL inside a condition by the endpoints' rule; a value that is code (`previous.u_token`,
+`gs.getProperty(…)`) stays. Each value is masked again until masking it again changes nothing,
+so what is stored masks to itself. A masked condition is not reusable verbatim.
 `password2` or other encrypted values are never read. `kb` masks every value again when it
 shows one, so a build made by an older version shows masked too (also the compared value the
 released masking left after the marker it put on `==`: `a =[REDACTED:secret] "…"`); while the

@@ -65,12 +65,15 @@
 // A mask reads MARKER and never sits next to an unmasked part of the value it replaced. Every
 // function never throws on malformed input, and each masks again until a pass changes nothing
 // (stable): text whose structure a first pass breaks masks further on a second, so what the
-// knowledge stores and run output shows masks to itself (FIX-002). The patterns and the masking
+// knowledge stores and run output shows masks to itself (FIX-002). Text that names a secret and whose
+// structure these rules cannot hold (pieces glued with no separator, code that does not parse) is then
+// read by the shape of its runs (src/mask-broken.ts, FIX-118). The patterns and the masking
 // version are in masking.json. This is an accident guard, not a boundary: a script or an admin
 // can encode a value past it.
 
 import { isSecretFieldName, secretTextPatterns, secretValueKind } from "./analyzer/api.js";
 import { ENCODED_QUERY_OPERATORS, FIELD_VALUE_OPERATORS } from "./analyzer/encoded-query.js";
+import { brokenScript, maskCode, maskLoose } from "./mask-broken.js";
 import maskingData from "./masking.json" with { type: "json" };
 
 interface MaskingData {
@@ -2388,7 +2391,7 @@ function maskFreeText(text: string, mode: "text" | "query", options: UrlOptions,
  * (B-250). "query": an encoded query, whose masked values end at their term's `^`.
  */
 export function maskText(text: string, mode: "text" | "query" = "text"): string {
-  return stable(text, (value, count) => maskFreeText(value, mode, { drop: true }, count, "code")).value;
+  return stable(text, (value, count) => maskLoose(value, count, (whole) => maskFreeText(whole, mode, { drop: true }, count, "code"))).value;
 }
 
 /** A stored value of the knowledge masked by its column's rule, until it masks to itself. */
@@ -2398,15 +2401,19 @@ export function maskColumn(rule: MaskRule, value: string): string {
 
 /** A log line of a run with its secrets masked, and how many were (B-216, B-250). */
 export function maskLogLine(line: string): { value: string; count: number } {
-  return stable(line, (value, count) => maskFreeText(value, "text", { drop: false }, count, "data"));
+  return stable(line, (value, count) => maskLoose(value, count, (whole) => maskFreeText(whole, "text", { drop: false }, count, "data")));
 }
 
 /**
  * A script with its secrets masked, and how many were: read as code, as a condition is (its quotes
- * paired, its comments skipped), its URLs as in run output, where only secrets go (FIX-002).
+ * paired, its comments skipped), its URLs as in run output, where only secrets go (FIX-002). `masked`: the
+ * script is one this function masked before (a journal line's `scriptMasked`).
  */
-export function maskScript(script: string): { value: string; count: number } {
-  return stable(script, (value, count) => maskFreeText(value, "text", { drop: false }, count, "code"));
+export function maskScript(script: string, masked = false): { value: string; count: number } {
+  // Masking can leave code that no longer parses (`hasPassword: [REDACTED:secret]),`), so a script the caller
+  // says is masked already is not read as broken: masking a kept script again changes nothing.
+  const broken = !masked && brokenScript(script);
+  return stable(script, (value, count) => maskCode(value, broken, count, (part, reading) => maskFreeText(part, "text", { drop: false }, count, reading)));
 }
 
 /** A string of a run's result with its secrets masked, and how many were; `name=value` pairs stay (B-216: logs only). */

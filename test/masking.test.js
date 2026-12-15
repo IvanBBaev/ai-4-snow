@@ -1037,7 +1037,8 @@ test("the journal reads a kept script as code: what a string ending in a secret 
       const after = n === 7 ? `r.setBasicAuth('admin', '${kept[1]}');` : `var password = '${kept[1]}';`;
       const masked = maskJournalLine({ kind: "started", script: `${first}\n${after}` }).script;
       for (const secret of n === 6 || n === 7 ? [kept[1]] : kept) assert.ok(!masked.includes(secret), masked);
-      assert.ok(masked.startsWith(first.slice(0, first.indexOf(head) + head.length)), masked);
+      // A string is no target of `+=` (n 8): that script does not parse, so only its outline stays (FIX-118).
+      assert.ok(masked.startsWith(n === 8 ? "gs.info(" : first.slice(0, first.indexOf(head) + head.length)), masked);
     });
   }
 });
@@ -1735,10 +1736,12 @@ test("FIX-002's scans stay linear: a character of each new shape costs about the
  * the new hash here). Since version 4 the hash covers fieldNames too, which names secrets for the masking.
  * Version 7 (FIX-002) adds url.actionSegments; its rules mask every operator of a term, literals
  * compared first, `${…}` schemes and the segment after a secret-named one whatever its length.
+ * Version 8 (FIX-118) keeps the data and reads broken text the stricter way (src/mask-broken.ts).
  */
 const PINNED = {
   6: "7a2076614c8301fd127f8afcb0f2397b36699a4e162680c25bd300666319b558",
   7: "f0bb29ce09f1ad52575b4b9d37012651ef50461f90d93849cbebc0b394fc0685",
+  8: "f0bb29ce09f1ad52575b4b9d37012651ef50461f90d93849cbebc0b394fc0685",
 };
 
 test("the masking data is pinned per masking version", () => {

@@ -119,29 +119,21 @@ const isHuge = (table: string): boolean => hugeTable(table) !== undefined;
 export const MAX_QUERIES_PER_RECORD = 64;
 
 /**
- * PERF-HUGE-TABLE for a script the analyzer cannot parse (FIX-006): the fallback scan reads no
- * query, so a string literal that is a huge table's name blocks, with medium confidence, unless a
- * string literal holds a window condition: an encoded-query condition on `sys_created_on`
- * (`'sys_created_on>=…'`), or the literal `'sys_created_on'` followed, after a comma, by a
- * literal operator that narrows the rows (`addQuery('sys_created_on', '>=', …)`). A comment, an
- * `orderBy('sys_created_on')` or any other mention does not count. `literals` are the script's
- * string literals in source order, with the offsets of each.
+ * PERF-HUGE-TABLE for a script the analyzer cannot parse (FIX-006): a string literal that is a huge
+ * table's name blocks, with medium confidence, unless each query on that table has a time window
+ * the text scan can tie to it (FIX-125, scan-windows.ts). `literals` are the script's string
+ * literals in source order, with the offsets of each; `windows` gives the test, and is asked only
+ * when a literal names such a table.
  */
-export function hugeTableTextFinding(source: Source, literals: ReadonlyArray<{ start: number; end: number; value: string }>): Finding | undefined {
-  const window = literals.some(
-    (literal, i) =>
-      // A literal joined with `+` to an expression that is no string literal has a value after
-      // it the scan does not read (joined literals are literals of their own).
-      namesWindow(/^\s*\+\s*[^\s'"`]/.test(source.text.slice(literal.end)) ? literal.value + UNKNOWN_OPERAND : literal.value) ||
-      (literal.value === "sys_created_on" &&
-        literals[i + 1] !== undefined &&
-        /^\s*,\s*$/.test(source.text.slice(literal.end, literals[i + 1]!.start)) &&
-        boundsRows(literals[i + 1]!.value) &&
-        // A value must follow the operator: not none, `''`, `null`, `undefined` or `void`.
-        !/^\s*(?:\)|,\s*(?:null\b|undefined\b|void\b|''|""|``))/.test(source.text.slice(literals[i + 1]!.end))),
-  );
-  if (window) return undefined;
-  const hit = literals.find((literal) => /^[A-Za-z0-9_]+$/.test(literal.value.trim()) && hugeTable(literal.value) !== undefined);
+export function hugeTableTextFinding<L extends { start: number; end: number; value: string }>(
+  source: Source,
+  literals: readonly L[],
+  windows: () => (literal: L) => boolean,
+): Finding | undefined {
+  const named = literals.filter((literal) => /^[A-Za-z0-9_]+$/.test(literal.value.trim()) && hugeTable(literal.value) !== undefined);
+  if (named.length === 0) return undefined;
+  const isWindowed = windows();
+  const hit = named.find((literal) => !isWindowed(literal));
   if (!hit) return undefined;
   const { line, column } = source.positionAt(hit.start);
   return {
@@ -152,9 +144,13 @@ export function hugeTableTextFinding(source: Source, literals: ReadonlyArray<{ s
     column,
     snippet: source.snippet(line, column),
     message:
-      `The script names ${hit.value}, a rotated or huge table, and no sys_created_on window the text scan can read: a query on it scans the whole table ` +
+      `The script names ${hit.value}, a rotated or huge table, and the text scan can tie no sys_created_on window to each query on it: one without scans the whole table ` +
       "and can stall a node. The script does not parse, so a text scan found this; fix the syntax for an exact check.",
-    fix: "Add a time window to the query, e.g. addQuery('sys_created_on', '>=', gs.hoursAgoStart(1)). " + FULL_SCAN_CONSENT,
+    fix:
+      "Keep the record in a variable of its own and add the time window right below it, in a statement of its own, with its field and operator written there, " +
+      "e.g. gr.addQuery('sys_created_on', '>=', gs.hoursAgoStart(1)); " +
+      "or fix the syntax, so the analyzer reads the query instead of the text. " +
+      FULL_SCAN_CONSENT,
     unlock: "--allow-heavy",
     confidence: "medium",
   };
@@ -168,7 +164,7 @@ const RECORD_FETCH = new Set(["query", "_query", "get", "_get"]);
 /** Record methods that add a condition to the record's next query. */
 const CONDITION_METHODS = new Set(["addQuery", "addEncodedQuery", "addNullQuery", "addNotNullQuery", "addActiveQuery", "addInactiveQuery"]);
 /** GlideQuery calls that read rows. */
-const GLIDE_QUERY_READS = new Set(["select", "selectOne", "get", "getBy", "count", "avg", "max", "min", "sum"]);
+export const GLIDE_QUERY_READS: ReadonlySet<string> = new Set(["select", "selectOne", "get", "getBy", "count", "avg", "max", "min", "sum"]);
 /** Array methods whose callback runs once per element. */
 const ITERATION_METHODS = new Set(["forEach", "map", "filter", "some", "every", "reduce", "reduceRight", "find", "findIndex"]);
 
@@ -219,7 +215,7 @@ const BOUNDING_OPERATORS: ReadonlySet<string> = new Set([
 /** A key (`huge.keySets`) picks rows only by `=` or `IN`; a range on it bounds nothing. */
 const KEY_OPERATORS: ReadonlySet<string> = new Set(["=", "IN"]);
 /** As written: whether the platform reads a lower-case operator is not known (fail closed). */
-const boundsRows = (operator: string, operators: ReadonlySet<string> = BOUNDING_OPERATORS): boolean => operators.has(operator);
+export const boundsRows = (operator: string, operators: ReadonlySet<string> = BOUNDING_OPERATORS): boolean => operators.has(operator);
 
 /** A condition that bounds a huge table's rows on one of `keys`, with a value. */
 const boundOn =
@@ -247,6 +243,8 @@ const TERM_START = "(?:^|(?<!\\^)(?:\\^\\^)*\\^)";
 // when `NQ`/`OR` follows one, or when an unknown operand stands where a term starts (it may hold
 // `^NQ` itself).
 const ALTERNATIVE = new RegExp(`(?:^|\\^)NQ|${UNKNOWN_OPERAND}(?:NQ|OR)|${TERM_START}(?:OR?|NQ?)?(?:${UNKNOWN_OPERAND}|$)`);
+/** True when an encoded query may add an alternative to the conditions beside it: `^NQ`, a start with `OR`, or a part the analyzer does not know where a term starts. */
+export const mayAddAlternative = (query: string): boolean => ALTERNATIVE.test(query) || /^\^?OR(?!DERBY)/.test(query);
 /** The offset where the term after the one at `from` starts, if any. */
 function nextTerm(text: string, from: number): number | undefined {
   for (let i = text.indexOf("^", from); i >= 0; i = text.indexOf("^", i)) {
@@ -275,7 +273,7 @@ const mentions = (fragments: readonly string[], key: string, operators: Readonly
   );
 };
 /** A string that holds a window condition in encoded-query form (`sys_created_on>=…`). */
-const namesWindow = (value: string): boolean => mentions([value], HOT_TABLES.rangeKeys[0] ?? "sys_created_on");
+export const namesWindow = (value: string): boolean => mentions([value], HOT_TABLES.rangeKeys[0] ?? "sys_created_on");
 
 interface Reported {
   rule: string;

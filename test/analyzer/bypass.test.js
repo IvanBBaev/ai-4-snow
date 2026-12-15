@@ -4623,10 +4623,10 @@ const HUGE_TABLE_GAPS = [
     "a parameter is not followed to the global it is given",
   ],
   [
-    "a script that does not parse, with a window literal anywhere",
-    "for each (var kgfixN in [1]) {}\nvar kgfixLogs = new GlideRecord('syslog');\nkgfixLogs.query();\ngs.info('sys_created_on>=kgfix');\nreturn 1;",
+    "a script that does not parse, with a window whose value is none through a variable",
+    "for each (var kgfixN in [1]) {}\nvar kgfixSince = null;\nvar kgfixLogs = new GlideRecord('syslog');\nkgfixLogs.addQuery('sys_created_on', '>=', kgfixSince);\nkgfixLogs.query();\nreturn 1;",
     { force: true, write: true, reason: "approved write" },
-    "the text scan cannot tell which query a literal belongs to",
+    "the text scan reads no variable, and takes what one holds for a value",
   ],
 ];
 
@@ -4636,6 +4636,31 @@ for (const [name, script, over, why] of HUGE_TABLE_GAPS) {
     const verdict = judgeScript(script, { flags: flags(given), context: { protected: false }, ...(raw ? { raw } : {}) });
     assert.ok(!verdict.findings.some((f) => f.rule === "PERF-HUGE-TABLE"), why);
     assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${why}: expected the gap to pass, got ${verdict.decision}`);
+  });
+}
+
+// FIX-125: in a script that does not parse, a window counts only where the scan can tie it to each query on the table.
+for (const [name, script] of [
+  ["in a message", "var kgfixLogs = new GlideRecord('syslog');\nkgfixLogs.query();\ngs.info('sys_created_on>=kgfix');"],
+  [
+    "on another record",
+    "var kgfixLogs = new GlideRecord('syslog');\nkgfixLogs.query();\nvar kgfixTask = new GlideRecord('incident');\nkgfixTask.addQuery('sys_created_on', '>=', gs.hoursAgoStart(1));\nkgfixTask.query();",
+  ],
+  [
+    "on one of two records",
+    "var kgfixLogs = new GlideRecord('syslog');\nkgfixLogs.addQuery('sys_created_on', '>=', gs.hoursAgoStart(1));\nkgfixLogs.query();\nvar kgfixMail = new GlideRecord('sys_email');\nkgfixMail.query();",
+  ],
+  [
+    "with an empty value in parentheses",
+    "var kgfixLogs = new GlideRecord('syslog');\nkgfixLogs.addQuery('sys_created_on', '>=', (/* none */ ''));\nkgfixLogs.query();",
+  ],
+]) {
+  test(`a full scan of a huge table refused in a script that does not parse, with a window ${name}`, () => {
+    const verdict = judgeScript(`for each (var kgfixN in [1]) {}\n${script}\nreturn 1;`, {
+      flags: flags({ force: true, write: true, reason: "approved write" }),
+      context: { protected: false },
+    });
+    assert.deepEqual([verdict.decision, verdict.findings.filter((f) => f.rule === "PERF-HUGE-TABLE").length], ["block", 1]);
   });
 }
 

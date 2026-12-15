@@ -54,6 +54,8 @@ build/analyzer/rules/unresolved-table.js
 build/analyzer/rules/write.js
 build/analyzer/scan-loads.js
 build/analyzer/scan-names.js
+build/analyzer/scan-text.js
+build/analyzer/scan-windows.js
 build/analyzer/scope.js
 build/analyzer/source.js
 build/analyzer/spelled.js

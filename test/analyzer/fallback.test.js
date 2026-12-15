@@ -982,14 +982,17 @@ test("an analyzer failure's next says to report it and names --force --write onl
   assert.deepEqual(failed(write, { write: true, reason: "r" }), ["block", unchecked]);
 });
 
-test("a script that does not parse gets PERF-HUGE-TABLE (medium) when a literal is a huge table's name and no literal holds a sys_created_on window (FIX-006)", () => {
+test("a script that does not parse gets PERF-HUGE-TABLE (medium) when a literal is a huge table's name and its query has no sys_created_on window (FIX-006)", () => {
   const heavy = (script) => scan(script).filter((f) => f.rule === "PERF-HUGE-TABLE");
   const [finding] = heavy("var gr = new GlideRecord('incident');\nvar logs = new GlideRecord('syslog_transaction');\nlogs.query();");
   assert.deepEqual(
     [finding.action, finding.resolve, finding.confidence, finding.unlock, finding.line, finding.column],
     ["block", "fix", "medium", "--allow-heavy", 2, 28],
   );
-  assert.match(finding.message, /^The script names syslog_transaction, a rotated or huge table, and no sys_created_on window the text scan can read/);
+  assert.match(
+    finding.message,
+    /^The script names syslog_transaction, a rotated or huge table, and the text scan can tie no sys_created_on window to each query on it/,
+  );
   assert.equal(heavy("var n = A4S.count(`sys_audit`);").length, 1);
   assert.equal(heavy("var gr = new GlideRecord('SYSLOG_Transaction');\ngr.query();").length, 1); // any letter case (FIX-096)
   assert.equal(heavy("var gr = new GlideRecord(' syslog ');\ngr.query();").length, 1); // and spaces around it
@@ -1020,4 +1023,205 @@ test("a script that does not parse gets PERF-HUGE-TABLE (medium) when a literal 
   // A comment or a longer string is no table name.
   assert.deepEqual(heavy("// read syslog\nvar s = 'syslog entries';"), []);
   assert.ok(FALLBACK_RULES.some((r) => r.id === "PERF-HUGE-TABLE" && !r.suppressible));
+});
+
+// FIX-125: which windows the scan ties to each query of a huge table.
+const HUGE_LOGS = "var gr = new GlideRecord('syslog');";
+const HUGE_WINDOW = "gr.addQuery('sys_created_on', '>=', gs.hoursAgoStart(1));";
+const HUGE_QUERY = "gr.query();\nwhile (gr.next()) gs.info(gr.message);";
+const scansHuge = (script, options) =>
+  fallbackFindings(createSource(`for each (var k in [1]) {}\n${script}`), options).some((f) => f.rule === "PERF-HUGE-TABLE");
+const WINDOWED = {
+  "a condition below the record": `${HUGE_LOGS}\n${HUGE_WINDOW}\n${HUGE_QUERY}`,
+  "lines without semicolons": "var gr = new GlideRecord('syslog')\ngr.addQuery('sys_created_on', '>=', x)\ngr.query()",
+  "other statements between": `${HUGE_LOGS} var d = new GlideDateTime(); d.addDays(-1); gr.addQuery('level', 2).addOrCondition('level', 1); gr.setLimit(5); gr.addQuery('sys_created_on', '>=', d); ${HUGE_QUERY}`,
+  "comments and parentheses": `${HUGE_LOGS} gr /* a */ . addQuery(/* b */ 'sys_created_on', // c\n '>=', (x)); ${HUGE_QUERY}`,
+  "an encoded query": `${HUGE_LOGS} gr.addEncodedQuery('level=2^sys_created_on>=' + x); ${HUGE_QUERY}`,
+  "an encoded query in addQuery": `${HUGE_LOGS} gr.addQuery('sys_created_on>=' + x); ${HUGE_QUERY}`,
+  "a template": `${HUGE_LOGS} gr.addEncodedQuery(\`sys_created_on>=\${x}^level=2\`); ${HUGE_QUERY}`,
+  // Which bounds count is the parsed rule's question (Q-020): these do there.
+  "a bound that keeps the older rows": `${HUGE_LOGS} gr.addQuery('sys_created_on', '<', x); ${HUGE_QUERY}`,
+  "two bounds joined by OR": `${HUGE_LOGS} gr.addQuery('sys_created_on', '<', x).addOrCondition('sys_created_on', '>', y); ${HUGE_QUERY}`,
+  "a variable of one name in each function": `function a() { var gr = new GlideRecord('incident'); gr.query(); } function b() { ${HUGE_LOGS} ${HUGE_WINDOW} ${HUGE_QUERY} return gr; } a(); b();`,
+  "a record per pass of a loop": `for (var i = 0; i < 3; i++) { ${HUGE_LOGS} ${HUGE_WINDOW} if (i) { ${HUGE_QUERY} } }`,
+  "a variable declared above": `var gr; gr = new GlideRecord('syslog'); ${HUGE_WINDOW} ${HUGE_QUERY}`,
+  "a variable the script never declares": `gr = new GlideRecord('syslog'); ${HUGE_WINDOW} ${HUGE_QUERY}`,
+  "a let in a function": `function f() { let gr = new GlideRecord('syslog'); ${HUGE_WINDOW} ${HUGE_QUERY} }`,
+  "the record handed on below the window": `${HUGE_LOGS} ${HUGE_WINDOW} gr.query(); show(gr);`,
+  "a callback that reads a field": `${HUGE_LOGS} ${HUGE_WINDOW} gr.query(); list.forEach(function (x) { gs.info(gr.message); });`,
+  "the table's name in a variable": `var T = 'syslog'; var gr = new GlideRecord(T); ${HUGE_WINDOW} ${HUGE_QUERY}`,
+  "a bracket left open below": `${HUGE_LOGS} ${HUGE_WINDOW} ${HUGE_QUERY}\nif (`,
+  "A4S.table": `var gr = A4S.table('syslog'); ${HUGE_WINDOW} ${HUGE_QUERY}`,
+  "a GlideAggregate": `var gr = new global.GlideAggregate('syslog'); ${HUGE_WINDOW} gr.addAggregate('COUNT'); gr.query();`,
+  "A4S.count": "A4S.count('syslog', 'sys_created_on>=' + x);",
+  "a GlideQuery chain": "new GlideQuery('syslog').where('sys_created_on', '>', x).where('level', 2).select('message');",
+  "a GlideQuery in a variable": "var q = new GlideQuery('syslog'); q.where('sys_created_on', '>', x).count();",
+  "GlideQuery.parse": "GlideQuery.parse('syslog', 'sys_created_on>1').select('message');",
+  "a window and its query in an inner block": `${HUGE_LOGS} try { ${HUGE_WINDOW} ${HUGE_QUERY} } catch (e) { gs.error(e); }`,
+  "a name of the table nothing reads": "var T = 'syslog';",
+  "a getter and a setter": `var o = { get a() { return 1; }, set a(v) { if (v) { x(v); } } }; ${HUGE_LOGS} ${HUGE_WINDOW} ${HUGE_QUERY}`,
+  "comparisons, divisions and regular expressions": `var r = (a + b) / 2 < c, s = list[0] / 2, t = i++ < 3, u = a << 2, v = /'"/.test(b) / 2, w = c ? /[/]'/ : d; ${HUGE_LOGS} ${HUGE_WINDOW} ${HUGE_QUERY}`,
+  "members named like words of the language": `o.if(x); o.class = o.get(x); ${HUGE_LOGS} ${HUGE_WINDOW} ${HUGE_QUERY}`,
+};
+const UNTIED = {
+  "no window": `${HUGE_LOGS} gr.addQuery('level', 2); ${HUGE_QUERY}`,
+  "a window above the record": `gr = new GlideRecord('incident'); ${HUGE_WINDOW} var h = new GlideRecord('syslog'); h.query();`,
+  "a window above the record in its own variable": `${HUGE_WINDOW} ${HUGE_LOGS} ${HUGE_QUERY}`,
+  "a query where the record is made": `var gr = new GlideRecord('syslog').query(); ${HUGE_WINDOW} ${HUGE_QUERY}`,
+  "a record made without new": `var gr = GlideRecord('syslog'); ${HUGE_WINDOW} ${HUGE_QUERY}`,
+  "a window in an inner block and a query after it": `${HUGE_LOGS} try { ${HUGE_WINDOW} gr.query(); } catch (e) {} gr.query();`,
+  "a window in an inner block and a query before it": `${HUGE_LOGS} gr.query(); try { ${HUGE_WINDOW} gr.query(); } catch (e) {}`,
+  "a window in a case and the query in the next": `${HUGE_LOGS} switch (n) { case 0: ${HUGE_WINDOW} case 1: ${HUGE_QUERY} }`,
+  "a pattern inside a pattern that writes the variable": `${HUGE_LOGS} ${HUGE_WINDOW} [[gr]] = [[x]]; gr.query();`,
+  "a loop's pattern that writes the variable": `${HUGE_LOGS} ${HUGE_WINDOW} for ([gr] of x) gr.query();`,
+  "an alternative added to the record": `${HUGE_LOGS} ${HUGE_WINDOW} gr.addOrCondition('level', 1); ${HUGE_QUERY}`,
+  "a member of the window's condition the scan does not know": `${HUGE_LOGS} gr.addQuery('sys_created_on', '>', x).kgfix('sys_created_on', '>', 1); ${HUGE_QUERY}`,
+  "spread arguments beside a window": `${HUGE_LOGS} ${HUGE_WINDOW} gr.addEncodedQuery(...x); ${HUGE_QUERY}`,
+  "the record given by valueOf() above the window": `${HUGE_LOGS} gr.valueOf().query(); ${HUGE_WINDOW}`,
+  "an unknown query a helper adds": `${HUGE_LOGS} ${HUGE_WINDOW} more(gr); ${HUGE_QUERY} function more(r) { r.addEncodedQuery(q); }`,
+  "an unknown query added under another name": `${HUGE_LOGS} ${HUGE_WINDOW} var other = gr; other.addQuery(q); other.query();`,
+  arguments: `function f(gr) { gr = new GlideRecord('syslog'); ${HUGE_WINDOW} arguments[0] = x; ${HUGE_QUERY} }`,
+  eval: `${HUGE_LOGS} eval(x); ${HUGE_WINDOW} ${HUGE_QUERY}`,
+  "a GlideQuery's member picked at run time": "new GlideQuery('syslog').where('sys_created_on', '>', x)[m]('level', 1).select('message');",
+  "a GlideQuery with an orWhere as a string": "new GlideQuery('syslog').where('sys_created_on', '>', x)['orWhere']('level', 1).select('message');",
+  "an encoded window that is compared": `${HUGE_LOGS} gr.addEncodedQuery('sys_created_on>=' + x in y); ${HUGE_QUERY}`,
+  "an alternative a helper adds by a method picked at run time": `${HUGE_LOGS} ${HUGE_WINDOW} more(gr); ${HUGE_QUERY} function more(r) { r[m]('^NQlevel=1'); }`,
+  "spread arguments in a helper that gets the record": `${HUGE_LOGS} ${HUGE_WINDOW} more(gr); ${HUGE_QUERY} function more(r) { r.addEncodedQuery(...q); }`,
+  // A function, or a method, named like a word of the language: its body does not run where it stands.
+  ...Object.fromEntries(
+    [
+      "function each(a) { gr.query(); }",
+      "function let(a) { gr.query(); }",
+      "var o = { x: 1, if(a) { gr.query(); } };",
+      "var o = { catch(a) { gr.query(); } };",
+      "var o = { *while(a) { gr.query(); } };",
+      "var o = { get if() { return gr.query(); } };",
+      "var o = { get a() gr.query() };",
+      "var o = { get 'a'() gr.query() };",
+      "var o = { get [k]() { return gr.query(); } };",
+      "var o = { get [k]() gr.query() };",
+      "var o = { each(a) { gr.query(); } };",
+      "var o = (gr.query() for (y in z));",
+      "var o = [gr.query() for each (y in z)];",
+      "let (a = 1) gr.query();",
+    ].map((code) => [`code that may run before the window: ${code}`, `${HUGE_LOGS} go(); ${HUGE_WINDOW} ${code}`]),
+  ),
+  // Text the mask or the scan may read otherwise than the platform.
+  ...Object.fromEntries(
+    [
+      "<!-- x",
+      "-->",
+      "x = a + <b/>;",
+      "x = typeof <b/>;",
+      "if (a) <b/>;",
+      "x = a < b, {} <c/>;",
+      "if (a) /b/.test(c);",
+      "x = {} / 2 / 3;",
+      "x = i++ / 2 / 3;",
+      "x = i++ / 2 / /3/;",
+      "x = a.return / 2 / 3;",
+      "x = of / 2 / 3;",
+      "x = 1.\nreturn;",
+      "x = 1. in y;",
+      "x = 1./2; y = 1/2;",
+      "x = 1. / 2;",
+      "var x\n/b/.test(c);",
+      "debugger\n/b/.test(c);",
+      "var x\n<b/>;",
+      "x = 'a",
+      "x = a\u200b;",
+      "x = k.* / 2 / 3;",
+      "x = k.@* / 2 / 3;",
+      "x = k::* / 2 / 3;",
+    ].map((code) => [`text with two readings: ${code}`, `${HUGE_LOGS} ${HUGE_WINDOW} ${HUGE_QUERY}\n${code}`]),
+  ),
+  "a query above the window": `${HUGE_LOGS} gr.query(); ${HUGE_WINDOW}`,
+  // What a variable holds is not read.
+  "an encoded window in a variable": `var since = 'sys_created_on>=' + x; ${HUGE_LOGS} gr.addEncodedQuery(since); ${HUGE_QUERY}`,
+  "the window's field in a variable": `var f = 'sys_created_on'; ${HUGE_LOGS} gr.addQuery(f, '>=', x); ${HUGE_QUERY}`,
+  "a window in a loop that runs once at least": `${HUGE_LOGS} do ${HUGE_WINDOW} while (c); ${HUGE_QUERY}`,
+  "a window in such a loop in a branch": `${HUGE_LOGS} if (c) do ${HUGE_WINDOW} while (0); ${HUGE_QUERY}`,
+  "the arguments of a function, read as its member": `function f(T) { T = 'syslog'; g(); } function g() { var b = new GlideRecord(f.arguments[0]); b.query(); } f(1);`,
+  "the arguments of a function, read by a string": `function f(gr) { gr = new GlideRecord('syslog'); g(); ${HUGE_WINDOW} ${HUGE_QUERY} } function g() { f['arguments'][0].query(); }`,
+  "an unknown query a helper adds by a string": `${HUGE_LOGS} ${HUGE_WINDOW} more(gr); ${HUGE_QUERY} function more(r) { r['addEncodedQuery'](q); }`,
+  "a window in a branch": `${HUGE_LOGS} if (c) ${HUGE_WINDOW} ${HUGE_QUERY}`,
+  "a window in an else": `${HUGE_LOGS} if (c) x(); else ${HUGE_WINDOW} ${HUGE_QUERY}`,
+  "a window in an inner block": `${HUGE_LOGS} if (c) { ${HUGE_WINDOW} } ${HUGE_QUERY}`,
+  "a window behind an operator": `${HUGE_LOGS} c && ${HUGE_WINDOW} ${HUGE_QUERY}`,
+  "a window in a try and the query below it": `try { ${HUGE_LOGS} x(); ${HUGE_WINDOW} } catch (e) {} ${HUGE_QUERY}`,
+  "cases of a switch": `switch (n) { case 0: ${HUGE_LOGS} break; case 1: ${HUGE_WINDOW} break; case 2: ${HUGE_QUERY} }`,
+  "a second record in the variable": `${HUGE_LOGS} ${HUGE_WINDOW} ${HUGE_QUERY} gr = new GlideRecord('syslog'); gr.query();`,
+  "a pattern that writes the variable": `${HUGE_LOGS} ${HUGE_WINDOW} [gr] = [x]; gr.query();`,
+  "a function called above the window": `${HUGE_LOGS} go(); ${HUGE_WINDOW} function go() { gr.query(); }`,
+  "a parameter's default called above the window": `${HUGE_LOGS} go(); ${HUGE_WINDOW} function go(a = gr.query()) {}`,
+  "a variable of the outer function": `var gr; function go(n) { gr = new GlideRecord('syslog'); if (n) return; ${HUGE_WINDOW} go(1); gr.query(); }`,
+  "a block after a call on the line above": `${HUGE_LOGS} log(gr)\n{ gr.query(); }\n${HUGE_WINDOW}`,
+  "an arrow function": `${HUGE_LOGS} ${HUGE_WINDOW} var f = () => gr.query();`,
+  "another variable above the window": `${HUGE_LOGS} var other = gr; other.query(); ${HUGE_WINDOW}`,
+  "the global object's member": `gr = new GlideRecord('syslog'); this.gr.query(); ${HUGE_WINDOW}`,
+  "a method picked at run time": `${HUGE_LOGS} gr[m](); ${HUGE_WINDOW} ${HUGE_QUERY}`,
+  "a query taken without a call": `${HUGE_LOGS} var f = gr.query; f.call(gr); ${HUGE_WINDOW}`,
+  "a query in the window's arguments": `${HUGE_LOGS} gr.addQuery('sys_created_on', '>=', gr.query());`,
+  "a with": `${HUGE_LOGS} with (o) { x(); } ${HUGE_WINDOW} ${HUGE_QUERY}`,
+  "a class": `class K {} ${HUGE_LOGS} ${HUGE_WINDOW} ${HUGE_QUERY}`,
+  "a bracket without its partner": `${HUGE_LOGS} ${HUGE_WINDOW} ${HUGE_QUERY} }`,
+  "a use below a bracket left open": `${HUGE_LOGS} ${HUGE_WINDOW} ${HUGE_QUERY}\nif (gr.query()`,
+  "an escape in a name": `${HUGE_LOGS} ${HUGE_WINDOW} ${HUGE_QUERY} \\u0067r.query();`,
+  "an alternative on another field": `${HUGE_LOGS} gr.addQuery('sys_created_on', '>', x).addOrCondition('level', 1); ${HUGE_QUERY}`,
+  "a condition kept in a variable": `${HUGE_LOGS} var c = gr.addQuery('sys_created_on', '>', x); c.addOrCondition('level', 1); ${HUGE_QUERY}`,
+  "a query joined by ^NQ": `${HUGE_LOGS} ${HUGE_WINDOW} gr.addEncodedQuery('level=1^NQlevel=2'); ${HUGE_QUERY}`,
+  "an encoded query that starts with OR": `${HUGE_LOGS} ${HUGE_WINDOW} gr.addEncodedQuery('ORlevel=1'); ${HUGE_QUERY}`,
+  "an encoded query the scan cannot read": `${HUGE_LOGS} ${HUGE_WINDOW} gr.addEncodedQuery(q); ${HUGE_QUERY}`,
+  "an alternative a helper adds": `${HUGE_LOGS} ${HUGE_WINDOW} more(gr); ${HUGE_QUERY} function more(r) { r.addEncodedQuery('^NQlevel=1'); }`,
+  "an encoded window with an alternative after its value": `${HUGE_LOGS} gr.addEncodedQuery('sys_created_on>=' + x + '^ORlevel=1'); ${HUGE_QUERY}`,
+  "a window for one of two records of a name in a variable": `var T = 'syslog'; var gr = new GlideRecord(T); ${HUGE_WINDOW} ${HUGE_QUERY} var b = new GlideRecord(T); b.query();`,
+  "a table given to a helper": `function go(t) { var r = new GlideRecord(t); r.query(); } go('syslog'); var gr = new GlideRecord('incident'); ${HUGE_WINDOW} gr.query();`,
+  "spread arguments": `${HUGE_LOGS} gr.addQuery(...['sys_created_on', '>=', x]); ${HUGE_QUERY}`,
+  "A4S.count with the window elsewhere": "A4S.count('syslog', 'level=2', 'sys_created_on>=1');",
+  "a GlideQuery with an orWhere": "new GlideQuery('syslog').where('sys_created_on', '>', x).orWhere('level', 1).select('message');",
+  "a GlideQuery with an orWhereNull": "new GlideQuery('syslog').where('sys_created_on', '>', x).orWhereNull('source').select('message');",
+  "a GlideQuery with an orWhereNotNull on its variable":
+    "var q = new GlideQuery('syslog').where('sys_created_on', '>', x); q.orWhereNotNull('source').select('message');",
+  "a record made in a parameter's default": "function go(gr = new GlideRecord('syslog')) { gr.query(); }",
+  "a record made in an arrow function's default": "var go = (gr = A4S.table('syslog')) => { gr.query(); };",
+  "a GlideQuery made in a parameter's default": "function go(q = new GlideQuery('syslog')) { q.select('message'); }",
+  "a name of the table in a parameter's default": "function go(t = 'syslog') { var r = new GlideRecord(t); r.query(); }",
+  "a GlideQuery read above its where": "var q = new GlideQuery('syslog'); q.where('sys_created_on', '>', x).count(); q.select('message');",
+  ...Object.fromEntries(
+    ["('')", "/* a */ null", "(void 0)", "/* a */", "((undefined))", "' '", "``", "'' + ''", "(x, '')", "[]", "[null]", "y = ''"].map((value) => [
+      `the value ${value}`,
+      `var y; ${HUGE_LOGS} gr.addQuery('sys_created_on', '>=', ${value}); ${HUGE_QUERY}`,
+    ]),
+  ),
+  "an encoded window with an empty value in parentheses": `${HUGE_LOGS} gr.addEncodedQuery('sys_created_on>=' /* a */ + ('')); ${HUGE_QUERY}`,
+};
+
+test("the text scan ties a window to each query of a huge table only where it bounds them (FIX-125)", () => {
+  for (const [name, script] of Object.entries(WINDOWED)) assert.equal(scansHuge(script), false, name);
+  for (const [name, script] of Object.entries(UNTIED)) assert.equal(scansHuge(script), true, name);
+  // With --raw a declared top-level variable is a member of the global object too.
+  const member = `${HUGE_LOGS} this.kgfix = 1; ${HUGE_WINDOW} ${HUGE_QUERY}`;
+  assert.deepEqual([scansHuge(member), scansHuge(member, { raw: true })], [false, true]);
+});
+
+test("the text scan ties windows in time that grows with the script (FIX-125)", () => {
+  const shapes = {
+    "records in functions": (n) => `function f${n}() { ${HUGE_LOGS} ${HUGE_WINDOW} ${HUGE_QUERY} }`,
+    "records of one name in a variable": (n) =>
+      `${n === 0 ? "var T = 'syslog';" : ""} var g${n} = new GlideRecord(T); g${n}.addQuery('sys_created_on', '>=', x); g${n}.query();`,
+    "uses of one record": (n) => (n === 0 ? `${HUGE_LOGS} ${HUGE_WINDOW}` : "gr.query(); show(gr);"),
+    "windows of one record": (n) => (n === 0 ? HUGE_LOGS : `if (a) { ${HUGE_WINDOW} }${n === 1 ? ` ${HUGE_WINDOW}` : ""}`),
+    "variables given again and again": (n) => (n === 0 ? `var w; ${HUGE_LOGS} gr.addQuery('sys_created_on', '>=', w); gr.query();` : "f(w); var w = w + 1;"),
+  };
+  for (const [name, line] of Object.entries(shapes)) {
+    const script = (n) => ["for each (var k in [1]) {}", ...Array.from({ length: n }, (_, i) => line(i))].join("\n");
+    const findings = assertLinear((text) => fallbackFindings(createSource(text)), script, [500, 4_000], 6, name);
+    assert.ok(!findings.some((f) => f.rule === "PERF-HUGE-TABLE"), name);
+  }
+  // An operand deep in parentheses.
+  const deep = `${"(y + ".repeat(20_000)}y${")".repeat(20_000)}`;
+  assert.equal(scansHuge(`${HUGE_LOGS} gr.addEncodedQuery('sys_created_on>=' + ${deep}); ${HUGE_QUERY}`), false);
+  // Conditions inside one another, and an operand that holds them all.
+  const nested = (n) => `for each (var k in [1]) {}\n${HUGE_LOGS} ${"gr.addQuery('a' + (".repeat(n)}x${"));".repeat(n)} ${HUGE_WINDOW} gr.query();`;
+  assertLinear((text) => fallbackFindings(createSource(text)), nested, [500, 4_000], 6, "conditions inside one another");
 });

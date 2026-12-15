@@ -563,6 +563,13 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `tables.tsv` a write is judged as before, so it may be refused for a table that exists.
 - The message of a `discover` stopped between two of its scripts no longer says that the script did
   not run: an earlier one was sent. Its exit stays 2 (FIX-080).
+- In a script that does not parse, a time window lifts `PERF-HUGE-TABLE` only where the text scan can
+  tie it to each query on the table (FIX-125): `addQuery` or `addEncodedQuery` on the record's own
+  variable, in a statement of its own below the record and above its queries, a `where` of the
+  GlideQuery's chain before it reads, or the query of `A4S.count`. Its field, operator or encoded
+  query is written there, not kept in a variable. Before, a window in any string of the script did, a
+  message or another record's included, and so did one with an empty value in parentheses or beside a
+  comment. A form the scan does not know is reported; the finding says how to write it.
 - A time window needs a value (FIX-126): one whose value can only be `null`, `undefined` or a blank
   string, through variables and conditional expressions too, no longer lifts `PERF-HUGE-TABLE`
   (`addQuery`, `addOrCondition`, `get(field, value)`, GlideQuery's `where` and `getBy`, and a blank

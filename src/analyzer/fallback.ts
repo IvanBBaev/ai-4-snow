@@ -64,9 +64,9 @@
 // and `insert` or `update` of such a value read without a call, unless it is called in place or
 // stored in a variable the script calls; nor those two words as an object's keys.
 //
-// It also reports PERF-HUGE-TABLE (FIX-006) when a string literal is a huge table's name and no
-// string literal holds a `sys_created_on` window (perf.ts `hugeTableTextFinding`): the scan
-// cannot read a query's filter. And it reports CORR-UPDATE-UNLOADED (FIX-088) for a write on a
+// It also reports PERF-HUGE-TABLE (FIX-006) when a string literal is a huge table's name, unless
+// each query on that table has a `sys_created_on` window the scan can tie to it (FIX-125,
+// scan-windows.ts). And it reports CORR-UPDATE-UNLOADED (FIX-088) for a write on a
 // variable whose record no call in the text loads (scan-loads.ts).
 
 import { CATALOGUE, knownClass, lookupBareMethod, lookupMethod, serverGlobal, stripGlobal, tableEffects, type ArgCondition } from "./api.js";
@@ -127,6 +127,8 @@ import { QUERY_METHODS, QUERY_SCRIPT_RULE, QUERY_SCRIPT_WHY, reachesDefiner, REC
 import { UNRESOLVED_TABLE_RULE, unresolvedTableEffect } from "./rules/unresolved-table.js";
 import { unloadedWrites } from "./scan-loads.js";
 import { scannedNames } from "./scan-names.js";
+import { scanText } from "./scan-text.js";
+import { windowedTables } from "./scan-windows.js";
 import type { Source } from "./source.js";
 import { spelledNameTest } from "./spelled.js";
 import { DEFAULT_ES_LEVEL, ENGINE_VERSION, type Analysis, type AnalyzeOptions, type Finding } from "./types.js";
@@ -1981,7 +1983,8 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     return WRITES_NAME.test(m) || PLAIN_ASSIGN.test(m);
   }
   /** An identifier with an escape may be any name, and text the masker may misread may hold any write: no name is plain. */
-  const isOpaque = m.includes("\\") || /(?<![\w$.])import(?![\w$])/.test(m) || MISREAD.test(m);
+  const mayRename = m.includes("\\") || /(?<![\w$.])import(?![\w$])/.test(m);
+  const isOpaque = mayRename || MISREAD.test(m);
   /**
    * Whether a name is only ever written by the assignments the scan lists (B-036): no occurrence
    * of it is a parameter, a loop or catch variable, in a pattern, a function or class of the
@@ -3007,16 +3010,17 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     );
   }
 
-  // PERF-HUGE-TABLE (FIX-006): a huge table named in a literal, with no window in a literal.
+  // PERF-HUGE-TABLE (FIX-006): a huge table named in a literal, with no window the scan can tie to its queries (FIX-125).
   const literals = [
     ...strings,
     ...joinedLiterals(),
     ...templates.filter((t) => t.holes.length === 0 && t.quasis.length === 1).map((t) => ({ start: t.start, end: t.end, value: t.quasis[0]! })),
   ].sort((a, b) => a.start - b.start);
-  const heavy = hugeTableTextFinding(source, literals);
+  const structure = scanText(masked, decodeEscapes);
+  const heavy = hugeTableTextFinding(source, literals, () => windowedTables(structure, { raw: options.raw === true, opaque: mayRename }));
 
   // CORR-UPDATE-UNLOADED (FIX-088): a write on a record no call in the text loads.
-  const unloaded = unloadedWrites(masked, decodeEscapes).map((write) => {
+  const unloaded = unloadedWrites(structure).map((write) => {
     const { line, column } = source.positionAt(write.offset);
     return unloadedScanFinding(write, { line, column }, source.snippet(line, column));
   });

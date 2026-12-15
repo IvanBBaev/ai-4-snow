@@ -138,28 +138,37 @@ test("PERF-GETROWCOUNT is only info on a table the row counts say is small", () 
   );
 });
 
-// FIX-102: a timing test compares two runs on the same runner, best of three, so that the
-// machine's speed does not decide it. `ceilingMs` only guards against a catastrophe.
-const LINEAR_RATIO = 3.5;
+// FIX-102: a timing test compares two runs on the same runner, the fastest of three each, so that
+// the machine's speed does not decide it. `ceilingMs` only guards against a catastrophe.
+const LINEAR_RATIO = 7;
 
-/** Asserts that `run(2n)` takes at most LINEAR_RATIO times `run(n)`; returns the last 2n result. */
+/**
+ * Asserts that `run(2n)` takes at most LINEAR_RATIO times `run(n / 2)`; returns the last 2n result.
+ * Linear work takes about 4 times as long and quadratic work up to 16 times, so the bound stands
+ * well between them. A busy runner only adds time, so a ratio above it is measured again, three
+ * times in all (as FIX-132 does).
+ */
 function assertLinear(run, n, ceilingMs) {
-  const best = (size) => {
-    let fastest = Infinity;
-    let result;
+  const measure = (timed) => {
     for (let i = 0; i < 3; i++) {
+      const cpu = process.cpuUsage();
       const started = performance.now();
-      result = run(size);
-      fastest = Math.min(fastest, performance.now() - started);
+      timed.result = run(timed.size);
+      const wall = performance.now() - started;
+      const { user, system } = process.cpuUsage(cpu);
+      // CPU time leaves out the wait for a busy processor; Windows counts it in steps of 16 ms, too coarse here.
+      timed.fastest = Math.min(timed.fastest, process.platform === "win32" ? wall : Math.min(wall, (user + system) / 1000));
     }
-    return { fastest, result };
   };
-  const small = best(n);
-  const large = best(2 * n);
-  assert.ok(
-    large.fastest <= Math.max(small.fastest, 5) * LINEAR_RATIO,
-    `not linear: ${Math.round(small.fastest)} ms at ${n}, ${Math.round(large.fastest)} ms at ${2 * n}`,
-  );
+  const small = { size: Math.round(n / 2), fastest: Infinity };
+  const large = { size: 2 * n, fastest: Infinity };
+  const linear = () => large.fastest <= Math.max(small.fastest, 5) * LINEAR_RATIO;
+  let tries = 0;
+  do {
+    measure(small);
+    measure(large);
+  } while (!linear() && ++tries < 3);
+  assert.ok(linear(), `not linear: ${Math.round(small.fastest)} ms at ${small.size}, ${Math.round(large.fastest)} ms at ${large.size}`);
   assert.ok(large.fastest < budgetMs(ceilingMs), `${Math.round(large.fastest)} ms at ${2 * n}`);
   return large.result;
 }

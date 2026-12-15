@@ -3028,10 +3028,16 @@ const HUGE_TABLE_GAPS = [
     "each alternative with a window counts; the union of the ranges is not computed",
   ],
   [
-    "a window whose value is null through a variable",
-    "var kgfixSince = null;\nvar kgfixLogs = new GlideRecord('syslog');\nkgfixLogs.addQuery('sys_created_on', '>=', kgfixSince);\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    "a window whose value is null through a parameter",
+    "function kgfixScan(since) {\n  var kgfixLogs = new GlideRecord('syslog');\n  kgfixLogs.addQuery('sys_created_on', '>=', since);\n  kgfixLogs.query();\n  return kgfixLogs.next();\n}\nreturn kgfixScan(null);",
     {},
-    "the values model reads strings, not null: a variable that holds null is taken as a value",
+    "only variables and expressions are followed to none: a parameter is taken as a value",
+  ],
+  [
+    "a window whose value is null through a variable, beside a property of this with its name",
+    "function KgfixScan() {\n  this.kgfixSince = gs.hoursAgoStart(1);\n}\nvar kgfixSince = null;\nvar kgfixLogs = new GlideRecord('syslog');\nkgfixLogs.addQuery('sys_created_on', '>=', kgfixSince);\nkgfixLogs.query();\nreturn [new KgfixScan(), kgfixLogs.next()];",
+    {},
+    "with --raw a property of this can be the top-level variable, so the write counts as one of the variable",
   ],
   [
     "a script that does not parse, with a window literal anywhere",

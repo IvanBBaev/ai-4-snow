@@ -615,7 +615,7 @@ instance. Warnings do not stop the run; they come back in `analysis`.
   accident guard, not a guarantee (SECURITY.md, Analyzer limits).
 - Hidden characters (Trojan Source, B-021, FIX-067): bidi embeddings, overrides, isolates and marks
   (U+202A–U+202E, U+2066–U+2069, U+061C), zero-width and invisible format characters
-  (U+200B–U+200F, U+2060–U+2064, U+FEFF, the soft hyphen U+00AD, U+180E), Unicode tags
+  (every Unicode format character and default-ignorable code point: U+200B–U+200F, U+2060–U+206F, U+FEFF, the soft hyphen U+00AD, U+180E), Unicode tags
   (U+E0000–U+E007F), the Hangul fillers (U+115F, U+1160, U+3164, U+FFA0), U+034F COMBINING
   GRAPHEME JOINER and the variation selectors (U+180B–U+180D, U+180F, U+FE00–U+FE0F,
   U+E0100–U+E01EF) make the code a person reads differ from the code that runs. Anywhere in a

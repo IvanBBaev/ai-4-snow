@@ -965,3 +965,124 @@ test("a late answer of the POST that the overlap's end cancelled sends no second
   assert.deepEqual([result.failure, result.ran, result.cancel], ["unknown", "unknown", "requested"]);
   assert.deepEqual(instance.log(), [...SESSION, POST, CANCEL, LOGOUT], "nothing after the sign-out");
 });
+
+// FIX-068: the work awaits neither call, so a rejection without a handler fails this test as it would end bin.ts in a
+// second document. `open` then lets the first call go on after the sign-out: its beforePost, its page or its cancel.
+test(
+  "a second exec, wherever the first call is: no request follows the sign-out, one cancel at most, ran and cancel follow the first POST (FIX-068)",
+  HELD,
+  async (t) => {
+    const badGateway = { status: 502, body: "<html>Bad gateway</html>" };
+    const SENT = { failure: "unknown", ran: "unknown", cancel: "requested", sent: [...SESSION, POST, CANCEL, LOGOUT] };
+    const rows = {
+      "the first waits on beforePost": () => {
+        const asked = arrival(() => new Promise((resolve) => (asked.open = resolve)));
+        return {
+          postHooks: { beforePost: () => asked.handler() },
+          post: scriptResult(1),
+          reached: asked.reached,
+          open: () => asked.open(),
+          expected: { failure: "transport", ran: "no", cancel: undefined, sent: [...SESSION, LOGOUT] },
+        };
+      },
+      "the first has its POST out": () => {
+        const out = arrival();
+        return { post: out.handler, reached: out.reached, open: () => undefined, expected: SENT };
+      },
+      "the first gets its page late, after the sign-out": () => {
+        const out = arrival(() => new Promise((resolve) => (out.open = resolve)));
+        return { post: out.handler, reached: out.reached, open: () => out.open(badGateway), expected: SENT };
+      },
+      "the first runs its cancel": () => {
+        const cancelling = arrival(() => new Promise((resolve) => (cancelling.open = resolve)));
+        return {
+          post: () => badGateway,
+          cancel: cancelling.handler,
+          reached: cancelling.reached,
+          during: () => cancelling.open({ body: "" }),
+          open: () => undefined,
+          expected: SENT,
+        };
+      },
+    };
+    for (const [name, row] of Object.entries(rows)) {
+      await t.test(name, HELD, async () => {
+        const { postHooks, post, cancel = fresh(), reached, during, open, expected } = row();
+        const instance = fakeFetch(scriptsBackground(post, { [CANCEL]: cancel, [LOGOUT]: fresh() }));
+        const outcome = await withExecutor(profile, { fetchImpl: instance.fetchImpl, ...(postHooks ? { postHooks } : {}) }, async (executor) => {
+          void executor.exec("return 1;", T);
+          await reached;
+          void executor.exec("return 2;", T);
+          during?.();
+        });
+        const { message } = outcome;
+        assert.deepEqual({ failure: outcome.failure, ran: outcome.ran, cancel: outcome.cancel, sent: instance.log() }, expected);
+        assert.match(message, /^one script at a time: /, "the refusal is reported as itself, not as a timeout");
+        open();
+        await settle();
+        await settle();
+        assert.deepEqual(instance.log(), expected.sent, "nothing after the sign-out");
+      });
+    }
+  },
+);
+
+test("the cancel an overlapping exec's session reports is the pending call's own: kept once it is over, never an earlier POST's (FIX-068)", HELD, async () => {
+  const badGateway = { status: 502, body: "<html>Bad gateway</html>" };
+  // The work catches the refusal and waits for the first call, whose page is no script page: its cancel ended before the session did.
+  let answer;
+  const first = arrival(() => new Promise((resolve) => (answer = () => resolve(badGateway))));
+  const instance = fakeFetch(scriptsBackground(first.handler, { [CANCEL]: fresh({ status: 500, body: "" }), [LOGOUT]: fresh() }));
+  const kept = await withExecutor(profile, { fetchImpl: instance.fetchImpl }, async (executor) => {
+    const one = executor.exec("return 1;", T);
+    await first.reached;
+    await assert.rejects(executor.exec("return 2;", T), /^Error: one script at a time/);
+    answer();
+    return (await one).cancel;
+  });
+  assert.deepEqual([kept.ok, kept.ran, kept.cancel], [false, "unknown", "failed"]);
+  assert.deepEqual(instance.log(), [...SESSION, POST, CANCEL, LOGOUT]);
+
+  // The pending call never got past beforePost: the cancel of an earlier POST, sent in its call or at the session's end, is not its own.
+  const failed = () => {
+    throw new Error("socket hang up");
+  };
+  for (const [answer, own] of [
+    [() => badGateway, "requested"],
+    [failed, "threw"],
+  ]) {
+    let asked = 0;
+    const waiting = arrival(() => new Promise(() => {}));
+    const beforePost = () => (asked++ === 0 ? undefined : waiting.handler());
+    const earlier = fakeFetch(scriptsBackground(answer, { [CANCEL]: fresh(), [LOGOUT]: fresh() }));
+    const refused = await withExecutor(profile, { fetchImpl: earlier.fetchImpl, postHooks: { beforePost } }, async (executor) => {
+      const one = await executor.exec("return 1;", T).then(
+        (result) => result.cancel,
+        () => "threw",
+      );
+      assert.equal(one, own);
+      const two = executor.exec("return 2;", T);
+      await waiting.reached;
+      return Promise.all([two, executor.exec("return 3;", T)]);
+    });
+    assert.deepEqual([refused.failure, refused.ran, refused.cancel], ["transport", "no", undefined], own);
+    assert.deepEqual(earlier.log(), [...SESSION, POST, CANCEL, LOGOUT], own);
+  }
+});
+
+test("an exec after an overlap, once the pending call has settled, is refused as the overlap was and leaves nothing unhandled (FIX-068)", HELD, async () => {
+  const out = arrival();
+  const instance = fakeFetch(scriptsBackground(out.handler, { [CANCEL]: fresh(), [LOGOUT]: fresh() }));
+  let third;
+  const outcome = await withExecutor(profile, { fetchImpl: instance.fetchImpl }, async (executor) => {
+    const one = executor.exec("return 1;", T);
+    await out.reached;
+    void executor.exec("return 2;", T);
+    await assert.rejects(one);
+    third = executor.exec("return 3;", T);
+    await settle();
+  });
+  await assert.rejects(third, /^Error: one script at a time/);
+  assert.deepEqual([outcome.failure, outcome.ran, outcome.cancel], ["unknown", "unknown", "requested"]);
+  assert.deepEqual(instance.log(), [...SESSION, POST, CANCEL, LOGOUT]);
+});

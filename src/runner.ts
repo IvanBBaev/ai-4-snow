@@ -348,7 +348,8 @@ export interface ScriptExecutor {
    * flag whether a POST's page is out, so overlapping calls could report a sent POST as `ran: "no"` without a cancel. A
    * call while another of the session is pending is refused before anything of it is sent, and it ends the session
    * (B-023, FIX-NEW-overlap-pending-exec): the pending call sends nothing more, the POST it handed over gets its one
-   * cancel, and the session's outcome is `ran: "unknown"` if it handed one over, else `ran: "no"`. Await each before the next.
+   * cancel unless its page came back complete, and the session's outcome is `ran: "unknown"` with that cancel's state if
+   * it handed one over, else `ran: "no"`. Neither call's rejection goes unhandled (FIX-068). Await each before the next.
    */
   exec(script: string, options: ExecOptions): Promise<ExecResult>;
   /** Names of the controls on the Scripts - Background form. */
@@ -825,13 +826,17 @@ export async function withExecutor<T>(
     let pending: { posted: number; result: Promise<ExecResult> } | undefined;
     const executor: ScriptExecutor = {
       exec: (script, execOptions) => {
-        if (pending) {
+        // An overlap ended the session: a call that comes after it, with the pending one settled, is refused as well (FIX-068).
+        if (pending || overlap) {
           // The session is aborted before the refusal goes back, so the pending call sends nothing more (a beforePost
           // it waits on included); its own rejection, which nobody may await now, is handled here.
-          overlap ??= new OverlapRefused(tracker.posted > pending.posted);
-          void pending.result.catch(() => undefined);
+          overlap ??= new OverlapRefused(pending !== undefined && tracker.posted > pending.posted);
+          void pending?.result.catch(() => undefined);
           controller.abort(overlap);
-          return Promise.reject(overlap);
+          // The session's outcome carries the refusal, so a work that never awaits this call leaves nothing unhandled (FIX-068).
+          const refused = Promise.reject<ExecResult>(overlap);
+          void refused.catch(() => undefined);
+          return refused;
         }
         const posted = tracker.posted;
         const result = postScript(session, tracker, form.csrfToken, script, execOptions, profile.protected, controller.signal, limits, now, gate).finally(
@@ -862,9 +867,12 @@ export async function withExecutor<T>(
           : describeFailure(error, phase, controller.signal.aborted, limitMs);
     // B-033, B-233: a POST whose page is still out may be running on the instance, whatever ended the session
     // (an interrupt, a stop, a deadline, a transport error): its one cancel. Never before the POST, never once
-    // its page came back complete (B-232); an answer that is not a script page had its cancel in postScript.
-    const cancelled = tracker.unanswered ? await cancel() : undefined;
-    return { ok: false, ...failure, ...(cancelled ? { cancel: cancelled } : {}) };
+    // its page came back complete (B-232); an answer that is not a script page had its cancel in postScript, which
+    // after an overlap reaches no one but this outcome, so it is kept, still running or over (FIX-068). An overlap
+    // reports only the cancel of the pending call's POST: with none handed over, a cancel is an earlier POST's.
+    const state = tracker.unanswered ? await cancel() : overlap?.posted ? await cancelled : undefined;
+    const reported = overlap && !overlap.posted ? undefined : state;
+    return { ok: false, ...failure, ...(reported ? { cancel: reported } : {}) };
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", onInterrupt);

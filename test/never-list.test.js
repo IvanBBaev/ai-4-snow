@@ -18,14 +18,14 @@ import {
   isNeverFieldTable,
   neverListProblems,
   neverNamesIn,
-  neverPartialTableHits,
-  neverPatternMayMatch,
   neverPropertyHit,
   neverPropertyMentions,
   neverRows,
+  neverSpelledTableHits,
   neverTableHits,
   validateNeverList,
 } from "../build/never/index.js";
+import { UNKNOWN_NAME, UNREAD_NAME, spelledNameTest, textName } from "../build/analyzer/spelled.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (file) => readFileSync(path.join(root, file), "utf8");
@@ -994,21 +994,199 @@ test("a coarse refusal's next says how to let the analyzer see the table; a scan
   assert.doesNotMatch(exact.next, /inline the helper|fix the syntax/);
 });
 
-test("a name the scan spells in part matches a listed pattern when its known parts allow it", () => {
-  assert.ok(neverPatternMayMatch(["sys_", null], "sys_audit*"));
-  assert.ok(neverPatternMayMatch([null, "audit"], "sys_audit*"));
-  assert.ok(neverPatternMayMatch(["SYS_AUDIT_", null], "sys_audit*"));
-  assert.ok(neverPatternMayMatch(["sys_", null], "sys_app"));
-  assert.ok(neverPatternMayMatch([null, "_app"], "sys_app"));
-  assert.ok(!neverPatternMayMatch([null, "_kgfix"], "sys_app"), "an exact name must end with the known tail");
-  assert.ok(!neverPatternMayMatch(["x_acme_", null], "sys_audit*"));
-  assert.ok(!neverPatternMayMatch(["sys_scope_", null], "sys_scope"));
-  assert.ok(neverPatternMayMatch(["sys", null, "audit", null], "sys_audit*"));
-  assert.deepEqual(neverPartialTableHits([["x_acme_", null]]), []);
+/** A test of the patterns against the names `names` spell: `null` is a part no check can read, an array a join. */
+const spells = (...names) => spelledNameTest(names.map((parts) => ({ kind: "join", parts: parts.map(partOf) })));
+const partOf = (part) => (part === null ? UNKNOWN_NAME : typeof part === "string" ? textName(part) : part);
+/** A variable that holds `values` and everything `grow` makes of it. */
+function variable(values, grow = () => []) {
+  const self = { kind: "choice", of: [] };
+  self.of.push(...values.map(partOf), ...grow(self).map((parts) => ({ kind: "join", parts: parts.map(partOf) })));
+  return self;
+}
+
+test("a name the script spells in part matches a listed pattern when its known parts allow it", () => {
+  assert.ok(spells(["sys_", null])("sys_audit*"));
+  assert.ok(spells([null, "audit"])("sys_audit*"));
+  assert.ok(spells(["SYS_AUDIT_", null])("sys_audit*"));
+  assert.ok(spells(["sys_", null])("sys_app"));
+  assert.ok(spells([null, "_app"])("sys_app"));
+  assert.ok(!spells([null, "_kgfix"])("sys_app"), "an exact name must end with the known tail");
+  assert.ok(!spells(["x_acme_", null])("sys_audit*"));
+  assert.ok(!spells(["sys_scope_", null])("sys_scope"));
+  assert.ok(spells(["sys", null, "audit", null])("sys_audit*"));
+  assert.ok(!spells([null], [null, "", null])("sys_audit*"), "no part of the name is known");
+  assert.ok(!spells(["sys_", null, " x"])("sys_audit*"), "a known part no table name holds");
+  assert.ok(spelledNameTest([UNREAD_NAME])("sys_audit*") && spells(["sys_", UNREAD_NAME])("sys_app"), "text a check gave up reading counts as listed");
+  assert.ok(!spells(["x_acme_", UNREAD_NAME])("sys_app"));
+  assert.deepEqual(neverSpelledTableHits(spells(["x_acme_", null])), []);
   assert.deepEqual(
-    neverPartialTableHits([["sys_db_", null]]).map((hit) => `${hit.matcher.id}:${hit.pattern}`),
+    neverSpelledTableHits(spells(["sys_db_", null])).map((hit) => `${hit.matcher.id}:${hit.pattern}`),
     ["table-access:sys_db_object"],
   );
+});
+
+test("a variable that grows spells every name its growth can make, and no other (FIX-065)", () => {
+  const suffix = variable([null], (t) => [[t, "_app"]]);
+  assert.ok(spells([suffix])("sys_app"));
+  assert.ok(!spells([suffix])("sys_scope"));
+  const prepend = variable(["app"], (t) => [
+    ["_", t],
+    ["sys", t],
+  ]);
+  assert.ok(spells([prepend])("sys_app"));
+  assert.ok(!spells([prepend])("sys_scope"));
+  const around = variable(["_"], (t) => [["sys", t, "app"]]);
+  assert.ok(spells([around])("sys_app"));
+  // Known in every part: what it cannot make is no match.
+  const known = variable(["incident"], (t) => [[t, "_task"]]);
+  for (const pattern of ["sys_app", "sys_audit*", "incident"]) assert.equal(spells([known])(pattern), pattern === "incident", pattern);
+  assert.ok(spells([known])("incident_task_task"));
+  // Two variables that grow into one another.
+  const a = { kind: "choice", of: [textName("sys")] };
+  const b = { kind: "choice", of: [{ kind: "join", parts: [a, textName("_")] }] };
+  a.of.push({ kind: "join", parts: [b, textName("app")] });
+  assert.ok(spells([a])("sys_app"));
+  assert.ok(!spells([a])("sys_scope"));
+  // A variable whose every value holds itself got its first one where no check looked: any text.
+  for (const unseen of [
+    variable([], (t) => [[t, "_app"]]),
+    variable([], (t) => [["sys_", t, t]]),
+    variable([], (t) => [
+      [t, "_app"],
+      [t, " x"],
+    ]),
+    variable([], (t) => [[variable([], () => [[t, "_a"]]), "pp"]]),
+  ])
+    assert.ok(spells([unseen])("sys_app"));
+  assert.ok(!spells([variable([], (t) => [[t, "_app"]])])("sys_scope"));
+  assert.ok(!spells([variable([], (t) => [[t]])])("sys_app"), "no part of the name is known");
+  // A variable with no value at all, or only with one no table name holds, spells nothing.
+  for (const none of [variable([]), variable(["a b"], (t) => [[t, "sys_app"]])]) assert.ok(!spells(["", none])("sys_app"));
+});
+
+test("past its bounds a spelled name counts as listed (FIX-065)", () => {
+  const names = [{ kind: "join", parts: [textName("x_acme_"), UNKNOWN_NAME] }];
+  assert.ok(!spelledNameTest(names)("sys_app"));
+  assert.ok(spelledNameTest(names, 1)("sys_app"), "out of work");
+  // Only the first 30 characters of a pattern are followed.
+  const long = `sys_${"a".repeat(40)}`;
+  assert.ok(spells([long])(long));
+  assert.ok(spells([`${long.slice(0, 32)}_other`])(long));
+  assert.ok(!spells([`${long.slice(0, 28)}_other`])(long));
+});
+
+test("reading the names of a growing variable takes work in line with the script's size (FIX-065)", () => {
+  // Counted, not timed: within 10 parts read per line and pattern the answer is exact, at any size.
+  const patterns = neverRows().flatMap((row) => row.match.flatMap((m) => m.tables ?? []));
+  for (const lines of [500, 5000]) {
+    const grown = variable([null], (t) => Array.from({ length: lines }, (_, i) => [t, `_x${i}_kgfix`, null, "x_kg"]));
+    const cycle = Array.from({ length: lines }, () => ({ kind: "choice", of: [] }));
+    cycle.forEach((name, i) => name.of.push({ kind: "join", parts: [cycle[(i + 1) % lines], textName("x")] }));
+    cycle[0].of.push(textName("sys_"));
+    for (const name of [grown, cycle[0]]) {
+      const test = spelledNameTest([name], 10 * lines * patterns.length);
+      for (const pattern of patterns.filter((p) => !p.endsWith("*"))) assert.equal(test(pattern), false, `${pattern} at ${lines}`);
+    }
+  }
+});
+
+/** The ways a listed name split in two reaches a table argument through a variable that grows (FIX-065). */
+const GROWTH = {
+  "an earlier value and `+=` of an unknown part": (head) => `var t = '${head}';\nt += kind;\n`,
+  "an unknown start and `+=` of a known suffix": (head, tail) => `var t = kind;\nt += '${tail}';\n`,
+  "`+=` alone, with no first value": (head, tail) => `var t;\nt += '${tail}';\n`,
+  "a known suffix added in two steps": (head, tail) => `var t = kind;\nt += '${tail.slice(0, 1)}';\nt += '${tail.slice(1)}';\n`,
+  "a prepend of an unknown part": (head, tail) => `var t = '${tail}';\nt = kind + t;\n`,
+  "a prepend of a known part": (head) => `var t = kind;\nt = '${head}' + t;\n`,
+  "a template that grows with an unknown part": (head) => `var t = '${head}';\nt = \`\${t}\${kind}\`;\n`,
+  "a template that grows with a known suffix": (head, tail) => `var t = kind;\nt = \`\${t}${tail}\`;\n`,
+  "a template that grows with a known prefix": (head) => `var t = kind;\nt = \`${head}\${t}\`;\n`,
+  "parts that are all known": (head, tail) => `var t = '${head}';\nt += '${tail}';\n`,
+  "a growing variable given to another": (head, tail) => `var u = kind;\nu += '${tail}';\nvar t = u;\n`,
+  "two variables that grow into one another": (head, tail) => `var t = '${head}';\nvar u = t + kind;\nt = u + '${tail}';\n`,
+  "a growth in parentheses": (head, tail) => `var u = kind;\nvar t = (u += '${tail}');\n`,
+  "a start computed from a literal": (head, tail) => `var t = ''.concat(kind);\nt += '${tail}';\n`,
+  "a suffix beside a computed part": (head, tail) => `var t = '${head}';\nt += '${tail.slice(0, 1)}'.toLowerCase() + kind;\n`,
+  "a growth behind a comparison": (head) => `var t = a == b ? '${head}' : 'x_kg';\nt += kind;\n`,
+  "a suffix chosen by a comparison": (head, tail) => `var t = '${head}';\nt += 'a' > b ? '${tail}' : 'x_kg';\n`,
+  "a variable in parentheses": (head, tail) => `var t = kind;\n(t) += '${tail}';\n`,
+  "a variable a nested pattern writes": (head, tail) => `var t = 'x_kg';\n[[t]] = list;\nt += '${tail}';\n`,
+  "a pattern's default value": (head) => `var { t = '${head}' } = o;\nt += kind;\n`,
+  "a variable named in letters outside ASCII": (head, tail) => `var т = kind;\nт += '${tail}';\nvar t = т;\n`,
+  "a variable named like a keyword of later ECMAScript": (head) => `var of = '${head}' + kind;\nvar t = of;\n`,
+  "lines without semicolons": (head, tail) => `var t = kind\nvar u = 1\nt += '${tail}'\n`,
+  "a growth in one branch": (head, tail) => `var t = kind;\nt = flag ? t + '${tail}' : t;\n`,
+  "a variable set outside the script": (head, tail) => `t = t + '${tail}';\n`,
+  "a variable set outside the script, with a value here too": (head, tail) => `if (!t) t = 'x_kg';\nt = t + '${tail}';\n`,
+  "a variable set outside the script, declared only in another function": (head, tail) => `function f() { var t = 'x_kg'; }\nt = t + '${tail}';\n`,
+  "a variable set outside the script, declared only in a block": (head) => `{ let t = 'x_kg'; }\nt = '${head}' + t;\n`,
+  "a variable set outside the script, with a first value in a branch": (head, tail) => `if (c)\n  t = 'x_kg';\nelse\n  t = 'x_b';\nt = t + '${tail}';\n`,
+  "a variable read before its one value": (head, tail) => `t = u;\nu = 'x_kg';\nt = t + '${tail}';\n`,
+  "two variables set outside the script": (head, tail) => `t = u + '${tail.slice(1)}';\nu = t + '${tail.slice(0, 1)}';\nt = u + '${tail.slice(1)}';\n`,
+  "a member of a `with` block's object": (head, tail) => `var t = 'x_kg';\nwith (o) {\n  t = t + '${tail}';\n}\n`,
+  "a pattern with no space before it": (head, tail) => `var{t}=o;if(c)t='x_kg';t=t+'${tail}';\n`,
+  "a pattern with no space after `if (…)`": (head, tail) => `var t='x_kg';if(c)[t]=o;t+='${tail}';\n`,
+  "a parameter of a method named like a statement": (head, tail) => `var t;\n({ each(t) { if (!t) t = 'x_kg'; u = t + '${tail}'; } });\nt = u;\n`,
+  "a line that ends in `++`": (head) => `var t = '${head}' + k + i++\nvar u = 1\n`,
+  "a part after `i++ +`": (head, tail) => `var t = i+++'${tail}';\n`,
+  "a line before `++i`": (head, tail) => `var t = kind\n++i\nt += '${tail}'\n`,
+  "a line that ends in `in`": (head) => `var t = k in\n o ? '${head}' + kind : 'x_kg';\n`,
+  "a branch after `?.5`": (head) => `var t = k?.5:'${head}';\nt += kind;\n`,
+  "a variable in two pairs of parentheses": (head, tail) => `var t = kind;\n( (t) ) += '${tail}';\n`,
+};
+
+for (const [form, spell] of Object.entries(GROWTH)) {
+  test(`a listed table name split over ${form} is refused as its row on both paths, on every profile, under every flag (FIX-065)`, () => {
+    for (const row of neverRows()) {
+      for (const matcher of row.match.filter((m) => m.tables)) {
+        for (const pattern of matcher.tables) {
+          const name = nameOf(pattern);
+          const op = matcher.ops[0];
+          const set = matcher.fields ? `gr.${matcher.fields[0]} = 'x';\n` : "";
+          const script = `${spell(name.slice(0, 5), name.slice(5))}var gr = new GlideRecord(t);\n${set}${BODY[op]}`;
+          for (const path of ["", RHINO]) {
+            const plain = judge(path + script);
+            assertRefused(row, plain, path + script);
+            const allow = [...new Set(plain.findings.filter((f) => f.action === "block" && !f.never).map((f) => f.rule))];
+            for (const flags of [{ allow: [] }, { allow }, { allow, force: true, allowHeavy: true }]) {
+              for (const context of [{ protected: false }, { protected: true }]) {
+                const all = { write: true, reason: "approved", allowProtected: context.protected, ...flags };
+                assertRefused(row, judge(path + script, all, context), path + script);
+              }
+            }
+          }
+        }
+      }
+    }
+  });
+}
+
+test("a growing variable that can spell no listed name, and one that is no table argument, keep their verdicts (FIX-065)", () => {
+  const close = "function close(r) {\n  r.setValue('state', 7);\n  r.update();\n}\nvar inc = new GlideRecord('incident');\nif (inc.get('abc')) close(inc);\n";
+  const lines = [
+    "var t = 'incident';\nt += '_task';\nvar n = new GlideRecord(t);",
+    "var t = 'x_acme_';\nt += gs.getUserName();\nvar n = new GlideRecord(t);",
+    "var t = 'sys_user';\nif (inc.active) t += '_group';\nvar n = new GlideRecord(t);",
+    "var t = 'sys_';\nt += 'user';\nvar n = new GlideRecord(t);",
+    "t = 'incident';\nt += '_task';\nvar n = new GlideRecord(t);",
+    "(function () {\n  t = 'incident'\n  if (inc.active) t += '_task'\n  var n = new GlideRecord(t)\n})();",
+    "pre = 'x_a_';\npre = 'x_b_';\nvar n = new GlideRecord(pre + 'task');",
+    "var t = gs.getProperty('x_acme.table')\nvar u = 'x' + '_scope'\nvar n = new GlideRecord(t)",
+    "var t = inc.active == 'true' ? 'incident' : 'problem';\nvar n = new GlideRecord(t);",
+    "var n = 3;\nn = n + 'px';",
+    "var n = 3;\nn += 'px';",
+    "var id = inc.getUniqueValue();\nid += '_done';",
+    "var id = inc.getUniqueValue();\nvar key = id + '_done';",
+  ];
+  for (const line of lines) {
+    assert.notEqual(judge(`${close}${line}\nreturn 1;`, { write: true, reason: "approved" }).decision, "block", line);
+    const scanned = judge(`${RHINO}${close}${line}\nreturn 1;`, { write: true, reason: "approved" });
+    assert.deepEqual(
+      scanned.findings.filter((f) => f.never).map((f) => f.message),
+      [],
+      line,
+    );
+  }
 });
 
 test("--allow of a never rule is a usage error, alone or among others", () => {

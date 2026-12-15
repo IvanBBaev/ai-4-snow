@@ -40,8 +40,10 @@ build/analyzer/rules/table-args.js
 build/analyzer/rules/targets.js
 build/analyzer/rules/trailer.js
 build/analyzer/rules/write.js
+build/analyzer/scan-names.js
 build/analyzer/scope.js
 build/analyzer/source.js
+build/analyzer/spelled.js
 build/analyzer/suggest.js
 build/analyzer/suppress.js
 build/analyzer/target.js

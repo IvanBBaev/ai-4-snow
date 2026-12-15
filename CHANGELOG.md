@@ -1097,6 +1097,13 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   used as one, is `EXEC-DYNAMIC-MEMBER` (tier X), so it is refused on a protected profile and
   needs `--allow` elsewhere: it was seen as a read, so a protected instance did not refuse a
   tagged write (B-019).
+- The never list follows a table-argument variable that grows in every position: a known suffix
+  added to a start the analyzer cannot read (`t += '…'`), a prepend (`t = s + t`), a template that
+  holds the variable, and such a variable given to another are refused when the name may be a
+  listed table's, also in a script only the text scan judges. Only an earlier value followed by an
+  unknown part was followed, and nothing that grows in the text scan. A variable whose parts are
+  all known counts as the names they make, so `var t = 'sys_'; t += 'user'` is no longer taken for
+  a listed table (FIX-065).
 - `GlideProperties.set` is a system property write, `WRITE-PROPERTY` (tier X) as `gs.setProperty`
   is: it was judged as `GlideUpdateSet.set()` (`WRITE-UPDATESET`, tier W), so `--write` alone sent
   it. It now needs `--allow WRITE-PROPERTY` and is refused on a protected profile, on the class,

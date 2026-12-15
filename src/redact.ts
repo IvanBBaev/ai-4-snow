@@ -16,7 +16,7 @@
 import { SECRET_REDACTION_RULE } from "./analyzer/policy/prerun.js";
 import { isCredentialKey, MARKER, maskLogLine, maskResultString, type MaskContext } from "./mask/index.js";
 import { isSecretFieldName, secretTextPatterns, secretValueKind } from "./mask/names.js";
-import type { PlatformMessages, ScriptError } from "./protocol.js";
+import type { CappedResult, CaptureContext, PlatformMessages, RecordRef, ScriptError } from "./protocol.js";
 
 export const REDACTED = MARKER;
 
@@ -54,9 +54,41 @@ function hidesValue(value: unknown): boolean {
 const hidesEntry = (key: string, entry: unknown): boolean =>
   hidesValue(entry) && (isSecretFieldName(key) || ((typeof entry === "string" || Array.isArray(entry)) && isCredentialKey(key)));
 
+/**
+ * The entries of an object of a result with their names masked as its strings are (`counts[gr.getValue("u_note")]++`
+ * makes a name of a value, B-241) and their values by `visit`. `name` masks one name.
+ */
+function maskEntries(item: object, name: (key: string) => string, visit: (key: string, entry: unknown) => unknown): Record<string, unknown> {
+  const entries = Object.entries(item);
+  const names = entries.map(([key]) => name(key));
+  // The names that stay as they are keep theirs; only a masked one gets a number.
+  const taken = new Set(entries.flatMap(([key], i) => (names[i] === key ? [key] : [])));
+  // Per masked name the number to try next, so that many that mask alike stay linear.
+  const numbers = new Map<string, number>();
+  const untaken = (masked: string): string => {
+    let free = masked;
+    let n = numbers.get(masked) ?? 1;
+    if (n > 1) free = `${masked} (${n})`;
+    while (taken.has(free)) free = `${masked} (${++n})`;
+    numbers.set(masked, n + 1);
+    taken.add(free);
+    return free;
+  };
+  // fromEntries defines own properties, so a "__proto__" key stays a plain key.
+  return Object.fromEntries(entries.map(([key, entry], i) => [names[i] === key ? key : untaken(names[i] as string), visit(key, entry)]));
+}
+
 /** A copy of a JSON value with secrets replaced; the input is not changed. `context`: the instance's host, whose URLs keep their sys_ids. */
 export function redactValue(value: unknown, context: MaskContext = {}): Redacted<unknown> {
   let redactions = 0;
+  // The rows of a result share their names, so each is read once.
+  const names = new Map<string, Redacted<string>>();
+  const name = (key: string): string => {
+    let r = names.get(key);
+    if (!r) names.set(key, (r = redactString(key, false, context)));
+    redactions += r.redactions;
+    return r.value;
+  };
   const visit = (item: unknown, depth: number): unknown => {
     if (typeof item === "string") {
       const r = redactString(item, false, context);
@@ -69,19 +101,36 @@ export function redactValue(value: unknown, context: MaskContext = {}): Redacted
       return REDACTED;
     }
     if (Array.isArray(item)) return item.map((entry) => visit(entry, depth + 1));
-    // fromEntries defines own properties, so a "__proto__" key stays a plain key.
-    return Object.fromEntries(
-      Object.entries(item as Record<string, unknown>).map(([key, entry]) => {
-        if (hidesEntry(key, entry)) {
-          redactions++;
-          return [key, REDACTED];
-        }
-        return [key, visit(entry, depth + 1)];
-      }),
-    );
+    return maskEntries(item, name, (key, entry) => {
+      if (!hidesEntry(key, entry)) return visit(entry, depth + 1);
+      redactions++;
+      return REDACTED;
+    });
   };
   const redacted = visit(value, 0);
   return { value: redacted, redactions };
+}
+
+/**
+ * The last run of a long name that the wrapper cut (`clip` in protocol.ts): what is left of a credential need not look like
+ * one, so a long run goes, and a short one with a digit; a plain word stays.
+ */
+const CUT_NAME = /(?:[^\s,{}]{20,}|(?=[^\s,{}\d]*\d)[^\s,{}]+)\u2026/g;
+
+/** The shape of a result above the cap with the names in it masked; its texts say types and lengths, under any name (B-241). */
+function redactShape(shape: unknown, context: MaskContext): Redacted<unknown> {
+  let redactions = 0;
+  const mask = (text: string): string => {
+    const r = redactString(text, false, context);
+    redactions += r.redactions;
+    return r.value.replace(CUT_NAME, () => {
+      redactions++;
+      return `${REDACTED}\u2026`;
+    });
+  };
+  const visit = (item: unknown): unknown => (typeof item === "string" ? mask(item) : item);
+  const isObject = shape !== null && typeof shape === "object" && !Array.isArray(shape);
+  return { value: isObject ? maskEntries(shape, mask, (_key, entry) => visit(entry)) : visit(shape), redactions };
 }
 
 /** Log lines with credentials replaced, including `password=…`, `token: …` and `token == "…"` pairs. */
@@ -102,6 +151,9 @@ interface RunText {
   platformError?: string;
   error?: ScriptError;
   platformMessages?: PlatformMessages;
+  capture?: CaptureContext;
+  /** A result above the cap: its length and shape (B-613). */
+  capped?: CappedResult;
 }
 
 /**
@@ -288,16 +340,31 @@ interface RedactedText {
   platformError?: string;
   error?: ScriptError;
   platformMessages?: PlatformMessages;
+  capture?: CaptureContext;
+  capped?: CappedResult;
 }
 
-/** Each text field of `run` that is present, through `line`; absent fields stay absent. */
-function mapRunText(run: RunText, line: (text: string) => string): RedactedText {
-  const { error, platformMessages } = run;
+/**
+ * Each text field of `run` that is present, through `line`, and the shape of a capped result through `shape`; absent
+ * fields stay absent.
+ */
+function mapRunText(run: RunText, line: (text: string) => string, shape: (value: unknown) => unknown): RedactedText {
+  const { capped, capture, error, platformMessages } = run;
+  const named = (record: RecordRef): RecordRef => (record.name === undefined ? record : { ...record, name: line(record.name) });
   return {
     logs: run.logs.map(line),
     ...(run.platformLog ? { platformLog: run.platformLog.map(line) } : {}),
     ...(run.platformError !== undefined ? { platformError: line(run.platformError) } : {}),
-    ...(error ? { error: { ...error, message: line(error.message), ...(error.stack !== undefined ? { stack: line(error.stack) } : {}) } } : {}),
+    ...(error
+      ? {
+          error: {
+            ...error,
+            message: line(error.message),
+            ...(error.stack !== undefined ? { stack: line(error.stack) } : {}),
+            ...(error.source ? { source: error.source.map(line) } : {}),
+          },
+        }
+      : {}),
     ...(platformMessages
       ? {
           platformMessages: {
@@ -306,6 +373,15 @@ function mapRunText(run: RunText, line: (text: string) => string): RedactedText 
           },
         }
       : {}),
+    ...(capture
+      ? {
+          capture: {
+            ...(capture.updateSet ? { updateSet: named(capture.updateSet) } : {}),
+            ...(capture.application ? { application: named(capture.application) } : {}),
+          },
+        }
+      : {}),
+    ...(capped ? { capped: { ...capped, shape: shape(capped.shape) } } : {}),
   };
 }
 
@@ -314,8 +390,10 @@ function mapRunText(run: RunText, line: (text: string) => string): RedactedText 
  * text the instance sent besides the result is a log line: `logs`, the platform's own lines
  * (`platformLog`, `platformError`, B-255), a script error's `message` and `stack` (a compile
  * error's is the platform's line; a result marker's excerpt is part of the result) and the
- * session messages (`platformMessages`). It never throws: if redaction fails, the result and
- * every text are withheld (fail closed). `context`: the instance's host, whose URLs keep their sys_ids.
+ * session messages (`platformMessages`), and the names people gave the current update set and
+ * application (`capture`, B-241). The script's own lines around a compile error (`error.source`)
+ * are log lines too: their code around a value stays, since the error can be there. It never throws: if redaction fails,
+ * the result and every text are withheld (fail closed). `context`: the instance's host, whose URLs keep their sys_ids.
  */
 export function redactRun(
   run: RunText & { returned: boolean; result?: unknown },
@@ -323,20 +401,26 @@ export function redactRun(
 ): RedactedText & { result?: unknown; redactions: number } {
   try {
     let redactions = 0;
-    const text = mapRunText(run, (line) => {
-      const redacted = redactString(line, true, context);
+    const line = (value: string): string => {
+      const redacted = redactString(value, true, context);
       redactions += redacted.redactions;
       return redacted.value;
+    };
+    const text = mapRunText(run, line, (value) => {
+      const shape = redactShape(value, context);
+      redactions += shape.redactions;
+      return shape.value;
     });
     if (!run.returned) return { ...text, redactions };
     const result = redactValue(run.result, context);
     return { result: result.value, ...text, redactions: redactions + result.redactions };
   } catch {
     let withheld = 0;
-    const text = mapRunText(run, () => {
+    const withhold = (): string => {
       withheld++;
       return REDACTED;
-    });
+    };
+    const text = mapRunText(run, withhold, withhold);
     return { ...(run.returned ? { result: REDACTED } : {}), ...text, redactions: withheld + (run.returned ? 1 : 0) };
   }
 }

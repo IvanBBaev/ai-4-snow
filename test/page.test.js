@@ -263,3 +263,10 @@ test("an unknown page's excerpt is short plain text without cookies or tokens (c
   assert.doesNotMatch(excerpt, /c4n4ry/);
   assert.doesNotMatch(excerpt, /[<>]/);
 });
+
+test("an excerpt keeps nothing of the run a masked value stood in (B-241)", () => {
+  const key = ["AK", "IA"].join("") + "ABCDEFGHJKLMNP23";
+  for (const text of [`seen c4n4ry-1-${key} here`, `seen ${key}-c4n4ry-2 here`]) {
+    assert.match(pageExcerpt(`<p>${text}</p>`), /^seen \[(?:REDACTED:secret|redacted)\] here$/, text);
+  }
+});

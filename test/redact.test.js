@@ -37,6 +37,46 @@ test("a secret key hides a whole object or array; a __proto__ key stays a plain 
   assert.deepEqual(Object.getOwnPropertyDescriptor(value, "__proto__").value, { password: REDACTED });
 });
 
+test("a credential that is a name in a result is masked; two of one object stay two entries, and other names stay (B-241)", () => {
+  const [one, two] = ["a", "b"].map((end) => `Bearer abcdefghijklmnop0123${end}`);
+  const counts = { [one]: 1, [two]: 2, "Network / Wi-Fi": 3, u_note: { [one]: "x" }, [`${REDACTED} (2)`]: 4 };
+  const { value, redactions } = redactValue({ counts });
+  assert.deepEqual(value, {
+    counts: { [REDACTED]: 1, [`${REDACTED} (3)`]: 2, "Network / Wi-Fi": 3, u_note: { [REDACTED]: "x" }, [`${REDACTED} (2)`]: 4 },
+  });
+  assert.equal(redactions, 3);
+  assert.deepEqual(redactValue(value), { value, redactions: 0 }, "a masked result stays as it is");
+  const taken = redactValue({ [JWT]: 1, [REDACTED]: 2, [`${REDACTED} (2)`]: 3 }).value;
+  assert.deepEqual(taken, { [`${REDACTED} (3)`]: 1, [REDACTED]: 2, [`${REDACTED} (2)`]: 3 }, "a name that is there already keeps its value");
+});
+
+test("the shape of a result above the cap has its names masked, also what a cut left of one; its texts stay (B-241)", () => {
+  const cut = `${"Zq7x".repeat(16)}\u2026`;
+  const shape = { password: "string", [JWT]: `object {n,${JWT},${cut}}`, [cut]: "number", "\u2026": "12 more keys" };
+  const { capped } = redactRun({ returned: false, logs: [], capped: { chars: 9000, shape } });
+  assert.deepEqual(capped, {
+    chars: 9000,
+    shape: { password: "string", [REDACTED]: `object {n,${REDACTED},${REDACTED}\u2026}`, [`${REDACTED}\u2026`]: "number", "\u2026": "12 more keys" },
+  });
+  const short = redactRun({ returned: false, logs: [], capped: { chars: 9000, shape: `object {${"ab ".repeat(17)}Zq7MkEf\u2026,n}` } });
+  assert.equal(short.capped.shape, `object {${"ab ".repeat(17)}${REDACTED}\u2026,n}`, "the last run before the cut, when it has a digit");
+  const words = redactRun({ returned: false, logs: [], capped: { chars: 9000, shape: { ["ab ".repeat(20) + "wor\u2026"]: "number" } } });
+  assert.deepEqual(words.capped.shape, { ["ab ".repeat(20) + "wor\u2026"]: "number" }, "a plain word stays");
+  const listed = redactRun({ returned: false, logs: [], capped: { chars: 9000, shape: `array(3) of {u_note,${JWT}}` } });
+  assert.equal(listed.capped.shape, `array(3) of {u_note,${REDACTED}}`);
+});
+
+test("the script's own lines around a compile error are masked, and code without a secret stays (B-241)", () => {
+  const source = ["if (token == null) {", `var password = '${PASSWORD} with spaces';`, "var password = current.u_password;"];
+  const { error } = redactRun({ returned: false, logs: [], error: { kind: "compile", message: "syntax error", line: 2, source } });
+  assert.deepEqual(error, {
+    kind: "compile",
+    message: "syntax error",
+    line: 2,
+    source: [`if (token == ${REDACTED} {`, `var password = '${REDACTED}';`, source[2]],
+  });
+});
+
 test("credential-like values are redacted whatever their key, also inside text", () => {
   const pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----";
   const { value, redactions } = redactValue({

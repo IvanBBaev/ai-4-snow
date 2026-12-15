@@ -3221,6 +3221,8 @@ const COMMANDS: readonly Command[] = [
           platformError: result.platformError,
           error: result.error,
           platformMessages: result.platformMessages,
+          capture: result.capture,
+          capped: result.capped,
         },
         { host: new URL(profile.baseUrl).host },
       );
@@ -3254,7 +3256,7 @@ const COMMANDS: readonly Command[] = [
         v: 1,
         command: "run",
         ...answer,
-        ...(capped ? { resultCapped: { ...capped, limit: resultLimit } } : {}),
+        ...(capped ? { resultCapped: { ...(showSecrets ? capped : (redacted.capped ?? capped)), limit: resultLimit } } : {}),
         ...(showSecrets
           ? {}
           : {
@@ -3264,6 +3266,7 @@ const COMMANDS: readonly Command[] = [
               ...(redacted.platformError !== undefined ? { platformError: redacted.platformError } : {}),
               ...(redacted.error ? { error: redacted.error } : {}),
               ...(redacted.platformMessages ? { platformMessages: redacted.platformMessages } : {}),
+              ...(redacted.capture ? { capture: redacted.capture } : {}),
               ...(redacted.redactions ? { redactions: redacted.redactions } : {}),
             }),
         ...(writeFailed ? { writesMayHaveCommitted: true as const, next: writeFailureNext(undo) } : {}),
@@ -3425,6 +3428,11 @@ function grammar(): Grammar {
  */
 export function invocationOf(argv: readonly string[]): Invocation {
   return parseInvocation(argv, grammar());
+}
+
+/** Every command of the table, one with subcommands by each of them (`kb table`, `history show`): what the sink register covers (B-241). */
+export function commandNames(): string[] {
+  return COMMANDS.flatMap(({ name }) => SUBCOMMANDS[name]?.map((sub) => `${name} ${sub}`) ?? [name]);
 }
 
 /**

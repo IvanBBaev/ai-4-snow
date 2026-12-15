@@ -269,7 +269,7 @@ When the sign-in or the form fails, `run`, `probe` and `discover` exit 2 with `r
 | `auth` | `sso` | a redirect to single sign-on: the instance needs a local login for this user |
 | `auth` | `locked` | the account is locked |
 | `auth` | `password_change` | the password expired and must be changed in the browser first |
-| `auth` | `unknown` | a page ai-4-snow does not recognise; `excerpt` holds its first 200 characters as plain text, with tokens and cookies redacted |
+| `auth` | `unknown` | a page ai-4-snow does not recognise; `excerpt` holds its first 200 characters as plain text, with secrets masked and tokens and cookies redacted |
 | `auth` | `session_expired` | the session ended between opening the form and posting the script |
 | `auth` | `backoff` | nothing was sent: a sign-in to this instance failed less than 15 minutes ago |
 | `instance` | `hibernating` | the developer instance is asleep; wake it on the developer portal |
@@ -967,9 +967,11 @@ spill file (the history keeps no result values). A value becomes `"[REDACTED:sec
 key names a secret (`password`, `token`, `api_key`, `clientSecret`, … as the last part of the
 name; `password_needs_reset` is kept) or when it looks like a credential (a PEM private key,
 `Bearer …`, `Basic …`, a JWT), also inside longer strings, as are vendor tokens (AWS, Slack,
-Stripe, GitHub, …) and the user info and webhook paths of URLs. In `logs` and every other text
-the instance sends back (`platformLog`, `platformError`, `platformMessages`, an `error`'s
-`message` and `stack`), the value compared with or assigned to a secret-named identifier is
+Stripe, GitHub, …) and the user info and webhook paths of URLs. The names of a result's keys are
+masked as its strings are (a script that counts by a field's value makes names of values), also in
+`resultCapped.shape`; two that mask alike get a number (`[REDACTED:secret] (2)`). In `logs` and every
+other text the instance sends back (`platformLog`, `platformError`, `platformMessages`, an `error`'s
+`message` and `stack`, the names in `capture`), and in the script's lines in `error.source`, the value compared with or assigned to a secret-named identifier is
 redacted too (`password=…`, `token: …`, `token == "…"`, `api_key != …`, `token >= …`), also a
 literal compared first (`'…' == current.u_token`) and the values of an encoded query's terms
 (`u_tokenLIKE…`, each element of `u_tokenIN…,…`), up to white space, a quote or one of `,;&`

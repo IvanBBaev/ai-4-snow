@@ -38,6 +38,7 @@ import {
 } from "./protocol.js";
 import { POSTED_NONCE } from "./input-hash.js";
 import { withSkew, type InstanceTime } from "./prelude/clock.js";
+import { maskLogLine } from "./mask/index.js";
 import { redactValue, REDACTED } from "./redact.js";
 import { activeAuthFailure, AUTH_BACKOFF_MS, clearAuthFailure, recordAuthFailure, UiSession, type FetchLike, type PageResponse } from "./session.js";
 
@@ -430,7 +431,8 @@ type FormOrFailure = { csrfToken: string; fields: string[] } | FormFailure;
 
 /** The classified refusal of `page`, with an excerpt only when the page is not recognised. */
 function refusal(page: string, answer: PageAnswer, verdict: PageVerdict, profile: InstanceProfile): FormFailure {
-  const where = answer.location ? ` (redirected to ${stripQuery(answer.location)})` : "";
+  // B-241: the address can carry a credential too, in its user info or as a segment of its path.
+  const where = answer.location ? ` (redirected to ${maskLogLine(stripQuery(answer.location), { host: new URL(profile.baseUrl).host }).value})` : "";
   const excerpt = verdict.reason === "unknown" ? pageExcerpt(answer.text) : undefined;
   return {
     failure: verdict.failure,

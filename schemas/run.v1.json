@@ -196,7 +196,7 @@
     "redactions": {
       "type": "integer",
       "minimum": 1,
-      "description": "How many secrets were replaced by \"[REDACTED:secret]\" in result, logs and platformLog (B-216): values under secret-looking keys (password, token, api_key, …) and credential-like values (PEM keys, Bearer/Basic credentials, JWTs). Absent when nothing was redacted. Only --allow DATA-SECRET-FIELD turns redaction off, for that run and never on a protected instance; history is always redacted."
+      "description": "How many secrets were replaced by \"[REDACTED:secret]\" in result, logs and platformLog (B-216): values under secret-looking keys (password, token, api_key, …) and credential-like values (PEM keys, Bearer/Basic credentials, JWTs), also as the name of a key (B-241). Absent when nothing was redacted. Only --allow DATA-SECRET-FIELD turns redaction off, for that run and never on a protected instance; history is always redacted."
     },
     "error": {
       "type": "object",

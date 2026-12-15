@@ -361,7 +361,14 @@ These hold today, on `main`:
   conditions, default values, descriptions and endpoints again when shown (a name, a label or a choice
   of an older build shows as it was stored until the next `discover`, which `kb` warns of); the history's scripts,
   reasons, tickets and messages are masked when a line is written (since B-276) and again when
-  `history show` and `list` print it (FIX-119). All of it goes by name and shape:
+  `history show` and `list` print it (FIX-119). The names of the current update set and application
+  in `capture`, the `excerpt` of a page ai-4-snow does not recognise, the address a page redirects to and
+  the script's lines in `error.source` are masked as a log line is, and the names of a result's keys as
+  its strings are (B-241). `test/data-canary.test.js` plants one secret per masking family in every column `discover`
+  reads, in records that scripts return, print and throw, and in unrecognised pages; it then runs
+  every command and reads every stdout, stderr, stored file and `--out` file for each of them, raw,
+  escaped or in base64. A command, a store or a written file that its register
+  (`test/support/sinks.mjs`) lacks fails it (B-241). All of it goes by name and shape:
   see "Secrets in unusual shapes" under
   [What it does not protect against](#what-it-does-not-protect-against).
 - **No local secret file through `check`, `run` or `--file`** (B-251, FIX-025). The script file

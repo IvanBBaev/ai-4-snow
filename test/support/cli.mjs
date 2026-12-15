@@ -111,6 +111,7 @@ async function runOnce(
     invariants = true,
     story,
     seams = {},
+    entry = main,
   } = {},
 ) {
   // B-279: the POSTs of sys.scripts.do and their answers, for the outcome invariants.
@@ -141,7 +142,8 @@ async function runOnce(
   // execArgv: node's own flags as bin.ts passes them; none unless a test gives some (never the runner's).
   // story and seams: the CliDeps seams only tests inject (B-919), e.g. { story: { transport, signer, person, clock } }.
   const deps = { fetchImpl: recording, now, env, platform, ...(cwd ? { cwd } : {}), ...(execArgv ? { execArgv } : {}), ...(story ? { story } : {}), ...seams };
-  const exit = await main(argv, io, deps);
+  // entry: another build's main (B-241's mutants).
+  const exit = await entry(argv, io, deps);
   let json;
   try {
     json = JSON.parse(stdout);

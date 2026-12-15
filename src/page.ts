@@ -3,6 +3,8 @@
 // that form runs the script and answers a small HTML document whose <pre> block
 // holds the gs.print / gs.info output. Nothing here performs I/O.
 
+import { maskLogLine } from "./mask/index.js";
+
 export const SCRIPTS_PAGE = "sys.scripts.do";
 
 /** The prefix the platform puts on every gs.print / gs.info line. */
@@ -281,11 +283,14 @@ export function classifyFormAnswer(answer: PageAnswer, instanceHost: string, log
 const SECRET_PAIR =
   /\b(JSESSIONID|glide_[a-z_]+|BIGipServer[\w.-]*|sysparm_ck|g_ck|[\w-]*(token|session|password|passwd|secret|cookie)[\w-]*)(\s*[=:]\s*)(["']?)[^\s"';&<>,]+/gi;
 const LONG_TOKEN = /[A-Za-z0-9+/_.-]{20,}={0,2}/g;
+/** What is glued to a masked value: the rest of one opaque run, under 20 characters once LONG_TOKEN took the longer ones. */
+const GLUED = /[\w+-]*(\[REDACTED:secret\]|\[redacted\])[\w+-]*/g;
 
 /**
  * A plain-text excerpt of an unrecognised page, at most EXCERPT_LENGTH characters:
  * scripts, styles, tags and attribute values (hidden inputs, cookies in markup) are
- * dropped, and anything shaped like a token or a cookie value is redacted.
+ * dropped, what a log line masks is masked (B-241), and anything else shaped like a token or a
+ * cookie value is redacted.
  */
 export function pageExcerpt(html: string, max = EXCERPT_LENGTH): string {
   const text = decodeHtmlEntities(
@@ -295,10 +300,9 @@ export function pageExcerpt(html: string, max = EXCERPT_LENGTH): string {
       .replace(/<(script|style|noscript|template)\b[\s\S]*?(<\/\1\s*>|$)/gi, " ")
       .replace(/<[^>]*>?/g, " "),
   )
-    .replace(SECRET_PAIR, "$1$3$4[redacted]")
-    .replace(LONG_TOKEN, "[redacted]")
     .replace(/\s+/g, " ")
     .trim();
-  const chars = Array.from(text);
-  return chars.length <= max ? text : `${chars.slice(0, max - 1).join("")}…`;
+  const shown = maskLogLine(text).value.replace(SECRET_PAIR, "$1$3$4[redacted]").replace(LONG_TOKEN, "[redacted]").replace(GLUED, "$1");
+  const chars = Array.from(shown);
+  return chars.length <= max ? shown : `${chars.slice(0, max - 1).join("")}…`;
 }

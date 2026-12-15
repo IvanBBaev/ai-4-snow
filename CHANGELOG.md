@@ -835,6 +835,14 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   EXEC-DYNAMIC-MEMBER` alone sent it, with no `--write`, no reason and no rollback warning. A
   method called through an optional chain in parentheses (`(gr?.update)()`) gets them too
   (FIX-070).
+- The names of the current update set and application that `run` shows in `capture`, and the `excerpt`
+  of a page ai-4-snow does not recognise, are masked as log lines are. A secret in such a name showed
+  whole, and one in the page could when it was short or had spaces or signs around it. A test now
+  plants secrets in an instance's data and finds none in any command's output or stored file
+  (B-241).
+- A credential that a script made the name of a key in its result (`counts[value]++`) is masked, also in
+  `resultCapped.shape`; two names that mask alike get a number. Masked too: the address a page redirects
+  to and the script's own lines in a compile error's `source` (B-241).
 - Masking knows more credentials, and every column the knowledge stores is masked by a kind it
   declares (B-240). Masked now wherever they stand (results, log lines, the knowledge, the history):
   AWS signatures and presigned URLs, Azure keys and SAS signatures, Google, GitLab, npm and Stripe

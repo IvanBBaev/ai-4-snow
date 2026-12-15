@@ -814,7 +814,7 @@ for (const row of NEVER_LIST.rows) {
   }
 }
 
-test("a write whose table the analyzer stops following is still refused: past 16 table values, past an alias chain of 255", () => {
+test("a write whose table the analyzer stops following is still refused: past 16 table values; an alias chain of any length is followed to its table", () => {
   const union = (n) =>
     [
       "var t = 'sys_audit';",
@@ -822,9 +822,8 @@ test("a write whose table the analyzer stops following is still refused: past 16
       "var gr = new GlideRecord(t);",
       "gr.deleteMultiple();",
     ].join("\n");
-  // The write comes first in the text, so the values are first asked for at the chain's end, where
-  // they stop past 255 links. A chain read link by link from its start, as the correctness walk
-  // reads one written in order, is followed to its table.
+  // The write comes first in the text, so the values are first asked for at the chain's end. They
+  // stopped there past 255 links, which made the finding one of medium confidence (FIX-087).
   const chain = (n) =>
     [
       "function kgfixPurge() {",
@@ -838,7 +837,8 @@ test("a write whose table the analyzer stops following is still refused: past 16
     ["16 table values", union(16), undefined],
     ["17 table values", union(17), "medium"],
     ["an alias chain of 255", chain(255), undefined],
-    ["an alias chain of 256", chain(256), "medium"],
+    ["an alias chain of 256", chain(256), undefined],
+    ["an alias chain of 5,000", chain(5000), undefined],
   ]) {
     const verdict = judge(script);
     const finding = verdict.findings.find((f) => f.rule === "NEVER-EVIDENCE");

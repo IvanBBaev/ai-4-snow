@@ -488,6 +488,12 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Fixed
 
+- A variable reached through any number of others (`a2 = a1`, …) has its value, whatever order the
+  script is read in (FIX-087). Past 255 of them its value was unknown when a function that uses it
+  comes first in the text, so a write on `sys_db_object` named that way lost `WRITE-SCHEMA` and
+  `WRITE-SECURITY-TABLE`, and a full scan of `syslog` lost `PERF-HUGE-TABLE`. Variables that depend
+  on each other (`t = u; u = t`) have the same values whichever is read first, too; they lost one
+  when another of them was.
 - `PERF-HUGE-TABLE` judges each query on its own (FIX-006): a reused variable keeps no earlier
   query's window, and a condition added after `query()`, before a later write of the variable
   that reaches the query (a conditional one, one later in the same loop or array callback or in

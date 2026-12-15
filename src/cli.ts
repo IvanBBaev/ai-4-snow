@@ -914,10 +914,13 @@ function checkKb(ctx: Context, profile: InstanceProfile, id: string): { check: K
   }
   const meta = kbBuildMeta(ctx, name, build);
   const stale = meta ? staleness(ctx, name, build, meta) : false;
+  const current = kbCurrentBuild(ctx, name)?.id;
   if (stale && stale.reason === "identity") {
-    throw new KnowledgeError(`knowledge build ${id} no longer matches instance "${name}": ${stale.detail}. Nothing was sent`, staleAdvice("identity", name));
+    // What differs is instance text, and no refusal lists its message in `untrusted` (FIX-098). kb status judges the current build only.
+    const more = current === undefined || current === id ? `ai-4-snow kb status -i ${name} shows what differs` : `the current build is ${current}`;
+    throw new KnowledgeError(`knowledge build ${id} no longer matches instance "${name}" (${more}). Nothing was sent`, staleAdvice("identity", name));
   }
-  return { check: { checked: id, current: kbCurrentBuild(ctx, name)?.id === id }, meta };
+  return { check: { checked: id, current: current === id }, meta };
 }
 
 /**
@@ -996,7 +999,11 @@ function markLive(
   const stale = kb && checked && kb.meta ? staleness(ctx, name, checked, kb.meta, live) : staleness(ctx, name, current, meta, live);
   output.kb = kb ? { ...kb.check, stale } : { build_id: current.id, stale };
   if (stale && stale.reason === "identity") {
-    output.warnings = [...(output.warnings ?? []), `${stale.detail}; ${staleAdvice("identity", name)}`];
+    // What differs is instance text: it stays in kb.stale.detail, which `untrusted` lists (FIX-098).
+    output.warnings = [
+      ...(output.warnings ?? []),
+      `the instance is not the one knowledge build ${checked?.id ?? current.id} was taken from (see kb.stale.detail); ${staleAdvice("identity", name)}`,
+    ];
   }
   // STALE.md is about the current build, which --kb may not have named.
   const currentStale = !kb || checked?.id === current.id ? stale : staleness(ctx, name, current, meta, live);
@@ -1045,7 +1052,8 @@ function knowledgeWarnings(
   if (kb && !kb.check.current)
     warnings.push(`knowledge build ${kb.check.checked} is no longer the current one of "${profile.name}"; re-read the knowledge before relying on it`);
   if (kb && meta && result.build && meta.platformBuild && result.build !== meta.platformBuild) {
-    warnings.push(`the instance build is ${result.build}, knowledge build ${kb.check.checked} was taken on ${meta.platformBuild}; verify critical fields live`);
+    // Names no build tag: a warning is not listed in `untrusted`, `build` is (FIX-098).
+    warnings.push(`the instance runs another platform build (see build) than knowledge build ${kb.check.checked} was taken on; verify critical fields live`);
   }
   if (meta?.domainSeparated === true && result.ran !== "no") {
     warnings.push(`instance "${profile.name}" is domain separated: results and counts depend on the session's domain; say so when reporting them`);
@@ -1159,8 +1167,16 @@ function tagLine(ctx: Context, name: string, host: string, source: string, build
   return `${tag}\n${advice}${masking.join("")}`;
 }
 
-/** Run fields whose text comes from the instance (B-214). */
-const RUN_UNTRUSTED = ["result", "error", "precondition", "platformError", "platformLog", "platformMessages", "logs", "domain", "resultCapped"] as const;
+/** Run fields whose text comes from the instance (B-214, FIX-098). */
+const RUN_UNTRUSTED = [
+  ...["result", "error", "precondition", "platformError", "platformLog", "platformMessages", "logs", "domain", "resultCapped"],
+  ...["build", "live", "capture", "excerpt", "scope"],
+] as const;
+
+/** A run document with its instance text marked; `kb` too when its `stale.detail` quotes what the instance reported. */
+function markRun(output: RunOutput): RunOutput {
+  return markUntrusted(output, output.kb?.stale ? [...RUN_UNTRUSTED, "kb"] : RUN_UNTRUSTED);
+}
 
 /** B-028: a write run's handles, as the run document and the `finished` line carry them; `historyId` is already there. */
 function handleFields(
@@ -1771,6 +1787,9 @@ function explainSchema(precondition: Precondition, verdict: Verdict): Preconditi
   return { ...rest, message: `${message}${hints.length ? `. Did you mean ${hints.join("; ")}?` : ""}`, missing };
 }
 
+/** The scope names a refusal may suggest: letters, digits and `_`, at most 40 characters, so no free text. The name is still the instance's. */
+const PLAIN_SCOPE = /^[a-z][a-z0-9_]{0,39}$/i;
+
 /**
  * SAN-18: the scope and ES level a script is judged for (target.ts). The instance's knowledge
  * answers a scope's js_level, its capability record the global ES level; both only for the
@@ -1786,13 +1805,20 @@ function judgeTarget(ctx: Context, name: string | undefined, host: string | unde
       if (schema && sameHost(schema.meta.host) === host.toLowerCase()) {
         const found = schema.scope(scope!);
         const stale = Boolean(staleness(ctx, name, build, schema.meta));
+        // No refusal lists its message in `untrusted`, so this one holds no free text of the instance
+        // (FIX-098): no build tag, and only plain names as suggestions.
         const suggestions = found
           ? []
           : suggest(
               scope!,
-              schema.scopes().map((s) => ({ name: s.scope, label: s.name })),
+              schema
+                .scopes()
+                .filter((s) => PLAIN_SCOPE.test(s.scope))
+                .map((s) => ({ name: s.scope, label: s.name })),
             );
-        lookup = found ? { known: true, jsLevel: found.jsLevel } : { known: false, stale, suggestions, built: schema.describe() };
+        lookup = found
+          ? { known: true, jsLevel: found.jsLevel }
+          : { known: false, stale, suggestions, built: `knowledge built ${schema.meta.discoveredAt.slice(0, 10)}` };
       }
     } catch {
       lookup = undefined;
@@ -2655,7 +2681,10 @@ const COMMANDS: readonly Command[] = [
       if (!(lookup || (sub === "path" && !arg) || (sub === "pages" && arg === "build"))) throw new UsageError(usage);
       if (!(meta && build)) throw new KnowledgeError(`no knowledge for "${name}" yet`, `ai-4-snow discover -i ${name}`);
       if (stale && stale.reason === "identity")
-        throw new KnowledgeError(`the knowledge of "${name}" no longer matches the instance: ${stale.detail}`, staleAdvice("identity", name));
+        throw new KnowledgeError(
+          `the knowledge of "${name}" no longer matches the instance (ai-4-snow kb status -i ${name} shows what differs)`,
+          staleAdvice("identity", name),
+        );
       const identity = readIdentity(name, ctx.home, build);
       const pageSource: PageSource = { instance: name, home: ctx.home, build, context: pageContext(meta, identity) };
       const kbWarnings = [...sourceWarnings, ...maskingWarnings(name, meta)];
@@ -3287,8 +3316,8 @@ const COMMANDS: readonly Command[] = [
       }
       // B-023: a run its flight refused (busy, unresolved, or io: nothing of its script went out) has no
       // result to spill, so it is printed whole, as B-227's io refusal is, and --out drops none of its fields.
-      if (result.failure === "busy" || result.failure === "unresolved" || result.failure === "io") print(ctx, markUntrusted(output, RUN_UNTRUSTED));
-      else printRun(ctx, markUntrusted(output, RUN_UNTRUSTED), stdoutLimit);
+      if (result.failure === "busy" || result.failure === "unresolved" || result.failure === "io") print(ctx, markRun(output));
+      else printRun(ctx, markRun(output), stdoutLimit);
       return outcome(ctx, result);
     },
   },

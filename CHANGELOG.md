@@ -650,6 +650,12 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   its value, instead of failing in the transport with a misleading error; an IPv6 proxy address
   (`http://[::1]:3128`) works; and a refused setting no longer stops a `run`, `probe` or
   `discover` that `NO_PROXY` sends directly to the instance (FIX-001).
+- `run` lists `build`, `live`, `capture`, `excerpt` and (with `--verbose`) `scope` in `untrusted`, a
+  spilled summary those it keeps, and `kb` when `kb.stale` quotes what the instance reported; text in them that
+  looks like instructions adds the warning (FIX-098). The warnings about another platform build and
+  about a suspected clone, and the refusals of knowledge that no longer fits the instance, no longer
+  quote build tags, instance names or ids (see `build`, `live`, `kb.stale.detail` or `kb status`),
+  nor does the refusal of an unknown `--scope`, which suggests only plain names.
 - The analyzer no longer fails on a value that holds itself (`item = {prev: item}` in a `next()`
   loop) or on a long chain of variables, and two long names no longer exhaust the heap before any
   JSON is printed: `CORR-UNDEFINED-VAR` takes a name for a typo only up to 64 characters, in

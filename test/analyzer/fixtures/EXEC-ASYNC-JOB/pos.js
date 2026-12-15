@@ -9,6 +9,7 @@ var t = new GlideRecord('sysauto_script');
 t.script = 'gs.info(1)';
 // expect: EXEC-ASYNC-JOB@+1
 t.insert();
+// The executors are a named group (B-259): their own rule ID, not the sys_* catch-all.
 var trigger = new GlideRecord('sys_trigger');
-// expect: EXEC-ASYNC-JOB@+1 WRITE-SECURITY-TABLE@+1
+// expect: EXEC-ASYNC-JOB@+1
 trigger.insert();

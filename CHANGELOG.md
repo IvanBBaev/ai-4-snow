@@ -1364,6 +1364,39 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `ifPresent` or `map`) do, and a list given as an array is now read as one in a string is. The
   policy refuses the certain warnings of these rules by name, not every certain KB warning
   (FIX-095).
+- The never list v2 adds `WRITE-UPDATESET-SWITCH` and `WRITE-UPDATESET-LIFECYCLE`: switching the
+  update set or the application (`GlideUpdateSet.set`, a `setCurrentApplication*` or
+  `setCurrentUpdateSet*` call, also by a computed name the analyzer reads or, in a script that
+  names the method, cannot read, a write of the preferences `sys_update_set`, `updateSetForScope*`
+  and `apps.current_app` through `setPreference`, `savePreference` or a `sys_user_preference`
+  record, or of a preference whose name the analyzer cannot resolve) and the update set's
+  lifecycle (any write of `sys_update_set*`, `sys_remote_update_set*` or `sys_update_preview_*`,
+  an insert into `sys_update_xml`, `GlideUpdateSet.create` and its other methods but `get`, and a
+  class or global whose name holds `UpdateSet`, `Upgrade`, `Backout` or `Commit` that no catalogue
+  names) are refused on every profile, whatever the flags or comments; `--write` alone sent
+  `GlideUpdateSet.set()`. A preference record's name counts only when its filter selects by name
+  alone (an OR with another field, `^OR` or `^NQ` widens it) and the variable holds that one
+  record (a GlideQuery's, only in the chain the write is built from); a name that spells
+  `javascript:` is known only at run time; a GlideUser's method chosen at run time counts as a
+  preference write; a class word counts on any use in a member of a namespace (`SNC`, `global`,
+  `Packages`, `x_*`, `sn_*`; also through an alias, a destructured key or `with`) and of a value
+  the source shows may be one, and in a capitalised member of any other value only where it is
+  used as a class (built, called, extended, also through an alias), so data such as
+  `JSON.parse(t).CommitId` stays a read; a write through a variable inside `with` on an untyped
+  value counts as one of a table the analyzer cannot resolve. `--allow`
+  of either exits 64, and `next` says that a person selects the set and the application in the
+  instance's UI. Another literal preference name stays `WRITE-PREFERENCE` (W) (B-259).
+- A write of `ecc_queue` or `ecc_agent*`, and the MID probe helper `JavascriptProbe`, are
+  `EXEC-REMOTE-MID` (tier X), and `GlideUpdateManager2.saveRecord` is `WRITE-UPDATESET-ADD` (tier
+  X); all were W. Table writes get the rule of their named group, each X: `WRITE-SECURITY-TABLE`,
+  `WRITE-SCHEMA` (no longer also `WRITE-SECURITY-TABLE`), the executors (`EXEC-ASYNC-JOB`,
+  `EXEC-REMOTE-MID`) and `WRITE-CODE`, for a table with a script field (by `internal_type` in the
+  knowledge, else `src/analyzer/data/code-tables.json`: `sys_script*`, `sys_ui_action`,
+  `sys_ui_policy*`, `sys_choice`, `sp_widget`, their known child tables such as
+  `sp_header_footer`, …), outside `sys_*` too: `sp_widget` and an application's script table were
+  W. Every other `sys_*` table stays `WRITE-SECURITY-TABLE`, so `--allow` of one group no longer
+  approves another's write. A group's and a code table's names match in any letter case, as
+  FIX-096's lists do. A table rule's finding carries `table` (B-259).
 
 ## [0.1.0] - 2026-12-12
 

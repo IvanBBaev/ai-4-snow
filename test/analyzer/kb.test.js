@@ -907,6 +907,21 @@ test("stale knowledge lowers the KB findings to info and says so, except on a pr
   assert.equal(judge(script, { stale: "old", flags: { allowProtected: true, reason: "r" }, context: { protected: true } }).decision, "warn");
 });
 
+// B-259: a script field in the knowledge makes a table a code table; stale knowledge only adds the rule, it never lowers it.
+test("a table whose knowledge has a script field is WRITE-CODE (X), current or stale, and names the table", () => {
+  const script = "var r = new GlideRecord('x_acme_wo_rule');\nr.initialize();\nr.u_name = 'Route';\nr.insert();";
+  for (const stale of [undefined, "the knowledge is 45 days old"]) {
+    const verdict = judge(script, { stale, flags: { write: true, reason: "r" } });
+    const code = verdict.findings.find((f) => f.rule === "WRITE-CODE");
+    assert.deepEqual([code?.action, code?.unlock, code?.table, verdict.decision], ["block", "--allow WRITE-CODE", "x_acme_wo_rule", "block"], String(stale));
+  }
+  assert.equal(judge(script, { flags: { write: true, reason: "r", allow: ["WRITE-CODE"] } }).decision, "warn");
+  const order = judge(script.replace("x_acme_wo_rule", "x_acme_wo_order").replace("u_name = 'Route'", "u_priority = 2"), {
+    flags: { write: true, reason: "r" },
+  });
+  assert.deepEqual([order.decision, order.findings.some((f) => f.rule === "WRITE-CODE")], ["warn", false]);
+});
+
 // B-253: the wrapper checks every name the knowledge does not list, whatever the policy did with the finding.
 test("every flagged name is asserted with its did-you-mean, current or stale, warned, forced or suppressed; never with --raw", () => {
   const read = "var gr = new GlideRecord('incident');\ngr.addQuery('u_missing', 'x');\ngr.setLimit(1);\ngr.query();\nreturn gr.next();";

@@ -540,14 +540,34 @@ instance. Warnings do not stop the run; they come back in `analysis`.
   it is taken. A read method
   used as a tag, or run in one of these ways, gets no `DATA-SECRET-*` finding so far (SECURITY.md,
   Analyzer limits).
-- The never list ([SECURITY.md](SECURITY.md#the-never-list), B-019): a script that changes or
+- Table writes (B-259): a write of a table in a named group carries that group's rule, each tier
+  X, and the finding names the table (`table`): `WRITE-SECURITY-TABLE` (ACLs, roles, grants,
+  users, properties, credentials), `WRITE-SCHEMA` (`sys_db_object`, `sys_dictionary*`), the
+  executors (`EXEC-ASYNC-JOB` for scheduled jobs, `EXEC-REMOTE-MID` for any write of `ecc_queue`
+  or `ecc_agent*` and the MID probe helper `JavascriptProbe`) and `WRITE-CODE`: a table with a
+  script field (by `internal_type` in the instance's knowledge, stale or not), else one of a fixed
+  list (`sys_script*`, `sys_ui_action`, `sys_ui_policy*`, `sys_choice`, `sp_widget` and their known
+  child tables, …), outside `sys_*` too. Code stays X until B-266.
+  Every other `sys_*` table stays `WRITE-SECURITY-TABLE`. `GlideUpdateManager2.saveRecord`, which
+  puts a record into the current update set, is `WRITE-UPDATESET-ADD` (X); `WRITE-UPDATESET` (W)
+  stays the notice that a write may be captured in the current update set.
+- The never list ([SECURITY.md](SECURITY.md#the-never-list), B-019, B-259): a script that changes or
   deletes the instance's evidence (execution history, rollback, update, audit, history and log
   records), writes one of its controls (`ai4snow.*`, `glide.rollback.*`, Scripting Governance,
   audit, MFA, IP restrictions, …), any record of the platform's application tables or the access
-  fields of `sys_db_object` is refused on every profile (exit 3, `failure: "blocked"`): the
+  fields of `sys_db_object`, switches the update set or the application (`GlideUpdateSet.set`, a
+  `setCurrentApplication*` call, the preferences `sys_update_set`, `updateSetForScope*` and
+  `apps.current_app` or a preference it cannot name, by method or `sys_user_preference` record)
+  or touches an update set's lifecycle (any write of `sys_update_set*`, `sys_remote_update_set*`
+  or `sys_update_preview_*`, an insert into `sys_update_xml`, `GlideUpdateSet`'s other methods
+  but `get`, a class whose name holds `UpdateSet`, `Upgrade`, `Backout` or `Commit` that
+  ai-4-snow does not know) is refused on every profile (exit 3, `failure: "blocked"`): the
   finding has `never: true` and no `unlock`, `next` says "No flag unlocks this", no flag or
-  comment lifts it, and `--allow` of its rule exits 64. Reads, `gs.info` and `gs.log` run, and
-  `analysis.neverList.version` names the list's version. A write whose table the analyzer cannot
+  comment lifts it, and `--allow` of its rule exits 64. For the update set's rows `next` says
+  that a person selects the set and the application in the instance's UI (for a separate AI
+  account, a person's signed selection at frame opening, B-945, which ai-4-snow does not offer
+  yet). Reads, `gs.info` and `gs.log` run, and `analysis.neverList.version` names the list's
+  version. A write whose table the analyzer cannot
   see is refused when any string of the script, or the text of a `--file` it is given, names a
   listed table (outside a record's field arguments, `gs`'s log text and an error's message), and
   `next` says how to make the table visible; a script that only the text scan judges is refused
@@ -742,8 +762,8 @@ instance. Warnings do not stop the run; they come back in `analysis`.
   types (`CORR-DOTWALK-UNKNOWN`: a dot-walk through a field that is not a reference blocks);
   while it is stale, only the hierarchy.
 - Built-in table lists: the rules of the analyzer's own lists (security tables, `sys_properties`,
-  the dictionary, update sets, `sys_email`, scheduled jobs, credential tables, hot and huge tables)
-  hold for a listed name in any letter case: `SYS_USER_HAS_ROLE` is judged as `sys_user_has_role`. What clears a write, such as
+  the dictionary, code tables, update sets, `sys_email`, scheduled jobs, MID server tables,
+  credential tables, hot and huge tables) hold for a listed name in any letter case: `SYS_USER_HAS_ROLE` is judged as `sys_user_has_role`. What clears a write, such as
   `sys_user_preference` or a data table that no update set captures, counts only as it is spelled.
 - Huge tables: a query on `syslog*`, `sys_audit`, `sysevent`, `sys_email` or `ecc_queue`
   without a `sys_created_on` window (on `sys_audit`: or a filter on `tablename` and

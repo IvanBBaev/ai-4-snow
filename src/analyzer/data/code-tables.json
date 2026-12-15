@@ -1,0 +1,39 @@
+{
+  "$comment": [
+    "Code tables (B-259; OD-35 C11, OD-22 Q3), read by src/analyzer/api.ts: a record write on one is WRITE-CODE, tier X until B-266's four checks exist, and refused on protected profiles.",
+    "A table is a code table when the knowledge's dictionary gives it a field of one of `scriptTypes` (its own or inherited, by internal_type), or, with or without knowledge, when it matches `tables` (a trailing `*` matches by prefix; spelled in lower case here, a table matches in any letter case, as glide-api.json's do, FIX-096), outside sys_* too.",
+    "WRITE-CODE is a named group: like WRITE-SECURITY-TABLE, WRITE-SCHEMA and the executors (EXEC-ASYNC-JOB, EXEC-REMOTE-MID), it gives the table its own rule ID, and the sys_* catch-all applies only to a table no named group names (glide-api.json).",
+    "scriptTypes: the nine Scripting Governance types of OD-35 (DEV's list); `verified: false` where no family has confirmed the type name. verified: false on a table marks a name not taken from the product documentation.",
+    "Without knowledge the analyzer cannot see a table's parent, so the known child tables of a listed code table are listed too (B-259 review round 1); with knowledge, a child inherits its parent's script fields."
+  ],
+  "scriptTypes": [
+    { "type": "script", "verified": true },
+    { "type": "script_plain", "verified": true },
+    { "type": "script_server", "verified": true },
+    { "type": "script_client", "verified": false },
+    { "type": "email_script", "verified": false },
+    { "type": "html_script", "verified": false },
+    { "type": "html_template", "verified": false },
+    { "type": "xml", "verified": false },
+    { "type": "condition_string", "verified": false }
+  ],
+  "tables": [
+    { "table": "sys_script*", "effect": "changes server-side code (business rules, script includes, client and fix scripts)", "verified": true },
+    { "table": "sys_ui_action", "effect": "changes a UI action and its script", "verified": true },
+    { "table": "sys_ui_policy*", "effect": "changes a UI policy or its actions, which may run scripts", "verified": true },
+    { "table": "sys_ui_script", "effect": "changes a UI script", "verified": true },
+    { "table": "sys_ui_page", "effect": "changes a UI page and its scripts", "verified": true },
+    { "table": "sys_ui_macro", "effect": "changes a UI macro", "verified": true },
+    { "table": "sys_choice", "effect": "changes a choice list, application logic", "verified": true },
+    { "table": "sys_processor", "effect": "changes a processor script", "verified": true },
+    { "table": "sys_ws_operation", "effect": "changes a scripted REST resource", "verified": true },
+    { "table": "sys_transform_script", "effect": "changes a transform script", "verified": true },
+    { "table": "sp_widget", "effect": "changes a Service Portal widget and its server and client scripts", "verified": true },
+    { "table": "sp_angular_provider", "effect": "changes a Service Portal Angular provider", "verified": false },
+    { "table": "sysevent_script_action", "effect": "changes a script action that runs on an event", "verified": true },
+    { "table": "catalog_script_client", "effect": "changes a catalog client script", "verified": true },
+    { "table": "catalog_ui_policy*", "effect": "changes a catalog UI policy or its actions, which may run scripts", "verified": true },
+    { "table": "sp_header_footer", "effect": "changes a Service Portal header or footer, a widget with its scripts (extends sp_widget)", "verified": false },
+    { "table": "expert_script_client", "effect": "changes a wizard client script (extends sys_script_client)", "verified": false }
+  ]
+}

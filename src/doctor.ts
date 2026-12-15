@@ -4,7 +4,7 @@
 // no proxy credentials, no NODE_OPTIONS values, and the OpenSSL variables and SSLKEYLOGFILE by
 // name only. Exit 0 without a `fail`, else 64.
 
-import { accessSync, constants, lstatSync, opendirSync, readdirSync, readFileSync, realpathSync, statSync, type Stats } from "node:fs";
+import { accessSync, constants, lstatSync, opendirSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -699,6 +699,56 @@ function skillHint(status: CheckStatus, scope: InstallScope): string {
     : `update it: ${reinstall}`;
 }
 
+/** More links than this on one path are a loop, as for the system (ELOOP). */
+const MAX_LINKS = 40;
+
+/**
+ * Where `name` leads below `folder`, or "outside" as soon as a link on its way leaves that folder;
+ * undefined when nothing is there. Each part of the path is looked at by itself and every link is
+ * followed by hand, so the system never follows one, nothing outside the folder is touched, and a
+ * path the system could follow but not resolve is no way around it (FIX-024). The path returned has
+ * no links.
+ */
+function followInside(folder: string, name: string): string | undefined {
+  const root = realpathSync.native(folder);
+  const parts = (text: string): string[] => text.split(path.sep === "\\" ? /[\\/]/ : "/");
+  const todo = [name];
+  let at = root;
+  for (let links = 0; todo.length;) {
+    const part = todo.shift();
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (at === root) return "outside";
+      at = path.dirname(at);
+      continue;
+    }
+    const next = path.join(at, part);
+    let isLink: boolean;
+    try {
+      isLink = lstatSync(next).isSymbolicLink();
+    } catch (error) {
+      if (["ENOENT", "ENOTDIR"].includes(fileErrorCode(error) ?? "")) return undefined;
+      throw error;
+    }
+    if (!isLink) {
+      at = next;
+      continue;
+    }
+    if (++links > MAX_LINKS) throw Object.assign(new Error("too many links"), { code: "ELOOP", syscall: "readlink", path: next });
+    const target = readlinkSync(next);
+    if (!path.isAbsolute(target)) {
+      todo.unshift(...parts(target));
+      continue;
+    }
+    // As written, never normalised: a ".." after a link is not the folder before it.
+    const base = [root, path.resolve(folder)].find((dir) => target.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep));
+    if (base === undefined) return "outside";
+    at = root;
+    todo.unshift(...parts(target.slice(base.length)));
+  }
+  return at;
+}
+
 function linkHint(scope: InstallScope): string {
   const reinstall = scope === "project" ? "ai-4-snow agent install --project ." : "ai-4-snow agent install";
   return `an agent reads what is behind the link as instructions: do not follow it before the user has looked at it, or remove the link and run ${reinstall}`;
@@ -742,11 +792,11 @@ export function skillChecks(env: Env, platform: NodeJS.Platform, cwd: string, re
   const agentsMd = path.join(cwd, "AGENTS.md");
   let agents: string | undefined;
   try {
-    // A project may link AGENTS.md to its own CLAUDE.md or the like; a file outside the project is not read (FIX-024).
-    const entry = entryAt(agentsMd);
-    if (entry && !inside(realPath(agentsMd), realPath(cwd), process.platform, cwd)) {
-      checks.push(fail("skill", "AGENTS.md: not checked, it is a link that leads out of the working folder", linkHint("project"), { path: agentsMd }));
-    } else if (entry?.isFile()) agents = readFileSync(agentsMd, "utf8");
+    // A project may link AGENTS.md to its own CLAUDE.md or the like; what is outside the project is not looked at (FIX-024).
+    const file = followInside(cwd, "AGENTS.md");
+    if (file === "outside") {
+      checks.push(warn("skill", "AGENTS.md: not checked, it is a link that leads out of the working folder", linkHint("project"), { path: agentsMd }));
+    } else if (file && lstatSync(file).isFile()) agents = readFileSync(file, "utf8");
   } catch (error) {
     checks.push(fail("skill", unreadable("AGENTS.md", error), ACCESS_HINT, { path: agentsMd }));
   }

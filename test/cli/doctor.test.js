@@ -2,7 +2,22 @@
 // default: fake fetch records every request, and a doctor without --online makes none.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import {
@@ -894,16 +909,16 @@ test("skill: a linked skill folder, or one below a linked folder, fails and noth
 
 test("skill: a link to the root of the disk ends at once; a linked folder without a skill is no finding (FIX-024)", async (t) => {
   const ctx = setup();
-  if (!linkFolder(t, path.parse(ctx.cwd).root, path.join(ctx.cwd, ".github", "skills", "ai-4-snow"))) return;
-  const [check, ...more] = find((await doctor(ctx)).json, "skill");
-  assert.deepEqual([check.status, more], ["fail", []]);
-  assert.ok(check.detail.length < 400, "no list of what the disk holds");
+  const toRoot = path.join(ctx.cwd, ".github", "skills", "ai-4-snow");
+  if (!linkFolder(t, path.parse(ctx.cwd).root, toRoot)) return;
+  const check = one((await doctor(ctx)).json, "skill");
+  assert.deepEqual([check.status, check.detail], ["fail", `project skill (copilot): not checked, ${toRoot} is a symbolic link or junction`]);
   const dotfiles = setup();
   linkFolder(t, tempDir("ai4snow-dotfiles-"), path.join(dotfiles.home, ".claude"));
   assert.equal(one((await doctor(dotfiles)).json, "skill").status, "ok");
 });
 
-test("skill: an AGENTS.md that links to a file of the project is checked; one that leads out of it fails and is not read (FIX-024)", async (t) => {
+test("skill: an AGENTS.md that links to a file of the project is checked; one that leads out of it is a warning and is not read (FIX-024)", async (t) => {
   const ctx = setup();
   assert.equal((await runCli(["agent", "install", "agents-md", "--project", ctx.cwd], { env: ctx.env })).exit, 0);
   const agentsMd = path.join(ctx.cwd, "AGENTS.md");
@@ -923,9 +938,71 @@ test("skill: an AGENTS.md that links to a file of the project is checked; one th
   };
   if (!linkTo(claudeMd)) return;
   assert.match(one((await doctor(ctx)).json, "skill").detail, /block was changed after it was installed/);
+  linkTo(path.join(ctx.cwd, "CLAUDE.md"));
+  assert.match(one((await doctor(ctx)).json, "skill").detail, /block was changed after it was installed/, "an absolute link into the project");
+  const left = { status: "warn", detail: "AGENTS.md: not checked, it is a link that leads out of the working folder" };
+  const agents = async () => {
+    const { status, detail } = one((await doctor(ctx)).json, "skill");
+    return { status, detail };
+  };
   linkTo(outside);
-  const check = one((await doctor(ctx)).json, "skill");
-  assert.deepEqual([check.status, check.detail], ["fail", "AGENTS.md: not checked, it is a link that leads out of the working folder"]);
+  assert.deepEqual(await agents(), left);
+  // Through a link of the project, and back over its ".."; with and without a file at the end.
+  mkdirSync(path.join(ctx.cwd, "docs", "a"), { recursive: true });
+  symlinkSync(path.join("docs", "a"), path.join(ctx.cwd, "short"), "dir");
+  const up = path.join("..", "..", "..", path.basename(path.dirname(outside)), "notes.md");
+  linkTo(`short${path.sep}${up}`);
+  assert.deepEqual(await agents(), left);
+  linkTo(`short${path.sep}${path.join("..", "..", "CLAUDE.md")}`);
+  assert.match((await agents()).detail, /block was changed after it was installed/);
+  linkTo("missing.md");
+  assert.equal((await agents()).status, "ok");
+  linkTo("AGENTS.md");
+  assert.deepEqual(await agents(), { status: "fail", detail: "AGENTS.md cannot be read (ELOOP)" });
+});
+
+test(
+  "skill: an AGENTS.md whose way out of the project is too long for realpath is not read either (FIX-024)",
+  { skip: process.platform === "win32" ? "needs long paths and the right to create links" : false },
+  async () => {
+    const ctx = setup();
+    assert.equal((await runCli(["agent", "install", "agents-md", "--project", ctx.cwd], { env: ctx.env })).exit, 0);
+    const agentsMd = path.join(ctx.cwd, "AGENTS.md");
+    const outside = path.join(path.dirname(ctx.cwd), `${path.basename(ctx.cwd)}-private.md`);
+    renameSync(agentsMd, outside);
+    try {
+      // Two short links reach a folder whose own path is longer than PATH_MAX on macOS, then ".." leads out.
+      const half = Array(5).fill("d".repeat(110));
+      const middle = path.join(ctx.cwd, ...half);
+      mkdirSync(middle, { recursive: true });
+      execFileSync("mkdir", ["-p", half.join("/")], { cwd: middle });
+      symlinkSync(half.join("/"), path.join(ctx.cwd, "A"));
+      symlinkSync(half.join("/"), path.join(middle, "B"));
+      symlinkSync(`A/B/${"../".repeat(11)}${path.basename(outside)}`, agentsMd);
+      if (process.platform === "darwin") assert.throws(() => realpathSync.native(agentsMd), { code: "ENAMETOOLONG" });
+      assert.match(readFileSync(agentsMd, "utf8"), /ai-4-snow guide/, "the system follows it");
+      const check = one((await doctor(ctx)).json, "skill");
+      const said = `${check.status}: ${check.detail}`;
+      // Where the system has no name for that folder (macOS), the check cannot get to the link's end: it says so and reads nothing.
+      if (process.platform === "darwin") assert.equal(said, "fail: AGENTS.md cannot be read (ENAMETOOLONG)");
+      else assert.equal(said, "warn: AGENTS.md: not checked, it is a link that leads out of the working folder");
+    } finally {
+      rmSync(outside);
+      // Below PATH_MAX for this process only by its relative name.
+      execFileSync("rm", ["-rf", "d".repeat(110)], { cwd: ctx.cwd });
+    }
+  },
+);
+
+test("skill: a file in place of an agent's folder is no skill; an unreadable one is reported (FIX-024)", async () => {
+  const ctx = setup();
+  writeFileSync(path.join(ctx.cwd, ".github"), "");
+  assert.equal(one((await doctor(ctx)).json, "skill").status, "ok");
+  if (NO_MODES) return;
+  const github = path.join(ctx.home, ".claude");
+  mkdirSync(path.join(github, "skills", "ai-4-snow"), { recursive: true });
+  const check = await withMode(github, 0o000, async () => one((await doctor(ctx)).json, "skill"));
+  assert.deepEqual([check.status, check.detail], ["fail", "user skill (claude): the folder cannot be read (EACCES)"]);
 });
 
 test("skill: the AGENTS.md block of the working folder passes intact and fails when changed", async () => {

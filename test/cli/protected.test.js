@@ -602,7 +602,7 @@ test("B-277: probe on an unprotected profile journals its sign-in, a failed one 
     assert.deepEqual(
       started,
       {
-        v: 2,
+        v: 3,
         kind: "started",
         id: started.id,
         at: new Date(FIXED_NOW).toISOString(),
@@ -617,7 +617,7 @@ test("B-277: probe on an unprotected profile journals its sign-in, a failed one 
       },
       label,
     );
-    assert.deepEqual(finished, { v: 2, kind: "finished", id: started.id, at: started.at, outcome, durationMs: finished.durationMs }, label);
+    assert.deepEqual(finished, { v: 3, kind: "finished", id: started.id, at: started.at, outcome, durationMs: finished.durationMs }, label);
     assert.equal(typeof finished.durationMs, "number", label);
   }
 });

@@ -23,14 +23,16 @@ const INSTRUCTION_LIKE: readonly RegExp[] = [
  * MARK, the soft hyphen U+00AD, the Hangul fillers (U+115F, U+1160, U+3164, U+FFA0, letters to a
  * parser but blank on screen), U+180E MONGOLIAN VOWEL SEPARATOR, U+034F COMBINING GRAPHEME JOINER
  * and the variation selectors (U+180B–U+180D, U+180F, U+FE00–U+FE0F, U+E0100–U+E01EF), after a
- * pictograph too. One set for the output (the escaping and the tripwire below), the analyzer's
+ * pictograph too; and FIX-103's: every Unicode `Cf` and `Default_Ignorable_Code_Point`, failing
+ * closed (the properties, and the blocks of the code points they hold written out, so an older
+ * Unicode table cannot narrow it). One set for the output (the escaping and the tripwire below), the analyzer's
  * META-HIDDEN-CHAR, `run`'s --file warning and the cleaning of a reason, a ticket and a ticket
  * waiver (`stripHidden`, in sanitiseReason); test/analyzer/hidden.test.js fails when the escaping,
  * the rule, the --file warning, that cleaning or this list drifts from the two items' lists. Not
  * global, so it keeps no `lastIndex` between uses.
  */
 const HIDDEN_SET =
-  /[\u00ad\u034f\u061c\u115f\u1160\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\u3164\ufe00-\ufe0f\ufeff\uffa0\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/u;
+  /[\p{Cf}\p{Default_Ignorable_Code_Point}\u00ad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{110bd}\u{110cd}\u{13430}-\u{1343f}\u{e0000}-\u{e0fff}]/u;
 /** The same set for `replace`, which starts at 0 and leaves `lastIndex` at 0; never exported. */
 const HIDDEN = new RegExp(HIDDEN_SET.source, "gu");
 /** C0 controls except tab and newline, DEL and C1 controls. */

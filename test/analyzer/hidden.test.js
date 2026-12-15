@@ -40,9 +40,39 @@ const FIX067 = [
   ["variation selectors 1 to 16", 0xfe00, 0xfe0f],
   ["variation selectors 17 to 256", 0xe0100, 0xe01ef],
 ];
+/**
+ * FIX-103's: the rest of Unicode's format characters and default-ignorable code points, in blocks written out so
+ * that a narrower Unicode table cannot shrink the set, and the unassigned default-ignorable ranges.
+ */
+const FIX103 = [
+  ["the deprecated format characters", 0x206a, 0x206f],
+  ["the unassigned default-ignorable code point between the invisible operators and the isolates", 0x2065, 0x2065],
+  ["the interlinear annotation characters", 0xfff9, 0xfffb],
+  ["the unassigned default-ignorable code points before them", 0xfff0, 0xfff8],
+  ["the Khmer inherent vowels", 0x17b4, 0x17b5],
+  ["the prepended marks added after the first table", 0x0890, 0x0891],
+  ["the Arabic end of ayah mark", 0x08e2, 0x08e2],
+  ["the Kaithi number sign above", 0x110cd, 0x110cd],
+  ["the shorthand format controls", 0x1bca0, 0x1bca3],
+  ["the musical symbol format controls", 0x1d173, 0x1d17a],
+  ["the Egyptian hieroglyph format controls", 0x13430, 0x1343f],
+  ["the prepended marks of Arabic, Syriac and Kaithi", 0x0600, 0x0605],
+  ["the Arabic end of ayah, the Syriac abbreviation mark and the Kaithi number sign", 0x06dd, 0x06dd],
+  ["the Syriac abbreviation mark", 0x070f, 0x070f],
+  ["the Kaithi number signs", 0x110bd, 0x110bd],
+  ["the unassigned default-ignorable code points of the tag block", 0xe0080, 0xe00ff],
+  ["the unassigned default-ignorable code points after the variation selectors", 0xe01f0, 0xe0fff],
+];
 const SPEC = [...B021, ...FIX067];
 const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
-const LISTED = SPEC.flatMap(([, from, to]) => range(from, to)).sort((a, b) => a - b);
+const PROPERTY = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
+const LISTED = [
+  ...new Set([
+    ...SPEC.flatMap(([, from, to]) => range(from, to)),
+    ...FIX103.flatMap(([, from, to]) => range(from, to)),
+    ...range(0, 0x10ffff).filter((cp) => (cp < 0xd800 || cp > 0xdfff) && PROPERTY.test(String.fromCodePoint(cp))),
+  ]),
+].sort((a, b) => a - b);
 const ADDED = FIX067.flatMap(([, from, to]) => range(from, to)).sort((a, b) => a - b);
 const char = (cp) => String.fromCodePoint(cp);
 const label = (cp) => `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
@@ -54,7 +84,7 @@ const escaped = (cp) => {
   return out;
 };
 
-test("the rule, the output escaping, the --file warning and untrusted.ts's set are one set: exactly B-021's and FIX-067's code points", () => {
+test("the rule, the output escaping, the --file warning and untrusted.ts's set are one set: B-021's, FIX-067's and FIX-103's code points: Unicode's `Cf` and default-ignorable ones", () => {
   const breaks = new Set([0x0a, 0x0d, 0x2028, 0x2029]);
   const all = [];
   for (let cp = 0; cp <= 0x10ffff; cp++) if ((cp < 0xd800 || cp > 0xdfff) && !breaks.has(cp)) all.push(cp);
@@ -202,9 +232,10 @@ function assertRefusedEverywhere(plain, cp, what) {
   }
 }
 
-for (const [name, from, to] of SPEC) {
+for (const [name, from, to] of [...SPEC, ...FIX103]) {
   test(`${name}: every code point is blocked in every position, with every flag and comment, on every profile`, () => {
-    for (const cp of range(from, to)) {
+    // FIX-103's blocks are large: their ends and middle stand for them here; the set test above holds each one.
+    for (const cp of FIX103.some((entry) => entry[0] === name) ? [...new Set([from, Math.floor((from + to) / 2), to])] : range(from, to)) {
       for (const [position, build] of Object.entries(POSITIONS)) assertRefusedEverywhere(build(char(cp)), cp, `${label(cp)} ${position}`);
     }
   });
@@ -227,6 +258,11 @@ const CLOSED_GAPS = [
   ["U+3164 HANGUL FILLER, an invisible identifier", "var \u3164 = 1;\nreturn \u3164;", 0x3164, [1, 2]],
   ["U+00AD SOFT HYPHEN", "var s = 'ad\u00ADmin';\nreturn s;", 0x00ad, [1]],
 ];
+
+CLOSED_GAPS.push(
+  ["U+206A, a deprecated format character, in a string", "var s = 'a\u206Ab';\nreturn s;", 0x206a, [1]],
+  ["U+17B4, a Khmer inherent vowel, in a string", "var s = 'a\u17B4b';\nreturn s;", 0x17b4, [1]],
+);
 
 for (const [name, script, cp, lines] of CLOSED_GAPS) {
   test(`B-021's known gap is refused (FIX-067): ${name}, on every profile under every flag and comment`, () => {
@@ -537,12 +573,11 @@ test("mutation: a hidden character injected into any script of the negative corp
   });
 });
 
-// Known gaps, not detected (SECURITY.md, Analyzer limits): format and default-ignorable characters
-// outside the set, and a hidden character a script writes as an escape or builds at run time, which
-// B-282's payload analysis is to judge where it reaches a record. A gap that starts to block moves up.
+// Known gaps, not detected (SECURITY.md, Analyzer limits): a hidden character a script writes as an
+// escape or builds at run time, which B-282's payload analysis is to judge where it reaches a record.
+// A gap that starts to block moves up. (FIX-103 closed the format and default-ignorable characters
+// outside the set: they are refused above, with the rest of the set.)
 const GAPS = [
-  ["a format character outside the set (U+206A, of the deprecated U+206A–U+206F)", "var s = 'a\u206Ab';\nreturn s;", {}],
-  ["a default-ignorable code point outside the set (U+17B4, of the Khmer inherent vowels)", "var s = 'a\u17B4b';\nreturn s;", {}],
   [
     "an escaped bidi control written into a widget",
     "var w = new GlideRecord('sp_widget');\nif (w.get('x')) {\n  w.setValue('template', '<div>\\u202E</div>');\n  w.update();\n}\nreturn 1;",

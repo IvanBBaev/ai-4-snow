@@ -36,8 +36,8 @@ wins.
     epoch E6 (OD-66), `E7-Q1` that of decision epoch E7 (OD-67), `E8-Q1`…`E8-Q8` those of
     decision epoch E8 (OD-68), `E9-Q1` that of decision epoch E9 (OD-69), `E10-Q1`…`E10-Q4`
     those of decision epoch E10 (OD-70), `E11-Q1` that of decision epoch E11 (OD-71),
-    `E12-Q1`…`E12-Q3` those of decision epoch E12 (OD-72), and `E13-Q1`…`E13-Q11` those of
-    decision epoch E13 (OD-73).
+    `E12-Q1`…`E12-Q3` those of decision epoch E12 (OD-72), `E13-Q1`…`E13-Q11` those of
+    decision epoch E13 (OD-73), and `E14-Q1` and `E14-Q2` those of decision epoch E14 (OD-74).
 - **Status values:**
   - `accepted (lead)` — binding for the backlog; Ivan may overturn it.
   - `decided (owner)` — the owner's own decision. `decided (owner-delegated decision panel …)` —
@@ -6459,6 +6459,23 @@ or an earlier entry disagrees, the entry here wins.
 - **Source:** the owner's instruction in the chat of 2026-12-14; the register's questions
   Q-001…Q-008, Q-011, Q-013 and Q-014; GitHub's records of the CI runs of 2026-12-13 and
   2026-12-14.
+
+### OD-74 — Decision epoch E14: the owner's check of B-902 is recorded; story-v1 work lands during the cut sprint
+- **Status:** decided (owner), 2026-12-15: final; changed only by a new entry
+- **Decision:**
+  - The check (E14-Q1): the owner has checked B-902 (STORY-SPINE, done `2e54a41`) and approves
+    it. This entry is his recorded check of B-902 that OWN-07 and Variant B's first rule require
+    (B-902's spec). From it on, the module bodies of B-906, B-907, B-908, B-909, B-912, B-913,
+    B-922, B-955 and B-966 may land, each after its own review. A-009 is settled.
+  - The sprint (E14-Q2): story-v1 work that is ready lands during the 0.9-internal cut sprint,
+    as it is. It takes none of the cut's slots: `lanes.json`'s total holds the cut's 14 plus the
+    story-v1 claims in flight (16 on 2026-12-15). The cut candidate is fixed as B-513 says, and
+    its full tier and nightly hold with the story-v1 work that has landed by then.
+- **Reason:** the owner's answers in the chat of 2026-12-15, when B-908's module body was ready
+  and story-v1 claims held two of the cut's 14 slots.
+- **Affects:** OPEN-QUESTIONS.md (A-009 settled; E14-Q2 recorded as settled),
+  `docs/backlog/lanes.json` (the total), the ROADMAP's work-item table.
+- **Source:** the owner's answers in the chat of 2026-12-15 (E14-Q1, E14-Q2).
 
 ---
 

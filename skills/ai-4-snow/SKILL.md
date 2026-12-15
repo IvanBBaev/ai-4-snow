@@ -206,11 +206,8 @@ ai-4-snow guide [glide]          # this guide; glide: the Glide reference
   `result` / `error`, only `logs`); do not use it for questions or writes.
 - Protected instances (production, customer; new profiles' default) are read-only: exit 3
   `protected` with `needsUserConfirmation: false` is a write no flag unlocks (tell the user,
-  never retry with flags); `--no-history`, `--raw`, `--allow-heavy` exit 64. Never use `add`
-  or `use` yourself: the user sets instances up and types the password in their own editor or terminal.
-- Exit 3 `production`: the instance says it is production (`glide.installation.production`); `ran: "no"`,
-  `needsUserConfirmation: false`. No flag unlocks it: tell the user, who sets the property to `false`
-  in the instance's UI; never retry it or look for another route.
+  never retry with flags; likewise exit 3 `production`: the user sets the instance's property to `false`);
+  `--no-history`, `--raw`, `--allow-heavy` exit 64. Never use `add` or `use` yourself: the user sets instances up and types the password in their own editor or terminal.
 
 ## Output
 

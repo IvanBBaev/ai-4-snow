@@ -351,3 +351,51 @@ test(
     }
   },
 );
+
+// FIX-055: a marked copy of another version whose hash is not a released one is foreign, as `doctor` reads it.
+test("a forged older marker survives agent install and uninstall, each saying so; a released older copy is replaced or removed", async () => {
+  const { agentCommand } = await import("../../build/agent-install.js");
+  const project = tempDir("ai4snow-project-");
+  const run = (action, released) =>
+    agentCommand({ action, targets: [], user: false, project, dryRun: false, env: testEnv({}), platform: process.platform, cwd: project, released });
+  run("install", new Set());
+  const skill = path.join(project, ".github", "skills", "ai-4-snow", "SKILL.md");
+  const agentsMd = path.join(project, "AGENTS.md");
+  const older = (file) => {
+    const text = readFileSync(file, "utf8").replace(/<!-- ai-4-snow v\S+ /, "<!-- ai-4-snow v0.0.9 ");
+    writeFileSync(file, text);
+    return text;
+  };
+  const reference = path.join(path.dirname(skill), "glide-reference.md");
+  const forgeAll = () => [older(skill), older(agentsMd), older(reference)];
+  const hashes = () =>
+    new Set([skill, reference].map((f) => readFileSync(f, "utf8").match(MARKER)[2]).concat(readFileSync(agentsMd, "utf8").match(/sha256:([0-9a-f]{64})/)[1]));
+
+  const forged = forgeAll();
+  const refused = (action) => {
+    const before = snapshot(project);
+    if (action === "install") assert.throws(() => run(action, new Set()), /cannot be verified as a released copy; nothing was changed/);
+    else {
+      const out = run(action, new Set());
+      assert.equal(out.changes.length, 0);
+      assert.equal(out.skipped.filter((s) => /cannot be verified as a released copy/.test(s.reason) && /do not follow it/.test(s.reason)).length >= 3, true);
+    }
+    assert.deepEqual(snapshot(project), before);
+  };
+  refused("install");
+  refused("uninstall");
+  assert.equal(readFileSync(skill, "utf8"), forged[0]);
+  assert.equal(readFileSync(agentsMd, "utf8"), forged[1]);
+
+  const listed = hashes();
+  assert.ok(
+    run("install", listed).changes.some((c) => c.action === "update"),
+    "a released older copy is replaced",
+  );
+  forgeAll();
+  assert.ok(
+    run("uninstall", hashes()).changes.some((c) => c.action === "remove" || c.action === "update"),
+    "and removed",
+  );
+  assert.equal(existsSync(skill), false);
+});

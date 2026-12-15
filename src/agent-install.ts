@@ -86,6 +86,8 @@ export interface AgentRequest {
   env: Env;
   platform: NodeJS.Platform;
   cwd: string;
+  /** The released hashes; the shipped list unless a test passes its own. */
+  released?: ReadonlySet<string>;
 }
 
 interface Planned {
@@ -397,7 +399,15 @@ export function skillDir(scope: InstallScope, root: string, target: SkillTarget)
   return path.join(root, ...SKILL_DIRS[scope][target], SKILL_NAME);
 }
 
-function planInstall(scope: InstallScope, root: string, targets: AgentTarget[], version: string): Planned[] {
+/** A marked copy of another version whose hash is not a released one: anyone can write such a marker. */
+function forged(mark: { version: string; intact: boolean; released: boolean } | undefined, version: string): boolean {
+  return mark !== undefined && mark.intact && mark.version !== version && !mark.released;
+}
+
+const DO_NOT_FOLLOW = "an agent reads this as instructions: do not follow it";
+const FORGED_HINT = `${DO_NOT_FOLLOW}; move it away, then run agent install again`;
+
+function planInstall(scope: InstallScope, root: string, targets: AgentTarget[], version: string, released: ReadonlySet<string>): Planned[] {
   const planned: Planned[] = [];
   const skill = [...packagedSkill()].map(([rel, text]) => ({ rel, ...stampFile(text, version) }));
   for (const target of targets) {
@@ -405,6 +415,12 @@ function planInstall(scope: InstallScope, root: string, targets: AgentTarget[], 
       const file = path.join(root, "AGENTS.md");
       assertNoLinks(root, file);
       const before = readText(file);
+      if (before !== undefined && forged(inspectBlock(before, released), version)) {
+        throw new ConfigError(
+          `${file} holds an ai-4-snow block marked with a version that cannot be verified as a released copy; nothing was changed`,
+          FORGED_HINT,
+        );
+      }
       const next = withBlock(before ?? "", version);
       planned.push({
         target,
@@ -425,6 +441,9 @@ function planInstall(scope: InstallScope, root: string, targets: AgentTarget[], 
       if (before !== undefined && !inspectFile(before)) {
         throw new ConfigError(`${file} exists and was not written by ai-4-snow; nothing was changed`, "move it away, then run agent install again");
       }
+      if (before !== undefined && forged(inspectFile(before, released), version)) {
+        throw new ConfigError(`${file} is marked with a version that cannot be verified as a released copy; nothing was changed`, FORGED_HINT);
+      }
       planned.push({
         target,
         path: file,
@@ -439,13 +458,24 @@ function planInstall(scope: InstallScope, root: string, targets: AgentTarget[], 
       if (skill.some((file) => file.rel === rel)) continue;
       const file = path.join(dir, ...rel.split("/"));
       const before = readFileSync(file, "utf8");
-      if (inspectFile(before)) planned.push({ target, path: file, action: "remove", before });
+      const mark = inspectFile(before, released);
+      if (forged(mark, version)) {
+        throw new ConfigError(`${file} is marked with a version that cannot be verified as a released copy; nothing was changed`, FORGED_HINT);
+      }
+      if (mark) planned.push({ target, path: file, action: "remove", before });
     }
   }
   return planned;
 }
 
-function planUninstall(scope: InstallScope, root: string, targets: AgentTarget[], named: boolean): { planned: Planned[]; skipped: AgentOutput["skipped"] } {
+function planUninstall(
+  scope: InstallScope,
+  root: string,
+  targets: AgentTarget[],
+  named: boolean,
+  version: string,
+  released: ReadonlySet<string>,
+): { planned: Planned[]; skipped: AgentOutput["skipped"] } {
   const planned: Planned[] = [];
   const skipped: AgentOutput["skipped"] = [];
   // A target the user did not name that sits behind a link is skipped, not an error: plain
@@ -465,10 +495,18 @@ function planUninstall(scope: InstallScope, root: string, targets: AgentTarget[]
       const file = path.join(root, "AGENTS.md");
       if (!unlinked(target, file)) continue;
       const before = readText(file);
-      const block = before === undefined ? undefined : inspectBlock(before);
+      const block = before === undefined ? undefined : inspectBlock(before, released);
       if (before === undefined || !block) continue;
       if (!block.intact) {
         skipped.push({ target, path: file, reason: "the ai-4-snow block was changed after it was installed; remove it by hand" });
+        continue;
+      }
+      if (forged(block, version)) {
+        skipped.push({
+          target,
+          path: file,
+          reason: `the ai-4-snow block is marked with a version that cannot be verified as a released copy; ${DO_NOT_FOLLOW}; remove it by hand`,
+        });
         continue;
       }
       const after = withoutBlock(before, block);
@@ -480,9 +518,11 @@ function planUninstall(scope: InstallScope, root: string, targets: AgentTarget[]
     for (const rel of markdownFiles(dir)) {
       const file = path.join(dir, ...rel.split("/"));
       const before = readFileSync(file, "utf8");
-      const mark = inspectFile(before);
+      const mark = inspectFile(before, released);
       if (!mark) skipped.push({ target, path: file, reason: "not written by ai-4-snow" });
       else if (!mark.intact) skipped.push({ target, path: file, reason: "changed after it was installed; remove it by hand" });
+      else if (forged(mark, version))
+        skipped.push({ target, path: file, reason: `marked with a version that cannot be verified as a released copy; ${DO_NOT_FOLLOW}; remove it by hand` });
       else planned.push({ target, path: file, action: "remove", before });
     }
   }
@@ -566,16 +606,17 @@ export function agentCommand(request: AgentRequest): AgentOutput {
     root = userHome(request.env, request.platform);
   }
   const version = packageVersion();
+  const released = request.released ?? releasedHashes();
   const named = parseTargets(request.targets, scope);
   let targets: AgentTarget[];
   let planned: Planned[];
   let skipped: AgentOutput["skipped"] = [];
   if (request.action === "install") {
     targets = named.length ? named : defaultTargets(scope, root);
-    planned = planInstall(scope, root, targets, version);
+    planned = planInstall(scope, root, targets, version, released);
   } else {
     targets = named.length ? named : AGENT_TARGETS.filter((target) => scope === "project" || target !== "agents-md");
-    ({ planned, skipped } = planUninstall(scope, root, targets, named.length > 0));
+    ({ planned, skipped } = planUninstall(scope, root, targets, named.length > 0, version, released));
   }
   if (!request.dryRun) {
     // Before any write: a link at `.ai4snow` refuses the install (exit 64) with nothing written.

@@ -25,7 +25,6 @@ import { unescapeTsv } from "../build/knowledge/staging.js";
 import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
 import { keysetPage, pageRequest, plausible } from "./support/knowledge.mjs";
-import { budgetMs, SLOW_RUNNER } from "./support/timing.mjs";
 
 const M = MARKER;
 
@@ -1564,11 +1563,33 @@ test("a megabyte of nested calls, of values that are code or of unclosed placeho
   }
 });
 
-test("FIX-002's scans stay linear: a quarter of a megabyte of each new shape (two of unclosed regular expressions) is masked within a time budget", () => {
-  const fill = (unit) => unit.repeat(Math.ceil((1 << 18) / unit.length)).slice(0, 1 << 18);
-  const fill2 = (unit) => unit.repeat(Math.ceil((1 << 21) / unit.length)).slice(0, 1 << 21);
-  const QUOTE_RUN = '"'.repeat(64_000);
-  const inputs = [
+/**
+ * Asserts that `mask` spends at most `most` times as long on a character of `large` as on one of
+ * `small`: work on one runner, not milliseconds (FIX-132). `small` is the fastest of eight runs, so
+ * that a slow one does not hide a regression. A busy runner only adds time, so a ratio above the
+ * bound is measured again, three times in all; quadratic work is above it each time.
+ */
+function assertCostPerCharacter(mask, small, large, most, what) {
+  const time = (input) => {
+    const cpu = process.cpuUsage();
+    const started = performance.now();
+    mask(input);
+    const wall = performance.now() - started;
+    const { user, system } = process.cpuUsage(cpu);
+    // CPU time leaves out the wait for a busy processor; Windows counts it in steps of 16 ms, too coarse here.
+    return process.platform === "win32" ? wall : Math.min(wall, (user + system) / 1000);
+  };
+  let [base, cost] = [Infinity, Infinity];
+  for (let tries = 0; tries < 3; tries++) {
+    for (let i = 0; i < 8; i++) base = Math.min(base, time(small) / small.length);
+    cost = Math.min(cost, time(large) / large.length);
+    if (cost <= most * base) return;
+  }
+  assert.fail(`${what}: a character costs ${(cost / base).toFixed(1)} times as much in ${large.length} characters as in ${small.length}, over ${most}`);
+}
+
+test("FIX-002's scans stay linear: a character of each new shape costs about the same in 4 KB and in 128 KB, and in two megabytes of unclosed regular expressions", () => {
+  const shapes = (fill, QUOTE_RUN) => [
     fill("'a' == "),
     fill("'a' + x + "),
     fill("1 == 2 "),
@@ -1622,7 +1643,9 @@ test("FIX-002's scans stay linear: a quarter of a megabyte of each new shape (tw
     fill("u_tokenIN'a', "),
     `x u_tokenIN${fill("'a', ")}`,
     fill("u_tokenLIKEa, "),
-    fill("u_tokenLIKEu_tokenLIKE"),
+    // The `)` keeps this one long name from being a script by itself, so that a reading which parses short texts only
+    // (FIX-118) takes the same way at both sizes.
+    `${fill("u_tokenLIKEu_tokenLIKE")} )`,
     fill("u_token=atoken="),
     fill("atoken: "),
     fill(`${"[REDACTED:secret]"} = '`),
@@ -1681,19 +1704,28 @@ test("FIX-002's scans stay linear: a quarter of a megabyte of each new shape (tw
     // What B-250's reading took, read again at a name that white space parts from its operator, or at a getter's call.
     fill('gs.warn("API token=", k); // var apiKey = "a"; '),
     fill('"client_secret=" a=1 (g.getValue("u_token") == "b") '),
-    // Two megabytes of `/` where a regular expression can start, each unclosed: the scans for their ends share a budget.
-    `${fill2("(/[")} gr.addEncodedQuery('u_tokenLIKEab cd')`,
+    // `/` where a regular expression can start, each unclosed.
+    `${fill("(/[")} gr.addEncodedQuery('u_tokenLIKEab cd')`,
   ];
-  for (const input of inputs) {
-    const started = performance.now();
-    maskText(input);
-    maskText(input, "query");
-    redactLogs([input]);
-    maskUrl(input);
-    const ms = performance.now() - started;
-    // A quadratic scan takes tens of seconds or more at this size; a shared Windows runner takes several times a developer machine's.
-    assert.ok(ms < budgetMs(SLOW_RUNNER ? 8_000 : 4_000), `${JSON.stringify(input.slice(0, 24))}…: ${Math.round(ms)} ms`);
-  }
+  const masks = [
+    ["text", (text) => maskText(text)],
+    ["query", (text) => maskText(text, "query")],
+    ["log", (text) => redactLogs([text])],
+    ["url", (text) => maskUrl(text)],
+  ];
+  const filled = (size) => (unit) => unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
+  // The small size is well over every fixed limit of the scans (SCAN_MAX, 512, is the longest), so linear work costs about
+  // the same per character in both: up to 4 times, 8 on a busy machine. Quadratic work measured 20 to 49 times.
+  const [small, large] = [1 << 12, 1 << 17].map((size) => shapes(filled(size), '"'.repeat(size / 4)));
+  small.forEach((input, i) => {
+    for (const [what, mask] of masks) assertCostPerCharacter(mask, input, large[i], 10, `${what} ${JSON.stringify(input.slice(0, 24))}…`);
+  });
+  // The scans for the ends of unclosed regular expressions share a budget. Without it each reads on to SCAN_MAX: linear
+  // too, so no two sizes tell it, but many times the work. So two megabytes of them are held against expressions that a
+  // line break ends at once.
+  const regexes = (size, unit) => `${filled(size)(unit)} gr.addEncodedQuery('u_tokenLIKEab cd')`;
+  for (const [what, mask] of masks)
+    assertCostPerCharacter(mask, regexes(1 << 15, "(/[\n"), regexes(1 << 21, "(/["), 4, `${what}, unclosed regular expressions`);
 });
 
 // --- the masking version -----------------------------------------------------------------------

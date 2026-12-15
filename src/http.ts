@@ -141,14 +141,21 @@ export function proxyFor(url: URL, env: Env): ProxyRoute | undefined {
 const unbracketed = (hostname: string): string => hostname.replace(/^\[(.*)\]$/, "$1");
 
 /**
- * The certificate check of an IPv6 host. Node 22.23's own takes the address for a host name and
- * refuses every certificate, also one that names it (24.22 and 26 do not). OpenSSL's check of the
- * same certificate decides instead; Node's refusal keeps its wording and code. The chain is
- * verified as always, before this.
+ * The certificate check of an IPv6 host. Node's own takes the address for a host name in several
+ * releases of 22, 24 and 26 (FIX-097's Outcome lists them) and refuses every certificate, also one
+ * that names it. OpenSSL's check of the same certificate decides instead; Node's refusal keeps its
+ * wording and code. The chain is verified as always, before this. Never throws: an exception in
+ * this callback would end the process, not the request.
  */
-function checkIpv6Identity(host: string, cert: tls.PeerCertificate): Error | undefined {
-  if (new X509Certificate(cert.raw).checkIP(host) !== undefined) return undefined;
-  return tls.checkServerIdentity(host, cert) ?? Object.assign(new Error(`the certificate does not name ${host}`), { code: "ERR_TLS_CERT_ALTNAME_INVALID" });
+export function checkIpv6Identity(host: string, cert: tls.PeerCertificate): Error | undefined {
+  try {
+    if (new X509Certificate(cert.raw).checkIP(host) !== undefined) return undefined;
+    const refusal = tls.checkServerIdentity(host, cert);
+    if (refusal) return refusal;
+  } catch {
+    /* a certificate that cannot be read names nothing */
+  }
+  return Object.assign(new Error(`the certificate does not name ${host}`), { code: "ERR_TLS_CERT_ALTNAME_INVALID" });
 }
 
 /**

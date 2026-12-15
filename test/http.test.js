@@ -1,10 +1,11 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { X509Certificate } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
-import { bypassesProxy, createTransport, proxyFor, proxyProblem, REQUEST_TIMEOUT } from "../build/http.js";
+import { bypassesProxy, checkIpv6Identity, createTransport, proxyFor, proxyProblem, REQUEST_TIMEOUT } from "../build/http.js";
 import { runScript } from "../build/runner.js";
 import { UiSession } from "../build/session.js";
 import { selfSigned } from "./support/certificate.mjs";
@@ -516,6 +517,13 @@ test("through a proxy, an instance at an IPv6 address needs a certificate for th
     else assert.equal(await (await answer).text(), "through");
     assert.deepEqual(connects, [{ target: "[2001:db8::1]:443", auth: "" }]);
   }
+});
+
+test("the check of an IPv6 host's certificate returns a refusal, never throws, when the certificate cannot be read (FIX-097)", () => {
+  for (const cert of [{}, { raw: Buffer.from("no certificate") }]) assert.equal(checkIpv6Identity("::1", cert)?.code, "ERR_TLS_CERT_ALTNAME_INVALID");
+  const raw = new X509Certificate(selfSigned(["2001:db8::1"]).cert).raw;
+  assert.equal(checkIpv6Identity("2001:db8::1", { raw }), undefined);
+  assert.equal(checkIpv6Identity("2001:db8::2", { raw })?.code, "ERR_TLS_CERT_ALTNAME_INVALID");
 });
 
 test("a refused proxy setting is never contacted: nothing reaches an https:// proxy, nor the host a misread password names", async () => {

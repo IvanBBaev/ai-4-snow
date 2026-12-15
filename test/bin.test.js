@@ -56,23 +56,67 @@ test("the bin passes node's own flags in: an allowed one reaches the protected r
   for (const output of [allowed, refused]) assert.doesNotMatch(output.stdout + output.stderr, /fetch-guard/, "the flag's value is never shown");
 });
 
-/** The JSON object that starts at `at` in `text`, whatever follows it on its line. */
-function jsonObjectAt(text, at) {
-  let depth = 0;
-  let inString = false;
-  let escaped = false;
-  for (let i = at; i < text.length; i++) {
-    const c = text[i];
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (c === "\\") escaped = true;
-      else if (c === '"') inString = false;
-    } else if (c === '"') inString = true;
-    else if (c === "{") depth++;
-    else if (c === "}" && --depth === 0) return JSON.parse(text.slice(at, i + 1));
+/**
+ * Whether `stdout` holds `line`, the refusal's envelope with its line break, as the bin wrote it
+ * (FIX-129). V8 prints its trace to the same stdout through a buffer of its own, and the trace
+ * shows the envelope too, as an argument of the calls that write it: one of those copies can be
+ * cut by the buffer's end, with the written envelope inside it. A copy proves nothing: the trace
+ * puts a quote before it and never a line break after it. So the line counts where it is whole
+ * with its break; where no quote precedes it, the trace may also start before the break, or stand
+ * once inside the envelope, as text with a line break, which every trace line has and no envelope.
+ */
+function holdsWritten(stdout, line) {
+  if (stdout.includes(line)) return true;
+  for (let at = stdout.indexOf(line[0]); at >= 0; at = stdout.indexOf(line[0], at + 1)) {
+    if (stdout[at - 1] === '"') continue;
+    let same = 1;
+    while (same < line.length && stdout[at + same] === line[same]) same++;
+    if (same >= line.length - 1) return true;
+    const rest = stdout.indexOf(line.slice(same), at + same);
+    if (rest >= 0 && stdout.slice(at + same, rest).includes("\n")) return true;
   }
-  throw new Error("no whole JSON object at " + at);
+  return false;
 }
+
+/** The part of `stdout` around its envelopes, for a failure's message: from before the first start to after the last. */
+function aroundEnvelope(stdout) {
+  const start = '{"v":1,"command":"bin"';
+  const first = stdout.indexOf(start);
+  if (first < 0) return `no envelope in ${stdout.length} characters, which end ${JSON.stringify(stdout.slice(-500))}`;
+  const from = Math.max(0, first - 200);
+  return `${stdout.length} characters, from ${from}: ${JSON.stringify(stdout.slice(from, Math.min(stdout.lastIndexOf(start) + 1_000, from + 12_000)))}`;
+}
+
+test("FIX-129: the trace case reads the written envelope around planted trace text, and no copy of it in the trace, nor a wrong one", () => {
+  const line = `${JSON.stringify(checkNodeFlags(["--trace"]))}\n`;
+  const shown = line.slice(0, -1);
+  // How V8's --trace shows the envelope: what asciiJson returns, then the argument of each call that writes it.
+  const trace =
+    `   5:     } -> 0x2a24a5f525b1 <String[${shown.length}]: "${shown}">\n` +
+    `   5:     ~Writable.write+0(this=0x2a24a5f4c8c9 <Socket map = 0x9c69b3d7a1>, 0x2a24a5f528c1 <String[${line.length}]: c"${shown}\\n">) {\n`;
+  const after = "  11:           } -> 0\n";
+  assert.ok(holdsWritten(line, line), "no trace");
+  assert.ok(holdsWritten(trace + line + after, line), "between the trace's lines");
+  // The nightly's failure: the trace's buffer ends inside a copy, and the written envelope follows there.
+  for (let cut = 0; cut <= trace.length; cut++) {
+    assert.ok(holdsWritten(trace.slice(0, cut) + line + trace.slice(cut) + after, line), `the trace cut at ${cut}`);
+  }
+  for (let cut = 1; cut < line.length; cut++) {
+    assert.ok(holdsWritten(trace + line.slice(0, cut) + after + line.slice(cut) + after, line), `trace text inside the envelope at ${cut}`);
+  }
+  for (const [what, stdout] of [
+    ["nothing", ""],
+    ["the trace's copies alone", trace + after],
+    ["a cut envelope", trace + line.slice(0, 200) + "\n" + after],
+    ["another flag's", trace + `${JSON.stringify(checkNodeFlags(["--trace-gc"]))}\n` + after],
+    ["another failure", trace + line.replace('"usage"', '"config"') + after],
+    ["ok", trace + line.replace('"ok":false', '"ok":true') + after],
+    ["one more field", trace + line.replace('"ok"', '"ran":"no","ok"') + after],
+    ["no hint", trace + line.replace(/,"hint":.*(?=\})/, "") + after],
+  ]) {
+    assert.ok(!holdsWritten(stdout, line), what);
+  }
+});
 
 test("FIX-017: node's own flags outside the allow-list exit 64 before any profile is read, on every command; none or an allowed one starts the CLI", () => {
   const env = testEnv();
@@ -97,15 +141,13 @@ test("FIX-017: node's own flags outside the allow-list exit 64 before any profil
       const out = spawn(flags, args);
       assert.equal(out.status, 64, label);
       assert.ok(!out.stdout.includes(password) && !out.stderr.includes(password), `${label}: the password is never printed`);
-      // The trace's own output comes before and after the envelope, also on its line: the trace
-      // prints the calls that write it, and on Windows its buffer can end without a line break.
-      const at = out.stdout.indexOf('{"v":1,"command":"bin"');
-      assert.ok(at >= 0, `${label}: the envelope is on stdout (${out.stdout.length} bytes)`);
-      const envelope = jsonObjectAt(out.stdout, at);
-      assert.deepEqual([envelope.ok, envelope.failure], [false, "usage"], label);
-      assert.ok(envelope.message.startsWith(`node was started with ${named}, `), `${label}: ${envelope.message}`);
-      assert.match(envelope.hint, /^run ai-4-snow without node flags/);
-      assert.ok(out.stderr.includes(`ai-4-snow: node was started with ${named}, `), label);
+      // The trace cannot touch the exit code or stderr; on stdout its text can cut the envelope's line.
+      const refusal = checkNodeFlags(flags);
+      assert.deepEqual([refusal.command, refusal.ok, refusal.failure], ["bin", false, "usage"], label);
+      assert.ok(refusal.message.startsWith(`node was started with ${named}, `), `${label}: ${refusal.message}`);
+      assert.match(refusal.hint, /^run ai-4-snow without node flags/);
+      assert.ok(out.stderr.includes(`ai-4-snow: ${refusal.message}; ${refusal.hint}\n`), `${label}: ${out.stderr.slice(0, 2_000)}`);
+      assert.ok(holdsWritten(out.stdout, `${JSON.stringify(refusal)}\n`), `${label}: the envelope is on stdout: ${aroundEnvelope(out.stdout)}`);
     }
   }
   for (const flags of [[], ["--enable-source-maps"], ["--max-old-space-size=4096", "--no-warnings"]]) {

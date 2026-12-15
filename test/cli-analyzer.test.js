@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { readHistory } from "../build/history.js";
+import { acquireLock } from "../build/lock.js";
 import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
 import { tempDir } from "./support/tmp.mjs";
@@ -360,6 +361,25 @@ test("attempt guard: attempt counts per file, repeat on an identical script, STO
   assert.equal((await go()).exit, 0);
   writeFileSync(file, WRITE);
   assert.equal((await go()).json.attempt, 1, "a pass resets the counter");
+});
+
+test("attempt guard: a lock that nobody can take, or that another command holds, does not cost the agent its STOP (FIX-046)", async () => {
+  const { env, file } = setup(WRITE);
+  const go = async () => (await runCli(["run", file, "-i", "dev", "--no-history"], { env, fetchImpl: fakeFetch(() => assert.fail("sent")).fetchImpl })).json;
+  const lock = path.join(dataDir(env), "state", "attempts.json.lock");
+  // A folder at the lock's name: the count still grows, without the lock.
+  mkdirSync(lock, { recursive: true });
+  assert.deepEqual([(await go()).attempt, (await go()).attempt], [1, 2]);
+  rmSync(lock, { recursive: true });
+  const holder = acquireLock(lock);
+  try {
+    const third = await go();
+    assert.deepEqual([third.attempt, third.repeat, third.stopRetrying], [3, true, true]);
+    assert.match(third.next, /^STOP: the analyzer blocked 3 attempts in a row/);
+  } finally {
+    holder.release();
+  }
+  assert.equal((await go()).attempt, 3, "the attempt under the held lock was not saved");
 });
 
 test("blocked history entries carry the attempt and the applied suppressions", async () => {

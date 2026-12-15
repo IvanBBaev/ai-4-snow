@@ -36,7 +36,9 @@
 // receiver the scan does not type as another known class (a parameter, a member path, `new` of a
 // local alias), and a method called by its bare name (inside `with`); a global the script does not
 // declare whose name holds a class word and that no catalogue names, and such a member of a
-// namespace or another global; a preference method with a name the scan spells (one it cannot
+// namespace on any use, or of another value or global, in any case, on any use the scan cannot
+// read as data (FIX-110: a comparison, a string, a log call, an ECMAScript method called directly,
+// a test, the script's own result); a preference method with a name the scan spells (one it cannot
 // spell in full fails closed); and every `sys_user_preference` record write, whose name the scan
 // cannot tell. A computed call or a function run with another `this`, in a script whose text names
 // a class of the call matchers, counts as every method of that class.
@@ -77,6 +79,7 @@ import {
   NEVER_RULES,
   neverCallHit,
   neverClassCallHits,
+  neverClassWordHit,
   neverEveryReceiverCallHits,
   neverNamesIn,
   normalizeNeverClass,
@@ -110,11 +113,19 @@ import {
   neverClassReference,
   neverClassWordMember,
   isNamespaceName,
-  BUILTIN_METHODS,
   CLASS_ARGUMENT_CALLEES,
+  BUILTIN_METHODS,
+  RECORD_CLASS_NAMES,
   PROPERTY_NAME_FIX,
   PROPERTY_ROW_FIX,
   USER_WORDS,
+  classWordCounts,
+  DATA_FUNCTIONS,
+  DATA_METHODS,
+  DATA_OWNERS,
+  DATA_ROOT_NAMES,
+  PRIMITIVE_METHODS,
+  type ClassWordUse,
   neverGlobalOps,
   neverMentionEffect,
   neverMethodOps,
@@ -568,6 +579,8 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
   const masked = maskSource(source.text);
   const { text: m, strings, templates } = masked;
   const templateAt = new Map(templates.map((t) => [t.start, t]));
+  /** The templates by the offset of their closing backtick. */
+  const templateClosing = new Map(templates.filter((t) => t.end - 1 > t.start && m[t.end - 1] === "`").map((t) => [t.end - 1, t]));
   const stringAt = new Map(strings.map((s) => [s.start, s]));
   const skip = (k: number): number => {
     while (k < m.length && isSpace(m[k])) k++;
@@ -1007,9 +1020,10 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
   }
 
   // Class words (B-259, review round 3): any member of a namespace, or of a local that spells one,
-  // counts on any use; a capitalised member of any other value, or a local holding one, counts
-  // where it is used as a class. Each structure below is built in one pass, or once per word, so
-  // that the scan stays linear (B-209, review round 5): a walk the reads below take is a lookup.
+  // counts on any use; a member of any other value, in any case, or a local holding one, counts on
+  // any use the scan cannot read as data (FIX-110). Each structure below is built in one pass, or
+  // once per word, so that the scan stays linear (B-209, review round 5): a walk the reads below
+  // take is a lookup.
 
   const n = m.length;
   /** How far a pattern or a parenthesised part is read from where it starts; an expression is read whole (review round 8). */
@@ -1121,9 +1135,9 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
 
   /**
    * Where the operand whose member is read at `dot` starts (`f(a).b[0]` in `f(a).b[0].X`): back over
-   * calls, indexes and dotted names. `capped` when the look back stops before it finds the start:
-   * past MAX_CHAIN * 2 steps, or at a bracket whose opener it cannot find; the operand may then be a
-   * namespace (review round 7).
+   * calls, indexes, tagged templates and dotted names. `capped` when the look back stops before it
+   * finds the start: past MAX_CHAIN * 2 steps, or at a bracket whose opener it cannot find; the
+   * operand may then be a namespace (review round 7).
    */
   function operandStart(dot: number): { head: number; capped: boolean } {
     let k = back(dot - 1);
@@ -1135,7 +1149,14 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
         head = open;
         k = back(open - 1);
         // A call's function or an indexed value goes on; a keyword or an operator ends the operand.
-        if (!isWordChar(m[k] ?? " ") && m[k] !== ")" && m[k] !== "]") return { head, capped: false };
+        if (!isWordChar(m[k] ?? " ") && m[k] !== ")" && m[k] !== "]" && !templateClosing.has(k)) return { head, capped: false };
+        continue;
+      }
+      // A tagged template is its tag's call (FIX-108): the tag goes on.
+      const tagged = taggedTemplateEndingAt(k);
+      if (tagged !== undefined) {
+        head = tagged;
+        k = back(tagged - 1);
         continue;
       }
       let w = k;
@@ -1149,7 +1170,482 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     return { head, capped: k >= 0 };
   }
 
-  /** True when the member read by a literal key between `open` and `close` (`v['UpdateSetMover']`) is used as a class: built by `new`, called, a tag's function, or a call through it. */
+  /**
+   * The start of the template that closes at `k` when something tags it (`` tag`…` ``, `` f()`…` ``),
+   * so that its value is the tag's call's (FIX-108); undefined for no template, or one nothing tags
+   * (a string).
+   */
+  function taggedTemplateEndingAt(k: number): number | undefined {
+    const template = templateClosing.get(k);
+    if (!template) return undefined;
+    const before = back(template.start - 1);
+    if (before < 0) return undefined;
+    // A closing brace may end a function expression that tags it (fail closed).
+    if (m[before] === ")" || m[before] === "]" || m[before] === "}" || templateClosing.has(before)) return template.start;
+    if (!isWordChar(m[before]!)) return undefined;
+    let w = before;
+    while (w >= 0 && isWordChar(m[w]!)) w--;
+    return OPERAND_KEYWORDS.has(m.slice(w + 1, before + 1)) ? undefined : template.start;
+  }
+
+  /** True when the word ending just before offset `start` is `new`. */
+  const newAt = (start: number): boolean => {
+    const k = back(start - 1);
+    return m.slice(Math.max(0, k - 2), k + 1) === "new" && !isWordChar(m[k - 3] ?? " ");
+  };
+
+  /** The template holes by where their code starts: a value alone there is written as text, unless a tag takes it (FIX-110). */
+  const holeAt = new Map<number, TemplateParts>();
+  for (const template of templates) for (const hole of template.holes) holeAt.set(skip(hole.start), template);
+
+  /** The word that ends at offset `k`, if one does. */
+  const wordEndingAt = (k: number): string | undefined => {
+    if (k < 0 || !isWordChar(m[k] ?? " ")) return undefined;
+    let from = k;
+    while (from > 0 && isWordChar(m[from - 1]!)) from--;
+    return m.slice(from, k + 1);
+  };
+
+  /**
+   * What the script may do to the functions and roots a class-word member goes to as data
+   * (FIX-110), read once, as the walk reads it: a member written by the name of a global a data
+   * function hangs on (`this.gs = f`), any member of `gs` or `JSON` written, one written by a name
+   * the scan cannot read on them or on what may be the global object (any value, where `this` or
+   * `global` is handed on), `gs` or `JSON` handed on, a
+   * reflective writer or `with` may replace a data function or `JSON.parse`; `A4S.params` holds the
+   * run's parameters only where each `A4S` reads a member and `A4S.params` is read for a member of
+   * it, never written below.
+   */
+  /** `this` or `global` used otherwise than for a member of it: any value may then be the global object. */
+  const passesGlobal =
+    /(?<![\w$.])(?:this|global|globalThis)(?:\s*\??\.\s*global(?:This)?)*(?![\w$])(?!\s*(?:\??\.|\[))/.test(m) ||
+    strings.some((s) => /^global(?:This)?$/.test(s.value) && m[back(s.start - 1)] === "[");
+  let scanTrust: { calls: boolean; json: boolean; params: boolean; records: boolean } | undefined;
+  function trustOfScan(): { calls: boolean; json: boolean; params: boolean; records: boolean } {
+    if (scanTrust) return scanTrust;
+    // A record class's name written (`this.GlideRecord = f`, `GlideRecord = f`): the type is no proof (review round 2).
+    // Declared too (`function GlideRecord() {}`): the scan's set of declared names holds the assigned and written ones (review round 3).
+    let recordClassWritten = [...RECORD_CLASS_NAMES].some((name) => assignedAt.has(name) || writtenOtherwise.has(name) || declared.has(name));
+    let replaced = hasWith || /(?<![\w$])(?:defineProperty|defineProperties|setPrototypeOf|__defineGetter__|__defineSetter__)(?![\w$])/.test(m);
+    replaced ||= /(?<![\w$.])(?:Object\s*\.\s*assign|Reflect\s*\.\s*set)(?![\w$])/.test(m);
+    const writes = (end: number): boolean => {
+      WRITES_NAME.lastIndex = end;
+      PLAIN_ASSIGN.lastIndex = end;
+      return WRITES_NAME.test(m) || PLAIN_ASSIGN.test(m);
+    };
+    const owner = (receiver: string | undefined): string | undefined => (receiver === undefined ? undefined : stripGlobal(receiver));
+    const mayBeGlobal = (receiver: string | undefined): boolean => receiver === "this" || receiver === "global" || receiver === "globalThis";
+    // A member written below `A4S`, or below a value the scan cannot spell, may change the run's parameters.
+    let params = !declared.has("A4S");
+    for (const match of m.matchAll(MEMBER_WORD)) {
+      if (!writes(match.index + match[0].length)) continue;
+      const receiver = owner(receiverBefore(match.index));
+      if (DATA_ROOT_NAMES.has(decodeEscapes(match[1]!)) || (receiver !== undefined && DATA_OWNERS.has(receiver.split(".")[0]!))) replaced = true;
+      if (RECORD_CLASS_NAMES.has(decodeEscapes(match[1]!))) recordClassWritten = true;
+      if (receiver === undefined || receiver.split(".")[0] === "A4S") params = false;
+    }
+    for (let close = m.indexOf("]"); close !== -1; close = m.indexOf("]", close + 1)) {
+      const open = openOf[close] ?? -1;
+      if (open < 0 || !memberBracket(back(open - 1)) || !writes(close + 1)) continue;
+      const receiver = owner(receiverBefore(open));
+      const key = stringAt.get(skip(open + 1));
+      const named = key && skip(key.end) === close ? key.value : NUMBER_KEY.test(m.slice(open + 1, close).trim()) ? "" : undefined;
+      // A name the scan cannot read, on what may be the global object: any value the scan cannot type
+      // (review round 2), so all but a local written only with an object or array literal or `new`.
+      if (named !== undefined ? DATA_ROOT_NAMES.has(named) : mayBeGlobal(receiver) || passesGlobal || !literalLocal(receiver)) replaced = true;
+      if (named !== undefined && RECORD_CLASS_NAMES.has(named)) recordClassWritten = true;
+      if (receiver !== undefined && DATA_OWNERS.has(receiver.split(".")[0]!)) replaced = true;
+      if (receiver === undefined || receiver.split(".")[0] === "A4S") params = false;
+    }
+    for (const match of m.matchAll(FREE_WORD)) {
+      const name = decodeEscapes(match[0]);
+      if (name !== "A4S" && !DATA_OWNERS.has(name)) continue;
+      const after = m[skip(match.index + match[0].length)];
+      const read = (after === "." && m[skip(match.index + match[0].length) + 1] !== ".") || after === "[";
+      // `gs` and `JSON` handed on may get a member written where the scan does not see it.
+      if (DATA_OWNERS.has(name) && !read && !declared.has(name)) replaced = true;
+      if (name !== "A4S" || !params) continue;
+      const chain = chainFrom(match.index, "A4S", match.index + match[0].length);
+      if (chain.names.length === 1) params = false;
+      else if (chain.names[1] === "params") {
+        const next = m[skip(chain.ends[1]!)];
+        if ((next !== "." && next !== "[") || writes(chain.ends[chain.names.length - 1]!)) params = false;
+      }
+    }
+    return (scanTrust = { calls: !replaced, json: !replaced && !declared.has("JSON"), params, records: !replaced && !recordClassWritten });
+  }
+  /**
+   * True when `name` is a local written only with an object or array literal or a `new` call, each
+   * the whole value written (review round 3): no value the global object may be. Read once per name.
+   */
+  const literalLocals = new Map<string, boolean>();
+  function literalLocal(name: string | undefined): boolean {
+    if (name === undefined || name.includes(".")) return false;
+    let known = literalLocals.get(name);
+    if (known === undefined) {
+      const sites = assignedAt.get(name) ?? [];
+      known = isPlain(name) && sites.length > 0 && sites.every(wholeLiteral);
+      literalLocals.set(name, known);
+    }
+    return known;
+  }
+  /** True when the expression that starts at `k` is an object or array literal, or a `new` call with its arguments, and nothing more. */
+  function wholeLiteral(k: number): boolean {
+    let open = -1;
+    if (m[k] === "{" || m[k] === "[") open = k;
+    else if (wordAt(k) === "new") {
+      const start = skip(k + 3);
+      const word = wordAt(start);
+      const chain = word === undefined ? undefined : chainFrom(start, word, start + word.length);
+      open = chain && !chain.capped ? skip(chain.ends[chain.names.length - 1]!) : -1;
+      if (m[open] !== "(") open = -1;
+    }
+    const close = open >= 0 ? (closeOf[open] ?? -1) : -1;
+    const closer = m[open] === "{" ? "}" : m[open] === "[" ? "]" : ")";
+    return close > open && m[close] === closer && skip(close + 1) >= expressionEnd(k);
+  }
+
+  /** The name of the function called at the `(` at `paren` when it turns its arguments into text or a primitive (FIX-110): `gs.info(…)`, `String(…)`. */
+  const dataCallAt = (paren: number): string | undefined => {
+    const callee = receiverBefore(paren);
+    if (callee === undefined || declared.has(callee.split(".")[0]!) || !trustOfScan().calls) return undefined;
+    const name = stripGlobal(callee);
+    return DATA_FUNCTIONS.has(name) ? name : undefined;
+  };
+
+  /**
+   * How `JSON.stringify` at the `(` at `open` uses the value at its argument that `p` (`(` or `,`)
+   * opens (FIX-110): it calls its replacer and hands the value to it, so only a first argument
+   * beside no replacer, `null` or a list of literal names is data; the replacer goes through.
+   */
+  const stringifyUse = (open: number, p: string, a: number): ClassWordUse => {
+    if (p !== "(") return "through";
+    if (m[a] === ")") return "data";
+    const replacer = skip(a + 1);
+    const word = wordAt(replacer);
+    const end = word === "null" ? skip(replacer + word.length) : m[replacer] === "[" ? skip((brackets.get(replacer) ?? replacer) + 1) : -1;
+    const names = word === "null" || (m[replacer] === "[" && !/[\w$]/.test(m.slice(replacer + 1, brackets.get(replacer) ?? replacer)));
+    return names && end > replacer && (m[end] === ")" || m[end] === ",") && (brackets.get(open) ?? -1) >= end ? "data" : "plain";
+  };
+
+  /**
+   * Locals whose members hold no class (FIX-110): each is written only by the assignments the scan
+   * lists (`isPlain`), with `new` of a record class (a record, whose members are its fields) or with
+   * `JSON.parse(…)` (parsed data, read only for its members). Read once per name.
+   */
+  const dataLocals = new Map<string, boolean>();
+  let readsOnly: Set<string> | undefined;
+  function holdsNoClassLocal(name: string): boolean {
+    let known = dataLocals.get(name);
+    if (known !== undefined) return known;
+    known = false;
+    if (isPlain(name)) {
+      const receivers = variables.get(name);
+      if (receivers && receivers.size > 0 && [...receivers.values()].every((r) => r.name !== undefined && RECORD_CLASSES.has(r.name))) {
+        // Not where the script may have replaced a record class (review round 2).
+        known = trustOfScan().records;
+      } else known = (assignedAt.get(name) ?? []).every((k) => parsedValue(k)) && notHandedOn(name);
+    }
+    dataLocals.set(name, known);
+    return known;
+  }
+  /** True when the expression that starts at `k` is `JSON.parse(…)` and nothing more. */
+  function parsedValue(k: number): boolean {
+    const first = wordAt(k);
+    if (first !== "JSON" || !trustOfScan().json) return false;
+    const chain = chainFrom(k, first, k + first.length);
+    const paren = chain.names.length === 2 && chain.names[1] === "parse" ? skip(chain.ends[1]!) : -1;
+    const close = paren >= 0 && m[paren] === "(" ? (closeOf[paren] ?? -1) : -1;
+    return close > paren && skip(close + 1) >= expressionEnd(k);
+  }
+  /**
+   * True when every occurrence of a local reads a dotted member chain of it that nothing writes, or
+   * writes the local itself: none hands it to code that may change it, and none changes it.
+   */
+  function notHandedOn(name: string): boolean {
+    if (!readsOnly) {
+      const handed = new Set<string>();
+      for (let i = 0; i < wordStart.length; i++) {
+        const after = skip(wordEnd[i]!);
+        if (m[after] === "." && m[after + 1] !== ".") {
+          const chain = chainFrom(wordStart[i]!, wordName[i]!, wordEnd[i]!);
+          const end = chain.ends[chain.names.length - 1]!;
+          WRITES_NAME.lastIndex = end;
+          PLAIN_ASSIGN.lastIndex = end;
+          if (!chain.capped && m[skip(end)] !== "[" && !WRITES_NAME.test(m) && !PLAIN_ASSIGN.test(m)) continue;
+          handed.add(wordName[i]!);
+          continue;
+        }
+        PLAIN_ASSIGN.lastIndex = wordEnd[i]!;
+        if (PLAIN_ASSIGN.test(m)) continue;
+        const before = wordEndingAt(back(wordStart[i]! - 1));
+        if ((before === "var" || before === "let" || before === "const") && (m[after] === ";" || m[after] === ",")) continue;
+        handed.add(wordName[i]!);
+      }
+      readsOnly = handed;
+    }
+    return !readsOnly.has(name);
+  }
+
+  /** True when the operand between `head` and `dot` is `JSON.parse(…)`: parsed data, whose members hold no class (FIX-110). */
+  const parsedOperand = (head: number, dot: number): boolean => {
+    const first = wordAt(head);
+    if (first !== "JSON") return false;
+    const chain = chainFrom(head, first, head + first.length);
+    const paren = chain.names.length === 2 && chain.names[1] === "parse" ? skip(chain.ends[1]!) : -1;
+    return paren >= 0 && m[paren] === "(" && closeOf[paren] === back(dot - 1) && trustOfScan().json;
+  };
+
+  /**
+   * Where the script declares each name (`var`, `let`, `const`, each name of a list, a `function`
+   * or `class` declaration; not a function or class expression's name, bound only inside it: review
+   * round 3): a write of any other name is a global's (FIX-110).
+   */
+  let declarationSites: Map<string, number[]> | undefined;
+  function declarations(): Map<string, number[]> {
+    if (declarationSites) return declarationSites;
+    const sites = new Map<string, number[]>();
+    const add = (name: string, at: number): void => {
+      const list = sites.get(name);
+      if (list) list.push(at);
+      else sites.set(name, [at]);
+    };
+    for (const match of m.matchAll(DECLARATION)) {
+      if (!/^(?:var|let|const)/.test(match[0])) {
+        // A declaration stands where a statement starts; anywhere else it is an expression.
+        if (statementStart(match.index)) add(match[1]!, match.index);
+        continue;
+      }
+      add(match[1]!, match.index);
+      // The rest of a list: `var a = 1, b = 2;`, each value read whole.
+      let k = match.index + match[0].length;
+      for (;;) {
+        let next = skip(k);
+        if (m[next] === "=" && m[next + 1] !== "=") next = skip(expressionEnd(skip(next + 1)));
+        if (m[next] !== ",") break;
+        const word = wordAt(skip(next + 1));
+        if (word === undefined) break;
+        add(decodeEscapes(word), skip(next + 1));
+        k = skip(next + 1) + word.length;
+      }
+    }
+    return (declarationSites = sites);
+  }
+  /**
+   * True when a statement surely starts at offset `at`: at the script's start, after `;`, a block's
+   * brace (not a template hole's) or a line's end after a whole operand (review round 3). Anywhere
+   * else a `function` or `class` may be an expression's, whose name binds only inside it.
+   */
+  function statementStart(at: number): boolean {
+    const before = back(at - 1);
+    if (before < 0) return true;
+    const c = m[before]!;
+    if (c === ";" || c === "}") return true;
+    if (c === "{") return m[before - 1] !== "$";
+    if (!/[\n\r\u2028\u2029]/.test(m.slice(before + 1, at))) return false;
+    if (c === ")" || c === "]" || c === "'" || c === '"' || c === "`") return true;
+    const word = wordEndingAt(before);
+    return word !== undefined && !OPERAND_KEYWORDS.has(word);
+  }
+  /**
+   * The innermost scope body (a function's or an arrow's, an index in `scopeBodies`, -1 at the
+   * top level) around each declaration: one sweep over both in order (review round 3).
+   */
+  let siteBodies: Map<number, number> | undefined;
+  function bodyOfSite(site: number): number {
+    if (!siteBodies) {
+      siteBodies = new Map();
+      const sites = [...new Set([...declarations().values()].flat())].sort((a, b) => a - b);
+      const order = scopeBodies.map((_, index) => index).sort((a, b) => scopeBodies[a]![0] - scopeBodies[b]![0]);
+      // The bodies open at a site, each inside the one below it: braces nest.
+      const open: number[] = [];
+      const top = (): [number, number] | undefined => scopeBodies[open[open.length - 1] ?? -1];
+      let next = 0;
+      for (const at of sites) {
+        for (; next < order.length && scopeBodies[order[next]!]![0] < at; next++) {
+          while (open.length > 0 && top()![1] < scopeBodies[order[next]!]![0]) open.pop();
+          open.push(order[next]!);
+        }
+        while (open.length > 0 && top()![1] <= at) open.pop();
+        siteBodies.set(at, open.length > 0 ? open[open.length - 1]! : -1);
+      }
+    }
+    return siteBodies.get(site) ?? -1;
+  }
+  /** Per name, `true` when it is declared at the top level, else the outermost bodies it is declared in, in order: read once per name. */
+  const declarationScopes = new Map<string, true | Array<[number, number]>>();
+  /**
+   * True when `name` is declared where a write of it at offset `k` reaches the declaration: at the
+   * top level, or in the function around `k` or one around that (review round 2). A name declared
+   * only inside another function is a global's there.
+   */
+  function declaredFor(name: string, k: number): boolean {
+    let scopes = declarationScopes.get(name);
+    if (scopes === undefined) {
+      let top = false;
+      const spans: Array<[number, number]> = [];
+      for (const site of declarations().get(name) ?? []) {
+        const body = bodyOfSite(site);
+        if (body < 0) top = true;
+        else spans.push(scopeBodies[body]!);
+      }
+      spans.sort((a, b) => a[0] - b[0]);
+      // Bodies nest or stand apart: the outermost ones hold the rest.
+      const outermost: Array<[number, number]> = [];
+      for (const span of spans) if (outermost.length === 0 || span[0] > outermost[outermost.length - 1]![1]) outermost.push(span);
+      scopes = top || outermost;
+      declarationScopes.set(name, scopes);
+    }
+    if (scopes === true) return true;
+    const last = lastStartingBefore(scopes, k, false);
+    return last >= 0 && k < scopes[last]![1];
+  }
+  /** The index of the last span in `spans` (in order of their starts) that starts before `k` (at `k` too when `inclusive`), or -1. */
+  function lastStartingBefore(spans: ReadonlyArray<readonly [number, number]>, k: number, inclusive: boolean): number {
+    let low = 0;
+    let high = spans.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (spans[mid]![0] < k || (inclusive && spans[mid]![0] === k)) low = mid + 1;
+      else high = mid;
+    }
+    return low - 1;
+  }
+
+  /** The bodies of the script's `with` statements, merged where they meet, in order: read once (review round 3). */
+  let withSpans: Array<[number, number]> | undefined;
+  /** True when offset `k` stands inside the body of a `with` (FIX-110). */
+  function insideWith(k: number): boolean {
+    if (!hasWith) return false;
+    if (!withSpans) {
+      const spans: Array<[number, number]> = [];
+      for (const match of m.matchAll(WITH_HEAD)) {
+        const close = closeOf[match.index + match[0].length - 1] ?? -1;
+        if (close < 0) continue;
+        const from = skip(close + 1);
+        spans.push([from, m[from] === "{" ? blockEnd(from) : expressionEnd(from)]);
+      }
+      spans.sort((a, b) => a[0] - b[0]);
+      withSpans = [];
+      for (const span of spans) {
+        const last = withSpans[withSpans.length - 1];
+        if (last && span[0] <= last[1]) last[1] = Math.max(last[1], span[1]);
+        else withSpans.push([span[0], span[1]]);
+      }
+    }
+    const last = lastStartingBefore(withSpans, k, true);
+    return last >= 0 && k <= withSpans[last]![1];
+  }
+
+  /**
+   * How the value written between `head` and `end` is used (FIX-110), as the walk's
+   * {@link ClassWordUse}, by the text around it: an operator, a test, a statement's end, a
+   * template's hole, a log call's or a string function's argument and the script's own `return`
+   * outside a function make it data; a call or a tag of it is a call; `new`, `Reflect.construct`
+   * and `instanceof` build it; `=` after a bare name, in a statement or a declaration, hands it to
+   * that local; an array or object literal that holds it is data only where the literal is;
+   * `||`, `??`, `?:`'s branches, an argument and anything else the scan cannot tell hand it on.
+   */
+  function scanUse(head: number, end: number): ClassWordUse {
+    let held = false;
+    for (let depth = 0; depth <= MAX_BRACKETS; depth++) {
+      const use = scanUseAt(head, end);
+      if (typeof use === "string") return held ? (use === "data" ? "data" : "plain") : use;
+      held = true;
+      head = use.open;
+      end = use.close + 1;
+    }
+    return "plain";
+  }
+
+  /** {@link scanUse} at one level: the use, or the array or object literal that holds the value, by its brackets. */
+  function scanUseAt(head: number, end: number): ClassWordUse | { open: number; close: number } {
+    if (newAt(head)) return "construct";
+    const opener = back(head - 1);
+    if (m[opener] === "(" && CLASS_ARGUMENT_CALLEES.has(stripGlobal(receiverBefore(opener) ?? ""))) return "construct";
+    const a = skip(end);
+    const c = m[a];
+    const next = m[a + 1];
+    if (c === "(" || c === "`") return "call";
+    if (c === "?") return next === "." ? "through" : next === "?" ? "plain" : "data";
+    if (c === "|") return next === "|" ? "plain" : "data";
+    if (c === "=") return next === ">" ? "plain" : "data";
+    if (c !== undefined && "&!<>+-*/%^".includes(c)) return "data";
+    const word = wordAt(a);
+    if (word === "instanceof" || word === "in" || word === "of") return "data";
+    if (c === "." || c === "[") return "plain";
+    // At a closer, a line's end or the script's end: what stands before it decides.
+    const ends = c === undefined || c === ";" || c === "}" || (word !== undefined && /[\n\r\u2028\u2029]/.test(m.slice(end, a)));
+    const p = m[opener];
+    if (p === undefined || p === ";" || p === "}" || p === ")") return ends ? "data" : "plain";
+    if (p === "{") {
+      const template = holeAt.get(head);
+      if (!template) return ends ? "data" : "plain";
+      const tag = back(template.start - 1);
+      // A function expression's closing brace, or a template a tag ran before it, may tag it too (fail closed).
+      return c === "}" && !isWordChar(m[tag] ?? " ") && m[tag] !== ")" && m[tag] !== "]" && m[tag] !== "}" && !templateClosing.has(tag) ? "data" : "plain";
+    }
+    if (p === ">" && m[opener - 1] === "=") return "plain";
+    if (p === "&" || p === "|") return m[opener - 1] === p ? "plain" : "data";
+    if ("!~+-*/%^<>".includes(p)) return "data";
+    if (p === "=") {
+      const q = m[opener - 1] ?? "";
+      if ((q === "&" || q === "|" || q === "?") && m[opener - 2] === q) return "plain";
+      if ("=!<>+-*/%^&|".includes(q)) return "data";
+      // `x = v.X` as a statement or a declaration: the local holds it, and its own uses decide.
+      const target = back(opener - 1);
+      const name = wordEndingAt(target);
+      // A parameter, a loop or catch variable is no such local: `arguments` may hand it on; nor is a
+      // name the script does not declare, a global's. Inside `with`, the name may be the object's
+      // member: only `let` or `const` binds it there.
+      if (name === undefined || /^\d/.test(name) || writtenOtherwise.has(name)) return "plain";
+      const before = back(target - name.length);
+      const declaration = wordEndingAt(before);
+      if (declaration === "let" || declaration === "const") return "alias";
+      if (insideWith(target)) return "plain";
+      if (declaration === "var") return "alias";
+      if (!declaredFor(name, target)) return "plain";
+      if (m[before] === ",") {
+        // A declaration list, at the top or in a block (an argument's or an element's is handed on).
+        const enclosing = around(target)[0];
+        return enclosing === undefined || m[enclosing] === "{" ? "alias" : "plain";
+      }
+      return m[before] === undefined || m[before] === ";" || m[before] === "{" || m[before] === "}" ? "alias" : "plain";
+    }
+    if (p === "(" || p === ",") {
+      const open = p === "(" ? opener : around(head)[0];
+      if (open === undefined || (c !== ")" && c !== "," && c !== "]")) return "plain";
+      if (m[open] === "[" && p === "," && !memberBracket(back(open - 1)) && closeOf[open]! > open) return { open, close: closeOf[open]! };
+      if (m[open] !== "(" || c === "]") return "plain";
+      const data = dataCallAt(open);
+      if (data === "JSON.stringify") return stringifyUse(open, p, a);
+      if (data !== undefined) return "data";
+      const keyword = wordEndingAt(back(open - 1));
+      return p === "(" && c === ")" && (keyword === "if" || keyword === "while" || keyword === "switch") ? "data" : "plain";
+    }
+    if (p === "[") {
+      if (memberBracket(back(opener - 1))) return c === "]" ? "data" : "plain";
+      return (c === "," || c === "]") && closeOf[opener]! > opener ? { open: opener, close: closeOf[opener]! } : "plain";
+    }
+    if (p === ":") {
+      // An object literal's value: a name key stands right after `{` or `,`.
+      const key = back(opener - 1);
+      const open = around(head)[0];
+      if (open === undefined || m[open] !== "{" || (c !== "," && c !== "}") || !(closeOf[open]! > open)) return "plain";
+      const name = wordEndingAt(key);
+      const beforeKey = name !== undefined ? back(key - name.length) : -1;
+      return beforeKey >= 0 && (m[beforeKey] === "{" || m[beforeKey] === ",") ? { open, close: closeOf[open]! } : "plain";
+    }
+    const before = wordEndingAt(opener);
+    if (before === "typeof" || before === "void" || before === "delete" || before === "case" || before === "in") return "data";
+    if (before === "var" || before === "let" || before === "const") return "data";
+    if (before === "instanceof") return "construct";
+    if (before === "else" || before === "do") return ends ? "data" : "plain";
+    if (before === "return") return ends && !insideFunction(head) ? "data" : "plain";
+    return "plain";
+  }
+
+  /** True when the member read by a literal key between `open` and `close` (`v['UpdateSetMover']`) is used as a class: built by `new`, called, a tag's function, or a call through it (B-259). */
   function keyClassUse(open: number, close: number): boolean {
     const { head, capped } = operandStart(open);
     return capped || classUseFrom(head, close);
@@ -1179,15 +1675,9 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     }
   }
 
-  /** True when the word ending just before offset `start` is `new`. */
-  const newAt = (start: number): boolean => {
-    const k = back(start - 1);
-    return m.slice(Math.max(0, k - 2), k + 1) === "new" && !isWordChar(m[k - 3] ?? " ");
-  };
-
   /**
    * True when `names[index]` of the dotted chain that starts at offset `start` is used as a class
-   * (review round 3): the chain built by `new` or as the first argument of `Reflect.construct`,
+   * (B-259 review round 3): the chain built by `new` or as the first argument of `Reflect.construct`,
    * `Reflect.apply` or `Object.extendsObject`; called or a tag's function (also in parentheses);
    * its `prototype` read; a call through it, except an ECMAScript method called directly on it.
    */
@@ -1201,6 +1691,49 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     if (names[index + 1] === "prototype") return true;
     if (after !== "(" && after !== "`") return false;
     return !(index + 2 === names.length && after === "(" && BUILTIN_METHODS.has(names[index + 1]!));
+  }
+
+  /**
+   * How `names[index]` of the dotted chain that starts at offset `head` is used (FIX-110): a
+   * member read below it hands on a static member, `length` is data and `prototype` builds it; a
+   * method called on it is a call of it (`call`, `apply`), an ECMAScript method's value goes on (a
+   * primitive is data, and a call on it goes through the member), and any other method, and any
+   * method of a static member below it, is a call through it; so is any method of a local that holds
+   * one (`below`). A chain longer than the scan reads ends where it cannot tell.
+   */
+  function chainUse(names: readonly string[], ends: readonly number[], index: number, head: number, capped = false, below = false): ClassWordUse {
+    if (newAt(head)) return "construct";
+    for (let j = index + 1; j < names.length; j++) {
+      const name = names[j]!;
+      if (name === "length") return "data";
+      if (name === "prototype") return "construct";
+      const after = skip(ends[j]!);
+      if (m[after] === "`") return "through";
+      if (m[after] !== "(") continue;
+      // A local that holds a static member below a class-word member is no member itself (review round 2).
+      const direct = j === index + 1 && !below;
+      if (!direct || (!DATA_METHODS.has(name) && name !== "valueOf")) return direct && (name === "call" || name === "apply") ? "call" : "through";
+      const close = closeOf[after] ?? -1;
+      if (close < 0) return "through";
+      const use = scanUse(head, close + 1);
+      if (use === "call" || use === "construct" || use === "through") return "through";
+      return PRIMITIVE_METHODS.has(name) ? "data" : use;
+    }
+    return capped ? "plain" : scanUse(head, ends[names.length - 1]!);
+  }
+
+  /** How the member read by a literal key between `open` and `close` (`v['UpdateSetMover']`) is used (FIX-110): as {@link chainUse} reads a chain from it. */
+  function keyUse(open: number, close: number): ClassWordUse {
+    const { head, capped } = operandStart(open);
+    return capped ? "plain" : useAfter(head, close);
+  }
+  /** How the member read from offset `head` to `close` is used, by its key or by reflection (FIX-112): as {@link chainUse} reads a chain from it. */
+  function useAfter(head: number, close: number): ClassWordUse {
+    const after = skip(close + 1);
+    const word = m[after] === "." ? wordAt(skip(after + 1)) : undefined;
+    if (word === undefined) return chainUse([""], [close + 1], 0, head);
+    const chain = chainFrom(skip(after + 1), decodeEscapes(word), skip(after + 1) + word.length);
+    return chainUse(["", ...chain.names], [close + 1, ...chain.ends], 0, head, chain.capped);
   }
 
   /** The dotted chain that starts with the word at offset `start`: its names and where each ends, up to MAX_CHAIN names (`capped` when it goes on). */
@@ -1222,13 +1755,13 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
 
   /**
    * In a chain longer than MAX_CHAIN, whose end the scan does not read (review round 6): a member it
-   * read, whose use it cannot tell, counts as used as a class (a capitalised class word); a member
-   * past the cap, read to the chain's end, counts as a namespace's (a class word in any case).
+   * read, whose use it cannot tell, counts as used as a class, in any case (FIX-110); a member past
+   * the cap, read to the chain's end, counts as a namespace's (a class word in any case).
    */
-  function classWordPastCap(chain: { names: readonly string[]; ends: readonly number[] }): { what: string; key: string; namespace: boolean } | undefined {
+  function classWordPastCap(chain: { names: readonly string[]; ends: readonly number[] }): { what: string; key: string } | undefined {
     for (let i = 1; i < chain.names.length; i++) {
       const key = chain.names[i]!;
-      if (/^[A-Z]/.test(key) && neverClassReference(undefined, key)) return { what: chain.names.slice(0, i + 1).join("."), key, namespace: false };
+      if (neverClassWordMember(key)) return { what: chain.names.slice(0, i + 1).join("."), key };
     }
     let k = skip(chain.ends[chain.ends.length - 1]!);
     while (m[k] === "." && m[k + 1] !== ".") {
@@ -1236,21 +1769,21 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       const word = wordAt(w);
       if (word === undefined || /^\d/.test(word)) break;
       const key = decodeEscapes(word);
-      if (neverClassWordMember(key)) return { what: `${chain.names.join(".")}….${key}`, key, namespace: true };
+      if (neverClassWordMember(key)) return { what: `${chain.names.join(".")}….${key}`, key };
       k = skip(w + word.length);
     }
     return undefined;
   }
 
   /** A class-word hit for a chain past the cap (review round 6), where none is reported at `offset` yet: it adds nothing to one. */
-  function pastCapHit(offset: number, what: string, key: string, namespace: boolean): void {
-    const found = namespace ? neverClassWordMember(key) : neverClassReference(undefined, key);
-    if (found && !hits.has(`${offset}|${found.hit.row.rule}`)) classWordHit(offset, what, key, namespace);
+  function pastCapHit(offset: number, what: string, key: string): void {
+    const found = neverClassWordMember(key);
+    if (found && !hits.has(`${offset}|${found.hit.row.rule}`)) classWordHit(offset, what, key);
   }
 
-  /** A class-word hit at `offset`: a member of a namespace in any case, or a capitalised one of another value. */
-  function classWordHit(offset: number, what: string, key: string, namespace: boolean): boolean {
-    const found = namespace ? neverClassWordMember(key) : /^[A-Z]/.test(key) ? neverClassReference(undefined, key) : undefined;
+  /** A class-word hit at `offset`, for a member whose name holds a class word in any case (FIX-110) and that no catalogue names. */
+  function classWordHit(offset: number, what: string, key: string): boolean {
+    const found = neverClassWordMember(key);
     if (found) hit(offset, found.hit.row.rule, what, neverClassEffect(what, found.hit));
     return found !== undefined;
   }
@@ -1379,8 +1912,11 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
   // arrow's: `this` outside them is the global object (review round 3). `fnDepth` counts the
   // bodies around each offset.
   const fnDepth = new Int32Array(n + 1);
+  /** Each body a `var` is scoped to, from its `{` to its `}`: a function's (FIX-110), and an arrow's (review round 3). */
+  const scopeBodies: Array<[number, number]> = [];
   {
     const open: Array<number | undefined> = [];
+    const arrows: boolean[] = [];
     for (let at = 0; at < n; at++) {
       if (stringEnd[at]! >= 0) {
         at = stringEnd[at]! - 1;
@@ -1396,12 +1932,18 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
           while (ws >= 0 && isWordChar(m[ws]!)) ws--;
           body = params >= 0 && ws < w && !STATEMENT_HEADS.has(m.slice(ws + 1, w + 1));
         }
-        open.push(body ? at : undefined);
+        const arrow = !body && m[paren] === ">" && m[paren - 1] === "=";
+        open.push(body || arrow ? at : undefined);
+        arrows.push(arrow);
       } else if (m[at] === "}") {
         const from = open.pop();
+        const arrow = arrows.pop();
         if (from !== undefined) {
-          fnDepth[from + 1] = fnDepth[from + 1]! + 1;
-          fnDepth[at] = fnDepth[at]! - 1;
+          scopeBodies.push([from, at]);
+          if (!arrow) {
+            fnDepth[from + 1] = fnDepth[from + 1]! + 1;
+            fnDepth[at] = fnDepth[at]! - 1;
+          }
         }
       }
     }
@@ -1413,11 +1955,18 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
 
   /** Locals written with a value that spells a namespace or the global object (`var s = SNC`): any member counts on any use. */
   const namespaceLocals = new Set<string>();
-  /** Locals that may hold a capitalised class-word member (`var C = v.UpdateSetMover`, `var { UpdateSetMover: C } = v`): counted where used as a class. */
+  /** Locals that may hold a class-word member, in any case (`var C = v.UpdateSetMover`, `var { UpdateSetMover: C } = v`): counted on any use but data (FIX-110). */
   const aliasKeys = new Map<string, string>();
+  /** Locals that may hold a capitalised class-word member, as B-259 reads them: counted where they are used as a class. */
+  const b259AliasKeys = new Map<string, string>();
+  /**
+   * Locals of {@link aliasKeys} whose value is a static member below the key's member
+   * (`var h = v.X.helpers`): any method of them goes through it (review round 2).
+   */
+  const aliasBelow = new Set<string>();
   // Destructuring patterns, declared or assigned (`var {…} = v`, `({…} = v)`), nested too, and a
   // function's parameter patterns: a key of a value that spells a namespace counts at once; a
-  // capitalised class-word key binds a name counted where it is used as a class.
+  // class-word key, in any case, binds a name counted on any use but data (FIX-110).
   // A pattern the scan once could not read, longer than the reach (review round 6), is read and
   // taken as destructured from a namespace: its keys count on any use, the names it binds are
   // namespace locals, and none becomes the script's own.
@@ -1731,28 +2280,56 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     return cut !== undefined && givesNamespace(cut.at, cut.name);
   }
 
-  // The member reads (`.X`) once, as MEMBER_WORD reads them: the capitalised class-word keys a
-  // value may be (`v.UpdateSetMover`, not `v.Commits.length`), and for each read the last such
-  // key up to it.
+  // The member reads (`.X`) once, as MEMBER_WORD reads them: the class-word keys, in any case, a
+  // value may be or come from (`v.UpdateSetMover`, a static member of it, what an ECMAScript method
+  // of it gives; not `v.Commits.length`, a primitive, nor what `tx.commit()` returns), and for
+  // each read the last such key up to it (FIX-110).
   const memberDot: number[] = [];
   const memberKey: number[] = [];
   const memberEnd: number[] = [];
   const memberName: string[] = [];
   const lastKeyBy: number[] = [-1];
-  /** True when a member read gives a capitalised class word as a value. */
-  const classWordKey = (key: string): boolean => /^[A-Z]/.test(key) && neverClassReference(undefined, key) !== undefined;
+  /** B-259's reading beside it: the capitalised class-word keys a value may be (not called nor read further), and the last such key up to each read. */
+  const lastB259KeyBy: number[] = [-1];
+  const b259Key = (key: string): boolean => /^[A-Z]/.test(key) && neverClassReference(undefined, key) !== undefined;
+  /** True when a member's name holds a class word that no catalogue names. */
+  const classWordKey = (key: string): boolean => neverClassWordMember(key) !== undefined;
+  /** True when the member that ends at `end` gives its value, or one that comes from it, on: not called, and not read for `length` or a primitive. */
+  const givesOn = (end: number): boolean => {
+    const after = skip(end);
+    if (m[after] === "(" || m[after] === "`") return false;
+    if (m[after] !== "." || m[after + 1] === ".") return true;
+    const word = wordAt(skip(after + 1));
+    if (word === undefined) return true;
+    return word !== "length" && !(PRIMITIVE_METHODS.has(word) && m[skip(skip(after + 1) + word.length)] === "(");
+  };
   for (const match of m.matchAll(MEMBER_WORD)) {
     const end = match.index + match[0].length;
     const key = decodeEscapes(match[1]!);
-    const after = m[skip(end)];
-    const gives = after !== "." && after !== "[" && after !== "(" && after !== "`" && classWordKey(key);
+    const gives = classWordKey(key) && givesOn(end);
     lastKeyBy.push(gives ? memberDot.length : lastKeyBy[lastKeyBy.length - 1]!);
+    const after = m[skip(end)];
+    const b259Gives = after !== "." && after !== "[" && after !== "(" && after !== "`" && b259Key(key);
+    lastB259KeyBy.push(b259Gives ? memberDot.length : lastB259KeyBy[lastB259KeyBy.length - 1]!);
     memberDot.push(match.index);
     memberKey.push(end - match[1]!.length);
     memberEnd.push(end);
     memberName.push(key);
   }
-  /** The last capitalised class-word key an expression's text between `from` and `to` gives as its value: what a local written with it may hold. */
+  /**
+   * True when the last class-word member of the expression between `from` and `to` is followed by a
+   * static member's read (`.helpers`, not a call): the value stands below it.
+   */
+  function staticBelow(from: number, to: number): boolean {
+    const i = firstIndex(memberEnd, to, true);
+    const last = lastKeyBy[i]!;
+    if (last < 0 || memberDot[last]! < from) return false;
+    const after = skip(memberEnd[last]!);
+    if (m[after] !== "." || m[after + 1] === ".") return false;
+    const word = wordAt(skip(after + 1));
+    return word !== undefined && m[skip(skip(after + 1) + word.length)] !== "(" && skip(after + 1) < to;
+  }
+  /** The last class-word key an expression's text between `from` and `to` gives as its value, or one that comes from it: what a local written with it may hold. */
   function lastClassWordMember(from: number, to: number): string | undefined {
     if (to <= from) return undefined;
     const i = firstIndex(memberEnd, to, true);
@@ -1766,20 +2343,41 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     return last >= 0 && memberDot[last]! >= from ? memberName[last] : undefined;
   }
 
+  /** The last capitalised class-word key an expression's text between `from` and `to` gives as its value, as B-259 reads it. */
+  function lastB259Member(from: number, to: number): string | undefined {
+    if (to <= from) return undefined;
+    const i = firstIndex(memberEnd, to, true);
+    if (i < memberDot.length && memberDot[i]! >= from && memberDot[i]! < to && memberKey[i]! < to) {
+      WORD_AT.lastIndex = 0;
+      const raw = WORD_AT.exec(m.slice(memberKey[i], to))?.[0];
+      const key = raw === undefined ? undefined : decodeEscapes(raw);
+      if (key !== undefined && b259Key(key)) return key;
+    }
+    const last = lastB259KeyBy[i]!;
+    return last >= 0 && memberDot[last]! >= from ? memberName[last] : undefined;
+  }
+
   for (const [name, sites] of assignedAt) {
     for (const k of sites) {
-      const key = lastClassWordMember(k, expressionEnd(k));
-      if (key !== undefined) aliasKeys.set(name, key);
+      const end = expressionEnd(k);
+      const key = lastClassWordMember(k, end);
+      if (key !== undefined) {
+        aliasKeys.set(name, key);
+        if (staticBelow(k, end)) aliasBelow.add(name);
+      }
+      const b259 = lastB259Member(k, end);
+      if (b259 !== undefined) b259AliasKeys.set(name, b259);
     }
   }
   // A key destructured from a value that spells a namespace counts at once, once per binding.
-  // Otherwise a capitalised class-word key binds a name counted where it is used as a class: of
-  // the patterns read in order, the last binding of a name decides, so they are read back from
-  // the last, a nested pattern once.
+  // Otherwise a class-word key, in any case, binds a name counted on its uses (FIX-110): of the
+  // patterns read in order, the last binding of a name decides, so they are read back from the
+  // last, a nested pattern once. One whose value is a nested pattern takes the member where the
+  // scan does not follow it, and counts at once.
   const fromNamespace = patterns.map(({ source, doubtful }) => doubtful === true || (source !== undefined && spellsNamespace(source[0], source[1])));
   const destructuredPatterns = new Set<PatternNode>();
   const destructuredKey = (binding: PatternBinding): void => {
-    if (binding.key) classWordHit(binding.offset, `${binding.key} (destructured)`, binding.key, true);
+    if (binding.key) classWordHit(binding.offset, `${binding.key} (destructured)`, binding.key);
   };
   patterns.forEach(({ node }, i) => {
     if (fromNamespace[i]) eachBinding(node, destructuredPatterns, destructuredKey);
@@ -1787,13 +2385,34 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
   for (const node of doubtfulPatterns) eachBinding(node, destructuredPatterns, destructuredKey);
   const aliasPatterns = new Set<PatternNode>();
   const decided = new Set<string>();
+  // B-259's reading beside it: a capitalised class-word key binds a name counted where it is used as a class.
+  const b259Patterns = new Set<PatternNode>();
+  const b259Decided = new Set<string>();
+  for (let i = patterns.length - 1; i >= 0; i--) {
+    if (fromNamespace[i]) continue;
+    eachBinding(
+      patterns[i]!.node,
+      b259Patterns,
+      (binding) => {
+        if (!binding.key || !binding.name || b259Decided.has(binding.name) || !b259Key(binding.key)) return;
+        b259Decided.add(binding.name);
+        b259AliasKeys.set(binding.name, binding.key);
+      },
+      { reversed: true, plain: true },
+    );
+  }
   for (let i = patterns.length - 1; i >= 0; i--) {
     if (fromNamespace[i]) continue;
     eachBinding(
       patterns[i]!.node,
       aliasPatterns,
       (binding) => {
-        if (!binding.key || !binding.name || decided.has(binding.name) || !/^[A-Z]/.test(binding.key) || !neverClassReference(undefined, binding.key)) return;
+        if (!binding.key || !classWordKey(binding.key)) return;
+        if (!binding.name) {
+          classWordHit(binding.offset, `${binding.key} (destructured)`, binding.key);
+          return;
+        }
+        if (decided.has(binding.name)) return;
         decided.add(binding.name);
         aliasKeys.set(binding.name, binding.key);
       },
@@ -1815,7 +2434,8 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     return root;
   };
   const withWord = (at: number, raw: string, name: string): void => {
-    if (/^[a-z_$]/.test(raw) && m[skip(at + raw.length)] !== ":") classWordHit(at, `${name} (inside with)`, name, true);
+    // A capitalised one too, written there as well (FIX-110), as the walk counts it.
+    if (m[skip(at + raw.length)] !== ":") classWordHit(at, `${name} (inside with)`, name);
   };
   for (const match of m.matchAll(WITH_HEAD)) {
     const paren = match.index + match[0].length - 1;
@@ -1945,12 +2565,42 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     return false;
   };
 
+  /**
+   * Whether the word between `start` and `end` is a name a pattern or a parameter list binds, not a
+   * use of it (FIX-110): bound there, and standing where a name does (after `(`, `,`, `{`, `[`, `:`
+   * or `...`, before `,`, `)`, `]`, `}` or a default's `=`). A default value's words are uses, and
+   * so is anything past the brackets the scan reads.
+   */
+  const bindingName = (start: number, end: number): boolean => {
+    const enclosing = around(start);
+    if (enclosing.length === 0 || enclosing.length > MAX_BRACKETS || !isBound(start, end)) return false;
+    // Out from the name to the bracket that binds it, each level's element holds no `=` before it:
+    // past one, the name is a default value's word.
+    let from = start;
+    for (const open of enclosing) {
+      for (let k = back(from - 1); k > open; k = back(k - 1)) {
+        const c = m[k]!;
+        if (c === ",") break;
+        if (c === ")" || c === "]" || c === "}") {
+          const inner = brackets.get(k);
+          if (inner === undefined || inner <= open) return false;
+          k = inner;
+          continue;
+        }
+        if (c === "=" && !"=!<>".includes(m[k - 1] ?? " ") && m[k + 1] !== "=" && m[k + 1] !== ">") return false;
+      }
+      if (m[open] === "(" ? bindsNames(open) !== undefined : isPattern(brackets.get(open) ?? -1)) break;
+      from = open;
+    }
+    const before = back(start - 1);
+    const after = skip(end);
+    const opens = "(,{[:".includes(m[before] ?? " ") || (m[before] === "." && m.slice(before - 2, before + 1) === "...");
+    const closes = ",)]}".includes(m[after] ?? " ") || (m[after] === "=" && m[after + 1] !== "=" && m[after + 1] !== ">");
+    return opens && closes;
+  };
+
   /** Whether the script writes a member of what may be the global object under a name the scan cannot read (`this[k] = v`): any variable may be it. */
   let unnamedWrite = false;
-  /** `this` or `global` used otherwise than for a member of it: any value may then be the global object. */
-  const passesGlobal =
-    /(?<![\w$.])(?:this|global|globalThis)(?:\s*\??\.\s*global(?:This)?)*(?![\w$])(?!\s*(?:\??\.|\[))/.test(m) ||
-    strings.some((s) => /^global(?:This)?$/.test(s.value) && m[back(s.start - 1)] === "[");
   /** Member names the script writes. */
   const rewrittenMembers = new Set<string>();
   /** Names some occurrence of which may bind or write them otherwise than by the assignments `assignedAt` lists. */
@@ -2442,19 +3092,29 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       const receiver = spelled ?? newBefore(dot);
       // The update set's calls (B-259): a member by its name, called or not.
       callReference(start, name, receiver);
-      // A capitalised class-word member of a value the scan cannot spell (`f().X`, `a[0].X`), used as a class (review round 3).
-      // A namespace the operand spells (`(c ? SNC : o).X`) counts on any use.
-      if (spelled === undefined && (m[back(dot - 1)] === ")" || m[back(dot - 1)] === "]")) {
+      // A class-word member of a value the scan cannot spell (`f().X`, `a[0].X`, `` tag`…`.X ``), in
+      // any case, on any use but data (FIX-110); of parsed data (`JSON.parse(t).X`) only where it is
+      // used as a class. A namespace the operand spells (`(c ? SNC : o).X`) counts on any use.
+      const last = back(dot - 1);
+      if (spelled === undefined && (m[last] === ")" || m[last] === "]" || taggedTemplateEndingAt(last) !== undefined)) {
         const { head, capped } = operandStart(dot);
         const chain = chainFrom(start, name, start + raw.length);
         // An operand longer than the look back may be a namespace's member (review round 7).
         const namespace = capped || spellsNamespace(head, dot);
+        const parsed = !namespace && parsedOperand(head, dot);
         for (let index = 0; index < chain.names.length; index++) {
-          if (!namespace && !chainClassUse(chain.names, chain.ends, index, head)) continue;
-          if (classWordHit(start, `….${chain.names.slice(0, index + 1).join(".")}`, chain.names[index]!, namespace)) break;
+          const key = chain.names[index]!;
+          if (!neverClassWordHit(key)) continue;
+          const upper = /^[A-Z]/.test(key);
+          // B-259: a capitalised one used as a class; FIX-110 adds any case on any use but data.
+          const counts =
+            namespace ||
+            (upper && chainClassUse(chain.names, chain.ends, index, head)) ||
+            classWordCounts(chainUse(chain.names, chain.ends, index, head, chain.capped), upper, parsed);
+          if (counts && classWordHit(start, `….${chain.names.slice(0, index + 1).join(".")}`, key)) break;
         }
         const past = chain.capped ? classWordPastCap({ names: ["", ...chain.names], ends: [start, ...chain.ends] }) : undefined;
-        if (past) pastCapHit(start, `…${past.what}`, past.key, past.namespace);
+        if (past) pastCapHit(start, `…${past.what}`, past.key);
       }
       if (!call) {
         if (name === "setProperty") writes.push({ offset: start, what: name });
@@ -2515,33 +3175,69 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     // round 8).
     const local = declared.has(name) || namespaceLocals.has(name);
     if (!local && m[skip(ends[names.length - 1]!)] !== ":") {
-      // The global itself: created by `new`, called or a member read from; a member of another
-      // global than a namespace: used as a class (review round 3). `this` outside a function is
-      // the global object.
+      // The global itself, or a member of the global object (`this` outside a function): on any use
+      // when its name starts with a capital, and in lower case on any use but data (FIX-110); a
+      // member of a namespace on any use; a member of another global, `this` inside a function
+      // included, in any case on any use but data, of the run's parameters only where it is used
+      // as a class (review round 3; FIX-110).
+      const objectGlobal = name === "this" && !insideFunction(start);
+      const owner = (len: number): string => (objectGlobal ? ["global", ...names.slice(1, len - 1)] : names.slice(0, len - 1)).join(".");
+      const params = name === "A4S" && names[1] === "params" && trustOfScan().params;
+      // B-259: the global itself where it is created by `new`, called or a member read from.
       const headUse = names.length > 1 || m[skip(start + raw.length)] === "(" || newAt(start);
-      const owner = (len: number): string =>
-        (name === "this" && !insideFunction(start) ? ["global", ...names.slice(1, len - 1)] : names.slice(0, len - 1)).join(".");
       for (let len = 1; len <= names.length; len++) {
-        const classUse = len === 1 ? headUse : chainClassUse(names, ends, len - 1, start);
-        const found = neverClassReference(len === 1 ? undefined : owner(len), names[len - 1]!, classUse);
+        const key = names[len - 1]!;
+        if (!neverClassWordHit(key)) continue;
+        const own = len === 1 ? undefined : owner(len);
+        let found = neverClassReference(own, key, len === 1 ? headUse : chainClassUse(names, ends, len - 1, start));
+        if (!found) {
+          const use = chainUse(names, ends, len - 1, start, capped);
+          // A member of the global object read from, as the walk counts it (B-259): of `global`,
+          // `globalThis`, and `this` inside a function too, where the scan cannot tell whether it is
+          // the global object (review round 2).
+          const readFrom = (own === "global" || own === "globalThis" || own === "this") && len < names.length;
+          const classUse =
+            own === undefined || own === "global" || isNamespaceName(own)
+              ? use !== "data" || readFrom
+              : classWordCounts(use, /^[A-Z]/.test(key), params && len > 2) || readFrom;
+          found = neverClassReference(own, key, classUse, true);
+        }
         if (!found) continue;
         hit(start, found.hit.row.rule, found.name, neverClassEffect(found.name, found.hit));
         break;
       }
     } else if (local) {
       // A local (review round 3): a member of one that spells a namespace counts on any use; a
-      // capitalised member of another, or a local holding a class-word member, where used as a class.
+      // member of another, in any case, and a local holding a class-word member, on any use but
+      // data (FIX-110). Such a local handed to another counts there: the scan does not follow it.
       const namespace = namespaceLocals.has(name);
       let found = false;
       for (let len = 2; len <= names.length && !found; len++) {
-        if (namespace || chainClassUse(names, ends, len - 1, start)) found = classWordHit(start, names.slice(0, len).join("."), names[len - 1]!, namespace);
+        const key = names[len - 1]!;
+        if (!neverClassWordHit(key)) continue;
+        const upper = /^[A-Z]/.test(key);
+        // B-259: a capitalised one used as a class; FIX-110 adds any case on any use but data.
+        if (
+          namespace ||
+          (upper && chainClassUse(names, ends, len - 1, start)) ||
+          classWordCounts(chainUse(names, ends, len - 1, start, capped), upper, holdsNoClassLocal(name))
+        ) {
+          found = classWordHit(start, names.slice(0, len).join("."), key);
+        }
       }
+      // B-259: a local holding a capitalised class-word member, used as a class.
+      const b259Key = b259AliasKeys.get(name);
+      if (!found && b259Key !== undefined && chainClassUse(names, ends, 0, start)) found = classWordHit(start, `${name} (${b259Key})`, b259Key);
+      // FIX-110: one in any case, on any use but data; the name a pattern or a parameter list binds is no use.
       const key = aliasKeys.get(name);
-      if (!found && key !== undefined && chainClassUse(names, ends, 0, start)) classWordHit(start, `${name} (${key})`, key, false);
+      if (!found && key !== undefined && !bindingName(start, start + raw.length)) {
+        const use = chainUse(names, ends, 0, start, capped, aliasBelow.has(name));
+        if (classWordCounts(use === "alias" ? "plain" : use, /^[A-Z]/.test(key), false)) classWordHit(start, `${name} (${key})`, key);
+      }
     }
     // A chain longer than the scan reads: a member past its reach counts as a namespace's (review round 6).
     const past = capped ? classWordPastCap({ names, ends }) : undefined;
-    if (past) pastCapHit(start, past.what, past.key, past.namespace);
+    if (past) pastCapHit(start, past.what, past.key);
     // `Reflect.get(gs, name)`: a method of the object, under any name.
     const reflect = names[0] === "global" ? 1 : 0;
     if (names[reflect] === "Reflect" && names[reflect + 1] === "get") {
@@ -2603,16 +3299,20 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     callReference(s.start, s.value, receiver);
     // A class word by a literal key (review round 3): any member of a namespace or of a local that
     // spells one (`SNC['UpdateSetMover']`), or of an operand the scan cannot spell that spells one
-    // or is longer than its look back (`x_kg_app['k']['UpdateSetMover']`, review round 7); a
-    // capitalised one of another value, used as a class.
+    // or is longer than its look back (`x_kg_app['k']['UpdateSetMover']`, review round 7); one of
+    // another value, in any case, on any use but data (FIX-110).
     const root = receiver?.split(".")[0];
     const operand = spelled === undefined ? operandStart(open) : undefined;
     if (
       (root !== undefined && (isNamespaceName(stripGlobal(receiver!)) || namespaceLocals.has(root) || (!declared.has(root) && isNamespaceName(receiver!)))) ||
       (operand !== undefined && (operand.capped || spellsNamespace(operand.head, open)))
     )
-      classWordHit(s.start, `${receiver ?? "…"}['${s.value}']`, s.value, true);
-    else if (keyClassUse(open, close)) classWordHit(s.start, `…['${s.value}']`, s.value, false);
+      classWordHit(s.start, `${receiver ?? "…"}['${s.value}']`, s.value);
+    else if (
+      neverClassWordHit(s.value) &&
+      ((/^[A-Z]/.test(s.value) && keyClassUse(open, close)) || classWordCounts(keyUse(open, close), /^[A-Z]/.test(s.value), false))
+    )
+      classWordHit(s.start, `…['${s.value}']`, s.value);
     if (call) methodCall(s.start, s.value, receiver, call.paren, open);
   }
   // A call whose method the scan cannot name (`gr[m]()`, `gr['delete' + 'Multiple']()`): any write, every op.
@@ -3109,8 +3809,13 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
         const what = `${receiver ?? "…"}['${name}']`;
         if (NEVER_DML_METHODS.has(name)) writes.push({ offset: keyAt, what: name, ops: neverMethodOps(name) });
         callReference(keyAt, name, receiver);
-        if (namespace) classWordHit(keyAt, what, name, true);
-        else if (classUseFrom(start, end)) classWordHit(keyAt, `…['${name}']`, name, false);
+        // Another value's, as by a literal key: B-259's class use, and in any case on any use but data (FIX-110).
+        if (namespace) classWordHit(keyAt, what, name);
+        else if (
+          neverClassWordHit(name) &&
+          ((/^[A-Z]/.test(name) && classUseFrom(start, end)) || classWordCounts(useAfter(start, end), /^[A-Z]/.test(name), false))
+        )
+          classWordHit(keyAt, `…['${name}']`, name);
         if (call) {
           methodCall(keyAt, name, receiver, call.paren, skip(to));
           if (name === "set" && stripGlobal(receiver ?? "") === "GlideProperties") propertyWrite(keyAt, "GlideProperties.set()", call.paren);

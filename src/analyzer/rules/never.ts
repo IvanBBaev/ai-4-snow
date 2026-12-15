@@ -851,6 +851,168 @@ export const BUILTIN_METHODS: ReadonlySet<string> = new Set(
 export const CLASS_ARGUMENT_CALLEES: ReadonlySet<string> = new Set(["Reflect.construct", "Reflect.apply", "Object.extendsObject"]);
 
 /**
+ * ECMAScript's own methods that read a class-word member as data when called directly on it
+ * (FIX-110): not `call`, `apply` and `bind`, which run it, and not `exec` and `test`, which a class
+ * may hold as static factories, nor a Glide method, which only a member typed as a record has.
+ */
+export const DATA_METHODS: ReadonlySet<string> = new Set(
+  frameRow("ecmascript-values").methods.filter((method) => !["call", "apply", "bind", "exec", "test", "valueOf"].includes(method)),
+);
+
+/**
+ * The ECMAScript methods whose value is a primitive, a list of strings or nothing: no class comes
+ * out of them (FIX-110). What the others give (`find`, `slice`, `map`) goes on as the member did.
+ */
+export const PRIMITIVE_METHODS: ReadonlySet<string> = new Set(
+  [...DATA_METHODS].filter(
+    (method) =>
+      /^(?:to[A-Z]|get[A-Z]|set[A-Z])/.test(method) ||
+      [
+        "hasOwnProperty",
+        "isPrototypeOf",
+        "propertyIsEnumerable",
+        "every",
+        "some",
+        "findIndex",
+        "findLastIndex",
+        "forEach",
+        "includes",
+        "indexOf",
+        "lastIndexOf",
+        "join",
+        "push",
+        "unshift",
+        "charAt",
+        "charCodeAt",
+        "codePointAt",
+        "endsWith",
+        "startsWith",
+        "localeCompare",
+        "normalize",
+        "padEnd",
+        "padStart",
+        "repeat",
+        "replace",
+        "replaceAll",
+        "search",
+        "split",
+        "substr",
+        "substring",
+        "trim",
+        "trimEnd",
+        "trimStart",
+      ].includes(method),
+  ),
+);
+
+/**
+ * The global functions a class-word member may be handed to as data (FIX-110): `gs`'s logging and
+ * message methods, which write it as text, and the ECMAScript functions that turn it into a
+ * primitive.
+ */
+export const DATA_FUNCTIONS: ReadonlySet<string> = new Set([
+  "String",
+  "Number",
+  "Boolean",
+  "parseInt",
+  "parseFloat",
+  "isNaN",
+  "isFinite",
+  "encodeURI",
+  "encodeURIComponent",
+  "decodeURI",
+  "decodeURIComponent",
+  "escape",
+  "unescape",
+  "JSON.stringify",
+  "gs.info",
+  "gs.log",
+  "gs.print",
+  "gs.debug",
+  "gs.warn",
+  "gs.error",
+  "gs.addInfoMessage",
+  "gs.addErrorMessage",
+  "gs.getMessage",
+]);
+
+/**
+ * The globals the functions of {@link DATA_FUNCTIONS} hang on, and the run's parameters' (`A4S`): a
+ * script that writes a member of one of these names (`this.gs = f`, `global.String = f`) may have
+ * replaced it (FIX-110).
+ */
+export const DATA_ROOT_NAMES: ReadonlySet<string> = new Set([...[...DATA_FUNCTIONS].map((name) => name.split(".")[0]!), "A4S"]);
+
+/** The globals whose members are data functions (`gs.info`, `JSON.stringify`) or give data (`JSON.parse`): a write of any member of one may replace it (FIX-110). */
+export const DATA_OWNERS: ReadonlySet<string> = new Set(["gs", "JSON"]);
+
+/**
+ * The classes whose objects the analyzer types as records, elements, queries, the user or the
+ * session: a script that writes one of these names may have replaced it (review round 2).
+ */
+export const RECORD_CLASS_NAMES: ReadonlySet<string> = new Set([
+  "GlideRecord",
+  "GlideRecordSecure",
+  "GlideAggregate",
+  "GlideQuery",
+  "GlideElement",
+  "GlideUser",
+  "GlideSession",
+]);
+
+/** The calls that write a member by a name they take, or a getter: after one, a data function or root may be another. */
+const REFLECTIVE_WRITERS: ReadonlySet<string> = new Set([
+  "Object.defineProperty",
+  "Object.defineProperties",
+  "Object.assign",
+  "Object.setPrototypeOf",
+  "Reflect.set",
+  "Reflect.defineProperty",
+  "Reflect.setPrototypeOf",
+]);
+
+/** The logical assignments: the target keeps the value it is given, and the walk does not follow it there. */
+const LOGICAL_ASSIGNMENTS: ReadonlySet<string> = new Set(["||=", "&&=", "??="]);
+
+/**
+ * How a class-word member's value is used, as the walk climbs from it (FIX-110):
+ * - `data`: it goes only to a comparison, a string, a log call, a test, an ECMAScript method
+ *   called directly on it whose value is a primitive or goes nowhere else, or nowhere;
+ * - `alias`: it goes, through `?:`, `||`, `&&`, `??`, a comma or an assignment, to a local whose
+ *   own uses decide;
+ * - `call`: it is called or a tag's function (a method of the value, for a lower-case name);
+ * - `construct`: it is built (`new`, `Reflect.construct`, `Reflect.apply`, `Object.extendsObject`),
+ *   its `prototype` read, or the class of `instanceof`;
+ * - `through`: a call goes through it (a static method, or a call on what an ECMAScript method of
+ *   it gives);
+ * - `plain`: it goes anywhere else, so code the analyzer does not follow may build it: handed to a
+ *   call, held in an array, an object or a member, returned from a function, thrown, spread.
+ */
+export type ClassWordUse = "data" | "alias" | "call" | "construct" | "through" | "plain";
+
+/**
+ * Whether a class-word member counts as class use (FIX-110): on any use but data, except that a
+ * lower-case one called directly is a method of its value (`tx.commit()`), and that a member of a
+ * value that holds no class (`exempt`: a record typed by the analyzer, parsed data, the script's
+ * own member) counts only where it is used as a class.
+ */
+export function classWordCounts(use: ClassWordUse, upper: boolean, exempt: boolean): boolean {
+  switch (use) {
+    case "data":
+    case "alias":
+      return false;
+    case "call":
+      return upper;
+    case "construct":
+      return true;
+    case "through":
+      return upper || !exempt;
+    case "plain":
+      return !exempt;
+  }
+}
+
+/**
  * The class matcher a reference meets (B-259; review round 3): `key` is a global the script does
  * not bind (`owner` undefined), a member of the global object (`global`, `globalThis`), or a member
  * of the global `owner`. Any member of a namespace counts on any use. A global the script does not
@@ -858,16 +1020,24 @@ export const CLASS_ARGUMENT_CALLEES: ReadonlySet<string> = new Set(["Reflect.con
  * created, called or read from (`classUse`), not as a value (`updateSetId`). A member of any other
  * global (`gs`, `JSUtil`, `A4S.params`, one the analyzer does not know) counts only when its name
  * starts with a capital and it is used as a class (`classUse`: built, called, its prototype read, or
- * the callee chain of a call passing through it). The reference counts when `key` holds a class
- * word and no catalogue names it.
+ * the callee chain of a call passing through it). With `anyCase` (FIX-110, which adds to B-259's
+ * counting), such a member counts in any letter case where `classUse` says, as
+ * {@link classWordCounts} decides it, but a member of an ECMAScript built-in. The reference counts
+ * when `key` holds a class word and no catalogue names it.
  */
-export function neverClassReference(owner: string | undefined, key: string, classUse = true): { name: string; hit: NeverHit<NeverClassMatcher> } | undefined {
+export function neverClassReference(
+  owner: string | undefined,
+  key: string,
+  classUse = true,
+  anyCase = false,
+): { name: string; hit: NeverHit<NeverClassMatcher> } | undefined {
   let name: string;
   if (owner === undefined || owner === "global" || owner === "globalThis") {
     if (!classUse && !/^[A-Z]/.test(key)) return undefined;
     name = key;
   } else {
-    if (!isNamespaceName(owner) && (serverGlobal(owner.split(".")[0]!)?.id === "ecmascript" || !/^[A-Z]/.test(key) || !classUse)) return undefined;
+    if (!isNamespaceName(owner) && (serverGlobal(owner.split(".")[0]!)?.id === "ecmascript" || (!anyCase && !/^[A-Z]/.test(key)) || !classUse))
+      return undefined;
     name = `${owner}.${key}`;
   }
   const hit = neverClassWordHit(key);
@@ -2630,8 +2800,6 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
     if (!key) byText.set(text, (key = {}));
     return key;
   };
-  /** The class-word member each variable may hold, `null` for none (review round 6). */
-  const classKeyMemo = new Map<Binding, string | null>();
   /** One key per function of the script, for a namespace question's steps: apart from the function as a value. */
   const functionKeys = new WeakMap<AnyNode, object>();
   const functionKey = (fn: AnyNode): object => {
@@ -2689,7 +2857,8 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
     | { kind: "variable"; binding: Binding }
     | { kind: "function"; fn: AnyNode }
     | { kind: "held"; binding: Binding; key: string }
-    | { kind: "path"; node: AnyNode; keys: ReadonlyArray<string | undefined>; level: number };
+    | { kind: "path"; node: AnyNode; keys: ReadonlyArray<string | undefined>; level: number }
+    | { kind: "elements"; binding: Binding };
 
   /**
    * True when a value may be a namespace or the global object by what the source shows (review
@@ -2726,6 +2895,8 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
         return functionKey(step.fn);
       case "held":
         return bindingKey(step.binding, `held ${step.key}`);
+      case "elements":
+        return bindingKey(step.binding, "elements");
       case "path": {
         const node = unwrap(step.node);
         const binding = node.type === "Identifier" ? ctx.scopes.resolve(node) : undefined;
@@ -2785,6 +2956,14 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
         }
         return next;
       }
+      case "elements":
+        // The elements of the array literals written to a variable (FIX-110): `var a = [SNC]; a[0]`.
+        return values(
+          step.binding.definitions.flatMap((d) => {
+            const value = d.value ? unwrap(d.value) : undefined;
+            return value?.type === "ArrayExpression" ? value.elements.map((e) => (e?.type === "SpreadElement" ? e.argument : e)) : [];
+          }),
+        );
       case "held":
         // The values the object literals written to a variable hold at the key.
         return values(
@@ -2827,16 +3006,25 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
         if (global !== undefined) return (object ? isNamespaceObjectName(global) : isNamespaceName(global)) ? yes : [];
         const key = memberName(node, ctx);
         const owner = unwrap(node.object);
-        if (key === undefined) return values([owner]);
+        // An element of an array literal, or of the ones a variable is written with (FIX-110).
+        const element = key === undefined || /^\d+$/.test(key);
+        const binding = owner.type === "Identifier" ? ctx.scopes.resolve(owner) : undefined;
+        const elements: NamespaceStep[] = !element
+          ? []
+          : owner.type === "ArrayExpression"
+            ? values(owner.elements.map((e) => (e?.type === "SpreadElement" ? e.argument : e)))
+            : binding
+              ? [{ kind: "elements", binding }]
+              : [];
+        if (key === undefined) return [...values([owner]), ...elements];
         // A member of a namespace may be one; for a namespace object, only by a name that may name one.
         const member = !object || mayNameNamespaceObject(key) ? values([owner]) : [];
         // An object literal's member that holds one: a variable's once for all its reads.
-        const binding = owner.type === "Identifier" ? ctx.scopes.resolve(owner) : undefined;
-        if (binding) return [...member, { kind: "held", binding, key }];
+        if (binding) return [...member, ...elements, { kind: "held", binding, key }];
         const held = objectLiterals(owner, ctx).flatMap((literal) =>
           (literal as AnyNode & { properties: AnyNode[] }).properties.flatMap((p) => (p.type === "Property" && propertyKey(p, ctx) === key ? [p.value] : [])),
         );
-        return [...member, ...values(held)];
+        return [...member, ...elements, ...values(held)];
       }
       case "ConditionalExpression":
         return values([node.consequent, node.alternate]);
@@ -2927,47 +3115,535 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
     return undefined;
   };
 
-  /** A global's reference created by `new`, called, a tag's function, or a member read from it: used as a class or a function. */
-  const createdCalledOrRead = (node: AnyNode, ctx: WalkContext): boolean => {
-    const parent = ctx.parent;
-    return (
-      ((parent?.type === "NewExpression" || parent?.type === "CallExpression") && parent.callee === node) ||
-      (parent?.type === "MemberExpression" && parent.object === node) ||
-      (parent?.type === "TaggedTemplateExpression" && parent.tag === node)
-    );
+  /**
+   * What the script may do to the functions and roots a class-word member may go to as data
+   * (FIX-110), read once. A data function may be another where the script writes a member named
+   * like a global it hangs on (`this.gs = f`), writes any member of `gs` or `JSON` (`gs.info = f`),
+   * or one by a name the analyzer cannot read of them or of what may be the global object
+   * (`this[k] = f`), hands `gs` or `JSON` on (an alias, an argument), runs a reflective writer
+   * (`Object.defineProperty`, `Object.assign`, `__defineGetter__`) or uses `with`: then no member
+   * goes to one as data, and `JSON.parse` gives no data the analyzer trusts. What may be the global
+   * object is `this`, `global` or what the namespace question says may be one (a local that holds
+   * `this`). `A4S.params` holds the run's parameters where the script reads it only as
+   * `A4S.params.x` and writes nothing below it.
+   */
+  let dataTrust: { calls: boolean; json: boolean; params: boolean; records: boolean } | undefined;
+  const trustOf = (ctx: WalkContext): { calls: boolean; json: boolean; params: boolean; records: boolean } => {
+    if (dataTrust) return dataTrust;
+    let replaced = false;
+    let paramsEscape = false;
+    let recordClassWritten = false;
+    const global = (node: AnyNode): string | undefined => {
+      const at = unwrap(node);
+      const name = globalName(at, ctx.scopes) ?? aliasedGlobalName(at, ctx.scopes);
+      return name === undefined ? undefined : stripGlobal(name);
+    };
+    /** The root identifier of a member chain, if it has one. */
+    const rootOf = (node: AnyNode): AnyNode => {
+      let at = unwrap(node);
+      while (at.type === "MemberExpression") at = unwrap(at.object);
+      return at;
+    };
+    const isA4S = (node: AnyNode): boolean => node.type === "Identifier" && node.name === "A4S" && !ctx.scopes.resolve(node);
+    const target = (node: AnyNode | null | undefined): void => {
+      if (!node) return;
+      const at = unwrap(node);
+      // A record class's name written, on the global object or as a global (review round 2).
+      if (at.type === "Identifier" && RECORD_CLASS_NAMES.has(at.name)) recordClassWritten = true;
+      if (at.type !== "MemberExpression") return;
+      const name = memberName(at, ctx);
+      if (name !== undefined && RECORD_CLASS_NAMES.has(name)) recordClassWritten = true;
+      const owner = global(at.object);
+      const object = unwrap(at.object);
+      if (name !== undefined && DATA_ROOT_NAMES.has(name)) replaced = true;
+      if (owner !== undefined && DATA_OWNERS.has(owner)) replaced = true;
+      // A name the analyzer cannot read, on what may be the global object: any value it cannot type (review round 2).
+      if (
+        name === undefined &&
+        (object.type === "ThisExpression" ||
+          owner === "global" ||
+          owner === "globalThis" ||
+          namespaceLike(object, ctx) ||
+          ctx.values.valueOf(object).some(isUntyped))
+      )
+        replaced = true;
+      if (isA4S(rootOf(at))) paramsEscape = true;
+    };
+    const stack: Array<{ node: AnyNode; parent: AnyNode | undefined; key: string }> = [{ node: ctx.program, parent: undefined, key: "" }];
+    while (stack.length > 0) {
+      const { node, parent, key } = stack.pop()!;
+      switch (node.type) {
+        case "AssignmentExpression":
+          target(node.left);
+          break;
+        case "UpdateExpression":
+          target(node.argument);
+          break;
+        case "UnaryExpression":
+          if (node.operator === "delete") target(node.argument);
+          break;
+        case "ForInStatement":
+        case "ForOfStatement":
+          target(node.left);
+          break;
+        case "Property":
+          if (parent?.type === "ObjectPattern") target(node.value);
+          break;
+        case "ArrayPattern":
+          for (const element of node.elements) target(element);
+          break;
+        case "AssignmentPattern":
+          target(node.left);
+          break;
+        case "RestElement":
+          target(node.argument);
+          break;
+        case "WithStatement":
+          replaced = true;
+          break;
+        case "CallExpression": {
+          const callee = unwrap(node.callee);
+          const name = globalName(callee, ctx.scopes);
+          if (name !== undefined && REFLECTIVE_WRITERS.has(stripGlobal(name))) replaced = true;
+          const method = callee.type === "MemberExpression" ? memberName(callee, ctx) : undefined;
+          if (method === "__defineGetter__" || method === "__defineSetter__") replaced = true;
+          break;
+        }
+        case "Identifier":
+          if (parent && isVariableName(parent, key) && !ctx.scopes.resolve(node)) {
+            const read = parent.type === "MemberExpression" && parent.object === node && memberName(parent, ctx) !== undefined;
+            // `gs` and `JSON` handed on may get a member written where the analyzer does not see it.
+            if (DATA_OWNERS.has(node.name) && !read) replaced = true;
+            // `A4S` and `A4S.params` read only as the object of a member read.
+            if (isA4S(node) && !read) paramsEscape = true;
+          }
+          break;
+        case "MemberExpression":
+          if (isA4S(unwrap(node.object)) && memberName(node, ctx) === "params" && (parent?.type !== "MemberExpression" || parent.object !== node)) {
+            paramsEscape = true;
+          }
+          break;
+      }
+      for (const child of childrenOf(node)) stack.push({ node: child.node, parent: node, key: child.key });
+    }
+    return (dataTrust = { calls: !replaced, json: !replaced, params: !paramsEscape, records: !replaced && !recordClassWritten });
   };
 
   /**
-   * True when the node at the walk's position, an identifier or a member, is used as a class
-   * (review round 3): built (`new`), called or a tag's function, the first argument of
-   * `Reflect.construct`, `Reflect.apply` or `Object.extendsObject`, its `prototype` read, or the
-   * callee chain of a call or `new` passing through it (`v.X.run()`, `v.X.a.b()`), except an
-   * ECMAScript method called directly on it, which reads it as data (`v.Commits.forEach(…)`).
+   * The name of a call that turns a class-word member handed to it into text or a primitive: one of
+   * {@link DATA_FUNCTIONS}, unless the script may replace it (FIX-110).
    */
-  const classUseAt = (node: AnyNode, ctx: WalkContext): boolean => {
-    const ancestors = ctx.ancestors;
-    let i = ancestors.length - 1;
-    const parent = ancestors[i];
-    if (!parent) return false;
-    if ((parent.type === "NewExpression" || parent.type === "CallExpression") && parent.callee === node) return true;
-    if (parent.type === "TaggedTemplateExpression" && parent.tag === node) return true;
-    if (parent.type === "CallExpression" && parent.arguments[0] === node) {
-      const callee = globalName(unwrap(parent.callee), ctx.scopes);
-      if (callee !== undefined && CLASS_ARGUMENT_CALLEES.has(stripGlobal(callee))) return true;
+  const dataCall = (call: CallExpression, ctx: WalkContext): string | undefined => {
+    const name = globalName(unwrap(call.callee), ctx.scopes);
+    const bare = name === undefined ? undefined : stripGlobal(name);
+    return bare !== undefined && DATA_FUNCTIONS.has(bare) && trustOf(ctx).calls ? bare : undefined;
+  };
+
+  /** `JSON.stringify`'s second argument that calls nothing and is handed nothing: none, `null`, or a list of literal names (FIX-110). */
+  const namesOnly = (replacer: AnyNode | undefined): boolean => {
+    if (!replacer) return true;
+    const node = unwrap(replacer);
+    if (node.type === "Literal") return node.value === null;
+    return node.type === "ArrayExpression" && node.elements.every((element) => element?.type === "Literal");
+  };
+
+  /**
+   * True unless a write of `local` at the climb's ancestor `i` stands inside `with`, where the name
+   * may be the object's member: there only `let` or `const` declared inside the body binds it (FIX-110).
+   */
+  const boundInsideWith = (local: Binding, ancestors: readonly AnyNode[], i: number): boolean => {
+    if (withObjects.length === 0) return true;
+    for (let j = i - 1; j >= 0; j--) {
+      const statement = ancestors[j]!;
+      if (statement.type !== "WithStatement" || ancestors[j + 1] !== statement.body) continue;
+      const body = statement.body;
+      return (local.kind === "let" || local.kind === "const") && local.declarations.every((id) => id.start >= body.start && id.end <= body.end);
     }
-    if (parent.type !== "MemberExpression" || parent.object !== node) return false;
-    const first = memberName(parent, ctx);
-    if (first === "prototype") return true;
-    let top: AnyNode = parent;
-    i--;
-    while (i >= 0 && ancestors[i]!.type === "MemberExpression" && (ancestors[i] as MemberExpression).object === top) top = ancestors[i--]!;
-    const outer = ancestors[i];
-    const called =
-      outer !== undefined &&
-      (((outer.type === "NewExpression" || outer.type === "CallExpression") && outer.callee === top) ||
-        (outer.type === "TaggedTemplateExpression" && outer.tag === top));
-    if (!called) return false;
-    return !(top === parent && outer.type === "CallExpression" && first !== undefined && BUILTIN_METHODS.has(first));
+    return true;
+  };
+
+  /**
+   * True when the value of a Glide record, element or query (`gr.u_commit.getDisplayValue()`): its
+   * Glide methods read it (FIX-110). Not a tag's value, whose type the never list does not rely on
+   * (FIX-108).
+   */
+  const glideTyped = (expr: AnyNode, ctx: WalkContext): boolean => {
+    const values = ctx.values.valueOf(expr);
+    return values.length > 0 && values.every((v) => (v.kind === "GR" || v.kind === "GQ" || v.kind === "Element") && !mayBeOther(v));
+  };
+
+  /**
+   * How the value of the node at the walk's position, a class-word member or a local that may hold
+   * one, is used (FIX-110): see {@link ClassWordUse}. The walk climbs from it through what passes a
+   * value on (`?:`, `||`, `&&`, `??`, a comma, an assignment to a local, a member read below it,
+   * an ECMAScript method's value) to the first place that decides. An array or object literal that
+   * holds it is data only where the literal goes to a string, a log call or the script's own
+   * result (the wrapper writes it as JSON); anywhere else its members may be read under any name.
+   */
+  const useOf = (node: AnyNode, ctx: WalkContext): ClassWordUse => {
+    const known = useMemo.get(node);
+    if (known !== undefined) return known;
+    const passed: AnyNode[] = [node];
+    const use = climbUse(node, ctx, passed);
+    for (const at of passed) useMemo.set(at, use);
+    return use;
+  };
+  /**
+   * The use a climb found from each node it passed with nothing held or given on the way: what the
+   * climb from that node finds too, so that each wrapper is climbed once however many values it
+   * passes on (a long `||` chain).
+   */
+  const useMemo = new WeakMap<AnyNode, ClassWordUse>();
+  /**
+   * The climb of {@link useOf}, which adds the nodes it passes with nothing held or given to
+   * `passed`. Each step goes up one ancestor or more, so the walk's own depth bounds it.
+   */
+  const climbUse = (node: AnyNode, ctx: WalkContext, passed: AnyNode[]): ClassWordUse => {
+    const ancestors = ctx.ancestors;
+    let child: AnyNode = node;
+    let held = false;
+    /** Inside what an ECMAScript method of the member gives: whether its value is a primitive. */
+    let given: "primitive" | "value" | undefined;
+    /** A static member read below the member: a call through it, an ECMAScript method's too, goes through the member. */
+    let below = false;
+    const settle = (use: ClassWordUse): ClassWordUse => {
+      if (given === undefined) return use;
+      // A call on what the method gives goes through the member.
+      if (use === "call" || use === "construct" || use === "through") return "through";
+      return given === "primitive" ? "data" : use;
+    };
+    for (let i = ancestors.length - 1; i >= 0; i--) {
+      if (child !== node && !held && given === undefined && !below) {
+        const known = useMemo.get(child);
+        if (known !== undefined) return known;
+        passed.push(child);
+      }
+      const parent = ancestors[i]!;
+      switch (parent.type) {
+        case "ParenthesizedExpression":
+        case "ChainExpression":
+          break;
+        case "LogicalExpression":
+          // A test: only a falsy value goes on.
+          if (parent.operator === "&&" && parent.left === child) return settle("data");
+          break;
+        case "ConditionalExpression":
+          if (parent.test === child) return settle("data");
+          break;
+        case "SequenceExpression":
+          if (parent.expressions[parent.expressions.length - 1] !== child) return settle("data");
+          break;
+        case "AssignmentExpression": {
+          if (parent.left === child) return "data";
+          if (parent.operator !== "=") return settle(LOGICAL_ASSIGNMENTS.has(parent.operator) ? "plain" : "data");
+          const left = parent.left;
+          const local = left.type === "Identifier" ? ctx.scopes.resolve(left) : undefined;
+          // A local holds it, and its own uses decide; the assignment's value goes on too. A
+          // parameter is no such local: `arguments` may hand it on. Inside `with`, the name may be
+          // the object's member, unless `let` or `const` binds it inside the body.
+          if (held || !local || local.kind === "implicit" || local.kind === "param" || !boundInsideWith(local, ancestors, i)) return settle("plain");
+          break;
+        }
+        case "VariableDeclarator": {
+          if (parent.init !== child) return "data";
+          // Inside `with`, `var` writes the object's member of that name, if it has one.
+          const declaration = ancestors[i - 1];
+          const scoped = declaration?.type === "VariableDeclaration" && declaration.kind !== "var";
+          return settle(!held && parent.id.type === "Identifier" && (scoped || withObjects.length === 0) ? "alias" : "plain");
+        }
+        case "UnaryExpression":
+        case "UpdateExpression":
+          return settle("data");
+        case "BinaryExpression":
+          return settle(parent.operator === "instanceof" && parent.right === child ? "construct" : "data");
+        case "TemplateLiteral":
+          return settle(ancestors[i - 1]?.type === "TaggedTemplateExpression" ? "plain" : "data");
+        case "TaggedTemplateExpression":
+          return settle(parent.tag === child && !held ? "call" : "plain");
+        case "CallExpression": {
+          if (parent.callee === child) return settle(held ? "plain" : "call");
+          if (parent.arguments[0] === child) {
+            const callee = globalName(unwrap(parent.callee), ctx.scopes);
+            if (callee !== undefined && CLASS_ARGUMENT_CALLEES.has(stripGlobal(callee))) return settle("construct");
+          }
+          const data = dataCall(parent, ctx);
+          if (data === "JSON.stringify") {
+            // It calls its replacer, and hands the value to one: data only beside none, `null` or a list of names.
+            if (parent.arguments[0] !== child) return settle("through");
+            return settle(namesOnly(parent.arguments[1]) ? "data" : "plain");
+          }
+          return settle(data !== undefined ? "data" : "plain");
+        }
+        case "NewExpression":
+          return settle(parent.callee === child ? "construct" : "plain");
+        case "MemberExpression": {
+          if (parent.object !== child) return settle("data");
+          const name = memberName(parent, ctx);
+          if (name === "length") return settle("data");
+          if (held) return settle("plain");
+          if (name === "prototype") return settle("construct");
+          const outer = ancestors[i - 1];
+          if (outer?.type === "NewExpression" && outer.callee === parent) return settle("construct");
+          if (outer?.type === "TaggedTemplateExpression" && outer.tag === parent) return settle("through");
+          if (outer?.type === "CallExpression" && outer.callee === parent) {
+            // Only an ECMAScript method called directly on the member reads it as data: any other
+            // method, a Glide method too (the type is no proof), and any method of a static member
+            // below it is a call through it.
+            const method = !below && name !== undefined && (DATA_METHODS.has(name) || name === "valueOf");
+            if (!method) return settle((name === "call" || name === "apply") && !below ? "call" : "through");
+            // What the method gives goes on; a primitive is data wherever it goes.
+            if (given === undefined || given === "primitive") given = name !== undefined && PRIMITIVE_METHODS.has(name) ? "primitive" : "value";
+            child = outer;
+            i--;
+            continue;
+          }
+          // A static member's value goes on.
+          below = true;
+          break;
+        }
+        case "Property":
+          if (parent.value !== child) return settle("data");
+          held = true;
+          child = ancestors[--i]!;
+          continue;
+        case "ArrayExpression":
+          held = true;
+          break;
+        case "ReturnStatement":
+          // The script's own result: the wrapper writes it as JSON.
+          return settle(ctx.fn.node.type === "Program" ? "data" : "plain");
+        case "ExpressionStatement":
+        case "IfStatement":
+        case "WhileStatement":
+        case "DoWhileStatement":
+        case "ForStatement":
+        case "SwitchStatement":
+        case "SwitchCase":
+          return settle("data");
+        case "ForInStatement":
+          return settle(parent.right === child ? "data" : "plain");
+        default:
+          return settle("plain");
+      }
+      child = parent;
+    }
+    return settle("plain");
+  };
+
+  /** Every identifier that declares or writes a variable: no use of it (FIX-110). */
+  let writeTargets: WeakSet<AnyNode> | undefined;
+  const isWriteTarget = (node: AnyNode, ctx: WalkContext): boolean => {
+    if (!writeTargets) {
+      writeTargets = new WeakSet();
+      for (const binding of ctx.scopes.bindings) {
+        for (const id of binding.declarations) writeTargets.add(id);
+        for (const d of binding.definitions) writeTargets.add(d.target);
+      }
+    }
+    return writeTargets.has(node);
+  };
+
+  /**
+   * True when a value is data the script reads and keeps to itself (FIX-110), so that a member of it
+   * holds no class: a literal, a string or number an operator makes, `JSON.parse(…)`, the run's
+   * parameters (`A4S.params`), a member of such a value, an array or object literal of such values,
+   * a branch of `?:`, `||`, `&&`, `??` or a comma, and a local written only with such values whose
+   * every use reads a member of it and writes none.
+   */
+  const pureAnswers = new Map<object, boolean>();
+  const referencesStayAnswers = new Map<Binding, boolean>();
+  type PureStep = { kind: "value"; node: AnyNode } | { kind: "variable"; binding: Binding };
+  const pureIdentity = (step: PureStep): object => (step.kind === "variable" ? step.binding : unwrap(step.node));
+  const pureData = (expr: AnyNode | null | undefined, ctx: WalkContext): boolean => {
+    if (!expr) return false;
+    const impure = searchSteps<PureStep, true>(
+      { kind: "value", node: expr },
+      {
+        identity: pureIdentity,
+        known: (step) => {
+          const known = pureAnswers.get(pureIdentity(step));
+          return known === undefined ? undefined : known ? null : { found: true };
+        },
+        expand: (step) => impureSteps(step, ctx),
+        learn: (step, found) => {
+          pureAnswers.set(pureIdentity(step), found !== true);
+        },
+      },
+    );
+    return impure !== true;
+  };
+  /** The uses of a local all read a member of it, and none writes below it. */
+  const referencesStay = (binding: Binding, ctx: WalkContext): boolean => {
+    let answer = referencesStayAnswers.get(binding);
+    if (answer !== undefined) return answer;
+    answer = binding.references.every((id) => {
+      if (isWriteTarget(id, ctx)) return true;
+      let at: AnyNode = id;
+      let parent = parentOf(at, ctx);
+      if (parent?.type !== "MemberExpression" || parent.object !== at) return false;
+      while (parent?.type === "MemberExpression" && parent.object === at) {
+        at = parent;
+        parent = parentOf(at, ctx);
+      }
+      if (!parent) return true;
+      if (parent.type === "AssignmentExpression" || parent.type === "ForInStatement" || parent.type === "ForOfStatement") return parent.left !== at;
+      if (parent.type === "UnaryExpression") return parent.operator !== "delete";
+      return !(
+        parent.type === "UpdateExpression" ||
+        parent.type === "ArrayPattern" ||
+        parent.type === "RestElement" ||
+        parent.type === "AssignmentPattern" ||
+        (parent.type === "Property" && parentOf(parent, ctx)?.type === "ObjectPattern")
+      );
+    });
+    referencesStayAnswers.set(binding, answer);
+    return answer;
+  };
+  const impureSteps = (step: PureStep, ctx: WalkContext): { found: true } | PureStep[] => {
+    const impure = { found: true as const };
+    const values = (...nodes: Array<AnyNode | null | undefined>): PureStep[] => nodes.flatMap((node) => (node ? [{ kind: "value" as const, node }] : []));
+    if (step.kind === "variable") {
+      const binding = step.binding;
+      if (binding.kind === "implicit" || !referencesStay(binding, ctx)) return impure;
+      const next: PureStep[] = [];
+      for (const d of binding.definitions) {
+        if ((d.kind === "init" || d.kind === "assign") && d.value) next.push({ kind: "value", node: d.value });
+        else if (d.kind !== "update" && d.kind !== "compound") return impure;
+      }
+      return next;
+    }
+    const node = unwrap(step.node);
+    switch (node.type) {
+      case "Literal":
+      case "TemplateLiteral":
+      case "UnaryExpression":
+      case "BinaryExpression":
+      case "UpdateExpression":
+        return [];
+      case "Identifier": {
+        const binding = ctx.scopes.resolve(node);
+        if (binding) return [{ kind: "variable", binding }];
+        return node.name === "undefined" || node.name === "NaN" || node.name === "Infinity" ? [] : impure;
+      }
+      case "MemberExpression": {
+        const global = globalName(node, ctx.scopes);
+        if (global !== undefined) return (global === "A4S.params" || global.startsWith("A4S.params.")) && trustOf(ctx).params ? [] : impure;
+        return values(node.object);
+      }
+      case "CallExpression": {
+        const callee = globalName(unwrap(node.callee), ctx.scopes);
+        return callee === "JSON.parse" && trustOf(ctx).json ? [] : impure;
+      }
+      case "ConditionalExpression":
+        return values(node.consequent, node.alternate);
+      case "LogicalExpression":
+        return values(node.left, node.right);
+      case "SequenceExpression":
+        return values(node.expressions[node.expressions.length - 1]);
+      case "AssignmentExpression":
+        return node.operator === "=" ? values(node.right) : [];
+      case "ObjectExpression": {
+        const next: PureStep[] = [];
+        for (const property of node.properties) {
+          if (property.type === "SpreadElement") next.push({ kind: "value", node: property.argument });
+          else if (property.kind !== "init" || property.method) return impure;
+          else next.push({ kind: "value", node: property.value });
+        }
+        return next;
+      }
+      case "ArrayExpression":
+        return values(...node.elements.map((element) => (element?.type === "SpreadElement" ? element.argument : element)));
+      default:
+        return impure;
+    }
+  };
+
+  /**
+   * True when `this` stands in a method of an object literal (a class's prototype too) whose methods
+   * assign `this.<key>`, or that holds `key` itself (FIX-110): a member the script's own class gives
+   * itself, not a platform class (the negative corpus's `this.UpgradeMode`). B-234 keeps such a
+   * method from running with another `this`.
+   */
+  const ownKeys = new WeakMap<AnyNode, Set<string>>();
+  const ownMember = (thisNode: AnyNode, key: string, ctx: WalkContext): boolean => {
+    let fn: AnyNode | undefined;
+    for (let at = parentOf(thisNode, ctx); at; at = parentOf(at, ctx)) {
+      if (isFunction(at) && at.type !== "ArrowFunctionExpression") {
+        fn = at;
+        break;
+      }
+    }
+    const property = fn ? parentOf(fn, ctx) : undefined;
+    const literal = property?.type === "Property" && property.value === fn ? parentOf(property, ctx) : undefined;
+    if (literal?.type !== "ObjectExpression") return false;
+    let keys = ownKeys.get(literal);
+    if (!keys) {
+      keys = new Set();
+      for (const p of literal.properties) {
+        if (p.type !== "Property") continue;
+        const name = propertyKey(p, ctx);
+        if (name !== undefined) keys.add(name);
+        if (!isFunction(p.value) || p.value.type === "ArrowFunctionExpression") continue;
+        // `this.<key> = …` in the method, outside the functions that have a `this` of their own.
+        const stack: AnyNode[] = [(p.value as AnyNode & { body: AnyNode }).body];
+        while (stack.length > 0) {
+          const node = stack.pop()!;
+          if (node.type === "AssignmentExpression" && node.left.type === "MemberExpression" && unwrap(node.left.object).type === "ThisExpression") {
+            const assigned = memberName(node.left, ctx);
+            if (assigned !== undefined) keys.add(assigned);
+          }
+          for (const child of childrenOf(node)) if (!isFunction(child.node) || child.node.type === "ArrowFunctionExpression") stack.push(child.node);
+        }
+      }
+      ownKeys.set(literal, keys);
+    }
+    return keys.has(key);
+  };
+
+  /**
+   * True when a member of `receiver` under `key` holds no class (FIX-110): the receiver is a record,
+   * element or query the analyzer types, the user or the session, data the script keeps to itself
+   * ({@link pureData}), or `this` in a method of the script's own class that gives itself `key`.
+   * Such a member counts only where it is used as a class.
+   */
+  const receiverExempt = (receiver: AnyNode | undefined, key: string, ctx: WalkContext): boolean => {
+    if (!receiver) return false;
+    const node = unwrap(receiver);
+    if (node.type === "ThisExpression") return !thisIsGlobalObject(node, ctx) && ownMember(node, key, ctx);
+    return holdsNoClass(node, ctx);
+  };
+
+  /**
+   * True when no member of a value, at any depth, holds a class: a typed record, element or query,
+   * the user, the session, or {@link pureData} (FIX-110). Not a tag's value, whose type the never
+   * list does not rely on (FIX-108).
+   */
+  const holdsNoClass = (receiver: AnyNode, ctx: WalkContext): boolean => {
+    const values = ctx.values.valueOf(receiver);
+    const typed = (v: AbstractValue): boolean =>
+      (v.kind === "GR" || v.kind === "GQ" || v.kind === "Element" || v.kind === "User" || v.kind === "Session") && !mayBeOther(v);
+    // Not where the script may have replaced a record class (review round 2): the type is no proof.
+    if (values.length > 0 && values.every(typed) && trustOf(ctx).records) return true;
+    return pureData(receiver, ctx);
+  };
+
+  /**
+   * The value a pattern destructures, from the pattern at the walk's position up through the
+   * patterns around it, and whether the pattern is nested in another (FIX-110); no value for a
+   * parameter's, a catch clause's or a loop's pattern.
+   */
+  const patternTop = (pattern: AnyNode, ctx: WalkContext): { source: AnyNode | undefined; nested: boolean } => {
+    let child: AnyNode = pattern;
+    let nested = false;
+    for (let i = ctx.ancestors.length - 1; i >= 0; i--) {
+      const parent = ctx.ancestors[i]!;
+      if (parent.type === "VariableDeclarator" && parent.id === child) return { source: parent.init ?? undefined, nested };
+      if (parent.type === "AssignmentExpression" && parent.left === child) return { source: parent.right, nested };
+      if (parent.type === "Property" || parent.type === "ArrayPattern") nested = true;
+      else if (parent.type !== "ObjectPattern" && parent.type !== "AssignmentPattern" && parent.type !== "RestElement") return { source: undefined, nested };
+      child = parent;
+    }
+    return { source: undefined, nested };
   };
 
   /** The property key a pattern binds `target` under (`{ X: C }`, also nested or with a default), if it does; found without recursion (review round 7). */
@@ -3022,40 +3698,262 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
     return undefined;
   };
 
-  /** A step of the search for a variable's class-word member: a variable, a value, or a member name. */
-  type MemberStep = { kind: "variable"; binding: Binding } | { kind: "value"; node: AnyNode } | { kind: "key"; key: string };
+  /** The value a declaration's or an assignment's pattern destructures; none for a parameter's, a catch clause's or a loop's (FIX-110). */
+  const patternSourceOf = (definition: Definition): AnyNode | undefined => {
+    const node = definition.node;
+    if (node.type === "VariableDeclarator") return node.init ?? undefined;
+    return node.type === "AssignmentExpression" ? node.right : undefined;
+  };
 
   /**
-   * The first class-word member a variable may hold (review round 3): an alias of a member (`v.X`,
-   * through `?:`, `||`, an assignment, a sequence or another variable), or a key a pattern binds it
-   * under, nested or a parameter's. In the order of its definitions and of each value's branches;
-   * every alias is followed once, however long the chain (review round 6).
+   * What a use of a local needs of the class-word members it may hold (FIX-110): any member where it
+   * is built (`any`), a capitalised one where it is called (`upper`), a capitalised one or one of a
+   * value that may hold a class where a call goes through it (`through`), and one of a value that may
+   * hold a class anywhere else (`plain`); where a method is called on it, as a `through` one, a
+   * member the local holds a static member below (`below`, review round 2), not through what an
+   * ECMAScript method of it gives.
    */
-  const bindingClassKey = (binding: Binding, ctx: WalkContext): string | undefined =>
+  type AliasNeed = "any" | "upper" | "through" | "plain" | "below";
+  const aliasNeedOf = (use: ClassWordUse): AliasNeed | undefined =>
+    use === "construct" ? "any" : use === "call" ? "upper" : use === "through" ? "through" : use === "plain" ? "plain" : undefined;
+
+  /**
+   * A step of the search for a variable's class-word member: a variable, a value, or a member's name
+   * and the value it is read from. `below`: the variable's value is a static member below it (for
+   * a value or a variable, below all it holds), not what an ECMAScript method of it gives.
+   */
+  type MemberStep =
+    | { kind: "variable"; binding: Binding; below: boolean }
+    | { kind: "value"; node: AnyNode; below: boolean }
+    | { kind: "key"; key: string; receiver: AnyNode | undefined; below: boolean };
+
+  /** The class-word member each variable may hold, per need, `null` for none (review round 6; FIX-110); for `below`, per variable reached below or not. */
+  const classKeyMemos = new Map<AliasNeed, Map<object, string | null>>();
+  const belowIdentities = new WeakMap<Binding, object>();
+  const variableIdentity = (need: AliasNeed, binding: Binding, below: boolean): object => {
+    if (need !== "below" || !below) return binding;
+    let identity = belowIdentities.get(binding);
+    if (!identity) belowIdentities.set(binding, (identity = {}));
+    return identity;
+  };
+
+  /** True when a member's name holds a class word and fits what the use needs (FIX-110). */
+  const keyFits = (need: AliasNeed, key: string, receiver: AnyNode | undefined, ctx: WalkContext): boolean => {
+    if (!neverClassWordMember(key)) return false;
+    const upper = /^[A-Z]/.test(key);
+    switch (need) {
+      case "any":
+        return true;
+      case "upper":
+        return upper;
+      case "through":
+      case "below":
+        return upper || !receiverExempt(receiver, key, ctx);
+      case "plain":
+        return !receiverExempt(receiver, key, ctx);
+    }
+  };
+
+  /**
+   * The members a value read from a member chain may be (FIX-110): each member of the chain down to
+   * its root (a static member's value comes from its class), through what an ECMAScript method of a
+   * member gives (`v.X.find(…)`, `v.X.valueOf()`) and a Glide method of a record, and the members a
+   * local at its root may hold (review round 2); none past `length`, a number. Each step is below
+   * where a static member stands between it and the value (`below`: the value already is).
+   */
+  const chainKeys = (node: AnyNode, below: boolean, ctx: WalkContext): MemberStep[] => {
+    const steps: MemberStep[] = [];
+    let at = unwrap(node);
+    let members = below;
+    let given = false;
+    for (;;) {
+      if (at.type === "MemberExpression") {
+        const key = memberName(at, ctx);
+        if (key === "length") break;
+        if (key !== undefined) steps.push({ kind: "key", key, receiver: at.object, below: members && !given });
+        members = true;
+        at = unwrap(at.object);
+        continue;
+      }
+      if (at.type === "Identifier" && at !== unwrap(node)) {
+        const binding = ctx.scopes.resolve(at);
+        if (binding) steps.push({ kind: "variable", binding, below: members && !given });
+        break;
+      }
+      const callee = at.type === "CallExpression" ? unwrap(at.callee) : undefined;
+      if (callee?.type !== "MemberExpression") break;
+      const method = memberName(callee, ctx);
+      const gives = method !== undefined && (method === "valueOf" || (DATA_METHODS.has(method) && !PRIMITIVE_METHODS.has(method)));
+      if (!gives && !glideTyped(callee.object, ctx)) break;
+      given = true;
+      at = unwrap(callee.object);
+    }
+    return steps;
+  };
+
+  /**
+   * The first class-word member a variable may hold that fits a use (review round 3; FIX-110): an
+   * alias of a member (`v.X`, a static member of it, what an ECMAScript method of it gives, through
+   * `?:`, `||`, an assignment, a sequence or another variable), or a key a pattern binds it under,
+   * nested or a parameter's. In the order of its definitions and of each value's branches; every
+   * alias is followed once, however long the chain (review round 6).
+   */
+  const bindingClassKey = (binding: Binding, need: AliasNeed, ctx: WalkContext): string | undefined => {
+    let memo = classKeyMemos.get(need);
+    if (!memo) classKeyMemos.set(need, (memo = new Map()));
+    const answers = memo;
+    return searchSteps<MemberStep, string>(
+      { kind: "variable", binding, below: false },
+      {
+        identity: (step) => (step.kind === "variable" ? variableIdentity(need, step.binding, step.below) : undefined),
+        known: (step) => {
+          if (step.kind !== "variable") return undefined;
+          const known = answers.get(variableIdentity(need, step.binding, step.below));
+          return known === undefined ? undefined : known === null ? null : { found: known };
+        },
+        expand: (step): { found: string } | MemberStep[] => {
+          // `below`: only a member the value stands below, through no ECMAScript method's value.
+          if (step.kind === "key") return (need !== "below" || step.below) && keyFits(need, step.key, step.receiver, ctx) ? { found: step.key } : [];
+          if (step.kind === "variable") {
+            return step.binding.definitions.flatMap((d): MemberStep[] => {
+              if (d.value !== undefined) return [{ kind: "value", node: d.value, below: step.below }];
+              const key = patternKeyOf(d, ctx);
+              if (key === undefined) return [];
+              // A pattern's key is a member of the value it destructures, which stands above it.
+              const source = patternSourceOf(d);
+              const steps: MemberStep[] = [{ kind: "key", key, receiver: source, below: step.below }];
+              if (source) steps.push({ kind: "value", node: source, below: true });
+              return steps;
+            });
+          }
+          const node = unwrap(step.node);
+          const below = step.below;
+          const values = (...nodes: AnyNode[]): MemberStep[] => nodes.map((value) => ({ kind: "value", node: value, below }));
+          switch (node.type) {
+            case "MemberExpression":
+            case "CallExpression":
+              return chainKeys(node, below, ctx);
+            case "ConditionalExpression":
+              return values(node.consequent, node.alternate);
+            case "LogicalExpression":
+              return values(node.left, node.right);
+            case "AssignmentExpression":
+              return node.operator === "=" ? values(node.right) : [];
+            case "SequenceExpression":
+              return values(node.expressions[node.expressions.length - 1]!);
+            case "Identifier": {
+              const next = ctx.scopes.resolve(node);
+              return next ? [{ kind: "variable", binding: next, below }] : [];
+            }
+            default:
+              return [];
+          }
+        },
+        learn: (step, key) => {
+          if (step.kind === "variable") answers.set(variableIdentity(need, step.binding, step.below), key ?? null);
+        },
+      },
+    );
+  };
+
+  /** True when a method is called on the identifier at the walk's position (`h.forEach(…)`), or a tag is one of its methods. */
+  const calledThrough = (node: AnyNode, ctx: WalkContext): boolean => {
+    const ancestors = ctx.ancestors;
+    let child: AnyNode = node;
+    let i = ancestors.length - 1;
+    while (i >= 0 && (ancestors[i]!.type === "ParenthesizedExpression" || ancestors[i]!.type === "ChainExpression")) child = ancestors[i--]!;
+    const member = ancestors[i];
+    if (member?.type !== "MemberExpression" || member.object !== child) return false;
+    let callee: AnyNode = member;
+    i--;
+    while (i >= 0 && (ancestors[i]!.type === "ParenthesizedExpression" || ancestors[i]!.type === "ChainExpression")) callee = ancestors[i--]!;
+    const outer = ancestors[i];
+    return (outer?.type === "CallExpression" && outer.callee === callee) || (outer?.type === "TaggedTemplateExpression" && outer.tag === callee);
+  };
+
+  // B-259's counting, kept as it was: FIX-110's rule adds refusals to it and takes none away.
+
+  /** A global's reference created by `new`, called, a tag's function, or a member read from it: used as a class or a function (B-259). */
+  const createdCalledOrRead = (node: AnyNode, ctx: WalkContext): boolean => {
+    const parent = ctx.parent;
+    return (
+      ((parent?.type === "NewExpression" || parent?.type === "CallExpression") && parent.callee === node) ||
+      (parent?.type === "MemberExpression" && parent.object === node) ||
+      (parent?.type === "TaggedTemplateExpression" && parent.tag === node)
+    );
+  };
+
+  /**
+   * True when the node at the walk's position, an identifier or a member, is used as a class
+   * (B-259 review round 3): built (`new`), called or a tag's function, the first argument of
+   * `Reflect.construct`, `Reflect.apply` or `Object.extendsObject`, its `prototype` read, or the
+   * callee chain of a call or `new` passing through it (`v.X.run()`, `v.X.a.b()`), except an
+   * ECMAScript method called directly on it, which reads it as data (`v.Commits.forEach(…)`).
+   */
+  const classUseAt = (node: AnyNode, ctx: WalkContext): boolean => {
+    const ancestors = ctx.ancestors;
+    let i = ancestors.length - 1;
+    const parent = ancestors[i];
+    if (!parent) return false;
+    if ((parent.type === "NewExpression" || parent.type === "CallExpression") && parent.callee === node) return true;
+    if (parent.type === "TaggedTemplateExpression" && parent.tag === node) return true;
+    if (parent.type === "CallExpression" && parent.arguments[0] === node) {
+      const callee = globalName(unwrap(parent.callee), ctx.scopes);
+      if (callee !== undefined && CLASS_ARGUMENT_CALLEES.has(stripGlobal(callee))) return true;
+    }
+    if (parent.type !== "MemberExpression" || parent.object !== node) return false;
+    const first = memberName(parent, ctx);
+    if (first === "prototype") return true;
+    let top: AnyNode = parent;
+    i--;
+    while (i >= 0 && ancestors[i]!.type === "MemberExpression" && (ancestors[i] as MemberExpression).object === top) top = ancestors[i--]!;
+    const outer = ancestors[i];
+    const called =
+      outer !== undefined &&
+      (((outer.type === "NewExpression" || outer.type === "CallExpression") && outer.callee === top) ||
+        (outer.type === "TaggedTemplateExpression" && outer.tag === top));
+    if (!called) return false;
+    return !(top === parent && outer.type === "CallExpression" && first !== undefined && BUILTIN_METHODS.has(first));
+  };
+
+  /** The hit of a class-word member of a value that is no namespace: a name that starts with a capital and that no catalogue names (B-259). */
+  const classMemberHit = (key: string | undefined): NeverHit<NeverClassMatcher> | undefined => {
+    if (key === undefined || !/^[A-Z]/.test(key)) return undefined;
+    return neverClassReference(undefined, key)?.hit;
+  };
+
+  /** The capitalised class-word member each variable may hold, as B-259 searches it, `null` for none. */
+  const b259KeyMemo = new Map<Binding, string | null>();
+  /**
+   * The first capitalised class-word member a variable may hold (B-259 review rounds 3 and 6): an
+   * alias of a member (`v.X`, through `?:`, `||`, an assignment, a sequence or another variable),
+   * or a key a pattern binds it under, nested or a parameter's.
+   */
+  const b259ClassKey = (binding: Binding, ctx: WalkContext): string | undefined =>
     searchSteps<MemberStep, string>(
-      { kind: "variable", binding },
+      { kind: "variable", binding, below: false },
       {
         identity: (step) => (step.kind === "variable" ? step.binding : undefined),
         known: (step) => {
           if (step.kind !== "variable") return undefined;
-          const memo = classKeyMemo.get(step.binding);
+          const memo = b259KeyMemo.get(step.binding);
           return memo === undefined ? undefined : memo === null ? null : { found: memo };
         },
         expand: (step): { found: string } | MemberStep[] => {
           if (step.kind === "key") return classMemberHit(step.key) ? { found: step.key } : [];
           if (step.kind === "variable") {
             return step.binding.definitions.flatMap((d): MemberStep[] => {
-              if (d.value !== undefined) return [{ kind: "value", node: d.value }];
+              if (d.value !== undefined) return [{ kind: "value", node: d.value, below: false }];
               const key = patternKeyOf(d, ctx);
-              return key !== undefined ? [{ kind: "key", key }] : [];
+              return key !== undefined ? [{ kind: "key", key, receiver: undefined, below: false }] : [];
             });
           }
           const node = unwrap(step.node);
-          const values = (...nodes: AnyNode[]): MemberStep[] => nodes.map((value) => ({ kind: "value", node: value }));
+          const values = (...nodes: AnyNode[]): MemberStep[] => nodes.map((value) => ({ kind: "value", node: value, below: false }));
           switch (node.type) {
             case "MemberExpression": {
               const key = memberName(node, ctx);
-              return key !== undefined ? [{ kind: "key", key }] : [];
+              return key !== undefined ? [{ kind: "key", key, receiver: undefined, below: false }] : [];
             }
             case "ConditionalExpression":
               return values(node.consequent, node.alternate);
@@ -3067,23 +3965,17 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
               return values(node.expressions[node.expressions.length - 1]!);
             case "Identifier": {
               const next = ctx.scopes.resolve(node);
-              return next ? [{ kind: "variable", binding: next }] : [];
+              return next ? [{ kind: "variable", binding: next, below: false }] : [];
             }
             default:
               return [];
           }
         },
         learn: (step, key) => {
-          if (step.kind === "variable") classKeyMemo.set(step.binding, key ?? null);
+          if (step.kind === "variable") b259KeyMemo.set(step.binding, key ?? null);
         },
       },
     );
-
-  /** The hit of a class-word member of a value that is no namespace: a name that starts with a capital and that no catalogue names. */
-  const classMemberHit = (key: string | undefined): NeverHit<NeverClassMatcher> | undefined => {
-    if (key === undefined || !/^[A-Z]/.test(key)) return undefined;
-    return neverClassReference(undefined, key)?.hit;
-  };
 
   /** The hit of any member of a value that may be a namespace: a name, in any case, that holds a class word and that no catalogue names. */
   const namespaceMemberHit = (key: string | undefined): NeverHit<NeverClassMatcher> | undefined =>
@@ -3091,19 +3983,29 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
 
   /**
    * A name inside `with (object)` may be the object's member at run time (review round 3): one that
-   * holds a class word counts on any use when the object may be a namespace, and where it is used
-   * as a class on another object that may have any member. True when it reported.
+   * holds a class word counts on any use when the object may be a namespace, written too, and where
+   * it is used as a class on another object that may have any member (B-259); on such an object, as
+   * a member of a value that may hold a class does, also on any use but data (FIX-110). True when it
+   * reported.
    */
   const withClassWord = (node: AnyNode & { name: string }, ctx: WalkContext): boolean => {
     if (withObjects.length === 0) return false;
+    let use: ClassWordUse | undefined;
     for (const object of withObjects) {
       const like = namespaceLike(object, ctx);
       const untyped = ctx.values.valueOf(object).some((v) => isUntyped(v) || v.kind === "Plain");
-      const hit = like ? namespaceMemberHit(node.name) : untyped && classUseAt(node, ctx) ? classMemberHit(node.name) : undefined;
-      if (!hit) {
-        if (!like && untyped) noteClassWordRead(undefined, `${node.name} (inside with)`, node.name, positionOf(node), ctx);
-        continue;
+      let hit: NeverHit<NeverClassMatcher> | undefined;
+      if (like) hit = namespaceMemberHit(node.name);
+      else if (untyped && classUseAt(node, ctx)) hit = classMemberHit(node.name);
+      if (!hit && !like && untyped && namespaceMemberHit(node.name)) {
+        const upper = /^[A-Z]/.test(node.name);
+        if (!isWriteTarget(node, ctx)) {
+          use ??= useOf(node, ctx);
+          if (classWordCounts(use, upper, false)) hit = namespaceMemberHit(node.name);
+        }
+        if (!hit && (use !== "call" || upper)) noteClassWordRead(undefined, `${node.name} (inside with)`, node.name, positionOf(node), ctx);
       }
+      if (!hit) continue;
       report(ctx, hit.row.rule, neverClassMessage(`${node.name} (inside with)`, hit), positionOf(node));
       return true;
     }
@@ -3111,35 +4013,73 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
   };
 
   /**
+   * A global or another global's member (`JSUtil.UpgradeRunner`, `A4S.params.UpgradeTarget`) whose
+   * name holds a class word. As B-259 counts it: a global itself, or a member of the global object,
+   * on any use when its name starts with a capital, and in lower case where it is created, called or
+   * read from; a member of a namespace on any use; a capitalised member of another global where it
+   * is used as a class. FIX-110 adds: a global itself, or a member of the global object, in lower
+   * case on any other use but data; a member of another global, in any case, as a member of a value
+   * that may hold a class counts, and of the run's parameters where it is used as a class.
+   */
+  const globalClassWord = (owner: string | undefined, key: string, node: AnyNode, ctx: WalkContext): void => {
+    if (!neverClassWordHit(key)) return;
+    const objectGlobal = owner === undefined || owner === "global" || owner === "globalThis";
+    let found = neverClassReference(owner, key, objectGlobal ? createdCalledOrRead(node, ctx) : classUseAt(node, ctx));
+    if (!found && !(node.type === "Identifier" && isWriteTarget(node, ctx))) {
+      const use = useOf(node, ctx);
+      let classUse: boolean;
+      if (objectGlobal) classUse = use !== "data";
+      else if (isNamespaceName(owner)) classUse = true;
+      else {
+        const params = (owner === "A4S.params" || owner.startsWith("A4S.params.")) && trustOf(ctx).params;
+        classUse = classWordCounts(use, /^[A-Z]/.test(key), params);
+      }
+      found = neverClassReference(owner, key, classUse, true);
+    }
+    if (found) report(ctx, found.hit.row.rule, neverClassMessage(found.name, found.hit), positionOf(node));
+  };
+
+  /**
    * A reference to a class or other global whose name holds a word of the class matchers (B-259,
    * review round 3), that no catalogue names. On any use: a global the script does not bind (in
-   * lower case, where it is created, called or read from), any member of a namespace or of the
-   * global object, also through a plain alias, `this` where it is the global object, and a value
-   * the source shows may be one (`?:`, `||`, an assignment, an object literal's member, a spread, a
-   * function that returns one). Where it is used as a class: a capitalised member of any other
-   * value or global (`new v.X()`, `v.X.run()`), also through a local alias or a destructured
-   * binding (`var C = v.X; new C()`, `var { X: C } = v; C.run()`), nested or a parameter's.
+   * lower case, on any use but data: FIX-110), any member of a namespace or of the global object,
+   * also through a plain alias, `this` where it is the global object, and a value the source shows
+   * may be one (`?:`, `||`, an assignment, an object literal's member, a spread, a function that
+   * returns one). A member of any other value or global, in any case, also through a local alias or
+   * a destructured binding (`var C = v.X; new C()`, `var { X: C } = v; C.run()`), nested or a
+   * parameter's, counts on any use but data, as {@link classWordCounts} decides (FIX-110).
    */
   const classWordReference = (node: AnyNode, ctx: WalkContext): void => {
     if (node.type === "Identifier") {
       if (!isVariableName(ctx.parent, ctx.key)) return;
+      // A name inside `with`, a written one too (B-259).
       if (withClassWord(node, ctx)) return;
       // The global itself, or a local alias of it (`var C = SncBackoutHelper; new C()`).
       const global = globalName(node, ctx.scopes) ?? aliasedGlobalName(node, ctx.scopes);
       if (global !== undefined) {
         const dot = global.lastIndexOf(".");
-        const owner = dot < 0 ? undefined : global.slice(0, dot);
-        const objectGlobal = owner === undefined || owner === "global" || owner === "globalThis";
-        const found = neverClassReference(owner, global.slice(dot + 1), objectGlobal ? createdCalledOrRead(node, ctx) : classUseAt(node, ctx));
-        if (found) report(ctx, found.hit.row.rule, neverClassMessage(found.name, found.hit), positionOf(node));
+        globalClassWord(dot < 0 ? undefined : global.slice(0, dot), global.slice(dot + 1), node, ctx);
         return;
       }
-      // A local alias or a destructured binding of a class-word member, used as a class.
-      if (!classUseAt(node, ctx)) return;
       const binding = ctx.scopes.resolve(node);
       if (!binding) return;
-      const key = bindingClassKey(binding, ctx);
-      const hit = classMemberHit(key);
+      // A local alias or a destructured binding of a capitalised class-word member, used as a class (B-259).
+      if (classUseAt(node, ctx)) {
+        const key = b259ClassKey(binding, ctx);
+        const hit = classMemberHit(key);
+        if (hit) {
+          report(ctx, hit.row.rule, neverClassMessage(`${node.name} (${key})`, hit), positionOf(node));
+          return;
+        }
+      }
+      // One in any case, on its uses (FIX-110); a declaration or a write is no use.
+      if (isWriteTarget(node, ctx) || bindingClassKey(binding, "any", ctx) === undefined) return;
+      const need = aliasNeedOf(useOf(node, ctx));
+      let key = need ? bindingClassKey(binding, need, ctx) : undefined;
+      // A method called on a local that holds a static member below a class-word member goes through
+      // that member, an ECMAScript method's too (review round 2).
+      if (key === undefined && calledThrough(node, ctx)) key = bindingClassKey(binding, "below", ctx);
+      const hit = namespaceMemberHit(key);
       if (hit) report(ctx, hit.row.rule, neverClassMessage(`${node.name} (${key})`, hit), positionOf(node));
       return;
     }
@@ -3149,15 +4089,10 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
     if (key === undefined || !neverClassWordHit(key)) return;
     const object = unwrap(node.object);
     const owner = globalName(object, ctx.scopes) ?? aliasedGlobalName(object, ctx.scopes);
-    if (owner !== undefined) {
-      const objectGlobal = owner === "global" || owner === "globalThis";
-      const found = neverClassReference(owner, key, objectGlobal ? createdCalledOrRead(node, ctx) : classUseAt(node, ctx));
-      if (found) report(ctx, found.hit.row.rule, neverClassMessage(found.name, found.hit), positionOf(node));
-      return;
-    }
-    // `this` where it is the global object: a global's name.
+    if (owner !== undefined) return globalClassWord(owner, key, node, ctx);
+    // `this` where it is the global object: a global's name, as B-259 counts it, and on any other use but data (FIX-110).
     if (object.type === "ThisExpression" && thisMayBeGlobal(ctx)) {
-      const found = neverClassReference(undefined, key, createdCalledOrRead(node, ctx));
+      const found = neverClassReference(undefined, key, createdCalledOrRead(node, ctx) || useOf(node, ctx) !== "data");
       if (found) report(ctx, found.hit.row.rule, neverClassMessage(`this.${key}`, found.hit), positionOf(node));
       return;
     }
@@ -3167,12 +4102,22 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
       if (hit) report(ctx, hit.row.rule, neverClassMessage(`${sourceName(object) || "a value"}.${key}`, hit), positionOf(node));
       return;
     }
-    // Any other value: a member whose name starts with a capital, used as a class.
+    // Any other value: a capitalised member used as a class (B-259), and a member in any case on
+    // any use but data (FIX-110).
     if (isAssignTarget(node, ctx) || ctx.values.valueOf(object).every((v) => v.kind === "Str")) return;
+    const hit = namespaceMemberHit(key);
+    if (!hit) return;
     const what = `${sourceName(object) || "a value"}.${key}`;
-    const hit = classUseAt(node, ctx) ? classMemberHit(key) : undefined;
-    if (hit) report(ctx, hit.row.rule, neverClassMessage(what, hit), positionOf(node));
-    else noteClassWordRead(object, what, key, positionOf(node), ctx);
+    const used = classUseAt(node, ctx) ? classMemberHit(key) : undefined;
+    if (used) {
+      report(ctx, used.row.rule, neverClassMessage(what, used), positionOf(node));
+      return;
+    }
+    const use = useOf(node, ctx);
+    const upper = /^[A-Z]/.test(key);
+    if (classWordCounts(use, upper, receiverExempt(object, key, ctx))) report(ctx, hit.row.rule, neverClassMessage(what, hit), positionOf(node));
+    // A lower-case member called directly is a method of the value, no class it reads.
+    else if (use !== "call" || upper) noteClassWordRead(object, what, key, positionOf(node), ctx);
   };
 
   /**
@@ -3186,11 +4131,12 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
   };
 
   /**
-   * A class-word member the walk lets pass, of a value it cannot type (review round 7): one whose
-   * name starts with a capital, as a class's does (review round 8); in lower case it is a method.
+   * A class-word member the walk lets pass, of a value it cannot type (review round 7), in any case
+   * (FIX-110): beside a namespace object the script puts where the walk does not follow it, the
+   * value may be that namespace. A lower-case member called directly is a method, not noted.
    */
   const noteClassWordRead = (object: AnyNode | undefined, what: string, key: string | undefined, position: Position, ctx: WalkContext): void => {
-    const hit = classMemberHit(key);
+    const hit = namespaceMemberHit(key);
     if (!hit) return;
     if (object && !ctx.values.valueOf(object).some((v) => isUntyped(v) || v.kind === "Plain")) return;
     classWordReads.push({ what, hit, position });
@@ -3804,8 +4750,23 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
         if (hit) report(ctx, hit.row.rule, neverClassMessage(`${key} (destructured)`, hit), positionOf(property));
       }
     } else {
-      for (const property of node.properties)
-        noteClassWordRead(undefined, `${propertyKey(property, ctx)} (destructured)`, propertyKey(property, ctx), positionOf(property), ctx);
+      // Any other value's class-word member, in any case (FIX-110): a name the pattern binds holds
+      // it, and its uses decide; a nested pattern or a member it is written to takes it where the
+      // walk does not follow it, which counts unless the value holds no class.
+      const top = patternTop(node, ctx);
+      for (const property of node.properties) {
+        const key = propertyKey(property, ctx);
+        if (property.type === "Property" && key !== undefined) {
+          const target = property.value.type === "AssignmentPattern" ? property.value.left : property.value;
+          const hit = target.type === "Identifier" ? undefined : namespaceMemberHit(key);
+          const exempt = top.source !== undefined && (top.nested ? holdsNoClass(top.source, ctx) : receiverExempt(top.source, key, ctx));
+          if (hit && !exempt) {
+            report(ctx, hit.row.rule, neverClassMessage(`${key} (destructured)`, hit), positionOf(property));
+            continue;
+          }
+        }
+        noteClassWordRead(undefined, `${key} (destructured)`, key, positionOf(property), ctx);
+      }
     }
     const parent = ctx.parent;
     const source =

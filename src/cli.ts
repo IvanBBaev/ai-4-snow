@@ -51,7 +51,7 @@ import {
   type ResolvedBuild,
 } from "./flags/build.js";
 import { maxStdout, outTarget, writeRunFile } from "./flags/out.js";
-import { sendProbe, sendRun, TIMEOUT_HELP, timeoutSeconds, UNRESOLVED_HELP } from "./flags/timeout.js";
+import { discoverHooks, sendProbe, sendRun, TIMEOUT_HELP, timeoutSeconds, UNRESOLVED_HELP } from "./flags/timeout.js";
 import { historyOptions, historyWrite, journalAhead, refuseWriteModeFlags, writeAhead, type WriteAheadFailure } from "./flags/write-ahead.js";
 import {
   BlockedError,
@@ -763,6 +763,7 @@ const identityOutput = ({ format: _format, ...identity }: InstanceIdentity): Ide
 
 async function buildKnowledge(ctx: Context, profile: InstanceProfile, attribution: Attribution, domains: DomainChoice): Promise<KnowledgeBuild> {
   const { stderr } = ctx.io;
+  const postHooks = discoverHooks({ command: "discover", id: attribution.id, writeMode: false, stderr });
   ctx.progress(`building knowledge for "${profile.name}"…`);
   const result = await discover(profile, {
     progress: ctx.progress,
@@ -770,6 +771,7 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile, attributio
     attribution,
     domains: domains.reading,
     ...(domains.reason ? { domainsReason: domains.reason } : {}),
+    ...(postHooks ? { postHooks } : {}),
     ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}),
     ...(ctx.values.resume ? { resume: true } : {}),
     ...(ctx.values.incremental ? { incremental: true, maxAgeDays: kbMaxAgeDays(ctx.deps.env) } : {}),

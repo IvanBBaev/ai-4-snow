@@ -257,19 +257,18 @@ export function layoutCheck(env: Env, platform: NodeJS.Platform): DoctorCheck {
   return ok("layout", "no files of the old layout");
 }
 
+/** For cmd.exe: the folder for the user alone, then its profiles back to what they inherit from it. Never the folder without (OI)(CI): its files could end up with no access at all. */
+const ACL_HINT =
+  'give only your account access, in cmd: icacls "<instances folder>" /grant:r "%USERNAME%:(OI)(CI)F" /remove:g *S-1-1-0 *S-1-5-11 *S-1-5-32-545 /inheritance:r ' +
+  'and then: icacls "<instances folder>\\*.env" /reset; remove any other group that icacls still lists for the folder';
+
 export function permissionsCheck(env: Env, platform: NodeJS.Platform, readAcl?: AclReader): DoctorCheck {
   const names = listInstanceNames(env);
   if (!existsSync(instancesDir(env))) return ok("permissions", "no instances folder yet");
   const warnings = permissionWarnings(names, env, platform, readAcl);
   const exposed = warnings.filter((w) => !/could not be checked/.test(w));
   if (exposed.length)
-    return fail(
-      "permissions",
-      exposed.join("; "),
-      platform === "win32"
-        ? "give only your account access: icacls <file> /grant:r %USERNAME%:F /remove:g *S-1-1-0 *S-1-5-11 *S-1-5-32-545 /inheritance:r; remove any other group that icacls <file> still lists"
-        : "chmod 700 the instances folder and chmod 600 its .env files",
-    );
+    return fail("permissions", exposed.join("; "), platform === "win32" ? ACL_HINT : "chmod 700 the instances folder and chmod 600 its .env files");
   if (warnings.length) return warn("permissions", warnings.join("; "), "check the ACL by hand with icacls");
   return ok("permissions", `the instances folder and ${names.length} profile(s) are private to you`);
 }

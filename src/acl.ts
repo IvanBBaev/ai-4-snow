@@ -48,6 +48,7 @@ const BROAD: ReadonlySet<string> = new Set([
   "S-1-5-14", // REMOTE INTERACTIVE LOGON
   "S-1-5-15", // This Organization
   "S-1-5-113", // Local account
+  "S-1-18-1", // Authentication authority asserted identity: every domain sign-in
   ...["BU", "S-1-5-32-545"], // Users
   ...["BG", "S-1-5-32-546"], // Guests
   ...["RU", "S-1-5-32-554"], // Pre-Windows 2000 Compatible Access
@@ -70,6 +71,7 @@ export function grantsBroadAccess(saved: string): boolean {
   if (list === undefined) throw new Error("no access list");
   if (list.includes("NO_ACCESS_CONTROL")) return true;
   const entries = [...list.matchAll(ENTRY)];
-  if (!entries.length) throw new Error("an access list without an entry");
+  // Every entry opens a bracket at the start of the list, after its flags or after another entry.
+  if (!entries.length || entries.length < (list.match(/(?:^[A-Z]*|\))\(/g) ?? []).length) throw new Error("an access list that is not understood");
   return entries.some(([, type, , , , , account]) => !DENIES.has(type!) && (BROAD.has(account!) || BROAD_DOMAIN_SID.test(account!)));
 }

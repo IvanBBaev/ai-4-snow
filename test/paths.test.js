@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import path from "node:path";
 import { icaclsSave } from "../build/acl.js";
@@ -85,7 +85,7 @@ test("Windows: an ACL that grants a broad group anything gives a warning, by SID
   const domain = "S-1-5-21-11-22-33";
   // Everyone ("Jeder") and Users ("VORDEFINIERT\\Benutzer") first, then each other group, as SDDL names it.
   const broad = ["WD", "BU", "AU", "IU", "NU", "AN", "BG", "RU", "DU", "DG", "S-1-1-0", "S-1-2-0", "S-1-2-1", "S-1-5-2", "S-1-5-4", "S-1-5-7"];
-  broad.push("S-1-5-11", "S-1-5-14", "S-1-5-15", "S-1-5-113", "S-1-5-32-545", "S-1-5-32-546", "S-1-5-32-554", `${domain}-513`, `${domain}-514`);
+  broad.push("S-1-5-11", "S-1-5-14", "S-1-5-15", "S-1-5-113", "S-1-18-1", "S-1-5-32-545", "S-1-5-32-546", "S-1-5-32-554", `${domain}-513`, `${domain}-514`);
   for (const account of broad) {
     for (const list of [`(A;;FR;;;${account})${PRIVATE}`, `PAI${PRIVATE}(A;OICIID;0x1200a9;;;${account})`]) {
       const found = judge(() => saved(list));
@@ -126,6 +126,8 @@ test("Windows: an ACL that cannot be read is said, never taken for private (FIX-
     () => "dev.env\r\n",
     () => saved(""),
     () => saved("PAI"),
+    () => saved(`(A;FR;WD)${PRIVATE}`),
+    () => saved(`${PRIVATE}(A;FR;WD)`),
     () => Buffer.from(saved(PRIVATE), "utf16le").toString("latin1"),
   ])
     assert.deepEqual(judge(readAcl), unchecked);
@@ -147,9 +149,20 @@ test(
     const dir = path.join(home, "instances");
     const file = path.join(dir, "dev.env");
     const icacls = (target, ...args) => execFileSync("icacls", [target, ...args], { stdio: "pipe" });
+    // The two commands of doctor's hint, as cmd.exe splits them.
     const { hint } = permissionsCheck({ AI4SNOW_HOME: home }, "win32", () => saved("(A;;FR;;;WD)"));
-    const close = /icacls <file> (\/[^;]*);/.exec(hint)[1].replace("%USERNAME%", userInfo().username).split(" ");
-    for (const target of [dir, file]) icacls(target, ...close);
+    const commands = [.../icacls "<instances folder>(.*?)" (\/.*?)(?: and then|;)/g[Symbol.matchAll](hint)].map(([, below, args]) => [
+      `${dir}${below}`,
+      ...args.split(" ").map((arg) => arg.replaceAll('"', "").replace("%USERNAME%", userInfo().username)),
+    ]);
+    assert.equal(commands.length, 2, hint);
+    const close = () => {
+      for (const command of commands) {
+        icacls(...command);
+        assert.equal(readFileSync(file, "utf8"), "x", "the user can still read the profile after each command");
+      }
+    };
+    close();
     assert.deepEqual(judge(), []);
     for (const sid of ["S-1-1-0", "S-1-5-11", "S-1-5-32-545", "S-1-5-4", "S-1-5-32-546"]) {
       icacls(file, "/grant", `*${sid}:(R)`);
@@ -158,7 +171,9 @@ test(
       assert.deepEqual(judge(), [], sid);
     }
     for (const sid of ["S-1-1-0", "S-1-5-11", "S-1-5-32-545"]) icacls(file, "/grant", `*${sid}:(R)`);
-    icacls(file, ...close);
+    icacls(dir, "/grant", "*S-1-1-0:(OI)(CI)(R)");
+    assert.deepEqual(judge(), [OPEN("the instances folder"), OPEN("dev.env")]);
+    close();
     assert.deepEqual(judge(), []);
   },
 );

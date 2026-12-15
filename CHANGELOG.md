@@ -530,7 +530,8 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   (FIX-016). It read English names only and missed the first entry on such a path, so it called an
   open profile private to you. It reads SIDs now, and also finds Guests, Domain Users, INTERACTIVE,
   NETWORK and the like, and a file without an access list; an entry that only denies is no access.
-  `doctor`'s hint now also removes the groups' own entries.
+  `doctor`'s hint closes the instances folder and its profiles, and removes the own entries of
+  Everyone, Authenticated Users and Users, too.
 - A time window needs a value (FIX-126): one whose value can only be `null`, `undefined` or a blank
   string, through variables and conditional expressions too, no longer lifts `PERF-HUGE-TABLE`
   (`addQuery`, `addOrCondition`, `get(field, value)`, GlideQuery's `where` and `getBy`, and a blank

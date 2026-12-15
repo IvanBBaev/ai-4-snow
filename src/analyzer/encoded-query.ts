@@ -861,7 +861,10 @@ function holeTransfer(hole: QueryHole): HoleTransfer {
   const n = KEYWORD.length;
   const units = [...new Set((hole.texts ?? []).map(keywordLetters))].filter((u) => u !== "");
   const plain = units.length === 0 ? plainTransfers.get(hole.hole) : undefined;
-  if (plain) return plain;
+  if (plain) {
+    transfers.set(hole, plain);
+    return plain;
+  }
   const step: number[][] = [];
   const done: number[] = [];
   for (let start = 0; start < n; start++) {
@@ -887,8 +890,8 @@ function holeTransfer(hole: QueryHole): HoleTransfer {
     done.push(complete);
   }
   const transfer = { step, done };
+  transfers.set(hole, transfer);
   if (units.length === 0) plainTransfers.set(hole.hole, transfer);
-  else transfers.set(hole, transfer);
   return transfer;
 }
 

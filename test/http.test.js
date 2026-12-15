@@ -128,6 +128,8 @@ test("HTTPS_PROXY tunnels through CONNECT; NO_PROXY bypasses it", async () => {
   const proxy = http.createServer();
   proxy.on("connect", (req, client, head) => {
     tunnels.push({ target: req.url, auth: req.headers["proxy-authorization"] ?? "" });
+    // Either end of a tunnel may close first; a write after its FIN must not fail the file (FIX-099).
+    client.on("error", () => {});
     const [host, port] = req.url.split(":");
     const upstream = net.connect(Number(port), host === "localhost" ? "127.0.0.1" : host, () => {
       client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
@@ -135,6 +137,7 @@ test("HTTPS_PROXY tunnels through CONNECT; NO_PROXY bypasses it", async () => {
       upstream.pipe(client);
       client.pipe(upstream);
     });
+    upstream.on("error", () => {});
   });
   const proxyPort = await listen(proxy);
   const env = { HTTPS_PROXY: `http://user:s%40cret@127.0.0.1:${proxyPort}` };

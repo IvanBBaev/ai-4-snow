@@ -19869,6 +19869,37 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   `transport`, nothing sent.
 - **Tests to add:** the loopback IPv6 cases, skipped where the host has no IPv6 loopback.
 
+### FIX-099 — The fake CONNECT proxies in `test/http.test.js` handle an error on either end of their tunnel
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-043 ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** branch gates failed FIX-043's env-proxy case with `EPIPE` ("This socket has been
+  ended by the other party") and no failing assertion: five jobs in 24 minutes on 2026-12-14,
+  four check jobs on Node 22.13.0 and one test job on Node 26.13.1, three of them on commits that
+  changed only status files and the generated table. A write through the test proxy's pipe reached its upstream socket
+  after the target's FIN. After a `connect` event Node's HTTP server leaves the client socket
+  without an error listener of its own, and the proxy piped the client and the upstream socket
+  into each other without one, so the error was uncaught in the test process. FIX-015 (05df4033)
+  has since given that proxy its listeners. The proxy of the `HTTPS_PROXY` case has the same gap;
+  the timeout cases' proxy already handles both ends (`track` gives every connection a listener,
+  and its upstream has one). It never reproduced on an idle machine (the case passed 32 runs on
+  22.13.0 and 22.22.2, the file 80 runs four at a time on 22.13.0), so it depends on load: a
+  proxy without the listeners can fail a branch gate, the full tier or the nightly on the cut SHA.
+- **Files:** `test/http.test.js`; `src/http.ts` stays as it is.
+- **What to do:**
+  1. Every fake CONNECT proxy in `test/http.test.js` handles `'error'` on both ends of its tunnel:
+     the client socket the `connect` event hands over, and the upstream socket. After FIX-015,
+     that leaves the `HTTPS_PROXY` case's proxy.
+  2. Every assertion stays: each case still proves its route by the body it gets and by the
+     CONNECTs and connections it counts.
+- **Acceptance criteria:**
+  1. In 20 rounds of four runs of the file in parallel, on Node 22.13.0, every case that goes
+     through a fake CONNECT proxy passes all 80 runs (no regression; on an idle machine the unfixed
+     file passes too).
+  2. The race forced on purpose (the client's bytes reach the upstream after the target's FIN) is
+     uncaught in a proxy without the listeners and handled in one with them. The Outcome shows
+     both.
+- **Tests to add:** none beyond the change.
+
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no

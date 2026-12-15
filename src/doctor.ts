@@ -699,26 +699,30 @@ function skillHint(status: CheckStatus, scope: InstallScope): string {
     : `update it: ${reinstall}`;
 }
 
+const LINK_NOT_CHECKED = "not checked, it is a link whose way leaves the working folder or cannot be followed with certainty";
+
 /** More links than this on one path are a loop, as for the system (ELOOP). */
 const MAX_LINKS = 40;
 
 /**
- * Where `name` leads below `folder`, or "outside" as soon as a link on its way leaves that folder;
- * undefined when nothing is there. Each part of the path is looked at by itself and every link is
- * followed by hand, so the system never follows one, nothing outside the folder is touched, and a
- * path the system could follow but not resolve is no way around it (FIX-024). The path returned has
- * no links.
+ * The file of `folder` that its link `name` leads to, as a path without links; "elsewhere" when the
+ * way leaves the folder or is one doctor may read otherwise than the system; undefined when nothing
+ * is there. Each part of the path is looked at by itself and every link is followed by hand, so the
+ * system never follows one, nothing outside the folder is touched, and a path the system could follow
+ * but not resolve is no way around it (FIX-024).
  */
 function followInside(folder: string, name: string): string | undefined {
   const root = realpathSync.native(folder);
-  const parts = (text: string): string[] => text.split(path.sep === "\\" ? /[\\/]/ : "/");
+  const windows = path.sep === "\\";
+  const parts = (text: string): string[] => text.split(windows ? /[\\/]/ : "/");
   const todo = [name];
   let at = root;
   for (let links = 0; todo.length;) {
     const part = todo.shift();
     if (!part || part === ".") continue;
     if (part === "..") {
-      if (at === root) return "outside";
+      // Windows may take a ".." in a target off the text before it, not off the folder a link led to.
+      if (at === root || (windows && links > 1)) return "elsewhere";
       at = path.dirname(at);
       continue;
     }
@@ -727,7 +731,10 @@ function followInside(folder: string, name: string): string | undefined {
     try {
       isLink = lstatSync(next).isSymbolicLink();
     } catch (error) {
-      if (["ENOENT", "ENOTDIR"].includes(fileErrorCode(error) ?? "")) return undefined;
+      const code = fileErrorCode(error);
+      if (code === "ENOENT") return undefined;
+      // A name below a file: none for doctor, but a system may have one (the named forks of macOS).
+      if (code === "ENOTDIR") return "elsewhere";
       throw error;
     }
     if (!isLink) {
@@ -735,14 +742,17 @@ function followInside(folder: string, name: string): string | undefined {
       continue;
     }
     if (++links > MAX_LINKS) throw Object.assign(new Error("too many links"), { code: "ELOOP", syscall: "readlink", path: next });
-    const target = readlinkSync(next);
+    const bytes = readlinkSync(next, "buffer");
+    const target = bytes.toString("utf8");
+    // Bytes that are no UTF-8 name another file than the text they decode to.
+    if (!Buffer.from(target, "utf8").equals(bytes)) return "elsewhere";
     if (!path.isAbsolute(target)) {
       todo.unshift(...parts(target));
       continue;
     }
     // As written, never normalised: a ".." after a link is not the folder before it.
     const base = [root, path.resolve(folder)].find((dir) => target.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep));
-    if (base === undefined) return "outside";
+    if (base === undefined) return "elsewhere";
     at = root;
     todo.unshift(...parts(target.slice(base.length)));
   }
@@ -793,9 +803,10 @@ export function skillChecks(env: Env, platform: NodeJS.Platform, cwd: string, re
   let agents: string | undefined;
   try {
     // A project may link AGENTS.md to its own CLAUDE.md or the like; what is outside the project is not looked at (FIX-024).
-    const file = followInside(cwd, "AGENTS.md");
-    if (file === "outside") {
-      checks.push(warn("skill", "AGENTS.md: not checked, it is a link that leads out of the working folder", linkHint("project"), { path: agentsMd }));
+    const isLink = lstatSync(agentsMd, { throwIfNoEntry: false })?.isSymbolicLink();
+    const file = isLink === undefined ? undefined : isLink ? followInside(cwd, "AGENTS.md") : agentsMd;
+    if (file === "elsewhere") {
+      checks.push(warn("skill", `AGENTS.md: ${LINK_NOT_CHECKED}`, linkHint("project"), { path: agentsMd }));
     } else if (file && lstatSync(file).isFile()) agents = readFileSync(file, "utf8");
   } catch (error) {
     checks.push(fail("skill", unreadable("AGENTS.md", error), ACCESS_HINT, { path: agentsMd }));

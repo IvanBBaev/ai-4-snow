@@ -538,8 +538,8 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   clone.
 - `doctor` does not follow a link to an installed skill (FIX-024): a linked skill folder, or one below
   a linked folder, in the working folder or at home fails the skill check, which names the link and
-  nothing behind it. It walked the target and printed its file names. An `AGENTS.md` that links
-  out of the working folder is a warning, and what it leads to is not read.
+  nothing behind it. It walked the target and printed its file names. An `AGENTS.md` whose
+  link leaves the working folder, or cannot be followed with certainty, is a warning and is not read.
 - The message of a `discover` stopped between two of its scripts no longer says that the script did
   not run: an earlier one was sent. Its exit stays 2 (FIX-080).
 - A time window needs a value (FIX-126): one whose value can only be `null`, `undefined` or a blank

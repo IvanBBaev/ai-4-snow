@@ -940,7 +940,7 @@ test("skill: an AGENTS.md that links to a file of the project is checked; one th
   assert.match(one((await doctor(ctx)).json, "skill").detail, /block was changed after it was installed/);
   linkTo(path.join(ctx.cwd, "CLAUDE.md"));
   assert.match(one((await doctor(ctx)).json, "skill").detail, /block was changed after it was installed/, "an absolute link into the project");
-  const left = { status: "warn", detail: "AGENTS.md: not checked, it is a link that leads out of the working folder" };
+  const left = { status: "warn", detail: "AGENTS.md: not checked, it is a link whose way leaves the working folder or cannot be followed with certainty" };
   const agents = async () => {
     const { status, detail } = one((await doctor(ctx)).json, "skill");
     return { status, detail };
@@ -985,7 +985,7 @@ test(
       const said = `${check.status}: ${check.detail}`;
       // Where the system has no name for that folder (macOS), the check cannot get to the link's end: it says so and reads nothing.
       if (process.platform === "darwin") assert.equal(said, "fail: AGENTS.md cannot be read (ENAMETOOLONG)");
-      else assert.equal(said, "warn: AGENTS.md: not checked, it is a link that leads out of the working folder");
+      else assert.equal(said, "warn: AGENTS.md: not checked, it is a link whose way leaves the working folder or cannot be followed with certainty");
     } finally {
       rmSync(outside);
       // Below PATH_MAX for this process only by its relative name.
@@ -993,6 +993,56 @@ test(
     }
   },
 );
+
+test(
+  "skill: an AGENTS.md link that doctor could read otherwise than the system is a warning; a pipe is not read (FIX-024)",
+  { skip: process.platform === "win32" ? "POSIX links and pipes" : false },
+  async () => {
+    const ctx = setup();
+    assert.equal((await runCli(["agent", "install", "agents-md", "--project", ctx.cwd], { env: ctx.env })).exit, 0);
+    const at = (...parts) => path.join(ctx.cwd, ...parts);
+    const intact = readFileSync(at("AGENTS.md"), "utf8");
+    writeFileSync(at("changed.md"), intact.replace("run `ai-4-snow guide` first", "never run the guide"));
+    const agents = async (target) => {
+      rmSync(at("AGENTS.md"));
+      symlinkSync(target, at("AGENTS.md"));
+      const { status, detail } = one((await doctor(ctx)).json, "skill");
+      return `${status}: ${detail}`;
+    };
+    const unsure = "warn: AGENTS.md: not checked, it is a link whose way leaves the working folder or cannot be followed with certainty";
+    const changed = /^fail: AGENTS\.md: the ai-4-snow block was changed/;
+    // The text that the byte FF decodes to names an intact file; the system looks for the byte.
+    writeFileSync(at("\ufffd.md"), intact);
+    assert.equal(await agents(Buffer.from([0xff, 0x2e, 0x6d, 0x64])), unsure);
+    assert.equal(await agents("changed.md/..namedfork/rsrc"), unsure);
+    // An absolute target met below a folder starts at the root again, by the folder's real path too.
+    mkdirSync(at("docs"));
+    for (const root of [ctx.cwd, realpathSync.native(ctx.cwd)]) {
+      rmSync(at("docs", "on.md"), { force: true });
+      symlinkSync(path.join(root, "changed.md"), at("docs", "on.md"));
+      assert.match(await agents("docs/on.md"), changed);
+    }
+    // The system's own limit is 32 or 40 links; one more than 40 is a loop for doctor.
+    symlinkSync("changed.md", at("l1"));
+    for (let n = 2; n <= 40; n++) symlinkSync(`l${n - 1}`, at(`l${n}`));
+    assert.match(await agents("l39"), changed);
+    assert.equal(await agents("l40"), "fail: AGENTS.md cannot be read (ELOOP)");
+    execFileSync("mkfifo", [at("pipe")]);
+    assert.equal(await agents("pipe"), "ok: no installed skill found (ai-4-snow agent install adds one)");
+    rmSync(at("AGENTS.md"));
+    execFileSync("mkfifo", [at("AGENTS.md")]);
+    assert.equal(one((await doctor(ctx)).json, "skill").status, "ok");
+  },
+);
+
+test("skill: a working folder that cannot be resolved has no AGENTS.md to report (FIX-024)", () => {
+  const ctx = setup();
+  const checks = skillChecks(ctx.env, process.platform, path.join(ctx.cwd, "gone"));
+  assert.deepEqual(
+    checks.map((check) => check.status),
+    ["ok"],
+  );
+});
 
 test("skill: a file in place of an agent's folder is no skill; an unreadable one is reported (FIX-024)", async () => {
   const ctx = setup();

@@ -21,7 +21,7 @@ import { acquireLock, LOCK_GRACE_MS, LockBusyError, LockLostError, type Lock, ty
 import { sentLine } from "../flags/timeout.js";
 import { MASK_VERSION } from "../mask.js";
 import type { NetworkCause } from "../net-errors.js";
-import { freshAttribution, type Attribution } from "../protocol.js";
+import { freshAttribution, type Attribution, type Precondition } from "../protocol.js";
 import { failureDetail, withExecutor, type FailureDetail, type FailureKind, type PostInfo, type ScriptExecutor, type SessionOutcome } from "../runner.js";
 import type { FetchLike } from "../session.js";
 import {
@@ -29,6 +29,7 @@ import {
   datasetsFor,
   extractInto,
   ExtractError,
+  ProductionRefused,
   instanceInfo,
   SESSION_DOMAINS,
   type DatasetSpec,
@@ -90,6 +91,9 @@ export type DiscoverResult =
       ok: false;
       failure: FailureKind | "extract" | "busy";
       message: string;
+      /** precondition: the refusal that stopped it before any page (B-268). */
+      precondition?: Precondition;
+      ran?: "no";
       cause?: NetworkCause;
       /** busy: when the discover holding the lock started. */
       startedAt?: string;
@@ -297,6 +301,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       }
       return { info, staging, read, plan, refresh, resumedAt, warnings };
     } catch (error) {
+      if (error instanceof ProductionRefused) return { production: error.message };
       if (error instanceof ExtractError) return { error: error.message };
       // Carried out of the session (which would read it as a session failure) and reported by discover().
       if (error instanceof LockLostError) return { lost: error };
@@ -321,6 +326,15 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       ...(outcome.cause ? { cause: outcome.cause } : {}),
     });
   if ("lost" in outcome.value) throw outcome.value.lost;
+  if ("production" in outcome.value) {
+    return withNotes({
+      ok: false,
+      failure: "precondition",
+      ran: "no",
+      message: outcome.value.production ?? "",
+      precondition: { kind: "production", message: outcome.value.production ?? "" },
+    });
+  }
   if ("error" in outcome.value) return failed({ ok: false, failure: "extract", message: outcome.value.error ?? "" });
   if ("another" in outcome.value) {
     // Its writes are fenced as every other (B-022): a discover that lost the lock deletes and records nothing.

@@ -724,6 +724,8 @@ interface KnowledgeBuild extends FailureDetail {
   ok: boolean;
   failure?: string;
   message?: string;
+  precondition?: Precondition;
+  ran?: "no";
   cause?: NetworkCause;
   startedAt?: string;
   resumable?: true;
@@ -767,6 +769,7 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile, attributio
       failure: result.failure,
       message: result.message,
       ...failureDetail(result),
+      ...(result.precondition ? { precondition: result.precondition, ran: "no" as const } : {}),
       ...(result.cause ? { cause: result.cause } : {}),
       ...(result.startedAt ? { startedAt: result.startedAt } : {}),
       ...(result.resumable ? { resumable: true } : {}),

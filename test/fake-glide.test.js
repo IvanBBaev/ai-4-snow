@@ -688,11 +688,15 @@ test("ai4snow.policy and glide.installation.production are seedable, each absent
   const policy = read(() => ({ policy: { keys: "abc123", writes: "story-only" } }), "ai4snow.policy");
   assert.equal(policy.result, "keys=abc123; writes=story-only");
   assert.equal(read(() => ({}), "ai4snow.policy").result, null);
-  for (const value of [true, false])
-    assert.equal(
-      read((seed) => ({ properties: { ...seed.properties, "glide.installation.production": value } }), "glide.installation.production").result,
-      String(value),
-    );
+  assert.equal(
+    read((seed) => ({ properties: { ...seed.properties, "glide.installation.production": false } }), "glide.installation.production").result,
+    "false",
+  );
+  // A wrapped run of an instance that says it is production is refused before its first line (B-268).
+  assert.equal(
+    read((seed) => ({ properties: { ...seed.properties, "glide.installation.production": true } }), "glide.installation.production").refusal?.kind,
+    "production",
+  );
   assert.equal(read(() => ({}), "glide.installation.production").result, null);
 });
 

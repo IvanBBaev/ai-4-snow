@@ -298,12 +298,17 @@ interface QuerySite {
   encoded?: boolean;
   /** A condition was left out: it is added after the query or on a path the query does not take (FIX-006). */
   excluded?: boolean;
+  /** A large table the constructor's argument can take, as points-to.ts follows it: one huge table is enough to report. */
+  possible?: boolean;
 }
 
 /** The PERF-* rules, as one rule of the shared walk. */
 export function perfRule(options: PerfRuleOptions = {}): WalkRule {
   const tracker = recordTracker();
-  const args = tableArgs(isHuge);
+  const args = tableArgs({
+    rank: (table) => (isHuge(table) ? "huge" : hotTable(table, options.parentOf) !== undefined ? "large" : undefined),
+    startsHuge: (text) => HUGE_TABLES.some((e) => e.table.endsWith("*") && matchesPattern(e.table, text)),
+  });
   const calls = runs({ raw: options.raw === true });
   const reported = new Set<string>();
   /** Queries in loops, decided in `finish` (the setLimit of the loop's record may come later). */
@@ -532,7 +537,10 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
           aggregate: record.cls === "GlideAggregate",
         };
         const loops = record.members.some((m) => m.loopTest && (m.name === "next" || m.name === "_next"));
-        if (!heavy && !hotRule(site, ctx) && loops && !site.aggregate && record.cls !== undefined) unboundedQuery(site, ctx);
+        // A table the record's value does not name: each large table its constructors can take.
+        const tables = record.table === null && !heavy ? [...writeTables(record.binding.definitions, args, ctx)] : [];
+        const hot = !heavy && [record.table, ...tables].some((table) => hotRule({ ...site, table }, ctx));
+        if (!heavy && !hot && loops && !site.aggregate && record.cls !== undefined) unboundedQuery(site, ctx);
       }
       for (const use of record.members) {
         if (use.name === "getRowCount" && use.call && record.cls !== undefined && record.cls !== "GlideAggregate") {
@@ -562,11 +570,19 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     }
 
     for (const { node, method } of glideQueries) {
-      for (const site of glideQuerySites(node, method, args, ctx)) if (!hugeRule(site, ctx)) hotRule(site, ctx);
+      let heavy = false;
+      const possible: QuerySite[] = [];
+      for (const site of glideQuerySites(node, method, args, ctx)) {
+        if (site.possible) possible.push(site);
+        else if (hugeRule(site, ctx)) heavy = true;
+        else hotRule(site, ctx);
+      }
+      if (!heavy) for (const site of possible) hotRule(site, ctx);
     }
     for (const { node, site } of counts) {
       const tables = site.table === null ? args.tables(node.arguments[0], ctx) : [site.table];
-      for (const table of tables) if (!hugeRule({ ...site, table }, ctx)) hotRule({ ...site, table }, ctx);
+      const heavy = tables.filter((table) => hugeRule({ ...site, table }, ctx)).length > 0;
+      if (!heavy) for (const table of tables) hotRule({ ...site, table }, ctx);
     }
   };
 
@@ -651,10 +667,10 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     },
     finish,
   };
-  return composeRules("perf", [tracker.rule, args.rule, calls.rule, own]);
+  return composeRules("perf", [tracker.rule, calls.rule, own]);
 }
 
-/** The huge tables a write of a record variable can name: its value's, or every literal its constructor's argument can take. */
+/** The huge and hot tables a write of a record variable can name: its value's, and every literal its constructor's argument can take. */
 function writeTables(definitions: readonly Definition[], args: TableArgs, ctx: FinishContext, memo?: Map<Definition, readonly string[]>): Set<string> {
   const tables = new Set<string>();
   for (const definition of definitions) {
@@ -670,13 +686,13 @@ function writeTables(definitions: readonly Definition[], args: TableArgs, ctx: F
   return tables;
 }
 
-/** The huge tables one write can name. */
+/** The huge and hot tables one write can name. */
 function oneWriteTables(definition: Definition, args: TableArgs, ctx: FinishContext): string[] {
   if (!definition.value) return [];
   const tables = new Set<string>();
   const value = unwrap(definition.value);
   const records = ctx.valueOf(value).filter((v) => v.kind === "GR");
-  for (const v of records) if (v.table !== null && isHuge(v.table)) tables.add(v.table);
+  for (const v of records) if (v.table !== null) tables.add(v.table);
   if (records.some((v) => v.table === null) && (value.type === "NewExpression" || value.type === "CallExpression")) {
     for (const table of args.tables(value.arguments[0], ctx)) tables.add(table);
   }
@@ -796,7 +812,7 @@ function recordQuerySites(
     };
 
     if (judged++ >= MAX_QUERIES_PER_RECORD) {
-      everyTable ??= [...writeTables(definitions, args, ctx, memo)];
+      everyTable ??= [...writeTables(definitions, args, ctx, memo)].filter(isHuge);
       const filter: Filter = { groups: [[]], unknown: true, fragments: [], limit: undefined, limited: false, single: false, ordered: false };
       if (everyTable.length > 0) sites.push({ ...site, tables: everyTable, filter });
       continue;
@@ -887,8 +903,8 @@ function recordQuerySites(
       }
     }
     const reaching = [...(from >= 0 ? sequential.slice(from) : sequential).map((s) => s.d), ...carried, ...reachAnyTime];
-    const tables = writeTables(reaching.length > 0 ? reaching : definitions, args, ctx, memo);
-    if (tables.size === 0) continue;
+    const tables = [...writeTables(reaching.length > 0 ? reaching : definitions, args, ctx, memo)].filter(isHuge);
+    if (tables.length === 0) continue;
     // Conditions count from the last write before the query (a conditional one too: it may have
     // made a fresh record), from the start of the innermost loop that carries a later write, and
     // not at all when a write may reach the query at any time (fail closed).
@@ -926,7 +942,7 @@ function recordQuerySites(
       filter.limited = true;
       filter.limit = Math.min(filter.limit ?? 1, 1);
     }
-    sites.push({ ...site, tables: [...tables], filter, ...(excluded ? { excluded } : {}) });
+    sites.push({ ...site, tables, filter, ...(excluded ? { excluded } : {}) });
   }
   return sites;
 }
@@ -949,6 +965,9 @@ function glideQuerySites(node: CallExpression, method: string, args: TableArgs, 
   const receiver = unwrap((node.callee as MemberExpression).object);
   let steps = 0;
   let cut = false;
+  /** The sites that count towards the bound, and the others: a large table the constructor can only take. */
+  let paths = 0;
+  let possible = 0;
   /** The huge tables of every constructor reached, for a search the bounds cut short. */
   const reached = new Set<string>();
   const follow = (start: AnyNode, inherited: ReadonlyArray<{ name: string; call: CallExpression }>): void => {
@@ -956,7 +975,7 @@ function glideQuerySites(node: CallExpression, method: string, args: TableArgs, 
     let current: AnyNode = start;
     let parsed = false;
     for (;;) {
-      if (++steps > MAX_GLIDE_QUERY_STEPS || sites.length >= MAX_GLIDE_QUERY_PATHS) {
+      if (++steps > MAX_GLIDE_QUERY_STEPS || paths >= MAX_GLIDE_QUERY_PATHS) {
         cut = true;
         return;
       }
@@ -987,7 +1006,13 @@ function glideQuerySites(node: CallExpression, method: string, args: TableArgs, 
     if (!value || value.kind !== "GQ") return;
     const tables = value.table !== null ? [value.table] : args.tables(root.arguments[0], ctx);
     for (const table of tables) if (isHuge(table)) reached.add(table);
-    for (const table of tables) sites.push(glideQuerySite(node, method, table, links, parsed ? root.arguments[1] : undefined, ctx));
+    for (const table of tables) {
+      const large = value.table === null && !isHuge(table);
+      if (!large) paths++;
+      else if (++possible > MAX_GLIDE_QUERY_PATHS) continue;
+      const site = glideQuerySite(node, method, table, links, parsed ? root.arguments[1] : undefined, ctx);
+      sites.push(large ? { ...site, possible: true } : site);
+    }
   };
   follow(receiver, [{ name: method, call: node }]);
   if (cut) {

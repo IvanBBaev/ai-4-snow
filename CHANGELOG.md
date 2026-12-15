@@ -525,6 +525,12 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Fixed
 
+- `PERF-HUGE-TABLE` and `PERF-HOT-TABLE-SCAN` judge a table whose name the script builds (`join`,
+  `concat`, `split`, `slice`, `replace`, `+=`, a change of case, …), keeps in an object's property, or
+  gets from a helper's return value, `.call`, `.apply`, `.bind` or a method of an object (FIX-124).
+  Such a table was unknown, and its full scan passed. A name with a part the script does not hold
+  stays unknown, unless what stands before it decides (`'syslog' + day`). An element at a known
+  index of a list (`['incident', 'syslog'][0]`) is that element: it was taken for any of them.
 - A variable reached through any number of others (`a2 = a1`, …) has its value, whatever order the
   script is read in (FIX-087). Past 255 of them its value was unknown when a function that uses it
   comes first in the text, so a write on `sys_db_object` named that way lost `WRITE-SCHEMA` and

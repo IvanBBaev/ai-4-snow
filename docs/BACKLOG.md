@@ -20986,7 +20986,9 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   (`test/analyzer/quality.test.js`, `n` against `2n`, wall clock) with linear code 3.6 to 4.3 times
   as slow at `2n`: the 20,000 queries of PERF-HUGE-TABLE, and FIX-087's chain twice. B-129 records
   that the same helper passes quadratic code. B-129 takes the other budgets out of the gate and is
-  not in the cut; FIX-132 did this for the masking.
+  not in the cut; FIX-132 did this for the masking. `test/analyzer/quality.test.js` as a whole also
+  comes near the 180 s that `--test-timeout` gives a test file: 49 to 164 s on CI's `check` leg, and
+  over it in two local gates of 128. About half of its time is its timing tests.
 - **Files:** `test/support/timing.mjs`, `test/analyzer/fallback.test.js`,
   `test/analyzer/kb.test.js`, `test/analyzer/quality.test.js`; `src/` stays as it is.
 - **What to do:**
@@ -20998,7 +21000,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   2. KNW-19's 20 ms stay as they are. The two runs whose difference is the rules' cost are measured
      alternately, so that the runner's load falls on both, and what the test calls the cost is the
      difference of the fastest ones.
-  3. Every shape and every other assertion of these tests stays.
+  3. Every shape and every other assertion of these tests stays, and the timing tests get cheaper, not
+     dearer: one run of the large size where the first try is clearly linear.
 - **Acceptance criteria:**
   1. With the code each check guards made slower on purpose (a quadratic step, a guard removed, more
      than 20 ms added to the KB rules), the test fails in every one of at least 10 runs. The Outcome
@@ -21020,18 +21023,20 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   - "the stricter reading is linear in the text's length (FIX-118)" (`test/mask-broken.test.js`)
     gives each reading `budgetMs(3000)` of wall clock. A megabyte of `let` declarations takes 0.7 to
     1.2 s of it on a busy developer machine, and up to 3.6 s of the 9 s under coverage.
-- **Files:** `test/masking.test.js`, `test/mask-linear-text.test.js`, `test/mask-linear-log.test.js`
-  and `test/support/mask-linear.mjs` (new), `test/mask-broken.test.js`; `src/` stays as it is.
+- **Files:** `test/masking.test.js`, `test/mask-linear.test.js` (new), `test/mask-broken.test.js`;
+  `src/` stays as it is.
 - **What to do:**
-  1. FIX-132's linearity test moves out of the file, with every shape, size and bound as it is: the
-     maskings of a text and a query in one file, those of a log line and a URL in another, so that
-     neither comes near the limit. It uses `test/support/timing.mjs`'s helper in place of its own copy.
+  1. FIX-132's linearity test gets cheaper and keeps its proof: 2 KB against 64 KB in place of 4 KB
+     against 128 KB, with every shape, every masking and both bounds as they are. It moves to a file of
+     its own, as the limit counts for a file, one test per masking, and uses
+     `test/support/timing.mjs`'s helper in place of its own copy. The limit itself stays.
   2. FIX-118's linearity test compares the cost per character at two sizes with the same helper, as
      FIX-135 does for the analyzer, and runs on Windows too. Its sizes allow for the lengths past
      which the masking no longer parses a text (`MAX_PARSED`, `src/mask-broken.ts`).
 - **Acceptance criteria:**
-  1. With a step of the stricter reading made quadratic on purpose, FIX-118's test fails in every one
-     of at least 10 runs. The Outcome gives the numbers.
+  1. FIX-132's slowed builds (the literal's quotes read again for each term, the scan for a regular
+     expression's end without its limits, its shared budget removed) and a step of the stricter reading
+     made quadratic each fail their test in every one of at least 10 runs. The Outcome gives the numbers.
   2. The unmodified code passes at least 20 runs with the machine kept busy, plain and under
      coverage, and no test file of the masking takes more than half of the 180 s on CI's `check` leg.
 - **Tests to add:** none beyond the change.

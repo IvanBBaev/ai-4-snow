@@ -536,6 +536,10 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   build tag, `instance_name` or `instance_id`, also on an instance without knowledge
   (FIX-005). There `check` and `run` kept judging global scripts as es2021 after an upgrade or a
   clone.
+- `doctor` does not follow a link to an installed skill (FIX-024): a linked skill folder, or one below
+  a linked folder, in the working folder or at home fails the skill check, which names the link and
+  nothing behind it. It walked the target and printed its file names. An `AGENTS.md` whose
+  link leaves the working folder, or cannot be followed with certainty, is a warning and is not read.
 - `run` and `check` read one knowledge build for the whole command (FIX-033): a `discover` that
   published another during a run could leave the analysis on the old build and `kb`, `stale` and the
   domain on the new one. A build that could not be used (another host, a clone, a `meta.json` that is

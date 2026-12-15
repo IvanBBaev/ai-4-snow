@@ -1772,9 +1772,12 @@ only files and blocks whose hash still matches, and lists the rest under `skippe
 read, written or removed through a symbolic link or junction below the named folder: a linked
 `AGENTS.md` (such as `AGENTS.md -> CLAUDE.md`), skill folder or parent folder stops `install`,
 and an `uninstall` of that named target, with exit 64 before anything changes; install by hand
-there. A plain `uninstall` lists such paths under `skipped` and removes the rest. A copy checked
-out with CRLF line endings counts as unchanged (also for `doctor`). The home folder is `HOME` (`USERPROFILE` on Windows). ai-4-snow
-never edits an agent's settings, such as its auto-approve rules.
+there. A plain `uninstall` lists such paths under `skipped` and removes the rest. `doctor` fails a
+skill behind such a link without reading it. It does check an `AGENTS.md` that links to another
+file of the working folder; one whose way leaves the folder, or cannot be followed with certainty, is
+a warning and is not read (FIX-024). A copy checked out with CRLF line endings counts as unchanged
+(also for `doctor`). The home folder is `HOME` (`USERPROFILE` on Windows). ai-4-snow never edits an
+agent's settings, such as its auto-approve rules.
 
 ### Auto-approve recipes and supported environments
 

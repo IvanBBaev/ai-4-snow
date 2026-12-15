@@ -213,6 +213,62 @@ const BLOCKED = [
   ["extendsObject onto a computed target", "var o = { m: function () { this.eval('1'); } }; Object.extendsObject(global[x], o); m();", ["EXEC-DYNAMIC"]],
   ["extendsObject with no target", "var o = { m: function () { this.eval('1'); } }; Object.extendsObject(); m();", ["EXEC-DYNAMIC"]],
   ["Object.extend onto this", "var o = { m: function () { this.eval('1'); } }; Object.extend(this, o); m();", ["EXEC-DYNAMIC"]],
+  // Aliases of the global object (FIX-049): a variable, and a property of the global object that holds it.
+  ["alias of global", "var g = global; g['eval']('1');", ["EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"]],
+  ["alias of globalThis", "var g = globalThis; g.eval('1');", ["EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"]],
+  ["alias of the top-level this, with a runtime key", "var g = this; g[k];", ["EXEC-DYNAMIC-MEMBER"]],
+  ["alias of global assigned after its declaration", "var g; g = global; g['eval']('1');", ["EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"]],
+  ["alias of global the script never declares", "g = global; g['eval']('1');", ["EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"]],
+  ["alias of an alias of the global object, written last", "var c = b; var b = a; var a = this; c['eval']('1');", ["EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"]],
+  ["alias of global in an arrow function at the top level", "var f = () => { var g = this; g['eval']('1'); }; f();", ["EXEC-DYNAMIC-MEMBER"]],
+  ["alias of global with a fallback", "var g = global || {}; g['eval']('1');", ["EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"]],
+  ["alias of global with a later fallback to itself", "var g = global; g = g || {}; g['eval']('1');", ["EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"]],
+  ["alias of global written to itself first", "var g; g = g || global; g = g; g['eval']('1');", ["EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"]],
+  ["alias of global written through its own member", "var g = global; g = g.globalThis; g['eval']('1');", ["EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"]],
+  ["alias of global chosen by a guard, under its name", "var global = global || this; global.gs.info('x');", ["EXEC-DYNAMIC-MEMBER"]],
+  ["alias of the global object chosen by a condition", "var g = x ? globalThis : this; g['eval']('1');", ["EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"]],
+  ["alias of global through a chained assignment", "var a, g; a = g = global; a['eval']('1');", ["EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"]],
+  ["alias of global's own name for itself", "var g = global.globalThis; g['eval']('1');", ["EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"]],
+  ["global read through itself", "global.global.eval('1');", ["EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"]],
+  ["eval taken from an alias of global", "var g = global; var e = g.eval; e('1');", ["EXEC-DYNAMIC"]],
+  ["record class taken from an alias of global", "var g = global; var G = g.GlideRecord; new G('x_kg_task').insert();", ["EXEC-DYNAMIC-MEMBER"]],
+  ["Packages through an alias of global", "var g = global; g.Packages.java.io.File;", ["EXEC-JAVA"]],
+  ["global object in a property of itself", "var o = {}; this.o = this; o.m = function () { this.eval('1'); }; m();", ["EXEC-DYNAMIC"]],
+  ["global object in a property under a literal key", "var o = {}; this['o'] = global; o.m = function () { this.eval('1'); }; m();", ["EXEC-DYNAMIC"]],
+  ["global object in a property through an alias", "var g = this; var o = {}; g.o = g; o.m = function () { this.eval('1'); }; m();", ["EXEC-DYNAMIC"]],
+  [
+    "global object in a property, put there by a function called plainly",
+    "var o = {}; function F() { this.o = this; } o.m = function () { this.eval('1'); }; F(); m();",
+    ["EXEC-DYNAMIC"],
+  ],
+  ["global object written by name and read as a property", "g = global; global.g['eval']('1');", ["EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"]],
+  [
+    "global object put into a property from another one",
+    "g = this; var o = {}; global.o = global.g; o.m = function () { this.eval('1'); }; m();",
+    ["EXEC-DYNAMIC"],
+  ],
+  ["global object behind a comma", "(0, global)['eval']('1');", ["EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"]],
+  ["global object with a fallback, read at once", "(global || {}).eval('1');", ["EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"]],
+  ["global object chosen by a condition, read at once", "(x ? global : this)['eval']('1');", ["EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"]],
+  ["global object read from its assignment", "var g; (g = global)['eval']('1');", ["EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"]],
+  ["global object in a declared variable only a function's this writes", "var o; function F() { this.o = this; } F(); o[k];", ["EXEC-DYNAMIC-MEMBER"]],
+  [
+    "platform global taken from a variable named global",
+    "var global = this; var G = global.GlideRecord; new G('x_kg_task').insert();",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  ["global object read by the property's name", "this.o = this; o['eval']('1');", ["EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"]],
+  ["global object read by the property as a member", "global.o = global; global.o.o['eval']('1');", ["EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"]],
+  [
+    "extendsObject onto the global object's property that holds it",
+    "this.Kg = this; var o = { m: function () { this.eval('1'); } }; Object.extendsObject(Kg, o); m();",
+    ["EXEC-DYNAMIC"],
+  ],
+  [
+    "property object read through an alias of global by a name the analyzer cannot build",
+    "var kgfixGlobal = global; function kgfixName(a, b) { return a + b; } kgfixGlobal[kgfixName('Glide', 'Properties')].set('x_kg_flag', 'x');",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
   ["global[name]", "var f = global[name]; f();", ["EXEC-DYNAMIC-MEMBER"]],
   ["global.eval", "global.eval(code);", ["EXEC-DYNAMIC"]],
   ["global.Packages", "global.Packages.java.lang.Runtime.getRuntime();", ["EXEC-JAVA"]],
@@ -2075,7 +2131,7 @@ const GAPS = [
   // FIX-063: set() called by its bare name inside `with (GlideProperties)`, which the never list
   // does not match (it matches the record methods and setProperty there); GlideProperties reached
   // without being named in a way the analyzer reads (code it does not see, or a name it cannot build
-  // read through an alias of the global object), whose set() is judged as GlideUpdateSet.set; and a
+  // read through the global object in a form it does not follow), whose set() is judged as GlideUpdateSet.set; and a
   // property-write method taken by destructuring (also under a key the analyzer cannot resolve),
   // which no tier rule follows (nor gs's setProperty), and which the never list follows only to a
   // call by its own name.
@@ -2092,10 +2148,51 @@ const GAPS = [
     "set() on a value the analyzer cannot type is GlideUpdateSet.set's WRITE-UPDATESET (tier W) unless the script names GlideProperties",
   ],
   [
-    "property object read through an alias of global by a name the analyzer cannot build",
-    "kgfixPrepare(); var kgfixGlobal = global; function kgfixName(a, b) { return a + b; } kgfixGlobal[kgfixName('Glide', 'Properties')].set('x_kg_flag', 'x');",
+    "property object read by a name the analyzer cannot build from the global object given to a function",
+    "kgfixPrepare(); function kgfixName(a, b) { return a + b; } function kgfixSet(g) { g[kgfixName('Glide', 'Properties')].set('x_kg_flag', 'x'); } kgfixSet(global);",
     { write: true },
-    "the name is built where the analyzer does not follow it, and an alias of global is not tracked (FIX-049); WRITE-UPDATESET (tier W) only",
+    "the name is built where the analyzer does not follow it, and a parameter is no alias of the global object (FIX-049); WRITE-UPDATESET (tier W) only",
+  ],
+  // FIX-049: a variable is an alias of the global object only where every write of it is seen to be
+  // one. Each row reads a member that `global['gs']` would refuse.
+  ["the global object in a parameter", "(function (kgfixG) { kgfixG['gs'].info('x'); })(global);", {}, "a parameter is not followed to the calls' arguments"],
+  ["the global object returned by a function", "var kgfixG = (function () { return this; })(); kgfixG['gs'].info('x');", {}, "a call's value is not followed"],
+  [
+    "the global object in a variable that is reassigned",
+    "var kgfixG = global; kgfixG['gs'].info('x'); kgfixG = null;",
+    {},
+    "a variable with a write that is not the global object is no alias of it",
+  ],
+  [
+    "the global object in a variable a pattern writes",
+    "var { global: kgfixG } = this; kgfixG['gs'].info('x');",
+    { target: "es12" },
+    "a pattern is not followed",
+  ],
+  [
+    "the global object in two variables written from each other",
+    "var kgfixA = global, kgfixB = kgfixA; kgfixA = kgfixB; kgfixA['gs'].info('x');",
+    {},
+    "each waits for the other",
+  ],
+  ["a function's this behind a fallback", "function kgfixRun(o) { (o || this)['gs'].info('x'); } kgfixRun();", {}, "only a bare this is judged in a function"],
+  [
+    "a namespace taken from an alias of the global object",
+    "var kgfixG = global; var kgfixWs = kgfixG.sn_ws; new kgfixWs.RESTMessageV2('x');",
+    {},
+    "sn_ws is no catalogued global itself, only its classes are; sending the message blocks by the method's name",
+  ],
+  [
+    "the global object in an object's property",
+    "var kgfixO = { g: global }; kgfixO.g['gs'].info('x');",
+    {},
+    "only a property of the global object itself is followed",
+  ],
+  [
+    "the this of a function in a variable",
+    "function kgfixRun() { var kgfixG = this; kgfixG['gs'].info('x'); } kgfixRun();",
+    {},
+    "only the top level's this counts: `var self = this` in a method is an instance",
   ],
   [
     "property write by set() taken from GlideProperties by destructuring",

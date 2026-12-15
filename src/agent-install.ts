@@ -173,31 +173,35 @@ export function lf(text: string): string {
   return text.replace(/\r\n/g, "\n");
 }
 
-/**
- * Refuses a symbolic link or Windows junction at any existing path component from below `root`
- * down to `target` (B-254): ai-4-snow never writes, reads or deletes through a link, so a linked
- * AGENTS.md, skill folder or parent cannot redirect it outside the folder the user named.
- */
-function assertNoLinks(root: string, target: string): void {
+/** The first symbolic link or Windows junction among the existing path components from below `root` down to `target`. */
+export function linkBelow(root: string, target: string): string | undefined {
   const rel = path.relative(root, target);
   if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) throw new ConfigError(`${target} is outside ${root}`, "pass the folder that holds it");
   let current = root;
   for (const part of rel.split(path.sep)) {
     current = path.join(current, part);
-    let isLink = false;
     try {
-      isLink = lstatSync(current).isSymbolicLink();
+      if (lstatSync(current).isSymbolicLink()) return current;
     } catch (error) {
-      if ((error as { code?: unknown }).code === "ENOENT") return;
+      if ((error as { code?: unknown }).code === "ENOENT") return undefined;
       throw error;
     }
-    if (isLink) {
-      throw new ConfigError(
-        `${current} is a symbolic link or junction; ai-4-snow never writes, reads or removes through a link, so nothing was changed`,
-        "install the skill by hand where the link points, or replace the link with a folder or file",
-      );
-    }
   }
+  return undefined;
+}
+
+/**
+ * Refuses a link from below `root` down to `target` (linkBelow, B-254): ai-4-snow never writes,
+ * reads or deletes through one, so a linked AGENTS.md, skill folder or parent cannot redirect it
+ * outside the folder the user named.
+ */
+function assertNoLinks(root: string, target: string): void {
+  const link = linkBelow(root, target);
+  if (link === undefined) return;
+  throw new ConfigError(
+    `${link} is a symbolic link or junction; ai-4-snow never writes, reads or removes through a link, so nothing was changed`,
+    "install the skill by hand where the link points, or replace the link with a folder or file",
+  );
 }
 
 function blockText(version: string, eol: string): { text: string; sha256: string } {

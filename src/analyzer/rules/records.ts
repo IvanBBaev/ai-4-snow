@@ -302,7 +302,9 @@ export function recordTracker(): RecordTracker {
 
   const membersOf = (binding: Binding): readonly MemberUse[] => members.get(binding) ?? [];
 
-  const records = (ctx: FinishContext): RecordUse[] => {
+  let found: RecordUse[] | undefined;
+  const records = (ctx: FinishContext): RecordUse[] => (found ??= findRecords(ctx));
+  const findRecords = (ctx: FinishContext): RecordUse[] => {
     const out: RecordUse[] = [];
     for (const binding of ctx.scopes.bindings) {
       const uses = members.get(binding);

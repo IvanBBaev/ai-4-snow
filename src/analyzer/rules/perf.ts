@@ -77,6 +77,8 @@ export interface PerfRuleOptions extends Pick<KnowledgeHooks, "parentOf"> {
   rowCount?: (table: string) => number | undefined;
   /** The script is sent unwrapped (`--raw`): its top-level functions are globals (runs.ts). */
   raw?: boolean;
+  /** The record tracker that another rule of the same walk runs; one of its own by default. */
+  tracker?: RecordTracker;
 }
 
 /** A table with at least this many rows is large (reviews/07 §4.3). */
@@ -304,7 +306,7 @@ interface QuerySite {
 
 /** The PERF-* rules, as one rule of the shared walk. */
 export function perfRule(options: PerfRuleOptions = {}): WalkRule {
-  const tracker = recordTracker();
+  const tracker = options.tracker ?? recordTracker();
   const args = tableArgs({
     rank: (table) => (isHuge(table) ? "huge" : hotTable(table, options.parentOf) !== undefined ? "large" : undefined),
     startsHuge: (text) => {
@@ -670,7 +672,7 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     },
     finish,
   };
-  return composeRules("perf", [tracker.rule, calls.rule, own]);
+  return composeRules("perf", [...(options.tracker ? [] : [tracker.rule]), calls.rule, own]);
 }
 
 /** The huge and hot tables a write of a record variable can name: its value's, and every literal its constructor's argument can take. */

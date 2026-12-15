@@ -213,7 +213,9 @@ These hold today, on `main`:
   `kb`. The analyzer's findings quote the instance's knowledge (choice labels and values, table and
   field names, the build tag) when the KB rules ran: `check`, `run`, its dry run and their refusals
   then list `analysis`, and the warning looks at what of the instance the findings print, not at
-  the rules' own words or the script (FIX-011).
+  the rules' own words or the script (FIX-011). Until FIX-098, `run` leaves `build`, `live`,
+  `capture` and `excerpt` out of `untrusted`, and the build tags in its `--kb` warning and in
+  KB-UNKNOWN-SCOPE's message are neither marked nor scanned.
 - **What a person reads is what runs** (B-021, FIX-067). A script that holds a bidi embedding,
   override, isolate or mark (U+202A–U+202E, U+2066–U+2069, U+061C), a zero-width or invisible
   format character (U+200B–U+200F, U+2060–U+2064, U+FEFF, the soft hyphen U+00AD, U+180E), a

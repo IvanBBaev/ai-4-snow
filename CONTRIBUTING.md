@@ -386,7 +386,11 @@ generated from it. The full rules are in
    session or person ([Authorship](#authorship-no-trace-of-who-or-what-wrote-the-work)). Commit it
    as `<ID>: review record` before `done`: the record and `done` keep the patch-id, and so does a
    clean rebase. A later fix or a resolved conflict changes it, and the job fails until the record
-   has a delta round with the new patch-id ([the rules](docs/review-records/README.md)). Then
+   has a delta round with the new patch-id ([the rules](docs/review-records/README.md)). After an
+   approval, a delta review judges only the delta (OD-68 E8-Q7; B-120): a finding that the item's
+   own diff did not cause is a `FIX-NEW` draft with its class, and never blocks the item. A finding
+   of a kind that an open fail-closed FIX (FIX-112) covers is added to that FIX's tests, not filed
+   as a new item. Then
    fast-forward `main` to exactly that SHA, push, remove the worktree and delete the branch
    (locally and on the remote).
 

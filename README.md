@@ -735,6 +735,10 @@ instance. Warnings do not stop the run; they come back in `analysis`.
   then reported too), its table hierarchy (a child of `task` is a large table) and its field
   types (`CORR-DOTWALK-UNKNOWN`: a dot-walk through a field that is not a reference blocks);
   while it is stale, only the hierarchy.
+- Built-in table lists: the rules of the analyzer's own lists (security tables, `sys_properties`,
+  the dictionary, update sets, `sys_email`, scheduled jobs, credential tables, hot and huge tables)
+  hold for a listed name in any letter case: `SYS_USER_HAS_ROLE` is judged as `sys_user_has_role`. What clears a write, such as
+  `sys_user_preference` or a data table that no update set captures, counts only as it is spelled.
 - Huge tables: a query on `syslog*`, `sys_audit`, `sysevent`, `sys_email` or `ecc_queue`
   without a `sys_created_on` window (on `sys_audit`: or a filter on `tablename` and
   `documentkey`) is blocked (`PERF-HUGE-TABLE`), `A4S.count(table, query)` included. Add the

@@ -3,7 +3,7 @@
     "Update-set capture of record writes (ARCH-05 guard, B-207), read by src/analyzer/rules/write.ts.",
     "tracked: application files (sys_metadata descendants and tables with update_synch). A write is captured in the session user's current update set and application.",
     "free: data tables whose writes are not captured. A write to any table on neither list, or to a table the analyzer cannot determine, may be captured (fail closed).",
-    "A table ending in `*` matches by prefix; `descendants: true` also covers every child table (from tables.tsv `parent`). tracked wins over free.",
+    "A table ending in `*` matches by prefix; `descendants: true` also covers every child table (from tables.tsv `parent`). tracked wins over free, and matches in any letter case; a free table only as it is spelled (FIX-096).",
     "verified: false marks entries taken from experience, not from the product documentation. B-217 reports the actual capture per run."
   ],
   "tracked": [

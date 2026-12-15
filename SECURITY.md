@@ -148,7 +148,11 @@ These hold today, on `main`:
   properties, security tables, impersonation, decryption, dynamic evaluation, Java access,
   scheduled jobs, unfiltered bulk writes, writes on a table the analyzer
   cannot resolve, …) also need `--allow RULE`, except the rules of [the never list](#the-never-list), which no flag unlocks (`--allow` of one exits 64). Tiers W
-  and X are refused on a protected instance whatever the flags. The property `ai4snow.policy` is
+  and X are refused on a protected instance whatever the flags. The rules of the analyzer's
+  built-in table lists (`WRITE-SECURITY-TABLE`, `WRITE-PROPERTY`, `WRITE-SCHEMA`,
+  `WRITE-UPDATESET`, `SIDE-EMAIL`, `EXEC-ASYNC-JOB`, `DATA-CREDENTIAL-TABLE`, `PERF-HUGE-TABLE`,
+  `PERF-HOT-TABLE-SCAN`) match a table's name in any letter case (FIX-096).
+  The property `ai4snow.policy` is
   reserved for the instance owner and ai-4-snow never creates or edits it (OD-31). The analyzer
   refuses the literal forms (`WRITE-POLICY-PROPERTY`, the never list's first row: `setProperty`
   with the name spelled out, or a `sys_properties` write in a script that spells it) on every

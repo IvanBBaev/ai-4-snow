@@ -1,7 +1,7 @@
 {
   "$comment": [
     "Built-in large tables (reviews/07 §4.3), used when the knowledge has no row_counts. Read by src/analyzer/api.ts.",
-    "A table ending in `*` matches by prefix; `descendants: true` also covers every child table (from tables.tsv `parent`).",
+    "A table is spelled in lower case here and matches in any letter case (FIX-096); one ending in `*` matches by prefix; `descendants: true` also covers every child table (from tables.tsv `parent`).",
     "selectiveKeys: fields whose filter makes a query on the table selective. rangeKeys apply to every hot table.",
     "verified: false marks keys taken from experience, not measured.",
     "huge: rotated or huge tables (reviews/01 ARCH-19) where a query needs a rangeKeys window (PERF-HUGE-TABLE, unless --allow-heavy). keySets: other filters that make the query selective, every key of one set together; an equality on sys_id always does."

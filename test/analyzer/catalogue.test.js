@@ -32,6 +32,8 @@ import {
   tableEffects,
   unsupportedFeatures,
 } from "../../build/analyzer/api.js";
+import { HUGE_TABLES, hugeTable } from "../../build/analyzer/rules/perf.js";
+import { UPDATE_CAPTURE, updateCapture } from "../../build/analyzer/rules/write.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const DATA_FILES = ["glide-api", "server-globals", "hot-tables", "es-features", "secret-patterns"];
@@ -313,6 +315,91 @@ test("table effects: patterns, multiple rules and the safe-write exception", () 
   assert.deepEqual(rules("incident"), []);
   assert.deepEqual(rules("sysauto_script"), ["EXEC-ASYNC-JOB"]);
   assert.deepEqual(tableEffects("sys_user").find((e) => e.table === "sys_user").fields, ["user_password", "locked_out", "active"]);
+});
+
+// FIX-096: a table name matches in any letter case and without the spaces around it, as the never
+// list compares it. Every entry of the built-in table lists is checked, so a new one is covered too.
+const concreteTable = (pattern) => (pattern.endsWith("*") ? `${pattern.slice(0, -1)}x_kg` : pattern);
+const mixedCase = (table) => table.replace(/[a-z]+/g, (word) => word[0].toUpperCase() + word.slice(1));
+const otherSpellings = (table) => [table.toUpperCase(), mixedCase(table), ` ${table}\n`];
+
+test("the built-in table lists spell their tables in lower case, trimmed", () => {
+  const tables = [
+    ...CATALOGUE.tables.flatMap((e) => [e.table, ...e.except]),
+    ...[...HOT_TABLES.tables, ...HUGE_TABLES, ...SECRET_PATTERNS.credentialTables, ...UPDATE_CAPTURE.tracked].map((e) => e.table),
+  ];
+  for (const table of tables) assert.match(table, /^[a-z0-9_]+\*?$/, table);
+});
+
+test("table effects: a name in another letter case has every entry of the lower-case name", () => {
+  for (const { table: pattern } of CATALOGUE.tables) {
+    const table = concreteTable(pattern);
+    const ids = tableEffects(table).map((e) => e.id);
+    assert.ok(ids.length > 0, table);
+    for (const name of otherSpellings(table)) {
+      assert.deepEqual(
+        tableEffects(name).map((e) => e.id),
+        ids,
+        JSON.stringify(name),
+      );
+    }
+  }
+  // An exception lifts an entry, so it holds only for the name as it is spelled; no other table is hit.
+  assert.deepEqual(tableEffects("sys_user_preference"), []);
+  for (const name of otherSpellings("sys_user_preference")) {
+    assert.deepEqual(
+      tableEffects(name).map((e) => e.table),
+      ["sys_*"],
+      JSON.stringify(name),
+    );
+  }
+  for (const name of otherSpellings("incident")) assert.deepEqual(tableEffects(name), [], JSON.stringify(name));
+});
+
+test("a very long table name is not read again for each pattern of the table lists", (t) => {
+  // The characters read are counted, not the time: a name the size of 256 short ones, of letters or
+  // padded with spaces, is read whole a few times, not once per pattern.
+  const readers = ["trim", "trimStart", "trimEnd", "toLowerCase", "toUpperCase", "normalize", "replace", "split"];
+  let read = 0;
+  for (const method of readers) {
+    const original = String.prototype[method];
+    t.mock.method(String.prototype, method, function (...args) {
+      read += this.length;
+      return original.apply(this, args);
+    });
+  }
+  const long = 128 * 1024;
+  for (const [kind, name] of Object.entries({
+    letters: `A${"_A".repeat(long / 2)}`,
+    "leading spaces": `${" ".repeat(long)}A_B`,
+    "trailing spaces": `A_B${" ".repeat(long)}`,
+  })) {
+    for (const list of [tableEffects, hotTable, hugeTable, isCredentialTable, updateCapture]) {
+      read = 0;
+      list(name);
+      assert.ok(read >= name.length, `${list.name} does not trim ${kind}`);
+      assert.ok(read < 4 * name.length, `${list.name} reads ${kind} ${(read / name.length).toFixed(1)} times`);
+    }
+  }
+});
+
+test("hot, huge and credential tables: a name in another letter case is the same table", () => {
+  for (const { table: pattern } of HOT_TABLES.tables) {
+    for (const name of otherSpellings(concreteTable(pattern)))
+      assert.equal(hotTable(name)?.table, hotTable(concreteTable(pattern)).table, JSON.stringify(name));
+  }
+  for (const { table: pattern } of HUGE_TABLES) {
+    for (const name of otherSpellings(concreteTable(pattern))) assert.equal(hugeTable(name)?.table, pattern, JSON.stringify(name));
+  }
+  for (const { table: pattern } of SECRET_PATTERNS.credentialTables) {
+    for (const name of otherSpellings(concreteTable(pattern))) assert.equal(isCredentialTable(name), true, JSON.stringify(name));
+  }
+  // The knowledge spells a table in lower case: its parent is found for another spelling too.
+  const parents = { u_child: "incident", incident: "Task" };
+  assert.equal(hotTable("U_Child", (t) => parents[t])?.table, "task");
+  for (const name of otherSpellings("x_kg_item")) {
+    assert.deepEqual([hotTable(name), hugeTable(name), isCredentialTable(name)], [undefined, undefined, false], JSON.stringify(name));
+  }
 });
 
 // ---------------------------------------------------------------------------------------

@@ -892,6 +892,8 @@ test("a script that does not parse gets PERF-HUGE-TABLE (medium) when a literal 
   );
   assert.match(finding.message, /^The script names syslog_transaction, a rotated or huge table, and no sys_created_on window the text scan can read/);
   assert.equal(heavy("var n = A4S.count(`sys_audit`);").length, 1);
+  assert.equal(heavy("var gr = new GlideRecord('SYSLOG_Transaction');\ngr.query();").length, 1); // any letter case (FIX-096)
+  assert.equal(heavy("var gr = new GlideRecord(' syslog ');\ngr.query();").length, 1); // and spaces around it
   assert.equal(heavy("var gr = new GlideRecord('sys' + 'log');\ngr.query();").length, 1);
   // A window the scan can read: addQuery's field and operator literals, or an encoded condition.
   assert.deepEqual(heavy("var gr = new GlideRecord('syslog');\ngr.addQuery('sys_created_on', '>', x);\ngr.query();"), []);

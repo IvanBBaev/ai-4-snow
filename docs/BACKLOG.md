@@ -20934,7 +20934,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   methods, `get()` among them, can load the record on one turn of a loop and write it on the next:
   `for (…) (first ? gr.get : gr.update).call(gr, id);`, the same with the method in a variable, or
   in a function called twice. Since FIX-106 `CORR-UPDATE-UNLOADED` reports it as certain, with "no
-  get() … can come before the write", which is false there, and `--force` does not lower it.
+  get() … can come before it", which is false there, and `--force` does not lower it.
   `mayLoad` leaves out every point of the write's own call, its load too.
 - **Files:** `src/analyzer/rules/correctness.ts` (`noteWrite`, `mayLoad`),
   `test/analyzer/update-unloaded.test.js`.
@@ -20942,8 +20942,9 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   record counts that load as one that may come before the write: the finding stays and is uncertain.
   A write that its own call cannot load stays certain.
 - **Acceptance criteria:** the three forms above give an uncertain `CORR-UPDATE-UNLOADED` that
-  `--force` lowers and whose message does not say that no load can come before; `gr.update.call(gr)`
-  and a bound update on a record nothing loaded stay certain.
+  `--force` lowers and whose message does not say that no load can come before;
+  `gr.update.call(gr)` and `Reflect.apply(gr.update, gr, [])` on a record nothing loaded stay
+  certain; a bound update there stays uncertain, as it is today.
 - **Tests to add:** the three forms and the two neighbours.
 
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`

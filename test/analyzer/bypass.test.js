@@ -35,8 +35,8 @@ const RULES = new Map(
     ...UNRESOLVED_TABLE_RULES,
     ...QUERY_SCRIPT_RULES,
     ...FALLBACK_RULES,
-    // The text scan also refuses a computed member name it cannot spell (FIX-041).
-    ...CORRECTNESS_RULES.filter((r) => r.id === "META-WRAPPER-INTERNAL"),
+    // The text scan also refuses a computed member name it cannot spell (FIX-041) and a write on a record nothing loads (FIX-088).
+    ...CORRECTNESS_RULES.filter((r) => r.id === "META-WRAPPER-INTERNAL" || r.id === "CORR-UPDATE-UNLOADED"),
     { id: "ES-SYNTAX", tier: "R", suppressible: false },
   ].map((r) => [r.id, r]),
 );
@@ -2536,9 +2536,19 @@ const UNLOADED = [
   ],
 ];
 
-for (const [name, script] of UNLOADED) {
+// FIX-088: a script only the text scan judges. Its finding is certain, so `--force`, which sends such a script, keeps it.
+UNLOADED.push(
+  ["Rhino-only syntax", "for each (var kgfixN in [1]) {}\nvar kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.update();\nreturn 1;", { force: true }],
+  [
+    "Rhino-only syntax, an unused get()",
+    "for each (var kgfixN in [1]) {}\nvar kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.get('x_kg_id');\nkgfixRecord.update();\nreturn 1;",
+    { force: true },
+  ],
+);
+
+for (const [name, script, over] of UNLOADED) {
   test(`unloaded write reported: ${name}`, () => {
-    const verdict = judgeScript(script, { flags: flags({ write: true, reason: "approved write" }), context: { protected: false }, all: true });
+    const verdict = judgeScript(script, { flags: flags({ write: true, reason: "approved write", ...over }), context: { protected: false }, all: true });
     const finding = verdict.findings.find((f) => f.rule === "CORR-UPDATE-UNLOADED");
     assert.ok(finding, `not reported; got ${verdict.findings.map((f) => f.rule).join(", ") || "nothing"}`);
     assert.deepEqual([finding.action, finding.resolve, verdict.decision], ["block", "fix", "block"]);
@@ -2585,10 +2595,22 @@ const UNLOADED_GAPS = [
     "join is not evaluated; EXEC-DYNAMIC-MEMBER blocks it unless allowed",
   ],
   [
-    "Rhino-only syntax",
-    "for each (var kgfixN in [1]) {}\nvar kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.update();\nreturn 1;",
+    "Rhino-only syntax, an unused next()",
+    "for each (var kgfixN in [1]) {}\nvar kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.query();\nkgfixRecord.next();\nkgfixRecord.update();\nreturn 1;",
     { write: true, force: true },
-    "the fallback scan of a script that does not parse names the write only",
+    "the text scan counts any next() in the text as a load; --force lowers the parsed rule's finding too",
+  ],
+  [
+    "Rhino-only syntax, a record made in place",
+    "for each (var kgfixN in [1]) {}\nnew GlideRecord('x_kg_item').update();\nreturn 1;",
+    { write: true, force: true },
+    "the text scan judges variables only",
+  ],
+  [
+    "Rhino-only syntax, a bound write method",
+    "for each (var kgfixN in [1]) {}\nvar kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.update.bind(kgfixRecord)();\nreturn 1;",
+    { write: true, force: true, allow: ["EXEC-DYNAMIC-MEMBER", "WRITE-UNRESOLVED-TABLE"] },
+    "this check reads a write in a direct call, a tag, .call and .apply only; WRITE-UNRESOLVED-TABLE blocks it unless allowed",
   ],
   [
     "a helper unloads the record between the load and the write",

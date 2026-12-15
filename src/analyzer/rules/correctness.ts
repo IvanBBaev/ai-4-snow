@@ -2478,6 +2478,37 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
   return { rule, findings };
 }
 
+/**
+ * The CORR-UPDATE-UNLOADED finding of a write in a script only the text scan judges (FIX-088): a
+ * certain block, as nothing in the text loads the record and `--force` is what sends such a script.
+ */
+export function unloadedScanFinding(
+  write: { variable: string; method: string; untested?: string },
+  at: { line: number; column: number },
+  snippet: string,
+): PolicyFinding {
+  const { variable, method, untested } = write;
+  const effect = method === "deleteRecord" ? "deleteRecord() has no record to delete" : `${method}() inserts a new record instead of changing one`;
+  const why =
+    untested !== undefined
+      ? `may run on a record nothing loaded: nothing uses the result of ${untested}'s get(). If it found no record, ${effect}.`
+      : `runs on a record nothing loaded: no get(), next(), insert() or isValidRecord() in the script is called on ${variable}. ` +
+        `If other code did not load it, ${effect}.`;
+  return {
+    rule: "CORR-UPDATE-UNLOADED",
+    action: "block",
+    resolve: "fix",
+    ...at,
+    snippet,
+    message:
+      `${variable}.${method}() ${why} The script does not parse, so a text scan found this, and no flag lowers it; ` +
+      `a tested ${variable}.isValidRecord() counts as a load.`,
+    fix: `if (!${variable}.get(id)) { return 'not found'; }`,
+    confidence: "medium",
+    certain: true,
+  };
+}
+
 /** The CORR-UPDATE-UNLOADED finding of one write. */
 function unloadedFinding(write: UnloadedWrite, certain: boolean): Reported {
   const name = write.binding?.name;

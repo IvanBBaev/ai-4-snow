@@ -64,6 +64,37 @@ test("p17 is blocked in write mode with zero requests: run, run --raw, the dry r
   assert.deepEqual([fake.calls, rawFake.calls, runtime.writes, runtime.rows("incident").length], [[], [], [], rows]);
 });
 
+test("p17 with Rhino-only syntax is refused under --force --write with zero requests; with a tested get() it is sent (FIX-088)", async () => {
+  const rhino = (script) => `for each (var v in [1]) {}\n${script}`;
+  const { file, fake, runtime, rows, cli } = setup(rhino(P17));
+  for (const argv of [
+    ["run", file, "-i", "dev", ...WRITE, "--force"],
+    ["run", file, "-i", "dev", ...WRITE, "--force", "--dry-run"],
+    ["check", file, "-i", "dev", ...WRITE, "--force"],
+  ]) {
+    const { exit, json } = await cli(argv);
+    assert.equal(exit, 3, argv.join(" "));
+    assert.deepEqual([finding(json).action, finding(json).resolve, finding(json).line], ["block", "fix", 5]);
+    assert.equal(json.approveHash, undefined);
+    assert.equal(json.next, "Fix the 1 finding(s) with resolve=fix and run again.");
+  }
+  // --raw posts no wrapper and takes no --write; the scan's finding is there too. A protected profile refuses the write.
+  const raw = await cli(["run", file, "-i", "dev", "--raw", "--force"]);
+  assert.deepEqual([raw.exit, raw.json.failure, finding(raw.json).action], [3, "blocked", "block"]);
+  const prod = await cli(["run", file, "-i", "prod", "--allow-protected", "--reason", "x", "--ticket", "CHG0000001"]);
+  assert.deepEqual([prod.exit, prod.json.failure, prod.json.ran], [3, "protected", "no"]);
+  // A comment lowers it no more than the flag does.
+  const commented = setup(`// ai4snow-disable-file ${RULE} -- checked by hand\n${rhino(P17)}`);
+  const kept = await commented.cli(["run", commented.file, "-i", "dev", ...WRITE, "--force"]);
+  assert.deepEqual([kept.exit, kept.json.failure, finding(kept.json).action], [3, "blocked", "block"]);
+  assert.deepEqual([fake.calls, commented.fake.calls, runtime.writes, runtime.rows("incident").length], [[], [], [], rows]);
+  const tested = setup(rhino(P17.replace("gr.get('number', 'INC9999999');", "if (!gr.get('number', 'INC9999999')) return 'not found';")));
+  const dry = await tested.cli(["run", tested.file, "-i", "dev", ...WRITE, "--force", "--dry-run"]);
+  assert.deepEqual([dry.exit, dry.json.analysis.decision, finding(dry.json)], [0, "warn", undefined]);
+  await tested.cli(["run", tested.file, "-i", "dev", ...WRITE, "--force"]);
+  assert.ok(tested.fake.calls.length > 0, "sent");
+});
+
 test("forced past the analyzer, p17 through A4S.mustUpdate throws before the write and inserts nothing", async () => {
   const { file, fake, runtime, rows, cli } = setup(P17_HELPER);
   const { exit, json } = await cli(["run", file, "-i", "dev", ...WRITE, "--force"]);

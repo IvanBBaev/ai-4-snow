@@ -30,7 +30,7 @@
 // does META-HIDDEN-CHAR, so neither a parse error nor an analyzer failure skips it. A certain
 // block with `resolve: "fix"`: no --force, comment or flag lowers it, on any profile. Bounded: the
 // first MAX_TRAILER_LINES lines that hold one get a finding each, and one more finding covers the
-// rest. It judges the script's text only: a `--file`'s content reaches the analyzer with B-249.
+// rest. It judges the script's text only: a `--file`'s content reaches this rule with B-249.
 // Pure: no I/O.
 
 import type { Comment, Program } from "../../../vendor/acorn/acorn.mjs";

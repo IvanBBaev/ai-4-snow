@@ -539,11 +539,12 @@ instance. Warnings do not stop the run; they come back in `analysis`.
   finding has `never: true` and no `unlock`, `next` says "No flag unlocks this", no flag or
   comment lifts it, and `--allow` of its rule exits 64. Reads, `gs.info` and `gs.log` run, and
   `analysis.neverList.version` names the list's version. A write whose table the analyzer cannot
-  see is refused when any string of the script names a listed table (outside a record's field
-  arguments, `gs`'s log text and an error's message), and `next` says how to make the table
-  visible; a script that only the text scan judges is refused when it writes and its code or
-  strings name a listed table or property. It is an accident guard: a table name built at run
-  time, a property name the analyzer cannot resolve and code in a string are not seen. A
+  see is refused when any string of the script, or the text of a `--file` it is given, names a
+  listed table (outside a record's field arguments, `gs`'s log text and an error's message), and
+  `next` says how to make the table visible; a script that only the text scan judges is refused
+  when it writes and its code or strings, or such a file, name a listed table or property. It is an
+  accident guard: a table name built at run time, a property name the analyzer cannot resolve and
+  code in a string are not seen. A
   write-mode run's wrapper checks the script's literal write targets against a copy of the list
   once more before its first line (B-034): a match exits 3 with `failure: "precondition"`,
   `precondition.kind: "never"`, `ran: "no"`.

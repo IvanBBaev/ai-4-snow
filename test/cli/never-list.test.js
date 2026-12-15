@@ -307,6 +307,65 @@ test("check and the dry run show the never list's version; on a protected profil
   }
 });
 
+/** `--file t=<path>` of a text file that holds `text`. */
+function paramFile(text) {
+  const file = path.join(tempDir("ai4snow-never-param-"), "t.txt");
+  writeFileSync(file, text);
+  return ["--file", `t=${file}`];
+}
+
+const PARAM_DELETE = "var gr = new GlideRecord(A4S.params.t);\ngr.addQuery('tablename', 'incident');\ngr.deleteMultiple();\nreturn 1;";
+
+for (const [name, profile] of Object.entries(PROFILES)) {
+  test(`a listed table named only in a --file is refused on the ${name} profile, by the run and its dry run, nothing sent (FIX-064)`, async () => {
+    const file = paramFile("sys_audit\n");
+    const others = othersOf(PARAM_DELETE);
+    const allow = others.length ? ["--allow", others.join(",")] : [];
+    const everything = ["--write", "--reason", "x", "--force", ...allow];
+    const combinations = [
+      [],
+      ["--write", "--reason", "x"],
+      everything,
+      ...(profile.protected ? [[...TICKET, "--write", "--force", ...allow]] : [["--allow-heavy"]]),
+    ];
+    // The second script does not parse: only the text scan judges it.
+    for (const script of [PARAM_DELETE, `for each (var i in []) {}\n${PARAM_DELETE}`]) {
+      for (const flags of combinations) {
+        const at = `${name} ${flags.join(" ")}`;
+        await refusedTwice("NEVER-EVIDENCE", ["run", ...flags, ...file], script, profile, at);
+        const dry = await cli(["run", "--dry-run", ...flags, ...file], script, profile);
+        assert.deepEqual([dry.exit, dry.json.dryRun, dry.json.failure, dry.json.approveHash], [3, true, "blocked", undefined], at);
+        assert.ok(
+          dry.json.analysis.findings.some((f) => f.rule === "NEVER-EVIDENCE" && f.never === true),
+          at,
+        );
+        assert.deepEqual(dry.instance.calls, [], at);
+        // `check` takes a --file with --write only, and hands out no hash for a script no approval unlocks (B-931).
+        if (!flags.includes("--write") || flags.includes("--allow-protected")) continue;
+        const checked = await cli(["check", ...flags, ...file], script, profile);
+        assert.deepEqual([checked.exit, checked.json.decision, checked.json.approveHash, checked.json.inputHash], [3, "block", undefined, undefined], at);
+        assert.ok(
+          checked.json.analysis.findings.some((f) => f.rule === "NEVER-EVIDENCE" && f.never === true),
+          at,
+        );
+      }
+    }
+  });
+}
+
+test("a --file that names an ordinary table changes no verdict: the approved write is sent, the unapproved one keeps its findings (FIX-064)", async () => {
+  const file = paramFile("incident\n");
+  const others = othersOf(PARAM_DELETE);
+  const argv = ["run", "--write", "--reason", "x", "--force", ...(others.length ? ["--allow", others.join(",")] : [])];
+  const sent = await cli([...argv, ...file], PARAM_DELETE, PROFILES.unprotected, { approve: true });
+  assert.deepEqual([sent.exit, sent.json.ok], [0, true], sent.stdout);
+  assert.ok(sent.instance.calls.length > 0);
+  const [given, plain] = [await cli(["run", ...file], PARAM_DELETE), await cli(["run"], PARAM_DELETE)];
+  assert.deepEqual([given.exit, given.json.failure], [3, "blocked"]);
+  assert.deepEqual(given.json.analysis.findings, plain.json.analysis.findings);
+  assert.ok(!given.json.analysis.findings.some((f) => f.never));
+});
+
 test("reads of the never list's tables, gs.info and gs.log are sent", async () => {
   for (const script of [
     "var gr = new GlideRecord('sys_audit');\ngr.addQuery('sys_created_on', '>=', gs.daysAgoStart(1));\ngr.addQuery('tablename', 'incident');\ngr.setLimit(5);\ngr.query();\nvar n = 0;\nwhile (gr.next()) n++;\nreturn n;",

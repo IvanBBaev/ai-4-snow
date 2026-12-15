@@ -1189,6 +1189,113 @@ test("a growing variable that can spell no listed name, and one that is no table
   }
 });
 
+// ---------------------------------------------------------------------------------------
+// A name only in a `--file` (FIX-064): `A4S.params.<name>` is a value the analyzer cannot read, so
+// a write it cannot tie to a table, in a run whose file names a listed one, is that table's write.
+
+/** `judge`, with the texts of the run's `--file`s by parameter name. */
+const judgeFiles = (files, script, flags = {}, context = { protected: false }) =>
+  judgeScript(script, { flags: flagsOf(flags), context, includeInfo: true, all: true, files });
+const neverOf = (verdict) => verdict.findings.filter((f) => f.never);
+const APPROVED = { write: true, reason: "approved", force: true };
+
+/** A write of each op on the table `A4S.params.t` names; `field` is set first where the op writes fields. */
+const PARAM_WRITES = {
+  insert: (field) => `var gr = new GlideRecord(A4S.params.t);\ngr.initialize();\ngr.setValue('${field}', 'x');\ngr.insert();\n`,
+  update: (field) =>
+    `var name = String(A4S.params.t).trim();\nvar gr = new GlideRecord(name);\nif (gr.get('abc')) {\n  gr.setValue('${field}', 'x');\n  gr.update();\n}\n`,
+  delete: () => "var gr = new GlideRecord(A4S.params.t);\ngr.addQuery('active', false);\ngr.deleteMultiple();\n",
+};
+
+test("a listed table named only in a --file: each row's writes are refused on every profile and flag, on both paths (FIX-064)", () => {
+  for (const row of NEVER_LIST.rows) {
+    for (const matcher of row.match.filter((m) => m.tables)) {
+      for (const pattern of matcher.tables) {
+        const name = nameOf(pattern);
+        for (const text of [name, ` ${name.toUpperCase()}\r\n`, `incident\n${name}\n`, `{"tables":["incident","${name}"]}`]) {
+          for (const op of matcher.ops) {
+            const script = PARAM_WRITES[op](matcher.fields?.[0] ?? "state");
+            for (const path of ["", RHINO]) {
+              const at = `${matcher.id} ${op} ${path ? "scan" : "walk"} ${JSON.stringify(text)}`;
+              for (const context of [{ protected: false }, { protected: true }]) {
+                const verdict = judgeFiles({ t: text }, path + script, { ...APPROVED, allowProtected: context.protected }, context);
+                assertRefused(row, verdict, at);
+                assert.match(verdict.findings.find((f) => f.rule === row.rule).message, / given a --file that names (the|a) table /, at);
+              }
+              // The file alone makes the difference: one that names an ordinary table, and none, report no never rule.
+              for (const other of [{ t: "incident" }, undefined]) assert.deepEqual(neverOf(judgeFiles(other, path + script, APPROVED)), [], at);
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
+test("a file's name counts whichever parameter holds it, and a known part beside a parameter still counts (FIX-064)", () => {
+  const script = PARAM_WRITES.delete();
+  assert.equal(judgeFiles({ t: "incident", other: "sys_audit" }, script, APPROVED).decision, "block");
+  assert.equal(judgeFiles({ t: "aud" }, "var gr = new GlideRecord('sys_' + A4S.params.t + 'it');\ngr.deleteMultiple();", APPROVED).decision, "block");
+  // Named by the script too: its own words come first.
+  const both = judgeFiles({ t: "sys_audit" }, `var names = ['sys_audit'];\n${script}`, APPROVED);
+  assert.deepEqual(
+    neverOf(both).map((f) => [f.rule, /in a script that names a table matching sys_audit/.test(f.message), /--file/.test(f.message)]),
+    [["NEVER-EVIDENCE", true, false]],
+  );
+  // The finding tells what it cannot see, and `next` how to show it.
+  const verdict = judgeFiles({ t: "sys_audit" }, script, APPROVED);
+  assert.equal(neverOf(verdict)[0].confidence, "medium");
+  assert.match(verdict.next, /name the table where the record is created/);
+  assert.match(verdict.next, /No flag unlocks this\./);
+});
+
+test("the access fields of sys_db_object need a script that sets one, also when a --file names the table (FIX-064)", () => {
+  const rule = (field, text) => neverOf(judgeFiles({ t: text }, PARAM_WRITES.update(field), APPROVED)).map((f) => f.rule);
+  assert.deepEqual(rule("create_access", "sys_db_object"), ["NEVER-TABLE-ACCESS"]);
+  assert.deepEqual(rule("label", "sys_db_object"), []);
+  assert.deepEqual(rule("create_access", "sys_db_object_x"), []);
+});
+
+test("a listed property named only in a --file counts as one the script spells, in a write of sys_properties (FIX-064)", () => {
+  const typed = "var p = new GlideRecord('sys_properties');\nif (p.get('name', A4S.params.n)) {\n  p.setValue('value', 'x');\n  p.update();\n}\n";
+  const untyped = "var p = new GlideRecord(A4S.params.t);\nif (p.get('name', A4S.params.n)) {\n  p.setValue('value', 'x');\n  p.update();\n}\n";
+  const flags = { ...APPROVED, allow: ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"] };
+  for (const row of NEVER_LIST.rows) {
+    for (const matcher of row.match.filter((m) => m.properties)) {
+      const n = nameOf(matcher.properties[0]);
+      for (const path of ["", RHINO]) {
+        assertRefused(row, judgeFiles({ n }, path + typed, flags), `${matcher.id} typed`);
+        assertRefused(row, judgeFiles({ t: "sys_properties", n }, path + untyped, flags), `${matcher.id} untyped`);
+      }
+      assert.deepEqual(neverOf(judgeFiles({ t: "incident", n }, untyped, flags)), [], `${matcher.id}: no sys_properties named`);
+    }
+  }
+  for (const path of ["", RHINO]) assert.deepEqual(neverOf(judgeFiles({ n: "x_acme.flag" }, path + typed, flags)), []);
+  // The message tells the file apart from the script's own strings, also for ai4snow.policy, and only when the file adds a name.
+  const messages = (files, script) => neverOf(judgeFiles(files, script, flags)).map((f) => f.message);
+  assert.match(messages({ n: "ai4snow.policy" }, typed)[0], /a script given a --file that names the property ai4snow\.policy, which is reserved/);
+  assert.match(messages({ n: "glide.rollback.x" }, typed)[0], /a script given a --file that names a property matching glide\.rollback\.\*/);
+  const own = untyped.replace("A4S.params.t", "kgfixTable") + "gs.info('done');\nvar names = ['sys_properties', 'glide.rollback.x'];\n";
+  assert.equal(messages(undefined, own).length, 1);
+  assert.deepEqual(messages({ n: "incident" }, own), messages(undefined, own));
+  assert.match(messages({ t: "sys_properties" }, own.replace("'sys_properties', ", ""))[0], /that names, itself or in a --file, sys_properties and/);
+});
+
+test("a --file that names a listed table leaves reads, and writes whose table the analyzer sees, to their own rules (FIX-064)", () => {
+  const files = { t: "sys_audit\nsyslog\nsys_scope\n" };
+  for (const script of [
+    "var gr = new GlideRecord(A4S.params.t);\ngr.addQuery('active', true);\ngr.setLimit(5);\ngr.query();\nreturn gr.hasNext();",
+    "var gr = new GlideRecord('incident');\nif (gr.get('abc')) {\n  gr.setValue('work_notes', A4S.params.t);\n  gr.update();\n}",
+    "var name = 'x_acme_task';\nvar gr = new GlideRecord(name);\ngr.initialize();\ngr.setValue('short_description', A4S.params.t);\ngr.insert();",
+  ]) {
+    const [plain, given] = [judge(script, APPROVED), judgeFiles(files, script, APPROVED)];
+    assert.notEqual(given.decision, "block", script);
+    assert.deepEqual(given, plain, script);
+  }
+  // The text scan knows no tables, so there a write beside such a file is refused, as beside such a string.
+  assert.equal(judgeFiles(files, `${RHINO}var gr = new GlideRecord('incident');\nif (gr.get('abc')) gr.update();`, APPROVED).decision, "block");
+});
+
 test("--allow of a never rule is a usage error, alone or among others", () => {
   for (const rule of NEVER_RULES) {
     const verdict = judge("return 1;", { allow: ["WRITE-PROPERTY", rule] });

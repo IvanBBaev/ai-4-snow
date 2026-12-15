@@ -57,7 +57,7 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
             esRule({ es, source, global: options.scope === "global" }),
             writeRule({ rollback: options.rollback, ...hooks }),
             dangerousRule(),
-            neverRule(),
+            neverRule({ files: options.files }),
             queryScriptRule(),
             dataRule(),
             kbRule(options.knowledge, { raw: options.raw }),
@@ -68,7 +68,7 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
           ],
           { source },
         ).findings
-      : [...unparsedFindings(source, parsed.error, { raw: options.raw }), ...fallbackFindings(source, { raw: options.raw })];
+      : [...unparsedFindings(source, parsed.error, { raw: options.raw }), ...fallbackFindings(source, { raw: options.raw, files: options.files })];
     return { engine: ENGINE_VERSION, target: { es }, parsed: parsed.ok, findings, ...(sink.targets ? { targets: sink.targets } : {}) };
   });
   // In a frame, a script the analyzer could not read through is refused whole (B-967).

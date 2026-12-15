@@ -88,6 +88,8 @@ export interface AnalyzeOptions {
   scoped?: boolean;
   /** The script runs inside a story frame: FRAME-READ-STRICT judges it (B-967). */
   frame?: boolean;
+  /** The text of each `--file` by its parameter's name (`A4S.params`): the never list counts it as a string of the script (FIX-064). */
+  files?: Readonly<Record<string, string>>;
 }
 
 /** A record write's op, as the never list names it. */

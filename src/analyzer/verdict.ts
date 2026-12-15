@@ -121,6 +121,8 @@ export interface JudgeOptions {
   knowledge?: AnalyzerKnowledge;
   /** The resolved target (target.ts); es5 in the global scope when absent. */
   target?: { es: EsLevel; scope: string };
+  /** The text of each `--file` by its parameter's name, for the never list (FIX-064). */
+  files?: Readonly<Record<string, string>>;
 }
 
 export function scriptHash(script: string): string {
@@ -319,6 +321,7 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
     ...(knowledge ? { knowledge } : {}),
     ...(target ? { es: target.es, scope: target.scope } : {}),
     ...(options.context.frame ? { frame: true } : {}),
+    ...(options.files ? { files: options.files } : {}),
   });
   const inline = parseSuppressions(comments, source, RULE_CATALOG, { protected: options.context.protected });
   const policy = decidePrerun({

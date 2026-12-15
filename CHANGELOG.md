@@ -1110,6 +1110,10 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   unknown part was followed, and nothing that grows in the text scan. A variable whose parts are
   all known counts as the names they make, so `var t = 'sys_'; t += 'user'` is no longer taken for
   a listed table (FIX-065).
+- The never list reads the `--file` texts of a run, its dry run and `check --write` as strings of
+  the script: a write on a table the analyzer cannot tell (`new GlideRecord(A4S.params.t)`) is refused on every
+  profile when a file names a listed table, and a `sys_properties` write when one names a listed
+  property. `--write` alone sent it (FIX-064).
 - `GlideProperties.set` is a system property write, `WRITE-PROPERTY` (tier X) as `gs.setProperty`
   is: it was judged as `GlideUpdateSet.set()` (`WRITE-UPDATESET`, tier W), so `--write` alone sent
   it. It now needs `--allow WRITE-PROPERTY` and is refused on a protected profile, on the class,

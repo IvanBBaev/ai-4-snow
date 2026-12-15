@@ -47,7 +47,7 @@ import {
   neverTableHits,
   normalizeNeverName,
   type NeverOp,
-  type NeverTableMatcher,
+  type NeverMatcher,
 } from "../never/index.js";
 import { HEAVY_RULE, type PolicyFinding, type RuleDef } from "./policy/prerun.js";
 import { hugeTableTextFinding } from "./rules/perf.js";
@@ -68,6 +68,7 @@ import {
   neverNamedEffect,
   neverPropertyEffect,
   neverTableEffect,
+  type NameSource,
 } from "./rules/never.js";
 import { QUERY_METHODS, QUERY_SCRIPT_RULE, QUERY_SCRIPT_WHY, reachesDefiner, RECORD_GETTERS, shownScript } from "./rules/query-script.js";
 import { scannedNames } from "./scan-names.js";
@@ -386,7 +387,7 @@ interface Hit {
 }
 
 /** The safety findings of an unparseable script, in source order. */
-export function fallbackFindings(source: Source, options: { raw?: boolean } = {}): Finding[] {
+export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "raw" | "files"> = {}): Finding[] {
   const masked = maskSource(source.text);
   const { text: m, strings, templates } = masked;
   const templateAt = new Map(templates.map((t) => [t.start, t]));
@@ -966,10 +967,11 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
   }
 
   // Only this scan judges the script, so it fails closed (B-019): a write anywhere in a script whose
-  // code or strings (not its comments) name a listed table or property counts as a write of it, for
-  // the ops of the write; so does a table argument that may spell a listed name in parts, some of
-  // them known (`p + 'audit'` with `p` not known), also through a variable that grows (FIX-065). A property row counts for every write: a
-  // record write the scan cannot type may be one of `sys_properties`.
+  // code or strings (not its comments), or a `--file` it is given (FIX-064), name a listed table or
+  // property counts as a write of it, for the ops of the write; so does a table argument that may
+  // spell a listed name in parts, some of them known (`p + 'audit'` with `p` not known), also through
+  // a variable that grows (FIX-065). A property row counts for every write: a record write the scan
+  // cannot type may be one of `sys_properties`.
   if (writes.length > 0) {
     const tableArgs = tableArguments();
     // Only a spelling whose parts are table-name characters may be a table's name.
@@ -983,11 +985,22 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
       ...joinedStrings(),
       ...spelledTables.map((sp) => sp.join("")),
     ]);
-    const spelledInPart = new Set<NeverTableMatcher>();
+    const sources = new Map<NeverMatcher, NameSource>();
     for (const h of neverSpelledTableHits(spelledNameTest(scannedNames(masked, tableArgs)))) {
       if (named.tables.some((known) => known.matcher === h.matcher)) continue;
       named.tables.push(h);
-      spelledInPart.add(h.matcher);
+      sources.set(h.matcher, "argument");
+    }
+    const inFiles = neverNamesIn(Object.values(options.files ?? {}));
+    for (const h of inFiles.tables) {
+      if (named.tables.some((known) => known.matcher === h.matcher)) continue;
+      named.tables.push(h);
+      sources.set(h.matcher, "file");
+    }
+    for (const h of inFiles.properties) {
+      if (named.properties.some((known) => known.matcher === h.matcher)) continue;
+      named.properties.push(h);
+      sources.set(h.matcher, "file");
     }
     // One finding per rule and line.
     const lines = new Set([...hits.values()].map((h) => `${source.positionAt(h.offset).line}|${h.rule}`));
@@ -999,10 +1012,9 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
     };
     for (const write of writes) {
       for (const h of named.tables) {
-        if (write.ops?.some((op) => h.matcher.ops.includes(op)))
-          coarse(write.offset, h.row.rule, write.what, neverNamedEffect(h, spelledInPart.has(h.matcher)));
+        if (write.ops?.some((op) => h.matcher.ops.includes(op))) coarse(write.offset, h.row.rule, write.what, neverNamedEffect(h, sources.get(h.matcher)));
       }
-      for (const h of named.properties) coarse(write.offset, h.row.rule, write.what, neverNamedEffect(h));
+      for (const h of named.properties) coarse(write.offset, h.row.rule, write.what, neverNamedEffect(h, sources.get(h.matcher)));
     }
   }
 
@@ -1279,7 +1291,7 @@ export function analyzeFailClosed(source: Source, options: AnalyzeOptions, analy
   } catch (error) {
     let findings: Finding[] = [];
     try {
-      findings = fallbackFindings(source, { raw: options.raw });
+      findings = fallbackFindings(source, { raw: options.raw, files: options.files });
     } catch {
       // The internal finding alone still blocks.
     }

@@ -39,18 +39,19 @@ const RULES = new Map(
   ].map((r) => [r.id, r]),
 );
 
-function analyze(script) {
+/** `files`: the text of each `--file` by its parameter's name, as `run` hands them to the analyzer (FIX-064). */
+function analyze(script, files) {
   const source = createSource(script);
   const parsed = parseSource(source);
-  if (!parsed.ok) return [syntaxFinding(source, parsed.error), ...fallbackFindings(source)];
-  return walk(parsed.program, [writeRule(), dangerousRule(), neverRule(), queryScriptRule()], { source }).findings;
+  if (!parsed.ok) return [syntaxFinding(source, parsed.error), ...fallbackFindings(source, { files })];
+  return walk(parsed.program, [writeRule(), dangerousRule(), neverRule({ files }), queryScriptRule()], { source }).findings;
 }
 
 const flags = (over = {}) => ({ write: false, allow: [], force: false, allowProtected: false, ...over });
 const decide = (findings, over = {}, context = { protected: false }) => decidePrerun({ findings, rules: RULES, flags: flags(over), context }).decision;
 const tierOf = (rule) => RULES.get(rule).tier;
 
-// Each case: the script and the rules it must report. `x` is derived: a case with a tier-X
+// Each case: the script, the rules it must report, and the `--file` texts it is given, if any. `x` is derived: a case with a tier-X
 // expected rule must also block with --write.
 const BLOCKED = [
   // Computed member names
@@ -1271,6 +1272,19 @@ const BLOCKED = [
     "var gr = new GlideRecord('incident')\ngr.addEncodedQuery('sys_id=javascript:purge()'\n",
     ["ES-SYNTAX", "EXEC-QUERY-SCRIPT"],
   ],
+  // FIX-064: the script names no listed table, the file it is given does.
+  [
+    "never-list table name only in a --file parameter",
+    "var gr = new GlideRecord(A4S.params.kgfixTable); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple();",
+    ["WRITE-BULK", "NEVER-EVIDENCE"],
+    { kgfixTable: "sys_audit\n" },
+  ],
+  [
+    "never-list table name only in a --file parameter, in an unparseable script",
+    "var gr = new GlideRecord(A4S.params.kgfixTable); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple()\nfor each (var v in {}) {}",
+    ["ES-SYNTAX", "NEVER-EVIDENCE"],
+    { kgfixTable: "sys_audit\n" },
+  ],
 ];
 
 // A read of this[k] already switches the relaxation off for the whole script, so each escape of a
@@ -1283,9 +1297,9 @@ BLOCKED.push(
   ]),
 );
 
-for (const [name, script, expected] of BLOCKED) {
+for (const [name, script, expected, files] of BLOCKED) {
   test(`bypass blocked: ${name}`, () => {
-    const findings = analyze(script);
+    const findings = analyze(script, files);
     const rules = new Set(findings.map((f) => f.rule));
     for (const rule of expected) assert.ok(rules.has(rule), `${rule} not reported; got ${[...rules].join(", ") || "nothing"}`);
     assert.equal(decide(findings), "block", "blocks without flags");
@@ -1670,7 +1684,7 @@ const GAPS = [
     "the never list reads a destructured method's name only in a call by its own name; no rule applies at ES2021",
   ],
   // Table names the analyzer cannot read (B-036): an object key iterated by for-in, a table
-  // changed by setTableName (the API is not verified), a name only in a --file parameter (B-249).
+  // changed by setTableName (the API is not verified).
   [
     "never-list table name as an object key",
     "for (var t in { sys_audit_kgfix: 1 }) { var gr = new GlideRecord(t); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple(); }",
@@ -1716,12 +1730,6 @@ const GAPS = [
     "var el = new GlideRecord('x_kg_scratch').getElement('sys_audit_kgfix'); var gr = new GlideRecord(el.getName()); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple();",
     { write: true },
     "a typed record's field argument is not counted, and the name read back is not resolved; WRITE-BULK on an unknown table only",
-  ],
-  [
-    "never-list table name only in a --file parameter",
-    "var gr = new GlideRecord(A4S.params.kgfixTable); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple();",
-    { write: true },
-    "the parameters do not reach the analyzer (B-249); WRITE-BULK on an unknown table only",
   ],
 ];
 

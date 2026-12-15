@@ -301,7 +301,7 @@ line (for example after a cancelled transaction) exits 4 with `failure: "unknown
 `ran: "unknown"`: the wrapper did not finish, and the script may have run partly; no cancel is
 sent, since the page is complete. Which lines the platform writes there is provisional until
 B-219 checks it on live instances. A result, error or capped marker without the wrapper's
-closing marker after it (the one that brings `build`, `live`, `capture` and `platformMessages`)
+closing marker after it (the one that brings `build`, `live`, `capture`, `platformMessages` and `instanceTime`)
 exits 4 the same way, in read and write mode alike (FIX-035): the page may have been cut short,
 so what the marker carried comes back only as a line of `logs` (a returned value redacted by
 its keys, as a result is, even with `--allow DATA-SECRET-FIELD`), never as `result` or `error`;
@@ -319,6 +319,14 @@ wrapper reports `build` (`glide.buildtag`), `live: {instanceName, instanceId, se
 writes were captured) and
 `platformMessages: {error, info}` (session messages such as a business rule aborting a
 write). Each of these is best effort: a platform call that fails only drops its field.
+The run also reports the instance's clock, `instanceTime: {t0, t1, skewS}` (B-350): `t0` is
+read as the first act of the wrapper's `before()`, before any check and before the script's
+first line, `t1` in the closing marker after the script (`new GlideDateTime().getValue()`, UTC,
+`YYYY-MM-DD HH:MM:SS`); a precondition refusal and a script that throws carry both. `skewS` is
+the local time the answer arrived minus `t1`, in whole seconds (positive: the local clock runs
+ahead), approximate as it includes the transfer. A read that fails leaves its field out;
+`--raw` carries none. The `finished` history line keeps `t0` and `t1`. Two reads of the
+instance's clock, no query and no extra POST; the format is provisional until B-219 checks it.
 
 The script can call these helpers on `A4S` (ES5, part of the wrapper):
 

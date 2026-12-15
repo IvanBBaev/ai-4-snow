@@ -1226,6 +1226,7 @@ function printRun(ctx: Context, output: RunOutput, limit: number): void {
     ...(output.live ? { live: output.live } : {}),
     ...(output.domain ? { domain: output.domain } : {}),
     ...(output.capture ? { capture: output.capture } : {}),
+    ...(output.instanceTime ? { instanceTime: output.instanceTime } : {}),
     ...(output.kb ? { kb: output.kb } : {}),
     ...(output.historyId && output.reversible ? { historyId: output.historyId } : {}),
     ...(output.rollbackContext ? { rollbackContext: output.rollbackContext } : {}),
@@ -3233,6 +3234,15 @@ const COMMANDS: readonly Command[] = [
               durationMs: result.durationMs,
               ...(result.historyId ? { historyId: result.historyId } : {}),
               ...(handles ? handleFields(handles) : {}),
+              // B-350: the line keeps the instance's times, never the skew (the local clock's, of this one answer).
+              ...(result.instanceTime && (result.instanceTime.t0 || result.instanceTime.t1)
+                ? {
+                    instanceTime: {
+                      ...(result.instanceTime.t0 ? { t0: result.instanceTime.t0 } : {}),
+                      ...(result.instanceTime.t1 ? { t1: result.instanceTime.t1 } : {}),
+                    },
+                  }
+                : {}),
             },
             ctx.home,
             historyOptions(ctx, sweepWarnings),

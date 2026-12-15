@@ -311,6 +311,27 @@
       },
       "additionalProperties": false
     },
+    "instanceTime": {
+      "type": "object",
+      "description": "B-350: the instance's clock (new GlideDateTime().getValue(), UTC, whole seconds) as the wrapper read it: t0 as the first act of before(), before any check and before the script's first line; t1 in the closing meta marker, after the script. A time the wrapper could not read is absent, and nothing is guessed; absent with --raw and when the closing meta marker did not come back complete. skewS is the local time the answer arrived minus t1, in whole seconds (positive: the local clock runs ahead); approximate, as it includes the transfer and t1's truncation to the second. The history's finished line keeps t0 and t1.",
+      "properties": {
+        "t0": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$",
+          "description": "The instance's time at the start of before()."
+        },
+        "t1": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$",
+          "description": "The instance's time in the closing meta marker, after the script."
+        },
+        "skewS": {
+          "type": "integer",
+          "description": "Local arrival time minus t1, in whole seconds; only with t1."
+        }
+      },
+      "additionalProperties": false
+    },
     "knowledge": {
       "$ref": "#/$defs/knowledge"
     },

@@ -157,6 +157,11 @@ export interface FinishedEntry {
   /** B-028: the instant the execution history row expires, or "unknown". */
   historyExpires?: string;
   historyExpiresSource?: "property" | "family-default";
+  /**
+   * B-350: the instance's time at the run's start (`t0`, first act of the wrapper's `before()`) and end (`t1`, its meta
+   * marker), UTC `YYYY-MM-DD HH:MM:SS`; a time the wrapper could not read is absent. Never the skew.
+   */
+  instanceTime?: { t0?: string; t1?: string };
 }
 
 /**
@@ -178,6 +183,7 @@ export const JOURNAL_FIELDS: Readonly<Record<keyof FinishedEntry, readonly strin
   rollbackUntilSource: ["B-955", "B-298"],
   historyExpires: ["B-298"],
   historyExpiresSource: ["B-298"],
+  instanceTime: ["history show", "B-921", "B-918", "B-907", "B-320"],
 };
 
 export interface BlockedEntry {

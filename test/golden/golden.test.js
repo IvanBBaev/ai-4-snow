@@ -77,8 +77,10 @@ test("the golden wrapper adds no database query: properties and session reads on
     if (node.type === "NewExpression" && node.callee.name !== "Error") created.push(`${node.callee.name}(${node.arguments.map((a) => a.value ?? "").join(",")})`);
     if (node.type === "CallExpression" && node.callee.type === "Identifier" && node.callee.name === "prop") props.push(node.arguments[0]?.value);
   });
-  // The sample body's own query is a string of the wrapper (B-279); the wrapper compiles it with Function.
-  assert.deepEqual(created.sort(), ["Function(A4S,)", "GlideRecord(sys_scope)", "GlideRecord(sys_update_set)", "GlideUpdateSet()"]);
+  // The sample body's own query is a string of the wrapper (B-279); the wrapper compiles it with Function. CLOCK is the
+  // GlideDateTime constructor the clock slot reads the instance's time with (B-350): no record, no query.
+  assert.deepEqual(created.sort(), ["CLOCK()", "Function(A4S,)", "GlideRecord(sys_scope)", "GlideRecord(sys_update_set)", "GlideUpdateSet()"]);
+  assert.match(text, /var CLOCK = typeof GlideDateTime === 'undefined' \? null : GlideDateTime,/);
   assert.deepEqual(props, ["glide.buildtag", "instance_name", "instance_id"]);
   assert.doesNotMatch(text, /sys_dictionary/);
   assert.equal(text.match(/GlideAggregate/g)?.length, 1, "only A4S.count aggregates");
@@ -155,8 +157,10 @@ test("the wrapper of a protected instance has no A4S write helpers and nothing e
   }
   const api = (text) => /API = \{([^}]*)\}/.exec(text)?.[1];
   assert.equal(api(readOnly), " version: 2, params: P.params, table: table, count: count, assertSchema: assertSchema ");
-  const helpers = /function tableOf\(gr\) \{[\s\S]*?function mustUpdate\(gr\) \{[^\n]*?return str\(id\); \} /.exec(full)?.[0];
-  assert.ok(helpers, "the full wrapper's write helpers are one block");
-  assert.equal(full.replace(helpers, "").replace("mustInsert: mustInsert, mustUpdate: mustUpdate, ", ""), readOnly);
+  // The core's write helpers end with mustInsert; the must-update slot's helper follows the slots before it (B-350's clock).
+  const helpers = /function tableOf\(gr\) \{[\s\S]*?function mustInsert\(gr\) \{[^\n]*?return str\(id\); \} /.exec(full)?.[0];
+  const mustUpdate = /function mustUpdate\(gr\) \{[^\n]*?return str\(id\); \} /.exec(full)?.[0];
+  assert.ok(helpers && mustUpdate, "the full wrapper's write helpers are found");
+  assert.equal(full.replace(helpers, "").replace(mustUpdate, "").replace("mustInsert: mustInsert, mustUpdate: mustUpdate, ", ""), readOnly);
   assert.doesNotThrow(() => parseEs5(readOnly));
 });

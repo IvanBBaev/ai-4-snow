@@ -36,6 +36,7 @@ import {
   type WrapHooks,
 } from "./protocol.js";
 import { POSTED_NONCE } from "./input-hash.js";
+import { withSkew, type InstanceTime } from "./prelude/clock.js";
 import { redactValue, REDACTED } from "./redact.js";
 import { activeAuthFailure, AUTH_BACKOFF_MS, clearAuthFailure, recordAuthFailure, UiSession, type FetchLike, type PageResponse } from "./session.js";
 
@@ -299,6 +300,8 @@ export interface ExecResult extends FailureDetail {
   live?: LiveIdentity;
   /** Current update set and application after the run (wrapper meta marker). */
   capture?: CaptureContext;
+  /** B-350: the instance's time at the run's start and end (wrapper `before()` and meta marker), with the local clock's skew; never with --raw. */
+  instanceTime?: InstanceTime;
   historyId?: string;
   /**
    * sys_rollback_context of this run: only when it asked for rollback recording and the page's
@@ -565,6 +568,7 @@ async function postScript(
   readOnly: boolean,
   signal: AbortSignal,
   limits: PostLimits,
+  now: () => number,
   gate?: PostGate,
 ): Promise<ExecResult> {
   // B-020: the caller's nonce, whose tag its journal keeps, else one of its own. An executor of an open session refuses
@@ -597,6 +601,8 @@ async function postScript(
     stopDeadline();
   }
   tracker.unanswered = false;
+  // B-350: when the answer arrived, by the session's clock: the run's skew is this minus the instance's T1.
+  const arrived = now();
   const page = parseScriptResponse(posted.text);
   if (!page) {
     // Only two answers prove the processor never ran: the CSRF rejection and the login page.
@@ -630,6 +636,7 @@ async function postScript(
   // B-279: a failed check of `before()` ends it with the `P` marker, which proves the script never
   // started: the only proof of `ran: "no"` after a POST besides the CSRF rejection and the login page.
   const refusal = options.raw ? undefined : parsed.refusal;
+  const instanceTime = !options.raw && parsed.instanceTime ? { instanceTime: withSkew(parsed.instanceTime, arrived) } : {};
   if (refusal) {
     const wrapper = {
       ran: "no" as const,
@@ -639,6 +646,7 @@ async function postScript(
       ...(parsed.platformMessages ? { platformMessages: parsed.platformMessages } : {}),
       ...(parsed.build ? { build: parsed.build } : {}),
       ...(parsed.live ? { live: parsed.live } : {}),
+      ...instanceTime,
       ...(page.historyId ? { historyId: page.historyId } : {}),
     };
     if (refusal.kind === "compile") {
@@ -733,6 +741,7 @@ async function postScript(
     ...(parsed.build ? { build: parsed.build } : {}),
     ...(parsed.live ? { live: parsed.live } : {}),
     ...(parsed.capture ? { capture: parsed.capture } : {}),
+    ...instanceTime,
     ...(page.historyId ? { historyId: page.historyId } : {}),
     // A rollback link counts only for a run that asked for rollback recording (B-255).
     ...(page.rollbackContext ? { rollbackLink: page.rollbackContext } : {}),
@@ -825,9 +834,11 @@ export async function withExecutor<T>(
           return Promise.reject(overlap);
         }
         const posted = tracker.posted;
-        const result = postScript(session, tracker, form.csrfToken, script, execOptions, profile.protected, controller.signal, limits, gate).finally(() => {
-          if (pending?.result === result) pending = undefined;
-        });
+        const result = postScript(session, tracker, form.csrfToken, script, execOptions, profile.protected, controller.signal, limits, now, gate).finally(
+          () => {
+            if (pending?.result === result) pending = undefined;
+          },
+        );
         pending = { posted, result };
         return result;
       },

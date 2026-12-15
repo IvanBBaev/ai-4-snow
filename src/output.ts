@@ -14,6 +14,7 @@ import type { HistoryRecord } from "./history.js";
 import type { DomainRef } from "./knowledge/domains.js";
 import type { InstanceIdentity, Staleness } from "./knowledge/identity.js";
 import type { NetworkCause } from "./net-errors.js";
+import type { InstanceTime } from "./prelude/clock.js";
 import type { CaptureContext, LiveIdentity, PlatformMessages, Precondition, ScriptError } from "./protocol.js";
 import type { FailureDetail, Ran } from "./runner.js";
 
@@ -163,6 +164,8 @@ export interface RunOutput extends VerboseFields, FailureDetail {
   domain?: DomainRef;
   /** Current update set and application after the run: where metadata writes were captured. */
   capture?: CaptureContext;
+  /** B-350: the instance's time at the run's start (t0) and end (t1), and the local clock's skew (skewS); never with --raw. */
+  instanceTime?: InstanceTime;
   knowledge?: KnowledgeReport;
   kb?: RunKb;
   durationMs: number;
@@ -218,6 +221,7 @@ export interface RunSummaryOutput extends VerboseFields {
   live?: LiveIdentity;
   domain?: DomainRef;
   capture?: CaptureContext;
+  instanceTime?: InstanceTime;
   kb?: RunKb;
   rollbackContext?: string;
   reversible?: RunOutput["reversible"];

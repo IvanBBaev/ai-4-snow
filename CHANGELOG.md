@@ -45,6 +45,9 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   record's member used as a template tag, or run by an array method's `.call` or `.apply` with the
   record as `this`, counts as a write. Reads and single-row writes keep their verdict, as do `=`
   and `IN` (FIX-120).
+- `META-HIDDEN-CHAR` now refuses every Unicode format character (`Cf`) and every default-ignorable
+  code point, assigned or not, and fails closed on a newer Unicode table. The escaping of output
+  and the cleaning of a `--reason` follow the same set (FIX-103).
 - `--force` on a script the analyzer could not parse (Rhino-only syntax, `ES-RHINO-EXT`) is accepted
   only together with `--write`, on every profile that is not protected: only a text scan judged the
   script, and it can miss a write, such as one a script include makes. Without `--write` the run exits 3

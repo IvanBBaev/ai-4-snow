@@ -4,7 +4,7 @@ import { ANALYZER_INTERNAL, FALLBACK_RULES, analyzeFailClosed, analyzeScript, cr
 import { CATALOGUE } from "../../build/analyzer/api.js";
 import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
 import { scannedNames } from "../../build/analyzer/scan-names.js";
-import { RULE_CATALOG, nextStep } from "../../build/analyzer/verdict.js";
+import { RULE_CATALOG, judgeScript, nextStep } from "../../build/analyzer/verdict.js";
 import { NEVER_RULES } from "../../build/never/index.js";
 import { budgetMs } from "../support/timing.mjs";
 
@@ -610,9 +610,171 @@ test("globals, escaped names and computed calls with a literal name are found", 
   assert.deepEqual(rulesAt("// eval(s)\nvar a = 'eval(s)' + `gr.update()` + /Packages/;"), []);
 });
 
+/** The CORR-UPDATE-UNLOADED findings of a script only the text scan judges, judged as `run --force --write` judges it. */
+function unloaded(script) {
+  const verdict = judgeScript(`for each (var kgfix in []) {}\n${script}`, {
+    flags: { write: true, reason: "approved", force: true, allow: ["EXEC-DYNAMIC-MEMBER", "WRITE-UNRESOLVED-TABLE"], allowProtected: false },
+    context: { protected: false },
+    all: true,
+  });
+  const findings = verdict.findings.filter((f) => f.rule === "CORR-UPDATE-UNLOADED");
+  assert.equal(verdict.decision, findings.length > 0 ? "block" : "warn", script);
+  return findings;
+}
+const RECORD = "var gr = new GlideRecord('incident');\n";
+
+test("an update or a delete on a record no call in the text loads is CORR-UPDATE-UNLOADED, which no flag lowers (FIX-088)", () => {
+  for (const method of ["update", "updateWithReferences", "deleteRecord"]) {
+    const [finding, ...rest] = unloaded(`${RECORD}gr.setValue('state', 7);\ngr.${method}();`);
+    assert.equal(rest.length, 0);
+    assert.deepEqual([finding.line, finding.column, finding.action, finding.resolve, finding.confidence], [4, 4, "block", "fix", "medium"], method);
+    assert.match(finding.message, new RegExp(`^gr\\.${method}\\(\\) runs on a record nothing loaded: `));
+    assert.equal(finding.fix, "if (!gr.get(id)) { return 'not found'; }");
+    // A get() whose result nothing uses may have found nothing (p17).
+    const unused = unloaded(`${RECORD}gr.get('abc');\ngr.${method}();`);
+    assert.match(unused[0]?.message ?? "", /nothing uses the result of gr's get\(\)/, method);
+    // With a load it keeps its verdict.
+    for (const load of [
+      "if (!gr.get('abc')) return 'not found';",
+      "gr.query();\nif (!gr.next()) return;",
+      "gr.initialize();\ngr.insert();",
+      "if (!gr.isValidRecord()) return;",
+    ]) {
+      assert.deepEqual(unloaded(`${RECORD}${load}\ngr.${method}();`), [], `${load} ${method}`);
+    }
+  }
+});
+
+test("the forms of a write on a record nothing loads, in an unparseable script (FIX-088)", () => {
+  for (const script of [
+    `${RECORD}gr['update']();`,
+    `${RECORD}gr?.update?.();`,
+    `${RECORD}gr.update\`x\`;`,
+    `${RECORD}gr.update.call(gr);`,
+    "var n = 1, gr = new global.GlideRecordSecure('incident')\ngr.update()",
+    "var gr = A4S.table('incident');\ngr.update();",
+    "var gr = null;\ngr = new GlideRecord('incident');\ngr.update();\ngr = null;",
+    "var g\\u0072 = new GlideRecord('incident');\ngr.update();",
+    "var a = b = new GlideRecord('incident');\na.update();",
+    `${RECORD}gr.get('abc')\nvar g = gr\ng.update()`,
+    // An unused get(): under an if without its braces, after an else, in a try, at a line's end without a semicolon.
+    `${RECORD}if (id) gr.get(id);\ngr.update();`,
+    `${RECORD}if (id) gr.get(id); else gr.get('abc')\ngr.update();`,
+    `${RECORD}try { gr.get('abc') } catch (e) {}\ngr.update();`,
+    `${RECORD}switch (x) {\n  case a ? 1 : 2:\n    gr.get('abc');\n    gr.update();\n}`,
+    `${RECORD}switch (x) {\n  default:\n    gr.get('abc');\n    gr.update();\n}`,
+    `${RECORD}i++\ngr.get('abc')\n++i\ngr.update()`,
+    `${RECORD}gr.get('abc'), gr.update();`,
+    `${RECORD}(gr).get('abc');\n(gr).update();`,
+    `${RECORD}if (id) (gr).update();`,
+    // A bracket in a regex the scan takes for a division, or in an E4X literal, is around nothing.
+    `${RECORD}if (x) /\\(/.test(x);\ngr.get('abc');\ngr.update();`,
+    `${RECORD}var x = <a>:(</a>;\ngr.get('abc');\ngr.update();`,
+    `function f(x) {\n  ${RECORD}  if (x) /[(]/.test(x);\n  gr.get('abc');\n  gr.update();\n}\nf('a');`,
+    "function save(id) {\n  var gr = new GlideRecord('incident')\n  gr.get(id)\n  gr.state = 7\n  gr.update()\n}\nsave('abc');",
+    // Another record's load, also where this one is handed to other code.
+    `${RECORD}var u = new GlideRecord('sys_user');\nif (u.get('abc')) gs.info(gr);\ngr.update();`,
+    // Comments and strings load nothing.
+    `${RECORD}// if (gr.get('abc'))\ngs.info('gr.next()');\ngr.update();`,
+  ]) {
+    assert.equal(unloaded(script).length, 1, script);
+  }
+});
+
+test("a write on a record the text may load, or on a value that may be no new record, gets no CORR-UPDATE-UNLOADED (FIX-088)", () => {
+  for (const script of [
+    `${RECORD}gr.query();\nwhile (gr.next()) {\n  gr.state = 7;\n  gr.update();\n}`,
+    `${RECORD}gr.query();\nwhile (gr._next()) gr.deleteRecord();`,
+    `${RECORD}if (\n  gr.get('abc')\n) gr.update();`,
+    `${RECORD}id &&\n  gr.get(id) && gr.update();`,
+    `${RECORD}var found = gr.get('abc');\nif (found) gr.update();`,
+    `${RECORD}return gr.get('abc') ? gr.update() : null;`,
+    `${RECORD}gr.get('abc');\nif (gr.isValidRecord()) gr.update();`,
+    `${RECORD}gr.query();\nwhile (gr.next()) {\n  var row = gr;\n  row.update();\n}`,
+    // The record of a function's parameter, loaded by the caller or in a helper.
+    `${RECORD}gr.query();\nwhile (gr.next()) save(gr);\nfunction save(r) {\n  r.update();\n}`,
+    `function load(r, id) {\n  return r.get(id);\n}\n${RECORD}if (load(gr, 'abc')) gr.update();`,
+    `${RECORD}if (gr.get('abc')) {\n  var caller = gr.caller_id.getRefRecord();\n  caller.update();\n}`,
+    // The wrapper's insert helper, a load through the prototype, in parentheses, in a `with` block and in a loop's head.
+    `${RECORD}gr.initialize();\nA4S.mustInsert(gr);\ngr.state = 2;\ngr.update();`,
+    `${RECORD}if (GlideRecord.prototype.get.call(gr, 'abc')) gr.update();`,
+    `${RECORD}if ((gr).get('abc')) gr.update();`,
+    `${RECORD}with (gr) {\n  if (get('abc')) gr.update();\n}`,
+    `${RECORD}for (; gr.get(ids.shift()); ) {\n  gr.state = 7;\n  gr.update();\n}`,
+    `${RECORD}global.A4S.mustInsert(gr);\ngr.update();`,
+    // The value of an expression closure, which only Rhino reads.
+    `${RECORD}function load(id) gr.get(id)\nif (load('abc')) gr.update();`,
+    `${RECORD}var o = { load: function (id) gr.get(id), b: 1 };\nif (o.load('abc')) gr.update();`,
+    `${RECORD}switch (x) {\n  case 1:\n    y = c ?.5:gr.get('abc');\n    if (y) gr.update();\n}`,
+    `${RECORD}switch (x) {\n  case 1:\n    y = c ? n.ns::foo : gr.get('abc');\n    if (y) gr.update();\n}`,
+    // A value, not a statement: in an object, a template, a switch's label, a call's arguments.
+    `${RECORD}var o = { found: gr.get('abc') };\nif (o.found) gr.update();`,
+    `${RECORD}if (\`\${gr.get('abc')}\` === 'true') gr.update();`,
+    `${RECORD}switch (true) {\n  case gr.get('abc'):\n    gr.update();\n}`,
+    `${RECORD}keep(gr.get('abc'), 1);\ngr.update();`,
+    "var gr = find('abc');\ngr.update();",
+    "var gr = old ? find(old) : new GlideRecord('incident');\ngr.update();",
+    "var digest = new Digest();\ndigest.update('abc');",
+    `${RECORD}gr.update.call(A4S.params.record);`,
+    `${RECORD}gr.update.call(other);`,
+    `${RECORD}gr.addQuery('active', false);\ngr.deleteMultiple();`,
+    `${RECORD}gs.info('gr.update()'); // gr.update()`,
+  ]) {
+    assert.deepEqual(unloaded(script), [], script);
+  }
+});
+
+test("a parameter, a loop's or a catch's variable and a pattern's name hold a value the scan does not know, also where another variable of that name holds an unloaded record (FIX-088)", () => {
+  const count = "function count() {\n  var gr = new GlideRecord('incident');\n  gr.query();\n  return gr.getRowCount();\n}\n";
+  assert.equal(unloaded(`${count}gr.update();`).length, 1, "the name alone is judged");
+  for (const line of [
+    "var inc = new GlideRecord('incident');\ninc.query();\nwhile (inc.next()) close(inc);\nfunction close(gr) {\n  gr.state = 7;\n  gr.update();\n}",
+    "function close(gr) gr.update();",
+    "for each (var gr in list) {\n  gr.update();\n}",
+    "for (gr of list) gr.update();",
+    "for (var [id, gr] of pairs) gr.update();",
+    "list.forEach(function (gr) {\n  gr.update();\n});",
+    "list.forEach((gr, i) => {\n  gr.update();\n});",
+    "list.forEach(gr => gr.update());",
+    "var o = { close(gr) { gr.update(); } };",
+    "try {\n  run();\n} catch (gr) {\n  gr.update();\n}",
+    "var [gr, n] = pair();\ngr.update();",
+    "({ record: gr } = o);\ngr.update();",
+    "gr ||= find('abc');\ngr.update();",
+  ]) {
+    assert.deepEqual(unloaded(count + line), [], line);
+  }
+  // An argument of a call, a test and a member's key bind nothing.
+  for (const line of [
+    "if (gr) {\n  gr.update();\n}",
+    "show(gr);\ngr.update();",
+    "show(gr)\n{\n  gr.update();\n}",
+    "seen[gr] = 1;\ngr.update();",
+    "out.rows[gr.number] = 1;\ngr.update();",
+    "this[gr.number] = 1;\ngr.update();",
+  ]) {
+    assert.equal(unloaded(`${RECORD}${line}`).length, 1, line);
+  }
+});
+
 test("the scan is linear on adversarial input", () => {
   const size = 200_000;
-  const inputs = ["`${", "/*\n", "'", "/", "a.", "x[", "\\", "${`", "gr.update(", "a = new B(", "new GlideRecord(t); t += 'x' + s; gr.update();\n"];
+  const inputs = [
+    "`${",
+    "/*\n",
+    "'",
+    "/",
+    "a.",
+    "x[",
+    "\\",
+    "${`",
+    "gr.update(",
+    "gr.get(",
+    "a=",
+    "a = new GlideRecord(",
+    "a = new B(",
+    "new GlideRecord(t); t += 'x' + s; gr.update();\n",
+  ];
   const tables = Array.from({ length: size / 40 }, (_, i) => `g = new GlideRecord('t${i}'); g.update();`).join("\n");
   for (const unit of [...inputs, tables]) {
     const text = unit.length > 100 ? unit : unit.repeat(Math.ceil(size / unit.length));

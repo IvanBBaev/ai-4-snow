@@ -727,7 +727,10 @@ instance. Warnings do not stop the run; they come back in `analysis`.
   the variable may hold something there other than a record made in place
   (`new GlideRecord(…)`, `A4S.table(…)`, a `?:` of them) or a value that is no record; otherwise
   neither lowers it (past the rule's bounds, 64 variables for one record and 32 levels of an
-  expression, it is uncertain). With
+  expression, it is uncertain). In a script that does not parse the text scan reports it, and
+  nothing lowers it, for a variable that holds only records made in place and that no `next()`,
+  `insert()`, `isValidRecord()` or `get()` whose result is used loads anywhere in the text
+  (FIX-088). With
   knowledge they also use its script includes (an unknown capitalised name is
   then reported too), its table hierarchy (a child of `task` is a large table) and its field
   types (`CORR-DOTWALK-UNKNOWN`: a dot-walk through a field that is not a reference blocks);
@@ -740,11 +743,16 @@ instance. Warnings do not stop the run; they come back in `analysis`.
   only when it is added after the last write of the variable before the query, before the
   query and on its path (a later write in a loop, an array callback or a function that may run
   more than once, or one in a function that may already have run, reaches it too); a query in a
-  function is placed at the function's calls. Literal tables are
-  followed through arrays, helpers' arguments, callbacks and default values; a table built at
-  run time (`join`, an object property) is not known, and no table rule applies to it. A script
-  that does not parse is blocked when a string in it is a huge table's name and no string holds
-  a `sys_created_on` condition.
+  function is placed at the function's calls. A table whose name the script holds is followed
+  through variables, arrays, objects and maps, helpers' arguments and return values, `.call`,
+  `.apply`, callbacks and default values, and through `+`, `join`, `concat`, `split`, `slice`,
+  `replace` and the like, whatever the order the code runs in: a helper called with `syslog`
+  anywhere is taken to read it. In a script that takes too many steps to follow so (one list
+  rebuilt on a hundred lines), each huge table it names counts. A name with a part the script
+  does not hold (`A4S.params`, a field of a record) is known only when its start decides
+  (`'syslog000' + shard`); otherwise, and in the forms SECURITY.md lists, the table is not
+  known, and no table rule applies to it. A script that does not parse is blocked when a string
+  in it is a huge table's name and no string holds a `sys_created_on` condition.
 - `--write` always records the run for rollback (`record_for_rollback`): `--no-rollback` with it
   exits 64 (B-024); a tier-X write the analyzer found without `--write` records it only with
   `--rollback`. A write run that started and came back with a history id prints its `historyId` (the page's own

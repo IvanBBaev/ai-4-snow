@@ -35,8 +35,8 @@ const RULES = new Map(
     ...UNRESOLVED_TABLE_RULES,
     ...QUERY_SCRIPT_RULES,
     ...FALLBACK_RULES,
-    // The text scan also refuses a computed member name it cannot spell (FIX-041).
-    ...CORRECTNESS_RULES.filter((r) => r.id === "META-WRAPPER-INTERNAL"),
+    // The text scan also refuses a computed member name it cannot spell (FIX-041) and a write on a record nothing loads (FIX-088).
+    ...CORRECTNESS_RULES.filter((r) => r.id === "META-WRAPPER-INTERNAL" || r.id === "CORR-UPDATE-UNLOADED"),
     { id: "ES-SYNTAX", tier: "R", suppressible: false },
   ].map((r) => [r.id, r]),
 );
@@ -2536,9 +2536,19 @@ const UNLOADED = [
   ],
 ];
 
-for (const [name, script] of UNLOADED) {
+// FIX-088: a script only the text scan judges. Its finding is certain, so `--force`, which sends such a script, keeps it.
+UNLOADED.push(
+  ["Rhino-only syntax", "for each (var kgfixN in [1]) {}\nvar kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.update();\nreturn 1;", { force: true }],
+  [
+    "Rhino-only syntax, an unused get()",
+    "for each (var kgfixN in [1]) {}\nvar kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.get('x_kg_id');\nkgfixRecord.update();\nreturn 1;",
+    { force: true },
+  ],
+);
+
+for (const [name, script, over] of UNLOADED) {
   test(`unloaded write reported: ${name}`, () => {
-    const verdict = judgeScript(script, { flags: flags({ write: true, reason: "approved write" }), context: { protected: false }, all: true });
+    const verdict = judgeScript(script, { flags: flags({ write: true, reason: "approved write", ...over }), context: { protected: false }, all: true });
     const finding = verdict.findings.find((f) => f.rule === "CORR-UPDATE-UNLOADED");
     assert.ok(finding, `not reported; got ${verdict.findings.map((f) => f.rule).join(", ") || "nothing"}`);
     assert.deepEqual([finding.action, finding.resolve, verdict.decision], ["block", "fix", "block"]);
@@ -2585,10 +2595,22 @@ const UNLOADED_GAPS = [
     "join is not evaluated; EXEC-DYNAMIC-MEMBER blocks it unless allowed",
   ],
   [
-    "Rhino-only syntax",
-    "for each (var kgfixN in [1]) {}\nvar kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.update();\nreturn 1;",
+    "Rhino-only syntax, an unused next()",
+    "for each (var kgfixN in [1]) {}\nvar kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.query();\nkgfixRecord.next();\nkgfixRecord.update();\nreturn 1;",
     { write: true, force: true },
-    "the fallback scan of a script that does not parse names the write only",
+    "the text scan counts any next() in the text as a load; --force lowers the parsed rule's finding too",
+  ],
+  [
+    "Rhino-only syntax, a record made in place",
+    "for each (var kgfixN in [1]) {}\nnew GlideRecord('x_kg_item').update();\nreturn 1;",
+    { write: true, force: true },
+    "the text scan judges variables only",
+  ],
+  [
+    "Rhino-only syntax, a bound write method",
+    "for each (var kgfixN in [1]) {}\nvar kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.update.bind(kgfixRecord)();\nreturn 1;",
+    { write: true, force: true, allow: ["EXEC-DYNAMIC-MEMBER", "WRITE-UNRESOLVED-TABLE"] },
+    "this check reads a write in a direct call, a tag, .call and .apply only; WRITE-UNRESOLVED-TABLE blocks it unless allowed",
   ],
   [
     "a helper unloads the record between the load and the write",
@@ -2858,10 +2880,58 @@ for (const [name, script, why] of FRAME_GAPS) {
 const KGFIX_WINDOW = "kgfixLogs.addQuery('sys_created_on', '>=', gs.hoursAgoStart(1));";
 const HUGE_TABLE_GAPS = [
   [
-    "a table name built by join",
-    "var kgfixLogs = new GlideRecord(['sys', 'log'].join(''));\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    "a table name with a part the script does not hold",
+    "var kgfixLogs = new GlideRecord(['sys', A4S.params.kgfix_part].join(''));\nkgfixLogs.query();\nreturn kgfixLogs.next();",
     {},
-    "a table built at run time is unknown, and no table rule applies to it",
+    "a table the script does not name is unknown, and no table rule applies to it",
+  ],
+  [
+    "a table kept on an instance a constructor makes",
+    "function KgfixReader(t) {\n  this.t = t;\n}\nvar kgfixReader = new KgfixReader('syslog');\nvar kgfixLogs = new GlideRecord(kgfixReader.t);\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "what `new` makes is not followed",
+  ],
+  [
+    "a table read from arguments",
+    "function kgfixScan() {\n  var kgfixLogs = new GlideRecord(arguments[0]);\n  kgfixLogs.query();\n  return kgfixLogs.next();\n}\nreturn kgfixScan('syslog');",
+    {},
+    "`arguments` is not followed to the call",
+  ],
+  [
+    "a table name a pattern with a repetition leaves",
+    "var kgfixLogs = new GlideRecord('sys__log'.replace(/_+/, ''));\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "only a pattern that is matched in one pass is applied",
+  ],
+  [
+    "a table name whose parts a loop adds to a list",
+    "var kgfixParts = [];\n['sys', 'log'].forEach(function (p) { kgfixParts.push(p); });\nvar kgfixLogs = new GlideRecord(kgfixParts.join(''));\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "a call that adds an element is followed once, not once per turn of its loop",
+  ],
+  [
+    "a table name put in order by a function",
+    "var kgfixParts = ['log', 'sys'].sort(function (a, b) { return a < b ? 1 : -1; });\nvar kgfixLogs = new GlideRecord(kgfixParts.join(''));\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "the order a function gives is not computed",
+  ],
+  [
+    "a table name joined from an object's keys",
+    "var kgfixParts = { sys: 1, log: 1 };\nvar kgfixLogs = new GlideRecord(Object.keys(kgfixParts).join(''));\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "the order of an object's keys is not followed",
+  ],
+  [
+    "a table name padded to its length",
+    "var kgfixLogs = new GlideRecord('sys'.padEnd(6, 'log'));\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "only the string methods that FIX-124 lists are followed",
+  ],
+  [
+    "a table name read from JSON text",
+    'var kgfixTables = JSON.parse(\'{"log":"syslog"}\');\nvar kgfixLogs = new GlideRecord(kgfixTables.log);\nkgfixLogs.query();\nreturn kgfixLogs.next();',
+    {},
+    "what JSON.parse makes is not followed",
   ],
   [
     "a record variable that first holds null",

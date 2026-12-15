@@ -12,7 +12,8 @@ import { analyzeScript, createSource, parseSource } from "../../build/analyzer/i
 import { editDistance } from "../../build/analyzer/rules/correctness.js";
 import { MAX_GLIDE_QUERY_PATHS, MAX_GLIDE_QUERY_STEPS, MAX_QUERIES_PER_RECORD, perfRule } from "../../build/analyzer/rules/perf.js";
 import { MAX_RUN_DEPTH, MAX_RUN_POINTS } from "../../build/analyzer/rules/runs.js";
-import { MAX_TABLE_ARG_DEPTH } from "../../build/analyzer/rules/table-args.js";
+import { MAX_LISTS, MAX_STEPS, MAX_TEXTS, MAX_THINGS, MIN_ALL_STEPS, pointsTo } from "../../build/analyzer/rules/points-to.js";
+import { analyzeScopes } from "../../build/analyzer/scope.js";
 import { judgeScript } from "../../build/analyzer/verdict.js";
 import { walk } from "../../build/analyzer/walk.js";
 import { openSchema } from "../../build/knowledge/schema.js";
@@ -177,17 +178,181 @@ test("PERF-HUGE-TABLE reads the filters of 64 queries of one variable one by one
   assert.equal(heavy(many).length, 20_000 - 64);
 });
 
-test("PERF-HUGE-TABLE follows a table through 31 helpers; past its depth bound the table is unknown, a known gap like any table the analyzer cannot name (FIX-006)", () => {
-  assert.equal(MAX_TABLE_ARG_DEPTH, 32);
-  const chain = (helpers) =>
-    [
+/** Whether a script gets PERF-HUGE-TABLE, or fails to be analyzed. */
+const heavyIn = (script) => {
+  const { findings } = analyzeScript(script);
+  assert.ok(!findings.some((f) => f.rule === "ANALYZER-INTERNAL"));
+  return findings.some((f) => f.rule === "PERF-HUGE-TABLE");
+};
+const scanOf = (table) => `var kgfixLogs = new GlideRecord(${table});\nkgfixLogs.query();\nreturn kgfixLogs.next();`;
+
+test("PERF-HUGE-TABLE follows a table through any number of helpers (FIX-124)", () => {
+  for (const helpers of [31, 32, 1000]) {
+    const script = [
       "function h0(t) { var gr = new GlideRecord(t); gr.query(); return gr.next(); }",
       ...Array.from({ length: helpers }, (_, i) => `function h${i + 1}(t) { return h${i}(t); }`),
       `return h${helpers}('syslog');`,
     ].join("\n");
-  const heavy = (script) => analyzeScript(script).findings.some((f) => f.rule === "PERF-HUGE-TABLE");
-  assert.equal(heavy(chain(31)), true);
-  assert.equal(heavy(chain(32)), false, "the documented gap");
+    assert.equal(heavyIn(script), true, `${helpers} helpers`);
+  }
+});
+
+test("no number of large tables hides a huge one the same argument can take (FIX-124)", () => {
+  for (const count of [1, 16, 64, 200]) {
+    const large = Array.from({ length: count }, (_, i) => `'cmdb_ci_x${i}'`);
+    for (const names of [
+      ["'syslog'", ...large],
+      [...large, "'syslog'"],
+    ]) {
+      const each = (body) => `[${names.join(", ")}].forEach(function (t) {\n  ${body}\n});`;
+      for (const body of [
+        "var gr = new GlideRecord(t);\n  gr.query();",
+        "A4S.count(t);",
+        "new GlideQuery(t).select('name').toArray(10);",
+        "var q = new GlideQuery(A4S.params.a ? t : 'incident');\n  q.select('name').toArray(10);",
+      ])
+        assert.equal(heavyIn(each(body)), true, `${names[0]} first of ${names.length}: ${body}`);
+    }
+  }
+  // The paths to a GlideQuery's constructor: those to a large table do not count.
+  const two = `function read(a, b) {\n  var q = new GlideQuery(a);\n  if (A4S.params.x) q = new GlideQuery(b);\n  return q.select('name').toArray(10);\n}\n${Array.from({ length: 20 }, (_, i) => `read('cmdb_ci_x${i}', 'syslog');`).join("\n")}`;
+  assert.equal(heavyIn(two), true);
+});
+
+test("an object or a list that grows does not hide a huge table named elsewhere, before it or after it (FIX-124)", () => {
+  const scan = "function scan(t) {\n  var gr = new GlideRecord(t);\n  gr.query();\n}\nscan('syslog');";
+  for (const line of [
+    (i) => `o = { ...o, k${i}: 'v${i}' };`,
+    (i) => `o = Object.assign({ k${i}: 'v${i}' }, o);`,
+    (i) => `o = Object.assign({}, o, { k${i}: 1 });`,
+    (i) => `l = [...l, 'v${i}'];`,
+    (i) => `l = l.concat(['v${i}']);`,
+    // It takes every step there is: the huge tables the script names are given then.
+    (i) => `l = l.map(function (x) { return x + '${i}'; });`,
+  ]) {
+    for (const count of [25, 60, 400]) {
+      const grown = ["var o = {}, l = ['a'];", ...Array.from({ length: count }, (_, i) => line(i))].join("\n");
+      for (const script of [`${scan}\n${grown}`, `${grown}\n${scan}`]) assert.equal(heavyIn(script), true, `${count} times ${line(0)}`);
+    }
+  }
+});
+
+test("when the steps run out, a huge table counts however the script spells it (FIX-124)", () => {
+  const list = `var ids = [${Array.from({ length: 60 }, (_, i) => `'a${i}'`).join(", ")}];\n`;
+  for (const work of ["ids = ids.filter(function (x) { return x !== '0'; });", "ids = ids.map(function (x) { return x + '0'; });"]) {
+    const worked = list + `${work}\n`.repeat(200);
+    for (const name of ["'syslog'", "`syslog`", "'sys' + 'log'", "p + 'log'", "`${p}log`", "(A4S.params.x ? 'incident' : p + 'log')"]) {
+      const scan = `var p = 'sys';\n[${name}, 'incident'].forEach(function (t) {\n  var gr = new GlideRecord(t);\n  gr.query();\n});\n`;
+      for (const script of [scan + worked, worked + scan]) assert.equal(heavyIn(script), true, `${name}, ${work}`);
+    }
+  }
+});
+
+test("a script that puts an output or a query together does not run out of steps (FIX-124)", () => {
+  // The script names a huge table, so a search that stops early would block the helper's read.
+  const start = `var logs = new GlideRecord('syslog');
+logs.addQuery('sys_created_on', '>=', gs.hoursAgoStart(1));
+logs.query();
+function small(t) {
+  var gr = new GlideRecord(t);
+  gr.setLimit(5);
+  gr.query();
+}
+small('incident');\n`;
+  const list = (n, item) => `[${Array.from({ length: n }, (_, i) => item(i)).join(", ")}]`;
+  const word = (i) => `'a${i}'`;
+  for (const [name, script] of Object.entries({
+    "a recursive dump": (n) =>
+      `function dump(o, ind) {\n  var s = '';\n  for (var k in o) {\n    if (typeof o[k] === 'object') s += ind + k + ':\\n' + dump(o[k], ind + '  ');\n    else s += ind + k + ': ' + o[k] + '\\n';\n  }\n  return s;\n}\ngs.info(dump(${list(n, (i) => `{ b: 'x${i}', c: 'y' }`)}, ''));`,
+    "padded columns": (n) =>
+      `function pad(s, w) {\n  while (s.length < w) s += ' ';\n  return s;\n}\ngs.info(${list(n, (i) => `['n${i}', 'v${i}']`)}.map(function (r) {\n  return r.map(function (c) {\n    return pad(c, 10);\n  }).join(' | ');\n}).join('\\n'));`,
+    "a list filtered and added to": (n) =>
+      `var l = ${list(n, word)};\n${"l = l.filter(function (x) { return x !== 'a1'; });\nl = l.concat(['z']);\n".repeat(3)}gs.info(l.join(', '));`,
+    "a list put in order": (n) => `gs.info(${list(n, word)}.filter(function (x) { return x; }).sort().map(function (x) { return '- ' + x; }).join('\\n'));`,
+    "an encoded query": (n) =>
+      `var t = new GlideRecord('incident');\nt.addEncodedQuery(${list(n, word)}.map(function (x) { return 'number=' + x; }).join('^OR'));\nt.query();`,
+    // More rows than one variable holds one by one: the others keep their columns.
+    "rows with a huge table in another column": (n) =>
+      `${list(n, (i) => `['u_${i}', 'sys_email']`)}.forEach(function (row) {\n  var [first] = row;\n  var one = new GlideRecord(row[0]);\n  one.query();\n  var two = new GlideRecord(first);\n  two.query();\n});`,
+  }))
+    for (const n of [3, 10, 30, 64, 200, 1000]) assert.equal(heavyIn(start + script(n)), false, `${name}, ${n}`);
+  const last = (row) =>
+    `${list(100, (i) => (i === 99 ? row : "['incident', 'x']"))}.forEach(function (row) {\n  var gr = new GlideRecord(row[0]);\n  gr.query();\n});`;
+  assert.deepEqual([heavyIn(last("['syslog', 'x']")), heavyIn(last("['x', 'syslog']"))], [true, false]);
+});
+
+test("a text too long for a table's name is not built, and a long conditional expression is followed (FIX-124)", () => {
+  const long = (n, c = "a") => c.repeat(n);
+  for (const name of [
+    `'${long(4000)}'.replace(/a/g, "${long(100, "$'")}")`,
+    `'${long(4000)}'.replaceAll('a', '${long(200_000, "b")}')`,
+    `[${long(1500, "'a',")}].join('${long(400_000, "c")}')`,
+    `${long(1000, "A4S.params.a ? 'x' : ")}'y'`,
+  ]) {
+    const findings = analyzeScript(scanOf(`(${name}) + 'z'`)).findings.map((f) => f.rule);
+    assert.ok(!findings.includes("ANALYZER-INTERNAL"), name.slice(0, 40));
+  }
+});
+
+test("the texts a table's name is built from are bounded (FIX-124)", () => {
+  const list = (n, last) => `[${[...Array.from({ length: n - 1 }, (_, i) => `'x${i}'`), `'${last}'`].join(", ")}]`;
+  // Texts of one variable: the huge tables are always among them, the parts of a name only within the bound.
+  const built = (n) => `var kgfixOut;\n${list(n, "log")}.forEach(function (t) {\n  var gr = new GlideRecord('sys' + t);\n  gr.query();\n});`;
+  assert.deepEqual([heavyIn(built(MAX_TEXTS)), heavyIn(built(MAX_TEXTS + 1))], [true, false]);
+  const named = (n) => `${list(n, "syslog")}.forEach(function (t) {\n  var gr = new GlideRecord(t);\n  gr.query();\n});`;
+  assert.equal(heavyIn(named(5000)), true);
+  // Objects that reach one variable: past the bound one stands for all the others.
+  const objects = (n, at) =>
+    `var l = [];\n${Array.from({ length: n }, (_, i) => `l.push({ t: '${i === at ? "syslog" : "incident"}' });`).join("\n")}\nvar gr = new GlideRecord(l[A4S.params.i].t);\ngr.query();`;
+  for (const at of [0, 1, MAX_THINGS, 2 * MAX_THINGS - 1]) assert.equal(heavyIn(objects(2 * MAX_THINGS, at)), true, `object ${at}`);
+  // Lists made from one another.
+  const lists = (n) => scanOf(`['sys', 'log']${".reverse()".repeat(2 * n)}.join('')`);
+  assert.deepEqual([heavyIn(lists((MAX_LISTS - 2) / 2)), heavyIn(lists(MAX_LISTS))], [true, false]);
+});
+
+const WANTED = {
+  rank: (text) => (text.startsWith("syslog") ? "huge" : text === "task" ? "large" : undefined),
+  startsHuge: (text) => text.startsWith("syslog"),
+  stringsOf: () => undefined,
+};
+
+test("following a table's name stays linear in the script (FIX-124)", () => {
+  const lines = (n, line) => Array.from({ length: n }, (_, i) => line(i)).join("\n");
+  for (const [name, script] of Object.entries({
+    "a join of many elements": (n) => `var a = A4S.params.x ? 'a' : 'b';\n${scanOf(`[${Array.from({ length: n }, () => "a").join(", ")}].join('')`)}`,
+    "elements added one by one": (n) => `var p = [];\n${lines(n, (i) => `p.push('a${i}');`)}\n${scanOf("p.join('')")}`,
+    "a list joined to itself again and again": (n) => `var a = ['x'];\n${lines(n, () => "a = a.concat(a);")}\n${scanOf("a.join('')")}`,
+    "a name that grows": (n) => `var t = 's';\n${lines(n, (i) => `t += 'a${i}';`)}\n${scanOf("t")}`,
+    "helpers that call each other": (n) => `${lines(n, (i) => `function f${i}(a) { return f${(i * 7 + 1) % n}(a + '${i}'); }`)}\n${scanOf("f0('s')")}`,
+    "functions kept in a list": (n) =>
+      `${lines(n, (i) => `function f${i}(a, b) { return a + b; }`)}\nvar l = [${Array.from({ length: n }, (_, i) => `f${i}`).join(", ")}];\n${lines(n, (i) => `l[A4S.params.x](l[A4S.params.y]('a${i}', 'b'), 'c');`)}\n${scanOf("l[0]('sys', 'log')")}`,
+    "a pattern of many properties taken apart at many calls": (n) =>
+      `function f({ ${Array.from({ length: n }, (_, i) => `p${i}`).join(", ")} }) { return p0; }\n${lines(n, () => "f({});")}\n${scanOf("f({ p0: 'a' })")}`,
+    "many parameters given by spread arguments at many calls": (n) =>
+      `function f(${Array.from({ length: n }, (_, i) => `p${i}`).join(", ")}) { return p0; }\nvar l = [${Array.from({ length: n }, (_, i) => `'a${i}'`).join(", ")}];\n${lines(n, () => "f(...l);\nf.apply(null, l);")}\n${scanOf("f('a')")}`,
+    "objects made from one another": (n) => `var o = {};\n${lines(n, (i) => `o = Object.assign({ k${i}: 'v${i}' }, o);`)}\n${scanOf("o.k0")}`,
+  })) {
+    // The steps taken are bounded per node of the script, past those that any script may take.
+    const prepared = new Map(
+      [1000, 2000].map((n) => {
+        const { program } = parseSource(createSource(script(n)));
+        const constructor = program.body.find((node) => node.declarations?.[0].id.name === "kgfixLogs").declarations[0].init;
+        return [n, { program, scopes: analyzeScopes(program), table: constructor.arguments[0] }];
+      }),
+    );
+    const search = (n) => {
+      const { program, scopes, table } = prepared.get(n);
+      const search = pointsTo(program, scopes, WANTED);
+      search.textsOf(table);
+      return search.cost();
+    };
+    // The steps are counted, not timed. One past the bound finishes what it began: a text of many
+    // parts, or a call of many arguments.
+    for (const n of [1000, 2000]) {
+      const { steps, nodes } = search(n);
+      assert.ok(steps <= Math.max(MAX_STEPS * nodes, MIN_ALL_STEPS) + 64 * nodes, `${name}: ${steps} steps for ${nodes} nodes`);
+    }
+  }
 });
 
 test("PERF-HUGE-TABLE on a GlideQuery: past 16 paths or the step bound, the read's own table blocks with an unknown filter (FIX-006)", () => {

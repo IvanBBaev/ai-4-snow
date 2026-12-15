@@ -50,7 +50,8 @@
 //
 // It also reports PERF-HUGE-TABLE (FIX-006) when a string literal is a huge table's name and no
 // string literal holds a `sys_created_on` window (perf.ts `hugeTableTextFinding`): the scan
-// cannot read a query's filter.
+// cannot read a query's filter. And it reports CORR-UPDATE-UNLOADED (FIX-088) for a write on a
+// variable whose record no call in the text loads (scan-loads.ts).
 
 import { CATALOGUE, knownClass, lookupBareMethod, lookupMethod, serverGlobal, stripGlobal, tableEffects, type ArgCondition } from "./api.js";
 import { keywordAcross, keywordMatches, partsShown, sequenceProblem, stringScriptProblem, type QueryPiece } from "./encoded-query.js";
@@ -74,6 +75,7 @@ import {
   printPathMember,
   SCOPE_MEMBERS,
   scopeMemberFinding,
+  unloadedScanFinding,
   WRAPPER_INTERNALS,
   wrapperInternalFinding,
 } from "./rules/correctness.js";
@@ -89,6 +91,7 @@ import {
 } from "./rules/never.js";
 import { QUERY_METHODS, QUERY_SCRIPT_RULE, QUERY_SCRIPT_WHY, reachesDefiner, RECORD_GETTERS, shownScript } from "./rules/query-script.js";
 import { UNRESOLVED_TABLE_RULE, unresolvedTableEffect } from "./rules/unresolved-table.js";
+import { unloadedWrites } from "./scan-loads.js";
 import { scannedNames } from "./scan-names.js";
 import type { Source } from "./source.js";
 import { spelledNameTest } from "./spelled.js";
@@ -1768,6 +1771,12 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
   ].sort((a, b) => a.start - b.start);
   const heavy = hugeTableTextFinding(source, literals);
 
+  // CORR-UPDATE-UNLOADED (FIX-088): a write on a record no call in the text loads.
+  const unloaded = unloadedWrites(masked, decodeEscapes).map((write) => {
+    const { line, column } = source.positionAt(write.offset);
+    return unloadedScanFinding(write, { line, column }, source.snippet(line, column));
+  });
+
   return [
     ...internals.sort((a, b) => a.line - b.line || a.column - b.column),
     ...[...hits.values()]
@@ -1787,6 +1796,7 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
           ...(never ? { never: true as const } : {}),
         };
       }),
+    ...unloaded,
     ...(heavy ? [heavy] : []),
   ];
 }

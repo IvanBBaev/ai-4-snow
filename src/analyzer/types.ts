@@ -82,6 +82,11 @@ export interface AnalyzeOptions {
   scope?: string;
   /** The run records data changes for rollback: WRITE-NO-ROLLBACK is not reported. */
   rollback?: boolean;
+  /**
+   * The run is in write mode (B-255: --write, or a W or X finding, which judgeScript reads off a
+   * first analysis): a check that a table exists exempts no table the knowledge lacks (FIX-123).
+   */
+  write?: boolean;
   /** The knowledge build of the target instance: the KB-* rules run only with it (B-315). */
   knowledge?: AnalyzerKnowledge;
   /** The target is a scoped application (CORR-GS-PRINT-SCOPED); the CLI runs in global only. */
@@ -122,4 +127,10 @@ export interface Analysis {
   findings: Finding[];
   /** Set when the analyzer threw (ANALYZER-INTERNAL); the stack goes to the history entry. */
   internalError?: { message: string; stack?: string };
+  /**
+   * A check that a table exists (gs.tableExists(), isValid()) kept a table the knowledge lacks
+   * from KB-UNKNOWN-TABLE: the analysis holds for a run in read mode only, and judgeScript judges
+   * a run in write mode again with `write` (FIX-123).
+   */
+  checkExempted?: true;
 }

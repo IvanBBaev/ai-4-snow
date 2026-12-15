@@ -1422,6 +1422,16 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   W. Every other `sys_*` table stays `WRITE-SECURITY-TABLE`, so `--allow` of one group no longer
   approves another's write. A group's and a code table's names match in any letter case, as
   FIX-096's lists do. A table rule's finding carries `table` (B-259).
+- With knowledge, a check that a table exists (`gs.tableExists()`, `isValid()`) exempts no table
+  the knowledge lacks in write mode, wherever it sits: its `KB-UNKNOWN-TABLE` is reported and
+  asserted before the script's first line, as an unchecked table's is, and with `--write` refused
+  (exit 3, nothing sent) on every profile. Before, such a check, even a `return gr.isValid();`
+  after the write, turned the finding off, so a `--write` delete over a misspelt filter on a table
+  newer than the knowledge ran with a warning, and the platform, which drops a condition on an
+  unknown field, deleted every row. Write mode is the CLI's: `--write`, or a write or tier-X
+  operation the analyzer found, so a write `--allow` runs without `--write` (`gr[m]()`, `eval()`)
+  counts too, as does any write the analyzer cannot rule out. Only a read keeps its check: it is
+  neither reported nor asserted, so it keeps its own answer for a missing table (FIX-123).
 
 ## [0.1.0] - 2026-12-12
 

@@ -13,7 +13,7 @@ import { dataRule } from "./rules/data.js";
 import { esRule, unparsedFindings } from "./rules/es.js";
 import { frameRule, frameUnparsedFinding } from "./rules/frame.js";
 import { hiddenCharFindings } from "./rules/hidden.js";
-import { kbRule } from "./rules/kb.js";
+import { kbRule, type KbSink } from "./rules/kb.js";
 import { neverRule } from "./rules/never.js";
 import { perfRule } from "./rules/perf.js";
 import { queryScriptRule } from "./rules/query-script.js";
@@ -56,6 +56,7 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
     // A text scan that fails leaves, beside the parse error, an ANALYZER-INTERNAL that no flag
     // lowers (B-259 review round 7).
     const scan = parsed.ok ? undefined : scanOrRefuse(source, { raw: options.raw, files: options.files });
+    const kb: KbSink = {};
     const findings = parsed.ok
       ? walk(
           parsed.program,
@@ -67,7 +68,7 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
             ...unresolvedTableRules({ raw: options.raw, frame: options.frame }),
             queryScriptRule(),
             dataRule(),
-            kbRule(options.knowledge, { raw: options.raw }),
+            kbRule(options.knowledge, { raw: options.raw, write: options.write, sink: kb }),
             correctnessRule({ raw: options.raw, scoped: options.scoped ?? (options.scope !== undefined && options.scope !== "global"), tracker, ...hooks }),
             perfRule({ ...hooks, raw: options.raw, tracker }),
             ...(options.frame ? [frameRule()] : []),
@@ -83,6 +84,7 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
       findings,
       ...(sink.targets ? { targets: sink.targets } : {}),
       ...(scan?.error !== undefined ? { internalError: internalErrorOf(scan.error) } : {}),
+      ...(kb.checkExempted ? { checkExempted: true as const } : {}),
     };
   });
   // In a frame, a script the analyzer could not read through is refused whole (B-967).

@@ -5099,3 +5099,110 @@ for (const [name, script, allow, why] of NEGATED_BULK_GAPS) {
     assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${why}: expected the gap to pass, got ${verdict.decision}`);
   });
 }
+
+// ---------------------------------------------------------------------------------------
+// FIX-123: a check that a table exists (gs.tableExists(), isValid()) proves only that the table
+// exists on the instance. Nothing checks the fields of a table the knowledge lacks, so the platform
+// drops a misspelt condition there and the write reaches every row. With --write such a check
+// exempts no table the knowledge lacks, wherever it sits: each form is judged like FIX-095's
+// forms, with kb-mini's knowledge and --write, and its KB-UNKNOWN-TABLE blocks; a protected profile
+// refuses it as a write. What lowers an unguarded table's refusal (--force, a suppression comment,
+// stale knowledge) lowers it alike, and the run then checks the table on the instance before the
+// script's first line, as for an unguarded one. Its known gaps follow: each passes an approved
+// write, and SECURITY.md lists them. The table is fictional (OD-64 E4-Q1): x_kg_new, which the
+// knowledge lacks.
+
+const KG_NEW = "var kgfixRec = new GlideRecord('x_kg_new');\nkgfixRec.addQuery('x_kg_actve', false);\n";
+const KG_NEW_CHECKED = `if (!gs.tableExists('x_kg_new')) return;\n${KG_NEW}`;
+const GUARDED_NEW = [
+  ["gs.tableExists() before the write", `${KG_NEW_CHECKED}kgfixRec.deleteMultiple();`],
+  [
+    "isValid() on the record",
+    "var kgfixRec = new GlideRecord('x_kg_new');\nif (!kgfixRec.isValid()) return;\nkgfixRec.addQuery('x_kg_actve', false);\nkgfixRec.deleteMultiple();",
+  ],
+  ["isValid() returned after the write", `${KG_NEW}kgfixRec.deleteMultiple();\nreturn kgfixRec.isValid();`],
+  [
+    "isValid() on another record of the table",
+    `var kgfixProbe = new GlideRecord('x_kg_new');\nif (!kgfixProbe.isValid()) return;\n${KG_NEW}kgfixRec.deleteMultiple();`,
+  ],
+  ["gs.tableExists() around the write", `if (gs.tableExists('x_kg_new')) {\n${KG_NEW}kgfixRec.deleteMultiple();\n}`],
+  [
+    "a helper that checks the table",
+    `function kgfixReady() {\n  return gs.tableExists('x_kg_new');\n}\nif (!kgfixReady()) return;\n${KG_NEW}kgfixRec.deleteMultiple();`,
+  ],
+  ["updateMultiple()", `${KG_NEW_CHECKED}kgfixRec.setValue('x_kg_stage', 2);\nkgfixRec.updateMultiple();`],
+  [
+    "update() in a loop over the rows",
+    `${KG_NEW_CHECKED}kgfixRec.query();\nwhile (kgfixRec.next()) {\n  kgfixRec.setValue('x_kg_stage', 2);\n  kgfixRec.update();\n}`,
+  ],
+  [
+    "insert()",
+    "if (!gs.tableExists('x_kg_new')) return;\nvar kgfixRec = new GlideRecord('x_kg_new');\nkgfixRec.initialize();\nkgfixRec.setValue('x_kg_name', 'kgfix');\nkgfixRec.insert();",
+  ],
+  ["GlideQuery", "if (!gs.tableExists('x_kg_new')) return;\nnew GlideQuery('x_kg_new').where('x_kg_actve', false).deleteMultiple();"],
+  [
+    "A4S.table()",
+    "if (!gs.tableExists('x_kg_new')) return;\nvar kgfixRec = A4S.table('x_kg_new');\nkgfixRec.addQuery('x_kg_actve', false);\nkgfixRec.deleteMultiple();",
+  ],
+  [
+    "GlideRecordSecure",
+    "if (!gs.tableExists('x_kg_new')) return;\nvar kgfixRec = new GlideRecordSecure('x_kg_new');\nkgfixRec.addQuery('x_kg_actve', false);\nkgfixRec.deleteMultiple();",
+  ],
+  [
+    "A4S.mustUpdate() in a loop",
+    `${KG_NEW_CHECKED}kgfixRec.query();\nwhile (kgfixRec.next()) {\n  kgfixRec.setValue('x_kg_stage', 2);\n  A4S.mustUpdate(kgfixRec);\n}`,
+  ],
+];
+
+const TABLE_SUPPRESSED = "// ai4snow-disable-file KB-UNKNOWN-TABLE -- the user says the table exists\n";
+const unknownTable = (verdict) => verdict.findings.filter((f) => f.rule === "KB-UNKNOWN-TABLE");
+for (const [name, script, allow = []] of GUARDED_NEW) {
+  test(`a guard exempts no table the knowledge lacks with --write: ${name}`, () => {
+    const refused = judgeNegated(script, { over: { allow } });
+    assert.deepEqual(
+      [refused.decision, unknownTable(refused).map((f) => `${f.action}/${f.resolve}`)],
+      ["block", ["block/fix"]],
+      refused.findings.map((f) => `${f.rule}:${f.action}`).join(", "),
+    );
+    const prot = judgeNegated(script, { over: { allowProtected: true }, context: { protected: true } });
+    assert.deepEqual([prot.decision, unknownTable(prot).map((f) => f.action)], ["protected", ["block"]], "protected");
+    for (const [how, verdict] of [
+      ["--write", refused],
+      ["--force", judgeNegated(script, { over: { allow, force: true } })],
+      ["a suppression comment", judgeNegated(TABLE_SUPPRESSED + script, { over: { allow } })],
+      ["stale knowledge", judgeNegated(script, { over: { allow }, stale: "the knowledge is 45 days old" })],
+    ])
+      assert.deepEqual(verdict.schemaAssertions, { x_kg_new: [] }, `${how}: the run checks the table before the script's first line`);
+  });
+}
+
+// Inert pins (OD-64 E4-Q1, B-529): a table the knowledge lacks that the KB rules do not see gets no
+// KB-UNKNOWN-TABLE, guarded or not, so its write passes once approved.
+const GUARDED_NEW_GAPS = [
+  [
+    "a table name the analyzer cannot read",
+    "var kgfixTable = A4S.params.kgfixTable;\nif (!gs.tableExists(kgfixTable)) return;\nvar kgfixRec = new GlideRecord(kgfixTable);\nkgfixRec.addQuery('x_kg_actve', false);\nkgfixRec.deleteMultiple();",
+    ["WRITE-UNRESOLVED-TABLE"],
+    "the KB rules check a table name only where it is a literal; WRITE-UNRESOLVED-TABLE blocks it unless allowed",
+  ],
+  [
+    "GlideMultipleDelete",
+    "if (!gs.tableExists('x_kg_new')) return;\nvar kgfixBulk = new GlideMultipleDelete('x_kg_new');\nkgfixBulk.addQuery('x_kg_actve', false);\nkgfixBulk.execute();",
+    [],
+    "the KB rules check the tables of GlideRecord-like records, GlideQuery and A4S.table() and A4S.count(), not of GlideMultipleUpdate or GlideMultipleDelete",
+  ],
+  [
+    "GlideQuery.parse",
+    "if (!gs.tableExists('x_kg_new')) return;\nGlideQuery.parse('x_kg_new', 'x_kg_actve=false').deleteMultiple();",
+    ["WRITE-UNFILTERED-BULK"],
+    "the KB rules read no table given to GlideQuery.parse; WRITE-UNFILTERED-BULK blocks it unless allowed",
+  ],
+];
+
+for (const [name, script, allow, why] of GUARDED_NEW_GAPS) {
+  test(`known gap of FIX-123 (not refused): ${name}`, () => {
+    const verdict = judgeNegated(script, { over: { allow } });
+    assert.deepEqual(unknownTable(verdict), [], why);
+    assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${why}: expected the gap to pass, got ${verdict.decision}`);
+  });
+}

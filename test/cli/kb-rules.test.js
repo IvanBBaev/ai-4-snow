@@ -342,6 +342,77 @@ test("a table-existence check no longer turns off the field checks: a guarded de
   assert.deepEqual([accepted.exit, kbFinding(accepted.json)], [0, undefined]);
 });
 
+// FIX-123: with --write a check that a table exists exempts no table the knowledge lacks.
+test("a guarded --write delete on a table the knowledge lacks is refused and deletes nothing, wherever the guard sits", async () => {
+  const { createRuntime, loadSeed, scriptsPageAnswer } = await import("../../eval/fake-glide/index.mjs");
+  const seed = loadSeed();
+  // Newer than the knowledge: the instance has the table, kb-mini does not.
+  seed.tables.x_acme_new = {
+    label: "New",
+    fields: { active: { type: "boolean", default: true } },
+    rows: [{ active: false }, { active: true }, { active: true }],
+  };
+  const body = "var gr = new GlideRecord('x_acme_new');\ngr.addQuery('actve', false);\ngr.deleteMultiple();\n";
+  const variants = [
+    `if (!gs.tableExists('x_acme_new')) return;\n${body}`,
+    body.replace("\n", "\nif (!gr.isValid()) return;\n"),
+    `${body}return gr.isValid();\n`,
+  ];
+  // The control: like the platform, the fake instance drops the condition on `actve` and deletes
+  // every row (the wrapper runs a script as a function's body, so it may return).
+  const control = createRuntime({ seed });
+  control.run(`(function () {\n${variants[0]}})();`);
+  assert.deepEqual(control.rows("x_acme_new"), []);
+
+  const runtime = createRuntime({ seed });
+  const fetchImpl = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime))).fetchImpl;
+  const { env } = setup({ extracted: FAKE_KB });
+  for (const stdin of variants) {
+    const { exit, json } = await runCli(["run", "-", "-i", "dev", "--write", "--reason", "remove the inactive rows"], {
+      env,
+      stdin,
+      fetchImpl,
+      now: () => TAKEN + DAY,
+    });
+    assert.deepEqual([exit, json.failure], [3, "blocked"], stdin);
+    assert.deepEqual(
+      json.analysis.findings.filter((f) => f.rule.startsWith("KB-")).map((f) => `${f.rule}:${f.action}`),
+      ["KB-UNKNOWN-TABLE:block"],
+      stdin,
+    );
+  }
+  assert.deepEqual(runtime.runs, [], "nothing was sent");
+  assert.equal(runtime.rows("x_acme_new").length, 3);
+});
+
+// FIX-123: --allow runs a tier-X write without --write (B-255's write mode), and there too a check
+// that a table exists exempts no table the knowledge lacks: the run checks it before line 1.
+test("a dynamic delete --allow runs without --write reports a checked table the knowledge lacks, and stops before line 1 where it is missing", async () => {
+  const { runtime, fetchImpl } = await fakeInstance();
+  const { env } = setup({ extracted: FAKE_KB });
+  const stdin =
+    "var gr = new GlideRecord('x_acme_new');\ngr.addQuery('actve', false);\nvar m = ['delete', 'Multiple'].join('');\ngr[m]();\nreturn gr.isValid();\n";
+  const argv = ["run", "-", "-i", "dev", "--allow", "EXEC-DYNAMIC-MEMBER", "--reason", "remove the inactive rows"];
+  const dry = await runCli([...argv, "--dry-run"], { env, stdin, now: () => TAKEN + DAY });
+  assert.deepEqual(
+    [
+      dry.exit,
+      dry.json.mode,
+      dry.json.analysis.findings.filter((f) => f.rule.startsWith("KB-")).map((f) => `${f.rule}:${f.action}`),
+      dry.json.analysis.asserted,
+    ],
+    [0, "write", ["KB-UNKNOWN-TABLE:warn"], ["x_acme_new"]],
+  );
+  const { exit, json } = await runCli(argv, { env, stdin, fetchImpl, now: () => TAKEN + DAY, approve: true });
+  assert.deepEqual([exit, json.failure, json.ran, json.writesMayHaveCommitted], [1, "precondition", "no", undefined]);
+  assert.match(
+    json.precondition.message,
+    /^A4S_SCHEMA: x_acme_new does not exist on this instance \(checked before the first line of the script, so none of it ran\)/,
+  );
+  assert.equal(runtime.runs.length, 1, "the approved run was sent and stopped by the check");
+  assert.deepEqual(runtime.writes, []);
+});
+
 // FIX-008 (RETRO-939dc41): a field written as its label, with capitals or spaces, is no field name.
 test("a --write loop over a field written as its label is refused and sends nothing, with or without knowledge", async () => {
   const { createRuntime, loadSeed, scriptsPageAnswer } = await import("../../eval/fake-glide/index.mjs");

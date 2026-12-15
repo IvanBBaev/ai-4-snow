@@ -6,7 +6,7 @@
 // `Plain`, so a write-method name on it is ignored.
 
 import type { AnyNode, NewExpression } from "../../vendor/acorn/acorn.mjs";
-import { staticPropertyName } from "./ast.js";
+import { childrenOf, staticPropertyName } from "./ast.js";
 import { createResolver } from "./resolve.js";
 import type { Binding, ScopeAnalysis } from "./scope.js";
 
@@ -154,17 +154,35 @@ export interface Values {
   bindingValue(binding: Binding): ValueSet;
   /** The string an expression always evaluates to, if it is a single known string. */
   stringOf(expr: AnyNode): string | undefined;
+  /**
+   * True when every value the analyzer can give an expression is none: `null`, `undefined`, or a
+   * string that is empty or blank (FIX-126). A variable no write reaches is `undefined`. One other
+   * possible value, or one that is not known, makes it false.
+   */
+  isNone(expr: AnyNode): boolean;
   /** The GlideAggregate query of an `A4S.count(…)` call; undefined for any other node. */
   implicitAggregate(node: AnyNode): ImplicitAggregate | undefined;
 }
 
 type Primitive = string | number | boolean | null;
 
+// What an expression can give, as far as `isNone` asks: a set of these. The kinds of none are kept
+// apart for `||`, `&&` and `??`, which choose by them.
+const NULLISH = 1;
+const EMPTY = 2;
+const BLANK = 4;
+/** Any other value, also one that is not known. */
+const OTHER = 8;
+
+/** The expressions that write a variable; undefined for a write whose value is not read. */
+const definedBy = (binding: Binding): Array<AnyNode | undefined> =>
+  binding.definitions.map((d) => (d.kind === "init" || d.kind === "assign" ? d.value : undefined));
+
 export function createValues(scopes: ScopeAnalysis): Values {
   /** The expressions read: what resolving a variable costs. */
   let work = 0;
   const bindingValue = createResolver<ValueSet>({
-    definitions: (binding) => binding.definitions.map((d) => (d.kind === "init" || d.kind === "assign" ? d.value : undefined)),
+    definitions: (binding) => definedBy(binding),
     read: (expr) => valueOf(expr),
     union: (sets) => union(...sets),
     same: (a, b) => {
@@ -360,6 +378,93 @@ export function createValues(scopes: ScopeAnalysis): Values {
     return values.length === 1 && values[0]!.kind === "Str" ? values[0]!.value : undefined;
   };
 
+  /** What is written to members of `this` or the global object, by name: with `--raw` a top-level variable is one. */
+  let globalWrites: Map<string, Array<AnyNode | undefined>> | undefined;
+  const writtenAsGlobal = (binding: Binding): ReadonlyArray<AnyNode | undefined> => {
+    if (binding.scope !== scopes.program && binding.scope !== scopes.global) return [];
+    if (!globalWrites) {
+      globalWrites = new Map();
+      const stack: AnyNode[] = scopes.program.node ? [scopes.program.node] : [];
+      for (let node = stack.pop(); node; node = stack.pop()) {
+        for (const child of childrenOf(node)) stack.push(child.node);
+        if (node.type !== "AssignmentExpression" || node.left.type !== "MemberExpression") continue;
+        const { object } = node.left;
+        const global = object.type === "ThisExpression" || ["global", "globalThis"].includes(globalName(object, scopes) ?? "");
+        const name = global ? memberName(node.left) : undefined;
+        if (name === undefined) continue;
+        const written = node.operator === "=" ? node.right : undefined;
+        const writes = globalWrites.get(name);
+        if (writes) writes.push(written);
+        else globalWrites.set(name, [written]);
+      }
+    }
+    return globalWrites.get(binding.name) ?? [];
+  };
+
+  let noneWork = 0;
+  const bindingNone = createResolver<number>({
+    definitions: (binding) => [...definedBy(binding), ...writtenAsGlobal(binding)],
+    read: (expr) => noneOf(expr),
+    // Before its first write, which some path may not take, a variable is undefined.
+    union: (sets) => sets.reduce((all, set) => all | set, NULLISH),
+    same: (a, b) => a === b,
+    turn: (next) => next,
+    unknown: OTHER,
+    // A variable of a cycle holds what comes into the cycle (`since = since || null`).
+    start: NULLISH,
+    withUnknown: (set) => set | OTHER,
+    work: () => noneWork + work,
+  });
+
+  const textNone = (text: string): number => (text === "" ? EMPTY : text.trim() === "" ? BLANK : OTHER);
+
+  // Like `valueOf`, it reads every part, whatever the values of the others are (resolve.ts).
+  const noneOf = (expr: AnyNode): number => {
+    noneWork++;
+    switch (expr.type) {
+      case "Literal":
+        // The value of a pattern the engine cannot build is null too.
+        if (expr.value === null && !expr.regex && expr.bigint === undefined) return NULLISH;
+        return typeof expr.value === "string" ? textNone(expr.value) : OTHER;
+      case "UnaryExpression":
+        return expr.operator === "void" ? NULLISH : OTHER;
+      case "Identifier": {
+        if (expr.name === "undefined") return NULLISH;
+        const binding = scopes.resolve(expr);
+        return binding ? bindingNone(binding) : OTHER;
+      }
+      case "TemplateLiteral":
+      case "BinaryExpression":
+        return valueOf(expr).reduce((all, value) => all | (value.kind === "Str" ? textNone(value.value) : OTHER), 0);
+      case "ConditionalExpression":
+        return noneOf(expr.consequent) | noneOf(expr.alternate);
+      case "LogicalExpression": {
+        const left = noneOf(expr.left);
+        const right = noneOf(expr.right);
+        // The left values that are the result, and those that give the right side.
+        const [kept, passed] =
+          expr.operator === "&&"
+            ? [NULLISH | EMPTY | OTHER, BLANK | OTHER]
+            : expr.operator === "||"
+              ? [BLANK | OTHER, NULLISH | EMPTY | OTHER]
+              : [EMPTY | BLANK | OTHER, NULLISH | OTHER];
+        return (left & kept) | (left & passed ? right : 0);
+      }
+      case "AssignmentExpression":
+        return expr.operator === "=" ? noneOf(expr.right) : OTHER;
+      case "SequenceExpression":
+        return noneOf(expr.expressions[expr.expressions.length - 1]!);
+      case "ChainExpression":
+      case "ParenthesizedExpression":
+        return noneOf(expr.expression);
+      default:
+        return OTHER;
+    }
+  };
+
+  // The one string it is decides without the writes through `this`, which may be another variable's.
+  const isNone = (expr: AnyNode): boolean => (noneOf(expr) & OTHER) === 0 || stringOf(expr) === "";
+
   const implicitAggregate = (node: AnyNode): ImplicitAggregate | undefined => {
     if (node.type !== "CallExpression") return undefined;
     const callee = node.callee;
@@ -372,5 +477,5 @@ export function createValues(scopes: ScopeAnalysis): Values {
     };
   };
 
-  return { valueOf, bindingValue, stringOf, implicitAggregate };
+  return { valueOf, bindingValue, stringOf, isNone, implicitAggregate };
 }

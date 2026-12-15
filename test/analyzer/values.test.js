@@ -280,3 +280,103 @@ test("a cycle of thousands of variables is resolved, and one that needs a pass f
     assert.equal(inOrderOf(values.get(long.bindings[3999])), 'Str{"incident"} | ?');
   }
 });
+
+test("isNone: every value an expression can give is null, undefined or a blank string (FIX-126)", () => {
+  const isNone = (script) => {
+    const parsed = parseSource(createSource(script));
+    assert.ok(parsed.ok, script);
+    const last = parsed.program.body[parsed.program.body.length - 1];
+    return createValues(analyzeScopes(parsed.program)).isNone(last.expression);
+  };
+  const none = [
+    "null",
+    "undefined",
+    "void 0",
+    "''",
+    "' \\t'",
+    "``",
+    "(null)",
+    "var a; a",
+    "var a = null; a",
+    "var a = null; a = ''; a",
+    "var a = null, b = a, c = b; c",
+    "var a = null; a = a; a",
+    "var a = null, b = a; a = b || a; a",
+    "var a = b, b = a; a",
+    "var e = ''; e + e",
+    "var e = ''; `${e} `",
+    "x ? null : ''",
+    "(x(), null)",
+    "null && x()",
+    "'' && x()",
+    "null || ''",
+    "null ?? undefined",
+    "'' ?? x",
+    "' ' || x",
+    "' ' && null",
+    "x && null ? undefined : null",
+    "var a = null, o = {}; o.a = x(); a",
+    "var a = null; this.a = null; a",
+    "var a = ''; this.a = x(); a",
+  ];
+  for (const script of none) assert.equal(isNone(script), true, script);
+  const some = [
+    "0",
+    "false",
+    "/ /",
+    "0n",
+    "'a'",
+    "x",
+    "x()",
+    "[]",
+    "null + ''",
+    "'' + 1",
+    "typeof null",
+    "var a = null; a = x(); a",
+    "var a = null; a += 'b'; a",
+    "var a; [a] = x(); a",
+    "var a; for (a in x) {} a",
+    "var a = null, b = a; a = b || x(); b",
+    "(function (a) { a })",
+    "x ? null : 1",
+    "x || null",
+    "x && null",
+    "null || x",
+    "null ?? x",
+    "var a; a || x()",
+    "var a; if (y) a = ''; a ?? x()",
+    "var a; if (y) a = ' '; a || x()",
+    "var b = a ?? x(); var a = ''; b",
+    "var a = null; this.a = x(); a",
+    "var a = null; this.a += ''; a",
+    "var a = null; function f() { global['a'] = x(); } a",
+    "var a; a = a || x(); a",
+    "var a = b, b = a; a || x()",
+    "'' || x",
+    "' ' && x",
+  ];
+  for (const script of some) assert.equal(isNone(script), false, script);
+});
+
+test("isNone follows a chain of variables at any length, and a cut of a cycle's passes is never none (FIX-126)", () => {
+  const isNone = (lines, name) => {
+    const parsed = parseSource(createSource([...lines, name].join("\n")));
+    const last = parsed.program.body[parsed.program.body.length - 1];
+    return createValues(analyzeScopes(parsed.program)).isNone(last.expression);
+  };
+  const chain = (n, first) => [`var a0 = ${first};`, ...Array.from({ length: n }, (_, i) => `var a${i + 1} = a${i};`)];
+  assert.equal(isNone(chain(20_000, "null"), "a20000"), true);
+  assert.equal(isNone(chain(20_000, "x()"), "a20000"), false);
+  assert.equal(isNone([...chain(20_000, "null"), "a0 = a20000;"], "a7"), true);
+
+  // The value moves one variable a pass, and `all` names every variable, so each pass reads them all.
+  const any = (names) => (names.length === 1 ? names[0] : `(${any(names.slice(0, names.length >> 1))} || ${any(names.slice(names.length >> 1))})`);
+  const ring = (m, first) => {
+    const names = Array.from({ length: m }, (_, i) => `a${i}`);
+    return [...names.map((name, i) => `var ${name} = ${i === m - 1 ? first : `a${i + 1}`};`), `var all = ${any(names)};`, `a${m - 1} = all;`];
+  };
+  assert.equal(isNone(ring(50, "''"), "a0"), true);
+  assert.equal(isNone(ring(50, "x()"), "a0"), false);
+  assert.equal(isNone(ring(3000, "''"), "a0"), false, "the bound was reached");
+  assert.equal(isNone(ring(3000, "x()"), "a0"), false);
+});

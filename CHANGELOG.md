@@ -672,6 +672,13 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Security
 
+- `history show` and `history list` mask every line by the current rules when they print it, whatever
+  masking wrote it (FIX-119). Before, a line was masked only when it was written, so the reason,
+  ticket, waiver, script, failure and message of a line from before the journal was masked, or
+  under an older masking, printed as stored. A line written now prints as it did; a run's `started`
+  line also names the masking version of its script (`maskVersion`), and an older masked script that
+  does not parse prints as its outline. The journal's file is not changed: such a line stays in it as
+  it was written until `history purge`.
 - A write method run without being called by its name is judged as its call: through `.call`,
   `.apply`, `.bind` (called, or used as a tag) or `Reflect.apply`, in parentheses and an optional
   chain, under a joined name, and through variables the method is kept in. It gets the write's own

@@ -128,7 +128,7 @@ const SECRET_NAME = new RegExp(DATA.secretName.pattern, DATA.secretName.flags.re
  * True when `name` ends in a word that names a secret (`current.u_api_key`, `X-API-Key`,
  * `x_acme.api.key`, `u_pass`, `AccountKey`): by secretName or by the analyzer's fieldNames.
  */
-function isSecretName(name: string): boolean {
+export function isSecretName(name: string): boolean {
   const tail = name.length > 64 ? name.slice(-64) : name;
   return SECRET_NAME.test(tail) || isSecretFieldName(tail);
 }

@@ -63,7 +63,8 @@ export const DANGEROUS_RULES: readonly RuleDef[] = [
   { id: "CALL-SCRIPT-INCLUDE", tier: "R", suppressible: false },
 ];
 
-const TIER_X: ReadonlySet<string> = new Set(DANGEROUS_RULES.filter((r) => r.tier === "X").map((r) => r.id));
+/** The tier-X rules of this module. */
+export const TIER_X: ReadonlySet<string> = new Set(DANGEROUS_RULES.filter((r) => r.tier === "X").map((r) => r.id));
 
 export interface DangerousRuleOptions {
   /**
@@ -101,7 +102,8 @@ const FUNCTION_METHODS: ReadonlySet<string> = new Set(["call", "apply", "bind"])
 export type FilterState = "filtered" | "maybe-empty" | "unfiltered";
 
 const FILTER_FACT = "dangerous.filter";
-const CALLED_FACT = "dangerous.called";
+/** A binding that is called: `f()`, `f.call(…)`, `f.apply(…)`, `f.bind(…)`. */
+export const CALLED_FACT = "dangerous.called";
 
 interface FilterFact {
   start: number;
@@ -483,7 +485,8 @@ function writtenTables(match: EffectMatch): ReadonlyArray<string | null> {
   return match.entry.tableArg !== undefined ? match.tables : [];
 }
 
-function tableMessage(what: string, table: string, entry: TableEntry): string {
+/** A write of a table the catalogue lists as sensitive. */
+export function tableMessage(what: string, table: string, entry: TableEntry): string {
   const fields = entry.fields.length > 0 ? ` (sensitive fields: ${entry.fields.join(", ")})` : "";
   return `${what} writes ${table}, which ${entry.effect}${fields}.`;
 }

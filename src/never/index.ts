@@ -7,7 +7,7 @@
 // loads, and an invalid file throws: nothing runs with a list it cannot read (fail closed).
 //
 // Rows of scope `everywhere` apply to every run, rows of scope `frame` only inside a story frame
-// (none yet). Names are compared trimmed and in lower case; a pattern's trailing `*` matches by
+// (WRITE-UNRESOLVED-TABLE, B-036). Names are compared trimmed and in lower case; a pattern's trailing `*` matches by
 // prefix.
 
 import neverData from "./never-v1.json" with { type: "json" };
@@ -42,7 +42,13 @@ export interface NeverPropertyMatcher extends MatcherBase {
   readonly properties: readonly string[];
 }
 
-export type NeverMatcher = NeverTableMatcher | NeverPropertyMatcher;
+/** Record writes of one of `ops` on a table the analyzer cannot resolve to a literal name (B-036). */
+export interface NeverUnresolvedMatcher extends MatcherBase {
+  readonly unresolvedTable: true;
+  readonly ops: readonly NeverOp[];
+}
+
+export type NeverMatcher = NeverTableMatcher | NeverPropertyMatcher | NeverUnresolvedMatcher;
 
 export interface NeverRow {
   /** The row's id, named in docs/story/story-v1.md section 13. */
@@ -83,7 +89,19 @@ const PATTERN = /^[a-z0-9_][a-z0-9_.-]*\*?$/;
 const FIELD = /^[a-z][a-z0-9_]*$/;
 const LIST_KEYS: ReadonlySet<string> = new Set(["$comment", "version", "rows"]);
 const ROW_KEYS: ReadonlySet<string> = new Set(["id", "scope", "rule", "match", "source", "verified"]);
-const MATCHER_KEYS: ReadonlySet<string> = new Set(["id", "tables", "ops", "fields", "fieldNamedAtRunTime", "properties", "source", "verified"]);
+const MATCHER_KEYS: ReadonlySet<string> = new Set([
+  "id",
+  "tables",
+  "ops",
+  "fields",
+  "fieldNamedAtRunTime",
+  "properties",
+  "unresolvedTable",
+  "source",
+  "verified",
+]);
+/** A matcher is exactly one of these kinds. */
+const MATCHER_KINDS = ["tables", "properties", "unresolvedTable"] as const;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
@@ -140,9 +158,9 @@ function matcherProblems(matcher: unknown, at: string, ids: Set<string>): string
   else ids.add(matcher.id);
   if (!isText(matcher.source)) problems.push(`${at}.source must be a non-empty string`);
   if (typeof matcher.verified !== "boolean") problems.push(`${at}.verified must be true or false`);
-  const kinds = ["tables", "properties"].filter((kind) => kind in matcher);
+  const kinds = MATCHER_KINDS.filter((kind) => kind in matcher);
   if (kinds.length !== 1) {
-    problems.push(`${at} must have exactly one of tables and properties`);
+    problems.push(`${at} must have exactly one of ${MATCHER_KINDS.join(", ")}`);
     return problems;
   }
   if (kinds[0] === "properties") {
@@ -150,8 +168,13 @@ function matcherProblems(matcher: unknown, at: string, ids: Set<string>): string
     for (const key of ["ops", "fields", "fieldNamedAtRunTime"]) if (key in matcher) problems.push(`${at}.${key} belongs to a tables matcher`);
     return problems;
   }
-  problems.push(...listProblems(matcher.tables, `${at}.tables`, patternProblem));
   problems.push(...listProblems(matcher.ops, `${at}.ops`, (op) => (NEVER_OPS.includes(op as NeverOp) ? undefined : `must be one of ${NEVER_OPS.join(", ")}`)));
+  if (kinds[0] === "unresolvedTable") {
+    if (matcher.unresolvedTable !== true) problems.push(`${at}.unresolvedTable must be true`);
+    for (const key of ["fields", "fieldNamedAtRunTime"]) if (key in matcher) problems.push(`${at}.${key} belongs to a tables matcher`);
+    return problems;
+  }
+  problems.push(...listProblems(matcher.tables, `${at}.tables`, patternProblem));
   if ("fields" in matcher) {
     problems.push(...listProblems(matcher.fields, `${at}.fields`, (field) => (FIELD.test(field) ? undefined : "is not a lower-case field name")));
   }
@@ -206,6 +229,7 @@ export function validateNeverList(data: unknown): NeverList {
 export const NEVER_LIST: NeverList = validateNeverList(neverData);
 
 export const isTableMatcher = (matcher: NeverMatcher): matcher is NeverTableMatcher => "tables" in matcher;
+export const isUnresolvedMatcher = (matcher: NeverMatcher): matcher is NeverUnresolvedMatcher => "unresolvedTable" in matcher;
 export const isPropertyMatcher = (matcher: NeverMatcher): matcher is NeverPropertyMatcher => "properties" in matcher;
 
 interface Matchers {
@@ -233,6 +257,11 @@ export function neverRows(place: NeverPlace = {}): readonly NeverRow[] {
 
 /** The rule IDs of the rows that apply to every run (scope `everywhere`): what no flag unlocks. */
 export const NEVER_RULES: ReadonlySet<string> = new Set(neverRows().map((row) => row.rule));
+
+const FRAME_NEVER_RULES: ReadonlySet<string> = new Set(neverRows({ frame: true }).map((row) => row.rule));
+
+/** The rule IDs no flag unlocks at a place: {@link NEVER_RULES}, and inside a story frame the rows of scope `frame` too. */
+export const neverRules = (place: NeverPlace = {}): ReadonlySet<string> => (place.frame === true ? FRAME_NEVER_RULES : NEVER_RULES);
 
 /** A table or property name as the list compares it. */
 export const normalizeNeverName = (name: string): string => name.trim().toLowerCase();

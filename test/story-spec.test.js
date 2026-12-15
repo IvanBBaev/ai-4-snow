@@ -796,7 +796,7 @@ test("each cross-check binds on a planted disagreement", () => {
   const rows = specNeverRows(spec).map((id) => ({ id, scope: "everywhere" }));
   assert.deepEqual(
     rows.map((row) => row.id),
-    ["WRITE-POLICY-PROPERTY", "NEVER-EVIDENCE", "NEVER-CONTROL", "NEVER-PLATFORM-APP", "NEVER-TABLE-ACCESS"],
+    ["WRITE-POLICY-PROPERTY", "NEVER-EVIDENCE", "NEVER-CONTROL", "NEVER-PLATFORM-APP", "NEVER-TABLE-ACCESS", "WRITE-UNRESOLVED-TABLE"],
   );
   assert.deepEqual(checkNeverList(spec, { version: 4, rows }), []);
   assert.match(checkNeverList(spec, { version: 5, rows: [...rows, { id: "NEVER-PLANTED" }] }).join("\n"), /row NEVER-PLANTED is not named in section 13/);

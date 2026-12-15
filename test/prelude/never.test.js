@@ -91,18 +91,20 @@ test("golden: a row changed in the data file without the copy following fails th
   changed.rows[1].match[0].tables.push("sys_journal_field");
   assert.deepEqual(disagreements(copy, changed), ["NEVER-EVIDENCE: the copy's matchers differ from the file's"]);
   const added = structuredClone(NEVER_FILE);
-  added.version = 2;
+  added.version = 3;
   added.rows.push({
     id: "NEVER-PLANTED",
     scope: "everywhere",
     rule: "NEVER-PLANTED",
     match: [{ id: "planted", properties: ["x"], source: "s", verified: true }],
   });
-  assert.deepEqual(disagreements(copy, added), ["version: the copy has 1, the file 2", "NEVER-PLANTED: the copy lacks the row"]);
+  assert.deepEqual(disagreements(copy, added), ["version: the copy has 2, the file 3", "NEVER-PLANTED: the copy lacks the row"]);
   const dropped = structuredClone(NEVER_FILE);
-  dropped.rows.pop();
+  dropped.rows = dropped.rows.filter((row) => row.id !== "NEVER-TABLE-ACCESS");
   assert.deepEqual(disagreements(copy, dropped), ["NEVER-TABLE-ACCESS: the copy has a row the file does not"]);
-  // A frame row is not this place's (B-917 adds the frame's).
+  // A frame row is not this place's (B-917 adds the frame's): the file's own, WRITE-UNRESOLVED-TABLE, and another.
+  assert.ok(NEVER_FILE.rows.some((row) => row.id === "WRITE-UNRESOLVED-TABLE" && row.scope === "frame"));
+  assert.ok(!copy.rows.some((row) => row.id === "WRITE-UNRESOLVED-TABLE"));
   const framed = structuredClone(NEVER_FILE);
   framed.rows.push({ id: "NEVER-FRAMED", scope: "frame", rule: "NEVER-FRAMED", match: [{ id: "framed", properties: ["y"], source: "s", verified: true }] });
   assert.deepEqual(disagreements(copy, framed), []);

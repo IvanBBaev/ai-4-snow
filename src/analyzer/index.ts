@@ -20,6 +20,7 @@ import { queryScriptRule } from "./rules/query-script.js";
 import { targetsRule, type TargetsSink } from "./rules/targets.js";
 import { knowledgeHooks } from "./rules/records.js";
 import { trailerFindings } from "./rules/trailer.js";
+import { unresolvedTableRules } from "./rules/unresolved-table.js";
 import { writeRule } from "./rules/write.js";
 import type { Comment, Program } from "../../vendor/acorn/acorn.mjs";
 import { createSource, type Source } from "./source.js";
@@ -58,6 +59,7 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
             writeRule({ rollback: options.rollback, ...hooks }),
             dangerousRule(),
             neverRule({ files: options.files }),
+            ...unresolvedTableRules({ raw: options.raw, frame: options.frame }),
             queryScriptRule(),
             dataRule(),
             kbRule(options.knowledge, { raw: options.raw }),

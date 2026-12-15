@@ -974,7 +974,7 @@
         },
         "neverList": {
           "type": "object",
-          "description": "B-019: the never list the script was judged against (src/never/never-v1.json). What it lists never runs, on any profile and whatever the flags; its version goes up with every row added or changed.",
+          "description": "B-019: the never list the script was judged against (src/never/never-v1.json). What it lists never runs, on any profile and whatever the flags (a row of scope frame, WRITE-UNRESOLVED-TABLE, only inside a story frame: elsewhere --allow unlocks that rule, B-036); its version goes up with every row added or changed.",
           "properties": {
             "version": {
               "type": "integer",

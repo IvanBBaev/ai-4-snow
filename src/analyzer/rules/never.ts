@@ -50,10 +50,12 @@ import type {
 import {
   CATALOGUE,
   effectsAt,
+  globalsNamed,
+  hasMethods,
   knownClass,
   lookupGlobal,
-  matchesPattern,
   memberEffects,
+  methodsNamed,
   scopeNamespace,
   serverGlobal,
   stripGlobal,
@@ -311,8 +313,7 @@ export function neverPreferenceRunTimeEffect(hit: NeverHit<NeverPreferenceMatche
 // Helpers
 
 /** The write methods the catalogue knows (record, property and preference writes): the calls worth a lookup. */
-const WRITE_METHODS = CATALOGUE.methods.filter((e) => e.dml || e.rule === "WRITE-PROPERTY" || e.rule === "WRITE-PREFERENCE");
-const isWriteMethodName = (name: string): boolean => WRITE_METHODS.some((e) => matchesPattern(e.method, name));
+const isWriteMethodName = (name: string): boolean => methodsNamed(name).some((e) => e.dml || e.rule === "WRITE-PROPERTY" || e.rule === "WRITE-PREFERENCE");
 
 /** Calls that set fields of the record (or element) they are called on. */
 const FIELD_SETTERS: ReadonlySet<string> = new Set(["setValue", "setDisplayValue"]);
@@ -569,7 +570,7 @@ function isCatalogued(name: string): boolean {
   return (
     lookupGlobal(bare).some((entry) => entry.name === bare) ||
     knownClass(bare) !== undefined ||
-    CATALOGUE.methods.some((entry) => entry.class === bare) ||
+    hasMethods(bare) ||
     NEVER_CALL_CLASSES.has(normalizeNeverClass(bare))
   );
 }
@@ -874,7 +875,8 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
   /**
    * The values stored, returned or handed where the walk does not follow them (an array, a member,
    * an object literal, a return, a call's argument): `finish` asks for the first that may be a
-   * namespace (review round 7).
+   * namespace (review round 7). That question may use only what `ctx` holds for the whole walk
+   * (values, scopes), not its parent, key or ancestors: the walk is over by then.
    */
   const namespaceEscapes: Array<{ node: AnyNode; ctx: WalkContext }> = [];
   /**
@@ -2809,7 +2811,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     if (name === undefined) return true;
     const bare = stripGlobal(name);
     if (TABLE_CLASSES.has(bare)) return true;
-    return knownClass(bare) === undefined && serverGlobal(bare.split(".")[0]!) === undefined && !CATALOGUE.globals.some((entry) => entry.name === bare);
+    return knownClass(bare) === undefined && serverGlobal(bare.split(".")[0]!) === undefined && globalsNamed(bare).length === 0;
   };
 
   /** `A4S.table(name)`: the wrapper's record on a table, like `new GlideRecord(name)`. */

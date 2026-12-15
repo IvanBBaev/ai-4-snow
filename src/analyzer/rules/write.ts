@@ -155,6 +155,7 @@ export function writeRule(options: WriteRuleOptions = {}): WalkRule {
 
   const visit = (node: AnyNode, ctx: WalkContext): void => {
     const matches = effectsAt(node, ctx);
+    if (matches.length === 0) return;
     // Each method a call runs has its own place, name and record (FIX-106); most calls run one.
     const runs = new Set(matches.map((match) => match.run));
     for (const run of runs)

@@ -241,7 +241,7 @@ const methodsByName = indexed(CATALOGUE.methods, (e) => e.method);
 const globalsByName = indexed(CATALOGUE.globals, (e) => e.name);
 
 /** The method entries whose name, or pattern, covers `method`, in file order. */
-function methodsNamed(method: string): readonly MethodEntry[] {
+export function methodsNamed(method: string): readonly MethodEntry[] {
   const exact = method.endsWith("*") ? [] : (methodsByName.get(method) ?? []);
   const matched = methodPatterns.filter((e) => matchesPattern(e.method, method));
   if (matched.length === 0) return exact;

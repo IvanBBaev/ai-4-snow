@@ -852,12 +852,16 @@ interface HoleTransfer {
 }
 
 const transfers = new WeakMap<QueryHole, HoleTransfer>();
+/** The transfer of a hole without known texts, by its kind: most holes are such. */
+const plainTransfers = new Map<QueryHole["hole"], HoleTransfer>();
 
 function holeTransfer(hole: QueryHole): HoleTransfer {
   const cached = transfers.get(hole);
   if (cached) return cached;
   const n = KEYWORD.length;
   const units = [...new Set((hole.texts ?? []).map(keywordLetters))].filter((u) => u !== "");
+  const plain = units.length === 0 ? plainTransfers.get(hole.hole) : undefined;
+  if (plain) return plain;
   const step: number[][] = [];
   const done: number[] = [];
   for (let start = 0; start < n; start++) {
@@ -883,7 +887,8 @@ function holeTransfer(hole: QueryHole): HoleTransfer {
     done.push(complete);
   }
   const transfer = { step, done };
-  transfers.set(hole, transfer);
+  if (units.length === 0) plainTransfers.set(hole.hole, transfer);
+  else transfers.set(hole, transfer);
   return transfer;
 }
 
@@ -905,6 +910,8 @@ export function keywordAcross(runs: readonly QueryPiece[]): { from: number; to: 
     if (isText(run)) {
       /** Keywords in progress that start in this part: all their characters are known. */
       let own = new Array<number>(n).fill(-1);
+      /** False when no keyword is in progress: then only its first character starts one. */
+      let open = across.some((state) => state !== undefined);
       for (let i = 0; i < run.text.length;) {
         const gap = gapAt(run.text, i);
         if (gap > 0) {
@@ -913,6 +920,8 @@ export function keywordAcross(runs: readonly QueryPiece[]): { from: number; to: 
         }
         const char = folded(run.text.charAt(i));
         i++;
+        if (!open && char !== KEYWORD.charAt(0)) continue;
+        open = false;
         const nextAcross = new Array<State>(n).fill(undefined);
         const nextOwn = new Array<number>(n).fill(-1);
         for (let k = 1; k < n; k++) {
@@ -921,8 +930,12 @@ export function keywordAcross(runs: readonly QueryPiece[]): { from: number; to: 
           if (state && k + 1 === n && state.known + 1 >= MIN_KEYWORD_PART) return { from: state.from, to: r };
           if (state && k + 1 < n) nextAcross[k + 1] = better(nextAcross[k + 1], { known: state.known + 1, from: state.from });
           if (own[k]! >= 0 && k + 1 < n) nextOwn[k + 1] = Math.max(nextOwn[k + 1]!, own[k]! + 1);
+          if (state || own[k]! >= 0) open = true;
         }
-        if (char === KEYWORD.charAt(0)) nextOwn[1] = 1;
+        if (char === KEYWORD.charAt(0)) {
+          nextOwn[1] = 1;
+          open = true;
+        }
         across = nextAcross;
         own = nextOwn;
       }

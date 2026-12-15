@@ -8,6 +8,7 @@ import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
 import { WRITE_TIER_RULES, writeRule } from "../../build/analyzer/rules/write.js";
 import { DANGEROUS_RULES, dangerousRule } from "../../build/analyzer/rules/dangerous.js";
 import { DATA_RULES, dataRule } from "../../build/analyzer/rules/data.js";
+import { neverRule } from "../../build/analyzer/rules/never.js";
 
 const RULES = new Map([...WRITE_TIER_RULES, ...DANGEROUS_RULES, ...DATA_RULES].map((r) => [r.id, r]));
 
@@ -150,7 +151,7 @@ test("policy: CALL-SCRIPT-INCLUDE alone does not block", () => {
 // Analyses that start on the first need (FIX-138)
 
 /** The script judged with scopes that fail in `broken`, a function of an analysis; how often it was entered. */
-function withFailure(script, broken) {
+function withFailure(script, broken, rule) {
   const source = createSource(script);
   const parsed = parseSource(source);
   assert.ok(parsed.ok, script);
@@ -176,24 +177,31 @@ function withFailure(script, broken) {
     engine: "x",
     target: { es: "es5" },
     parsed: true,
-    findings: walk(parsed.program, [dangerousRule()], { source, scopes: failing }).findings,
+    findings: walk(parsed.program, [rule], { source, scopes: failing }).findings,
   }));
   return { analysis, entered };
 }
 
-for (const [analysis, script] of [
-  ["globalAliases", "var g = this;\ng['ev' + x]('1');"],
-  ["traceEscapes", "function f() { return this['ev' + x]('1', Object.extendsObject(T, {})); }\nf();"],
+for (const [analysis, rule, finds, script] of [
+  ["globalAliases", dangerousRule, "EXEC-DYNAMIC-MEMBER", "var g = this;\ng['ev' + x]('1');"],
+  ["traceEscapes", dangerousRule, "EXEC-DYNAMIC-MEMBER", "function f() { return this['ev' + x]('1', Object.extendsObject(T, {})); }\nf();"],
+  // The namespace a script stores out of the walk's sight, asked for once the walk let a class word pass.
+  ["namespaceObjectLike", neverRule, "WRITE-UPDATESET-LIFECYCLE", "var s = SNC;\nkgfixStore([s]);\nreturn kgfixLoad()[0].UpdateSetMover;"],
 ]) {
   test(`a failure of ${analysis}, which starts when a rule first needs it, still blocks the script`, () => {
-    const { analysis: judged, entered } = withFailure(script, analysis);
+    const { analysis: judged, entered } = withFailure(script, analysis, rule());
     assert.equal(entered, 1, "the analysis ran and failed");
     assert.equal(judged.parsed, false);
     assert.equal(judged.internalError.message, `TypeError: ${analysis} failed`);
     const internal = judged.findings.find((f) => f.rule === "ANALYZER-INTERNAL");
     assert.equal(internal.action, "block");
-    // Without the failure the rule blocks the dynamic member itself.
-    assert.ok(analyze(script).some((f) => f.rule === "EXEC-DYNAMIC-MEMBER" && f.action === "block"));
+    // Without the failure the rule itself blocks the script.
+    const source = createSource(script);
+    const { program } = parseSource(source);
+    assert.deepEqual(
+      walk(program, [rule()], { source }).findings.map((f) => [f.rule, f.action]),
+      [[finds, "block"]],
+    );
   });
 }
 

@@ -378,15 +378,23 @@ function thisIsGlobal(chain: readonly AnyNode[], ctx: WalkContext, trace: Escape
   return true;
 }
 
-/** The escape traces of the programs other rules ask about, built once each. */
+/** The aliases of the global object (FIX-049) and the escape traces, built once for each program, when a rule first asks: most scripts have no `this` a rule asks about. */
+const SHARED_ALIASES = new WeakMap<AnyNode, GlobalAliases>();
 const SHARED_TRACES = new WeakMap<AnyNode, EscapeTrace>();
+
+const sharedAliases = (ctx: WalkContext): GlobalAliases => {
+  let aliases = SHARED_ALIASES.get(ctx.program);
+  if (!aliases) {
+    aliases = namesGlobalObject(ctx) ? globalAliases(ctx.program, ctx.scopes, GLOBAL_OBJECTS, (member) => memberName(member, ctx)) : NO_GLOBAL_ALIASES;
+    SHARED_ALIASES.set(ctx.program, aliases);
+  }
+  return aliases;
+};
 
 const sharedTrace = (ctx: WalkContext): EscapeTrace => {
   let trace = SHARED_TRACES.get(ctx.program);
   if (!trace) {
-    // The same aliases of the global object as the rule's own trace (FIX-049).
-    const aliases = globalAliases(ctx.program, ctx.scopes, GLOBAL_OBJECTS, (member) => memberName(member, ctx));
-    trace = traceEscapes(ctx.program, ctx.scopes, aliases);
+    trace = traceEscapes(ctx.program, ctx.scopes, sharedAliases(ctx));
     SHARED_TRACES.set(ctx.program, trace);
   }
   return trace;
@@ -580,12 +588,6 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
   /** The knowledge's script fields, for the code tables (B-259). */
   const tableMap = options.hasScriptField ? { hasScriptField: options.hasScriptField } : {};
   const storedReads: StoredRead[] = [];
-  /** Read on first need: most scripts have no `this` a rule asks about. */
-  let aliases: GlobalAliases | undefined;
-  let trace: EscapeTrace | undefined;
-  const aliasesOf = (ctx: WalkContext): GlobalAliases =>
-    (aliases ??= namesGlobalObject(ctx) ? globalAliases(ctx.program, ctx.scopes, GLOBAL_OBJECTS, (member) => memberName(member, ctx)) : NO_GLOBAL_ALIASES);
-  const traceOf = (ctx: WalkContext): EscapeTrace => (trace ??= traceEscapes(ctx.program, ctx.scopes, aliasesOf(ctx)));
 
   const report = (ctx: WalkContext | FinishContext, r: Reported): void => {
     const { line, column } = r.position;
@@ -785,7 +787,7 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
 
     // this[…], global[…], an alias of either, and the globals reached through `this.eval`, `globalThis.Packages`.
     const object = unwrap(node.object);
-    const globalObject = object.type === "ThisExpression" ? thisIsGlobal(ctx.ancestors, ctx, traceOf(ctx)) : aliasesOf(ctx).holds(object);
+    const globalObject = object.type === "ThisExpression" ? thisMayBeGlobal(ctx) : sharedAliases(ctx).holds(object);
     if (globalObject) {
       const objectName = sourceName(object) || "The global object";
       const globals = name === undefined ? [] : lookupGlobal(name).filter((g) => g.rule !== null && (g.name === name || g.prefix));

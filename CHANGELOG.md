@@ -678,6 +678,13 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Security
 
+- The history's lines that an older CLI on the same data folder appends after the scrub's marker are
+  cleaned too (FIX-131). Such a line kept its plain script and input hashes, and from a build before B-252
+  a result's value, on disk until a purge; no command showed them. Every command that reads or
+  writes history now reads the lines added to each file since it was last found clean, and scrubs the
+  file again when one needs it; an append cut short becomes its placeholder the same way. A clean
+  file is not rewritten. A note beside each file (`<instance>.jsonl.clean`) keeps how far it is known
+  clean, so a large journal is read whole once, by the first command after the update.
 - `history show` and `history list` mask every line by the current rules when they print it, whatever
   masking wrote it (FIX-119). Before, a line was masked only when it was written, so the reason,
   ticket, waiver, script, failure and message of a line from before the journal was masked, or

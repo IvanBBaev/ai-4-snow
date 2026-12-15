@@ -37,6 +37,8 @@ src/approval/**                                                        security
 src/never/**                                                           security
 # What history show and list print of the journal, masked (FIX-119)
 src/history-view.ts                                                    security
+# How far a history file is known clean, which decides what the sweep reads (FIX-131)
+src/history-clean.ts                                                   security
 # The approval of a write outside a story (B-931): the binding, and the flag file that checks it
 # before any request
 src/approve-hash.ts                                                    security

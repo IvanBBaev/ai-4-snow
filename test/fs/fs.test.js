@@ -271,8 +271,8 @@ test("no module outside src/fs imports it yet but the lock, and nothing imports 
       .flatMap((e) => (e.isDirectory() ? (e.name === "fs" && d.endsWith("src") ? [] : walk(path.join(d, e.name))) : [path.join(d, e.name)]));
   // B-022's lock throws LocalIoError and opens its files with ops.ts's NOFOLLOW; its own retryFs stays until B-987 moves it.
   const lock = path.resolve("src", "lock.ts");
-  // B-025's keys.ts is a new module, written on src/fs/ from the start: B-987 moves the older writers.
-  const born = new Set([path.resolve("src", "keys.ts")]);
+  // B-025's keys.ts and FIX-131's history-clean.ts are new modules, written on src/fs/ from the start: B-987 moves the older writers.
+  const born = new Set(["keys.ts", "history-clean.ts"].map((name) => path.resolve("src", name)));
   for (const f of walk(path.resolve("src")).filter((f) => f.endsWith(".ts") && !born.has(f)))
     assert.doesNotMatch(
       realFs.readFileSync(f, "utf8"),

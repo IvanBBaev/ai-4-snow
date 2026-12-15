@@ -20927,6 +20927,33 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   2. The unmodified code passes at least 20 runs, with the machine kept busy.
 - **Tests to add:** none beyond the change.
 
+### FIX-133 — A readable negated condition in a list or an object stays read beside a part of the query that is not
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** FIX-120 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-120's review, round 4 (minor): KB-UNREAD-CONDITION refuses a bulk write whose
+  encoded query joins a list the script holds, one element with a negated condition the analyzer
+  reads and another with a value it does not, such as
+  `var parts = ['state!=7', 'assigned_to=' + A4S.params.user]; gr.addEncodedQuery(parts.join('^'));`.
+  The same list written in place passes, and so does the text in a variable of its own. A text held
+  by an object (`F.open + '^assigned_to=' + A4S.params.user`) is refused in the same way. It fails
+  closed, but building a filter from a list is a common form.
+- **Files:** `src/analyzer/rules/negated-text.ts`, `src/analyzer/rules/conditions.ts`,
+  `test/analyzer/kb.test.js`, `test/analyzer/bypass.test.js`, README.md, `docs/backlog/FIX-120.md`
+  (its limit).
+- **What to do:**
+  1. `unseenNegation` takes a string in a list or an object for read where the query reader itself
+     reads it: a list literal that nothing changes, joined by a separator the analyzer reads, and a
+     member of an object literal that nothing changes. It asks the reader (`joinedList`,
+     `constant`) instead of deciding on its own, so the two cannot differ.
+  2. Any other use of the list or the object (changed, handed on, joined by a separator that is not
+     read, read under a computed key) keeps today's refusal.
+- **Acceptance criteria:** both forms above get no KB-UNREAD-CONDITION, and the condition they hold
+  is still judged: `assigned_to!=admin` in the list is refused as it is in place. Every row of
+  `NEGATED_BULK_REVIEWED` stays refused, and the time stays linear in the number of joins and
+  elements.
+- **Tests to add:** the two forms with a value the field can hold, and with one it cannot; a list
+  changed before its join; a join with an unread separator.
+
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no

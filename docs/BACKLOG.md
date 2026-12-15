@@ -2547,7 +2547,12 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   1. Sort every time and memory budget: an absolute wall-clock or RSS budget moves to a
      `*.perf.js` file; a complexity ratio, or a guard with at least 4× measured headroom, stays
      in the gate through a `ratio` helper in `timing.mjs`; byte budgets (the guide core at most
-     10 KB, `--help`) stay in the gate.
+     10 KB, `--help`) stay in the gate. The helper's sizes and bound must tell the forms apart:
+     FIX-102's `assertLinear` allows 3.5 between `n` and `2n`, where quadratic work gives 4, so in
+     one of two runs it passed a build whose "many writes in one helper" case was made quadratic;
+     and its "many records" case grows only the calls, while the form it guards costs the queries
+     times the calls, so it passed a build about ten times slower. Sizes further apart (`n` and
+     `4n`), every factor of the guarded cost grown together, give 4 against 16.
   2. `npm test` and `npm run check` stop running `test:perf`. The nightly perf job runs it per
      OS with `--json` and keeps a trend of the last 30 nights (a workflow artifact): a night
      over budget is a regression; two in a row fail the perf job, whose summary holds a ready
@@ -2560,7 +2565,8 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      constant outside `*.perf.js` and the `ratio` helper.
   2. `perf-trend.mjs` on fixtures: one night over budget warns, two in a row fail with the stub,
      a night within budget resets.
-  3. Quarantine: an expired entry fails, an entry without an owner fails, a valid one skips its
+  3. Each ratio check fails on a build with the form it guards put back, shown once in the Outcome.
+  4. Quarantine: an expired entry fails, an entry without an owner fails, a valid one skips its
      test in the gate.
 - **Tests to add:** `test/flake-policy.test.js` (the static scan, the trend, the quarantine file).
 
@@ -2934,6 +2940,9 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      (B-137) and `compile-error` asserts B-279's `ran: "no"` with the nonce proof (I3-PLAT-09).
   4. The smoke: sign-in, one read, one write on a scratch record created and deleted in the same
      run (`--write --reason`) with its trailer, `historyId` and `writesMayHaveCommitted`, sign-out;
+     both runs end with the closing meta marker after their result and exit 0: since FIX-035 a clean
+     run whose meta marker does not print is exit 4 (its Outcome left this check to B-219, which is
+     parked);
      the footprint per command (requests, execution-history rows).
   5. Rows become `verified-family`; item 6's sanitised recordings become replay fixtures.
   6. The platform fixtures (from B-114): only on the PDI the owner names and only for the families
@@ -19121,10 +19130,12 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Sources:** FIX-022's review (its draft). The sweep opens every `*.jsonl` of the history folder
   by path without checking that it is a regular file. A FIFO there blocks the open, and a link to
   an endless device (`/dev/zero`) is read forever, so every history read and write, and with them
-  every `run`, hangs (both seen on macOS).
+  every `run`, hangs (both seen on macOS). B-239's sweep opens the files by path in two more places
+  without `O_NONBLOCK`: the first line's read and the cache's stat (`firstLineOf`, `statSignature`).
 - **Files:** `src/history.ts`, `test/history.test.js`.
 - **What to do:** the sweep checks each entry with `lstat` before it opens it, skips anything that is
-  not a regular file, and says which; it opens with `O_NONBLOCK` where the platform has it.
+  not a regular file, and says which; every open of a history file, B-239's two included, uses
+  `O_NONBLOCK` where the platform has it.
 - **Acceptance criteria:** a FIFO and a link to a device in the history folder are skipped with a
   warning, and `run` completes.
 - **Tests to add:** both cases (POSIX only).
@@ -20702,6 +20713,193 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   behaviour; a protected profile is unchanged.
 - **Tests to add:** The two guarded forms and the unguarded one, as fragments in kb-mini's fixtures
   (no whole working script); FIX-010's neighbours.
+
+### FIX-124 — The table rules read a table name that the script builds, keeps in a property or gets from a helper
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-006, FIX-087 ·
+  **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-006's Outcome, its first Limit, left unfiled there; SECURITY.md's known gap ("a table
+  name built by `join` or another call"). A record's table is unknown to every table rule when the
+  script builds its name with an array or string method, keeps it in an object's property, or passes
+  it through `.call`, an object's method or a helper's return value, although every part of the
+  name is a literal in the script. B-036 covers a write on an unresolved table; no item covers the
+  rules on reads (PERF-HUGE-TABLE, PERF-HOT-TABLE-SCAN, PERF-UNBOUNDED-QUERY).
+- **Files:** `src/analyzer/rules/table-args.ts`, `src/analyzer/values.ts`,
+  `test/analyzer/bypass.test.js` (`HUGE_TABLE_GAPS`), `test/analyzer/fixtures/PERF-HUGE-TABLE/`,
+  SECURITY.md.
+- **Context to read:** FIX-006's Outcome (Tables, Limits); FIX-087, which decides how the table rules
+  treat a table past the chain cut; FIX-108, which gives a tagged table helper its table.
+- **What to do:**
+  1. The table's value is resolved through each of these forms when all its parts are literals,
+     within the bounds the analyzer has today (`MAX_TABLE_ARG_DEPTH`, `MAX_TABLE_ARGS`).
+  2. A name with a part the script does not hold (`A4S.params`, a value read from a record) stays
+     unknown, as today: blocking every read of an unknown table is not this item.
+  3. A form left open stays a `HUGE_TABLE_GAPS` row and a SECURITY.md gap.
+- **Acceptance criteria:**
+  1. A full scan of a huge table named through each form gives PERF-HUGE-TABLE, and the same read
+     with a time window does not.
+  2. The negative corpus keeps 0 blocks, and FIX-102's linearity tests pass.
+- **Tests to add:** one fixture per form, with and without a window; the closed gap rows moved to the
+  blocked cases.
+
+### FIX-125 — The text scan counts a time window only where it can bound the huge table's query
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-006 ·
+  **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-006's Outcome (Limits) and SECURITY.md's known gap ("in a script that does not
+  parse, a window literal anywhere in it"); FIX-006's review, round 13 (nit). For a script that does
+  not parse, `hugeTableTextFinding` (`src/analyzer/rules/perf.ts`) asks only whether some string
+  literal holds a window, so one window exempts every huge table the script names, whichever query
+  it belongs to. Its check that a value follows the operator reads only the characters right after
+  it, so an empty value written less plainly passes for one.
+- **Files:** `src/analyzer/rules/perf.ts` (`hugeTableTextFinding`), `src/analyzer/fallback.ts`,
+  `test/analyzer/fallback.test.js`, `test/analyzer/bypass.test.js` (`HUGE_TABLE_GAPS`),
+  SECURITY.md.
+- **What to do:** fail closed, at medium confidence as today:
+  1. A window counts only as an argument of a call that adds a condition (`addQuery`,
+     `addEncodedQuery`, GlideQuery's `where`), never in any other literal.
+  2. It exempts only the table whose record or query that call is on, as far as the scan can tie the
+     two; when it cannot, the table is reported.
+  3. The check for an empty value skips what the language skips there (white space, comments,
+     parentheses).
+- **Acceptance criteria:**
+  1. A window in a message, or on another record, no longer exempts a huge table's scan, and neither
+     does one whose value is empty in any of the spellings of item 3.
+  2. A script that does not parse whose one huge-table query has its window is not reported, and the
+     scan stays linear.
+- **Tests to add:** each case in `test/analyzer/fallback.test.js`; the closed gap row moved.
+
+### FIX-126 — A time window needs a value, also when the empty one comes through a variable or an expression
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-006 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-006's Outcome (Limits) and SECURITY.md's known gap ("a window whose value is
+  `null` through a variable"); FIX-006's review, round 13 (nits). `emptyValue`
+  (`src/analyzer/rules/records.ts`) knows a value that is written as none where the condition
+  stands. The values model reads strings, not `null` or `undefined`, so a variable that holds one
+  counts as a value, and so does an expression that can only give an empty one. The same review
+  found stale comments there: `Filter.fragments`, `emptyValue`, and the parameter of `filterOf`'s
+  `unknown` that every caller leaves undefined.
+- **Files:** `src/analyzer/rules/records.ts`, `src/analyzer/values.ts`,
+  `test/analyzer/bypass.test.js` (`HUGE_TABLE_GAPS`), `test/analyzer/fixtures/PERF-HUGE-TABLE/`,
+  SECURITY.md.
+- **What to do:**
+  1. A condition's value is none when every value the analyzer can give it is `null`, `undefined`
+     or a string that is empty or blank, through variables and conditional expressions too. One
+     possible value that is not empty, or one the analyzer does not know, keeps today's answer.
+  2. The rule holds wherever `emptyValue` is used: `addQuery`, `get(field, value)`, GlideQuery's
+     `where` and `getBy`.
+  3. The comments say what the code does, and the unused parameter goes.
+- **Acceptance criteria:**
+  1. A window on a huge table whose value is none in each of these ways gives PERF-HUGE-TABLE, on
+     each of the calls of item 2.
+  2. A variable set to `null` and then, on some path, to a date keeps its window; the negative corpus
+     keeps 0 blocks.
+- **Tests to add:** a fixture per form and call; the neighbour of criterion 2; the closed gap row
+  moved.
+
+### FIX-127 — A long GlideQuery chain is analyzed in linear time and without a stack overflow
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** FIX-006, FIX-116 ·
+  **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-006's Outcome ("Found on the way, outside this item"); measured again on `main`
+  (6c06c651, Node 22, a busy machine). The analysis of one GlideQuery expression takes time about
+  cubic in its calls: 2.5 s for 250 `where` calls and 17 s for 500. FIX-006 saw about 1,000 calls
+  end in ANALYZER-INTERNAL (a stack overflow), and so about 1,000 nested functions. Variables each
+  written from the one before through `.where(…)` cost more than linear time in
+  `src/analyzer/values.ts`: 0.2 s for 1,000 and 1.9 s for 4,000.
+- **Files:** `src/analyzer/values.ts`, `src/analyzer/rules/perf.ts`, `src/analyzer/walk.ts`,
+  `test/analyzer/quality.test.js`.
+- **Context to read:** FIX-116 (PERF-HUGE-TABLE's path over GlideQuery variables without recursion);
+  FIX-112 (what the never list does when the analysis cannot complete).
+- **What to do:** find what evaluates a chain's inner calls again for each outer one and evaluate each
+  call once; follow a chain without recursion, or cap its length with a bound that fails closed.
+- **Acceptance criteria:**
+  1. A chain of 1,000 calls is judged in time linear in its length, by a ratio check as in FIX-102's
+     tests, with no ANALYZER-INTERNAL, and so are 4,000 variables chained through `.where(…)`.
+  2. 1,000 nested functions end in a verdict or in the bound's own finding, never in a stack
+     overflow.
+- **Tests to add:** the three cases in `test/analyzer/quality.test.js`.
+
+### FIX-128 — Which bounds on sys_created_on count as PERF-HUGE-TABLE's time window
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** FIX-006 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** yes (the owner's answer to Q-020; nothing live)
+- **Sources:** FIX-006's review, round 10 (low, a design question), and its Outcome (Limits: "for the
+  owner to decide"); SECURITY.md's known gaps and the two `HUGE_TABLE_GAPS` rows. Any comparison of
+  `sys_created_on` with a value counts as the window, whichever rows it keeps: a one-sided bound that
+  keeps the older rows, and bounds joined by `^OR` whose union is the whole table.
+- **Files:** `src/analyzer/rules/perf.ts`, `test/analyzer/bypass.test.js`,
+  `test/analyzer/fixtures/PERF-HUGE-TABLE/`, SECURITY.md.
+- **What to do:** what the owner answers to Q-020. If the rule tightens, a window needs a lower bound
+  (or `=`, `IN`, `BETWEEN`, `ON`, a `RELATIVE…` operator that gives one) in every alternative, and
+  the fix text names the cleanup case. If it stays, the item closes with today's limit.
+- **Acceptance criteria:** the two gap rows are blocked cases, or stay gaps that name the decision; the
+  negative corpus keeps 0 blocks.
+- **Tests to add:** both forms, and their neighbours with a lower bound.
+
+### FIX-129 — The bin test of node's trace flags reads the refusal where trace output lands inside its line
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-017 ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the nightly of 2026-12-14 (run 49372876610, 6caed37b), `check` on Windows with Node
+  22.13.0. The case "FIX-017: node's own flags outside the allow-list exit 64 …" found the envelope's
+  start on stdout, and `jsonObjectAt` then failed to parse it at position 389 ("Expected ',' or
+  '}'"). The run already had 4ef8762f, which reads the envelope wherever the trace puts it on a line.
+  V8 writes its trace to the same stdout through a buffer of its own, so the likely cause, not
+  proven, is trace text inside the envelope.
+- **Files:** `test/bin.test.js`; `src/bin.ts` stays as it is.
+- **What to do:**
+  1. Find the cause: the failing output is kept in the assertion's message, cut to the part around
+     the envelope (its password canary is checked first, as today).
+  2. The case proves the refusal by what the trace cannot split: the exit code, the line on stderr, or
+     the envelope read with the trace's text taken out. Runs without a trace flag still parse the
+     whole envelope.
+  3. The checks that no output holds the password stay for every flag and command.
+- **Acceptance criteria:**
+  1. An envelope with trace text planted inside it passes the reader, and a missing or wrong refusal
+     still fails the case.
+  2. The case passes 20 runs in a row on the Windows leg with Node 22.13.0.
+- **Tests to add:** the planted output of criterion 1.
+
+### FIX-130 — A failed npm audit signatures step names what failed and checks once more before it fails the job
+- **Wave:** FIX · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 3 · **Depends on:** B-128 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** a branch gate of 2026-12-15 (run 49428729313, attempt 1), `check` on Ubuntu with Node
+  22.13.0. `npm audit signatures` verified the registry signature of 215 packages and reported
+  invalid attestations for two development dependencies, `@chevrotain/gast@13.2.0` and
+  `minimatch@11.0.13`. The re-run on the same commit and lockfile passed, so the answer came from the
+  registry or the attestation service, not from the tree.
+- **Files:** `.github/workflows/ci.yml`, `.github/workflows/nightly.yml`,
+  `test/repo-hygiene.test.js`.
+- **What to do:**
+  1. When the step fails, it waits a minute and runs the same check once more; a second failure fails
+     the job. Both outputs stay in the log.
+  2. No package is ever exempted, and the step is never skipped or allowed to fail.
+  3. The job's summary names the packages of a first failure also when the second check passes, so a
+     package that fails again on another day is seen.
+- **Acceptance criteria:** with a fake `npm`, one failure and then a pass is green with the packages in
+  the summary, and two failures are red; the hygiene test pins that both workflows use the same step.
+- **Tests to add:** the two cases with the fake `npm`; the pin.
+
+### FIX-131 — The history sweep also cleans the lines an older CLI adds after the scrub marker
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** B-239, FIX-057, FIX-119 ·
+  **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-239's Outcome (a plain-hash gap that stays on disk until a purge); checked on `main`
+  (6c06c651). A history file whose first line is the marker of the running `SCRUB_VERSION` is never
+  rewritten again. Lines that an older build on the same machine appends after that marker keep what
+  that build wrote: the plain `scriptSha256` and `inputHash`, and from a build before B-252 that
+  kept results, the result's value. `history` shows none of it, but the file holds it. FIX-057 closed
+  B-239's other gap (a line over 64 MiB) and its review's nit (a torn line saved with CRLF).
+- **Files:** `src/history.ts` (`isScrubbed`, the sweep, the append), `test/history.test.js`,
+  SECURITY.md (the History row).
+- **What to do:**
+  1. A file holding a line that the current scrub would change is scrubbed again, under the journal
+     lock, whatever its marker says.
+  2. The cost stays bounded: a run reads the lines added since the file was last found clean, not the
+     whole file, and reads each once (B-239's per-process cache stays).
+  3. A file that is already clean is not rewritten.
+- **Acceptance criteria:**
+  1. Lines as B-211's, B-252's and an older B-239 build's writers wrote them, appended after the
+     marker, hold no value and no plain hash after the next command that reads or writes history, and
+     `history` shows the same runs.
+  2. A second command changes no byte, and a run on a large clean journal reads no more of it than
+     today, plus what was added.
+- **Tests to add:** one case per writer; the second command; the bounded read.
 
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·

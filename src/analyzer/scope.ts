@@ -131,6 +131,7 @@ export function analyzeScopes(program: Program): ScopeAnalysis {
 
   // Pass 1: scopes and declarations.
   const declarePass = (node: AnyNode, scope: ScopeImpl): void => {
+    if (node.type === "Identifier" || node.type === "Literal") return;
     let inner = scope;
     if (isFunction(node)) {
       inner = open("function", node, scope);
@@ -250,6 +251,7 @@ export function analyzeScopes(program: Program): ScopeAnalysis {
       if (isVariableName(parent, key)) resolveId(node, scope);
       return;
     }
+    if (node.type === "Literal") return;
     recordWrites(node);
     // A declaration's own name belongs to the enclosing scope.
     if ((node.type === "FunctionDeclaration" || node.type === "ClassDeclaration") && node.id) resolveId(node.id, scope);

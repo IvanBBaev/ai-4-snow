@@ -77,11 +77,20 @@ const VISITOR_KEYS: Readonly<Record<string, readonly string[]>> = {
 
 const isNode = (value: unknown): value is AnyNode => typeof value === "object" && value !== null && typeof (value as { type?: unknown }).type === "string";
 
+export interface Child {
+  readonly key: string;
+  readonly node: AnyNode;
+}
+
+const NO_CHILDREN: readonly Child[] = Object.freeze([]);
+
 /** The direct children of `node` in source order, with the key that holds each. */
-export function childrenOf(node: AnyNode): Array<{ key: string; node: AnyNode }> {
+export function childrenOf(node: AnyNode): readonly Child[] {
+  // Most nodes are names and values.
+  if (node.type === "Identifier" || node.type === "Literal") return NO_CHILDREN;
   const record = node as unknown as Record<string, unknown>;
   const keys = VISITOR_KEYS[node.type] ?? Object.keys(record).filter((key) => key !== "loc" && key !== "range");
-  const children: Array<{ key: string; node: AnyNode }> = [];
+  const children: Child[] = [];
   for (const key of keys) {
     const value = record[key];
     if (Array.isArray(value)) {

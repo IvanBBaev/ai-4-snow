@@ -100,6 +100,8 @@ export interface WalkRule {
   /** Called after the node's children. */
   readonly leave?: Handlers;
   readonly finish?: (ctx: FinishContext) => void;
+  /** The rules it is made of, in order; it has no handlers of its own then. */
+  readonly parts?: readonly WalkRule[];
 }
 
 export interface WalkOptions {
@@ -117,7 +119,10 @@ export interface WalkResult {
 
 type AnyHandler = (node: AnyNode, ctx: WalkContext) => void;
 
-export function walk(program: Program, rules: readonly WalkRule[], options: WalkOptions = {}): WalkResult {
+const partsOf = (rule: WalkRule): readonly WalkRule[] => rule.parts?.flatMap(partsOf) ?? [rule];
+
+export function walk(program: Program, given: readonly WalkRule[], options: WalkOptions = {}): WalkResult {
+  const rules = given.flatMap(partsOf);
   const scopes = options.scopes ?? analyzeScopes(program);
   const values = createValues(scopes);
   const findings: Finding[] = [];
@@ -148,6 +153,10 @@ export function walk(program: Program, rules: readonly WalkRule[], options: Walk
   const ancestors: AnyNode[] = [];
   const fnStack: Array<{ node: FunctionNode | Program; scope: Scope; inReturn: boolean }> = [{ node: program, scope: scopes.program, inReturn: false }];
   let currentKey = "";
+  // A rule may keep what it reads of the state, so it gets a copy: one for all the rules that ask at the same node.
+  let loopsCopy: readonly LoopFrame[] | undefined;
+  let ancestorsCopy: readonly AnyNode[] | undefined;
+  let fnCopy: FunctionFrame | undefined;
 
   const ctx: WalkContext = {
     program,
@@ -158,19 +167,19 @@ export function walk(program: Program, rules: readonly WalkRule[], options: Walk
       return scopeStack[scopeStack.length - 1]!;
     },
     get loops() {
-      return loops.slice();
+      return (loopsCopy ??= loops.slice());
     },
     get loop() {
       return loops[loops.length - 1];
     },
     get fn() {
-      return { ...fnStack[fnStack.length - 1]! };
+      return (fnCopy ??= { ...fnStack[fnStack.length - 1]! });
     },
     get inReturn() {
       return fnStack[fnStack.length - 1]!.inReturn;
     },
     get ancestors() {
-      return ancestors.slice();
+      return (ancestorsCopy ??= ancestors.slice());
     },
     get parent() {
       return ancestors[ancestors.length - 1];
@@ -195,11 +204,16 @@ export function walk(program: Program, rules: readonly WalkRule[], options: Walk
     const list = table.get(node.type);
     if (!list) return;
     currentKey = key;
+    loopsCopy = ancestorsCopy = fnCopy = undefined;
     for (const handler of list) handler(node, ctx);
   };
 
   const visit = (node: AnyNode, key: string): void => {
     dispatch(enterHandlers, node, key);
+    if (node.type === "Identifier" || node.type === "Literal") {
+      dispatch(leaveHandlers, node, key);
+      return;
+    }
     const scope = node.type === "Program" ? undefined : scopes.scopeOf(node);
     if (scope) scopeStack.push(scope);
     if (isFunction(node)) fnStack.push({ node, scope: scope ?? ctx.scope, inReturn: false });
@@ -209,7 +223,8 @@ export function walk(program: Program, rules: readonly WalkRule[], options: Walk
     // The loop frame covers only the parts that run once per iteration.
     const loopStart = isLoop(node) ? firstRepeatedChild(node, children) : -1;
     let inLoop = false;
-    children.forEach((child, index) => {
+    for (let index = 0; index < children.length; index++) {
+      const child = children[index]!;
       if (index === loopStart) {
         loops.push(describeLoop(node as LoopNode, scopes, fnStack[fnStack.length - 1]!));
         inLoop = true;
@@ -219,7 +234,7 @@ export function walk(program: Program, rules: readonly WalkRule[], options: Walk
       if (returned) fn.inReturn = true;
       visit(child.node, child.key);
       if (returned) fn.inReturn = false;
-    });
+    }
     if (inLoop) loops.pop();
 
     ancestors.pop();
@@ -245,7 +260,7 @@ export function walk(program: Program, rules: readonly WalkRule[], options: Walk
 }
 
 // Index of the first child that runs on every iteration; -1 when none does.
-function firstRepeatedChild(node: LoopNode, children: Array<{ key: string }>): number {
+function firstRepeatedChild(node: LoopNode, children: ReadonlyArray<{ key: string }>): number {
   const once = node.type === "ForStatement" ? ["init"] : node.type === "ForInStatement" || node.type === "ForOfStatement" ? ["left", "right"] : [];
   return children.findIndex((child) => !once.includes(child.key));
 }

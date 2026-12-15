@@ -14,7 +14,7 @@ import { staticPropertyName } from "../ast.js";
 import { parseEncodedQuery } from "../encoded-query.js";
 import type { Binding } from "../scope.js";
 import { globalName, type GlideRecordClass, type Values } from "../values.js";
-import type { FinishContext, Handlers, WalkContext, WalkRule } from "../walk.js";
+import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import type { AnalyzerKnowledge, KnowledgeSchema } from "./kb.js";
 
 export interface MemberUse {
@@ -592,33 +592,7 @@ function orAlternatives(use: MemberUse, clause: Condition[], tracker: RecordTrac
 const MAX_STORED_CONDITIONS = 16;
 
 /** One walk rule that runs the handlers of `parts` in order, and their `finish` hooks. */
-export function composeRules(name: string, parts: readonly WalkRule[]): WalkRule {
-  const merge = (phase: "enter" | "leave"): Handlers => {
-    const out: Record<string, (node: never, ctx: WalkContext) => void> = {};
-    for (const part of parts) {
-      for (const [type, handler] of Object.entries(part[phase] ?? {})) {
-        if (!handler) continue;
-        const previous = out[type];
-        const fn = handler as (node: never, ctx: WalkContext) => void;
-        out[type] = previous
-          ? (node, ctx) => {
-              previous(node, ctx);
-              fn(node, ctx);
-            }
-          : fn;
-      }
-    }
-    return out as Handlers;
-  };
-  return {
-    name,
-    enter: merge("enter"),
-    leave: merge("leave"),
-    finish: (ctx) => {
-      for (const part of parts) part.finish?.(ctx);
-    },
-  };
-}
+export const composeRules = (name: string, parts: readonly WalkRule[]): WalkRule => ({ name, parts });
 
 // ---------------------------------------------------------------------------------------
 // Knowledge

@@ -90,6 +90,21 @@ test("a write method as a template's tag needs --write --reason: --allow EXEC-DY
   assert.equal(approved.instance.calls[2].body.get("record_for_rollback"), "on");
 });
 
+test("a write method run by .call, .apply, .bind or Reflect.apply needs --write --reason: --allow EXEC-DYNAMIC-MEMBER alone never sends it (FIX-106)", async () => {
+  const allow = ["--force", "--allow", "EXEC-DYNAMIC-MEMBER", "--reason", "user asked"];
+  for (const form of ["gr.update.call(gr);", "gr.update.apply(gr, []);", "gr.update.bind(gr)();", "Reflect.apply(gr.update, gr, []);"]) {
+    const script = WRITE.replace("gr.update();", form);
+    const unapproved = await run(script, allow);
+    assert.deepEqual([unapproved.exit, unapproved.json.failure, unapproved.json.ran], [3, "blocked", "no"], form);
+    assert.deepEqual(unapproved.instance.calls, [], form);
+    const dml = unapproved.json.analysis.findings.find((f) => f.rule === "WRITE-DML");
+    assert.deepEqual([dml?.action, dml?.unlock, dml?.line], ["block", "--write", 4], form);
+    const approved = await run(script, [...allow, "--write"]);
+    assert.equal(approved.exit, 0, form);
+    assert.equal(approved.instance.calls[2].body.get("record_for_rollback"), "on", form);
+  }
+});
+
 test("fixable findings block with a fix instruction; --force sends them, never a syntax error", async () => {
   const es = await run(ES2015);
   assert.equal(es.exit, 3);

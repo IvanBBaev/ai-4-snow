@@ -171,7 +171,7 @@ for (const file of FORMS) {
   });
 }
 
-/** The frameless verdicts of the fixtures, unprotected and protected, as they were before FRAME-READ-STRICT existed. */
+/** The frameless verdicts of the fixtures, unprotected and protected, as they were before FRAME-READ-STRICT existed (but for the write findings of FIX-106). */
 const FRAMELESS = {
   "neg-functions-where-named.js": ["pass", "protected"],
   "neg-listed-reads.js": ["pass", "protected"],
@@ -203,7 +203,10 @@ const FRAMELESS = {
   "pos-this-and-with.js": ["block CORR-UNDEFINED-VAR EXEC-DYNAMIC-MEMBER", "protected CORR-UNDEFINED-VAR EXEC-DYNAMIC-MEMBER"],
   "pos-trusted-name-call.js": ["pass", "protected"],
   "pos-unknown-class.js": ["pass", "protected"],
-  "pos-unresolved-call.js": ["block CORR-UPDATE-UNLOADED ES-LEVEL EXEC-DYNAMIC-MEMBER", "protected CORR-UPDATE-UNLOADED ES-LEVEL EXEC-DYNAMIC-MEMBER"],
+  "pos-unresolved-call.js": [
+    "block CORR-UPDATE-UNLOADED ES-LEVEL EXEC-DYNAMIC-MEMBER WRITE-DML WRITE-UPDATESET",
+    "protected CORR-UPDATE-UNLOADED ES-LEVEL EXEC-DYNAMIC-MEMBER WRITE-DML WRITE-UPDATESET",
+  ],
   "pos-untyped-member-value.js": ["block ES-LEVEL", "block ES-LEVEL"],
   "pos-wrapper-arguments.js": ["block ES-LEVEL", "block ES-LEVEL"],
   "pos-wrapper-internal.js": ["block META-WRAPPER-INTERNAL", "block META-WRAPPER-INTERNAL"],

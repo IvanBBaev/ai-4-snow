@@ -1261,6 +1261,31 @@ const BLOCKED = [
     "function save(r) { r.value = 'x'; A4S.mustUpdate(r); } var p = new GlideRecord('sys_properties'); p.addQuery('name', 'ai4snow.policy'); p.query(); if (p.next()) save(p);",
     ["WRITE-POLICY-PROPERTY"],
   ],
+  // A property-write method bound without its name, kept in a variable, taken into a comma expression
+  // or reached through Reflect.apply, followed to the name it is given (FIX-106). A name the analyzer
+  // cannot resolve stays a gap (FIX-048).
+  ...Object.entries({
+    "gs.setProperty": "gs",
+    "GlideProperties.set": "GlideProperties",
+  }).flatMap(([method, owner]) =>
+    Object.entries({
+      "kept in a variable": `var kgfixSet = ${method}; kgfixPrepare(); kgfixSet('glide.rollback.kgfix', 'x');`,
+      "kept in a variable and run by .call": `var kgfixSet = ${method}; kgfixPrepare(); kgfixSet.call(${owner}, 'glide.rollback.kgfix', 'x');`,
+      "taken into a comma expression": `kgfixPrepare(); (0, ${method})('glide.rollback.kgfix', 'x');`,
+      "bound without its name": `var kgfixSet = ${method}.bind(${owner}); kgfixPrepare(); kgfixSet('glide.rollback.kgfix', 'x');`,
+      "run by Reflect.apply": `kgfixPrepare(); Reflect.apply(${method}, ${owner}, ['glide.rollback.kgfix', 'x']);`,
+    }).map(([route, script]) => [`control property through ${method} ${route}`, script, ["NEVER-CONTROL", "WRITE-PROPERTY", "EXEC-DYNAMIC-MEMBER"]]),
+  ),
+  [
+    "evidence table as the this of another record's deleteMultiple",
+    "var a = new GlideRecord('x_kg_item'); var b = new GlideRecord('sys_audit'); b.addQuery('tablename', 'x_kg_item'); kgfixPrepare(); Reflect.apply(a.deleteMultiple, b, []);",
+    ["NEVER-EVIDENCE", "WRITE-BULK"],
+  ],
+  [
+    "evidence table as the this of a method two variables hold, after a call on another table",
+    "var gr = new GlideRecord('x_kg_item'); var log = new GlideRecord('sys_audit'); var a = gr.deleteRecord, b; b = a; a = b; Reflect.apply(a, gr, []); Reflect.apply(b, log, []);",
+    ["NEVER-EVIDENCE", "WRITE-DML"],
+  ],
   // Closed by the never list's ai4snow.* row (B-019): the filter spells the prefix.
   [
     "sys_properties update filtered by STARTSWITH",
@@ -1352,11 +1377,126 @@ const TAGGED_WRITES = [
   ["setWorkflow with a value", `${LOADED}gr.setWorkflow\`\${false}\`;`, ["WRITE-NO-WORKFLOW"]],
   ["the wrapper's helper", `${LOADED}A4S.mustUpdate\`\${gr}\`;`, ["WRITE-DML", "WRITE-UPDATESET"]],
 ];
+
+// A write method run without being called by its name is that write too (FIX-106): through `.call`,
+// `.apply`, a bound method (called, or used as a tag) or `Reflect.apply`, in parentheses and an
+// optional chain, and through variables the method is kept in. `on` is the record it runs on.
+const DETACHED_FORMS = {
+  ".call": (method, on) => `${method}.call(${on});`,
+  ".apply": (method, on) => `${method}.apply(${on}, []);`,
+  ".bind, called": (method, on) => `${method}.bind(${on})();`,
+  ".bind, as a tag": (method, on) => `${method}.bind(${on})\`x\`;`,
+  "Reflect.apply": (method, on) => `Reflect.apply(${method}, ${on}, []);`,
+};
+const LOADED_WRITES = ["update", "updateWithReferences", "insert", "insertWithReferences", "deleteRecord"];
+const DETACHED_WRITES = [
+  ...Object.entries(DETACHED_FORMS).flatMap(([form, run]) => [
+    ...LOADED_WRITES.map((method) => [`${method} through ${form}`, `${LOADED}${run(`gr.${method}`, "gr")}`, ["WRITE-DML"]]),
+    ...["deleteMultiple", "updateMultiple"].map((method) => [`${method} through ${form}`, `${FILTERED}${run(`gr.${method}`, "gr")}`, ["WRITE-BULK"]]),
+    [`an optional chain in parentheses through ${form}`, `${LOADED}${run("((gr?.update))", "gr")}`, ["WRITE-DML"]],
+    [`a joined name through ${form}`, `${LOADED}${run("gr['up' + 'date']", "gr")}`, ["WRITE-DML"]],
+    [`an alias of the method through ${form}`, `var save;\n${LOADED}save = gr.update;\n${run("save", "gr")}`, ["WRITE-DML"]],
+    [`an alias of an alias through ${form}`, `${LOADED}var a = gr.update, b = a;\n${run("b", "gr")}`, ["WRITE-DML"]],
+    [`one of two methods through ${form}`, `${LOADED}${run("(A4S.params.undo ? gr.deleteRecord : gr.update)", "gr")}`, ["WRITE-DML"]],
+    [`an alias of the record through ${form}`, `${LOADED}var g = gr;\n${run("g.update", "gr")}`, ["WRITE-DML"]],
+    [`the class's own method through ${form}`, `${LOADED}${run("GlideRecord.prototype.update", "gr")}`, ["WRITE-DML"]],
+    [
+      `an unfiltered deleteMultiple through ${form}`,
+      `var gr = new GlideRecord('incident');\n${run("gr.deleteMultiple", "gr")}`,
+      ["WRITE-BULK", "WRITE-UNFILTERED-BULK"],
+    ],
+    [
+      `a role table through ${form}`,
+      `var gr = new GlideRecord('sys_user_has_role');\ngr.initialize();\n${run("gr.insert", "gr")}`,
+      ["WRITE-DML", "WRITE-SECURITY-TABLE"],
+    ],
+    [
+      `another record's method on a role table through ${form}`,
+      `var gr = new GlideRecord('sys_user_has_role');\ngr.initialize();\nvar other = new GlideRecord('incident');\n${run("other.insert", "gr")}`,
+      ["WRITE-DML", "WRITE-SECURITY-TABLE"],
+    ],
+    [`a this the analyzer cannot type through ${form}`, `${LOADED}${run("gr.update", "A4S.params.rec")}`, ["WRITE-DML", "WRITE-UPDATESET"]],
+    [
+      `a role record's method on a this the analyzer cannot type through ${form}`,
+      `var gr = new GlideRecord('sys_user_has_role');\ngr.initialize();\n${run("gr.insert", "A4S.params.rec")}`,
+      ["WRITE-DML", "WRITE-UPDATESET", "WRITE-SECURITY-TABLE"],
+    ],
+  ]),
+  ["a name of .call in a variable", `${LOADED}var how = 'call';\ngr.update[how](gr);`, ["WRITE-DML"]],
+  ["a joined name of .bind", `${LOADED}gr.update['bi' + 'nd'](gr)();`, ["WRITE-DML"]],
+  ["an optional call of .call", `${LOADED}gr.update?.call?.(gr);`, ["WRITE-DML"]],
+  ["an alias of Reflect.apply", `${LOADED}var run = Reflect.apply;\nrun(gr.update, gr, []);`, ["WRITE-DML"]],
+  ["a bound method kept in a variable", `${LOADED}var save = gr.update.bind(gr);\nsave();`, ["WRITE-DML"]],
+  ["a method bound twice", `${LOADED}gr.update.bind(gr).bind(null)();`, ["WRITE-DML"]],
+  ["a bound method run by .call", `${LOADED}gr.update.bind(gr).call(null);`, ["WRITE-DML"]],
+  ["a method called through a comma", `${LOADED}(0, gr.update)();`, ["WRITE-DML", "WRITE-UPDATESET"]],
+  ["a method kept in a variable and called", `${LOADED}var save = gr.update;\nsave();`, ["WRITE-DML", "WRITE-UPDATESET"]],
+  ["a GlideQuery step", "var q = new GlideQuery('incident').where('active', false);\nq.deleteMultiple.call(q);", ["WRITE-BULK"]],
+  ["setWorkflow with false", `${LOADED}gr.setWorkflow.call(gr, false);`, ["WRITE-NO-WORKFLOW"]],
+  ["setWorkflow with arguments the analyzer cannot read", `${LOADED}gr.setWorkflow.apply(gr, A4S.params.flags);`, ["WRITE-NO-WORKFLOW"]],
+  // A spread hides its own arguments and the place of the ones after it, also of a bound method's.
+  ["setWorkflow bound with a spread", `${LOADED}gr.setWorkflow.bind(gr, ...[false])(true);`, ["WRITE-NO-WORKFLOW"]],
+  ["setWorkflow bound with a spread this", `${LOADED}var all = [gr, false];\ngr.setWorkflow.bind(...all)(true);`, ["WRITE-NO-WORKFLOW"]],
+  // Past the bounds of the reading: the method counts on any record, with any argument.
+  [
+    "the last of 17 binds of one method",
+    `${LOADED}var f;\n${"f = gr.setWorkflow.bind(gr, true);\n".repeat(16)}f = gr.setWorkflow.bind(gr, false);\nf();`,
+    ["WRITE-NO-WORKFLOW"],
+  ],
+  [
+    "the last of 17 binds of one kept method",
+    `${LOADED}var m = gr.setWorkflow;\nvar f;\n${"f = m.bind(gr, true);\n".repeat(16)}f = m.bind(gr, false);\nf();`,
+    ["WRITE-NO-WORKFLOW"],
+  ],
+  [
+    "a bind past the depth read",
+    `${LOADED}var m = gr.setWorkflow;\nvar f = ${"A4S.params.n ? m.bind(gr, true) : ".repeat(40)}m.bind(gr, false);\nf();`,
+    ["WRITE-NO-WORKFLOW"],
+  ],
+  ["a method bound again in a cycle", `${LOADED}var f = gr.setWorkflow.bind(gr);\nif (A4S.params.n) f = f.bind(null, false);\nf(true);`, ["WRITE-NO-WORKFLOW"]],
+  [
+    "two variables that hold each other's method, the role record's call last",
+    `var role = new GlideRecord('sys_user_has_role');\nrole.initialize();\n${LOADED}var a = gr.insert, b;\nb = a;\na = b;\na.call(gr);\nb.call(role);`,
+    ["WRITE-DML", "WRITE-SECURITY-TABLE"],
+  ],
+  // A method the analyzer does not follow to its call counts where it is taken, on any table.
+  [
+    "a filtered record's deleteMultiple handed to other code",
+    `${FILTERED}[1].forEach(gr.deleteMultiple, new GlideRecord('incident'));`,
+    ["WRITE-BULK", "WRITE-UPDATESET", "WRITE-UNFILTERED-BULK"],
+  ],
+  ["the class's method handed to other code", `${LOADED}var f = GlideRecord.prototype.update;\n[1].forEach(f, gr);`, ["WRITE-DML", "WRITE-UPDATESET"]],
+  ["the class's method in an object", `${LOADED}var all = { save: GlideRecord.prototype.update };\nall.save.call(gr);`, ["WRITE-DML", "WRITE-UPDATESET"]],
+  ["a method read back by valueOf", `${LOADED}gr.update.valueOf().call(gr);`, ["WRITE-DML", "WRITE-UPDATESET"]],
+  ["a method's member under a name read at run time", `${LOADED}gr.update[A4S.params.how](gr);`, ["WRITE-DML", "WRITE-UPDATESET"]],
+  ["a thrown method", `${LOADED}try {\n  throw gr.update;\n} catch (e) {\n  e.call(gr);\n}`, ["WRITE-DML", "WRITE-UPDATESET"]],
+  ["a method read back by valueOf through ?:", `${LOADED}(A4S.params.c ? gr.update : null).valueOf().call(gr);`, ["WRITE-DML", "WRITE-UPDATESET"]],
+  ["a method read back by valueOf through ||", `${LOADED}(gr.update || A4S.params.c).valueOf().call(gr);`, ["WRITE-DML", "WRITE-UPDATESET"]],
+  ["a method's member under a name read at run time, after a comma", `${LOADED}(0, gr.update)[A4S.params.how](gr);`, ["WRITE-DML", "WRITE-UPDATESET"]],
+  ["a method thrown through ?:", `${LOADED}try {\n  throw A4S.params.c ? gr.update : 1;\n} catch (e) {\n  e.call(gr);\n}`, ["WRITE-DML", "WRITE-UPDATESET"]],
+  [
+    "a method in a template handed to its tag",
+    `${LOADED}function run(text, method, rec) {\n  method.call(rec);\n}\nrun\`\${gr.deleteRecord}\${gr}\`;`,
+    ["WRITE-DML", "WRITE-UPDATESET"],
+  ],
+  ["a member of a class that has no such method", `${LOADED}GlideElement.prototype.update.call(gr);`, ["WRITE-DML"]],
+  ["a method in an array", `${LOADED}var all = [gr.update];\nall[0].call(gr);`, ["WRITE-DML", "WRITE-UPDATESET"]],
+  ["a method handed to other code", `${LOADED}[1].forEach(gr.update, gr);`, ["WRITE-DML", "WRITE-UPDATESET"]],
+  ["a method's own .call kept in a variable", `${LOADED}var run = gr.update.call;\nrun.call(gr.update, gr);`, ["WRITE-DML", "WRITE-UPDATESET"]],
+  [
+    "a role record's method handed to other code",
+    "var gr = new GlideRecord('sys_user_has_role');\ngr.initialize();\n[1].forEach(gr.insert, gr);",
+    ["WRITE-DML", "WRITE-SECURITY-TABLE"],
+  ],
+];
 const ES2021 = { es: "es2021", scope: "global" };
 const tierXOf = (verdict) => [...new Set(verdict.findings.map((f) => f.rule).filter((rule) => RULES.has(rule) && tierOf(rule) === "X"))];
 
-for (const [name, script, expected] of TAGGED_WRITES) {
-  test(`a write method as a template tag is that write (FIX-070): ${name}`, () => {
+for (const [name, script, expected] of [
+  ...TAGGED_WRITES.map(([name, ...rest]) => [`a write method as a template tag is that write (FIX-070): ${name}`, ...rest]),
+  ...DETACHED_WRITES.map(([name, ...rest]) => [`a write method run without its call is that write (FIX-106): ${name}`, ...rest]),
+]) {
+  test(name, () => {
     const judge = (over, context = { protected: false }) => judgeScript(script, { flags: flags(over), context, all: true, target: ES2021 });
     const plain = judge({});
     const rules = plain.findings.map((f) => f.rule);
@@ -1378,6 +1518,101 @@ for (const [name, script, expected] of TAGGED_WRITES) {
     assert.equal(judge({ allow, write: true, reason: "approved", allowProtected: true }, { protected: true }).decision, "protected");
   });
 }
+
+for (const [form, run] of Object.entries(DETACHED_FORMS).filter(([form]) => !form.includes("tag"))) {
+  test(`a property write and an event run through ${form} need their own approvals (FIX-106)`, () => {
+    const judge = (script, over) => judgeScript(script, { flags: flags(over), context: { protected: false }, all: true, target: ES2021 });
+    // The arguments go after the this, and into the list for .apply and Reflect.apply.
+    const given = (method, args) =>
+      run(method, "gs")
+        .replace("[]", `[${args}]`)
+        .replace(/\(gs\)/, `(gs, ${args})`);
+    const property = judge(given("gs.setProperty", "'x_kg_flag', 'x'"), { allow: ["EXEC-DYNAMIC-MEMBER"], write: true, reason: "approved" });
+    assert.deepEqual([property.decision, property.findings.filter((f) => f.action === "block").map((f) => f.rule)], ["block", ["WRITE-PROPERTY"]]);
+    const event = judge(given("gs.eventQueue", "'x_kg.send.email', null"), { allow: ["EXEC-DYNAMIC-MEMBER"] });
+    assert.deepEqual(
+      event.findings
+        .filter((f) => f.action === "block")
+        .map((f) => f.rule)
+        .sort(),
+      ["SIDE-EMAIL", "SIDE-EVENT"],
+    );
+  });
+}
+
+// Neighbours that run no write: the script's own methods, read methods, arguments that switch nothing
+// off, and a value of the script's own under a write method's name (FIX-106).
+const DETACHED_READS = [
+  [
+    "the script's own object",
+    "var kgfixHelper = { update: function (r) { return r; } };\nkgfixHelper.update.call(kgfixHelper, 1);\nvar f = kgfixHelper.update;\nf();",
+  ],
+  ["a list under that name", "function add(opts) { var insert = opts.insert; insert.push(1); return insert.length; }\nreturn add({ insert: [] });"],
+  ["a list read by index", "function pick(opts, i) { return opts.update[i] || opts.update.length; }\nreturn pick({ update: [] }, 0);"],
+  [
+    "members of a value the analyzer cannot type",
+    "function list(opts) { opts.insert.push(1); opts.update.forEach(String); try { throw opts.update; } catch (e) { gs.info(e); } }\nlist({});",
+  ],
+  ["a method's text in a template", "var gr = new GlideRecord('incident');\ngs.info(`${gr.update} ${A4S.params.update}`);"],
+  ["an array's method", "var a = [];\nArray.prototype.push.apply(a, [1]);\nReflect.apply(Math.max, null, [1]);"],
+];
+for (const [name, script] of DETACHED_READS) {
+  test(`no write reported beside FIX-106's forms: ${name}`, () => {
+    const verdict = judgeScript(script, { flags: flags({}), context: { protected: false }, all: true, target: ES2021 });
+    assert.deepEqual([verdict.mode, verdict.findings.filter((f) => ["W", "X"].includes(tierOf(f.rule)))], ["read", []]);
+  });
+}
+
+test("a read through one of two methods between the load and the update unloads nothing (FIX-106)", () => {
+  for (const read of ["m.call(gr, 'number')", "Reflect.apply(m, gr, ['number'])", "(gr.getValue || gr.getDisplayValue).call(gr, 'number')"]) {
+    const script = `var gr = new GlideRecord('incident');\nvar m = A4S.params.raw ? gr.getValue : gr.getDisplayValue;\nif (gr.get('abc')) {\n  gs.info(${read});\n  gr.update();\n}`;
+    const verdict = judgeScript(script, { flags: flags({}), context: { protected: false }, all: true, target: ES2021 });
+    assert.ok(!verdict.findings.some((f) => f.rule === "CORR-UPDATE-UNLOADED"), read);
+  }
+});
+
+test("a method taken after the load and run by the write itself does not unload the record before it (FIX-106)", () => {
+  const loadedWrites = {
+    "a bound delete": "if (gr.get('abc')) {\n  var d = gr.deleteRecord.bind(gr);\n  d();\n}",
+    "a bound delete in a loop": "gr.setLimit(5);\ngr.query();\nwhile (gr.next()) {\n  var d = gr.deleteRecord.bind(gr);\n  d();\n}",
+    "a variable that holds one of two writes": "if (gr.get('abc')) {\n  var m = A4S.params.c ? gr.deleteRecord : gr.update;\n  m.call(gr);\n}",
+    "one of two writes in place, the delete last": "if (gr.get('abc')) (A4S.params.c ? gr.update : gr.deleteRecord).call(gr);",
+    "a stored delete run once": "if (gr.get('abc')) {\n  var d = gr.deleteRecord;\n  d.call(gr);\n}",
+    "a delete bound before the loop that loads": "var d = gr.deleteRecord.bind(gr);\ngr.setLimit(5);\ngr.query();\nwhile (gr.next()) d();",
+    "a bound update run twice": "if (gr.get('abc')) {\n  var u = gr.update.bind(gr);\n  u();\n  u();\n}",
+    "a bound initialize after the write, before the next load":
+      "var clear = gr.initialize.bind(gr);\nfor (var n = 0; n < 2; n++) {\n  if (gr.get(n)) {\n    gr.update();\n    clear();\n  }\n}",
+    "a read method bound again before the load": "var m = gr.getValue;\nm = m.bind(gr);\nif (gr.get('abc')) {\n  m.call(gr, 'number');\n  gr.update();\n}",
+  };
+  const unloads = {
+    "initialize bound and run": "if (gr.get('abc')) {\n  var i = gr.initialize.bind(gr);\n  i();\n  gr.update();\n}",
+    "initialize bound before the load and run after it": "var i = gr.initialize.bind(gr);\nif (gr.get('abc')) {\n  i();\n  gr.update();\n}",
+    "a bound delete run twice": "if (gr.get('abc')) {\n  var d = gr.deleteRecord.bind(gr);\n  d();\n  d();\n}",
+    "a bound delete run in a loop after the load": "if (gr.get('abc')) {\n  var d = gr.deleteRecord.bind(gr);\n  for (var n = 0; n < 2; n++) d();\n}",
+    "a bound delete run twice for each row": "gr.query();\nwhile (gr.next()) {\n  var d = gr.deleteRecord.bind(gr);\n  d();\n  d();\n}",
+    "a stored delete run twice": "if (gr.get('abc')) {\n  var d = gr.deleteRecord;\n  d.call(gr);\n  d.call(gr);\n}",
+    "one of two bound methods run twice": "if (gr.get('abc')) {\n  var m = (A4S.params.c ? gr.initialize : gr.update).bind(gr);\n  m();\n  m();\n}",
+    "a delete bound to one of two loaded records, run twice":
+      "var g2 = new GlideRecord('incident');\nif (gr.get('abc') && g2.get('def')) {\n  var d = A4S.params.c ? gr.deleteRecord.bind(gr) : g2.deleteRecord.bind(g2);\n  d();\n  d();\n}",
+    "initialize before a bound delete": "if (gr.get('abc')) {\n  gr.initialize();\n  var d = gr.deleteRecord.bind(gr);\n  d();\n}",
+    "a delete before a bound delete": "if (gr.get('abc')) {\n  gr.deleteRecord();\n  var d = gr.deleteRecord.bind(gr);\n  d();\n}",
+  };
+  const unloaded = (script) =>
+    judgeScript(`var gr = new GlideRecord('incident');\n${script}`, {
+      flags: flags({}),
+      context: { protected: false },
+      all: true,
+      target: ES2021,
+    }).findings.some((f) => f.rule === "CORR-UPDATE-UNLOADED");
+  for (const [name, script] of Object.entries(loadedWrites)) assert.equal(unloaded(script), false, name);
+  for (const [name, script] of Object.entries(unloads)) assert.equal(unloaded(script), true, name);
+});
+
+test("setWorkflow(true) through .call, .apply and .bind switches nothing off (FIX-106)", () => {
+  const script = `${LOADED}gr.setWorkflow.call(gr, true);\ngr.setWorkflow.apply(gr, [true]);\ngr.setWorkflow.bind(gr, true)();`;
+  const verdict = judgeScript(script, { flags: flags({}), context: { protected: false }, all: true, target: ES2021 });
+  assert.ok(!verdict.findings.some((f) => f.rule === "WRITE-NO-WORKFLOW"));
+});
 
 // ---------------------------------------------------------------------------------------
 // Known gaps: not detected; each passes once the visible part is approved. SECURITY.md
@@ -1551,12 +1786,6 @@ const GAPS = [
     "join is not evaluated and no literal spells the whole name; WRITE-PROPERTY only",
   ],
   [
-    "never-list property through setProperty taken into a variable",
-    "var sp = gs.setProperty; sp.call(gs, 'glide.rollback.kgfix', kgfixValue);",
-    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
-    "the name reaches a method taken without a call, which is not followed; EXEC-DYNAMIC-MEMBER only",
-  ],
-  [
     "never-list property name in a spread argument",
     "var a = ['glide.rollback.kgfix', kgfixValue]; gs.setProperty(...a);",
     { write: true, allow: ["WRITE-PROPERTY"] },
@@ -1565,14 +1794,14 @@ const GAPS = [
   [
     "never-list property name in an array given to .apply",
     "var a = ['ai4snow.kgfix', kgfixValue]; gs.setProperty.apply(gs, a);",
-    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
-    "an array in a variable is not resolved; EXEC-DYNAMIC-MEMBER only",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER", "WRITE-PROPERTY"] },
+    "an array in a variable is not resolved; WRITE-PROPERTY and EXEC-DYNAMIC-MEMBER only",
   ],
   [
     "never-list property name the analyzer cannot resolve, bound by .bind",
     "var set = gs.setProperty.bind(gs, kgfixName); set('x');",
-    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
-    "the bound name is not resolved; EXEC-DYNAMIC-MEMBER only",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER", "WRITE-PROPERTY"] },
+    "the bound name is not resolved; WRITE-PROPERTY and EXEC-DYNAMIC-MEMBER only",
   ],
   [
     "never-list write in code run by eval",
@@ -1613,33 +1842,6 @@ const GAPS = [
     { write: true },
     "an untyped this given to code the analyzer does not see is not a write it can name",
   ],
-  // Property writes the never list does not follow (FIX-048): setProperty or GlideProperties.set
-  // bound without its name, taken into a variable or a comma expression, or reached through
-  // Reflect.apply. (GlideProperties.set through .call is refused since FIX-063 catalogued it; its
-  // pin moved to BLOCKED.)
-  [
-    "never-list property through setProperty bound without its name",
-    "var set = gs.setProperty.bind(gs); kgfixPrepare(); set('glide.rollback.kgfix', 'x');",
-    { write: true, allow: ["EXEC-DYNAMIC-MEMBER", "WRITE-PROPERTY"] },
-    "the name reaches a bound method, which is not followed; EXEC-DYNAMIC-MEMBER only",
-  ],
-  [
-    "never-list property through Reflect.apply",
-    "kgfixPrepare(); Reflect.apply(gs.setProperty, gs, ['glide.rollback.kgfix', 'x']);",
-    { write: true, allow: ["EXEC-DYNAMIC-MEMBER", "WRITE-PROPERTY"] },
-    "Reflect.apply's arguments are not followed; EXEC-DYNAMIC-MEMBER only",
-  ],
-  ...Object.entries({
-    "taken into a variable": "var kgfixSet = GlideProperties.set; kgfixPrepare(); kgfixSet('glide.rollback.kgfix', 'x');",
-    "taken into a comma expression": "kgfixPrepare(); (0, GlideProperties.set)('glide.rollback.kgfix', 'x');",
-    "bound without its name": "var kgfixSet = GlideProperties.set.bind(GlideProperties); kgfixPrepare(); kgfixSet('glide.rollback.kgfix', 'x');",
-    "reached through Reflect.apply": "kgfixPrepare(); Reflect.apply(GlideProperties.set, GlideProperties, ['glide.rollback.kgfix', 'x']);",
-  }).map(([route, script]) => [
-    `never-list property through GlideProperties.set ${route}`,
-    script,
-    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
-    "the name reaches a method taken without a call, which is not followed; EXEC-DYNAMIC-MEMBER only",
-  ]),
   // FIX-063: set() called by its bare name inside `with (GlideProperties)`, which the never list
   // does not match (it matches the record methods and setProperty there); GlideProperties reached
   // without being named in a way the analyzer reads (code it does not see, or a name it cannot build
@@ -2148,6 +2350,27 @@ const UNLOADED = [
   ["a write called through a tagged template", "var kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.update`x_kg_a`;\nreturn 1;"],
   ["a delete called through a tagged template on an alias", "var gr = new GlideRecord('incident');\ngr.get('abc');\nvar g = gr;\n(g?.deleteRecord)`x`;"],
   [
+    "a bound method (FIX-106)",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixSave = kgfixRecord.update.bind(kgfixRecord);\nkgfixSave();\nreturn 1;",
+  ],
+  ["a method bound and called in place", "var kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.update.bind(kgfixRecord)();"],
+  ["a method run by Reflect.apply", "var kgfixRecord = new GlideRecord('x_kg_item');\nReflect.apply(kgfixRecord.deleteRecord, kgfixRecord, []);"],
+  ["the class's own method run by .call", "var kgfixRecord = new GlideRecord('x_kg_item');\nGlideRecord.prototype.update.call(kgfixRecord);"],
+  [
+    "a method that may be one of two, run by .call",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixRun = kgfixRecord.insert;\nif (A4S.params.kgfixOld) kgfixRun = kgfixRecord.update;\nkgfixRun.call(kgfixRecord);",
+  ],
+  ...["kgfixDone.update.bind(kgfixDone) : kgfixRecord.update.bind(kgfixRecord)", "kgfixRecord.update.bind(kgfixRecord) : kgfixDone.update.bind(kgfixDone)"].map(
+    (either, i) => [
+      `one of two records' bound methods, ${i === 0 ? "the last" : "the first"} not loaded`,
+      `var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixDone = new GlideRecord('x_kg_item');\nif (kgfixDone.get('x_kg_a')) {\n  var kgfixRun = A4S.params.kgfixPick ? ${either};\n  kgfixRun();\n}`,
+    ],
+  ),
+  [
+    "unloaded by Reflect.apply",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nif (kgfixRecord.get('x_kg_a')) {\n  Reflect.apply(kgfixRecord.initialize, kgfixRecord, []);\n  kgfixRecord.update();\n}",
+  ],
+  [
     "unloaded by a tagged optional chain with a computed name",
     "var kgfixMethod = A4S.params.kgfixMethod;\nvar kgfixRecord = new GlideRecord('x_kg_item');\nif (kgfixRecord.get('x_kg_a')) {\n  (kgfixRecord?.[kgfixMethod])`x_kg_b`;\n  kgfixRecord.update();\n}",
   ],
@@ -2197,12 +2420,6 @@ const UNLOADED_GAPS = [
     "join is not evaluated; EXEC-DYNAMIC-MEMBER blocks it unless allowed",
   ],
   [
-    "bound method",
-    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixSave = kgfixRecord.update.bind(kgfixRecord);\nkgfixSave();\nreturn 1;",
-    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
-    "a bound method is not followed; EXEC-DYNAMIC-MEMBER blocks it unless allowed",
-  ],
-  [
     "Rhino-only syntax",
     "for each (var kgfixN in [1]) {}\nvar kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.update();\nreturn 1;",
     { write: true, force: true },
@@ -2225,6 +2442,30 @@ const UNLOADED_GAPS = [
     "var kgfixIds = ['x_kg_a', 'x_kg_b'];\nvar kgfixFirst;\nfor (var kgfixI = 0; kgfixI < kgfixIds.length; kgfixI++) {\n  var kgfixRecord = new GlideRecord('x_kg_item');\n  if (kgfixI === 0) kgfixFirst = kgfixRecord;\n  if (kgfixRecord.get(kgfixIds[kgfixI])) kgfixFirst.update();\n}\nreturn 1;",
     { write: true },
     "aliases are judged by source order, not per iteration",
+  ],
+  [
+    "a bound next() run between the load and the write",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixStep = kgfixRecord.next.bind(kgfixRecord);\nif (kgfixRecord.get('x_kg_id')) {\n  kgfixStep();\n  kgfixRecord.update();\n}\nreturn 1;",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "a bound get() or next() counts where it is taken, not where it runs",
+  ],
+  [
+    "a bound get() run between the load and the write",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixLoad = kgfixRecord.get.bind(kgfixRecord);\nif (kgfixRecord.get('x_kg_id')) {\n  kgfixLoad('x_kg_other');\n  kgfixRecord.update();\n}\nreturn 1;",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "a bound get() or next() counts where it is taken, not where it runs",
+  ],
+  [
+    "a bound method handed to other code between the load and the write",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixReset = kgfixRecord.initialize.bind(kgfixRecord);\nif (kgfixRecord.get('x_kg_id')) {\n  [1].forEach(kgfixReset);\n  kgfixRecord.update();\n}\nreturn 1;",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "code the method is handed to is not followed",
+  ],
+  [
+    "a method bound into its own variable",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixReset = kgfixRecord.initialize;\nkgfixReset = kgfixReset.bind(kgfixRecord);\nif (kgfixRecord.get('x_kg_id')) {\n  kgfixReset();\n  kgfixRecord.update();\n}\nreturn 1;",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "what a variable bound to itself runs on is not known",
   ],
 ];
 

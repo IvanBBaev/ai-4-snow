@@ -20954,6 +20954,26 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** the two forms with a value the field can hold, and with one it cannot; a list
   changed before its join; a join with an unread separator.
 
+### FIX-134 — A loop that loads and writes a record through one detached call is reported as uncertain, so --force lowers it
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 3 · **Depends on:** FIX-106 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-106's security review, round 4 (its Outcome). A call that may run one of several
+  methods, `get()` among them, can load the record on one turn of a loop and write it on the next:
+  `for (…) (first ? gr.get : gr.update).call(gr, id);`, the same with the method in a variable, or
+  in a function called twice. Since FIX-106 `CORR-UPDATE-UNLOADED` reports it as certain, with "no
+  get() … can come before it", which is false there, and `--force` does not lower it.
+  `mayLoad` leaves out every point of the write's own call, its load too.
+- **Files:** `src/analyzer/rules/correctness.ts` (`noteWrite`, `mayLoad`),
+  `test/analyzer/update-unloaded.test.js`.
+- **What to do:** A write whose call may also run a `get()`, `next()` or `isValidRecord()` on the
+  record counts that load as one that may come before the write: the finding stays and is uncertain.
+  A write that its own call cannot load stays certain.
+- **Acceptance criteria:** the three forms above give an uncertain `CORR-UPDATE-UNLOADED` that
+  `--force` lowers and whose message does not say that no load can come before;
+  `gr.update.call(gr)` and `Reflect.apply(gr.update, gr, [])` on a record nothing loaded stay
+  certain; a bound update there stays uncertain, as it is today.
+- **Tests to add:** the three forms and the two neighbours.
+
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no

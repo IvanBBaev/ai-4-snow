@@ -22,6 +22,7 @@ build/analyzer/fallback.js
 build/analyzer/frame-list.js
 build/analyzer/group.js
 build/analyzer/index.js
+build/analyzer/invocations.js
 build/analyzer/parse.js
 build/analyzer/policy/prerun.js
 build/analyzer/resolve.js

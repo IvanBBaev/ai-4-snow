@@ -1,9 +1,10 @@
 // Safety rules of tier W (reviews/07 §4.2, SAN-07) and the update-set guard of ARCH-05.
 // Pure: no I/O.
 //
-// One walk rule resolves every call, template tag (`gr.update`x`` calls gr.update) and global reference against the effect catalogue
-// (api.ts) and reports the tier-W effects. The receiver typing of api.ts fails closed: a
-// known write method on a value the analyzer cannot type is reported, a write method on a
+// One walk rule resolves every call, template tag (`gr.update`x`` calls gr.update), method run
+// another way (`gr.update.call(gr)`, `Reflect.apply`, a bound method: invocations.ts) and global
+// reference against the effect catalogue (api.ts) and reports the tier-W effects. The receiver
+// typing of api.ts fails closed: a known write method on a value the analyzer cannot type is reported, a write method on a
 // plain value (string, array or object literal) is not. Tier-X effects are left to the
 // dangerous-operation rules (B-208); a tier-X record write still counts as a write for
 // WRITE-UPDATESET and WRITE-NO-ROLLBACK.
@@ -15,7 +16,8 @@
 import { WRITE_NO_ROLLBACK_FIX, WRITE_NO_ROLLBACK_MESSAGE } from "../../rollback-text.js";
 import type { AnyNode, MemberExpression, ObjectPattern } from "../../../vendor/acorn/acorn.mjs";
 import { effectsAt, lookupMethod, matchesPattern, memberEffects, tableEffects, type EffectMatch } from "../api.js";
-import { calledMember, isCalled, staticPropertyName, valueFlow } from "../ast.js";
+import { calledMember, isCalled } from "../ast.js";
+import { memberNameOf, takenFlow, takenMethod, type MethodRun } from "../invocations.js";
 import updateCaptureData from "../data/update-capture.json" with { type: "json" };
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import type { ScopeAnalysis } from "../scope.js";
@@ -149,7 +151,14 @@ export function writeRule(options: WriteRuleOptions = {}): WalkRule {
 
   const visit = (node: AnyNode, ctx: WalkContext): void => {
     const matches = effectsAt(node, ctx);
-    if (matches.length > 0) record(ctx, siteOf(node, ctx), matches);
+    // Each method a call runs has its own place, name and record (FIX-106); most calls run one.
+    const runs = new Set(matches.map((match) => match.run));
+    for (const run of runs)
+      record(
+        ctx,
+        siteOf(node, ctx, run),
+        matches.filter((match) => match.run === run),
+      );
   };
 
   /** Reports the tier-W effects of `matches` at `site`; `message` replaces the call's wording. */
@@ -181,12 +190,30 @@ export function writeRule(options: WriteRuleOptions = {}): WalkRule {
   // call (`var f = A4S.mustInsert`, `A4S.mustInsert.call(…)`, an alias's, an untyped value's)
   // or destructured (`var { mustInsert } = A4S`) still write. Which record they get is not
   // known, so they count as that write on an unknown table (fail closed), as a call would.
-  const helperRead = (node: MemberExpression, ctx: WalkContext): void => {
-    if (isCalled(node, ctx.ancestors) || valueFlow(node, ctx.ancestors) === undefined) return;
-    const matches = memberEffects(node, undefined, ctx).filter(isHelper);
+  // Any other write method taken that way is judged where a call the analyzer reads runs it
+  // (`effectsAt`); one it loses sight of counts where it is taken (FIX-106).
+  const methodRead = (node: MemberExpression, ctx: WalkContext): void => {
+    const flow = takenFlow(node, ctx);
+    if (flow === undefined) return;
+    const matches = memberEffects(node, undefined, ctx).filter((match) => match.entry.rule !== null);
     if (matches.length === 0) return;
-    const what = sourceName(node) || `….${matches[0]!.entry.kind === "method" ? matches[0]!.entry.method : ""}`;
-    record(ctx, siteOf(node, ctx), matches, (match) => helperMessage(what, match, "takes"));
+    const what = sourceName(node) || `….${memberNameOf(node, ctx.values) ?? ""}`;
+    const helpers = matches.filter(isHelper);
+    if (helpers.length > 0 && !isCalled(node, ctx.ancestors) && (flow !== "escaped" || helpers.some((match) => match.via === "class"))) {
+      record(ctx, siteOf(node, ctx), helpers, (match) => helperMessage(what, match, "takes"));
+    }
+    const methods = matches.filter((match) => !isHelper(match));
+    if (
+      methods.length === 0 ||
+      !takenMethod(
+        node,
+        methods.some((match) => match.via === "class"),
+        ctx,
+      )
+    )
+      return;
+    const lost = methods.map((match) => (match.tables.length === 0 || match.tables.includes(null) ? match : { ...match, tables: [...match.tables, null] }));
+    record(ctx, siteOf(node, ctx), lost, (match) => takenMessage(what, match));
   };
 
   const helperPattern = (node: ObjectPattern, ctx: WalkContext): void => {
@@ -215,7 +242,7 @@ export function writeRule(options: WriteRuleOptions = {}): WalkRule {
       Identifier: visit,
       MemberExpression(node, ctx) {
         visit(node, ctx);
-        helperRead(node, ctx);
+        methodRead(node, ctx);
       },
       ObjectPattern: helperPattern,
     },
@@ -248,6 +275,14 @@ function helperMessage(what: string, match: EffectMatch, how: "takes" | "destruc
   );
 }
 
+function takenMessage(what: string, match: EffectMatch): string {
+  const where = writtenTables(match).length > 0 ? ` in ${tableList(writtenTables(match))}` : "";
+  return (
+    `${what} takes the method without calling it, and the analyzer cannot follow it to every place that runs it: ` +
+    `it counts as a call here, which ${match.entry.effect}${where}.`
+  );
+}
+
 /** The tables a match writes records to: DML methods and constructors with a table argument. */
 function writtenTables(match: EffectMatch): ReadonlyArray<string | null> {
   if (match.entry.kind === "method") return match.entry.dml ? match.tables : [];
@@ -255,13 +290,15 @@ function writtenTables(match: EffectMatch): ReadonlyArray<string | null> {
 }
 
 // A member call is reported at its method name, so a finding in a multi-line chain points
-// at the line of that call; anything else at the start of the node.
-function siteOf(node: AnyNode, ctx: WalkContext): Site {
+// at the line of that call; a method run another way at the place its run names; anything else at
+// the start of the node.
+function siteOf(node: AnyNode, ctx: WalkContext, run?: MethodRun): Site {
   const start = (n: AnyNode): Position => ({ line: n.loc!.start.line, column: n.loc!.start.column + 1 });
+  if (run) return { node: run.at, position: start(run.at), name: memberNameOf(run.member, ctx.values) ?? "", receiver: run.on };
   if (node.type === "CallExpression" || node.type === "TaggedTemplateExpression") {
     const callee = calledMember(node);
     if (callee) {
-      const name = staticPropertyName(callee) ?? (callee.computed ? ctx.values.stringOf(callee.property) : undefined) ?? "";
+      const name = memberNameOf(callee, ctx.values) ?? "";
       return { node, position: start(callee.property), name, receiver: callee.object };
     }
     return { node, position: start(node), name: "" };

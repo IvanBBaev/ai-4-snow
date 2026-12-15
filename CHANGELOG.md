@@ -12,6 +12,13 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Changed
 
+- `--force` on a script the analyzer could not parse (Rhino-only syntax, `ES-RHINO-EXT`) is accepted
+  only together with `--write`, on every profile that is not protected: only a text scan judged the
+  script, and it can miss a write, such as one inside `with`. Without `--write` the run exits 3
+  (`blocked`) before any request, and `next` names `--write` where only that is missing; with it the script goes as a write
+  (`--reason`, `--approve`, rollback recorded). `META-UNUSED-WRITE` no longer says to drop
+  `--write` for a script that did not parse. `ANALYZER-INTERNAL` says to report the failure, and
+  its `unlock` names `--force --write` only when the text scan found a W or X finding and none of the never list (FIX-009).
 - `run --dry-run` goes through the stdout budget and `--out` as a run's document does: above the
   budget (its `wrapped` with a large `--file` counts when `--show-wrapped` or `--verbose` shows
   it, and a write's wrapper with the never list's copy is above the default budget) the document

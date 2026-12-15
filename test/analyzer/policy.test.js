@@ -534,7 +534,6 @@ test("--force never overrides KB-UNKNOWN-* on a protected instance", () => {
 
 test("--force never overrides ES-RHINO-EXT, or anything in a script that did not parse, on a protected instance", () => {
   const flags = { force: true, allowProtected: true, reason: "r" };
-  assert.deepEqual(decide({ findings: [finding("ES-RHINO-EXT")], flags: { force: true } }).forced, ["ES-RHINO-EXT"]);
   const rhino = decide({ findings: [finding("ES-RHINO-EXT")], flags, context: { protected: true } });
   assert.deepEqual([rhino.decision, rhino.forced], ["block", []]);
   assert.equal(decide({ findings: [finding("ES-LEVEL")], flags, context: { protected: true } }).decision, "warn");
@@ -547,6 +546,40 @@ test("--force overrides ANALYZER-INTERNAL only together with --write", () => {
   const r = decide({ findings: [finding("ANALYZER-INTERNAL")], flags: { force: true, write: true, reason: "r" } });
   assert.equal(r.decision, "warn");
   assert.deepEqual(r.forced, ["ANALYZER-INTERNAL"]);
+});
+
+test("--force lowers nothing in a script that did not parse without --write, and says when --write is all it lacks (FIX-009)", () => {
+  const unparsed = { unparsed: true };
+  const write = { write: true, reason: "r" };
+  const run = (findings, flags, context = unparsed) => {
+    const r = decide({ findings, flags: { force: true, ...flags }, context });
+    return [r.decision, r.forced, r.forceNeedsWrite];
+  };
+  const rhino = () => finding("ES-RHINO-EXT");
+  assert.deepEqual(run([rhino()]), ["block", [], true]);
+  assert.deepEqual(run([rhino()], {}, {}), ["block", [], true], "the finding alone says the script did not parse");
+  assert.deepEqual(run([rhino()], write), ["warn", ["ES-RHINO-EXT"], false]);
+  // Every other fixable finding of such a script waits for --write too; a write keeps its own unlock.
+  assert.deepEqual(run([rhino(), finding("ES-LEVEL")]), ["block", [], true]);
+  assert.deepEqual(run([rhino(), finding("ES-LEVEL")], write), ["warn", ["ES-RHINO-EXT", "ES-LEVEL"], false]);
+  assert.deepEqual(run([rhino(), finding("WRITE-DML")]), ["block", [], true]);
+  assert.deepEqual(run([rhino(), finding("SEC-IMPERSONATE")], write), ["block", ["ES-RHINO-EXT"], false]);
+  // Not promised where --write would not be enough, nor without --force, nor on a protected instance.
+  assert.deepEqual(run([rhino(), finding("PERF-HUGE-TABLE")]), ["block", [], false]);
+  assert.deepEqual(run([rhino(), finding("ES-LEVEL", { certain: true })]), ["block", [], false]);
+  assert.deepEqual(run([finding("ES-SYNTAX")]), ["block", [], false]);
+  assert.deepEqual(run([finding("ES-SYNTAX")], write), ["block", [], false]);
+  assert.deepEqual(run([finding("ANALYZER-INTERNAL")]), ["block", [], false]);
+  assert.deepEqual(run([rhino()], { force: false }), ["block", [], false]);
+  assert.deepEqual(run([rhino()], { allowProtected: true, reason: "r" }, { ...unparsed, protected: true }), ["block", [], false]);
+  // A script that parsed is forced as before.
+  assert.deepEqual(run([finding("ES-LEVEL")], {}, {}), ["warn", ["ES-LEVEL"], false]);
+});
+
+test("--write on a script that did not parse gets no META-UNUSED-WRITE: the text scan can miss a write (FIX-009)", () => {
+  const rulesFor = (context) => rulesOf(decide({ findings: [finding("ES-LEVEL")], flags: { write: true, reason: "r" }, context }));
+  assert.ok(!rulesFor({ unparsed: true }).includes("META-UNUSED-WRITE"));
+  assert.ok(rulesFor({}).includes("META-UNUSED-WRITE"));
 });
 
 // --- Decision and robustness ------------------------------------------------------------

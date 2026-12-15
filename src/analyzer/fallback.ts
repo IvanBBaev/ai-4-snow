@@ -1243,8 +1243,11 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
 // ---------------------------------------------------------------------------------------
 // Fail closed
 
-/** The finding for a crash of the analyzer: block, and only the user can approve sending. */
-export function internalFinding(error: unknown): Finding {
+/**
+ * The finding for a crash of the analyzer: a block to report. It names the unlock only for a script
+ * the text scan found a W or X finding in (`writes`), as `next` does (FIX-026, FIX-009).
+ */
+export function internalFinding(error: unknown, writes = false): Finding {
   return {
     rule: ANALYZER_INTERNAL,
     action: "block",
@@ -1254,8 +1257,8 @@ export function internalFinding(error: unknown): Finding {
     snippet: "",
     message:
       `The analyzer failed on this script (${errorMessage(error)}), so the script was not checked. ` +
-      "This is a bug in ai-4-snow, not in the script. Show the script to the user before sending it unchecked.",
-    unlock: "--force --write",
+      "This is a bug in ai-4-snow, not in the script: report the failure to the user.",
+    ...(writes ? { unlock: "--force --write" } : {}),
   };
 }
 
@@ -1278,7 +1281,8 @@ export function analyzeFailClosed(source: Source, options: AnalyzeOptions, analy
       engine: ENGINE_VERSION,
       target: { es: options.es ?? DEFAULT_ES_LEVEL },
       parsed: false,
-      findings: [internalFinding(error), ...findings],
+      // A W or X finding waits for an approval; with one of the never list, no flag unlocks the script.
+      findings: [internalFinding(error, findings.some((f) => f.resolve === "approve") && !findings.some((f) => f.never)), ...findings],
       internalError: {
         message: errorMessage(error),
         ...(error instanceof Error && error.stack ? { stack: error.stack } : {}),

@@ -157,7 +157,7 @@ test("ES-UNSUPPORTED: features the platform disallows in an ES2021 target", () =
   assert.ok(ofRule(script, "ES-LEVEL").some((f) => f.message.includes("(async functions)")));
 });
 
-test("ES-RHINO-EXT: Rhino-only syntax replaces the syntax error, and --force may send it", () => {
+test("ES-RHINO-EXT: Rhino-only syntax replaces the syntax error, and --force may send it only with --write", () => {
   const forEach = analyzeScript("var o = { a: 1 };\nfor each (var v in o) {\n  gs.info(v);\n}");
   assert.equal(forEach.parsed, false);
   assert.deepEqual(summary(forEach.findings), ["ES-RHINO-EXT@2:1"]);
@@ -176,7 +176,9 @@ test("ES-RHINO-EXT: Rhino-only syntax replaces the syntax error, and --force may
   );
 
   const rules = new Map(ES_RULE_DEFS.map((def) => [def.id, def]));
-  const flags = { write: false, allow: [], force: true, allowProtected: false };
+  const forceAlone = { write: false, allow: [], force: true, allowProtected: false };
+  assert.equal(decidePrerun({ findings: forEach.findings, rules, flags: forceAlone, context: { protected: false } }).decision, "block");
+  const flags = { ...forceAlone, write: true, reason: "r" };
   const forced = decidePrerun({ findings: forEach.findings, rules, flags, context: { protected: false } });
   assert.equal(forced.decision, "warn");
   assert.deepEqual(forced.forced, ["ES-RHINO-EXT"]);

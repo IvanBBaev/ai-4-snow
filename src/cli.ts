@@ -355,7 +355,7 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   allow: ["--allow <RULE,…>", "Allow these tier-X operations (the user approved them); never a rule of the never list"],
   force: [
     "--force",
-    "Send despite findings the analyzer says to fix (never unlocks writes, a hidden character or a line like the trailer: META-HIDDEN-CHAR, META-TRAILER-FORGED)",
+    "Send despite findings the analyzer says to fix (never unlocks writes, a hidden character or a line like the trailer: META-HIDDEN-CHAR, META-TRAILER-FORGED); a script the analyzer cannot parse only with --write",
   ],
   "allow-heavy": ["--allow-heavy", "Allow a full scan of a huge table (syslog*, sys_audit, …) the user approved"],
   "dry-run": ["--dry-run", "Analyse and show what would be sent; contacts nothing"],
@@ -1800,12 +1800,15 @@ function blockedMessage(verdict: Verdict): string {
   // B-019: a never finding, or one a protected instance refuses, waits for no approval.
   const never = blocks.filter((f) => f.never).length;
   const fix = blocks.filter((f) => !f.never && f.resolve === "fix").length;
-  const approve = blocks.filter((f) => !f.never && f.resolve === "approve").length;
-  const refused = blocks.length - never - fix - approve;
+  const approve = blocks.filter((f) => !f.never && f.resolve === "approve" && f.unlock).length;
+  // FIX-009: ANALYZER-INTERNAL on a script without a write names no unlock: a bug to report, not an approval to ask for.
+  const failed = blocks.filter((f) => !f.never && f.resolve === "approve" && !f.unlock).length;
+  const refused = blocks.length - never - fix - approve - failed;
   const parts = [
     never ? `${never} on the never list, which no flag unlocks` : "",
     fix ? `${fix} finding(s) need a script change` : "",
     approve ? `${approve} need the user's approval` : "",
+    failed ? "the analyzer failed on the script" : "",
     refused ? `${refused} refused here whatever the flags` : "",
   ].filter(Boolean);
   return `Not sent: ${parts.join(", ") || "the analyzer refused the script"}.`;

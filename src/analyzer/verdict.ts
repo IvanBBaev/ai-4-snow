@@ -65,7 +65,7 @@ export interface Verdict {
   decision: Decision;
   engine: string;
   target: { es: EsLevel };
-  /** "write" when the script has any W or X finding (what --write or --allow would unlock). */
+  /** "write" when the script has any W or X finding (what --write or --allow would unlock), or did not parse and has --write. */
   mode: "read" | "write";
   findings: Finding[];
   /** Findings not shown (beyond the first 10). */
@@ -188,6 +188,8 @@ export function nextStep(
   decision: Decision,
   writeRefused = false,
   unparsed = false,
+  /** `--force` lacks only `--write` (PolicyResult.forceNeedsWrite); `raw`: the run has `--raw`, which a write refuses. */
+  force: { needsWrite?: boolean; raw?: boolean } = {},
 ): string | undefined {
   if (decision !== "block" && decision !== "protected") return undefined;
   // The never list comes first, on every profile: nothing else the agent could do sends the script.
@@ -213,8 +215,11 @@ export function nextStep(
   const approve = blocks.filter((f) => f.resolve === "approve" && f.unlock && (writes || !failed));
   const parts: string[] = failed ? [ANALYZER_FAILED] : [];
   if (fix.length) parts.push(`Fix the ${fix.length} finding(s) with resolve=fix and run again.`);
-  if (approve.length) {
-    const flags = [...new Set(approve.flatMap((f) => (f.unlock ?? "").split(" --").map((part, i) => (i ? `--${part}` : part))))].filter(Boolean);
+  // FIX-009: the text scan can miss a write, so an unparsed script is forced only as an approved write.
+  if (force.needsWrite) parts.push("The analyzer could not parse this script, so it may write unseen: --force is accepted only together with --write.");
+  if (approve.length || force.needsWrite) {
+    const unlocks = [...approve.map((f) => f.unlock ?? ""), ...(force.needsWrite ? ["--force --write"] : [])];
+    const flags = [...new Set(unlocks.flatMap((unlock) => unlock.split(" --").map((part, i) => (i ? `--${part}` : part))))].filter(Boolean);
     // --allow takes one comma-separated list (a repeated --allow keeps only the last).
     const allowed = flags
       .filter((flag) => flag.startsWith("--allow "))
@@ -223,7 +228,9 @@ export function nextStep(
     const others = flags.filter((flag) => !flag.startsWith("--allow ")).sort();
     const unlock = [...others, ...(allowed.length ? [`--allow ${allowed.join(",")}`] : [])];
     const reason = others.includes("--write") || allowed.length ? ' --reason "<why>"' : "";
-    parts.push(`This script writes data or calls out. Show it to the user; only if they approve, rerun with ${unlock.join(" ")}${reason}.`);
+    const what = approve.length ? "This script writes data or calls out. Show it to the user" : "Show the script to the user";
+    const noRaw = force.raw && (force.needsWrite || failed) && others.includes("--write") ? ", without --raw" : "";
+    parts.push(`${what}; only if they approve, rerun with ${unlock.join(" ")}${reason}${noRaw}.`);
   }
   return parts.join(" ") || "Do not send this script; report the findings to the user.";
 }
@@ -328,7 +335,9 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
   });
   policy.findings.push(...unusedSuppressions(inline.suppressions, policy.suppressed, source));
   if (options.context.protected) policy.findings.forEach(withoutFlagAdvice);
-  const mode = analysis.findings.some((f) => (RULE_CATALOG.get(f.rule)?.tier ?? "R") !== "R") ? "write" : "read";
+  // An unparsed script sent with --write may write unseen, so it is never shown as a read (FIX-009).
+  const unseen = !analysis.parsed && options.flags.write;
+  const mode = unseen || analysis.findings.some((f) => (RULE_CATALOG.get(f.rule)?.tier ?? "R") !== "R") ? "write" : "read";
   const visible = policy.findings.filter((f) => options.includeInfo || f.action !== "info");
   // Blocks first, the never list's first among them (B-019), so the cap of 10 never hides one;
   // FRAME-READ-STRICT's next (B-967).
@@ -341,7 +350,10 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
       a.column - b.column,
   );
   const shown = options.all ? grouped : grouped.slice(0, MAX_SHOWN_FINDINGS);
-  const next = nextStep(policy.findings, policy.refused, policy.decision, policy.writeRefused, !analysis.parsed);
+  const next = nextStep(policy.findings, policy.refused, policy.decision, policy.writeRefused, !analysis.parsed, {
+    needsWrite: policy.forceNeedsWrite,
+    raw: Boolean(options.raw),
+  });
   // B-253: every name the knowledge flags is asserted, stale or not, forced, suppressed or not;
   // --raw posts no wrapper, so nothing can assert.
   const assertions = !options.raw && knowledge ? schemaAssertions(analysis.findings) : undefined;

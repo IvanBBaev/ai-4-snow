@@ -465,7 +465,7 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 | `--no-rollback` | Refused with `--write`, exit 64 before the script is read and before any request: `--write` always records its rollback context (B-024). Without `--write` it changes nothing: a tier-X write the analyzer found without `--write` records none unless `--rollback` is given |
 | `--rollback` | Record data changes for rollback (implied by `--write`) |
 | `--allow <rules>` | Comma-separated analyzer rules (X tier) the user approved for this run |
-| `--force` | Downgrade fixable analyzer blocks to warnings (never syntax errors, `PERF-HUGE-TABLE`, a hidden character (`META-HIDDEN-CHAR`), a line that imitates the attribution trailer (`META-TRAILER-FORGED`), or an unknown table or field that nothing would check: with `--raw`, or a name no table can have; on a protected instance, nothing in a script the analyzer could not parse) |
+| `--force` | Downgrade fixable analyzer blocks to warnings (never syntax errors, `PERF-HUGE-TABLE`, a hidden character (`META-HIDDEN-CHAR`), a line that imitates the attribution trailer (`META-TRAILER-FORGED`), or an unknown table or field that nothing would check: with `--raw`, or a name no table can have). A script with Rhino-only syntax (`ES-RHINO-EXT`), which the analyzer cannot parse, is forced only together with `--write`, and never on a protected instance |
 | `--allow-heavy` | The user accepts a full scan of a huge table (`PERF-HUGE-TABLE` becomes a warning); refused on a protected instance |
 | `--dry-run` | Contact nothing: print target, mode, verdict, `scriptHash`, `inputHash` (none for a script the never list blocks), for a write it would send `approveHash`, and with `--kb` whether that build is the current one; it exits as the run would for that verdict alone (3 where the run would refuse the script for it; a read on a protected instance without the confirmation, a write without `--approve` and a write on a `--kb` build that is not the current one still exit 0) and goes through the stdout budget and `--out` as a run's document does |
 | `--show-wrapped` | With `--dry-run`: also print `wrapped`, the script as it would be posted (nonce as zeros, the trailer's run id as `<run id>` and its tag as the zeros' tag); `--verbose` prints it too. Above the stdout budget, as a write's wrapper with the never list's copy (B-034) is, it is in the file `out` names, which can be read, or a larger `--max-stdout` prints it |
@@ -511,9 +511,10 @@ Every `run` is analysed before anything is sent (parsing, ES level, writes, side
 A script that fails the gate exits 3 with `failure: "blocked"`, `ran: "no"`, the findings in
 `analysis` (blocks first) and a `next` sentence that says exactly what to do: fix the findings
 with `resolve: "fix"`, or show the script to the user and rerun with the flags it names. Syntax
-errors are never forceable, and on a protected instance nothing in a script the analyzer could
-not parse is (`ES-RHINO-EXT`, `ANALYZER-INTERNAL`: only a text scan judged it). Warnings do not
-stop the run; they come back in `analysis`.
+errors are never forceable. In a script only a text scan judged (Rhino-only syntax the analyzer
+cannot parse, `ES-RHINO-EXT`, or a script it failed on, `ANALYZER-INTERNAL`) `--force` lowers
+nothing without `--write`, since the scan can miss a write, and nothing at all on a protected
+instance. Warnings do not stop the run; they come back in `analysis`.
 
 - Writes (`insert`, `update`, `deleteRecord`, `setWorkflow(false)`, …) need
   `--write --reason "<why>"`; dangerous operations (outbound calls, system properties, …) need

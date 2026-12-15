@@ -1,0 +1,147 @@
+// FIX-009: `--force` on a script the analyzer could not parse is accepted only together with
+// `--write`, on every profile that is not protected (B-227 refuses it there whatever the flags).
+// Only a text scan judged such a script, and it can miss a write, here one called by its bare name
+// inside `with`. Refused: exit 3 `blocked`, zero requests, and a `next` that names `--write`.
+// Accepted: the script goes as a write, with its reason, its approval and its rollback record.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import path from "node:path";
+import { runCli, testEnv, writeInstance } from "../support/cli.mjs";
+import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
+import { tempDir } from "../support/tmp.mjs";
+
+const RULE = "ES-RHINO-EXT";
+const HIDDEN_WRITE = [
+  "var gr = new GlideRecord('incident');",
+  "gr.get('0123456789abcdef0123456789abcdef');",
+  "with (gr) {",
+  "  setValue('state', 7);",
+  "  update();",
+  "}",
+  "for each (var v in [1]) {}",
+].join("\n");
+const WRITE = ["--write", "--reason", "close it"];
+const FIX = "Fix the 1 finding(s) with resolve=fix and run again.";
+const ONLY_WITH_WRITE = "The analyzer could not parse this script, so it may write unseen: --force is accepted only together with --write.";
+const RERUN = 'Show the script to the user; only if they approve, rerun with --force --write --reason "<why>"';
+
+function setup(script = HIDDEN_WRITE) {
+  const env = testEnv();
+  writeInstance(env, "dev");
+  writeInstance(env, "prod", { protected: true });
+  const file = path.join(tempDir("ai4snow-force-"), "q.js");
+  writeFileSync(file, script);
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  return { file, instance, cli: (argv, options = {}) => runCli(argv, { env, fetchImpl: instance.fetchImpl, ...options }) };
+}
+
+const findingsOf = (json) => json.analysis?.findings ?? json.findings ?? [];
+
+test("--force alone sends nothing on any path: run, --raw, --verbose, a comment, the dry run and check, with or without a profile", async () => {
+  const comment = `// ai4snow-disable-file ${RULE} -- the user said so\n`;
+  for (const [name, script, argv, raw] of [
+    ["run", HIDDEN_WRITE, ["run", "-i", "dev"]],
+    ["run --verbose", HIDDEN_WRITE, ["run", "-i", "dev", "--verbose"]],
+    ["run --rollback", HIDDEN_WRITE, ["run", "-i", "dev", "--rollback"]],
+    ["run with a comment", comment + HIDDEN_WRITE, ["run", "-i", "dev"]],
+    ["run --raw", HIDDEN_WRITE, ["run", "-i", "dev", "--raw"], true],
+    ["dry run", HIDDEN_WRITE, ["run", "-i", "dev", "--dry-run"]],
+    ["check", HIDDEN_WRITE, ["check", "-i", "dev"]],
+    ["check with no -i", HIDDEN_WRITE, ["check"]],
+  ]) {
+    const { file, instance, cli } = setup(script);
+    const { exit, json } = await cli([argv[0], file, ...argv.slice(1), "--force"]);
+    assert.equal(exit, 3, name);
+    if (argv[0] === "run") assert.deepEqual([json.failure, json.ran], ["blocked", "no"], name);
+    else assert.equal(json.decision, "block", name);
+    const finding = findingsOf(json).find((f) => f.rule === RULE);
+    assert.deepEqual([finding?.action, finding?.resolve], ["block", "fix"], name);
+    assert.equal(json.next, `${FIX} ${ONLY_WITH_WRITE} ${RERUN}${raw ? ", without --raw" : ""}.`, name);
+    assert.deepEqual(instance.calls, [], `${name}: nothing is sent`);
+  }
+});
+
+test("without --force, next only says to fix the script; a protected instance names no flag, whatever is given", async () => {
+  const { file, instance, cli } = setup();
+  for (const argv of [
+    ["run", file, "-i", "dev"],
+    ["run", file, "-i", "dev", ...WRITE],
+  ]) {
+    const { exit, json } = await cli(argv);
+    assert.equal(exit, 3);
+    assert.match(json.next, /Fix the 1 finding\(s\) with resolve=fix and run again\.$/);
+  }
+  const confirmed = ["--allow-protected", "--reason", "the user confirmed", "--ticket", "CHG0000001"];
+  const read = await cli(["run", file, "-i", "prod", "--force", ...confirmed]);
+  assert.deepEqual([read.exit, read.json.failure], [3, "blocked"]);
+  assert.ok(!read.json.next.includes("--"), read.json.next);
+  const write = await cli(["run", file, "-i", "prod", "--force", "--write", ...confirmed]);
+  assert.deepEqual([write.exit, write.json.failure, write.json.needsUserConfirmation], [3, "protected", false]);
+  assert.deepEqual(instance.calls, []);
+});
+
+test("--force --write runs it on an unprotected profile, as a write: the dry run says so, and it waits for its approval", async () => {
+  const { file, instance, cli } = setup();
+  const argv = ["run", file, "-i", "dev", "--force", ...WRITE];
+  const dry = await cli([...argv, "--dry-run", "--verbose"]);
+  assert.deepEqual([dry.exit, dry.json.mode, dry.json.target.rollback, dry.json.analysis.forced], [0, "write", true, [RULE]]);
+  assert.match(dry.json.approveHash, /\S/);
+  assert.ok(!findingsOf(dry.json).some((f) => f.rule === "META-UNUSED-WRITE"), "nothing says to drop --write");
+  const unapproved = await cli(argv);
+  assert.deepEqual([unapproved.exit, unapproved.json.precondition?.kind, unapproved.json.needsUserConfirmation], [3, "approval", true]);
+  assert.deepEqual(instance.calls, []);
+  const { exit, json } = await cli(argv, { approve: true });
+  assert.deepEqual([exit, json.ok, json.ran], [0, true, "yes"]);
+  assert.deepEqual(json.analysis.forced, [RULE]);
+  assert.ok(instance.calls.length > 0, "the script was sent");
+});
+
+test("a script with a write the scan sees: next names --force with the write's own flags once", async () => {
+  const { file, instance, cli } = setup("var gr = new GlideRecord('incident');\ngr.get('abc');\ngr.deleteRecord();\nfor each (var v in [1]) {}");
+  const { exit, json } = await cli(["run", file, "-i", "dev", "--force"]);
+  assert.equal(exit, 3);
+  assert.equal(
+    json.next,
+    `${FIX} ${ONLY_WITH_WRITE} This script writes data or calls out. Show it to the user; only if they approve, rerun with --force --write --reason "<why>".`,
+  );
+  assert.deepEqual(instance.calls, []);
+  const sent = await cli(["run", file, "-i", "dev", "--force", ...WRITE], { approve: true });
+  assert.deepEqual([sent.exit, sent.json.ran], [0, "yes"]);
+});
+
+test("a read-only script the analyzer failed on: the finding and next say to report it, and name no flag", async () => {
+  const { file, instance, cli } = setup(`var kgfix = {};\nkgfix${".k".repeat(4000)};\nreturn 1;`);
+  const { exit, json } = await cli(["run", file, "-i", "dev", "--force"]);
+  assert.deepEqual([exit, json.failure, json.message], [3, "blocked", "Not sent: the analyzer failed on the script."]);
+  const finding = findingsOf(json).find((f) => f.rule === "ANALYZER-INTERNAL");
+  assert.equal(finding.unlock, undefined);
+  assert.match(finding.message, /so the script was not checked\. This is a bug in ai-4-snow, not in the script: report the failure to the user\.$/);
+  assert.ok(!json.next.includes("--") && json.next.includes("Report the failure to the user"), json.next);
+  assert.deepEqual(instance.calls, []);
+});
+
+test("an analyzer failure on a script that writes, under --raw: next names --force --write without --raw", async () => {
+  const { file, instance, cli } = setup(
+    `var kgfix = {};\nkgfix${".k".repeat(4000)};\nvar gr = new GlideRecord('incident');\ngr.get('abc');\ngr.deleteRecord();`,
+  );
+  for (const [raw, end] of [
+    [[], "."],
+    [["--raw"], ", without --raw."],
+  ]) {
+    const { exit, json } = await cli(["run", file, "-i", "dev", "--force", ...raw]);
+    assert.equal(exit, 3);
+    assert.equal(findingsOf(json).find((f) => f.rule === "ANALYZER-INTERNAL").unlock, "--force --write");
+    assert.ok(json.next.endsWith(`rerun with --force --write --reason "<why>"${end}`), json.next);
+  }
+  assert.deepEqual(instance.calls, []);
+});
+
+test("a parsed script is forced as before, with no --write", async () => {
+  const { file, instance, cli } = setup("let n = 1;\nreturn n;");
+  const blocked = await cli(["run", file, "-i", "dev"]);
+  assert.deepEqual([blocked.exit, findingsOf(blocked.json)[0]?.rule], [3, "ES-LEVEL"]);
+  assert.deepEqual(instance.calls, []);
+  const forced = await cli(["run", file, "-i", "dev", "--force"]);
+  assert.deepEqual([forced.exit, forced.json.ran, forced.json.analysis.forced], [0, "yes", ["ES-LEVEL"]]);
+});

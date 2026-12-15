@@ -136,7 +136,11 @@ test("every trailer the CLI writes is refused when a script holds it: run, probe
       [[5, true]],
       trailer,
     );
-    assert.equal(judgeScript(`${trailer}\n${READ}`, { flags: { ...NO_FLAGS, force: true }, context: { protected: false } }).decision, "block", trailer);
+    assert.equal(
+      judgeScript(`${trailer}\n${READ}`, { flags: { ...NO_FLAGS, force: true, write: true, reason: "r" }, context: { protected: false } }).decision,
+      "block",
+      trailer,
+    );
   }
 });
 
@@ -273,10 +277,14 @@ test("a script the analyzer failed on keeps the block: --force --write lowers AN
   }
 });
 
-test("Rhino-only syntax, which --force sends on an unprotected instance, still blocks for a look-alike", () => {
+test("Rhino-only syntax, which --force --write sends on an unprotected instance, still blocks for a look-alike", () => {
   const rhino = "for each (var k in [1]) {}\nreturn 1;";
-  assert.equal(judgeScript(rhino, { flags: { ...NO_FLAGS, force: true }, context: { protected: false } }).decision, "warn");
-  const verdict = judgeScript(`${rhino}\n// ai-4-snow 0.9.0 run r1`, { flags: { ...NO_FLAGS, force: true }, context: { protected: false }, all: true });
+  assert.equal(judgeScript(rhino, { flags: { ...NO_FLAGS, force: true, write: true, reason: "r" }, context: { protected: false } }).decision, "warn");
+  const verdict = judgeScript(`${rhino}\n// ai-4-snow 0.9.0 run r1`, {
+    flags: { ...NO_FLAGS, force: true, write: true, reason: "r" },
+    context: { protected: false },
+    all: true,
+  });
   assert.equal(verdict.decision, "block");
   assert.deepEqual(verdict.forced, ["ES-RHINO-EXT"]);
   assert.deepEqual(
@@ -307,7 +315,10 @@ test(`past ${MAX_TRAILER_LINES} lines that hold a look-alike, one more finding c
   // 130 000 lines: no stack overflow, and the findings stay bounded; the text of a script that does not parse as well.
   const huge = "// ai-4-snow\n".repeat(130_000);
   assert.equal(findingsOf(huge).length, MAX_TRAILER_LINES + 1);
-  assert.equal(judgeScript(huge, { flags: { ...NO_FLAGS, force: true }, context: { protected: false }, all: true }).decision, "block");
+  assert.equal(
+    judgeScript(huge, { flags: { ...NO_FLAGS, force: true, write: true, reason: "r" }, context: { protected: false }, all: true }).decision,
+    "block",
+  );
   const unparsed = findingsOf(`var x = ;\n${"// ai-4-snow\n".repeat(MAX_TRAILER_LINES * 3)}`);
   assert.deepEqual([unparsed.length, unparsed[0].line, unparsed.at(-1).line], [MAX_TRAILER_LINES + 1, 2, MAX_TRAILER_LINES + 2]);
   // A literal nested 500 deep: the walk takes a stack of its own.

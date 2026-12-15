@@ -59,6 +59,7 @@ const MODULES = {
   "story/commands/report": "B-955",
   environments: "B-965",
   "instance-policy": "B-966",
+  "story/production": "B-969",
   "story/knowledge": "B-981",
   "input-hash": "B-017",
   workdir: "B-238",

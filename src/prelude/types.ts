@@ -27,6 +27,8 @@ export interface PreludeParams {
   targets?: WriteTargets;
   /** In a write-mode run, shadows the record classes for the script (B-036, table-guard.ts). No CLI path sets it yet. */
   tableGuard?: boolean;
+  /** The run is inside a story frame: only an explicit `false` production property passes (B-969, production.ts). No CLI path sets it yet. */
+  inFrame?: boolean;
 }
 
 export interface PreludePart {

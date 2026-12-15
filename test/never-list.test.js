@@ -825,12 +825,48 @@ const CASES = {
         "var id = new GlideUpdateSet().create('x_acme fix');\nreturn id;",
         "var us = new GlideUpdateSet();\nus.complete('abc');",
         "var us = new GlideUpdateSet();\nus[kgfixMethod]('abc');",
+        // FIX-114: any method of GlideUpdateManager2 but saveRecord, called, taken, run through
+        // .call, through an alias, and loadXML on a value the analyzer cannot type.
+        "new GlideUpdateManager2().loadXML(kgfixXml);",
+        "var um = new GlideUpdateManager2();\num.kgfixOther('abc');",
+        "var um = new global.GlideUpdateManager2();\nvar f = um.kgfixOther;\nf('abc');",
+        "var um = new GlideUpdateManager2();\num.kgfixOther.call(um, 'abc');",
+        "GlideUpdateManager2.prototype.kgfixOther.call(kgfixObject, 'abc');",
+        "var G = GlideUpdateManager2;\nnew G()['kgfix' + 'Other']('abc');",
+        "var um = new GlideUpdateManager2();\num[kgfixMethod]('abc');",
+        "var { kgfixOther: f } = new GlideUpdateManager2();\nf('abc');",
+        "function load(u) {\n  u.loadXML(kgfixXml);\n}\nload(new GlideUpdateManager2());",
       ],
-      neighbour: ["return new GlideUpdateSet().get();", "var us = new GlideUpdateSet();\nvar id = us.get();\nreturn id;"],
+      neighbour: [
+        "return new GlideUpdateSet().get();",
+        "var us = new GlideUpdateSet();\nvar id = us.get();\nreturn id;",
+        "var gr = new GlideRecord('incident');\nif (gr.get('abc')) new GlideUpdateManager2().saveRecord(gr);",
+        "var um = new GlideUpdateManager2();\nvar gr = new GlideRecord('incident');\nif (gr.get('abc')) um.saveRecord.call(um, gr);",
+        "function save(u, r) {\n  u.saveRecord(r);\n}\nsave(new GlideUpdateManager2(), kgfixRecord);",
+        "kgfixParser().loadXML('<xml/>');",
+      ],
     },
     fallback: {
-      refused: ["var us = new GlideUpdateSet();\nus.create('x');", "new GlideUpdateSet().complete('abc');"],
-      neighbour: ["return new GlideUpdateSet().get();"],
+      refused: [
+        "var us = new GlideUpdateSet();\nus.create('x');",
+        "new GlideUpdateSet().complete('abc');",
+        // FIX-114: GlideUpdateManager2, also in a script that names both classes, and where the
+        // class or its object goes where the scan does not follow it.
+        "new GlideUpdateManager2().loadXML(kgfixXml);",
+        "var um = new GlideUpdateManager2();\nvar f = um.kgfixOther;\nf('abc');",
+        "var um = new GlideUpdateManager2();\num.kgfixOther.call(um, 'abc');",
+        "GlideUpdateManager2.prototype.kgfixOther.call(kgfixObject, 'abc');",
+        "var id = new GlideUpdateSet().get();\nfunction load(u) {\n  u.loadXML(kgfixXml);\n}\nload(kgfixMake('GlideUpdateManager2 ' + id));",
+        "var G = GlideUpdateManager2;\nnew G().kgfixOther('abc');",
+        "function go(u) {\n  u.kgfixOther('abc');\n}\nvar um = new GlideUpdateManager2();\ngo(um);",
+        "with (new GlideUpdateManager2()) {\n  kgfixOther('abc');\n}",
+      ],
+      neighbour: [
+        "return new GlideUpdateSet().get();",
+        "var gr = new GlideRecord('incident');\nif (gr.get('abc')) new GlideUpdateManager2().saveRecord(gr);",
+        "var gr, um;\num = new GlideUpdateManager2();\ngr = new GlideRecord('incident');\nif (um && gr.get('abc')) um.saveRecord(gr);",
+        "kgfixParser().loadXML('<xml/>');",
+      ],
     },
   },
   "update-set-classes": {
@@ -1103,9 +1139,9 @@ test("before() leaves every matcher without tables or properties alone: the copy
 // ---------------------------------------------------------------------------------------
 // The data file
 
-test("the shipped list is valid, at version 3, frozen, and its rows are the eight the story spec names: seven everywhere, one inside a frame", () => {
+test("the shipped list is valid, at version 4, frozen, and its rows are the eight the story spec names: seven everywhere, one inside a frame", () => {
   assert.deepEqual(neverListProblems(JSON.parse(read("src/never/never-v1.json"))), []);
-  assert.equal(NEVER_LIST.version, 3);
+  assert.equal(NEVER_LIST.version, 4);
   const ids = [
     "WRITE-POLICY-PROPERTY",
     "NEVER-EVIDENCE",
@@ -1216,7 +1252,7 @@ test("an invalid list is refused whole, and each problem is named", () => {
   assert.deepEqual(neverListProblems(null), ["the never list is not a JSON object"]);
   assert.deepEqual(neverListProblems([]), ["the never list is not a JSON object"]);
   assert.throws(() => validateNeverList({ ...good, version: 0 }), /^Error: the never list is not valid: version must be a positive integer$/);
-  assert.equal(validateNeverList(good).version, 3);
+  assert.equal(validateNeverList(good).version, 4);
 });
 
 test("names are matched trimmed and in any case; a property is taken by the first matcher that names it", () => {
@@ -1586,6 +1622,17 @@ test("the scan's check names a listed table or property only as a whole word, in
   assert.deepEqual(named("gs.setProperty('AI4SNOW.policy')"), ["policy-property:ai4snow.policy"]);
   assert.deepEqual(named("'glide.rollback.x' 'ai4snow.mode'"), ["control-properties:glide.rollback.*"]);
   assert.deepEqual(named("my.glide.rollback.x ai4snow glide.rollbacks"), []);
+});
+
+test("the scan's check names each class of a call matcher the text holds, not the matcher's first alone (FIX-114)", () => {
+  const calls = (text) => neverNamesIn([text]).calls.map((hit) => `${hit.matcher.id}:${hit.pattern}`);
+  assert.deepEqual(calls("new GlideUpdateManager2()"), ["update-set-api:glideupdatemanager2.loadxml"]);
+  assert.deepEqual(calls("GlideUpdateManager2 GlideUpdateSet"), [
+    "switch-update-set:glideupdateset.set",
+    "update-set-api:glideupdateset.create",
+    "update-set-api:glideupdatemanager2.loadxml",
+  ]);
+  assert.deepEqual(calls("GlideUpdateManager2X xGlideUpdateSet"), []);
 });
 
 test("read idioms and ordinary writes beside a listed name are judged by their own rules, not the never list (the review's reproducers)", () => {
@@ -2167,7 +2214,7 @@ test("next names the never rules and the list's version, keeps B-287's words for
   const evidence = judge("var gr = new GlideRecord('sys_audit');\ngr.addQuery('tablename', 'x');\ngr.deleteMultiple();\nlet n = 1;\nreturn n;");
   assert.equal(
     evidence.next,
-    "Remove the writes NEVER-EVIDENCE found; if such a change is needed, a person makes it in the instance. NEVER-EVIDENCE is on ai-4-snow's never list (version 3). No flag unlocks this. Tell the user.",
+    "Remove the writes NEVER-EVIDENCE found; if such a change is needed, a person makes it in the instance. NEVER-EVIDENCE is on ai-4-snow's never list (version 4). No flag unlocks this. Tell the user.",
   );
   assert.ok(
     evidence.findings.some((f) => f.rule === "ES-LEVEL" && f.action === "block"),
@@ -2176,7 +2223,7 @@ test("next names the never rules and the list's version, keeps B-287's words for
   const both = judge("gs.setProperty('ai4snow.policy', 'x');\ngs.setProperty('glide.rollback.x', 'y');", {}, { protected: true });
   assert.equal(
     both.next,
-    "Remove the write to ai4snow.policy: that property is reserved, and only the instance owner sets it, in the instance. Remove the writes NEVER-CONTROL found too; if such a change is needed, a person makes it in the instance. NEVER-CONTROL, WRITE-POLICY-PROPERTY are on ai-4-snow's never list (version 3). No flag unlocks this. Tell the user.",
+    "Remove the write to ai4snow.policy: that property is reserved, and only the instance owner sets it, in the instance. Remove the writes NEVER-CONTROL found too; if such a change is needed, a person makes it in the instance. NEVER-CONTROL, WRITE-POLICY-PROPERTY are on ai-4-snow's never list (version 4). No flag unlocks this. Tell the user.",
   );
   assert.deepEqual(
     [both.decision, both.writeRefused, both.refused],

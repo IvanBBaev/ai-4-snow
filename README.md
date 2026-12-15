@@ -566,7 +566,7 @@ instance. Warnings do not stop the run; they come back in `analysis`.
   `apps.current_app` or a preference it cannot name, by method or `sys_user_preference` record)
   or touches an update set's lifecycle (any write of `sys_update_set*`, `sys_remote_update_set*`
   or `sys_update_preview_*`, an insert into `sys_update_xml`, `GlideUpdateSet`'s other methods
-  but `get`, a class whose name holds `UpdateSet`, `Upgrade`, `Backout` or `Commit` that
+  but `get`, `GlideUpdateManager2`'s but `saveRecord`, a class whose name holds `UpdateSet`, `Upgrade`, `Backout` or `Commit` that
   ai-4-snow does not know) is refused on every profile (exit 3, `failure: "blocked"`): the
   finding has `never: true` and no `unlock`, `next` says "No flag unlocks this", no flag or
   comment lifts it, and `--allow` of its rule exits 64. For the update set's rows `next` says

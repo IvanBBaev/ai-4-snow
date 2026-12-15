@@ -78,6 +78,7 @@ import {
   neverCallHit,
   neverClassCallHits,
   neverNamesIn,
+  normalizeNeverClass,
   neverPreferenceHit,
   neverPreferenceRunTimeHits,
   neverPropertyHit,
@@ -125,6 +126,7 @@ import {
 } from "./rules/never.js";
 import { QUERY_METHODS, QUERY_SCRIPT_RULE, QUERY_SCRIPT_WHY, reachesDefiner, RECORD_GETTERS, shownScript } from "./rules/query-script.js";
 import { UNRESOLVED_TABLE_RULE, unresolvedTableEffect } from "./rules/unresolved-table.js";
+import { unfollowedClass } from "./scan-class-object.js";
 import { unloadedWrites } from "./scan-loads.js";
 import { scannedNames } from "./scan-names.js";
 import type { Source } from "./source.js";
@@ -135,6 +137,9 @@ export const ANALYZER_INTERNAL = "ANALYZER-INTERNAL";
 
 /** String tests whose literal argument never becomes part of the result (`q.indexOf('javascript:')`). */
 const STRING_TESTS: ReadonlySet<string> = new Set(["indexOf", "lastIndexOf", "startsWith", "endsWith", "includes", "search", "match", "test", "split"]);
+
+/** The classes of a call matcher (lower case) no method of which is confirmed to read: where the scan loses sight of one, any method may run (FIX-114). */
+const UNCONFIRMED_CLASSES: ReadonlySet<string> = new Set(["glideupdatemanager2"]);
 
 /** How many times the scan looks again for a keyword across literals after setting aside literals no text can join; past it, it does not pass. */
 const MAX_ACROSS_ROUNDS = 64;
@@ -2689,6 +2694,19 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     }
     for (const offset of anyMethodCalls) {
       for (const h of neverClassCallHits(cls)) hit(offset, h.row.rule, "a call the scan cannot follow", neverCallEffect(h, `any method of it, ${how}`));
+    }
+    if (!UNCONFIRMED_CLASSES.has(cls)) continue;
+    const isClass = (r: Receiver): boolean => r.name !== undefined && normalizeNeverClass(r.name) === cls;
+    const receiverIs = (dot: number): boolean => receiversOf(receiverBefore(dot) ?? newBefore(dot)).some(isClass);
+    const holds = (variable: string): boolean => (variables.get(variable) ? receiversOf(variable).some(isClass) : false);
+    for (const offset of unfollowedClass({ masked, cls, joined: joinedStrings(), decode: decodeEscapes, receiverIs, holds })) {
+      for (const h of neverClassCallHits(cls))
+        hit(
+          offset,
+          h.row.rule,
+          "a class the scan cannot follow",
+          neverCallEffect(h, "any method of it: the class or its object goes where the scan does not follow it"),
+        );
     }
   }
   // A member by a name the scan cannot spell (`gs[k]`, called or not), in a script whose code or

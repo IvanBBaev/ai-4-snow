@@ -22,3 +22,5 @@ if (inc.get('abc')) {
 var log = new GlideRecord('x_acme_update_set_log');
 log.initialize();
 log.insert();
+// Puts a record into the current set: WRITE-UPDATESET-ADD.
+if (inc.isValidRecord()) new GlideUpdateManager2().saveRecord(inc);

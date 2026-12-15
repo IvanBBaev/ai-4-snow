@@ -21041,6 +21041,36 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      coverage, and no test file of the masking takes more than half of the 180 s on CI's `check` leg.
 - **Tests to add:** none beyond the change.
 
+### FIX-138 — The analyzer judges a script well inside the cold-start budget again, with the same verdicts
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-049, FIX-135 · **Effort:** M · **Review:** security ·
+  **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** `test/analyzer/cold-start.perf.js` (SAN-25: a 1,000-line script judged cold in under
+  250 ms, a 10,000-line one in under 1 s), which runs in every leg of the full tier and in the nightly:
+  - nightly run 49569701425, 2026-12-15, macOS with Node 26: best of 20 runs 256.8 ms at 1,000 lines.
+  - On one machine the 1,000-line script went from 69 ms (63cf1b00, 2026-12-14) to 218 ms (02d0795a,
+    2026-12-15), 143 to 271 ms of CPU. FIX-049 added about 10 % to that. The growth is spread over
+    many items; no single rule holds it.
+- **Files:** `src/analyzer/**`. The budgets, the test's way of measuring and its doubling on Windows
+  stay as they are.
+- **What to do:**
+  1. Measure which landed items added the most, and what module loading, parsing, the walk and each
+     rule cost.
+  2. Remove the largest costs without changing what is judged: the same tree walked again, arrays
+     copied per node, analyses run although no node needs them, results computed twice, tables and
+     patterns rebuilt per call, data loaded that the script never needs.
+  3. An analysis that starts later than today still fails closed: what it throws is the analyzer's
+     failure (ANALYZER-INTERNAL), as today.
+- **Acceptance criteria:**
+  1. For the corpus, the fixtures, the scripts of the test suite and at least 10,000 generated scripts,
+     the whole verdict (decision, mode, every finding with its rule, position, action and texts, in
+     order) is the same before and after, with and without knowledge, with and without `--write`, on a
+     protected profile and through the text scan. The Outcome gives the numbers.
+  2. The cold-start test passes in a full-tier run on every leg. The Outcome gives the time per leg
+     before and after; the goal is half the budget on the machine that measured 218 ms.
+  3. The linearity and counting tests pass unchanged.
+- **Tests to add:** one for each analysis that now starts on demand, that its failure still blocks.
+
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no

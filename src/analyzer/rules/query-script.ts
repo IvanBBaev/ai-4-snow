@@ -52,7 +52,7 @@ import type {
   TemplateLiteral,
 } from "../../../vendor/acorn/acorn.mjs";
 import { serverGlobal, stripGlobal } from "../api.js";
-import { isFunction, isVariableName, patternIdentifiers, staticPropertyName } from "../ast.js";
+import { calledMember, isFunction, isVariableName, patternIdentifiers, staticPropertyName } from "../ast.js";
 import { hasKeyword, joinPieces, sequenceProblem, type QueryPiece, type QueryRole, type QueryScript, type SequenceOptions } from "../encoded-query.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import type { Binding, Definition } from "../scope.js";
@@ -1265,7 +1265,10 @@ export function queryScriptRule(): WalkRule {
             return name !== undefined && !assignedMembers.has(name) && !definedNames.has(name) && routeTrusted(n.object, depth + 1);
           }
           case "CallExpression":
-            return n.callee.type === "MemberExpression" && routeTrusted(n.callee, depth + 1);
+          case "TaggedTemplateExpression": {
+            const callee = calledMember(n);
+            return callee !== undefined && routeTrusted(callee, depth + 1);
+          }
           case "Identifier": {
             const binding = ctx.scopes.resolve(n);
             if (!binding) return true;

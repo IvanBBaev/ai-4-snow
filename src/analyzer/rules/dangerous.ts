@@ -42,7 +42,7 @@ import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import { globalAliases, NO_GLOBAL_ALIASES, type GlobalAliases } from "../global-object.js";
 import type { Binding, ScopeAnalysis } from "../scope.js";
 import type { Confidence, Position } from "../types.js";
-import { aliasedGlobalName, globalName, type AbstractValue } from "../values.js";
+import { aliasedGlobalName, chainStep, globalName, type AbstractValue } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import { recordBindingKey } from "./write.js";
 
@@ -110,6 +110,18 @@ const FUNCTION_METHODS: ReadonlySet<string> = new Set(["call", "apply", "bind"])
 
 /** `filtered`: a filter that restricts the rows; `maybe-empty`: only filters computed at run time. */
 export type FilterState = "filtered" | "maybe-empty" | "unfiltered";
+
+/**
+ * Whether a query's steps filter it. A step run by a tag filters nothing the analyzer reads, so it is
+ * no filter; and where such a condition is one side of an `orWhere`, the query may let every row in
+ * (fail closed, FIX-108).
+ */
+function queryFilter(chain: readonly string[]): FilterState {
+  const steps = chain.map(chainStep);
+  const unread = steps.some(({ method, tagged }) => tagged && /^(?:where|orWhere)/.test(method));
+  if (unread && steps.some(({ method }) => method.startsWith("orWhere"))) return "unfiltered";
+  return chain.some((step) => GLIDE_QUERY_FILTERS.has(step)) ? "filtered" : "unfiltered";
+}
 
 const FILTER_FACT = "dangerous.filter";
 /** A binding that is called: `f()`, `f.call(…)`, `f.apply(…)`, `f.bind(…)`. */
@@ -935,7 +947,7 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
     if (!site.receiver) return "unfiltered";
     let untyped = false;
     for (const value of ctx.values.valueOf(site.receiver)) {
-      if (value.kind === "GQ") states.push(value.chain.some((m) => GLIDE_QUERY_FILTERS.has(m)) ? "filtered" : "unfiltered");
+      if (value.kind === "GQ") states.push(queryFilter(value.chain));
       else untyped = true;
     }
     if (untyped) states.push(bindingFilter(site, ctx, groups));

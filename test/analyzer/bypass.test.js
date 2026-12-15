@@ -1034,6 +1034,16 @@ const BLOCKED = [
     ["NEVER-TABLE-ACCESS", "EXEC-DYNAMIC-MEMBER"],
   ],
   ["write method as a tag", "var gr = new GlideRecord('incident'); gr.get(id); gr.update``;", ["EXEC-DYNAMIC-MEMBER"]],
+  // The table a template names is its tag's call's, also one spelled in part (FIX-108).
+  ["evidence delete on a table global's template", "GlideMultipleDelete`sys_audit`;", ["NEVER-EVIDENCE", "WRITE-SECURITY-TABLE"]],
+  ["evidence delete on the template of a global's alias", "var Del = global.GlideMultipleDelete; Del`sys_audit`;", ["NEVER-EVIDENCE", "WRITE-SECURITY-TABLE"]],
+  ["evidence delete on the table helper's template", "var gr = A4S.table`sys_audit`; gr.get(id); gr.deleteRecord();", ["NEVER-EVIDENCE"]],
+  ["evidence insert on the table helper's template, spelled in part", "var gr = A4S.table`sys_au${x}`; gr.initialize(); gr.insert();", ["NEVER-EVIDENCE"]],
+  [
+    "evidence insert on the table helper under a joined name, its table spelled in part",
+    "var gr = A4S['ta' + 'ble']('sys_au' + A4S.params.x); gr.initialize(); gr.insert();",
+    ["NEVER-EVIDENCE"],
+  ],
   ["computed method as a tag", "var gr = new GlideRecord('incident'); gr[m]``;", ["EXEC-DYNAMIC-MEMBER"]],
   // A method the analyzer cannot name, or a function run with the record as this, counts as every write.
   [
@@ -2483,6 +2493,239 @@ for (const [form, run] of Object.entries(DETACHED_FORMS).filter(([form]) => !for
         .sort(),
       ["SIDE-EMAIL", "SIDE-EVENT"],
     );
+  });
+}
+
+// A template's value is its tag's call's, so a table named in the template is read as the call's
+// (FIX-108): the role table needs `--allow WRITE-SECURITY-TABLE` beside `--write --reason`. Each
+// case: the script with the tag, and the same script with the call it makes.
+const TAGGED_TABLES = [
+  ["a table global", "GlideMultipleDelete`sys_user_has_role`;", "GlideMultipleDelete('sys_user_has_role');"],
+  ["a table global of the global object", "global.GlideMultipleDelete`sys_user_has_role`;", "global.GlideMultipleDelete('sys_user_has_role');"],
+  ["an alias of a table global", "var Del = GlideMultipleDelete;\nDel`sys_user_has_role`;", "var Del = GlideMultipleDelete;\nDel('sys_user_has_role');"],
+  [
+    "the table helper",
+    "var gr = A4S.table`sys_user_has_role`;\ngr.initialize();\ngr.insert();",
+    "var gr = A4S.table('sys_user_has_role');\ngr.initialize();\ngr.insert();",
+  ],
+  [
+    "the table helper in an optional chain and parentheses",
+    "var gr = (A4S?.table)`sys_user_has_role`;\ngr.initialize();\ngr.insert();",
+    "var gr = A4S.table('sys_user_has_role');\ngr.initialize();\ngr.insert();",
+  ],
+  [
+    "the table helper under a joined name",
+    "var gr = A4S['ta' + 'ble']`sys_user_has_role`;\ngr.initialize();\ngr.insert();",
+    "var gr = A4S['ta' + 'ble']('sys_user_has_role');\ngr.initialize();\ngr.insert();",
+  ],
+  ["GlideQuery.parse", "GlideQuery.parse`sys_user_has_role`.insert({ user: 'x' });", "GlideQuery.parse('sys_user_has_role').insert({ user: 'x' });"],
+  [
+    "a GlideQuery step",
+    "new GlideQuery('sys_user_has_role').where`state=x`.where('state', 'x').deleteMultiple();",
+    "new GlideQuery('sys_user_has_role').where('state', 'x').where('state', 'x').deleteMultiple();",
+  ],
+  [
+    "a GlideQuery step kept in a variable",
+    "var q = new GlideQuery('sys_user_has_role').disableWorkflow``;\nq.insert({ user: 'x' });",
+    "var q = new GlideQuery('sys_user_has_role').disableWorkflow();\nq.insert({ user: 'x' });",
+  ],
+];
+const judgeTagged = (script, over = {}) => judgeScript(script, { flags: flags(over), context: { protected: false }, all: true, target: ES2021 });
+const tableRules = (script) =>
+  [...new Set(judgeTagged(script).findings.map((f) => f.rule))].filter((rule) => rule.startsWith("WRITE-") || rule.startsWith("CORR-")).sort();
+
+for (const [name, tagged, called] of TAGGED_TABLES) {
+  test(`the table a template names is its tag's call's (FIX-108): ${name}`, () => {
+    assert.deepEqual(tableRules(tagged), tableRules(called));
+    const others = tierXOf(judgeTagged(tagged)).filter((rule) => rule !== "WRITE-SECURITY-TABLE");
+    const verdict = judgeTagged(tagged, { allow: others, write: true, reason: "approved" });
+    assert.deepEqual([verdict.decision, verdict.findings.filter((f) => f.action === "block").map((f) => f.rule)], ["block", ["WRITE-SECURITY-TABLE"]]);
+    const allowed = judgeTagged(tagged, { allow: [...others, "WRITE-SECURITY-TABLE"], write: true, reason: "approved" });
+    assert.equal(allowed.decision, "warn");
+    // An ordinary table keeps its call's verdict too.
+    const ordinary = (script) => tableRules(script.replace("sys_user_has_role", "incident"));
+    assert.deepEqual(ordinary(tagged), ordinary(called));
+  });
+}
+
+test("a schema table named by a template needs WRITE-SCHEMA allowed, as its call does (FIX-108)", () => {
+  assert.deepEqual(tableRules("GlideMultipleDelete`sys_dictionary`;"), tableRules("GlideMultipleDelete('sys_dictionary');"));
+  assert.ok(tableRules("GlideMultipleDelete`sys_dictionary`;").includes("WRITE-SCHEMA"));
+});
+
+// Each rule that reads a table, a record made in place or a query's steps judges the tag as its call (FIX-108).
+for (const [name, tagged, called, rule] of [
+  ["a huge table read through GlideQuery.parse", "return GlideQuery.parse`sys_audit`.select('sys_id').toArray(5);", 0, "PERF-HUGE-TABLE"],
+  ["a huge table read after a step", "return new GlideQuery('sys_audit').withAcls``.select('sys_id').toArray(5);", 0, "PERF-HUGE-TABLE"],
+  ["a huge table read by a step", "return new GlideQuery('sys_audit').select`sys_id`;", 0, "PERF-HUGE-TABLE"],
+  ["a huge table counted", "return A4S.count`sys_audit`;", 0, "PERF-HUGE-TABLE"],
+  ["one row of a huge table", "return new GlideQuery('sys_audit').get`abc`;", 0],
+  ["next() before query()", "var gr = A4S.table`incident`;\ngr.next();", 0, "CORR-NEXT-BEFORE-QUERY"],
+  ["an update of an unloaded record made through an alias of A4S", "var A = A4S;\nvar gr = A.table`incident`;\ngr.update();", 0, "CORR-UPDATE-UNLOADED"],
+  ["an alias of a table global written through this", "D = GlideMultipleDelete;\nthis.D = A4S.params.d;\nD`incident`;", 0, "WRITE-UNRESOLVED-TABLE"],
+  ["a table global with ${…}", "var t = A4S.params.t;\nGlideMultipleDelete`${t}`;", "var t = A4S.params.t;\nGlideMultipleDelete(t);", "WRITE-UNRESOLVED-TABLE"],
+  [
+    "a query given a field of the helper's record",
+    "var gr = new GlideRecord('incident');\nvar o = A4S.table`incident`;\ngr.addQuery('short_description', 'CONTAINS', o.getValue('script'));\ngr.setLimit(1);\ngr.query();",
+    0,
+  ],
+]) {
+  test(`a tag gets its call's findings (FIX-108): ${name}`, () => {
+    const found = (script) =>
+      judgeTagged(script)
+        .findings.map((f) => `${f.rule}:${f.action}`)
+        .sort();
+    const call = called || tagged.replace(/`([^`]*)`/g, (_, text) => (text === "" ? "()" : `('${text}')`));
+    assert.deepEqual(found(tagged), found(call));
+    if (rule) assert.ok(found(tagged).includes(`${rule}:block`));
+  });
+}
+
+// The never list does not rely on the type of what a tag returns: a method that type does not have is
+// judged by its name, and a listed table named anywhere in the script counts as the write's (FIX-108).
+const TAG_VALUE_ROWS = [
+  ["a property set on the table helper's value", "A4S.table`incident`.setProperty('glide.rollback.x_acme', 'y');", "NEVER-CONTROL"],
+  ["a property set on a field of it", "var gr = A4S.table`incident`;\ngr.caller_id.setProperty('glide.rollback.x_acme', 'y');", "NEVER-CONTROL"],
+  ["a property set on a query's value", "GlideQuery.parse`incident`.where('a', 1).setProperty('glide.rollback.x_acme', 'y');", "NEVER-CONTROL"],
+  ["a property set on the user's value", "gs.getUser``.setProperty('glide.rollback.x_acme', 'y');", "NEVER-CONTROL"],
+  ["a property set on the session's value", "gs.getSession``.setProperty('glide.rollback.x_acme', 'y');", "NEVER-CONTROL"],
+  ["a property set by .call", "var gr = A4S.table`incident`;\ngr.setProperty.call(gr, 'glide.rollback.x_acme', 'y');", "NEVER-CONTROL"],
+  ["a delete", "var t = 'sys_audit';\nvar gr = A4S.table`incident`;\ngr.get(id);\ngr.deleteRecord();", "NEVER-EVIDENCE"],
+  ["a delete by a tag", "var t = 'sys_audit';\nvar gr = A4S.table`incident`;\ngr.get(id);\ngr.deleteRecord``;", "NEVER-EVIDENCE"],
+  ["a delete on a query", "var t = 'sys_audit';\nGlideQuery.parse`incident`.where('a', 1).deleteMultiple();", "NEVER-EVIDENCE"],
+  ["a delete run by .call", "var t = 'sys_audit';\nvar gr = A4S.table`incident`;\ngr.deleteRecord.call(gr);", "NEVER-EVIDENCE"],
+  [
+    "a call's method run on it",
+    "var t = 'sys_audit';\nvar gr = A4S.table`incident`;\nvar o = new GlideRecord('incident');\no.deleteRecord.call(gr);",
+    "NEVER-EVIDENCE",
+  ],
+  ["a method of it run on a listed record", "var gr = A4S.table`incident`;\nvar o = new GlideRecord('sys_audit');\ngr.getValue.call(o);", "NEVER-EVIDENCE"],
+  ["a delete taken by destructuring", "var t = 'sys_audit';\nvar { deleteRecord: d } = A4S.table`incident`;\nd();", "NEVER-EVIDENCE"],
+  ["a property set inside with", "var gr = A4S.table`incident`;\nwith (gr) { setProperty('glide.rollback.x_acme', 'y'); }", "NEVER-CONTROL"],
+  ["a delete inside with", "var t = 'sys_audit';\nvar gr = A4S.table`incident`;\nwith (gr) { deleteRecord(); }", "NEVER-EVIDENCE"],
+  [
+    "an access field set on it",
+    "var gr = A4S.table`incident`;\ngr.setValue('create_access', true);\nvar o = new GlideRecord('sys_db_object');\no.get(id);\no.name = 'x';\no.update();",
+    "NEVER-TABLE-ACCESS",
+  ],
+  [
+    "an access field assigned on it",
+    "var gr = A4S.table`incident`;\ngr.create_access = true;\nvar o = new GlideRecord('sys_db_object');\no.get(id);\no.name = 'x';\no.update();",
+    "NEVER-TABLE-ACCESS",
+  ],
+  [
+    "an access field set on its element",
+    "var gr = A4S.table`incident`;\ngr.create_access.setValue(true);\nvar o = new GlideRecord('sys_db_object');\no.get(id);\no.name = 'x';\no.update();",
+    "NEVER-TABLE-ACCESS",
+  ],
+  [
+    "an access field set by an encoded query on it",
+    "var gr = A4S.table`incident`;\ngr.applyEncodedQuery('create_access=true');\nvar o = new GlideRecord('sys_db_object');\no.get(id);\no.name = 'x';\no.update();",
+    "NEVER-TABLE-ACCESS",
+  ],
+  [
+    "an access field in the object given to its write",
+    "var t = 'sys_db_object';\nvar gr = A4S.table`incident`;\ngr.insert({ create_access: true });",
+    "NEVER-TABLE-ACCESS",
+  ],
+  [
+    "an object the analyzer cannot read given to its write",
+    "var t = 'sys_db_object';\nvar gr = A4S.table`incident`;\ngr.insert(A4S.params.row);",
+    "NEVER-TABLE-ACCESS",
+  ],
+  [
+    "a preference's name in the object given to its write",
+    "var t = 'sys_user_preference';\nvar gr = A4S.table`incident`;\ngr.insert({ name: A4S.params.n, value: 'x' });",
+    "WRITE-UPDATESET-SWITCH",
+  ],
+  [
+    "arguments the analyzer cannot read given to its write",
+    "var t = 'sys_user_preference';\nvar gr = A4S.table`incident`;\ngr.setValue('name', 'x');\ngr.insert.apply(gr, A4S.params.a);",
+    "WRITE-UPDATESET-SWITCH",
+  ],
+  [
+    "another record's write run on it, given an object with a name",
+    "var t = 'sys_user_preference';\nvar gr = new GlideRecord('incident');\nvar el = gr.getElement`number`;\ngr.insert.call(el, { name: 'x_acme.view' });",
+    "WRITE-UPDATESET-SWITCH",
+  ],
+  [
+    "a listed preference in the object given to its write",
+    "var t = 'sys_user_preference';\nvar gr = A4S.table`incident`;\ngr.insert({ name: 'apps.current_app' });",
+    "WRITE-UPDATESET-SWITCH",
+  ],
+  ["its write kept in a variable", "var t = 'sys_db_object';\nvar f = A4S.table`incident`.insert;\nf(A4S.params.row);", "NEVER-TABLE-ACCESS"],
+  ["an insert by the wrapper's helper", "var t = 'sys_audit';\nvar gr = A4S.table`incident`;\nA4S.mustInsert(gr);", "NEVER-EVIDENCE"],
+  [
+    "a listed table given to its query",
+    "var gr = A4S.table`incident`;\ngr.addQuery('sys_audit', 1);\ngr.query();\nif (gr.next()) gr.deleteRecord();",
+    "NEVER-EVIDENCE",
+  ],
+];
+for (const [name, script, rule] of TAG_VALUE_ROWS) {
+  test(`what a tag returns may be another value for the never list (FIX-108): ${name}`, () => {
+    const verdict = judgeTagged(script, { write: true, reason: "approved", allow: ["WRITE-PROPERTY", "WRITE-BULK", "EXEC-DYNAMIC-MEMBER"] });
+    assert.ok(
+      verdict.findings.some((f) => f.rule === rule && f.action === "block"),
+      JSON.stringify(verdict.findings.map((f) => `${f.rule}:${f.action}`)),
+    );
+  });
+}
+
+test("the never list leaves an ordinary write through a tag alone, and a secret read on any value a tag returns is found (FIX-108)", () => {
+  const rules = (script) => judgeTagged(script, { write: true, reason: "approved" }).findings.map((f) => f.rule);
+  const ordinary =
+    "var gr = A4S.table`incident`;\ngr.addQuery('active', true);\ngr.setLimit(10);\ngr.query();\nwhile (gr.next()) {\n  gr.state = 2;\n  gr.update();\n}";
+  assert.deepEqual(rules(ordinary), ["WRITE-NO-ROLLBACK"]);
+  // A record of a class the script makes itself is of the table it names.
+  const made = "var gr = new GlideRecord('incident');\ngr.get(id);\ngr.deleteRecord.call(gr);\nvar t = 'sys_audit';";
+  assert.equal(
+    rules(made).some((rule) => rule.startsWith("NEVER-")),
+    false,
+  );
+  // A message of the script's own names no table.
+  assert.deepEqual(rules(`gs.info('sys_audit is not touched');\n${ordinary}`), ["WRITE-NO-ROLLBACK"]);
+  for (const value of ["A4S.table`incident`", "A4S.table`incident`.caller_id", "GlideQuery.parse`incident`"])
+    assert.deepEqual(rules(`return ${value}.getValue('user_password');`), ["DATA-SECRET-FIELD"], value);
+  // The wrapper's helper, by its name on such a value, updates the record it is given.
+  assert.ok(rules("var gr = new GlideRecord('incident');\nA4S.table`incident`.mustUpdate(gr);").includes("CORR-UPDATE-UNLOADED"));
+});
+
+test("a filter given by a tag does not narrow a read of a huge table (FIX-108)", () => {
+  for (const step of [
+    ".where`active`.select('sys_id')",
+    ".where`${'sys_created_on'}${'>='}${'2026-12-01'}`.select('sys_id')",
+    ".whereNotNull`sys_created_on`.select('sys_id')",
+    ".orWhere`active`.select('sys_id')",
+    ".getBy`active`",
+  ]) {
+    const { findings } = judgeTagged(`return new GlideQuery('sys_audit')${step};`);
+    assert.deepEqual(
+      findings.map((f) => `${f.rule}:${f.confidence}`),
+      ["PERF-HUGE-TABLE:medium"],
+      step,
+    );
+  }
+});
+
+test("a filter given by a tag is none, and an orWhere run by one may let every row in (FIX-108)", () => {
+  const unfiltered = (steps) => judgeTagged(`new GlideQuery('incident')${steps}.deleteMultiple();`).findings.some((f) => f.rule === "WRITE-UNFILTERED-BULK");
+  assert.equal(unfiltered(".where`active=1`"), true);
+  assert.equal(unfiltered(".where('active', true).orWhere`active`"), true);
+  assert.equal(unfiltered(".where('active', true).orWhereNull`active`"), true);
+  assert.equal(unfiltered(".where`active`.orWhere('active', false)"), true);
+  assert.equal(unfiltered(".where('active', true).where`active`"), false, "the filter the analyzer reads stays");
+  assert.equal(unfiltered(".where('active', true).orWhere('active', false)"), false);
+});
+
+for (const [name, script] of [
+  ["a table global", "GlideMultipleDelete`inci${x}dent`;"],
+  ["the table helper", "var gr = A4S.table`inci${x}dent`;\ngr.initialize();\ngr.insert();"],
+  ["GlideQuery.parse", "GlideQuery.parse`inci${x}dent`.insert({ state: 1 });"],
+]) {
+  test(`a template with \${…} names a table the analyzer cannot determine (FIX-108): ${name}`, () => {
+    const { findings } = judgeTagged(`var x = A4S.params.x;\n${script}`);
+    assert.match(findings.find((f) => f.rule === "WRITE-UPDATESET")?.message ?? "", /cannot determine/);
+    assert.ok(findings.some((f) => f.rule === "WRITE-UNRESOLVED-TABLE"));
   });
 }
 

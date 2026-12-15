@@ -36,7 +36,7 @@ import { memberNameOf, methodRuns, runsOthers } from "../invocations.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import type { Binding, Definition, Scope, ScopeAnalysis } from "../scope.js";
 import type { Position } from "../types.js";
-import { aliasedGlobalName, globalName, type AbstractValue, type Values, type ValueSet } from "../values.js";
+import { aliasedGlobalName, globalName, isUntyped, type AbstractValue, type Values, type ValueSet } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import { composeRules, QUERY_BUILDING, recordTracker, unwrap, type KnowledgeHooks, type MemberUse, type RecordTracker, type RecordUse } from "./records.js";
 
@@ -1623,7 +1623,7 @@ function recordCall(call: CallNode, scopes: ScopeAnalysis, values: Values): Reco
   // A tag's first argument is the list of the template's strings, never a record.
   const first = call.type === "CallExpression" ? call.arguments[0] : undefined;
   const arg = first && first.type !== "SpreadElement" ? valueNode(first) : undefined;
-  const untyped = name === "mustUpdate" && values.valueOf(callee.object).some((v) => v.kind === "Unknown");
+  const untyped = name === "mustUpdate" && values.valueOf(callee.object).some(isUntyped);
   const through = globalThrough(callee.object, scopes);
   // Past the bounds a mustUpdate is still judged (a write); a mustInsert is not taken for a load.
   if (untyped || through === "A4S" || (through === PAST_BOUND && name === "mustUpdate")) {
@@ -1698,9 +1698,10 @@ function storedAlong(expr: AnyNode, scopes: ScopeAnalysis, hold: (binding: Bindi
 function freshRecord(expr: AnyNode, scopes: ScopeAnalysis, values: Values): boolean {
   const e = valueNode(expr);
   if (e.type === "NewExpression") return mayBeRecord(values.valueOf(e));
-  if (e.type !== "CallExpression" || e.callee.type !== "MemberExpression") return false;
-  const through = globalThrough(e.callee.object, scopes);
-  return (through === "A4S" || through === PAST_BOUND) && methodName(e.callee, values) === "table";
+  const callee = e.type === "CallExpression" || e.type === "TaggedTemplateExpression" ? calledMember(e) : undefined;
+  if (!callee) return false;
+  const through = globalThrough(callee.object, scopes);
+  return (through === "A4S" || through === PAST_BOUND) && methodName(callee, values) === "table";
 }
 
 /**

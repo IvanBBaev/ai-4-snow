@@ -17,7 +17,7 @@ import { isCredentialTable, isSecretFieldName, stripGlobal } from "../api.js";
 import { staticPropertyName } from "../ast.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import type { Confidence, Position } from "../types.js";
-import { aliasedGlobalName, globalName, type AbstractValue } from "../values.js";
+import { aliasedGlobalName, globalName, isUntyped, type AbstractValue } from "../values.js";
 import type { WalkContext, WalkRule } from "../walk.js";
 
 /** The rules this module reports, for the policy's rule catalogue. */
@@ -175,7 +175,7 @@ export function dataRule(): WalkRule {
       return;
     }
 
-    if (FIELD_READ_METHODS.has(method) && receiver.some((v) => v.kind === "GR" || v.kind === "Unknown")) {
+    if (FIELD_READ_METHODS.has(method) && receiver.some((v) => v.kind === "GR" || isUntyped(v))) {
       const arg = node.arguments[0];
       const field = arg && arg.type !== "SpreadElement" ? ctx.values.stringOf(arg) : undefined;
       if (field !== undefined && isSecretFieldName(field.split(".").pop() ?? field)) {

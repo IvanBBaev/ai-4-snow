@@ -35,6 +35,7 @@ const judge = (script, { stale, ...options } = {}) =>
     context: { protected: false, ...options.context },
     includeInfo: true,
     all: true,
+    ...(options.target ? { target: options.target } : {}),
     knowledge: { ...knowledge, ...(stale ? { stale } : {}) },
   });
 const kbFindings = (findings) => findings.filter((f) => f.rule.startsWith("KB-"));
@@ -139,6 +140,44 @@ test("a case-only match is no guess: a short value in other letter case gets its
   ];
   assert.deepEqual(suggest("Y", yesNo, { spellingFrom: 3 }), ["y"]);
   assert.deepEqual(suggest("x", yesNo, { spellingFrom: 3 }), []);
+});
+
+test("a table named by a template of the wrapper's helper is checked as its call's, one with ${…} is not (FIX-108)", () => {
+  const unknown = (made) =>
+    kbFindings(judge(`var gr = ${made};\ngr.setLimit(1);\ngr.query();\nreturn gr.next();`).findings).map((f) => [f.rule, f.line, f.suggestions]);
+  assert.deepEqual(unknown("A4S.table`Incident`"), [["KB-UNKNOWN-TABLE", 1, ["incident", "u_incident_view"]]]);
+  assert.deepEqual(unknown("A4S.table`Incident`"), unknown("A4S.table('Incident')"));
+  assert.deepEqual(unknown("A4S.table`incident`"), []);
+  assert.deepEqual(unknown("A4S.table`${'Incident'}`"), []);
+});
+
+test("a tag's record is its call's for the KB rules: its query, its filter and its count (FIX-108)", () => {
+  const write = { flags: { write: true, reason: "r" }, target: { es: "es2021", scope: "global" } };
+  const found = (script) => judge(script, write).findings.map((f) => `${f.rule}:${f.action}`);
+  // A read whose query has nothing to do with the bulk write is not blocked for it.
+  const read = "\nvar c = new GlideRecord('incident');\nc.addQuery('state', 'DOES NOT CONTAIN', 'Closed');\nc.setLimit(10);\nc.query();";
+  const bulk = (made) => `var gr = ${made};\ngr.addQuery('state', '!=', '6');\ngr.deleteMultiple();${read}`;
+  assert.deepEqual(found(bulk("A4S.table`incident`")), found(bulk("A4S.table('incident')")));
+  assert.equal(judge(bulk("A4S.table`incident`"), write).decision, "warn");
+  const unverified = (step) => found(`new GlideQuery('incident')${step}.where('nofield', 1).deleteMultiple();`);
+  assert.deepEqual(unverified(".withAcls``"), unverified(".withAcls()"));
+  assert.ok(unverified(".withAcls``").some((f) => f.startsWith("WRITE-UNVERIFIED-FILTER")));
+  assert.deepEqual(found("return A4S.count`Incident`;"), found("return A4S.count('Incident');"));
+  assert.ok(found("return A4S.count`Incident`;").includes("KB-UNKNOWN-TABLE:block"));
+});
+
+test("what a function given to a stream's map by a tag returns is not followed, as its call's (FIX-108)", () => {
+  // The rows deleted are the first query's, whose negated condition the analyzer cannot read.
+  const mapped = (map) =>
+    judge(
+      `var last;\nnew GlideQuery('incident').where('assigned_to', '!=', A4S.params.u).select('sys_id').forEach(function (r) { last = r.sys_id; });\n` +
+        `var kept = new GlideQuery('sys_user').where('active', true).select('sys_id')${map}.toArray(100);\n` +
+        "new GlideQuery('problem').where('sys_id', 'IN', kept).deleteMultiple();",
+      { flags: { write: true, reason: "r" }, target: { es: "es2021", scope: "global" } },
+    ).findings.some((f) => f.rule === "KB-UNREAD-CONDITION" && f.action === "block");
+  assert.equal(mapped(".map`${function (row) { return last; }}`"), true);
+  assert.equal(mapped(".map(function (row) { return last; })"), true);
+  assert.equal(mapped(""), false);
 });
 
 test("a table named in other letter case gets that table as its first suggestion, and is still checked and refused with --write", () => {
@@ -453,6 +492,13 @@ test("FIX-095: the finding names the write and what it reaches: every row, or th
       "'admin' is not one, so the condition excludes nothing: it matches every row whose assigned_to has a value. So h.mustUpdate() on line 2, run for each row, may reach every row the other conditions select.",
     ],
   );
+  // So is one on what a tag returned, called or taken without a call (FIX-108).
+  const rows = "var gr = new GlideRecord('incident');\ngr.addQuery('assigned_to', '!=', 'admin');\ngr.query();\nvar h = A4S.table`incident`;\n";
+  for (const loop of ["while (gr.next()) h.mustUpdate(gr);", "var save = h.mustUpdate;\nwhile (gr.next()) save(gr);"])
+    assert.ok(
+      said(`${rows}${loop}`).some((message) => message.includes("mustUpdate() on line")),
+      loop,
+    );
   // A stream's callback the analyzer cannot resolve is a step it cannot place (review round 1).
   assert.deepEqual(
     said(

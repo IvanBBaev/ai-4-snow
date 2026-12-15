@@ -103,6 +103,7 @@ export function recordBindingKey(receiver: AnyNode, scopes: ScopeAnalysis): numb
   let node: AnyNode = receiver;
   for (;;) {
     if (node.type === "CallExpression") node = node.callee;
+    else if (node.type === "TaggedTemplateExpression") node = node.tag;
     else if (node.type === "MemberExpression") node = node.object;
     else if (node.type === "ParenthesizedExpression" || node.type === "ChainExpression") node = node.expression;
     else break;

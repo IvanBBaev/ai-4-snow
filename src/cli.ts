@@ -170,7 +170,7 @@ import { writeFailureNext, writeUnknownNext, type RollbackHandles } from "./roll
 import { attributionTrailer, DEFAULT_MAX_RESULT_KB, newNonce, nonceTag, sanitiseReason, type Attribution } from "./protocol.js";
 import { ES_PROBE_SCRIPT, isGlobalScope, resolveTarget, type ScopeLookup, type Target } from "./analyzer/target.js";
 import { suggest } from "./analyzer/suggest.js";
-import { globalCapability, judgeProbe, recordCapabilities } from "./knowledge/capabilities.js";
+import { globalCapability, judgeProbe, recordCapabilities, voidCapability } from "./knowledge/capabilities.js";
 import { escapeHiddenInJson, looksLikeInstructions, markAnalysis, markdownBlock, markUntrusted, tripped } from "./untrusted.js";
 import type { LiveIdentity, Precondition, SchemaMiss } from "./protocol.js";
 import type { Frame } from "./story/frame.js";
@@ -784,6 +784,7 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile, attributio
   // B-025: a discover binds the instance key's stores to the instance it read; a full one rebinds them.
   const bound: { warnings?: string[] } = {};
   afterRun(ctx, bound, "identity record not written", () => checkStoreIdentity(ctx, profile, meta.info.instanceId, bound, result.refresh.mode === "full"));
+  afterRun(ctx, bound, "capability record not voided", () => voidStaleCapability(ctx, profile, { build: meta.info.build, live: meta.info }));
   return {
     ok: true,
     dir: result.dir,
@@ -991,6 +992,12 @@ function markLive(
   const currentStale = !kb || checked?.id === current.id ? stale : staleness(ctx, name, current, meta, live);
   const key = readIdentity(name, ctx.home, current)?.key ?? name;
   recordLive(root, observed, currentStale ? staleMarkdown(name, key, meta.host, meta.buildId || current.id, currentStale) : undefined, meta.host);
+}
+
+/** FIX-005: voids the `probe --capabilities` record that what a run or a discover read of the instance contradicts, with or without knowledge. Local only. */
+function voidStaleCapability(ctx: Context, profile: InstanceProfile, result: { build?: string; live?: LiveIdentity }): void {
+  const host = new URL(profile.baseUrl).host;
+  voidCapability(knowledgeDir(profile.name, ctx.home), liveRecord(host, ctx.deps.now(), result.build, result.live));
 }
 
 /**
@@ -2027,7 +2034,7 @@ async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promis
         });
         probed.capabilities!.recorded = true;
       });
-    }
+    } else afterRun(ctx, probed, "capability record not voided", () => voidStaleCapability(ctx, profile, exec));
   }
   if (!ctx.values["no-history"]) {
     historyWrite(ctx, profile, () => ({
@@ -3216,6 +3223,7 @@ const COMMANDS: readonly Command[] = [
       // The script ran (or may have): from here on, local failures are warnings, never the exit code.
       if (historyWarnings.length) output.warnings = [...(output.warnings ?? []), ...historyWarnings];
       if (!knowledge) afterRun(ctx, output, "knowledge marker not written", () => markLive(ctx, profile, kb, result, output));
+      afterRun(ctx, output, "capability record not voided", () => voidStaleCapability(ctx, profile, result));
       // B-025: a result is fingerprinted only under a key whose stores are this instance's own; a run that
       // never reached the instance (ran no) has no result, and binds nothing.
       let ownStores = false;

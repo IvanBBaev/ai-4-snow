@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { ES_PROBE_SCRIPT } from "../../build/analyzer/target.js";
+import { CAPABILITIES_FILE, readCapabilities, recordCapabilities, voidCapability } from "../../build/knowledge/capabilities.js";
 import { recordLive } from "../../build/knowledge/identity.js";
 import { knowledgeDir, writeKnowledge } from "../../build/knowledge/store.js";
 import { createRuntime, scriptsPageAnswer } from "../../eval/fake-glide/index.mjs";
@@ -183,4 +184,74 @@ test("FIX-020: a later record of the probed host voids the capability wherever l
     const checked = await runCli(["check", "-", "-i", "dev"], { env, stdin: ES2015, now: () => FIXED_NOW + 120_000 });
     assert.equal(checked.json.analysis.target.es, es, JSON.stringify(later));
   }
+});
+
+// FIX-005: live.json is written only with knowledge, so a run voids the record itself.
+const PROBED = "glide-fake-01-02-2026__patch0-fake";
+const probeGlobal = async (env, instance = "dev") => {
+  const fake = fakeFetch(scriptsBackground(scriptsPageAnswer(createRuntime({ ecmaVersion: 2021 }))));
+  const { json } = await runCli(["probe", "-i", instance, "--capabilities"], { env, fetchImpl: fake.fetchImpl });
+  assert.deepEqual([json.capabilities.globalEs, json.capabilities.build, json.capabilities.recorded], ["es2021", PROBED, true]);
+};
+/** A wrapped run's answer whose meta marker reports `identity`. */
+const answered = (identity) => scriptsBackground(scriptOutput((m) => [`${m.result}1`, `${m.meta}${JSON.stringify({ ...identity, capture: {} })}`]));
+const targetOf = async (env, now, instance = "dev") =>
+  (await runCli(["check", "-", "-i", instance], { env, stdin: ES2015, now: () => now })).json.analysis.target;
+
+for (const knowledge of [false, true]) {
+  test(`FIX-005: a run that reports another build voids the recorded capability, ${knowledge ? "with" : "without"} knowledge`, async () => {
+    const { env, script } = setup();
+    if (knowledge) writeKnowledge("dev", "dev1.service-now.com", knowledgeFixture("acme-dev"), 1, dataDir(env));
+    const file = path.join(knowledgeDir("dev", dataDir(env)), CAPABILITIES_FILE);
+    await probeGlobal(env);
+    const run = async (identity, at) => {
+      const out = await runCli(["run", script, "-i", "dev"], { env, fetchImpl: fakeFetch(answered(identity)).fetchImpl, now: () => at });
+      assert.equal(out.exit, 0, out.stderr);
+      assert.ok(!(out.json.warnings ?? []).some((warning) => /capability/.test(warning)), JSON.stringify(out.json.warnings));
+    };
+    // The probed build, and a marker that names none, leave the record.
+    await run({ build: PROBED }, FIXED_NOW + 60_000);
+    await run({}, FIXED_NOW + 120_000);
+    assert.deepEqual(await targetOf(env, FIXED_NOW + 180_000), { scope: "global", es: "es2021", source: "probe" });
+    await run({ build: "glide-next" }, FIXED_NOW + 240_000);
+    assert.equal(existsSync(file), false);
+    assert.deepEqual(await targetOf(env, FIXED_NOW + 300_000), { scope: "global", es: "es5" });
+    // Voided for good: the old build's return does not bring the result back, a new probe does.
+    await run({ build: PROBED }, FIXED_NOW + 360_000);
+    assert.equal((await targetOf(env, FIXED_NOW + 420_000)).es, "es5");
+  });
+}
+
+test("FIX-005: an inconclusive probe --capabilities on another build voids the recorded capability", async () => {
+  const { env } = setup();
+  await probeGlobal(env);
+  const { json } = await runCli(["probe", "-i", "dev", "--capabilities"], {
+    env,
+    fetchImpl: fakeFetch(scriptsBackground(scriptOutput((m) => [`${m.error}{"message":"x"}`, `${m.meta}{"build":"glide-next","capture":{}}`]))).fetchImpl,
+    now: () => FIXED_NOW + 60_000,
+  });
+  assert.deepEqual([json.capabilities.globalEs, json.capabilities.recorded], ["unknown", false], JSON.stringify(json));
+  assert.deepEqual(await targetOf(env, FIXED_NOW + 120_000), { scope: "global", es: "es5" });
+});
+
+test("FIX-005: voidCapability removes the record only on a later marker of its own host with another build or identity", () => {
+  const at = (ms) => new Date(FIXED_NOW + ms).toISOString();
+  const seen = { format: 1, at: at(60_000), host: "dev1.service-now.com", build: "glide-a", instanceName: "dev1", instanceId: "1".repeat(32) };
+  for (const [what, live, kept] of [
+    ["no marker", undefined, true],
+    ["the same build and identity", seen, true],
+    ["another host", { ...seen, host: "dev2.service-now.com", build: "glide-b" }, true],
+    ["a marker from before the probe", { ...seen, at: at(-60_000), build: "glide-b" }, true],
+    ["another build", { ...seen, build: "glide-b" }, false],
+    ["another instance_name", { ...seen, instanceName: "dev9" }, false],
+    ["another instance_id", { ...seen, instanceId: "2".repeat(32) }, false],
+  ]) {
+    const root = tempDir("ai4snow-capability-");
+    const { instanceName, instanceId } = seen;
+    recordCapabilities(root, { at: at(0), host: seen.host, build: seen.build, globalEs: "es2021", live: { instanceName, instanceId } });
+    voidCapability(root, live);
+    assert.equal(readCapabilities(root) !== undefined, kept, what);
+  }
+  // Nothing recorded: nothing to void.
+  voidCapability(path.join(tempDir("ai4snow-capability-"), "none"), seen);
 });

@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { writeKnowledge } from "../../build/knowledge/store.js";
-import { runCli, testEnv, writeInstance, dataDir } from "../support/cli.mjs";
+import { readCapabilities, recordCapabilities } from "../../build/knowledge/capabilities.js";
+import { knowledgeDir, writeKnowledge } from "../../build/knowledge/store.js";
+import { runCli, testEnv, writeInstance, dataDir, FIXED_NOW } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { keysetPage, pageRequest, plausible } from "../support/knowledge.mjs";
 import { DATASETS } from "../../build/knowledge/extract.js";
@@ -116,6 +117,21 @@ test("discover builds index.db, or keeps to the TSV files and says why (B-602)",
     } finally {
       setSqliteStatus(undefined);
     }
+  }
+});
+
+test("FIX-005: a discover that reads another build or instance_name voids the recorded capability, also the first one", async () => {
+  for (const [probed, kept] of [
+    [{ build: "glide-test", live: { instanceName: "dev1" } }, true],
+    [{ build: "glide-before", live: { instanceName: "dev1" } }, false],
+    [{ build: "glide-test", live: { instanceName: "dev9" } }, false],
+  ]) {
+    const { env } = setup();
+    const folder = knowledgeDir("dev", dataDir(env));
+    recordCapabilities(folder, { at: new Date(FIXED_NOW - 60_000).toISOString(), host: "dev1.service-now.com", globalEs: "es2021", ...probed });
+    const { exit } = await runCli(["discover", "-i", "dev"], { env, fetchImpl: pagingInstance().fetchImpl });
+    assert.equal(exit, 0);
+    assert.equal(readCapabilities(folder) !== undefined, kept, JSON.stringify(probed));
   }
 });
 

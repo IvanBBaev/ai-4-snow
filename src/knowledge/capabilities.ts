@@ -2,11 +2,13 @@
 // `probe --capabilities` proved about the global scope, kept in
 // <knowledge>/<instance>/capabilities.json next to live.json. Like live.json it is a fact about
 // the instance, not about a knowledge build, so it is never written into an immutable build and
-// does not need a discover. A change of the instance invalidates it: when a later run's meta marker
-// for its host (live.json keeps one per instance, FIX-020) reports another glide.buildtag,
-// instance_name or instance_id, the record no longer counts and the target is es5.
+// does not need a discover. A change of the instance invalidates it: when a later run or discover
+// on its host reports another glide.buildtag, instance_name or instance_id, the target is es5 again.
+// That command removes the record itself (FIX-005), since live.json is written only with knowledge; the
+// record also does not count while live.json holds such a marker of its host (one per instance,
+// FIX-020).
 
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { ES_LEVELS, ES_PROBE_RESULT, type GlobalCapability } from "../analyzer/target.js";
 import type { EsLevel } from "../analyzer/types.js";
@@ -88,6 +90,13 @@ const sameKey = (a: string, b: string): boolean => {
   }
 };
 
+/** Whether `seen`, a live marker of the record's own instance, is from after the probe and reports another build tag, instance_name or instance_id. */
+function contradicts(seen: LiveRecord, record: CapabilityRecord): boolean {
+  if (!(Date.parse(seen.at) >= Date.parse(record.at))) return false;
+  if (seen.build && seen.build.trim() !== record.build.trim()) return true;
+  return differs(seen.instanceName, record.instanceName) || differs(seen.instanceId, record.instanceId);
+}
+
 /**
  * The capability record while it still holds for the instance `host` points to: same host, and
  * no live marker of that host since the probe that reported another build tag, instance_name or
@@ -97,13 +106,24 @@ const sameKey = (a: string, b: string): boolean => {
 export function validCapability(record: CapabilityRecord | undefined, host: string, live: LiveRecord | undefined): GlobalCapability | undefined {
   if (!record || !sameKey(record.host, host)) return undefined;
   const own = liveFor(live, host);
-  const newer = own && Date.parse(own.at) >= Date.parse(record.at) ? own : undefined;
-  if (newer?.build && newer.build.trim() !== record.build.trim()) return undefined;
-  if (newer && (differs(newer.instanceName, record.instanceName) || differs(newer.instanceId, record.instanceId))) return undefined;
+  if (own && contradicts(own, record)) return undefined;
   return { globalEs: record.globalEs, build: record.build };
 }
 
 /** The instance's valid global capability, read from its knowledge root. */
 export function globalCapability(root: string, host: string): GlobalCapability | undefined {
   return validCapability(readCapabilities(root), host, readLive(root));
+}
+
+/**
+ * After a wrapped run or a discover (FIX-005): removes the capability record that `observed` contradicts,
+ * whether or not the profile has knowledge. A marker without identity (--raw, a run that never
+ * reached the instance) and a run on another host say nothing about the record and leave it. Without
+ * a lock: a probe that records in the same moment can lose its record, which only lowers the target
+ * to es5 until the next probe.
+ */
+export function voidCapability(root: string, observed: LiveRecord | undefined): void {
+  const record = observed && readCapabilities(root);
+  if (!record || !sameKey(record.host, observed.host) || !contradicts(observed, record)) return;
+  rmSync(path.join(root, CAPABILITIES_FILE), { force: true, maxRetries: 10, retryDelay: 100 });
 }

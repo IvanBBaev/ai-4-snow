@@ -798,8 +798,9 @@ instance. Warnings do not stop the run; they come back in `analysis`.
   match wins: `--es`; for `check --scope <sys_id|namespace>`, the scope's `js_level` in the
   instance's knowledge (`es_latest` → es2021, `helsinki_es5`, `traditional` or empty → es5; a
   scope the current knowledge does not list is `KB-UNKNOWN-SCOPE`, exit 64); in the global scope,
-  the result of `probe --capabilities` until a later record of its host (wherever `live.json`
-  keeps it) shows another build tag, `instance_name` or `instance_id` (FIX-020); else es5.
+  the result of `probe --capabilities` until a later run or `discover` on its host reports another
+  build tag, `instance_name` or `instance_id`, with or without knowledge (FIX-005, FIX-020); else
+  es5.
   `probe --capabilities` posts one compile test with ES2015+ syntax and no table
   (it needs the user's consent like any run, and is kept in history): a compilation error
   records `es5`, a clean run records `es2021` in `<data>/knowledge/<instance>/capabilities.json`

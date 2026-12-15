@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSource, parseSource } from "../../build/analyzer/index.js";
+import { analyzeScopes } from "../../build/analyzer/scope.js";
+import { analyzeFailClosed } from "../../build/analyzer/fallback.js";
 import { walk } from "../../build/analyzer/walk.js";
 import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
 import { WRITE_TIER_RULES, writeRule } from "../../build/analyzer/rules/write.js";
@@ -142,4 +144,63 @@ test("policy: tier X (and W) on a protected instance is refused even with --allo
 
 test("policy: CALL-SCRIPT-INCLUDE alone does not block", () => {
   assert.equal(decide(analyze("new x_acme_app.Cleanup().run();"), {}).decision, "pass");
+});
+
+// ---------------------------------------------------------------------------------------
+// Analyses that start on the first need (FIX-138)
+
+/** The script judged with scopes that fail in `broken`, a function of an analysis; how often it was entered. */
+function withFailure(script, broken) {
+  const source = createSource(script);
+  const parsed = parseSource(source);
+  assert.ok(parsed.ok, script);
+  const scopes = analyzeScopes(parsed.program);
+  let entered = 0;
+  const inBroken = () => {
+    const limit = Error.stackTraceLimit;
+    Error.stackTraceLimit = Infinity;
+    const { stack } = new Error();
+    Error.stackTraceLimit = limit;
+    return stack.includes(`at ${broken} `);
+  };
+  const failing = new Proxy(scopes, {
+    get(target, name) {
+      if (inBroken()) {
+        entered++;
+        throw new TypeError(`${broken} failed`);
+      }
+      return target[name];
+    },
+  });
+  const analysis = analyzeFailClosed(source, {}, () => ({
+    engine: "x",
+    target: { es: "es5" },
+    parsed: true,
+    findings: walk(parsed.program, [dangerousRule()], { source, scopes: failing }).findings,
+  }));
+  return { analysis, entered };
+}
+
+for (const [analysis, script] of [
+  ["globalAliases", "var g = this;\ng['ev' + x]('1');"],
+  ["traceEscapes", "function f() { return this['ev' + x]('1', Object.extendsObject(T, {})); }\nf();"],
+]) {
+  test(`a failure of ${analysis}, which starts when a rule first needs it, still blocks the script`, () => {
+    const { analysis: judged, entered } = withFailure(script, analysis);
+    assert.equal(entered, 1, "the analysis ran and failed");
+    assert.equal(judged.parsed, false);
+    assert.equal(judged.internalError.message, `TypeError: ${analysis} failed`);
+    const internal = judged.findings.find((f) => f.rule === "ANALYZER-INTERNAL");
+    assert.equal(internal.action, "block");
+    // Without the failure the rule blocks the dynamic member itself.
+    assert.ok(analyze(script).some((f) => f.rule === "EXEC-DYNAMIC-MEMBER" && f.action === "block"));
+  });
+}
+
+test("the aliases of the global object are looked for wherever the script can hold one", () => {
+  const dynamic = (script) => analyze(script).filter((f) => f.rule === "EXEC-DYNAMIC-MEMBER").length;
+  for (const object of ["this", "global", "globalThis"]) assert.equal(dynamic(`var g = ${object};\ng[k]('1');`), 1, object);
+  // A variable of the script with that name is not the global object; a word in a string or a comment is none either.
+  assert.equal(dynamic("var global = {};\nvar g = global;\nreturn g[k];"), 0);
+  assert.equal(dynamic("// this\nvar g = { a: 'this' };\nreturn g[k];"), 0);
 });

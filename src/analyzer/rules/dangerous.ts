@@ -21,8 +21,9 @@
 
 import type { AnyNode, CallExpression, MemberExpression, NewExpression } from "../../../vendor/acorn/acorn.mjs";
 import {
-  CATALOGUE,
   effectsAt,
+  globalsNamed,
+  hasMethods,
   knownClass,
   lookupGlobal,
   memberEffects,
@@ -185,6 +186,10 @@ function sourceName(node: AnyNode): string {
   return "";
 }
 
+/** False when the script has no `this` (the parser takes the word without escapes only) and no undeclared name of the global object. */
+const namesGlobalObject = (ctx: WalkContext): boolean =>
+  !ctx.source || ctx.source.text.includes("this") || ctx.scopes.unresolved.some((id) => GLOBAL_OBJECTS.has(id.name));
+
 /**
  * What the script does with its functions, to tell a function that never escapes from one that
  * may be called plainly (B-234). `this` loses its global meaning only in a function the script
@@ -200,8 +205,6 @@ interface EscapeTrace {
   /** The names that hold the global object (FIX-049). */
   readonly aliases: GlobalAliases;
 }
-
-const EMPTY_TRACE: EscapeTrace = { names: new Set(), parents: new WeakMap(), untracked: true, aliases: NO_GLOBAL_ALIASES };
 
 /** A member name the code states: `.m`, `['m']`, `[0]` (a number key is its string). */
 function statedName(node: MemberExpression): string | undefined {
@@ -407,7 +410,7 @@ const isEcmaScriptGlobal = (name: string): boolean => serverGlobal(name)?.id ===
 
 /** True when a global (dotted) name has a catalogue entry: a global, a method receiver or a class. */
 function isCatalogued(name: string): boolean {
-  return lookupGlobal(name).length > 0 || CATALOGUE.methods.some((m) => m.class === name) || knownClass(name) !== undefined;
+  return lookupGlobal(name).length > 0 || hasMethods(name) || knownClass(name) !== undefined;
 }
 
 /**
@@ -526,7 +529,12 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
   const reported = new Set<string>();
   const bulkSites: BulkSite[] = [];
   const storedReads: StoredRead[] = [];
-  let trace: EscapeTrace = EMPTY_TRACE;
+  /** Read on first need: most scripts have no `this` a rule asks about. */
+  let aliases: GlobalAliases | undefined;
+  let trace: EscapeTrace | undefined;
+  const aliasesOf = (ctx: WalkContext): GlobalAliases =>
+    (aliases ??= namesGlobalObject(ctx) ? globalAliases(ctx.program, ctx.scopes, GLOBAL_OBJECTS, (member) => memberName(member, ctx)) : NO_GLOBAL_ALIASES);
+  const traceOf = (ctx: WalkContext): EscapeTrace => (trace ??= traceEscapes(ctx.program, ctx.scopes, aliasesOf(ctx)));
 
   const report = (ctx: WalkContext | FinishContext, r: Reported): void => {
     const { line, column } = r.position;
@@ -725,7 +733,7 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
 
     // this[…], global[…], an alias of either, and the globals reached through `this.eval`, `globalThis.Packages`.
     const object = unwrap(node.object);
-    const globalObject = object.type === "ThisExpression" ? thisIsGlobal(ctx.ancestors, ctx, trace) : trace.aliases.holds(object);
+    const globalObject = object.type === "ThisExpression" ? thisIsGlobal(ctx.ancestors, ctx, traceOf(ctx)) : aliasesOf(ctx).holds(object);
     if (globalObject) {
       const objectName = sourceName(object) || "The global object";
       const globals = name === undefined ? [] : lookupGlobal(name).filter((g) => g.rule !== null && (g.name === name || g.prefix));
@@ -757,7 +765,7 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
         const root = stripGlobal(objectName).split(".")[0]!;
         if (name !== undefined) {
           const full = stripGlobal(`${objectName}.${name}`);
-          const globals = CATALOGUE.globals.filter((g) => g.name === full && g.rule !== null);
+          const globals = globalsNamed(full).filter((g) => g.rule !== null);
           if (globals.length > 0) {
             reportMatches(
               ctx,
@@ -820,10 +828,6 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
   return {
     name: "dangerous",
     enter: {
-      Program(node, ctx) {
-        const aliases = globalAliases(node, ctx.scopes, GLOBAL_OBJECTS, (member) => memberName(member, ctx));
-        trace = traceEscapes(node, ctx.scopes, aliases);
-      },
       CallExpression: visitCall,
       NewExpression(node, ctx) {
         computedCallee(node, ctx);

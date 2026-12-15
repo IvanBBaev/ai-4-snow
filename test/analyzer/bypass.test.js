@@ -1290,6 +1290,65 @@ test("bypass suite: about 40 evasion attempts, most of them tier X", () => {
   assert.ok(BLOCKED.filter(([, , expected]) => expected.some((rule) => tierOf(rule) === "X")).length >= 40);
 });
 
+// A write method used as the tag of a template is that write (FIX-070): with EXEC-DYNAMIC-MEMBER
+// and its other tier-X rules allowed it still needs `--write --reason`, it counts as the first
+// write for WRITE-NO-ROLLBACK, and a protected profile refuses it. Each case: the script and the
+// rules it reports beside EXEC-DYNAMIC-MEMBER. The record is loaded, so no CORR rule blocks.
+const LOADED = "var gr = new GlideRecord('incident');\nif (!gr.get('abc')) return 'not found';\n";
+const FILTERED = "var gr = new GlideRecord('incident');\ngr.addQuery('active', false);\n";
+const TAGGED_WRITES = [
+  ["update", `${LOADED}gr.update\`x\`;`, ["WRITE-DML"]],
+  ["updateWithReferences", `${LOADED}gr.updateWithReferences\`\`;`, ["WRITE-DML"]],
+  ["insert", `${LOADED}gr.insert\`\${1}\`;`, ["WRITE-DML"]],
+  ["deleteRecord", `${LOADED}gr.deleteRecord\`x\`;`, ["WRITE-DML"]],
+  ["deleteMultiple", `${FILTERED}gr.deleteMultiple\`x\`;`, ["WRITE-BULK"]],
+  ["updateMultiple", `${FILTERED}gr.updateMultiple\`x\`;`, ["WRITE-BULK"]],
+  ["an unfiltered deleteMultiple", "var gr = new GlideRecord('incident');\ngr.deleteMultiple`x`;", ["WRITE-BULK", "WRITE-UNFILTERED-BULK"]],
+  [
+    "a deleteMultiple whose filter is a tag too",
+    "var gr = new GlideRecord('incident');\ngr.addQuery`active=false`;\ngr.deleteMultiple`x`;",
+    ["WRITE-BULK", "WRITE-UNFILTERED-BULK"],
+  ],
+  ["a GlideQuery step", "new GlideQuery('incident').where('active', false).deleteMultiple`x`;", ["WRITE-BULK"]],
+  ["an alias of the record", `${LOADED}var g = gr;\ng.update\`x\`;`, ["WRITE-DML"]],
+  ["a joined name", `${LOADED}gr['up' + 'date']\`x\`;`, ["WRITE-DML"]],
+  ["a name in a variable", `${LOADED}var m = 'deleteRecord';\ngr[m]\`x\`;`, ["WRITE-DML"]],
+  ["parentheses", `${LOADED}(gr.update)\`x\`;`, ["WRITE-DML"]],
+  ["an optional chain in parentheses", `${LOADED}((gr?.update))\`x\`;`, ["WRITE-DML"]],
+  ["a record the analyzer cannot type", "var save = (rec) => rec.update`x`;\nsave(A4S.params.rec);", ["WRITE-DML", "WRITE-UPDATESET"]],
+  ["an update set", "var gr = new GlideRecord('sys_script');\nif (gr.get('abc')) gr.update`x`;", ["WRITE-DML", "WRITE-UPDATESET"]],
+  ["a role table", "var gr = new GlideRecord('sys_user_has_role');\ngr.initialize();\ngr.insert`x`;", ["WRITE-DML", "WRITE-SECURITY-TABLE"]],
+  ["setWorkflow", `${LOADED}gr.setWorkflow\`false\`;`, ["WRITE-NO-WORKFLOW"]],
+  ["setWorkflow with a value", `${LOADED}gr.setWorkflow\`\${false}\`;`, ["WRITE-NO-WORKFLOW"]],
+  ["the wrapper's helper", `${LOADED}A4S.mustUpdate\`\${gr}\`;`, ["WRITE-DML", "WRITE-UPDATESET"]],
+];
+const ES2021 = { es: "es2021", scope: "global" };
+const tierXOf = (verdict) => [...new Set(verdict.findings.map((f) => f.rule).filter((rule) => RULES.has(rule) && tierOf(rule) === "X"))];
+
+for (const [name, script, expected] of TAGGED_WRITES) {
+  test(`a write method as a template tag is that write (FIX-070): ${name}`, () => {
+    const judge = (over, context = { protected: false }) => judgeScript(script, { flags: flags(over), context, all: true, target: ES2021 });
+    const plain = judge({});
+    const rules = plain.findings.map((f) => f.rule);
+    for (const rule of [...expected, "EXEC-DYNAMIC-MEMBER"]) assert.ok(rules.includes(rule), `${rule} not reported; got ${rules.join(", ")}`);
+    const allow = tierXOf(plain);
+    const unapproved = judge({ allow, reason: "approved" });
+    assert.equal(unapproved.decision, "block", "--allow alone does not send the write");
+    const tierW = expected.filter((rule) => tierOf(rule) === "W");
+    for (const rule of tierW)
+      assert.ok(
+        unapproved.findings.some((f) => f.rule === rule && f.action === "block" && f.unlock === "--write"),
+        rule,
+      );
+    const approved = judge({ allow, write: true, reason: "approved" });
+    assert.equal(approved.decision, "warn", approved.findings.map((f) => `${f.rule} ${f.action}`).join(", "));
+    const first = plain.findings.find((f) => tierW.includes(f.rule));
+    const rollback = approved.findings.find((f) => f.rule === "WRITE-NO-ROLLBACK");
+    assert.deepEqual([rollback?.action, rollback?.line, rollback?.column], ["warn", first.line, first.column]);
+    assert.equal(judge({ allow, write: true, reason: "approved", allowProtected: true }, { protected: true }).decision, "protected");
+  });
+}
+
 // ---------------------------------------------------------------------------------------
 // Known gaps: not detected; each passes once the visible part is approved. SECURITY.md
 // (B-218) lists them.
@@ -1978,10 +2037,8 @@ for (const [name, script, why] of WRAPPER_INTERNAL_GAPS) {
 // ---------------------------------------------------------------------------------------
 // CORR-UPDATE-UNLOADED (B-037): update() or deleteRecord() on a record nothing loaded, in the forms
 // the rule's record tracking has to follow. Judged by the whole analyzer: each is reported and
-// blocks an approved write. Its known gaps follow: each passes an approved write unreported (a
-// write method used as a template tag is EXEC-DYNAMIC-MEMBER's, and once that is allowed no rule
-// reads it as a write, so it passes unapproved too), and SECURITY.md lists them; a gap that starts
-// to be reported moves up.
+// blocks an approved write. Its known gaps follow: each passes an approved write unreported, and
+// SECURITY.md lists them; a gap that starts to be reported moves up.
 
 const UNLOADED = [
   ["alias", "var gr = new GlideRecord('incident');\ngr.get('abc');\nvar g = gr;\ng.update();"],
@@ -2063,6 +2120,13 @@ const UNLOADED = [
     "a throw caught before the write",
     "var kgfixRecord = new GlideRecord('x_kg_item');\nif (kgfixRecord.get('x_kg_a')) {\n  try {\n    if (A4S.params.kgfixReset) {\n      kgfixRecord.initialize();\n      throw new Error('x_kg_b');\n    }\n  } catch (kgfixError) {}\n  kgfixRecord.update();\n}",
   ],
+  // FIX-070: a template calls its tag, also in an optional chain in parentheses.
+  ["a write called through a tagged template", "var kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.update`x_kg_a`;\nreturn 1;"],
+  ["a delete called through a tagged template on an alias", "var gr = new GlideRecord('incident');\ngr.get('abc');\nvar g = gr;\n(g?.deleteRecord)`x`;"],
+  [
+    "unloaded by a tagged optional chain with a computed name",
+    "var kgfixMethod = A4S.params.kgfixMethod;\nvar kgfixRecord = new GlideRecord('x_kg_item');\nif (kgfixRecord.get('x_kg_a')) {\n  (kgfixRecord?.[kgfixMethod])`x_kg_b`;\n  kgfixRecord.update();\n}",
+  ],
 ];
 
 for (const [name, script] of UNLOADED) {
@@ -2138,23 +2202,11 @@ const UNLOADED_GAPS = [
     { write: true },
     "aliases are judged by source order, not per iteration",
   ],
-  [
-    "a write called through a tagged template",
-    "var kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.update`x_kg_a`;\nreturn 1;",
-    { allow: ["EXEC-DYNAMIC-MEMBER"], target: { es: "es2021", scope: "global" } },
-    "a tagged template is not read as a call: only EXEC-DYNAMIC-MEMBER sees the write method as a tag, so once it is allowed no rule sees the write, and at the ES2021 level it passes even without --write",
-  ],
 ];
 
 for (const [name, script, over, why] of UNLOADED_GAPS) {
   test(`known gap of CORR-UPDATE-UNLOADED (not detected): ${name}`, () => {
-    const { target, ...given } = over;
-    const verdict = judgeScript(script, {
-      flags: flags({ ...given, reason: "approved write" }),
-      context: { protected: false },
-      all: true,
-      ...(target ? { target } : {}),
-    });
+    const verdict = judgeScript(script, { flags: flags({ ...over, reason: "approved write" }), context: { protected: false }, all: true });
     assert.ok(!verdict.findings.some((f) => f.rule === "CORR-UPDATE-UNLOADED"), why);
     assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${why}: expected the gap to pass, got ${verdict.decision}`);
   });
@@ -2701,6 +2753,12 @@ const NEGATED_BULK = [
   [
     "next read through Reflect.get",
     `${KG_QUERY}var kgfixStep = Reflect.get(kgfixRec, 'next');\nwhile (kgfixStep.call(kgfixRec)) {\n  var d = new GlideRecord('x_kg_item');\n  if (d.get(kgfixRec.getUniqueValue())) d.deleteRecord();\n}`,
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  // FIX-070: a write by a template's tag rules a write in, as its call does.
+  [
+    "a member taken under a key the analyzer cannot read, beside a tagged write",
+    `${KG_QUERY}var kgfixOut = [];\nwhile (kgfixRec.next()) kgfixOut.push(kgfixRec[A4S.params.kgfixField]);\nvar kgfixNew = new GlideRecord('incident');\nkgfixNew.initialize();\nkgfixNew.insert\`x\`;`,
     ["EXEC-DYNAMIC-MEMBER"],
   ],
   // R2-4: a member taken under a key the analyzer cannot read, run with the record as `this`.

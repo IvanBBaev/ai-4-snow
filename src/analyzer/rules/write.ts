@@ -1,7 +1,7 @@
 // Safety rules of tier W (reviews/07 §4.2, SAN-07) and the update-set guard of ARCH-05.
 // Pure: no I/O.
 //
-// One walk rule resolves every call and global reference against the effect catalogue
+// One walk rule resolves every call, template tag (`gr.update`x`` calls gr.update) and global reference against the effect catalogue
 // (api.ts) and reports the tier-W effects. The receiver typing of api.ts fails closed: a
 // known write method on a value the analyzer cannot type is reported, a write method on a
 // plain value (string, array or object literal) is not. Tier-X effects are left to the
@@ -15,7 +15,7 @@
 import { WRITE_NO_ROLLBACK_FIX, WRITE_NO_ROLLBACK_MESSAGE } from "../../rollback-text.js";
 import type { AnyNode, MemberExpression, ObjectPattern } from "../../../vendor/acorn/acorn.mjs";
 import { effectsAt, lookupMethod, matchesPattern, memberEffects, tableEffects, type EffectMatch } from "../api.js";
-import { staticPropertyName, valueFlow } from "../ast.js";
+import { calledMember, isCalled, staticPropertyName, valueFlow } from "../ast.js";
 import updateCaptureData from "../data/update-capture.json" with { type: "json" };
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import type { ScopeAnalysis } from "../scope.js";
@@ -115,7 +115,7 @@ export function recordBindingKey(receiver: AnyNode, scopes: ScopeAnalysis): numb
 interface Site {
   node: AnyNode;
   position: Position;
-  /** The method called, for a call; the global name otherwise. */
+  /** The method called, for a call or a template's tag; the global name otherwise. */
   name: string;
   /** The receiver expression of a member call. */
   receiver?: AnyNode;
@@ -182,9 +182,7 @@ export function writeRule(options: WriteRuleOptions = {}): WalkRule {
   // or destructured (`var { mustInsert } = A4S`) still write. Which record they get is not
   // known, so they count as that write on an unknown table (fail closed), as a call would.
   const helperRead = (node: MemberExpression, ctx: WalkContext): void => {
-    const parent = ctx.parent;
-    if ((parent?.type === "CallExpression" || parent?.type === "NewExpression") && parent.callee === node) return;
-    if (valueFlow(node, ctx.ancestors) === undefined) return;
+    if (isCalled(node, ctx.ancestors) || valueFlow(node, ctx.ancestors) === undefined) return;
     const matches = memberEffects(node, undefined, ctx).filter(isHelper);
     if (matches.length === 0) return;
     const what = sourceName(node) || `….${matches[0]!.entry.kind === "method" ? matches[0]!.entry.method : ""}`;
@@ -213,6 +211,7 @@ export function writeRule(options: WriteRuleOptions = {}): WalkRule {
     name: "write",
     enter: {
       CallExpression: visit,
+      TaggedTemplateExpression: visit,
       Identifier: visit,
       MemberExpression(node, ctx) {
         visit(node, ctx);
@@ -259,9 +258,9 @@ function writtenTables(match: EffectMatch): ReadonlyArray<string | null> {
 // at the line of that call; anything else at the start of the node.
 function siteOf(node: AnyNode, ctx: WalkContext): Site {
   const start = (n: AnyNode): Position => ({ line: n.loc!.start.line, column: n.loc!.start.column + 1 });
-  if (node.type === "CallExpression") {
-    const callee = node.callee.type === "ParenthesizedExpression" ? node.callee.expression : node.callee;
-    if (callee.type === "MemberExpression") {
+  if (node.type === "CallExpression" || node.type === "TaggedTemplateExpression") {
+    const callee = calledMember(node);
+    if (callee) {
       const name = staticPropertyName(callee) ?? (callee.computed ? ctx.values.stringOf(callee.property) : undefined) ?? "";
       return { node, position: start(callee.property), name, receiver: callee.object };
     }

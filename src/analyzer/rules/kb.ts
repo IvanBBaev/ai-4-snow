@@ -51,7 +51,7 @@
 import type { AnyNode, CallExpression, MemberExpression, NewExpression, ObjectPattern } from "../../../vendor/acorn/acorn.mjs";
 import type { ChoiceDef, FieldDef, Schema } from "../../knowledge/schema.js";
 import { effectsAt } from "../api.js";
-import { isFunction, staticPropertyName, valueFlow } from "../ast.js";
+import { isFunction, staticPropertyName, valueFlow, type CallNode } from "../ast.js";
 import { parseEncodedQuery, type FieldRole } from "../encoded-query.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import type { Binding } from "../scope.js";
@@ -714,20 +714,21 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
   };
   /**
    * The script has a write the analyzer cannot rule out, beside the writes it records (FIX-095
-   * review round 2): a call the write rule's catalogue counts as a write, or as code it cannot read
-   * (`eval` and the like); or a call that runs a value the analyzer cannot resolve with a `this` of
+   * review round 2): a call the write rule's catalogue counts as a write (a template's tag is
+   * called too, FIX-070), or as code it cannot read (`eval` and the like); or a call that runs a value the analyzer cannot resolve with a `this` of
    * its choosing, which may run a record's method taken under a key it cannot read: `.call`,
    * `.apply` or `.bind` of such a value, `Reflect.apply` of one, or an array's element callback
    * given one and a `this` (`list.forEach(f, gr)`).
    */
   let writing = false;
-  const noteCall = (node: CallExpression, ctx: WalkContext): void => {
+  const noteCall = (node: CallNode, ctx: WalkContext): void => {
     if (writing) return;
-    const callee = unwrap(node.callee);
     if (effectsAt(node, ctx).some((m) => m.entry.rule !== null && (m.entry.rule.startsWith("WRITE-") || m.entry.rule.startsWith("EXEC-")))) {
       writing = true;
       return;
     }
+    if (node.type !== "CallExpression") return;
+    const callee = unwrap(node.callee);
     if (callee.type !== "MemberExpression") return;
     const global = globalName(callee, ctx.scopes) ?? aliasedGlobalName(callee, ctx.scopes);
     const name = staticPropertyName(callee);
@@ -1508,6 +1509,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     name: "kb-reach",
     enter: {
       CallExpression: reachCall,
+      TaggedTemplateExpression: noteCall,
       MemberExpression: reachMember,
       ObjectPattern: reachPattern,
     },

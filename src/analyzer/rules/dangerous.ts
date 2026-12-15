@@ -1,8 +1,8 @@
 // Safety rules of tier X, dynamic access and script-include calls (reviews/07 §4.2, SAN-08).
 // Pure: no I/O.
 //
-// One walk rule reports the tier-X effects of the catalogue (api.ts): calls, global
-// references and record writes on sensitive tables. The tier-W effects of the same calls
+// One walk rule reports the tier-X effects of the catalogue (api.ts): calls, template tags
+// (`gr.insert`x`` calls gr.insert), global references and record writes on sensitive tables. The tier-W effects of the same calls
 // are left to the write rules (write.ts); both rules run in the same walk.
 //
 // The analyzer is an accident guard, not a security boundary (R-10). The cheap ways to
@@ -18,7 +18,7 @@
 // What stays invisible (script includes, business rules, flows) is listed by
 // test/analyzer/bypass.test.js; CALL-SCRIPT-INCLUDE names the script-include calls as info.
 
-import type { AnyNode, CallExpression, MemberExpression, NewExpression, TaggedTemplateExpression } from "../../../vendor/acorn/acorn.mjs";
+import type { AnyNode, CallExpression, MemberExpression, NewExpression } from "../../../vendor/acorn/acorn.mjs";
 import {
   CATALOGUE,
   effectsAt,
@@ -32,7 +32,7 @@ import {
   type EffectMatch,
   type TableEntry,
 } from "../api.js";
-import { childrenOf, isFunction, isVariableName, staticPropertyName, valueFlow } from "../ast.js";
+import { childrenOf, isFunction, isVariableName, staticPropertyName, valueFlow, type CallNode } from "../ast.js";
 import dangerousData from "../data/dangerous.json" with { type: "json" };
 import { parseEncodedQuery } from "../encoded-query.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
@@ -504,7 +504,7 @@ interface Reported {
 }
 
 interface BulkSite {
-  call: CallExpression;
+  call: CallNode;
   receiver: AnyNode;
   position: Position;
   what: string;
@@ -594,7 +594,7 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
   };
 
   /** `obj[key]()`, `new obj[key]()` and `obj[key]` as the tag of a template, with a key that is not a known string. */
-  const computedCallee = (node: CallExpression | NewExpression | TaggedTemplateExpression, ctx: WalkContext): void => {
+  const computedCallee = (node: CallNode | NewExpression, ctx: WalkContext): void => {
     const callee = unwrap(node.type === "TaggedTemplateExpression" ? node.tag : node.callee);
     if (callee.type !== "MemberExpression" || !callee.computed || memberName(callee, ctx) !== undefined) return;
     if (!isDynamicReceiver(callee.object, ctx)) return;
@@ -635,8 +635,10 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
     );
   };
 
-  const visitCall = (node: CallExpression, ctx: WalkContext): void => {
-    const callee = unwrap(node.callee);
+  /** A call, or a template whose tag is a method: `gr.insert`x`` calls gr.insert (FIX-070). */
+  const visitCall = (node: CallNode, ctx: WalkContext): void => {
+    const call = node.type === "CallExpression" ? node : undefined;
+    const callee = unwrap(node.type === "CallExpression" ? node.callee : node.tag);
     const member = callee.type === "MemberExpression" ? callee : undefined;
     const position = member ? positionOf(member.property) : positionOf(node);
     const name = member ? (memberName(member, ctx) ?? "") : "";
@@ -660,7 +662,7 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
           binding: recordBindingKey(member.object, ctx.scopes),
         });
       } else if (entry.rule === "SIDE-EVENT") {
-        const arg = node.arguments[0];
+        const arg = node.type === "CallExpression" ? node.arguments[0] : node.quasi;
         const event = arg && arg.type !== "SpreadElement" ? ctx.values.stringOf(arg) : undefined;
         if (event !== undefined && NOTIFICATION_EVENT.test(event)) {
           report(ctx, {
@@ -679,7 +681,8 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
       const object = unwrap(member.object);
       if (kind && object.type === "Identifier") {
         const binding = ctx.scopes.resolve(object);
-        const state = binding && filterCallState(kind, node, ctx);
+        // A tag's filter is not read: a bulk write after it stays unfiltered (fail closed).
+        const state = binding && call && filterCallState(kind, call, ctx);
         if (binding && state) ctx.addFact(binding, FILTER_FACT, { start: node.start, state } satisfies FilterFact);
       }
       if (FUNCTION_METHODS.has(name) && object.type === "Identifier") {
@@ -692,8 +695,9 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
     }
 
     computedCallee(node, ctx);
-    functionMethod(node, ctx);
-    scriptInclude(node, ctx);
+    if (!call) return;
+    functionMethod(call, ctx);
+    scriptInclude(call, ctx);
   };
 
   const visitGlobalReference = (node: AnyNode, ctx: WalkContext): void => {
@@ -802,7 +806,7 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
         computedCallee(node, ctx);
         scriptInclude(node, ctx);
       },
-      TaggedTemplateExpression: computedCallee,
+      TaggedTemplateExpression: visitCall,
       Identifier: visitGlobalReference,
       MemberExpression: visitMember,
       WithStatement(node, ctx) {

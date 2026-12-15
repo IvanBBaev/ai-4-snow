@@ -77,6 +77,19 @@ test("--write --reason sends with rollback recording on; --no-rollback is refuse
   assert.ok(unflagged.json.analysis.findings.some((f) => f.rule === "WRITE-NO-ROLLBACK" && f.action === "warn"));
 });
 
+test("a write method as a template's tag needs --write --reason: --allow EXEC-DYNAMIC-MEMBER alone never sends it (FIX-070)", async () => {
+  const TAGGED = WRITE.replace("gr.update();", "gr.update`x`;");
+  const allow = ["--force", "--allow", "EXEC-DYNAMIC-MEMBER", "--reason", "user asked"];
+  const unapproved = await run(TAGGED, allow);
+  assert.deepEqual([unapproved.exit, unapproved.json.failure, unapproved.json.ran], [3, "blocked", "no"]);
+  assert.deepEqual(unapproved.instance.calls, []);
+  const dml = unapproved.json.analysis.findings.find((f) => f.rule === "WRITE-DML");
+  assert.deepEqual([dml?.action, dml?.unlock, dml?.line], ["block", "--write", 4]);
+  const approved = await run(TAGGED, [...allow, "--write"]);
+  assert.equal(approved.exit, 0);
+  assert.equal(approved.instance.calls[2].body.get("record_for_rollback"), "on");
+});
+
 test("fixable findings block with a fix instruction; --force sends them, never a syntax error", async () => {
   const es = await run(ES2015);
   assert.equal(es.exit, 3);

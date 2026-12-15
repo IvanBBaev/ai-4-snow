@@ -13,7 +13,7 @@
 // and object literals) have no effects.
 
 import type { AnyNode, CallExpression, NewExpression } from "../../vendor/acorn/acorn.mjs";
-import { childrenOf, isVariableName, staticPropertyName } from "./ast.js";
+import { calledMember, childrenOf, isVariableName, staticPropertyName, type CallNode } from "./ast.js";
 import type { ScopeAnalysis } from "./scope.js";
 import type { EsLevel } from "./types.js";
 import { aliasedGlobalName, globalName, type Values } from "./values.js";
@@ -267,12 +267,13 @@ interface Receiver {
 
 /**
  * The catalogue entries a node triggers. Method entries match on a call
- * (`gr.deleteRecord()`, `gr['update']()`); global entries match on the exact reference
+ * (`gr.deleteRecord()`, `gr['update']()`) and on a template with the method as its tag, which
+ * calls it (`gr.update`x``, FIX-070), in parentheses and an optional chain too; global entries match on the exact reference
  * (`eval`, `sn_ws.RESTMessageV2`, the `Packages` of `Packages.java.io.File`). Calls with a
  * non-literal member name are not resolved here (EXEC-DYNAMIC-MEMBER).
  */
 export function effectsAt(node: AnyNode, ctx: EffectContext): EffectMatch[] {
-  if (node.type === "CallExpression") return methodEffects(node, ctx);
+  if (node.type === "CallExpression" || node.type === "TaggedTemplateExpression") return methodEffects(node, ctx);
   if (node.type === "Identifier" && !isVariableName(ctx.parent, ctx.key ?? "")) return [];
   if (node.type === "Identifier" || (node.type === "MemberExpression" && !node.computed)) {
     // A local alias of a global is matched where it is called (`var G = GlideMultipleUpdate;
@@ -339,9 +340,12 @@ function receiversOf(object: AnyNode, ctx: EffectContext): Receiver[] {
  */
 const A4S_WRITE_HELPERS: Readonly<Record<string, string>> = { mustInsert: "insert", mustUpdate: "update" };
 
-function methodEffects(node: CallExpression, ctx: EffectContext): EffectMatch[] {
-  const callee = node.callee.type === "ParenthesizedExpression" ? node.callee.expression : node.callee;
-  if (callee.type !== "MemberExpression") return [];
+function methodEffects(node: CallNode, ctx: EffectContext): EffectMatch[] {
+  const callee = calledMember(node);
+  if (!callee) return [];
+  // A tag's first argument is the list of the template's strings: no record and no boolean, so a
+  // helper writes in an unknown table and every argument condition holds (fail closed).
+  if (node.type === "TaggedTemplateExpression") return memberEffects(callee, undefined, ctx);
   const helper = staticPropertyName(callee);
   if (
     helper !== undefined &&
@@ -357,8 +361,8 @@ function methodEffects(node: CallExpression, ctx: EffectContext): EffectMatch[] 
 
 /**
  * The method entries a member would trigger when called: `gr.deleteRecord` in
- * `gr.deleteRecord()`, or the same member read without a call (`var f = gr.deleteRecord`),
- * where `call` is undefined and every argument condition holds (fail closed).
+ * `gr.deleteRecord()`, or the same member as a template's tag or read without a call
+ * (`var f = gr.deleteRecord`), where `call` is undefined and every argument condition holds (fail closed).
  */
 export function memberEffects(
   callee: Extract<AnyNode, { type: "MemberExpression" }>,

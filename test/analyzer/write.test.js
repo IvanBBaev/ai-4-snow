@@ -90,6 +90,29 @@ test("findings name the receiver, the effect and the table, at the method's posi
   assert.match(bare.message, /^deleteRecord\(\) is called on a value whose type the analyzer cannot determine/);
 });
 
+test("a write method as a template's tag is reported as its call: the position, the message and the binding (FIX-070)", () => {
+  const prefix = "var gr = new GlideRecord('incident');\ngr.addQuery('active', false);\n";
+  for (const [method, rule] of [
+    ["update", "WRITE-DML"],
+    ["deleteMultiple", "WRITE-BULK"],
+  ]) {
+    const [call] = analyze(`${prefix}gr.${method}();`);
+    assert.equal(call.rule, rule);
+    const { snippet, ...expected } = call;
+    assert.ok(snippet.endsWith("();"));
+    for (const [tagged, column] of [
+      [`gr.${method}\`x\`;`, 4],
+      [`(gr?.${method})\`x\${1}\`;`, 6],
+    ]) {
+      const found = analyze(prefix + tagged);
+      assert.deepEqual({ ...found[0], snippet: undefined }, { ...expected, column, snippet: undefined }, tagged);
+      assert.deepEqual(rulesOf(found), [rule, "WRITE-NO-ROLLBACK"]);
+      assert.deepEqual([found[1].line, found[1].column], [3, column]);
+      assert.deepEqual(rulesOf(analyze(prefix + tagged, { rollback: true })), [rule]);
+    }
+  }
+});
+
 test("record writes carry the binding of their record, shared with other rules of the analysis", () => {
   const findings = analyze(
     "var a = new GlideRecord('incident'); a.addQuery('active', false); a.deleteMultiple();\n" +

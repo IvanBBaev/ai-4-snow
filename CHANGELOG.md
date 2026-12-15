@@ -629,6 +629,14 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Security
 
+- A write method used as the tag of a template literal (`` gr.update`x` ``, `` gr.deleteMultiple`x` ``)
+  is judged as its call, also on an alias, under a joined name and in an optional chain in
+  parentheses: it gets the write's own findings (`WRITE-DML`, `WRITE-BULK`, `WRITE-UPDATESET`,
+  `WRITE-SECURITY-TABLE`, `WRITE-UNFILTERED-BULK`, the `SIDE-*` rules, `CORR-UPDATE-UNLOADED`)
+  beside `EXEC-DYNAMIC-MEMBER`, and counts for `WRITE-NO-ROLLBACK`. Before, `--allow
+  EXEC-DYNAMIC-MEMBER` alone sent it, with no `--write`, no reason and no rollback warning. A
+  method called through an optional chain in parentheses (`(gr?.update)()`) gets them too
+  (FIX-070).
 - A result value written before B-252 could stay on disk in a part of a history line that the
   scrub kept as it was: a finished line glued onto a `started` or `blocked` line in a file the
   scrub had already marked, an entry glued where a value starts, a line past the 1,024-piece cap

@@ -159,6 +159,34 @@ export function staticPropertyName(node: NodeOf<"MemberExpression">): string | u
   return undefined;
 }
 
+/** A node that calls a function: a call, or a template with its tag (`gr.update`x`` calls gr.update). */
+export type CallNode = NodeOf<"CallExpression" | "TaggedTemplateExpression">;
+
+/** `node` without the parentheses and the optional chain around it: the `gr.update` of `(gr?.update)()`. */
+function bare(node: AnyNode): AnyNode {
+  let n = node;
+  while (n.type === "ChainExpression" || n.type === "ParenthesizedExpression") n = n.expression;
+  return n;
+}
+
+/** The member a call calls or a template uses as its tag, in parentheses and an optional chain too. */
+export function calledMember(node: CallNode): NodeOf<"MemberExpression"> | undefined {
+  const called = bare(node.type === "CallExpression" ? node.callee : node.tag);
+  return called.type === "MemberExpression" ? called : undefined;
+}
+
+/**
+ * True when `node`, given its ancestors (innermost last), is the member {@link calledMember} finds
+ * for a call or a template's tag.
+ */
+export function isCalled(node: AnyNode, ancestors: readonly AnyNode[]): boolean {
+  let child = node;
+  let i = ancestors.length - 1;
+  for (; i >= 0 && bare(ancestors[i]!) !== ancestors[i]; i--) child = ancestors[i]!;
+  const p = ancestors[i];
+  return (p?.type === "CallExpression" && p.callee === child) || (p?.type === "TaggedTemplateExpression" && p.tag === child);
+}
+
 /** Function methods that call (or bind) the function they are read from. */
 const CALL_METHODS: ReadonlySet<string> = new Set(["call", "apply", "bind"]);
 

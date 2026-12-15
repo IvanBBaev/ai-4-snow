@@ -31,7 +31,7 @@ import type {
   ReturnStatement,
 } from "../../../vendor/acorn/acorn.mjs";
 import { scopeNamespace, serverGlobal } from "../api.js";
-import { childrenOf, isFunction, isLoop, isVariableName, staticPropertyName } from "../ast.js";
+import { calledMember, childrenOf, isFunction, isLoop, isVariableName, staticPropertyName, type CallNode } from "../ast.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import type { Binding, Definition, Scope, ScopeAnalysis } from "../scope.js";
 import type { Position } from "../types.js";
@@ -1501,7 +1501,8 @@ interface RecordCall {
 
 /** A write the walk saw. */
 interface UnloadedWrite {
-  call: CallExpression;
+  /** The call, or the template whose tag is the method (`gr.update`x``). */
+  call: CallNode;
   /** `update`, `updateWithReferences`, `deleteRecord` or `A4S.mustUpdate`. */
   method: string;
   record: AnyNode;
@@ -1600,17 +1601,18 @@ function globalThrough(expr: AnyNode, scopes: ScopeAnalysis): string | undefined
 }
 
 /**
- * The record call of `call`: `rec.m(…)`, `rec.m.call(r, …)` and `.apply(r, …)` on a record (they run
+ * The record call of `call`: `rec.m(…)`, `` rec.m`…` `` (a tag is called), `rec.m.call(r, …)` and `.apply(r, …)` on a record (they run
  * on `r`), and the wrapper's `A4S.mustInsert(r)` and `A4S.mustUpdate(r)`, through aliases of A4S
  * too; a `mustUpdate(r)` on a value the analyzer cannot type counts as A4S's, as for the write
  * rules (fail closed). Receivers and records are read through `(0, gr)`. Undefined for any other call.
  */
-function recordCall(call: CallExpression, scopes: ScopeAnalysis, values: Values): RecordCall | undefined {
-  const callee = unwrap(call.callee);
-  if (callee.type !== "MemberExpression") return undefined;
+function recordCall(call: CallNode, scopes: ScopeAnalysis, values: Values): RecordCall | undefined {
+  const callee = calledMember(call);
+  if (!callee) return undefined;
   const name = methodName(callee, values);
   if (name === undefined) return undefined;
-  const first = call.arguments[0];
+  // A tag's first argument is the list of the template's strings, never a record.
+  const first = call.type === "CallExpression" ? call.arguments[0] : undefined;
   const arg = first && first.type !== "SpreadElement" ? valueNode(first) : undefined;
   const untyped = name === "mustUpdate" && values.valueOf(callee.object).some((v) => v.kind === "Unknown");
   const through = globalThrough(callee.object, scopes);
@@ -1900,16 +1902,18 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
     }
   };
 
+  const noteWrite = (node: CallNode, ctx: WalkContext): void => {
+    const call = recordCall(node, ctx.scopes, ctx.values);
+    if (!call || !UNLOADED_WRITES.has(call.method) || !isRecord(call.record, ctx)) return;
+    const binding = call.record.type === "Identifier" ? ctx.binding(call.record) : undefined;
+    if (call.record.type === "Identifier" && !binding) return;
+    writes.push({ call: node, method: call.helper ?? call.method, record: call.record, binding, at: call.at, ancestors: ctx.ancestors, fn: ctx.fn.node });
+  };
+
   const rule: WalkRule = {
     name: "update-unloaded",
     enter: {
-      CallExpression(node, ctx) {
-        const call = recordCall(node, ctx.scopes, ctx.values);
-        if (!call || !UNLOADED_WRITES.has(call.method) || !isRecord(call.record, ctx)) return;
-        const binding = call.record.type === "Identifier" ? ctx.binding(call.record) : undefined;
-        if (call.record.type === "Identifier" && !binding) return;
-        writes.push({ call: node, method: call.helper ?? call.method, record: call.record, binding, at: call.at, ancestors: ctx.ancestors, fn: ctx.fn.node });
-      },
+      CallExpression: noteWrite,
       Identifier(node, ctx) {
         const parent = ctx.parent;
         const key = ctx.key;
@@ -1923,9 +1927,11 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
       FunctionDeclaration: noteFunction,
       FunctionExpression: noteFunction,
       ArrowFunctionExpression: noteFunction,
-      // `gr[m]`…`` calls the member, as `gr[m]()` does.
-      TaggedTemplateExpression(node) {
-        if (node.tag.type === "MemberExpression") tagged.add(node.tag);
+      // `gr[m]`…`` calls the member, as `gr[m]()` does, and `gr.update`…`` writes as `gr.update()` does (FIX-070).
+      TaggedTemplateExpression(node, ctx) {
+        const tag = calledMember(node);
+        if (tag) tagged.add(tag);
+        noteWrite(node, ctx);
       },
     },
   };

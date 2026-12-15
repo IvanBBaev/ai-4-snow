@@ -47,6 +47,7 @@ export const EFFECT_RULES: readonly string[] = [
   "EXEC-JAVA",
   "EXEC-ASYNC-JOB",
   "EXEC-REMOTE-MID",
+  "EXEC-ATF",
   "SEC-DECRYPT",
   "SEC-IMPERSONATE",
   "SEC-SESSION-MUTATION",
@@ -423,6 +424,84 @@ export function tableEffects(table: string, options: TableMapOptions = {}): Tabl
   return out;
 }
 
+/**
+ * A scoped namespace whose members are judged by their names (B-026): a member whose name holds
+ * one of `words`, in any letter case, or whose name the analyzer cannot read, has `rule`'s effect;
+ * on an object of a class of the namespace, a member a method row of the class names is that row's
+ * (`setScheduleSysId` is a read). rules/namespaces.ts judges a parsed script, the text scan any
+ * name of the namespace.
+ */
+export interface NamespaceEntry {
+  readonly kind: "namespace";
+  /** `namespace:<prefix>`. */
+  readonly id: string;
+  /** The namespace's name (`sn_atf`). */
+  readonly prefix: string;
+  readonly rule: string;
+  /** Lower case. */
+  readonly words: readonly string[];
+  readonly effect: string;
+  readonly verified: boolean;
+}
+
+/** The catalogue's namespaces (glide-api.json `namespaces`). */
+export const NAMESPACES: readonly NamespaceEntry[] = Object.freeze(
+  (glideApiData as { namespaces: Array<{ prefix: string; rule: string; words: string[]; effect: string; verified: boolean }> }).namespaces.map(
+    (n): NamespaceEntry =>
+      Object.freeze({
+        kind: "namespace",
+        id: `namespace:${n.prefix}`,
+        prefix: n.prefix,
+        rule: n.rule,
+        words: Object.freeze(n.words.map((word) => word.toLowerCase())),
+        effect: n.effect,
+        verified: n.verified,
+      }),
+  ),
+);
+
+/** The namespace entry named `name` (`sn_atf`, `global.sn_atf`). */
+export function namespaceEntry(name: string): NamespaceEntry | undefined {
+  const bare = stripGlobal(name);
+  return NAMESPACES.find((entry) => entry.prefix === bare);
+}
+
+/** True when a member's name holds one of the entry's words, in any letter case. */
+export function namespaceWordIn(entry: NamespaceEntry, name: string): boolean {
+  const lower = name.toLowerCase();
+  return entry.words.some((word) => lower.includes(word));
+}
+
+/** What may follow a word at the end of a name's token: `rerun`, `requeued`, `rescheduling`, `autoexecute`. */
+const WORD_ENDINGS: ReadonlySet<string> = new Set([
+  ...["", "s", "e", "es", "d", "ed", "er", "ers", "or", "ors", "ing", "ings", "ning", "ner", "ners"],
+  ...["ute", "utes", "uted", "uting", "ution", "utor", "utors"],
+]);
+
+/** A name's tokens, in lower case: `_`, `$` and digits part them, and so does a capital letter after a small one (`runAll`, `ATFRunner`). */
+export function nameTokens(name: string): string[] {
+  return name
+    .split(/[^A-Za-z]+/)
+    .flatMap((part) => part.split(/(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/))
+    .filter((token) => token !== "")
+    .map((token) => token.toLowerCase());
+}
+
+/**
+ * True when one of the entry's words begins a token of the name, or ends one, an ending such as
+ * `-s`, `-ed`, `-er` or `-ing` allowed (`start_time`, `runAll`, `rerun`, `requeued`), not inside one
+ * (`truncated`). For a value the analyzer cannot type, whose members may be anything (B-026).
+ */
+export function namespaceTokenWordIn(entry: NamespaceEntry, name: string): boolean {
+  return nameTokens(name).some((token) =>
+    entry.words.some((word) => {
+      if (token.startsWith(word)) return true;
+      for (let at = token.indexOf(word, 1); at > 0; at = token.indexOf(word, at + 1)) if (WORD_ENDINGS.has(token.slice(at + word.length))) return true;
+      return false;
+    }),
+  );
+}
+
 // ---------------------------------------------------------------------------------------
 // Resolving a node to its catalogue entries
 
@@ -796,6 +875,36 @@ function scriptWordsOf(program: AnyNode, values: Values): ReadonlySet<string> {
     else if (node.type === "Literal" && typeof node.value === "string") add(node.value);
     else if (node.type === "TemplateElement") add(node.value.cooked ?? node.value.raw);
     if (!operand && (isConcat(node) || node.type === "TemplateLiteral")) for (const run of knownRuns(node, values)) add(run);
+    const inChain = isConcat(node) || (operand && node.type === "ParenthesizedExpression");
+    for (const child of childrenOf(node)) stack.push([child.node, inChain]);
+  }
+  return found;
+}
+
+/** The names each script spells as code, computed once, on first need (B-026). */
+const scriptNames = new WeakMap<AnyNode, ReadonlySet<string>>();
+
+/**
+ * True when the script names `name` as code: as an identifier (a variable, a member or a key), as
+ * a whole string (`global['sn_atf']`, `Reflect.get(global, 'sn_atf')`), or as a whole run of what a
+ * `+` or a template spells where the analyzer reads its parts (`'sn_' + 'atf'`). A word inside a
+ * longer string (`'sn_atf.runner.enabled'`) does not count, unlike {@link namesClass}'s (B-026).
+ */
+export function namesAsCode(ctx: EffectContext, name: string): boolean {
+  let names = scriptNames.get(ctx.program);
+  if (!names) scriptNames.set(ctx.program, (names = scriptNamesOf(ctx.program, ctx.values)));
+  return names.has(name);
+}
+
+function scriptNamesOf(program: AnyNode, values: Values): ReadonlySet<string> {
+  const found = new Set<string>();
+  // Each node with whether it is an operand of a `+` (then its chain is read from the outermost one).
+  const stack: Array<[AnyNode, boolean]> = [[program, false]];
+  while (stack.length > 0) {
+    const [node, operand] = stack.pop()!;
+    if (node.type === "Identifier") found.add(node.name);
+    else if (node.type === "Literal" && typeof node.value === "string" && !operand) found.add(node.value);
+    if (!operand && (isConcat(node) || node.type === "TemplateLiteral")) for (const run of knownRuns(node, values)) found.add(run);
     const inChain = isConcat(node) || (operand && node.type === "ParenthesizedExpression");
     for (const child of childrenOf(node)) stack.push([child.node, inChain]);
   }

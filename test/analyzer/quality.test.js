@@ -687,6 +687,23 @@ test("a chain of variables is resolved in linear time, from either end (FIX-087)
   }
 });
 
+test("an object of sn_atf held through 8 levels of variables, each written several times, is judged in linear time (B-026)", () => {
+  // The object is made under a name the value model does not type, and 20 calls run a function the
+  // analyzer cannot resolve with it as `this`. Following every write of every level cost writes^8 per
+  // call (review round 3); the variables that hold such an object are now collected once per script.
+  const script = (writes) =>
+    [
+      "var kgfixA0 = new sn_atf['TestHelper']();",
+      ...Array.from({ length: 8 }, (_, level) =>
+        Array.from({ length: writes }, (_, i) => `${i === 0 ? "var " : ""}kgfixA${level + 1} = kgfixA${level};`).join("\n"),
+      ),
+      "var kgfixF = new x_acme_app.Util().pick();",
+      ...Array.from({ length: 20 }, () => "kgfixF.call(kgfixA8);"),
+    ].join("\n");
+  const analysis = assertLinear(analyzeScript, script, [3, 6], LINEAR, "writes of each level");
+  assert.equal(analysis.findings.filter((f) => f.rule === "EXEC-ATF").length, 20);
+});
+
 test("an alias chain too long to follow still blocks a change of the print path", () => {
   const chain = Array.from({ length: 3000 }, (_, i) => `var a${i + 1} = a${i};`).join("\n");
   const verdict = judge(`var a0 = JSON;\n${chain}\nObject.defineProperty(a3000, 'stringify', { value: function () { return ''; } });\nreturn 1;`);

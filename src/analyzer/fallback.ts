@@ -69,10 +69,14 @@
 // It also reports PERF-HUGE-TABLE (FIX-006) when a string literal is a huge table's name, unless
 // each query on that table has a `sys_created_on` window the scan can tie to it (FIX-125,
 // scan-windows.ts). And it reports CORR-UPDATE-UNLOADED (FIX-088) for a write on a
-// variable whose record no call in the text loads (scan-loads.ts).
+// variable whose record no call in the text loads (scan-loads.ts). And a catalogued namespace
+// (`sn_atf`) named anywhere in code, or spelled whole by a string, a template or literals joined by
+// `+`, has the namespace's rule (EXEC-ATF, B-026): the scan cannot tell which of its members a
+// script reaches.
 
 import {
   CATALOGUE,
+  NAMESPACES,
   closedClass,
   knownClass,
   lookupBareMethod,
@@ -3939,6 +3943,20 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     }
     if (out.length > 0 || skip(from) < close) out.push([from, close]);
     return out;
+  }
+
+  // A catalogued namespace (`sn_atf`, B-026) named in code, in a string or template that spells it
+  // whole, or by literals joined with `+`: the scan cannot tell which of its members the script
+  // reaches, so each such name has the namespace's effect (fail closed).
+  for (const entry of NAMESPACES) {
+    const effect = `names the namespace ${entry.prefix}, and the scan cannot tell which of its members the script reaches; any of them ${entry.effect}`;
+    for (const match of m.matchAll(WORD)) if (decodeEscapes(match[0]) === entry.prefix) hit(match.index, entry.rule, entry.prefix, effect);
+    const spelled = [
+      ...strings,
+      ...joinedLiterals(),
+      ...templates.filter((t) => t.holes.length === 0 && t.quasis.length === 1).map((t) => ({ start: t.start, value: t.quasis[0]! })),
+    ];
+    for (const s of spelled) if (s.value === entry.prefix) hit(s.start, entry.rule, `'${entry.prefix}'`, effect);
   }
 
   /**

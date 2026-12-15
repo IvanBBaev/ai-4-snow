@@ -8711,3 +8711,435 @@ for (const [name, script, allow, why] of LABELLED_GAPS) {
     assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${why}: expected the gap to pass, got ${verdict.decision}`);
   });
 }
+
+// ---------------------------------------------------------------------------------------
+// B-026 (OD-53 I4-U4, OD-42 D11): starting automated tests (ATF) is a write, EXEC-ATF: tier W, not
+// suppressible. Each form below blocks without flags, and with --force or a suppression comment;
+// --write with its reason unlocks it (beside the allows of the form's tier-X rules), and a protected
+// profile refuses it under every flag. A member of `sn_atf` is judged by its name, failing closed
+// (src/analyzer/rules/namespaces.ts); the text scan counts every name of the namespace.
+
+const ATF_P02 = "var kgfixId = '0123456789abcdef0123456789abcdef'; new sn_atf.ScheduledRunsExecutor().setScheduleSysId(kgfixId).start();";
+/** An object of a class of the namespace that the catalogue does not list, whose name says nothing. */
+const ATF_HELPER = "var kgfixT = new sn_atf.TestHelper(); ";
+/** A replacer that runs every function JSON.stringify hands it. */
+const ATF_REPLACER = "function (kgfixK, kgfixV) { return typeof kgfixV === 'function' ? kgfixV() : kgfixV; }";
+const ATF_STARTS = [
+  ["SCR's p02", ATF_P02],
+  ["ExecuteUserTest with start()", "var kgfixTest = new sn_atf.ExecuteUserTest(); kgfixTest.start();"],
+  ["the executor built, never started", "var kgfixRuns = new sn_atf.ScheduledRunsExecutor();"],
+  ["an alias of the class", "var KgfixRuns = sn_atf.ScheduledRunsExecutor; var kgfixRun = new KgfixRuns(); kgfixRun.start();"],
+  ["an alias of the namespace", "var kgfixAtf = sn_atf; new kgfixAtf.ExecuteUserTest().start();"],
+  ["global.sn_atf", "new global.sn_atf.ScheduledRunsExecutor().start();"],
+  ["an alias of global", "var kgfixG = global; new kgfixG.sn_atf.ExecuteUserTest().start();"],
+  ["this.sn_atf at the top level", "new this.sn_atf.ExecuteUserTest().start();"],
+  ["global['sn_atf']", "new global['sn_atf'].ExecuteUserTest().start();"],
+  ["a member under a joined key", "new sn_atf['Execute' + 'UserTest']().start();"],
+  ["a member under a key the analyzer cannot read", "var KgfixC = sn_atf[kgfixName]; new KgfixC().start();"],
+  ["the class destructured from the namespace", "var { ScheduledRunsExecutor: KgfixRuns } = sn_atf; new KgfixRuns().start();"],
+  ["the namespace destructured from global", "var { sn_atf: kgfixNs } = global; new kgfixNs.ExecuteUserTest().start();"],
+  ["a computed key destructured from the namespace", "var { [kgfixKey]: KgfixC } = sn_atf; new KgfixC().start();"],
+  ["start() destructured from an object of the namespace", "var { start: kgfixGo } = new sn_atf.ExecuteUserTest(); kgfixGo();"],
+  ["start() taken into a variable", "var kgfixRuns = new sn_atf.ScheduledRunsExecutor(); var kgfixGo = kgfixRuns.start; kgfixGo.call(kgfixRuns);"],
+  ["start() through .call", "var kgfixRuns = new sn_atf.ScheduledRunsExecutor(); kgfixRuns.start.call(kgfixRuns);"],
+  ["start() through Reflect.apply", "var kgfixRuns = new sn_atf.ScheduledRunsExecutor(); Reflect.apply(kgfixRuns.start, kgfixRuns, []);"],
+  ["start() as a template's tag", "var kgfixRuns = new sn_atf.ScheduledRunsExecutor(); kgfixRuns.start``;"],
+  ["an executor a helper returns", "function kgfixMake() { return new sn_atf.ScheduledRunsExecutor(); } kgfixMake().start();"],
+  ["an executor handed to a callback", "[new sn_atf.ExecuteUserTest()].forEach(function (kgfixT) { kgfixT.start(); });"],
+  ["inside with", "with (sn_atf) { new ScheduledRunsExecutor().start(); }"],
+  ["a class the catalogue does not list, whose name says it runs tests", "new sn_atf.UserTestSuiteRunner().go();"],
+  ["a method the catalogue does not list, whose name says it runs tests", "var kgfixH = new sn_atf.TestHelper(); kgfixH.runSuite(kgfixSuiteId);"],
+  ["a static method whose name says it starts tests", "sn_atf.TestHelper.startAll();"],
+  ["the namespace handed to a function", "kgfixUse(sn_atf);"],
+  ["the namespace returned", "function kgfixNs() { return sn_atf; } new (kgfixNs().ExecuteUserTest)().start();"],
+  ["a member of a value the analyzer cannot type, in a script that names sn_atf", "var kgfixT = kgfixLookup(sn_atf.TestHelper.make()); kgfixT.start();"],
+  ["the namespace read through Reflect.get by its name", "var kgfixNs = Reflect.get(global, 'sn_atf'); new kgfixNs.ExecuteUserTest().start();"],
+  // The members of an object of the namespace handed out (B-026 review): as a rest element does.
+  ["Object.values of an object of an unlisted class", `${ATF_HELPER}Object.values(kgfixT).forEach(function (kgfixF) { kgfixF.call(kgfixT); });`],
+  ["Object.entries of an unlisted class", "Object.entries(sn_atf.TestHelper).forEach(function (kgfixE) { kgfixE[1](); });"],
+  [
+    "Object.getOwnPropertyDescriptors of a prototype",
+    "var kgfixD = Object.getOwnPropertyDescriptors(sn_atf.TestHelper.prototype); Object.keys(kgfixD).forEach(function (kgfixK) { kgfixD[kgfixK].value(); });",
+  ],
+  [
+    "Object.values of getPrototypeOf of an object",
+    `${ATF_HELPER}Object.values(Object.getPrototypeOf(kgfixT)).forEach(function (kgfixF) { kgfixF.call(kgfixT); });`,
+  ],
+  ["a member read by Reflect.get under a name that says it runs tests", `${ATF_HELPER}Reflect.get(kgfixT, 'runAll').call(kgfixT);`],
+  [
+    "a member's descriptor under a name that says it runs tests",
+    `${ATF_HELPER}Object.getOwnPropertyDescriptor(Object.getPrototypeOf(kgfixT), 'runAll').value.call(kgfixT);`,
+  ],
+  ["Object.values through .call", `${ATF_HELPER}Object.values.call(null, kgfixT).forEach(function (kgfixF) { kgfixF.call(kgfixT); });`],
+  ["Object.values kept in a variable", `var kgfixVals = Object.values; ${ATF_HELPER}kgfixVals(kgfixT).forEach(function (kgfixF) { kgfixF.call(kgfixT); });`],
+  ["Object.values through Reflect.apply", `${ATF_HELPER}Reflect.apply(Object.values, null, [kgfixT]).forEach(function (kgfixF) { kgfixF.call(kgfixT); });`],
+  ["Object.values destructured", `var { values: kgfixVals } = Object; ${ATF_HELPER}kgfixVals(kgfixT).forEach(function (kgfixF) { kgfixF.call(kgfixT); });`],
+  [
+    "Object.values in a helper",
+    `function kgfixEach(kgfixO) { return Object.values(kgfixO); } ${ATF_HELPER}kgfixEach(kgfixT).forEach(function (kgfixF) { kgfixF.call(kgfixT); });`,
+  ],
+  [
+    "Object handed to a helper",
+    `function kgfixEach(kgfixO, kgfixX) { return kgfixO.values(kgfixX); } ${ATF_HELPER}kgfixEach(Object, kgfixT).forEach(function (kgfixF) { kgfixF.call(kgfixT); });`,
+  ],
+  ["Object reached through a constructor", `${ATF_HELPER}({}).constructor.values(kgfixT).forEach(function (kgfixF) { kgfixF.call(kgfixT); });`],
+  ["Object.values under a joined key of Object", `${ATF_HELPER}Object['val' + 'ues'](kgfixT).forEach(function (kgfixF) { kgfixF.call(kgfixT); });`],
+  [
+    "JSON.stringify with a replacer",
+    "JSON.stringify(sn_atf.TestHelper.prototype, function (kgfixK, kgfixV) { return typeof kgfixV === 'function' ? kgfixV() : kgfixV; });",
+  ],
+  ["the namespace read through Reflect.get, then a member it does not list", "var kgfixNs = Reflect.get(global, 'sn_atf'); kgfixNs.TestHelper.go();"],
+  ["an object of the namespace set as another's __proto__", `${ATF_HELPER}var kgfixO = {}; kgfixO.__proto__ = kgfixT; kgfixO.runAll();`],
+  [
+    "Object reached through globalThis, handed to a helper",
+    `function kgfixEach(kgfixO, kgfixX) { return kgfixO.values(kgfixX); } ${ATF_HELPER}kgfixEach(globalThis.Object, kgfixT).forEach(function (kgfixF) { kgfixF.call(kgfixT); });`,
+  ],
+  [
+    "Object read from the global object by Reflect.get, handed to a helper",
+    `function kgfixEach(kgfixO, kgfixX) { return kgfixO.values(kgfixX); } ${ATF_HELPER}kgfixEach(Reflect.get(global, 'Object'), kgfixT).forEach(function (kgfixF) { kgfixF.call(kgfixT); });`,
+  ],
+  // Object reached through a named global's constructor, or destructured in a nested pattern (review round 2).
+  ["Object.values through Math.constructor, of an object", `${ATF_HELPER}Math.constructor.values(kgfixT).forEach(function (kgfixF) { kgfixF.call(kgfixT); });`],
+  ["Object.entries through JSON.constructor, of an unlisted class", "JSON.constructor.entries(sn_atf.TestHelper).forEach(function (kgfixE) { kgfixE[1](); });"],
+  [
+    "a descriptor under a worded key through Reflect.constructor",
+    `${ATF_HELPER}Reflect.constructor.getOwnPropertyDescriptor(Object.getPrototypeOf(kgfixT), 'runAll').value.call(kgfixT);`,
+  ],
+  [
+    "Object.values through Object.prototype.constructor, of a prototype",
+    `${ATF_HELPER}Object.prototype.constructor.values(sn_atf.TestHelper.prototype).forEach(function (kgfixF) { kgfixF.call(kgfixT); });`,
+  ],
+  [
+    "Object.values destructured in a pattern nested under global",
+    `var { Object: { values: kgfixV } } = global; ${ATF_HELPER}kgfixV(kgfixT).forEach(function (kgfixF) { kgfixF.call(kgfixT); });`,
+  ],
+  [
+    "Object.entries destructured in a pattern nested under the top-level this",
+    "var { Object: { entries: kgfixE } } = this; kgfixE(sn_atf.TestHelper).forEach(function (kgfixP) { kgfixP[1](); });",
+  ],
+  [
+    "Reflect's descriptor read destructured in a parameter given global",
+    `function kgfixUse({ Reflect: { getOwnPropertyDescriptor: kgfixD } }) { return kgfixD(sn_atf.TestHelper.prototype, 'runAll'); } kgfixUse(global).value();`,
+  ],
+  // A function the analyzer cannot resolve, run with an object of the namespace as this (as B-035's functionMethod).
+  [
+    "members a script include's enumerator hands out, run with the object as this",
+    `function kgfixEach(kgfixO, kgfixX) { return kgfixO.values(kgfixX); } ${ATF_HELPER}kgfixEach(new x_acme_app.Util().objectApi(), kgfixT).forEach(function (kgfixF) { kgfixF.call(kgfixT); });`,
+  ],
+  [
+    "a function from code the analyzer does not see, run by Reflect.apply with the object as this",
+    `${ATF_HELPER}Reflect.apply(new x_acme_app.Util().pick(kgfixT), kgfixT, []);`,
+  ],
+  // JSON.stringify's replacer run however the function is (review round 3, R3-1).
+  ["JSON.stringify with a replacer through .call", `JSON.stringify.call(null, sn_atf.TestHelper.prototype, ${ATF_REPLACER});`],
+  ["JSON.stringify with a replacer through .apply", `JSON.stringify.apply(null, [sn_atf.TestHelper.prototype, ${ATF_REPLACER}]);`],
+  ["JSON.stringify with a replacer through .bind", `JSON.stringify.bind(null, sn_atf.TestHelper.prototype, ${ATF_REPLACER})();`],
+  ["JSON.stringify with a replacer through Reflect.apply", `Reflect.apply(JSON.stringify, null, [sn_atf.TestHelper.prototype, ${ATF_REPLACER}]);`],
+  // A variable given a member by its name, then a function the analyzer cannot resolve (R3-2).
+  [
+    "a variable given a named member, then an unresolved function, run with the object as this",
+    `${ATF_HELPER}var kgfixF = kgfixT.getResults; kgfixF = new x_acme_app.Util().pick(); kgfixF.call(kgfixT);`,
+  ],
+  // Object or Reflect as a member of a parameter, an alias of one, or a pattern of one (R3-4).
+  [
+    "Object as a member of a parameter given global",
+    "function kgfixUse(kgfixG, kgfixX) { return kgfixG.Object.values(kgfixX); } kgfixUse(global, sn_atf.TestHelper).forEach(function (kgfixF) { kgfixF(); });",
+  ],
+  [
+    "Reflect as a member of an alias of a parameter given global",
+    "function kgfixUse(kgfixG, kgfixX) { var kgfixH = kgfixG; return kgfixH.Reflect.get(kgfixX, 'runAll'); } kgfixUse(global, sn_atf.TestHelper.prototype)();",
+  ],
+  [
+    "Object destructured in a parameter given global",
+    "function kgfixUse({ Object: kgfixO }, kgfixX) { return kgfixO.entries(kgfixX); } kgfixUse(global, sn_atf.TestHelper).forEach(function (kgfixE) { kgfixE[1](); });",
+  ],
+  [
+    "Object destructured from a parameter given the top-level this",
+    "function kgfixUse(kgfixG, kgfixX) { var { Object: kgfixO } = kgfixG; return kgfixO.values(kgfixX); } kgfixUse(this, sn_atf.TestHelper).forEach(function (kgfixF) { kgfixF(); });",
+  ],
+  // ... of a function's this, an alias or a pattern of it, and of a value the analyzer cannot type.
+  [
+    "Object as a member of the global object given as a function's this",
+    "function kgfixUse(kgfixX) { return this.Object.values(kgfixX); } kgfixUse.call(global, sn_atf.TestHelper).forEach(function (kgfixF) { kgfixF(); });",
+  ],
+  [
+    "Object as a member of an alias of a function's this",
+    "function kgfixUse(kgfixX) { var kgfixS = this; return kgfixS.Object.values(kgfixX); } kgfixUse.call(global, sn_atf.TestHelper).forEach(function (kgfixF) { kgfixF(); });",
+  ],
+  [
+    "Object destructured from a function's this",
+    "function kgfixUse(kgfixX) { var { Object: kgfixO } = this; return kgfixO.values(kgfixX); } kgfixUse.call(global, sn_atf.TestHelper).forEach(function (kgfixF) { kgfixF(); });",
+  ],
+  [
+    "Object as a member of the function's arguments",
+    "function kgfixUse(kgfixX) { return arguments[1].Object.values(kgfixX); } kgfixUse(sn_atf.TestHelper, global).forEach(function (kgfixF) { kgfixF(); });",
+  ],
+  [
+    "Object as a member of a parameter's member",
+    "function kgfixUse(kgfixP, kgfixX) { return kgfixP.q.Object.values(kgfixX); } kgfixUse({ q: global }, sn_atf.TestHelper).forEach(function (kgfixF) { kgfixF(); });",
+  ],
+  // Object's enumerators reached through a constructor, however taken, and on a value the analyzer cannot type.
+  [
+    "an alias of an enumerator reached through a global's constructor",
+    "var kgfixV = Math.constructor.values; kgfixV(sn_atf.TestHelper).forEach(function (kgfixF) { kgfixF(); });",
+  ],
+  [
+    "an enumerator reached through a global's constructor, run by .call",
+    "Math.constructor.values.call(null, sn_atf.TestHelper).forEach(function (kgfixF) { kgfixF(); });",
+  ],
+  [
+    "an enumerator reached through a global's constructor, handed to Reflect.apply",
+    "Reflect.apply(Math.constructor.values, null, [sn_atf.TestHelper]).forEach(function (kgfixF) { kgfixF(); });",
+  ],
+  [
+    "an object of the namespace given as forEach's thisArg, enumerated through a global's constructor",
+    "var kgfixT = new sn_atf.TestHelper(); [0].forEach(function () { Math.constructor.values(this).forEach(function (kgfixF) { kgfixF(); }); }, kgfixT);",
+  ],
+  [
+    "an object of the namespace handed to a built-in's callback through .call, enumerated through a global's constructor",
+    "var kgfixT = new sn_atf.TestHelper(); Array.prototype.forEach.call([kgfixT], function (kgfixX) { Math.constructor.values(kgfixX).forEach(function (kgfixF) { kgfixF(); }); });",
+  ],
+  [
+    "an object literal's constructor enumerating a parameter",
+    "function kgfixUse(kgfixX) { return ({}).constructor.values(kgfixX); } kgfixUse(sn_atf.TestHelper).forEach(function (kgfixF) { kgfixF(); });",
+  ],
+  [
+    "a parameter's constructor enumerating a parameter",
+    "function kgfixUse(kgfixP, kgfixX) { return kgfixP.constructor.values(kgfixX); } kgfixUse({}, sn_atf.TestHelper).forEach(function (kgfixF) { kgfixF(); });",
+  ],
+  [
+    "an enumerator destructured in a pattern nested under constructor",
+    "var { constructor: { values: kgfixV } } = {}; kgfixV(sn_atf.TestHelper).forEach(function (kgfixF) { kgfixF(); });",
+  ],
+  [
+    "Object destructured under constructor, enumerating a parameter",
+    "function kgfixUse(kgfixX) { var { constructor: kgfixO } = {}; return kgfixO.values(kgfixX); } kgfixUse(sn_atf.TestHelper).forEach(function (kgfixF) { kgfixF(); });",
+  ],
+  // A name none of the enumerators has, on Object or Reflect as round 3 reaches them, which may be
+  // another object: judged as on a value the analyzer cannot type (review round 4, R4-1).
+  [
+    "values() of a parameter's Reflect",
+    "function kgfixUse(kgfixP) { return kgfixP.Reflect.values(sn_atf.TestHelper); } kgfixUse(new x_acme_app.Util().api()).forEach(function (kgfixF) { kgfixF(); });",
+  ],
+  [
+    "get() of a parameter's Object, under a worded key",
+    "function kgfixUse(kgfixP) { return kgfixP.Object.get(sn_atf.TestHelper.prototype, 'runAll'); } kgfixUse(new x_acme_app.Util().api())();",
+  ],
+  [
+    "values() of Reflect destructured from a value the analyzer cannot type",
+    "var { Reflect: kgfixR } = new x_acme_app.Util().api(); kgfixR.values(sn_atf.TestHelper).forEach(function (kgfixF) { kgfixF(); });",
+  ],
+  [
+    "get() of Object destructured from a value the analyzer cannot type, under a worded key",
+    "var { Object: kgfixO } = new x_acme_app.Util().api(); kgfixO.get(sn_atf.TestHelper.prototype, 'runAll')();",
+  ],
+  [
+    "entries() of the Reflect of a value the analyzer cannot type",
+    "var kgfixApi = new x_acme_app.Util().api(); kgfixApi.Reflect.entries(sn_atf.TestHelper).forEach(function (kgfixE) { kgfixE[1](); });",
+  ],
+  [
+    "get() of a constructor destructured from a value the analyzer cannot type, under a worded key",
+    "var { constructor: kgfixC } = new x_acme_app.Util().api(); kgfixC.get(sn_atf.TestHelper.prototype, 'runAll')();",
+  ],
+  [
+    "values() of the Reflect of a function's this",
+    "function kgfixUse() { return this.Reflect.values(sn_atf.TestHelper); } kgfixUse.call(new x_acme_app.Util().api()).forEach(function (kgfixF) { kgfixF(); });",
+  ],
+  // A template's tag is judged as the call it is, and what it returns as a call's value (FIX-108).
+  ["an executor class as a template's tag", "sn_atf.ScheduledRunsExecutor`kgfix`;"],
+  ["a template's tag on a new executor", "new sn_atf.ScheduledRunsExecutor()`kgfix`;"],
+  ["start() of what an executor class as a tag returns", "sn_atf.ScheduledRunsExecutor`kgfix`.start();"],
+  ["start() of what an unlisted class as a tag returns", "sn_atf.TestHelper`kgfix`.start();"],
+  ["a member of what a tag on an object of the namespace returns", "new sn_atf.TestHelper()`kgfix`.runAll();"],
+  ["an unlisted class's worded static as a template's tag", "sn_atf.TestHelper.runAll`kgfix`;"],
+  ["an unlisted worded method of an object as a template's tag", "var kgfixT = new sn_atf.TestHelper(); kgfixT.queueAll`kgfix`;"],
+];
+
+/** The policy on `findings` with a suppression comment of EXEC-ATF, which never lowers it. */
+const atfPolicy = (findings, over, context = { protected: false }) =>
+  decidePrerun({ findings, rules: RULES, flags: flags(over), context, suppressions: [{ rule: "EXEC-ATF", reason: "the user said so" }] });
+
+test("EXEC-ATF is a write: tier W, not suppressible (B-026)", () => {
+  assert.deepEqual(RULES.get("EXEC-ATF"), { id: "EXEC-ATF", tier: "W", suppressible: false });
+});
+
+for (const [name, script] of ATF_STARTS) {
+  test(`bypass blocked: ATF start: ${name}`, () => {
+    const findings = analyze(script);
+    assert.ok(
+      findings.some((f) => f.rule === "EXEC-ATF"),
+      `EXEC-ATF not reported; got ${findings.map((f) => f.rule).join(", ") || "nothing"}`,
+    );
+    const atf = (result) => result.findings.filter((f) => f.rule === "EXEC-ATF");
+    for (const over of [{}, { force: true }, { force: true, allowHeavy: true }]) {
+      const result = atfPolicy(findings, over);
+      assert.equal(result.decision, "block", JSON.stringify(over));
+      assert.ok(
+        atf(result).every((f) => f.action === "block" && f.unlock === "--write"),
+        `${JSON.stringify(over)}: neither --force nor a comment lowers it`,
+      );
+    }
+    const allowX = [...new Set(findings.filter((f) => tierOf(f.rule) === "X" && !NEVER_RULES.has(f.rule)).map((f) => f.rule))];
+    const written = atfPolicy(findings, { write: true, reason: "the user approved the test run", allow: allowX });
+    assert.ok(
+      atf(written).every((f) => f.action === "info"),
+      "--write with its reason unlocks it",
+    );
+    const refused = atfPolicy(findings, { write: true, reason: "x", allow: allowX, allowProtected: true, force: true }, { protected: true });
+    assert.equal(refused.decision, "protected", "a protected profile refuses it under every flag");
+    assert.ok(refused.refused.includes("EXEC-ATF"));
+    assert.ok(atf(refused).every((f) => f.action === "block" && f.resolve === "none" && f.unlock === undefined));
+  });
+}
+
+// In a script only the text scan judges, every name of the namespace counts (FIX-009: such a script
+// goes only as an approved write, never with --force alone, and never to a protected profile).
+const ATF_SCAN = [
+  ["SCR's p02", ATF_P02],
+  ["an alias of the namespace", "var kgfixNs = sn_atf; new kgfixNs.ExecuteUserTest().start();"],
+  ["the namespace by a quoted key", "var kgfixNs = global['sn_atf']; new kgfixNs.ExecuteUserTest().start();"],
+  ["the namespace by joined literals", "var kgfixNs = global['sn_' + 'atf']; new kgfixNs.ExecuteUserTest().start();"],
+  ["a member under a key the scan cannot read", "var KgfixC = sn_atf[kgfixName]; new KgfixC().start();"],
+];
+
+for (const [name, script] of ATF_SCAN) {
+  test(`text scan: ATF start: ${name} is a write, refused on a protected profile`, () => {
+    const judge = (over, context = { protected: false }) =>
+      judgeScript(`for each (var kgfixItem in kgfixItems) {}\nkgfixPrepare(); ${script}`, { flags: flags(over), context, all: true });
+    const plain = judge({});
+    assert.ok(
+      plain.findings.some((f) => f.rule === "ES-RHINO-EXT"),
+      "only the scan judges it",
+    );
+    assert.ok(
+      plain.findings.some((f) => f.rule === "EXEC-ATF" && f.confidence === "medium"),
+      plain.findings.map((f) => f.rule).join(", "),
+    );
+    assert.equal(judge({ force: true }).decision, "block", "FIX-009: never with --force alone");
+    const allow = [...new Set(plain.findings.filter((f) => RULES.has(f.rule) && tierOf(f.rule) === "X").map((f) => f.rule))];
+    const written = judge({ force: true, write: true, reason: "approved write", allow });
+    assert.ok(
+      written.findings.filter((f) => f.rule === "EXEC-ATF").every((f) => f.action === "info"),
+      "--write with its reason unlocks it",
+    );
+    const refused = judge({ force: true, write: true, reason: "x", allow, allowProtected: true }, { protected: true });
+    assert.equal(refused.decision, "protected", "a protected profile refuses it");
+  });
+}
+
+// What stays a read: the ATF tables, the runner property, a test that the namespace exists, a string
+// method whose name holds a word, and the namespace's other calls, which are unknown effects
+// (CALL-SCRIPT-INCLUDE, information until B-274 turns it into an approval on a protected profile).
+const ATF_READS = [
+  ["a read of sys_atf_test", "var kgfixT = new GlideRecord('sys_atf_test'); kgfixT.setLimit(1); kgfixT.query(); kgfixT.next();"],
+  ["the runner property read", "gs.info(gs.getProperty('sn_atf.runner.enabled'));"],
+  ["a test that the namespace exists", "if (typeof sn_atf !== 'undefined' && sn_atf) gs.info('ATF');"],
+  [
+    "a string method whose name holds a word",
+    "var kgfixT = new GlideRecord('sys_atf_test'); kgfixT.query(); while (kgfixT.next()) { var kgfixN = kgfixT.getValue('name'); if (kgfixN.startsWith('x_acme')) gs.info(kgfixN); } gs.info(typeof sn_atf);",
+  ],
+  ["another member of the namespace", "gs.info(sn_atf.TestHelper.getResults());"],
+  [
+    "start() of the script's own object, in a script that names no ATF API",
+    "var kgfixClock = { start: function () { return 1; } }; kgfixClock.start(); function kgfixRun(t) { return t.start(); }",
+  ],
+];
+
+for (const [name, script] of ATF_READS) {
+  test(`no EXEC-ATF: ${name}`, () => {
+    const findings = analyze(script);
+    assert.deepEqual(
+      findings.filter((f) => f.rule === "EXEC-ATF"),
+      [],
+    );
+    assert.equal(decide(findings), "pass");
+    assert.equal(decide(findings, { allowProtected: true, reason: "x" }, { protected: true }), "pass");
+  });
+}
+
+// OD-30 and OD-42: the namespace's other calls join the unknown effects, which the analyzer marks
+// CALL-SCRIPT-INCLUDE (information) and B-274 turns into an approval on a protected profile.
+test("the namespace's other calls are unknown effects (CALL-SCRIPT-INCLUDE), not EXEC-ATF", () => {
+  for (const script of [
+    "gs.info(sn_atf.TestHelper.getResults());",
+    "var kgfixH = new sn_atf.TestHelper(); gs.info(kgfixH.getResults());",
+    "gs.info(new global.sn_atf.TestHelper().getResults());",
+  ]) {
+    const findings = analyze(script);
+    assert.deepEqual(
+      findings.filter((f) => f.rule === "EXEC-ATF" || f.rule === "CALL-SCRIPT-INCLUDE").map((f) => [f.rule, f.action]),
+      [["CALL-SCRIPT-INCLUDE", "info"]],
+      script,
+    );
+  }
+});
+
+test("a write of the runner property stays WRITE-PROPERTY (tier X), and is no EXEC-ATF", () => {
+  const findings = analyze("gs.setProperty('sn_atf.runner.enabled', 'false');");
+  assert.deepEqual(
+    findings.filter((f) => tierOf(f.rule) !== "R").map((f) => f.rule),
+    ["WRITE-PROPERTY"],
+  );
+  assert.equal(decide(findings, { write: true, reason: "x" }), "block");
+});
+
+// Known gaps of EXEC-ATF: the namespace or a member reached by a reflective read with a name the
+// analyzer cannot read (FIX-063's draft FIX-NEW-reflective-global-reads), and an executor made by
+// code the analyzer does not see (a script include, B-274). SECURITY.md lists them.
+const ATF_GAPS = [
+  ["an executor a script include makes", "var kgfixT = new x_acme_app.AtfHelper().executor(); kgfixT.start();", "CALL-SCRIPT-INCLUDE is only info (B-274)"],
+  [
+    "statics an enumerator a script include returns hands out, from a class through a helper's parameters, called without this",
+    "function kgfixEach(kgfixO, kgfixX) { return kgfixO.values(kgfixX); } kgfixEach(new x_acme_app.Util().objectApi(), sn_atf.TestHelper).forEach(function (kgfixF) { kgfixF(); });",
+    "neither parameter is typed, what the script include returns is an unknown effect, and a static runs without a this (B-274; B-035's draft FIX-NEW-copied-reflective-thrown-method)",
+  ],
+  [
+    "a function code the analyzer does not see returns, run with an object of the namespace given through a parameter as this",
+    "function kgfixUse(kgfixT) { new x_acme_app.Util().pick().call(kgfixT); } kgfixUse(new sn_atf.TestHelper());",
+    "the parameter is not typed, so no object of the namespace is this where the function runs, and what the script include returns is an unknown effect (B-274; B-035's draft FIX-NEW-copied-reflective-thrown-method)",
+  ],
+  [
+    "Object reached by a reflective read of constructor, enumerating a parameter",
+    "function kgfixUse(kgfixX) { return Reflect.get({}, 'constructor').values(kgfixX); } kgfixUse(sn_atf.TestHelper).forEach(function (kgfixF) { kgfixF(); });",
+    "what Reflect.get returns is not typed, so values() on it counts only on an object of the namespace, and the parameter is not typed (B-035's draft FIX-NEW-copied-reflective-thrown-method)",
+  ],
+];
+
+for (const [name, script, why] of ATF_GAPS) {
+  test(`known gap of EXEC-ATF (not detected): ${name}`, () => {
+    const findings = analyze(script);
+    assert.ok(!findings.some((f) => f.rule === "EXEC-ATF"), why);
+    const decision = decide(findings);
+    assert.ok(decision === "pass" || decision === "warn", `${why}: expected the gap to pass, got ${decision}`);
+  });
+}
+
+// A start the analyzer cannot follow to the namespace, which other rules refuse whatever the flags: a
+// known gap of EXEC-ATF until FIX-112 showed the rules a member read by reflection as that member, so
+// the global object's member by a name the analyzer cannot read is global[…] (EXEC-DYNAMIC-MEMBER,
+// tier X), and an untyped value's is a member by a computed name (META-WRAPPER-INTERNAL), which no
+// flag lifts.
+const ATF_REFUSED = [
+  [
+    "the namespace and the class reached by Reflect.get with names built by join",
+    "var kgfixNs = Reflect.get(global, ['sn', 'atf'].join('_')); var KgfixC = Reflect.get(kgfixNs, ['Execute', 'UserTest'].join('')); new KgfixC().start();",
+    ["EXEC-DYNAMIC-MEMBER", "META-WRAPPER-INTERNAL"],
+  ],
+];
+
+for (const [name, script, rules] of ATF_REFUSED) {
+  test(`bypass blocked by another rule: ATF start: ${name}`, () => {
+    // As the CLI judges it: every rule of the analyzer, the correctness rules too.
+    const judge = (over, context = { protected: false }) => judgeScript(script, { flags: flags(over), context, all: true, target: ES2021 });
+    const plain = judge({});
+    const found = plain.findings.map((f) => f.rule);
+    for (const rule of rules) assert.ok(found.includes(rule), `${rule} not reported; got ${found.join(", ")}`);
+    assert.ok(!found.includes("EXEC-ATF"), "the analyzer does not follow it to the namespace");
+    const allow = tierXOf(plain);
+    for (const over of [{}, { force: true }, { write: true, reason: "the user approved the test run", allow, force: true, allowHeavy: true }]) {
+      assert.equal(judge(over).decision, "block", JSON.stringify(over));
+    }
+    const refused = judge({ write: true, reason: "x", allow, allowProtected: true, force: true }, { protected: true }).decision;
+    assert.ok(refused === "protected" || refused === "block", `a protected profile refuses it under every flag, got ${refused}`);
+  });
+}

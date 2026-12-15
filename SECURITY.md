@@ -181,6 +181,54 @@ These hold today, on `main`:
   an `--allow` rule (tier X), a `DATA-SECRET-*` rule, a syntax error, `META-WRAPPER-INTERNAL` or
   `PERF-HUGE-TABLE`, and such a comment gets `META-SUPPRESS-IGNORED`. Applied ones come back in
   `analysis.suppressed`.
+- **Starting automated tests is a write, and the catalogue holds every documented method of the
+  platform's globals** (B-026; OD-53 I4-U4, OD-42 D11). Building or starting an ATF executor
+  (`sn_atf.ScheduledRunsExecutor`, `sn_atf.ExecuteUserTest` and their `start()`) is `EXEC-ATF`, a
+  write (tier W, never suppressible): it needs `--write --reason`, and a protected instance refuses
+  it whatever the flags, its dry run with `--allow-protected` included, in the forms the analyzer
+  sees ([Analyzer limits](#analyzer-limits)). A member of `sn_atf` that the catalogue does not list
+  counts as a start when its name says it may start or run tests (`start`, `run`, `exec`,
+  `schedule`, …: the `namespaces` entry of `src/analyzer/data/glide-api.json`), and so do a member
+  under a name the analyzer cannot read and the namespace taken as a value (stored, passed on,
+  destructured), and so do `Object.values`, `Object.entries`, `Object.getOwnPropertyDescriptors`
+  and `JSON.stringify` with a replacer, which hand out every member of an object of `sn_atf` (its
+  class, its prototype, an instance, `getPrototypeOf` of one), however they are run (`.call`,
+  `.apply`, `.bind`, `Reflect.apply`), also with `Object` reached through a `constructor`
+  (`Math.constructor`, `({}).constructor`, a parameter's) or as a member of a value that may be the
+  global object (a parameter, a function's `this`, a value the analyzer cannot type: `g.Object`,
+  `this.Object`), or destructured from one or under `constructor`, also in a nested pattern
+  (`var { Object: { values } } = global`), and `Reflect.get` and the descriptor reads of such a
+  member by its key; and a function the analyzer cannot resolve that runs or is bound with such an
+  object as `this` (`f.call(t)`, `f.apply(t)`, `f.bind(t)`, `Reflect.apply(f, t, …)`), as it may be
+  any of its members; all in the forms the analyzer sees. `Object`, `Reflect`, an enumerator or a
+  function that the analyzer cannot type where it runs (what a script include returns,
+  `Reflect.get(o, 'constructor')`), applied to or run with an object of `sn_atf` that reaches that
+  code only through a script function's parameters or `this`, or as a callback's `thisArg`, is not
+  counted ([Analyzer limits](#analyzer-limits)). In a script that names `sn_atf` as code (an
+  identifier, a member's or a key's name, or a whole string such as `global['sn_atf']`; not a word
+  of a longer string such as `'sn_atf.runner.enabled'`), so does such a member of a value the
+  analyzer cannot type, where a word begins or ends a token of its name (`start_time`, `rerun`; not
+  `truncated`), any of those functions applied to such a value or used other than called at once,
+  and `Object` or `Reflect` handed on as a value; the text scan of a script that does not parse
+  counts every name of `sn_atf`. The namespace's other calls are unknown effects
+  (`CALL-SCRIPT-INCLUDE`, until B-274). A write of `sn_atf.runner.enabled` stays `WRITE-PROPERTY`
+  (tier X); the CLI never sets that property (OD-42 D11). Every method that the API reference page
+  of a global of the `platform` group of `src/analyzer/data/server-globals.json` documents is a row
+  of the effect catalogue with its effect, or a read, in `src/analyzer/data/platform-methods.json`,
+  with the page as its source; so is every catalogued method of the `platform-internal` group's
+  globals, which have no page. The lists come from the public API reference, unverified on an
+  instance (a later instance check confirms them; B-219 is parked).
+  `test/analyzer/catalogue-complete.test.js` fails when such a global has no entry, a listed method
+  is neither a row of its effect nor a read that no row gives an effect, or a catalogued method of
+  one is not listed, and, outside a named allow-list (`GlideXMLUtil`, `GlideRecordSecure`), when a
+  platform global's list is empty, `documented: false`, or not as long as the test pins it. It
+  compares the listing with the catalogue, never with the pages, which it cannot read: a documented
+  method with an effect that the catalogue lacks and the listing calls a read, or a method renamed
+  in the listing with its count kept, passes it. In the analyzer itself, a method of a class the
+  catalogue lists as closed (`gs`, `GlideRecord`, `GlideSession`, `GlideUser`, …) that neither file
+  names is a read, on a protected profile too; on any other class it is looked up by its name. Nor
+  does the test cover any other global: a scoped API (`sn_ws`, `sn_fd`, `sn_atf`), a script include,
+  a Java class.
 - **A write runs only with the hash of what it sends** (B-931, OD-47). A write outside a story
   (`--write`, or a W or X write the analyzer found) is sent only with `--approve <approveHash>`, the
   hash that its dry run and `check --write` print: H("approve", `{input, selection, code}`), where
@@ -1364,10 +1412,12 @@ where the instance may run it, whatever the flags ([The never list](#the-never-l
 
 | Gap                                                                                                                                                                              | Why it passes                                                                                                                                                                                                                                                         |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A scoped or global script include that writes (`new x_acme_app.Cleanup().purgeAll()`)                                                                                            | calling a script include is only an info finding; its code is not analysed                                                                                                                                                                                            |
+| A scoped or global script include that writes or starts automated tests (`new x_acme_app.Cleanup().purgeAll()`)                                                               | calling a script include is only an info finding; its code is not analysed                                                                                                                                                                                            |
 | A script include loaded by a literal name (`gs.include('CleanupUtil')`)                                                                                                          | its code is not analysed                                                                                                                                                                                                                                              |
 | An evaluator hidden inside a script include                                                                                                                                      | the include's body is not seen                                                                                                                                                                                                                                        |
-| A method of a platform class the catalogue does not know                                                                                                                         | uncatalogued classes have no effects                                                                                                                                                                                                                                  |
+| A method of a platform class the catalogue does not know: one no API reference page documents (an undocumented or internal method of `gs`, `GlideRecord` or another global of the `platform` group), or a method of a global outside the `platform` and `platform-internal` groups | the completeness test covers the methods the pages document for those groups' globals (B-026); a method of a class the catalogue lists as closed (`gs`, `GlideRecord`, `GlideSession`, …) that it lacks has no effect, and uncatalogued classes have no effects |
+| An ATF start through a namespace or a class reached by a reflective read (`Reflect.get` and the like) with a name the analyzer cannot read, in a script that names neither `sn_atf` as code (an identifier, a member's or a key's name, a whole string) nor an executor class in a form the analyzer reads | a reflective read of the global object is not judged as `global[…]` (FIX-063's draft FIX-NEW-reflective-global-reads), and `start()` of a value the analyzer cannot type is `EXEC-ATF` only in a script that names the namespace as code or an executor class: it runs as a read, on a protected profile too |
+| `Object`, `Reflect`, an enumerator or a function that the analyzer cannot type where it runs (what a script include returns, `Reflect.get(o, 'constructor')`), applied to or run with an object of `sn_atf`, or the global object, `Object` or `Reflect`, that reaches that code only through a script function's parameters or `this`, or as a callback's `thisArg` (`forEach`, `map`, `Array.from`, a built-in run through `.call`) | neither is typed where they meet, and a script include is an unknown effect (B-274; B-035's draft FIX-NEW-copied-reflective-thrown-method): the members run with no `EXEC-ATF`, on a protected profile too. With the object typed there (an object of `sn_atf` as `this`, or handed to a function of an enumerator's name, `values`, `entries`, `get` or a descriptor read, on a receiver that the analyzer cannot type or that may be `Object` or `Reflect`: `x.values(t)`, `p.Reflect.values(t)`), or handed to an enumerator the analyzer reads (`Object.values`, `Reflect.get`, `JSON.stringify` with a replacer, …, also with `Object` or `Reflect` reached through a `constructor` or as a member of a value that may be the global object: a parameter, a function's `this`, a value the analyzer cannot type), they are `EXEC-ATF` |
 | An approved insert or update whose business rules write, delete or send elsewhere                                                                                                | business rules run on the instance                                                                                                                                                                                                                                    |
 | A table name computed at run time (e.g. from a property) in a write sent with `--allow WRITE-UNRESOLVED-TABLE` | the finding says that the analyzer cannot resolve the table (B-036); no rule can name it, so once the user allows it the table's own rules, the never list's included, do not apply |
 | Per-row writes in an unfiltered loop (`while (gr.next()) gr.deleteRecord()`) with `--write`                                                                                      | the unfiltered-bulk rule covers bulk methods only                                                                                                                                                                                                                     |

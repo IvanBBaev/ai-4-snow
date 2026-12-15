@@ -1178,7 +1178,7 @@ its length and its first item's type (`"array(500) of object"`). Any key can be 
 data (a count per user name, the candidates a script found to be admins), and the keys a script
 writes itself are in the script the `started` line keeps. The journal keeps no plain hash
 (lines are `v: 3`, B-239): `hmac` is `<keyId>:<hex>`, an HMAC-SHA256 of the result as masked for
-every output, as JSON with its keys sorted, `maskVersion` naming that masking; a `started` line's
+every output, as JSON with its keys sorted, `maskVersion` naming that masking (beside a `started` line's script, the one that masked it); a `started` line's
 `scriptHmac` is one of the script as sent, its `inputHmac` one of the run's input (the text whose
 SHA-256 is the dry run's `inputHash`), and each `--file` in its `flags.files` keeps its name, its
 length and an HMAC of its bytes; a `blocked` line's `scriptHmac` is one of its script. The key is
@@ -1239,8 +1239,9 @@ The history is a journal: it keeps
 every entry `history` reads until a person changes or purges it, with no expiry by age or size
 (OD-15); it is not tamper-evident, and not an audit log. `ai-4-snow history list -i
 <name>` and `history show <id>` print JSON, marked `untrusted` (`entries`, `entry`: anyone with
-the data folder can edit the journal, and it holds the instance's messages) and checked by the
-tripwire; they stay within the stdout budget as printed (`AI4SNOW_MAX_STDOUT`, else 16 KB; with
+the data folder can edit the journal, and it holds the instance's messages), with every text masked
+by the current rules when it is printed ([Secret redaction](#secret-redaction)), also in a line from
+before the journal was masked or under an older masking, and checked by the tripwire; they stay within the stdout budget as printed (`AI4SNOW_MAX_STDOUT`, else 16 KB; with
 `--pretty` and `--ascii` too): a longer document has its strings cut to their first characters
 plus `…(<n> bytes)`, its long arrays and objects to their first members and its deep levels to a
 note, with `truncated: true`; at worst each entry keeps its id, time, command and status. `history

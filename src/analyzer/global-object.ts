@@ -27,7 +27,8 @@ export interface GlobalAliases {
   mayReplace(binding: Binding): boolean;
 }
 
-export const NO_GLOBAL_ALIASES: GlobalAliases = { holds: () => false, mayReplace: () => true };
+/** The answer for a script without a `this` and without an undeclared name of the global object: nothing else starts an alias. */
+export const NO_GLOBAL_ALIASES: GlobalAliases = { holds: () => false, mayReplace: () => false };
 
 /** Something that holds the global object: an expression, a variable, or the global object's property of a name. */
 interface Fact {

@@ -18,7 +18,7 @@ import { neverRule } from "./rules/never.js";
 import { perfRule } from "./rules/perf.js";
 import { queryScriptRule } from "./rules/query-script.js";
 import { targetsRule, type TargetsSink } from "./rules/targets.js";
-import { knowledgeHooks } from "./rules/records.js";
+import { knowledgeHooks, recordTracker } from "./rules/records.js";
 import { trailerFindings } from "./rules/trailer.js";
 import { unresolvedTableRules } from "./rules/unresolved-table.js";
 import { writeRule } from "./rules/write.js";
@@ -51,6 +51,8 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
     const es = options.es ?? DEFAULT_ES_LEVEL;
     const hooks = options.knowledge ? knowledgeHooks(options.knowledge) : {};
     const sink: TargetsSink = {};
+    // Two rules read what the script does with its records; correctnessRule runs the tracker.
+    const tracker = recordTracker();
     // A text scan that fails leaves, beside the parse error, an ANALYZER-INTERNAL that no flag
     // lowers (B-259 review round 7).
     const scan = parsed.ok ? undefined : scanOrRefuse(source, { raw: options.raw, files: options.files });
@@ -67,8 +69,8 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
             queryScriptRule(),
             dataRule(),
             kbRule(options.knowledge, { raw: options.raw, write: options.write, sink: kb }),
-            correctnessRule({ raw: options.raw, scoped: options.scoped ?? (options.scope !== undefined && options.scope !== "global"), ...hooks }),
-            perfRule({ ...hooks, raw: options.raw }),
+            correctnessRule({ raw: options.raw, scoped: options.scoped ?? (options.scope !== undefined && options.scope !== "global"), tracker, ...hooks }),
+            perfRule({ ...hooks, raw: options.raw, tracker }),
             ...(options.frame ? [frameRule()] : []),
             targetsRule(sink),
           ],

@@ -1,11 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSource, parseSource } from "../../build/analyzer/index.js";
+import { analyzeScopes } from "../../build/analyzer/scope.js";
+import { analyzeFailClosed } from "../../build/analyzer/fallback.js";
 import { walk } from "../../build/analyzer/walk.js";
 import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
 import { WRITE_TIER_RULES, writeRule } from "../../build/analyzer/rules/write.js";
 import { DANGEROUS_RULES, dangerousRule } from "../../build/analyzer/rules/dangerous.js";
 import { DATA_RULES, dataRule } from "../../build/analyzer/rules/data.js";
+import { neverRule } from "../../build/analyzer/rules/never.js";
 
 const RULES = new Map([...WRITE_TIER_RULES, ...DANGEROUS_RULES, ...DATA_RULES].map((r) => [r.id, r]));
 
@@ -142,4 +145,70 @@ test("policy: tier X (and W) on a protected instance is refused even with --allo
 
 test("policy: CALL-SCRIPT-INCLUDE alone does not block", () => {
   assert.equal(decide(analyze("new x_acme_app.Cleanup().run();"), {}).decision, "pass");
+});
+
+// ---------------------------------------------------------------------------------------
+// Analyses that start on the first need (FIX-138)
+
+/** The script judged with scopes that fail in `broken`, a function of an analysis; how often it was entered. */
+function withFailure(script, broken, rule) {
+  const source = createSource(script);
+  const parsed = parseSource(source);
+  assert.ok(parsed.ok, script);
+  const scopes = analyzeScopes(parsed.program);
+  let entered = 0;
+  const inBroken = () => {
+    const limit = Error.stackTraceLimit;
+    Error.stackTraceLimit = Infinity;
+    const { stack } = new Error();
+    Error.stackTraceLimit = limit;
+    return stack.includes(`at ${broken} `);
+  };
+  const failing = new Proxy(scopes, {
+    get(target, name) {
+      if (inBroken()) {
+        entered++;
+        throw new TypeError(`${broken} failed`);
+      }
+      return target[name];
+    },
+  });
+  const analysis = analyzeFailClosed(source, {}, () => ({
+    engine: "x",
+    target: { es: "es5" },
+    parsed: true,
+    findings: walk(parsed.program, [rule], { source, scopes: failing }).findings,
+  }));
+  return { analysis, entered };
+}
+
+for (const [analysis, rule, finds, script] of [
+  ["globalAliases", dangerousRule, "EXEC-DYNAMIC-MEMBER", "var g = this;\ng['ev' + x]('1');"],
+  ["traceEscapes", dangerousRule, "EXEC-DYNAMIC-MEMBER", "function f() { return this['ev' + x]('1', Object.extendsObject(T, {})); }\nf();"],
+  // The namespace a script stores out of the walk's sight, asked for once the walk let a class word pass.
+  ["namespaceObjectLike", neverRule, "WRITE-UPDATESET-LIFECYCLE", "var s = SNC;\nkgfixStore([s]);\nreturn kgfixLoad()[0].UpdateSetMover;"],
+]) {
+  test(`a failure of ${analysis}, which starts when a rule first needs it, still blocks the script`, () => {
+    const { analysis: judged, entered } = withFailure(script, analysis, rule());
+    assert.equal(entered, 1, "the analysis ran and failed");
+    assert.equal(judged.parsed, false);
+    assert.equal(judged.internalError.message, `TypeError: ${analysis} failed`);
+    const internal = judged.findings.find((f) => f.rule === "ANALYZER-INTERNAL");
+    assert.equal(internal.action, "block");
+    // Without the failure the rule itself blocks the script.
+    const source = createSource(script);
+    const { program } = parseSource(source);
+    assert.deepEqual(
+      walk(program, [rule()], { source }).findings.map((f) => [f.rule, f.action]),
+      [[finds, "block"]],
+    );
+  });
+}
+
+test("the aliases of the global object are looked for wherever the script can hold one", () => {
+  const dynamic = (script) => analyze(script).filter((f) => f.rule === "EXEC-DYNAMIC-MEMBER").length;
+  for (const object of ["this", "global", "globalThis"]) assert.equal(dynamic(`var g = ${object};\ng[k]('1');`), 1, object);
+  // A variable of the script with that name is not the global object; a word in a string or a comment is none either.
+  assert.equal(dynamic("var global = {};\nvar g = global;\nreturn g[k];"), 0);
+  assert.equal(dynamic("// this\nvar g = { a: 'this' };\nreturn g[k];"), 0);
 });

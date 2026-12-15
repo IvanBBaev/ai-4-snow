@@ -331,4 +331,14 @@ builtOp.addEncodedQuery('sys_created_onINSTANCEOF' + A4S.params.since);
 builtOp.query();
 // expect: PERF-HUGE-TABLE@+1
 new GlideQuery('syslog').where('sys_created_on', 'LIKE', '2026').select('message').toArray(10);
+// A write after the call, in the loop around it, reaches the query on the loop's next turn.
+var late = new GlideRecord('incident');
+function readLate() {
+  // expect: PERF-HUGE-TABLE@+1
+  late.query();
+}
+for (var turn = 0; turn < 3; turn++) {
+  readLate();
+  late = new GlideRecord('syslog');
+}
 return [byOp0.next(), byOp1.next(), byOp2.next(), byOp3.next(), byOp4.next(), byOp5.next(), byEncoded0.next(), byEncoded1.next(), byEncoded2.next(), byEncoded3.next(), byEncoded4.next(), builtOp.next(), anyOp.next(), fieldOp.next(), sameAs.next(), unknownOp.next(), mail.next(), keptCondition, kept.next(), sortedOr.next(), orCondition.next(), orCount, orAfter.next(), escaped.next(), base.next(), extra.next(), p.next(), q.next(), r.next(), t.next(), u.next(), inValue.next(), afterUnknown.next(), a.next(), b.next(), c.next(), d.next(), e.next(), f.next(), g.next(), h.next(), n.next(), m.next(), split.next()];

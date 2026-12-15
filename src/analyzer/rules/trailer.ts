@@ -66,6 +66,10 @@ const MARKED_LINE = new RegExp(String.raw`^\s*(?:\*|\/\s*[/*])[\s*/]*${NAME}`, "
  * starts: a long run of slashes or spaces costs one pass, not one per character.
  */
 const OPENED_NAME = new RegExp(String.raw`(?=ai)(?<=\/\/(?:[^\S\r\n\u2028\u2029]|[*/])*|\/\*[\s*/]*)${NAME}`, "giu");
+/** A text that its {@link readings} leave as it is, line by line: ASCII without control characters other than spacing. */
+const PLAIN = /^[\t-\r -~]*$/;
+/** The name in such a text, or parts of it on two lines. */
+const PLAIN_NAME = /ai[\s-]+4[\s-]+snow/i;
 /** The line breaks acorn counts, as source.ts does. */
 const LINE_BREAK = /\r\n?|[\n\u2028\u2029]/;
 
@@ -137,7 +141,12 @@ export function trailerFindings(source: Source, parsed?: ParsedScript): PolicyFi
     add(at.line, at.column, "string");
   };
   const text = source.text;
-  if (parsed) {
+  if (parsed && PLAIN.test(text) && !PLAIN_NAME.test(text)) {
+    // The text holds the name nowhere, so no comment and no line does; a literal's value may only
+    // by an escape or a line continuation, which have a backslash.
+    if (!text.includes("\\")) return [];
+    for (const found of literalsOf(parsed.program)) if (found.raw.includes("\\")) literal(found.start, [], [found.value]);
+  } else if (parsed) {
     for (const found of parsed.comments) comment(found.start, found.value);
     for (const found of literalsOf(parsed.program)) literal(found.start, [[found.start, found.raw]], [found.value]);
   } else {
@@ -214,7 +223,10 @@ function* literalsOf(program: Program): Generator<LiteralText> {
       const { cooked, raw } = item.value as { cooked?: string | null; raw: string };
       yield { start, value: cooked, raw };
     }
-    for (const [key, value] of Object.entries(item)) if (key !== "loc" && value && typeof value === "object") stack.push(value);
+    for (const key in item) {
+      const value = (item as Record<string, unknown>)[key];
+      if (key !== "loc" && value && typeof value === "object") stack.push(value);
+    }
   }
 }
 

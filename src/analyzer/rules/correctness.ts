@@ -68,6 +68,8 @@ export interface CorrectnessRuleOptions extends Pick<KnowledgeHooks, "isScriptIn
   raw?: boolean;
   /** The target is a scoped application: `gs.print`, `gs.log`, `gs.sleep` and `Packages` fail. */
   scoped?: boolean;
+  /** The record tracker this rule runs, when another rule of the same walk reads it too. */
+  tracker?: RecordTracker;
 }
 
 /** Names the wrapper declares around the script (src/protocol.ts). */
@@ -478,7 +480,7 @@ interface Reported {
 
 /** The CORR-* rules, as one rule of the shared walk. */
 export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule {
-  const tracker = recordTracker();
+  const tracker = options.tracker ?? recordTracker();
   const unloaded = unloadedWriteRule(tracker);
   const reported = new Set<string>();
   const undefinedNames = new Set<string>();

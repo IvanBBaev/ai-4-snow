@@ -77,6 +77,8 @@ export interface PerfRuleOptions extends Pick<KnowledgeHooks, "parentOf"> {
   rowCount?: (table: string) => number | undefined;
   /** The script is sent unwrapped (`--raw`): its top-level functions are globals (runs.ts). */
   raw?: boolean;
+  /** The record tracker that another rule of the same walk runs; one of its own by default. */
+  tracker?: RecordTracker;
 }
 
 /** A table with at least this many rows is large (reviews/07 §4.3). */
@@ -302,7 +304,7 @@ interface QuerySite {
 
 /** The PERF-* rules, as one rule of the shared walk. */
 export function perfRule(options: PerfRuleOptions = {}): WalkRule {
-  const tracker = recordTracker();
+  const tracker = options.tracker ?? recordTracker();
   const args = tableArgs({
     rank: (table) => (isHuge(table) ? "huge" : hotTable(table, options.parentOf) !== undefined ? "large" : undefined),
     startsHuge: (text) => {
@@ -669,7 +671,7 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     },
     finish,
   };
-  return composeRules("perf", [tracker.rule, calls.rule, own]);
+  return composeRules("perf", [...(options.tracker ? [] : [tracker.rule]), calls.rule, own]);
 }
 
 /** The huge and hot tables a write of a record variable can name: its value's, and every literal its constructor's argument can take. */
@@ -841,15 +843,23 @@ function recordQuerySites(
     // Where a write or a condition runs, relative to the query: its order (an earlier level's
     // code before the query's call runs first, a later one after) and whether it is on the
     // query's path; "outside" in another function, "unknown" where the analyzer cannot tell.
-    type Place = { order: number; level: number; onPath: boolean } | "outside" | "unknown";
+    type Place = { readonly order: number; readonly level: number; readonly onPath: boolean } | "outside" | "unknown";
+    // One object for every answer, good until the next question: a query asks for each use of its record.
+    const spot = { order: 0, level: 0, onPath: false };
+    const placed = (order: number, level: number, onPath: boolean): Place => {
+      spot.order = order;
+      spot.level = level;
+      spot.onPath = onPath;
+      return spot;
+    };
     const place = (fn: AnyNode, start: number, end: number, arms: readonly AnyNode[]): Place => {
       const level = levelOf.get(fn);
       if (level === undefined) return "outside";
       const l = all[level]!;
       if (!l.points) return "unknown";
-      if (level === 0) return { order: queryOrder - at + start, level, onPath: onEveryPath(arms, l.paths) };
-      if (end <= l.first) return { order: (depth - level) * big + start, level, onPath: onEveryPath(arms, l.paths) };
-      if (start >= l.last) return { order: (depth + level) * big + start, level, onPath: false };
+      if (level === 0) return placed(queryOrder - at + start, level, onEveryPath(arms, l.paths));
+      if (end <= l.first) return placed((depth - level) * big + start, level, onEveryPath(arms, l.paths));
+      if (start >= l.last) return placed((depth + level) * big + start, level, false);
       return "unknown";
     };
 

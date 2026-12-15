@@ -54,11 +54,13 @@ import type {
 import {
   CATALOGUE,
   effectsAt,
+  globalsNamed,
+  hasMethods,
   knownClass,
   lookupGlobal,
   lookupMethod,
-  matchesPattern,
   memberEffects,
+  methodsNamed,
   namesClass,
   scopeNamespace,
   serverGlobal,
@@ -355,8 +357,7 @@ export function neverPreferenceRunTimeEffect(hit: NeverHit<NeverPreferenceMatche
 // Helpers
 
 /** The write methods the catalogue knows (record, property and preference writes): the calls worth a lookup. */
-const WRITE_METHODS = CATALOGUE.methods.filter((e) => e.dml || e.rule === "WRITE-PROPERTY" || e.rule === "WRITE-PREFERENCE");
-const isWriteMethodName = (name: string): boolean => WRITE_METHODS.some((e) => matchesPattern(e.method, name));
+const isWriteMethodName = (name: string): boolean => methodsNamed(name).some((e) => e.dml || e.rule === "WRITE-PROPERTY" || e.rule === "WRITE-PREFERENCE");
 
 /** Calls that set fields of the record (or element) they are called on. */
 const FIELD_SETTERS: ReadonlySet<string> = new Set(["setValue", "setDisplayValue"]);
@@ -619,7 +620,7 @@ function isCatalogued(name: string): boolean {
   return (
     lookupGlobal(bare).some((entry) => entry.name === bare) ||
     knownClass(bare) !== undefined ||
-    CATALOGUE.methods.some((entry) => entry.class === bare) ||
+    hasMethods(bare) ||
     NEVER_CALL_CLASSES.has(normalizeNeverClass(bare))
   );
 }
@@ -949,11 +950,12 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}): 
   /** Values that go where the analyzer cannot follow them: array elements, object values, values stored in a member, returned values. */
   const escapes: AnyNode[] = [];
   /**
-   * A value that may be a namespace, stored, returned or handed where the walk does not follow it
-   * (an array, a member, an object literal, a return, a call's argument): the first one (review
-   * round 7).
+   * The values stored, returned or handed where the walk does not follow them (an array, a member,
+   * an object literal, a return, a call's argument): `finish` asks for the first that may be a
+   * namespace (review round 7). That question may use only what `ctx` holds for the whole walk
+   * (values, scopes), not its parent, key or ancestors: the walk is over by then.
    */
-  let namespaceEscape: AnyNode | undefined;
+  const namespaceEscapes: Array<{ node: AnyNode; ctx: WalkContext }> = [];
   /**
    * Class-word members (in any case) the walk lets pass, read from a value it cannot type: each may
    * be such a namespace's member, so each is refused when one escaped (review round 7).
@@ -2616,7 +2618,8 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}): 
     }
     if (node.type !== "MemberExpression") return;
     const key = memberName(node, ctx);
-    if (key === undefined) return;
+    // Nothing below reports, or keeps for `finish`, a name without a class word.
+    if (key === undefined || !neverClassWordHit(key)) return;
     const object = unwrap(node.object);
     const owner = globalName(object, ctx.scopes) ?? aliasedGlobalName(object, ctx.scopes);
     if (owner !== undefined) {
@@ -2646,12 +2649,13 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}): 
   };
 
   /**
-   * A value that may be a namespace object where the walk does not follow it: the first is kept
-   * (review round 7). A class or a constant of a namespace (`x_kg_app.KgfixConst`) is none: its own
-   * read is judged where it stands (review round 8).
+   * A value that may be a namespace object where the walk does not follow it: `finish` asks for the
+   * first (review round 7), and only when the walk let a class-word member pass. A class or a
+   * constant of a namespace (`x_kg_app.KgfixConst`) is none: its own read is judged where it stands
+   * (review round 8).
    */
   const noteEscape = (node: AnyNode, ctx: WalkContext): void => {
-    if (namespaceEscape === undefined && namespaceObjectLike(node.type === "SpreadElement" ? node.argument : node, ctx)) namespaceEscape = node;
+    namespaceEscapes.push({ node, ctx });
   };
 
   /**
@@ -2950,7 +2954,6 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}): 
    */
   const positionOfString = (node: AnyNode, ctx: WalkContext): { root: AnyNode; position: "skip" | "query" } | undefined => {
     let current = node;
-    // `ctx.ancestors` copies the stack on each read: read it once.
     const ancestors = ctx.ancestors;
     for (let i = ancestors.length - 1; i >= 0; i--) {
       const parent = ancestors[i]!;
@@ -3014,7 +3017,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}): 
     if (name === undefined) return true;
     const bare = stripGlobal(name);
     if (TABLE_CLASSES.has(bare)) return true;
-    return knownClass(bare) === undefined && serverGlobal(bare.split(".")[0]!) === undefined && !CATALOGUE.globals.some((entry) => entry.name === bare);
+    return knownClass(bare) === undefined && serverGlobal(bare.split(".")[0]!) === undefined && globalsNamed(bare).length === 0;
   };
 
   /** `A4S.table(name)`: the wrapper's record on a table, like `new GlideRecord(name)`. */
@@ -3685,8 +3688,12 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}): 
       // A namespace the script stores, returns or hands where the walk does not follow it, in a
       // script that reads a class-word member from a value the walk cannot type: the member may
       // be that namespace's (review round 7).
-      if (namespaceEscape !== undefined) {
-        const line = positionOf(namespaceEscape).line;
+      const escape =
+        classWordReads.length > 0
+          ? namespaceEscapes.find(({ node, ctx: at }) => namespaceObjectLike(node.type === "SpreadElement" ? node.argument : node, at))?.node
+          : undefined;
+      if (escape !== undefined) {
+        const line = positionOf(escape).line;
         for (const read of classWordReads) {
           const what = `${read.what}, read from a value that may hold the namespace the script puts where the analyzer does not follow it (line ${line}),`;
           report(ctx, read.hit.row.rule, neverClassMessage(what, read.hit), read.position);

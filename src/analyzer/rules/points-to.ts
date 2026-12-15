@@ -152,6 +152,21 @@ export interface PointsTo {
   cost(): { steps: number; nodes: number };
 }
 
+/** The node types `gatherOne` reads. */
+const GATHERED_TYPES = [
+  "VariableDeclarator",
+  "AssignmentExpression",
+  "ForOfStatement",
+  "ForInStatement",
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+  "ReturnStatement",
+  "CallExpression",
+] as const;
+type GatheredNode = Extract<AnyNode, { type: (typeof GATHERED_TYPES)[number] }>;
+const GATHERED: ReadonlySet<AnyNode["type"]> = new Set(GATHERED_TYPES);
+
 type Args = { list: readonly AnyNode[] } | { applied: AnyNode | undefined };
 
 export function pointsTo(program: Program, scopes: ScopeAnalysis, wanted: Wanted): PointsTo {
@@ -169,6 +184,13 @@ export function pointsTo(program: Program, scopes: ScopeAnalysis, wanted: Wanted
   let nodes = 0;
   let steps = 0;
   let limit = 0;
+
+  const ranks = new Map<string, "huge" | "large" | null>();
+  const rank = (text: string): ReturnType<Wanted["rank"]> => {
+    let known = ranks.get(text);
+    if (known === undefined) ranks.set(text, (known = wanted.rank(text) ?? null));
+    return known ?? undefined;
+  };
 
   const newSlot = (): Slot => {
     steps += SLOT_STEPS;
@@ -191,7 +213,7 @@ export function pointsTo(program: Program, scopes: ScopeAnalysis, wanted: Wanted
     if (typeof value !== "string") {
       if (slot.things >= MAX_THINGS) return summarize(slot, value);
       slot.things++;
-    } else if (!slot.open && slot[wanted.rank(value) ?? "texts"]++ >= MAX_TEXTS) return;
+    } else if (!slot.open && slot[rank(value) ?? "texts"]++ >= MAX_TEXTS) return;
     (slot.held ??= new Set()).add(value);
     fresh.push([slot, value]);
   };
@@ -1183,7 +1205,7 @@ export function pointsTo(program: Program, scopes: ScopeAnalysis, wanted: Wanted
   const named = (): string[] => {
     if (!names) {
       const texts = written.flatMap((node) => (node.type === "Literal" ? [node.value as string] : (wanted.stringsOf(node) ?? [])));
-      names = [...new Set(texts)].filter((text) => wanted.rank(text) === "huge");
+      names = [...new Set(texts)].filter((text) => rank(text) === "huge");
     }
     return names;
   };
@@ -1194,7 +1216,7 @@ export function pointsTo(program: Program, scopes: ScopeAnalysis, wanted: Wanted
     const stack: Array<{ node: AnyNode; fn: FunctionNode | undefined; self: FunctionNode | undefined; part: boolean }> = [
       { node: root, fn: undefined, self: undefined, part: false },
     ];
-    const all: Array<[AnyNode, FunctionNode | undefined]> = [];
+    const all: Array<[GatheredNode, FunctionNode | undefined]> = [];
     while (stack.length > 0) {
       const { node, fn, self, part } = stack.pop()!;
       nodes++;
@@ -1204,7 +1226,7 @@ export function pointsTo(program: Program, scopes: ScopeAnalysis, wanted: Wanted
       if (node.type === "ThisExpression" && self) functionOf.set(node, self);
       const built = node.type === "TemplateLiteral" || (node.type === "BinaryExpression" && node.operator === "+");
       if (built ? !part : node.type === "Literal" && typeof node.value === "string") written.push(node);
-      all.push([node, fn]);
+      if (GATHERED.has(node.type)) all.push([node as GatheredNode, fn]);
       const children = childrenOf(node);
       for (let i = children.length - 1; i >= 0; i--) stack.push({ node: children[i]!.node, fn: inner, self: own, part: built });
     }
@@ -1212,7 +1234,8 @@ export function pointsTo(program: Program, scopes: ScopeAnalysis, wanted: Wanted
     for (const [node, fn] of all) gatherOne(node, fn);
   };
 
-  const gatherOne = (node: AnyNode, fn: FunctionNode | undefined): void => {
+  // A case for each of GATHERED's types and for no other: the compiler refuses the rest.
+  const gatherOne = (node: GatheredNode, fn: FunctionNode | undefined): void => {
     switch (node.type) {
       case "VariableDeclarator":
         if (node.init) bind(node.id, slotOf(node.init));
@@ -1254,6 +1277,8 @@ export function pointsTo(program: Program, scopes: ScopeAnalysis, wanted: Wanted
       case "CallExpression":
         slotOf(node);
         return;
+      default:
+        node satisfies never;
     }
   };
 
@@ -1293,7 +1318,7 @@ export function pointsTo(program: Program, scopes: ScopeAnalysis, wanted: Wanted
       const texts = textsIn(slot);
       // Out of steps: any of the huge tables the script names may be the one.
       if (steps > limit) texts.push(...named());
-      return { huge: texts.filter((text) => wanted.rank(text) === "huge"), large: texts.filter((text) => wanted.rank(text) === "large") };
+      return { huge: texts.filter((text) => rank(text) === "huge"), large: texts.filter((text) => rank(text) === "large") };
     },
     cost: () => ({ steps, nodes }),
   };

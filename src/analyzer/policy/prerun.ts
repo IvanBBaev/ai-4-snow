@@ -20,7 +20,7 @@
 // done later by the output layer.
 
 import { neverRules } from "../../never/index.js";
-import { sanitiseReason } from "../../protocol.js";
+import { sanitiseReason } from "../../reason.js";
 import type { Finding, Resolve } from "../types.js";
 
 /** Safety tier: R is allowed by default, W needs `--write`, X needs `--allow <RULE>`. */

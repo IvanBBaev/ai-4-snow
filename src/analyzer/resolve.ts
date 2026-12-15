@@ -161,7 +161,19 @@ export function createResolver<T>(options: ResolverOptions<T>): (binding: Bindin
       const index = indexOf.size;
       indexOf.set(binding, index);
       const needs = new Set<Binding>();
-      for (const expr of options.definitions(binding)) if (expr) for (const need of readFirst(expr).needs) needs.add(need);
+      const own: T[] = [];
+      for (const expr of options.definitions(binding)) {
+        const first = expr && readFirst(expr);
+        own.push(first ? first.value : unknown);
+        if (first) for (const need of first.needs) needs.add(need);
+      }
+      // It names no variable without a value, so what was read is final: as `settle` ends after one pass.
+      if (needs.size === 0) {
+        const before = options.start ?? unknown;
+        const value = options.turn(union(own), before);
+        values.set(binding, same(value, before) ? before : same(value, unknown) ? options.withUnknown(before) : value);
+        return;
+      }
       frames.push({ binding, index, low: index, needs: [...needs], openFrom: open.length });
       open.push(binding);
     };

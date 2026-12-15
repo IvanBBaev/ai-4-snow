@@ -207,6 +207,7 @@ build/story/ledger.js
 build/story/machine.js
 build/story/next.js
 build/story/preview.js
+build/story/production.js
 build/story/render.js
 build/story/report.js
 build/story/stop.js

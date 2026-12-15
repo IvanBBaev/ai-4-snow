@@ -10,15 +10,19 @@ import { runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptsBackground } from "../support/fake-fetch.mjs";
 import { tempDir } from "../support/tmp.mjs";
 import { INSTANCE_SCRIPT, instanceInfo, ProductionRefused } from "../../build/knowledge/extract.js";
+import { EXIT, preconditionExit } from "../../build/errors.js";
+import { runScript } from "../../build/runner.js";
+import { productionChange } from "../../build/story/production.js";
+import { PRODUCTION_MESSAGE, PRODUCTION_UNKNOWN_MESSAGE } from "../../build/prelude/production.js";
 import { freshAttribution, newNonce, parseOutput, wrapScript } from "../../build/protocol.js";
 
 const PROP = "glide.installation.production";
 
-function runWith(value, body = "return 'ran';") {
+function runWith(value, body = "return 'ran';", hooks = {}) {
   const runtime = createRuntime();
   runtime.setProperty(PROP, value);
   const nonce = newNonce();
-  return parseOutput(runtime.run(wrapScript(body, nonce, {}, undefined, {})).output, nonce);
+  return parseOutput(runtime.run(wrapScript(body, nonce, {}, undefined, hooks)).output, nonce);
 }
 
 for (const value of ["true", "TRUE", " True "]) {
@@ -151,7 +155,93 @@ test("run: an instance that says it is production exits 3 production, ran no, an
     assert.equal(json.needsUserConfirmation, false);
     assert.equal(runtime.writes.length, 0);
   }
-  const { exit, runtime } = await cliRun("false", ["--write", "--reason", "fix"]);
+  const { exit, json, runtime } = await cliRun("false", ["--write", "--reason", "fix"]);
   assert.equal(exit, 0);
+  // The result's own value is for the story commands (B-969): run does not print it.
+  assert.ok(!("production" in json));
   assert.equal(runtime.writes.length, 1);
+});
+
+// B-969 (PROD-IN-FRAME): the frame mode of the same slot. Only an explicit `false` passes.
+const UNREADABLE = Symbol("unreadable");
+const PROFILE = { name: "dev", baseUrl: "https://dev1.service-now.com", user: "admin", password: "pw", protected: false, file: "" };
+const FRAME_TABLE = [
+  [undefined, "production-unknown"],
+  ["", "production-unknown"],
+  ["garbage", "production-unknown"],
+  ["0", "production-unknown"],
+  ["false;", "production-unknown"],
+  [UNREADABLE, "production-unknown"],
+  ["true", "production"],
+  ["TRUE", "production"],
+  [" True ", "production"],
+  ["false", null],
+  ["  False  ", null],
+];
+
+for (const [value, kind] of FRAME_TABLE) {
+  test(`in a frame ${typeof value === "symbol" ? "an unreadable property" : JSON.stringify(value)} ${kind ? `is refused: ${kind}` : "passes"}`, async () => {
+    const runtime = createRuntime();
+    if (value === UNREADABLE) runtime.unreadable(PROP);
+    else runtime.setProperty(PROP, value);
+    const instance = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime)));
+    const options = { trailer: "// ai-4-snow test", hooks: { write: true, inFrame: true }, fetchImpl: instance.fetchImpl };
+    const out = await runScript(PROFILE, INSERT, options);
+    if (kind === null) {
+      assert.equal(out.ok, true, JSON.stringify(out));
+      assert.deepEqual([out.result, runtime.writes.length], ["ran", 1]);
+      return;
+    }
+    assert.deepEqual([out.ok, out.failure, out.ran, out.precondition?.kind], [false, "precondition", "no", kind], JSON.stringify(out));
+    assert.equal(preconditionExit(out.precondition.kind), EXIT.notSent);
+    assert.equal(out.precondition.message, kind === "production" ? PRODUCTION_MESSAGE : PRODUCTION_UNKNOWN_MESSAGE);
+    assert.equal(out.precondition.detail.property, PROP);
+    assert.equal(runtime.writes.length, 0);
+  });
+}
+
+test("in a frame the refusal comes before the script compiles, and its text names the property, the person and the CLI", () => {
+  assert.equal(runWith(undefined, "this is not a script", { inFrame: true }).refusal.kind, "production-unknown");
+  for (const message of [PRODUCTION_MESSAGE, PRODUCTION_UNKNOWN_MESSAGE]) {
+    assert.match(message, /glide\.installation\.production/);
+    assert.match(message, /The CLI never sets this property: the person sets it to false in the instance UI/);
+    // Both go into a single-quoted literal of the wrapper.
+    assert.doesNotMatch(message, /['\\\r\n]/);
+  }
+});
+
+test("a POST's result carries the value productionChange judges: `true` revokes, `false` goes on, missing or an answer cut short pauses", async () => {
+  const post = async (value, cut = (body) => body) => {
+    const runtime = createRuntime();
+    runtime.setProperty(PROP, value);
+    const answer = scriptsPageAnswer(runtime);
+    const instance = fakeFetch(
+      scriptsBackground(async (request) => {
+        const page = await answer(request);
+        return { ...page, body: cut(page.body) };
+      }),
+    );
+    const out = await runScript(PROFILE, INSERT, { trailer: "// ai-4-snow test", hooks: { write: true, inFrame: true }, fetchImpl: instance.fetchImpl });
+    return { out, writes: runtime.writes.length, change: productionChange("false", out.production) };
+  };
+  const seen = async (...args) => {
+    const { out, writes, change } = await post(...args);
+    return [out.ran, writes, out.production, change.action];
+  };
+  assert.deepEqual(await seen("true"), ["no", 0, "true", "revoke"]);
+  assert.deepEqual(await seen("false"), ["yes", 1, "false", "go-on"]);
+  assert.deepEqual(await seen(undefined), ["no", 0, undefined, "pause"]);
+  // The insert ran, and the answer lost its last marker, the one with the value.
+  const cut = (body) => body.replace(/@@A4S:[0-9a-f]+:M[^]*?<BR\/>/, "");
+  assert.deepEqual(await seen("false", cut), ["unknown", 1, undefined, "pause"]);
+  // A refused run that lost it still proves `true`.
+  assert.deepEqual(await seen("true", cut), ["no", 0, "true", "revoke"]);
+});
+
+test("outside a frame the posted wrapper is the same, byte for byte", () => {
+  const nonce = newNonce();
+  const posted = (hooks) => wrapScript(INSERT, nonce, {}, undefined, hooks);
+  assert.equal(posted({ inFrame: false }), posted({}));
+  assert.doesNotMatch(posted({}), /production-unknown/);
+  assert.match(posted({ inFrame: true }), /production-unknown/);
 });

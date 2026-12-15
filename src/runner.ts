@@ -298,6 +298,12 @@ export interface ExecResult extends FailureDetail {
   build?: string;
   /** instance_name, instance_id and the session domain (wrapper meta marker, B-312). */
   live?: LiveIdentity;
+  /**
+   * What the instance says of being production, read before the script (B-268): the wrapper meta marker's value, or
+   * "true" of a `production` refusal; absent when unknown or when the marker was lost. Not printed; productionChange
+   * judges it in a frame (B-969).
+   */
+  production?: "true" | "false";
   /** Current update set and application after the run (wrapper meta marker). */
   capture?: CaptureContext;
   /** B-350: the instance's time at the run's start and end (wrapper `before()` and meta marker), with the local clock's skew; never with --raw. */
@@ -639,6 +645,8 @@ async function postScript(
   const refusal = options.raw ? undefined : parsed.refusal;
   const instanceTime = !options.raw && parsed.instanceTime ? { instanceTime: withSkew(parsed.instanceTime, arrived) } : {};
   if (refusal) {
+    // The refusal itself proves `true`, also where the answer lost its meta marker.
+    const production = refusal.kind === "production" ? "true" : parsed.production;
     const wrapper = {
       ran: "no" as const,
       scope: page.scope,
@@ -647,6 +655,7 @@ async function postScript(
       ...(parsed.platformMessages ? { platformMessages: parsed.platformMessages } : {}),
       ...(parsed.build ? { build: parsed.build } : {}),
       ...(parsed.live ? { live: parsed.live } : {}),
+      ...(production ? { production } : {}),
       ...instanceTime,
       ...(page.historyId ? { historyId: page.historyId } : {}),
     };
@@ -741,6 +750,7 @@ async function postScript(
     ...(warnings ? { warnings } : {}),
     ...(parsed.build ? { build: parsed.build } : {}),
     ...(parsed.live ? { live: parsed.live } : {}),
+    ...(parsed.production ? { production: parsed.production } : {}),
     ...(parsed.capture ? { capture: parsed.capture } : {}),
     ...instanceTime,
     ...(page.historyId ? { historyId: page.historyId } : {}),

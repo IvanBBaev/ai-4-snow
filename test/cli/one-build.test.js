@@ -157,7 +157,7 @@ test("the only build without meta.json, or with one that does not read: check na
 
 test("check says why a whole build was not used: another host, or an instance it no longer matches", async () => {
   const other = setup();
-  const moved = other.write(kb(), FIXED_NOW, "qa1.service-now.com");
+  const moved = other.write(kb(), FIXED_NOW, "dev2.service-now.com");
   assert.match(
     (await check(other)).json.warnings[0],
     new RegExp(`^knowledge build ${moved} .* describes another host than the profile points at: the script was not checked`),

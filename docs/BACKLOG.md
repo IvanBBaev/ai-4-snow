@@ -11419,6 +11419,11 @@ R-xx.
      2026-12-16 08:00 at the latest, so that its full tier and its nightly, whose macOS legs may
      need re-runs (OD-71; OD-73 E13-Q10), finish before 12:00. If a line does not hold by then,
      the date moves, never a line (OD-68; OD-73 E13-Q5).
+  9. The owner's step after the cut: before he configures GUARD-SHIM (B-142, guard 1.2.0) for the
+     cut build, he re-hashes that build with `node tools/guard/guard.mjs --hashes` and puts the
+     hashes it prints (`node`, `build`) in the configuration. The guard runs nothing on another
+     build or Node binary, and 1.2.0's build hash covers `released-hashes.json` too, which
+     1.1.0's left out (B-142's Outcome). The checklist carries the step.
 - **Acceptance criteria:**
   1. `cut` passes on the finished checklist. It fails on each of: a line without an artifact; an
      item not done; a missing file; a failed T21–T27 for either gating agent; a checklist without

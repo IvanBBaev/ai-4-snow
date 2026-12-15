@@ -41,9 +41,9 @@ import {
   NEVER_OPS,
   NEVER_RULES,
   neverNamesIn,
-  neverPartialTableHits,
   neverPropertyHit,
   neverPropertyMentions,
+  neverSpelledTableHits,
   neverTableHits,
   normalizeNeverName,
   type NeverOp,
@@ -70,7 +70,9 @@ import {
   neverTableEffect,
 } from "./rules/never.js";
 import { QUERY_METHODS, QUERY_SCRIPT_RULE, QUERY_SCRIPT_WHY, reachesDefiner, RECORD_GETTERS, shownScript } from "./rules/query-script.js";
+import { scannedNames } from "./scan-names.js";
 import type { Source } from "./source.js";
+import { spelledNameTest } from "./spelled.js";
 import { DEFAULT_ES_LEVEL, ENGINE_VERSION, type Analysis, type AnalyzeOptions, type Finding } from "./types.js";
 
 export const ANALYZER_INTERNAL = "ANALYZER-INTERNAL";
@@ -385,7 +387,8 @@ interface Hit {
 
 /** The safety findings of an unparseable script, in source order. */
 export function fallbackFindings(source: Source, options: { raw?: boolean } = {}): Finding[] {
-  const { text: m, strings, templates } = maskSource(source.text);
+  const masked = maskSource(source.text);
+  const { text: m, strings, templates } = masked;
   const templateAt = new Map(templates.map((t) => [t.start, t]));
   const stringAt = new Map(strings.map((s) => [s.start, s]));
   const skip = (k: number): number => {
@@ -581,11 +584,11 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
     }
   }
 
-  /** The ways the first argument of each `new …(` and `A4S.table(` may spell: the names a record's table may have. */
-  function tableSpellings(): Spelling[] {
-    const out: Spelling[] = [];
+  /** Where the first argument of each `new …(` and `A4S.table(` starts: the names a record's table may have. */
+  function tableArguments(): number[] {
+    const out: number[] = [];
     const argumentAt = (paren: number): void => {
-      if (m[paren] === "(") out.push(...spellExpression(skip(paren + 1), 0).spellings);
+      if (m[paren] === "(") out.push(skip(paren + 1));
     };
     for (const match of m.matchAll(NEW_AT)) {
       // The class: names, dots and computed members (`global['GlideRecord']`), then its `(`.
@@ -964,21 +967,24 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
 
   // Only this scan judges the script, so it fails closed (B-019): a write anywhere in a script whose
   // code or strings (not its comments) name a listed table or property counts as a write of it, for
-  // the ops of the write; so does a table name the scan spells in part (`p + 'audit'` with `p` not
-  // known) whose known parts a listed table may have. A property row counts for every write: a
+  // the ops of the write; so does a table argument that may spell a listed name in parts, some of
+  // them known (`p + 'audit'` with `p` not known), also through a variable that grows (FIX-065). A property row counts for every write: a
   // record write the scan cannot type may be one of `sys_properties`.
   if (writes.length > 0) {
-    // Only a spelling whose known parts are table-name characters may be a table's name.
-    const spelledTables = tableSpellings().filter((sp) => sp.every((part) => part === null || TABLE_NAME_PART.test(part)));
+    const tableArgs = tableArguments();
+    // Only a spelling whose parts are table-name characters may be a table's name.
+    const spelledTables = tableArgs
+      .flatMap((at) => spellExpression(at, 0).spellings)
+      .filter((sp) => sp.every((part) => part !== null && TABLE_NAME_PART.test(part)));
     const named = neverNamesIn([
       m,
       ...strings.map((s) => s.value),
       ...templates.flatMap((t) => t.quasis),
       ...joinedStrings(),
-      ...spelledTables.filter((sp) => sp.every((part) => part !== null)).map((sp) => sp.join("")),
+      ...spelledTables.map((sp) => sp.join("")),
     ]);
     const spelledInPart = new Set<NeverTableMatcher>();
-    for (const h of neverPartialTableHits(spelledTables.filter((sp) => sp.some((part) => part === null) && sp.some((part) => part)))) {
+    for (const h of neverSpelledTableHits(spelledNameTest(scannedNames(masked, tableArgs)))) {
       if (named.tables.some((known) => known.matcher === h.matcher)) continue;
       named.tables.push(h);
       spelledInPart.add(h.matcher);

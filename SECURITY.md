@@ -406,10 +406,13 @@ string of the script names that table: a whole word in any case (a word that sta
 prefix row's stem counts, such as `sys_history_`), or a value the analyzer resolves. In a table
 argument only (the first argument of a class that may create a record, a GlideRecord-like,
 GlideQuery, GlideMultipleUpdate or GlideMultipleDelete, `A4S.table` or a class the analyzer does
-not know, and a plain variable given as one: its definitions and `+`/`+=` assignments, where a
-`+=` or `t = t + s` keeps its earlier value followed by an unknown part), a `+` or a template
-with a part the analyzer cannot read also counts when its known parts are table-name characters
-and may spell that table; the finding then says the argument may spell it. Elsewhere such a
+not know, and a plain variable given as one, with every value assigned to it, its defaults, and
+any text where code outside the script or a `with` block's object may set it), a name built of
+literals, templates and `+` also counts when the parts the analyzer knows are table-name
+characters and may spell that table beside those it cannot read; the finding then says the
+argument may spell it. A variable that grows keeps its known parts wherever they go, however often
+it grows: a suffix (`t += s`, also after a start the analyzer cannot read), a prepend
+(`t = s + t`) and a template that holds the variable (FIX-065). Elsewhere such a
 composite (`a + '_' + b`, `id + '_done'`) names only its whole words. By design, the first
 argument of a `Class.create()` class or of a script include the catalogue does not know is a
 table argument, so a partial name given to one beside such a write is refused; the script's own
@@ -446,9 +449,10 @@ refused for the ops of that write. The scan also spells the first argument of a 
 create a record (a GlideRecord-like, GlideQuery, GlideMultipleUpdate or GlideMultipleDelete,
 `A4S.table`, or a class it does not know), split between variables, literals and templates
 (`var p = 'sys_'; new GlideRecord(p + 'audit')`), and refuses one whose known parts, all
-table-name characters, a listed table may have when a part stays unknown. It stops at a
-comparison: a `?:` whose test is a bare comparison (`a == b ? 'sys_' + x : y`) leaves the whole
-argument unknown, so a name spelled in part in its branches is not refused. Its `next` says to fix
+table-name characters, a listed table may have, in every branch and through a variable that
+grows, as in a script that parses (FIX-065). It knows no scopes, so variables of one name count
+as one, and an argument it cannot place (nested more than 200 deep, a variable in a script that
+writes names with an escape) counts as listed. Its `next` says to fix
 the syntax, or, when the analyzer failed on a script that parses, to simplify the script and
 report the failure as a bug. It is an accident guard (R-10), like the rest of the analyzer: a
 table name the script spells neither whole nor in part (built by `join`, decoded from character
@@ -904,8 +908,7 @@ names its facts.
 | An invisible or format character outside the set: the deprecated format characters U+206A–U+206F, the interlinear annotation characters U+FFF9–U+FFFB, the Khmer inherent vowels U+17B4–U+17B5, the shorthand, musical and Egyptian hieroglyph format controls (U+1BCA0–U+1BCA3, U+1D173–U+1D17A, U+13430–U+1343F), the default-ignorable code points Unicode has not assigned (U+2065, U+FFF0–U+FFF8, U+E0080–U+E00FF, U+E01F0–U+E0FFF) and the prepended marks, which show (U+0600–U+0605, U+06DD, U+070F, U+0890–U+0891, U+08E2, U+110BD, U+110CD); look-alike letters (homoglyphs) | `META-HIDDEN-CHAR` checks the set the output escapes, B-021's and FIX-067's (U+00AD, U+034F, U+061C, U+115F–U+1160, U+180B–U+180F, U+200B–U+200F, U+202A–U+202E, U+2060–U+2064, U+2066–U+2069, U+3164, U+FE00–U+FE0F, U+FEFF, U+FFA0, U+E0000–U+E007F, U+E0100–U+E01EF) |
 | U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR, outside the set: an editor may show no line break where the parser starts a new line, so code after `// a comment` can look like part of it | they are line breaks, not hidden characters; the analyzer still judges the code after them (a write there blocks as a write) |
 | A table of [the never list](#the-never-list) whose name the script spells neither whole nor in part: built by `join` or decoded from character codes (`new GlideRecord(['sys', 'audit', 'kgfix'].join('_'))`), an object key iterated by `for … in` | the analyzer cannot resolve the table and no string names it, so only the generic write rules apply (`WRITE-DML`, `WRITE-BULK`), which flags unlock. B-036 closes it |
-| A table of the never list named at run time with a part the analyzer cannot read, whose known part reaches the table argument other than directly or through a plain variable's definitions and `+`/`+=` assignments: a function's return value, an object member, `this.<prop>`, a parameter of the script's own helper, an array element, `toLowerCase()`, `String()`, `concat`, a `gs.getProperty` default | such a name is refused only when its known part reaches the table argument directly or through a plain variable's definitions and `+`/`+=` assignments; otherwise only the generic write rules apply. B-036 closes run-time table names |
-| On the text-scan path (a script that does not parse), a table argument holding a `?:` whose test is a bare comparison (`new GlideRecord(a == b ? 'sys_' + x : y)`) | the scan's spelling stops at the comparison and leaves the whole argument unknown, so a name spelled in part in a branch is not refused; a whole name in the script still is |
+| A table of the never list named at run time with a part the analyzer cannot read, whose known part reaches the table argument other than directly or through a plain variable's values, the ways it grows (`+=`, a `+` or a template that holds it) with them: a function's return value, an object member, `this.<prop>`, a parameter of the script's own helper, an array element, `toLowerCase()`, `String()`, `concat`, a `gs.getProperty` default | such a name is refused only when its known part reaches the table argument directly or through a plain variable's values, the ways it grows (`+=`, a `+` or a template that holds it) with them; otherwise only the generic write rules apply. B-036 closes run-time table names |
 | A table of the never list named only in a `--file` parameter (`new GlideRecord(A4S.params.table)`) | the parameters do not reach the analyzer until B-249; only the generic write rules apply |
 | A record of a never-list table given to a function as a value the analyzer cannot type, then written by a method chosen at run time (`r[m]()`) or by code run with it as `this` (`fn.call(r)`) | on an untyped value these count as no write (a callback idiom such as `fn.apply(null, a)` must stay a read); only `EXEC-DYNAMIC-MEMBER` applies where the analyzer sees one |
 | A table changed after the record is created (`gr.setTableName(…)`, if the platform allows it) | the record keeps the table it was created with; the API is not in the catalogue |

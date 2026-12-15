@@ -341,46 +341,14 @@ export function neverNamesIn(texts: Iterable<string>, place: NeverPlace = {}): N
 }
 
 /**
- * True when some name the parts may spell matches `pattern` (lower case; a `*` at its end makes it
- * a prefix). A null part stands for any text the scan cannot read, so it may supply any letters.
+ * The table matchers a name the script spells in parts may meet (B-019, FIX-065): a matcher counts
+ * when `mayMatch`, the test of those names (`spelledNameTest` in src/analyzer/spelled.ts), accepts one of its
+ * patterns. For a check that cannot see the whole name (fail closed).
  */
-export function neverPatternMayMatch(parts: ReadonlyArray<string | null>, pattern: string): boolean {
-  const prefix = pattern.endsWith("*");
-  const target = prefix ? pattern.slice(0, -1) : pattern;
-  const lower = parts.map((part) => (part === null ? null : part.toLowerCase()));
-  const memo = new Map<number, boolean>();
-  const from = (i: number, at: number): boolean => {
-    if (prefix && at === target.length) return true;
-    if (i === lower.length) return at === target.length;
-    const id = i * (target.length + 1) + at;
-    const known = memo.get(id);
-    if (known !== undefined) return known;
-    const part = lower[i] ?? null;
-    let result = false;
-    if (part === null) {
-      // Unknown text: it may spell the rest of a prefix, or any slice of an exact name.
-      if (prefix) result = true;
-      else for (let end = at; end <= target.length && !result; end++) result = from(i + 1, end);
-    } else if (prefix && target.length - at < part.length) {
-      result = part.startsWith(target.slice(at));
-    } else {
-      result = target.startsWith(part, at) && from(i + 1, at + part.length);
-    }
-    memo.set(id, result);
-    return result;
-  };
-  return from(0, 0);
-}
-
-/**
- * The table matchers a name spelled in part may meet (the scan's split names, B-019): each way
- * of spelling it is a list of known texts and unknown parts (null), and a matcher counts when one
- * of its patterns may match some way. For a check that cannot see the whole name (fail closed).
- */
-export function neverPartialTableHits(spellings: ReadonlyArray<ReadonlyArray<string | null>>, place: NeverPlace = {}): NeverHit<NeverTableMatcher>[] {
+export function neverSpelledTableHits(mayMatch: (pattern: string) => boolean, place: NeverPlace = {}): NeverHit<NeverTableMatcher>[] {
   const out: NeverHit<NeverTableMatcher>[] = [];
   for (const { row, matcher } of at(place).tables) {
-    const pattern = matcher.tables.find((p) => spellings.some((parts) => neverPatternMayMatch(parts, p)));
+    const pattern = matcher.tables.find(mayMatch);
     if (pattern !== undefined) out.push({ row, matcher, pattern });
   }
   return out;

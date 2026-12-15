@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { ANALYZER_INTERNAL, FALLBACK_RULES, analyzeFailClosed, analyzeScript, createSource, fallbackFindings, maskSource } from "../../build/analyzer/index.js";
 import { CATALOGUE } from "../../build/analyzer/api.js";
 import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
+import { scannedNames } from "../../build/analyzer/scan-names.js";
 import { RULE_CATALOG, nextStep } from "../../build/analyzer/verdict.js";
 import { NEVER_RULES } from "../../build/never/index.js";
 import { budgetMs } from "../support/timing.mjs";
@@ -224,6 +225,118 @@ test("a script only the scan judges fails closed on the never list: a write in a
   assert.deepEqual(never("var t = 'x_acme_sys_audit';\nvar gr = new GlideRecord(t);\ngr.deleteMultiple();"), []);
 });
 
+test("a table argument spelled in parts is read past any operand, any number of values and any depth (FIX-065)", () => {
+  const never = (text) => rulesAt(`${text}\ngr.update();`).filter((r) => r.startsWith("NEVER"));
+  const both = ["NEVER-EVIDENCE@2:4", "NEVER-PLATFORM-APP@2:4"];
+  for (const arg of [
+    `f(${"x, ".repeat(400)}y) + '_scope'`,
+    "new String(kind) + '_scope'",
+    "typeof kind + '_scope'",
+    "rec?.kind + '_scope'",
+    "(t += '_scope')",
+    "(0, kind + '_scope')",
+    "o.t = kind + '_scope'",
+    "kind ? 'incident' : kind + '_scope'",
+    "a instanceof b ? 'incident' : kind + '_scope'",
+    "a - b > 1 ? c ? 'incident' : kind + '_scope' : 'problem'",
+  ])
+    assert.deepEqual(never(`var t = kind; var gr = new GlideRecord(${arg});`), both, arg);
+  const values = Array.from({ length: 40 }, (_, i) => `if (k == ${i}) t = 'x_kg_${i}';`).join("\n");
+  assert.equal(never(`var t = 'sys_scop' + kind;\n${values}\nvar gr = new GlideRecord(t);`).length, 1);
+  const chain = Array.from({ length: 40 }, (_, i) => `var v${i} = v${i + 1};`).join("\n");
+  assert.equal(never(`${chain}\nvar v40 = 'sys_scop' + kind;\nvar gr = new GlideRecord(v0);`).length, 1);
+  // Written in a way the reader cannot follow, a variable may hold any text besides its known values.
+  for (const write of [
+    "[t] = list;",
+    "({ a: t } = o);",
+    "({ a: { b: t } } = o);",
+    "for (t in o) {}",
+    "for ([t] of list) {}",
+    "t++;",
+    "function f(a, t) {}",
+    "var f = t => 1;",
+    "var f = (a, t) => 1;",
+    "try {} catch (t) {}",
+  ])
+    assert.equal(never(`var t = 'x_kg';\n${write}\nt += '_scope';\nvar gr = new GlideRecord(t);`).length, 2, write);
+  for (const read of [
+    "",
+    "if (t) {}",
+    "while (f(t)) {}",
+    "for each (var x in f(t)) {}",
+    "list[t] = 1;",
+    "f(t)[0] = 1;",
+    "t == 'a';",
+    "var o = { t: 1 };",
+    "if (a) /\\d+/.test(b);",
+    "var f = function () { a = 1; };",
+  ])
+    assert.deepEqual(never(`var t = 'x_kg';\n${read}\nt += '_scope';\nvar gr = new GlideRecord(t);`), [], read);
+});
+
+test("a table argument the scan cannot place counts as listed: past its nesting, under an escaped name (FIX-065)", () => {
+  const rules = (arg, before = "") => new Set(rulesAt(`${before}var gr = new GlideRecord(${arg});\ngr.update();`).filter((r) => r.startsWith("NEVER")));
+  const nested = (n, open, close) => `${open.repeat(n)}'x_kg' + kind${close.repeat(n)}`;
+  for (const [open, close] of [
+    ["(", ")"],
+    ["`${", "}`"],
+  ]) {
+    assert.equal(rules(nested(150, open, close)).size, 0, open);
+    assert.ok(rules(nested(250, open, close)).size >= 3, `${open} past the bound`);
+  }
+  assert.ok(rules("t", "var t = 'x_kg';\n\\u0074 += kind;\n").size >= 3);
+  assert.equal(rules("t", "var t = 'x_kg';\nt += kind;\n").size, 0);
+  // A name no parser starts this way is any text, and no crash.
+  assert.deepEqual([...rules("'sys_scop' + \u203fx", "(\u203fx) = 'a';\n")], ["NEVER-PLATFORM-APP@3:4"]);
+  // A variable the script declares, also after a comma, holds what the script gives it; another may hold more.
+  for (const [declare, count] of [
+    ["var a = f(1, 2), t = 'x_kg';", 0],
+    ["var a, b = c ? 1 : 2, t = 'x_kg';", 0],
+    ["var { a } = o, [b] = l, t = 'x_kg';", 0],
+    ["for (var i = 0, t = 'x_kg'; i < 1; i++) {}", 0],
+    ["var t; try { t = 'x_kg'; } catch (e) { var u; }", 0],
+    ["f(a, t = 'x_kg');", 2],
+    ["for (var a in o, t = 'x_kg') {}", 2],
+    ["for (let t = 'x_kg'; ;) {}", 2],
+    ["function f() { var t = 'x_kg'; }", 2],
+    ["function f() { var t; }\nif (c) t = 'x_kg';", 2],
+    // One a statement gives a value before any use holds that value, declared or not.
+    ["var a = 1; t = 'x_kg';", 0],
+    ["f(a)\nt = 'x_kg'", 0],
+    ["i++\nt = 'x_kg'", 0],
+    ["if (a)\nt = 'x_kg';", 2],
+    ["function f() t = 'x_kg';", 2],
+    ["function f()\nt = 'x_kg';", 2],
+    ["var g = function ()\nt = 'x_kg';", 2],
+    ["class A { static { var t = 'x_kg'; } }", 2],
+    ["if (a) {} else\nt = 'x_kg';", 2],
+    ["a = t; t = 'x_kg';", 2],
+    ["t = t ? t : 'x_kg';", 2],
+    ["with (o) t = 'x_kg';", 2],
+    ["var t = 'x_kg'; with (o) { a = 1; }", 0],
+    ["var t = 'x_kg'; with (o) { f(t); }", 2],
+  ])
+    assert.equal(rules("t", `${declare}\nt += '_scope';\n`).size, count, declare);
+});
+
+test("the scan reads a long name, and the space before one, once (FIX-065)", () => {
+  const size = 100_000;
+  for (const text of [
+    "ж".repeat(size),
+    `var t = k${"\n".repeat(size)}${"b".repeat(size)}`,
+    "var a=".repeat(size / 5),
+    "var a,".repeat(size / 5),
+    "with(a)".repeat(size / 5),
+    "var{a}=".repeat(size / 5),
+  ]) {
+    const masked = maskSource(`${text}; new GlideRecord(t);`);
+    const started = process.cpuUsage();
+    scannedNames(masked, [masked.text.lastIndexOf("(") + 1]);
+    const elapsed = process.cpuUsage(started).user / 1000;
+    assert.ok(elapsed < budgetMs(1500), `${text.slice(0, 12)}: ${Math.round(elapsed)} ms`);
+  }
+});
+
 test("globals, escaped names and computed calls with a literal name are found", () => {
   assert.deepEqual(rulesAt("\\u0065val(s);"), ["EXEC-DYNAMIC@1:1"]);
   assert.deepEqual(rulesAt("var F = Function; global.eval(s);"), ["EXEC-DYNAMIC@1:9", "EXEC-DYNAMIC@1:19"]);
@@ -235,7 +348,7 @@ test("globals, escaped names and computed calls with a literal name are found", 
 
 test("the scan is linear on adversarial input", () => {
   const size = 200_000;
-  const inputs = ["`${", "/*\n", "'", "/", "a.", "x[", "\\", "${`", "gr.update(", "a = new B("];
+  const inputs = ["`${", "/*\n", "'", "/", "a.", "x[", "\\", "${`", "gr.update(", "a = new B(", "new GlideRecord(t); t += 'x' + s; gr.update();\n"];
   const tables = Array.from({ length: size / 40 }, (_, i) => `g = new GlideRecord('t${i}'); g.update();`).join("\n");
   for (const unit of [...inputs, tables]) {
     const text = unit.length > 100 ? unit : unit.repeat(Math.ceil(size / unit.length));

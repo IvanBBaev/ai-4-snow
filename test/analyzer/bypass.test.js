@@ -1177,6 +1177,22 @@ const BLOCKED = [
     "var t = 'sys_sco'; t = t + s; var gr = new GlideRecord(t); gr.get(id); gr.deleteRecord();",
     ["NEVER-PLATFORM-APP"],
   ],
+  // FIX-065: a table-argument variable that grows keeps its known parts in every position.
+  ...[
+    ["a suffix added by += to an unknown start", "var t = kind; t += '_sco' + 'pe';"],
+    ["a prepend", "var t = 'cope'; t = kind + t;"],
+    ["a prepend of a known part", "var t = kind; t = 'sys_s' + t;"],
+    ["a template that grows itself", "var t = kind; t = `${t}_scope`;"],
+    ["a template that grows itself by an unknown part", "var t = 'sys_sc'; t = `${t}${kind}`;"],
+    ["a comparison's branch", "var t = a == b ? 'sys_sc' + kind : 'x_kg';"],
+    ["a growth in a variable given to another", "var u = kind; u += '_scope'; var t = u;"],
+  ].flatMap(([form, grow]) => {
+    const script = `${grow} var gr = new GlideRecord(t); gr.get(id); gr.deleteRecord();`;
+    return [
+      [`platform application table split over ${form}`, script, ["NEVER-PLATFORM-APP"]],
+      [`platform application table split over ${form}, in a Rhino-only script`, `for each (var x in [1]) {}\n${script}`, ["NEVER-PLATFORM-APP"]],
+    ];
+  }),
   [
     "evidence table name spelled in part through a variable given as the table argument",
     "var t = 'sys_hist' + kind; var gr = new GlideRecord(t); gr.get(id); gr.deleteRecord();",

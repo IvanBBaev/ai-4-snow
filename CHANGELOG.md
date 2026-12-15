@@ -797,6 +797,15 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   tag's record passed before), a negated `where` gets its `KB-…` finding, and a write method of
   another record run on it counts for that record's table too. A member of `A4S` written under a name
   the analyzer cannot tell counts as a replaced helper now too.
+- A method that reads a secret field or property is judged as its call when it is the tag of a
+  template or runs through `.call`, `.apply`, `.bind` or `Reflect.apply`, in parentheses and an
+  optional chain, under a joined name, and through variables the method is kept in: it gets
+  `DATA-SECRET-PROPERTY` or `DATA-SECRET-FIELD`, so it needs the same `--allow` and a protected
+  profile refuses it. These count as a read of a secret whatever the name is: a template with `${…}`,
+  a field list of which `.bind` was given more than the analyzer reads, a method used or passed on
+  through variables more often than it follows, one bound again into its own variable, and one whose
+  own `.call`, `.apply` or `.bind` is taken as a value. `(gr?.getElement)('password')` is judged by
+  its field's name as the plain call is. Before, such reads had no `DATA-SECRET-*` finding (FIX-107).
 - A write method run without being called by its name is judged as that write: through `.call`,
   `.apply`, `.bind` (called, or used as a tag) or `Reflect.apply`, in parentheses and an optional
   chain, under a joined name, and through variables the method is kept in. It gets the write's own

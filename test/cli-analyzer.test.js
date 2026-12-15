@@ -106,6 +106,30 @@ test("a write method run by .call, .apply, .bind or Reflect.apply needs --write 
   }
 });
 
+test("a secret read as a template's tag or by .call, .apply, .bind or Reflect.apply needs its call's --allow, and a protected instance refuses it (FIX-107)", async () => {
+  const forms = ["gs.getProperty`K`", "gs.getProperty.call(gs, 'K')", "gs.getProperty.apply(gs, ['K'])", "gs.getProperty.bind(gs, 'K')()"];
+  for (const form of ["gs.getProperty('K')", ...forms, "Reflect.apply(gs.getProperty, gs, ['K'])", "gs.getProperty`K${''}`"]) {
+    const script = `return ${form.replace("K", "glide.smtp.password")};`;
+    const allow = (rules) => ["--force", "--allow", rules, "--reason", "user asked"];
+    const unapproved = await run(script, allow("EXEC-DYNAMIC-MEMBER"));
+    assert.deepEqual([unapproved.exit, unapproved.json.failure, unapproved.json.ran], [3, "blocked", "no"], form);
+    assert.deepEqual(unapproved.instance.calls, [], form);
+    assert.ok(
+      unapproved.json.analysis.findings.some((f) => f.rule === "DATA-SECRET-PROPERTY" && f.action === "block"),
+      form,
+    );
+    const approved = await run(script, allow("EXEC-DYNAMIC-MEMBER,DATA-SECRET-PROPERTY"));
+    assert.equal(approved.exit, 0, form);
+    const prod = await run(script, [...allow("EXEC-DYNAMIC-MEMBER,DATA-SECRET-PROPERTY"), "--allow-protected", "--ticket", "CHG1"], {
+      protectedProd: true,
+      instance: "prod",
+    });
+    assert.deepEqual([prod.json.failure, prod.json.ran, prod.instance.calls], ["protected", "no", []], form);
+  }
+  const plain = await run("return gs.getProperty`glide.servlet.uri`;", ["--force"]);
+  assert.equal(plain.exit, 0);
+});
+
 test("fixable findings block with a fix instruction; --force sends them, never a syntax error", async () => {
   const es = await run(ES2015);
   assert.equal(es.exit, 3);

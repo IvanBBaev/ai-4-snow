@@ -541,9 +541,11 @@ instance. Warnings do not stop the run; they come back in `analysis`.
   `.apply`, `.bind` or `Reflect.apply`, also from a variable it is kept in (FIX-106): it writes the
   record it is run on, or any table when the analyzer cannot tell which. A method of a record the
   analyzer knows, put where it does not follow it (an array, other code), counts as that write where
-  it is taken. A read method
-  used as a tag, or run in one of these ways, gets no `DATA-SECRET-*` finding so far (SECURITY.md,
-  Analyzer limits).
+  it is taken. A read method used as a tag, or run through `.call`, `.apply`, `.bind` or
+  `Reflect.apply`, is its call for the `DATA-SECRET-*` rules (FIX-107). A template with `${…}` counts
+  as a read of a secret, and so does a method used more than about 250 times through a variable or
+  passed through more than 32, bound again into its own variable, or whose own `.call`, `.apply` or
+  `.bind` is taken as a value.
 - Table writes (B-259): a write of a table in a named group carries that group's rule, each tier
   X, and the finding names the table (`table`): `WRITE-SECURITY-TABLE` (ACLs, roles, grants,
   users, properties, credentials), `WRITE-SCHEMA` (`sys_db_object`, `sys_dictionary*`), the

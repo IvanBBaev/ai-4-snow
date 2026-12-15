@@ -5874,3 +5874,202 @@ for (const [name, script, allow, why] of GUARDED_NEW_GAPS) {
     assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${why}: expected the gap to pass, got ${verdict.decision}`);
   });
 }
+
+// A method that reads a secret field or property is its call, however it runs (FIX-107): as a tag, or through
+// `.call`, `.apply`, `.bind` and `Reflect.apply`. `K` stands for the key; each form also runs on a key that is no secret.
+const SECRET_READS = [
+  ["gs.getProperty", "gs", "glide.smtp.password", "glide.servlet.uri", "DATA-SECRET-PROPERTY", ""],
+  ...["getValue", "getDisplayValue", "getElement"].map((method) => [
+    `gr.${method}`,
+    "gr",
+    "user_password",
+    "user_name",
+    "DATA-SECRET-FIELD",
+    "var gr = new GlideRecord('x_acme_vault');\ngr.get(A4S.params.id);\n",
+  ]),
+  ...["select", "selectOne"].map((method) => [
+    `q.${method}`,
+    "q",
+    "u_token",
+    "u_name",
+    "DATA-SECRET-FIELD",
+    "var q = new GlideQuery('x_acme_vault').where('active', true);\n",
+  ]),
+];
+const READ_FORMS = {
+  "a tag": (m) => `${m}\`K\``,
+  "a tag in parentheses": (m) => `(${m})\`K\``,
+  "a tag in an optional chain": (m) => `(${m.replace(".", "?.")})\`K\``,
+  "a tag under a joined name": (m) => `${m.replace(/\.(\w)(\w+)$/, "['$1' + '$2']")}\`K\``,
+  ".call": (m, on) => `${m}.call(${on}, 'K')`,
+  ".apply": (m, on) => `${m}.apply(${on}, ['K'])`,
+  ".bind with the key": (m, on) => `${m}.bind(${on}, 'K')()`,
+  ".bind, then the key": (m, on) => `${m}.bind(${on})('K')`,
+  ".bind, then a tag": (m, on) => `${m}.bind(${on})\`K\``,
+  "Reflect.apply": (m, on) => `Reflect.apply(${m}, ${on}, ['K'])`,
+  "a comma expression": (m) => `(0, ${m})('K')`,
+};
+const secretRules = (verdict) => [...new Set(verdict.findings.filter((f) => f.rule.startsWith("DATA-")).map((f) => `${f.rule}:${f.action}`))];
+
+for (const [method, on, secret, plain, rule, before] of SECRET_READS) {
+  for (const [form, read] of Object.entries(READ_FORMS)) {
+    for (const aliased of [false, true]) {
+      test(`a secret read is its call's (FIX-107): ${method}, ${form}${aliased ? ", through a variable" : ""}`, () => {
+        const script = (key) =>
+          (aliased ? `${before}var read = ${method};\nreturn ${read("read", on)};` : `${before}return ${read(method, on)};`).replace("K", key);
+        assert.deepEqual(secretRules(judgeTagged(script(secret))), [`${rule}:block`]);
+        assert.deepEqual(secretRules(judgeTagged(script(plain))), []);
+        // Every other rule allowed, the read still needs its own.
+        const others = tierXOf(judgeTagged(script(secret))).filter((r) => r !== rule);
+        assert.equal(judgeTagged(script(secret), { allow: others }).decision, "block");
+        assert.notEqual(judgeTagged(script(secret), { allow: [...others, rule] }).decision, "block");
+        // A protected profile refuses it, whatever is allowed.
+        const prod = judgeScript(script(secret), {
+          flags: flags({ allow: [...others, rule], allowProtected: true, reason: "approved", ticket: "CHG1" }),
+          context: { protected: true },
+          all: true,
+          target: ES2021,
+        });
+        const refused = prod.findings.find((f) => f.rule === rule);
+        assert.deepEqual([prod.decision, refused?.action, refused?.resolve], ["protected", "block", "none"]);
+      });
+    }
+  }
+
+  test(`a template with \${…} gives ${method} a key the analyzer cannot read, so it may be a secret (FIX-107)`, () => {
+    for (const read of [`${method}\`a\${x}\``, `${method}\`\${'${plain}'}\``, `${method}.bind(${on})\`\${x}\``, `${method}\`\\u\``]) {
+      assert.deepEqual(secretRules(judgeTagged(`${before}return ${read};`)), [`${rule}:block`], read);
+    }
+  });
+}
+
+test("getDecryptedValue, a longer list of fields and a method on another object, however they run (FIX-107)", () => {
+  const G = "var gr = new GlideRecord('x_acme_vault');\ngr.get(id);\n";
+  const Q = "var q = new GlideQuery('x_acme_vault');\n";
+  const many = "'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'";
+  const secret = [
+    G + "return gr.u_x.getDecryptedValue``;",
+    G + "return gr.u_x.getDecryptedValue.call(gr.u_x);",
+    G + "return gr.u_x.getDecryptedValue.bind(gr.u_x)();",
+    G + "return Reflect.apply(gr.u_x.getDecryptedValue, gr.u_x, []);",
+    G + "return other.getValue.call(gr, 'user_password');",
+    G + "return gr.getElement.call(gr, 'user_password') + '';",
+    Q + `return q.select.call(q, ${many}, 'u_token');`,
+    Q + `return q.select.apply(q, [${many}, 'u_token']);`,
+    Q + `return q.select.bind(q, ${many}, 'u_token')();`,
+    Q + `return q.select.bind(q)(${many}, 'u_token');`,
+    Q + "return q.select.call(q, ...fields, 'u_token');",
+    Q + "return q.select.bind(q, ...fields, 'u_token')();",
+    Q + "return q.select.call(q, ...['u_token']);",
+    Q + "return q.select.bind(q, ...fields)();",
+    Q + `return q.select.bind(q, ${many}, 'i')();`,
+    Q + `return q.select.bind(q, ${many}).bind(q, 'i')();`,
+    Q + `return q.select.bind(q, ${many}, 'i').bind(q)();`,
+    // A template is a field wherever it stands.
+    Q + "return q.select.bind(q, 'u_name')`u_token`;",
+    Q + "return q.selectOne.bind(q, 'u_name')`${x}`;",
+    Q + "return q.select.bind(q, 'u_name')`\\u`;",
+    Q + "return q.select`a${'u_token'}`;",
+    // The object the method runs on, or the one it is taken from, is enough.
+    Q + "return q.select.call(null, 'u_token');",
+    G + "return gr.getValue.call(null, 'user_password');",
+    G + "return gr.getElement.call(other, 'user_password') + '';",
+    G + "return other.getElement.call(gr, 'user_password') + '';",
+    "return unknown.getValue`user_password`;",
+    "return unknown.getValue.call(unknown, 'user_password');",
+    G + "return gr.getValue.apply(gr, ['user_password', , 'x']);",
+    G + "return (gr?.getElement)('user_password') + '';",
+    // A field that may be one of two names is either of them.
+    G + "return gr.getElement(x ? 'user_password' : 'user_name') + '';",
+    // Only `getElement` is asked for what it is read for.
+    G + "return gr.getValue`user_password`.nil();",
+  ];
+  for (const script of secret) assert.deepEqual(secretRules(judgeTagged(script)), ["DATA-SECRET-FIELD:block"], script);
+  const plain = [
+    G + "return gr.getElement.call(gr, 'user_password').nil();",
+    G + "return gr.getElement`user_password`.nil();",
+    Q + `return q.select.call(q, ${many}, 'i');`,
+    Q + "return q.select.bind(q, 'a', 'b')();",
+    "return config.getProperty`x_acme.password`;",
+    "return config.getProperty.call(config, 'x_acme.password');",
+    "var o = { getValue: function (k) { return k; } };\nreturn o.getValue`password`;",
+    "return String.raw`password`;",
+    Q + `return q.select.bind(q, ${many})();`,
+    Q + `return q.select.bind(q, ${many.slice(0, -5)})('h', 'i');`,
+    Q + "return q.select.bind(q, 'u_name')`u_other`;",
+    G + "return gr.getValue.bind(gr, 'u_name')`user_password`;",
+    G + "return (gr?.getElement)('user_password').nil();",
+    "return list.select`u_token`;",
+    G + "return gr.getValue.toString();",
+    "return unknown.getElement`user_password`;",
+    "return 'abc'.getDecryptedValue``;",
+    "return gs.getProperty.apply(gs, [, 'x_acme.password']);",
+  ];
+  for (const script of plain) assert.deepEqual(secretRules(judgeTagged(script)), [], script);
+});
+
+test("gs is read on either side of a detached getProperty, and an unread name says how to write the call (FIX-107)", () => {
+  for (const script of [
+    "return gs.getProperty.call(null, 'x_acme.password');",
+    "return Reflect.apply(gs.getProperty, {}, ['x_acme.password']);",
+    "return helper.getProperty.call(gs, 'x_acme.password');",
+  ]) {
+    assert.deepEqual(secretRules(judgeTagged(script)), ["DATA-SECRET-PROPERTY:block"], script);
+  }
+  const fixOf = (script) => judgeTagged(script).findings.find((f) => f.rule.startsWith("DATA-SECRET"))?.fix;
+  assert.equal(fixOf("return gs.getProperty`${x}`;"), "Call the method by its own name, with a literal for any name it takes.");
+  assert.equal(fixOf("return gs.getProperty`x_acme.password`;"), undefined);
+  assert.equal(
+    fixOf("var gr = new GlideRecord('x_acme_vault');\nreturn gr.getValue`${x}`;"),
+    "Call the method by its own name, with a literal for any name it takes.",
+  );
+  // A plain select points at the field, another form at the method.
+  const columnOf = (script) => judgeTagged(script).findings.find((f) => f.rule === "DATA-SECRET-FIELD").column;
+  const q = "new GlideQuery('x_acme_vault').select";
+  assert.equal(columnOf(`${q}('a', 'u_token');`), `${q}('a', `.length + 1);
+  assert.equal(columnOf(`${q}.call(null, 'a', 'u_token');`), q.length - "select".length + 1);
+});
+
+test("a read method whose call is not read completely may read a secret, whatever its name is (FIX-107)", () => {
+  const G = "var gr = new GlideRecord('x_acme_vault');\ngr.get(id);\n";
+  const Q = "var q = new GlideQuery('x_acme_vault');\n";
+  const steps = (method, count) => `var v0 = ${method};\n${Array.from({ length: count }, (_, i) => `var v${i + 1} = v${i};\n`).join("")}return v${count}`;
+  const among = (count) => `var f;\n${Array.from({ length: count - 1 }, (_, i) => `f = gs.m${i};\n`).join("")}f = gs.getProperty;\nreturn f`;
+  const bound = (count) => `var p = gs.getProperty;\n${"p.bind(gs)('x_acme.name');\n".repeat(count)}`;
+  const uses = (count) => `var p = gs.getProperty;\n${"p('x_acme.name');\n".repeat(count)}`;
+  // At each bound the name is read; past it any name counts.
+  for (const [script, rules] of [
+    [`${steps("gs.getProperty", 32)}('x_acme.password');`, ["DATA-SECRET-PROPERTY:block"]],
+    [`${steps("gs.getProperty", 32)}('x_acme.name');`, []],
+    [`${steps("gs.getProperty", 33)}('x_acme.name');`, ["DATA-SECRET-PROPERTY:block"]],
+    [`${steps("gs.getProperty", 33)}\`x_acme.name\`;`, ["DATA-SECRET-PROPERTY:block"]],
+    [`${among(16)}('x_acme.name');`, []],
+    [`${among(17)}('x_acme.name');`, ["DATA-SECRET-PROPERTY:block"]],
+    [uses(200), []],
+    [uses(300), ["DATA-SECRET-PROPERTY:block"]],
+    // A use through `.bind` takes two steps.
+    [bound(100), []],
+    [bound(130), ["DATA-SECRET-PROPERTY:block"]],
+    [`${G}${steps("gr.getValue", 33)}.call(gr, 'u_name');`, ["DATA-SECRET-FIELD:block"]],
+    [`${G}${steps("gr.getElement", 33)}.call(gr, 'u_name') + '';`, ["DATA-SECRET-FIELD:block"]],
+    [`${G}${steps("gr.u_x.getDecryptedValue", 33)}.call(gr.u_x);`, ["DATA-SECRET-FIELD:block"]],
+    [`${Q}${steps("q.select", 33)}('u_name');`, ["DATA-SECRET-FIELD:block"]],
+    [`${steps("unknown.getValue", 33)}('u_name');`, ["DATA-SECRET-FIELD:block"]],
+    // Bound again into its own variable, or through its own `.call` or `.bind`.
+    ["var f = gs.getProperty;\nf = f.bind(gs, 'x_acme.name');\nreturn f();", ["DATA-SECRET-PROPERTY:block"]],
+    [`${G}var f = gr.getValue;\nf = f.bind(gr, 'u_name');\nreturn f();`, ["DATA-SECRET-FIELD:block"]],
+    // What a tag returns may be a record (FIX-108).
+    ["var q = new GlideQuery('x_acme_vault').withAcls``;\nvar f = q.getValue;\nf = f.bind(q, 'u_name');\nreturn f();", ["DATA-SECRET-FIELD:block"]],
+    ["return gs.getProperty.call.call(gs.getProperty, gs, 'x_acme.name');", ["DATA-SECRET-PROPERTY:block"]],
+    ["var f = gs.getProperty.bind;\nreturn f.call(gs.getProperty, gs, 'x_acme.name')();", ["DATA-SECRET-PROPERTY:block"]],
+    // The same on a value that is no record, no query and not gs.
+    [`${steps("config.getProperty", 33)}('x_acme.name');`, []],
+    [`${steps("list.select", 33)}('u_name');`, []],
+    [`${steps("unknown.getElement", 33)}('u_name');`, []],
+    [`${steps("'a'.getDecryptedValue", 33)}();`, []],
+    // Only tested, or called by its name.
+    ["return gs.getProperty && gs.getProperty('x_acme.name');", []],
+  ]) {
+    assert.deepEqual(secretRules(judgeTagged(script)), rules, script.slice(-160));
+  }
+});

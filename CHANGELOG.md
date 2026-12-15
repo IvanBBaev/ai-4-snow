@@ -525,6 +525,8 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Fixed
 
+- The message of a `discover` stopped between two of its scripts no longer says that the script did
+  not run: an earlier one was sent. Its exit stays 2 (FIX-080).
 - A time window needs a value (FIX-126): one whose value can only be `null`, `undefined` or a blank
   string, through variables and conditional expressions too, no longer lifts `PERF-HUGE-TABLE`
   (`addQuery`, `addOrCondition`, `get(field, value)`, GlideQuery's `where` and `getBy`, and a blank
@@ -691,6 +693,13 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `sys_user_has_role` needs `--allow WRITE-SECURITY-TABLE`. A name that clears a write
   (`sys_user_preference`, a data table that no update set captures) counts only as it is spelled
   (FIX-096).
+- The history's lines that an older CLI on the same data folder appends after the scrub's marker are
+  cleaned too (FIX-131). Such a line kept its plain script and input hashes, and from a build before B-252
+  a result's value, on disk until a purge; no command showed them. Every command that reads or
+  writes history now reads the lines added to each file since it was last found clean, and scrubs the
+  file again when one needs it; an append cut short becomes its placeholder the same way. A clean
+  file is not rewritten. A note beside each file (`<instance>.jsonl.clean`) keeps how far it is known
+  clean, so a large journal is read whole once, by the first command after the update.
 - `history show` and `history list` mask every line by the current rules when they print it, whatever
   masking wrote it (FIX-119). Before, a line was masked only when it was written, so the reason,
   ticket, waiver, script, failure and message of a line from before the journal was masked, or

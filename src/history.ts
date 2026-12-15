@@ -22,6 +22,11 @@
 // they skip the marker. The sweep and the purge also remove the temporary files that rewrites cut
 // short by a crash left behind, under their journals' locks.
 //
+// The marker says which scrub rewrote a file, not what came after it: an older CLI on the same data
+// folder appends lines as it writes them. So the sweep also reads the lines added since a file was last
+// found clean, each once, and scrubs the file again when it would change one (FIX-131). How far a
+// file is known clean stays in this process and in a note beside the file (src/history-clean.ts).
+//
 // Glued lines (FIX-022): an append starts with a newline when the file does not end in one (an
 // editor saved it without, or an append was cut short). A line that is not JSON, such as one an
 // older version glued, is cut only where the JSON grammar shows that another line begins, and
@@ -66,6 +71,7 @@ import {
 import path from "node:path";
 import { canon, signedText } from "./canon.js";
 import { dataHome } from "./config.js";
+import { cleanUpTo, readCleanNote, removeCleanNote, signatureOf, tailDigest, writeCleanNote, type CleanNote } from "./history-clean.js";
 import { INSTALL_KEY_FILE, keyedFingerprint, type DerivedKey } from "./keys.js";
 import { MASK_VERSION, maskLogLine, maskScript } from "./mask.js";
 import type { CancelState, FailureKind, Ran } from "./runner.js";
@@ -330,6 +336,11 @@ export interface HistoryOptions {
    * the CLI passes keys.ts journalKey). Without one, the plain hash is dropped and nothing replaces it.
    */
   keyOf?: (host: string) => DerivedKey | undefined;
+}
+
+/** What the sweep passes down: `oldLayout` in the old layout's folder, where this version writes nothing but a scrub. */
+interface SweepOptions extends HistoryOptions {
+  oldLayout?: true;
 }
 
 /**
@@ -738,25 +749,29 @@ function droppedLine(head: string, bytes: number): DroppedLine {
 /** A line of a history file: its text, or the start of a line longer than the limit. */
 type FileLine = { text: string; offset: number; bytes: number } | { head: string; offset: number; bytes: number };
 
-/** The non-blank lines of an open history file, read in 64 KiB chunks; a line over `maxLine` bytes comes as its head. */
-function* fileLines(fd: number, maxLine: number): Generator<FileLine> {
+/**
+ * The non-blank lines of an open history file, read in 64 KiB chunks; a line over `maxLine` bytes comes
+ * as its head. `from` (the start of a line) and `to` bound the part of the file that is read. Returns
+ * the byte after the last line end in it.
+ */
+function* fileLines(fd: number, maxLine: number, from = 0, to = Number.POSITIVE_INFINITY): Generator<FileLine, number> {
   const chunk = Buffer.alloc(CHUNK_BYTES);
   let parts: Buffer[] = [];
   let head: Buffer | undefined;
   let bytes = 0;
-  let start = 0;
+  let start = from;
   const line = (): FileLine | undefined => {
     if (head) return { head: head.toString("utf8"), offset: start, bytes };
     const text = Buffer.concat(parts).toString("utf8");
     return text.trim() ? { text, offset: start, bytes } : undefined;
   };
-  for (let position = 0; ;) {
-    const read = readSync(fd, chunk, 0, CHUNK_BYTES, position);
+  for (let position = from; position < to;) {
+    const read = readSync(fd, chunk, 0, Math.min(CHUNK_BYTES, to - position), position);
     if (read === 0) break;
     const view = chunk.subarray(0, read);
-    for (let from = 0; from < read;) {
-      const newline = view.indexOf(0x0a, from);
-      const piece = view.subarray(from, newline < 0 ? read : newline);
+    for (let at = 0; at < read;) {
+      const newline = view.indexOf(0x0a, at);
+      const piece = view.subarray(at, newline < 0 ? read : newline);
       if (!head && bytes + piece.length > maxLine) {
         head = Buffer.concat([...parts, piece], Math.min(HEAD_BYTES, bytes + piece.length));
         parts = [];
@@ -769,12 +784,13 @@ function* fileLines(fd: number, maxLine: number): Generator<FileLine> {
       if (newline < 0) break;
       const done = line();
       if (done) yield done;
-      [parts, head, bytes, start, from] = [[], undefined, 0, position + newline + 1, newline + 1];
+      [parts, head, bytes, start, at] = [[], undefined, 0, position + newline + 1, newline + 1];
     }
     position += read;
   }
   const done = bytes ? line() : undefined;
   if (done) yield done;
+  return start;
 }
 
 /** True when a line as this CLI appends it starts at `at`. */
@@ -928,20 +944,23 @@ function syncFolder(dir: string): void {
  * and renamed over it (the folder is flushed too), so a crash leaves the old file or the new one.
  * `map` gives a line's new text, or null to drop it. `lock` is the file's lock: renewed while the
  * rewrite streams, and once more just before the rename, which never happens once the lock was
- * lost (B-022).
+ * lost (B-022). Returns the size of what it wrote.
  */
-function rewriteFile(file: string, first: string, map: (line: FileLine) => string | null, maxLine: number, lock: Lock): void {
+function rewriteFile(file: string, first: string, map: (line: FileLine) => string | null, maxLine: number, lock: Lock): number {
   const fence = renewing(lock);
   const temp = `${file}.tmp-${process.pid}`;
   const target = openSync(temp, "w", 0o600);
   let source: number | undefined;
+  let written = 0;
   try {
     if (process.platform !== "win32") fchmodSync(target, 0o600);
     source = existsSync(file) ? openSync(file, "r") : undefined;
     let pending = `${first}\n`;
     const flush = (): void => {
       fence(false);
-      writeAll(target, Buffer.from(pending, "utf8"));
+      const data = Buffer.from(pending, "utf8");
+      writeAll(target, data);
+      written += data.length;
       pending = "";
     };
     if (source !== undefined) {
@@ -970,6 +989,7 @@ function rewriteFile(file: string, first: string, map: (line: FileLine) => strin
     throw error;
   }
   syncFolder(path.dirname(file));
+  return written;
 }
 
 /** The members that held a plain hash before B-239 (v2 lines, and B-211's results). */
@@ -1019,10 +1039,15 @@ function markerLine(now: number): string {
   return JSON.stringify(marker);
 }
 
+/** The scrub version a marker line names; undefined when the text is no marker. */
+function markerVersion(text: string): number | undefined {
+  const marker = parseOne(text);
+  return isMarker(marker) && typeof (marker as ScrubbedMarker).scrub === "number" ? (marker as ScrubbedMarker).scrub : undefined;
+}
+
 /** A marker line of the current scrub (or a later one). */
 function isCurrentMarker(text: string): boolean {
-  const marker = parseOne(text);
-  return isMarker(marker) && typeof (marker as ScrubbedMarker).scrub === "number" && (marker as ScrubbedMarker).scrub >= SCRUB_VERSION;
+  return (markerVersion(text) ?? 0) >= SCRUB_VERSION;
 }
 
 /** How many first lines were read (a test counts the sweep's reads of one run, B-239). */
@@ -1035,47 +1060,47 @@ export function historyFirstLineReads(): number {
 
 /** The first line of a file, from its first bytes only ("" when it cannot be read). */
 function firstLine(file: string): string {
-  return firstLineOf(file).text;
+  let fd: number;
+  try {
+    fd = openSync(file, "r");
+  } catch {
+    return "";
+  }
+  try {
+    return firstLineOf(fd);
+  } catch {
+    return "";
+  } finally {
+    closeSync(fd);
+  }
 }
 
-/** The first line of a file and the stat signature of the descriptor it was read through (B-239). */
-function firstLineOf(file: string): { text: string; signature?: string } {
+/** The first line of an open file, from its first 256 bytes. */
+function firstLineOf(fd: number): string {
   firstLineReads++;
-  let fd: number;
-  try {
-    fd = openSync(file, "r");
-  } catch {
-    return { text: "" };
-  }
-  try {
-    const stat = fstatSync(fd, { bigint: true });
-    const head = Buffer.alloc(256);
-    const length = readSync(fd, head, 0, head.length, 0);
-    return { text: head.toString("utf8", 0, length).split("\n")[0] ?? "", ...(stat.isFile() ? { signature: signatureOf(stat) } : {}) };
-  } catch {
-    return { text: "" };
-  } finally {
-    closeSync(fd);
-  }
+  const head = Buffer.alloc(256);
+  const length = readSync(fd, head, 0, head.length, 0);
+  return head.toString("utf8", 0, length).split("\n")[0] ?? "";
 }
 
 /**
- * The files this process found or made scrubbed, by what their stat said then (device, inode, size,
- * modification and change times, B-239): the sweep reads a file's first line again only when one
- * of them changed, so a run that sweeps before each of its history lines reads each file once. Its
- * own appends keep the entry current.
+ * How far this process knows each file clean (FIX-131, src/history-clean.ts), or that a newer version's
+ * marker stands on it (`scrub` above SCRUB_VERSION): while its stat is the one noted, the sweep reads
+ * nothing of it (B-239), so a run that sweeps before each of its history lines reads each file
+ * once. Its own appends keep the note current.
  */
-const SCRUBBED = new Map<string, string>();
+const CLEAN = new Map<string, CleanNote>();
 
-function signatureOf(stat: BigIntStats): string {
-  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+/** How many bytes of lines were read to find them clean (a test bounds them, FIX-131). */
+let checkedBytes = 0;
+
+/** The bytes of lines this process read so far to find out whether a file needs the scrub again (FIX-131). */
+export function historyCheckedBytes(): number {
+  return checkedBytes;
 }
 
-/**
- * The cache's signature of a file: an `fstat` of a descriptor, as firstLineOf takes it. A stat of
- * the path is not comparable with it everywhere: on Windows under Node 22 the two disagree.
- */
-function statSignature(file: string): string | undefined {
+/** Runs `step` on a file's descriptor and its stat taken through it (a stat of the path is not comparable with it on Windows under Node 22); undefined when it is no file that can be read. */
+function withFile<T>(file: string, step: (fd: number, stat: BigIntStats) => T): T | undefined {
   let fd: number;
   try {
     fd = openSync(file, "r");
@@ -1084,7 +1109,7 @@ function statSignature(file: string): string | undefined {
   }
   try {
     const stat = fstatSync(fd, { bigint: true });
-    return stat.isFile() ? signatureOf(stat) : undefined;
+    return stat.isFile() ? step(fd, stat) : undefined;
   } catch {
     return undefined;
   } finally {
@@ -1092,24 +1117,87 @@ function statSignature(file: string): string | undefined {
   }
 }
 
-/** Records a file as scrubbed as it is now (after a scrub or an append under its lock). */
-function rememberScrubbed(file: string): void {
-  const signature = statSignature(file);
-  if (signature === undefined) SCRUBBED.delete(file);
-  else SCRUBBED.set(file, signature);
+/** Notes that every line before `offset` of an open file is clean, in this process and, unless the folder is the old layout's, beside the file. */
+function noteClean(file: string, fd: number, stat: BigIntStats, offset: number, options: SweepOptions, keep = true): void {
+  const tail = tailDigest(fd, offset);
+  if (tail === undefined) {
+    CLEAN.delete(file);
+    return;
+  }
+  const note: CleanNote = { scrub: SCRUB_VERSION, signature: signatureOf(stat), inode: String(stat.ino), offset, tail };
+  CLEAN.set(file, note);
+  if (keep && !options.oldLayout) writeCleanNote(file, note);
 }
 
-/** True when the file starts with the marker of the current scrub: from the cache while its stat is unchanged. */
-function isScrubbed(file: string): boolean {
-  const cached = SCRUBBED.get(file);
-  if (cached !== undefined && statSignature(file) === cached) return true;
-  const { text, signature } = firstLineOf(file);
-  if (!isCurrentMarker(text)) {
-    SCRUBBED.delete(file);
-    return false;
-  }
-  if (signature !== undefined) SCRUBBED.set(file, signature);
-  return true;
+/**
+ * After a rewrite under the file's lock: the `written` bytes it wrote are clean. A longer file holds
+ * lines a build without the lock appended since, which the next look reads.
+ */
+function noteRewritten(file: string, written: number, options: SweepOptions): void {
+  CLEAN.delete(file);
+  withFile(file, (fd, stat) => {
+    if (Number(stat.size) === written) noteClean(file, fd, stat, written, options);
+  });
+}
+
+/** After this process appended a line, whose write took the file from `before` to `after` bytes: still clean when nothing but that line came since it was found so. */
+function noteAppended(file: string, before: number, after: number, options: SweepOptions): void {
+  const note = CLEAN.get(file);
+  if (note === undefined) return;
+  if (note.scrub !== SCRUB_VERSION) CLEAN.delete(file);
+  else if (note.offset === before)
+    withFile(file, (fd, stat) => {
+      if (Number(stat.size) === after) noteClean(file, fd, stat, after, options, false);
+    });
+}
+
+/** True when the rewrite would change nothing of a line. */
+function isClean(line: FileLine, options: SweepOptions): boolean {
+  return "text" in line && scrubFileLine(line, options.maxPieces ?? MAX_LINE_PIECES, undefined, options.keyOf) === line.text;
+}
+
+/**
+ * True when the file needs no scrub: it starts with the marker of the current scrub, and the scrub
+ * would change none of its lines (FIX-131). Only the lines added since the file was last found
+ * clean are read: none while its stat is the one this process noted, else those after the byte the
+ * note beside the file names, or every line when no note holds for it. What follows the last line
+ * end is read again next time, as an append may still be going on. A file a newer version marked
+ * is left to that version, whatever was added to it.
+ */
+function isScrubbed(file: string, options: SweepOptions): boolean {
+  const scrubbed = withFile(file, (fd, stat) => {
+    const signature = signatureOf(stat);
+    let note = CLEAN.get(file);
+    if (note?.signature === signature) return true;
+    const first = firstLineOf(fd);
+    const version = markerVersion(first) ?? 0;
+    if (version < SCRUB_VERSION) return false;
+    if (version > SCRUB_VERSION) {
+      CLEAN.set(file, { scrub: version, signature, inode: "", offset: 0, tail: "" });
+      return true;
+    }
+    const size = Number(stat.size);
+    let from = cleanUpTo(note, SCRUB_VERSION, fd, stat);
+    if (from === 0 && !options.oldLayout) {
+      // Not known to this process, or rewritten since by another one.
+      note = readCleanNote(file);
+      from = cleanUpTo(note, SCRUB_VERSION, fd, stat);
+    }
+    if (from === size) {
+      CLEAN.set(file, note as CleanNote);
+      return true;
+    }
+    // The marker's own line is no line to judge.
+    const start = Math.max(from, Math.min(size, Buffer.byteLength(first) + 1));
+    checkedBytes += size - start;
+    const lines = fileLines(fd, options.maxLine ?? MAX_LINE_BYTES, start, size);
+    let line = lines.next();
+    for (; !line.done; line = lines.next()) if (!isClean(line.value, options)) return false;
+    noteClean(file, fd, stat, line.value, options);
+    return true;
+  });
+  if (!scrubbed) CLEAN.delete(file);
+  return scrubbed ?? false;
 }
 
 /** A history file's lock still held by another process after the wait (B-252; for an append, B-024). */
@@ -1154,7 +1242,7 @@ function renewing(lock: Lock): (final: boolean) => void {
  * a marker line of the current scrub version. An append scrubs under its own lock first (B-024),
  * so no line is lost to the rename.
  */
-function scrubFile(file: string, options: HistoryOptions): void {
+function scrubFile(file: string, options: SweepOptions): void {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const lock = lockHistory(file, options);
   try {
@@ -1164,17 +1252,19 @@ function scrubFile(file: string, options: HistoryOptions): void {
   }
 }
 
-/** The scrub of a file whose lock the caller holds; nothing when it starts with the marker of the current scrub version (or a later one) already. */
-function scrubLocked(file: string, options: HistoryOptions, lock: Lock): void {
-  if (isScrubbed(file)) return;
-  rewriteFile(
+/** The scrub of a file whose lock the caller holds; nothing when it needs none (isScrubbed), as when another process scrubbed it meanwhile. */
+function scrubLocked(file: string, options: SweepOptions, lock: Lock): void {
+  if (isScrubbed(file, options)) return;
+  // A file this scrub marked before keeps its marker, as under `history purge --before`.
+  const first = firstLine(file);
+  const written = rewriteFile(
     file,
-    markerLine(options.now ?? Date.now()),
+    isCurrentMarker(first) ? first : markerLine(options.now ?? Date.now()),
     (line) => scrubFileLine(line, options.maxPieces ?? MAX_LINE_PIECES, undefined, options.keyOf),
     options.maxLine ?? MAX_LINE_BYTES,
     lock,
   );
-  rememberScrubbed(file);
+  noteRewritten(file, written, options);
 }
 
 function sweptAlready(marker: string): boolean {
@@ -1252,10 +1342,10 @@ function removeOwnLeftovers(file: string, options: HistoryOptions): void {
 }
 
 /**
- * Sweeps a folder: removes the temporary files interrupted rewrites left (FIX-057), then scrubs every `*.jsonl` whose first
- * line is not the marker of the current scrub version; false when one of either is left (a failure was reported).
+ * Sweeps a folder: removes the temporary files interrupted rewrites left (FIX-057), then scrubs every `*.jsonl` that needs
+ * it (isScrubbed); false when one of either is left (a failure was reported).
  */
-function sweepFolder(folder: string, options: HistoryOptions, except: string | undefined, isHistoryFolder: boolean): boolean {
+function sweepFolder(folder: string, options: SweepOptions, except: string | undefined, isHistoryFolder: boolean): boolean {
   let names: string[];
   try {
     names = readdirSync(folder).sort();
@@ -1270,7 +1360,7 @@ function sweepFolder(folder: string, options: HistoryOptions, except: string | u
     const file = path.join(folder, name);
     if (file === except) continue;
     try {
-      if (!isScrubbed(file)) scrubFile(file, options);
+      if (!isScrubbed(file, options)) scrubFile(file, options);
     } catch (error) {
       complete = false;
       options.warn?.(`history file ${file} not scrubbed yet (tried again next time): ${reason(error)}`);
@@ -1281,10 +1371,11 @@ function sweepFolder(folder: string, options: HistoryOptions, except: string | u
 
 /**
  * The sweep (B-252), before every history read or write. Each `*.jsonl` of the history folder
- * whose first line is not the marker of the current scrub version is scrubbed under its own lock:
+ * that needs it (isScrubbed) is scrubbed under its own lock:
  * a file written before B-252 and never again, one restored from a backup or copied in, one a
- * failed purge left behind, and one an older scrub version marked (FIX-057). Otherwise it costs a
- * read of 256 bytes per file. Before that, the temporary files that interrupted rewrites left are
+ * failed purge left behind, one an older scrub version marked (FIX-057), and one an older CLI
+ * added lines to since (FIX-131). Otherwise it costs a read of a few hundred bytes per file and of
+ * the lines added to it. Before that, the temporary files that interrupted rewrites left are
  * removed (FIX-057): a crash or a power loss in a rewrite leaves its temporary file, with what
  * that rewrite had written. The old layout's folder (`options.legacy`), which this version never
  * writes, is swept the same way until one sweep of it completes, recorded by a marker file in the
@@ -1310,7 +1401,7 @@ export function sweepHistory(home: string, options: HistoryOptions = {}, except?
   const legacy = options.legacy;
   if (!legacy || path.resolve(legacy) === path.resolve(dir)) return;
   const marker = path.join(dir, LEGACY_SWEPT_FILE);
-  if (sweptAlready(marker) || !sweepFolder(legacy, options, undefined, false) || !existsSync(dir)) return;
+  if (sweptAlready(marker) || !sweepFolder(legacy, { ...options, oldLayout: true }, undefined, false) || !existsSync(dir)) return;
   try {
     writeFileSync(marker, `${JSON.stringify({ scrub: SCRUB_VERSION, at: new Date(options.now ?? Date.now()).toISOString() })}\n`, { mode: 0o600 });
   } catch {
@@ -1386,16 +1477,21 @@ export function maskLine(line: HistoryLine): HistoryLine {
  * not one (an editor saved the file without it, or an append was cut short), so the line is not
  * glued onto the one before it (FIX-022). Only that byte is read, through the descriptor the line
  * is written to; an empty or new file gets none. The caller holds the file's lock, so no other
- * append comes between that read and the write. Returns whether this call created the file.
+ * append comes between that read and the write. Returns whether this call created the file, and
+ * its size before the write and after it.
  */
-function appendLine(fs: HistoryFs, file: string, line: HistoryLine): boolean {
+function appendLine(fs: HistoryFs, file: string, line: HistoryLine): { created: boolean; before: number; after: number } {
   const { fd, created } = openToAppend(fs, file);
+  let before: number;
+  let after: number;
   try {
     const stat = fs.fstatSync(fd);
     if (!stat.isFile()) throw Object.assign(new Error("not a file"), { code: "EISDIR" });
     const last = Buffer.alloc(1);
     const ended = stat.size === 0 || (fs.readSync(fd, last, 0, 1, stat.size - 1) === 1 && last[0] === 0x0a);
-    writeAll(fd, Buffer.from(`${ended ? "" : "\n"}${JSON.stringify(line)}\n`, "utf8"), fs);
+    const data = Buffer.from(`${ended ? "" : "\n"}${JSON.stringify(line)}\n`, "utf8");
+    [before, after] = [stat.size, stat.size + data.length];
+    writeAll(fd, data, fs);
     if (process.platform !== "win32") fchmodSync(fd, 0o600);
     fs.fsyncSync(fd);
   } catch (error) {
@@ -1407,7 +1503,7 @@ function appendLine(fs: HistoryFs, file: string, line: HistoryLine): boolean {
     throw error;
   }
   fs.closeSync(fd);
-  return created;
+  return { created, before, after };
 }
 
 /** Flushes a folder's entries to disk once a file or folder was created in it (B-024); not on Windows, nor where the file system cannot. */
@@ -1454,14 +1550,15 @@ function appendDurably(file: string, line: HistoryLine, options: HistoryOptions)
   const lock = lockHistory(file, options);
   let created = false;
   try {
-    if (!isScrubbed(file)) {
+    if (!isScrubbed(file, options)) {
       created = !existsSync(file);
       scrubLocked(file, options, lock);
     }
-    if (appendLine(fs, file, line)) created = true;
+    const appended = appendLine(fs, file, line);
+    if (appended.created) created = true;
     // Still this append's lock: no rewrite started before the line was on disk, so the next one keeps it.
     if (!lock.held()) throw new LockLostError(lock.file, lock.epoch);
-    rememberScrubbed(file);
+    noteAppended(file, appended.before, appended.after, options);
   } finally {
     lock.release();
   }
@@ -1503,7 +1600,21 @@ const NONCE_TAG = /^[0-9a-f]{16}$/;
 /** The codes a generated script's finished line keeps of its outcome (runner.ts): closed sets, never free text. */
 const OUTCOME_CODES: { readonly [name in "ran" | "failure" | "cancel"]: ReadonlySet<string> } = {
   ran: new Set<Ran>(["no", "yes", "unknown"]),
-  failure: new Set<FailureKind>(["auth", "instance", "csrf", "transport", "timeout", "script", "unknown", "interrupted", "precondition"]),
+  failure: new Set<FailureKind>([
+    "auth",
+    "instance",
+    "csrf",
+    "transport",
+    "timeout",
+    "script",
+    "unknown",
+    "interrupted",
+    "precondition",
+    "stopped",
+    "budget",
+    "never",
+    "frame",
+  ]),
   cancel: new Set<CancelState>(["requested", "failed"]),
 };
 const SYS_ID = /^[0-9a-f]{32}$/;
@@ -1813,7 +1924,10 @@ function countEntries(file: string): number {
 export function purgeHistory(instance: string, home: string = dataHome(), before?: number, options: HistoryOptions = {}): { removed: number; kept: number } {
   const file = historyFile(instance, home);
   sweepHistory(home, options, before === undefined ? file : undefined);
-  if (!existsSync(file)) return { removed: 0, kept: 0 };
+  if (!existsSync(file)) {
+    if (before === undefined) removeCleanNote(file);
+    return { removed: 0, kept: 0 };
+  }
   const lock = lockHistory(file, options);
   try {
     removeOwnLeftovers(file, options);
@@ -1821,12 +1935,14 @@ export function purgeHistory(instance: string, home: string = dataHome(), before
       const removed = countEntries(file);
       lock.renew();
       retryFs(() => rmSync(file, { force: true }));
+      CLEAN.delete(file);
+      removeCleanNote(file);
       return { removed, kept: 0 };
     }
     const first = firstLine(file);
     let removed = 0;
     let kept = 0;
-    rewriteFile(
+    const written = rewriteFile(
       file,
       isCurrentMarker(first) ? first : markerLine(options.now ?? Date.now()),
       // Each piece of a glued line by its own time (FIX-022).
@@ -1847,6 +1963,8 @@ export function purgeHistory(instance: string, home: string = dataHome(), before
       options.maxLine ?? MAX_LINE_BYTES,
       lock,
     );
+    // What a newer version marked stays its own to judge.
+    if ((markerVersion(first) ?? 0) <= SCRUB_VERSION) noteRewritten(file, written, options);
     return { removed, kept };
   } finally {
     lock.release();

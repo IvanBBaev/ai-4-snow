@@ -463,13 +463,17 @@ test("a hung logout delays the result by at most the logout deadline", async () 
 // B-033 (OD-55 I4-U17): an abort of the session (the interrupt bin.ts raises, or B-919's pollStop
 // answering true) by phase × source. While the POST's page is out: one cancel request at once (3 s at
 // most), then the logout (2 s at most), nothing else; ran unknown with `cancel`, never "cancelled".
-// Before the POST, or between two POSTs once the last page came back: the logout only (2 s), ran no.
+// Before the POST: the logout only (2 s), ran no. Between two POSTs, once the last page came back: the same, but
+// ran unknown, since an earlier one was sent (FIX-080).
 // After a completed page: no cancel (B-232), and the page's outcome. This matrix replaces B-007's
 // "an external interrupt: ... logout, no cancel".
 const SESSION = ["POST login.do", "GET sys.scripts.do"];
 const POST = "POST sys.scripts.do";
 const CANCEL = "GET cancel_my_transaction.do";
 const LOGOUT = "GET logout.do";
+
+/** The end of the message of a session that ended after one of its POSTs, before the next (FIX-080). */
+const EARLIER = /; the next script was not sent, but an earlier one of the session was: the script may have run \(partially\); check its effects/;
 
 /** Lets pending promise callbacks run (setImmediate is never mocked here). */
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -514,6 +518,7 @@ const SOURCES = {
   "an interrupt": () => {
     const interrupt = new AbortController();
     return {
+      during: "Interrupted during post; ",
       options: { signal: interrupt.signal },
       abort: () => {
         interrupt.abort();
@@ -524,6 +529,8 @@ const SOURCES = {
   "a stop (pollStop true)": (t) => {
     let stop = false;
     return {
+      // FIX-080: the message names the poll.
+      during: "Interrupted during post (the stop poll found a stop); ",
       options: { postHooks: { pollStop: () => stop } },
       abort: () => {
         stop = true;
@@ -537,7 +544,7 @@ const SOURCES = {
 test("an abort while the POST's page is out: one cancel at once, then the logout, nothing else; ran unknown, cancel requested (B-033)", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"] });
   for (const [source, made] of Object.entries(SOURCES)) {
-    const { options, abort } = made(t);
+    const { options, abort, during } = made(t);
     const post = arrival();
     const instance = clocked(scriptsBackground(post.handler, { [CANCEL]: fresh(), [LOGOUT]: fresh() }));
     const run = runScript(profile, "return 1;", { fetchImpl: instance.fetchImpl, ...options });
@@ -548,7 +555,7 @@ test("an abort while the POST's page is out: one cancel at once, then the logout
     assert.deepEqual(instance.at.slice(3), [at, at], `${source}: the cancel at once, the logout as soon as it answered`);
     assert.equal(instance.calls[3].cookie, "JSESSIONID=abc", `${source}: the cancel acts on the session's own transaction`);
     assert.deepEqual([result.ok, result.failure, result.ran, result.cancel], [false, "interrupted", "unknown", "requested"], source);
-    assert.match(result.message, /^Interrupted during post; the script may have run \(partially\); check its effects/, source);
+    assert.ok(result.message.startsWith(`${during}the script may have run (partially); check its effects`), `${source}: ${result.message}`);
     assert.doesNotMatch(result.message, /cancel/i, `${source}: nothing says that the transaction was cancelled`);
   }
 });
@@ -598,7 +605,7 @@ const twoScripts = async (executor) => {
   return executor.exec("return 2;", T);
 };
 
-test("an abort before a POST (during the sign-in, the form, or between two POSTs) sends no cancel and no POST, only the logout, given up 2 s after the abort; ran no (B-033)", async (t) => {
+test("an abort before a POST (during the sign-in, the form, or between two POSTs) sends no cancel and no POST, only the logout, given up 2 s after the abort; ran no, or unknown after an earlier POST (B-033, FIX-080)", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const rows = {
     "during the sign-in": () => {
@@ -645,8 +652,13 @@ test("an abort before a POST (during the sign-in, the form, or between two POSTs
     assert.equal(settled, true, `${label}: the logout has 2 s after an abort`);
     const outcome = await run;
     assert.deepEqual(instance.log(), [...sent, LOGOUT], `${label}: no further POST, no cancel`);
-    assert.deepEqual([outcome.ok, outcome.failure, outcome.ran, outcome.cancel, Date.now() - at], [false, "interrupted", "no", undefined, 2_000], label);
-    assert.match(outcome.message, /the script did not run$/, label);
+    const earlier = sent.includes(POST);
+    assert.deepEqual(
+      [outcome.ok, outcome.failure, outcome.ran, outcome.cancel, Date.now() - at],
+      [false, "interrupted", earlier ? "unknown" : "no", undefined, 2_000],
+      label,
+    );
+    assert.match(outcome.message, earlier ? EARLIER : /the script did not run$/, label);
   }
 });
 
@@ -710,20 +722,20 @@ test("after an abort no exec posts: a multi-script work and probe --capabilities
   const stopped = await withExecutor(profile, { fetchImpl: uncaught.fetchImpl, signal: again.signal }, twoScripts);
   assert.deepEqual(
     [stopped.ok, stopped.failure, stopped.ran, stopped.cancel],
-    [false, "interrupted", "no", undefined],
-    "the page before the abort was complete",
+    [false, "interrupted", "unknown", undefined],
+    "the page before the abort was complete: no cancel, but its script was sent",
   );
   assert.deepEqual(uncaught.log(), [...SESSION, POST, LOGOUT]);
 
-  // --timeout between two POSTs is no POST's timeout either: the second is not sent, ran no, and no cancel follows.
+  // --timeout between two POSTs is no POST's timeout either: the second is not sent and no cancel follows, but the first was sent.
   const slow = fakeFetch(scriptsBackground([scriptResult(1), scriptResult(2)], { [CANCEL]: fresh(), [LOGOUT]: fresh() }));
   const timedOut = await withExecutor(profile, { fetchImpl: slow.fetchImpl, timeoutMs: 30 }, async (executor) => {
     await executor.exec("return 1;", T);
     await new Promise((resolve) => setTimeout(resolve, 60));
     return executor.exec("return 2;", T);
   });
-  assert.deepEqual([timedOut.ok, timedOut.failure, timedOut.ran, timedOut.cancel], [false, "timeout", "no", undefined]);
-  assert.match(timedOut.message, /the script did not run$/);
+  assert.deepEqual([timedOut.ok, timedOut.failure, timedOut.ran, timedOut.cancel], [false, "timeout", "unknown", undefined]);
+  assert.match(timedOut.message, EARLIER);
   assert.deepEqual(slow.log(), [...SESSION, POST, LOGOUT]);
 
   // probe --capabilities: an abort during the form sends no POST; one during its POST cancels, then the logout.
@@ -1065,7 +1077,8 @@ test("the cancel an overlapping exec's session reports is the pending call's own
       await waiting.reached;
       return Promise.all([two, executor.exec("return 3;", T)]);
     });
-    assert.deepEqual([refused.failure, refused.ran, refused.cancel], ["transport", "no", undefined], own);
+    assert.deepEqual([refused.failure, refused.ran, refused.cancel], ["transport", "unknown", undefined], own);
+    assert.match(refused.message, EARLIER, own);
     assert.deepEqual(earlier.log(), [...SESSION, POST, CANCEL, LOGOUT], own);
   }
 });

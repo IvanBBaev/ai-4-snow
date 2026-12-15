@@ -50,7 +50,7 @@ import {
 import path from "node:path";
 import { dataHome } from "../config.js";
 import { acquireLock, LockBusyError, LockLostError, retryFs, type Lock, type LockInfo } from "../lock.js";
-import { MASK_VERSION, type MaskRule } from "../mask.js";
+import { MASK_VERSION, type MaskRule } from "../mask/index.js";
 import { DOMAIN_SCOPED, ExtractError, SESSION_ONLY, triggerTarget, type DomainScope, type Extracted, type InstanceInfo } from "./extract.js";
 import { buildIdentity, IDENTITY_FILE, parseIdentity, releaseOf, STALE_FILE, type InstanceIdentity } from "./identity.js";
 import { indexNotice, writeIndexDb } from "./index-db.js";
@@ -109,7 +109,7 @@ export interface KnowledgeMeta {
   /** sha256 of each stored TSV file, by file name. Absent in v1 knowledge. */
   datasetHashes?: Record<string, string>;
   /**
-   * The masking version (src/masking.json) the rows were masked with before storage (B-250);
+   * The masking version (src/mask/masking.json) the rows were masked with before storage (B-250);
    * absent in builds made before it. `kb` masks an older build again when it shows a value.
    */
   masking?: number;
@@ -785,23 +785,156 @@ export const OVERRIDE_COLUMNS = [
   "reference_qual",
 ];
 
+/** What the columns of DOMAIN_COLUMNS hold. */
+const DOMAIN_COLUMN_KINDS = { domain: "id", overrides: "id", domain_path: "name" } as const;
+
 /**
- * How the masked columns of the stored files are masked, by their stored names (B-250): the
- * extractor's rules (DATASETS `redact`). `kb grep` masks every hit again by these rules before it
- * prints it, whatever version stored the row; `endpoint_host` is the endpoint of builds from
- * before OD-17.
+ * What every column of the stored files holds, by its stored name, and so how it is masked (B-250,
+ * B-240): the extractor's kinds (DATASETS `kinds`), after the columns are renamed and resolved.
+ * `kb grep` masks every hit again by them before it prints it, whatever version stored the row;
+ * `endpoint_host` is the endpoint of builds from before OD-17. A file or a column that is not here is
+ * masked as free text.
  */
 export const STORED_RULES: Readonly<Record<string, Readonly<Record<string, MaskRule>>>> = {
-  fields: { reference_qual: "query" },
-  overrides: { reference_qual: "query" },
-  business_rules: { filter_condition: "query" },
-  ui_actions: { condition: "text" },
-  flow_triggers: { condition: "query" },
-  rest_messages: { endpoint: "url", endpoint_host: "url" },
-  rest_functions: { endpoint: "url", endpoint_host: "url" },
-  db_view_tables: { where_clause: "text" },
-  ui_policies: { short_description: "text" },
-  data_policies: { short_description: "text" },
+  tables: { name: "name", label: "name", parent: "name", scope: "name", extendable: "flag", kind: "name" },
+  fields: {
+    table: "name",
+    field: "name",
+    label: "name",
+    type: "name",
+    reference: "name",
+    max_length: "number",
+    mandatory: "flag",
+    read_only: "flag",
+    active: "flag",
+    display: "flag",
+    scope: "name",
+    dependent_on_field: "name",
+    use_reference_qualifier: "name",
+    reference_qual: "query",
+    dynamic_ref_qual: "name",
+  },
+  overrides: {
+    table: "name",
+    field: "name",
+    base_table: "name",
+    default_override: "flag",
+    default_value: "text",
+    mandatory_override: "flag",
+    mandatory: "flag",
+    read_only_override: "flag",
+    read_only: "flag",
+    ref_qual_override: "flag",
+    reference_qual: "query",
+  },
+  relations: { table: "name", field: "name", type: "name", target: "name", qualifier_kind: "name", dependent_on_field: "name" },
+  choices: { table: "name", field: "name", value: "name", label: "name", sequence: "number" },
+  scopes: { sys_id: "id", scope: "name", name: "name", version: "name", vendor: "name", class: "name", js_level: "name", active: "flag" },
+  script_includes: {
+    sys_id: "id",
+    api_name: "name",
+    active: "flag",
+    client_callable: "flag",
+    access: "name",
+    scope: "name",
+    name: "name",
+    sys_updated_on: "date",
+  },
+  business_rules: {
+    sys_id: "id",
+    table: "name",
+    name: "name",
+    when: "name",
+    order: "number",
+    active: "flag",
+    insert: "flag",
+    update: "flag",
+    delete: "flag",
+    query: "flag",
+    scope: "name",
+    advanced: "flag",
+    filter_condition: "query",
+    sys_updated_on: "date",
+    ...DOMAIN_COLUMN_KINDS,
+  },
+  client_scripts: {
+    sys_id: "id",
+    table: "name",
+    name: "name",
+    type: "name",
+    field: "name",
+    ui_type: "name",
+    active: "flag",
+    scope: "name",
+    isolate_script: "flag",
+    sys_updated_on: "date",
+    ...DOMAIN_COLUMN_KINDS,
+  },
+  ui_actions: {
+    sys_id: "id",
+    table: "name",
+    name: "name",
+    action_name: "name",
+    active: "flag",
+    client: "flag",
+    form_button: "flag",
+    list_button: "flag",
+    scope: "name",
+    form_link: "flag",
+    condition: "text",
+    sys_updated_on: "date",
+    ...DOMAIN_COLUMN_KINDS,
+  },
+  rest_apis: { sys_id: "id", name: "name", base_uri: "name", active: "flag", scope: "name" },
+  flows: {
+    sys_id: "id",
+    name: "name",
+    type: "name",
+    status: "name",
+    active: "flag",
+    scope: "name",
+    run_as: "name",
+    sys_updated_on: "date",
+    ...DOMAIN_COLUMN_KINDS,
+  },
+  relationships: { sys_id: "id", name: "name", applies_to: "name", queries_from: "name", advanced: "flag", scope: "name" },
+  plugins: { id: "id", name: "name", version: "name" },
+  flow_triggers: { sys_id: "id", flow: "id", trigger_type: "name", trigger_definition: "name", table: "name", condition: "query" },
+  rest_resources: {
+    sys_id: "id",
+    api: "id",
+    name: "name",
+    http_method: "name",
+    relative_path: "name",
+    operation_uri: "name",
+    requires_authentication: "flag",
+    requires_acl_authorization: "flag",
+    active: "flag",
+    scope: "name",
+    sys_updated_on: "date",
+  },
+  rest_messages: { sys_id: "id", name: "name", endpoint: "url", authentication_type: "name", scope: "name", sys_updated_on: "date", endpoint_host: "url" },
+  rest_functions: { sys_id: "id", rest_message: "id", name: "name", http_method: "name", endpoint: "url", endpoint_host: "url" },
+  db_views: { sys_id: "id", name: "name", label: "name", scope: "name" },
+  db_view_tables: { view: "name", table: "name", prefix: "name", order: "number", where_clause: "text", left_join: "flag" },
+  remote_tables: { sys_id: "id", table: "name", active: "flag", scope: "name" },
+  ui_policies: {
+    sys_id: "id",
+    table: "name",
+    short_description: "text",
+    active: "flag",
+    global: "flag",
+    on_load: "flag",
+    reverse_if_false: "flag",
+    run_scripts: "flag",
+    order: "number",
+    scope: "name",
+  },
+  ui_policy_actions: { sys_id: "id", policy: "id", table: "name", field: "name", visible: "flag", mandatory: "flag", disabled: "flag" },
+  data_policies: { sys_id: "id", table: "name", short_description: "text", active: "flag", enforce_ui: "flag", scope: "name" },
+  data_policy_rules: { sys_id: "id", policy: "id", table: "name", field: "name", mandatory: "flag", disabled: "flag" },
+  acls: { sys_id: "id", name: "name", table: "name", operation: "name", type: "name", active: "flag", admin_overrides: "flag", scope: "name" },
+  domains: { sys_id: "id", name: "name", parent: "id", type: "name", active: "flag" },
 };
 
 /** Columns the DOMAIN_SCOPED files gain on a domain-separated instance (sys_domain, sys_overrides, sys_domain_path). */
@@ -928,7 +1061,7 @@ interface WrittenFiles {
  * etc.). Scopes and tables are held in memory for the name lookups; every other dataset
  * streams through one row at a time.
  */
-function writeFiles(source: KnowledgeSource, dir: string): WrittenFiles {
+function writeFiles(source: KnowledgeSource, dir: string, host: string): WrittenFiles {
   const counts: Record<string, number> = {};
   const hashes: Record<string, string> = {};
   const open = (name: string, header: string[]): TsvFile => new TsvFile(dir, name, header);
@@ -1131,7 +1264,7 @@ function writeFiles(source: KnowledgeSource, dir: string): WrittenFiles {
   const triggers = source.rows("flow_triggers");
   if (triggers) {
     write("flow_triggers", ["sys_id", "flow", "trigger_type", "trigger_definition", "table", "condition"], triggers, (r) => {
-      const { table, condition } = triggerTarget(r[4] ?? "");
+      const { table, condition } = triggerTarget(r[4] ?? "", { host });
       return [r[0] ?? "", r[1] ?? "", r[2] ?? "", r[3] ?? "", table, condition];
     });
   }
@@ -1287,7 +1420,7 @@ export function writeKnowledgeFrom(
   try {
     rmSync(staging, RM);
     mkdirSync(staging, { recursive: true, mode: 0o700 });
-    const { counts, hashes, tableNames } = writeFiles(source, staging);
+    const { counts, hashes, tableNames } = writeFiles(source, staging, host);
     if (source.raw) {
       mkdirSync(path.join(staging, RAW_DIR), { mode: 0o700 });
       for (const [name, file] of Object.entries(source.raw)) copyFileSync(file, path.join(staging, RAW_DIR, `${name}.tsv`));

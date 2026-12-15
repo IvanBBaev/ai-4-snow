@@ -17,7 +17,7 @@ import {
   type Overridden,
   POLICY_DOMAINS_NOTE,
 } from "../view.js";
-import { maskText } from "../../mask.js";
+import { maskText } from "../../mask/index.js";
 import { hasPolicies, policyCounts, policySections, tablePolicies, type TablePolicies } from "./policies.js";
 import { CARD_TEXT_MAX, estimateTokens, PART_TEXT_MAX, renderPage, sanitize, sourceHash, TOKEN_BUDGETS, type PageContext, type RenderedPage } from "./core.js";
 
@@ -241,10 +241,10 @@ const yesNo = (value: string): string => (value === "true" ? "yes" : "no");
 function overrideText(o: FieldOverrides, max: number): string {
   const parts: Array<[string, Overridden]> = [];
   const shown = (value: string): string => (value === "" ? "(empty)" : sanitize(value, max));
-  if (o.default) parts.push([`default ${shown(o.default.value)}`, o.default]);
+  // Masked again: an older build stored a default as it is, and a qualifier less masked.
+  if (o.default) parts.push([`default ${shown(maskText(o.default.value))}`, o.default]);
   if (o.mandatory) parts.push([`mandatory ${yesNo(o.mandatory.value)}`, o.mandatory]);
   if (o.read_only) parts.push([`read-only ${yesNo(o.read_only.value)}`, o.read_only]);
-  // Masked again: a build from before OD-17 or B-250 holds less masked qualifiers.
   if (o.reference_qual) parts.push([`reference qualifier ${shown(maskText(o.reference_qual.value, "query"))}`, o.reference_qual]);
   const tables = new Set(parts.map(([, { on }]) => on));
   if (tables.size === 1) return `${parts.map(([text]) => text).join(" · ")} (overridden on ${ident([...tables][0] ?? "")})`;

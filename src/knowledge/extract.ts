@@ -9,13 +9,13 @@
 // Provisional: the platform's keyset behaviour (sys_id order and ">" on it) is unverified;
 // verify with B-219. Script bodies are not read (which code is fetched awaits the iteration-1
 // decision panel, OD-17): code datasets hold metadata. Conditions, qualifiers and endpoints are
-// stored whole, with secret-like values masked before storage (OD-17; the rules of src/mask.ts,
+// stored whole, with secret-like values masked before storage (OD-17; the rules of src/mask/,
 // B-250); no dataset reads a password2 or other encrypted field.
 // The first page also reports the query's row count and latest sys_updated_on, the watermark
 // an incremental refresh reads the changed rows from (`since`, B-802; incremental.ts).
 
 import { gunzipSync } from "node:zlib";
-import { maskColumn, maskLogLine, type MaskRule } from "../mask.js";
+import { maskColumn, maskLogLine, type MaskContext, type MaskRule } from "../mask/index.js";
 import type { ScriptExecutor } from "../runner.js";
 import { attributionTrailer, freshAttribution, type Attribution } from "../protocol.js";
 
@@ -28,8 +28,11 @@ export interface DatasetSpec {
   pageSize: number;
   /** A missing table or failing dataset only warns instead of failing the run. */
   optional?: boolean;
-  /** Applied to each row as it arrives, before anything is stored (OD-17): see ColumnRule. */
-  redact?: Record<string, ColumnRule>;
+  /**
+   * What each field holds, which says how it is masked as its row arrives, before anything is stored
+   * (OD-17, B-240): see ColumnRule. Every field declares one; one that does not is masked as free text.
+   */
+  kinds: Readonly<Record<string, ColumnRule>>;
   /**
    * Domain separation (B-611, B-340): the dataset's records exist per domain, so a field is read
    * only where the table has it (isValidField). `session`, the default: a plain query(), which
@@ -59,7 +62,8 @@ export type DomainScope = "session" | "all";
 export const GLIDE_DATE_TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
 
 /**
- * How a column is stored: whole, with secret-like values masked (OD-17, src/mask.ts, B-250).
+ * What a column holds, and so how it is stored: whole, with secret-like values masked (OD-17, src/mask/, B-250).
+ * "id", "name", "flag", "number", "date": no free text; only a credential by its own shape is masked (B-240);
  * "text": free text (a UI action condition, a join clause), the literal after a secret-named
  * identifier and credentials masked; "query": an encoded query (a condition or qualifier), each
  * masked value ending at its term's `^`; "url": an endpoint, keeping scheme, host, port and path,
@@ -84,6 +88,7 @@ export const DATASETS: DatasetSpec[] = [
     query: "",
     fields: ["sys_id", "scope", "name", "version", "vendor", "sys_class_name", "js_level", "active"],
     pageSize: PAGE,
+    kinds: { sys_id: "id", scope: "name", name: "name", version: "name", vendor: "name", sys_class_name: "name", js_level: "name", active: "flag" },
   },
   {
     file: "tables",
@@ -91,6 +96,7 @@ export const DATASETS: DatasetSpec[] = [
     query: "",
     fields: ["sys_id", "name", "label", "super_class", "sys_scope", "is_extendable"],
     pageSize: PAGE,
+    kinds: { sys_id: "id", name: "name", label: "name", super_class: "id", sys_scope: "id", is_extendable: "flag" },
   },
   {
     file: "fields",
@@ -116,7 +122,25 @@ export const DATASETS: DatasetSpec[] = [
       "sys_id",
     ],
     pageSize: PAGE,
-    redact: { reference_qual: "query", reference_qual_condition: "query" },
+    kinds: {
+      name: "name",
+      element: "name",
+      column_label: "name",
+      internal_type: "name",
+      reference: "name",
+      max_length: "number",
+      mandatory: "flag",
+      read_only: "flag",
+      active: "flag",
+      display: "flag",
+      sys_scope: "id",
+      dependent_on_field: "name",
+      use_reference_qualifier: "name",
+      reference_qual: "query",
+      reference_qual_condition: "query",
+      dynamic_ref_qual: "name",
+      sys_id: "id",
+    },
   },
   {
     // Dictionary overrides (DESIGN-REVIEW C6): `name` is the table the override applies on,
@@ -141,7 +165,20 @@ export const DATASETS: DatasetSpec[] = [
     ],
     pageSize: PAGE,
     optional: true,
-    redact: { reference_qual: "query" },
+    kinds: {
+      name: "name",
+      element: "name",
+      base_table: "name",
+      default_value_override: "flag",
+      default_value: "text",
+      mandatory_override: "flag",
+      mandatory: "flag",
+      read_only_override: "flag",
+      read_only: "flag",
+      reference_qual_override: "flag",
+      reference_qual: "query",
+      sys_id: "id",
+    },
   },
   {
     file: "choices",
@@ -149,6 +186,7 @@ export const DATASETS: DatasetSpec[] = [
     query: "inactive=false^language=en",
     fields: ["name", "element", "value", "label", "sequence", "sys_id"],
     pageSize: PAGE,
+    kinds: { name: "name", element: "name", value: "name", label: "name", sequence: "number", sys_id: "id" },
   },
   {
     file: "script_includes",
@@ -156,6 +194,7 @@ export const DATASETS: DatasetSpec[] = [
     query: "",
     fields: ["sys_id", "api_name", "active", "client_callable", "access", "sys_scope", "name", "sys_updated_on"],
     pageSize: PAGE,
+    kinds: { sys_id: "id", api_name: "name", active: "flag", client_callable: "flag", access: "name", sys_scope: "id", name: "name", sys_updated_on: "date" },
   },
   {
     file: "business_rules",
@@ -178,7 +217,22 @@ export const DATASETS: DatasetSpec[] = [
       "sys_updated_on",
     ],
     pageSize: PAGE,
-    redact: { filter_condition: "query" },
+    kinds: {
+      sys_id: "id",
+      collection: "name",
+      name: "name",
+      when: "name",
+      order: "number",
+      active: "flag",
+      action_insert: "flag",
+      action_update: "flag",
+      action_delete: "flag",
+      action_query: "flag",
+      sys_scope: "id",
+      advanced: "flag",
+      filter_condition: "query",
+      sys_updated_on: "date",
+    },
   },
   {
     file: "client_scripts",
@@ -186,6 +240,18 @@ export const DATASETS: DatasetSpec[] = [
     query: "",
     fields: ["sys_id", "table", "name", "type", "field_name", "ui_type", "active", "sys_scope", "isolate_script", "sys_updated_on"],
     pageSize: PAGE,
+    kinds: {
+      sys_id: "id",
+      table: "name",
+      name: "name",
+      type: "name",
+      field_name: "name",
+      ui_type: "name",
+      active: "flag",
+      sys_scope: "id",
+      isolate_script: "flag",
+      sys_updated_on: "date",
+    },
   },
   {
     file: "ui_actions",
@@ -206,7 +272,20 @@ export const DATASETS: DatasetSpec[] = [
       "sys_updated_on",
     ],
     pageSize: PAGE,
-    redact: { condition: "text" },
+    kinds: {
+      sys_id: "id",
+      table: "name",
+      name: "name",
+      action_name: "name",
+      active: "flag",
+      client: "flag",
+      form_button: "flag",
+      list_button: "flag",
+      sys_scope: "id",
+      form_link: "flag",
+      condition: "text",
+      sys_updated_on: "date",
+    },
   },
   {
     file: "rest_apis",
@@ -215,6 +294,7 @@ export const DATASETS: DatasetSpec[] = [
     fields: ["sys_id", "name", "base_uri", "active", "sys_scope"],
     pageSize: PAGE,
     optional: true,
+    kinds: { sys_id: "id", name: "name", base_uri: "name", active: "flag", sys_scope: "id" },
   },
   {
     file: "flows",
@@ -223,6 +303,7 @@ export const DATASETS: DatasetSpec[] = [
     fields: ["sys_id", "name", "type", "status", "active", "sys_scope", "run_as", "sys_updated_on"],
     pageSize: PAGE,
     optional: true,
+    kinds: { sys_id: "id", name: "name", type: "name", status: "name", active: "flag", sys_scope: "id", run_as: "name", sys_updated_on: "date" },
   },
   {
     file: "relationships",
@@ -231,6 +312,7 @@ export const DATASETS: DatasetSpec[] = [
     fields: ["sys_id", "name", "basic_apply_to", "basic_query_from", "advanced", "sys_scope"],
     pageSize: PAGE,
     optional: true,
+    kinds: { sys_id: "id", name: "name", basic_apply_to: "name", basic_query_from: "name", advanced: "flag", sys_scope: "id" },
   },
   {
     file: "plugins",
@@ -239,6 +321,7 @@ export const DATASETS: DatasetSpec[] = [
     fields: ["id", "name", "version"],
     pageSize: PAGE,
     optional: true,
+    kinds: { id: "id", name: "name", version: "name" },
   },
   // B-606 (snapshot datasets v2, analysis/01 §3). Table and condition of a flow trigger are
   // parsed from trigger_inputs as it arrives (analysis/07 §1); nothing else of it is stored.
@@ -249,7 +332,7 @@ export const DATASETS: DatasetSpec[] = [
     fields: ["sys_id", "flow", "trigger_type", "trigger_definition", "trigger_inputs"],
     pageSize: PAGE,
     optional: true,
-    redact: { trigger_inputs: "trigger" },
+    kinds: { sys_id: "id", flow: "id", trigger_type: "name", trigger_definition: "name", trigger_inputs: "trigger" },
   },
   {
     file: "rest_resources",
@@ -270,6 +353,19 @@ export const DATASETS: DatasetSpec[] = [
     ],
     pageSize: PAGE,
     optional: true,
+    kinds: {
+      sys_id: "id",
+      web_service_definition: "id",
+      name: "name",
+      http_method: "name",
+      relative_path: "name",
+      operation_uri: "name",
+      requires_authentication: "flag",
+      requires_acl_authorization: "flag",
+      active: "flag",
+      sys_scope: "id",
+      sys_updated_on: "date",
+    },
   },
   {
     file: "rest_messages",
@@ -278,7 +374,7 @@ export const DATASETS: DatasetSpec[] = [
     fields: ["sys_id", "name", "rest_endpoint", "authentication_type", "sys_scope", "sys_updated_on"],
     pageSize: PAGE,
     optional: true,
-    redact: { rest_endpoint: "url" },
+    kinds: { sys_id: "id", name: "name", rest_endpoint: "url", authentication_type: "name", sys_scope: "id", sys_updated_on: "date" },
   },
   {
     file: "rest_functions",
@@ -287,7 +383,7 @@ export const DATASETS: DatasetSpec[] = [
     fields: ["sys_id", "rest_message", "function_name", "http_method", "rest_endpoint"],
     pageSize: PAGE,
     optional: true,
-    redact: { rest_endpoint: "url" },
+    kinds: { sys_id: "id", rest_message: "id", function_name: "name", http_method: "name", rest_endpoint: "url" },
   },
   {
     file: "db_views",
@@ -296,6 +392,7 @@ export const DATASETS: DatasetSpec[] = [
     fields: ["sys_id", "name", "label", "sys_scope"],
     pageSize: PAGE,
     optional: true,
+    kinds: { sys_id: "id", name: "name", label: "name", sys_scope: "id" },
   },
   {
     file: "db_view_tables",
@@ -304,7 +401,7 @@ export const DATASETS: DatasetSpec[] = [
     fields: ["sys_id", "view", "table", "variable_prefix", "order", "where_clause", "left_join"],
     pageSize: PAGE,
     optional: true,
-    redact: { where_clause: "text" },
+    kinds: { sys_id: "id", view: "id", table: "name", variable_prefix: "name", order: "number", where_clause: "text", left_join: "flag" },
   },
   // Remote table definitions (ARCH-23). Provisional: the table and its `table` field are
   // unverified; verify with B-219. A missing table only warns.
@@ -315,6 +412,7 @@ export const DATASETS: DatasetSpec[] = [
     fields: ["sys_id", "table", "active", "sys_scope"],
     pageSize: PAGE,
     optional: true,
+    kinds: { sys_id: "id", table: "name", active: "flag", sys_scope: "id" },
   },
   // B-636 (KNOW-S1): UI policies and their actions, data policies and their rules, and ACLs:
   // names, targets and flags only, never a condition, a script or a message (the conditions are
@@ -327,7 +425,18 @@ export const DATASETS: DatasetSpec[] = [
     fields: ["sys_id", "table", "short_description", "active", "global", "on_load", "reverse_if_false", "run_scripts", "order", "sys_scope"],
     pageSize: PAGE,
     optional: true,
-    redact: { short_description: "text" },
+    kinds: {
+      sys_id: "id",
+      table: "name",
+      short_description: "text",
+      active: "flag",
+      global: "flag",
+      on_load: "flag",
+      reverse_if_false: "flag",
+      run_scripts: "flag",
+      order: "number",
+      sys_scope: "id",
+    },
   },
   {
     // visible, mandatory and disabled are "true", "false" or "ignore" (left as they are).
@@ -337,6 +446,7 @@ export const DATASETS: DatasetSpec[] = [
     fields: ["sys_id", "ui_policy", "table", "field", "visible", "mandatory", "disabled"],
     pageSize: PAGE,
     optional: true,
+    kinds: { sys_id: "id", ui_policy: "id", table: "name", field: "name", visible: "flag", mandatory: "flag", disabled: "flag" },
   },
   {
     file: "data_policies",
@@ -345,7 +455,7 @@ export const DATASETS: DatasetSpec[] = [
     fields: ["sys_id", "model_table", "short_description", "active", "enforce_ui", "sys_scope"],
     pageSize: PAGE,
     optional: true,
-    redact: { short_description: "text" },
+    kinds: { sys_id: "id", model_table: "name", short_description: "text", active: "flag", enforce_ui: "flag", sys_scope: "id" },
   },
   {
     file: "data_policy_rules",
@@ -354,6 +464,7 @@ export const DATASETS: DatasetSpec[] = [
     fields: ["sys_id", "sys_data_policy", "table", "field", "mandatory", "disabled"],
     pageSize: PAGE,
     optional: true,
+    kinds: { sys_id: "id", sys_data_policy: "id", table: "name", field: "name", mandatory: "flag", disabled: "flag" },
   },
   {
     // `type` is a reference to sys_security_type (PF-c-29), so it may hold a sys_id.
@@ -363,6 +474,7 @@ export const DATASETS: DatasetSpec[] = [
     fields: ["sys_id", "name", "operation", "type", "active", "admin_overrides", "sys_scope"],
     pageSize: PAGE,
     optional: true,
+    kinds: { sys_id: "id", name: "name", operation: "name", type: "name", active: "flag", admin_overrides: "flag", sys_scope: "id" },
   },
 ];
 
@@ -372,6 +484,8 @@ export const DATASETS: DatasetSpec[] = [
  * columns and queryNoDomain() are unverified; verify with B-219.
  */
 export const DOMAIN_FIELDS = ["sys_domain", "sys_overrides", "sys_domain_path"];
+/** What DOMAIN_FIELDS hold (DatasetSpec.kinds). */
+export const DOMAIN_KINDS: Readonly<Record<string, ColumnRule>> = { sys_domain: "id", sys_overrides: "id", sys_domain_path: "name" };
 /** The datasets whose records exist per domain and carry DOMAIN_FIELDS when domain separated. */
 export const DOMAIN_SCOPED = ["business_rules", "client_scripts", "ui_actions", "flows"];
 /**
@@ -392,6 +506,7 @@ export const DOMAINS_DATASET: DatasetSpec = {
   table: "sys_domain",
   query: "",
   fields: ["sys_id", "name", "parent", "type", "active"],
+  kinds: { sys_id: "id", name: "name", parent: "id", type: "name", active: "flag" },
   pageSize: PAGE,
   optional: true,
   domains: "session",
@@ -424,13 +539,18 @@ export function datasetsFor(
   const session = scope === "session" ? { sessionDomain: info.sessionDomain ?? "" } : {};
   const scoped = datasets.map((spec) =>
     DOMAIN_SCOPED.includes(spec.file)
-      ? { ...spec, fields: [...spec.fields, ...DOMAIN_FIELDS], domains: scope, ...session }
+      ? { ...spec, fields: [...spec.fields, ...DOMAIN_FIELDS], kinds: { ...spec.kinds, ...DOMAIN_KINDS }, domains: scope, ...session }
       : SESSION_ONLY.includes(spec.file)
         ? { ...spec, sessionDomain: info.sessionDomain ?? "" }
         : spec,
   );
   if (datasets.some((spec) => spec.file === DOMAINS_DATASET.file)) return scoped;
-  const domains: DatasetSpec = { ...DOMAINS_DATASET, domains: scope, ...session, ...(reading.names ? {} : { redact: { name: "omit" } }) };
+  const domains: DatasetSpec = {
+    ...DOMAINS_DATASET,
+    domains: scope,
+    ...session,
+    ...(reading.names ? {} : { kinds: { ...DOMAINS_DATASET.kinds, name: "omit" } }),
+  };
   return [...scoped, domains];
 }
 
@@ -443,7 +563,7 @@ const TRIGGER_INPUTS_MAX = 1 << 20;
  * its secrets masked as an encoded query (OD-17, B-250). Provisional: the stored format is unverified (analysis/07 §1;
  * verify with B-219); anything else gives empty values.
  */
-export function triggerTarget(inputs: string): { table: string; condition: string } {
+export function triggerTarget(inputs: string, context: MaskContext = {}): { table: string; condition: string } {
   const none = { table: "", condition: "" };
   let text = inputs.trim();
   if (!text) return none;
@@ -462,31 +582,24 @@ export function triggerTarget(inputs: string): { table: string; condition: strin
       }
       return typeof parsed === "object" && parsed !== null ? valueOf((parsed as Record<string, unknown>)[name]) : "";
     };
-    return { table: input("table"), condition: maskColumn("query", input("condition")) };
+    return { table: maskColumn("name", input("table"), context), condition: maskColumn("query", input("condition"), context) };
   } catch {
     return none;
   }
 }
 
-/** One stored value under its column rule, masked until masking it again changes nothing (maskColumn, FIX-002). */
-function storedValue(rule: ColumnRule, value: string): string {
-  if (rule === "omit") return "";
-  if (rule !== "trigger") return maskColumn(rule, value);
-  const { table, condition } = triggerTarget(value);
+/** One stored value under its column's kind, masked until masking it again changes nothing (maskColumn, FIX-002). */
+function storedValue(rule: ColumnRule, value: string, context: MaskContext): string {
+  if (rule === "omit" || value === "") return "";
+  if (rule !== "trigger") return maskColumn(rule, value, context);
+  const { table, condition } = triggerTarget(value, context);
   return table || condition ? JSON.stringify({ table, condition }) : "";
 }
 
-/** The spec's column rules applied to one page of rows (a copy; rows without rules pass as they are). */
-export function redactRows(spec: DatasetSpec, rows: string[][]): string[][] {
-  const rules = Object.entries(spec.redact ?? {})
-    .map(([field, rule]) => [spec.fields.indexOf(field), rule] as const)
-    .filter(([index]) => index >= 0);
-  if (!rules.length) return rows;
-  return rows.map((row) => {
-    const out = [...row];
-    for (const [index, rule] of rules) out[index] = storedValue(rule, out[index] ?? "");
-    return out;
-  });
+/** One page of rows, each value masked by its column's kind (a copy). `context`: the instance's host, whose URLs keep their sys_ids. */
+export function redactRows(spec: DatasetSpec, rows: string[][], context: MaskContext = {}): string[][] {
+  const kinds = spec.fields.map((field) => spec.kinds?.[field] ?? "text");
+  return rows.map((row) => row.map((value, index) => storedValue(kinds[index] ?? "text", value, context)));
 }
 
 /** A JSON string literal that is also valid ES5 (U+2028/2029 are line terminators there). */
@@ -770,6 +883,7 @@ async function extractDataset(
   target: PageTarget,
   progress: (line: string) => void,
   attribution: Attribution,
+  context: MaskContext,
 ): Promise<string | undefined> {
   let state: DatasetState = target.state(spec.file) ?? { pages: 0, rows: 0, cursor: "" };
   if (state.done) return undefined;
@@ -798,7 +912,7 @@ async function extractDataset(
       ...(updated !== undefined ? { updated } : {}),
       ...(done ? { done: true as const } : {}),
     };
-    target.page(spec.file, redactRows(spec, page.rows), state);
+    target.page(spec.file, redactRows(spec, page.rows, context), state);
     progress(`${spec.file}: ${state.rows}`);
     if (done) return undefined;
     if (number >= limit) return `more than ${limit} pages of ${spec.pageSize} rows; the table keeps growing or ignores paging`;
@@ -820,7 +934,7 @@ export async function instanceInfo(executor: ScriptExecutor, attribution: Attrib
  * Pages every dataset into `target`, continuing each from the state the target reports.
  * Returns the warnings (optional datasets skipped); throws ExtractError when a required
  * dataset fails. Session failures (network, timeout, interruption) propagate as thrown.
- * Every page carries the discover's attribution (B-257).
+ * Every page carries the discover's attribution (B-257). `context`: the instance's host, for the masking.
  */
 export async function extractInto(
   executor: ScriptExecutor,
@@ -828,11 +942,12 @@ export async function extractInto(
   attribution: Attribution,
   progress: (line: string) => void = () => undefined,
   datasets: DatasetSpec[] = DATASETS,
+  context: MaskContext = {},
 ): Promise<string[]> {
   const warnings: string[] = [];
   for (const spec of datasets) {
     const skipped = target.state(spec.file)?.skipped;
-    const failed = skipped ?? (await extractDataset(executor, spec, target, progress, attribution));
+    const failed = skipped ?? (await extractDataset(executor, spec, target, progress, attribution, context));
     if (failed === undefined) continue;
     if (!spec.optional) throw new ExtractError(`${spec.file}: ${failed}`);
     if (skipped === undefined) target.skip(spec.file, failed);

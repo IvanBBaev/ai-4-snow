@@ -33,7 +33,7 @@ import {
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { retryFs } from "../lock.js";
-import { MASK_VERSION } from "../mask.js";
+import { MASK_VERSION } from "../mask/index.js";
 import type { DatasetSpec, DatasetState, InstanceInfo, PageTarget } from "./extract.js";
 
 export const STAGING_DIR = "staging";

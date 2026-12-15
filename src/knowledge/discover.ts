@@ -19,7 +19,7 @@ import path from "node:path";
 import type { InstanceProfile } from "../config.js";
 import { acquireLock, LOCK_GRACE_MS, LockBusyError, LockLostError, type Lock, type LockOptions } from "../lock.js";
 import { sentLine } from "../flags/timeout.js";
-import { MASK_VERSION } from "../mask.js";
+import { MASK_VERSION } from "../mask/index.js";
 import type { NetworkCause } from "../net-errors.js";
 import { freshAttribution, type Attribution, type Precondition } from "../protocol.js";
 import {
@@ -326,7 +326,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       if (opened.resumed) progress(`resuming at ${opened.resumed.dataset} page ${opened.resumed.page}`);
       let staging = opened.staging;
       let resumedAt = opened.resumed;
-      let warnings = await extractInto(executor, fencedPages(staging, lock), attribution, progress, read);
+      let warnings = await extractInto(executor, fencedPages(staging, lock), attribution, progress, read, { host });
       if (plan) {
         const merged = mergeIncremental(staging, read, plan);
         if ("reason" in merged) {
@@ -337,7 +337,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
           read = specs;
           lock.renew();
           staging = Staging.open(root, { host, info, datasets: read }).staging;
-          warnings = await extractInto(executor, fencedPages(staging, lock), attribution, progress, read);
+          warnings = await extractInto(executor, fencedPages(staging, lock), attribution, progress, read, { host });
         } else refresh = { mode: "incremental", base: plan.base.id, changed: merged.changed };
       }
       return { info, staging, read, plan, refresh, resumedAt, warnings };

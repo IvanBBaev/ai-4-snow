@@ -3,7 +3,7 @@
  * module of its own, so that a ticket waiver is checked without loading the wire protocol.
  */
 
-import { maskLogLine } from "./mask.js";
+import { maskLogLine } from "./mask/index.js";
 import { stripHidden } from "./untrusted.js";
 
 const REASON_MAX = 120;

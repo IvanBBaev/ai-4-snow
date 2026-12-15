@@ -101,12 +101,14 @@ export function renderOutboundPage(context: PageContext, model: OutboundModel): 
   const r = model.message;
   const scope = r.scope || "global";
   const functions = [...model.functions].sort(by("name", "http_method", "sys_id"));
-  const rows = functions.map((fn) => `| ${cell(fn.name)} | ${cell(fn.http_method)} | ${endpointOf(fn) ? endpointText(endpointOf(fn)) : "(the message's)"} |`);
+  const rows = functions.map(
+    (fn) => `| ${cell(fn.name)} | ${cell(fn.http_method)} | ${endpointOf(fn) ? endpointText(endpointOf(fn), context.host) : "(the message's)"} |`,
+  );
   const lines = [
     `# Outbound: ${sanitize(r.name || "unnamed")} (${ident(scope)})`,
-    `REST message · endpoint ${endpointText(endpointOf(r))} · authentication ${cell(r.authentication_type) || "none"} · updated ${dateOf(r.sys_updated_on)} · record sys_rest_message ${sanitize(r.sys_id ?? "")}`,
+    `REST message · endpoint ${endpointText(endpointOf(r), context.host)} · authentication ${cell(r.authentication_type) || "none"} · updated ${dateOf(r.sys_updated_on)} · record sys_rest_message ${sanitize(r.sys_id ?? "")}`,
   ];
-  if ([r, ...functions].some((row) => endpointCut(endpointOf(row)))) {
+  if ([r, ...functions].some((row) => endpointCut(endpointOf(row), context.host))) {
     lines.push(
       `An endpoint ending in … is longer: \`ai-4-snow kb grep "${sysIdOf(r.sys_id) ?? "<name>"}" --in rest_messages,rest_functions\` prints it whole.`,
     );
@@ -171,7 +173,7 @@ export function renderIntegrationIndex(context: PageContext, model: IntegrationI
   if (outbound.length) {
     const rows = outbound.map(
       ({ row, id, functions }) =>
-        `| ${page(id)} | ${cell(row.name)} | ${ident(row.scope || "global")} | ${endpointText(endpointOf(row))} | ${cell(row.authentication_type)} | ${functions} |`,
+        `| ${page(id)} | ${cell(row.name)} | ${ident(row.scope || "global")} | ${endpointText(endpointOf(row), context.host)} | ${cell(row.authentication_type)} | ${functions} |`,
     );
     lines.push(
       ...table(

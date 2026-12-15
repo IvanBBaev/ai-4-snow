@@ -1,8 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { wrapScript } from "../build/protocol.js";
-import { DATASETS } from "../build/knowledge/extract.js";
-import { STORED_RULES } from "../build/knowledge/store.js";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { DATASETS, datasetsFor, redactRows } from "../build/knowledge/extract.js";
+import { currentBuild, STORED_RULES, writeKnowledge } from "../build/knowledge/store.js";
+import { dataDir, testEnv } from "./support/cli.mjs";
+import { plausible } from "./support/knowledge.mjs";
 import { isSecretFieldName } from "../build/analyzer/api.js";
 import { GOLDEN_NONCE, discoveryScripts, programsOf, walkOwn as walk } from "./support/server-scripts.mjs";
 
@@ -141,13 +145,11 @@ test("no dataset reads a script body or a secret field, and every condition and 
       spec.file,
     );
     for (const field of spec.fields.filter((name) => /(^|_)(condition|qual|clause)$/.test(name) && name !== "dynamic_ref_qual")) {
-      assert.match(spec.redact?.[field] ?? "", /^(query|text)$/, `${spec.file}.${field} is masked`);
+      assert.match(spec.kinds[field] ?? "", /^(query|text)$/, `${spec.file}.${field} is masked`);
     }
     for (const field of spec.fields.filter((name) => /endpoint/.test(name))) {
-      assert.equal(spec.redact?.[field], "url", `${spec.file}.${field} has its credentials masked (outbound URLs)`);
+      assert.equal(spec.kinds[field], "url", `${spec.file}.${field} has its credentials masked (outbound URLs)`);
     }
-    // B-250: kb grep masks the stored column again, whatever version stored it.
-    if (spec.redact) assert.ok(STORED_RULES[spec.file], `${spec.file} has stored rules`);
   }
   for (const [name, script] of Object.entries(discoveryScripts())) assert.doesNotMatch(script, /getDecryptedValue|password2/, name);
 });
@@ -166,6 +168,66 @@ test("UI policies, data policies and ACLs are read by name, target and flag only
     assert.deepEqual(spec?.fields, fields, table);
     assert.equal(spec.optional, true, `${table}: an instance without it only warns`);
     // The only free text of the five, stored masked.
-    assert.deepEqual(spec.redact, fields.includes("short_description") ? { short_description: "text" } : undefined, table);
+    const free = Object.entries(spec.kinds).filter(([, kind]) => !PLAIN_KINDS.has(kind));
+    assert.deepEqual(free, fields.includes("short_description") ? [["short_description", "text"]] : [], table);
   }
+});
+
+// --- every column says what it holds (B-240) ------------------------------------------------------
+
+/** Kinds of a value that is no free text: only a credential by its own shape is masked there. */
+const PLAIN_KINDS = new Set(["id", "name", "flag", "number", "date"]);
+const KINDS = new Set([...PLAIN_KINDS, "text", "query", "url", "code", "trigger", "omit"]);
+
+/** Every dataset a discover can read: plain, and of a domain-separated instance with and without its domain names. */
+const everySpec = () => [
+  ...DATASETS,
+  ...datasetsFor({ domainSeparated: true, sessionDomain: "global" }),
+  ...datasetsFor({ domainSeparated: true }, DATASETS, { scope: "all", names: true }),
+];
+
+/** The columns of `specs` that declare no kind, or one that does not exist, and the kinds of fields that are not read. */
+const undeclared = (specs) =>
+  specs.flatMap((spec) => [
+    ...spec.fields.filter((field) => !KINDS.has(spec.kinds[field])).map((field) => `${spec.file}.${field}`),
+    ...Object.keys(spec.kinds)
+      .filter((field) => !spec.fields.includes(field))
+      .map((field) => `${spec.file}.${field} is not read`),
+  ]);
+
+test("B-240 AC3: every column a discover reads declares what it holds; one that does not fails here, and is masked as free text", () => {
+  assert.deepEqual(undeclared(everySpec()), []);
+  const spec = DATASETS.find((d) => d.file === "scopes");
+  const added = { ...spec, fields: [...spec.fields, "u_notes"] };
+  assert.deepEqual(undeclared([added]), ["scopes.u_notes"]);
+  const row = [...spec.fields.map(() => ""), "password=Zq7-abc-1234"];
+  assert.equal(redactRows(added, [row])[0].at(-1), "password=[REDACTED:secret]");
+});
+
+test("B-240 AC3: every column of every stored file declares what it holds, and default values are free text", async () => {
+  const env = testEnv();
+  const info = {
+    instanceName: "dev1",
+    build: "glide-test",
+    war: "",
+    timeZone: "UTC",
+    dateFormat: "",
+    timeFormat: "",
+    domainSeparated: true,
+    sessionDomain: "global",
+  };
+  const datasets = Object.fromEntries(datasetsFor(info).map((spec) => [spec.file, []]));
+  writeKnowledge("dev", "dev1.service-now.com", plausible({ info, warnings: [], datasets }), 1, dataDir(env));
+  const { dir } = currentBuild("dev", dataDir(env));
+  const stored = readdirSync(dir).filter((name) => name.endsWith(".tsv"));
+  assert.equal(stored.length, DATASETS.length + 2, "the datasets, the relations and the domains");
+  for (const name of stored) {
+    const file = name.slice(0, -".tsv".length);
+    const columns = readFileSync(path.join(dir, name), "utf8").split("\n")[0].split("\t");
+    for (const column of columns) assert.ok(KINDS.has(STORED_RULES[file]?.[column]), `${file}.${column} declares no kind (STORED_RULES)`);
+    const extra = Object.keys(STORED_RULES[file]).filter((column) => !columns.includes(column) && column !== "endpoint_host");
+    assert.deepEqual(extra, [], `${file}: kinds of columns that are not stored`);
+  }
+  assert.equal(STORED_RULES.overrides.default_value, "text");
+  assert.equal(DATASETS.find((d) => d.file === "overrides").kinds.default_value, "text");
 });

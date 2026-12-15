@@ -832,6 +832,19 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   EXEC-DYNAMIC-MEMBER` alone sent it, with no `--write`, no reason and no rollback warning. A
   method called through an optional chain in parentheses (`(gr?.update)()`) gets them too
   (FIX-070).
+- Masking knows more credentials, and every column the knowledge stores is masked by a kind it
+  declares (B-240). Masked now wherever they stand (results, log lines, the knowledge, the history):
+  AWS signatures and presigned URLs, Azure keys and SAS signatures, Google, GitLab, npm and Stripe
+  webhook tokens, IFTTT keys, session ids, `Authorization`, `Cookie` and API-key headers, the password
+  of a connection string, and the credential argument of `setBasicAuth`, `setRequestHeader`,
+  `setStringParameter`, `setValue`, `gs.setProperty` and `encrypt`, in result strings too. A value in
+  a result under a key such as `Authorization` or `g_ck` is replaced. Default values are masked as
+  conditions are; names, labels and choices lose only a credential its own shape gives away. A 32-hex
+  segment of a URL is kept as a sys_id on the instance's own host, in a URL with no host, after a
+  table and in a form's URL, and masked anywhere else, where every one was kept before; the `sys_id`
+  of a form's URL (`incident.do?sys_id=…`), dropped before, shows. `kb` and the pages also mask an
+  override's default value that an older build stored as it was. The masking version is 9, so the
+  next `discover` reads everything again.
 - Broken text that names a secret is masked more strictly (FIX-118). A script the journal keeps that
   does not parse keeps only its outline (the language's and the platform's own words), also when it
   holds the text of a marker. In a condition, an encoded query or a log line that is neither code that

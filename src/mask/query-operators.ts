@@ -1,0 +1,57 @@
+// The operators of an encoded query, read by the masking and by the analyzer's parser
+// (src/analyzer/encoded-query.ts). Pure data; no imports (B-240).
+
+/** Operators of the ServiceNow condition builder, as they appear in encoded queries. */
+export const ENCODED_QUERY_OPERATORS: readonly string[] = [
+  "=",
+  "!=",
+  "<",
+  "<=",
+  ">",
+  ">=",
+  "IN",
+  "NOT IN",
+  "STARTSWITH",
+  "ENDSWITH",
+  "LIKE",
+  "NOT LIKE",
+  "NOTLIKE",
+  "ISEMPTY",
+  "ISNOTEMPTY",
+  "EMPTYSTRING",
+  "ANYTHING",
+  "BETWEEN",
+  "ON",
+  "NOTON",
+  "DATEPART",
+  "RELATIVEGT",
+  "RELATIVELT",
+  "RELATIVEGE",
+  "RELATIVELE",
+  "RELATIVEEE",
+  "SAMEAS",
+  "NSAMEAS",
+  "GT_FIELD",
+  "LT_FIELD",
+  "GT_OR_EQUALS_FIELD",
+  "LT_OR_EQUALS_FIELD",
+  "MORETHAN",
+  "LESSTHAN",
+  "VALCHANGES",
+  "CHANGESFROM",
+  "CHANGESTO",
+  "DYNAMIC",
+  "INSTANCEOF",
+];
+
+// Operators whose value (up to the first `@`) names another field of the same record.
+export const FIELD_VALUE_OPERATORS: ReadonlySet<string> = new Set([
+  "SAMEAS",
+  "NSAMEAS",
+  "GT_FIELD",
+  "LT_FIELD",
+  "GT_OR_EQUALS_FIELD",
+  "LT_OR_EQUALS_FIELD",
+  "MORETHAN",
+  "LESSTHAN",
+]);

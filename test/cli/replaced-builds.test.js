@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { acquireLock, claimFile, markFile, processAlive } from "../../build/lock.js";
-import { MASK_VERSION } from "../../build/mask.js";
+import { MASK_VERSION } from "../../build/mask/index.js";
 import { BUILDS_DIR, CURRENT_FILE, knowledgeDir, lockFile, writeKnowledge } from "../../build/knowledge/store.js";
 import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";

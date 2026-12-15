@@ -7,7 +7,7 @@
 import { SESSION_ONLY } from "../extract.js";
 import type { KnowledgeMeta, Row } from "../store.js";
 import { byCodePoint, countedByTable, POLICY_DOMAINS_NOTE, rowsWhere, type Knowledge } from "../view.js";
-import { maskText } from "../../mask.js";
+import { maskText } from "../../mask/index.js";
 import { CARD_TEXT_MAX, PART_TEXT_MAX, sanitize } from "./core.js";
 
 /** Rows shown per list; the rest is counted as "+N more" with the command that lists it. */

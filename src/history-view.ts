@@ -7,7 +7,7 @@
 // current masking on its way out, as a page of the knowledge does. A line the CLI writes now prints as it
 // is stored. A value whose name an older masking took along has no name left in the file, and can show.
 
-import { isSecretName, MARKER, maskLogLine, maskScript } from "./mask.js";
+import { isSecretName, MARKER, maskLogLine, maskScript } from "./mask/index.js";
 
 /** Deeper values are replaced whole (fail closed) rather than walked; nothing that deep is printed (src/output.ts HISTORY_CUTS). */
 const MAX_DEPTH = 64;
@@ -18,7 +18,7 @@ const OUTLINED_SINCE = 8;
 /**
  * A line's script, read as code. Its markers can leave code that no longer parses, which says nothing
  * about the script as it was sent, so one written by a masking that judged that itself is not cut to
- * its outline here (src/mask.ts maskScript). Every other one is read as a script never masked: an older
+ * its outline here (src/mask/text.ts maskScript). Every other one is read as a script never masked: an older
  * masking (a line without `maskVersion`) can have left a value in a script that did not parse.
  */
 function shownScript(line: Record<string, unknown>, script: string): string {

@@ -1,10 +1,10 @@
 // The stricter reading of text whose structure is broken (FIX-118; FIX-002's journal-broken-text-strict).
 // Pure: no I/O.
 //
-// src/mask.ts finds a value by the structure around it: a name, its operator, the quotes. Where pieces
+// src/mask/text.ts finds a value by the structure around it: a name, its operator, the quotes. Where pieces
 // are glued with no separator, or a quote pairs wrongly, that structure is not there, and a value next to
 // its neighbours can show. Text that names a secret anywhere (namesSecret) is therefore read once more,
-// after src/mask.ts:
+// after src/mask/text.ts:
 //
 // - A script the journal keeps that does not parse (maskCode): every run of characters goes but the words
 //   of a closed list (KEPT_WORDS: the language's and the platform's own), so what is left is the
@@ -14,18 +14,16 @@
 //   value-shaped run (valueShaped) where its pieces are glued (glued), and every run no program's names
 //   are like (randomWord) where they are not.
 // - Text that parses: its comments and regular expressions that name a secret as the line above, and its
-//   bare values, which the parser takes for names. The rest keeps the reading of src/mask.ts.
+//   bare values, which the parser takes for names. The rest keeps the reading of src/mask/text.ts.
 //
 // Over-masking broken text is accepted, a value that shows is not. A limit stays: a value of letters only
 // has no shape to be found by, so it can show where a name or a call is glued to it. Every pattern's
 // repeats are bounded and the parser gets no long text (MAX_PARSED), so the time grows with the length.
 
-import { parse as acornParse, tokTypes, type Token } from "../vendor/acorn/acorn.mjs";
+import { parse as acornParse, tokTypes, type Token } from "../../vendor/acorn/acorn.mjs";
+import { MARKER } from "./marker.js";
 
-/** What a masked value reads (src/mask.ts MARKER). */
-const MARKER = "[REDACTED:secret]";
-
-/** A secret's name anywhere in a run: what secretName (src/masking.json) and the analyzer's fieldNames accept, with no edge asked for. */
+/** A secret's name anywhere in a run: what secretName (src/mask/masking.json) and the analyzer's fieldNames accept, with no edge asked for. */
 const SECRET_WORD =
   /pass(?:word|wd|phrase)|pwd|secret|token|credential|(?:api|private|access|client|signing|encryption|account)[_.-]?key|(?:^|[^A-Za-z0-9])pass(?:(?![a-z])|[0-9_.-]*(?:value|hash|encrypted|clear|plain))|setBasicAuth/i;
 /** `pass` as a part of a camel-case name (`userPass`, `smtpPassHash`). */
@@ -234,7 +232,7 @@ const GLUED_QUOTE = /[\w$](?:["`]|'(?!(?:s|t|d|m|re|ve|ll)\b))[\w$]|"['`]|'["`]|
 const GLUED_MARKER = /\[REDACTED:[a-z]+\]["'`][\w$]/;
 /** A word or a quote right after a closing bracket. */
 const GLUED_BRACKET = /[)\]][\w$"'`]/;
-/** True when pieces stand with no separator between them, before src/mask.ts masked the text or after (a masked value is a word to its neighbours). */
+/** True when pieces stand with no separator between them, before src/mask/text.ts masked the text or after (a masked value is a word to its neighbours). */
 function glued(text: string, masked: string): boolean {
   const after = masked.replace(/\[REDACTED:[a-z]+\]/g, "x");
   return GLUED_QUOTE.test(text) || GLUED_QUOTE.test(after) || GLUED_BRACKET.test(after) || (text.match(WORD) ?? []).some(gluedName);
@@ -257,7 +255,7 @@ const NAMED_VALUE = new RegExp(
   `${NAME}${SUFFIX}["'\`)\\]]{0,3}(?:\\s{0,3}(?:\\+?[=!<>]=?=?|LIKE|IN)\\s{0,3}|[ \\t]{0,3}:[ \\t]{0,3})["'\`(^]{0,3}(?:[A-Za-z_.]{1,40}\\(["'\`]?)?(?=(${VALUE}))`,
   "g",
 );
-/** A count after a bare `pass` (`pass: 120`), as src/mask.ts reads it. */
+/** A count after a bare `pass` (`pass: 120`), as src/mask/text.ts reads it. */
 const PASS_COUNT = /^pass\W+\d{1,3}$/i;
 /** A secret's name that ends where the word or its next part does. */
 const NAME_ENDS = new RegExp(`${NAME}${SUFFIX}(?![a-z_]|[A-Z][a-z])`, "g");
@@ -351,7 +349,7 @@ const SQL_TERM = new RegExp(`^\\(?(${FIELD}) ?(?:[!<>]?=|<>|[<>]|(?:NOT )?LIKE|I
 
 /**
  * True when text that is no code is whole in a form of its own: an encoded query, a condition in SQL's form,
- * or JSON (with no glued pieces in a string of it). Its structure holds, so src/mask.ts read it as it is meant: nothing in it is broken.
+ * or JSON (with no glued pieces in a string of it). Its structure holds, so src/mask/text.ts read it as it is meant: nothing in it is broken.
  */
 function wellFormed(text: string): boolean {
   const whole = (terms: string[], term: RegExp): boolean =>
@@ -375,7 +373,7 @@ function wellFormed(text: string): boolean {
 }
 
 /**
- * Broken text that names a secret, masked by src/mask.ts from `text`: first each value the other reading
+ * Broken text that names a secret, masked by src/mask/text.ts from `text`: first each value the other reading
  * finds next to a secret's name (namedValues) and that still shows, a plain word of them only where pieces
  * are glued or right after a marker, which took its name along (`token=a,3password: x` masked as
  * `token=[REDACTED:secret] x`); then every value-shaped run where pieces are glued, every random one where
@@ -423,7 +421,7 @@ function maskNames(masked: string, limit: number, count: { n: number }): string 
 }
 
 /**
- * A condition, an encoded query or a log line, read by `mask` (src/mask.ts), and then the stricter way
+ * A condition, an encoded query or a log line, read by `mask` (src/mask/text.ts), and then the stricter way
  * where it names a secret: its comments, regular expressions and bare values in text that parses, and
  * all of it in text that does not.
  */
@@ -442,7 +440,7 @@ export function maskLoose(text: string, count: { n: number }, mask: (text: strin
   );
 }
 
-/** How src/mask.ts reads text: as code, or as a log line. */
+/** How src/mask/text.ts reads text: as code, or as a log line. */
 type Read = (text: string, reading: "code" | "data") => string;
 
 /**
@@ -457,4 +455,10 @@ export function maskCode(script: string, broken: boolean, count: { n: number }, 
   const prose = parsedCode(script, MAX_PARSED.script)?.prose ?? [];
   const strict = maskRanges(script, prose, (part) => (namesSecret(part) ? maskPieces(part, /^\/[/*]/.test(part) ? read(part, "data") : part, count) : part));
   return maskNames(read(strict, "code"), MAX_PARSED.script, count);
+}
+
+/** A comment of code (code.ts): what `read` makes of it, and then the stricter way where it names a secret. */
+export function maskProse(text: string, count: { n: number }, read: (text: string) => string): string {
+  const masked = read(text);
+  return namesSecret(text) ? maskPieces(text, masked, count) : masked;
 }

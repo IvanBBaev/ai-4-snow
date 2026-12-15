@@ -7,15 +7,15 @@
 // whole value looks like a credential (values: PEM key, Bearer, Basic, JWT). Inside a longer
 // string, credentials, vendor tokens (AWS, Slack, Stripe, …) and the user info and webhook paths
 // of URLs are replaced in place, and in log lines also the literal compared with or assigned to
-// a secret-named identifier (`password=…`, `token == "…"`) (src/mask.ts, B-250). Only
+// a secret-named identifier (`password=…`, `token == "…"`) (src/mask/, B-250). Only
 // `--allow DATA-SECRET-FIELD` turns it off, for one run and never on a protected instance;
 // history is always redacted. This is an accident guard, not a boundary: a script can encode a
 // secret past it. PII redaction (`--redact pii`) is B-231. The instance knowledge is masked by
-// src/mask.ts too, with its stricter URL rule (OD-21 P9).
+// src/mask/ too, with its stricter URL rule (OD-21 P9).
 
-import { isSecretFieldName, secretTextPatterns, secretValueKind } from "./analyzer/api.js";
 import { SECRET_REDACTION_RULE } from "./analyzer/policy/prerun.js";
-import { MARKER, maskLogLine, maskResultString } from "./mask.js";
+import { isCredentialKey, MARKER, maskLogLine, maskResultString, type MaskContext } from "./mask/index.js";
+import { isSecretFieldName, secretTextPatterns, secretValueKind } from "./mask/names.js";
 import type { PlatformMessages, ScriptError } from "./protocol.js";
 
 export const REDACTED = MARKER;
@@ -37,8 +37,8 @@ export function secretsAllowed(allow: readonly string[], isProtected: boolean): 
   return !isProtected && allow.includes(SECRET_REDACTION_RULE);
 }
 
-function redactString(text: string, logs: boolean): Redacted<string> {
-  const { value, count } = logs ? maskLogLine(text) : maskResultString(text);
+function redactString(text: string, logs: boolean, context: MaskContext): Redacted<string> {
+  const { value, count } = logs ? maskLogLine(text, context) : maskResultString(text, context);
   return { value, redactions: count };
 }
 
@@ -50,12 +50,16 @@ function hidesValue(value: unknown): boolean {
   return true;
 }
 
-/** A copy of a JSON value with secrets replaced; the input is not changed. */
-export function redactValue(value: unknown): Redacted<unknown> {
+/** A secret key, or text under the name of a credential header or a session (`Authorization`, `Cookie`; B-240). */
+const hidesEntry = (key: string, entry: unknown): boolean =>
+  hidesValue(entry) && (isSecretFieldName(key) || ((typeof entry === "string" || Array.isArray(entry)) && isCredentialKey(key)));
+
+/** A copy of a JSON value with secrets replaced; the input is not changed. `context`: the instance's host, whose URLs keep their sys_ids. */
+export function redactValue(value: unknown, context: MaskContext = {}): Redacted<unknown> {
   let redactions = 0;
   const visit = (item: unknown, depth: number): unknown => {
     if (typeof item === "string") {
-      const r = redactString(item, false);
+      const r = redactString(item, false, context);
       redactions += r.redactions;
       return r.value;
     }
@@ -68,7 +72,7 @@ export function redactValue(value: unknown): Redacted<unknown> {
     // fromEntries defines own properties, so a "__proto__" key stays a plain key.
     return Object.fromEntries(
       Object.entries(item as Record<string, unknown>).map(([key, entry]) => {
-        if (isSecretFieldName(key) && hidesValue(entry)) {
+        if (hidesEntry(key, entry)) {
           redactions++;
           return [key, REDACTED];
         }
@@ -81,10 +85,10 @@ export function redactValue(value: unknown): Redacted<unknown> {
 }
 
 /** Log lines with credentials replaced, including `password=…`, `token: …` and `token == "…"` pairs. */
-export function redactLogs(lines: readonly string[]): Redacted<string[]> {
+export function redactLogs(lines: readonly string[], context: MaskContext = {}): Redacted<string[]> {
   let redactions = 0;
   const value = lines.map((line) => {
-    const r = redactString(line, true);
+    const r = redactString(line, true, context);
     redactions += r.redactions;
     return r.value;
   });
@@ -311,18 +315,21 @@ function mapRunText(run: RunText, line: (text: string) => string): RedactedText 
  * (`platformLog`, `platformError`, B-255), a script error's `message` and `stack` (a compile
  * error's is the platform's line; a result marker's excerpt is part of the result) and the
  * session messages (`platformMessages`). It never throws: if redaction fails, the result and
- * every text are withheld (fail closed).
+ * every text are withheld (fail closed). `context`: the instance's host, whose URLs keep their sys_ids.
  */
-export function redactRun(run: RunText & { returned: boolean; result?: unknown }): RedactedText & { result?: unknown; redactions: number } {
+export function redactRun(
+  run: RunText & { returned: boolean; result?: unknown },
+  context: MaskContext = {},
+): RedactedText & { result?: unknown; redactions: number } {
   try {
     let redactions = 0;
     const text = mapRunText(run, (line) => {
-      const redacted = redactString(line, true);
+      const redacted = redactString(line, true, context);
       redactions += redacted.redactions;
       return redacted.value;
     });
     if (!run.returned) return { ...text, redactions };
-    const result = redactValue(run.result);
+    const result = redactValue(run.result, context);
     return { result: result.value, ...text, redactions: redactions + result.redactions };
   } catch {
     let withheld = 0;

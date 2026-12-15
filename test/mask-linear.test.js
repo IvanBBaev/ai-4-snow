@@ -1,7 +1,7 @@
 // FIX-002's scans stay linear (FIX-132). In a file of its own, as its checks take most of the masking
 // tests' time and the runner's --test-timeout counts for a whole file (FIX-136).
 import { test } from "node:test";
-import { maskText, maskUrl } from "../build/mask.js";
+import { maskText, maskUrl } from "../build/mask/index.js";
 import { redactLogs } from "../build/redact.js";
 import { assertCostRatio } from "./support/timing.mjs";
 

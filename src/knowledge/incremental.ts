@@ -22,7 +22,7 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { MASK_VERSION } from "../mask.js";
+import { MASK_VERSION } from "../mask/index.js";
 import { GLIDE_DATE_TIME, type DatasetSpec, type InstanceInfo } from "./extract.js";
 import { readLines, type Staging } from "./staging.js";
 import { RAW_DIR, type KnowledgeMeta, type RefreshMeta, type Snapshot, type Watermark } from "./store.js";

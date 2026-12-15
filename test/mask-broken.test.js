@@ -1,9 +1,9 @@
-// FIX-118: text whose structure is broken is read the stricter way (src/mask-broken.ts). Offline.
+// FIX-118: text whose structure is broken is read the stricter way (src/mask/broken.ts). Offline.
 // The glued-piece generator below is seeded: one seed always draws the same texts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { maskLine } from "../build/history.js";
-import { MARKER, maskLogLine, maskScript, maskText } from "../build/mask.js";
+import { MARKER, maskLogLine, maskScript, maskText } from "../build/mask/index.js";
 import { assertLinear } from "./support/timing.mjs";
 
 const M = MARKER;
@@ -178,7 +178,7 @@ test("a value whose name an earlier masked value took along is masked whatever i
   }
 });
 
-/** Each name that `secretName` in src/masking.json holds, in its spellings. */
+/** Each name that `secretName` in src/mask/masking.json holds, in its spellings. */
 const SECRET_NAMES = [
   ...["password", "passwd", "passphrase", "pass", "pwd", "secret", "token", "credential", "credentials"],
   ...["api", "private", "access", "secret", "client", "signing", "encryption", "account"].flatMap((of) =>
@@ -401,7 +401,7 @@ test("the stricter reading is linear in the text's length (FIX-118)", () => {
     "underscores after a value": (size) => `token=x ${fill("_")(size)}`,
   };
   for (const [name, text] of Object.entries(texts)) {
-    // Both sizes are over MAX_PARSED.line (src/mask-broken.ts), and but for the `let`s under MAX_PARSED.script, so that
+    // Both sizes are over MAX_PARSED.line (src/mask/broken.ts), and but for the `let`s under MAX_PARSED.script, so that
     // each reading takes the same way at both.
     const sizes = [20_000, name === "one let after another" ? 990_000 : 240_000];
     for (const [reading, mask] of Object.entries(READINGS)) {

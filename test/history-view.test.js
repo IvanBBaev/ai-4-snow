@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { appendHistory, historyFile, maskLine, readHistory } from "../build/history.js";
 import { maskShown } from "../build/history-view.js";
-import { MARKER, MASK_VERSION, maskLogLine } from "../build/mask.js";
+import { MARKER, MASK_VERSION, maskLogLine } from "../build/mask/index.js";
 import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
 import { tempDir } from "./support/tmp.mjs";

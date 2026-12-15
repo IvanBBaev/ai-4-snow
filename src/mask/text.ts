@@ -1,7 +1,7 @@
-// Masking of secret-like values (B-250; OD-21 P9, the first part of masking v2). Pure: no I/O.
+// Masking of secret-like values in text (B-250, B-240; OD-21 P9, OD-36). Pure: no I/O.
 //
-// The instance knowledge masks every condition, qualifier, join clause and endpoint with these
-// rules before anything is stored (src/knowledge/extract.ts), and again whenever it shows one
+// The instance knowledge masks every stored column with these rules, by the kind it declares,
+// before anything is stored (src/knowledge/extract.ts), and again whenever it shows one
 // (pages, `kb field`, `kb table --all`, `kb grep`), so a build made by an older version is shown
 // masked too. Run output (src/redact.ts) uses the tokenizer and the token shapes on its log
 // lines and result strings.
@@ -14,8 +14,10 @@
 //   segment when it also holds a `name=value` or matrix value), `name=value` segments, e-mail
 //   addresses and high-entropy segments are masked, also among a webhook host's first segments,
 //   which go through these rules as any other segment does;
-//   other 32-hex sys_ids, GUIDs and `${…}` placeholders stay, a placeholder also as the scheme
-//   (`${protocol}://…`) or the base (`${base_url}/…`) of a URL inside text (FIX-002).
+//   a 32-hex segment is a sys_id, and stays, on the instance's own host (MaskContext.host), in a
+//   URL with no host, after a table (`/api/now/table/<t>/`) and in a form's URL (`<t>.do?sys_id=`),
+//   and is masked anywhere else (B-240); GUIDs and `${…}` placeholders stay, a placeholder also as
+//   the scheme (`${protocol}://…`) or the base (`${base_url}/…`) of a URL inside text (FIX-002).
 // - Text (maskText): the literal compared with or assigned to a secret-named identifier is
 //   masked by a tokenizer (`token == "x"`, `u_api_key!=x`, `"client_secret": "x"`,
 //   `setBasicAuth("u", "p")`, also across line breaks and inside an escaped JSON string), and
@@ -62,25 +64,50 @@
 //   (`token=,user=a`).
 //   In an encoded query ("query" mode) a masked value ends at its term's `^`, and each of its
 //   `@` or `,` parts is masked on its own, so `u_token=x^state=1` keeps `^state=1`.
+// - Formats (B-240): a credential known by its own shape (masking.json tokens) goes wherever it
+//   stands, and so do the password of a connection string (connection.ts) and the credential
+//   argument of the platform's calls. The formats and connection strings are read last, over what
+//   the other rules masked: some run on to the end of a header or to a `;`, and read first they
+//   took the name of the next value with them, which then showed. In an encoded query one ends at
+//   the next term. Only a scheme with its credential (`Bearer …`) goes before the pairs, where no name
+//   is glued to it (maskSchemes), and a pair's unquoted value goes on over the credential after a
+//   scheme (schemeValueEnd) and over all the cookies of a `"Cookie":`.
+// - Results (maskResultString): a result's string is data, not a condition: the formats, the sinks
+//   and the URLs in it, but no `name=value` pair (B-245).
+// - Plain values (maskPlain): a stored name, label, id, flag, number or date: the formats only.
+// Code that is stored or shown as code is src/mask/code.ts.
 // A mask reads MARKER and never sits next to an unmasked part of the value it replaced. Every
 // function never throws on malformed input, and each masks again until a pass changes nothing
 // (stable): text whose structure a first pass breaks masks further on a second, so what the
 // knowledge stores and run output shows masks to itself (FIX-002). Text that names a secret and whose
 // structure these rules cannot hold (pieces glued with no separator, code that does not parse) is then
-// read by the shape of its runs (src/mask-broken.ts, FIX-118). The patterns and the masking
+// read by the shape of its runs (src/mask/broken.ts, FIX-118). The patterns and the masking
 // version are in masking.json. This is an accident guard, not a boundary: a script or an admin
 // can encode a value past it.
 
-import { isSecretFieldName, secretTextPatterns, secretValueKind } from "./analyzer/api.js";
-import { ENCODED_QUERY_OPERATORS, FIELD_VALUE_OPERATORS } from "./analyzer/encoded-query.js";
-import { brokenScript, maskCode, maskLoose } from "./mask-broken.js";
+import { brokenScript, maskCode, maskLoose, namesSecret } from "./broken.js";
+import { maskConnections } from "./connection.js";
+import { MARKER } from "./marker.js";
+import { isSecretFieldName, secretTextPatterns, secretValueKind } from "./names.js";
+import { ENCODED_QUERY_OPERATORS, FIELD_VALUE_OPERATORS } from "./query-operators.js";
 import maskingData from "./masking.json" with { type: "json" };
 
-interface MaskingData {
+/** One masking version; `relaxes`: it shows what an earlier version hid, so masking again does not bring older text up to date (OD-36). */
+export interface MaskingVersion {
   version: number;
+  relaxes: boolean;
+  what: string;
+}
+
+interface MaskingData {
+  versions: MaskingVersion[];
   secretName: { pattern: string; flags: string };
   credentialCalls: Array<{ name: string; argument: number }>;
-  tokens: Array<{ id: string; pattern: string; flags: string }>;
+  namedCalls: string[];
+  sameArgument: string[];
+  cookies: string;
+  credentialKeys: { pattern: string; flags: string };
+  tokens: Array<{ id: string; pattern: string; flags: string; keep?: boolean }>;
   url: {
     webhookHosts: Array<{ id: string; host: string; keep: number }>;
     hookSegments: string[];
@@ -92,14 +119,17 @@ interface MaskingData {
 
 const DATA = maskingData as MaskingData;
 
+/** Every masking version, oldest first (B-240). */
+export const MASK_VERSIONS: readonly MaskingVersion[] = DATA.versions;
+
 /** The masking version: builds, pages and dataset specs record it (B-250). */
-export const MASK_VERSION: number = DATA.version;
+export const MASK_VERSION: number = Math.max(...DATA.versions.map((entry) => entry.version));
 
-/** What a masked value reads. */
-export const MARKER = "[REDACTED:secret]";
-
-/** How a stored column is masked: free text (a UI action condition, a join clause), an encoded query, or a URL. */
-export type MaskRule = "text" | "query" | "url";
+/** What a caller knows of the text it has masked. */
+export interface MaskContext {
+  /** The instance's own host: a 32-hex segment of a URL there is a sys_id (maskPath). Without it only a URL of a table keeps one. */
+  host?: string;
+}
 
 interface Count {
   n: number;
@@ -133,26 +163,48 @@ export function isSecretName(name: string): boolean {
   return SECRET_NAME.test(tail) || isSecretFieldName(tail);
 }
 
-/** Credentials inside text (PEM, bearer, basic, JWT) and vendor tokens, as global regular expressions. */
-const TOKENS = [
-  ...secretTextPatterns("result"),
-  ...DATA.tokens.map((t) => ({ id: t.id, regex: new RegExp(t.pattern, t.flags.includes("g") ? t.flags : `${t.flags}g`) })),
-];
+const CREDENTIAL_KEY = new RegExp(DATA.credentialKeys.pattern, DATA.credentialKeys.flags);
+/** True for the name of a header, a cookie or a member that holds a credential though it names no secret (`Authorization`, `Cookie`, `g_ck`; B-240). */
+export const isCredentialKey = (name: string): boolean => CREDENTIAL_KEY.test(name);
 
-function maskTokens(text: string, count: Count): string {
+/** Credentials inside text (PEM, bearer, basic, JWT) and vendor tokens, as global regular expressions; `keep`: the first group, the name before the value, stays. */
+const TOKENS: Array<{ id: string; regex: RegExp; keep: boolean }> = [
+  ...secretTextPatterns("result").map((t) => ({ ...t, keep: false })),
+  ...DATA.tokens.map((t) => ({
+    id: t.id,
+    regex: new RegExp(
+      t.pattern.replace("<cookies>", () => DATA.cookies),
+      t.flags.includes("g") ? t.flags : `${t.flags}g`,
+    ),
+    keep: t.keep === true,
+  })),
+];
+/** A scheme with its credential (`Bearer …`, `Basic …`). */
+const SCHEMES = TOKENS.filter((t) => t.id === "bearer" || t.id === "basic");
+/** Those that are a credential whole, wherever they stand. */
+const WHOLE_TOKENS = TOKENS.filter((t) => !t.keep);
+
+/** The next term of an encoded query, where a credential in a term's value ends (`JSESSIONID=…^active=true`). */
+const NEXT_TERM = /(?!^)\^(?:(?:OR|NQ|EQ)?[a-z][\w.]{0,80}(?:[!<>=]|[A-Z]{2})|EQ|NQ)/;
+
+/** `query`: the text is an encoded query, where a credential ends at the next term; in any other text a `^` is part of it. */
+function maskTokens(text: string, count: Count, query = false): string {
   let value = text;
-  for (const { regex } of TOKENS) {
+  for (const { regex, keep } of TOKENS) {
     regex.lastIndex = 0;
-    value = value.replace(regex, () => {
+    value = value.replace(regex, (whole: string, name: unknown) => {
       count.n++;
-      return MARKER;
+      const before = keep ? String(name) : "";
+      const credential = whole.slice(before.length);
+      const term = query ? credential.search(NEXT_TERM) : -1;
+      return `${before}${MARKER}${term < 0 ? "" : credential.slice(term)}`;
     });
   }
   return value;
 }
 
 function hasToken(text: string): boolean {
-  return TOKENS.some(({ regex }) => {
+  return WHOLE_TOKENS.some(({ regex }) => {
     regex.lastIndex = 0;
     const found = regex.test(text);
     regex.lastIndex = 0;
@@ -228,7 +280,16 @@ const SYS_ID = /^[0-9a-f]{32}$/;
 const EMAIL = /^[^@\s/]+@[^@\s/]+\.[A-Za-z]{2,}$/;
 const WORDS = /[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+/g;
 /** Parameter names that carry credentials besides the secret names (`?key=`, `&sig=`); used where query values are kept (run output). */
-const SECRET_URL_PARAM = /^(key|sig|signature|auth|authorization|credentials?|code)$/i;
+const SECRET_URL_PARAM = /^(key|sig|signature|auth|authorization|credentials?|code|awsaccesskeyid|x-(amz|goog)-(signature|credential))$/i;
+/** A sys_id, or a key of the same shape. */
+const HEX_32 = /^[0-9a-f]{32}(?![\w-])/i;
+/** The 32-hex parts of a path's segment: whole, behind `%2F`, or before an extension, an action or a sentence's end (`<hex>.json`, `<hex>:run`). */
+const HEX_32_PARTS = /(?<=^|%2f)[0-9a-f]{32}(?![\w-])/gi;
+/** The path before a record's sys_id in the platform's REST API: `/api/now/table/<t>/`, with a version (`/api/now/v2/table/<t>/`) too. */
+const TABLE_PATH = /\/api\/now\/(?:v[0-9]{1,2}\/)?table\/[a-z0-9_]{1,80}\/$/i;
+/** The path of a form or a list, and the parameter that names its record (`/incident.do?sys_id=…`): no secret on any host. */
+const FORM_PATH = /(?:^|\/)[a-z0-9_]{1,80}\.do$/i;
+const RECORD_PARAM = /^sys_id=[0-9a-f]{32}$/;
 
 /** A run of 20+ base62 / base64url / hex characters whose words are too short, or too full of digits, to be words. */
 function highEntropy(run: string): boolean {
@@ -274,19 +335,33 @@ const webhookKeep = (host: string): number | undefined => DATA.url.webhookHosts.
 interface UrlOptions {
   /** P9 (knowledge): drop every query value and the fragment, mask e-mail and high-entropy segments. Without it (run output) only secrets go. */
   drop: boolean;
+  /** The instance's own host (MaskContext). */
+  host?: string;
 }
 
-/** `name=value`: the name stays; the value is dropped (P9) or, without `drop`, masked when the name is secret. */
-function maskParam(param: string, options: UrlOptions, count: Count): string {
+/** A host without its port, in lower case. */
+const hostName = (host: string): string => host.replace(/:\d*$/, "").toLowerCase();
+
+/**
+ * True where every 32-hex segment of a URL is a sys_id: on the instance's own host, and in a path
+ * with no host (`/x_acme_app/<sys_id>`), which is the instance's too. Not behind a `${…}` base, which
+ * can be any host.
+ */
+const ownHost = (host: string, hosted: boolean, options: UrlOptions): boolean =>
+  hosted ? options.host !== undefined && host !== "" && host === hostName(options.host) : true;
+
+/** `name=value`: the name stays; the value is dropped (P9) or, without `drop`, masked when the name is secret or, where no sys_id is expected (`sysIds`), when it is 32-hex. */
+function maskParam(param: string, options: UrlOptions, count: Count, sysIds = true): string {
   const eq = findOutside(param, "=");
   if (eq < 0) return maskBare(param, options, count);
   const name = param.slice(0, eq);
   const value = param.slice(eq + 1);
   const shownName = maskBare(name, options, count);
   if (keptValue(value)) return `${shownName}=${value}`;
-  if (options.drop || isSecretName(name) || SECRET_URL_PARAM.test(name)) {
+  if (options.drop || isSecretName(name) || SECRET_URL_PARAM.test(name) || (!sysIds && HEX_32.test(value))) {
     count.n++;
-    return `${shownName}=${MARKER}`;
+    // In a run's output the backslashes that escape the quote after the URL (JSON text in a string) stay.
+    return `${shownName}=${MARKER}${options.drop ? "" : (/\\+$/.exec(value)?.[0] ?? "")}`;
   }
   return `${shownName}=${value}`;
 }
@@ -382,12 +457,15 @@ function maskOneUrl(url: string, options: UrlOptions, count: Count): string {
   let head = "";
   let path = rest;
   let host = "";
+  /** The URL names a host, or may: a `${…}` base can stand for any. */
+  let hosted = false;
   const scheme = SCHEME.exec(rest);
   if (scheme) {
     const slash = findOutside(rest, "/", scheme[0].length);
     const authority = maskAuthority(slash < 0 ? rest.slice(scheme[0].length) : rest.slice(scheme[0].length, slash), count);
     head = `${scheme[0]}${authority.text}`;
     host = authority.host;
+    hosted = true;
     path = slash < 0 ? "" : rest.slice(slash);
   } else {
     // No `//`: a placeholder base (`${base}/x`), a bare host (`api.example.com/x`), or `user:pw@host/x`.
@@ -398,39 +476,49 @@ function maskOneUrl(url: string, options: UrlOptions, count: Count): string {
       head = authority.text;
       host = authority.host;
       path = slash < 0 ? "" : rest.slice(slash);
-    }
+      hosted = true;
+    } else hosted = first.includes("${");
   }
-  const out = [head + maskPath(path, host, options, count)];
-  if (query !== undefined) out.push(`?${maskQuery(query, options, count)}`);
-  if (fragment !== undefined) out.push(`#${maskFragment(fragment, options, count)}`);
+  const own = ownHost(host, hosted, options);
+  const out = [head + maskPath(path, host, options, count, own)];
+  if (query !== undefined) out.push(`?${maskQuery(query, options, count, own, FORM_PATH.test(path))}`);
+  if (fragment !== undefined) out.push(`#${maskFragment(fragment, options, count, own)}`);
   return out.join("");
 }
 
-function maskQuery(query: string, options: UrlOptions, count: Count): string {
+/** The parameters of a query. The `sys_id` of a form's or a list's path (`form`) stays, with `drop` too; any other 32-hex value only on the instance's own host (`own`) and without it. */
+function maskQuery(query: string, options: UrlOptions, count: Count, own: boolean, form = false): string {
   // Split at `&` and `;`, keeping each separator as it was.
   const find = outsideFinder(query);
   let out = "";
   let start = 0;
   for (let at = find("&;"); ; at = find("&;", start)) {
     const end = at < 0 ? query.length : at;
-    out += maskParam(query.slice(start, end), options, count);
+    const param = query.slice(start, end);
+    const record = form && RECORD_PARAM.test(param);
+    out += record ? param : maskParam(param, options, count, own);
     if (at < 0) return out;
     out += query[at];
     start = at + 1;
   }
 }
 
-function maskFragment(fragment: string, options: UrlOptions, count: Count): string {
+function maskFragment(fragment: string, options: UrlOptions, count: Count, own: boolean): string {
   if (keptValue(fragment)) return fragment;
   if (options.drop) {
     count.n++;
     return MARKER;
   }
-  return findOutside(fragment, "=") >= 0 ? maskQuery(fragment, options, count) : fragment;
+  return findOutside(fragment, "=") >= 0 ? maskQuery(fragment, options, count, own) : fragment;
 }
 
-/** The path: webhook hosts and hook segments mask everything after them, a secret-named segment its next one, the rest segment by segment. */
-function maskPath(path: string, host: string, options: UrlOptions, count: Count): string {
+/**
+ * The path: webhook hosts and hook segments mask everything after them, a secret-named segment its
+ * next one, the rest segment by segment. 32 hex characters that are a segment, or one part of it
+ * (HEX_32_PARTS), are a sys_id on the instance's own host (`own`) or after a table (TABLE_PATH),
+ * and a key anywhere else (OD-36, B-240).
+ */
+function maskPath(path: string, host: string, options: UrlOptions, count: Count, own: boolean): string {
   if (path === "") return path;
   const segments = splitOutside(path, "/");
   let keep = webhookKeep(host);
@@ -439,7 +527,10 @@ function maskPath(path: string, host: string, options: UrlOptions, count: Count)
   const out: string[] = [];
   /** A run of segments after a webhook prefix or a hook segment becomes one marker. */
   let collapsing = false;
-  for (const segment of segments) {
+  for (const [at, whole] of segments.entries()) {
+    const key = !own && !TABLE_PATH.test(`${segments.slice(Math.max(0, at - 6), at).join("/")}/`);
+    const segment = key ? whole.replace(HEX_32_PARTS, MARKER) : whole;
+    if (segment !== whole) count.n++;
     if (segment === "") {
       out.push(segment);
       collapsing = false;
@@ -529,8 +620,8 @@ function maskEncodedSegment(segment: string, options: UrlOptions, count: Count):
 }
 
 /** An endpoint (OD-21 P9): scheme, host, port and path stay, credentials and parameter values go. */
-export function maskUrl(url: string): string {
-  return stable(url, (text, count) => maskUrlCounted(text, { drop: true }, count)).value;
+export function maskUrl(url: string, context: MaskContext = {}): string {
+  return stable(url, (text, count) => maskUrlCounted(text, { ...context, drop: true }, count)).value;
 }
 
 /** Passes at most that a value is masked until masking it again changes nothing (stable). */
@@ -565,9 +656,11 @@ function maskUrlCounted(url: string, options: UrlOptions, count: Count): string 
     count.n++;
     return `${url.slice(0, start)}${MARKER}${url.slice(end)}`;
   }
-  // A value with white space inside is text that holds URLs, not one URL.
+  // A value with white space inside is text that holds URLs, not one URL, and so is one with a call that takes a credential.
   if (/\s/.test(core)) return maskFreeText(url, "text", options, count, "code");
-  return `${url.slice(0, start)}${maskTokens(maskOneUrl(core, options, count), count)}${url.slice(end)}`;
+  // With such a call but no white space it may still be one: what the text's rules leave goes through the URL's.
+  if (SINK_CALL.test(core)) return url.slice(0, start) + maskOneUrl(maskFreeText(core, "text", options, count, "code"), options, count) + url.slice(end);
+  return `${url.slice(0, start)}${maskConnections(maskTokens(maskOneUrl(core, options, count), count), count)}${url.slice(end)}`;
 }
 
 /** What a masked URL's marker took of a secret-named name in the URL's last part (tookName). */
@@ -756,6 +849,9 @@ const CAPITALS = /^[A-Z][A-Z_ ]{0,31}$/;
 /** GlideRecord's query builders, whose operator may stand between the field and its value (`addQuery("u_token", "CONTAINS", "…")`). */
 const QUERY_BUILDERS = new Set(["addquery", "addorcondition", "addcondition"]);
 const CREDENTIAL_CALLS = new Map(DATA.credentialCalls.map((c) => [c.name.toLowerCase(), c.argument]));
+/** The start of a call that takes a credential (masking.json credentialCalls and namedCalls), up to its `(`. */
+const SINK = `\\b(?:${[...DATA.credentialCalls.map((c) => c.name), ...DATA.namedCalls].join("|")})\\s{0,8}\\(`;
+const SINK_CALL = new RegExp(SINK);
 /** Methods that return the value of a field, as in `current.u_token.toString() == "…"`. */
 const VALUE_METHODS = "toString|getValue|getDisplayValue|valueOf|trim|toLowerCase|toUpperCase";
 const VALUE_METHOD = new RegExp(`\\.(?:${VALUE_METHODS})$`);
@@ -1054,6 +1150,43 @@ function nameDelimiter(text: string, i: number, j: number): string | undefined {
   return text.startsWith(delimiter, j) ? delimiter : undefined;
 }
 
+/** An unquoted value that ends in the scheme of a credential: the credential after it is the rest of the value (`"Authorization": Bearer …`). */
+const SCHEME_WORD = /(?:^|\W)(?:Basic|Bearer|Digest|Token|ApiKey|Key|SSWS|GenieKey|Splunk|Negotiate|NTLM|OAuth|Hawk|AWS|AWS4-HMAC-SHA256)$/i;
+/** What a scheme is followed by, told from prose (`Basic information`): long, or with a digit or a sign of base64. */
+const AFTER_SCHEME = /^(?:\S{16}|(?=\S{0,255}[0-9+/=])\S{6})/;
+/** One parameter; its value is quoted, masked or a run, and only the list of a signature's headers holds a `;`. */
+const PARAMETER =
+  '(?:SignedHeaders=[\\w;.-]{1,4096}|[A-Za-z][\\w-]{0,31}=(?:\\\\{0,3}"[^"\\r\\n]{0,4096}"|\\[REDACTED:secret\\]|[^\\s"\'`\\\\,;(){}\\]]{1,4096}))';
+/** The parameters of a digest or a signature: `username="…", response="…"`, `Credential=…, Signature=…`. */
+const PARAMETERS = new RegExp(`${PARAMETER}(?:(?:,\\s{0,4}|[ \\t]{1,4})${PARAMETER})*`, "y");
+/** The cookies of a header, as the format `cookie-header` reads them (masking.json). */
+const COOKIES = new RegExp(DATA.cookies, "iy");
+/** What stands before the first cookie in a value: an opening bracket, a call's start (`[sid=…`). */
+const COOKIE_START = /^[^=]{0,64}?(?<![\w.-])(?=[\w.-]{1,64}(?:=|$))/;
+const COOKIE_NAME = /^(?:set-)?cookie$/i;
+const AUTHORIZATION_NAME = /^(?:proxy-)?authorization$/i;
+
+/** Where a sticky `pattern` that matches at `at` ends, within `end`; undefined when it does not. */
+function matchEnd(pattern: RegExp, text: string, at: number, end: number): number | undefined {
+  pattern.lastIndex = at;
+  return pattern.test(text) ? Math.min(pattern.lastIndex, end) : undefined;
+}
+
+/** The end of the unquoted value at [at, p): past the credential too when the value ends in its scheme, or is one for certain (`scheme`). */
+function schemeValueEnd(text: string, at: number, p: number, end: number, stop: RegExp, scheme = false): number {
+  if (!scheme && !SCHEME_WORD.test(text.slice(Math.max(at, p - 24), p))) return p;
+  let from = p;
+  while (from < end && from - p < SPACE_MAX && (text[from] === " " || text[from] === "\t")) from++;
+  if (from === p) return p;
+  const marker = MARKER_AT.exec(text.slice(from, Math.min(end, from + 32)))?.[0];
+  if (marker) return from + marker.length;
+  let run = from;
+  while (run < end && !stop.test(text[run] as string)) run++;
+  const parameters = matchEnd(PARAMETERS, text, from, end);
+  if (parameters !== undefined) return Math.max(parameters, run);
+  return AFTER_SCHEME.test(text.slice(from, Math.min(run, from + 256))) ? run : p;
+}
+
 /** The value after an operator at `at`: its span (without delimiters), and where scanning goes on. */
 function valueAt(text: string, at: number, end: number, mode: ValueMode): { start: number; end: number; next: number; quoted: boolean } | undefined {
   if (at >= end) return undefined;
@@ -1073,6 +1206,7 @@ function valueAt(text: string, at: number, end: number, mode: ValueMode): { star
   const stop = mode === "code" ? CODE_VALUE_END : DATA_VALUE_END;
   let p = at;
   while (p < end && !stop.test(text[p] as string)) p++;
+  p = schemeValueEnd(text, at, p, end, stop);
   return { start: at, end: p, next: p, quoted: false };
 }
 
@@ -1116,14 +1250,34 @@ function isCode(text: string, at: number, end: number, mode: ValueMode): boolean
   return parts.length > 1 && (SCRIPT_ROOTS.has(root) || (VARIABLE.test(root) && FIELD_NAME.test(parts[parts.length - 1] as string)));
 }
 
+/** True when [at, end) reads one property and nothing else (`gs.getProperty('x.y');`): its argument is a name. */
+function isPropertyRead(text: string, at: number, end: number): boolean {
+  const path = MEMBER_PATH.exec(text.slice(at, Math.min(end, at + SCAN_MAX)))?.[0];
+  if (
+    path === undefined ||
+    !path.includes(".") ||
+    !SCRIPT_ROOTS.has(path.split(".")[0] as string) ||
+    !/\.getProperty$/.test(path) ||
+    text[at + path.length] !== "("
+  )
+    return false;
+  const close = closingBracket(text, at + path.length, end);
+  return close !== undefined && /^[\s;]{0,8}$/.test(text.slice(close + 1, Math.min(end, close + 10)));
+}
+
+/** Functions that give their argument back in another form. */
+const SAME_ARGUMENT = new Set(DATA.sameArgument);
+/** True for a function whose arguments are the value itself, or joined to it, and name no property (also in code.ts). */
+export const takesValue = (name: string): boolean => name === "concat" || SAME_ARGUMENT.has(name);
+
 /**
  * The rest of a value from `at`, within SCAN_MAX characters: a chain of operands (a quoted
  * literal, a number, or a path with its calls, indexes and members) joined by `+`, `||`, `??`,
  * `?` and `:`, the arguments of its calls split by `,`. Its quoted literals are masked
  * (`current.u_x + "…"`, `gs.getProperty('x.y') || "…"`, the default of
  * `gs.getProperty('x.y', "…")`) except the first operand of a call or an index, which names a
- * property or a field (`gs.getProperty('x_acme.token.name')`, `map['key']`), but not of `concat`,
- * whose arguments are joined to the value (`'…'.concat("…")`). After a comparison
+ * property or a field (`gs.getProperty('x_acme.token.name')`, `map['key']`), but not of a function
+ * that takes the value itself (takesValue: `'…'.concat("…")`, `base64Encode("…")`). After a comparison
  * (`compared`) the value binds tighter than `?`, `||` and `??`: outside brackets they end it, so
  * the branches in `a == "…" ? "x" : "y"` stay; after an assignment they are part of the value.
  * `code`: the chain starts with an operand, a value that is code; else with the join after a
@@ -1196,7 +1350,7 @@ function maskValueChain(text: string, at: number, end: number, code: boolean, co
     }
     // After an operand: a call, an index, a member, a closing bracket or a join.
     if (c === "(" || c === "[") {
-      open(c === "(" ? ")" : "]", c === "[" || callee === undefined || !/(?:^|\.)concat$/.test(callee));
+      open(c === "(" ? ")" : "]", c === "[" || callee === undefined || !takesValue(callee.slice(callee.lastIndexOf(".") + 1)));
       callee = undefined;
       p++;
       operand = true;
@@ -1247,21 +1401,22 @@ function maskedValue(value: string, query: boolean, count: Count): string {
     .join("");
 }
 
-/** The span of the argument `index` (1-based) of a call whose `(` is at `open`, a quoted literal only; within SCAN_MAX characters. */
-function callArgument(text: string, open: number, end: number, index: number): { start: number; end: number } | undefined {
+/** Where the argument `index` (1-based) of a call whose `(` is at `open` starts, within SCAN_MAX characters; undefined when the call has none. */
+function callArgument(text: string, open: number, end: number, index: number): number | undefined {
   const stop = Math.min(end, open + SCAN_MAX);
   let p = open + 1;
   for (let arg = 1; p < stop; arg++) {
     p = skipSpace(text, p, stop);
-    if (arg === index) return QUOTES.includes(text[p] ?? "") ? quotedAt(text, p, stop) : undefined;
+    if (arg === index) return p;
     // Skip one argument: a quoted literal or anything up to the next comma at depth 0.
     let depth = 0;
     for (; p < stop; p++) {
       const c = text[p] as string;
-      if (QUOTES.includes(c)) {
-        const quoted = quotedAt(text, p, stop);
+      const delimiter = c === "\\" || QUOTES.includes(c) ? delimiterAt(text, p) : undefined;
+      if (delimiter !== undefined) {
+        const quoted = literalAt(text, p, stop, delimiter);
         if (!quoted) return undefined;
-        p = quoted.end;
+        p = quoted.end + delimiter.length - 1;
       } else if (c === "(" || c === "[" || c === "{") depth++;
       else if (c === ")" || c === "]" || c === "}") {
         if (depth === 0) return undefined;
@@ -1301,7 +1456,8 @@ function operand(text: string, start: number, i: number, j: number, end: number)
   let k = j;
   /** Where the quoted name's opening delimiter starts; -1 for a name without one. */
   let opened = -1;
-  if (isSecretName(name)) {
+  const credential = !isSecretName(name) && isCredentialKey(name) && nameDelimiter(text, i, j) !== undefined;
+  if (credential || isSecretName(name)) {
     const delimiter = nameDelimiter(text, i, j);
     if (delimiter) {
       k += delimiter.length;
@@ -2014,6 +2170,8 @@ function maskPairs(text: string, start: number, end: number, mode: ValueMode, co
       // Code is found before the value is read, so a value that is code is never scanned whole.
       if (isCode(text, k, end, mode)) return Math.max(later(maskValueChain(text, k, end, true, compared, count, replace)), j);
     }
+    // A script in an encoded query's place (`var token = gs.getProperty('x_acme.api.token');`): the call is no value of a term.
+    if (query && term === undefined && isPropertyRead(text, k, end)) return Math.max(maskValueChain(text, k, end, true, compared, count, replace), j);
     // In an encoded query, a value that a URL's marker started runs on to the term's end, quotes and all.
     let value = found.inside === true && query ? { start: k, end, next: end, quoted: false } : valueAt(text, k, end, mode);
     // In a log line a `,` or `;` that more of the value follows starts it (`apiKey=,…`, `token = ;…`): it does not end it empty.
@@ -2043,6 +2201,15 @@ function maskPairs(text: string, start: number, end: number, mode: ValueMode, co
       }
     }
     if (!value) return Math.max(j, k);
+    // In an authorization header any word before a credential is its scheme (`"Authorization": Custom …`).
+    if (!query && !value.quoted && AUTHORIZATION_NAME.test(name)) {
+      const stop = schemeValueEnd(text, value.start, value.end, end, mode === "code" ? CODE_VALUE_END : DATA_VALUE_END, true);
+      if (stop > value.end) value = { start: value.start, end: stop, next: stop, quoted: false };
+    }
+    // A cookie header's value is all its cookies (`"Cookie": a=…; b=…`).
+    const opened = COOKIE_START.exec(text.slice(value.start, Math.min(value.end, value.start + 160)))?.[0].length ?? 0;
+    const cookies = !query && !value.quoted && COOKIE_NAME.test(name) ? matchEnd(COOKIES, text, value.start + opened, end) : undefined;
+    if (cookies !== undefined && cookies > value.end) value = { start: value.start, end: cookies, next: cookies, quoted: false };
     // In brackets a name and its value are a pair (`["X-API-Key", "…"]`); a third item makes a list of names.
     if (operator === "," && found.comma === "pair" && text[skipSpace(text, value.next, end)] !== "]") return j;
     // An encoded-query term with a sign and its value glued to it, outside a literal (`query: u_token=a,b`): a `,` that no
@@ -2078,7 +2245,8 @@ function maskPairs(text: string, start: number, end: number, mode: ValueMode, co
     if (!query && (!kept || MARKER_AT.test(literal)) && namedValue(value.start, value.end, value.next)) return Math.max(value.start, j);
     if (call !== undefined) return Math.max(call, j);
     // The rest of the value is read also after a kept part: `password = '' + "…"`, `token = null || "…"`.
-    if (query) return Math.max(later(value.next), j);
+    // In an encoded query a term's value is done; the value given to a call (`setRequestHeader("Authorization", "Basic " + …)`) is code.
+    if (query && !(operator === "," && found.comma === "call" && value.quoted)) return Math.max(later(value.next), j);
     return Math.max(later(maskValueChain(text, value.next, end, false, compared, count, replace)), j);
   };
 
@@ -2194,10 +2362,20 @@ function maskPairs(text: string, start: number, end: number, mode: ValueMode, co
       const open = skipSpace(text, j, end);
       if (text[open] === "(") {
         const arg = callArgument(text, open, end, call);
-        if (arg && arg.end > arg.start && !keptValue(text.slice(arg.start, arg.end))) {
-          count.n++;
-          replace(arg.start, arg.end, MARKER);
-          i = arg.end;
+        if (arg !== undefined) {
+          const delimiter = delimiterAt(text, arg);
+          const literal = delimiter === undefined ? undefined : literalAt(text, arg, end, delimiter);
+          if (literal === undefined || delimiter === undefined) {
+            // Code, whose literals are masked but a property's name (`gs.getProperty('x.y') + "…"`).
+            i = Math.max(maskValueChain(text, arg, end, true, false, count, replace), j);
+            continue;
+          }
+          if (literal.end > literal.start && !keptValue(text.slice(literal.start, literal.end))) {
+            count.n++;
+            replace(literal.start, literal.end, MARKER);
+          }
+          // The literals joined to it (`'…' + "…"`).
+          i = maskValueChain(text, literal.end + delimiter.length, end, false, false, count, replace);
           continue;
         }
       }
@@ -2367,6 +2545,58 @@ function maskEncodedQuery(text: string, count: Count, named?: ReadonlyMap<number
   }
 }
 
+/** The calls in a result's string that take a credential, their arguments masked as in a condition (`setBasicAuth("svc", "…")`, B-240); the rest stays. */
+function maskSinks(text: string, count: Count): string {
+  const calls = new RegExp(SINK, "g");
+  let out = "";
+  let copied = 0;
+  for (let match = calls.exec(text); match; match = calls.exec(text)) {
+    const open = calls.lastIndex - 1;
+    const close = closingBracket(text, open, text.length);
+    const end = close === undefined ? Math.min(text.length, open + SCAN_MAX) : close + 1;
+    out += text.slice(copied, match.index) + maskPairs(text, match.index, end, "code", count);
+    copied = end;
+    calls.lastIndex = end;
+  }
+  return copied === 0 ? text : out + text.slice(copied);
+}
+
+/**
+ * `text` with each scheme and its credential masked before the pairs are read, which would take the scheme
+ * alone as a value (`"Authorization": Bearer …`). Not where a name may be glued to the credential
+ * (`Bearer …/password = "…"`): a secret's name in it, or an operator or a quote right after it, leaves it to the
+ * rules after. The places in `named` move along.
+ */
+function maskSchemes(text: string, count: Count, named: Map<number, Took>): string {
+  let value = text;
+  for (const { regex } of SCHEMES) {
+    let out = "";
+    let copied = 0;
+    const places = [...named];
+    const moved: Array<[number, Took]> = [];
+    const move = (until: number): void => {
+      for (let next = places[moved.length]; next !== undefined && next[0] <= until; next = places[moved.length])
+        moved.push([next[0] + out.length - copied, next[1]]);
+    };
+    regex.lastIndex = 0;
+    for (let match = regex.exec(value); match; match = regex.exec(value)) {
+      const end = regex.lastIndex;
+      const next = value[end] ?? "";
+      if (/[\w:=(<>!~]/.test(next) || (value[end - 1] === "=" && /["'`\\]/.test(next)) || namesSecret(value.slice(match.index, end))) continue;
+      move(match.index);
+      out += value.slice(copied, match.index) + MARKER;
+      copied = end;
+      count.n++;
+    }
+    if (copied === 0) continue;
+    move(value.length);
+    named.clear();
+    for (const [at, took] of moved) named.set(at, took);
+    value = out + value.slice(copied);
+  }
+  return value;
+}
+
 /**
  * Free text with its secrets masked: a whole-value credential, the URLs in it, the literals
  * after secret-named identifiers (unless `pairs` is false: result strings keep them, B-216) and
@@ -2379,44 +2609,80 @@ function maskFreeText(text: string, mode: "text" | "query", options: UrlOptions,
     return MARKER;
   }
   const named = new Map<number, Took>();
-  let value = maskUrlsIn(text, options, count, named);
-  if (pairs)
+  let value = maskSchemes(maskUrlsIn(text, options, count, named), count, named);
+  if (!pairs) value = maskSinks(value, count);
+  else
     value =
       mode === "query" && !/^\s*javascript:/i.test(value) ? maskEncodedQuery(value, count, named) : maskPairs(value, 0, value.length, pairs, count, named);
-  return maskTokens(value, count);
+  // Last, so that a value these rules read further than the pairs do takes no name of another one with it.
+  return maskConnections(maskTokens(value, count, mode === "query"), count, mode === "query");
 }
 
 /**
  * A condition, qualifier, join clause or other free text of the knowledge, its secrets masked
  * (B-250). "query": an encoded query, whose masked values end at their term's `^`.
  */
-export function maskText(text: string, mode: "text" | "query" = "text"): string {
-  return stable(text, (value, count) => maskLoose(value, count, (whole) => maskFreeText(whole, mode, { drop: true }, count, "code"))).value;
+export function maskText(text: string, mode: "text" | "query" = "text", context: MaskContext = {}): string {
+  return stable(text, (value, count) => maskLoose(value, count, (whole) => maskFreeText(whole, mode, { ...context, drop: true }, count, "code"))).value;
 }
 
-/** A stored value of the knowledge masked by its column's rule, until it masks to itself. */
-export function maskColumn(rule: MaskRule, value: string): string {
-  return rule === "url" ? maskUrl(value) : maskText(value, rule);
+/** What every credential format, URL, connection string and sink holds one of: a short name, a flag or a number never does. */
+const MAY_HOLD =
+  /[:=(]|["'],|\}\/|KEY-----|eyJ|Bearer|Basic|AKIA|ASIA|ABIA|ACCA|[sr]k[_-]|xox|xapp-|gh[pousr]_|github_pat_|glpat-|AIza|npm_|SG\.|key-|SK[0-9a-f]|whsec_|ya29\.|GOCSPX-|1\/\/0|\+A|ACDb|AzFu|AzSe|[0-9]Q~|ifttt|AWS4|SharedAccess/i;
+/** A label that starts as a credential's scheme does (`Basic information`, `Bearer token`): plain words only. */
+const SCHEME_LABEL = /^(?:Basic|Bearer)(?: (?:[A-Z]?[a-z]{1,15}|[A-Z]{1,5})){1,8}$/;
+/** A name shorter than the shortest vendor token (15 characters, a Slack one): most values, told apart at once. */
+const SHORT_NAME = /^[\w.-]{0,14}$/;
+/** A sys_id, a number, a flag or a date as the platform stores it. */
+const PLAIN = /^(?:[0-9a-f]{32}|-?[0-9.]{1,32}|true|false|[0-9]{4}-[0-9]{2}-[0-9]{2}(?: [0-9]{2}:[0-9]{2}:[0-9]{2})?)?$/;
+
+/**
+ * A stored value that is no free text (a name, a label, a flag): only what is a credential whatever
+ * stands around it is masked, as in a result's string; `name=value` pairs stay (B-240).
+ */
+export function maskPlain(text: string, context: MaskContext = {}): string {
+  if (SHORT_NAME.test(text) || PLAIN.test(text) || !MAY_HOLD.test(text) || SCHEME_LABEL.test(text)) return text;
+  return stable(text, (value, count) => maskFreeText(value, "text", { ...context, drop: true }, count, false)).value;
 }
 
 /** A log line of a run with its secrets masked, and how many were (B-216, B-250). */
-export function maskLogLine(line: string): { value: string; count: number } {
-  return stable(line, (value, count) => maskLoose(value, count, (whole) => maskFreeText(whole, "text", { drop: false }, count, "data")));
+export function maskLogLine(line: string, context: MaskContext = {}): { value: string; count: number } {
+  return stable(line, (value, count) => maskLoose(value, count, (whole) => maskFreeText(whole, "text", { ...context, drop: false }, count, "data")));
 }
 
 /**
- * A script with its secrets masked, and how many were: read as code, as a condition is (its quotes
- * paired, its comments skipped), its URLs as in run output, where only secrets go (FIX-002). `masked`: the
- * script is one this function masked before (a journal line's `scriptMasked`).
+ * A script of the journal with its secrets masked, and how many were: read as code, as a condition is
+ * (its quotes paired, its comments skipped), its URLs as in run output, where only secrets go (FIX-002).
+ * A script that does not parse is cut to its outline (FIX-118); what is stored as code goes through
+ * maskSource (code.ts), which refuses one. `masked`: the script is one this function masked before (a
+ * journal line's `scriptMasked`).
  */
-export function maskScript(script: string, masked = false): { value: string; count: number } {
+export function maskScript(script: string, masked = false, context: MaskContext = {}): { value: string; count: number } {
   // Masking can leave code that no longer parses (`hasPassword: [REDACTED:secret]),`), so a script the caller
   // says is masked already is not read as broken: masking a kept script again changes nothing.
   const broken = !masked && brokenScript(script);
-  return stable(script, (value, count) => maskCode(value, broken, count, (part, reading) => maskFreeText(part, "text", { drop: false }, count, reading)));
+  return stable(script, (value, count) =>
+    maskCode(value, broken, count, (part, reading) => maskFreeText(part, "text", { ...context, drop: false }, count, reading)),
+  );
+}
+
+/** True for a literal in a secret's place that says nothing: empty, masked already, placeholders only, or a word such as `null` (code.ts). */
+export const keptLiteral = (value: string): boolean => keptValue(value) || NOT_SECRET.has(value);
+/** The 1-based argument of a call by this name that is a credential (masking.json credentialCalls). */
+export const sinkArgument = (name: string): number | undefined => CREDENTIAL_CALLS.get(name.toLowerCase());
+/** True for the operator of `addQuery(field, operator, value)`. */
+export const isComparedOperator = (value: string): boolean => OPERATOR_LITERALS.has(value.trim().toUpperCase());
+
+/** The start of an encoded query with more than one term: a field, an operator, and a `^` further on. */
+const QUERY_START = /^(?:OR|NQ)?[a-z][a-z0-9_.]*(?:[!<>=]|[A-Z])[^\n]*\^/;
+
+/** The text of a literal or a comment in code (code.ts): an encoded query as one, anything else as a log line; its URLs as in run output. */
+export function maskCodeText(text: string, context: MaskContext = {}): string {
+  if (!QUERY_START.test(text)) return maskLogLine(text, context).value;
+  return stable(text, (value, count) => maskLoose(value, count, (whole) => maskFreeText(whole, "query", { ...context, drop: false }, count, "code"))).value;
 }
 
 /** A string of a run's result with its secrets masked, and how many were; `name=value` pairs stay (B-216: logs only). */
-export function maskResultString(text: string): { value: string; count: number } {
-  return stable(text, (value, count) => maskFreeText(value, "text", { drop: false }, count, false));
+export function maskResultString(text: string, context: MaskContext = {}): { value: string; count: number } {
+  return stable(text, (value, count) => maskFreeText(value, "text", { ...context, drop: false }, count, false));
 }

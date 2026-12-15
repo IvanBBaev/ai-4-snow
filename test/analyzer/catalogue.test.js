@@ -561,6 +561,9 @@ test("globals: one match per reference, never on property names or shadowed name
 });
 
 // ---------------------------------------------------------------------------------------
+/** The masking's patterns, whose names, values and text forms of a secret the data rules use (B-240). */
+const MASKING = JSON.parse(readFileSync(path.join(root, "src", "mask", "masking.json"), "utf8"));
+
 // Data integrity: every entry has a verified flag, ids are unique, rules exist.
 
 function entriesOf(file, data) {
@@ -576,14 +579,18 @@ function entriesOf(file, data) {
     case "code-tables":
       return [...data.scriptTypes, ...data.tables];
     case "secret-patterns":
-      return [...data.fieldNames, ...data.fieldTypes, ...data.credentialTables, ...data.values, ...data.text, ...data.piiFields];
+      return [...data.fieldTypes, ...data.credentialTables, ...data.piiFields];
+    case "masking":
+      // What the analyzer's data rules take from the masking (B-240).
+      return [...data.fieldNames, ...data.values, ...data.text];
   }
 }
 
 test("every entry of every data file has a verified flag; unverified entries exist", () => {
   let unverified = 0;
-  for (const file of DATA_FILES) {
-    const data = JSON.parse(readFileSync(path.join(root, "src", "analyzer", "data", `${file}.json`), "utf8"));
+  for (const file of [...DATA_FILES, "masking"]) {
+    const folder = file === "masking" ? ["mask"] : ["analyzer", "data"];
+    const data = JSON.parse(readFileSync(path.join(root, "src", ...folder, `${file}.json`), "utf8"));
     const entries = entriesOf(file, data);
     assert.ok(entries.length > 0, file);
     for (const entry of entries) {
@@ -739,7 +746,7 @@ test("secret patterns: names, types, credential tables, credential-like values, 
   assert.equal(isPiiField("email"), true);
   assert.equal(isPiiField("u_employee_ssn"), true);
   assert.equal(isPiiField("email_template"), false);
-  for (const entry of [...SECRET_PATTERNS.fieldNames, ...SECRET_PATTERNS.values, ...SECRET_PATTERNS.text, ...SECRET_PATTERNS.piiFields]) {
+  for (const entry of [...entriesOf("masking", MASKING), ...SECRET_PATTERNS.piiFields]) {
     assert.doesNotThrow(() => new RegExp(entry.pattern, entry.flags), entry.id);
   }
 });

@@ -1368,10 +1368,12 @@ a `%2F` in it, a sys_id or a GUID too (only an action word such as `/token/refre
 placeholder stay), the rest of a segment after a secret-named or hook segment written behind a
 `%2F` inside it (`/v1/abc%2Ftoken%2F…`; the whole segment when it also holds a `name=value` or
 matrix value), the values of `name=value` segments (`sig=…`, `;token=…`, a `%2F` in them too),
-e-mail addresses and random-looking segments of 20 or more characters are masked; other 32-hex
-sys_ids, GUIDs and `${…}` placeholders stay, a placeholder also as a URL's scheme or base
+e-mail addresses and random-looking segments of 20 or more characters are masked. A 32-hex
+segment stays as a sys_id on the instance's own host, in a URL with no host, after a table
+(`/api/now/table/<table>/`) and in a form's URL (`<table>.do?sys_id=`), and is masked anywhere
+else, also before an extension or behind a `%2F`; GUIDs and `${…}` placeholders stay, a placeholder also as a URL's scheme or base
 (`${protocol}://user:…@host/…` loses its user info and keeps its host). In a condition,
-qualifier or join clause, the value compared with or assigned to a secret-named field is masked
+qualifier, default value or join clause, the value compared with or assigned to a secret-named field is masked
 whatever the operator (`u_token=…`, `u_tokenLIKE…`, `u_token>=…`, every element of
 `u_tokenIN…,…` or `IN ('…', '…')`, `current.u_api_key != "…"`,
 `addQuery('u_token', 'CONTAINS', '…')`, `setBasicAuth("u", "…")`), also with the literal first
@@ -1400,13 +1402,17 @@ that took the secret-named name glued to it (`u_tokenLIKE<value>token == '…'`)
 name read as a value and a URL's marker when the URL's last part holds such a name, also with an
 operator after it (`${protocol}://host/key/<value>current.u_token == '…'`,
 `…/key/<value>password=='…'`), are read on as that name, so the value its operator takes is masked
-too. Vendor tokens, credentials and the URLs in it are masked too, a
-URL inside a condition by the endpoints' rule; a value that is code (`previous.u_token`,
+too. Vendor tokens, credentials (headers and session ids too), the password of a connection string
+and the URLs in it are masked too, a URL inside a condition by the endpoints' rule; a value that is code (`previous.u_token`,
 `gs.getProperty(…)`) stays. Each value is masked again until masking it again changes nothing,
 so what is stored masks to itself. A masked condition is not reusable verbatim.
-`password2` or other encrypted values are never read. `kb` masks every value again when it
-shows one, so a build made by an older version shows masked too (also the compared value the
-released masking left after the marker it put on `==`: `a =[REDACTED:secret] "…"`); while the
+Every other column (a name, a label, a choice's value) keeps its text and loses only a credential
+that its own shape gives away.
+`password2` or other encrypted values are never read. `kb` masks every condition, qualifier,
+default value, description, join clause and endpoint again when it shows one, so a build made by an
+older version shows them masked too (also the compared value the released masking left after the
+marker it put on `==`: `a =[REDACTED:secret] "…"`); a name, a label or a choice of such a build
+shows as it was stored. While the
 current build predates the current masking, `kb` adds one warning (a second `[ai4snow]` line, or
 `warnings` in JSON) until a `discover` rewrites it. No
 business records, and no script bodies yet (which code is fetched awaits a decision). `run` and

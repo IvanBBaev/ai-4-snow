@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { retryFs } from "../../lock.js";
-import { MASK_VERSION } from "../../mask.js";
+import { MASK_VERSION } from "../../mask/index.js";
 import { looksLikeInstructions, UNTRUSTED_BANNER, visibleText } from "../../untrusted.js";
 import type { InstanceIdentity, StaleReason } from "../identity.js";
 import { pagePath, PathRegistry, type Part } from "../paths.js";

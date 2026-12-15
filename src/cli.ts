@@ -161,7 +161,7 @@ import { createSource } from "./analyzer/source.js";
 import type { Edit, Finding } from "./analyzer/types.js";
 import { openSchema, type Schema } from "./knowledge/schema.js";
 import { maskLine, maskRuleText, redactRun, secretSpans, secretWordsAt, secretsAllowed, type SecretSpans } from "./redact.js";
-import { MASK_VERSION } from "./mask.js";
+import { MASK_VERSION } from "./mask/index.js";
 import type { PolicyFlags } from "./analyzer/policy/prerun.js";
 import { attemptKey, recordBlockedAttempt, resetAttempts, type Attempt } from "./analyzer/attempts.js";
 import { followUpScript, isSysId, resolveHandles, type Handles } from "./rollback-handles.js";
@@ -2770,7 +2770,7 @@ const COMMANDS: readonly Command[] = [
           .filter(Boolean);
         let found: ReturnType<typeof grepKnowledge>;
         try {
-          found = grepKnowledge(build, readIdentity(name, ctx.home, build)?.key ?? name, pattern, { max, instance: name, ...(only ? { in: only } : {}) });
+          found = grepKnowledge(build, readIdentity(name, ctx.home, build)?.key ?? name, pattern, { max, instance: name, host, ...(only ? { in: only } : {}) });
         } catch (error) {
           if (error instanceof RangeError) throw new UsageError(error.message);
           throw error;
@@ -3212,15 +3212,18 @@ const COMMANDS: readonly Command[] = [
       // Secret redaction (B-216): stdout and spill files unless the user allowed secrets for
       // this run; history always. It never changes the outcome.
       const returned = result.result !== undefined;
-      const redacted = redactRun({
-        returned,
-        result: result.result,
-        logs: result.logs,
-        platformLog: result.platformLog,
-        platformError: result.platformError,
-        error: result.error,
-        platformMessages: result.platformMessages,
-      });
+      const redacted = redactRun(
+        {
+          returned,
+          result: result.result,
+          logs: result.logs,
+          platformLog: result.platformLog,
+          platformError: result.platformError,
+          error: result.error,
+          platformMessages: result.platformMessages,
+        },
+        { host: new URL(profile.baseUrl).host },
+      );
       const showSecrets = secretsAllowed(policyFlags.allow, profile.protected);
       const domain = runDomain(ctx, profile.name, known, result);
       const { capped, rollbackLink, followUp, unconfirmed, production: _production, ...answer } = result;

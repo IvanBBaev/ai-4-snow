@@ -4,7 +4,10 @@
 // so a caller can add the offset of the string literal that holds the query.
 
 import { parse as acornParse, type AnyNode, type Program } from "../../vendor/acorn/acorn.mjs";
+import { ENCODED_QUERY_OPERATORS, FIELD_VALUE_OPERATORS } from "../mask/query-operators.js";
 import queryScriptData from "./data/query-script.json" with { type: "json" };
+
+export { ENCODED_QUERY_OPERATORS, FIELD_VALUE_OPERATORS };
 
 export type FieldRole = "condition" | "value" | "orderBy" | "groupBy";
 
@@ -71,62 +74,7 @@ export interface EncodedQuery {
   errors: QueryError[];
 }
 
-/** Operators of the ServiceNow condition builder, as they appear in encoded queries. */
-export const ENCODED_QUERY_OPERATORS: readonly string[] = [
-  "=",
-  "!=",
-  "<",
-  "<=",
-  ">",
-  ">=",
-  "IN",
-  "NOT IN",
-  "STARTSWITH",
-  "ENDSWITH",
-  "LIKE",
-  "NOT LIKE",
-  "NOTLIKE",
-  "ISEMPTY",
-  "ISNOTEMPTY",
-  "EMPTYSTRING",
-  "ANYTHING",
-  "BETWEEN",
-  "ON",
-  "NOTON",
-  "DATEPART",
-  "RELATIVEGT",
-  "RELATIVELT",
-  "RELATIVEGE",
-  "RELATIVELE",
-  "RELATIVEEE",
-  "SAMEAS",
-  "NSAMEAS",
-  "GT_FIELD",
-  "LT_FIELD",
-  "GT_OR_EQUALS_FIELD",
-  "LT_OR_EQUALS_FIELD",
-  "MORETHAN",
-  "LESSTHAN",
-  "VALCHANGES",
-  "CHANGESFROM",
-  "CHANGESTO",
-  "DYNAMIC",
-  "INSTANCEOF",
-];
-
 const OPERATORS_LONGEST_FIRST = [...ENCODED_QUERY_OPERATORS].sort((a, b) => b.length - a.length);
-
-// Operators whose value (up to the first `@`) names another field of the same record.
-export const FIELD_VALUE_OPERATORS: ReadonlySet<string> = new Set([
-  "SAMEAS",
-  "NSAMEAS",
-  "GT_FIELD",
-  "LT_FIELD",
-  "GT_OR_EQUALS_FIELD",
-  "LT_OR_EQUALS_FIELD",
-  "MORETHAN",
-  "LESSTHAN",
-]);
 
 const FIELD = /^[a-z0-9_]+(?:\.[a-z0-9_]+)*$/;
 const FIELD_RUN = /^[a-z0-9_.]*/;

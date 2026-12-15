@@ -1,7 +1,7 @@
 // Read-side views over a stored knowledge base, rendered as compact Markdown
 // for agents: one table with everything it inherits, and a name/label search.
 
-import { maskText } from "../mask.js";
+import { maskText } from "../mask/index.js";
 import { domainLabel, domainNames, GLOBAL_DOMAIN, groupVariants, type Variant } from "./domains.js";
 import { currentBuild, domainNamesKept, isSeparatedBuild, readTsv, type Row, type Snapshot } from "./store.js";
 
@@ -194,10 +194,11 @@ const shortValue = (value: string): string => (value.length > MAX_OVERRIDE_VALUE
 function describeOverrides(o: FieldOverrides): string {
   const parts: Array<[string, Overridden]> = [];
   const yesNo = (value: string): string => (value === "true" ? "yes" : "no");
-  if (o.default) parts.push([`default ${o.default.value === "" ? "(empty)" : shortValue(o.default.value)}`, o.default]);
+  if (o.default) parts.push([`default ${o.default.value === "" ? "(empty)" : shortValue(maskText(o.default.value))}`, o.default]);
   if (o.mandatory) parts.push([`mandatory ${yesNo(o.mandatory.value)}`, o.mandatory]);
   if (o.read_only) parts.push([`read-only ${yesNo(o.read_only.value)}`, o.read_only]);
-  // A qualifier is whole (OD-17), masked again (builds from before OD-17 or B-250 hold less masked values).
+  // A default and a qualifier are masked again: an older build stored a default as it is, and a qualifier less masked.
+  // The qualifier is whole (OD-17).
   if (o.reference_qual)
     parts.push([`reference qualifier ${o.reference_qual.value === "" ? "(empty)" : maskText(o.reference_qual.value, "query")}`, o.reference_qual]);
   const tables = new Set(parts.map(([, { on }]) => on));

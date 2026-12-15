@@ -20,7 +20,7 @@ import {
 } from "../build/history.js";
 import { compareFingerprints } from "../build/keys.js";
 import { acquireLock, LockLostError } from "../build/lock.js";
-import { MASK_VERSION } from "../build/mask.js";
+import { MASK_VERSION } from "../build/mask/index.js";
 import { configHome } from "../build/config.js";
 import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";

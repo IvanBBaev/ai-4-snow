@@ -4,7 +4,7 @@
 // the slug is capped so that the whole path stays within the N7 budget.
 
 import { identifierName, PAGE_PATH_MAX, pagePath, SEGMENT_MAX, slug, SLUG_MAX } from "../paths.js";
-import { maskUrl } from "../../mask.js";
+import { maskUrl } from "../../mask/index.js";
 import { estimateTokens, PART_TEXT_MAX, sanitize } from "./core.js";
 
 export type ObjectKind = "script-include" | "flow" | "inbound" | "outbound" | "integrations";
@@ -141,10 +141,10 @@ export const yesNo = (value: string | undefined): string => (value === "true" ? 
 export const ident = (value: string | undefined): string => (value && /^[a-z0-9_]+$/.test(value) ? `\`${value}\`` : sanitize(value || "unknown"));
 
 /** An endpoint up to PART_TEXT_MAX code points (OD-17), masked again by the URL rule (OD-21 P9, B-250), sanitised. */
-export const endpointText = (value: string | undefined): string => sanitize(maskUrl(value ?? ""), PART_TEXT_MAX) || "(none)";
+export const endpointText = (value: string | undefined, host: string): string => sanitize(maskUrl(value ?? "", { host }), PART_TEXT_MAX) || "(none)";
 
 /** True when endpointText cuts the endpoint. */
-export const endpointCut = (value: string | undefined): boolean => [...maskUrl(value ?? "")].length > PART_TEXT_MAX;
+export const endpointCut = (value: string | undefined, host: string): boolean => [...maskUrl(value ?? "", { host })].length > PART_TEXT_MAX;
 
 /** The date of a `sys_updated_on` value. */
 export const dateOf = (value: string | undefined): string => {

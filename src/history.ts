@@ -73,7 +73,7 @@ import { canon, signedText } from "./canon.js";
 import { dataHome } from "./config.js";
 import { cleanUpTo, readCleanNote, removeCleanNote, signatureOf, tailDigest, writeCleanNote, type CleanNote } from "./history-clean.js";
 import { INSTALL_KEY_FILE, keyedFingerprint, type DerivedKey } from "./keys.js";
-import { MASK_VERSION, maskLogLine, maskScript } from "./mask.js";
+import { MASK_VERSION, maskLogLine, maskScript } from "./mask/index.js";
 import type { CancelState, FailureKind, Ran } from "./runner.js";
 import { acquireLock, LOCK_GRACE_MS, LockBusyError, LockLostError, retryFs, type Lock, type LockInfo, type LockOptions } from "./lock.js";
 
@@ -141,7 +141,7 @@ export interface StartedEntry {
   /** The script with its secrets masked (B-276); `scriptMasked` says so, and `scriptHmac` is of the script as sent. Never on a generated line. */
   script?: string;
   scriptMasked?: true;
-  /** FIX-119: the version of the masking (src/mask.ts) that masked `script`; a line written before it has none, and readers then judge the script anew. */
+  /** FIX-119: the version of the masking (src/mask/text.ts) that masked `script`; a line written before it has none, and readers then judge the script anew. */
   maskVersion?: number;
   /**
    * B-038: the generator of a script the CLI generated (`generatedLine`), whose text the line never
@@ -163,7 +163,7 @@ export interface Outcome {
 /** What a finished line keeps of a result: never its value (B-252). */
 export interface ResultRecord {
   returned: boolean;
-  /** B-239: the masking version (src/mask.ts) of the result `hmac` fingerprints; with `hmac` only. */
+  /** B-239: the masking version (src/mask/text.ts) of the result `hmac` fingerprints; with `hmac` only. */
   maskVersion?: number;
   /** historyShape: types only; every object is a map, without its key names. */
   shape?: unknown;

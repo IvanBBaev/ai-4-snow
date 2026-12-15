@@ -1,0 +1,132 @@
+{
+  "$comment": [
+    "Masking patterns (B-250, B-240; OD-21 P9, OD-36), read by src/mask/. Patterns are JavaScript regular expressions; `flags` are their flags.",
+    "versions: every masking version, oldest first; the last one is this file's. It enters every dataset's spec hash (so `discover --incremental` reads everything again), every page's source_hash and the page manifest (so cached pages render again), and meta.json (`masking`). `relaxes` is false when a version only adds masking, and true when it relaxes a rule, changes what a marker covers or shows content an earlier version hid: what an older version stored can then not be brought up to date by masking it again. Add one with every change to this file or to the code in src/mask/; test/masking.test.js pins the data and the code of each version.",
+    "fieldNames, values, text: the names of secrets and the credentials the analyzer's data rules know too (src/analyzer/api.ts takes them from here). text finds them inside longer text.",
+    "secretName: an identifier whose end names a secret (`u_api_key`, `current.u_token`, `X-API-Key`, `x_acme.api.key`, `u_pass`, `AccountKey`); the literal compared with it or assigned to it is masked in conditions and log lines. A name is secret when this pattern or fieldNames matches it: the pattern only adds names, since masking a little too much is safe and an analyzer block is not.",
+    "credentialCalls: calls whose argument (1-based) is a credential (`setBasicAuth(\"user\", \"password\")`). namedCalls: calls whose first argument names what the second one holds, masked when it names a secret (`setValue(\"u_password\", …)`); conditions, logs and code read any call so, the strings of a result these only. cookies: the value of a cookie header, put for `<cookies>` in a token's pattern and read after a quoted `\"Cookie\":` too. sameArgument: functions that give their argument back in another form, so in a secret's place it is the secret (`\"Basic \" + base64Encode(\"user:password\")`); the first argument of any other call there names a property. credentialKeys: names of headers, cookies and members that hold a credential and that secretName does not know, read only as a quoted name or a result's key, since a bare `authorization` says nothing.",
+    "connection: the keys of a connection string (`Server=…;Password=…`). The value of a secretKeys key is masked where a contextKeys key stands in the same string.",
+    "tokens: credentials recognised by their own shape, anywhere in text, results, logs, URLs and code. `keep`: the first group (the name before the value) stays. They are looked for after the URLs, the `name=value` pairs and the calls, so one that runs on (a cookie header, a signature of several parts) never takes a name away from a value; a pattern of several parts therefore reads over a marker. For the same reason the ones that take one value come before those. Never commit a real-looking token: tests build their samples at run time.",
+    "url.webhookHosts: hosts whose path after the first `keep` segments is a credential (those segments go through the segment rules, as any other: a token, a high-entropy segment, the segment after a secret-named one, a hook segment, a `%2F`). url.hookSegments: a path segment after which every further segment is masked (`/hooks/<token>`, `/api/webhooks/<id>/<token>`; behind a `%2F` inside a segment too). url.secretSegments: a path segment whose next segment is masked whatever it holds, a sys_id or a GUID too (`/key/<key>`, `/token/<token>`; a `%2F` in it too; behind a `%2F` inside a segment such a name masks the rest of that segment), as is the segment after one whose name is secret (secretName or fieldNames: `/client_secret/<value>`, `/x-api-key/<value>`); a `${…}` placeholder and url.actionSegments stay. url.actionSegments: words that follow a secret-named segment as an action, not as its value (`/token/refresh`, `/password/reset`); a secret spelled like one of them stays visible.",
+    "url.highEntropy: a path segment of at least minLength base62 / base64url / hex characters is masked when its words are short (mean length below maxMeanWordLength) or it holds at least minDigitRuns runs of digits with minDigits digits in all. 32-hex sys_ids, GUIDs and plain numbers are never masked by this rule; src/mask/text.ts says where a 32-hex segment is a sys_id."
+ ],
+  "versions": [
+    { "version": 1, "relaxes": false, "what": "OD-17: credentials and name=value pairs in conditions and log lines; a build with no version in its meta.json." },
+    { "version": 2, "relaxes": false, "what": "A cut of B-250 before its reviews, never released." },
+    { "version": 3, "relaxes": false, "what": "A cut of B-250 before its reviews, never released." },
+    { "version": 4, "relaxes": true, "what": "A cut of B-250, never released: a masked value of an encoded query ends at its term, so the terms after it show." },
+    { "version": 5, "relaxes": false, "what": "A cut of B-250 before its reviews, never released." },
+    { "version": 6, "relaxes": true, "what": "B-250: the URL rule and the tokenizer, which end a value earlier than version 1 did." },
+    { "version": 7, "relaxes": true, "what": "FIX-002: any operator, getters, literals joined to a value; the host behind a placeholder shows again." },
+    { "version": 8, "relaxes": false, "what": "FIX-118: text that names a secret and does not parse is read a second, stricter way." },
+    {
+      "version": 9,
+      "relaxes": true,
+      "what": "B-240: more credential formats, connection strings, the credential sinks of Glide, a 32-hex URL segment off the instance and every stored column are masked; the sys_id of a form's URL (`incident.do?sys_id=`) and the property's name in a query's `gs.getProperty('…')` show."
+    }
+  ],
+  "fieldNames": [
+    { "id": "secret-name", "pattern": "(^|_)(pass(word|wd|phrase)?|pwd|secret|token|(api|private|secret|access|client|signing|encryption)_?key)\\d*(_(value|hash|encrypted|clear|plain))?$", "flags": "", "verified": true }
+  ],
+  "values": [
+    { "id": "pem-key", "pattern": "-----BEGIN [A-Z0-9 ]*KEY-----", "flags": "", "verified": true },
+    { "id": "bearer", "pattern": "^Bearer\\s+\\S+", "flags": "i", "verified": true },
+    { "id": "basic", "pattern": "^Basic\\s+[A-Za-z0-9+/]+={0,2}$", "flags": "i", "verified": true },
+    { "id": "jwt", "pattern": "^eyJ[A-Za-z0-9_-]*\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*$", "flags": "", "verified": true }
+  ],
+  "text": [
+    { "id": "pem-block", "pattern": "-----BEGIN [A-Z0-9 ]*KEY-----[\\s\\S]*?(-----END [A-Z0-9 ]*KEY-----|$)", "flags": "", "verified": true },
+    { "id": "bearer", "pattern": "\\bBearer\\s+(?=[A-Za-z0-9._~+/=-]*[0-9])[A-Za-z0-9._~+/=-]{16,}", "flags": "", "verified": true },
+    { "id": "basic", "pattern": "\\bBasic\\s+(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{12,}={0,2}", "flags": "i", "verified": true },
+    { "id": "jwt", "pattern": "\\beyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*", "flags": "", "verified": true }
+  ],
+  "secretName": {
+    "pattern": "(?:pass(?:word|wd|phrase)|(?:^|[^A-Za-z0-9])pass|pwd|secret|token|(?:api|private|access|secret|client|signing|encryption|account)[_.-]?key|credentials?)\\d*(?:[_.-]?(?:value|hash|encrypted|clear|plain))?$",
+    "flags": "i"
+  },
+  "credentialCalls": [
+    { "name": "setBasicAuth", "argument": 2 },
+    { "name": "encrypt", "argument": 1 }
+  ],
+  "namedCalls": ["setRequestHeader", "setStringParameter", "setStringParameterNoEscape", "setValue", "setProperty"],
+  "cookies": "(?:[A-Za-z0-9_.-]{1,64};[ \\t]{0,4}){0,8}[A-Za-z0-9_.-]{1,64}=(?:[A-Z][a-z]{2,8}, [0-9]{1,2}[ -][A-Z][a-z]{2}[ -][0-9]{2,4} [0-9:]{8} GMT|\\\\{0,3}\"[^\"\\r\\n]{0,4096}\"|(?:\\[REDACTED:secret\\]|[^\\s\"'`\\\\;,}\\]]){0,4096})(?:;[ \\t]{0,4}[A-Za-z0-9_.-]{1,64}(?:=(?:[A-Z][a-z]{2,8}, [0-9]{1,2}[ -][A-Z][a-z]{2}[ -][0-9]{2,4} [0-9:]{8} GMT|\\\\{0,3}\"[^\"\\r\\n]{0,4096}\"|(?:\\[REDACTED:secret\\]|[^\\s\"'`\\\\;,}\\]]){0,4096})|(?=[ \\t]{0,4}(?:[;,}\\]\"'\\\\\\r\\n]|$)))|,[ \\t]{0,4}[A-Za-z0-9_.-]{1,64}=(?:[A-Z][a-z]{2,8}, [0-9]{1,2}[ -][A-Z][a-z]{2}[ -][0-9]{2,4} [0-9:]{8} GMT|\\\\{0,3}\"[^\"\\r\\n]{0,4096}\"|(?:\\[REDACTED:secret\\]|[^\\s\"'`\\\\;,}\\]]){0,4096})(?=[ \\t]{0,4};)|,(?![A-Za-z0-9_.-]{1,64}[ \\t]{0,4}[:=])(?:\\[REDACTED:secret\\]|[^\\s\"'`\\\\;,=}\\]]){1,4096})*",
+  "sameArgument": ["String", "btoa", "atob", "escape", "encodeURIComponent", "encodeURI", "base64Encode", "base64Decode", "urlEncode", "stringify"],
+  "credentialKeys": {
+    "pattern": "^(?:(?:proxy-)?authorization|(?:set-)?cookie|jsessionid|glide_user_session|glide_session_store|g_ck|sysparm_ck|x-usertoken|x-auth-key|x-functions-key|x-hub-signature(?:-256)?|ocp-apim-subscription-key|dd-application-key)$",
+    "flags": "i"
+  },
+  "connection": {
+    "secretKeys": ["password", "pwd", "accountkey", "sharedaccesskey", "sharedsecretvalue", "sharedaccesssignature", "accesskey", "secretkey", "clientsecret"],
+    "contextKeys": [
+      "server", "data source", "datasource", "host", "hostname", "addr", "address", "network address", "endpoint", "accountname", "accountendpoint",
+      "defaultendpointsprotocol", "blobendpoint", "sharedaccesskeyname", "database", "databasename", "dbname", "initial catalog", "user id", "userid", "uid",
+      "driver", "provider", "port"
+    ]
+  },
+  "tokens": [
+    { "id": "aws-access-key", "pattern": "\\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\\b", "flags": "" },
+    { "id": "stripe-key", "pattern": "\\b(?:sk|rk)_(?:live|test)_[0-9A-Za-z]{10,}", "flags": "" },
+    { "id": "openai-key", "pattern": "\\bsk-(?:proj-|svcacct-|admin-|ant-)?[0-9A-Za-z_-]{20,}", "flags": "" },
+    { "id": "slack-token", "pattern": "\\bx(?:ox[abposr]|app)-[0-9A-Za-z-]{10,}", "flags": "" },
+    { "id": "github-token", "pattern": "\\b(?:gh[pousr]_[0-9A-Za-z]{30,}|github_pat_[0-9A-Za-z_]{22,})", "flags": "" },
+    { "id": "gitlab-token", "pattern": "\\bglpat-[0-9A-Za-z_-]{20,}", "flags": "" },
+    { "id": "google-api-key", "pattern": "\\bAIza[0-9A-Za-z_-]{35}", "flags": "" },
+    { "id": "npm-token", "pattern": "\\bnpm_[0-9A-Za-z]{36}", "flags": "" },
+    { "id": "sendgrid-key", "pattern": "\\bSG\\.[0-9A-Za-z_-]{16,}\\.[0-9A-Za-z_-]{16,}", "flags": "" },
+    { "id": "mailgun-key", "pattern": "\\bkey-[0-9A-Za-z]{32}\\b", "flags": "" },
+    { "id": "twilio-key", "pattern": "\\bSK[0-9a-fA-F]{32}\\b", "flags": "" },
+    { "id": "telegram-bot-token", "pattern": "\\b(?:bot)?[0-9]{6,12}:[0-9A-Za-z_-]{30,}", "flags": "" },
+    { "id": "stripe-webhook-secret", "pattern": "\\bwhsec_[0-9A-Za-z+/=]{16,}", "flags": "" },
+    { "id": "google-oauth-token", "pattern": "\\bya29\\.[0-9A-Za-z_-]{20,}", "flags": "" },
+    { "id": "google-client-secret", "pattern": "\\bGOCSPX-[0-9A-Za-z_-]{20,}", "flags": "" },
+    { "id": "google-refresh-token", "pattern": "\\b1//0[0-9A-Za-z_-]{30,}", "flags": "" },
+    { "id": "azure-account-key", "pattern": "[A-Za-z0-9+/]{70,76}(?:\\+ASt|ACDb|\\+ABa)[A-Za-z0-9+/]{4,8}={0,2}", "flags": "" },
+    { "id": "azure-service-key", "pattern": "[A-Za-z0-9+/]{30,40}\\+A(?:Sb|Eh|Rm)[A-Za-z0-9+/]{4,6}=?", "flags": "" },
+    { "id": "azure-function-key", "pattern": "[A-Za-z0-9_-]{40,44}AzFu[A-Za-z0-9_-]{5,8}={0,2}", "flags": "" },
+    { "id": "azure-search-key", "pattern": "[A-Za-z0-9]{40,42}AzSe[A-D][A-Za-z0-9]{5}", "flags": "" },
+    { "id": "azure-registry-key", "pattern": "[A-Za-z0-9+/]{40,42}\\+ACR[A-D][A-Za-z0-9]{5}", "flags": "" },
+    { "id": "azure-client-secret", "pattern": "[A-Za-z0-9_~.-]{3}[0-9]Q~[A-Za-z0-9_~.-]{31,34}", "flags": "" },
+    { "id": "authorization-scheme", "pattern": "((?:\\bAuthorization(?:[\"'\\\\\\]]{0,4}\\s{0,4}[:=]\\s{0,4}(?:[\"'\\\\]|\\[(?!REDACTED:)){0,4}|\\\\{0,3}[\"']\\s{0,4},\\s{0,4}\\\\{0,3}[\"'])|\\[REDACTED:secret\\]:?\\s{1,4}(?=Ba|Be))(?:Basic|Bearer|Token|ApiKey|Key|SSWS|GenieKey|Splunk|Negotiate|NTLM|OAuth|Hawk|AWS)\\s{1,4})(?=[^\\s\"'`\\\\,;&$\\[(){}<>|^]{0,255}[0-9+/=])[^\\s\"'`\\\\,;$\\[(){}<>|^]{6,}", "flags": "i", "keep": true },
+    { "id": "credential-header", "pattern": "(\\b(?:X-(?:Api-Key|Auth-Token|Auth-Key|Access-Token|Amz-Security-Token|Goog-Api-Key|Vault-Token|Gitlab-Token|Functions-Key|Shopify-Access-Token|Figma-Token|Hub-Signature(?:-256)?)|Ocp-Apim-Subscription-Key|Api-Key|DD-API-KEY|DD-APPLICATION-KEY|Private-Token)(?:[\"'\\\\\\]]{0,4}\\s{0,4}[:=]\\s{0,4}(?:[\"'\\\\]|\\[(?!REDACTED:)){0,4}|\\\\{0,3}[\"']\\s{0,4},\\s{0,4}\\\\{0,3}[\"']))(?=[^\\s\"'`\\\\,;&$\\[(){}<>|^]{0,255}[0-9+/=])[^\\s\"'`\\\\,;&$\\[(){}<>|^]{8,}", "flags": "i", "keep": true },
+    { "id": "session-id", "pattern": "(\\b(?:JSESSIONID|PHPSESSID|ASP\\.NET_SessionId|connect\\.sid|glide_user_session|glide_session_store|glide_user|g_ck|sysparm_ck|X-UserToken)(?:[\"'\\\\\\]]{0,4}\\s{0,4}[:=]\\s{0,4}(?:[\"'\\\\]|\\[(?!REDACTED:)){0,4}|\\\\{0,3}[\"']\\s{0,4},\\s{0,4}\\\\{0,3}[\"']))(?=[^\\s\"'`\\\\,;&$\\[(){}<>|^]{0,255}[0-9+/=])[^\\s\"'`\\\\,;&$\\[(){}<>|^]{8,}", "flags": "i", "keep": true },
+    { "id": "sas-signature", "pattern": "(\\bsig=)[A-Za-z0-9%+/_-]{20,}={0,2}", "flags": "", "keep": true },
+    { "id": "presigned-url", "pattern": "((?:X-(?:Amz|Goog)-(?:Signature|Credential|Security-Token)|AWSAccessKeyId)=)[^\\s&\"'`#$\\[\\\\]+", "flags": "i", "keep": true },
+    { "id": "ifttt-key", "pattern": "(\\bifttt\\.com/(?:use/|trigger/[^\\s/\"']{1,128}/(?:json/)?with/key/))[A-Za-z0-9_-]{10,}", "flags": "i", "keep": true },
+    { "id": "oracle-jdbc", "pattern": "(\\bjdbc:oracle:(?:thin|oci):[^\\s/\"'@]{1,128}/)[^\\s\"'@\\[$]{1,256}(?=@)", "flags": "i", "keep": true },
+    { "id": "aws-sigv4", "pattern": "\\bAWS4-HMAC-SHA256\\s{1,4}Credential=[^\\s,;\"'\\\\|^&]+(?:,\\s{0,4}(?:SignedHeaders=[^\\s,\"'\\\\|^&]+|[A-Za-z]{1,32}=[^\\s,;\"'\\\\|^&]+))*", "flags": "" },
+    { "id": "azure-sas-token", "pattern": "\\bSharedAccessSignature[\\s=]{1,4}s[a-z]{1,2}=[^\\s\"'`\\\\;|^]+", "flags": "" },
+    { "id": "authorization-digest", "pattern": "(\\bAuthorization(?:[\"'\\\\\\]]{0,4}\\s{0,4}[:=]\\s{0,4}(?:[\"'\\\\]|\\[(?!REDACTED:)){0,4}|\\\\{0,3}[\"']\\s{0,4},\\s{0,4}\\\\{0,3}[\"'])Digest\\s{1,4})[a-z]{1,32}=(?:\\\\{0,3}\"[^\"\\r\\n]{0,4096}\"|[^\\s\"'`\\\\,;]{1,4096})(?:(?:,\\s{0,4}|[ \\t]{1,4})[a-z]{1,32}=(?:\\\\{0,3}\"[^\"\\r\\n]{0,4096}\"|[^\\s\"'`\\\\,;]{1,4096}))*", "flags": "i", "keep": true },
+    { "id": "authorization-value", "pattern": "(\\bAuthorization(?:[\"'\\\\\\]]{0,4}\\s{0,4}[:=]\\s{0,4}(?:[\"'\\\\]|\\[(?!REDACTED:)){0,4}|\\\\{0,3}[\"']\\s{0,4},\\s{0,4}\\\\{0,3}[\"'])(?:[A-Za-z][A-Za-z0-9_-]{0,31}[ \\t]{1,4})?)(?=[^\\s\"'`\\\\,;&$\\[(){}<>|^]{0,255}[0-9+/=])[^\\s\"'`\\\\,;&$\\[(){}<>|^]{16,}", "flags": "i", "keep": true },
+    { "id": "cookie-header", "pattern": "(\\b(?:Set-)?Cookie(?:[\"'\\\\\\]]{0,4}[ \\t]{0,4}:[ \\t]{0,4}(?:[\"'\\\\]|\\[(?!REDACTED:)){0,4}|=\\[(?!REDACTED:)|\\\\{0,3}[\"']\\s{0,4},\\s{0,4}\\\\{0,3}[\"']))<cookies>", "flags": "i", "keep": true }
+  ],
+  "url": {
+    "webhookHosts": [
+      { "id": "slack", "host": "hooks.slack.com", "keep": 1 },
+      { "id": "pagerduty-events", "host": "events.pagerduty.com", "keep": 1 },
+      { "id": "datadog-intake", "host": "http-intake.logs.datadoghq.com", "keep": 2 },
+      { "id": "datadog-intake-eu", "host": "http-intake.logs.datadoghq.eu", "keep": 2 }
+    ],
+    "hookSegments": ["hook", "hooks", "webhook", "webhooks", "webhookb2"],
+    "secretSegments": [
+      "key",
+      "keys",
+      "apikey",
+      "api-key",
+      "api_key",
+      "token",
+      "tokens",
+      "access_token",
+      "secret",
+      "secrets",
+      "password",
+      "passwd",
+      "pwd",
+      "sig",
+      "signature",
+      "credential",
+      "credentials"
+    ],
+    "actionSegments": ["refresh", "revoke", "introspect", "exchange", "validate", "verify", "rotate", "renew", "reset", "change", "generate", "create", "list"],
+    "highEntropy": { "minLength": 20, "maxMeanWordLength": 3, "minDigitRuns": 3, "minDigits": 4 }
+  }
+}

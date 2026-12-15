@@ -144,6 +144,30 @@ test("a result with {password, token} is redacted on stdout, kept out of history
   assert.ok(!text.includes("INC0001"), "history keeps no result values (B-252)");
 });
 
+test("text under the name of a credential header or a session is redacted; an object, a number and a like name are kept (B-240)", () => {
+  const input = {
+    headers: { Authorization: "plain words", "Set-Cookie": ["a", "b"], g_ck: "x", Accept: "text/html" },
+    cookie: { domain: "example.com" },
+    authorization: 3,
+    authorization_type: "basic",
+  };
+  const { value, redactions } = redactValue(input);
+  assert.deepEqual(value, { ...input, headers: { Authorization: REDACTED, "Set-Cookie": REDACTED, g_ck: REDACTED, Accept: "text/html" } });
+  assert.equal(redactions, 3);
+});
+
+test("a run keeps the sys_ids in its own instance's URLs and masks a 32-hex segment of another host's (B-240)", async () => {
+  const { env, script } = setup();
+  const id = "0123456789abcdef".repeat(2);
+  const own = `https://dev1.service-now.com/x_acme_app/${id}`;
+  const other = (last) => `https://api.example.com/v1/${last}`;
+  const post = scriptResult({ own, other: other(id) }, [`see ${own} and ${other(id)}`]);
+  const { exit, json } = await runCli(["run", script, "-i", "dev"], { env, fetchImpl: answers(post) });
+  assert.equal(exit, 0);
+  assert.deepEqual(json.result, { own, other: other(REDACTED) });
+  assert.deepEqual(json.logs, [`see ${own} and ${other(REDACTED)}`]);
+});
+
 test("--out and the truncated spill hold the redacted document", async () => {
   const { env, script, dir } = setup();
   const out = path.join(dir, "full.json");

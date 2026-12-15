@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import ts from "typescript";
+import { importsOf } from "./support/imports.mjs";
 import { tempDir } from "./support/tmp.mjs";
 import {
   GateError,
@@ -752,23 +752,6 @@ const NO_REVIEW_PATH = {
   "src/version.ts": "the package's version",
 };
 
-/** The files of the repository that a module's `text` imports or re-exports from, by path; types alone do not count. */
-function importsOf(file, text) {
-  const found = new Set();
-  const visit = (node) => {
-    const declares = ts.isImportDeclaration(node) || ts.isExportDeclaration(node);
-    const typesOnly = ts.isImportDeclaration(node) ? node.importClause?.isTypeOnly : ts.isExportDeclaration(node) && node.isTypeOnly;
-    const calls = ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword;
-    const from = declares ? node.moduleSpecifier : calls ? node.arguments[0] : undefined;
-    if (from && !typesOnly && ts.isStringLiteralLike(from) && from.text.startsWith(".")) {
-      found.add(path.posix.join(path.posix.dirname(file), from.text).replace(/\.js$/, ".ts"));
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(ts.createSourceFile(file, text, ts.ScriptTarget.Latest));
-  return [...found];
-}
-
 const SOURCES = readdirSync(path.join(REPO_ROOT, "src"), { recursive: true })
   .map((name) => `src/${name.split(path.sep).join("/")}`)
   .filter((file) => file.endsWith(".ts"))
@@ -801,16 +784,16 @@ test("FIX-137: every file that a security module of src/ imports, and every modu
 
 test("FIX-137: without their lines, a part of the masking, the history's keys, a data file and a module that masks are each found", () => {
   const without = parseReviewPaths(
-    PATHS.replace("src/mask*.ts ", "src/mask.ts ")
+    PATHS.replace("src/mask/** ", "src/mask/text.ts ")
       .split("\n")
-      .filter((line) => !/^src\/(keys\.ts|masking\.json|knowledge\/\{grep,view,domains\}\.ts) /.test(line))
+      .filter((line) => !/^src\/(keys\.ts|knowledge\/\{grep,view,domains\}\.ts) /.test(line))
       .join("\n"),
   );
   const missing = unlisted(without);
-  assert.ok(missing["src/mask-broken.ts"].includes("imported by src/mask.ts"));
+  assert.ok(missing["src/mask/broken.ts"].includes("imported by src/mask/text.ts"));
   assert.ok(missing["src/keys.ts"].includes("imported by src/history.ts"));
-  assert.ok(missing["src/masking.json"].includes("imported by src/mask.ts"));
-  assert.deepEqual(missing["src/knowledge/grep.ts"], ["imports src/mask.ts"]);
+  assert.ok(missing["src/mask/masking.json"].includes("imported by src/mask/text.ts"));
+  assert.deepEqual(missing["src/knowledge/grep.ts"], ["imports src/mask/index.ts"]);
 });
 
 test("FIX-137: importsOf reads the forms of import an ES module has, and no import of types alone", () => {

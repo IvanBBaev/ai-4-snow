@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
-import { MARKER, maskUrl } from "../build/mask.js";
+import { MARKER, maskUrl } from "../build/mask/index.js";
 import { estimateTokens, PART_TEXT_MAX, readManifest, TOKEN_BUDGETS } from "../build/knowledge/pages/core.js";
 import { objectPageId, objectStems, parseObjectPageId } from "../build/knowledge/pages/objects.js";
 import { currentBuild, writeKnowledge } from "../build/knowledge/store.js";

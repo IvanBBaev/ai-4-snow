@@ -16,7 +16,7 @@ import { acquireLock, LOCK_GRACE_MS } from "../build/lock.js";
 import { indexNotice, sqliteStatus } from "../build/knowledge/index-db.js";
 import { LIVE_FILE, STALE_FILE } from "../build/knowledge/identity.js";
 import { CHECKPOINT_FILE, Staging, STAGING_DIR } from "../build/knowledge/staging.js";
-import { MASK_VERSION } from "../build/mask.js";
+import { MASK_VERSION } from "../build/mask/index.js";
 import {
   BUILDS_DIR,
   CURRENT_FILE,

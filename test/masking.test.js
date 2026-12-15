@@ -1,4 +1,4 @@
-// Masking (src/mask.ts, B-250; OD-21 P9, the first part of masking v2): the URL rule, the
+// Masking (src/mask/, B-250; OD-21 P9, the first part of masking v2; its second part is in mask-formats.test.js): the URL rule, the
 // comparison tokenizer, encoded-query terms and run logs over a planted-secret corpus with
 // negatives (sys_ids, GUIDs, hashes, encoded queries, ${…}), properties of the tokenizer, the
 // masking version, and the corpus through discover into every place the knowledge keeps or shows
@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isSecretFieldName, secretTextPatterns, secretValueKind } from "../build/analyzer/api.js";
-import { MARKER, MASK_VERSION, maskColumn, maskText, maskUrl } from "../build/mask.js";
+import { MARKER, MASK_VERSION, maskColumn, maskText, maskUrl } from "../build/mask/index.js";
 import { redactLogs, redactValue } from "../build/redact.js";
 import { maskLine as maskJournalLine } from "../build/history.js";
 import { sanitiseReason } from "../build/protocol.js";
@@ -22,6 +22,7 @@ import { sqliteStatus } from "../build/knowledge/index-db.js";
 import { pagesDir, parsePage, readManifest } from "../build/knowledge/pages/core.js";
 import { currentBuild, knowledgeDir, RAW_DIR, readTsv, STORED_RULES, writeKnowledge } from "../build/knowledge/store.js";
 import { unescapeTsv } from "../build/knowledge/staging.js";
+import { tokenizer } from "../vendor/acorn/acorn.mjs";
 import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
 import { keysetPage, pageRequest, plausible } from "./support/knowledge.mjs";
@@ -1278,7 +1279,11 @@ function releasedKnowledge(kb) {
   const datasets = Object.fromEntries(
     Object.entries(kb.datasets).map(([file, rows]) => {
       const spec = DATASETS.find((d) => d.file === file);
-      const rules = Object.entries(spec?.redact ?? {}).map(([field, rule]) => [spec.fields.indexOf(field), rule]);
+      const masked = Object.entries(spec?.kinds ?? {}).filter(
+        // It stored an override's default as it is.
+        ([field, kind]) => ["text", "query", "url", "trigger"].includes(kind) && field !== "default_value",
+      );
+      const rules = masked.map(([field, rule]) => [spec.fields.indexOf(field), rule]);
       return [file, rows.map((row) => row.map((cell, i) => rules.reduce((value, [index, rule]) => (index === i ? stored(rule, value) : value), cell)))];
     }),
   );
@@ -1567,25 +1572,44 @@ test("a megabyte of nested calls, of values that are code or of unclosed placeho
 // --- the masking version -----------------------------------------------------------------------
 
 /**
- * The data of each masking version: a change to it must bump `version` in src/masking.json (and pin
- * the new hash here). Since version 4 the hash covers fieldNames too, which names secrets for the masking.
- * Version 7 (FIX-002) adds url.actionSegments; its rules mask every operator of a term, literals
- * compared first, `${…}` schemes and the segment after a secret-named one whatever its length.
- * Version 8 (FIX-118) keeps the data and reads broken text the stricter way (src/mask-broken.ts).
+ * The data and the code of the masking, per version: a change to either needs a new entry in `versions`
+ * of src/mask/masking.json, with what it does and whether it relaxes, and its hashes here (B-250, B-240).
+ * `data` holds the versions too, so neither what an entry says nor its `relaxes` changes unseen.
+ * `engine` is the tokens of build/mask/*.js, so a comment or a line break changes nothing. A change that
+ * has not landed yet stays in its version. The hashes of versions 6 to 8 were of other files.
  */
 const PINNED = {
-  6: "7a2076614c8301fd127f8afcb0f2397b36699a4e162680c25bd300666319b558",
-  7: "f0bb29ce09f1ad52575b4b9d37012651ef50461f90d93849cbebc0b394fc0685",
-  8: "f0bb29ce09f1ad52575b4b9d37012651ef50461f90d93849cbebc0b394fc0685",
+  9: {
+    data: "06bfa55f6b0f125f9e2315580aedaf0671e711050b0657639cb67d0e525143d1",
+    engine: "9ce28c2ab928d75ebee37f57e1d466762304c7c3a3c329db00863ffb0abeea89",
+  },
 };
 
-test("the masking data is pinned per masking version", () => {
-  const read = (...parts) => JSON.parse(readFileSync(new URL(path.posix.join("../build", ...parts), import.meta.url), "utf8"));
-  const { $comment: _comment, version, ...masking } = read("masking.json");
-  const { values, text, fieldNames } = read("analyzer", "data", "secret-patterns.json");
-  assert.equal(version, MASK_VERSION);
-  const hash = createHash("sha256").update(JSON.stringify({ masking, values, text, fieldNames })).digest("hex");
-  assert.equal(hash, PINNED[version], "masking data changed: bump version in src/masking.json, then pin the new hash here");
+/** The tokens of a module, without comments and white space. */
+const tokensOf = (code) => [...tokenizer(code, { ecmaVersion: "latest", sourceType: "module" })].map(({ start, end }) => code.slice(start, end)).join(" ");
+
+test("the data and the code of the masking are pinned per masking version (B-240 AC3)", () => {
+  const dir = new URL("../build/mask/", import.meta.url);
+  const { $comment: _comment, ...data } = JSON.parse(readFileSync(new URL("masking.json", dir), "utf8"));
+  const { versions } = data;
+  assert.deepEqual(
+    versions.map((entry) => entry.version),
+    Array.from({ length: MASK_VERSION }, (_, i) => i + 1),
+    "every version is recorded, in order, and the last one is MASK_VERSION",
+  );
+  for (const entry of versions) {
+    assert.equal(typeof entry.relaxes, "boolean", `version ${entry.version} says whether it relaxes`);
+    assert.ok(entry.what.length > 20, `version ${entry.version} says what it does`);
+  }
+  assert.equal(versions[3].relaxes, true, "version 4 showed content an earlier one hid (OD-36)");
+  const modules = readdirSync(dir, { recursive: true })
+    .map((name) => String(name).replaceAll("\\", "/"))
+    .filter((name) => name.endsWith(".js"));
+  assert.deepEqual(modules.sort(), ["broken.js", "code.js", "connection.js", "index.js", "marker.js", "names.js", "query-operators.js", "text.js"]);
+  const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+  const engine = sha256(modules.map((name) => `${name}\n${tokensOf(readFileSync(new URL(name, dir), "utf8"))}`).join("\n"));
+  const message = "the masking changed: add a version to src/mask/masking.json, then pin its hashes here";
+  assert.deepEqual({ data: sha256(JSON.stringify(data)), engine }, PINNED[MASK_VERSION], message);
 });
 
 // --- the corpus through discover: storage, raw/, index.db, pages, kb views and kb grep ------------------
@@ -1765,7 +1789,10 @@ const PLANTED = plausible({
       ["u_incident_view", "inc_number", "Number", "string", "", "40", "0", "0", "1", "0", "global"],
       ...FIX_ROWS.fields,
     ],
-    overrides: [["incident", "u_vendor", "task", "0", "", "0", "0", "0", "0", "1", `u_password=${secret(token(15))}^sys_id=${GUID}`], ...FIX_ROWS.overrides],
+    overrides: [
+      ["incident", "u_vendor", "task", "1", `u_password=${secret(token(15))}`, "0", "0", "0", "0", "1", `u_password=${secret(token(15))}^sys_id=${GUID}`],
+      ...FIX_ROWS.overrides,
+    ],
     business_rules: [
       [
         BR,
@@ -1889,7 +1916,8 @@ test("planted secrets never reach a stored file (TSV, raw/, index.db, pages) or 
   // The comparison's literal is masked; the ternary's branches after it stay.
   assert.ok(grep.includes(`javascript:current.u_api_key == "${M}" ? "active=true" : "active=false"`), grep);
   assert.match(chat, new RegExp(`endpoint https://hooks\\.slack\\.com/services/${escape(M)} · `));
-  assert.ok(vendor.includes(`endpoint https://${M}@api.vendor.example.com:8443/v2/orders/${SYS_ID}?api_key=${M}&page=${M} · `), vendor);
+  // B-240: a 32-hex segment off the instance is a key as far as anyone can tell.
+  assert.ok(vendor.includes(`endpoint https://${M}@api.vendor.example.com:8443/v2/orders/${M}?api_key=${M}&page=${M} · `), vendor);
   assert.ok(vendor.includes("${base_url}/v1/items/${sys_id}?page=${page}"), "placeholders stay");
   assert.ok(flow.includes(`condition: u_token=${M}^ORsys_id=${GUID}`), flow);
   for (const page of [card, all, fieldView]) assert.ok(page.includes(`u_password=${M}^sys_id=${GUID}`), page);
@@ -1924,27 +1952,28 @@ test("planted secrets never reach a stored file (TSV, raw/, index.db, pages) or 
 
   // What is stored is masked already: masking it again changes nothing, so kb shows what the files hold.
   const checked = new Set();
+  const freeText = new Set(["text", "query", "url", "trigger"]);
   for (const [file, columns] of Object.entries(STORED_RULES)) {
     for (const row of readTsv("dev", file, dataDir(env))) {
       for (const [column, rule] of Object.entries(columns)) {
         if (!row[column]) continue;
         assert.equal(maskColumn(rule, row[column]), row[column], `${file}.tsv ${column}: ${row[column]}`);
-        checked.add(`${file}.tsv`);
+        if (freeText.has(rule)) checked.add(`${file}.tsv`);
       }
     }
   }
   // raw/ keeps the rows as the page scripts read them, in their dataset's field order and without a header.
-  for (const spec of DATASETS.filter((d) => d.redact)) {
+  for (const spec of DATASETS) {
     const file = path.join(build.dir, RAW_DIR, `${spec.file}.tsv`);
     if (!existsSync(file)) continue;
     for (const line of readFileSync(file, "utf8").split("\n").filter(Boolean)) {
       const cells = line.split("\t").map(unescapeTsv);
-      for (const [column, rule] of Object.entries(spec.redact)) {
+      for (const [column, rule] of Object.entries(spec.kinds)) {
         const cell = cells[spec.fields.indexOf(column)];
         if (!cell) continue;
         const [stored, again] = rule === "trigger" ? [JSON.parse(cell).condition, "query"] : [cell, rule];
         assert.equal(maskColumn(again, stored), stored, `raw/${spec.file}.tsv ${column}: ${stored}`);
-        checked.add(`raw/${spec.file}.tsv`);
+        if (freeText.has(rule)) checked.add(`raw/${spec.file}.tsv`);
       }
     }
   }

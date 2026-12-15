@@ -10,7 +10,7 @@ import path from "node:path";
 import { DATASETS, datasetsFor, DOMAIN_SCOPED, DOMAINS_DATASET, extract, SESSION_ONLY } from "../build/knowledge/extract.js";
 import { groupVariants } from "../build/knowledge/domains.js";
 import { planIncremental, specHash } from "../build/knowledge/incremental.js";
-import { MASK_VERSION } from "../build/mask.js";
+import { MASK_VERSION } from "../build/mask/index.js";
 import { currentBuild, RAW_DIR, readTsv, writeKnowledge } from "../build/knowledge/store.js";
 import { loadKnowledge, tableView } from "../build/knowledge/view.js";
 import { tableCard } from "../build/knowledge/pages/table.js";

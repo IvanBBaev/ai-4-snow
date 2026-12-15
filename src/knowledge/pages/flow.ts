@@ -7,7 +7,7 @@
 import type { Row } from "../store.js";
 import { byCodePoint } from "../view.js";
 import { renderPage, sanitize, type PageContext, type RenderedPage } from "./core.js";
-import { maskText } from "../../mask.js";
+import { maskText } from "../../mask/index.js";
 import { dateOf, ident, yesNo } from "./objects.js";
 
 export const FLOW_TEMPLATE = "flow@2";
@@ -33,12 +33,12 @@ const TRIGGER_TEXT: Readonly<Record<string, string>> = {
 
 const KIND: Readonly<Record<string, string>> = { flow: "Flow", subflow: "Subflow", action: "Action" };
 
-function triggerLine(t: Row, max: number): string {
+function triggerLine(t: Row, max: number, host: string): string {
   const type = t.trigger_type ?? "";
   let line = `- ${TRIGGER_TEXT[type] ?? (type ? `trigger ${sanitize(type, 60)}` : "trigger of unknown type")}`;
   if (t.table) line += ` on ${ident(t.table)}`;
   // Masked again whatever the stored value holds: a build from before OD-17 stored it unmasked, one from before B-250 less masked.
-  const condition = maskText(t.condition ?? "", "query");
+  const condition = maskText(t.condition ?? "", "query", { host });
   if (condition) line += `, condition: ${sanitize(condition, max)}`;
   if ([...condition].length > max) line += ` (whole: \`ai-4-snow kb grep "${sanitize(t.sys_id ?? "", 32)}" --in flow_triggers\`)`;
   return line;
@@ -57,7 +57,7 @@ export function renderFlowPage(context: PageContext, model: FlowModel): Rendered
   ];
   if (!triggers.length) lines.push("None in the knowledge: subflows and actions run when something calls them.");
   const listed = triggers.slice(0, MAX_TRIGGERS);
-  lines.push(...listed.map((t) => triggerLine(t, Math.floor(CONDITIONS_TEXT / listed.length))));
+  lines.push(...listed.map((t) => triggerLine(t, Math.floor(CONDITIONS_TEXT / listed.length), context.host)));
   if (triggers.length > MAX_TRIGGERS) lines.push(`+${triggers.length - MAX_TRIGGERS} more triggers`);
   const tables = [...new Set(triggers.map((t) => t.table ?? "").filter((t) => /^[a-z0-9_]+$/.test(t)))].sort(byCodePoint);
   if (tables.length) lines.push(`Table cards: ${tables.map((t) => `\`kb table ${t}\``).join(" · ")}`);

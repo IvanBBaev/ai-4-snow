@@ -7,7 +7,7 @@
 
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { maskColumn, type MaskRule } from "../mask.js";
+import { maskColumn, type MaskContext, type MaskRule } from "../mask/index.js";
 import { escapeTsv, STORED_RULES, unescapeTsv, type Snapshot } from "./store.js";
 
 export const DEFAULT_MAX_HITS = 50;
@@ -20,6 +20,8 @@ export interface GrepOptions {
   max?: number;
   /** The profile name the pointer of a cut hit names. */
   instance?: string;
+  /** The instance's host, whose URLs keep their sys_ids (src/mask/text.ts). */
+  host?: string;
 }
 
 export interface GrepResult {
@@ -37,14 +39,16 @@ export function datasets(build: Snapshot): string[] {
     .sort();
 }
 
-/** One stored line with its masked columns masked again. */
-function maskLine(line: string, rules: ReadonlyArray<readonly [number, MaskRule]>): string {
-  const cells = line.split("\t");
-  for (const [at, rule] of rules) {
-    const value = unescapeTsv(cells[at] ?? "");
-    if (value) cells[at] = escapeTsv(maskColumn(rule, value));
-  }
-  return cells.join("\t");
+/** One stored line with every column masked again by its kind; `rules` in the columns' order. */
+function maskLine(line: string, rules: readonly MaskRule[], context: MaskContext): string {
+  return line
+    .split("\t")
+    .map((cell, at) => {
+      const value = unescapeTsv(cell);
+      const masked = maskColumn(rules[at] ?? "text", value, context);
+      return masked === value ? cell : escapeTsv(masked);
+    })
+    .join("\t");
 }
 
 export function grepKnowledge(build: Snapshot, key: string, pattern: RegExp, options: GrepOptions = {}): GrepResult {
@@ -53,20 +57,19 @@ export function grepKnowledge(build: Snapshot, key: string, pattern: RegExp, opt
   if (unknown.length) throw new RangeError(`unknown dataset ${unknown.join(", ")}; available: ${available.join(", ")}`);
   const searched = options.in?.length ? available.filter((name) => options.in?.includes(name)) : available;
   const max = options.max ?? DEFAULT_MAX_HITS;
+  const context: MaskContext = options.host === undefined ? {} : { host: options.host };
   const hits: string[] = [];
   let more = 0;
   for (const name of searched) {
     const lines = readFileSync(path.join(build.dir, `${name}.tsv`), "utf8").split("\n");
     const header = (lines[0] ?? "").split("\t");
-    const rules = Object.entries(STORED_RULES[name] ?? {})
-      .map(([column, rule]) => [header.indexOf(column), rule] as const)
-      .filter(([at]) => at >= 0);
+    const rules = header.map((column) => STORED_RULES[name]?.[column] ?? "text");
     const id = header.indexOf("sys_id");
     // Line 1 is the header; numbers are file line numbers.
     for (let index = 1; index < lines.length; index++) {
       const stored = lines[index] ?? "";
       if (!stored) continue;
-      const line = rules.length ? maskLine(stored, rules) : stored;
+      const line = maskLine(stored, rules, context);
       if (!pattern.test(line)) continue;
       if (hits.length >= max) {
         more++;

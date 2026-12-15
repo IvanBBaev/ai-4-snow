@@ -5,6 +5,7 @@ import path from "node:path";
 import { ES_PROBE_SCRIPT } from "../../build/analyzer/target.js";
 import { CAPABILITIES_FILE, readCapabilities, recordCapabilities, voidCapability } from "../../build/knowledge/capabilities.js";
 import { recordLive } from "../../build/knowledge/identity.js";
+import { readHistory } from "../../build/history.js";
 import { knowledgeDir, writeKnowledge } from "../../build/knowledge/store.js";
 import { createRuntime, scriptsPageAnswer } from "../../eval/fake-glide/index.mjs";
 import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
@@ -14,6 +15,7 @@ import { tempDir } from "../support/tmp.mjs";
 
 function setup() {
   const env = testEnv();
+  writeInstance(env, "lab", { dataClass: "internal" });
   writeInstance(env, "dev");
   writeInstance(env, "prod", { protected: true });
   const script = path.join(tempDir("ai4snow-scope-"), "q.js");
@@ -22,15 +24,25 @@ function setup() {
 }
 
 for (const scope of ["0123456789abcdef0123456789abcdef", "x_acme_app", "GLOBAL"]) {
-  for (const instance of ["dev", "prod"]) {
-    test(`run --scope ${scope} on ${instance}: refused with exit 64 and zero requests`, async () => {
+  for (const instance of ["lab", "dev", "prod"]) {
+    test(`run --scope ${scope} on ${instance}: refused with zero requests, by the class or the protection first (B-271)`, async () => {
       const { env, script } = setup();
       const fake = fakeFetch({});
       const out = await runCli(["run", script, "-i", instance, "--scope", scope], { env, fetchImpl: fake.fetchImpl });
-      assert.equal(out.exit, 64);
-      assert.equal(out.json.failure, "usage");
-      assert.equal(out.json.message, "scoped runs are not supported yet (gs.print is not allowed in scoped apps); run in global");
       assert.deepEqual(fake.calls, []);
+      if (instance === "lab") {
+        assert.deepEqual([out.exit, out.json.failure], [64, "usage"]);
+        assert.equal(out.json.message, "scoped runs are not supported yet (gs.print is not allowed in scoped apps); run in global");
+        return;
+      }
+      const [failure, message] = {
+        dev: ["class", "scoped runs (run --scope) is off because the class is confidential; a person changes it with ai-4-snow class -i dev --lower"],
+        prod: ["protected", "scoped runs (run --scope) is off because the instance is protected; no flag unlocks it"],
+      }[instance];
+      assert.deepEqual([out.exit, out.json.failure, out.json.message], [3, failure, message]);
+      assert.deepEqual([out.json.ran, out.json.needsUserConfirmation, out.json.instance], ["no", false, instance]);
+      const [{ blocked }] = readHistory(instance, dataDir(env));
+      assert.deepEqual([blocked.failure, blocked.message, blocked.flags.scope], [failure, message, scope]);
     });
   }
 }

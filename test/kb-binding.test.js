@@ -74,7 +74,7 @@ test("Markdown starts with the instance tag; JSON carries the kb object; a defau
   const table = await runCli(["kb", "table", "u_fruit", "-i", "dev"], { env });
   assert.match(
     table.stdout.split("\n")[0],
-    /^\[ai4snow\] instance=acme1 host=acme1\.service-now\.com build=\d{8}T\d{6}Z-[0-9a-f]{6} release=xanadu-patch1 stale=no profile=dev domains=session$/,
+    /^\[ai4snow\] instance=acme1 host=acme1\.service-now\.com build=\d{8}T\d{6}Z-[0-9a-f]{6} release=xanadu-patch1 stale=no profile=dev domains=session class=confidential role=undeclared$/,
   );
   const status = await runCli(["kb", "status", "-i", "dev"], { env });
   assert.deepEqual(Object.keys(status.json).slice(0, 4), ["v", "command", "ok", "kb"]);
@@ -86,7 +86,7 @@ test("Markdown starts with the instance tag; JSON carries the kb object; a defau
   assert.equal(viaEnv.json.kb.instanceSource, "env");
   await runCli(["use", "dev"], { env });
   const viaDefault = await runCli(["kb", "search", "fruit"], { env });
-  assert.match(viaDefault.stdout.split("\n")[0], / source=default domains=session$/);
+  assert.match(viaDefault.stdout.split("\n")[0], / source=default domains=session class=confidential role=undeclared$/);
   const statusDefault = await runCli(["kb", "status"], { env });
   assert.equal(statusDefault.json.kb.instanceSource, "default");
   assert.match(statusDefault.json.warnings[0], /default instance/);

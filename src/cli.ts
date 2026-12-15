@@ -25,7 +25,19 @@ import {
 import { agentCommand, AGENT_TARGETS } from "./agent-install.js";
 import { recipeCommand, RECIPE_AGENTS } from "./agent-recipe.js";
 import { fileErrorCode, runDoctor, type DoctorProbeStop } from "./doctor.js";
-import { addCommand } from "./flags/add.js";
+import {
+  ADD_USAGE,
+  addCommand,
+  CLASS_USAGE,
+  classCommand,
+  classFields,
+  classOf,
+  confirmDeclared,
+  observeRun,
+  policyRefusal,
+  syncClasses,
+  type ClassSteps,
+} from "./flags/add.js";
 import { domainChoice, profileNamesDomains, type DomainChoice } from "./flags/all-domains.js";
 import {
   APPROVE_HELP,
@@ -165,6 +177,7 @@ import type { Edit, Finding } from "./analyzer/types.js";
 import { openSchema, type Schema } from "./knowledge/schema.js";
 import { maskLine, maskRuleText, redactRun, secretSpans, secretWordsAt, secretsAllowed, type SecretSpans } from "./redact.js";
 import { MASK_VERSION } from "./mask/index.js";
+import type { DataClass, EnvironmentRole } from "./policy.js";
 import type { PolicyFlags } from "./analyzer/policy/prerun.js";
 import { attemptKey, recordBlockedAttempt, resetAttempts, type Attempt } from "./analyzer/attempts.js";
 import { followUpScript, isSysId, resolveHandles, type Handles } from "./rollback-handles.js";
@@ -286,6 +299,10 @@ const OPTIONS = {
   resume: { type: "boolean" },
   incremental: { type: "boolean" },
   "all-domains": { type: "boolean" },
+  "data-class": { type: "string" },
+  env: { type: "string" },
+  writes: { type: "string" },
+  lower: { type: "boolean" },
   host: { type: "string" },
   user: { type: "string" },
   protected: { type: "boolean" },
@@ -380,6 +397,10 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   unprotected: ["--unprotected", "Do not mark the instance protected (new profiles are protected)"],
   protected: ["--protected", "Mark the instance protected (the default)"],
   "custom-domain": ["--custom-domain", "Allow a host outside *.service-now.com"],
+  "data-class": ["--data-class <class>", "What data the instance holds: synthetic, internal or confidential (asked for at a terminal)"],
+  env: ["--env <role>", "The environment: dev, test, uat, staging or clone"],
+  writes: ["--writes story-only", "Keep run --write off the instance (not available yet)"],
+  lower: ["--lower", "Lower the data class, or confirm the class and role again: a person at a terminal, who types the profile's name"],
   pretty: ["--pretty", "Indent the JSON (default: one compact line)"],
   verbose: ["--verbose", "Add host, scope, historyId and historyFile, and the dry run's wrapped"],
   ascii: ["--ascii", "Escape non-ASCII in the JSON as \\uXXXX (Windows PowerShell 5.1)"],
@@ -400,6 +421,8 @@ interface Context {
   home: string;
   /** A progress line on stderr: a TTY only, never with --quiet. */
   progress: (line: string) => void;
+  /** What bringing the data classes up to date did before the command (B-271): on stderr already, and in the `warnings` of a run, a probe and a discover. */
+  classWarnings: readonly string[];
   /** The frame a run reads in: set by the run guard (runFrame, B-948's); absent outside a frame. */
   frame?: Frame;
 }
@@ -437,9 +460,12 @@ Usage (options follow the command; "ai-4-snow help <command>" lists them):
   ai-4-snow probe [-i name]          Sign in and open Scripts - Background; runs nothing
                                      (--capabilities: one compile test of the global ES level)
   ai-4-snow instances                List configured instances
-  ai-4-snow add <name> --host <host> --user <user> [--unprotected] [--custom-domain]
+  ai-4-snow add <name> --host <host> --user <user> [--data-class <class>] [--env <role>]
+                [--unprotected] [--custom-domain]
                                      Create an instance file (fill in SN_PASSWORD yourself);
+                                     asks at a terminal what data the instance holds;
                                      --custom-domain allows a host outside *.service-now.com
+  ai-4-snow class -i <name> --lower  Lower the data class, or confirm it again (a person)
   ai-4-snow use <name>               Make <name> the default instance
   ai-4-snow migrate                  Move files of the old single-folder layout
   ai-4-snow doctor [-i name] [--online]
@@ -819,6 +845,12 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile, attributio
   // B-025: a discover binds the instance key's stores to the instance it read; a full one rebinds them.
   const bound: { warnings?: string[] } = {};
   afterRun(ctx, bound, "identity record not written", () => checkStoreIdentity(ctx, profile, meta.info.instanceId, bound, result.refresh.mode === "full"));
+  // B-271: rebinding the stores confirms no class: another identity than the confirmed one raises it, as after a run.
+  afterRun(ctx, bound, "class record not written", () => {
+    const { instanceName, instanceId } = meta.info;
+    const raised = observeRun(profile.name, meta.host, { instanceName, instanceId }, ctx.deps.env, { dataDir: ctx.home, now: ctx.deps.now });
+    if (raised.length) bound.warnings = [...(bound.warnings ?? []), ...raised];
+  });
   return {
     ok: true,
     dir: result.dir,
@@ -852,23 +884,53 @@ function metaFields(meta: KnowledgeMeta): { buildId?: string; release?: string; 
  */
 function discoverDomains(ctx: Context, profile: InstanceProfile): DomainChoice {
   try {
-    return domainChoice(ctx.values, profile);
+    return domainChoice(ctx.values, profile.name, classStateOf(ctx, profile).policy);
   } catch (error) {
-    if (error instanceof CliError && error.exit === EXIT.notSent) {
-      historyWrite(ctx, profile, () => ({
-        v: HISTORY_VERSION,
-        kind: "blocked",
-        id: newRunId(),
-        at: new Date(ctx.deps.now()).toISOString(),
-        command: "discover",
-        instance: profile.name,
-        decision: "blocked",
-        failure: error.failure,
-        message: error.message,
-        flags: { allowProtected: Boolean(ctx.values["allow-protected"]), allDomains: true },
-      }));
-    }
+    if (error instanceof CliError && error.exit === EXIT.notSent) journalPolicyRefusal(ctx, profile, "discover", error, { allDomains: true });
     throw error;
+  }
+}
+
+/** The `blocked` line of a command the data policy refused, as a protected refusal has one. */
+function journalPolicyRefusal(ctx: Context, profile: InstanceProfile, command: HistoryCommand, error: CliError, flags: Record<string, unknown>): void {
+  historyWrite(ctx, profile, () => ({
+    v: HISTORY_VERSION,
+    kind: "blocked",
+    id: newRunId(),
+    at: new Date(ctx.deps.now()).toISOString(),
+    command,
+    instance: profile.name,
+    decision: "blocked",
+    failure: error.failure,
+    message: error.message,
+    flags: { allowProtected: Boolean(ctx.values["allow-protected"]), ...flags },
+  }));
+}
+
+/** `run --scope <app>`: the policy's refusal where the class or the protection turns scoped runs off (B-271), else not built yet (B-220). */
+function refuseScoped(ctx: Context, profile: InstanceProfile): never {
+  const cell = classStateOf(ctx, profile).policy.scopedRuns;
+  if (cell.on) throw new UsageError("scoped runs are not supported yet (gs.print is not allowed in scoped apps); run in global");
+  const error = policyRefusal(
+    cell.refusal,
+    profile.name,
+    "run the script in the global scope, or tell the user why it needs the application's: no flag unlocks it here",
+  );
+  if (!ctx.values["no-history"] && !ctx.values["dry-run"]) {
+    // Any text can stand there: the line keeps an application's scope name or sys_id, nothing else.
+    const scope = ctx.values.scope ?? "";
+    journalPolicyRefusal(ctx, profile, "run", error, { scope: /^[a-z0-9_]{1,40}$/i.test(scope) ? scope : null });
+  }
+  throw error;
+}
+
+/** B-271: the class and role fields of `kb`'s tag line; fail closed for a name whose profile cannot be read. */
+function kbClass(ctx: Context, name: string): { dataClass: DataClass; role: EnvironmentRole; warnings: string[] } {
+  try {
+    const state = classStateOf(ctx, { name });
+    return { ...classFields(state), warnings: state.warnings };
+  } catch {
+    return { dataClass: "confidential", role: "undeclared", warnings: [] };
   }
 }
 
@@ -877,7 +939,10 @@ function discoverDomains(ctx: Context, profile: InstanceProfile): DomainChoice {
  * still allows them (a class raised by hand after the build shows sys_ids).
  */
 function domainNamesOf(ctx: Context, name: string, build: Snapshot | undefined): Map<string, string> {
-  return domainNames(build ? readTsv(name, "domains", ctx.home, build) : [], domainNamesKept(name, ctx.home, build) && profileNamesDomains(name, ctx.deps.env));
+  return domainNames(
+    build ? readTsv(name, "domains", ctx.home, build) : [],
+    domainNamesKept(name, ctx.home, build) && profileNamesDomains(name, ctx.deps.env, ctx.home),
+  );
 }
 
 /** B-611: the domain a domain-separated build was discovered in, named from its domains.tsv. */
@@ -1201,6 +1266,7 @@ function maskingWarnings(name: string, meta: KnowledgeMeta): string[] {
 
 function tagLine(ctx: Context, name: string, host: string, source: string, build: Snapshot | undefined, meta: KnowledgeMeta, stale: Staleness): string {
   const key = readIdentity(name, ctx.home, build)?.key ?? name;
+  const inForce = kbClass(ctx, name);
   const tag = instanceTag({
     instance: key,
     host,
@@ -1210,9 +1276,11 @@ function tagLine(ctx: Context, name: string, host: string, source: string, build
     profile: name,
     source: source === "default" ? "default" : undefined,
     domains: domainScopeOf(meta),
+    dataClass: inForce.dataClass,
+    role: inForce.role,
   });
   const advice = stale ? `[ai4snow] ${staleAdvice(stale.reason, name).replace(/[^\x20-\x7e]/g, "_")}\n` : "";
-  const masking = maskingWarnings(name, meta).map((warning) => `[ai4snow] ${warning.replace(/[^\x20-\x7e]/g, "_")}\n`);
+  const masking = [...inForce.warnings, ...maskingWarnings(name, meta)].map((warning) => `[ai4snow] ${warning.replace(/[^\x20-\x7e]/g, "_")}\n`);
   return `${tag}\n${advice}${masking.join("")}`;
 }
 
@@ -1545,8 +1613,35 @@ function refuseInsecureTransport(ctx: Context, profile: InstanceProfile): void {
 }
 
 /** Discover and probe on a protected instance whose ticket the profile waived: the waiver, shown in `target` (B-227). */
-function waivedTarget(profile: InstanceProfile, waiver: string | undefined): { target?: WaivedTarget } {
-  return waiver ? { target: { host: new URL(profile.baseUrl).host, protected: true, ticketWaiver: waiver } } : {};
+function waivedTarget(ctx: Context, profile: InstanceProfile, waiver: string | undefined): { target?: WaivedTarget } {
+  return waiver ? { target: { host: new URL(profile.baseUrl).host, protected: true, ...classFields(classStateOf(ctx, profile)), ticketWaiver: waiver } } : {};
+}
+
+/** B-271: the class, role and policy in force for the profile (src/flags/add.ts). */
+function classStateOf(ctx: Context, profile: Pick<InstanceProfile, "name">): ReturnType<typeof classOf> {
+  return classOf(profile.name, ctx.deps.env, ctx.home);
+}
+
+/** What bringing the data classes up to date removed, in the output too: stderr alone is easily missed. */
+function addClassWarnings(ctx: Context, output: { warnings?: string[] }): void {
+  if (ctx.classWarnings.length) output.warnings = [...(output.warnings ?? []), ...ctx.classWarnings];
+}
+
+/** Records the class a profile declares before its first request (confirmDeclared); a record that cannot be written is a warning, and the next command tries again. */
+function rememberClass(ctx: Context, profile: InstanceProfile): void {
+  afterRun(ctx, {}, "class record not written", () => confirmDeclared(profile.name, ctx.deps.env, classSteps(ctx)));
+}
+
+/** What a class change needs of the CLI: its folders, its clock and the journal (B-271). */
+function classSteps(ctx: Pick<Context, "deps" | "io" | "home">): ClassSteps {
+  const { env, platform, now } = ctx.deps;
+  return {
+    dataDir: ctx.home,
+    configDir: pathsFor(env, platform).configDir,
+    cwd: () => ctx.deps.cwd?.() ?? process.cwd(),
+    now,
+    journal: (name, line) => void appendHistory(name, line, ctx.home, historyOptions(ctx)),
+  };
 }
 
 /** What a run or a probe sends, for the fingerprints its journal lines keep (B-239). */
@@ -1626,6 +1721,7 @@ function startedLine(
     host: new URL(profile.baseUrl).host,
     user: profile.user,
     cliVersion: packageVersion(),
+    ...classFields(classStateOf(ctx, profile)),
     flags: journalFlags(flags, key, sent?.contents),
     reason: ctx.values.reason === undefined ? null : sanitiseReason(ctx.values.reason) || null,
     ticket: ticket ?? null,
@@ -1976,12 +2072,20 @@ function attemptNext(verdict: Verdict, attempt: Attempt | undefined): string {
 }
 
 /** The run's `target`; on a protected instance whose ticket the profile waived, with the waiver (B-227). */
-function runTarget(profile: InstanceProfile, target: Target, verdict: Verdict, rollback: boolean, waiver?: string): NonNullable<RunOutput["target"]> {
+function runTarget(
+  ctx: Context,
+  profile: InstanceProfile,
+  target: Target,
+  verdict: Verdict,
+  rollback: boolean,
+  waiver?: string,
+): NonNullable<RunOutput["target"]> {
   return {
     host: new URL(profile.baseUrl).host,
     scope: target.scope,
     es: verdict.target.es,
     protected: profile.protected,
+    ...classFields(classStateOf(ctx, profile)),
     rollback,
     ...(waiver ? { ticketWaiver: waiver } : {}),
   };
@@ -1996,6 +2100,7 @@ function runTarget(profile: InstanceProfile, target: Target, verdict: Verdict, r
  * stdout budget and spills with it; `refusal` is the run's refusal of this verdict, whose code is the dry run's exit.
  */
 function dryRunOutput(
+  ctx: Context,
   profile: InstanceProfile,
   script: Script,
   verdict: Verdict,
@@ -2018,7 +2123,7 @@ function dryRunOutput(
     returned: false,
     dryRun: true,
     mode: verdict.mode,
-    target: runTarget(profile, target, verdict, options.rollback, options.waiver),
+    target: runTarget(ctx, profile, target, verdict, options.rollback, options.waiver),
     scriptHash: verdict.scriptHash,
     inputHash: options.inputHash,
     wrapped: options.wrapped,
@@ -2060,7 +2165,7 @@ async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promis
   guardAndRecord(ctx, profile, "probe", "the read-only capability probe may run on", flags, true);
   const id = newRunId();
   const host = new URL(profile.baseUrl).host;
-  const shown = waivedTarget(profile, ticketOf(ctx, profile).waiver);
+  const shown = waivedTarget(ctx, profile, ticketOf(ctx, profile).waiver);
   // B-020: the POST's nonce, made before the started line, which keeps its tag.
   const nonce = newNonce();
   const tag = nonceTag(nonce);
@@ -2083,6 +2188,7 @@ async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promis
     print(ctx, refused);
     return outcome(ctx, refused);
   }
+  rememberClass(ctx, profile);
   const { exec, ...result } = await sendProbe(
     profile,
     {
@@ -2096,6 +2202,7 @@ async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promis
     { command: "probe", id, writeMode: false, stderr: ctx.io.stderr },
   );
   const probed: ProbeOutput = { v: 1, command: "probe", ...result, ...shown, host };
+  addClassWarnings(ctx, probed);
   if (exec && exec.failure && exec.failure !== "script") {
     // The POST itself failed (CSRF, signed out, no answer): the probe proved nothing.
     Object.assign(probed, {
@@ -2448,12 +2555,21 @@ const COMMANDS: readonly Command[] = [
     maxArgs: 0,
     options: [],
     handler: (ctx) => {
-      const instances = describeInstances(ctx.deps.env);
-      const warnings = permissionWarnings(
-        instances.map((i) => i.name),
-        ctx.deps.env,
-        ctx.deps.platform,
-      );
+      const classWarnings: string[] = [];
+      const instances = describeInstances(ctx.deps.env).map((instance) => {
+        if (instance.problem) return instance; // counts as confidential, as it counts as protected
+        const state = classOf(instance.name, ctx.deps.env, ctx.home);
+        classWarnings.push(...state.warnings);
+        return { ...instance, ...classFields(state) };
+      });
+      const warnings = [
+        ...permissionWarnings(
+          instances.map((i) => i.name),
+          ctx.deps.env,
+          ctx.deps.platform,
+        ),
+        ...classWarnings,
+      ];
       print(ctx, { v: 1, command: "instances", ok: true, instances, ...(warnings.length ? { warnings } : {}) });
       return EXIT.ok;
     },
@@ -2521,12 +2637,23 @@ const COMMANDS: readonly Command[] = [
   },
   {
     name: "add",
-    usage: "add <name> --host <host> --user <user> [--unprotected] [--custom-domain]",
+    usage: ADD_USAGE,
     summary: "Create an instance file; the user fills in SN_PASSWORD",
     maxArgs: 1,
-    options: ["host", "user", "protected", "unprotected", "custom-domain"],
-    handler: (ctx) => {
-      print(ctx, addCommand(ctx));
+    options: ["host", "user", "data-class", "env", "protected", "unprotected", "custom-domain", "writes"],
+    handler: async (ctx) => {
+      print(ctx, await addCommand(ctx));
+      return EXIT.ok;
+    },
+  },
+  {
+    name: "class",
+    usage: CLASS_USAGE,
+    summary: "Lower an instance's data class, or confirm its class and role again: for a person at a terminal",
+    maxArgs: 0,
+    options: ["instance", "lower", "data-class", "env"],
+    handler: async (ctx) => {
+      print(ctx, await classCommand(ctx, classSteps(ctx)));
       return EXIT.ok;
     },
   },
@@ -2568,7 +2695,8 @@ const COMMANDS: readonly Command[] = [
       if (ctx.values.capabilities) return probeCapabilities(ctx, profile);
       guardProtected(ctx, profile, "ai-4-snow may sign in to", true);
       const host = new URL(profile.baseUrl).host;
-      const shown = waivedTarget(profile, ticketOf(ctx, profile).waiver);
+      rememberClass(ctx, profile);
+      const shown = waivedTarget(ctx, profile, ticketOf(ctx, profile).waiver);
       // OD-30, B-277: every sign-in is journaled; on a protected instance first, or it does not happen.
       const id = newRunId();
       const journal = signInStarted(ctx, profile, "probe", id);
@@ -2604,6 +2732,7 @@ const COMMANDS: readonly Command[] = [
         ...shown,
         host,
       };
+      addClassWarnings(ctx, probed);
       print(ctx, markUntrusted(probed, ["excerpt"]));
       return outcome(ctx, result);
     },
@@ -2625,7 +2754,7 @@ const COMMANDS: readonly Command[] = [
       guardAndRecord(ctx, profile, "discover", "the read-only metadata scan may run on", flags, true);
       const id = newRunId();
       const started = Date.now();
-      const shown = waivedTarget(profile, ticketOf(ctx, profile).waiver);
+      const shown = waivedTarget(ctx, profile, ticketOf(ctx, profile).waiver);
       // Write-ahead; on a protected instance it must succeed before anything is sent (B-227).
       const ahead = writeAhead(ctx, profile, () => startedLine(ctx, profile, "discover", id, flags));
       if (ahead.failure) {
@@ -2644,6 +2773,7 @@ const COMMANDS: readonly Command[] = [
         return outcome(ctx, refused);
       }
       // discover() adds domains=all to the trailers of a discover that reads every domain (B-340).
+      rememberClass(ctx, profile);
       const result = await buildKnowledge(ctx, profile, attributionOf(ctx, profile, "discover", id), domains);
       historyWrite(ctx, profile, () => ({
         v: HISTORY_VERSION,
@@ -2654,6 +2784,7 @@ const COMMANDS: readonly Command[] = [
         durationMs: Date.now() - started,
       }));
       const discovered: DiscoverOutput = { v: 1, command: "discover", instance: profile.name, ...result, ...shown, host: new URL(profile.baseUrl).host };
+      addClassWarnings(ctx, discovered);
       print(ctx, markUntrusted(discovered, ["excerpt"]));
       return outcome(ctx, result);
     },
@@ -2694,6 +2825,7 @@ const COMMANDS: readonly Command[] = [
       const sourceWarnings = source === "default" ? [`no -i given: "${name}" is the default instance; pass -i to be sure which instance you read`] : [];
       const stale = meta && build ? staleness(ctx, name, build, meta) : false;
       if (sub === "status") {
+        const inForce = kbClass(ctx, name);
         if (!(meta && build)) {
           print(ctx, {
             v: 1,
@@ -2701,8 +2833,9 @@ const COMMANDS: readonly Command[] = [
             ok: true,
             instance: name,
             status: "missing",
+            ...classFields(inForce),
             hints: [`ai-4-snow discover -i ${name}`],
-            ...(sourceWarnings.length ? { warnings: sourceWarnings } : {}),
+            ...(sourceWarnings.length || inForce.warnings.length ? { warnings: [...sourceWarnings, ...inForce.warnings] } : {}),
           });
           return EXIT.ok;
         }
@@ -2720,6 +2853,7 @@ const COMMANDS: readonly Command[] = [
           kb: kbRef(identity?.key ?? name, build, meta),
           instance: name,
           status: "ready",
+          ...classFields(inForce),
           dir: build.dir,
           discoveredAt: meta.discoveredAt,
           ...ageField(meta.discoveredAt, ctx.deps.now()),
@@ -2728,7 +2862,7 @@ const COMMANDS: readonly Command[] = [
           ...sessionDomainField(ctx, name, build, meta),
           counts: meta.counts,
           ...(identity ? { identity: identityOutput(identity) } : {}),
-          warnings: [...sourceWarnings, ...maskingWarnings(name, meta), ...meta.warnings],
+          warnings: [...sourceWarnings, ...inForce.warnings, ...maskingWarnings(name, meta), ...meta.warnings],
           ...(hints.length ? { hints } : {}),
         });
         return EXIT.ok;
@@ -2743,7 +2877,7 @@ const COMMANDS: readonly Command[] = [
         );
       const identity = readIdentity(name, ctx.home, build);
       const pageSource: PageSource = { instance: name, home: ctx.home, build, context: pageContext(meta, identity) };
-      const kbWarnings = [...sourceWarnings, ...maskingWarnings(name, meta)];
+      const kbWarnings = [...sourceWarnings, ...kbClass(ctx, name).warnings, ...maskingWarnings(name, meta)];
       const warned = kbWarnings.length ? { warnings: kbWarnings } : {};
       if (sub === "path") {
         print(ctx, {
@@ -2937,7 +3071,7 @@ const COMMANDS: readonly Command[] = [
         const entries = records
           .slice(-limit)
           .reverse()
-          .map(({ started: _s, finished: _f, blocked: _b, legacy: _l, ...summary }) => summary);
+          .map(({ started: _s, finished: _f, blocked: _b, class: _c, legacy: _l, ...summary }) => summary);
         const listed: HistoryListOutput = { v: 1, command: "history list", ok: true, instance: name, total: records.length, entries };
         printHistory(ctx, listed, "entries", budget);
         return EXIT.ok;
@@ -3005,11 +3139,9 @@ const COMMANDS: readonly Command[] = [
     handler: async (ctx) => {
       refuseApprove(ctx.values, "run");
       const { values } = ctx;
-      if (values.scope && values.scope !== "global") {
-        throw new UsageError("scoped runs are not supported yet (gs.print is not allowed in scoped apps); run in global");
-      }
       requireReason(ctx);
       const profile = selectInstance(ctx);
+      if (values.scope && values.scope !== "global") refuseScoped(ctx, profile);
       ctx.frame = await runFrame(ctx);
       refuseOnProtected(ctx, profile.protected);
       refuseWriteModeFlags(values);
@@ -3124,10 +3256,10 @@ const COMMANDS: readonly Command[] = [
       approveGate(approval);
       if (values["dry-run"]) {
         // B-275: through the run's stdout budget and --out; it exits as the run would for this verdict, posting nothing.
-        const { output: dry, refusal } = dryRunOutput(profile, input, verdict, target, {
+        const { output: dry, refusal } = dryRunOutput(ctx, profile, input, verdict, target, {
           rollback,
           ...(waiver ? { waiver } : {}),
-          warnings: [...fileWarnings, ...notices],
+          warnings: [...fileWarnings, ...notices, ...ctx.classWarnings],
           inputHash,
           wrapped: posted,
         });
@@ -3176,12 +3308,13 @@ const COMMANDS: readonly Command[] = [
       // lands the flight as not sent, its marker removed. B-020: the run's nonce is made before it,
       // and the line keeps the nonce's tag, which the trailer of the POST carries; --raw posts no
       // wrapper, so it has neither.
+      rememberClass(ctx, profile);
       const runId = newRunId();
       const nonce = values.raw ? undefined : newNonce();
       const tag = nonce === undefined ? undefined : nonceTag(nonce);
       const historyWarnings: string[] = [];
       let ahead: ReturnType<typeof journalAhead> | undefined;
-      const shownTarget = waiver ? { target: runTarget(profile, target, verdict, rollback, waiver) } : {};
+      const shownTarget = waiver ? { target: runTarget(ctx, profile, target, verdict, rollback, waiver) } : {};
       const trailer = attributionTrailer(attributionOf(ctx, profile, "run", runId));
       const result = await sendRun(
         profile,
@@ -3257,7 +3390,7 @@ const COMMANDS: readonly Command[] = [
       );
       const showSecrets = secretsAllowed(policyFlags.allow, profile.protected);
       const domain = runDomain(ctx, profile.name, known, result);
-      const { capped, rollbackLink, followUp, unconfirmed, production: _production, ...answer } = result;
+      const { capped, rollbackLink, followUp, unconfirmed, production: observedProduction, ...answer } = result;
       const handles =
         writeMode && result.historyId && result.ran !== "no"
           ? resolveHandles({
@@ -3327,6 +3460,9 @@ const COMMANDS: readonly Command[] = [
             "Return less (aggregate, setLimit, fewer fields), or rerun with a larger --max-result only if the script is read-only: a rerun repeats its writes",
         ];
       }
+      addClassWarnings(ctx, output);
+      const fromClass = classStateOf(ctx, profile).warnings;
+      if (fromClass.length) output.warnings = [...(output.warnings ?? []), ...fromClass];
       const fromKnowledge = knowledgeWarnings(profile, kb, known?.meta, result);
       if (fromKnowledge.length) output.warnings = [...(output.warnings ?? []), ...fromKnowledge];
       const exposed = permissionWarnings([profile.name], ctx.deps.env, ctx.deps.platform);
@@ -3343,6 +3479,13 @@ const COMMANDS: readonly Command[] = [
       if (result.ran !== "no")
         afterRun(ctx, output, "identity record not written", () => {
           ownStores = checkStoreIdentity(ctx, profile, result.live?.instanceId, output);
+        });
+      // B-271: an identity or a production flag other than the confirmed one raises the class, until a person confirms it again.
+      if (result.ran !== "no")
+        afterRun(ctx, output, "class record not written", () => {
+          const live = { ...result.live, production: observedProduction };
+          const raised = observeRun(profile.name, new URL(profile.baseUrl).host, live, ctx.deps.env, { dataDir: ctx.home, now: ctx.deps.now });
+          if (raised.length) output.warnings = [...(output.warnings ?? []), ...raised];
         });
       if (!values["no-history"] && historyFile) {
         afterRun(ctx, output, "history not written", () => {
@@ -3485,12 +3628,18 @@ function selectedInstanceUrl(explicit: string | undefined, env: Env): URL | unde
 
 /**
  * The asking commands (OD-62, E2-Q1): `run`, `probe` and `discover`, and a person's commands
- * (`add`, `use`, `migrate`, `history purge`). At its start each deletes, and records, every
+ * (`add`, `use`, `class`, `migrate`, `history purge`). At its start each deletes, and records, every
  * instance's replaced builds of an older masking version that are due (FIX-032). Never `kb`,
  * `check`, `doctor` or another auto-approved command (R-09). The asking `story` verbs and the
  * person's story and approval commands join when they are built (B-919, B-913).
  */
-const ASKING_COMMANDS: ReadonlySet<string> = new Set(["run", "probe", "discover", "add", "use", "migrate", "history purge"]);
+const ASKING_COMMANDS: ReadonlySet<string> = new Set(["run", "probe", "discover", "add", "use", "class", "migrate", "history purge"]);
+
+/**
+ * B-271: the asking commands that bring the data classes up to date first (syncClasses). `migrate` moves the old
+ * layout into a data folder it expects empty, and `class` lets the person confirm before anything is removed.
+ */
+const CLASS_SYNC: ReadonlySet<string> = new Set([...ASKING_COMMANDS].filter((name) => name !== "migrate" && name !== "class"));
 
 async function dispatch(argv: string[], io: CliIo, deps: ResolvedDeps, called: { command: string }, stderr: AgentStderr): Promise<number> {
   // The one parse (B-142): the guard shim and the eval's graders read argv through invocationOf too.
@@ -3546,7 +3695,10 @@ async function dispatch(argv: string[], io: CliIo, deps: ResolvedDeps, called: {
       /* best effort, never the command's outcome (a clock that fails): a later asking command deletes them */
     }
   }
-  return command.handler({ args, values, io, deps, home, progress }, called);
+  const classWarnings = CLASS_SYNC.has(called.command) ? syncClasses(deps.env, classSteps({ deps, io, home })) : [];
+  for (const warning of classWarnings) write(io.stderr, `ai-4-snow: warning: ${warning}\n`);
+  const ctx: Context = { args, values, io, deps, home, progress, classWarnings };
+  return command.handler(ctx, called);
 }
 
 /** Runs one CLI invocation and resolves to its exit code; never rejects. */

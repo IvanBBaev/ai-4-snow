@@ -24,9 +24,10 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { attemptsFile, recordBlockedAttempt, resetAttempts } from "../build/analyzer/attempts.js";
+import { classState, RAISE_SKIPPED_MAX, raiseStores, readClassRecord, writeClassRecord } from "../build/class-record.js";
 import { ConfigError, describeInstances, loadInstance, loadProfileFlags, parseDataClass, pathsFor } from "../build/config.js";
 import { profileCheck } from "../build/doctor.js";
-import { HISTORY_KEY_FILE, historyFile } from "../build/history.js";
+import { HISTORY_KEY_FILE, historyFile, readHistory } from "../build/history.js";
 import { CAPABILITIES_FILE } from "../build/knowledge/capabilities.js";
 import { LIVE_FILE, STALE_FILE } from "../build/knowledge/identity.js";
 import { INDEX_DB_FILE, sqliteStatus } from "../build/knowledge/index-db.js";
@@ -239,14 +240,19 @@ test("every reader of a profile refuses a bad SN_DATA_CLASS before any request; 
     [loaded.dataClass, loaded.dataClassWarning],
     ["confidential", 'profile "dev" has no SN_DATA_CLASS: it counts as confidential until a person sets its class'],
   );
-  assert.deepEqual(loadProfileFlags("dev", env), { protected: false, dataClass: "confidential" });
+  assert.deepEqual(loadProfileFlags("dev", env), {
+    protected: false,
+    dataClass: "confidential",
+    dataClassWarning: loaded.dataClassWarning,
+    role: "undeclared",
+  });
   appendFileSync(file, "SN_DATA_CLASS=public\n");
   const refused = (error) => error instanceof ConfigError && error.message.startsWith(`${file}: SN_DATA_CLASS`);
   assert.throws(() => loadInstance("dev", env), refused);
   assert.throws(() => loadProfileFlags("dev", env), refused);
   assert.match(describeInstances(env)[0].problem, /SN_DATA_CLASS must be/);
   assert.equal(describeInstances(env)[0].ready, false);
-  assert.equal(profileCheck("dev", env).check.status, "fail");
+  assert.equal(profileCheck("dev", env, dataDir(env)).check.status, "fail");
   const instance = fakeFetch({});
   const { exit, json } = await runCli(["probe", "-i", "dev"], { env, fetchImpl: instance.fetchImpl });
   assert.deepEqual([exit, json.failure], [64, "config"]);
@@ -469,6 +475,10 @@ test("the registry's names are the owning modules' names", async () => {
     ["state/dev1/.keys.salt.0123456789abcdef.tmp", "instance-salt"],
     [rel(bindingFile(home, "dev1")), "store-identity"],
     ["state/dev1/.identity.json.0123456789abcdef.tmp", "store-identity"],
+    ["state/dev1/class.json", "data-class"],
+    ["state/dev1/.class.json.0123456789abcdef.tmp", "data-class"],
+    ["state/dev1/class.json.lock", "locks"],
+    ["state/dev1/class.json.lock.e12", "locks"],
     [rel(storyKeyFile(home, "dev1", "story-1")), "story-key"],
     ["stories/dev1/story-1/.story.key.0123456789abcdef.tmp", "story-key"],
   ])
@@ -482,6 +492,7 @@ test("the registry's names are the owning modules' names", async () => {
     assert.deepEqual(ownerOf("data", rel(file)), { store: "locks" }, file);
   assert.deepEqual(ownerOf("config", HISTORY_KEY_FILE), { store: "history-key" });
   assert.deepEqual(ownerOf("config", "instances/dev.env"), { store: "profile", instance: "dev" });
+  assert.deepEqual(ownerOf("config", "instances/.dev.env.0123456789abcdef.tmp"), { store: "profile", instance: "dev" });
   // What no store owns is reported, not guessed: another store must register first.
   for (const relative of [
     "history/dev/objects/a.json",
@@ -490,6 +501,8 @@ test("the registry's names are the owning modules' names", async () => {
     "out/notes.txt",
     "cache/x",
     "state/dev/slots.json",
+    "state/dev/class.json.bak",
+    "state/dev/class.json.lock.x1",
     "state/attempts.json.lock.e0",
     "state/attempts.json.lock.x1",
     "state/attempts.json.locked",
@@ -533,14 +546,14 @@ test("forget sweeps every store of one instance, touches no other instance, and 
     assert.ok(removed[store] > 0, store);
   assert.deepEqual(
     receipt.kept.map(({ store }) => store),
-    ["profile", "locks"],
+    ["data-class", "profile", "locks"],
   );
   const left = filesOf(copy.dataDir, "dev");
   assert.ok(left.includes("locks knowledge/dev/lock"), "the caller's lock stays");
   assert.deepEqual(
-    left.filter((line) => !/^locks (knowledge\/dev\/lock|history\/dev\.jsonl\.lock)\.[er]\d+$/.test(line)),
-    ["locks knowledge/dev/lock"],
-    "only the locks stay: the caller's, and the claims and marks of the last epochs of the instance's locks (B-022)",
+    left.filter((line) => !/^locks (knowledge\/dev\/lock|history\/dev\.jsonl\.lock|state\/dev\/class\.json\.lock)\.[er]\d+$/.test(line)),
+    ["data-class state/dev/class.json", "locks knowledge/dev/lock"],
+    "only the confirmed class (B-271) and the locks stay: the caller's, and the claims and marks of the last epochs of the instance's locks (B-022)",
   );
   assert.deepEqual(filesOf(copy.dataDir, "other"), other);
   assert.deepEqual(
@@ -588,15 +601,387 @@ test("raising the class sweeps knowledge, spill files and markers, and keeps the
   );
   assert.deepEqual(
     receipt.kept.map(({ store }) => store),
-    ["journal", "deleted-builds", "attempts", "auth-backoff", "history-key", "instance-salt", "store-identity", "story-key", "profile", "locks"],
+    ["journal", "deleted-builds", "attempts", "auth-backoff", "history-key", "instance-salt", "store-identity", "data-class", "story-key", "profile", "locks"],
   );
-  const kept = new Set(["journal", "deleted-builds", "attempts", "auth-backoff", "locks"]);
+  const kept = new Set(["journal", "deleted-builds", "attempts", "auth-backoff", "data-class", "locks"]);
   assert.deepEqual(
     filesOf(copy.dataDir, "dev"),
     before.filter((line) => kept.has(line.split(" ")[0])),
   );
   assert.ok(filesOf(copy.dataDir, "dev").some((line) => line.startsWith("journal ")));
   assert.equal(JSON.parse(readFileSync(attemptsFile(copy.dataDir), "utf8"))[`dev\n${path.join(cwd, "writes.js")}`]?.count, 1);
+});
+
+/**
+ * B-271 (AC 3): what a raise does to each registered store. A store registered without a line here fails the test
+ * below, as one the fixture flow does not write fails the inventory above.
+ */
+const RAISED = {
+  journal: "kept",
+  spill: "swept",
+  pages: "swept",
+  raw: "swept",
+  "index-db": "swept",
+  builds: "swept",
+  "deleted-builds": "kept",
+  live: "swept",
+  capabilities: "swept",
+  attempts: "kept",
+  "auth-backoff": "kept",
+  "history-key": "kept",
+  "instance-salt": "kept",
+  "store-identity": "kept",
+  "data-class": "kept",
+  "story-key": "kept",
+  profile: "kept",
+  locks: "kept",
+};
+
+/** The flow's folders with `dev` recorded and declared as `from`, then declared as `to` by hand, and what each store of `dev` holds. */
+async function raisedByHand(from, to) {
+  const copy = await copyOfFlow();
+  const file = path.join(copy.configDir, "instances", "dev.env");
+  const base = readFileSync(file, "utf8");
+  const { record } = readClassRecord(copy.dataDir, "dev");
+  writeClassRecord(copy.dataDir, "dev", { ...record, dataClass: from, applied: from });
+  writeFileSync(file, `${base}SN_DATA_CLASS=${to}\n`, { mode: 0o600 });
+  const held = () => {
+    const stores = {};
+    for (const line of filesOf(copy.dataDir, "dev")) stores[line.split(" ")[0]] = (stores[line.split(" ")[0]] ?? 0) + 1;
+    return stores;
+  };
+  const use = () => runCli(["use", "dev"], { env: copy.env, cwd: () => copy.cwd });
+  return { ...copy, held, use, before: held(), classLines: () => readHistory("dev", copy.dataDir).filter(({ command }) => command === "class") };
+}
+
+/** The stores of `dev` in the data folder: only `kept` ones may hold a file after a raise, and each keeps what it held. */
+function assertRaised(before, after) {
+  for (const [store, rule] of Object.entries(RAISED)) {
+    if (rule === "swept") assert.equal(after[store], undefined, `${store} is swept`);
+    else if (store !== "locks" && store in before) assert.equal(after[store], before[store], `${store} is kept`);
+  }
+}
+
+test("B-271 (AC 3): raising synthetic to internal and to confidential leaves only what the policy allows, and the receipt counts each store", async () => {
+  assert.deepEqual(Object.keys(RAISED).sort(), [...STORE_IDS].sort(), "every registered store has its case");
+  for (const to of ["internal", "confidential"]) {
+    const raise = await raisedByHand("synthetic", to);
+    const { dataDir: data, before } = raise;
+    for (const [store, rule] of Object.entries(RAISED))
+      if (rule === "swept" && (store !== "index-db" || sqliteStatus().sqlite)) assert.ok(before[store] > 0, `the fixture fills ${store}`);
+    const other = filesOf(data, "other");
+    const { exit, stderr } = await raise.use();
+    assert.equal(exit, 0);
+    assert.match(stderr, new RegExp(`the class of "dev" went up from synthetic to ${to}: \\d+ local file\\(s\\) it does not allow were removed`));
+    assertRaised(before, raise.held());
+    assert.deepEqual(filesOf(data, "other"), other, "another instance keeps its stores");
+    const { record } = readClassRecord(data, "dev");
+    assert.deepEqual([record.applied, record.raise, record.dataClass], [to, undefined, to], "the class a person raised in the profile is the confirmed one");
+    const [line] = raise.classLines();
+    assert.equal(raise.classLines().length, 1);
+    assert.deepEqual([line.class.from, line.class.to, line.class.why], ["synthetic", to, ["profile"]]);
+    const swept = Object.keys(RAISED).filter((store) => RAISED[store] === "swept");
+    assert.deepEqual(line.class.stores.map(({ store }) => store).sort(), swept.sort());
+    for (const { store, files, bytes } of line.class.stores) {
+      assert.equal(files, before[store] ?? 0, `${store}: the files it held`);
+      assert.equal(bytes > 0, files > 0, store);
+    }
+    assert.deepEqual([(await raise.use()).stderr, raise.classLines().length], ["", 1], "once");
+  }
+});
+
+test("B-271 (AC 3): a raise killed at any store goes on at the next asking command, with one journal line and the counts of the whole raise", async () => {
+  const total = Object.values((await raisedByHand("synthetic", "internal")).before).reduce((sum, files) => sum + files, 0);
+  let interrupted = 0;
+  for (const after of [0, 1, 3, 10, 25, 60]) {
+    if (after > total) continue;
+    const raise = await raisedByHand("synthetic", "internal");
+    const state = classState({ name: "dev", dataClass: "internal", role: "undeclared", protected: false }, raise.dataDir);
+    assert.equal(state.due, true);
+    let left = after;
+    const options = {
+      dataDir: raise.dataDir,
+      configDir: raise.configDir,
+      cwd: raise.cwd,
+      now: () => 0,
+      newId: () => "raise-1",
+      journal: () => assert.fail("an unfinished raise has no line"),
+      beforeRemove: () => {
+        if (left-- === 0) throw new Error("killed");
+      },
+    };
+    assert.throws(() => raiseStores(state, "dev", options), /killed/);
+    interrupted++;
+    const { record } = readClassRecord(raise.dataDir, "dev");
+    assert.deepEqual([record.applied, record.raise.id, record.raise.to], ["synthetic", "raise-1", "internal"], "the intent is on disk");
+    assert.deepEqual(raise.classLines(), []);
+    // Lowering the profile again does not call the raise off.
+    const file = path.join(raise.configDir, "instances", "dev.env");
+    if (after === 1) writeFileSync(file, readFileSync(file, "utf8").replace("=internal", "=synthetic"), { mode: 0o600 });
+    const { exit } = await raise.use();
+    assert.equal(exit, 0);
+    assertRaised(raise.before, raise.held());
+    const [line, ...more] = raise.classLines();
+    assert.deepEqual([line.id, more], ["raise-1", []]);
+    for (const { store, files } of line.class.stores) assert.equal(files, raise.before[store] ?? 0, `killed after ${after}: ${store}`);
+    const done = readClassRecord(raise.dataDir, "dev").record;
+    assert.deepEqual([done.applied, done.raise], ["internal", undefined]);
+  }
+  assert.ok(interrupted > 3);
+});
+
+test("B-271: a raise that cannot cover a path stays open and says where, until the path is gone", async () => {
+  const raise = await raisedByHand("synthetic", "confidential");
+  const stray = path.join(knowledgeDir("dev", raise.dataDir), "notes.txt");
+  writeFileSync(stray, "kept by hand");
+  const first = await raise.use();
+  assert.match(first.stderr, /raising the class of "dev" to confidential is not finished: what it does not allow is still at knowledge\/dev\/notes\.txt/);
+  assert.deepEqual([readClassRecord(raise.dataDir, "dev").record.applied, raise.classLines()], ["synthetic", []]);
+  assert.equal(existsSync(stray), true, "no store owns it: never deleted");
+  // What is kept since is kept under the new class: the next attempts try the stray path alone.
+  const since = path.join(knowledgeDir("dev", raise.dataDir), "capabilities.json");
+  writeFileSync(since, "{}");
+  assert.match((await raise.use()).stderr, /is not finished: .* knowledge\/dev\/notes\.txt/);
+  assert.equal(existsSync(since), true);
+  rmSync(stray);
+  assert.match((await raise.use()).stderr, /went up from synthetic to confidential/);
+  assert.equal(existsSync(since), true);
+  rmSync(since);
+  assert.equal(raise.classLines().length, 1);
+  assertRaised(raise.before, raise.held());
+});
+
+test("B-271: what no store owns in a shared folder, and an operating system's own files, do not keep a raise open", async () => {
+  const raise = await raisedByHand("synthetic", "internal");
+  const strays = [
+    path.join(raise.cwd, ".ai4snow", "x.js"),
+    path.join(raise.dataDir, "knowledge", ".DS_Store"),
+    path.join(raise.dataDir, "history", "notes.txt"),
+    path.join(knowledgeDir("dev", raise.dataDir), ".DS_Store"),
+  ];
+  for (const file of strays) {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, "1");
+  }
+  assert.match((await raise.use()).stderr, /went up from synthetic to internal/);
+  assert.equal(raise.classLines().length, 1);
+  for (const file of strays) assert.equal(existsSync(file), true, file);
+  assert.equal((await raise.use()).stderr, "", "once");
+});
+
+test("B-271: with more uncovered paths than the record lists, a raise stays open until all are gone", async () => {
+  const raise = await raisedByHand("synthetic", "internal");
+  const strays = Array.from({ length: RAISE_SKIPPED_MAX + 5 }, (_, i) => path.join(knowledgeDir("dev", raise.dataDir), `note-${i}.txt`));
+  for (const file of strays) writeFileSync(file, "1");
+  await raise.use();
+  assert.equal(readClassRecord(raise.dataDir, "dev").record.raise.skipped.length, RAISE_SKIPPED_MAX);
+  // One that the record does not name is found again all the same.
+  const named = new Set(readClassRecord(raise.dataDir, "dev").record.raise.skipped.map((skip) => path.basename(skip.path)));
+  const unnamed = strays.find((file) => !named.has(path.basename(file)));
+  for (const file of strays) if (file !== unnamed) rmSync(file);
+  assert.match((await raise.use()).stderr, /is not finished/);
+  rmSync(unnamed);
+  assert.match((await raise.use()).stderr, /went up from synthetic to internal/);
+});
+
+test("B-271: a path that a raise could not cover stays its matter when a folder above it becomes a link", { skip: process.platform === "win32" }, async () => {
+  const raise = await raisedByHand("synthetic", "internal");
+  const stray = path.join(knowledgeDir("dev", raise.dataDir), "notes.txt");
+  writeFileSync(stray, "1");
+  await raise.use();
+  const since = path.join(knowledgeDir("dev", raise.dataDir), "capabilities.json");
+  writeFileSync(since, "{}");
+  const knowledge = path.join(raise.dataDir, "knowledge");
+  const moved = path.join(tempDir("ai4snow-moved-"), "knowledge");
+  renameSync(knowledge, moved);
+  symlinkSync(moved, knowledge);
+  assert.match((await raise.use()).stderr, /is not finished: .*knowledge\/dev\/notes\.txt \(knowledge: a link, never followed/);
+  rmSync(knowledge);
+  renameSync(moved, knowledge);
+  assert.match((await raise.use()).stderr, /is not finished: .*knowledge\/dev\/notes\.txt \(no registered store owns it/);
+  assert.equal(existsSync(since), true, "the folder itself is never swept again");
+  rmSync(stray);
+  assert.match((await raise.use()).stderr, /went up from synthetic to internal/);
+});
+
+test(
+  "B-271: a spill file that could not be removed is tried again in its own working folder, whatever folder a command runs in",
+  { skip: process.platform === "win32" || process.getuid?.() === 0 ? "POSIX modes, not as root" : false },
+  async () => {
+    const raise = await raisedByHand("synthetic", "internal");
+    const out = path.join(raise.cwd, ".ai4snow", "out");
+    const spills = () => readdirSync(out).filter((name) => name.startsWith("dev-"));
+    mkdirSync(out, { recursive: true });
+    writeFileSync(path.join(out, "dev-2026-01-02T03-04-05-678Z.json"), "{}");
+    const elsewhere = tempDir("ai4snow-cwd-");
+    const from = (cwd) => runCli(["use", "dev"], { env: raise.env, cwd: () => cwd });
+    chmodSync(out, 0o500);
+    try {
+      assert.match((await raise.use()).stderr, /is not finished/);
+      const { stderr } = await from(elsewhere);
+      assert.ok(stderr.includes("is not finished") && stderr.includes(`${raise.cwd}/.ai4snow/out/`), stderr);
+    } finally {
+      chmodSync(out, 0o700);
+    }
+    // Only the recorded file: one that was kept there since is kept under the new class.
+    const since = "dev-2026-02-03T03-04-05-678Z.json";
+    writeFileSync(path.join(out, since), "{}");
+    assert.match((await from(elsewhere)).stderr, /went up from synthetic to internal/);
+    assert.deepEqual(spills(), [since]);
+    // The copies of the flow share this folder.
+    rmSync(path.join(out, since));
+  },
+);
+
+test(
+  "B-271: a spill file of another working folder stays recorded with more than 20 other paths, and while a higher class is swept for",
+  { skip: process.platform === "win32" || process.getuid?.() === 0 ? "POSIX modes, not as root" : false },
+  async () => {
+    const raise = await raisedByHand("synthetic", "internal");
+    const out = path.join(raise.cwd, ".ai4snow", "out");
+    mkdirSync(out, { recursive: true });
+    const spill = path.join(out, "dev-2026-01-02T03-04-05-678Z.json");
+    writeFileSync(spill, "{}");
+    const strays = Array.from({ length: RAISE_SKIPPED_MAX + 5 }, (_, i) => path.join(knowledgeDir("dev", raise.dataDir), `note-${i}.txt`));
+    for (const file of strays) writeFileSync(file, "1");
+    const recorded = () =>
+      (readClassRecord(raise.dataDir, "dev").record.raise?.skipped ?? []).some((skip) => skip.folder === raise.cwd && skip.path.endsWith(path.basename(spill)));
+    const elsewhere = tempDir("ai4snow-cwd-");
+    chmodSync(out, 0o500);
+    try {
+      await raise.use();
+      assert.equal(recorded(), true);
+      for (const file of strays) rmSync(file);
+      // The class goes up again, and the new sweep stops after its first store.
+      let stores = 0;
+      const renew = () => {
+        if (!existsSync(path.join(knowledgeDir("dev", raise.dataDir), "staging")) && ++stores > 2) throw new Error("stopped");
+      };
+      assert.throws(() => raiseStores(internal(raise.dataDir, "confidential"), "dev", stepped(raise, [], { renew, cwd: elsewhere })), /stopped/);
+      assert.equal(readClassRecord(raise.dataDir, "dev").record.raise.to, "confidential");
+      assert.equal(recorded(), true);
+    } finally {
+      chmodSync(out, 0o700);
+    }
+    const since = path.join(out, "dev-2026-02-03T03-04-05-678Z.json");
+    writeFileSync(since, "{}");
+    // Once more from the class before, now in one go: what was tried and went leaves the record.
+    const { record } = readClassRecord(raise.dataDir, "dev");
+    writeClassRecord(raise.dataDir, "dev", { ...record, raise: { ...record.raise, to: "internal" } });
+    const { complete, receipt } = raiseStores(internal(raise.dataDir, "confidential"), "dev", stepped(raise, [], { cwd: elsewhere }));
+    assert.deepEqual([complete, receipt.skipped], [true, undefined]);
+    assert.deepEqual([existsSync(spill), existsSync(since)], [false, true], "only what the record names");
+  },
+);
+
+test(
+  "B-271: build files and spill files that could not be removed, together more than the record lists, are all gone before a raise ends",
+  { skip: process.platform === "win32" || process.getuid?.() === 0 ? "POSIX modes, not as root" : false },
+  async () => {
+    const raise = await raisedByHand("synthetic", "internal");
+    const out = path.join(raise.cwd, ".ai4snow", "out");
+    mkdirSync(out, { recursive: true });
+    const spills = Array.from({ length: RAISE_SKIPPED_MAX - 2 }, (_, i) => path.join(out, `dev-2026-01-02T03-04-${10 + i}-678Z.json`));
+    for (const file of spills) writeFileSync(file, "{}");
+    const buildFiles = () => filesOf(raise.dataDir, "dev").filter((line) => line.startsWith("builds "));
+    // One build, whose files of that store alone would fit the record.
+    const build = buildFiles()
+      .map((line) => path.dirname(line.slice("builds ".length)))
+      .find((folder) => folder.includes("/builds/"));
+    const held = buildFiles().filter((line) => path.dirname(line.slice("builds ".length)) === build);
+    assert.ok(held.length > 2 && held.length < RAISE_SKIPPED_MAX, build);
+    const folders = [out, path.join(raise.dataDir, build)];
+    for (const folder of folders) chmodSync(folder, 0o500);
+    try {
+      assert.match((await raise.use()).stderr, /is not finished/);
+      const { skipped, stores } = readClassRecord(raise.dataDir, "dev").record.raise;
+      assert.equal(skipped.length, RAISE_SKIPPED_MAX);
+      assert.deepEqual(buildFiles(), held);
+      assert.deepEqual([...new Set(stores.map(({ done }) => done))], [false], "the next command sweeps every store again");
+    } finally {
+      for (const folder of folders) chmodSync(folder, 0o700);
+    }
+    assert.match((await runCli(["use", "dev"], { env: raise.env, cwd: () => tempDir("ai4snow-cwd-") })).stderr, /went up from synthetic to internal/);
+    assert.deepEqual([buildFiles(), spills.filter((file) => existsSync(file))], [[], []]);
+  },
+);
+
+test("B-271: a raise of a class that was confirmed lower meanwhile ends at the class in force, so a later raise sweeps again", async () => {
+  const raise = await raisedByHand("synthetic", "internal");
+  const { record } = readClassRecord(raise.dataDir, "dev");
+  const open = { id: "raise-1", at: "2026-01-01T00:00:00.000Z", from: "synthetic", to: "confidential", why: ["profile"], stores: [] };
+  writeClassRecord(raise.dataDir, "dev", { ...record, dataClass: "internal", raise: open });
+  await raise.use();
+  const after = readClassRecord(raise.dataDir, "dev").record;
+  assert.deepEqual([after.dataClass, after.applied, after.raise], ["internal", "internal", undefined]);
+});
+
+/** What a test's raise is given, with the order of what it does in `steps`. */
+function stepped(raise, steps, given = {}) {
+  return {
+    dataDir: raise.dataDir,
+    configDir: raise.configDir,
+    cwd: raise.cwd,
+    now: () => 0,
+    newId: () => "raise-1",
+    renew: () => steps.push("renew"),
+    beforeRemove: (file) => steps.push(file),
+    journal: () => steps.push("journal"),
+    ...given,
+  };
+}
+const internal = (dataDir, dataClass = "internal") => classState({ name: "dev", dataClass, role: "undeclared", protected: false }, dataDir);
+
+test("B-271: a raise makes the builds unreadable first, and renews its locks before each store and each removal", async () => {
+  const raise = await raisedByHand("synthetic", "internal");
+  const steps = [];
+  assert.equal(raiseStores(internal(raise.dataDir), "dev", stepped(raise, steps)).complete, true);
+  const removed = steps.filter((step) => step !== "renew" && step !== "journal");
+  assert.equal(path.basename(removed[0]), "current.txt");
+  for (const [i, step] of steps.entries()) if (step !== "renew" && step !== "journal") assert.equal(steps[i - 1], "renew", step);
+  assert.equal(steps.filter((step) => step === "renew").length - removed.length, STORES.filter((store) => store.raise.sweep).length);
+  assert.equal(steps.at(-1), "journal");
+  // A lock that was lost stops it there.
+  const lost = await raisedByHand("synthetic", "internal");
+  const renew = () => {
+    throw new Error("lost");
+  };
+  assert.throws(() => raiseStores(internal(lost.dataDir), "dev", stepped(lost, [], { renew, journal: () => assert.fail("no line") })), /lost/);
+  assert.equal(readClassRecord(lost.dataDir, "dev").record.raise.to, "internal");
+  assert.deepEqual(lost.held(), lost.before);
+});
+
+test("B-271: a raise whose journal line cannot be written stays open, and the next attempt writes the line without another sweep", async () => {
+  const raise = await raisedByHand("synthetic", "internal");
+  const journal = () => {
+    throw new Error("no journal");
+  };
+  assert.throws(() => raiseStores(internal(raise.dataDir), "dev", stepped(raise, [], { journal })), /no journal/);
+  assert.equal(readClassRecord(raise.dataDir, "dev").record.raise.id, "raise-1");
+  const since = path.join(knowledgeDir("dev", raise.dataDir), "capabilities.json");
+  mkdirSync(path.dirname(since), { recursive: true });
+  writeFileSync(since, "{}");
+  assert.match((await raise.use()).stderr, /went up from synthetic to internal/);
+  assert.equal(existsSync(since), true);
+  assert.deepEqual(
+    raise.classLines().map(({ id }) => id),
+    ["raise-1"],
+  );
+});
+
+test("B-271: a class that goes up again while a raise is open sweeps every store again, for the higher class", async () => {
+  const raise = await raisedByHand("synthetic", "internal");
+  const stray = path.join(knowledgeDir("dev", raise.dataDir), "notes.txt");
+  writeFileSync(stray, "1");
+  assert.equal(raiseStores(internal(raise.dataDir), "dev", stepped(raise, [])).complete, false);
+  const since = path.join(knowledgeDir("dev", raise.dataDir), "capabilities.json");
+  writeFileSync(since, "{}");
+  rmSync(stray);
+  const { receipt, complete, resumed } = raiseStores(internal(raise.dataDir, "confidential"), "dev", stepped(raise, []));
+  assert.deepEqual([receipt.id, receipt.from, receipt.to, complete, resumed], ["raise-1", "synthetic", "confidential", true, true]);
+  assert.equal(existsSync(since), false);
+  const { record } = readClassRecord(raise.dataDir, "dev");
+  assert.deepEqual([record.applied, record.dataClass, record.raise], ["confidential", "confidential", undefined]);
 });
 
 test("a spill file in a working folder belongs to the spill store and is swept with the instance", async () => {

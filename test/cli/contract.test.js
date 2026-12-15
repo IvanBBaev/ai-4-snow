@@ -83,6 +83,7 @@ const SCENARIOS = {
     argv: ["--write", "--reason", "fix", "--ticket", "CHG0000001"],
     answers: {},
   },
+  "class-scoped-run": { argv: ["--scope", "x_acme_app"], answers: {} },
   "usage-error": { argv: ["--bogus"], answers: {} },
   "input-missing": { file: "missing.js", answers: {} },
   "config-missing": { instanceFlag: "ghost", answers: {} },

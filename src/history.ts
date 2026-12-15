@@ -76,6 +76,7 @@ import { ConfigError } from "./errors.js";
 import { cleanUpTo, readCleanNote, removeCleanNote, signatureOf, tailDigest, writeCleanNote, type CleanNote } from "./history-clean.js";
 import { INSTALL_KEY_FILE, keyedFingerprint, type DerivedKey } from "./keys.js";
 import { MASK_VERSION, maskLogLine, maskScript } from "./mask/index.js";
+import type { DataClass, EnvironmentRole } from "./policy.js";
 import type { CancelState, FailureKind, Ran } from "./runner.js";
 import { acquireLock, LOCK_GRACE_MS, LockBusyError, LockLostError, namedHolder, retryFs, type Lock, type LockInfo, type LockOptions } from "./lock.js";
 
@@ -122,6 +123,9 @@ export interface StartedEntry {
   host: string;
   user: string;
   cliVersion: string;
+  /** B-271: the class and role in force when the command started; absent on a line written before them. */
+  dataClass?: DataClass;
+  role?: EnvironmentRole;
   flags: Record<string, unknown>;
   /** Filled by B-215 (`--reason`, `--ticket`). */
   reason: string | null;
@@ -251,7 +255,24 @@ export interface BlockedEntry {
   };
 }
 
-export type HistoryLine = StartedEntry | FinishedEntry | BlockedEntry;
+/**
+ * B-271: the data class changed. A raise (`why`: the profile declares more, a suspected clone, the production flag)
+ * counts what it removed per store; a person's `class --lower` has `why: ["confirmed"]` and no stores.
+ */
+export interface ClassEntry {
+  v: LineVersion;
+  kind: "class";
+  id: string;
+  at: string;
+  instance: string;
+  from: DataClass;
+  to: DataClass;
+  role: EnvironmentRole;
+  why: ("profile" | "clone" | "production" | "confirmed")[];
+  stores?: { store: string; files: number; bytes: number }[];
+}
+
+export type HistoryLine = StartedEntry | FinishedEntry | BlockedEntry | ClassEntry;
 
 /** The first line of a file this version wrote: its older lines are scrubbed (B-252), by the scrub version `scrub`. Readers skip it. */
 export interface ScrubbedMarker {
@@ -279,7 +300,7 @@ export interface DroppedLine {
 export interface HistoryRecord {
   id: string;
   at: string;
-  command: HistoryCommand | "legacy";
+  command: HistoryCommand | "class" | "legacy";
   status: "finished" | "incomplete" | "blocked" | "legacy";
   decision?: "blocked";
   ok?: boolean;
@@ -295,6 +316,8 @@ export interface HistoryRecord {
   started?: StartedEntry;
   finished?: FinishedEntry;
   blocked?: BlockedEntry;
+  /** B-271: a change of the data class. */
+  class?: ClassEntry;
   legacy?: unknown;
 }
 
@@ -377,7 +400,7 @@ const MAX_NESTING = 512;
 const PIECE_START = '{"v":';
 /** How every line this CLI appends starts, in each version readers take: JSON.stringify writes `v` and `kind` first. */
 const ENTRY_HEADS = [2, HISTORY_VERSION].map((v) => `{"v":${v},"kind":"`);
-const ENTRY_KINDS = ["started", "finished", "blocked", "scrubbed"].map((kind) => `${kind}"`);
+const ENTRY_KINDS = ["started", "finished", "blocked", "class", "scrubbed"].map((kind) => `${kind}"`);
 
 /**
  * B-239: the one warning a set `AI4SNOW_HISTORY_RESULTS` gets, in `run` and `doctor`: the variable
@@ -1555,6 +1578,7 @@ export function maskLine(line: HistoryLine): HistoryLine {
       },
     };
   }
+  if (line.kind === "class") return line; // codes, counts and times only
   const { analysis } = line;
   return {
     ...line,
@@ -1971,6 +1995,9 @@ export function readHistory(instance: string, home: string = dataHome(), options
         ran: "no",
         blocked,
       });
+    } else if (entry.kind === "class") {
+      const change = entry as ClassEntry;
+      records.push({ id: change.id, at: change.at, command: "class", status: "finished", ok: true, ran: "no", class: change });
     }
   });
   return records;

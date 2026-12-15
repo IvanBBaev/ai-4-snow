@@ -401,7 +401,7 @@ test("kb erd, kb process and kb logic print tagged Markdown; unknown names and m
   );
   const erd = await runCli(["kb", "erd", "incident", "-i", "dev"], { env });
   assert.equal(erd.exit, 0, erd.stderr);
-  assert.match(erd.stdout, /^\[ai4snow\] instance=dev1 .* profile=dev domains=session\n> Instance data below/);
+  assert.match(erd.stdout, /^\[ai4snow\] instance=dev1 .* profile=dev domains=session class=confidential role=undeclared\n> Instance data below/);
   assert.equal(mermaidBlocks(erd.stdout).length, 2);
   const cluster = await runCli(["kb", "erd", "x_app", "--part", "1", "-i", "dev"], { env });
   assert.equal(cluster.exit, 0, cluster.stderr);

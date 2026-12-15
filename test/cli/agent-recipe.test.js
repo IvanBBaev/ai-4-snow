@@ -256,7 +256,11 @@ test("every recipe that can deny denies the person's three commands over any ask
       for (const line of PERSON) assert.ok(model.denies(line), `${agent} denies: ${line}`);
     } else {
       assert.ok(
-        json.limits.some((line) => /(cannot|may not) deny ai-4-snow story frame, story approve or approval-key: they are the person's commands/.test(line)),
+        json.limits.some((line) =>
+          /(cannot deny ai-4-snow add, use, class, |may not deny ai-4-snow )story frame, story approve or approval-key: they are the person's commands/.test(
+            line,
+          ),
+        ),
         `${agent}: its limits say it cannot deny the person's commands`,
       );
     }

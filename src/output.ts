@@ -15,6 +15,7 @@ import type { DomainRef } from "./knowledge/domains.js";
 import type { InstanceIdentity, Staleness } from "./knowledge/identity.js";
 import type { NetworkCause } from "./net-errors.js";
 import type { InstanceTime } from "./prelude/clock.js";
+import type { DataClass, EnvironmentRole } from "./policy.js";
 import type { CaptureContext, LiveIdentity, PlatformMessages, Precondition, ScriptError } from "./protocol.js";
 import type { FailureDetail, Ran } from "./runner.js";
 
@@ -53,6 +54,9 @@ export interface IoDetail {
 export interface WaivedTarget {
   host: string;
   protected: true;
+  /** The class and role in force (B-271). */
+  dataClass: DataClass;
+  role: EnvironmentRole;
   ticketWaiver: string;
 }
 
@@ -74,7 +78,17 @@ export interface RunOutput extends VerboseFields, FailureDetail {
   dryRun?: true;
   mode?: "read" | "write";
   /** Where it runs. A run on a protected instance whose ticket the profile waived carries it too, with the waiver (B-227). */
-  target?: { host: string; scope: string; es: string; protected: boolean; rollback: boolean; ticketWaiver?: string };
+  target?: {
+    host: string;
+    scope: string;
+    es: string;
+    protected: boolean;
+    /** The class and role in force (B-271). */
+    dataClass: DataClass;
+    role: EnvironmentRole;
+    rollback: boolean;
+    ticketWaiver?: string;
+  };
   /** SHA-256 of the decoded script: the script the analyzer judged, as the user is shown it. */
   scriptHash?: string;
   /**
@@ -523,7 +537,23 @@ export interface AddOutput {
   ok: true;
   instance: string;
   file: string;
+  /** The class and role it recorded (B-271). */
+  dataClass: DataClass;
+  role: EnvironmentRole;
+  warnings?: string[];
   next: string;
+}
+
+/** `class --lower` (B-271): what a person confirmed, and what was in force before. */
+export interface ClassOutput {
+  v: 1;
+  command: "class";
+  ok: true;
+  instance: string;
+  dataClass: DataClass;
+  role: EnvironmentRole;
+  previous: { dataClass: DataClass; role: EnvironmentRole };
+  warnings?: string[];
 }
 
 export interface UseOutput {
@@ -550,6 +580,9 @@ export interface KbStatusOutput {
   kb?: KbRef;
   instance: string;
   status: "ready" | "missing";
+  /** The instance's class and role in force (B-271). */
+  dataClass: DataClass;
+  role: EnvironmentRole;
   dir?: string;
   discoveredAt?: string;
   /** Days since `discoveredAt`: information only, never a reason to call the knowledge stale (OD-16). */
@@ -616,6 +649,7 @@ export type Output =
   | DiscoverOutput
   | InstancesOutput
   | AddOutput
+  | ClassOutput
   | UseOutput
   | KbStatusOutput
   | AgentOutput

@@ -57,7 +57,7 @@ nothing, reads the knowledge without writing a cache, and quotes only that scrip
 | `check` of any other path, or of stdin | ask | `check` reads the file it is given. Its findings then come without the file's lines (OD-37), but a path outside the scratch folder still reads a local file (B-251). |
 | `run`, `probe`, `discover` | ask, always | They sign in to an instance. |
 | `history`, `migrate`, `agent` | ask | They read the local journal or change local files. |
-| `add`, `use` | deny | Instance profiles are set up by a person in their own terminal. |
+| `add`, `use`, `class` | deny | Instance profiles and their data class are set up by a person in their own terminal. |
 | `story frame`, `story approve`, `approval-key` | deny where the harness can (Claude Code, Codex, Gemini CLI; Copilot CLI's deny patterns are in its snippet but unverified); never auto-approved in VS Code, Cursor and Copilot CLI | The person's own commands (OD-52), run in their own terminal; not available yet. The CLI refuses anything before them (exit 64), so no order of the arguments slips past a prefix rule (but see below). |
 | any command with `--write`, `--force` or `--allow…` | ask, always | Write and override flags (R-09); the `--allow` prefix also covers the protected-instance override. |
 | reads of the `instances/` and `history/` folders and of `history.key`, edits of the config folder | deny where the harness can | The profiles hold credentials (SEC-R-03); the history key keeps result fingerprints from confirming guessed values (B-252). |
@@ -181,11 +181,13 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
     "deny": [
       "Bash(ai-4-snow add*)",
       "Bash(ai-4-snow use*)",
+      "Bash(ai-4-snow class*)",
       "Bash(ai-4-snow story frame*)",
       "Bash(ai-4-snow story approve*)",
       "Bash(ai-4-snow approval-key*)",
       "PowerShell(ai-4-snow add*)",
       "PowerShell(ai-4-snow use*)",
+      "PowerShell(ai-4-snow class*)",
       "PowerShell(ai-4-snow story frame*)",
       "PowerShell(ai-4-snow story approve*)",
       "PowerShell(ai-4-snow approval-key*)",
@@ -231,7 +233,7 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
   "chat.tools.terminal.autoApprove": {
     "/^ai-4-snow(\\.cmd)? (kb|instances|guide|scratch)\\b/": true,
     "/^ai-4-snow(\\.cmd)? check \\.ai4snow(\\/[\\w-][\\w.-]*)+(\\s|$)/": true,
-    "/^(npx )?ai-4-snow(\\.cmd)? (run|probe|discover|history|migrate|agent|add|use)\\b/": false,
+    "/^(npx )?ai-4-snow(\\.cmd)? (run|probe|discover|history|migrate|agent|add|use|class)\\b/": false,
     "/^(npx )?ai-4-snow(\\.cmd)? (story (frame|approve)|approval-key)\\b/": false,
     "/ --(write|force|allow)\\b/": {
       "approve": false,
@@ -265,7 +267,7 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
   for that session:
 
 ```sh
-copilot --allow-tool "shell(ai-4-snow kb:*)" --allow-tool "shell(ai-4-snow instances)" --allow-tool "shell(ai-4-snow guide)" --allow-tool "shell(ai-4-snow guide glide)" --allow-tool "shell(ai-4-snow scratch)" --deny-tool "shell(ai-4-snow add:*)" --deny-tool "shell(ai-4-snow use:*)" --deny-tool "shell(ai-4-snow story frame:*)" --deny-tool "shell(ai-4-snow story approve:*)" --deny-tool "shell(ai-4-snow approval-key:*)"
+copilot --allow-tool "shell(ai-4-snow kb:*)" --allow-tool "shell(ai-4-snow instances)" --allow-tool "shell(ai-4-snow guide)" --allow-tool "shell(ai-4-snow guide glide)" --allow-tool "shell(ai-4-snow scratch)" --deny-tool "shell(ai-4-snow add:*)" --deny-tool "shell(ai-4-snow use:*)" --deny-tool "shell(ai-4-snow class:*)" --deny-tool "shell(ai-4-snow story frame:*)" --deny-tool "shell(ai-4-snow story approve:*)" --deny-tool "shell(ai-4-snow approval-key:*)"
 ```
 
 - **Limits:**
@@ -306,7 +308,7 @@ development instances only, with credentials in a GitHub Environment with requir
 prefix_rule(pattern = ["ai-4-snow", ["kb", "instances", "guide", "scratch"]], decision = "allow", justification = "Local knowledge and the instance list; no instance is contacted.")
 prefix_rule(pattern = ["ai-4-snow", ["check", "run", "probe", "discover", "history", "migrate", "agent"]], decision = "prompt", justification = "Reaches a ServiceNow instance, changes local files or accepts write flags.")
 prefix_rule(pattern = ["npx", "ai-4-snow"], decision = "prompt", justification = "Invoke ai-4-snow directly.")
-prefix_rule(pattern = ["ai-4-snow", ["add", "use"]], decision = "forbidden", justification = "A person sets up instance profiles in their own terminal.")
+prefix_rule(pattern = ["ai-4-snow", ["add", "use", "class"]], decision = "forbidden", justification = "A person sets up instance profiles in their own terminal.")
 prefix_rule(pattern = ["ai-4-snow", "story", ["frame", "approve"]], decision = "forbidden", justification = "A person runs this in their own terminal.")
 prefix_rule(pattern = ["ai-4-snow", "approval-key"], decision = "forbidden", justification = "A person runs this in their own terminal.")
 ```
@@ -395,7 +397,7 @@ priority = 200
 
 [[rule]]
 toolName = "run_shell_command"
-commandPrefix = ["ai-4-snow add", "ai-4-snow use"]
+commandPrefix = ["ai-4-snow add", "ai-4-snow use", "ai-4-snow class"]
 decision = "deny"
 priority = 300
 denyMessage = "A person sets up instance profiles in their own terminal."

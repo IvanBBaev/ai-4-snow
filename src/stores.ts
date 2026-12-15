@@ -43,6 +43,7 @@ export type StoreId =
   | "history-key"
   | "instance-salt"
   | "store-identity"
+  | "data-class"
   | "story-key"
   | "profile"
   | "locks";
@@ -121,6 +122,16 @@ const REGISTRY: Record<StoreId, StoreDefinition> = {
     raise: GUARD,
     forget: SWEEP,
   },
+  "data-class": {
+    id: "data-class",
+    title: "the confirmed data class and role, with the record of a raise under way (state/<instance>/class.json; B-271)",
+    locations: ["data"],
+    raise: GUARD,
+    forget: {
+      sweep: false,
+      keeps: "the confirmed class stays with the profile, unless forget is given --profile: without it a hand edit could lower the class",
+    },
+  },
   "story-key": {
     id: "story-key",
     title: "each story's key (stories/<key>/<story>/story.key): destroying it destroys the story's value hashes (B-025)",
@@ -138,7 +149,7 @@ const REGISTRY: Record<StoreId, StoreDefinition> = {
   locks: {
     id: "locks",
     title:
-      "locks (knowledge/<instance>/lock, history/<instance>.jsonl.lock, state/attempts.json.lock, and beside each the claims and marks of its last epochs)",
+      "locks (knowledge/<instance>/lock, history/<instance>.jsonl.lock, state/attempts.json.lock, state/<instance>/class.json.lock, and beside each the claims and marks of its last epochs)",
     locations: ["data"],
     raise: {
       sweep: false,
@@ -231,6 +242,12 @@ function stateOwner([name, file, ...rest]: string[]): Ownership | undefined {
   if (file === "auth-fail.json") return own("auth-backoff", name);
   // B-025: the instance key's salt and identity binding (src/keys.ts), with the names they are written under.
   if (file === "keys.salt" || /^\.keys\.salt\.[0-9a-f]{16}\.tmp$/.test(file)) return own("instance-salt", name);
+  // B-271: the confirmed class (src/class-record.ts).
+  if (file === "class.json" || /^\.class\.json\.[0-9a-f]{16}\.tmp$/.test(file)) return own("data-class", name);
+  if (file.startsWith("class.json.lock")) {
+    const sibling = file.slice("class.json.lock".length);
+    return sibling === "" || LOCK_SIBLING.test(sibling) ? own("locks", name) : undefined;
+  }
   if (file === "identity.json" || /^\.identity\.json\.[0-9a-f]{16}\.tmp$/.test(file)) return own("store-identity", name);
   return undefined;
 }
@@ -266,7 +283,9 @@ export function ownerOf(location: Location, relative: string): Ownership | undef
     if (top === undefined || (top === "instances" && !rest.length)) return folder();
     if (!rest.length && top !== undefined && (named(top, "history.key") || /^\.history\.key\.[0-9a-f]{16}\.tmp$/.test(top))) return own("history-key");
     if (top === "default" && !rest.length) return own("profile");
-    const profile = top === "instances" && rest.length === 1 ? /^(.+)\.env$/.exec(rest[0] ?? "")?.[1] : undefined;
+    // With the temporary name `class --lower` rewrites a profile under (src/fs/atomic.ts, B-271).
+    const entry = rest[0] ?? "";
+    const profile = top === "instances" && rest.length === 1 ? (/^\.(.+)\.env\.[0-9a-f]{16}\.tmp$/.exec(entry) ?? /^(.+)\.env$/.exec(entry))?.[1] : undefined;
     return profile === undefined ? undefined : own("profile", profile);
   }
   switch (top) {
@@ -296,6 +315,10 @@ export interface SweepOptions {
   reason: "raise" | "forget";
   /** `forget` only: the profile too (`forget --profile`). */
   profile?: boolean;
+  /** Only these of the stores `reason` sweeps (B-271 sweeps one at a time and keeps its receipt between them). */
+  stores?: readonly StoreId[];
+  /** Only these paths (`pathKey`) and what lies below them: what an earlier sweep could not cover (B-271). */
+  within?: ReadonlySet<string>;
   /** Count only; nothing is deleted. */
   dryRun?: boolean;
   /** Called before each removal; a throw stops the sweep there (tests simulate an interruption). */
@@ -316,7 +339,12 @@ export interface SweepSkip {
   location: Location;
   path: string;
   why: string;
+  /** No store owns it, and it lies in a folder that no instance has to itself (a script in `.ai4snow/`): nothing says whose it is. */
+  shared?: true;
 }
+
+/** A path of a sweep as `SweepOptions.within` names it. */
+export const pathKey = ({ location, path: relative }: Pick<SweepSkip, "location" | "path">): string => `${location}:${relative}`;
 
 /**
  * What a sweep removed, per store (zeros included), the stores it kept, with the reason, and what
@@ -346,7 +374,7 @@ export function sweepPlan(reason: "raise" | "forget", profile = false): { sweeps
   const sweeps: StoreId[] = [];
   const kept: Array<{ store: StoreId; why: string }> = [];
   for (const store of STORES) {
-    const rule = reason === "forget" && store.id === "profile" && profile ? SWEEP : store[reason];
+    const rule = reason === "forget" && (store.id === "profile" || store.id === "data-class") && profile ? SWEEP : store[reason];
     if (rule.sweep) sweeps.push(store.id);
     else kept.push({ store: store.id, why: rule.keeps });
   }
@@ -364,7 +392,7 @@ function readabilityMarker(location: Location, relative: string): boolean {
 }
 
 /** Records a path the sweep could not cover. */
-type Skip = (location: Location, relative: string, why: string) => void;
+type Skip = (location: Location, relative: string, why: string, shared?: boolean) => void;
 
 /** Why a link is in the receipt although the sweep removes it. */
 const LINK_ONLY = "a link, never followed: the sweep removes the link only, not what it points to";
@@ -389,20 +417,33 @@ export function sweepInstance(instance: string, options: SweepOptions): SweepRec
   if (!INSTANCE_NAME.test(instance)) throw new TypeError(`"${instance}" is not an instance name`);
   const target = instance.toLowerCase();
   const dryRun = Boolean(options.dryRun);
-  const { sweeps, kept } = sweepPlan(options.reason, Boolean(options.profile));
+  const { sweeps: all, kept } = sweepPlan(options.reason, Boolean(options.profile));
+  const only = options.stores;
+  const sweeps = only ? all.filter((store) => only.includes(store)) : all;
   // The installation key is shared by every instance (each has its own salt): it is not counted as swept.
   const counts = new Map<StoreId, SweepCount>(sweeps.filter((store) => store !== "history-key").map((store) => [store, { store, files: 0, bytes: 0 }]));
   const skipped = new Map<string, SweepSkip>();
-  const skip: Skip = (location, relative, why) => {
-    const key = `${location}:${relative}`;
-    if (!skipped.has(key)) skipped.set(key, { location, path: relative, why });
+  /** Whether the sweep is about this path: with `within`, one of those or below one. */
+  const wanted = (location: Location, relative: string): boolean => {
+    if (!options.within) return true;
+    const parts = relative.split("/");
+    return parts.some((_part, i) => options.within?.has(pathKey({ location, path: parts.slice(0, i + 1).join("/") })));
+  };
+  /** Whether one of the paths of `within` lies below this one: what hides it there is reported, never removed. */
+  const above = (location: Location, relative: string): boolean =>
+    [...(options.within ?? [])].some((key) => key.startsWith(`${pathKey({ location, path: relative })}/`));
+  const skip: Skip = (location, relative, why, shared = false) => {
+    const key = pathKey({ location, path: relative });
+    if (!skipped.has(key) && (wanted(location, relative) || above(location, relative)))
+      skipped.set(key, { location, path: relative, why, ...(shared ? { shared } : {}) });
   };
   const mine = (owner: Ownership | undefined): boolean => owner?.instance?.toLowerCase() === target;
   const removals: Removal[] = [];
   const folders: string[] = [];
   const plan = (location: Location, root: string, store: StoreId, file: string, size: number, link: boolean, first: boolean): void => {
-    if (!counts.has(store)) return;
-    removals.push({ file, size, location, root, relative: path.relative(root, file).split(path.sep).join("/"), store, link, first });
+    const relative = path.relative(root, file).split(path.sep).join("/");
+    if (!counts.has(store) || !wanted(location, relative)) return;
+    removals.push({ file, size, location, root, relative, store, link, first });
   };
 
   /**
@@ -414,7 +455,7 @@ export function sweepInstance(instance: string, options: SweepOptions): SweepRec
     const owner = ownerOf(location, relative);
     const own = mine(owner);
     if (!own && !(owner && "container" in owner && owner.instance === undefined)) {
-      if (!owner && (inside || relative.includes("/"))) skip(location, relative, "no registered store owns it: not swept");
+      if (!owner && (inside || relative.includes("/"))) skip(location, relative, "no registered store owns it: not swept", !inside);
       return;
     }
     const file = path.join(root, ...relative.split("/"));

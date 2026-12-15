@@ -78,7 +78,7 @@ stops ai-4-snow from reading a profile in a process no such code has changed, no
 Each instance is one file, `<config>/instances/<name>.env` (mode 0600; folders below):
 
 ```sh
-ai-4-snow add dev  --host dev12345.service-now.com --user admin --unprotected
+ai-4-snow add dev  --host dev12345.service-now.com --user admin --unprotected   # asks for the data class
 ai-4-snow add prod --host acme.service-now.com     --user admin     # protected (default)
 # fill in SN_PASSWORD yourself, in your own editor; never paste it into an AI chat
 ai-4-snow probe -i dev          # sign-in check, runs nothing
@@ -102,9 +102,45 @@ SN_PROTECTED=false
   production records, or a clone with documented anonymisation) or `confidential` (production,
   its clones with real data, and every customer or third-party instance). Only these three are
   accepted (any case, an inline `# comment` is fine); anything else is a configuration error
-  naming the file, and a profile without one counts as `confidential`, never lower. What each
-  class allows is decided in `src/policy.ts`; commands follow it once the class is wired in
-  (B-271), so today the class changes nothing else.
+  naming the file, and a profile without one counts as `confidential`, never lower. `add` asks
+  for it at a terminal and proposes `synthetic` for a personal developer instance
+  (`dev<4 to 6 digits>.service-now.com`) and `confidential` for `--env uat`, `staging` or
+  `clone`; without a terminal it takes `--data-class <class>`, else `confidential` with a warning.
+- `SN_ENVIRONMENT` is the environment's role, `dev`, `test`, `uat`, `staging` or `clone`
+  (`add --env <role>`; without it `undeclared`): a person's word, never verified. UAT and staging
+  with real data are protected and `confidential` (`add` refuses `--unprotected` for them); a
+  development or test instance refreshed from production is `--unprotected --data-class
+  confidential`: writable, and nothing of it is meant to be kept.
+- **The class in force** is the higher of the one the profile declares and the one confirmed
+  before: `add` records it, or the first run, probe or discover of a profile that has no record
+  (`<data>/state/<name>/class.json`). Raise it by editing `SN_DATA_CLASS`: the next command of the
+  list below confirms the higher class. A hand edit never lowers it (a warning says so). When a
+  run or a discover meets another `instance_name` or `instance_id` than the confirmed one (a
+  suspected clone), or the instance says that it is production, the class is `confidential` until
+  a person confirms the class and role again; a class confirmed for an instance that says it is
+  production stays. A record that cannot be read makes the class `confidential` too.
+- `ai-4-snow class -i <name> --lower [--data-class <class>] [--env <role>]` lowers the class,
+  changes the role, or confirms both after a suspected clone. It is for a person: only at a
+  terminal (else exit 64), after typing the profile's name. Every agent recipe that can deny a
+  command denies it; those of VS Code and Cursor cannot, and only keep it from being approved.
+- **Raising the class** removes from this machine what the instance kept under the lower one: at
+  the next `run`, `probe`, `discover`, `add`, `use` or `history purge`, the knowledge builds with
+  their pages, raw rows and index, the spill files, `live.json` and `capabilities.json`. The
+  journal's lines, the keys and the profile stay ([SECURITY.md](SECURITY.md#data-handling)). The
+  journal gets a `class` line with the count per store (`history show <id>`), and stderr says what
+  was removed, as do the `warnings` of a run, a dry run, a probe and a discover. It happens before
+  the command reads its own arguments, so also when it is then refused, whose document does not say
+  it, or is a dry run. A raise that was interrupted goes on at the next such
+  command; a file in the instance's own folders that ai-4-snow did not write is never deleted, and
+  the raise is reported as unfinished until you remove it. `kb`, `check` and `doctor` only warn. A
+  file you wrote with `--out`, or a spill file in another working folder, is yours to delete.
+- What each class allows is decided in `src/policy.ts`. Today the class turns off scoped runs (not
+  built yet, B-220), `discover --all-domains` and domain names; a refusal has `failure: "class"`
+  (or `"protected"`), exit 3 and `needsUserConfirmation: false`: no flag unlocks it. That a
+  `confidential` profile needs an authorisation record to `discover` at all comes with B-230.
+  The class and role in force show as `dataClass` and `role` in `instances`, `doctor`,
+  `kb status`, every `target` and the journal's `started` lines, and as `class=` and `role=` in
+  `kb`'s tag line.
 - A protected instance refuses `run`, `probe`, `discover` and `doctor --online` with exit 3 and
   `{"failure":"protected","needsUserConfirmation":true}` before any request. The message asks
   the agent to get your confirmation, and the ticket, in chat and never names the bypass flag.
@@ -503,7 +539,7 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 | 1 | the script ran and threw (`failure: "script"`, `ran: "yes"`), or the wrapper proved with the run's nonce that it did not compile (`error.kind: "compile"`) or names a table or field the instance lacks (`failure: "precondition"`, `precondition.kind: "schema"`), both `ran: "no"`: fix the script |
 | 1 | the same in write mode (`--write`, or a write or tier-X operation the analyzer found): `writesMayHaveCommitted: true`, `historyId`, `rollbackContext` when the run's history row has one, and a `next` that says not to re-run it, but to check the effects or have the user roll back, then run only on the remaining rows. A background script has no transaction, so its writes before the failure stay committed |
 | 2 | the script did not run, proven before execution (auth or instance with a `reason`, CSRF, network, timeout or interrupt before the POST; `failure: "io"` when the history line that had to go first could not be written: on a protected instance with `io: {code, path}`, and in write mode on every profile with `io: {code, path, retryable}`, `code: "EBUSY"` when the journal's lock was still held after 10 s); `failure: "busy"` with `kind: "inFlight"` and `inFlight: {runId, since, until}` when a run of the same script is in flight on the instance (never start it again: wait for that run's output; see [One run in flight](#one-run-in-flight)), and `failure: "io"` when the run's in-flight lock or a write's unresolved marker could not be used; `ran: "no"`. For `history purge`, `failure: "busy"`: another process holds the journal's lock, or the purge lost it, and no entry was removed |
-| 3 | not run: a precondition other than schema refused it (`failure: "precondition"`, `ran: "no"`, `needsUserConfirmation: false`, `stopRetrying: true`: do not retry it unchanged), a write outside a story waits for the user's approval of its `approveHash` (`precondition.kind: "approval"`, `needsUserConfirmation: true`; nothing was sent), the user must decide (`failure: "protected"`, `needsUserConfirmation: true`), a protected instance refuses a write (`failure: "protected"`, `needsUserConfirmation: false`: no flag unlocks it), the script must change (`failure: "blocked"`, with `next` and `analysis`), or a write of the same script on the instance has an unknown outcome (`failure: "unresolved"`, `ran: "no"`: its transaction may still be running; never run it again, see [One run in flight](#one-run-in-flight)); a dry run exits 3 where the run would refuse its script for the verdict (`blocked`, or `protected` for a write the protected instance refuses), as a run document with that `failure` and `dryRun: true` |
+| 3 | not run: a precondition other than schema refused it (`failure: "precondition"`, `ran: "no"`, `needsUserConfirmation: false`, `stopRetrying: true`: do not retry it unchanged), a write outside a story waits for the user's approval of its `approveHash` (`precondition.kind: "approval"`, `needsUserConfirmation: true`; nothing was sent), the user must decide (`failure: "protected"`, `needsUserConfirmation: true`), a protected instance refuses a write (`failure: "protected"`, `needsUserConfirmation: false`: no flag unlocks it), the data class turns the function off (`failure: "class"`, `needsUserConfirmation: false`: only a person lowers the class), the script must change (`failure: "blocked"`, with `next` and `analysis`), or a write of the same script on the instance has an unknown outcome (`failure: "unresolved"`, `ran: "no"`: its transaction may still be running; never run it again, see [One run in flight](#one-run-in-flight)); a dry run exits 3 where the run would refuse its script for the verdict (`blocked`, or `protected` for a write the protected instance refuses), as a run document with that `failure` and `dryRun: true` |
 | 4 | outcome unknown: the POST was sent and no result came back (`failure: "unknown"`, or `"timeout"` / `"interrupted"` after the POST), or the page came back without any marker of the wrapper (`"unknown"`), or with a result, error or capped marker but without the closing marker after it (`"unknown"`, FIX-035: what it carried is a line of `logs`; in read mode `next` says the script may be run again), or the platform reported a compile error with no marker of the wrapper (`"unknown"`: nothing proves the script did not run); `ran: "unknown"`. Never re-run a write: in write mode `next` says not to re-run it but to check its effects with a read-only script, then run it only on the remaining rows, and names `history resolve <runId>` only as not available yet (B-921 builds it). Unless a page came back complete, `cancel` says whether the request to cancel the transaction reached the instance |
 | 64 | usage, configuration or input error (bad flag, `--no-history` or `--raw` in write mode, `--no-rollback` with `--write`, scoped run, missing, empty or non-UTF-8 script, a file the local-file guard refuses, unknown instance) |
 | 70 | internal error (a bug in ai-4-snow) |
@@ -1165,7 +1201,7 @@ the Markdown views `kb table` / `kb page` / `kb search` and `story report --md`
 ([Story commands](#story-commands-not-available-yet)). Each document starts with `"v": 1` and
 `"command"`, is one compact line (`--pretty` indents it), and validates against its JSON
 Schema in [`schemas/`](schemas/) (`run`, `probe`, `discover`, `instances`, `add`, `use`,
-`kb-status`, `kb-path`, `kb-pages-build`, `agent-install`, `agent-uninstall`, `agent-recipe`, `doctor`, `not-built` for any document whose `reason` is `not-built`, whatever its command (a command, or a hook of a flag, that is not built yet; exit 3), and `error` for exits 64 and 70). Keys come in a fixed order: `v, command, ok,
+`kb-status`, `kb-path`, `kb-pages-build`, `agent-install`, `agent-uninstall`, `agent-recipe`, `doctor`, `class`, `not-built` for any document whose `reason` is `not-built`, whatever its command (a command, or a hook of a flag, that is not built yet; exit 3), and `error` for exits 64 and 70). Keys come in a fixed order: `v, command, ok,
 failure, reason, message, cause, hint, excerpt, instance, ran, returned, result, redactions, error,
 platformMessages, logs, warnings, knowledge, hints, durationMs`, then the other fields (e.g.
 `build`, `live`, `capture`, `kb`). In `run`, `returned` tells "returned nothing"
@@ -1477,7 +1513,7 @@ reason, and the tag shows `stale=<reason>` plus a second line saying what to do:
 
 | Reason | When | Effect |
 |---|---|---|
-| `identity` | `instance_name` or `instance_id` changed (clone, zBoot, reset) | a run warns to re-check the profile's credentials and data class; `kb` reads and `run --kb` exit 64 until `discover` |
+| `identity` | `instance_name` or `instance_id` changed (clone, zBoot, reset) | a run warns to re-check the profile's credentials and data class, and the class is `confidential` until a person confirms it (`class --lower`); `kb` reads and `run --kb` exit 64 until `discover` |
 | `build` | `glide.buildtag` changed (upgrade, patch) | `kb` works; verify critical fields live |
 | `schema` | reserved: the dictionary fingerprint is read once per `discover`, never per run | — |
 
@@ -1739,16 +1775,16 @@ the trailer of every script the discover posts (`domains=all`). It is refused, w
 nothing sent, on a protected profile (no flag unlocks it) and on a `confidential` one (until an
 authorisation record can name the domains, B-230, every `confidential` profile, including a
 profile without `SN_DATA_CLASS`). `discover` and `kb status` report `domainScope` (`session` or
-`all`), and every `kb` Markdown output's tag line ends with `domains=session` or `domains=all`;
+`all`), and every `kb` Markdown output's tag line carries `domains=session` or `domains=all`;
 the scope is part of each domain dataset's spec, so switching it re-reads those datasets in full,
 also with `--incremental`. UI policies, data policies and ACLs are stored without domain columns,
 and both scopes read them with a plain `query()`: never a record outside the session's domains (the
 card says so), and an incremental refresh reads them in full when the session's domain changed or
 could not be read. Domain names are kept only on a `synthetic` or `internal` profile;
 on every other profile `domains.tsv` has no names and every view shows the domain's sys_id. A
-build made before a class was raised by hand keeps that build's names in `kb` views until the
-next discover (B-271's raise will sweep the knowledge); `sessionDomain` and a run's `domain`
-follow the profile's current class at once.
+build made before a class was raised keeps that build's names in `kb` views until the
+next run, probe or discover removes it (B-271); `sessionDomain` and a run's `domain`
+follow the class in force at once.
 `discover` and `kb status` report the discovering session's domain as
 `sessionDomain: {sysId, name}`; a run reports the session domain its results are scoped to
 as `domain: {sysId, name}` (the name comes from the knowledge, so `domain` is listed in

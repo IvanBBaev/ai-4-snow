@@ -1,49 +1,580 @@
-// `add`'s flags (B-919's flag file for B-271, Variant B): the name, host and user, protected or
-// not, the custom domain and the profile they write, moved here from src/cli.ts unchanged.
-// B-271 fills dataClass; until then it refuses.
+// `add`'s flags (B-919's flag file, Variant B) and the data class and role of a profile (B-271;
+// OD-31 C6 and C13): what `add` records, `class --lower`, and the class and role every output shows.
+//
+// `add` at a terminal asks for the class and proposes one from the host (policy.ts's proposeClass);
+// without a terminal it takes `--data-class`, else the class is `confidential` with a warning, never
+// lower. `--env` declares the environment's role. `class -i <name> --lower` lowers a class, changes
+// the role or confirms both after a suspected clone: only for a person at a terminal, who types the
+// profile's name. Both write the profile and the confirmed record (src/class-record.ts).
 
-import { addInstance, type Env } from "../config.js";
-import { UsageError } from "../errors.js";
-import type { AddOutput } from "../output.js";
-import type { DataClass, EnvironmentRole } from "../policy.js";
+import { lstatSync, rmSync } from "node:fs";
+import path from "node:path";
+import { addInstance, instancesDir, listInstanceNames, loadProfileFlags, profileHost, resolveInstanceName, setProfileClass, type Env } from "../config.js";
+import {
+  classRank,
+  classState,
+  higherClass,
+  lowerClass,
+  observeInstance,
+  raiseStores,
+  readClassRecord,
+  withClassLock,
+  writeClassRecord,
+  type ClassRecord,
+  type ClassState,
+  type DeclaredClass,
+  type Observed,
+  type RaiseRecord,
+  type RaiseResult,
+  type ReadRecord,
+} from "../class-record.js";
+import { CliError, ConfigError, EXIT, UsageError } from "../errors.js";
+import { HISTORY_VERSION, HistoryLockedError, newRunId, type ClassEntry } from "../history.js";
+import { errnoCode, LocalIoError } from "../fs/errors.js";
+import { lockFile } from "../knowledge/store.js";
+import { acquireLock, LockBusyError, LockLostError, namedHolder, type Lock } from "../lock.js";
+import type { AddOutput, ClassOutput } from "../output.js";
+import {
+  CLASS_DEFINITIONS,
+  DATA_CLASSES,
+  ENVIRONMENT_ROLES,
+  isDataClass,
+  isPdiHost,
+  proposeClass,
+  type DataClass,
+  type EnvironmentRole,
+  type Refusal,
+} from "../policy.js";
 import { notBuiltFlag } from "./not-built.js";
+
+/** What a person's command reads of the CLI's streams. */
+interface PersonIo {
+  stdin: AsyncIterable<string | Uint8Array>;
+  stdinIsTTY: boolean;
+  stderr: { write(chunk: string): unknown };
+}
+
+interface ClassValues {
+  "data-class"?: string | undefined;
+  env?: string | undefined;
+}
 
 /** What `add` reads of the CLI's Context: a structural subset, so this file never imports cli.ts. */
 export interface AddContext {
   /** The positional arguments: the instance name. */
   args: string[];
-  values: { host?: string; user?: string; protected?: boolean; unprotected?: boolean; "custom-domain"?: boolean };
-  deps: { env: Env };
+  values: ClassValues & { host?: string; user?: string; protected?: boolean; unprotected?: boolean; "custom-domain"?: boolean; writes?: string };
+  deps: { env: Env; now: () => number };
+  io: PersonIo;
+  /** The data folder. */
+  home: string;
 }
 
-/**
- * `add <name> --host <host> --user <user> [--unprotected] [--custom-domain]`: checks the flags,
- * writes the instance file (protected unless --unprotected) and returns the document to print.
- */
-export function addCommand(ctx: AddContext): AddOutput {
-  const name = ctx.args[0]?.toLowerCase();
-  const { host, user } = ctx.values;
-  if (!name || !host || !user) throw new UsageError("usage: add <name> --host <host> --user <user> [--unprotected] [--custom-domain]");
-  if (ctx.values.protected && ctx.values.unprotected) throw new UsageError("--protected and --unprotected exclude each other");
-  // Protected unless the user explicitly opts out (R-08).
-  const file = addInstance(name, host, user, !ctx.values.unprotected, ctx.deps.env, { customDomain: Boolean(ctx.values["custom-domain"]) });
+/** Switched on by the item that builds what the flag asks for; no flag, variable or profile key does. */
+export interface AddGates {
+  /** `--writes story-only` (B-948, which also refuses `run --write` on such a profile). */
+  writes: boolean;
+}
+export const ADD_GATES: Readonly<AddGates> = Object.freeze({ writes: false });
+
+const CLASS_LIST = DATA_CLASSES.join("|");
+const ROLE_LIST = ENVIRONMENT_ROLES.join("|");
+export const ADD_USAGE = `add <name> --host <host> --user <user> [--data-class ${CLASS_LIST}] [--env ${ROLE_LIST}] [--unprotected] [--custom-domain]`;
+export const CLASS_USAGE = `class -i <name> --lower [--data-class ${CLASS_LIST}] [--env ${ROLE_LIST}]`;
+
+/** The roles that hold production data before a release (OD-31 C13): protected and `confidential`. */
+const PRE_PRODUCTION: ReadonlySet<EnvironmentRole> = new Set(["uat", "staging"]);
+
+function classFlag(values: ClassValues): DataClass | undefined {
+  const given = values["data-class"];
+  if (given === undefined) return undefined;
+  const value = given.trim().toLowerCase();
+  if (!isDataClass(value)) throw new UsageError(`--data-class takes ${DATA_CLASSES.join(", ")}, not "${given}"`);
+  return value;
+}
+
+function roleFlag(values: ClassValues): EnvironmentRole | undefined {
+  const given = values.env;
+  if (given === undefined) return undefined;
+  const role = ENVIRONMENT_ROLES.find((known) => known === given.trim().toLowerCase());
+  if (!role) throw new UsageError(`--env takes ${ENVIRONMENT_ROLES.join(", ")}, not "${given}"`);
+  return role;
+}
+
+/** Reads lines a person types, across several prompts. */
+function lineReader(io: PersonIo): { ask: (prompt: string) => Promise<string>; close: () => Promise<void> } {
+  const chunks = io.stdin[Symbol.asyncIterator]();
+  const decoder = new TextDecoder();
+  let held = "";
   return {
-    v: 1,
-    command: "add",
-    ok: true,
-    instance: name,
-    file,
-    next: `The user sets the password in their own terminal; never ask for it in chat. Then: ai-4-snow probe -i ${name}`,
+    ask: async (prompt) => {
+      io.stderr.write(`${prompt}\n`);
+      for (;;) {
+        const end = held.indexOf("\n");
+        if (end !== -1) {
+          const line = held.slice(0, end).replace(/\r$/, "");
+          held = held.slice(end + 1);
+          return line.trim();
+        }
+        const next = await chunks.next();
+        if (next.done) throw new UsageError("the input ended before an answer: nothing was changed");
+        held += typeof next.value === "string" ? next.value : decoder.decode(next.value, { stream: true });
+        if (held.length > 4096) throw new UsageError("the answer is too long: nothing was changed");
+      }
+    },
+    close: async () => void (await chunks.return?.()),
   };
 }
 
+/** Asks for a class until one is typed (three times at most); an empty answer takes the proposal. */
+async function askClass(
+  ask: (prompt: string) => Promise<string>,
+  offered: readonly DataClass[],
+  proposal: DataClass | undefined,
+  why: string,
+): Promise<DataClass> {
+  const choices = offered.map((dataClass) => `${dataClass}: ${CLASS_DEFINITIONS[dataClass]}`).join("; ");
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const answer = (await ask(`The data class says what data the instance holds. ${choices}. Class${proposal ? ` [${proposal}${why}]` : ""}:`)).toLowerCase();
+    if (answer === "" && proposal) return proposal;
+    if (isDataClass(answer) && offered.includes(answer)) return answer;
+  }
+  throw new UsageError(`no class was chosen (${offered.join(", ")}): nothing was changed`);
+}
+
 /**
- * B-271 fills this: the data class and environment role `add` records. At a terminal it asks,
- * proposing B-229's suggestion (policy.ts's proposeClass); without one it takes `--data-class`,
- * else `confidential` with a warning, never lower; `--env dev|test|uat|staging|clone` declares
- * the role; `--writes story-only` refuses `not-built` until B-948. Not called before B-271:
- * until then it refuses `not-built`.
+ * The class and role `add` records. At a terminal it asks, proposing what the role or the host suggests;
+ * without one it takes `--data-class`, else `confidential` with a warning, never lower.
  */
-export function dataClass(_ctx: AddContext, _name: string): { dataClass: DataClass; role: EnvironmentRole; warnings: string[] } {
-  return notBuiltFlag("B-271");
+export async function dataClass(ctx: AddContext, name: string, host: string): Promise<{ dataClass: DataClass; role: EnvironmentRole; warnings: string[] }> {
+  const role = roleFlag(ctx.values) ?? "undeclared";
+  const given = classFlag(ctx.values);
+  if (given) return { dataClass: given, role, warnings: [] };
+  if (ctx.io.stdinIsTTY) {
+    const copied = role === "uat" || role === "staging" || role === "clone";
+    const proposal = copied ? "confidential" : proposeClass({ host })?.dataClass;
+    const reader = lineReader(ctx.io);
+    try {
+      const why = copied ? `, as its role is ${role}` : isPdiHost(host) ? ", a personal developer instance" : "";
+      return { dataClass: await askClass(reader.ask, DATA_CLASSES, proposal, why), role, warnings: [] };
+    } finally {
+      await reader.close();
+    }
+  }
+  return {
+    dataClass: "confidential",
+    role,
+    warnings: [`no --data-class was given, so "${name}" is confidential; a person lowers it with ai-4-snow class -i ${name} --lower`],
+  };
+}
+
+/** UAT and staging with real data are protected (OD-31 C13): refused for a profile that is not. */
+function refuseUnprotected(dataClass: DataClass, role: EnvironmentRole, isProtected: boolean, fix: string): void {
+  if (isProtected || dataClass !== "confidential" || !PRE_PRODUCTION.has(role)) return;
+  throw new UsageError(`a ${role} instance with real data is protected: ${fix}`, "without real data its class is lower: --data-class internal, or synthetic");
+}
+
+/** The system call and the file of a failure that Node reports; undefined for any other error, such as a bug's. */
+function systemFailure(error: unknown): string | undefined {
+  const { syscall, path: file } = (error ?? {}) as { syscall?: unknown; path?: unknown };
+  if (typeof syscall !== "string") return undefined;
+  return `${syscall}${typeof file === "string" ? ` ${path.basename(file)}` : ""}: ${errnoCode(error)}`;
+}
+
+/**
+ * Why `add` or `class` changed nothing, as a person can act on it: a lock that another command holds or took over (exit
+ * 3), or a failure of the data or config folder (exit 64), never a bug's 70. Any other error stays what it is.
+ */
+function changeFailure(error: unknown, name: string, what: string): unknown {
+  if (error instanceof LockBusyError || error instanceof HistoryLockedError || error instanceof LockLostError) {
+    const { startedAt } = namedHolder(error.holder);
+    const why = `another command is working on "${name}"${startedAt ? ` (since ${startedAt})` : ""}`;
+    return new CliError(`${why}: ${what}`, EXIT.notSent, "busy", "run it again when that command is done");
+  }
+  const why = error instanceof LocalIoError ? error.message : error instanceof CliError ? undefined : systemFailure(error);
+  if (why === undefined) return error;
+  return new ConfigError(`${what}: ${why}`, "the data folder and the config folder must be writable, and the file named here not a link");
+}
+
+/** `--writes story-only`: refused until B-948 switches it on. */
+function writesFlag(given: string | undefined, gates: Readonly<AddGates>): "story-only" | undefined {
+  if (given === undefined) return undefined;
+  if (!gates.writes) return notBuiltFlag("B-948", "add --writes");
+  if (given !== "story-only") throw new UsageError(`--writes takes story-only, not "${given}"`);
+  return given;
+}
+
+/**
+ * Checks `add`'s flags, writes the instance file (protected unless --unprotected) and the record of
+ * the confirmed class, and returns the document to print.
+ */
+export async function addCommand(ctx: AddContext, gates: Readonly<AddGates> = ADD_GATES): Promise<AddOutput> {
+  const name = ctx.args[0]?.toLowerCase();
+  const { host, user } = ctx.values;
+  if (!name || !host || !user) throw new UsageError(`usage: ${ADD_USAGE}`);
+  if (ctx.values.protected && ctx.values.unprotected) throw new UsageError("--protected and --unprotected exclude each other");
+  const writes = writesFlag(ctx.values.writes, gates);
+  const customDomain = Boolean(ctx.values["custom-domain"]);
+  // Everything that can be refused is, before a person is asked anything.
+  addInstance(name, host, user, true, ctx.deps.env, { customDomain, check: true });
+  classFlag(ctx.values);
+  const chosen = await dataClass(ctx, name, shownHostOf(host));
+  const decide = (): { left: ReadRecord; confirmed: DataClass; warnings: string[] } => {
+    // A record an earlier profile of this name left: without a person at a terminal its higher class stays.
+    const left = readClassRecord(ctx.home, name);
+    const warnings = [...chosen.warnings];
+    let confirmed = chosen.dataClass;
+    if (!ctx.io.stdinIsTTY && left.state !== "absent") {
+      // With a suspected clone or the production flag in that record, what was in force is confidential.
+      const { dataClass: inForce } = classState({ name, dataClass: "synthetic", role: "undeclared", protected: true }, ctx.home);
+      confirmed = higherClass(chosen.dataClass, inForce);
+      if (confirmed !== chosen.dataClass)
+        warnings.push(`an earlier profile "${name}" was confirmed as ${confirmed}, which stays: a person lowers it with ai-4-snow class -i ${name} --lower`);
+    }
+    refuseUnprotected(confirmed, chosen.role, !ctx.values.unprotected, "drop --unprotected");
+    return { left, confirmed, warnings };
+  };
+  const added = (): AddOutput => {
+    const { left, confirmed, warnings } = decide();
+    // Protected unless the user explicitly opts out (R-08).
+    const file = addInstance(name, host, user, !ctx.values.unprotected, ctx.deps.env, {
+      customDomain,
+      dataClass: confirmed,
+      role: chosen.role,
+      ...(writes ? { writes } : {}),
+    });
+    const record: ClassRecord = {
+      v: 1,
+      dataClass: confirmed,
+      role: chosen.role,
+      confirmedAt: new Date(ctx.deps.now()).toISOString(),
+      confirmedBy: "add",
+      applied: appliedBefore(left, confirmed),
+      ...(left.state === "ok" && left.record.raise ? { raise: left.record.raise } : {}),
+    };
+    try {
+      writeClassRecord(ctx.home, name, record);
+    } catch (error) {
+      // Without its record the profile is not added: the same command must work again.
+      rmSync(file, { force: true });
+      throw error;
+    }
+    return {
+      v: 1,
+      command: "add",
+      ok: true,
+      instance: name,
+      file,
+      dataClass: confirmed,
+      role: chosen.role,
+      ...(warnings.length ? { warnings } : {}),
+      next: `The user sets the password in their own terminal; never ask for it in chat. Then: ai-4-snow probe -i ${name}`,
+    };
+  };
+  // What is refused is refused before the lock leaves a folder for the name.
+  decide();
+  try {
+    return withClassLock(ctx.home, name, added);
+  } catch (error) {
+    throw changeFailure(error, name, `"${name}" was not added`);
+  }
+}
+
+/**
+ * The class the local stores were last swept for, once `dataClass` is confirmed: what the record names, when that is
+ * lower. A record that cannot be read does not say under which class they were kept: the lowest, so the next asking
+ * command sweeps them for any other.
+ */
+function appliedBefore(read: ReadRecord, dataClass: DataClass): DataClass {
+  if (read.state === "absent") return dataClass;
+  const applied = read.state === "ok" ? read.record.applied : "synthetic";
+  return classRank(applied) < classRank(dataClass) ? applied : dataClass;
+}
+
+/** The host as the policy compares it: what `--host` names, in lower case, a bare label under service-now.com. */
+function shownHostOf(host: string): string {
+  const bare = host
+    .trim()
+    .toLowerCase()
+    .replace(/^https:\/\//, "")
+    .replace(/\/+$/, "");
+  return bare.includes(".") ? bare : `${bare}.service-now.com`;
+}
+
+/** What `class` reads of the CLI's Context. */
+export interface ClassContext {
+  args: string[];
+  values: ClassValues & { instance?: string; lower?: boolean };
+  deps: { env: Env };
+  io: PersonIo;
+  home: string;
+}
+
+/** What the class and its raise need of the CLI. */
+export interface ClassSteps {
+  dataDir: string;
+  configDir: string;
+  cwd: () => string;
+  now: () => number;
+  /** Appends the line to the instance's journal. */
+  journal: (name: string, line: ClassEntry) => void;
+}
+
+/** The locks are renewed at most this often while a raise removes files. */
+const RENEW_MS = 5000;
+
+/** Runs `step` under the instance's knowledge lock (no discover runs meanwhile) and its record's lock; `renew` keeps both. */
+function locked<T>(name: string, steps: ClassSteps, step: (renew: () => void) => T): T {
+  const knowledge: Lock = acquireLock(lockFile(name, steps.dataDir), { root: steps.dataDir });
+  try {
+    return withClassLock(steps.dataDir, name, (record) => {
+      let last = Date.now();
+      return step(() => {
+        if (Date.now() - last < RENEW_MS) return;
+        knowledge.renew();
+        record.renew();
+        last = Date.now();
+      });
+    });
+  } finally {
+    knowledge.release();
+  }
+}
+
+/** Brings the local stores down to the class in force (the locks are held), and journals it. */
+function raise(name: string, state: ClassState, steps: ClassSteps, renew: () => void): RaiseResult | undefined {
+  return raiseStores(state, name, {
+    dataDir: steps.dataDir,
+    configDir: steps.configDir,
+    cwd: steps.cwd(),
+    now: steps.now,
+    newId: newRunId,
+    renew,
+    journal: (receipt) => steps.journal(name, raiseLine(name, state.role, receipt, steps)),
+  });
+}
+
+const raiseLine = (name: string, role: EnvironmentRole, receipt: RaiseRecord, steps: ClassSteps): ClassEntry => ({
+  v: HISTORY_VERSION,
+  kind: "class",
+  id: receipt.id,
+  at: new Date(steps.now()).toISOString(),
+  instance: name,
+  from: receipt.from,
+  to: receipt.to,
+  role,
+  why: receipt.why,
+  stores: receipt.stores.map(({ store, files, bytes }) => ({ store, files, bytes })),
+});
+
+/**
+ * The start of every asking command but `migrate` and `class`, before its own arguments are read (so also when it then
+ * refuses them, or only shows a dry run): for every profile whose class went up, the raise that is due or was
+ * interrupted is carried out, and a class the profile raised is confirmed. Never in `kb`, `check`, `doctor` or another auto-approved command (R-09):
+ * they show the class in force and warn. Never throws: what one profile could not finish is a line of the
+ * returned warnings, and the next asking command tries again.
+ */
+export function syncClasses(env: Env, steps: ClassSteps): string[] {
+  const warnings: string[] = [];
+  let names: string[] = [];
+  try {
+    names = listInstanceNames(env);
+  } catch {
+    return warnings; // the command itself reports a folder it cannot read
+  }
+  for (const name of names) {
+    let declared: DeclaredClass;
+    try {
+      declared = declaredClass(name, env);
+    } catch {
+      continue; // a profile that does not parse is the command's to refuse
+    }
+    try {
+      const { due, raisedByHand } = classState(declared, steps.dataDir);
+      if (!due && !raisedByHand) continue;
+      const done = locked(name, steps, (renew) => raise(name, classState(declared, steps.dataDir), steps, renew));
+      if (!done) continue;
+      const { receipt } = done;
+      const files = receipt.stores.reduce((sum, store) => sum + store.files, 0);
+      warnings.push(
+        done.complete
+          ? `the class of "${name}" went up from ${receipt.from} to ${receipt.to}: ${files} local file(s) it does not allow were removed (ai-4-snow history show ${receipt.id} -i ${name})`
+          : unfinished(name, receipt),
+      );
+    } catch (error) {
+      const why = error instanceof LockBusyError ? "another command holds its lock" : error instanceof Error ? error.message : String(error);
+      warnings.push(`the data class of "${name}" is not brought up to date (${why}): the next run, probe or discover tries again`);
+    }
+  }
+  return warnings;
+}
+
+/**
+ * Before the first request of a run, a probe or a discover on a profile without a record (from before B-271, or written
+ * by hand): its declared class is recorded, and from then on a hand edit cannot lower it. What the stores hold already
+ * was kept under that class as far as anything tells, so nothing is removed.
+ */
+export function confirmDeclared(name: string, env: Env, steps: Pick<ClassSteps, "dataDir" | "now">): void {
+  if (readClassRecord(steps.dataDir, name).state !== "absent") return;
+  const { dataClass, role } = declaredClass(name, env);
+  withClassLock(steps.dataDir, name, () => {
+    if (readClassRecord(steps.dataDir, name).state !== "absent") return;
+    const confirmedAt = new Date(steps.now()).toISOString();
+    writeClassRecord(steps.dataDir, name, { v: 1, dataClass, role, confirmedAt, confirmedBy: "profile", applied: dataClass });
+  });
+}
+
+/**
+ * After a run or a discover that reached the instance: keeps the identity and the production flag it reported. Returns the
+ * warnings of a class that went up by them, which the next asking command applies to the local stores.
+ */
+export function observeRun(name: string, host: string, live: Observed, env: Env, steps: Pick<ClassSteps, "dataDir" | "now">): string[] {
+  const before = classState(declaredClass(name, env), steps.dataDir);
+  const next = observeInstance(steps.dataDir, name, host, live, steps.now(), true);
+  if (!next) return [];
+  withClassLock(steps.dataDir, name, () => observeInstance(steps.dataDir, name, host, live, steps.now()));
+  const after = classState(declaredClass(name, env), steps.dataDir);
+  return after.warnings.filter((warning) => !before.warnings.includes(warning));
+}
+
+/** The class, role and policy in force for a profile (its file and its confirmed record). */
+export function classOf(name: string, env: Env, dataDir: string): ClassState {
+  return classState(declaredClass(name, env), dataDir);
+}
+
+/** A profile's declared class, role and protection. */
+export function declaredClass(name: string, env: Env): DeclaredClass {
+  const flags = loadProfileFlags(name, env);
+  return { name, dataClass: flags.dataClass, role: flags.role, protected: flags.protected };
+}
+
+/**
+ * `class -i <name> --lower`: a person lowers the class, changes the role, or confirms both again after a
+ * suspected clone. Only at a terminal, after typing the profile's name; never from a script or an agent.
+ */
+export async function classCommand(ctx: ClassContext, steps: ClassSteps): Promise<ClassOutput> {
+  if (!ctx.values.lower || ctx.args.length) throw new UsageError(`usage: ${CLASS_USAGE}`);
+  if (!ctx.io.stdinIsTTY) throw new UsageError("class --lower is for a person at a terminal; it does not run from scripts or agents");
+  const { env } = ctx.deps;
+  const name = resolveInstanceName(ctx.values.instance, env);
+  if (lstatSync(path.join(instancesDir(env), `${name}.env`)).isSymbolicLink())
+    throw new ConfigError(`the profile of "${name}" is a link, which is never written through`, "replace it by the file it points to, then run it again");
+  const given = classFlag(ctx.values);
+  const now = (): { state: ClassState; declared: DeclaredClass; host: string } => {
+    const declared = declaredClass(name, env);
+    return { state: classState(declared, ctx.home), declared, host: profileHost(name, env) };
+  };
+  const shown = now();
+  const before = shown.state;
+  const role = roleFlag(ctx.values) ?? before.role;
+  const offered = DATA_CLASSES.filter((dataClass) => classRank(dataClass) <= classRank(before.dataClass));
+  if (given && !offered.includes(given))
+    throw new UsageError(
+      `${given} is higher than the class in force (${before.dataClass}): class --lower never raises it`,
+      `to raise it, set SN_DATA_CLASS=${given} in the profile (${instancesDir(env)})`,
+    );
+  const reader = lineReader(ctx.io);
+  let to: DataClass;
+  try {
+    for (const warning of [...before.warnings, ...before.signals]) ctx.io.stderr.write(`${warning}\n`);
+    const proposal = before.record && classRank(before.record.dataClass) < classRank(before.dataClass) ? before.record.dataClass : undefined;
+    to = given ?? (await askClass(reader.ask, offered, proposal, ", as confirmed before"));
+    refuseUnprotected(to, role, shown.declared.protected, `set SN_PROTECTED=true in the profile (${instancesDir(env)}) first`);
+    const what = `${name} (${shown.host}): the class ${before.dataClass === to ? `stays ${to}` : `goes from ${before.dataClass} down to ${to} (${CLASS_DEFINITIONS[to]})`}, the role is ${role}`;
+    const typed = await reader.ask(`${what}. Type the profile's name to confirm:`);
+    if (typed.toLowerCase() !== name.toLowerCase()) throw new UsageError("the name does not match: nothing was changed");
+  } finally {
+    await reader.close();
+  }
+  const change = (renew: () => void): ClassOutput => {
+    // Read again: the person confirmed what they were shown, and a run or an edit meanwhile may have changed any of it.
+    const { state, ...rest } = now();
+    if (JSON.stringify([state, rest]) !== JSON.stringify([before, { declared: shown.declared, host: shown.host }]))
+      throw new CliError(
+        `the class of "${name}" changed meanwhile: nothing was changed`,
+        EXIT.usage,
+        "config",
+        `run it again: ai-4-snow class -i ${name} --lower`,
+      );
+    const warnings: string[] = [];
+    const journal = (line: ClassEntry): void => {
+      try {
+        steps.journal(name, line);
+      } catch (error) {
+        warnings.push(`history not written: ${errnoCode(error) === "UNKNOWN" && error instanceof Error ? error.message : errnoCode(error)}`);
+      }
+    };
+    let record = state.record;
+    let open: RaiseRecord | undefined;
+    let ended: RaiseRecord | undefined;
+    if (record?.raise) {
+      // An interrupted raise is finished as it began, so its receipt has its line: not raised further, as the person confirms the class now.
+      const finished = raise(name, { ...state, dataClass: lowerClass(state.dataClass, record.raise.to), declared: record.dataClass }, steps, renew);
+      // What it could not cover stays its matter only while the class is above the one it was kept under.
+      if (finished && !finished.complete) {
+        // A class above the raise's own is the next command's to raise further: it sweeps every store again for it.
+        if (classRank(to) > classRank(finished.receipt.from)) open = { ...finished.receipt, to: lowerClass(to, finished.receipt.to) };
+        else ended = finished.receipt;
+      }
+      const read = readClassRecord(ctx.home, name);
+      record = read.state === "ok" ? read.record : undefined;
+    }
+    const marks = record?.clone?.marks ?? record?.marks;
+    const at = new Date(steps.now()).toISOString();
+    const next: ClassRecord = {
+      v: 1,
+      dataClass: to,
+      role,
+      confirmedAt: at,
+      confirmedBy: "class",
+      applied: appliedBefore(readClassRecord(ctx.home, name), to),
+      ...(marks ? { marks } : {}),
+      ...(record?.production !== undefined || record?.confirmedProduction ? { confirmedProduction: true as const } : {}),
+      ...(open ? { raise: open } : {}),
+    };
+    // The profile first: until the record follows it, the confirmed class still counts, with what the record knows, such as
+    // a suspected clone. So a class of before that only the profile names is recorded first.
+    const kept = readClassRecord(ctx.home, name);
+    const { dataClass, role: declaredRole } = rest.declared;
+    if (kept.state === "absent")
+      writeClassRecord(ctx.home, name, { v: 1, dataClass, role: declaredRole, confirmedAt: at, confirmedBy: "profile", applied: dataClass });
+    else if (kept.state === "ok" && classRank(dataClass) > classRank(kept.record.dataClass))
+      writeClassRecord(ctx.home, name, { ...kept.record, dataClass, confirmedAt: at, confirmedBy: "profile" });
+    setProfileClass(name, to, role, env);
+    writeClassRecord(ctx.home, name, next);
+    if (ended) journal(raiseLine(name, state.role, ended, steps));
+    // Both files are written, so the class is changed: a line that cannot be written is a warning, as after a run.
+    journal({ v: HISTORY_VERSION, kind: "class", id: newRunId(), at, instance: name, from: before.dataClass, to, role, why: ["confirmed"] });
+    return {
+      v: 1,
+      command: "class",
+      ok: true,
+      instance: name,
+      dataClass: to,
+      role,
+      previous: { dataClass: before.dataClass, role: before.role },
+      ...(warnings.length ? { warnings } : {}),
+    };
+  };
+  try {
+    return locked(name, steps, change);
+  } catch (error) {
+    throw changeFailure(error, name, `the class of "${name}" was not changed`);
+  }
+}
+
+/** What a raise that left something behind says. */
+export function unfinished(name: string, receipt: RaiseRecord): string {
+  const paths = (receipt.skipped ?? []).map(({ folder, path: file, why }) => `${folder === undefined ? "" : `${folder}/`}${file} (${why})`).join("; ");
+  return `raising the class of "${name}" to ${receipt.to} is not finished: what it does not allow is still at ${paths}; the next run, probe or discover tries again`;
+}
+
+/** A switched-off cell's refusal as the CLI throws it (exit 3): no confirmation in chat unlocks it, and `next` says what to do. */
+export function policyRefusal({ failure, exit, needsUserConfirmation, message }: Refusal, instance: string, next: string): CliError {
+  return new CliError(message, exit, failure, undefined, { instance, needsUserConfirmation, ran: "no", next });
+}
+
+/** The class and role in force, as every output shows them (OD-31 C6). */
+export function classFields(state: Pick<ClassState, "dataClass" | "role">): { dataClass: DataClass; role: EnvironmentRole } {
+  return { dataClass: state.dataClass, role: state.role };
 }

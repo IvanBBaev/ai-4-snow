@@ -95,7 +95,7 @@ test("every kb output starts with the tag of the instance it describes, whatever
   await runCli(["use", DEV.profile], { env });
   for (const target of [DEV, PROD]) {
     const tag = new RegExp(
-      `^\\[ai4snow\\] instance=${target.profile} host=${target.host.replace(/\./g, "\\.")} build=${builds[target.profile]} release=xanadu-patch1 stale=no domains=session$`,
+      `^\\[ai4snow\\] instance=${target.profile} host=${target.host.replace(/\./g, "\\.")} build=${builds[target.profile]} release=xanadu-patch1 stale=no domains=session class=confidential role=undeclared$`,
     );
     for (const argv of [...VIEWS, ["kb", "field", "x_acme_wo_order.u_priority"]]) {
       for (const runEnv of [env, { ...env, AI4SNOW_INSTANCE: target === DEV ? PROD.profile : DEV.profile }]) {
@@ -121,7 +121,7 @@ test("every kb output starts with the tag of the instance it describes, whatever
   }
   // Without -i the default (acme-dev) is read, and the tag says so.
   const implicit = await runCli(["kb", "table", "x_acme_wo_order"], { env });
-  assert.match(implicit.stdout.split("\n")[0], /^\[ai4snow\] instance=acme-dev .* source=default domains=session$/);
+  assert.match(implicit.stdout.split("\n")[0], /^\[ai4snow\] instance=acme-dev .* source=default domains=session class=confidential role=undeclared$/);
 });
 
 test("knowledge copied from acme-dev into acme-prod's folder is refused, not shown", async () => {

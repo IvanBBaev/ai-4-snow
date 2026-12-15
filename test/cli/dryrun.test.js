@@ -47,7 +47,15 @@ test("--dry-run contacts nothing and shows target, mode, verdict, a stable hash 
   assert.equal(a.scriptHash, b.scriptHash);
   assert.equal(a.scriptHash, createHash("sha256").update(WRITE).digest("hex"));
   assert.deepEqual([a.dryRun, a.ran, a.mode, a.ok, a.failure], [true, "no", "write", false, "blocked"]);
-  assert.deepEqual(a.target, { host: "dev1.service-now.com", scope: "global", es: "es5", protected: false, rollback: false });
+  assert.deepEqual(a.target, {
+    host: "dev1.service-now.com",
+    scope: "global",
+    es: "es5",
+    protected: false,
+    dataClass: "confidential",
+    role: "undeclared",
+    rollback: false,
+  });
   assert.equal(a.analysis.decision, "block");
   assert.ok(a.wrapped.includes("gr.update();"), "the exact posted text");
   assert.ok(a.wrapped.startsWith("(function") || a.wrapped.includes(WRITE.split("\n")[0]));

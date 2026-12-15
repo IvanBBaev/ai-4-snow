@@ -168,6 +168,20 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Added
 
+- The data class is in force (B-271). `add` asks for it at a terminal, proposing `synthetic` for a
+  personal developer instance, and takes `--data-class <class>` and the environment's role
+  (`--env dev|test|uat|staging|clone`); without a terminal and without the flag the class is
+  `confidential`, with a warning. The confirmed class is kept in `<data>/state/<name>/class.json`,
+  and the higher of it and the profile's `SN_DATA_CLASS` counts, so a hand edit never lowers it
+  and one that raises it is confirmed by the next command that asks the instance.
+  `ai-4-snow class -i <name> --lower` does: for a person at a terminal, who types the profile's
+  name. Another `instance_name` or `instance_id` than the confirmed one, or the production flag,
+  makes the class `confidential` until a person confirms it again. Raising the class removes the
+  instance's knowledge, spill files and markers from this machine at the next `run`, `probe`,
+  `discover`, `add`, `use` or `history purge`, goes on after an interruption, and leaves one
+  `class` line with the counts in the journal. `dataClass` and `role` show in `instances`,
+  `doctor`, `kb status`, every `target` and the journal's `started` lines, and `kb`'s tag line
+  gains `class=` and `role=`. `add --writes story-only` exists and refuses `not-built` (B-948).
 - `discover` reads UI policies and their actions, data policies and their rules, and the names and
   operations of ACLs: five new datasets (`ui_policies`, `ui_policy_actions`, `data_policies`,
   `data_policy_rules`, `acls`) with names, targets and flags only, never a condition, a script, a

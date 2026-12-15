@@ -32,6 +32,7 @@
             "probe",
             "doctor",
             "story",
+            "class",
             "legacy"
           ]
         },
@@ -167,6 +168,100 @@
         },
         "blocked": {
           "type": "object"
+        },
+        "class": {
+          "type": "object",
+          "description": "B-271: a change of the data class. A raise counts what it removed per store; a person's class --lower has why [\"confirmed\"] and no stores.",
+          "properties": {
+            "v": {
+              "enum": [
+                2,
+                3
+              ]
+            },
+            "kind": {
+              "const": "class"
+            },
+            "id": {
+              "type": "string"
+            },
+            "at": {
+              "type": "string"
+            },
+            "instance": {
+              "type": "string"
+            },
+            "from": {
+              "enum": [
+                "synthetic",
+                "internal",
+                "confidential"
+              ]
+            },
+            "to": {
+              "enum": [
+                "synthetic",
+                "internal",
+                "confidential"
+              ]
+            },
+            "role": {
+              "enum": [
+                "dev",
+                "test",
+                "uat",
+                "staging",
+                "clone",
+                "undeclared"
+              ]
+            },
+            "why": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "profile",
+                  "clone",
+                  "production",
+                  "confirmed"
+                ]
+              }
+            },
+            "stores": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "store": {
+                    "type": "string"
+                  },
+                  "files": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "store",
+                  "files",
+                  "bytes"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "at",
+            "instance",
+            "from",
+            "to",
+            "role",
+            "why"
+          ]
         },
         "legacy": {}
       },

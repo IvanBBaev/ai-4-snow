@@ -6,6 +6,8 @@
 // a person writes it into the file: no flag, command or environment variable sets it.
 // SN_DATA_CLASS=synthetic|internal|confidential is the data class (OD-19, OD-31; src/policy.ts):
 // parsed fail-closed, `confidential` with a warning when missing.
+// SN_ENVIRONMENT=dev|test|uat|staging|clone is the environment's role (OD-31 C13, B-271), and
+// SN_WRITES=story-only keeps `run --write` off a profile (OD-53, B-948); `add` writes both.
 // The default instance name lives in ~/.config/ai-4-snow/default (one line),
 // or comes from AI4SNOW_INSTANCE. AI4SNOW_HOME relocates the whole folder.
 
@@ -14,10 +16,11 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { grantsBroadAccess, systemAclReader, type AclReader } from "./acl.js";
 import { ConfigError } from "./errors.js";
+import { writeFileAtomic } from "./fs/atomic.js";
 import { isDeviceName } from "./knowledge/paths.js";
 import { resolvePaths, type Paths } from "./paths.js";
 import { sanitiseReason } from "./protocol.js";
-import { isDataClass, type DataClass } from "./policy.js";
+import { ENVIRONMENT_ROLES, isDataClass, type DataClass, type EnvironmentRole } from "./policy.js";
 
 export { ConfigError };
 
@@ -35,6 +38,8 @@ export interface InstanceProfile {
   dataClass: DataClass;
   /** Set when SN_DATA_CLASS is missing: the class counts as `confidential` (B-271 shows it). */
   dataClassWarning?: string;
+  /** SN_ENVIRONMENT; `undeclared` when the profile has none (B-271). */
+  role: EnvironmentRole;
   file: string;
 }
 
@@ -47,6 +52,9 @@ export interface InstanceSummary {
   user: string;
   protected: boolean;
   customDomain: boolean;
+  /** The class and role the profile declares; the CLI shows the ones in force (src/class-record.ts, B-271). */
+  dataClass: DataClass;
+  role: EnvironmentRole;
   ready: boolean;
   default: boolean;
   /** SN_TICKET_WAIVER, one line: who waived the ticket a protected instance needs, and why. */
@@ -118,12 +126,28 @@ export function parseDataClass(raw: string | undefined, file: string): { dataCla
   );
 }
 
+/** SN_ENVIRONMENT, fail-closed like SN_DATA_CLASS: one of the roles `add --env` takes, or `undeclared` without the key. */
+export function parseRole(raw: string | undefined, file: string): EnvironmentRole {
+  if (raw === undefined) return "undeclared";
+  const value = raw
+    .replace(/\s+#.*$/, "")
+    .replace(/^#.*$/, "")
+    .trim()
+    .toLowerCase();
+  const role = ENVIRONMENT_ROLES.find((known) => known === value);
+  if (role) return role;
+  throw new ConfigError(`${file}: SN_ENVIRONMENT must be ${ENVIRONMENT_ROLES.slice(0, -1).join(", ")} or ${ENVIRONMENT_ROLES.at(-1)}, not "${raw}"`);
+}
+
+/** The key of an instance file's line. */
+const INSTANCE_KEY = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/;
+
 /** Reads an instance file; a key defined twice is a ConfigError (no silent override). */
 export function readInstanceFile(file: string): Record<string, string> {
   const text = readFileSync(file, "utf8");
   const seen = new Set<string>();
   for (const line of text.split(/\r?\n/)) {
-    const key = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/)?.[1];
+    const key = INSTANCE_KEY.exec(line)?.[1];
     if (!key) continue;
     if (seen.has(key)) throw new ConfigError(`${file}: ${key} is defined more than once`);
     seen.add(key);
@@ -277,6 +301,7 @@ export function loadInstance(name: string, env: Env = process.env): InstanceProf
     ...(ticketWaiver ? { ticketWaiver } : {}),
     dataClass,
     ...(warning ? { dataClassWarning: warning } : {}),
+    role: parseRole(values.SN_ENVIRONMENT, file),
     file,
   };
 }
@@ -288,11 +313,14 @@ export function describeInstances(env: Env = process.env): InstanceSummary[] {
     const file = path.join(instancesDir(env), `${name}.env`);
     let values: Record<string, string>;
     let isProtected = true;
+    let dataClass: DataClass = "confidential";
+    let role: EnvironmentRole = "undeclared";
     let problem: string | undefined;
     try {
       values = readInstanceFile(file);
       isProtected = parseProtected(values.SN_PROTECTED, file);
-      parseDataClass(values.SN_DATA_CLASS, file);
+      dataClass = parseDataClass(values.SN_DATA_CLASS, file).dataClass;
+      role = parseRole(values.SN_ENVIRONMENT, file);
     } catch (error) {
       if (!(error instanceof ConfigError)) throw error;
       values = parseEnvFile(readFileSync(file, "utf8"));
@@ -316,6 +344,8 @@ export function describeInstances(env: Env = process.env): InstanceSummary[] {
       user: values.SN_USER ?? "",
       protected: isProtected,
       customDomain: customDomainFlag(values),
+      dataClass,
+      role,
       ready: !problem && Boolean(values.SN_INSTANCE && values.SN_USER && values.SN_PASSWORD),
       default: name === fallback,
       ...(ticketWaiver ? { ticketWaiver } : {}),
@@ -340,7 +370,7 @@ function assertPlainValue(option: string, what: string, value: string): void {
 /**
  * Writes a new instance file (mode 0600) with an empty password for the owner to fill in.
  * The name is lower-cased; one that differs from an existing name only by case is refused.
- * Host and user must be plain lines (no control characters).
+ * Host and user must be plain lines (no control characters). `check`: only checks, and writes nothing.
  */
 export function addInstance(
   input: string,
@@ -348,7 +378,7 @@ export function addInstance(
   user: string,
   isProtected: boolean,
   env: Env = process.env,
-  options: { customDomain?: boolean } = {},
+  options: { customDomain?: boolean; dataClass?: DataClass; role?: EnvironmentRole; writes?: "story-only"; check?: boolean } = {},
 ): string {
   const name = input.toLowerCase();
   assertName(name);
@@ -366,13 +396,17 @@ export function addInstance(
     );
   }
   if (clash || existsSync(file)) throw new ConfigError(`Instance "${name}" already exists: ${file}`);
+  if (options.check) return file;
   mkdirSync(instancesDir(env), { recursive: true, mode: 0o700 });
   const body =
     `SN_INSTANCE=${new URL(baseUrl).host}\n` +
     `SN_USER=${user}\n` +
     `SN_PASSWORD=\n` +
     `SN_PROTECTED=${isProtected ? "true" : "false"}\n` +
-    (customDomain ? `SN_CUSTOM_DOMAIN=true\n` : "");
+    (customDomain ? `SN_CUSTOM_DOMAIN=true\n` : "") +
+    (options.dataClass ? `SN_DATA_CLASS=${options.dataClass}\n` : "") +
+    (options.role && options.role !== "undeclared" ? `SN_ENVIRONMENT=${options.role}\n` : "") +
+    (options.writes ? `SN_WRITES=${options.writes}\n` : "");
   writeFileSync(file, body, { mode: 0o600 });
   chmodSync(file, 0o600);
   return file;
@@ -427,7 +461,10 @@ export function profileHost(name: string, env: Env = process.env): string {
 }
 
 /** The protection, the ticket waiver and the data class of a profile, read without needing its password (for `check`). */
-export function loadProfileFlags(name: string, env: Env = process.env): { protected: boolean; ticketWaiver?: string; dataClass: DataClass } {
+export function loadProfileFlags(
+  name: string,
+  env: Env = process.env,
+): { protected: boolean; ticketWaiver?: string; dataClass: DataClass; dataClassWarning?: string; role: EnvironmentRole } {
   assertName(name);
   const file = path.join(instancesDir(env), `${name}.env`);
   if (!existsSync(file)) {
@@ -437,9 +474,40 @@ export function loadProfileFlags(name: string, env: Env = process.env): { protec
   const values = readInstanceFile(file);
   const isProtected = parseProtected(values.SN_PROTECTED, file);
   const ticketWaiver = isProtected ? ticketWaiverOf(values) : undefined;
+  const declared = parseDataClass(values.SN_DATA_CLASS, file);
   return {
     protected: isProtected,
     ...(ticketWaiver ? { ticketWaiver } : {}),
-    dataClass: parseDataClass(values.SN_DATA_CLASS, file).dataClass,
+    dataClass: declared.dataClass,
+    ...(declared.warning ? { dataClassWarning: declared.warning } : {}),
+    role: parseRole(values.SN_ENVIRONMENT, file),
   };
+}
+
+/**
+ * Sets the class and the role in an existing profile, for a person's `class --lower` (B-271): only their two lines
+ * change or are added; every other byte stays, the password's line too, which is neither parsed nor shown. The file is
+ * replaced whole (mode 0600), never through a link.
+ */
+export function setProfileClass(name: string, dataClass: DataClass, role: EnvironmentRole, env: Env = process.env): string {
+  assertName(name);
+  const file = path.join(instancesDir(env), `${name}.env`);
+  readInstanceFile(file); // a key defined twice is refused before anything changes
+  const text = readFileSync(file, "utf8");
+  const newline = text.includes("\r\n") ? "\r\n" : "\n";
+  const set = (body: string, key: string, value: string | undefined): string => {
+    const lines = body.split(/(?<=\n)/);
+    const at = lines.findIndex((line) => INSTANCE_KEY.exec(line)?.[1] === key);
+    const line = lines[at];
+    if (line !== undefined) {
+      const mark = line.startsWith("\uFEFF") ? "\uFEFF" : "";
+      lines[at] = `${mark}${value === undefined ? "" : `${key}=${value}${/\r?\n$/.exec(line)?.[0] ?? ""}`}`;
+      return lines.join("");
+    }
+    if (value === undefined) return body;
+    return `${body}${body === "" || body.endsWith("\n") ? "" : newline}${key}=${value}${newline}`;
+  };
+  const next = set(set(text, "SN_DATA_CLASS", dataClass), "SN_ENVIRONMENT", role === "undeclared" ? undefined : role);
+  if (next !== text) writeFileAtomic(file, next);
+  return file;
 }

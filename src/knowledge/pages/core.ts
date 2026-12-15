@@ -63,6 +63,9 @@ export interface TagFields {
   source?: string | undefined;
   /** The domains the build was read in, `session` or `all` (B-340); `kb`'s tag line shows it. */
   domains?: string | undefined;
+  /** The instance's data class and role in force (B-271); `kb`'s tag line shows them, a page body does not. */
+  dataClass?: string | undefined;
+  role?: string | undefined;
 }
 
 const tagValue = (value: string): string => value.replace(/[^\x21-\x7e]/g, "_") || "unknown";
@@ -82,6 +85,8 @@ export function instanceTag(tag: TagFields): string {
   if (tag.profile !== undefined && tag.profile !== tag.instance) parts.push(`profile=${tagValue(tag.profile)}`);
   if (tag.source) parts.push(`source=${tagValue(tag.source)}`);
   if (tag.domains) parts.push(`domains=${tagValue(tag.domains)}`);
+  if (tag.dataClass) parts.push(`class=${tagValue(tag.dataClass)}`);
+  if (tag.role) parts.push(`role=${tagValue(tag.role)}`);
   return `[ai4snow] ${parts.join(" ")}`;
 }
 

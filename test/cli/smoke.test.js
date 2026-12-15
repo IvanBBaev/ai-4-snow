@@ -72,6 +72,8 @@ test("a protected instance refuses run before any request", async () => {
 });
 
 test("instances lists profiles without secrets", async () => {
+  // B-271: a profile that declares neither counts as confidential.
+  const CLASS = { dataClass: "confidential", role: "undeclared" };
   const env = testEnv({ AI4SNOW_INSTANCE: "dev" });
   writeInstance(env, "dev", { password: "s3cret-value" });
   writeInstance(env, "prod", { protected: true, password: "" });
@@ -79,8 +81,8 @@ test("instances lists profiles without secrets", async () => {
   assert.equal(exit, 0);
   assert.ok(!("dir" in json), "instances names no filesystem path");
   assert.deepEqual(json.instances, [
-    { name: "dev", host: "dev1.service-now.com", user: "admin", protected: false, customDomain: false, ready: true, default: true },
-    { name: "prod", host: "prod1.service-now.com", user: "admin", protected: true, customDomain: false, ready: false, default: false },
+    { name: "dev", host: "dev1.service-now.com", user: "admin", protected: false, customDomain: false, ...CLASS, ready: true, default: true },
+    { name: "prod", host: "prod1.service-now.com", user: "admin", protected: true, customDomain: false, ...CLASS, ready: false, default: false },
   ]);
   assert.ok(!stdout.includes("s3cret-value"));
 });

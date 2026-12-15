@@ -91,9 +91,9 @@ test("every non-run command emits its typed document", async () => {
   writeInstance(env, "dev");
   const expectations = [
     [["instances"], "instances", ["v", "command", "ok", "instances"]],
-    [["add", "qa", "--host", "qa1", "--user", "a"], "add", ["v", "command", "ok", "next", "instance", "file"]],
+    [["add", "qa", "--host", "qa1", "--user", "a"], "add", ["v", "command", "ok", "next", "instance", "warnings", "file", "dataClass", "role"]],
     [["use", "dev"], "use", ["v", "command", "ok", "instance"]],
-    [["kb", "status", "-i", "dev"], "kb status", ["v", "command", "ok", "instance", "status", "hints"]],
+    [["kb", "status", "-i", "dev"], "kb status", ["v", "command", "ok", "instance", "status", "hints", "dataClass", "role"]],
     [["kb", "table", "x", "-i", "dev"], "kb table", ["v", "command", "ok", "failure", "message", "hint"]],
   ];
   for (const [argv, command, keys] of expectations) {

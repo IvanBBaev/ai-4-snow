@@ -616,6 +616,8 @@ test("B-277: probe on an unprotected profile journals its sign-in, a failed one 
         host: "dev1.service-now.com",
         user,
         cliVersion: version,
+        dataClass: "confidential",
+        role: "undeclared",
         flags: { allowProtected: false },
         reason: "check the sign-in",
         ticket: "CHG0000002",
@@ -961,7 +963,12 @@ test("a waived protected profile: instances, doctor, the run's target, its histo
     ],
   );
   const doctor = await runCli(["doctor", "-i", "waived"], { env });
-  assert.match(doctor.json.checks.find((c) => c.check === "profile").detail, new RegExp(`, protected, ticket waived: ${WAIVER.replace(/[()]/g, "\\$&")},`));
+  assert.match(
+    doctor.json.checks.find((c) => c.check === "profile").detail,
+    new RegExp(
+      `, protected, class confidential \\(SN_DATA_CLASS missing: confidential by default\\), role undeclared, ticket waived: ${WAIVER.replace(/[()]/g, "\\$&")},`,
+    ),
+  );
   const instance = answering();
   const run = await runCli(["run", files.READ, "-i", "waived", ...NO_TICKET], { env, fetchImpl: instance.fetchImpl });
   assert.equal(run.exit, 0);
@@ -970,6 +977,8 @@ test("a waived protected profile: instances, doctor, the run's target, its histo
     scope: "global",
     es: "es5",
     protected: true,
+    dataClass: "confidential",
+    role: "undeclared",
     rollback: false,
     ticketWaiver: WAIVER,
   });

@@ -439,7 +439,8 @@ const lastHmac = (env, name) =>
 test("two profiles on one host share one key and one salt, two hosts have two; a renamed profile keeps its key (AC 1)", async () => {
   const { env, script } = cliSetup();
   for (const name of ["a", "b", "c"]) assert.equal((await runCli(["run", script, "-i", name], { env, fetchImpl: instance({ n: 1 }).fetchImpl })).exit, 0);
-  assert.deepEqual(readdirSync(path.join(dataDir(env), "state")).sort(), ["a1", "b1"]);
+  const salted = readdirSync(path.join(dataDir(env), "state")).filter((key) => existsSync(path.join(dataDir(env), "state", key, "keys.salt")));
+  assert.deepEqual(salted.sort(), ["a1", "b1"]);
   assert.equal(lastHmac(env, "a"), lastHmac(env, "b"), "aliases: one key");
   assert.match(lastHmac(env, "a"), /^[0-9a-f]{8}:[0-9a-f]{64}$/);
   assert.equal(compareFingerprints(lastHmac(env, "a"), lastHmac(env, "c")), "unknown", "two hosts: two keys");

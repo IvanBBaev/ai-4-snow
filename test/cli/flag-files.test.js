@@ -52,19 +52,31 @@ function assertNotBuilt(call, item, subject) {
   });
 }
 
-test("each flag file's hook its package has not filled refuses not-built with its item, writing nothing (B-919, AC 5)", async () => {
-  // B-024 filled write-ahead.ts's writeModeStarted: test/cli/write-ahead.test.js covers it.
-  const { dataClass } = await import("../../build/flags/add.js");
+test("each flag its package has not built refuses not-built with its item, writing nothing (B-919, AC 5; B-271, AC 5)", async () => {
+  // B-024 filled write-ahead.ts's writeModeStarted, and B-271 add.ts's dataClass: their own tests cover them.
+  const { addCommand } = await import("../../build/flags/add.js");
   const home = tempDir("ai4snow-flags-");
+  const env = testEnv();
   const ctx = {
     args: ["dev"],
-    values: { out: "result.json", host: "example.service-now.com", user: "admin" },
-    io: { stderr: { write: () => assert.fail("a hook wrote to stderr") } },
-    deps: { env: testEnv(), platform: process.platform, now: () => 0, cwd: () => home },
+    values: { host: "example.service-now.com", user: "admin", writes: "story-only" },
+    io: { stdin: [], stdinIsTTY: false, stderr: { write: () => assert.fail("a hook wrote to stderr") } },
+    deps: { env, now: () => 0 },
     home,
   };
-  assertNotBuilt(() => dataClass(ctx, "dev"), "B-271");
-  assert.deepEqual(snapshot(home), {}, "no hook wrote a file");
+  const before = snapshot(env.AI4SNOW_HOME);
+  const refused = await addCommand(ctx).then(
+    () => assert.fail("not refused"),
+    (error) => error,
+  );
+  assertNotBuilt(
+    () => {
+      throw refused;
+    },
+    "B-948",
+    "add --writes",
+  );
+  assert.deepEqual([snapshot(home), snapshot(env.AI4SNOW_HOME)], [{}, before], "nothing was written");
 });
 
 test("B-931: an --approve that is no hash, one with --dry-run, and check's exit 64 before anything is read: zero requests, nothing written", async () => {
@@ -169,8 +181,9 @@ test("the moved code lives in its flag file, no longer in src/cli.ts, and no hoo
   // B-024 filled writeModeStarted: journalAhead calls it in write mode; src/cli.ts still names only journalAhead.
   assert.ok(!/\bwriteModeStarted\b/.test(cli), "src/cli.ts does not call writeModeStarted");
   assert.match(source("src/flags/write-ahead.ts"), /^ {2}if \(writeMode\) return writeModeStarted\(ctx, profile, line, warnings\);$/m);
-  assert.ok(!/\bdataClass\b/.test(cli), "src/cli.ts does not call dataClass");
-  for (const file of FLAG_FILES) assert.ok(!/\bdataClass\(/.test(source(file).replace("export function dataClass(", "")), `${file} does not call dataClass`);
+  // B-271 filled dataClass: add's own command asks through it, and src/cli.ts names only addCommand.
+  assert.ok(!/\bdataClass\(/.test(cli), "src/cli.ts does not call dataClass");
+  assert.match(source("src/flags/add.ts"), /await dataClass\(ctx, /);
   // FIX-033 filled resolveOnce: run and check call it once each, and only markLive asks for the current build again, for STALE.md.
   const row = (name) => cli.match(new RegExp(`\\n {2}\\{\\n {4}name: "${name}",[\\s\\S]*?\\n {2}\\},\\n`))?.[0] ?? "";
   for (const name of ["run", "check"]) assert.equal(row(name).split("resolveOnce(").length, 2, `${name} resolves its build once`);

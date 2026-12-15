@@ -190,7 +190,7 @@ ai-4-snow run [file|-] -i <name> [--kb <build>] [--timeout <s>] [--dry-run]
               [--allow RULE[,RULE]] [--allow-heavy] [--force] [--file <name>=<path>] [--raw]
 ai-4-snow check [file|-] -i <name> [--write --reason "<why>"] [--allow RULE]  # offline
 ai-4-snow probe -i <name>        # sign-in check; runs nothing
-ai-4-snow instances              # name, host, protected, ready, default
+ai-4-snow instances              # name, host, protected, dataClass, role, ready, default
 ai-4-snow doctor [-i <name>]     # setup check (offline); show the user what fails
 ai-4-snow discover -i <name>     # (re)build the knowledge [--resume] [--incremental: changed rows]; ask first
 ai-4-snow kb status -i <name>    # knowledge folder, buildId, build tag, counts, stale
@@ -207,7 +207,7 @@ ai-4-snow guide [glide]          # this guide; glide: the Glide reference
 - Protected instances (production, customer; new profiles' default) are read-only: exit 3
   `protected` with `needsUserConfirmation: false` is a write no flag unlocks (tell the user,
   never retry with flags; likewise exit 3 `production`: the user sets the instance's property to `false`);
-  `--no-history`, `--raw`, `--allow-heavy` exit 64. Never use `add` or `use` yourself: the user sets instances up and types the password in their own editor or terminal.
+  `--no-history`, `--raw`, `--allow-heavy` exit 64. Never use `add`, `use` or `class` yourself: exit 3 `class` is the data class, which only the user lowers, and the user sets instances up and types the password in their own editor or terminal.
 
 ## Output
 

@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/IvanBBaev/ai-4-snow/schemas/class.v1.json",
+  "title": "ai-4-snow class output, v1",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "command": {
+      "const": "class"
+    },
+    "ok": {
+      "const": true
+    },
+    "instance": {
+      "type": "string"
+    },
+    "dataClass": {
+      "enum": [
+        "synthetic",
+        "internal",
+        "confidential"
+      ],
+      "description": "B-271: the class a person confirmed; it is in force from now on."
+    },
+    "role": {
+      "enum": [
+        "dev",
+        "test",
+        "uat",
+        "staging",
+        "clone",
+        "undeclared"
+      ],
+      "description": "B-271: the environment's role, as a person declared it (add --env): never verified."
+    },
+    "previous": {
+      "type": "object",
+      "description": "What was in force before.",
+      "properties": {
+        "dataClass": {
+          "enum": [
+            "synthetic",
+            "internal",
+            "confidential"
+          ]
+        },
+        "role": {
+          "enum": [
+            "dev",
+            "test",
+            "uat",
+            "staging",
+            "clone",
+            "undeclared"
+          ]
+        }
+      },
+      "required": [
+        "dataClass",
+        "role"
+      ],
+      "additionalProperties": false
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The class is changed, but a journal line could not be written."
+    }
+  },
+  "required": [
+    "v",
+    "command",
+    "ok",
+    "instance",
+    "dataClass",
+    "role",
+    "previous"
+  ],
+  "additionalProperties": false
+}

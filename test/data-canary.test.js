@@ -102,6 +102,7 @@ const STEPS = {
   local: async ({ env, cwd, go }) => {
     await go(["use", "dev"]);
     await go(["add", "extra", "--host", "example.service-now.com", "--user", "admin"]);
+    await go(on("extra", "class", "--lower"), { stdinIsTTY: true, stdin: "internal\nextra\n" });
     await go(["instances"]);
     await go(["guide"]);
     await go(["scratch"]);

@@ -46,12 +46,14 @@ const READ = ["kb", "instances", "guide", "scratch"];
 /** Commands that reach an instance or change local files: always a prompt. */
 const ASK = ["run", "probe", "discover", "history", "migrate", "agent"];
 /** Instance setup is for a person in their own terminal (R-02). */
-const DENY = ["add", "use"];
+const DENY = ["add", "use", "class"];
+/** The same commands in the limit of a harness that cannot deny them. */
+const SETUP_LIMIT = `${DENY.join(", ")}, `;
 /** The person's own commands (OD-52 I4-Q7): denied wherever the harness can deny (B-919). */
 const PERSON = ["story frame", "story approve", "approval-key"];
 const PERSON_MESSAGE = "A person runs this in their own terminal.";
-const personLimit = (agent: string, instead: string, unverified = false): string =>
-  `${agent} ${unverified ? "may not deny" : "cannot deny"} ai-4-snow story frame, story approve or approval-key: they are the person's commands, which the person runs in their own terminal; ${instead}.`;
+const personLimit = (agent: string, instead: string, unverified = false, also = ""): string =>
+  `${agent} ${unverified ? "may not deny" : "cannot deny"} ai-4-snow ${also}story frame, story approve or approval-key: they are the person's commands, which the person runs in their own terminal; ${instead}.`;
 /**
  * Flags that make a command a write or override a guard (R-09). `--allow` also covers the
  * protected-instance flag, which no agent-facing text spells out.
@@ -156,7 +158,7 @@ function copilotVscode(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
       "Rules apply to each sub-command of a command line; the write-flag rule checks the whole line, so check with a write flag asks.",
       CHECK_LIMIT,
       "VS Code cannot deny reads of single folders to the agent: the guide forbids reading the profiles, the history and the history key, and nothing enforces it.",
-      personLimit("VS Code", "the recipe only keeps them from being auto-approved"),
+      personLimit("VS Code", "the recipe only keeps them from being auto-approved", false, SETUP_LIMIT),
       "The terminal is a pty: always pass a script file to run, never stdin.",
       "Never turn on chat.tools.global.autoApprove: it approves run as well.",
     ],
@@ -251,7 +253,7 @@ function cursor(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
       "terminalAllowlist in this file replaces the allowlist in the settings UI: copy your other entries into it.",
       "The allowlist matches prefixes and cannot exclude a flag, so check is not auto-approved and run is never allowed. The autoRun instructions only steer the Auto-review classifier; they are not enforcement.",
       "Cursor cannot deny reads of single folders to the agent: the guide forbids reading the profiles, the history and the history key, and nothing enforces it.",
-      personLimit("Cursor", "the allowlist never approves them, and the autoRun instructions only steer the classifier"),
+      personLimit("Cursor", "the allowlist never approves them, and the autoRun instructions only steer the classifier", false, SETUP_LIMIT),
     ],
   };
 }

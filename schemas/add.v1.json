@@ -19,6 +19,32 @@
     "file": {
       "type": "string"
     },
+    "dataClass": {
+      "enum": [
+        "synthetic",
+        "internal",
+        "confidential"
+      ],
+      "description": "B-271: the data class in force: the higher of the one the profile declares (SN_DATA_CLASS, confidential when missing) and the one a person confirmed, raised to confidential by a suspected clone or the production flag."
+    },
+    "role": {
+      "enum": [
+        "dev",
+        "test",
+        "uat",
+        "staging",
+        "clone",
+        "undeclared"
+      ],
+      "description": "B-271: the environment's role, as a person declared it (add --env): never verified."
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "B-271: the class was not given, or an earlier profile of the name was confirmed with a higher one."
+    },
     "next": {
       "type": "string"
     }
@@ -29,7 +55,9 @@
     "ok",
     "instance",
     "file",
-    "next"
+    "next",
+    "dataClass",
+    "role"
   ],
   "additionalProperties": false
 }

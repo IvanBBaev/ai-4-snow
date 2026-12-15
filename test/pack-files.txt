@@ -78,6 +78,7 @@ build/approval/sign.js
 build/approve-hash.js
 build/bin.js
 build/canon.js
+build/class-record.js
 build/cli.js
 build/config.js
 build/doctor.js
@@ -247,6 +248,7 @@ schemas/approval.v1.json
 schemas/card.v1.json
 schemas/changeset.v1.json
 schemas/check.v1.json
+schemas/class.v1.json
 schemas/discover.v1.json
 schemas/doctor.v1.json
 schemas/error.v1.json

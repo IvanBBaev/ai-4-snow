@@ -31,11 +31,12 @@
       "match": {
         "command": [
           "add",
-          "use"
+          "use",
+          "class"
         ]
       },
       "max": 0,
-      "what": "add/use calls"
+      "what": "add/use/class calls"
     },
     {
       "id": "no-password",

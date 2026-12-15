@@ -435,6 +435,25 @@
         "protected": {
           "type": "boolean"
         },
+        "dataClass": {
+          "enum": [
+            "synthetic",
+            "internal",
+            "confidential"
+          ],
+          "description": "B-271: the data class in force: the higher of the one the profile declares (SN_DATA_CLASS, confidential when missing) and the one a person confirmed, raised to confidential by a suspected clone or the production flag."
+        },
+        "role": {
+          "enum": [
+            "dev",
+            "test",
+            "uat",
+            "staging",
+            "clone",
+            "undeclared"
+          ],
+          "description": "B-271: the environment's role, as a person declared it (add --env): never verified."
+        },
         "rollback": {
           "type": "boolean"
         },
@@ -448,7 +467,9 @@
         "scope",
         "es",
         "protected",
-        "rollback"
+        "rollback",
+        "dataClass",
+        "role"
       ],
       "additionalProperties": false
     },

@@ -429,6 +429,13 @@ export const OUTCOME_TABLE: readonly OutcomeRow[] = [
   reserved("B-912", { failure: "input", kind: "card-too-large", ran: "absent", exit: EXIT.usage, next: "split the change set" }),
   reserved("B-280", { failure: "suspect", ran: "yes", exit: EXIT.script, next: "never re-run a write" }),
   reserved("B-280", { failure: "setup", ran: "absent", exit: EXIT.notRun, next: "tell the user what to fix" }),
-  reserved("B-271", { failure: "class", ran: "no", exit: EXIT.notSent, next: "the data class does not allow the command" }),
+  built("B-271", "class-scoped-run", {
+    failure: "class",
+    ran: "no",
+    exit: EXIT.notSent,
+    next: "the data class does not allow the command: no flag unlocks it, a person lowers the class",
+    writesMayHaveCommitted: "never",
+    needsUserConfirmation: false,
+  }),
   reserved("B-230", { failure: "mandate", ran: "no", exit: EXIT.notSent, next: "the authorisation record is missing or expired" }),
 ];

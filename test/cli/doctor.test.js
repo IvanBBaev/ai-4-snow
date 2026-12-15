@@ -127,7 +127,7 @@ test("a clean setup passes every check offline, with zero requests and nothing w
   }
   assert.match(
     one((await doctor(ctx, ["-i", "dev"])).json, "profile", "dev").detail,
-    /^dev1\.service-now\.com, not protected, credentials from the instance file$/,
+    /^dev1\.service-now\.com, not protected, class confidential \(SN_DATA_CLASS missing: confidential by default\), role undeclared, credentials from the instance file$/,
   );
   assert.deepEqual(snapshot(ctx.env.AI4SNOW_HOME, ctx.home, ctx.cwd), before);
 });

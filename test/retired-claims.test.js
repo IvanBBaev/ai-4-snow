@@ -21,6 +21,7 @@ const COMMANDS = [
   "probe",
   "instances",
   "add",
+  "class",
   "use",
   "migrate",
   "doctor",

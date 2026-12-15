@@ -35,6 +35,7 @@ import {
   normalizeBaseUrl,
   parseDataClass,
   parseProtected,
+  parseRole,
   pathsFor,
   permissionWarnings,
   readInstanceFile,
@@ -43,6 +44,7 @@ import {
   type Env,
   type InstanceProfile,
 } from "./config.js";
+import { classState, type ClassState } from "./class-record.js";
 import { CliError } from "./errors.js";
 import { commandFlagNames, insecureTlsProblem, nodeEnvProxy, nodeOptionNames, proxyProblem, proxySetting, RISKY_NODE_FLAG } from "./http.js";
 import { inventoryKeys, STATE_DIR, STORIES_DIR } from "./keys.js";
@@ -52,6 +54,7 @@ import { BUILD_ID, BUILDS_DIR, CURRENT_FILE, knowledgeDir, readCurrent, readIden
 import { checkNodeVersion, MIN_NODE } from "./node-guard.js";
 import type { IoDetail } from "./output.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
+import type { DataClass, EnvironmentRole } from "./policy.js";
 import type { ProbeResult } from "./runner.js";
 import { activeAuthFailure, authFailFile } from "./session.js";
 import { packageVersion } from "./version.js";
@@ -69,6 +72,9 @@ export interface DoctorCheck {
   instance?: string;
   /** The folder or file a skill check is about. */
   path?: string;
+  /** The class and role in force of the profile a profile check is about (B-271). */
+  dataClass?: DataClass;
+  role?: EnvironmentRole;
 }
 
 export interface DoctorOutput {
@@ -872,7 +878,7 @@ export function defaultCheck(env: Env): DoctorCheck {
 }
 
 /** One profile: parses, host, protection, credential source. The password is only tested for presence. */
-export function profileCheck(name: string, env: Env): { check: DoctorCheck; host?: string } {
+export function profileCheck(name: string, env: Env, home: string): { check: DoctorCheck; host?: string } {
   const file = path.join(instancesDir(env), `${name}.env`);
   const at = { instance: name };
   const closed = unreadableInstances(env);
@@ -890,10 +896,12 @@ export function profileCheck(name: string, env: Env): { check: DoctorCheck; host
   }
   let values: Record<string, string>;
   let isProtected: boolean;
+  let state: ClassState;
   try {
     values = readInstanceFile(file);
     isProtected = parseProtected(values.SN_PROTECTED, file);
-    parseDataClass(values.SN_DATA_CLASS, file);
+    const { dataClass } = parseDataClass(values.SN_DATA_CLASS, file);
+    state = classState({ name, dataClass, role: parseRole(values.SN_ENVIRONMENT, file), protected: isProtected }, home);
   } catch (error) {
     if (!(error instanceof CliError)) return { check: fail("profile", unreadable(`the instance file ${file}`, error), ACCESS_HINT, at) };
     return { check: fail("profile", message(error), "the user fixes the instance file in their own editor", at) };
@@ -910,19 +918,26 @@ export function profileCheck(name: string, env: Env): { check: DoctorCheck; host
   const protection = values.SN_PROTECTED === undefined ? "protected (SN_PROTECTED missing: protected by default)" : isProtected ? "protected" : "not protected";
   // The waiver a person wrote into the profile (B-227) is always shown.
   const waiver = ticketWaiverOf(values);
-  const detail = `${host}, ${protection}${waiver ? `, ticket waived: ${waiver}` : ""}, credentials from the instance file`;
+  const { dataClass, role } = state;
+  const byDefault = values.SN_DATA_CLASS === undefined && dataClass === "confidential" ? " (SN_DATA_CLASS missing: confidential by default)" : "";
+  const classed = `class ${dataClass}${byDefault}, role ${role}`;
+  const detail = `${host}, ${protection}, ${classed}${waiver ? `, ticket waived: ${waiver}` : ""}, credentials from the instance file`;
   if (missing.length) {
     return {
       check: fail(
         "profile",
         `${detail}; ${missing.join(" and ")} empty`,
         "the user fills it in, in their own editor or terminal; never paste a password into a chat",
-        at,
+        { ...at, dataClass, role },
       ),
       host,
     };
   }
-  return { check: ok("profile", detail, at), host };
+  if (state.warnings.length) {
+    const hint = `a person confirms the class and role: ai-4-snow class -i ${name} --lower`;
+    return { check: warn("profile", `${detail}; ${state.warnings.join("; ")}`, hint, { ...at, dataClass, role }), host };
+  }
+  return { check: ok("profile", detail, { ...at, dataClass, role }), host };
 }
 
 function authCheck(name: string, home: string, now: () => number): DoctorCheck {
@@ -1076,11 +1091,11 @@ export async function runDoctor(inputs: DoctorInputs): Promise<DoctorOutput> {
     );
   let profileOk = false;
   for (const name of names) {
-    const profile = profileCheck(name, env);
+    const profile = profileCheck(name, env, home);
     checks.push(profile.check);
     // A name without a profile: its sign-in record and knowledge are not read (FIX-023).
     if (known.includes(name)) checks.push(authCheck(name, home, now), knowledgeCheck(name, profile.host, home, now));
-    profileOk = profile.check.status === "ok";
+    profileOk = profile.check.status !== "fail";
   }
   if (inputs.probe && inputs.instance !== undefined) checks.push(await probeCheck(inputs, inputs.instance, profileOk, tls.status !== "fail"));
   return {

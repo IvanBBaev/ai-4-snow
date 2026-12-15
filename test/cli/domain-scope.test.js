@@ -121,7 +121,7 @@ test("a default discover stores the session's tenant, the domains above it and g
   const status = await cli(["kb", "status", "-i", "dev"]);
   assert.equal(status.json.domainScope, "session");
   const table = await cli(["kb", "table", "incident", "-i", "dev"]);
-  assert.match(table.stdout.split("\n")[0], / domains=session$/);
+  assert.match(table.stdout.split("\n")[0], / domains=session class=synthetic role=undeclared$/);
 });
 
 test("discover --all-domains --reason stores both tenants and records the opt-in: meta.json, the journal, every trailer, kb", async () => {
@@ -146,7 +146,7 @@ test("discover --all-domains --reason stores both tenants and records the opt-in
   for (const script of dictionary) assert.doesNotMatch(script, /queryNoDomain/);
   assert.equal((await cli(["kb", "status", "-i", "dev"])).json.domainScope, "all");
   const table = await cli(["kb", "table", "incident", "-i", "dev"]);
-  assert.match(table.stdout.split("\n")[0], / domains=all$/);
+  assert.match(table.stdout.split("\n")[0], / domains=all class=internal role=undeclared$/);
 });
 
 test("off synthetic and internal the knowledge keeps no domain name: domains.tsv, discover and kb show the sys_id", async () => {

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { ES_PROBE_SCRIPT } from "../../build/analyzer/target.js";
 import { CAPABILITIES_FILE, readCapabilities, recordCapabilities, voidCapability } from "../../build/knowledge/capabilities.js";
@@ -233,6 +233,28 @@ test("FIX-005: an inconclusive probe --capabilities on another build voids the r
   assert.deepEqual([json.capabilities.globalEs, json.capabilities.recorded], ["unknown", false], JSON.stringify(json));
   assert.deepEqual(await targetOf(env, FIXED_NOW + 120_000), { scope: "global", es: "es5" });
 });
+
+test(
+  "FIX-005: a record that cannot be removed is a warning; the run keeps its exit code and result",
+  { skip: process.platform === "win32" || process.getuid?.() === 0 ? "POSIX modes, not as root" : false },
+  async () => {
+    const { env, script } = setup();
+    await probeGlobal(env);
+    const folder = knowledgeDir("dev", dataDir(env));
+    chmodSync(folder, 0o500);
+    try {
+      const out = await runCli(["run", script, "-i", "dev"], {
+        env,
+        fetchImpl: fakeFetch(answered({ build: "glide-next" })).fetchImpl,
+        now: () => FIXED_NOW + 60_000,
+      });
+      assert.deepEqual([out.exit, out.json.result], [0, 1], out.stderr);
+      assert.ok(out.json.warnings.includes("capability record not voided: EACCES"), JSON.stringify(out.json.warnings));
+    } finally {
+      chmodSync(folder, 0o700);
+    }
+  },
+);
 
 test("FIX-005: voidCapability removes the record only on a later marker of its own host with another build or identity", () => {
   const at = (ms) => new Date(FIXED_NOW + ms).toISOString();

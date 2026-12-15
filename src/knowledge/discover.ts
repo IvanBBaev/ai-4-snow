@@ -37,6 +37,7 @@ import {
   type InstanceInfo,
   type PageTarget,
 } from "./extract.js";
+import { voidCapability } from "./capabilities.js";
 import type { InstanceIdentity } from "./identity.js";
 import { assessStaleness, DEFAULT_KB_MAX_AGE_DAYS, instanceKey, liveRecord, recordLive, staleMarkdown } from "./identity.js";
 import { incrementalSpecs, mergeIncremental, planIncremental, rawFiles, refreshMeta, type IncrementalPlan } from "./incremental.js";
@@ -256,6 +257,12 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
   const outcome = await open(async (executor) => {
     try {
       const info = await instanceInfo(executor, attribution);
+      // FIX-005: at once, so it holds however this discover ends, and a probe made meanwhile keeps its record.
+      try {
+        voidCapability(root, liveRecord(host, (now ?? Date.now)(), info.build, info));
+      } catch (error) {
+        notes.push(`capability record not voided: ${errorText(error)}`);
+      }
       // FIX-021: before any page, rows another instance staged on this host (a clone or reset) stop the resume.
       if (resuming && stagedByAnother(root, host, info)) return { another: true as const, info };
       // A domain-separated instance reads the domain columns and the domains (B-611), in the
@@ -440,9 +447,14 @@ function recordLiveIdentity(
     const text = stale ? staleMarkdown(instance, key, host, current.meta.buildId || current.build.id, stale) : undefined;
     recordLive(knowledgeDir(instance, home), live, text, current.meta.host);
   } catch (error) {
-    const code = (error as { code?: unknown } | undefined)?.code;
-    notes.push(`knowledge marker not written: ${typeof code === "string" ? code : error instanceof Error ? error.message : String(error)}`);
+    notes.push(`knowledge marker not written: ${errorText(error)}`);
   }
+}
+
+/** A failed local write's code, else its message: the code names no path. */
+function errorText(error: unknown): string {
+  const code = (error as { code?: unknown } | undefined)?.code;
+  return typeof code === "string" ? code : error instanceof Error ? error.message : String(error);
 }
 
 /** The same instance key (B-301), as assessStaleness matches a live record's host; false when either has none. */

@@ -784,7 +784,6 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile, attributio
   // B-025: a discover binds the instance key's stores to the instance it read; a full one rebinds them.
   const bound: { warnings?: string[] } = {};
   afterRun(ctx, bound, "identity record not written", () => checkStoreIdentity(ctx, profile, meta.info.instanceId, bound, result.refresh.mode === "full"));
-  afterRun(ctx, bound, "capability record not voided", () => voidStaleCapability(ctx, profile, { build: meta.info.build, live: meta.info }));
   return {
     ok: true,
     dir: result.dir,
@@ -994,7 +993,7 @@ function markLive(
   recordLive(root, observed, currentStale ? staleMarkdown(name, key, meta.host, meta.buildId || current.id, currentStale) : undefined, meta.host);
 }
 
-/** FIX-005: voids the `probe --capabilities` record that what a run or a discover read of the instance contradicts, with or without knowledge. Local only. */
+/** FIX-005: voids the `probe --capabilities` record that the run's live marker contradicts, with or without knowledge. Local only. */
 function voidStaleCapability(ctx: Context, profile: InstanceProfile, result: { build?: string; live?: LiveIdentity }): void {
   const host = new URL(profile.baseUrl).host;
   voidCapability(knowledgeDir(profile.name, ctx.home), liveRecord(host, ctx.deps.now(), result.build, result.live));

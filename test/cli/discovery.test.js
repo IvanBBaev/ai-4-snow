@@ -120,19 +120,39 @@ test("discover builds index.db, or keeps to the TSV files and says why (B-602)",
   }
 });
 
-test("FIX-005: a discover that reads another build or instance_name voids the recorded capability, also the first one", async () => {
-  for (const [probed, kept] of [
-    [{ build: "glide-test", live: { instanceName: "dev1" } }, true],
-    [{ build: "glide-before", live: { instanceName: "dev1" } }, false],
-    [{ build: "glide-test", live: { instanceName: "dev9" } }, false],
-  ]) {
-    const { env } = setup();
-    const folder = knowledgeDir("dev", dataDir(env));
-    recordCapabilities(folder, { at: new Date(FIXED_NOW - 60_000).toISOString(), host: "dev1.service-now.com", globalEs: "es2021", ...probed });
-    const { exit } = await runCli(["discover", "-i", "dev"], { env, fetchImpl: pagingInstance().fetchImpl });
-    assert.equal(exit, 0);
-    assert.equal(readCapabilities(folder) !== undefined, kept, JSON.stringify(probed));
+/** A capability record of dev1 as a probe a minute ago left it; returns the profile's knowledge folder. */
+function recorded(env, build, instanceName) {
+  const folder = knowledgeDir("dev", dataDir(env));
+  const at = new Date(FIXED_NOW - 60_000).toISOString();
+  recordCapabilities(folder, { at, host: "dev1.service-now.com", build, globalEs: "es2021", live: { instanceName } });
+  return folder;
+}
+
+test("FIX-005: a discover that reads another build or instance_name voids the recorded capability, also the first one and one that fails later", async () => {
+  for (const fail of [undefined, (file) => file === "fields"]) {
+    for (const [build, instanceName, kept] of [
+      ["glide-test", "dev1", true],
+      ["glide-before", "dev1", false],
+      ["glide-test", "dev9", false],
+    ]) {
+      const { env } = setup();
+      const folder = recorded(env, build, instanceName);
+      const { exit } = await runCli(["discover", "-i", "dev"], { env, fetchImpl: pagingInstance(fail).fetchImpl });
+      assert.equal(exit, fail ? 2 : 0);
+      assert.equal(readCapabilities(folder) !== undefined, kept, `${build} ${instanceName} ${fail ? "failed" : "completed"}`);
+    }
   }
+});
+
+test("FIX-005: a resume that stops at a clone voids the recorded capability, without knowledge", async () => {
+  const { env } = setup();
+  const failed = await runCli(["discover", "-i", "dev"], { env, fetchImpl: pagingInstance((file) => file === "fields").fetchImpl });
+  assert.equal(failed.exit, 2);
+  const folder = recorded(env, "glide-test", "dev1");
+  const clone = { ...KNOWLEDGE.info, instanceName: "dev9" };
+  const stopped = await runCli(["discover", "-i", "dev", "--resume"], { env, fetchImpl: pagingInstance(undefined, {}, clone).fetchImpl });
+  assert.match(stopped.json.message, /clone or reset suspected/);
+  assert.equal(readCapabilities(folder), undefined);
 });
 
 test("discover --resume continues an interrupted discover; progress goes to stderr only on a TTY", async () => {

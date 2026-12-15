@@ -116,11 +116,12 @@ export function globalCapability(root: string, host: string): GlobalCapability |
 }
 
 /**
- * After a wrapped run or a discover (FIX-005): removes the capability record that `observed` contradicts,
- * whether or not the profile has knowledge. A marker without identity (--raw, a run that never
+ * After a wrapped run, and once a discover has read the instance (FIX-005): removes the capability
+ * record that `observed` contradicts, whether or not the profile has knowledge. A record without a
+ * build tag (only es5) ends at the first tag seen. A marker without identity (--raw, a run that never
  * reached the instance) and a run on another host say nothing about the record and leave it. Without
- * a lock: a probe that records in the same moment can lose its record, which only lowers the target
- * to es5 until the next probe.
+ * a lock: a probe that records while that run is on its way can lose its record, which only lowers
+ * the target to es5 until the next probe.
  */
 export function voidCapability(root: string, observed: LiveRecord | undefined): void {
   const record = observed && readCapabilities(root);

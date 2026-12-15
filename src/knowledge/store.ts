@@ -15,6 +15,8 @@
 //       business_rules.tsv, client_scripts.tsv, ui_actions.tsv, rest_apis.tsv, flows.tsv,
 //       relationships.tsv, plugins.tsv, flow_triggers.tsv, rest_resources.tsv,
 //       rest_messages.tsv, rest_functions.tsv, db_views.tsv, db_view_tables.tsv, remote_tables.tsv,
+//       ui_policies.tsv, ui_policy_actions.tsv, data_policies.tsv, data_policy_rules.tsv,
+//       acls.tsv (B-636; names, targets and flags only),
 //       domains.tsv on a domain-separated instance (B-611),
 //       fields.idx.json, choices.idx.json (byte offsets per table: src/knowledge/row-index.ts),
 //       index.db (SQLite query index built from the TSVs when node:sqlite is available: index-db.ts),
@@ -49,7 +51,7 @@ import path from "node:path";
 import { dataHome } from "../config.js";
 import { acquireLock, LockBusyError, LockLostError, retryFs, type Lock, type LockInfo } from "../lock.js";
 import { MASK_VERSION, type MaskRule } from "../mask.js";
-import { DOMAIN_SCOPED, ExtractError, triggerTarget, type DomainScope, type Extracted, type InstanceInfo } from "./extract.js";
+import { DOMAIN_SCOPED, ExtractError, SESSION_ONLY, triggerTarget, type DomainScope, type Extracted, type InstanceInfo } from "./extract.js";
 import { buildIdentity, IDENTITY_FILE, parseIdentity, releaseOf, STALE_FILE, type InstanceIdentity } from "./identity.js";
 import { indexNotice, writeIndexDb } from "./index-db.js";
 import { INDEXED_DATASETS, RowRuns, storeRowIndex } from "./row-index.js";
@@ -798,12 +800,30 @@ export const STORED_RULES: Readonly<Record<string, Readonly<Record<string, MaskR
   rest_messages: { endpoint: "url", endpoint_host: "url" },
   rest_functions: { endpoint: "url", endpoint_host: "url" },
   db_view_tables: { where_clause: "text" },
+  ui_policies: { short_description: "text" },
+  data_policies: { short_description: "text" },
 };
 
 /** Columns the DOMAIN_SCOPED files gain on a domain-separated instance (sys_domain, sys_overrides, sys_domain_path). */
 export const DOMAIN_COLUMNS = ["domain", "overrides", "domain_path"];
 /** domains.tsv (sys_domain); parent is the parent domain's sys_id. */
 export const DOMAINS_COLUMNS = ["sys_id", "name", "parent", "type", "active"];
+
+/** acls.tsv (B-636); `table` is derived from the name (aclTable). */
+export const ACL_COLUMNS = ["sys_id", "name", "table", "operation", "type", "active", "admin_overrides", "scope"];
+
+const SYS_ID = /^[0-9a-f]{32}$/;
+
+/**
+ * The table an ACL's name points at (B-636): the part before the first dot (`incident`,
+ * `incident.number`, `incident.*`; `*` for `*` and `*.number`), or "" when its type is
+ * known not to be `record` (in any case). A type held as a sys_security_type id is not resolved, so an ACL of
+ * another type keeps the first part of its name here.
+ */
+export function aclTable(name: string, type: string): string {
+  if (type && type.toLowerCase() !== "record" && !SYS_ID.test(type)) return "";
+  return name.split(".")[0] ?? "";
+}
 
 const bool = (value: string | undefined): string => (value === "1" || value === "true" ? "true" : "false");
 
@@ -833,6 +853,16 @@ export function domainNamesKept(instance: string, home: string | undefined, buil
   if (!build) return false;
   try {
     return readMeta(instance, home, build)?.domainNames === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a build's instance is domain separated, by its meta.json; false for one without a readable meta.json. */
+export function isSeparatedBuild(instance: string, home: string | undefined, build: Snapshot | undefined): boolean {
+  if (!build) return false;
+  try {
+    return readMeta(instance, home, build)?.domainSeparated === true;
   } catch {
     return false;
   }
@@ -1077,6 +1107,14 @@ function writeFiles(source: KnowledgeSource, dir: string): WrittenFiles {
     ["rest_messages", ["sys_id", "name", "endpoint", "authentication_type", "scope", "sys_updated_on"], []],
     ["rest_functions", ["sys_id", "rest_message", "name", "http_method", "endpoint"], []],
     ["db_views", ["sys_id", "name", "label", "scope"], []],
+    [
+      "ui_policies",
+      ["sys_id", "table", "short_description", "active", "global", "on_load", "reverse_if_false", "run_scripts", "order", "scope"],
+      ["active", "global", "on_load", "reverse_if_false", "run_scripts"],
+    ],
+    ["ui_policy_actions", ["sys_id", "policy", "table", "field", "visible", "mandatory", "disabled"], []],
+    ["data_policies", ["sys_id", "table", "short_description", "active", "enforce_ui", "scope"], ["active", "enforce_ui"]],
+    ["data_policy_rules", ["sys_id", "policy", "table", "field", "mandatory", "disabled"], []],
   ];
   // A domain-separated instance's process records carry their domain columns (B-611).
   const separated = source.info.domainSeparated === true;
@@ -1110,6 +1148,19 @@ function writeFiles(source: KnowledgeSource, dir: string): WrittenFiles {
   }
   if (source.rows("remote_tables"))
     write("remote_tables", ["sys_id", "table", "active", "scope"], remote, (r) => [r[0] ?? "", tableOf(r[1]), bool(r[2]), scopeOf(r[3])]);
+  const acls = source.rows("acls");
+  if (acls) {
+    write("acls", ACL_COLUMNS, acls, ([sysId = "", name = "", operation = "", type = "", active, adminOverrides, scope]) => [
+      sysId,
+      name,
+      aclTable(name, type),
+      operation,
+      type,
+      bool(active),
+      bool(adminOverrides),
+      scopeOf(scope),
+    ]);
+  }
   return { counts, hashes, tableNames: names };
 }
 
@@ -1126,6 +1177,10 @@ Domain separated: ${DOMAIN_SCOPED.map((file) => `${file}.tsv`).join(", ")} list 
 end with ${DOMAIN_COLUMNS.join(", ")}: the record's domain (a domains.tsv sys_id; "global" for the
 global domain) and the record it overrides in a parent domain. The record that applies in a session
 is the one of the session's domain or its closest parent.
+
+${SESSION_ONLY.map((file) => `${file}.tsv`).join(", ")} hold no domain columns and always list only
+what the discovering session sees, also after --all-domains: a policy of another domain may be missing, and
+those of several domains stand side by side.
 `;
 }
 
@@ -1164,6 +1219,11 @@ longer matches the live instance: read it first.
 | db_views.tsv | ${c.db_views ?? 0} | sys_id, name, label, scope (database views) |
 | db_view_tables.tsv | ${c.db_view_tables ?? 0} | view, table, prefix, order, where_clause, left_join |
 | remote_tables.tsv | ${c.remote_tables ?? 0} | sys_id, table, active, scope (remote table definitions) |
+| ui_policies.tsv | ${c.ui_policies ?? 0} | sys_id, table, short_description, active, global (every view), on_load, reverse_if_false, run_scripts, order, scope |
+| ui_policy_actions.tsv | ${c.ui_policy_actions ?? 0} | sys_id, policy (a ui_policies.tsv sys_id), table, field, visible, mandatory, disabled (read-only); each true, false or ignore |
+| data_policies.tsv | ${c.data_policies ?? 0} | sys_id, table, short_description, active, enforce_ui, scope |
+| data_policy_rules.tsv | ${c.data_policy_rules ?? 0} | sys_id, policy (a data_policies.tsv sys_id), table, field, mandatory, disabled (read-only) |
+| acls.tsv | ${c.acls ?? 0} | ${ACL_COLUMNS.join(", ")} (no roles, conditions or scripts; table is the name's first part) |
 ${meta.domainSeparated === true ? domainIndex(meta) : ""}
 No script bodies are stored. Conditions, qualifiers and join clauses are whole, the value compared
 with a secret-named field, tokens and credentials masked as \`[REDACTED:secret]\`. Endpoints keep

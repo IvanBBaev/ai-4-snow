@@ -20,7 +20,7 @@ const HASH12 = 12;
 /** The default slug cap: head + `--` + hash12 (N6). */
 export const SLUG_MAX = SLUG_HEAD + 2 + HASH12;
 /** N10: the part files a page may have. */
-export const PARTS = ["fields", "children", "refs-in", "logic", "choices", "tables"] as const;
+export const PARTS = ["fields", "children", "refs-in", "logic", "choices", "policies", "tables"] as const;
 export type Part = (typeof PARTS)[number];
 
 const EXT = ".md";

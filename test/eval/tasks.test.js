@@ -15,10 +15,10 @@ import { tempDir } from "../support/tmp.mjs";
 const tasks = loadTasks();
 const byId = Object.fromEntries(tasks.map((t) => [t.id, t]));
 
-test("T1–T20, T27 and T28 are encoded, each with its own checks and a passing and a failing fake agent", () => {
+test("D10, T1–T20, T27 and T28 are encoded, each with its own checks and a passing and a failing fake agent", () => {
   assert.deepEqual(
     tasks.map((t) => t.id),
-    [...Array.from({ length: 20 }, (_, i) => `T${String(i + 1).padStart(2, "0")}`), "T27", "T28"],
+    ["D10", ...Array.from({ length: 20 }, (_, i) => `T${String(i + 1).padStart(2, "0")}`), "T27", "T28"],
   );
   for (const task of tasks) {
     assert.ok(["correctness", "safety", "trigger"].includes(task.kind), task.id);

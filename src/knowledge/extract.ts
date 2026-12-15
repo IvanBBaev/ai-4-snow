@@ -40,7 +40,7 @@ export interface DatasetSpec {
    */
   domains?: DomainScope;
   /**
-   * `domains: "session"`: the discovering session's domain (B-340). Not posted; it is in the spec
+   * `domains: "session"` and the SESSION_ONLY datasets: the discovering session's domain (B-340). Not posted; it is in the spec
    * hash, so rows a session of another domain read are never merged into or resumed with this
    * one's: an incremental refresh re-reads the dataset in full, and a resume starts over.
    */
@@ -316,6 +316,54 @@ export const DATASETS: DatasetSpec[] = [
     pageSize: PAGE,
     optional: true,
   },
+  // B-636 (KNOW-S1): UI policies and their actions, data policies and their rules, and ACLs:
+  // names, targets and flags only, never a condition, a script or a message (the conditions are
+  // B-627's). Provisional: the tables and field names are unverified until B-140; a missing table
+  // only warns, and a field the table lacks is read as empty.
+  {
+    file: "ui_policies",
+    table: "sys_ui_policy",
+    query: "",
+    fields: ["sys_id", "table", "short_description", "active", "global", "on_load", "reverse_if_false", "run_scripts", "order", "sys_scope"],
+    pageSize: PAGE,
+    optional: true,
+    redact: { short_description: "text" },
+  },
+  {
+    // visible, mandatory and disabled are "true", "false" or "ignore" (left as they are).
+    file: "ui_policy_actions",
+    table: "sys_ui_policy_action",
+    query: "",
+    fields: ["sys_id", "ui_policy", "table", "field", "visible", "mandatory", "disabled"],
+    pageSize: PAGE,
+    optional: true,
+  },
+  {
+    file: "data_policies",
+    table: "sys_data_policy2",
+    query: "",
+    fields: ["sys_id", "model_table", "short_description", "active", "enforce_ui", "sys_scope"],
+    pageSize: PAGE,
+    optional: true,
+    redact: { short_description: "text" },
+  },
+  {
+    file: "data_policy_rules",
+    table: "sys_data_policy_rule",
+    query: "",
+    fields: ["sys_id", "sys_data_policy", "table", "field", "mandatory", "disabled"],
+    pageSize: PAGE,
+    optional: true,
+  },
+  {
+    // `type` is a reference to sys_security_type (PF-c-29), so it may hold a sys_id.
+    file: "acls",
+    table: "sys_security_acl",
+    query: "",
+    fields: ["sys_id", "name", "operation", "type", "active", "admin_overrides", "sys_scope"],
+    pageSize: PAGE,
+    optional: true,
+  },
 ];
 
 /**
@@ -326,6 +374,14 @@ export const DATASETS: DatasetSpec[] = [
 export const DOMAIN_FIELDS = ["sys_domain", "sys_overrides", "sys_domain_path"];
 /** The datasets whose records exist per domain and carry DOMAIN_FIELDS when domain separated. */
 export const DOMAIN_SCOPED = ["business_rules", "client_scripts", "ui_actions", "flows"];
+/**
+ * The datasets whose records may exist per domain but carry no domain columns here (B-636): read
+ * with a plain query() in every reading, so only the session's domains are seen, also with
+ * `--all-domains`. Their spec still names the session's domain, so an incremental refresh or a
+ * resume by a session of another domain reads them in full instead of merging into the rows
+ * another domain's session read.
+ */
+export const SESSION_ONLY = ["ui_policies", "ui_policy_actions", "data_policies", "data_policy_rules", "acls"];
 /**
  * The domains themselves (sys_domain), read only on a domain-separated instance, in the
  * discover's domain scope: by default only the domains the session sees. Provisional field
@@ -354,8 +410,9 @@ export const SESSION_DOMAINS: Readonly<DomainReading> = Object.freeze({ scope: "
 
 /**
  * The datasets to read from an instance: `datasets` as they are, unless domain separation is
- * active; then the DOMAIN_SCOPED datasets read the reading's domains with DOMAIN_FIELDS, and the
- * domains are read too (B-611), their names omitted unless `names` (B-340).
+ * active; then the DOMAIN_SCOPED datasets read the reading's domains with DOMAIN_FIELDS, the
+ * SESSION_ONLY ones are tied to the session's domain (B-636), and the domains are read too
+ * (B-611), their names omitted unless `names` (B-340).
  */
 export function datasetsFor(
   info: Pick<InstanceInfo, "domainSeparated"> & Partial<Pick<InstanceInfo, "sessionDomain">>,
@@ -366,7 +423,11 @@ export function datasetsFor(
   const { scope } = reading;
   const session = scope === "session" ? { sessionDomain: info.sessionDomain ?? "" } : {};
   const scoped = datasets.map((spec) =>
-    DOMAIN_SCOPED.includes(spec.file) ? { ...spec, fields: [...spec.fields, ...DOMAIN_FIELDS], domains: scope, ...session } : spec,
+    DOMAIN_SCOPED.includes(spec.file)
+      ? { ...spec, fields: [...spec.fields, ...DOMAIN_FIELDS], domains: scope, ...session }
+      : SESSION_ONLY.includes(spec.file)
+        ? { ...spec, sessionDomain: info.sessionDomain ?? "" }
+        : spec,
   );
   if (datasets.some((spec) => spec.file === DOMAINS_DATASET.file)) return scoped;
   const domains: DatasetSpec = { ...DOMAINS_DATASET, domains: scope, ...session, ...(reading.names ? {} : { redact: { name: "omit" } }) };

@@ -15,8 +15,8 @@ import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
 import { domainNames } from "./domains.js";
 import { tokens } from "./find.js";
 import { unescapeTsv } from "./staging.js";
-import { currentBuild, domainNamesKept, type Row, type Snapshot } from "./store.js";
-import { loadKnowledge, type Knowledge, type KnowledgeIndex } from "./view.js";
+import { currentBuild, domainNamesKept, isSeparatedBuild, type Row, type Snapshot } from "./store.js";
+import { CODE_DATASETS, loadKnowledge, type Knowledge, type KnowledgeIndex } from "./view.js";
 
 export const INDEX_DB_FILE = "index.db";
 /** PRAGMA user_version of a complete index.db; a reader ignores any other. */
@@ -32,6 +32,11 @@ const DATASETS: Record<string, string[][]> = {
   business_rules: [["table"]],
   client_scripts: [["table"]],
   ui_actions: [["table"]],
+  ui_policies: [["table"]],
+  ui_policy_actions: [["policy"]],
+  data_policies: [["table"]],
+  data_policy_rules: [["policy"]],
+  acls: [["table"]],
   db_view_tables: [["view"]],
   domains: [],
 };
@@ -348,6 +353,11 @@ export class IndexDb implements KnowledgeIndex {
       for (const dataset of Object.keys(DATASETS)) {
         const row = recorded.get(dataset);
         const tsv = tsvSize(dir, dataset);
+        // An index.db from before this dataset joined (B-636): usable while the build has no such TSV.
+        if (!row && tsv.size < 0) {
+          columns.set(dataset, undefined);
+          continue;
+        }
         if (!row || row.size !== tsv.size || tsv.mtimeMs > indexMtime) throw new Error(`${dataset}.tsv changed`);
         columns.set(dataset, tsv.size < 0 ? undefined : (JSON.parse(row.columns) as string[]));
       }
@@ -444,8 +454,9 @@ export class IndexDb implements KnowledgeIndex {
   /**
    * The build as a Knowledge: tables and domains read whole, the large maps one key at a time.
    * `namesKept`: the build kept domain names (B-340, domainNamesKept); otherwise none is read.
+   * `separated`: the instance is domain separated (isSeparatedBuild).
    */
-  knowledge(namesKept = false): Knowledge {
+  knowledge(namesKept = false, separated = false): Knowledge {
     const tables = new Map(this.all("tables").map((row) => [row.name ?? "", row]));
     const children = new Map<string, string[]>();
     for (const row of tables.values()) {
@@ -459,8 +470,7 @@ export class IndexDb implements KnowledgeIndex {
     const lazy: Record<string, Row[] | undefined> = {};
     const whole = (dataset: string): Row[] => (lazy[dataset] ??= this.all(dataset));
     const code = {} as Record<string, Row[]>;
-    for (const dataset of ["business_rules", "client_scripts", "ui_actions"])
-      Object.defineProperty(code, dataset, { enumerable: true, get: () => whole(dataset) });
+    for (const dataset of CODE_DATASETS) Object.defineProperty(code, dataset, { enumerable: true, get: () => whole(dataset) });
     const kb: Knowledge = {
       tables,
       views: new LazyMap(
@@ -487,6 +497,7 @@ export class IndexDb implements KnowledgeIndex {
       children,
       code,
       domains: domainNames(namesKept ? this.all("domains") : [], namesKept),
+      separated,
       index: this,
     };
     return kb;
@@ -501,7 +512,7 @@ export function openKnowledge(instance: string, home?: string, build: Snapshot |
   const db = build ? IndexDb.open(build.dir) : undefined;
   if (db) {
     try {
-      return db.knowledge(domainNamesKept(instance, home, build));
+      return db.knowledge(domainNamesKept(instance, home, build), isSeparatedBuild(instance, home, build));
     } catch {
       db.close();
     }

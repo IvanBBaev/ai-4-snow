@@ -1,6 +1,6 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { HOST, writeSnapshot } from "../scripts/gen-snapshot.mjs";
 import { currentBuild, writeKnowledge } from "../build/knowledge/store.js";
@@ -113,4 +113,20 @@ test("an index.db that no longer matches its TSV files is not used", needsSqlite
   const kb = open("synthetic", home, build);
   assert.equal(kb.index, undefined, "the TSV path");
   assert.ok(kb.relations.some((row) => row.table === "x"));
+});
+
+test("an index.db from before a dataset joined serves a build without that TSV, and not one that has it", needsSqlite, () => {
+  const { home, build } = snapshot(0.01);
+  const before = JSON.stringify(tableCard(open("synthetic", home, build), "incident"));
+  closeKnowledge(opened.pop());
+  const file = path.join(build.dir, INDEX_DB_FILE);
+  const db = new sqlite.DatabaseSync(file);
+  db.exec("DELETE FROM info WHERE dataset IN ('ui_policies', 'ui_policy_actions', 'data_policies', 'data_policy_rules', 'acls')");
+  db.close();
+  const old = open("synthetic", home, build);
+  assert.ok(old.index, "still read through index.db");
+  assert.equal(JSON.stringify(tableCard(old, "incident")), before);
+  closeKnowledge(opened.pop());
+  writeFileSync(path.join(build.dir, "acls.tsv"), "sys_id\tname\ttable\n");
+  assert.equal(IndexDb.open(build.dir), undefined, "a TSV the index does not know");
 });

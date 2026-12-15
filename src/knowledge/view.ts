@@ -3,7 +3,7 @@
 
 import { maskText } from "../mask.js";
 import { domainLabel, domainNames, GLOBAL_DOMAIN, groupVariants, type Variant } from "./domains.js";
-import { currentBuild, domainNamesKept, readTsv, type Row, type Snapshot } from "./store.js";
+import { currentBuild, domainNamesKept, isSeparatedBuild, readTsv, type Row, type Snapshot } from "./store.js";
 
 const MAX_CHOICES_PER_FIELD = 20;
 const MAX_LIST = 40;
@@ -32,6 +32,8 @@ export interface Knowledge {
   code: Record<string, Row[]>;
   /** Domain names by sys_id (domains.tsv); only the global domain unless domain separated (B-611). */
   domains: Map<string, string>;
+  /** The instance is domain separated (meta.json). */
+  separated: boolean;
   /**
    * index.db (B-602, index-db.ts) when the knowledge was opened through it: the maps above
    * then read one key at a time, and the helpers below query it instead of filtering a whole
@@ -40,8 +42,20 @@ export interface Knowledge {
   index?: KnowledgeIndex;
 }
 
+/** The datasets of `Knowledge.code`: the code and the policies (B-636) that act on a table. */
+export const CODE_DATASETS = [
+  "business_rules",
+  "client_scripts",
+  "ui_actions",
+  "ui_policies",
+  "ui_policy_actions",
+  "data_policies",
+  "data_policy_rules",
+  "acls",
+] as const;
+
 /** The datasets read by a column value (rowsWhere). */
-export type IndexedDataset = "relations" | "business_rules" | "client_scripts" | "ui_actions";
+export type IndexedDataset = "relations" | (typeof CODE_DATASETS)[number];
 
 /** What index.db answers without loading a dataset; every answer equals the TSV path's. */
 export interface KnowledgeIndex {
@@ -94,14 +108,28 @@ export function loadKnowledge(instance: string, home?: string, build: Snapshot |
     overrides: new Map(read("overrides").map((row) => [`${row.table}.${row.field}`, row])),
     relations: read("relations"),
     children,
-    code: {
-      business_rules: read("business_rules"),
-      client_scripts: read("client_scripts"),
-      ui_actions: read("ui_actions"),
-    },
+    code: Object.fromEntries(CODE_DATASETS.map((dataset) => [dataset, read(dataset)])),
     domains: domainNames(read("domains"), domainNamesKept(instance, home, build)),
+    separated: isSeparatedBuild(instance, home, build),
   };
 }
+
+/**
+ * `ACLs 6 (own 2, parents 1, * 3; active 5)`: rows of one kind on a table, counted by the table they
+ * are on, so a table with none of its own never looks as if it had (B-636); "" without rows.
+ */
+export function countedByTable(label: string, rows: readonly Row[], name: string): string {
+  if (!rows.length) return "";
+  const own = rows.filter((row) => row.table === name).length;
+  const every = rows.filter((row) => row.table === "*").length;
+  const parents = rows.length - own - every;
+  const active = rows.filter((row) => row.active === "true").length;
+  return `${label} ${rows.length} (own ${own}, parents ${parents}${every ? `, * ${every}` : ""}; active ${active})`;
+}
+
+/** What the five policy datasets leave out on a domain-separated instance, for every view that counts or lists them. */
+export const POLICY_DOMAINS_NOTE =
+  "Policies and ACLs are those the discovering session sees, also after --all-domains: other domains may have more, and a record's domain is not in the knowledge.";
 
 /** The table itself, then its parent, up to the root. */
 export function ancestry(kb: Knowledge, table: string): string[] {
@@ -310,6 +338,16 @@ export function tableView(kb: Knowledge, name: string, options: TableViewOptions
       return `${r.name}${r.active === "true" ? "" : " (inactive)"}${domainOf(kb, r)}${domains.length ? ` [overridden in ${[...new Set(domains)].join(", ")}]` : ""}`;
     };
     lines.push(capped(ua.variants.map(label), max));
+  }
+  // B-636: counted here, listed in the card's policies part.
+  const guards = [
+    countedByTable("UI policies", onTable("ui_policies"), name),
+    countedByTable("data policies", onTable("data_policies"), name),
+    countedByTable("ACLs", rowsWhere(kb, "acls", "table", [...targets, "*"]), name),
+  ].filter(Boolean);
+  if (guards.length) {
+    lines.push("", "## Policies", "", `${guards.join(" · ")}: kb table ${name} --part policies`);
+    if (kb.separated) lines.push(POLICY_DOMAINS_NOTE);
   }
   return `${lines.join("\n")}\n`;
 }

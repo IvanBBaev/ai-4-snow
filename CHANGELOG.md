@@ -706,6 +706,12 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `o.write('x')` is. Before,
   `--allow EXEC-DYNAMIC-MEMBER` alone sent most of these, with no `--write`, no reason and no
   rollback warning (FIX-106).
+- A script that does not parse (Rhino-only syntax) is judged for an unloaded write too: the text
+  scan reports `CORR-UPDATE-UNLOADED` for an `update()`, `updateWithReferences()` or
+  `deleteRecord()` on a new record that no `next()`, `insert()`, `isValidRecord()` or `get()` whose
+  result is used loads anywhere in the text. Such a script is sent only with `--force --write`, so
+  neither `--force` nor a comment lowers the finding; before, the update inserted a new record
+  (FIX-088).
 - A write method used as the tag of a template literal (`` gr.update`x` ``, `` gr.deleteMultiple`x` ``)
   is judged as its call, also on an alias, under a joined name and in an optional chain in
   parentheses: it gets the write's own findings (`WRITE-DML`, `WRITE-BULK`, `WRITE-UPDATESET`,

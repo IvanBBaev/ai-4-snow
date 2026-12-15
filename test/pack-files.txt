@@ -47,6 +47,7 @@ build/analyzer/rules/targets.js
 build/analyzer/rules/trailer.js
 build/analyzer/rules/unresolved-table.js
 build/analyzer/rules/write.js
+build/analyzer/scan-loads.js
 build/analyzer/scan-names.js
 build/analyzer/scope.js
 build/analyzer/source.js
@@ -206,6 +207,7 @@ build/story/ledger.js
 build/story/machine.js
 build/story/next.js
 build/story/preview.js
+build/story/production.js
 build/story/render.js
 build/story/report.js
 build/story/stop.js

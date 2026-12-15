@@ -90,7 +90,7 @@ test("--force --write runs it on an unprotected profile, as a write: the dry run
 });
 
 test("a script with a write the scan sees: next names --force with the write's own flags once", async () => {
-  const { file, instance, cli } = setup("var gr = new GlideRecord('incident');\ngr.get('abc');\ngr.deleteRecord();\nfor each (var v in [1]) {}");
+  const { file, instance, cli } = setup("var gr = new GlideRecord('incident');\nif (gr.get('abc')) gr.deleteRecord();\nfor each (var v in [1]) {}");
   const { exit, json } = await cli(["run", file, "-i", "dev", "--force"]);
   assert.equal(exit, 3);
   assert.equal(

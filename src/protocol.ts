@@ -230,6 +230,8 @@ export interface WrapHooks {
   targets?: WriteTargets;
   /** With `write`: the run-time guard of the never list's tables (B-036). Off: no CLI path sets it until B-261's measurement. */
   tableGuard?: boolean;
+  /** The run is inside a story frame, so an unknown production property refuses it (B-969); a `--raw` script has no wrapper to check it. No CLI path sets it until B-915 and B-917. */
+  inFrame?: boolean;
   /** Replaces prelude slots (tests of the registry, B-279). */
   slots?: Partial<Record<SlotName, PreludeSlot>>;
 }
@@ -511,6 +513,7 @@ export function wrapScript(script: string, nonce: string, params: Record<string,
       ...(hooks.write ? { write: true } : {}),
       ...(targets ? { targets } : {}),
       ...(hooks.write && hooks.tableGuard ? { tableGuard: true } : {}),
+      ...(hooks.inFrame ? { inFrame: true } : {}),
       params,
     },
     hooks.slots,

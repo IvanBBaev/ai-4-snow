@@ -727,7 +727,10 @@ instance. Warnings do not stop the run; they come back in `analysis`.
   the variable may hold something there other than a record made in place
   (`new GlideRecord(…)`, `A4S.table(…)`, a `?:` of them) or a value that is no record; otherwise
   neither lowers it (past the rule's bounds, 64 variables for one record and 32 levels of an
-  expression, it is uncertain). With
+  expression, it is uncertain). In a script that does not parse the text scan reports it, and
+  nothing lowers it, for a variable that holds only records made in place and that no `next()`,
+  `insert()`, `isValidRecord()` or `get()` whose result is used loads anywhere in the text
+  (FIX-088). With
   knowledge they also use its script includes (an unknown capitalised name is
   then reported too), its table hierarchy (a child of `task` is a large table) and its field
   types (`CORR-DOTWALK-UNKNOWN`: a dot-walk through a field that is not a reference blocks);

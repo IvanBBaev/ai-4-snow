@@ -686,6 +686,166 @@ test("discover against an instance that ignores the keyset ends with extract wit
   assert.equal(readMeta("dev"), undefined);
 });
 
+// --- FIX-079: the POST hooks reach every script of a discover ---
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+const scriptPosts = (instance) => instance.log().filter((key) => key === "POST sys.scripts.do").length;
+const EARLY = "do not start it again";
+
+test("each POST hook is called at its point for the info script and for every page; the early line stays, once (FIX-079)", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const events = [];
+  // Every answer waits until the runner's poll (every 500 ms) has asked once.
+  const polled = (file, start, value) => async (call) => {
+    events.push(`post ${file} ${start}`);
+    await settle();
+    t.mock.timers.tick(500);
+    await settle();
+    return scriptResult(value)(call);
+  };
+  const postHooks = {
+    beforePost: ({ instance }) => void events.push(`before ${instance}`),
+    onPostSent: ({ instance }) => void events.push(`sent ${instance}`),
+    pollStop: () => {
+      events.push("poll");
+      return false;
+    },
+  };
+  const lines = [];
+  const progress = (line) => {
+    lines.push(line);
+    if (line.includes(EARLY)) events.push("early line");
+  };
+  const hooked = fakeInstance(extracted, polled);
+  const result = await discover(PROFILE, { fetchImpl: hooked.fetchImpl, datasets: small(25), postHooks, progress });
+  assert.equal(result.ok, true, result.message);
+  const scripts = ["info 0", ...pagesPosted(hooked)];
+  assert.ok(scripts.length > DATASETS.length, "the info script and more than one page of a dataset");
+  assert.deepEqual(
+    events,
+    scripts.flatMap((script, n) => ["before dev", `post ${script}`, ...(n === 0 ? ["early line"] : []), "sent dev", "poll"]),
+  );
+  assert.equal(lines.filter((line) => line.includes(EARLY)).length, 1);
+
+  // Without a fill: the same requests, result and lines.
+  const bare = fakeInstance(extracted);
+  const plainLines = [];
+  const plain = await discover({ ...PROFILE, name: "bare" }, { fetchImpl: bare.fetchImpl, datasets: small(25), progress: (line) => plainLines.push(line) });
+  assert.deepEqual(bare.log(), hooked.log());
+  assert.deepEqual([plain.ok, plain.warnings, plain.meta.counts], [true, result.warnings, result.meta.counts]);
+  const stable = (all) => all.filter((line) => !line.includes(EARLY));
+  assert.deepEqual(stable(plainLines), stable(lines));
+});
+
+test("a refusal or a stop of a POST hook at a page ends the discover there, with its checkpoint (FIX-079)", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let asked = 0;
+  const refusing = fakeInstance(extracted);
+  const beforePost = () => {
+    if (++asked === 4) throw new Error("stopped by the test");
+  };
+  const refused = await discover(PROFILE, { fetchImpl: refusing.fetchImpl, datasets: small(25), postHooks: { beforePost } });
+  assert.deepEqual([refused.ok, refused.resumable, asked, scriptPosts(refusing)], [false, true, 4, 3]);
+  assert.match(refused.message, /stopped by the test/);
+
+  let polls = 0;
+  const held = (file, _start, value) => async (call) => {
+    if (file === "info") return scriptResult(value)(call);
+    await settle();
+    t.mock.timers.tick(500);
+    return new Promise((_resolve, reject) => call.signal?.addEventListener("abort", () => reject(call.signal.reason)));
+  };
+  const stopping = fakeInstance(extracted, held, { "GET cancel_my_transaction.do": { body: "" } });
+  const pollStop = () => ++polls > 0;
+  const stopped = await discover({ ...PROFILE, name: "stop" }, { fetchImpl: stopping.fetchImpl, datasets: small(25), postHooks: { pollStop } });
+  assert.deepEqual([stopped.ok, stopped.failure, polls, scriptPosts(stopping)], [false, "interrupted", 1, 2]);
+});
+
+test("the hooks of a class instance, whose methods are its prototype's, are called too, in a resumed and an incremental discover as well (FIX-079)", async () => {
+  class Hooks {
+    beforePost() {
+      before++;
+    }
+    onPostSent() {
+      sent++;
+    }
+    pollStop() {
+      return false;
+    }
+  }
+  let before = 0;
+  let sent = 0;
+  const run = async (instance, options) => {
+    before = sent = 0;
+    const result = await discover(PROFILE, { fetchImpl: instance.fetchImpl, datasets: small(25), postHooks: new Hooks(), ...options });
+    assert.ok(scriptPosts(instance) > 1);
+    assert.deepEqual([before, sent], [scriptPosts(instance), scriptPosts(instance)]);
+    return result;
+  };
+  const failing = (file, start, value) => scriptResult(file === "fields" && start === 75 ? "not a page" : value);
+  assert.equal((await run(fakeInstance(extracted, failing))).resumable, true);
+  const resumed = await run(fakeInstance(extracted), { resume: true });
+  assert.deepEqual([resumed.ok, resumed.resumedAt?.dataset], [true, "fields"]);
+  // An instance that knows when each row changed, so that the second discover reads only the changed ones.
+  const live = liveInstance(extracted);
+  const answering = () => fakeFetch(scriptsBackground(async (call) => scriptResult((await live.executor.exec(call.body.get("script"))).result)(call)));
+  assert.equal((await run(answering())).ok, true);
+  const refreshed = await run(answering(), { incremental: true });
+  assert.deepEqual([refreshed.ok, refreshed.refresh?.mode], [true, "incremental"], refreshed.refresh?.reason);
+
+  class Refusing extends Hooks {
+    beforePost() {
+      throw new Error("refused by a class");
+    }
+  }
+  const refusing = fakeInstance(extracted);
+  const refused = await discover({ ...PROFILE, name: "class" }, { fetchImpl: refusing.fetchImpl, datasets: small(25), postHooks: new Refusing() });
+  assert.deepEqual([refused.ok, scriptPosts(refusing)], [false, 0]);
+});
+
+test("the early line and a given onPostSent do not keep each other from their call; a failure is a warning (FIX-079)", async () => {
+  const failed = (result, why) => result.warnings.filter((warning) => warning.includes("onPostSent") && warning.includes(why)).length;
+  const lines = [];
+  const throwing = fakeInstance(extracted);
+  const first = await discover(PROFILE, {
+    fetchImpl: throwing.fetchImpl,
+    datasets: small(25),
+    progress: (line) => lines.push(line),
+    postHooks: {
+      onPostSent: () => {
+        throw new Error("no report");
+      },
+    },
+  });
+  assert.equal(first.ok, true, first.message);
+  assert.equal(lines.filter((line) => line.includes(EARLY)).length, 1);
+  assert.ok(failed(first, "no report") >= 1, JSON.stringify(first.warnings));
+
+  const rejecting = await discover(
+    { ...PROFILE, name: "rejecting" },
+    { fetchImpl: fakeInstance(extracted).fetchImpl, datasets: small(25), postHooks: { onPostSent: () => Promise.reject(new Error("no late report")) } },
+  );
+  assert.equal(rejecting.ok, true, rejecting.message);
+  assert.ok(failed(rejecting, "no late report") >= 1, JSON.stringify(rejecting.warnings));
+
+  let sent = 0;
+  const closed = fakeInstance(extracted);
+  const second = await discover(
+    { ...PROFILE, name: "closed" },
+    {
+      fetchImpl: closed.fetchImpl,
+      datasets: small(25),
+      progress: (line) => {
+        if (line.includes(EARLY)) throw new Error("stderr is closed");
+      },
+      postHooks: { onPostSent: () => void sent++ },
+    },
+  );
+  assert.equal(second.ok, true, second.message);
+  assert.equal(sent, scriptPosts(closed));
+  assert.equal(failed(second, "stderr is closed"), 1);
+});
+
 // --- B-308: streaming, resumable discover ---
 
 /** The page scripts a fake instance answered, as "<dataset> <first row index>". */
@@ -1045,6 +1205,7 @@ function liveInstance(kb) {
   const instance = {
     info: kb.info,
     changed,
+    executor,
     session: async (work) => ({ ok: true, value: await work(executor) }),
     update(file, find, change) {
       const row = data[file].find((r) => find(r.row));

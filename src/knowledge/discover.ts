@@ -28,6 +28,7 @@ import {
   withExecutor,
   type FailureDetail,
   type FailureKind,
+  type PostHooks,
   type PostInfo,
   type Ran,
   type ScriptExecutor,
@@ -142,6 +143,11 @@ export interface DiscoverOptions {
   incremental?: boolean;
   /** The knowledge age limit in days (default 30): an incremental refresh never builds on an older full discover. */
   maxAgeDays?: number;
+  /**
+   * Hooks around every script POST of the session, the info script's and each page's (FIX-079). The
+   * early line (B-023) stays beside an `onPostSent` given here. A `session` of its own gets none.
+   */
+  postHooks?: PostHooks;
   /** Opens the signed-in session (default withExecutor); tests hand in a fake executor. */
   session?: <T>(work: (executor: ScriptExecutor) => Promise<T>) => Promise<SessionOutcome<T>>;
   /**
@@ -217,6 +223,25 @@ function fencedPages(staging: Staging, lock: Lock): PageTarget {
   };
 }
 
+/** The session's hooks: the given ones, with `early` before their onPostSent. A throw of one never keeps the other from its call. */
+function hooksWith(early: (post: PostInfo) => void, given: PostHooks = {}): PostHooks {
+  // By name, never spread: a fill may be a class instance, whose methods a spread drops.
+  const { beforePost, onPostSent, pollStop } = given;
+  if (!onPostSent) return { beforePost, pollStop, onPostSent: early };
+  return {
+    beforePost,
+    pollStop,
+    // Async, so that the runner also hears of a rejection when `early` threw.
+    onPostSent: async (post) => {
+      try {
+        early(post);
+      } finally {
+        await onPostSent(post);
+      }
+    },
+  };
+}
+
 async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions, lock: Lock): Promise<DiscoverResult> {
   const { progress = () => undefined, fetchImpl, home, datasets = DATASETS, hooks, signal, retryAuth, now, resume, incremental } = options;
   const reading = options.domains ?? SESSION_DOMAINS;
@@ -231,13 +256,11 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
   const session = {
     timeoutMs: DISCOVER_TIMEOUT_MS,
     postTimeoutMs: DISCOVER_PAGE_TIMEOUT_MS,
-    postHooks: {
-      onPostSent: (post: PostInfo) => {
-        if (told) return;
-        told = true;
-        progress(sentLine("discover", attribution.id, post.at, DISCOVER_TIMEOUT_MS));
-      },
-    },
+    postHooks: hooksWith((post) => {
+      if (told) return;
+      told = true;
+      progress(sentLine("discover", attribution.id, post.at, DISCOVER_TIMEOUT_MS));
+    }, options.postHooks),
     ...(fetchImpl ? { fetchImpl } : {}),
     ...(signal ? { signal } : {}),
     ...(home ? { home } : {}),

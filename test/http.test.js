@@ -506,12 +506,15 @@ test("with NODE_USE_ENV_PROXY=1 the transport never uses a proxy setting the par
   const connects = [];
   const proxy = http.createServer().on("connect", (req, client, head) => {
     connects.push(req.url);
+    // The child may close the tunnel first; an unhandled EPIPE would fail the run.
+    client.on("error", () => {});
     const upstream = net.connect(Number(req.url.split(":").pop()), "127.0.0.1", () => {
       client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
       upstream.write(head);
       upstream.pipe(client);
       client.pipe(upstream);
     });
+    upstream.on("error", () => {});
   });
   const proxyPort = await listen(proxy);
   // An https:// proxy, which the parser refuses: it counts every connection and drops it.
@@ -519,6 +522,7 @@ test("with NODE_USE_ENV_PROXY=1 the transport never uses a proxy setting the par
   const refusedPort = await listen(
     net.createServer((socket) => {
       refused += 1;
+      socket.on("error", () => {});
       socket.destroy();
     }),
   );

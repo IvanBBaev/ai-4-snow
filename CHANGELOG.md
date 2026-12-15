@@ -806,6 +806,85 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   flag (`-- --experimental-default-config-file.js`) there as well. The refusal of
   `--use-openssl-ca`, `--tls-keylog`, `--openssl-config` and `--openssl-shared-config` (B-227)
   and of the config files is now tested on every command that signs in (FIX-017).
+- Masking, the shapes B-250 left: a term on a secret-named field is masked whatever its operator,
+  also in an encoded query inside a condition, where in a string literal its value runs to the
+  term's `^` or the literal's end whatever it holds, and on into a literal joined by `+`
+  (`addEncodedQuery('u_api_keyINkey1, key2')` masks both keys, `'u_tokenLIKE' + '…'` the second
+  literal); the literal is found by reading the quotes from the start of the text, so a quote of
+  the other kind earlier in it (`'short_descriptionLIKE"x"^u_tokenLIKE…'`) is text; a condition's
+  comments and regular expressions are skipped, so their quotes open nothing (`/['"]/`, `// it's`;
+  a `/` after `++` or `--` divides), and in a comment a term after its `^` is read as one in a
+  literal; a quote right before a term opens a literal where none is open, while inside a string
+  of the other kind (`"Run 'active=true first"`) the reading stays as it is and that term's value
+  ends at its `^` or that string's end (`"see 'u_tokenLIKE…'…"`), so a later comparison's literal
+  is masked as before; and a value that holds a quote of the other kind is masked to its end while
+  the reading goes on from that quote, so where the quotes pair wrongly (a prose apostrophe in a
+  log line) the literal of a comparison the value ran over is masked too; a quote at a value's
+  start that would end the value empty opens it instead (`^u_token='…'`, also in a comment, where
+  values end at a quote of either kind), one of another kind opens a literal of its own
+  (`user 'bobpassword=` and a backtick before `'…'`), a "closing" quote glued to a word opens a
+  literal glued to the value (`user 'bobu_token=u_note='…'`), and `==` glued to a field compares,
+  also across a line break. Outside a literal a term with a sign runs on over a `,` that no white
+  space follows (`query: u_token=a,b` masks both), and a quoted value is masked as its literal
+  (`u_tokenLIKE'…'`). A value that took the secret-named name glued to it
+  (`u_tokenLIKE<value>token == '…'`, also in a string: `'u_tokenLIKEtoken == '…'`), a quoted secret
+  name read as a value and a URL's marker when the URL's last part holds such a name, at its end or
+  with any operator after it (`=`, `==`, `!=`, `:`, a word one such as `LIKE`), maybe with the start
+  of its value (`${protocol}://host/key/<value>current.u_token == '…'`,
+  `…/key/<value>password=='…'`, `…/token/<value>u_token=<value>'…'`, whose glued literal and, in an
+  encoded query, the rest of the term are masked) are read on as that name, also in an encoded
+  query and where white space parts the name from its operator, so the value its operator takes is
+  masked too; a compared operand that is code is read on from its start after a marker, so a call
+  glued into it is read, a value that took a call's start is read on at the call
+  (`password=='r.setBasicAuth('u', '…')`), in an encoded query a value runs to its term's end also
+  after a marker, and the literals in a call's later arguments are masked in an encoded query too. A
+  quote right after a marker, or after a secret-named name and its operator (also a term's at a
+  string's end: `'client_secret=' += …`), that ends the string they stand in, with no letter, digit,
+  `_` or `$` after it, opens no literal: the next literal is masked as such
+  (`current.u_url == 'https://host/x?api_key=…' && current.u_token == '…'`), and after a name the
+  value is what the string is joined to after `+`, `+=`, `.concat(` or `,`, its literals masked and
+  its code kept (`'https://host/x?token=' + '…'`, `'…?api_key='.concat('…')`,
+  `gs.info('API token: ', '…')`, `r.setEndpoint('…?api_key=' + key); var password = '…'`; an
+  object's key that is a quoted secret name is read as a name instead,
+  `{"label": "Password:", "password": "…"}`; after a URL's marker that took the name, also a literal
+  side by side with its string); B-250 read such a quote as the start of a value and showed the
+  literal after it (`var u = '…?token=…'; current.u_password = '…'`). That holds where what follows
+  the quote reads as code: a join before a literal, the end of a statement or a call that more code
+  follows (comments skipped, in a log line after a statement's end where code follows them;
+  commented-out code that only comments follow is read as text there), or a joined literal or an
+  argument up to the text's end; a value of prose after a stray quote (`token = "+aB3/x="`) is
+  masked as a value, as B-250 masked it, and so is prose after a literal that is only a secret-named
+  term with an empty value (`set 'client_secret=' to …`), read on at a call whose `(` ends it, so
+  that a getter compared there is masked. In a comment only a string that the comment's own quotes
+  open ends there, so what the released masking left in commented-out code is masked whatever it
+  starts with; in a log line, for a URL's marker, only the quote right before the URL tells where
+  its string ends. The journal masks the script it keeps as a condition is read, as code
+  (`maskScript`), and its other free text as a run's log lines and a reason are read, as log lines,
+  where a `,` or `;` that more of a value follows now starts the value (`apiKey=,…`), unless a field
+  of its own follows (`token=,user=admin`). Every element of a list and of SQL's `IN ('…', '…')` is
+  masked, and `>=`, `<`, `NOT LIKE`, GlideRecord's `CONTAINS` and `DOES NOT CONTAIN` count as
+  operators; any other quoted word in capitals counts as one only in `addQuery`, `addOrCondition` or
+  `addCondition` before a third argument, so elsewhere it is masked as the value
+  (`gs.setProperty('x_acme.api_key', 'ABCDEF', …)`), and the literals in the arguments after a
+  call's value are masked too, also joined ones (`g_form.setValue('u_password', '…', '…' + '…')`). A
+  literal compared first (`'…' == current.u_token`) and the value a getter with a default is
+  compared with (`gs.getProperty('x_acme.api_key', '') == '…'`) are masked; a `${…}` placeholder
+  counts as a URL's scheme or base, also inside a condition (`${protocol}://user:…@host/…` loses its
+  user info and keeps its host); the path segment after a secret-named one is masked whatever it
+  holds, a `%2F` in it, a sys_id or a GUID too (`/token/abc/`; only an action word such as
+  `/token/refresh` and a `${…}` placeholder stay), and so is the rest of a segment after a
+  secret-named or hook segment written behind a `%2F` inside it (`/v1/abc%2Ftoken%2F…`; the whole
+  segment when it also holds a `name=value` or matrix value); a webhook host's first segments go
+  through these rules as any other segment does (a token, a high-entropy segment, the segment after
+  a secret-named one). Every value the knowledge stores and every text a run shows is masked again
+  until masking it again changes nothing (three passes at most; text that a third pass still
+  changes, such as `u_token=' 'u_token=' 'u_token=' 'u_token='…`, becomes one marker), so what is
+  stored masks to itself, also text whose structure a first pass breaks
+  (`token = ab\'…' == current.u_token`). The masking version is 7, so the next `discover` reads
+  everything again and `kb` masks older builds when it shows them. Tests now pin that the flow page,
+  `kb field` and `kb table` mask rows an older build stored unmasked, that what is stored masks to
+  itself, and that an endpoint over 500 code points is cut with the `kb grep` that prints it whole
+  (FIX-002).
 - Through an `HTTPS_PROXY` tunnel, the certificate of an instance addressed by IP is checked
   against that IP address; it was checked against the proxy's host name, so a proxy with a valid
   certificate for its own name received the sign-in. An `https://` proxy setting, which received

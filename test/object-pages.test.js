@@ -1,15 +1,18 @@
 // Script include, flow and integration pages (src/knowledge/pages/{si,flow,integration,objects,
 // object-cache}.ts, reviews/08 §3.6–§3.8, KNW-16): N3 paths, §3.2 budgets, whole endpoints and
 // conditions with their secrets masked (OD-17), flow triggers from trigger_inputs, served lazily
-// through `kb page` and cached.
+// through `kb page` and cached. Masking on read (FIX-002): rows a build from before OD-17 stored
+// unmasked are masked by the flow page, `kb field` and `kb table`; an endpoint over 500 code
+// points is cut with the `kb grep` that prints it whole.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
-import { estimateTokens, readManifest, TOKEN_BUDGETS } from "../build/knowledge/pages/core.js";
+import { MARKER, maskUrl } from "../build/mask.js";
+import { estimateTokens, PART_TEXT_MAX, readManifest, TOKEN_BUDGETS } from "../build/knowledge/pages/core.js";
 import { objectPageId, objectStems, parseObjectPageId } from "../build/knowledge/pages/objects.js";
-import { writeKnowledge } from "../build/knowledge/store.js";
+import { currentBuild, writeKnowledge } from "../build/knowledge/store.js";
 import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
 import { knowledgeFixture } from "./support/knowledge.mjs";
 
@@ -193,4 +196,86 @@ test("integration pages keep within the §3.2 budget with + N more, and instance
   }
   const index = (await page(env, "integrations/index")).stdout;
   assert.ok(index.indexOf("x_acme_wo") < index.indexOf("`global`"), "custom applications first");
+});
+
+// --- masking on read (FIX-002; RETRO-18512b3, finding 6) ---------------------------------------
+
+const M = MARKER;
+const kb = (env, ...argv) => runCli(["kb", ...argv, "-i", NAME], { env });
+
+test("masking on read: flow_triggers.tsv and overrides.tsv rows a build from before OD-17 stored unmasked are masked by the flow page, kb field and kb table", async () => {
+  // Synthetic secrets, unmasked in the stored rows as a build from before OD-17 holds them.
+  const secrets = ["Zq7trigA41x", "Zq7trigB52y", "Zq7trigC63z", "Zq7qualD74w", "Zq7qualE85v"];
+  const [a, b, c, d, e] = secrets;
+  const condition = `u_tokenIN${a},${b}^ORu_api_key>=${c}^state=1`;
+  const qualifier = `u_password=${d}^u_tokenLIKE${e}^active=true`;
+  const base = knowledgeFixture(NAME);
+  const env = setup({
+    fields: [...base.datasets.fields, ["task", "u_vendor", "Vendor", "reference", "core_company", "32", "0", "0", "1", "0", "global"]],
+    // writeKnowledge stores an override's qualifier as given.
+    overrides: [["x_acme_wo_order", "u_vendor", "task", "0", "", "0", "0", "0", "0", "1", qualifier]],
+    flow_triggers: [[id(27), FLOW, "record_update", id(28), JSON.stringify({ table: "x_acme_wo_order", condition: "active=true" })]],
+  });
+  // writeKnowledge masks a trigger's condition as it stores it: the row is written again as a build from before OD-17 kept it.
+  const build = currentBuild(NAME, dataDir(env));
+  const triggers = path.join(build.dir, "flow_triggers.tsv");
+  writeFileSync(
+    triggers,
+    `sys_id\tflow\ttrigger_type\ttrigger_definition\ttable\tcondition\n${id(27)}\t${FLOW}\trecord_update\t${id(28)}\tx_acme_wo_order\t${condition}\n`,
+  );
+  assert.ok(readFileSync(triggers, "utf8").includes(condition), "the stored trigger keeps its secrets");
+  assert.ok(readFileSync(path.join(build.dir, "overrides.tsv"), "utf8").includes(qualifier), "the stored override keeps its secrets");
+
+  const flow = await page(env, `flows/x_acme_wo/create-work-order--${FLOW.slice(0, 12)}`);
+  const field = await kb(env, "field", "x_acme_wo_order.u_vendor");
+  const card = await kb(env, "table", "x_acme_wo_order");
+  const all = await kb(env, "table", "x_acme_wo_order", "--all");
+  for (const out of [flow, field, card, all]) {
+    assert.equal(out.exit, 0, out.stdout);
+    assert.deepEqual(
+      secrets.filter((secret) => out.stdout.includes(secret)),
+      [],
+      out.stdout,
+    );
+  }
+  assert.ok(flow.stdout.includes(`- record updated on \`x_acme_wo_order\`, condition: u_tokenIN${M},${M}^ORu_api_key>=${M}^state=1\n`), flow.stdout);
+  for (const out of [field, card, all]) assert.ok(out.stdout.includes(`reference qualifier u_password=${M}^u_tokenLIKE${M}^active=true`), out.stdout);
+});
+
+test("an endpoint longer than 500 code points is cut with the kb grep that prints it whole; a shorter one shows whole", async () => {
+  const secret = "Zq7endpointF96u";
+  // Code points, not UTF-16 units: the path holds astral characters.
+  const long = `https://svc:${secret}@erp.example.com:8443/v2/${Array.from({ length: 60 }, (_, i) => `seg${i}-\u{1f680}é`).join("/")}/orders`;
+  const medium = `https://erp.example.com/v2/${Array.from({ length: 30 }, (_, i) => `part${i}`).join("/")}/items?key=${secret}`;
+  const env = setup({
+    rest_messages: [[MSG, "ERP Sync", long, "basic", "s_wo", "2026-11-30 10:00:00"]],
+    rest_functions: [
+      [id(41), MSG, "post", "POST", medium],
+      [id(42), MSG, "get", "GET", ""],
+    ],
+  });
+  const shownLong = maskUrl(long);
+  const shownMedium = maskUrl(medium);
+  assert.ok([...shownLong].length > PART_TEXT_MAX && shownLong.length > [...shownLong].length, "longer than the cap, in code points");
+  assert.ok([...shownMedium].length < PART_TEXT_MAX && shownMedium.length > 200, "within the cap, far longer than a cell");
+
+  const outbound = await page(env, `integrations/outbound--erp-sync--${MSG.slice(0, 12)}`);
+  assert.equal(outbound.exit, 0, outbound.stdout);
+  assert.ok(outbound.stdout.includes(`endpoint ${[...shownLong].slice(0, PART_TEXT_MAX).join("")}… · authentication basic`), outbound.stdout);
+  assert.ok(outbound.stdout.includes(`| post | POST | ${shownMedium} |`), outbound.stdout);
+  const pointer = `An endpoint ending in … is longer: \`ai-4-snow kb grep "${MSG}" --in rest_messages,rest_functions\` prints it whole.`;
+  assert.equal(outbound.stdout.split(pointer).length, 2, outbound.stdout);
+
+  // The pointer's command prints the endpoint whole, masked.
+  const whole = await kb(env, "grep", MSG, "--in", "rest_messages,rest_functions");
+  assert.equal(whole.exit, 0, whole.stdout);
+  assert.ok(whole.stdout.includes(`rest_messages.tsv:2: ${MSG} | ERP Sync | ${shownLong} | basic`), whole.stdout);
+  assert.ok(whole.stdout.includes(`| ${shownMedium}`), whole.stdout);
+  for (const out of [outbound, whole]) assert.ok(!out.stdout.includes(secret), out.stdout);
+
+  // Without a cut endpoint there is no pointer.
+  const short = setup({ rest_messages: [[MSG, "ERP Sync", medium, "basic", "s_wo", "2026-11-30 10:00:00"]], rest_functions: [] });
+  const plain = await page(short, `integrations/outbound--erp-sync--${MSG.slice(0, 12)}`);
+  assert.ok(plain.stdout.includes(`endpoint ${shownMedium} · authentication basic`), plain.stdout);
+  assert.ok(!plain.stdout.includes("An endpoint ending in"), plain.stdout);
 });

@@ -212,9 +212,10 @@ test("permissions: a profile readable by others fails (POSIX)", { skip: process.
 
 test("permissions: a Windows ACL granting Users fails; an unreadable ACL only warns", () => {
   const { env } = setup();
-  assert.equal(permissionsCheck(env, "win32", () => "C:\\x NT AUTHORITY\\SYSTEM:(F)\n").status, "ok");
-  assert.equal(permissionsCheck(env, "win32", () => "C:\\x BUILTIN\\Users:(R)\n").status, "fail");
-  const unknown = permissionsCheck(env, "win32", () => {
+  const check = (readAcl) => permissionsCheck(env, "win32", readAcl);
+  assert.equal(check(() => "x\r\nD:(A;;FA;;;SY)\r\n").status, "ok");
+  assert.equal(check(() => "x\r\nD:(A;;FR;;;BU)\r\n").status, "fail");
+  const unknown = check(() => {
     throw new Error("icacls missing");
   });
   assert.equal(unknown.status, "warn");

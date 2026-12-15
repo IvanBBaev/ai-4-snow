@@ -24,7 +24,10 @@ import {
   knownClass,
   lookupBareMethod,
   lookupGlobal,
+  hasMethods,
+  globalsNamed,
   lookupMethod,
+  matchesPattern,
   missingBuiltins,
   scopeNamespace,
   secretValueKind,
@@ -660,4 +663,75 @@ test("secret patterns: names, types, credential tables, credential-like values, 
   for (const entry of [...SECRET_PATTERNS.fieldNames, ...SECRET_PATTERNS.values, ...SECRET_PATTERNS.text, ...SECRET_PATTERNS.piiFields]) {
     assert.doesNotThrow(() => new RegExp(entry.pattern, entry.flags), entry.id);
   }
+});
+
+test("the indexes of the catalogue give what reading every entry gives, in file order (FIX-138)", () => {
+  const { classes, methods, globals } = CATALOGUE;
+  const names = new Set(["", "*", "constructor", "__proto__", "toString", "hasOwnProperty"]);
+  for (const { method } of methods)
+    for (const name of [method, method.replace("*", ""), method.replace("*", "Once"), `${method}X`, method.slice(0, -1)]) names.add(name);
+  const extended = new Map(classes.map((c) => [c.name, c.extends]));
+  const owners = new Set([...classes.map((c) => c.name), ...methods.map((e) => e.class), "Unknown", "constructor"]);
+  for (const name of names) {
+    const covering = methods.filter((e) => matchesPattern(e.method, name));
+    assert.deepEqual(
+      lookupBareMethod(name),
+      covering.filter((e) => e.bare),
+      name,
+    );
+    assert.deepEqual(
+      lookupBareMethod(name, () => true),
+      covering,
+      name,
+    );
+    for (const owner of owners) {
+      const chain = [];
+      for (let cls = owner; cls && !chain.includes(cls); cls = extended.get(cls)) chain.push(cls);
+      assert.deepEqual(
+        lookupMethod(owner, name),
+        covering.filter((e) => chain.includes(e.class)),
+        `${owner}.${name}`,
+      );
+    }
+  }
+  for (const owner of owners)
+    assert.equal(
+      hasMethods(owner),
+      methods.some((e) => e.class === owner),
+      owner,
+    );
+  const dotted = globals.flatMap(({ name }) => [name, `${name}.x`, `${name}.x.y`, `${name}x`, name.split(".")[0]]);
+  for (const name of [...dotted, "", "constructor", "__proto__"]) {
+    assert.deepEqual(
+      globalsNamed(name),
+      globals.filter((e) => e.name === name),
+      name,
+    );
+    const covering = globals.filter((e) => e.name === name || (e.prefix && name.startsWith(`${e.name}.`)));
+    assert.deepEqual(lookupGlobal(name), covering, name);
+  }
+});
+
+test("an effect is answered for its own node, parent, key and walk, whatever was asked before it (FIX-138)", () => {
+  const { program } = parseSource(createSource("x.eval; eval; gs.eventQueue('x');"));
+  const count = (node, ctx) => effectsAt(node, ctx).length;
+  const asked = [];
+  const Identifier = (node, ctx) => {
+    if (node.name !== "eval") return;
+    const { parent, key, scopes, values } = ctx;
+    const asProperty = { program, scopes, values, parent: program.body[0].expression, key: "property" };
+    const alone = { program, scopes, values };
+    // Each answer, then the other way round, then the first again.
+    asked.push([key, count(node, { ...alone, parent, key }), count(node, asProperty), count(node, alone), count(node, asProperty)]);
+  };
+  const CallExpression = (node, ctx) => asked.push(["call", count(node, ctx), count(node.callee, { ...ctx, parent: node, key: "callee" }), count(node, ctx)]);
+  const run = () => walk(program, [{ name: "ask", enter: { Identifier, CallExpression } }]);
+  run();
+  run();
+  const once = [
+    ["property", 0, 0, 1, 0],
+    ["expression", 1, 0, 1, 0],
+    ["call", 1, 0, 1],
+  ];
+  assert.deepEqual(asked, [...once, ...once]);
 });

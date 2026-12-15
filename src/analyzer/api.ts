@@ -219,6 +219,43 @@ export function matchesTable(pattern: string, trimmed: string): boolean {
 
 const classesByName = new Map(CATALOGUE.classes.map((c) => [c.name, c]));
 
+/** The entries of each key, in file order. */
+function indexed<T>(entries: readonly T[], keyOf: (entry: T) => string): ReadonlyMap<string, readonly T[]> {
+  const index = new Map<string, T[]>();
+  for (const entry of entries) {
+    const list = index.get(keyOf(entry));
+    if (list) list.push(entry);
+    else index.set(keyOf(entry), [entry]);
+  }
+  return index;
+}
+
+const methodPatterns = CATALOGUE.methods.filter((e) => e.method.endsWith("*"));
+const methodsByName = indexed(CATALOGUE.methods, (e) => e.method);
+const globalsByName = indexed(CATALOGUE.globals, (e) => e.name);
+
+/** The method entries whose name, or pattern, covers `method`, in file order. */
+function methodsNamed(method: string): readonly MethodEntry[] {
+  const exact = method.endsWith("*") ? [] : (methodsByName.get(method) ?? []);
+  const matched = methodPatterns.filter((e) => matchesPattern(e.method, method));
+  if (matched.length === 0) return exact;
+  return exact.length === 0 ? matched : CATALOGUE.methods.filter((e) => matchesPattern(e.method, method));
+}
+
+const methodClasses = new Set(CATALOGUE.methods.map((e) => e.class));
+
+/** True when the catalogue has a method of exactly this class or global object. */
+export function hasMethods(className: string): boolean {
+  return methodClasses.has(className);
+}
+
+const globalPrefixes = CATALOGUE.globals.filter((e) => e.prefix);
+
+/** The global entries of exactly this dotted name, in file order. */
+export function globalsNamed(name: string): readonly GlobalEntry[] {
+  return globalsByName.get(name) ?? [];
+}
+
 /** A catalogued receiver class: its methods without an entry have no effect. */
 export function knownClass(name: string): ClassEntry | undefined {
   return classesByName.get(stripGlobal(name));
@@ -226,11 +263,13 @@ export function knownClass(name: string): ClassEntry | undefined {
 
 /** Entries for `method` on `className` or a class it extends. */
 export function lookupMethod(className: string, method: string): MethodEntry[] {
+  const named = methodsNamed(method);
+  if (named.length === 0) return [];
   const chain: string[] = [];
   for (let name: string | undefined = stripGlobal(className); name && !chain.includes(name); name = classesByName.get(name)?.extends) {
     chain.push(name);
   }
-  return CATALOGUE.methods.filter((e) => chain.includes(e.class) && matchesPattern(e.method, method));
+  return named.filter((e) => chain.includes(e.class));
 }
 
 /**
@@ -238,13 +277,16 @@ export function lookupMethod(className: string, method: string): MethodEntry[] {
  * with `bare: false` counts only when `named` says the script names its class (FIX-063).
  */
 export function lookupBareMethod(method: string, named?: (cls: string) => boolean): MethodEntry[] {
-  return CATALOGUE.methods.filter((e) => matchesPattern(e.method, method) && (e.bare || named?.(e.class) === true));
+  return methodsNamed(method).filter((e) => e.bare || named?.(e.class) === true);
 }
 
 /** The global entries covering a dotted global name (`Packages.java.io.File` → `Packages.*`). */
 export function lookupGlobal(name: string): GlobalEntry[] {
   const bare = stripGlobal(name);
-  return CATALOGUE.globals.filter((e) => e.name === bare || (e.prefix && bare.startsWith(`${e.name}.`)));
+  const exact = globalsNamed(bare);
+  const under = globalPrefixes.filter((e) => bare.startsWith(`${e.name}.`));
+  if (under.length === 0) return [...exact];
+  return exact.length === 0 ? under : CATALOGUE.globals.filter((e) => e.name === bare || under.includes(e));
 }
 
 /** The table entries a record write on `table` triggers. An `except` name counts only as it is spelled: it lifts an entry. */
@@ -296,7 +338,21 @@ interface Receiver {
  * (`eval`, `sn_ws.RESTMessageV2`, the `Packages` of `Packages.java.io.File`). Calls with a
  * non-literal member name are not resolved here (EXEC-DYNAMIC-MEMBER).
  */
-export function effectsAt(node: AnyNode, ctx: EffectContext): EffectMatch[] {
+export function effectsAt(node: AnyNode, ctx: EffectContext): readonly EffectMatch[] {
+  const { values, parent, key } = ctx;
+  if (last?.node === node && last.values === values && last.parent === parent && last.key === key) return last.matches;
+  const matches = findEffects(node, ctx);
+  last = { node, values, parent, key, matches };
+  return matches;
+}
+
+/**
+ * The last answer of {@link effectsAt}: the rules of one walk ask for the same node one after the
+ * other. The walk's values stand for its script and scopes. A failure is not kept.
+ */
+let last: { node: AnyNode; values: Values; parent: AnyNode | undefined; key: string | undefined; matches: readonly EffectMatch[] } | undefined;
+
+function findEffects(node: AnyNode, ctx: EffectContext): EffectMatch[] {
   if (node.type === "CallExpression" || node.type === "TaggedTemplateExpression") return methodEffects(node, ctx);
   if (node.type === "Identifier" && !isVariableName(ctx.parent, ctx.key ?? "")) return [];
   if (node.type === "Identifier" || (node.type === "MemberExpression" && !node.computed)) {
@@ -305,9 +361,7 @@ export function effectsAt(node: AnyNode, ctx: EffectContext): EffectMatch[] {
     const name = globalName(node, ctx.scopes) ?? (ctx.key === "callee" ? aliasedGlobalName(node, ctx.scopes) : undefined);
     if (name === undefined) return [];
     const bare = stripGlobal(name);
-    return CATALOGUE.globals
-      .filter((e) => e.name === bare)
-      .map((entry) => ({ entry, via: "global" as const, receiver: bare, tables: globalTables(entry, node, ctx) }));
+    return globalsNamed(bare).map((entry) => ({ entry, via: "global" as const, receiver: bare, tables: globalTables(entry, node, ctx) }));
   }
   return [];
 }

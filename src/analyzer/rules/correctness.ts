@@ -32,7 +32,7 @@ import type {
 } from "../../../vendor/acorn/acorn.mjs";
 import { scopeNamespace, serverGlobal, stripGlobal } from "../api.js";
 import { calledMember, childrenOf, isFunction, isLoop, isVariableName, staticPropertyName, type CallNode } from "../ast.js";
-import { memberNameOf, methodRuns, runsPartly } from "../invocations.js";
+import { memberNameOf, methodRuns, runsOthers } from "../invocations.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import type { Binding, Definition, Scope, ScopeAnalysis } from "../scope.js";
 import type { Position } from "../types.js";
@@ -1510,6 +1510,8 @@ interface UnloadedWrite {
   /** The record's variable; undefined for a record the call makes in place. */
   binding: Binding | undefined;
   at: AnyNode;
+  /** The names of the methods the call may run, wherever they are taken: no unload before the write. */
+  own: ReadonlySet<AnyNode>;
   /** The call's enclosing nodes, outermost first. */
   ancestors: readonly AnyNode[];
   /** The function the call is in; the program for the script body. */
@@ -1887,7 +1889,7 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
         const runs = parent.type === "CallExpression" ? recordRuns(parent, ctx.scopes, ctx.values).filter((run) => run.record === node) : [];
         if (parent.type !== "CallExpression" || runs.length === 0) return { ...ref, use: "handed" };
         const methods: Array<string | undefined> = runs.map((run) => run.method);
-        if (runsPartly(parent, ctx)) methods.push(undefined);
+        if (runsOthers(parent, ctx)) methods.push(undefined);
         return { ...ref, site: parent, use: "call", methods, at: runs[0]!.at };
       }
       // `var g = gr`: an alias when g is written once (plainAlias), else another variable that may hold the record.
@@ -1935,7 +1937,9 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
       const binding = call.record.type === "Identifier" ? ctx.binding(call.record) : undefined;
       if ((call.record.type === "Identifier" && !binding) || seen.has(binding ?? call.record)) continue;
       seen.add(binding ?? call.record);
-      writes.push({ call: node, method: call.helper ?? call.method, record: call.record, binding, at: call.at, ancestors: ctx.ancestors, fn: ctx.fn.node });
+      const own = new Set<AnyNode>([call.at, ...methodRuns(node, ctx).flatMap((run) => [run.at, run.member.property])]);
+      const { method, helper, record, at } = call;
+      writes.push({ call: node, method: helper ?? method, record, binding, at, own, ancestors: ctx.ancestors, fn: ctx.fn.node });
     }
   };
 
@@ -2195,7 +2199,7 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
       let lastReset = -1;
       for (let k = firstFrom(own, call.end) - 1, seen = 0; k >= 0;) {
         const r = own[k]!;
-        if (r.self === write.at) {
+        if (write.own.has(r.self)) {
           k--;
           continue;
         }

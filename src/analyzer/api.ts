@@ -308,13 +308,14 @@ function globalTables(entry: GlobalEntry, node: AnyNode, ctx: EffectContext): Ar
 
 const PROTOTYPE = ".prototype";
 
-function receiversOf(object: AnyNode, ctx: EffectContext): Receiver[] {
+/** The receivers `object` may be, for a member of it named `method`. */
+function receiversOf(object: AnyNode, method: string, ctx: EffectContext): Receiver[] {
   const name = globalName(object, ctx.scopes) ?? aliasedGlobalName(object, ctx.scopes);
   if (name !== undefined) {
     // `GlideRecord.prototype.update` is GlideRecord's method.
     const bare = stripGlobal(name);
     const owner = bare.endsWith(PROTOTYPE) ? bare.slice(0, -PROTOTYPE.length) : undefined;
-    return [{ name: owner !== undefined && knownClass(owner) ? owner : bare, table: null }];
+    return [{ name: owner !== undefined && lookupMethod(owner, method).length > 0 ? owner : bare, table: null }];
   }
   const receivers: Receiver[] = [];
   for (const value of ctx.values.valueOf(object)) {
@@ -368,7 +369,7 @@ function methodEffects(node: CallNode, ctx: EffectContext): EffectMatch[] {
 function detachedEffects(run: MethodRun, ctx: EffectContext): EffectMatch[] {
   const method = memberNameOf(run.member, ctx.values);
   if (method === undefined) return [];
-  const own = receiversOf(run.member.object, ctx);
+  const own = receiversOf(run.member.object, method, ctx);
   const on = run.on ? ctx.values.valueOf(run.on) : [];
   const tables = new Set<string | null>();
   for (const value of on) if ((value.kind === "GR" || value.kind === "GQ") && value.table !== null) tables.add(value.table);
@@ -394,7 +395,7 @@ function calledEffects(node: CallNode, callee: MemberExpression, ctx: EffectCont
     (globalName(callee.object, ctx.scopes) ?? aliasedGlobalName(callee.object, ctx.scopes)) === "A4S"
   ) {
     const record = node.arguments[0];
-    const receivers: Receiver[] = !record || record.type === "SpreadElement" ? [{ table: null }] : receiversOf(record, ctx);
+    const receivers: Receiver[] = !record || record.type === "SpreadElement" ? [{ table: null }] : receiversOf(record, A4S_WRITE_HELPERS[helper]!, ctx);
     return effectsOn(receivers.length ? receivers : [{ table: null }], A4S_WRITE_HELPERS[helper]!, undefined, ctx);
   }
   return memberEffects(callee, node, ctx);
@@ -412,7 +413,7 @@ export function memberEffects(
 ): EffectMatch[] {
   const method = memberNameOf(callee, ctx.values);
   if (method === undefined) return [];
-  return effectsOn(receiversOf(callee.object, ctx), method, call && argumentsFrom(call.arguments, 0), ctx);
+  return effectsOn(receiversOf(callee.object, method, ctx), method, call && argumentsFrom(call.arguments, 0), ctx);
 }
 
 /** The entries `method` triggers on each receiver. An argument that `args` does not hold may be anything: its condition holds (fail closed). */

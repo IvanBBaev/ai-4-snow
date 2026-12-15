@@ -56,14 +56,18 @@ interface Taken {
   readonly bound?: { readonly on: AnyNode | undefined; readonly args: readonly Argument[] };
 }
 
-/** The methods a value may be; `more` when a bound stopped the reading, so that it may be another, or bound otherwise. */
+/**
+ * The methods a value may be; `more` when a bound stopped the reading, so that it may be another,
+ * and `rebound` when one of them may be bound with more arguments than were read.
+ */
 interface TakenSet {
   readonly methods: readonly Taken[];
   readonly more: boolean;
+  readonly rebound: boolean;
 }
 
-const NOTHING: TakenSet = { methods: [], more: false };
-const UNREAD: TakenSet = { methods: [], more: true };
+const NOTHING: TakenSet = { methods: [], more: false, rebound: false };
+const UNREAD: TakenSet = { methods: [], more: true, rebound: false };
 
 interface Resolved {
   readonly bindings: Map<Binding, TakenSet>;
@@ -73,8 +77,10 @@ interface Resolved {
   cycles: number;
   reads: number;
   readonly runs: Map<AnyNode, readonly MethodRun[]>;
-  /** The calls whose method is not read completely. */
+  /** The calls whose methods, or their arguments, are not read completely. */
   readonly partial: Set<AnyNode>;
+  /** The ones of them that may run a method that was not read. */
+  readonly others: Set<AnyNode>;
   /** The places that read each variable, without the ones that write it. */
   readonly uses: Map<Binding, readonly Identifier[]>;
   parents?: WeakMap<AnyNode, AnyNode>;
@@ -86,7 +92,7 @@ const resolutions = new WeakMap<Values, Resolved>();
 function resolvedOf(ctx: InvocationContext): Resolved {
   let found = resolutions.get(ctx.values);
   if (!found) {
-    found = { bindings: new Map(), open: new Set(), cycles: 0, reads: 0, runs: new Map(), partial: new Set(), uses: new Map() };
+    found = { bindings: new Map(), open: new Set(), cycles: 0, reads: 0, runs: new Map(), partial: new Set(), others: new Set(), uses: new Map() };
     resolutions.set(ctx.values, found);
   }
   return found;
@@ -134,16 +140,18 @@ function union(sets: readonly TakenSet[]): TakenSet {
   const methods: Taken[] = [];
   const unbound = new Set<AnyNode>();
   let more = false;
+  let rebound = false;
   for (const set of sets) {
     more ||= set.more;
+    rebound ||= set.rebound;
     for (const taken of set.methods) {
       if (!taken.bound && unbound.has(taken.member)) continue;
       if (!taken.bound) unbound.add(taken.member);
-      if (methods.length >= MAX_TAKEN) return { methods, more: true };
+      if (methods.length >= MAX_TAKEN) return { methods, more: true, rebound };
       methods.push(taken);
     }
   }
-  return { methods, more };
+  return { methods, more, rebound };
 }
 
 /** The methods the value of `expr` may be. */
@@ -154,7 +162,7 @@ function takenBy(expr: AnyNode, ctx: InvocationContext, depth = 0): TakenSet {
   const next = (node: AnyNode): TakenSet => takenBy(node, ctx, depth + 1);
   switch (e.type) {
     case "MemberExpression":
-      return { methods: [{ member: e }], more: false };
+      return { methods: [{ member: e }], more: false, rebound: false };
     case "Identifier": {
       const binding = ctx.scopes.resolve(e);
       return binding ? takenInto(binding, ctx, depth) : NOTHING;
@@ -173,12 +181,13 @@ function takenBy(expr: AnyNode, ctx: InvocationContext, depth = 0): TakenSet {
       const on = argumentsFrom(e.arguments, 0)[0];
       const args = argumentsFrom(e.arguments, 1);
       const { cycles } = resolved;
-      const { methods, more } = next(callee.object);
+      const { methods, more, rebound } = next(callee.object);
       return {
         // A bound method keeps its first `this`; a later bind only adds arguments.
         methods: methods.map(({ member, bound }): Taken => ({ member, bound: { on: bound ? bound.on : on, args: joined(bound?.args ?? [], args) } })),
         // A method bound again and again in a cycle (`f = f.bind(gr, x)`) has more arguments than one turn gives it.
-        more: more || cycles !== resolved.cycles,
+        more,
+        rebound: rebound || cycles !== resolved.cycles,
       };
     }
     default:
@@ -228,8 +237,14 @@ export function methodRuns(node: CallNode, ctx: InvocationContext): readonly Met
   return found;
 }
 
+/** True when `node` may run a method that the analyzer did not read. */
+export function runsOthers(node: CallNode, ctx: InvocationContext): boolean {
+  methodRuns(node, ctx);
+  return resolvedOf(ctx).others.has(node);
+}
+
 /** True when the analyzer did not read every method `node` may run, or every way it is bound. */
-export function runsPartly(node: CallNode, ctx: InvocationContext): boolean {
+function runsPartly(node: CallNode, ctx: InvocationContext): boolean {
   methodRuns(node, ctx);
   return resolvedOf(ctx).partial.has(node);
 }
@@ -251,9 +266,10 @@ function findRuns(node: CallNode, ctx: InvocationContext): MethodRun[] {
   });
   /** The runs of what `expr` may be, and of its methods on any value when some of it is not read (fail closed). */
   const runsOf = (expr: AnyNode, on: AnyNode | undefined, rest: readonly Argument[]): MethodRun[] => {
-    const { methods, more } = takenBy(expr, ctx);
+    const { methods, more, rebound } = takenBy(expr, ctx);
     const runs = methods.map((t) => run(t, on, rest));
-    if (!more) return runs;
+    if (!more && !rebound) return runs;
+    if (more) resolved.others.add(node);
     resolved.partial.add(node);
     const members = new Set(methods.map((t) => t.member));
     return [...runs, ...[...members].map((member) => run({ member, bound: { on: undefined, args: UNSEEN } }, undefined, UNSEEN))];
@@ -333,12 +349,9 @@ function usesOf(member: MemberExpression, ctx: InvocationContext & { readonly pr
       if (++steps > MAX_USES) return { runs: uses.runs, calls: true, lost: true };
       const p = parents.get(child);
       if (!p) break;
-      if (p.type === "ChainExpression" || p.type === "ParenthesizedExpression" || p.type === "LogicalExpression") child = p;
-      else if (p.type === "ConditionalExpression" && p.test !== child) child = p;
-      else if (p.type === "SequenceExpression") {
-        if (p.expressions[p.expressions.length - 1] !== child) break;
-        child = p;
-      } else if (p.type === "VariableDeclarator") {
+      if (passesOn(p, child)) child = p;
+      else if (p.type === "SequenceExpression") break;
+      else if (p.type === "VariableDeclarator") {
         stored(p.id);
         break;
       } else if (p.type === "AssignmentExpression" && p.operator === "=" && p.right === child) {
@@ -388,10 +401,18 @@ function usesOf(member: MemberExpression, ctx: InvocationContext & { readonly pr
   return uses;
 }
 
+/** True when the value of `parent` may be the one of its child `child`: in parentheses, an optional chain, `||`, `?:` or a sequence. */
+const passesOn = (parent: AnyNode, child: AnyNode): boolean =>
+  parent.type === "ChainExpression" ||
+  parent.type === "ParenthesizedExpression" ||
+  parent.type === "LogicalExpression" ||
+  (parent.type === "ConditionalExpression" && parent.test !== child) ||
+  (parent.type === "SequenceExpression" && parent.expressions[parent.expressions.length - 1] === child);
+
 /**
  * Where a member taken without a call goes: {@link valueFlow}, which reads a method's name with the
  * values; or `escaped`, where `valueFlow` sees a plain read: the object of a method that is called
- * (`gr.update.valueOf()`, `gr.update[k](gr)`), a thrown value or a class field. A method of an
+ * (`gr.update.valueOf()`, `(0, gr.update)[k](gr)`), a thrown value or a class field. A method of an
  * object the analyzer knows is handed on there; under the same name an unknown object may hold a
  * list (`opts.insert.push(row)`).
  */
@@ -403,7 +424,7 @@ export function takenFlow(
   if (flow !== undefined) return flow;
   let child: AnyNode = member;
   let i = ctx.ancestors.length - 1;
-  for (; i >= 0 && unwrap(ctx.ancestors[i]!) !== ctx.ancestors[i]; i--) child = ctx.ancestors[i]!;
+  for (; i >= 0 && passesOn(ctx.ancestors[i]!, child); i--) child = ctx.ancestors[i]!;
   const p = ctx.ancestors[i];
   if (p?.type === "ThrowStatement" || (p?.type === "PropertyDefinition" && p.value === child)) return "escaped";
   if (p?.type !== "MemberExpression" || p.object !== child) return undefined;

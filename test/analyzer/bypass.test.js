@@ -1440,6 +1440,16 @@ const DETACHED_WRITES = [
   ["a method read back by valueOf", `${LOADED}gr.update.valueOf().call(gr);`, ["WRITE-DML", "WRITE-UPDATESET"]],
   ["a method's member under a name read at run time", `${LOADED}gr.update[A4S.params.how](gr);`, ["WRITE-DML", "WRITE-UPDATESET"]],
   ["a thrown method", `${LOADED}try {\n  throw gr.update;\n} catch (e) {\n  e.call(gr);\n}`, ["WRITE-DML", "WRITE-UPDATESET"]],
+  ["a method read back by valueOf through ?:", `${LOADED}(A4S.params.c ? gr.update : null).valueOf().call(gr);`, ["WRITE-DML", "WRITE-UPDATESET"]],
+  ["a method read back by valueOf through ||", `${LOADED}(gr.update || A4S.params.c).valueOf().call(gr);`, ["WRITE-DML", "WRITE-UPDATESET"]],
+  ["a method's member under a name read at run time, after a comma", `${LOADED}(0, gr.update)[A4S.params.how](gr);`, ["WRITE-DML", "WRITE-UPDATESET"]],
+  ["a method thrown through ?:", `${LOADED}try {\n  throw A4S.params.c ? gr.update : 1;\n} catch (e) {\n  e.call(gr);\n}`, ["WRITE-DML", "WRITE-UPDATESET"]],
+  [
+    "a method in a template handed to its tag",
+    `${LOADED}function run(text, method, rec) {\n  method.call(rec);\n}\nrun\`\${gr.deleteRecord}\${gr}\`;`,
+    ["WRITE-DML", "WRITE-UPDATESET"],
+  ],
+  ["a member of a class that has no such method", `${LOADED}GlideElement.prototype.update.call(gr);`, ["WRITE-DML"]],
   ["a method in an array", `${LOADED}var all = [gr.update];\nall[0].call(gr);`, ["WRITE-DML", "WRITE-UPDATESET"]],
   ["a method handed to other code", `${LOADED}[1].forEach(gr.update, gr);`, ["WRITE-DML", "WRITE-UPDATESET"]],
   ["a method's own .call kept in a variable", `${LOADED}var run = gr.update.call;\nrun.call(gr.update, gr);`, ["WRITE-DML", "WRITE-UPDATESET"]],
@@ -1513,6 +1523,7 @@ const DETACHED_READS = [
     "members of a value the analyzer cannot type",
     "function list(opts) { opts.insert.push(1); opts.update.forEach(String); try { throw opts.update; } catch (e) { gs.info(e); } }\nlist({});",
   ],
+  ["a method's text in a template", "var gr = new GlideRecord('incident');\ngs.info(`${gr.update} ${A4S.params.update}`);"],
   ["an array's method", "var a = [];\nArray.prototype.push.apply(a, [1]);\nReflect.apply(Math.max, null, [1]);"],
 ];
 for (const [name, script] of DETACHED_READS) {
@@ -1528,6 +1539,30 @@ test("a read through one of two methods between the load and the update unloads 
     const verdict = judgeScript(script, { flags: flags({}), context: { protected: false }, all: true, target: ES2021 });
     assert.ok(!verdict.findings.some((f) => f.rule === "CORR-UPDATE-UNLOADED"), read);
   }
+});
+
+test("a method taken after the load and run by the write itself does not unload the record before it (FIX-106)", () => {
+  const loadedWrites = {
+    "a bound delete": "if (gr.get('abc')) {\n  var d = gr.deleteRecord.bind(gr);\n  d();\n}",
+    "a bound delete in a loop": "gr.setLimit(5);\ngr.query();\nwhile (gr.next()) {\n  var d = gr.deleteRecord.bind(gr);\n  d();\n}",
+    "a variable that holds one of two writes": "if (gr.get('abc')) {\n  var m = A4S.params.c ? gr.deleteRecord : gr.update;\n  m.call(gr);\n}",
+    "one of two writes in place, the delete last": "if (gr.get('abc')) (A4S.params.c ? gr.update : gr.deleteRecord).call(gr);",
+    "a read method bound again before the load": "var m = gr.getValue;\nm = m.bind(gr);\nif (gr.get('abc')) {\n  m.call(gr, 'number');\n  gr.update();\n}",
+  };
+  const unloads = {
+    "initialize bound and run": "if (gr.get('abc')) {\n  var i = gr.initialize.bind(gr);\n  i();\n  gr.update();\n}",
+    "initialize before a bound delete": "if (gr.get('abc')) {\n  gr.initialize();\n  var d = gr.deleteRecord.bind(gr);\n  d();\n}",
+    "a delete before a bound delete": "if (gr.get('abc')) {\n  gr.deleteRecord();\n  var d = gr.deleteRecord.bind(gr);\n  d();\n}",
+  };
+  const unloaded = (script) =>
+    judgeScript(`var gr = new GlideRecord('incident');\n${script}`, {
+      flags: flags({}),
+      context: { protected: false },
+      all: true,
+      target: ES2021,
+    }).findings.some((f) => f.rule === "CORR-UPDATE-UNLOADED");
+  for (const [name, script] of Object.entries(loadedWrites)) assert.equal(unloaded(script), false, name);
+  for (const [name, script] of Object.entries(unloads)) assert.equal(unloaded(script), true, name);
 });
 
 test("setWorkflow(true) through .call, .apply and .bind switches nothing off (FIX-106)", () => {

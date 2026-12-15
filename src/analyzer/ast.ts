@@ -192,8 +192,8 @@ const CALL_METHODS: ReadonlySet<string> = new Set(["call", "apply", "bind"]);
 
 /**
  * Where the value of `node` flows, given its ancestors (innermost last): `stored` (a variable,
- * property, array, return value), `function` (called indirectly, passed as an argument, the
- * object of `.call`/`.apply`/`.bind`, or the tag of a template), or undefined when it is only
+ * property, array, return value), `function` (called indirectly, passed as an argument or in a
+ * template to its tag, the object of `.call`/`.apply`/`.bind`, or the tag of a template), or undefined when it is only
  * tested, compared or read. `nameOf` reads a member's name (a joined one too, with the values).
  */
 export function valueFlow(
@@ -225,6 +225,11 @@ export function valueFlow(
       case "TaggedTemplateExpression":
         // A tag is called with the template's parts (`gr.deleteMultiple```), never a plain read.
         return p.tag === child ? "function" : undefined;
+      case "TemplateLiteral": {
+        // A template's values are its tag's arguments; without a tag they are made a string.
+        const outer = ancestors[i - 1];
+        return outer?.type === "TaggedTemplateExpression" && outer.quasi === p ? "function" : undefined;
+      }
       case "MemberExpression": {
         if (p.object !== child) return undefined;
         const name = nameOf(p);

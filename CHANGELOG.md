@@ -716,6 +716,15 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   line also names the masking version of its script (`maskVersion`), and an older masked script that
   does not parse prints as its outline. The journal's file is not changed: such a line stays in it as
   it was written until `history purge`.
+- A variable that holds the global object (`var g = global`, `globalThis` or the top level's
+  `this`, also through another variable) is judged as the global object: `g['eval']` and `g[name]`
+  get `EXEC-DYNAMIC-MEMBER`, and a global reached through it its own rule (`EXEC-DYNAMIC`,
+  `EXEC-JAVA`). So is a property of the global object that holds it (`this.o = this`), under its
+  plain name too, and an operator's value read at once (`(0, global)['eval']`). Before, `g['eval']`
+  gave no finding. A platform global read through such a name blocks as through `this`, so a guard
+  like `var g = typeof global !== 'undefined' ? global : this; g.gs.info('x')`, also one that starts
+  `var global = global || this;`, is refused now: name `gs` itself. Through a plain `var g = global`,
+  `g.gs.info('x')` passes as before (FIX-049).
 - A write method run without being called by its name is judged as its call: through `.call`,
   `.apply`, `.bind` (called, or used as a tag) or `Reflect.apply`, in parentheses and an optional
   chain, under a joined name, and through variables the method is kept in. It gets the write's own

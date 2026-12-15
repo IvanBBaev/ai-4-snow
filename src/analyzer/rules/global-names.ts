@@ -139,6 +139,8 @@ export function globalNames(options: { raw?: boolean } = {}): GlobalNames {
   const replaced = new Set<string>();
   /** The names the script writes on the global object itself: `global.gs = …`, or `this.gs = …` outside any function. */
   const onGlobal = new Set<string>();
+  /** The platform globals the script writes a member of whose name the analyzer cannot resolve: any member may be replaced (FIX-089). */
+  const replacedAny = new Set<string>();
   /** The objects of members whose name the analyzer cannot resolve. */
   const unnamed: Array<{ object: AnyNode | undefined; write: boolean }> = [];
   /** `this` or `global` goes where the analyzer does not follow it: any value it cannot type may be one. */
@@ -149,18 +151,20 @@ export function globalNames(options: { raw?: boolean } = {}): GlobalNames {
   const visitMember = (node: MemberExpression, ctx: WalkContext): void => {
     const write = isAssignTarget(node, ctx) || (ctx.parent?.type === "UnaryExpression" && ctx.parent.operator === "delete");
     if (node.property.type === "PrivateIdentifier") return;
+    const owner = write ? (globalName(node.object, ctx.scopes) ?? aliasedGlobalName(node.object, ctx.scopes)) : undefined;
     const names =
       !node.computed && node.property.type === "Identifier"
         ? [node.property.name]
         : ctx.valueOf(node.property).map((v) => (v.kind === "Str" ? v.value : undefined));
     if (names.includes(undefined)) {
       // A number is no variable's name (`list[0]`).
-      if (node.property.type !== "Literal") unnamed.push({ object: node.object, write });
+      if (node.property.type === "Literal") return;
+      unnamed.push({ object: node.object, write });
+      if (owner !== undefined) replacedAny.add(stripGlobal(owner));
       return;
     }
     // `this.global` is the global object too.
     if (names.some((name) => GLOBAL_OBJECTS.has(name!)) && goesAway(node, ctx)) escapes = true;
-    const owner = write ? (globalName(node.object, ctx.scopes) ?? aliasedGlobalName(node.object, ctx.scopes)) : undefined;
     const isOnGlobal =
       write &&
       (owner === undefined
@@ -288,7 +292,8 @@ export function globalNames(options: { raw?: boolean } = {}): GlobalNames {
     // `A4S.table`, `GlideQuery.parse` and `global.GlideRecord`: a platform global's member, replaced.
     const owner = globalName(node.object, ctx.scopes) ?? aliasedGlobalName(node.object, ctx.scopes);
     if (owner === undefined) return false;
-    return replaced.has(`${stripGlobal(owner)}.${name}`) || (GLOBAL_OBJECTS.has(owner) && written.has(name));
+    const global = stripGlobal(owner);
+    return replaced.has(`${global}.${name}`) || replacedAny.has(global) || (GLOBAL_OBJECTS.has(owner) && written.has(name));
   };
 
   const mayChange = (expr: AnyNode, ctx: FinishContext): boolean => {

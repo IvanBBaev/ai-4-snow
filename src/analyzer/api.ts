@@ -489,6 +489,9 @@ function detachedEffects(run: MethodRun, ctx: EffectContext): EffectMatch[] {
   if (on.length === 0 || !on.every((value) => (value.kind === "GR" || value.kind === "GQ") && value.table !== null)) {
     tables.add(null);
     for (const receiver of own) tables.add(receiver.table);
+  } else if (on.some(mayBeOther)) {
+    // A record that may be another value may be one on the object's own table (FIX-089).
+    for (const receiver of own) tables.add(receiver.table);
   }
   const names = new Set(own.map((receiver) => receiver.name));
   const other = own.some((receiver) => receiver.other) || on.some(mayBeOther) ? { other: true as const } : {};

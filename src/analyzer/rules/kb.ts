@@ -62,6 +62,7 @@ import type { ChoiceDef, FieldDef, Schema } from "../../knowledge/schema.js";
 import { effectsAt } from "../api.js";
 import { calledMember, isFunction, staticPropertyName, valueFlow, type CallNode } from "../ast.js";
 import { parseEncodedQuery, type FieldRole } from "../encoded-query.js";
+import { isHelper } from "../helper-alias.js";
 import { memberNameOf } from "../invocations.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import type { Binding } from "../scope.js";
@@ -480,7 +481,7 @@ function recordKeys(expr: AnyNode | undefined, ctx: FinishContext): RecordKeys {
         if (!callee) return false;
         const owner = globalName(callee.object, ctx.scopes) ?? aliasedGlobalName(callee.object, ctx.scopes);
         const method = staticPropertyName(callee);
-        if ((owner === "A4S" && method === "table") || ((owner === "GlideQuery" || owner === "global.GlideQuery") && method === "parse")) {
+        if ((method === "table" && isHelper(callee.object, ctx.scopes)) || ((owner === "GlideQuery" || owner === "global.GlideQuery") && method === "parse")) {
           keys.add(`new@${n.start}`);
           return true;
         }
@@ -678,7 +679,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       if (table) guardedTables.add(table);
       return;
     }
-    if (global === "A4S" && method === "table") {
+    if (method === "table" && isHelper(object, ctx.scopes)) {
       tableUse(ctx, first, "A4S.table");
       return;
     }
@@ -1048,7 +1049,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       TaggedTemplateExpression(node, ctx) {
         const tag = calledMember(node);
         if (!tag || node.quasi.expressions.length > 0) return;
-        if (globalName(tag.object, ctx.scopes) === "A4S" && memberNameOf(tag, ctx.values) === "table") tableUse(ctx, node.quasi, "A4S.table");
+        if (isHelper(tag.object, ctx.scopes) && memberNameOf(tag, ctx.values) === "table") tableUse(ctx, node.quasi, "A4S.table");
         else if (ctx.values.implicitAggregate(node)) tableUse(ctx, node.quasi, "A4S.count");
       },
       MemberExpression: visitMember,
@@ -1756,7 +1757,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       const checkCondition = (use: ConditionUse): void => {
         const { record: on, tables: own } = reader.origin(use.on);
         // A copied condition is one on the tables of the records that got it too.
-        const tables = [...new Set([...own, ...copiedTo(keysOf(on)).tables])];
+        const tables = [...new Set([...own, ...(use.other ? [null] : []), ...copiedTo(keysOf(on)).tables])];
         const unread = (how: string, what: string): void => {
           const reached = reachOf(on);
           if (reached) unreadCondition(use, how, what, reached, false);

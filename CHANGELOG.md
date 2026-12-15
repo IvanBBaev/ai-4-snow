@@ -779,6 +779,17 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   like `var g = typeof global !== 'undefined' ? global : this; g.gs.info('x')`, also one that starts
   `var global = global || this;`, is refused now: name `gs` itself. Through a plain `var g = global`,
   `g.gs.info('x')` passes as before (FIX-049).
+- `table` on a variable that holds nothing but `A4S` (`var api = A4S`), also through other such
+  variables, makes a GlideRecord on its table as `A4S.table('syslog')` does (FIX-089). So a full scan
+  of a huge table through it gets `PERF-HUGE-TABLE`, a field or a table the knowledge lacks its
+  `KB-…` finding, and a write its table's own rules; before, the scan and the fields got none. A
+  write there on a literal table no longer needs `--allow WRITE-UNRESOLVED-TABLE`, unless the script
+  may have replaced the helper, or hands `A4S` or the global object to other code. The never list
+  still judges what it gives as a value that may be anything, as it does a tag's. On both, a member
+  read under a name at run time or named `caller` is refused (`META-WRAPPER-INTERNAL`; `caller` on a
+  tag's record passed before), a negated `where` gets its `KB-…` finding, and a write method of
+  another record run on it counts for that record's table too. A member of `A4S` written under a name
+  the analyzer cannot tell counts as a replaced helper now too.
 - A write method run without being called by its name is judged as that write: through `.call`,
   `.apply`, `.bind` (called, or used as a tag) or `Reflect.apply`, in parentheses and an optional
   chain, under a joined name, and through variables the method is kept in. It gets the write's own

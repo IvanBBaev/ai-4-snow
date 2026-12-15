@@ -4605,6 +4605,24 @@ const HUGE_TABLE_GAPS = [
     "with --raw a property of this can be the top-level variable, so the write counts as one of the variable",
   ],
   [
+    "the wrapper's helper taken from A4S, then called",
+    "var kgfixTable = A4S.table;\nvar kgfixLogs = kgfixTable('syslog');\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "the value model reads A4S.table where it is called as a member of A4S or of a variable that holds only A4S",
+  ],
+  [
+    "an alias of A4S in a script that may have replaced its helper",
+    "var kgfixApi = A4S;\nvar kgfixSelf = this;\nvar kgfixLogs = kgfixApi.table('syslog');\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "what becomes of this in a variable is not followed, so the helper may give a record or anything else",
+  ],
+  [
+    "A4S given to a function that makes the record",
+    "function kgfixScan(api) {\n  var kgfixLogs = api.table('syslog');\n  kgfixLogs.query();\n  return kgfixLogs.next();\n}\nreturn kgfixScan(A4S);",
+    {},
+    "a parameter is not followed to the global it is given",
+  ],
+  [
     "a script that does not parse, with a window literal anywhere",
     "for each (var kgfixN in [1]) {}\nvar kgfixLogs = new GlideRecord('syslog');\nkgfixLogs.query();\ngs.info('sys_created_on>=kgfix');\nreturn 1;",
     { force: true, write: true, reason: "approved write" },
@@ -4618,6 +4636,208 @@ for (const [name, script, over, why] of HUGE_TABLE_GAPS) {
     const verdict = judgeScript(script, { flags: flags(given), context: { protected: false }, ...(raw ? { raw } : {}) });
     assert.ok(!verdict.findings.some((f) => f.rule === "PERF-HUGE-TABLE"), why);
     assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${why}: expected the gap to pass, got ${verdict.decision}`);
+  });
+}
+
+// FIX-089: a record that `A4S.table(…)` makes through an alias of A4S is one on its table, so the rules
+// that judge its scan, its write and its fields refuse it as they do on A4S itself.
+const A4S_FORMS = [
+  ["A4S itself", "", "A4S"],
+  ["an alias", "var kgfixApi = A4S;\n", "kgfixApi"],
+  ["an undeclared alias", "kgfixApi = A4S;\n", "kgfixApi"],
+  ["an alias of an alias", "var kgfixFirst = A4S;\nvar kgfixApi = kgfixFirst;\n", "kgfixApi"],
+];
+const rulesAt = (verdict, rule) => verdict.findings.filter((f) => f.rule === rule).length;
+for (const [name, before, api] of A4S_FORMS) {
+  test(`a full scan of a huge table through A4S.table refused on a confirmed protected run: ${name}`, () => {
+    const verdict = judgeScript(`${before}var kgfixLogs = ${api}.table('syslog');\nkgfixLogs.query();\nreturn kgfixLogs.next();`, {
+      flags: flags({ allowProtected: true, allowHeavy: true, reason: "approved" }),
+      context: { protected: true },
+    });
+    assert.deepEqual([verdict.decision, rulesAt(verdict, "PERF-HUGE-TABLE")], ["block", 1]);
+  });
+  test(`a full scan through a tag on A4S.table is found: ${name}`, () => {
+    const verdict = judgeScript(`${before}var kgfixLogs = ${api}.table\`syslog\`;\nkgfixLogs.query();\nreturn kgfixLogs.next();`, {
+      flags: flags({}),
+      context: { protected: false },
+    });
+    assert.equal(rulesAt(verdict, "PERF-HUGE-TABLE"), 1);
+  });
+  test(`a write through A4S.table gets its table's rule: ${name}`, () => {
+    const write = (table) => `${before}var kgfixRec = ${api}.table('${table}');\nkgfixRec.initialize();\nkgfixRec.insert();`;
+    const at = { flags: flags({ write: true, reason: "approved write" }), context: { protected: false } };
+    const role = judgeScript(write("sys_user_has_role"), at);
+    assert.deepEqual([role.decision, rulesAt(role, "WRITE-SECURITY-TABLE"), rulesAt(role, "WRITE-UNRESOLVED-TABLE")], ["block", 1, 0]);
+    // A literal table of no such rule is resolved: --write is enough.
+    assert.equal(rulesAt(judgeScript(write("x_kg_item"), at), "WRITE-UNRESOLVED-TABLE"), 0);
+  });
+}
+
+// An alias whose `table` the script may have replaced gives a record on the literal, or anything else.
+const REPLACED_HELPER = [
+  ["on the alias", "kgfixApi.table = kgfixOther;"],
+  ["on an alias between", "kgfixFirst.table = kgfixOther;"],
+  ["under a name the analyzer cannot tell", "kgfixApi[A4S.params.kgfix_key] = kgfixOther;"],
+  ["through a parameter", "(function (api) {\n  api.table = kgfixOther;\n})(kgfixApi);"],
+  ["through a member of an object", "var kgfixHeld = { api: kgfixApi };\nkgfixHeld.api.table = kgfixOther;"],
+  ["behind a comma", "(0, kgfixApi).table = kgfixOther;"],
+  ["behind an assignment", "var kgfixLater;\n(kgfixLater = A4S).table = kgfixOther;"],
+  ["through a choice", "(A4S.params.kgfix_key ? kgfixApi : null).table = kgfixOther;"],
+  ["through this", "kgfixApi.kgfixSwap = function () {\n  this.table = kgfixOther;\n};\nkgfixApi.kgfixSwap();"],
+  ["by a pattern", "({ a: kgfixApi.table } = { a: kgfixOther });"],
+  ["by a pattern with a default", "({ a: kgfixApi.table = kgfixOther } = {});"],
+  ["by an array's pattern", "[kgfixApi.table] = [kgfixOther];"],
+  ["by a loop", "for (kgfixApi.table of [kgfixOther]);"],
+  ["by Object.assign", "Object.assign(kgfixApi, { table: kgfixOther });"],
+  ["by a destructured assign", "var { assign: kgfixCopy } = Object;\nkgfixCopy(kgfixApi, { table: kgfixOther });"],
+  ["by Object.defineProperty", "Object.defineProperty(kgfixApi, 'table', { value: kgfixOther });"],
+  ["by Reflect.set", "Reflect.set(kgfixApi, 'table', kgfixOther);"],
+  ["by a getter", "kgfixApi.__defineGetter__('table', function () {\n  return kgfixOther;\n});"],
+  ["with the alias, through this", "this.kgfixApi = { table: kgfixOther };"],
+  ["by a loop over names", "for (kgfixApi.table in { kgfix_a: 1 });"],
+  ["by the rest of a pattern", "({ ...kgfixApi.table } = { a: kgfixOther });"],
+  ["by a pattern with a key at run time", "var { [A4S.params.kgfix_key]: kgfixCopy } = Object;\nkgfixCopy(kgfixApi, { table: kgfixOther });"],
+  ["by a copy inside a copy", "Object.assign({}, Object.assign(kgfixApi, { table: kgfixOther }));"],
+  ["through a variable that held its own object first", "var kgfixHeld = {};\nkgfixHeld = A4S;\nkgfixHeld.table = kgfixOther;"],
+  ["by Object.defineProperties", "Object.defineProperties(kgfixApi, { table: { value: kgfixOther } });"],
+  ["by Object.setPrototypeOf", "Object.setPrototypeOf(kgfixApi, { table: kgfixOther });"],
+  ["by a setter", "kgfixApi.__defineSetter__('kgfix', kgfixOther);"],
+  ["by its prototype", "kgfixApi.__proto__ = { table: kgfixOther };"],
+  ["by a function of the platform that takes it", "kgfixLibrary.kgfixMerge(kgfixApi, { table: kgfixOther });"],
+  ["by a function picked on an alias of Object", "var kgfixObject = Object;\nkgfixObject[A4S.params.kgfix_key](kgfixApi, { table: kgfixOther });"],
+  ["by its own method picked at run time", "kgfixApi[A4S.params.kgfix_key]('table', kgfixOther);"],
+  ["through an undeclared object", "kgfixHeld = {};\nthis.kgfixHeld = A4S;\nkgfixHeld.table = kgfixOther;"],
+  ["through a function's result", "function kgfixGet() {\n  return kgfixApi;\n}\nkgfixGet().table = kgfixOther;"],
+  ["with the global object given away", "kgfixLibrary.kgfixMerge(this, { A4S: { table: kgfixOther } });"],
+  ["with the global object in a variable given away", "var kgfixAll = global;\nkgfixLibrary.kgfixMerge(kgfixAll, { A4S: { table: kgfixOther } });"],
+  ["with A4S itself", "this.A4S = { table: kgfixOther };"],
+  ["through the arguments of the script", "kgfixLibrary.kgfixMerge(arguments[0], { table: kgfixOther });"],
+  ["through the global object's own member", "kgfixLibrary.kgfixMerge(global.global, { A4S: { table: kgfixOther } });"],
+  ["by a function written on it", "kgfixApi.kgfixAdd = kgfixLibrary.kgfixMerge;\nkgfixApi.kgfixAdd({ table: kgfixOther });"],
+  ["by the class of its record", "GlideRecord = kgfixOther;"],
+  ["by the class of its record, through the global object", "global.GlideRecord = kgfixOther;"],
+  ["by a method of that class", "GlideRecord.prototype.kgfixAdd = kgfixOther;"],
+];
+for (const [name, script] of REPLACED_HELPER) {
+  const before = `function kgfixOther() {\n  return A4S.params.kgfix_held;\n}\nvar kgfixFirst = A4S;\nvar kgfixApi = kgfixFirst;\n${script}\n`;
+  for (const [form, call] of [
+    ["", "kgfixApi.table('x_kg_item')"],
+    [", called by a string", "kgfixApi['table']('x_kg_item')"],
+    [", called by a name in a variable", "kgfixApi[kgfixName]('x_kg_item')"],
+  ]) {
+    test(`the record of a helper replaced ${name} is judged as a value of no known type${form}`, () => {
+      const on = (code, over, isProtected) =>
+        judgeScript(`var kgfixName = 'table';\n${before}var kgfixRec = ${call};\n${code}`, {
+          flags: flags({ reason: "approved run", ...over }),
+          context: { protected: isProtected },
+        });
+      const write = on("kgfixRec.initialize();\nkgfixRec.insert();", { write: true }, false);
+      assert.deepEqual([write.decision, rulesAt(write, "WRITE-UNRESOLVED-TABLE")], ["block", 1]);
+      for (const [over, isProtected] of [
+        [{}, false],
+        [{ write: true }, false],
+        [{ allowProtected: true }, true],
+      ]) {
+        const property = on("kgfixRec.setProperty('x_kg_flag', 'x');", over, isProtected);
+        assert.deepEqual([property.decision, rulesAt(property, "WRITE-PROPERTY")], [isProtected ? "protected" : "block", 1]);
+      }
+      const named = on("kgfixRec.setProperty(A4S.params.kgfix_key, 'x');", { write: true, allow: ["WRITE-PROPERTY"] }, false);
+      assert.deepEqual([named.decision, rulesAt(named, "WRITE-POLICY-PROPERTY")], ["block", 1]);
+    });
+  }
+}
+test("a write on A4S.table stays unresolved once a member of global.A4S the analyzer cannot tell is replaced", () => {
+  const verdict = judgeScript(
+    "global.A4S[A4S.params.kgfix_key] = kgfixOther;\nvar kgfixRec = A4S.table('x_kg_item');\nkgfixRec.initialize();\nkgfixRec.insert();",
+    { flags: flags({ write: true, reason: "approved write" }), context: { protected: false } },
+  );
+  assert.deepEqual([verdict.decision, rulesAt(verdict, "WRITE-UNRESOLVED-TABLE")], ["block", 1]);
+});
+test("a write through an undeclared alias of A4S replaced through this stays unresolved", () => {
+  const verdict = judgeScript(
+    "kgfixApi = A4S;\nthis.kgfixApi = { table: kgfixOther };\nvar kgfixRec = kgfixApi.table('x_kg_item');\nkgfixRec.initialize();\nkgfixRec.insert();",
+    { flags: flags({ write: true, reason: "approved write" }), context: { protected: false } },
+  );
+  assert.deepEqual([verdict.decision, rulesAt(verdict, "WRITE-UNRESOLVED-TABLE")], ["block", 1]);
+});
+test("a write through an alias of A4S that also gets another value stays unresolved", () => {
+  const verdict = judgeScript(
+    "var kgfixApi = A4S;\nif (A4S.params.kgfix_key) kgfixApi = { table: kgfixOther };\nvar kgfixRec = kgfixApi.table('x_kg_item');\nkgfixRec.initialize();\nkgfixRec.insert();",
+    { flags: flags({ write: true, reason: "approved write" }), context: { protected: false } },
+  );
+  assert.deepEqual([verdict.decision, rulesAt(verdict, "WRITE-UNRESOLVED-TABLE")], ["block", 1]);
+});
+// Code the analyzer does not see may replace the helper too, so the never list and a method that a record
+// does not have are judged on an alias's record as on a value of no known type, with nothing in sight.
+for (const [name, before, api] of A4S_FORMS.slice(1)) {
+  test(`the record of A4S.table may be another value for the never list: ${name}`, () => {
+    const on = (code, over, isProtected) =>
+      judgeScript(`${before}var kgfixRec = ${api}.table('x_kg_item');\n${code}`, {
+        flags: flags({ reason: "approved run", ...over }),
+        context: { protected: isProtected },
+      });
+    for (const [over, isProtected] of [
+      [{}, false],
+      [{ write: true }, false],
+      [{ allowProtected: true }, true],
+    ]) {
+      const property = on("kgfixRec.setProperty('x_kg_flag', 'x');", over, isProtected);
+      assert.deepEqual([property.decision, rulesAt(property, "WRITE-PROPERTY")], [isProtected ? "protected" : "block", 1]);
+    }
+    const evidence = on("var kgfixOther = 'sys_audit';\nkgfixRec.addQuery('x_kg_stage', 1);\nkgfixRec.deleteMultiple();", { write: true }, false);
+    assert.deepEqual([evidence.decision, rulesAt(evidence, "NEVER-EVIDENCE")], ["block", 1]);
+    const named = on("kgfixRec.setProperty(A4S.params.kgfix_key, 'x');", { write: true, allow: ["WRITE-PROPERTY"] }, false);
+    assert.deepEqual([named.decision, rulesAt(named, "WRITE-POLICY-PROPERTY")], ["block", 1]);
+  });
+}
+// The other rules that fail closed on a value of no known type do so on a record that may be another value:
+// one that an alias of A4S gives (FIX-089), or a tag (FIX-108).
+const OTHER_RECORDS = [
+  ["an alias of A4S", "var kgfixApi = A4S;\nvar kgfixRec = kgfixApi.table('x_kg_item');\n"],
+  ["a tag", "var kgfixRec = A4S.table`x_kg_item`;\n"],
+];
+for (const [name, before] of OTHER_RECORDS) {
+  test(`a member that may reach the wrapper is refused on the record of ${name}`, () => {
+    for (const read of ["gs.info(kgfixRec[A4S.params.kgfix_key]);", "gs.info(kgfixRec.caller);", "gs.info(kgfixRec.x_kg_stage.caller);"])
+      for (const isProtected of [false, true]) {
+        const verdict = judgeScript(before + read, { flags: flags({ allowProtected: true, reason: "approved run" }), context: { protected: isProtected } });
+        assert.deepEqual([verdict.decision, rulesAt(verdict, "META-WRAPPER-INTERNAL")], ["block", 1], read);
+      }
+    // A field by its name is an ordinary read.
+    assert.equal(
+      rulesAt(judgeScript(`${before}gs.info(kgfixRec.x_kg_stage);`, { flags: flags({}), context: { protected: false } }), "META-WRAPPER-INTERNAL"),
+      0,
+    );
+  });
+  test(`a write method of another record run on the record of ${name} is one on either table`, () => {
+    const on = (run) =>
+      judgeScript(`${before}var kgfixRole = new GlideRecord('sys_user_has_role');\nkgfixRole.initialize();\nkgfixRole.insert${run};`, {
+        flags: flags({ write: true, allow: ["EXEC-DYNAMIC-MEMBER", "WRITE-UNRESOLVED-TABLE"], reason: "approved write" }),
+        context: { protected: false },
+      });
+    for (const run of [".call(kgfixRec)", ".apply(kgfixRec, [])", ".bind(kgfixRec)()"]) {
+      const verdict = on(run);
+      assert.deepEqual([verdict.decision, rulesAt(verdict, "WRITE-SECURITY-TABLE")], ["block", 1], run);
+    }
+  });
+}
+// What the script writes on its own objects replaces nothing.
+for (const [name, script] of [
+  ["an object's table", "var kgfixJob = {};\nkgfixJob.table = 'x_kg_item';"],
+  ["an object's member under a name at run time", "var kgfixJob = {};\nkgfixJob[A4S.params.kgfix_key] = 1;"],
+  ["an array's item", "var kgfixList = [];\nkgfixList[0] = 1;"],
+  ["a numbered item of a value the analyzer cannot type", "A4S.params.kgfix_held[0] = 1;"],
+  ["a class and a helper used as they are", "new GlideQuery('x_kg_item').limit(1);\nif (typeof A4S === 'undefined') gs.info('x');"],
+  ["a member of this written by name", "this.kgfix_state = 1;"],
+  ["another member of a value the analyzer cannot type", "A4S.params.kgfix_held.state = 1;"],
+  ["a copy into a new object", "var kgfixJob = Object.assign({}, A4S.params.kgfix_held);"],
+]) {
+  test(`a write through an alias of A4S keeps its table beside ${name}`, () => {
+    const verdict = judgeScript(`var kgfixApi = A4S;\n${script}\nvar kgfixRec = kgfixApi.table('x_kg_item');\nkgfixRec.initialize();\nkgfixRec.insert();`, {
+      flags: flags({ write: true, reason: "approved write" }),
+      context: { protected: false },
+    });
+    assert.equal(rulesAt(verdict, "WRITE-UNRESOLVED-TABLE"), 0);
   });
 }
 
@@ -4677,6 +4897,42 @@ const judgeNegated = (script, { over = {}, stale, context = { protected: false }
     all: true,
     knowledge: stale ? { ...negatedBulkKnowledge(), stale } : negatedBulkKnowledge(),
   });
+
+// FIX-089: the KB rules judge the record an aliased A4S.table makes, as that of A4S.table.
+for (const [name, before, api] of A4S_FORMS) {
+  test(`the knowledge judges a record of A4S.table: ${name}`, () => {
+    for (const [rule, script] of [
+      [
+        "KB-UNKNOWN-FIELD",
+        `var kgfixRec = ${api}.table('incident');\nkgfixRec.addQuery('kgfix_absent', '1');\nkgfixRec.setLimit(1);\nkgfixRec.query();\nreturn kgfixRec.next();`,
+      ],
+      ["KB-UNKNOWN-TABLE", `var kgfixRec = ${api}.table('x_kg_absent');\nkgfixRec.setLimit(1);\nkgfixRec.query();\nreturn kgfixRec.next();`],
+      ["KB-UNKNOWN-TABLE", `var kgfixRec = ${api}.table\`x_kg_absent\`;\nkgfixRec.setLimit(1);\nkgfixRec.query();\nreturn kgfixRec.next();`],
+    ]) {
+      assert.equal(rulesAt(judgeNegated(before + script, { over: { write: false } }), rule), 1, rule);
+    }
+    const bulk = judgeNegated(
+      `${before}var kgfixRec = ${api}.table('x_kg_item');\nkgfixRec.addQuery('x_kg_owner', '!=', 'kgfix_name');\nkgfixRec.deleteMultiple();`,
+    );
+    assert.deepEqual([bulk.decision, rulesAt(bulk, "KB-REFERENCE-LITERAL")], ["block", 1]);
+  });
+}
+
+for (const [name, before] of OTHER_RECORDS) {
+  test(`a negated where() on the record of ${name} may be one of a query on any table`, () => {
+    const on = (where) =>
+      judgeNegated(`${before}kgfixRec.${where};\nkgfixRec.query();\nwhile (kgfixRec.next()) kgfixRec.deleteRecord();`, {
+        over: { allow: ["WRITE-UNRESOLVED-TABLE"] },
+      });
+    for (const where of ["where('x_kg_stage', '!=', 'kgfix_none')", "where('kgfix_absent', '!=', 'kgfix_none')", "orWhere('kgfix_absent', '!=', 'kgfix_none')"])
+      assert.ok(
+        on(where).findings.some((f) => NEGATED_RULES.has(f.rule) && f.action === "block"),
+        where,
+      );
+    // One that negates nothing may be a method of any name.
+    assert.ok(!on("where('x_kg_stage', '=', 1)").findings.some((f) => NEGATED_RULES.has(f.rule)));
+  });
+}
 
 const RECORD = "var gr = new GlideRecord('incident');\n";
 const NOT_ADMIN = "gr.addQuery('assigned_to', '!=', 'admin');\n";

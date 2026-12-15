@@ -13,8 +13,9 @@ import type { Schema } from "../../knowledge/schema.js";
 import { calledMember, staticPropertyName } from "../ast.js";
 import { isScriptType } from "../api.js";
 import { parseEncodedQuery } from "../encoded-query.js";
+import { isHelper } from "../helper-alias.js";
 import type { Binding } from "../scope.js";
-import { globalName, type GlideRecordClass, type Values } from "../values.js";
+import type { GlideRecordClass, Values } from "../values.js";
 import type { FinishContext, Handlers, WalkContext, WalkRule } from "../walk.js";
 import type { AnalyzerKnowledge, KnowledgeSchema } from "./kb.js";
 
@@ -331,7 +332,7 @@ function isFreshRecord(expr: Expression, values: Values, ctx: FinishContext): bo
   const e = unwrap(expr);
   if (e.type === "NewExpression") return values.valueOf(e).every((v) => v.kind === "GR");
   const callee = e.type === "CallExpression" || e.type === "TaggedTemplateExpression" ? calledMember(e) : undefined;
-  return callee !== undefined && globalName(callee.object, ctx.scopes) === "A4S" && staticPropertyName(callee) === "table";
+  return callee !== undefined && isHelper(callee.object, ctx.scopes) && staticPropertyName(callee) === "table";
 }
 
 export const unwrap = (node: AnyNode): AnyNode => (node.type === "ChainExpression" || node.type === "ParenthesizedExpression" ? unwrap(node.expression) : node);

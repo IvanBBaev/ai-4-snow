@@ -22,7 +22,7 @@ import type { AnyNode, ArrayExpression, CallExpression, Identifier, MemberExpres
 import { childrenOf, isFunction, staticPropertyName, valueFlow } from "../ast.js";
 import { QUERY_SCRIPT_DATA } from "../encoded-query.js";
 import type { Binding } from "../scope.js";
-import { aliasedGlobalName, chainStep, globalName, MAX_UNION } from "../values.js";
+import { aliasedGlobalName, chainStep, globalName, MAX_UNION, mayBeOther } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import { unseenNegation } from "./negated-text.js";
 import { UNKNOWN_OPERAND, unwrap } from "./records.js";
@@ -56,6 +56,8 @@ export type ConditionUse = {
   readonly how: string;
   /** The record, or the condition object, it is called on; undefined when it cannot be seen. */
   readonly on: AnyNode | undefined;
+  /** A method that a record does not have, on a record that may be another value (values.ts `mayBeOther`): the table may be any too. */
+  readonly other?: boolean;
 } & (
   | {
       readonly kind: "field";
@@ -305,8 +307,10 @@ export function conditions(): Conditions {
   ): void => {
     const args = given?.some((a) => a === null || a.type === "SpreadElement") ? undefined : (given as readonly AnyNode[] | undefined);
     const typed = on === undefined ? undefined : kinds(on, ctx);
-    const untyped = typed === undefined || typed.has("Unknown") || typed.has("Class");
-    const use = { node: args?.[0] ?? node, how: method ?? "a method the analyzer cannot name", on };
+    // `where` of a record that may be another value, as one through an alias of A4S (FIX-089).
+    const other = method !== undefined && QUERY_CONDITIONS.has(method) && on !== undefined && ctx.valueOf(on).some((v) => v.kind !== "GQ" && mayBeOther(v));
+    const untyped = typed === undefined || typed.has("Unknown") || typed.has("Class") || other;
+    const use = { node: args?.[0] ?? node, how: method ?? "a method the analyzer cannot name", on, ...(other ? { other } : {}) };
     if (method === undefined) {
       // On a record it may be any method that adds a condition; on a value the analyzer cannot type,
       // it counts with an operator that negates only.
@@ -323,7 +327,7 @@ export function conditions(): Conditions {
     }
     const query = QUERY_CONDITIONS.has(method);
     if (query && !untyped && !typed?.has("GQ")) return;
-    const loose = RUN_CONDITIONS.has(method) && !typed?.has("GR");
+    const loose = RUN_CONDITIONS.has(method) && (other || !typed?.has("GR"));
     if (loose && (args === undefined || args.length < 3)) return;
     if (args === undefined) {
       uses.push({ ...use, kind: "field", field: undefined, op: undefined, value: undefined, direct: false });

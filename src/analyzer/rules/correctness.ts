@@ -36,7 +36,7 @@ import { memberNameOf, methodRuns, runsOthers } from "../invocations.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import type { Binding, Definition, Scope, ScopeAnalysis } from "../scope.js";
 import type { Position } from "../types.js";
-import { aliasedGlobalName, globalName, isUntyped, type AbstractValue, type Values, type ValueSet } from "../values.js";
+import { aliasedGlobalName, globalName, isUntyped, mayBeOther, type AbstractValue, type Values, type ValueSet } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import { composeRules, QUERY_BUILDING, recordTracker, unwrap, type KnowledgeHooks, type MemberUse, type RecordTracker, type RecordUse } from "./records.js";
 
@@ -570,7 +570,7 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
    * the last two rest on no name, as only a define call can change their built-in prototypes.
    * Undefined when the receiver may be a function or `arguments` whatever the script does: absent
    * (a parameter's pattern), untyped (a function, `arguments`, `this`, a parameter, a call's
-   * result), or of a kind no legitimate computed read needs and the script can reach into: a
+   * result) or typed without relying on it (`mayBeOther`), or of a kind no legitimate computed read needs and the script can reach into: a
    * GlideQuery, a user, a session, any other class's instance (a script include, `new Object(x)`).
    */
   const typeBasis = (receiver: AnyNode | undefined, ctx: WalkContext): string[] | undefined => {
@@ -578,6 +578,8 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
     const names = new Set<string>();
     for (const v of ctx.valueOf(receiver)) {
       if (v.kind === "Str" || v.kind === "Plain") continue;
+      // What a tag or an alias of A4S gave may be anything (FIX-108, FIX-089).
+      if (mayBeOther(v)) return undefined;
       // A record comes from its class, A4S.table or a field's getRefRecord, a field from a record by
       // its path or getElement; a constructor's `prototype` becomes its instances' prototype.
       if (v.kind === "GR") for (const n of [v.class, "table", "getRefRecord", "prototype"]) names.add(n);

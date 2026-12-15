@@ -7,6 +7,7 @@
 
 import type { AnyNode, NewExpression, TemplateLiteral } from "../../vendor/acorn/acorn.mjs";
 import { calledMember, childrenOf, staticPropertyName, type CallNode } from "./ast.js";
+import { isHelper, mayReplaceTable } from "./helper-alias.js";
 import { createResolver } from "./resolve.js";
 import type { Binding, ScopeAnalysis } from "./scope.js";
 import { isOwnStep, replacesMembers } from "./tag-results.js";
@@ -14,8 +15,9 @@ import { isOwnStep, replacesMembers } from "./tag-results.js";
 export type GlideRecordClass = "GlideRecord" | "GlideRecordSecure" | "GlideAggregate";
 
 /**
- * `tagged` marks what a template's tag returned, and what is read from it: the analyzer gives it the
- * type its call has, but does not rely on it ({@link mayBeOther}, FIX-108).
+ * `tagged` marks what a template's tag returned, or `table` called on a variable that holds `A4S`
+ * (FIX-089), and what is read from it: the analyzer gives it the type its call has, but does not rely
+ * on it ({@link mayBeOther}, FIX-108).
  */
 export type AbstractValue =
   /** A GlideRecord-like object; `table` is null when it is not a known string. */
@@ -313,9 +315,13 @@ export function createValues(scopes: ScopeAnalysis): Values {
     const argument = !call ? templateText(node.quasi) : first && first.type !== "SpreadElement" ? valueOf(first) : undefined;
     if (method === undefined) return [UNKNOWN];
     const receiver = globalName(callee.object, scopes);
-    // The wrapper's helper A4S.table(name) returns a GlideRecord on that table (B-614).
-    if (receiver === "A4S" && method === "table") {
-      return union(tablesIn(argument).map((table) => ({ kind: "GR", class: "GlideRecord", table, ...mark })));
+    // The wrapper's helper A4S.table(name) returns a GlideRecord on that table (B-614). Through a
+    // variable that holds A4S it does too, marked as a value that may be another one, and beside the
+    // unknown value where the script may have replaced the helper (FIX-089).
+    if (method === "table" && (receiver === "A4S" || isHelper(callee.object, scopes))) {
+      const ofAlias = receiver !== "A4S";
+      const records = tablesIn(argument).map((table): AbstractValue => ({ kind: "GR", class: "GlideRecord", table, ...(ofAlias ? TAGGED : mark) }));
+      return union(records, ofAlias && mayReplaceTable(scopes) ? [UNKNOWN] : []);
     }
     // GlideQuery.parse(table, encodedQuery) is a GlideQuery on that table (FIX-006).
     const receiverClass = receiver ?? aliasedGlobalName(callee.object, scopes);
@@ -557,7 +563,7 @@ export function createValues(scopes: ScopeAnalysis): Values {
     if (node.type !== "CallExpression" && node.type !== "TaggedTemplateExpression") return undefined;
     const callee = calledMember(node);
     if (!callee || memberName(callee) !== "count") return undefined;
-    if ((globalName(callee.object, scopes) ?? aliasedGlobalName(callee.object, scopes)) !== "A4S") return undefined;
+    if (!isHelper(callee.object, scopes)) return undefined;
     // A template gives a table and no query: its second argument is its first `${…}`, which leaves the table unknown.
     const query = node.type === "CallExpression" ? node.arguments[1] : undefined;
     const tables = node.type === "CallExpression" ? tablesOf(node.arguments) : tablesIn(templateText(node.quasi));

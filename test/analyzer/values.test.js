@@ -249,6 +249,105 @@ test("Class: other platform classes by qualified name", () => {
   assert.deepEqual(valueOfLast("var a = new GlideSysAttachment(); a"), ["Class{GlideSysAttachment}"]);
 });
 
+test("table(table) on an alias of A4S is a GlideRecord on that table, marked as a value that may be another one (FIX-089)", () => {
+  assert.deepEqual(valueOfLast("A4S.table('incident')"), ["GR{GlideRecord,incident}"]);
+  const record = ["GR{``GlideRecord,incident}"];
+  for (const script of [
+    "var api = A4S; api.table('incident')",
+    "var api = A4S; api['table']('incident')",
+    "var api; api = A4S; var t = 'incident'; api.table(t)",
+    "var a = A4S; var b = a; var c = b; c.table('incident')",
+    // The order of the definitions does not matter.
+    "var c = b; var b = a; var a = A4S; c.table('incident')",
+    "var api = A4S; if (x) api = A4S; api.table('incident')",
+  ])
+    assert.deepEqual(valueOfLast(script), record, script);
+  const chain = Array.from({ length: 2000 }, (_, i) => `var a${i + 1} = a${i};`).join(" ");
+  assert.deepEqual(valueOfLast(`var a0 = A4S; ${chain} a2000.table('incident')`), record);
+  assert.deepEqual(valueOfLast("var api = A4S; api.table(t)"), ["GR{``GlideRecord,?}"]);
+  assert.deepEqual(valueOfLast("var api = A4S; var gr = api.table('incident'); gr.caller_id"), ["Element{``incident,caller_id}"]);
+  for (const script of [
+    "var api = { table: f }; api.table('incident')",
+    "var api = A4S; if (x) api = other(); api.table('incident')",
+    "var a = b; var b = a; a.table('incident')",
+    "var a = b; var b = a; b = A4S; a.table('incident')",
+    "function f(api) { api = A4S; } var A4S = {}; var api = A4S; api.table('incident')",
+    "var api = A4S; api.tables('incident')",
+  ])
+    assert.deepEqual(valueOfLast(script), ["?"], script);
+});
+
+test("a tag on an alias of A4S gives what it gives on A4S (FIX-089, FIX-108)", () => {
+  const marked = "GR{``GlideRecord,incident}";
+  assert.deepEqual(valueOfLast("var a = A4S; var b = a; b.table`incident`"), [marked]);
+  assert.deepEqual(valueOfLast("var a = A4S; a.table = f; a.table`incident`"), [marked, "?"]);
+});
+
+test("a helper the script may have replaced gives a record or anything else through an alias (FIX-089)", () => {
+  const either = ["GR{``GlideRecord,incident}", "?"];
+  for (const script of [
+    "var api = A4S; api.table = f; api.table('incident')",
+    "var api = A4S; x.table = f; api.table('incident')",
+    "var api = A4S; delete x.table; api.table('incident')",
+    "var api = A4S; x[k]++; api.table('incident')",
+    "var api = A4S; this.api = f; api.table('incident')",
+    "api = A4S; this.api = f; api.table('incident')",
+    "var api = A4S; Object[k](api, f); api.table('incident')",
+    "var api = A4S; with (x) f(); api.table('incident')",
+    "var api = A4S; f(api); api.table('incident')",
+    "var api = A4S; var o = [A4S]; api.table('incident')",
+    "var api = A4S; var self = this; api.table('incident')",
+    "var api = A4S; eval(s); api.table('incident')",
+    "var api = A4S; x.A4S = f; api.table('incident')",
+    "var api = A4S; function g(x) { f(x.A4S); } api.table('incident')",
+    "var api = A4S; function g(x) { var b = x.A4S; f(b); } api.table('incident')",
+    "var api = A4S; var { A4S: b } = x; f(b); api.table('incident')",
+    "var api = A4S; var { global: b } = x; f(b); api.table('incident')",
+    "var api = A4S; var b = A4S; if (x) b = y; f(b); api.table('incident')",
+    "var api = A4S; var y; f((y = A4S)); api.table('incident')",
+    "var api = A4S; var b; b = A4S; b = y; f(b); api.table('incident')",
+    "var api = A4S; var o = { a: A4S }; api.table('incident')",
+    "var api = A4S; var o = x ? A4S : y; api.table('incident')",
+    "var api = A4S; var o = {}; o = y; o.table = f; api.table('incident')",
+    "var api = A4S; f(arguments); api.table('incident')",
+    "var api = A4S; var g = () => arguments[0]; api.table('incident')",
+    "var api = A4S; f(global.global); api.table('incident')",
+    "var api = A4S; function g(x) { f(x.globalThis); } api.table('incident')",
+    "var api = A4S; api.add = f; api.add(x); api.table('incident')",
+    "var api = A4S; f(A4S.valueOf()); api.table('incident')",
+    "var api = A4S; f(api['valueOf']()); api.table('incident')",
+    "var api = A4S; f(this.valueOf()); api.table('incident')",
+    "var api = A4S; A4S.add = f; api.table('incident')",
+    "var api = A4S; o = {}; x.o = y; o.table = f; api.table('incident')",
+    "var api = A4S; var o; o.table = f; api.table('incident')",
+    "var api = A4S; Reflect.set(x, y, f); api.table('incident')",
+    "var api = A4S; Function(s)(); api.table('incident')",
+    "var api = A4S; Object[k](x, y); api.table('incident')",
+    // The class the helper makes its record with.
+    "var api = A4S; GlideRecord = f; api.table('incident')",
+    "var api = A4S; global.GlideRecord = f; api.table('incident')",
+    "var api = A4S; f(GlideRecord.prototype); api.table('incident')",
+    "var api = A4S; f(GlideRecord); api.table('incident')",
+    "var api = A4S; f({}.constructor); api.table('incident')",
+    "var api = A4S; f(Object.getPrototypeOf(x)); api.table('incident')",
+    "var api = A4S; api instanceof x; api.table('incident')",
+  ])
+    assert.deepEqual(valueOfLast(script), either, script);
+  for (const script of [
+    "var api = A4S; function g() { f(arguments); } api.table('incident')",
+    // A run parameter is a value, not the helper.
+    "var api = A4S; var t = A4S.params.t; f(t); api.table('incident')",
+    "var api = A4S; var b = api; var p = api.params; p.x = 1; f(p.x); b.table('incident')",
+    "var api = A4S; this.x = 1; global.y = 2; f(gs); api.table('incident')",
+    "var api = A4S; var o = {}; o.table = f; o[k] = 1; api.table('incident')",
+    "var api = A4S; x.state = 1; x[0] = 1; api.table('incident')",
+    "var api = A4S; Object.assign({}, x); api.table('incident')",
+    "var api = A4S; x.y.parse = f; api.table('incident')",
+    "var api = A4S; new GlideRecord('x'); x instanceof GlideRecord; api.table('incident')",
+  ])
+    assert.deepEqual(valueOfLast(script), either.slice(0, 1), script);
+});
+
 test("A4S.count(table, query) is the wrapper's GlideAggregate with the query as its encoded query (B-253)", () => {
   const countOfLast = (script) => {
     const parsed = parseSource(createSource(script));
@@ -262,6 +361,7 @@ test("A4S.count(table, query) is the wrapper's GlideAggregate with the query as 
     query: null,
   });
   assert.deepEqual(countOfLast("var a = A4S; a.count(A4S.params.t, A4S.params.q)"), { record: ["GR{GlideAggregate,?}"], query: "?" });
+  assert.deepEqual(countOfLast("var a = A4S; var b = a; b.count('incident')"), { record: ["GR{GlideAggregate,incident}"], query: null });
   assert.equal(countOfLast("var A4S = { count: function () { return 0; } }; A4S.count('incident')"), undefined);
   assert.equal(countOfLast("A4S.table('incident')"), undefined);
   // Its own value is the number it returns, not a record.

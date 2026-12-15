@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { maskLine } from "../build/history.js";
 import { MARKER, maskLogLine, maskScript, maskText } from "../build/mask.js";
-import { SLOW_RUNNER, budgetMs } from "./support/timing.mjs";
+import { assertLinear } from "./support/timing.mjs";
 
 const M = MARKER;
 
@@ -384,27 +384,30 @@ test("a value glued to a call or to the next name is masked: hex, digits, a key 
   }
 });
 
-test("the stricter reading is linear in the text's length (FIX-118)", { skip: SLOW_RUNNER }, () => {
+test("the stricter reading is linear in the text's length (FIX-118)", () => {
+  const fill = (unit) => (size) => unit.repeat(Math.ceil(size / unit.length));
   const texts = {
-    "names glued into one word": "tokenpassword".repeat(20000),
-    "a long word": `${"a1Bc".repeat(50000)}password`,
-    "open brackets": `${"(".repeat(100000)} password='x'`,
-    "stray quotes": `password=${value}'"`.repeat(10000),
-    "comments that name a secret": `/* token=${value} */ x=1;\n`.repeat(8000),
+    "names glued into one word": fill("tokenpassword"),
+    "a long word": (size) => `${fill("a1Bc")(size)}password`,
+    "open brackets": (size) => `${fill("(")(size)} password='x'`,
+    "stray quotes": fill(`password=${value}'"`),
+    "comments that name a secret": fill(`/* token=${value} */ x=1;\n`),
     // The parser looks each `let` up among those before it: a line this long, or a script over 256 KB, is not parsed.
-    "one let after another": `var token=t;${Array.from({ length: 90000 }, (_, i) => `let a${i}=1;`).join("")}`,
+    "one let after another": (size) => `var token=t;${Array.from({ length: size / 11 }, (_, i) => `let a${i}=1;`).join("")}`,
     // Letters of an operator in every word: each could end a value before a name.
-    "operators in one word": `token ${"INa".repeat(67000)}`,
-    "operators in a JSON string": `{"token_type":"x","data":"${"MAINaINbLIKEIN".repeat(20000)}`,
-    "a name after each operator": "a1=token".repeat(30000),
-    "underscores after a value": `token=x ${"_".repeat(200000)}`,
+    "operators in one word": (size) => `token ${fill("INa")(size)}`,
+    "operators in a JSON string": (size) => `{"token_type":"x","data":"${fill("MAINaINbLIKEIN")(size)}`,
+    "a name after each operator": fill("a1=token"),
+    "underscores after a value": (size) => `token=x ${fill("_")(size)}`,
   };
   for (const [name, text] of Object.entries(texts)) {
+    // Both sizes are over MAX_PARSED.line (src/mask-broken.ts), and but for the `let`s under MAX_PARSED.script, so that
+    // each reading takes the same way at both.
+    const sizes = [20_000, name === "one let after another" ? 990_000 : 240_000];
     for (const [reading, mask] of Object.entries(READINGS)) {
-      const start = performance.now();
-      mask(text);
-      const took = performance.now() - start;
-      assert.ok(took < budgetMs(3000), `${name} as ${reading}: ${took.toFixed(0)} ms`);
+      // The masking keeps the last text it parsed, so another one comes between two runs of the same.
+      const run = (input) => [mask("x"), mask(input)];
+      assertLinear(run, text, sizes, 6, `${name} as ${reading}`);
     }
   }
 });

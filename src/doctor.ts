@@ -7,6 +7,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import type { AclReader } from "./acl.js";
 import {
   AGENT_TARGETS,
   BLOCK_BODY,
@@ -36,7 +37,6 @@ import {
   readInstanceFile,
   resolveInstanceName,
   ticketWaiverOf,
-  type AclReader,
   type Env,
   type InstanceProfile,
 } from "./config.js";
@@ -100,8 +100,8 @@ export interface DoctorInputs {
   home: string;
   /** -i: only this profile is checked (and probed with `probe`). */
   instance?: string;
-  /** Windows ACL reader for the permission check (tests inject it). */
-  readAcl?: AclReader;
+  /** The Windows ACL and group reader for the permission check (tests inject it). */
+  aclReader?: AclReader;
   /** Node's own command line (`process.execArgv`), judged with NODE_OPTIONS (FIX-017); absent: none. */
   execArgv?: readonly string[];
   /**
@@ -257,17 +257,17 @@ export function layoutCheck(env: Env, platform: NodeJS.Platform): DoctorCheck {
   return ok("layout", "no files of the old layout");
 }
 
-export function permissionsCheck(env: Env, platform: NodeJS.Platform, readAcl?: AclReader): DoctorCheck {
+export function permissionsCheck(env: Env, platform: NodeJS.Platform, reader?: AclReader): DoctorCheck {
   const names = listInstanceNames(env);
   if (!existsSync(instancesDir(env))) return ok("permissions", "no instances folder yet");
-  const warnings = readAcl ? permissionWarnings(names, env, platform, readAcl) : permissionWarnings(names, env, platform);
+  const warnings = permissionWarnings(names, env, platform, reader);
   const exposed = warnings.filter((w) => !/could not be checked/.test(w));
   if (exposed.length)
     return fail(
       "permissions",
       exposed.join("; "),
       platform === "win32"
-        ? "remove Everyone/Users from the ACL: icacls <file> /inheritance:r /grant:r %USERNAME%:F"
+        ? "remove Everyone, Users and similar groups from the ACL: icacls <file> /inheritance:r /grant:r %USERNAME%:F"
         : "chmod 700 the instances folder and chmod 600 its .env files",
     );
   if (warnings.length) return warn("permissions", warnings.join("; "), "check the ACL by hand with icacls");
@@ -782,7 +782,7 @@ export async function runDoctor(inputs: DoctorInputs): Promise<DoctorOutput> {
     nodeOptionsCheck(env, inputs.execArgv ?? []),
     foldersCheck(env, platform, cwd),
     layoutCheck(env, platform),
-    permissionsCheck(env, platform, inputs.readAcl),
+    permissionsCheck(env, platform, inputs.aclReader),
     keysCheck(env, platform, home),
     tls,
     caCheck(env, nodeVersion, { platform, execArgv: inputs.execArgv ?? [] }),

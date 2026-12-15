@@ -1182,7 +1182,8 @@ sys_ids rather than records; the agent guide says the same.
 
 Folders per OS are in the [README](README.md#where-files-live). On Windows everything lives
 under `%LOCALAPPDATA%`, so nothing roams (B-104). `instances` and `run` warn when a profile is
-readable by other users (POSIX modes, Windows `icacls`); they do not refuse, and no explicit
+readable by other users (POSIX modes; on Windows `icacls`, for access of Everyone, Users and
+similar broad groups, not of another single account); they do not refuse, and no explicit
 Windows DACL is set at creation; `ai-4-snow doctor` reports such a profile as a failed check (B-405).
 
 Not implemented yet: a per-instance data policy with PII redaction for protected instances

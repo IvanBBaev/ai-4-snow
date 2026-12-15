@@ -10,9 +10,9 @@
 // or comes from AI4SNOW_INSTANCE. AI4SNOW_HOME relocates the whole folder.
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import path from "node:path";
+import { broadGroups, grantsBroadAccess, systemAclReader, type AclReader } from "./acl.js";
 import { ConfigError } from "./errors.js";
 import { isDeviceName } from "./knowledge/paths.js";
 import { resolvePaths, type Paths } from "./paths.js";
@@ -378,34 +378,35 @@ export function addInstance(
   return file;
 }
 
-/** Runs `icacls <file>` and returns its output (Windows only; injectable for tests). */
-export type AclReader = (file: string) => string;
-
-const defaultAclReader: AclReader = (file) => execFileSync("icacls", [file], { encoding: "utf8", windowsHide: true, timeout: 5_000 });
-
-/** Principals whose read access makes a credential file readable by other users. */
-const BROAD_PRINCIPALS = /^\s*(?:\S+\s+)?(Everyone|BUILTIN\\Users|NT AUTHORITY\\Authenticated Users|Users):\((?:[^)]*\))*/im;
-
 /**
  * Warnings about who can read the instance profiles. POSIX: the folder must be 0700 and the
- * files 0600. Windows: best effort with icacls (no Everyone/Users read). Messages name files,
- * never full paths.
+ * files 0600. Windows: best effort with icacls (no access for Everyone, Users or another broad
+ * group, in any language; FIX-016). Messages name files, never full paths.
  */
 export function permissionWarnings(
   names: readonly string[],
   env: Env = process.env,
   platform: NodeJS.Platform = process.platform,
-  readAcl: AclReader = defaultAclReader,
+  reader: AclReader = systemAclReader,
 ): string[] {
   const dir = instancesDir(env);
   if (!existsSync(dir)) return [];
   const warnings: string[] = [];
   const files = names.map((name) => ({ label: `${name}.env`, file: path.join(dir, `${name}.env`) })).filter(({ file }) => existsSync(file));
   if (platform === "win32") {
+    let broad: ReadonlySet<string> | undefined;
+    try {
+      broad = broadGroups(reader.groups());
+    } catch {
+      /* every label below says that it could not be checked */
+    }
     for (const { label, file } of [{ label: "the instances folder", file: dir }, ...files]) {
       try {
-        if (BROAD_PRINCIPALS.test(readAcl(file)))
-          warnings.push(`${label} can be read by other users of this machine (ACL grants Everyone/Users); restrict it to your account`);
+        if (!broad) throw new Error("the account's groups are unknown");
+        if (grantsBroadAccess(reader.acl(file), file, broad))
+          warnings.push(
+            `${label} can be read by other users of this machine (its ACL grants a group such as Everyone or Users access); restrict it to your account`,
+          );
       } catch {
         warnings.push(`the ACL of ${label} could not be checked`);
       }

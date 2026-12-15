@@ -20974,6 +20974,39 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   certain; a bound update there stays uncertain, as it is today.
 - **Tests to add:** the three forms and the two neighbours.
 
+### FIX-135 — The analyzer's timing tests fail on slower code, not on a loaded runner
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-102, FIX-132 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** branch gates on 2026-12-15, with no defect in the analyzer. "the scan is linear on
+  adversarial input" (`test/analyzer/fallback.test.js`, `budgetMs(3000)` of wall clock per shape)
+  failed on Windows with Node 22.13.0 at 3,167 and 3,078 ms (runs 49541019313 and 49543012797,
+  attempt 1). Local gates on a busy machine also failed "the KB rules add at most 20 ms to a 500-line
+  script (KNW-19)" (`test/analyzer/kb.test.js`) at 22.3 ms, and FIX-102's `assertLinear`
+  (`test/analyzer/quality.test.js`, `n` against `2n`, wall clock) with linear code 3.6 to 4.3 times
+  as slow at `2n`: the 20,000 queries of PERF-HUGE-TABLE, and FIX-087's chain twice. B-129 records
+  that the same helper passes quadratic code. B-129 takes the other budgets out of the gate and is
+  not in the cut; FIX-132 did this for the masking.
+- **Files:** `test/support/timing.mjs`, `test/analyzer/fallback.test.js`,
+  `test/analyzer/kb.test.js`, `test/analyzer/quality.test.js`; `src/` stays as it is.
+- **What to do:**
+  1. A linearity check of these files compares the cost per unit at two sizes on one runner, as
+     FIX-132 does: CPU time where the platform counts it finely, the fastest of several short runs, a
+     ratio over the bound measured again. The sizes lie far enough apart that quadratic work is well
+     over the bound and linear work well under it, and every factor of the guarded cost grows with
+     the size (B-129).
+  2. KNW-19's 20 ms stay as they are. The two runs whose difference is the rules' cost are measured
+     alternately, so that the runner's load falls on both, and what the test calls the cost is the
+     difference of the fastest ones.
+  3. Every shape and every other assertion of these tests stays.
+- **Acceptance criteria:**
+  1. With the code each check guards made slower on purpose (a quadratic step, a guard removed, more
+     than 20 ms added to the KB rules), the test fails in every one of at least 10 runs. The Outcome
+     gives the numbers.
+  2. The unmodified code passes at least 20 runs with the machine kept busy, plain and under
+     coverage.
+- **Tests to add:** none beyond the change.
+
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no

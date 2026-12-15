@@ -6,9 +6,9 @@
   ],
   "rule": "FRAME-READ-STRICT",
   "listVersion": 1,
-  "scripts": 14,
+  "scripts": 15,
   "passed": 7,
-  "falseRefusals": 7,
+  "falseRefusals": 8,
   "entries": [
     {
       "script": "skill/example-1",
@@ -79,6 +79,92 @@
     {
       "script": "agent/count-open-by-priority.js",
       "verdict": "pass"
+    },
+    {
+      "script": "agent/deploy-payload-fields.js",
+      "verdict": "refused",
+      "findings": [
+        {
+          "lines": [
+            5
+          ],
+          "message": ".push is a function the script did not write, kept or handed on here: in a story frame such a function is only called where it is named, or given to a built-in that calls it at once, so the analyzer sees every call of it."
+        },
+        {
+          "lines": [
+            7,
+            26
+          ],
+          "message": ".Commit of a value the analyzer cannot type is read as a value: it is no field and no method the frame's read list has, so in a story frame the script does not take it."
+        },
+        {
+          "lines": [
+            9
+          ],
+          "message": "Class is not on the frame's read list: it is a script include, whose code the analyzer does not see."
+        },
+        {
+          "lines": [
+            10
+          ],
+          "message": ".prototype reaches a prototype, which every object of its kind shares: in a story frame a script neither reads nor writes it."
+        },
+        {
+          "lines": [
+            12
+          ],
+          "message": "This sets a member of a value that may be a record, a parameter or an object every script shares: in a story frame a script changes only its own object and array literals."
+        },
+        {
+          "lines": [
+            15
+          ],
+          "message": "this may be the global object, through which a script reaches every global: in a story frame a script does not use this."
+        },
+        {
+          "lines": [
+            15
+          ],
+          "message": ".UpgradeMode of a value the analyzer cannot type is read as a value: it is no field and no method the frame's read list has, so in a story frame the script does not take it."
+        },
+        {
+          "lines": [
+            19,
+            27
+          ],
+          "message": ".Commits of a value the analyzer cannot type is read as a value: it is no field and no method the frame's read list has, so in a story frame the script does not take it."
+        },
+        {
+          "lines": [
+            22
+          ],
+          "message": "new Report() constructs with a value the analyzer cannot resolve to one of the script's own functions: in a story frame a script constructs only what it can see."
+        },
+        {
+          "lines": [
+            24
+          ],
+          "message": ".CommitId of a value the analyzer cannot type is read as a value: it is no field and no method the frame's read list has, so in a story frame the script does not take it."
+        },
+        {
+          "lines": [
+            25
+          ],
+          "message": ".UpdateSetId of a value the analyzer cannot type is read as a value: it is no field and no method the frame's read list has, so in a story frame the script does not take it."
+        },
+        {
+          "lines": [
+            26
+          ],
+          "message": ".Id of a value the analyzer cannot type is read as a value: it is no field and no method the frame's read list has, so in a story frame the script does not take it."
+        },
+        {
+          "lines": [
+            30
+          ],
+          "message": "mode() is called on a value the analyzer cannot type, and no value on the frame's read list has mode: in a story frame a script calls only the listed read methods."
+        }
+      ]
     },
     {
       "script": "agent/group-members.js",

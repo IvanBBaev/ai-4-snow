@@ -546,7 +546,8 @@ const GAPS = [
   [
     "an escaped bidi control written into a widget",
     "var w = new GlideRecord('sp_widget');\nif (w.get('x')) {\n  w.setValue('template', '<div>\\u202E</div>');\n  w.update();\n}\nreturn 1;",
-    { write: true, reason: "x" },
+    // sp_widget is a code table (B-259): the write needs --allow WRITE-CODE, and the gap stays.
+    { write: true, reason: "x", allow: ["WRITE-CODE"] },
   ],
   ["a bidi control built at run time", "var s = String.fromCharCode(0x202e);\nreturn s;", {}],
 ];

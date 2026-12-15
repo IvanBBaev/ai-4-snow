@@ -5,7 +5,7 @@
 // (rules/trailer.ts, B-020) judge the script in all three cases. More rule passes and the
 // policy decision are added by later items.
 
-import { analyzeFailClosed, fallbackFindings } from "./fallback.js";
+import { analyzeFailClosed, internalErrorOf, scanOrRefuse } from "./fallback.js";
 import { parseSource } from "./parse.js";
 import { correctnessRule } from "./rules/correctness.js";
 import { dangerousRule } from "./rules/dangerous.js";
@@ -51,13 +51,16 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
     const es = options.es ?? DEFAULT_ES_LEVEL;
     const hooks = options.knowledge ? knowledgeHooks(options.knowledge) : {};
     const sink: TargetsSink = {};
+    // A text scan that fails leaves, beside the parse error, an ANALYZER-INTERNAL that no flag
+    // lowers (B-259 review round 7).
+    const scan = parsed.ok ? undefined : scanOrRefuse(source, { raw: options.raw, files: options.files });
     const findings = parsed.ok
       ? walk(
           parsed.program,
           [
             esRule({ es, source, global: options.scope === "global" }),
             writeRule({ rollback: options.rollback, ...hooks }),
-            dangerousRule(),
+            dangerousRule(hooks.hasScriptField ? { hasScriptField: hooks.hasScriptField } : {}),
             neverRule({ files: options.files }),
             ...unresolvedTableRules({ raw: options.raw, frame: options.frame }),
             queryScriptRule(),
@@ -70,8 +73,15 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
           ],
           { source },
         ).findings
-      : [...unparsedFindings(source, parsed.error, { raw: options.raw }), ...fallbackFindings(source, { raw: options.raw, files: options.files })];
-    return { engine: ENGINE_VERSION, target: { es }, parsed: parsed.ok, findings, ...(sink.targets ? { targets: sink.targets } : {}) };
+      : [...unparsedFindings(source, parsed.error, { raw: options.raw }), ...scan!.findings];
+    return {
+      engine: ENGINE_VERSION,
+      target: { es },
+      parsed: parsed.ok,
+      findings,
+      ...(sink.targets ? { targets: sink.targets } : {}),
+      ...(scan?.error !== undefined ? { internalError: internalErrorOf(scan.error) } : {}),
+    };
   });
   // In a frame, a script the analyzer could not read through is refused whole (B-967).
   if (options.frame && !analysis.parsed) analysis.findings.push(frameUnparsedFinding());

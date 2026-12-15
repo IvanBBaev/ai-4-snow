@@ -47,28 +47,53 @@ import type {
   ObjectPattern,
   TaggedTemplateExpression,
 } from "../../../vendor/acorn/acorn.mjs";
-import { CATALOGUE, effectsAt, knownClass, matchesPattern, memberEffects, serverGlobal, stripGlobal, type EffectMatch } from "../api.js";
-import { childrenOf, isFunction, staticPropertyName, type CallNode } from "../ast.js";
-import { parseEncodedQuery } from "../encoded-query.js";
+import {
+  CATALOGUE,
+  effectsAt,
+  knownClass,
+  lookupGlobal,
+  matchesPattern,
+  memberEffects,
+  scopeNamespace,
+  serverGlobal,
+  stripGlobal,
+  type EffectMatch,
+} from "../api.js";
+import { childrenOf, isFunction, isVariableName, staticPropertyName, type CallNode } from "../ast.js";
+import { parseEncodedQuery, type EncodedQuery, type QueryTerm } from "../encoded-query.js";
+import { UNTYPED_METHODS } from "../frame-list.js";
 import { takenFlow } from "../invocations.js";
 import { POLICY_PROPERTY_RULE, type PolicyFinding, type RuleDef } from "../policy/prerun.js";
-import type { Binding, ScopeAnalysis } from "../scope.js";
+import type { Binding, Definition, ScopeAnalysis } from "../scope.js";
 import type { AnalyzeOptions, Confidence, Position } from "../types.js";
-import { aliasedGlobalName, globalName, type AbstractValue, type Values } from "../values.js";
+import { aliasedGlobalName, globalName, UNKNOWN, type AbstractValue, type Values } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
+import { parentOf, thisMayBeGlobal, thisNodeMayBeGlobal } from "./dangerous.js";
+import { spellsJavascript } from "./frame.js";
 import {
   NEVER_LIST,
   NEVER_OPS,
+  NEVER_PREFERENCE_TABLE,
   NEVER_RULES,
   isNeverFieldTable,
+  neverCallClasses,
+  neverCallHit,
+  neverClassCallHits,
+  neverClassWordHit,
   neverNamesIn,
+  neverPreferenceHit,
+  neverPreferenceRunTimeHits,
   neverPropertyHit,
   neverPropertyMentions,
   neverSpelledTableHits,
   neverTableHits,
+  normalizeNeverClass,
   normalizeNeverName,
+  type NeverCallMatcher,
+  type NeverClassMatcher,
   type NeverHit,
   type NeverOp,
+  type NeverPreferenceMatcher,
   type NeverPropertyMatcher,
   type NeverTableMatcher,
 } from "../../never/index.js";
@@ -123,6 +148,8 @@ const ROW_WHAT: Readonly<Record<string, string>> = {
   "NEVER-CONTROL": "one of the instance's own controls",
   "NEVER-PLATFORM-APP": "a record of the platform's applications",
   "NEVER-TABLE-ACCESS": "the setting of who may read or change a table",
+  "WRITE-UPDATESET-SWITCH": "the update set or the application that captures the changes of the user the CLI signs in as",
+  "WRITE-UPDATESET-LIFECYCLE": "an update set's records or its lifecycle (create, complete, commit, back out, retrieve, preview, merge, move)",
 };
 
 const rowWhat = (rule: string): string => ROW_WHAT[rule] ?? "a change ai-4-snow never sends";
@@ -132,6 +159,14 @@ const LISTED = `it is on ai-4-snow's never list (version ${NEVER_LIST.version}),
 /** The fix of every never finding. */
 export const NEVER_FIX = "Remove this write. If the change is needed, a person makes it in the instance; ai-4-snow never sends it.";
 
+/** The fix of a finding of the update set's rows (B-259): only a person selects the set and the application, in the instance. */
+export const NEVER_UPDATE_SET_FIX =
+  "Remove this. A person selects the update set and the application in the instance's UI and completes the set there; no script switches them or changes a set.";
+
+/** The fix of a finding of rule `rule`. */
+export const neverFixOf = (rule: string): string =>
+  rule === "WRITE-UPDATESET-SWITCH" || rule === "WRITE-UPDATESET-LIFECYCLE" ? NEVER_UPDATE_SET_FIX : NEVER_FIX;
+
 export function verbOf(ops: readonly NeverOp[]): string {
   if (ops.length === 1) return ops[0] === "insert" ? "inserts a record into" : ops[0] === "update" ? "updates records of" : "deletes records of";
   return ops.length === 2 && ops.includes("insert") && ops.includes("update") ? "inserts or updates records of" : "writes records of";
@@ -139,7 +174,7 @@ export function verbOf(ops: readonly NeverOp[]): string {
 
 /** The list's pattern a name matched, never the name the script built: `the table sys_app`, `a property matching glide.rollback.*`. */
 function described(hit: NeverHit): string {
-  const kind = "tables" in hit.matcher ? "table" : "property";
+  const kind = "tables" in hit.matcher ? "table" : "preferences" in hit.matcher ? "preference" : "property";
   return hit.pattern.endsWith("*") ? `a ${kind} matching ${hit.pattern}` : `the ${kind} ${hit.pattern}`;
 }
 
@@ -214,11 +249,69 @@ export function neverNamedEffect(hit: NeverHit, from: NameSource = "script"): st
   return `writes in a script ${how}, ${rowWhat(hit.row.rule)}, and the scan cannot tell what it writes; ${LISTED}`;
 }
 
+// The update set's rows (B-259): calls, class words and preferences.
+
+/** What a call of a row does, for messages. */
+const CALL_DOES: Readonly<Record<string, string>> = {
+  "WRITE-UPDATESET-SWITCH": "switches the update set or the application that captures the changes of the user the CLI signs in as",
+  "WRITE-UPDATESET-LIFECYCLE": "acts on an update set (creates, completes, commits, backs out, retrieves, previews, merges or moves one)",
+};
+
+const callDoes = (rule: string): string => CALL_DOES[rule] ?? `changes ${rowWhat(rule)}`;
+
+/** The list's call pattern, as a reader sees it: `glideupdateset.set`, `a method matching setcurrentapplication* of any object`. */
+function describedCall(hit: NeverHit<NeverCallMatcher>): string {
+  const dot = hit.pattern.lastIndexOf(".");
+  const cls = hit.pattern.slice(0, dot);
+  const method = hit.pattern.slice(dot + 1);
+  if (cls === "*") return `a method matching ${method} of any object`;
+  return method === "*" ? `a method of ${cls}` : hit.pattern;
+}
+
+/** `us.set() calls glideupdateset.set, which switches the update set …: it is on the never list …`. */
+export function neverCallMessage(what: string, hit: NeverHit<NeverCallMatcher>, coarse?: string): string {
+  return `${what} calls ${describedCall(hit)}${coarse ? ` (${coarse})` : ""}, which ${callDoes(hit.row.rule)}: ${LISTED}.`;
+}
+
+export function neverCallEffect(hit: NeverHit<NeverCallMatcher>, coarse?: string): string {
+  return `calls ${describedCall(hit)}${coarse ? ` (${coarse})` : ""}, which ${callDoes(hit.row.rule)}; ${LISTED}`;
+}
+
+/** A reference to a class the catalogues do not know, whose name holds one of the row's words: fail closed. */
+export function neverClassMessage(name: string, hit: NeverHit<NeverClassMatcher>): string {
+  return `${name} is a class or global whose name holds "${hit.pattern}" and that ai-4-snow does not know, so it may act on an update set: ${LISTED}.`;
+}
+
+export function neverClassEffect(name: string, hit: NeverHit<NeverClassMatcher>): string {
+  return `${name} is a class or global whose name holds "${hit.pattern}" and that ai-4-snow does not know, so it may act on an update set; ${LISTED}`;
+}
+
+/** A write of a listed user preference, by the pattern its name matched. */
+export function neverPreferenceMessage(what: string, hit: NeverHit<NeverPreferenceMatcher>): string {
+  return `${what} writes ${described(hit)}, which ${callDoes(hit.row.rule)}: ${LISTED}.`;
+}
+
+export function neverPreferenceEffect(hit: NeverHit<NeverPreferenceMatcher>): string {
+  return `writes ${described(hit)}, which ${callDoes(hit.row.rule)}; ${LISTED}`;
+}
+
+/** The listed preferences of a matcher, for a write whose name the analyzer cannot tell. */
+const preferenceList = (hit: NeverHit<NeverPreferenceMatcher>): string => hit.matcher.preferences.join(", ");
+
+/** A preference write whose name the analyzer cannot resolve (`nameAtRunTime`). */
+export function neverPreferenceRunTimeMessage(what: string, hit: NeverHit<NeverPreferenceMatcher>, why: string): string {
+  return `${what} writes a user preference ${why}, so it may be one of ${preferenceList(hit)}, which ${callDoes(hit.row.rule)}: ${LISTED}.`;
+}
+
+export function neverPreferenceRunTimeEffect(hit: NeverHit<NeverPreferenceMatcher>, why: string): string {
+  return `writes a user preference ${why}, so it may be one of ${preferenceList(hit)}, which ${callDoes(hit.row.rule)}; ${LISTED}`;
+}
+
 // ---------------------------------------------------------------------------------------
 // Helpers
 
-/** The write methods the catalogue knows (record writes and property writes): the calls worth a lookup. */
-const WRITE_METHODS = CATALOGUE.methods.filter((e) => e.dml || e.rule === "WRITE-PROPERTY");
+/** The write methods the catalogue knows (record, property and preference writes): the calls worth a lookup. */
+const WRITE_METHODS = CATALOGUE.methods.filter((e) => e.dml || e.rule === "WRITE-PROPERTY" || e.rule === "WRITE-PREFERENCE");
 const isWriteMethodName = (name: string): boolean => WRITE_METHODS.some((e) => matchesPattern(e.method, name));
 
 /** Calls that set fields of the record (or element) they are called on. */
@@ -334,6 +427,44 @@ export function isScriptFunction(callee: AnyNode, scopes: ScopeAnalysis): boolea
   );
 }
 
+/** The functions of the script a callee may be (B-259 review round 8): none when it may be another. */
+function scriptFunctions(callee: AnyNode, scopes: ScopeAnalysis): AnyNode[] {
+  const node = unwrap(callee);
+  if (!isScriptFunction(node, scopes)) return [];
+  if (node.type !== "Identifier") return [node];
+  return scopes.resolve(node)!.definitions.map((d) => (d.kind === "function" ? d.node : d.value!));
+}
+
+/**
+ * The variable of a function's parameter at position `i` (B-259 review round 8): undefined when
+ * there is none, so the value goes nowhere; `lost` when the analyzer does not follow the value
+ * there (a pattern or a rest parameter, or a body that reads `arguments`).
+ */
+function parameterAt(fn: AnyNode, i: number, scopes: ScopeAnalysis, readsArguments: (fn: AnyNode) => boolean): Binding | "lost" | undefined {
+  if (readsArguments(fn)) return "lost";
+  const params = (fn as { params: AnyNode[] }).params;
+  if (params.slice(0, i + 1).some((p) => p.type === "RestElement")) return "lost";
+  const param = params[i];
+  if (param === undefined) return undefined;
+  const id = param.type === "AssignmentPattern" ? param.left : param;
+  return (id.type === "Identifier" && scopes.resolve(id)) || "lost";
+}
+
+/** The values `node` may be: through `a || b`, `c ? a : b`, `(x, a)` and `a = b`. */
+function valueRoots(node: AnyNode): AnyNode[] {
+  const roots: AnyNode[] = [];
+  const stack: AnyNode[] = [node];
+  while (stack.length > 0) {
+    const n = unwrap(stack.pop()!);
+    if (n.type === "LogicalExpression") stack.push(n.right, n.left);
+    else if (n.type === "ConditionalExpression") stack.push(n.alternate, n.consequent);
+    else if (n.type === "SequenceExpression") stack.push(n.expressions[n.expressions.length - 1]!);
+    else if (n.type === "AssignmentExpression" && n.operator === "=") stack.push(n.right);
+    else roots.push(n);
+  }
+  return roots;
+}
+
 /** A member write target: `x.f = …`, `x.f++`, `for (x.f in …)`, `({ a: x.f } = …)`. */
 export function isAssignTarget(node: MemberExpression, ctx: WalkContext): boolean {
   const parent = ctx.parent;
@@ -363,15 +494,346 @@ function templateText(node: TaggedTemplateExpression): string | undefined {
 }
 
 // ---------------------------------------------------------------------------------------
+// The update set's rows (B-259): receivers, catalogued classes, preference names
+
+/** The classes the call matchers name: counted as catalogued, and looked for when a receiver is untyped. */
+const NEVER_CALL_CLASSES = neverCallClasses();
+
+/** The functions nested in a function (or the program), by the node: computed once each. */
+const NESTED_FUNCTIONS = new WeakMap<AnyNode, readonly AnyNode[]>();
+
+/** A function nested in `fn` (not `fn` itself) whose source holds the offset `at`, if one does (review round 2). */
+function nestedFunctionAt(fn: AnyNode, at: number): AnyNode | undefined {
+  let nested = NESTED_FUNCTIONS.get(fn);
+  if (!nested) {
+    const found: AnyNode[] = [];
+    const stack: AnyNode[] = childrenOf(fn).map((child) => child.node);
+    while (stack.length > 0) {
+      const node = stack.pop()!;
+      if (isFunction(node)) found.push(node);
+      for (const child of childrenOf(node)) stack.push(child.node);
+    }
+    nested = found;
+    NESTED_FUNCTIONS.set(fn, nested);
+  }
+  return nested.find((node) => node.start <= at && at < node.end);
+}
+
+/**
+ * The classes a receiver may be, for the call matchers: a global or an alias of one by its name, a
+ * typed value by its class; `untyped` when a value may be anything (a plain value is never a class).
+ */
+function receiverClasses(object: AnyNode, ctx: WalkContext): { classes: string[]; untyped: boolean } {
+  const owner = globalName(object, ctx.scopes) ?? aliasedGlobalName(object, ctx.scopes);
+  if (owner !== undefined) return { classes: [stripGlobal(owner)], untyped: false };
+  const classes = new Set<string>();
+  let untyped = false;
+  for (const value of ctx.values.valueOf(object)) {
+    switch (value.kind) {
+      case "Class":
+        classes.add(stripGlobal(value.name));
+        break;
+      case "GR":
+        classes.add(value.class);
+        break;
+      case "GQ":
+        classes.add("GlideQuery");
+        break;
+      case "Element":
+        classes.add("GlideElement");
+        break;
+      case "User":
+        classes.add("GlideUser");
+        break;
+      case "Session":
+        classes.add("GlideSession");
+        break;
+      case "Unknown":
+        untyped = true;
+        break;
+      case "Str":
+      case "Plain":
+        break;
+    }
+  }
+  return { classes: [...classes], untyped };
+}
+
+/**
+ * True when a catalogue names the global `name` itself: the effect catalogue (an exact global, a
+ * class, a receiver of its methods) or the never list's call matchers. A prefix entry (`Packages.*`)
+ * does not count: it names what reaching Java does, not what the class is.
+ */
+function isCatalogued(name: string): boolean {
+  const bare = stripGlobal(name);
+  return (
+    lookupGlobal(bare).some((entry) => entry.name === bare) ||
+    knownClass(bare) !== undefined ||
+    CATALOGUE.methods.some((entry) => entry.class === bare) ||
+    NEVER_CALL_CLASSES.has(normalizeNeverClass(bare))
+  );
+}
+
+/**
+ * The roots of the namespaces whose every member may be a class (review round 3): the global object
+ * (`global`, `globalThis`), Java (`Packages`, `java`, `javax`) and `SNC`, the platform's internal
+ * classes; the scopes (`x_*`, `sn_*`) are by prefix.
+ */
+const NAMESPACE_ROOTS: ReadonlySet<string> = new Set(["SNC", "global", "globalThis", "Packages", "java", "javax"]);
+
+/** True when a global's dotted name is a namespace, the global object, or a member of one. */
+export function isNamespaceName(name: string): boolean {
+  const dot = name.indexOf(".");
+  const root = dot < 0 ? name : name.slice(0, dot);
+  return NAMESPACE_ROOTS.has(root) || scopeNamespace(root) !== undefined;
+}
+
+/** True when a name is a namespace's own (a root or a scope's), so it names a namespace in any case. */
+function isNamespaceRoot(name: string): boolean {
+  return NAMESPACE_ROOTS.has(name) || scopeNamespace(name) !== undefined;
+}
+
+/**
+ * True when a member's name may name a namespace object rather than a class or a constant (B-259
+ * review round 8): one that does not start with a capital, an unknown one, or a namespace's own.
+ */
+function mayNameNamespaceObject(key: string | undefined): boolean {
+  return key === undefined || !/^[A-Z]/.test(key) || isNamespaceRoot(key);
+}
+
+/**
+ * True when a global's dotted name may be a namespace object (B-259 review round 8): a namespace or
+ * the global object, or a member of one each step of whose path may name one
+ * (`Packages.java.lang`, `global.x_kg_app`); a capitalised member is a class or a constant.
+ */
+function isNamespaceObjectName(name: string): boolean {
+  return isNamespaceName(name) && name.split(".").slice(1).every(mayNameNamespaceObject);
+}
+
+/** The first index of an ascending list whose value is at least `value`; the list's length when none is. */
+function firstAtOrAfter(sorted: ArrayLike<number>, value: number): number {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sorted[mid]! < value) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** How a search follows its steps: each one's answer, what it leads to, and where answers are kept. */
+interface StepSearch<S, A> {
+  /** What a step met again is known by (a variable, a node); none for a step met once. */
+  identity(step: S): object | undefined;
+  /** A step's answer kept from an earlier search: found, none (`null`), or not known. */
+  known(step: S): { found: A } | null | undefined;
+  /** A step's own answer, or the steps it leads to. */
+  expand(step: S): { found: A } | S[];
+  /** Keeps a step's answer: found, or none (`undefined`). */
+  learn(step: S, found: A | undefined): void;
+}
+
+/**
+ * The first answer the steps lead to, if any (review round 6): a depth-first search without
+ * recursion that follows each step once, however long the chain, and closes a cycle where it
+ * closes. Strongly connected steps (Tarjan) answer together, so a search that finds nothing keeps
+ * "none" for every step it met, and one that finds an answer keeps it for every step on the way.
+ */
+function searchSteps<S, A>(first: S, how: StepSearch<S, A>): A | undefined {
+  interface Frame {
+    steps: S[];
+    next: number;
+    index: number;
+    low: number;
+    step: S;
+  }
+  const indexOf = new Map<object, number>();
+  const open = new Set<object>();
+  const component: Array<{ step: S; key: object; index: number }> = [];
+  const frames: Frame[] = [];
+  let count = 0;
+  const enter = (step: S): { found: A } | undefined => {
+    const key = how.identity(step);
+    const seen = key === undefined ? undefined : indexOf.get(key);
+    if (seen !== undefined) {
+      const top = frames[frames.length - 1];
+      if (top && open.has(key!)) top.low = Math.min(top.low, seen);
+      return undefined;
+    }
+    const known = how.known(step);
+    if (known !== undefined) return known ?? undefined;
+    const next = how.expand(step);
+    if (!Array.isArray(next)) return next;
+    const index = count++;
+    if (key !== undefined) {
+      indexOf.set(key, index);
+      open.add(key);
+      component.push({ step, key, index });
+    }
+    frames.push({ steps: next, next: 0, index, low: index, step });
+    return undefined;
+  };
+  let found = enter(first);
+  while (!found && frames.length > 0) {
+    const top = frames[frames.length - 1]!;
+    if (top.next < top.steps.length) {
+      found = enter(top.steps[top.next++]!);
+      continue;
+    }
+    frames.pop();
+    const parent = frames[frames.length - 1];
+    if (parent) parent.low = Math.min(parent.low, top.low);
+    if (top.low !== top.index) continue;
+    // The first step of a component: none of its steps leads to an answer.
+    while (component.length > 0 && component[component.length - 1]!.index >= top.index) {
+      const member = component.pop()!;
+      open.delete(member.key);
+      how.learn(member.step, undefined);
+    }
+  }
+  if (!found) return undefined;
+  // The steps on the way lead to the answer, and so does every step of a component still open: it
+  // reaches the component's first step, which is on the way.
+  for (const frame of frames) how.learn(frame.step, found.found);
+  for (const member of component) how.learn(member.step, found.found);
+  return found.found;
+}
+
+/** ECMAScript's own methods called on a value read it as data (`push.Commits.forEach(…)`); `call`, `apply` and `bind` run it. */
+export const BUILTIN_METHODS: ReadonlySet<string> = new Set(
+  [...UNTYPED_METHODS].filter((method) => method !== "call" && method !== "apply" && method !== "bind"),
+);
+
+/** The calls whose first argument is used as a class: built, run or extended. */
+export const CLASS_ARGUMENT_CALLEES: ReadonlySet<string> = new Set(["Reflect.construct", "Reflect.apply", "Object.extendsObject"]);
+
+/**
+ * The class matcher a reference meets (B-259; review round 3): `key` is a global the script does
+ * not bind (`owner` undefined), a member of the global object (`global`, `globalThis`), or a member
+ * of the global `owner`. Any member of a namespace counts on any use. A global the script does not
+ * bind counts on any use when its name starts with a capital, and in lower case where it is
+ * created, called or read from (`classUse`), not as a value (`updateSetId`). A member of any other
+ * global (`gs`, `JSUtil`, `A4S.params`, one the analyzer does not know) counts only when its name
+ * starts with a capital and it is used as a class (`classUse`: built, called, its prototype read, or
+ * the callee chain of a call passing through it). The reference counts when `key` holds a class
+ * word and no catalogue names it.
+ */
+export function neverClassReference(owner: string | undefined, key: string, classUse = true): { name: string; hit: NeverHit<NeverClassMatcher> } | undefined {
+  let name: string;
+  if (owner === undefined || owner === "global" || owner === "globalThis") {
+    if (!classUse && !/^[A-Z]/.test(key)) return undefined;
+    name = key;
+  } else {
+    if (!isNamespaceName(owner) && (serverGlobal(owner.split(".")[0]!)?.id === "ecmascript" || !/^[A-Z]/.test(key) || !classUse)) return undefined;
+    name = `${owner}.${key}`;
+  }
+  const hit = neverClassWordHit(key);
+  return hit && !isCatalogued(name) ? { name: stripGlobal(name), hit } : undefined;
+}
+
+/** A member of a namespace whose name, in any case, holds a class word that no catalogue names (review round 3). */
+export function neverClassWordMember(key: string): { name: string; hit: NeverHit<NeverClassMatcher> } | undefined {
+  const hit = neverClassWordHit(key);
+  return hit && !isCatalogued(key) ? { name: key, hit } : undefined;
+}
+
+/** The comparison operators that select a preference by its name: anything else selects names the analyzer cannot list. */
+const NAME_EQUALITY: ReadonlySet<string> = new Set(["=", "IN"]);
+/** The field that holds a user preference's name. */
+const PREFERENCE_NAME_FIELD = "name";
+/** The methods that filter a record or a GlideQuery by a field: `(field, value)`, `(field, op, value)`. */
+const NAME_FILTERS: ReadonlySet<string> = new Set(["addQuery", "addOrCondition", "where", "orWhere"]);
+/** The methods whose argument is an encoded query (applyEncodedQuery also sets the fields it names). */
+const ENCODED_QUERY_METHODS: ReadonlySet<string> = new Set(["addEncodedQuery", "applyEncodedQuery"]);
+/** The GlideQuery writes whose object argument sets fields. */
+const GLIDE_QUERY_WRITES: ReadonlySet<string> = new Set(["insert", "update", "insertOrUpdate", "updateMultiple"]);
+/** A fact of a binding: the script names its preference (a name filter, or a name set on it). */
+const PREFERENCE_NAMED = "never.preferenceNamed";
+/** A fact of a binding: a record of it is loaded by another field than its name (`get(sys_id)`), which its name filter does not select (review round 1). */
+const PREFERENCE_LOADED_OTHERWISE = "never.preferenceLoadedOtherwise";
+/** A fact of a binding: the script sets its record's name (an assignment, `setValue`, an element's setter), not only filters by it (review round 2). */
+const PREFERENCE_NAME_SET = "never.preferenceNameSet";
+/** The GlideRecord filters that change the record they are called on; GlideQuery's `where` calls return a new query (review round 2). */
+const RECORD_FILTERS: ReadonlySet<string> = new Set(["addQuery", "addOrCondition"]);
+/** The OR conditions of a filter: each widens the conditions it joins (review round 1). */
+const OR_FILTERS: ReadonlySet<string> = new Set(["addOrCondition", "orWhere", "orWhereNull", "orWhereNotNull"]);
+/** The calls a chain of joined conditions goes back through: a condition's `addOrCondition`, a GlideQuery's `where` calls. */
+const CHAIN_CONDITIONS: ReadonlySet<string> = new Set(["addOrCondition", "where", "orWhere", "whereNull", "orWhereNull", "whereNotNull", "orWhereNotNull"]);
+
+/** A term of an encoded query on the preference's name. */
+const isNameTerm = (term: QueryTerm): boolean =>
+  term.kind === "condition" && term.field !== undefined && normalizeNeverName(term.field.path[0] ?? "") === PREFERENCE_NAME_FIELD;
+
+/**
+ * True when an encoded query selects names the analyzer cannot list (review round 1): an `^OR`
+ * that joins a name term to another condition, or `^NQ` queries one of which has no term chain of
+ * names only (an OR of whole queries, one of which selects any name).
+ */
+function encodedQueryWidens(parsed: EncodedQuery): boolean {
+  let bounded = 0;
+  for (const group of parsed.groups) {
+    const chains: QueryTerm[][] = [];
+    for (const term of group.terms) {
+      if (term.or && chains.length > 0) chains[chains.length - 1]!.push(term);
+      else chains.push([term]);
+    }
+    if (chains.some((chain) => chain.some(isNameTerm) && !chain.every(isNameTerm))) return true;
+    if (chains.some((chain) => chain.every(isNameTerm))) bounded++;
+  }
+  return parsed.groups.length > 1 && bounded < parsed.groups.length;
+}
+
+/** A value that may be a record of the user preferences: of that table, of a table the analyzer cannot resolve, or untyped. */
+const mayBePreference = (values: readonly AbstractValue[]): boolean =>
+  values.some(
+    (v) =>
+      ((v.kind === "GR" || v.kind === "GQ") && (v.table === null || normalizeNeverName(v.table) === NEVER_PREFERENCE_TABLE)) ||
+      v.kind === "Unknown" ||
+      (v.kind === "Class" && Object.hasOwn(GLOBAL_OPS, stripGlobal(v.name))),
+  );
+
+/** A GlideUser: the session's user (`gs.getUser()`), or one made by `new GlideUser()` (review round 2). */
+const isUserValue = (v: AbstractValue): boolean => v.kind === "User" || (v.kind === "Class" && stripGlobal(v.name) === "GlideUser");
+
+/** A value that is a record typed to the user preferences. */
+const isPreferenceRecord = (v: AbstractValue): boolean =>
+  (v.kind === "GR" || v.kind === "GQ") && v.table !== null && normalizeNeverName(v.table) === NEVER_PREFERENCE_TABLE;
+
+/**
+ * A hit of a call pattern of one class and one method (or method prefix), not `*.m` nor `c.*`: what
+ * a receiver the analyzer cannot type may meet, in a script that names the class.
+ */
+const isNamedCall = (hit: NeverHit<NeverCallMatcher> | undefined): boolean => hit !== undefined && !hit.pattern.startsWith("*.") && !hit.pattern.endsWith(".*");
+
+// ---------------------------------------------------------------------------------------
 // The walk rule
 
 interface Site {
   position: Position;
   what: string;
+  /** The record (or object) the write or call is on, when the analyzer has its node: for the preference rows' names. */
+  receiver?: AnyNode;
+}
+
+/**
+ * The definitions of a variable that may reach a use of it, when fewer than all do (review round
+ * 2), as bounds: `own`, and those within `from` and `to` but the ones around the use.
+ */
+interface Reaching {
+  own: Definition;
+  from: number;
+  to: number;
+  /** The definitions around the use (its own assignment), which run after it reads the variable. */
+  around: readonly Definition[];
 }
 
 interface WriteSite extends Site {
   ops: readonly NeverOp[];
+  /** The definitions of the receiver variable that may reach the write, when fewer than all do (review round 2). */
+  reaching?: Reaching;
+  /** The receiver variable may be a `with` object's member at run time (review round 3): its record names nothing. */
+  shadowed?: boolean;
 }
 
 interface FieldSite extends WriteSite {
@@ -380,6 +842,19 @@ interface FieldSite extends WriteSite {
   hit: NeverHit<NeverTableMatcher>;
   /** With a table the analyzer cannot resolve: how the script comes to the listed name. */
   from?: NameSource;
+}
+
+/** A write of a `sys_user_preference` record (B-259), or of a table the analyzer cannot resolve in a script that names it. */
+interface PreferenceSite extends WriteSite {
+  /** The table is not resolved: the names of the whole script decide. */
+  unresolved?: boolean;
+  /** A GlideQuery write whose object sets the name. */
+  namedByObject?: boolean;
+}
+
+/** A member of a value the analyzer cannot type, whose name a call matcher of a class has (B-259). */
+interface UntypedCallSite extends Site {
+  method: string;
 }
 
 /** What a call passes as the name of a field or a property: one known string, or none it can tell. */
@@ -397,6 +872,17 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
   /** Values that go where the analyzer cannot follow them: array elements, object values, values stored in a member, returned values. */
   const escapes: AnyNode[] = [];
   /**
+   * A value that may be a namespace, stored, returned or handed where the walk does not follow it
+   * (an array, a member, an object literal, a return, a call's argument): the first one (review
+   * round 7).
+   */
+  let namespaceEscape: AnyNode | undefined;
+  /**
+   * Class-word members (in any case) the walk lets pass, read from a value it cannot type: each may
+   * be such a namespace's member, so each is refused when one escaped (review round 7).
+   */
+  const classWordReads: Array<{ what: string; hit: NeverHit<NeverClassMatcher>; position: Position }> = [];
+  /**
    * Arguments whose strings name no table: `skip` (a field name, log text, an error's message) or
    * `query` (an encoded query: its values count, its fields do not).
    */
@@ -407,7 +893,10 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
   const queryRoots = new Set<AnyNode>();
   /** The first argument of each class that may create a record, and of `A4S.table(…)`: where a partial name counts. */
   const tableArgs: AnyNode[] = [];
-  /** Default values of parameters and patterns, read with the variables of the table arguments. */
+  /**
+   * Default values of parameters and patterns (`function f(r = p)`), read with the variables of the
+   * table arguments, and for what the name they bind may get (B-259 review round 8).
+   */
   const defaults: AssignmentPattern[] = [];
   /** The identifiers inside `with` blocks: any of them may be a member of the block's object. */
   const withNames: Identifier[] = [];
@@ -417,13 +906,36 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
   const strings: AnyNode[] = [];
   /** Calls with arguments, read only when a script writes a field-narrowed table. */
   const calls: Array<CallExpression | NewExpression> = [];
+  /** Tagged templates with values: the tag gets them as its arguments after the strings (review round 8). */
+  const tags: TaggedTemplateExpression[] = [];
   /** Field names set on a record of a field-narrowed table, or on a value the analyzer cannot type. */
   const setFields = new Set<string>();
   /** A field set whose name the analyzer cannot tell, or such a record handed to code it does not follow. */
   let unnamedField = false;
   const withObjects: AnyNode[] = [];
+  /** The identifiers and static member names of the script, in lower case: what names a class of a call matcher. */
+  const identifiers = new Set<string>();
+  /** Members of values the analyzer cannot type, judged once the script's names are known. */
+  const untypedCalls: UntypedCallSite[] = [];
+  /** Members by a computed name the analyzer cannot read that may be a method, judged once the script's names are known (review round 8). */
+  const unnamedMembers: Site[] = [];
+  /** Writes of user preference records. */
+  const preferenceSites: PreferenceSite[] = [];
+  /** The literal names the script gives a record that may be a user preference (filters and sets). */
+  const preferenceNames = new Set<string>();
+  /** Why a preference name the script gives is known only at run time, if one is. */
+  let preferenceRunTime: string | undefined;
+  /**
+   * Why a name a filter selects by is known only at run time, if one is (review round 2): it does
+   * not decide the name of a record that the script names by a literal and inserts.
+   */
+  let preferenceSelectRunTime: string | undefined;
+  /** The definitions that reach a read of a GlideQuery variable written more than once, by the read (review round 3). */
+  const reachingAt = new Map<AnyNode, Reaching>();
+  /** Variables written with one another (`var q = p`): one record under several names, built on first use (review round 2). */
+  let aliasLinks: Map<Binding, Set<Binding>> | undefined;
 
-  const report = (ctx: WalkContext | FinishContext, rule: string, message: string, position: Position, confidence?: Confidence): void => {
+  const report = (ctx: WalkContext | FinishContext, rule: string, message: string, position: Position, confidence?: Confidence, table?: string): void => {
     const key = `${rule}@${position.line}`;
     if (reported.has(key)) return;
     reported.add(key);
@@ -436,10 +948,11 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
       column,
       snippet: ctx.source?.snippet(line, column) ?? "",
       message,
-      fix: NEVER_FIX,
+      fix: neverFixOf(rule),
       never: true,
     };
     if (confidence) finding.confidence = confidence;
+    if (table !== undefined) finding.table = table;
     ctx.report(finding);
   };
 
@@ -455,19 +968,36 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
   /** A record write of `ops` on each of `tables`; rows narrowed to fields, and tables not resolved, wait for the end of the walk. */
   const recordWrite = (ctx: WalkContext, site: Site, ops: readonly NeverOp[], tables: Iterable<string | null>): void => {
     if (ops.length === 0) return;
-    for (const table of new Set(tables)) {
+    // Inside `with (o)` on an object that may have any member, the variable a write is on may be
+    // o's member at run time (review round 3): its table and its name are not known.
+    const shadowed = shadowedReceiver(site.receiver, ctx);
+    for (const table of new Set(shadowed ? [...tables, null] : tables)) {
       if (table === null) {
-        unresolvedSites.push({ ...site, ops });
+        const reaching = reachingDefinitions(site.receiver, ctx);
+        unresolvedSites.push({ ...site, ops, ...(reaching ? { reaching } : {}), ...(shadowed ? { shadowed } : {}) });
         continue;
       }
       for (const op of ops) {
         for (const hit of neverTableHits(table, op)) {
           if (hit.matcher.fields) fieldSites.push({ ...site, ops, table, hit });
-          else report(ctx, hit.row.rule, neverTableMessage(site.what, ops, table, hit.row.rule), site.position);
+          else report(ctx, hit.row.rule, neverTableMessage(site.what, ops, table, hit.row.rule), site.position, undefined, table);
         }
       }
       if (normalizeNeverName(table) === "sys_properties") propertySites.push(site);
+      if (normalizeNeverName(table) === NEVER_PREFERENCE_TABLE) {
+        const reaching = reachingDefinitions(site.receiver, ctx);
+        preferenceSites.push({ ...site, ops, ...(reaching ? { reaching } : {}), ...(shadowed ? { shadowed } : {}) });
+      }
     }
+  };
+
+  /** True when a write's receiver is a variable of the script inside `with (o)` on an object that may have any member: o's member may stand for it. */
+  const shadowedReceiver = (receiver: AnyNode | undefined, ctx: WalkContext): boolean => {
+    if (!receiver || withObjects.length === 0) return false;
+    let root = unwrap(receiver);
+    while (root.type === "MemberExpression") root = unwrap(root.object);
+    if (root.type !== "Identifier" || !ctx.scopes.resolve(root)) return false;
+    return withObjects.some((object) => ctx.values.valueOf(object).some((v) => v.kind === "Unknown" || v.kind === "Plain"));
   };
 
   /**
@@ -488,6 +1018,682 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
       if (hit) report(ctx, hit.row.rule, neverPropertyMessage(site.what, hit), site.position);
     }
   };
+
+  /** The strings a value always is, or undefined when it may be anything else. */
+  const stringsOf = (node: AnyNode | null | undefined, ctx: WalkContext): string[] | undefined => {
+    if (!node || node.type === "SpreadElement") return undefined;
+    const values = ctx.values.valueOf(node);
+    return values.every((v) => v.kind === "Str") ? values.map((v) => (v as { value: string }).value) : undefined;
+  };
+
+  /** A preference write by method (`setPreference(name, …)`, `savePreference(name, …)`, B-259): each name it may be; a name it cannot resolve fails closed. */
+  const preferenceWrite = (ctx: WalkContext, site: Site, first: FirstName): void => {
+    const names = "text" in first ? (first.text === undefined ? undefined : [first.text]) : stringsOf(first.node, ctx);
+    if (names === undefined) {
+      for (const hit of neverPreferenceRunTimeHits()) {
+        report(ctx, hit.row.rule, neverPreferenceRunTimeMessage(site.what, hit, "whose name the analyzer cannot resolve"), site.position, "medium");
+      }
+      return;
+    }
+    for (const name of names) {
+      const hit = neverPreferenceHit(name);
+      if (hit) report(ctx, hit.row.rule, neverPreferenceMessage(site.what, hit), site.position);
+    }
+  };
+
+  /**
+   * A method of a GlideUser the analyzer cannot name (`u[m](name, v)`, review round 1): when it may
+   * be `setPreference` or `savePreference`, it is a preference write of its first argument, as
+   * `gr[m]()` counts as every op of a record. On a value the analyzer cannot type it counts only
+   * with a listed literal name: such a call of any object would otherwise be one.
+   */
+  const dynamicUserCall = (ctx: WalkContext, object: AnyNode, property: AnyNode, site: Site, first: FirstName): void => {
+    const values = ctx.values.valueOf(object);
+    // A record of the preferences whose method the analyzer cannot name may be loaded by `get(sys_id)` (review round 2).
+    if (mayBePreference(values) && ctx.values.valueOf(property).some((v) => v.kind !== "Str" || v.value === "get")) markLoadedOtherwise(object, ctx);
+    const user = values.some(isUserValue);
+    if (!user && !values.some((v) => v.kind === "Unknown")) return;
+    const names = ctx.values.valueOf(property);
+    if (names.every((v) => v.kind === "Str" && v.value !== "setPreference" && v.value !== "savePreference")) return;
+    if (user) return preferenceWrite(ctx, site, first);
+    const texts = "text" in first ? (first.text === undefined ? undefined : [first.text]) : stringsOf(first.node, ctx);
+    for (const text of texts ?? []) {
+      const hit = neverPreferenceHit(text);
+      if (hit) report(ctx, hit.row.rule, neverPreferenceMessage(site.what, hit), site.position, "medium");
+    }
+  };
+
+  /**
+   * Marks the record a name filter or a name set is on as naming its preference (its binding, when
+   * it has one; `set` also notes that the name is set). A GlideQuery is immutable: a filter or a
+   * name given to the variable leaves the query it holds as it was, so only the chain a write is
+   * built from names it (review round 2).
+   */
+  const markNamed = (receiver: AnyNode, ctx: WalkContext, set = false): void => {
+    const node = unwrap(receiver);
+    if (node.type !== "Identifier" || ctx.values.valueOf(node).some((v) => v.kind === "GQ")) return;
+    const binding = ctx.scopes.resolve(node);
+    if (!binding) return;
+    ctx.addFact(binding, PREFERENCE_NAMED, true);
+    if (set) ctx.addFact(binding, PREFERENCE_NAME_SET, true);
+  };
+
+  /**
+   * The variables a value may be (`p`, `c ? p : q`, `p || q`, `(x = p)`): what an alias is written
+   * from, through any nesting of the value (review round 6: no bound, which left a deeper source
+   * out of the alias group).
+   */
+  const aliasSources = (value: AnyNode | undefined, ctx: WalkContext): Binding[] => {
+    const sources: Binding[] = [];
+    const stack: AnyNode[] = value ? [value] : [];
+    while (stack.length > 0) {
+      const node = unwrap(stack.pop()!);
+      switch (node.type) {
+        case "Identifier": {
+          const binding = ctx.scopes.resolve(node);
+          if (binding) sources.push(binding);
+          break;
+        }
+        case "LogicalExpression":
+          stack.push(node.right, node.left);
+          break;
+        case "ConditionalExpression":
+          stack.push(node.alternate, node.consequent);
+          break;
+        case "SequenceExpression":
+          stack.push(node.expressions[node.expressions.length - 1]!);
+          break;
+        case "AssignmentExpression":
+          if (node.operator === "=") stack.push(node.right);
+          break;
+      }
+    }
+    return sources;
+  };
+
+  /** The variables that may hold the same record as `binding`, written from it or it from them, in either direction (review round 2). */
+  const aliasGroup = (binding: Binding, ctx: WalkContext): Set<Binding> => {
+    if (!aliasLinks) {
+      aliasLinks = new Map();
+      const link = (a: Binding, b: Binding): void => {
+        if (a === b) return;
+        for (const [from, to] of [
+          [a, b],
+          [b, a],
+        ] as const) {
+          const set = aliasLinks!.get(from) ?? new Set<Binding>();
+          set.add(to);
+          aliasLinks!.set(from, set);
+        }
+      };
+      for (const other of ctx.scopes.bindings)
+        for (const definition of other.definitions) for (const source of aliasSources(definition.value, ctx)) link(other, source);
+    }
+    const group = new Set<Binding>([binding]);
+    const queue = [binding];
+    while (queue.length > 0) {
+      for (const next of aliasLinks.get(queue.pop()!) ?? []) {
+        if (group.has(next)) continue;
+        group.add(next);
+        queue.push(next);
+      }
+    }
+    return group;
+  };
+
+  /**
+   * Marks the record a load by another field than its name is on (`get(sys_id)`, review round 1),
+   * and every variable that may hold the same record, written from it or it from them (review
+   * round 2): its name filter does not select the record loaded.
+   */
+  const markLoadedOtherwise = (receiver: AnyNode, ctx: WalkContext): void => {
+    const node = unwrap(receiver);
+    if (node.type !== "Identifier") return;
+    const binding = ctx.scopes.resolve(node);
+    // The group is marked once: a load on any of its variables marks them all.
+    if (!binding || loadedOtherwise.has(binding)) return;
+    for (const alias of aliasGroup(binding, ctx)) {
+      loadedOtherwise.add(alias);
+      ctx.addFact(alias, PREFERENCE_LOADED_OTHERWISE, true);
+    }
+  };
+  const loadedOtherwise = new Set<Binding>();
+
+  /**
+   * The definitions of a variable that may reach a use of it (review round 2): when a definition
+   * that is a statement of its own (`q = …;`, `var q = …;`) precedes the use in a block around it,
+   * in the same function, only that definition and those within the statements after it, up to
+   * the use's, reach it. Undefined when no such definition is found, or a function other than the
+   * use's writes the variable: every definition may reach it. Kept as bounds, which a check counts
+   * within (`bindingNamed`); each block is indexed once, each variable's own definitions in it once,
+   * so a use costs a search, not a walk back over the statements (the rebase over FIX-006).
+   */
+  const reachingDefinitions = (receiver: AnyNode | undefined, ctx: WalkContext): Reaching | undefined => {
+    const id = receiver && unwrap(receiver);
+    if (id?.type !== "Identifier") return undefined;
+    const binding = ctx.scopes.resolve(id);
+    if (!binding || binding.definitions.length < 2) return undefined;
+    if (writtenElsewhere(binding, ctx.fn.node)) return undefined;
+    const ancestors = ctx.ancestors;
+    for (let i = ancestors.length - 1; i >= 0; i--) {
+      const holder = ancestors[i]!;
+      if (isFunction(holder)) return undefined;
+      const list = statementList(holder);
+      const onPath = ancestors[i + 1];
+      if (!list || !onPath) continue;
+      const at = statementAt(holder, list).get(onPath);
+      if (at === undefined) continue;
+      // The last statement before the use's that holds an own definition.
+      const owns = ownDefinitions(binding, holder, ctx);
+      const last = firstAtOrAfter(owns.indexes, at) - 1;
+      if (last < 0) continue;
+      // The use's own assignment (`q = q.where(…)`) runs after it reads the variable: a definition
+      // around the use is one of the nodes the walk stands in.
+      const writes = definitionsByNode(binding);
+      const around = ancestors.flatMap((node) => (writes.get(node) ?? []).filter((d) => d.node.start <= id.start && id.end <= d.node.end));
+      return { own: owns.definitions[last]!, from: list[owns.indexes[last]!]!.end, to: list[at]!.end, around };
+    }
+    return undefined;
+  };
+
+  /** A variable's definitions by their writing node, built once per variable. */
+  const writesByNode = new Map<Binding, Map<AnyNode, Definition[]>>();
+  const definitionsByNode = (binding: Binding): Map<AnyNode, Definition[]> => {
+    let writes = writesByNode.get(binding);
+    if (!writes) {
+      writes = new Map();
+      for (const definition of binding.definitions) {
+        const list = writes.get(definition.node);
+        if (list) list.push(definition);
+        else writes.set(definition.node, [definition]);
+      }
+      writesByNode.set(binding, writes);
+    }
+    return writes;
+  };
+
+  /** The statements of a block, the program or a switch case, in order; none for another node. */
+  const statementList = (holder: AnyNode): readonly AnyNode[] | undefined =>
+    holder.type === "Program" || holder.type === "BlockStatement" ? holder.body : holder.type === "SwitchCase" ? holder.consequent : undefined;
+
+  /** Where each statement of a block stands in it, built once per block. */
+  const statementIndexes = new WeakMap<AnyNode, Map<AnyNode, number>>();
+  const statementAt = (holder: AnyNode, list: readonly AnyNode[]): Map<AnyNode, number> => {
+    let indexes = statementIndexes.get(holder);
+    if (!indexes) statementIndexes.set(holder, (indexes = new Map(list.map((statement, index) => [statement, index]))));
+    return indexes;
+  };
+
+  /**
+   * A variable's own definitions in each block, by the statement's index, the first of a statement
+   * only: the variable's definitions are grouped by block once, so a variable written in many
+   * blocks costs one pass (review round 7).
+   */
+  const ownsByBinding = new Map<Binding, Map<AnyNode, { indexes: number[]; definitions: Definition[] }>>();
+  const noOwns: { indexes: number[]; definitions: Definition[] } = { indexes: [], definitions: [] };
+  const ownDefinitions = (binding: Binding, holder: AnyNode, ctx: WalkContext): { indexes: number[]; definitions: Definition[] } => {
+    let byHolder = ownsByBinding.get(binding);
+    if (!byHolder) {
+      byHolder = new Map();
+      for (const definition of binding.definitions) {
+        const statement = ownStatement(definition, ctx);
+        const block = statement && parentOf(statement, ctx);
+        const list = block && statementList(block);
+        const index = list ? statementAt(block, list).get(statement) : undefined;
+        if (index === undefined) continue;
+        let owns = byHolder.get(block!);
+        if (!owns) byHolder.set(block!, (owns = { indexes: [], definitions: [] }));
+        // Definitions come in source order: a statement's first is the one kept.
+        if (owns.indexes[owns.indexes.length - 1] === index) continue;
+        owns.indexes.push(index);
+        owns.definitions.push(definition);
+      }
+      ownsByBinding.set(binding, byHolder);
+    }
+    return byHolder.get(holder) ?? noOwns;
+  };
+
+  /** The statement a definition is all of, if it is one: a declarator's `var`, or an `=` assignment that is a statement of its own. */
+  const ownStatement = (definition: Definition, ctx: WalkContext): AnyNode | undefined => {
+    let up = parentOf(definition.node, ctx);
+    if (definition.kind === "init") return up?.type === "VariableDeclaration" ? up : undefined;
+    if (definition.kind !== "assign" || definition.operator !== "=") return undefined;
+    while (up && (up.type === "ParenthesizedExpression" || up.type === "ChainExpression")) up = parentOf(up, ctx);
+    return up?.type === "ExpressionStatement" && unwrap(up.expression) === definition.node ? up : undefined;
+  };
+
+  /** Whether a function other than `fn` writes the variable, or `fn` does not hold one of its definitions: by variable and function, once. */
+  const writtenElsewhereMemo = new WeakMap<AnyNode, Map<Binding, boolean>>();
+  const writtenElsewhere = (binding: Binding, fn: AnyNode): boolean => {
+    let byBinding = writtenElsewhereMemo.get(fn);
+    if (!byBinding) writtenElsewhereMemo.set(fn, (byBinding = new Map()));
+    let answer = byBinding.get(binding);
+    if (answer === undefined) {
+      answer = binding.definitions.some((d) => d.node.start < fn.start || d.node.end > fn.end || nestedFunctionAt(fn, d.node.start) !== undefined);
+      byBinding.set(binding, answer);
+    }
+    return answer;
+  };
+
+  /**
+   * The conditions an OR joins (review round 1): the chain it is called on, back to the record or
+   * the GlideQuery it starts on (`r.addQuery(f, v).addOrCondition(…)`, a variable that holds such a
+   * condition, a GlideQuery's `where` calls). A field is true for the preference's name, false for
+   * another, undefined for one the analyzer cannot name; `joined` is false when the OR is called on
+   * no condition the analyzer can follow, so what it joins is not known. Kept as what the check
+   * reads (whether a field may be the name, whether one may be another, whether the base may be a
+   * user preference), and kept per variable and depth, so a variable written from itself many
+   * times is read once per depth, not once per path (the rebase over FIX-006).
+   */
+  interface ConditionChain {
+    /** A field is the name, or one the analyzer cannot name. */
+    nameMaybe: boolean;
+    /** A field is another, or one the analyzer cannot name. */
+    otherMaybe: boolean;
+    /** The record or GlideQuery the chain starts on may be a user preference. */
+    preference: boolean;
+    joined: boolean;
+  }
+  const conditionChainMemo = new Map<Binding, Map<number, ConditionChain>>();
+  const conditionChain = (node: AnyNode, ctx: WalkContext, depth = 0): ConditionChain => {
+    const current = unwrap(node);
+    if (depth <= 32 && current.type === "CallExpression" && current.callee.type === "MemberExpression") {
+      const method = staticPropertyName(current.callee);
+      const first = current.arguments[0];
+      const text = first && first.type !== "SpreadElement" ? ctx.values.stringOf(first) : undefined;
+      const field = text === undefined ? undefined : normalizeNeverName(text) === PREFERENCE_NAME_FIELD;
+      // A GlideRecord's condition: the record's other conditions are joined by AND, so the chain starts here.
+      if (method === "addQuery") {
+        const own = current.arguments.length >= 2 ? field : undefined;
+        return { nameMaybe: own !== false, otherMaybe: own !== true, preference: mayBePreference(ctx.values.valueOf(current.callee.object)), joined: true };
+      }
+      if (method !== undefined && CHAIN_CONDITIONS.has(method)) {
+        const inner = conditionChain(current.callee.object, ctx, depth + 1);
+        return { nameMaybe: inner.nameMaybe || field !== false, otherMaybe: inner.otherMaybe || field !== true, preference: inner.preference, joined: true };
+      }
+    }
+    const binding = depth <= 32 && current.type === "Identifier" ? ctx.scopes.resolve(current) : undefined;
+    if (binding) {
+      let byDepth = conditionChainMemo.get(binding);
+      if (!byDepth) conditionChainMemo.set(binding, (byDepth = new Map()));
+      const known = byDepth.get(depth);
+      if (known) return known;
+      const values = binding.definitions.map((d) => d.value);
+      const isCondition = (value: AnyNode | undefined): boolean => {
+        const v = value && unwrap(value);
+        const method = v?.type === "CallExpression" && v.callee.type === "MemberExpression" ? staticPropertyName(v.callee) : undefined;
+        return method !== undefined && (method === "addQuery" || CHAIN_CONDITIONS.has(method));
+      };
+      let chain: ConditionChain = { nameMaybe: false, otherMaybe: false, preference: mayBePreference(ctx.values.valueOf(current)), joined: false };
+      if (values.length > 0 && values.some(isCondition)) {
+        chain = { nameMaybe: false, otherMaybe: false, preference: false, joined: true };
+        for (const value of values) {
+          const one = value
+            ? conditionChain(value, ctx, depth + 1)
+            : { nameMaybe: true, otherMaybe: true, preference: mayBePreference([UNKNOWN]), joined: false };
+          chain = {
+            nameMaybe: chain.nameMaybe || one.nameMaybe,
+            otherMaybe: chain.otherMaybe || one.otherMaybe,
+            preference: chain.preference || one.preference,
+            joined: chain.joined && one.joined,
+          };
+        }
+      }
+      byDepth.set(depth, chain);
+      return chain;
+    }
+    return { nameMaybe: false, otherMaybe: false, preference: mayBePreference(ctx.values.valueOf(current)), joined: false };
+  };
+
+  /**
+   * An OR condition on a record that may be a user preference (review round 1): joined to the name
+   * filter, a condition on another field widens it to any preference, and so does a name joined to
+   * another field; an OR whose chain the analyzer cannot follow may join either.
+   */
+  const orCondition = (member: MemberExpression, field: boolean | undefined, ctx: WalkContext): void => {
+    const chain = conditionChain(member.object, ctx);
+    if (!chain.preference) return;
+    const nameMaybe = chain.nameMaybe || field !== false || !chain.joined;
+    const otherMaybe = chain.otherMaybe || field !== true || !chain.joined;
+    if (nameMaybe && otherMaybe) {
+      preferenceSelectRunTime ??= "selected by an OR that joins its name filter to another condition, which may select any preference";
+    }
+  };
+
+  /**
+   * Notes why a preference name is known only at run time: one a filter selects by (`select`),
+   * which decides which records a load or an update or delete takes, or one the script sets.
+   */
+  const runTimeName = (why: string, select: boolean): void => {
+    if (select) preferenceSelectRunTime ??= why;
+    else preferenceRunTime ??= why;
+  };
+
+  /**
+   * A name the script gives a record that may be a user preference, by a filter (`select`) or a set:
+   * each literal it may be, or a reason it is known only at run time. A value that spells
+   * `javascript:` is evaluated by the instance (review round 2; B-967's spelling).
+   */
+  const notePreferenceName = (value: AnyNode | null | undefined, ctx: WalkContext, op = "=", select = false): void => {
+    if (!NAME_EQUALITY.has(op.toUpperCase())) {
+      runTimeName(`selected by a name filter with the operator ${op}, which matches names the analyzer cannot list`, true);
+      return;
+    }
+    const names = stringsOf(value, ctx);
+    if (names === undefined) {
+      runTimeName("whose name the analyzer cannot resolve", select);
+      return;
+    }
+    for (const name of names) {
+      if (spellsJavascript(name)) {
+        runTimeName("whose name is a javascript: value the instance evaluates", select);
+        continue;
+      }
+      for (const part of op.toUpperCase() === "IN" ? name.split(",") : [name]) preferenceNames.add(part.trim());
+    }
+  };
+
+  /** The `name` terms of an encoded query on a record that may be a user preference, a filter (`select`) or applied as sets; true when it has one. */
+  const notePreferenceQuery = (query: AnyNode | null | undefined, ctx: WalkContext, select = true): boolean => {
+    const texts = stringsOf(query, ctx);
+    if (texts === undefined) {
+      runTimeName("selected by an encoded query the analyzer cannot read", select);
+      return true;
+    }
+    let named = false;
+    for (const text of texts) {
+      const parsed = parseEncodedQuery(text);
+      if (parsed.errors.length > 0) runTimeName("selected by an encoded query the analyzer cannot read", select);
+      if (encodedQueryWidens(parsed)) {
+        runTimeName("selected by an encoded query whose OR (^OR, ^NQ) joins its name filter to another condition, which may select any preference", select);
+      }
+      for (const group of parsed.groups) {
+        for (const term of group.terms) {
+          if (term.field === undefined || normalizeNeverName(term.field.path[0] ?? "") !== PREFERENCE_NAME_FIELD) continue;
+          named = true;
+          const op = term.operator ?? "";
+          if (!NAME_EQUALITY.has(op.toUpperCase()) || term.value === undefined) {
+            runTimeName(`selected by a name filter with the operator ${op || "(none)"}, which matches names the analyzer cannot list`, select);
+            continue;
+          }
+          if (term.script || spellsJavascript(term.value)) {
+            runTimeName("whose name is a javascript: value the instance evaluates", select);
+            continue;
+          }
+          for (const part of op.toUpperCase() === "IN" ? term.value.split(",") : [term.value]) preferenceNames.add(part.trim());
+        }
+      }
+    }
+    return named;
+  };
+
+  /** The `name` key of a GlideQuery write's object; true when it sets one (or may: a key the analyzer cannot read). */
+  const notePreferenceObject = (arg: AnyNode | null | undefined, ctx: WalkContext): boolean => {
+    const object = arg && arg.type !== "SpreadElement" ? unwrap(arg) : undefined;
+    if (object?.type !== "ObjectExpression") {
+      preferenceRunTime ??= "written from an object the analyzer cannot read";
+      return true;
+    }
+    let named = false;
+    for (const property of object.properties) {
+      if (property.type === "SpreadElement") {
+        preferenceRunTime ??= "written from an object the analyzer cannot read";
+        named = true;
+        continue;
+      }
+      const key = property.computed
+        ? ctx.values.stringOf(property.key)
+        : property.key.type === "Identifier"
+          ? property.key.name
+          : property.key.type === "Literal"
+            ? String(property.key.value)
+            : undefined;
+      if (key === undefined) {
+        preferenceRunTime ??= "written with a field the analyzer cannot name";
+        named = true;
+      } else if (normalizeNeverName(key) === PREFERENCE_NAME_FIELD) {
+        notePreferenceName(property.value, ctx);
+        named = true;
+      }
+    }
+    return named;
+  };
+
+  /**
+   * The preference names a call gives a record that may be a user preference (B-259): a filter
+   * (`addQuery`, `addOrCondition`, a two-argument `get`, GlideQuery's `where`, `orWhere`), an
+   * encoded query, a field set (`setValue`, `setDisplayValue`, `applyTemplate`), a GlideQuery
+   * write's object. A field the analyzer cannot name counts as the name, known only at run time.
+   */
+  const preferenceCall = (node: CallExpression, member: MemberExpression, name: string, ctx: WalkContext): void => {
+    const values = ctx.values.valueOf(member.object);
+    const preferenceElement = values.some((v) => v.kind === "Element" && (v.table === null || normalizeNeverName(v.table) === NEVER_PREFERENCE_TABLE));
+    if (!mayBePreference(values) && !preferenceElement) return;
+    const args = node.arguments;
+    const field = (i: number): string | undefined => {
+      const arg = args[i];
+      return arg && arg.type !== "SpreadElement" ? ctx.values.stringOf(arg) : undefined;
+    };
+    const isName = (i: number): boolean | undefined => {
+      const text = field(i);
+      return text === undefined ? undefined : normalizeNeverName(text) === PREFERENCE_NAME_FIELD;
+    };
+    const named = (): void => markNamed(member.object, ctx);
+    if (OR_FILTERS.has(name)) orCondition(member, args.length >= 1 ? isName(0) : undefined, ctx);
+    if (name === "get" && args.length === 1) {
+      // By sys_id: the record loaded is not the one a name filter selects.
+      markLoadedOtherwise(member.object, ctx);
+      return;
+    }
+    if (NAME_FILTERS.has(name) && args.length >= 2) {
+      const fieldIsName = isName(0);
+      if (fieldIsName === false) return;
+      // A GlideRecord filter changes the record; GlideQuery's `where` returns a new query, and only
+      // the chain a write is built from names it (review round 2).
+      if (RECORD_FILTERS.has(name)) named();
+      if (fieldIsName === undefined) {
+        runTimeName("filtered by a field the analyzer cannot name", true);
+        return;
+      }
+      const op = args.length >= 3 ? field(1) : "=";
+      if (op === undefined) runTimeName("selected by a name filter whose operator the analyzer cannot resolve", true);
+      else notePreferenceName(args[args.length - 1], ctx, op, true);
+      return;
+    }
+    if ((name === "addQuery" && args.length === 1) || ENCODED_QUERY_METHODS.has(name)) {
+      // applyEncodedQuery sets the fields it names; the others filter.
+      const select = name !== "applyEncodedQuery";
+      if (notePreferenceQuery(args[0], ctx, select)) markNamed(member.object, ctx, !select);
+      return;
+    }
+    if (name === "get" && args.length >= 2) {
+      const fieldIsName = isName(0);
+      if (fieldIsName === false) {
+        markLoadedOtherwise(member.object, ctx);
+        return;
+      }
+      named();
+      if (fieldIsName === undefined) runTimeName("selected by a field the analyzer cannot name", true);
+      else notePreferenceName(args[1], ctx, "=", true);
+      return;
+    }
+    if (name === "applyTemplate") {
+      markNamed(member.object, ctx, true);
+      runTimeName("given fields by a template the analyzer cannot read", false);
+      return;
+    }
+    if ((name === "setValue" || name === "setDisplayValue") && args.length >= 2) {
+      const fieldIsName = isName(0);
+      if (fieldIsName === false) return;
+      markNamed(member.object, ctx, true);
+      if (fieldIsName === undefined) runTimeName("given a field the analyzer cannot name", false);
+      else notePreferenceName(args[1], ctx);
+      return;
+    }
+    if ((name === "setValue" || name === "setDisplayValue") && args.length === 1) {
+      // An element's setter: `x.name.setValue(v)`, `x.getElement('name').setValue(v)`; on a value the
+      // analyzer cannot type, the member or getElement field it is read from may be the element.
+      const receiver = unwrap(member.object);
+      let elementIsName = values.some((v) => v.kind === "Element" && normalizeNeverName(v.path[v.path.length - 1] ?? "") === PREFERENCE_NAME_FIELD);
+      if (!elementIsName && values.some((v) => v.kind === "Unknown")) {
+        const field =
+          receiver.type === "MemberExpression"
+            ? memberName(receiver, ctx)
+            : receiver.type === "CallExpression" && receiver.callee.type === "MemberExpression" && staticPropertyName(receiver.callee) === "getElement"
+              ? (stringsOf(receiver.arguments[0], ctx) ?? [])[0]
+              : "";
+        if (field === undefined) runTimeName("given a field the analyzer cannot name", false);
+        else elementIsName = normalizeNeverName(field) === PREFERENCE_NAME_FIELD;
+      }
+      if (elementIsName) {
+        notePreferenceName(args[0], ctx);
+        if (receiver.type === "MemberExpression") markNamed(receiver.object, ctx, true);
+        else if (receiver.type === "CallExpression" && receiver.callee.type === "MemberExpression") markNamed(receiver.callee.object, ctx, true);
+      }
+    }
+  };
+
+  /** A value that holds no record: a literal that is no string, `undefined`, `void …` (`var p = null`). */
+  const holdsNoRecord = (node: AnyNode): boolean => {
+    const current = unwrap(node);
+    return (
+      (current.type === "Literal" && typeof current.value !== "string") ||
+      (current.type === "Identifier" && current.name === "undefined") ||
+      (current.type === "UnaryExpression" && current.operator === "void")
+    );
+  };
+
+  /**
+   * True when every record a variable holds names its preference (review round 1): the name filters
+   * and sets on the variable count only while it holds one record (written once at most with
+   * anything but a literal) that nothing loads by another field (`get(sys_id)`); otherwise each
+   * record written to it must name its own (a GlideQuery chain with a name filter). `reaching`, the
+   * definitions that may reach the write when fewer than all do, narrows the records a GlideQuery
+   * variable holds there (`q = q.where('name', …)` before the write, review round 2).
+   */
+  const bindingNamed = (binding: Binding, ctx: FinishContext, depth: number, reaching?: Reaching): boolean => {
+    const counts = namedCounts(binding, ctx, depth);
+    if (counts.oneNamedRecord) return true;
+    const size = counts.starts.length;
+    if (!reaching) return counts.records[size]! > 0 && counts.unnamed[size]! === 0;
+    // The own definition, and those that start within the bounds (they end within them too), but
+    // the ones around the use.
+    const one = (at: number): [number, number] => [counts.records[at + 1]! - counts.records[at]!, counts.unnamed[at + 1]! - counts.unnamed[at]!];
+    const from = firstAtOrAfter(counts.starts, reaching.from);
+    const to = firstAtOrAfter(counts.starts, reaching.to);
+    const [ownRecord, ownUnnamed] = one(counts.indexOf.get(reaching.own)!);
+    let records = counts.records[to]! - counts.records[from]! + ownRecord;
+    let unnamed = counts.unnamed[to]! - counts.unnamed[from]! + ownUnnamed;
+    for (const definition of reaching.around) {
+      const at = counts.indexOf.get(definition)!;
+      if (at < from || at >= to) continue;
+      const [record, notNamed] = one(at);
+      records -= record;
+      unnamed -= notNamed;
+    }
+    return records > 0 && unnamed === 0;
+  };
+
+  /**
+   * For a variable at one depth of `bindingNamed` (the rebase over FIX-006): its definitions in
+   * source order, and, counted up to each, those that hold a record and those of them that do not
+   * name their preference, so that the definitions reaching a use are counted, not each read again.
+   * Whether a definition names its preference is asked once per depth, as `recordNamed` would.
+   */
+  interface NamedCounts {
+    /** The variable holds one record at most, named, and loaded by nothing else. */
+    oneNamedRecord: boolean;
+    starts: number[];
+    indexOf: Map<Definition, number>;
+    records: Int32Array;
+    unnamed: Int32Array;
+  }
+  const namedCountsMemo = new Map<Binding, Map<number, NamedCounts>>();
+  const namedCounts = (binding: Binding, ctx: FinishContext, depth: number): NamedCounts => {
+    let byDepth = namedCountsMemo.get(binding);
+    if (!byDepth) namedCountsMemo.set(binding, (byDepth = new Map()));
+    const known = byDepth.get(depth);
+    if (known) return known;
+    const order = [...binding.definitions].sort((a, b) => a.node.start - b.node.start);
+    const holds = order.map((d) => d.value === undefined || !holdsNoRecord(d.value));
+    const oneNamedRecord =
+      holds.filter(Boolean).length <= 1 && ctx.facts(binding, PREFERENCE_NAMED).length > 0 && ctx.facts(binding, PREFERENCE_LOADED_OTHERWISE).length === 0;
+    const records = new Int32Array(order.length + 1);
+    const unnamed = new Int32Array(order.length + 1);
+    if (!oneNamedRecord) {
+      order.forEach((d, i) => {
+        const named = !holds[i] || (d.value !== undefined && recordNamed(d.value, ctx, depth + 1));
+        records[i + 1] = records[i]! + (holds[i] ? 1 : 0);
+        unnamed[i + 1] = unnamed[i]! + (named ? 0 : 1);
+      });
+    }
+    const counts: NamedCounts = {
+      oneNamedRecord,
+      starts: order.map((d) => d.node.start),
+      indexOf: new Map(order.map((d, i) => [d, i])),
+      records,
+      unnamed,
+    };
+    byDepth.set(depth, counts);
+    return counts;
+  };
+
+  /**
+   * True when an insert's record gets its name from a literal the script sets (a GlideQuery insert's
+   * object, or a name set on the one record of its variable), not from a record a filter loaded
+   * (review round 2).
+   */
+  const insertNamedBySet = (site: PreferenceSite, ctx: FinishContext): boolean => {
+    if (site.namedByObject === true) return true;
+    const node = site.receiver && unwrap(site.receiver);
+    const binding = node?.type === "Identifier" ? ctx.scopes.resolve(node) : undefined;
+    return binding !== undefined && ctx.facts(binding, PREFERENCE_NAME_SET).length > 0 && bindingNamed(binding, ctx, 0, site.reaching);
+  };
+
+  /** Why a preference record write counts as unnamed: a variable the script names may hold another record (review round 1). */
+  const unnamedReason = (receiver: AnyNode | undefined, ctx: FinishContext): string => {
+    const node = receiver && unwrap(receiver);
+    const binding = node?.type === "Identifier" ? ctx.scopes.resolve(node) : undefined;
+    if (binding && ctx.facts(binding, PREFERENCE_NAMED).length > 0) {
+      return "whose variable the script names, but which may hold another record (the variable is written again, or the record loaded by sys_id or another field)";
+    }
+    return "that the script neither selects nor names by a literal preference name";
+  };
+
+  /** True when a GlideQuery chain or a variable names its preference: a name filter in the chain, a name set on the variable or its aliases. */
+  const recordNamed = (node: AnyNode, ctx: FinishContext, depth = 0, reaching?: Reaching): boolean => {
+    if (depth > 32) return false;
+    const current = unwrap(node);
+    if (current.type === "Identifier") {
+      const binding = ctx.scopes.resolve(current);
+      return binding !== undefined && bindingNamed(binding, ctx, depth, reaching ?? reachingAt.get(current));
+    }
+    if (current.type !== "CallExpression" || current.callee.type !== "MemberExpression") return false;
+    const callee = current.callee;
+    const method = staticPropertyName(callee) ?? (callee.computed ? ctx.values.stringOf(callee.property) : undefined);
+    const first = current.arguments[0];
+    const firstText = first && first.type !== "SpreadElement" ? ctx.values.stringOf(first) : undefined;
+    if (method !== undefined && (NAME_FILTERS.has(method) || method === "get") && current.arguments.length >= 2) {
+      if (firstText === undefined || normalizeNeverName(firstText) === PREFERENCE_NAME_FIELD) return true;
+    }
+    if (method !== undefined && (ENCODED_QUERY_METHODS.has(method) || (method === "addQuery" && current.arguments.length === 1))) {
+      if (firstText === undefined) return true;
+      if (parseEncodedQuery(firstText).fields.some((f) => normalizeNeverName(f.path[0] ?? "") === PREFERENCE_NAME_FIELD)) return true;
+    }
+    return recordNamed(callee.object, ctx, depth + 1);
+  };
+
+  /**
+   * True when every variable of the script that may hold a user preference record names its
+   * preference: what a write the analyzer cannot tie to a record (a helper's) needs, since any of
+   * them may reach it.
+   */
+  let everyNamed: boolean | undefined;
+  const everyPreferenceRecordNamed = (ctx: FinishContext): boolean =>
+    (everyNamed ??= ctx.scopes.bindings.every((binding) => {
+      if (binding.definitions.length === 0 || !ctx.values.bindingValue(binding).some(isPreferenceRecord)) return true;
+      return bindingNamed(binding, ctx, 0);
+    }));
 
   /** The keys a GlideQuery write sets: an object literal's; anything else names its fields at run time. */
   const objectFields = (arg: AnyNode | undefined, ctx: WalkContext): void => {
@@ -522,6 +1728,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
       if (match.via === "bare" && UNTYPED_PROPERTY_METHODS.has(entry.method))
         propertyWrite(ctx, { ...site, what: `${site.what} (which may be GlideProperties.set)` }, first);
       if (entry.rule === "WRITE-PROPERTY") propertyWrite(ctx, site, first);
+      if (entry.rule === "WRITE-PREFERENCE") preferenceWrite(ctx, site, first);
       if (!entry.dml) continue;
       const tables: Array<string | null> = [...match.tables];
       // The wrapper's helpers on an untyped receiver (`api.mustInsert(gr)`): the record is an argument.
@@ -530,7 +1737,16 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
         if ("node" in first) objectFields(first.node && first.node.type !== "SpreadElement" ? first.node : undefined, ctx);
         else unnamedField = true;
       }
-      recordWrite(ctx, site, neverMethodOps(entry.method), tables);
+      // A GlideQuery write's object may set the preference's name (B-259).
+      const namedByObject =
+        entry.class === "GlideQuery" &&
+        tables.some((t) => t === null || normalizeNeverName(t) === NEVER_PREFERENCE_TABLE) &&
+        "node" in first &&
+        GLIDE_QUERY_WRITES.has(entry.method) &&
+        notePreferenceObject(first.node, ctx);
+      // The wrapper's helpers get the record as their argument.
+      const receiver = entry.class === "A4S" && records[0] ? records[0] : site.receiver;
+      recordWrite(ctx, { ...site, ...(receiver ? { receiver } : {}), ...(namedByObject ? { namedByObject: true } : {}) }, neverMethodOps(entry.method), tables);
     }
   };
 
@@ -569,13 +1785,21 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
   const holdsFieldRecord = (node: AnyNode, ctx: FinishContext): boolean =>
     ctx.values.valueOf(node.type === "SpreadElement" ? node.argument : node).some((v) => (v.kind === "GR" || v.kind === "GQ") && isFieldRecord(v));
 
+  /** True when a value may be a record typed to the user preferences (B-259). */
+  const holdsPreferenceRecord = (node: AnyNode, ctx: FinishContext): boolean =>
+    ctx.values.valueOf(node.type === "SpreadElement" ? node.argument : node).some(isPreferenceRecord);
+
   /**
    * A record of a field-narrowed table passed to code the walk does not see: it may set any
    * field. A container's method (`rows.push(t)`) counts too: the analyzer does not follow what
    * the container is handed to.
    */
-  const handedOver = (node: CallExpression | NewExpression, ctx: FinishContext): boolean => {
-    const callee = unwrap(node.callee);
+  const handedOver = (node: CallExpression | NewExpression, ctx: FinishContext, holds = holdsFieldRecord): boolean =>
+    handsOn(node.callee, node.arguments, ctx, holds);
+
+  /** True when `callee` is code the walk does not see and an argument holds such a record (a tag's values are its arguments). */
+  const handsOn = (target: AnyNode, args: readonly AnyNode[], ctx: FinishContext, holds: (node: AnyNode, ctx: FinishContext) => boolean): boolean => {
+    const callee = unwrap(target);
     if (isScriptFunction(callee, ctx.scopes)) return false;
     const owner =
       callee.type === "MemberExpression"
@@ -588,7 +1812,91 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
       if (root === "A4S" || root === "gs") return false;
       if (serverGlobal(root)?.id === "ecmascript" && root !== "Object" && root !== "Reflect") return false;
     }
-    return node.arguments.some((arg) => holdsFieldRecord(arg, ctx));
+    return args.some((arg) => holds(arg, ctx));
+  };
+
+  /**
+   * True when a user preference record goes where the analyzer does not follow it, so that code it
+   * does not see may give it any name: handed to such code (a call's argument, a tag's value),
+   * stored or returned, by the script or by a parameter of the script's own function that may hold
+   * one (review round 8). The walk types no parameter, so a record is followed into the script's
+   * functions: a call or a tag passes it, or a variable that may hold it, at a parameter's position,
+   * or a default gives it, and a variable written from one holds it too, through any number of
+   * functions (each variable once). One that goes where a parameter is not followed (a pattern, a
+   * rest parameter, `arguments`, a spread argument) counts at once.
+   */
+  const preferenceHandedOver = (ctx: FinishContext): boolean => {
+    const { scopes } = ctx;
+    const held = new Set<Binding>();
+    const isHeldRoot = (node: AnyNode): boolean => {
+      if (node.type !== "Identifier") return false;
+      const binding = scopes.resolve(node);
+      return binding !== undefined && held.has(binding);
+    };
+    const holds = (node: AnyNode): boolean => {
+      const value = node.type === "SpreadElement" ? node.argument : node;
+      return holdsPreferenceRecord(value, ctx) || valueRoots(value).some(isHeldRoot);
+    };
+    // Where a variable's value goes: a parameter of the script's functions, a variable written
+    // from it, the name a default binds. Each record typed where it stands starts there.
+    type Sink = { fns: AnyNode[]; index: number; spread: boolean } | { binding: Binding } | { pattern: AnyNode };
+    const sinks = new Map<Binding, Sink[]>();
+    const starts: Sink[] = [];
+    const note = (value: AnyNode, sink: Sink): void => {
+      const inner = value.type === "SpreadElement" ? value.argument : value;
+      if (holdsPreferenceRecord(inner, ctx)) starts.push(sink);
+      for (const root of valueRoots(inner)) {
+        const binding = root.type === "Identifier" ? scopes.resolve(root) : undefined;
+        if (!binding) continue;
+        const list = sinks.get(binding);
+        if (list) list.push(sink);
+        else sinks.set(binding, [sink]);
+      }
+    };
+    const into = (callee: AnyNode, args: readonly AnyNode[], offset: number): void => {
+      const fns = scriptFunctions(callee, scopes);
+      if (fns.length > 0) args.forEach((arg, i) => note(arg, { fns, index: i + offset, spread: arg.type === "SpreadElement" }));
+    };
+    for (const call of calls) into(call.callee, call.arguments, 0);
+    for (const tag of tags) into(tag.tag, tag.quasi.expressions, 1);
+    for (const { left, right } of defaults) {
+      const binding = left.type === "Identifier" ? scopes.resolve(left) : undefined;
+      note(right, binding ? { binding } : { pattern: left });
+    }
+    for (const binding of scopes.bindings) for (const d of binding.definitions) if (d.value !== undefined) note(d.value, { binding });
+    // Where `arguments` is read, once: a function that reads it within its body loses what it gets.
+    const argumentsAt = scopes.unresolved.filter((id) => id.name === "arguments").map((id) => id.start);
+    argumentsAt.sort((a, b) => a - b);
+    const readsArguments = (fn: AnyNode): boolean => {
+      const at = argumentsAt[firstAtOrAfter(argumentsAt, fn.start)];
+      return at !== undefined && at < fn.end;
+    };
+    let lost = false;
+    const queue: Binding[] = [];
+    const hold = (binding: Binding): void => {
+      if (held.has(binding)) return;
+      held.add(binding);
+      queue.push(binding);
+    };
+    const reach = (sink: Sink): void => {
+      if ("pattern" in sink) lost = true;
+      else if ("binding" in sink) hold(sink.binding);
+      else if (sink.spread) lost = true;
+      else
+        for (const fn of sink.fns) {
+          const param = parameterAt(fn, sink.index, scopes, readsArguments);
+          if (param === "lost") lost = true;
+          else if (param) hold(param);
+        }
+    };
+    starts.forEach(reach);
+    while (queue.length > 0 && !lost) for (const sink of sinks.get(queue.pop()!) ?? []) reach(sink);
+    if (lost) return true;
+    return (
+      calls.some((call) => handsOn(call.callee, call.arguments, ctx, holds)) ||
+      tags.some((tag) => handsOn(tag.tag, tag.quasi.expressions, ctx, holds)) ||
+      escapes.some((node) => holds(node))
+    );
   };
 
   /** A name the script does not bind itself: inside `with`, it may be a member of the object. */
@@ -598,13 +1906,690 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     return !binding || binding.kind === "implicit";
   };
 
+  /**
+   * The update set's call matchers (B-259) for the member `method` of `object` (undefined: a name
+   * the analyzer cannot tell): on a typed receiver by its class, on any receiver for the patterns
+   * of every receiver; a receiver the analyzer cannot type waits for the end of the walk.
+   */
+  const callReference = (ctx: WalkContext, object: AnyNode, method: string | undefined, site: Site): void => {
+    if (method === "prototype") return;
+    const { classes, untyped } = receiverClasses(object, ctx);
+    if (method === undefined) {
+      for (const cls of classes) {
+        for (const hit of neverClassCallHits(cls)) {
+          report(ctx, hit.row.rule, neverCallMessage(site.what, hit, "a method the analyzer cannot name, of that class"), site.position, "medium");
+        }
+      }
+      return;
+    }
+    for (const cls of classes) {
+      const hit = neverCallHit(cls, method);
+      if (hit) report(ctx, hit.row.rule, neverCallMessage(site.what, hit), site.position);
+    }
+    if (!untyped) return;
+    const any = neverCallHit(undefined, method);
+    if (any) report(ctx, any.row.rule, neverCallMessage(site.what, any), site.position);
+    if ([...NEVER_CALL_CLASSES].some((cls) => isNamedCall(neverCallHit(cls, method)))) untypedCalls.push({ ...site, method });
+  };
+
+  /**
+   * True when a member may be taken as a method (review round 8): not assigned, and not read for a
+   * member of its own other than `call`, `apply` or `bind` (`rows[i].name` reads data).
+   */
+  const mayBeMethod = (node: MemberExpression, ctx: WalkContext): boolean => {
+    if (isAssignTarget(node, ctx)) return false;
+    const parent = ctx.parent;
+    if (parent?.type !== "MemberExpression" || parent.object !== node) return true;
+    const next = memberName(parent, ctx);
+    return next === undefined || next === "call" || next === "apply" || next === "bind";
+  };
+
+  /** What a member reference is, for messages: a call, a tag, or a method taken without a call. */
+  const memberWhat = (node: MemberExpression, name: string | undefined, ctx: WalkContext): string => {
+    const text = sourceName(node) || (name !== undefined ? `${sourceName(node.object) || "a value"}.${name}` : `${sourceName(node.object) || "a value"}[…]`);
+    const parent = ctx.parent;
+    if ((parent?.type === "CallExpression" || parent?.type === "NewExpression") && parent.callee === node) return `${text}()`;
+    if (parent?.type === "TaggedTemplateExpression" && parent.tag === node) return `${text}\`…\``;
+    return `${text} (taken without a call)`;
+  };
+
+  /**
+   * Whether a `this` node may be the global object (B-234's rule; review round 3), asked of the node
+   * itself, so a `this` the walk has not reached yet counts too (review round 6).
+   */
+  const globalThisAnswers = new WeakMap<AnyNode, boolean>();
+  const thisIsGlobalObject = (node: AnyNode, ctx: WalkContext): boolean => {
+    let answer = globalThisAnswers.get(node);
+    if (answer === undefined) globalThisAnswers.set(node, (answer = thisNodeMayBeGlobal(node, ctx)));
+    return answer;
+  };
+  /**
+   * Whether each step of a namespace question may be a namespace, as a question answered it (review
+   * round 6), by the step's identity: a variable, a node, a function, or a variable's member.
+   */
+  const namespaceAnswers = new Map<object, boolean>();
+  /** The same for the narrower question whether a step may be a namespace object (review round 8). */
+  const namespaceObjectAnswers = new Map<object, boolean>();
+  /** One identity per variable and text (a member's key, a pattern's keys), for the steps that stand for them. */
+  const bindingKeys = new Map<Binding, Map<string, object>>();
+  const bindingKey = (binding: Binding, text: string): object => {
+    let byText = bindingKeys.get(binding);
+    if (!byText) bindingKeys.set(binding, (byText = new Map()));
+    let key = byText.get(text);
+    if (!key) byText.set(text, (key = {}));
+    return key;
+  };
+  /** The same per node and text, for a pattern's keys below a value that is no variable. */
+  const nodeKeys = new WeakMap<AnyNode, Map<string, object>>();
+  const nodeKey = (node: AnyNode, text: string): object => {
+    let byText = nodeKeys.get(node);
+    if (!byText) nodeKeys.set(node, (byText = new Map()));
+    let key = byText.get(text);
+    if (!key) byText.set(text, (key = {}));
+    return key;
+  };
+  /** The class-word member each variable may hold, `null` for none (review round 6). */
+  const classKeyMemo = new Map<Binding, string | null>();
+  /** One key per function of the script, for a namespace question's steps: apart from the function as a value. */
+  const functionKeys = new WeakMap<AnyNode, object>();
+  const functionKey = (fn: AnyNode): object => {
+    let key = functionKeys.get(fn);
+    if (!key) functionKeys.set(fn, (key = {}));
+    return key;
+  };
+
+  /** The name of an object literal's property: its identifier, its literal, or a computed name the analyzer resolves. */
+  const propertyKey = (property: AnyNode, ctx: WalkContext): string | undefined => {
+    if (property.type !== "Property") return undefined;
+    if (!property.computed && property.key.type === "Identifier") return property.key.name;
+    if (property.key.type === "Literal") return String(property.key.value);
+    return property.computed ? ctx.values.stringOf(property.key) : undefined;
+  };
+
+  /** The object literals a value may be: the literal itself, or the literals a variable is written with. */
+  const objectLiterals = (expr: AnyNode, ctx: WalkContext): AnyNode[] => {
+    const node = unwrap(expr);
+    if (node.type === "ObjectExpression") return [node];
+    if (node.type !== "Identifier") return [];
+    const binding = ctx.scopes.resolve(node);
+    return binding ? objectLiteralsOf(binding) : [];
+  };
+
+  /** The object literals a variable is written with, once per variable. */
+  const literalsByBinding = new Map<Binding, AnyNode[]>();
+  const objectLiteralsOf = (binding: Binding): AnyNode[] => {
+    let literals = literalsByBinding.get(binding);
+    if (!literals) {
+      literals = binding.definitions.flatMap((d) => (d.value && unwrap(d.value).type === "ObjectExpression" ? [unwrap(d.value)] : []));
+      literalsByBinding.set(binding, literals);
+    }
+    return literals;
+  };
+
+  /** The script's own functions a callee may be: a function expression, or a variable every definition of which is a function. */
+  const ownFunctions = (callee: AnyNode, ctx: WalkContext): AnyNode[] => {
+    const node = unwrap(callee);
+    if (isFunction(node)) return [node];
+    if (node.type !== "Identifier") return [];
+    const binding = ctx.scopes.resolve(node);
+    if (!binding || binding.definitions.length === 0) return [];
+    const fns = binding.definitions.map((d) => (d.kind === "function" ? d.node : d.value ? unwrap(d.value) : undefined));
+    return fns.every((fn) => fn !== undefined && isFunction(fn)) ? (fns as AnyNode[]) : [];
+  };
+
+  /**
+   * A step of a namespace question: a value, a variable, a function of the script, the values the
+   * object literals written to a variable hold at a key (`held`), or the value at some keys below a
+   * value (`path`, a pattern's).
+   */
+  type NamespaceStep =
+    | { kind: "value"; node: AnyNode }
+    | { kind: "variable"; binding: Binding }
+    | { kind: "function"; fn: AnyNode }
+    | { kind: "held"; binding: Binding; key: string }
+    | { kind: "path"; node: AnyNode; keys: ReadonlyArray<string | undefined>; level: number };
+
+  /**
+   * True when a value may be a namespace or the global object by what the source shows (review
+   * round 3): a namespace's name, a variable written with one, `this` where it is the global
+   * object, through `?:`, `||`, `&&`, `??`, an assignment or a sequence; an object that spreads one
+   * (`{ ...SNC }`); a member of one, or an object literal's member that holds one; a call of the
+   * script's own function that returns one, or `this` (called plainly: the global object). Every
+   * alias, branch, key and member is followed once, however long the chain or deep the nesting,
+   * and a cycle ends where it closes (review round 6).
+   */
+  const namespaceLike = (expr: AnyNode | null | undefined, ctx: WalkContext): boolean => (expr ? namespaceQuestion({ kind: "value", node: expr }, ctx) : false);
+
+  /**
+   * True when a value may be a namespace object (review round 8): as {@link namespaceLike}, but a
+   * member of a namespace counts only where its name may name one (`Packages.java.lang`,
+   * `x_kg_app.util`, a computed one); a capitalised member is a class or a constant
+   * (`x_kg_app.KgfixConst`), whose own read the class-word rules judge, and so is its member.
+   */
+  const namespaceObjectLike = (expr: AnyNode | null | undefined, ctx: WalkContext): boolean =>
+    expr ? namespaceQuestion({ kind: "value", node: expr }, ctx, true) : false;
+
+  /** True when the value at `keys` below `source` may be a namespace: a member of a namespace may be one, and an object literal's member is followed. */
+  const sourceMemberLike = (source: AnyNode | null | undefined, keys: ReadonlyArray<string | undefined>, ctx: WalkContext): boolean =>
+    source ? namespaceQuestion({ kind: "path", node: source, keys, level: 0 }, ctx) : false;
+
+  /** What a namespace question's step is known by, across questions: each step is followed once in all of them. */
+  const namespaceIdentity = (step: NamespaceStep, ctx: WalkContext): object => {
+    switch (step.kind) {
+      case "value":
+        return unwrap(step.node);
+      case "variable":
+        return step.binding;
+      case "function":
+        return functionKey(step.fn);
+      case "held":
+        return bindingKey(step.binding, `held ${step.key}`);
+      case "path": {
+        const node = unwrap(step.node);
+        const binding = node.type === "Identifier" ? ctx.scopes.resolve(node) : undefined;
+        const text = `path ${JSON.stringify(step.keys.slice(step.level).map((key) => key ?? null))}`;
+        return binding ? bindingKey(binding, text) : nodeKey(node, text);
+      }
+    }
+  };
+
+  /** One namespace question, from its first step (review round 6); `object`: whether it may be a namespace object (review round 8). */
+  const namespaceQuestion = (first: NamespaceStep, ctx: WalkContext, object = false): boolean => {
+    const answers = object ? namespaceObjectAnswers : namespaceAnswers;
+    return (
+      searchSteps<NamespaceStep, true>(first, {
+        identity: (step) => namespaceIdentity(step, ctx),
+        known: (step) => {
+          const known = answers.get(namespaceIdentity(step, ctx));
+          return known === undefined ? undefined : known ? { found: true } : null;
+        },
+        expand: (step) => namespaceSteps(step, ctx, object),
+        learn: (step, like) => {
+          answers.set(namespaceIdentity(step, ctx), like === true);
+        },
+      }) === true
+    );
+  };
+
+  /**
+   * Where a namespace question's step leads: a namespace (`found`), or further steps. For a
+   * namespace object (`object`, review round 8), a member of a namespace leads on only where its
+   * name may name one.
+   */
+  const namespaceSteps = (step: NamespaceStep, ctx: WalkContext, object = false): { found: true } | NamespaceStep[] => {
+    const yes = { found: true as const };
+    const values = (nodes: ReadonlyArray<AnyNode | null | undefined>): NamespaceStep[] =>
+      nodes.flatMap((node) => (node ? [{ kind: "value" as const, node }] : []));
+    switch (step.kind) {
+      case "variable":
+        return step.binding.definitions.flatMap((d) => [...values([d.value]), ...destructuredSteps(d, ctx)]);
+      case "function": {
+        // A function of the script that returns a namespace, or `this` (a function's own, called
+        // plainly; an arrow's, where it is the global object).
+        const fn = step.fn;
+        const arrow = fn.type === "ArrowFunctionExpression";
+        const body = (fn as AnyNode & { body: AnyNode }).body;
+        if (arrow && body.type !== "BlockStatement") return values([body]);
+        const next: NamespaceStep[] = [];
+        const stack: AnyNode[] = [body];
+        while (stack.length > 0) {
+          const node = stack.pop()!;
+          if (node.type === "ReturnStatement" && node.argument) {
+            const argument = unwrap(node.argument);
+            if (argument.type !== "ThisExpression") next.push({ kind: "value", node: argument });
+            else if (!arrow || thisIsGlobalObject(argument, ctx)) return yes;
+          }
+          for (const child of childrenOf(node)) if (!isFunction(child.node)) stack.push(child.node);
+        }
+        return next;
+      }
+      case "held":
+        // The values the object literals written to a variable hold at the key.
+        return values(
+          objectLiteralsOf(step.binding).flatMap((literal) =>
+            (literal as AnyNode & { properties: AnyNode[] }).properties.flatMap((p) =>
+              p.type === "Property" && propertyKey(p, ctx) === step.key ? [p.value] : [],
+            ),
+          ),
+        );
+      case "path": {
+        // A member of a namespace may be one; below an object literal, the member at the next key
+        // (a spread's members too).
+        if (step.level === step.keys.length) return values([step.node]);
+        const key = step.keys[step.level];
+        const below = objectLiterals(step.node, ctx).flatMap((literal) =>
+          (literal as AnyNode & { properties: AnyNode[] }).properties.flatMap((p) =>
+            p.type === "Property" && key !== undefined && propertyKey(p, ctx) === key ? [p.value] : p.type === "SpreadElement" ? [p.argument] : [],
+          ),
+        );
+        const member = !object || step.keys.slice(step.level).every(mayNameNamespaceObject) ? values([step.node]) : [];
+        return [...member, ...below.map((node): NamespaceStep => ({ kind: "path", node, keys: step.keys, level: step.level + 1 }))];
+      }
+      case "value":
+        break;
+    }
+    const node = unwrap(step.node);
+    switch (node.type) {
+      case "Identifier": {
+        const global = globalName(node, ctx.scopes);
+        if (global !== undefined) return isNamespaceName(global) ? yes : [];
+        const binding = ctx.scopes.resolve(node);
+        return binding ? [{ kind: "variable", binding }] : [];
+      }
+      case "ThisExpression":
+        return thisIsGlobalObject(node, ctx) ? yes : [];
+      case "ObjectExpression":
+        return values(node.properties.map((p) => (p.type === "SpreadElement" ? p.argument : undefined)));
+      case "MemberExpression": {
+        const global = globalName(node, ctx.scopes);
+        if (global !== undefined) return (object ? isNamespaceObjectName(global) : isNamespaceName(global)) ? yes : [];
+        const key = memberName(node, ctx);
+        const owner = unwrap(node.object);
+        if (key === undefined) return values([owner]);
+        // A member of a namespace may be one; for a namespace object, only by a name that may name one.
+        const member = !object || mayNameNamespaceObject(key) ? values([owner]) : [];
+        // An object literal's member that holds one: a variable's once for all its reads.
+        const binding = owner.type === "Identifier" ? ctx.scopes.resolve(owner) : undefined;
+        if (binding) return [...member, { kind: "held", binding, key }];
+        const held = objectLiterals(owner, ctx).flatMap((literal) =>
+          (literal as AnyNode & { properties: AnyNode[] }).properties.flatMap((p) => (p.type === "Property" && propertyKey(p, ctx) === key ? [p.value] : [])),
+        );
+        return [...member, ...values(held)];
+      }
+      case "ConditionalExpression":
+        return values([node.consequent, node.alternate]);
+      case "LogicalExpression":
+        return values([node.left, node.right]);
+      case "AssignmentExpression":
+        return node.operator === "=" ? values([node.right]) : [];
+      case "SequenceExpression":
+        return values([node.expressions[node.expressions.length - 1]]);
+      case "CallExpression":
+        return ownFunctions(node.callee, ctx).map((fn) => ({ kind: "function" as const, fn }));
+      default:
+        return [];
+    }
+  };
+
+  /**
+   * Where a name a pattern binds may get a namespace (review round 3): bound at any depth below a
+   * value that may be one (`var { Tools: T } = SNC`, `var { ...rest } = SNC`), or given one by a
+   * default (`{ T = SNC }`), a parameter's too.
+   */
+  const destructuredSteps = (d: Definition, ctx: WalkContext): NamespaceStep[] => {
+    if (d.kind !== "pattern" && d.kind !== "param") return [];
+    const node = d.node as AnyNode & { id?: AnyNode; init?: AnyNode | null; left?: AnyNode; right?: AnyNode; params?: AnyNode[] };
+    const roots =
+      d.kind === "param" ? (node.params ?? []) : node.type === "VariableDeclarator" ? [node.id!] : node.type === "AssignmentExpression" ? [node.left!] : [];
+    const source = d.kind !== "pattern" ? undefined : node.type === "VariableDeclarator" ? node.init : node.right;
+    const steps: NamespaceStep[] = [];
+    for (const root of roots) {
+      const path = patternPathTo(root, d.target, ctx);
+      if (!path) continue;
+      for (const value of path.defaults) steps.push({ kind: "value", node: value });
+      if (source) steps.push({ kind: "path", node: source, keys: path.keys, level: 0 });
+    }
+    return steps;
+  };
+
+  /**
+   * The keys from a pattern down to a name it binds (none for an array's element), and the defaults
+   * on the way; a rest element stands at its object's level. Found without recursion, however deep
+   * the pattern (review round 7).
+   */
+  const patternPathTo = (pattern: AnyNode, target: AnyNode, ctx: WalkContext): { keys: Array<string | undefined>; defaults: AnyNode[] } | undefined => {
+    /** A node of the pattern, the step it was reached from, and the key or the default on the way to it. */
+    interface Step {
+      node: AnyNode;
+      up: number;
+      keyed: boolean;
+      key?: string | undefined;
+      fallback?: AnyNode;
+    }
+    const steps: Step[] = [{ node: pattern, up: -1, keyed: false }];
+    const stack = [0];
+    while (stack.length > 0) {
+      const at = stack.pop()!;
+      const node = steps[at]!.node;
+      if (node === target) {
+        const keys: Array<string | undefined> = [];
+        const defaults: AnyNode[] = [];
+        for (let i = at; i >= 0; i = steps[i]!.up) {
+          const step = steps[i]!;
+          if (step.keyed) keys.push(step.key);
+          if (step.fallback) defaults.push(step.fallback);
+        }
+        return { keys: keys.reverse(), defaults: defaults.reverse() };
+      }
+      const next: Step[] = [];
+      switch (node.type) {
+        case "ObjectPattern":
+          for (const p of node.properties)
+            next.push(p.type === "RestElement" ? { node: p.argument, up: at, keyed: false } : { node: p.value, up: at, keyed: true, key: propertyKey(p, ctx) });
+          break;
+        case "ArrayPattern":
+          for (const element of node.elements) if (element) next.push({ node: element, up: at, keyed: true, key: undefined });
+          break;
+        case "AssignmentPattern":
+          next.push({ node: node.left, up: at, keyed: false, fallback: node.right });
+          break;
+        case "RestElement":
+          next.push({ node: node.argument, up: at, keyed: false });
+          break;
+      }
+      for (let i = next.length - 1; i >= 0; i--) {
+        steps.push(next[i]!);
+        stack.push(steps.length - 1);
+      }
+    }
+    return undefined;
+  };
+
+  /** A global's reference created by `new`, called, a tag's function, or a member read from it: used as a class or a function. */
+  const createdCalledOrRead = (node: AnyNode, ctx: WalkContext): boolean => {
+    const parent = ctx.parent;
+    return (
+      ((parent?.type === "NewExpression" || parent?.type === "CallExpression") && parent.callee === node) ||
+      (parent?.type === "MemberExpression" && parent.object === node) ||
+      (parent?.type === "TaggedTemplateExpression" && parent.tag === node)
+    );
+  };
+
+  /**
+   * True when the node at the walk's position, an identifier or a member, is used as a class
+   * (review round 3): built (`new`), called or a tag's function, the first argument of
+   * `Reflect.construct`, `Reflect.apply` or `Object.extendsObject`, its `prototype` read, or the
+   * callee chain of a call or `new` passing through it (`v.X.run()`, `v.X.a.b()`), except an
+   * ECMAScript method called directly on it, which reads it as data (`v.Commits.forEach(…)`).
+   */
+  const classUseAt = (node: AnyNode, ctx: WalkContext): boolean => {
+    const ancestors = ctx.ancestors;
+    let i = ancestors.length - 1;
+    const parent = ancestors[i];
+    if (!parent) return false;
+    if ((parent.type === "NewExpression" || parent.type === "CallExpression") && parent.callee === node) return true;
+    if (parent.type === "TaggedTemplateExpression" && parent.tag === node) return true;
+    if (parent.type === "CallExpression" && parent.arguments[0] === node) {
+      const callee = globalName(unwrap(parent.callee), ctx.scopes);
+      if (callee !== undefined && CLASS_ARGUMENT_CALLEES.has(stripGlobal(callee))) return true;
+    }
+    if (parent.type !== "MemberExpression" || parent.object !== node) return false;
+    const first = memberName(parent, ctx);
+    if (first === "prototype") return true;
+    let top: AnyNode = parent;
+    i--;
+    while (i >= 0 && ancestors[i]!.type === "MemberExpression" && (ancestors[i] as MemberExpression).object === top) top = ancestors[i--]!;
+    const outer = ancestors[i];
+    const called =
+      outer !== undefined &&
+      (((outer.type === "NewExpression" || outer.type === "CallExpression") && outer.callee === top) ||
+        (outer.type === "TaggedTemplateExpression" && outer.tag === top));
+    if (!called) return false;
+    return !(top === parent && outer.type === "CallExpression" && first !== undefined && BUILTIN_METHODS.has(first));
+  };
+
+  /** The property key a pattern binds `target` under (`{ X: C }`, also nested or with a default), if it does; found without recursion (review round 7). */
+  const keyIn = (pattern: AnyNode | null | undefined, target: AnyNode, ctx: WalkContext): string | undefined => {
+    const stack: AnyNode[] = pattern ? [pattern] : [];
+    while (stack.length > 0) {
+      const node = stack.pop()!;
+      const next: AnyNode[] = [];
+      switch (node.type) {
+        case "ObjectPattern":
+          for (const property of node.properties) {
+            if (property.type !== "Property") continue;
+            const value = property.value.type === "AssignmentPattern" ? property.value.left : property.value;
+            if (value === target) return propertyKey(property, ctx);
+            next.push(value);
+          }
+          break;
+        case "ArrayPattern":
+          for (const element of node.elements) if (element) next.push(element);
+          break;
+        case "AssignmentPattern":
+          next.push(node.left);
+          break;
+        case "VariableDeclaration":
+          for (const declarator of node.declarations) next.push(declarator.id);
+          break;
+      }
+      for (let i = next.length - 1; i >= 0; i--) stack.push(next[i]!);
+    }
+    return undefined;
+  };
+
+  /** The keys a destructuring definition binds its variable under: a declaration's, an assignment's, a parameter's, a catch clause's or a loop's pattern. */
+  const patternKeyOf = (definition: Definition, ctx: WalkContext): string | undefined => {
+    const node = definition.node;
+    const roots: Array<AnyNode | null | undefined> =
+      node.type === "VariableDeclarator"
+        ? [node.id]
+        : node.type === "AssignmentExpression"
+          ? [node.left]
+          : isFunction(node)
+            ? [...node.params]
+            : node.type === "CatchClause"
+              ? [node.param]
+              : node.type === "ForInStatement" || node.type === "ForOfStatement"
+                ? [node.left]
+                : [];
+    for (const root of roots) {
+      const key = keyIn(root, definition.target, ctx);
+      if (key !== undefined) return key;
+    }
+    return undefined;
+  };
+
+  /** A step of the search for a variable's class-word member: a variable, a value, or a member name. */
+  type MemberStep = { kind: "variable"; binding: Binding } | { kind: "value"; node: AnyNode } | { kind: "key"; key: string };
+
+  /**
+   * The first class-word member a variable may hold (review round 3): an alias of a member (`v.X`,
+   * through `?:`, `||`, an assignment, a sequence or another variable), or a key a pattern binds it
+   * under, nested or a parameter's. In the order of its definitions and of each value's branches;
+   * every alias is followed once, however long the chain (review round 6).
+   */
+  const bindingClassKey = (binding: Binding, ctx: WalkContext): string | undefined =>
+    searchSteps<MemberStep, string>(
+      { kind: "variable", binding },
+      {
+        identity: (step) => (step.kind === "variable" ? step.binding : undefined),
+        known: (step) => {
+          if (step.kind !== "variable") return undefined;
+          const memo = classKeyMemo.get(step.binding);
+          return memo === undefined ? undefined : memo === null ? null : { found: memo };
+        },
+        expand: (step): { found: string } | MemberStep[] => {
+          if (step.kind === "key") return classMemberHit(step.key) ? { found: step.key } : [];
+          if (step.kind === "variable") {
+            return step.binding.definitions.flatMap((d): MemberStep[] => {
+              if (d.value !== undefined) return [{ kind: "value", node: d.value }];
+              const key = patternKeyOf(d, ctx);
+              return key !== undefined ? [{ kind: "key", key }] : [];
+            });
+          }
+          const node = unwrap(step.node);
+          const values = (...nodes: AnyNode[]): MemberStep[] => nodes.map((value) => ({ kind: "value", node: value }));
+          switch (node.type) {
+            case "MemberExpression": {
+              const key = memberName(node, ctx);
+              return key !== undefined ? [{ kind: "key", key }] : [];
+            }
+            case "ConditionalExpression":
+              return values(node.consequent, node.alternate);
+            case "LogicalExpression":
+              return values(node.left, node.right);
+            case "AssignmentExpression":
+              return node.operator === "=" ? values(node.right) : [];
+            case "SequenceExpression":
+              return values(node.expressions[node.expressions.length - 1]!);
+            case "Identifier": {
+              const next = ctx.scopes.resolve(node);
+              return next ? [{ kind: "variable", binding: next }] : [];
+            }
+            default:
+              return [];
+          }
+        },
+        learn: (step, key) => {
+          if (step.kind === "variable") classKeyMemo.set(step.binding, key ?? null);
+        },
+      },
+    );
+
+  /** The hit of a class-word member of a value that is no namespace: a name that starts with a capital and that no catalogue names. */
+  const classMemberHit = (key: string | undefined): NeverHit<NeverClassMatcher> | undefined => {
+    if (key === undefined || !/^[A-Z]/.test(key)) return undefined;
+    return neverClassReference(undefined, key)?.hit;
+  };
+
+  /** The hit of any member of a value that may be a namespace: a name, in any case, that holds a class word and that no catalogue names. */
+  const namespaceMemberHit = (key: string | undefined): NeverHit<NeverClassMatcher> | undefined =>
+    key === undefined ? undefined : neverClassWordMember(key)?.hit;
+
+  /**
+   * A name inside `with (object)` may be the object's member at run time (review round 3): one that
+   * holds a class word counts on any use when the object may be a namespace, and where it is used
+   * as a class on another object that may have any member. True when it reported.
+   */
+  const withClassWord = (node: AnyNode & { name: string }, ctx: WalkContext): boolean => {
+    if (withObjects.length === 0) return false;
+    for (const object of withObjects) {
+      const like = namespaceLike(object, ctx);
+      const untyped = ctx.values.valueOf(object).some((v) => v.kind === "Unknown" || v.kind === "Plain");
+      const hit = like ? namespaceMemberHit(node.name) : untyped && classUseAt(node, ctx) ? classMemberHit(node.name) : undefined;
+      if (!hit) {
+        if (!like && untyped) noteClassWordRead(undefined, `${node.name} (inside with)`, node.name, positionOf(node), ctx);
+        continue;
+      }
+      report(ctx, hit.row.rule, neverClassMessage(`${node.name} (inside with)`, hit), positionOf(node));
+      return true;
+    }
+    return false;
+  };
+
+  /**
+   * A reference to a class or other global whose name holds a word of the class matchers (B-259,
+   * review round 3), that no catalogue names. On any use: a global the script does not bind (in
+   * lower case, where it is created, called or read from), any member of a namespace or of the
+   * global object, also through a plain alias, `this` where it is the global object, and a value
+   * the source shows may be one (`?:`, `||`, an assignment, an object literal's member, a spread, a
+   * function that returns one). Where it is used as a class: a capitalised member of any other
+   * value or global (`new v.X()`, `v.X.run()`), also through a local alias or a destructured
+   * binding (`var C = v.X; new C()`, `var { X: C } = v; C.run()`), nested or a parameter's.
+   */
+  const classWordReference = (node: AnyNode, ctx: WalkContext): void => {
+    if (node.type === "Identifier") {
+      if (!isVariableName(ctx.parent, ctx.key)) return;
+      if (withClassWord(node, ctx)) return;
+      // The global itself, or a local alias of it (`var C = SncBackoutHelper; new C()`).
+      const global = globalName(node, ctx.scopes) ?? aliasedGlobalName(node, ctx.scopes);
+      if (global !== undefined) {
+        const dot = global.lastIndexOf(".");
+        const owner = dot < 0 ? undefined : global.slice(0, dot);
+        const objectGlobal = owner === undefined || owner === "global" || owner === "globalThis";
+        const found = neverClassReference(owner, global.slice(dot + 1), objectGlobal ? createdCalledOrRead(node, ctx) : classUseAt(node, ctx));
+        if (found) report(ctx, found.hit.row.rule, neverClassMessage(found.name, found.hit), positionOf(node));
+        return;
+      }
+      // A local alias or a destructured binding of a class-word member, used as a class.
+      if (!classUseAt(node, ctx)) return;
+      const binding = ctx.scopes.resolve(node);
+      if (!binding) return;
+      const key = bindingClassKey(binding, ctx);
+      const hit = classMemberHit(key);
+      if (hit) report(ctx, hit.row.rule, neverClassMessage(`${node.name} (${key})`, hit), positionOf(node));
+      return;
+    }
+    if (node.type !== "MemberExpression") return;
+    const key = memberName(node, ctx);
+    if (key === undefined) return;
+    const object = unwrap(node.object);
+    const owner = globalName(object, ctx.scopes) ?? aliasedGlobalName(object, ctx.scopes);
+    if (owner !== undefined) {
+      const objectGlobal = owner === "global" || owner === "globalThis";
+      const found = neverClassReference(owner, key, objectGlobal ? createdCalledOrRead(node, ctx) : classUseAt(node, ctx));
+      if (found) report(ctx, found.hit.row.rule, neverClassMessage(found.name, found.hit), positionOf(node));
+      return;
+    }
+    // `this` where it is the global object: a global's name.
+    if (object.type === "ThisExpression" && thisMayBeGlobal(ctx)) {
+      const found = neverClassReference(undefined, key, createdCalledOrRead(node, ctx));
+      if (found) report(ctx, found.hit.row.rule, neverClassMessage(`this.${key}`, found.hit), positionOf(node));
+      return;
+    }
+    // A value the source shows may be a namespace or the global object: any member, on any use.
+    if (namespaceLike(object, ctx)) {
+      const hit = namespaceMemberHit(key);
+      if (hit) report(ctx, hit.row.rule, neverClassMessage(`${sourceName(object) || "a value"}.${key}`, hit), positionOf(node));
+      return;
+    }
+    // Any other value: a member whose name starts with a capital, used as a class.
+    if (isAssignTarget(node, ctx) || ctx.values.valueOf(object).every((v) => v.kind === "Str")) return;
+    const what = `${sourceName(object) || "a value"}.${key}`;
+    const hit = classUseAt(node, ctx) ? classMemberHit(key) : undefined;
+    if (hit) report(ctx, hit.row.rule, neverClassMessage(what, hit), positionOf(node));
+    else noteClassWordRead(object, what, key, positionOf(node), ctx);
+  };
+
+  /**
+   * A value that may be a namespace object where the walk does not follow it: the first is kept
+   * (review round 7). A class or a constant of a namespace (`x_kg_app.KgfixConst`) is none: its own
+   * read is judged where it stands (review round 8).
+   */
+  const noteEscape = (node: AnyNode, ctx: WalkContext): void => {
+    if (namespaceEscape === undefined && namespaceObjectLike(node.type === "SpreadElement" ? node.argument : node, ctx)) namespaceEscape = node;
+  };
+
+  /**
+   * A class-word member the walk lets pass, of a value it cannot type (review round 7): one whose
+   * name starts with a capital, as a class's does (review round 8); in lower case it is a method.
+   */
+  const noteClassWordRead = (object: AnyNode | undefined, what: string, key: string | undefined, position: Position, ctx: WalkContext): void => {
+    const hit = classMemberHit(key);
+    if (!hit) return;
+    if (object && !ctx.values.valueOf(object).some((v) => v.kind === "Unknown" || v.kind === "Plain")) return;
+    classWordReads.push({ what, hit, position });
+  };
+
+  /**
+   * True when the value a pattern destructures may be a namespace or the global object (review
+   * round 3): its declaration's or assignment's value, or for a nested pattern the member of the
+   * outer pattern's value (`var { a: { X: M } } = { a: SNC }`), or a default on the way, a
+   * parameter's too (`function f({ X: M } = SNC)`).
+   */
+  const patternSourceLike = (pattern: AnyNode, ctx: WalkContext): boolean => {
+    const keys: Array<string | undefined> = [];
+    let child: AnyNode = pattern;
+    for (let i = ctx.ancestors.length - 1; i >= 0; i--) {
+      const parent = ctx.ancestors[i]!;
+      if (parent.type === "VariableDeclarator" && parent.id === child) return sourceMemberLike(parent.init, keys, ctx);
+      if (parent.type === "AssignmentExpression" && parent.left === child) return sourceMemberLike(parent.right, keys, ctx);
+      if (parent.type === "AssignmentPattern" && parent.left === child && sourceMemberLike(parent.right, keys, ctx)) return true;
+      if (parent.type === "Property") keys.unshift(propertyKey(parent, ctx));
+      else if (parent.type === "ArrayPattern") keys.unshift(undefined);
+      else if (parent.type !== "ObjectPattern" && parent.type !== "AssignmentPattern") return false;
+      child = parent;
+    }
+    return false;
+  };
+
   /** A call (or tag) inside `with (record) { … }` of a name the script does not bind: a method of the record. */
-  const withCall = (ctx: WalkContext, name: string, site: Site, first: FirstName): void => {
+  const withCall = (ctx: WalkContext, name: string, site: Site, first: FirstName, args?: readonly AnyNode[]): void => {
     for (const object of withObjects) {
       const values = ctx.values.valueOf(object);
-      if (Object.hasOwn(METHOD_OPS, name)) recordWrite(ctx, site, METHOD_OPS[name]!, recordTables(values));
+      if (Object.hasOwn(METHOD_OPS, name)) recordWrite(ctx, { ...site, receiver: object }, METHOD_OPS[name]!, recordTables(values));
       if (name === "setProperty" && (globalName(object, ctx.scopes) === "gs" || values.some((v) => v.kind === "Unknown"))) propertyWrite(ctx, site, first);
+      if ((name === "setPreference" || name === "savePreference") && values.some((v) => isUserValue(v) || v.kind === "Unknown")) {
+        preferenceWrite(ctx, site, first);
+      }
+      // `with (p) { get(id); }`: a load by sys_id or a field other than the name (review round 2).
+      if (name === "get" && mayBePreference(values)) {
+        const field = args && args.length >= 2 && args[0]!.type !== "SpreadElement" ? ctx.values.stringOf(args[0]!) : undefined;
+        if (field === undefined || normalizeNeverName(field) !== PREFERENCE_NAME_FIELD) markLoadedOtherwise(object, ctx);
+      }
       if (FIELD_SETTERS.has(name) && values.some(isFieldRecord)) noteField(firstText(first, ctx));
+      callReference(ctx, object, name, site);
     }
   };
 
@@ -674,6 +2659,31 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     if (!thisArg || thisArg.type === "SpreadElement") return;
     const records = typedTables(ctx.values.valueOf(thisArg));
     if (records.length > 0) recordWrite(ctx, site, opsOfThisCall(unwrap(callee.object), ctx), records);
+  };
+
+  /**
+   * A function run with an object of a class the call matchers name as `this` (B-259; `f.call(us)`):
+   * a method of that class by its name is judged where it is named (`us.get.call(us)`); a function
+   * the script defines is walked; any other may call any method of the object (confidence medium).
+   */
+  const thisCallOnClass = (ctx: WalkContext, node: CallExpression, callee: MemberExpression, site: Site): void => {
+    const thisArg = node.arguments[0];
+    if (!thisArg || thisArg.type === "SpreadElement") return;
+    const named = receiverClasses(thisArg, ctx).classes.filter((cls) => neverClassCallHits(cls).length > 0);
+    if (named.length === 0) return;
+    const target = unwrap(callee.object);
+    if (isScriptFunction(target, ctx.scopes)) return;
+    if (target.type === "MemberExpression") {
+      const owner = globalName(target.object, ctx.scopes) ?? aliasedGlobalName(target.object, ctx.scopes);
+      // An ECMAScript built-in (`Array.prototype.slice.call(us)`) calls no method of the object.
+      if (owner !== undefined && serverGlobal(stripGlobal(owner).split(".")[0]!)?.id === "ecmascript") return;
+      const ownerClasses = receiverClasses(target.object, ctx).classes.map(normalizeNeverClass);
+      if (memberName(target, ctx) !== undefined && named.some((cls) => ownerClasses.includes(normalizeNeverClass(cls)))) return;
+    }
+    const how = `a function the analyzer cannot follow, run with ${sourceName(thisArg) || "such an object"} as this`;
+    for (const cls of named) {
+      for (const hit of neverClassCallHits(cls)) report(ctx, hit.row.rule, neverCallMessage(site.what, hit, how), site.position, "medium");
+    }
   };
 
   /**
@@ -835,6 +2845,9 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
 
   const visitCall = (node: CallExpression, ctx: WalkContext): void => {
     if (node.arguments.length > 0) calls.push(node);
+    // `Object.extendsObject`'s first argument is the base class, which it reads only (review round 8).
+    const base = stripGlobal(globalName(unwrap(node.callee), ctx.scopes) ?? "") === "Object.extendsObject" ? node.arguments[0] : undefined;
+    for (const argument of node.arguments) if (argument !== base) noteEscape(argument, ctx);
     noteArgumentPositions(node, ctx);
     detachedRuns(node, ctx);
     if (isTableHelper(node, ctx)) noteTableArgument(node.arguments[0]);
@@ -843,7 +2856,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     if (callee.type === "Identifier") {
       destructuredCall(ctx, callee, { position: positionOf(callee), what: `${callee.name}() (taken by destructuring)` }, first);
       if (withObjects.length > 0 && unbound(callee, ctx))
-        withCall(ctx, callee.name, { position: positionOf(callee), what: `${callee.name}() inside with` }, first);
+        withCall(ctx, callee.name, { position: positionOf(callee), what: `${callee.name}() inside with` }, first, node.arguments);
       return;
     }
     if (callee.type !== "MemberExpression") return;
@@ -851,15 +2864,21 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     const site = {
       position: positionOf(callee.property),
       what: `${sourceName(callee) || (name ?? `${sourceName(callee.object) || "a value"}[…]`)}()`,
+      receiver: callee.object,
     };
     if (name === undefined) {
       // `gr[m]()`: a method the analyzer cannot name, of a record typed to a listed table.
       recordWrite(ctx, site, opsOfNames(ctx.values.valueOf(callee.property)), typedTables(ctx.values.valueOf(callee.object)));
+      dynamicUserCall(ctx, callee.object, callee.property, site, first);
       return;
     }
-    if (THIS_METHODS.has(name)) thisCall(ctx, node, callee, site);
+    if (THIS_METHODS.has(name)) {
+      thisCall(ctx, node, callee, site);
+      thisCallOnClass(ctx, node, callee, site);
+    }
     if (name === "set" && isGlideProperties(callee.object, ctx)) propertyWrite(ctx, site, first);
     if (FIELD_SETTERS.has(name) || QUERY_SETTERS.has(name)) fieldSetterCall(ctx, callee, name, first, node.arguments.length);
+    preferenceCall(node, callee, name, ctx);
     if (!isWriteMethodName(name)) return;
     const matches = effectsAt(node, ctx);
     if (matches.length === 0) return;
@@ -871,6 +2890,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
   /** `gr.deleteMultiple```: a tag is called with the template's parts, so it counts as a call of the method. */
   const visitTagged = (node: TaggedTemplateExpression, ctx: WalkContext): void => {
     detachedRuns(node, ctx);
+    if (node.quasi.expressions.length > 0) tags.push(node);
     const tag = unwrap(node.tag);
     const first: FirstName = { text: templateText(node) };
     if (tag.type === "Identifier") {
@@ -887,9 +2907,11 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     const site = {
       position: positionOf(tag.property),
       what: `${sourceName(tag) || (name ?? `${sourceName(tag.object) || "a value"}[…]`)}\`…\``,
+      receiver: tag.object,
     };
     if (name === undefined) {
       recordWrite(ctx, site, opsOfNames(ctx.values.valueOf(tag.property)), typedTables(ctx.values.valueOf(tag.object)));
+      dynamicUserCall(ctx, tag.object, tag.property, site, first);
       return;
     }
     if (name === "set" && isGlideProperties(tag.object, ctx)) propertyWrite(ctx, site, first);
@@ -917,10 +2939,16 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     if ((parent?.type === "CallExpression" || parent?.type === "NewExpression") && parent.callee === node) return;
     if (parent?.type === "TaggedTemplateExpression" && parent.tag === node) return;
     const name = memberName(node, ctx);
-    if (name === undefined || !isWriteMethodName(name)) return;
+    if (name !== undefined && !isWriteMethodName(name)) return;
     const flow = takenFlow(node, ctx);
-    if (flow === undefined) return;
-    const site = { position: positionOf(node.property), what: `${sourceName(node) || name} (taken without a call)` };
+    // A method by a name the analyzer cannot read counts where its value flows on (review round 1),
+    // not where it only escapes (FIX-106 counts a known object's method there).
+    if (flow === undefined || (name === undefined && flow === "escaped")) return;
+    const site = {
+      position: positionOf(node.property),
+      what: `${sourceName(node) || (name ?? `${sourceName(node.object) || "a value"}[…]`)} (taken without a call)`,
+      receiver: node.object,
+    };
     // `.call(this, a, b)` and `.apply(this, [a, b])`: the call's own arguments.
     const call = ctx.ancestors[ctx.ancestors.length - 2];
     const via = parent?.type === "MemberExpression" && parent.object === node ? staticPropertyName(parent) : undefined;
@@ -929,12 +2957,26 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
       if (via !== "apply") args.push(...call.arguments.slice(1));
       else if (call.arguments[1]?.type === "ArrayExpression") args.push(...call.arguments[1].elements);
     }
+    // `var f = u[m]`: a GlideUser's method the analyzer cannot name, taken without a call (review round 1).
+    if (name === undefined) return dynamicUserCall(ctx, node.object, node.property, site, { node: args[0] ?? undefined });
     const matches = memberEffects(node, undefined, ctx).filter((match) => flow !== "escaped" || match.via === "class");
     writeMatches(ctx, matches, site, { node: args[0] }, [args[0]]);
   };
 
-  /** `var { deleteMultiple: d } = gr;`: a write method of the record, taken by destructuring. */
+  /** `var { deleteMultiple: d } = gr;`: a write method of the record, taken by destructuring; also a method of the update set's calls (B-259). */
   const destructured = (node: ObjectPattern, ctx: WalkContext): void => {
+    // A key destructured from a value that may be a namespace or the global object, also in a
+    // nested pattern, holds that namespace's member: on any use (review round 3).
+    if (patternSourceLike(node, ctx)) {
+      for (const property of node.properties) {
+        const key = propertyKey(property, ctx);
+        const hit = namespaceMemberHit(key);
+        if (hit) report(ctx, hit.row.rule, neverClassMessage(`${key} (destructured)`, hit), positionOf(property));
+      }
+    } else {
+      for (const property of node.properties)
+        noteClassWordRead(undefined, `${propertyKey(property, ctx)} (destructured)`, propertyKey(property, ctx), positionOf(property), ctx);
+    }
     const parent = ctx.parent;
     const source =
       parent?.type === "VariableDeclarator" && parent.id === node
@@ -943,10 +2985,14 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
           ? parent.right
           : undefined;
     if (!source) return;
-    const tables = recordTables(ctx.values.valueOf(source));
-    if (tables.length === 0) return;
+    const values = ctx.values.valueOf(source);
+    const tables = recordTables(values);
     for (const property of node.properties) {
-      if (property.type !== "Property") continue;
+      if (property.type !== "Property") {
+        // `var { ...rest } = us`: every method of the object, by names the analyzer cannot tell.
+        callReference(ctx, source, undefined, { position: positionOf(property), what: "a rest element (destructured)", receiver: source });
+        continue;
+      }
       const key = property.computed
         ? ctx.values.stringOf(property.key)
         : property.key.type === "Identifier"
@@ -954,18 +3000,52 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
           : property.key.type === "Literal"
             ? String(property.key.value)
             : undefined;
-      if (key === undefined || !Object.hasOwn(METHOD_OPS, key)) continue;
-      recordWrite(ctx, { position: positionOf(property), what: `${key} (destructured)` }, METHOD_OPS[key]!, tables);
+      const site = { position: positionOf(property), what: `${key ?? "a member"} (destructured)`, receiver: source };
+      callReference(ctx, source, key, site);
+      // A preference method taken by destructuring writes a name the analyzer does not follow; so
+      // may a GlideUser's method whose name the analyzer cannot tell (review round 1).
+      if (
+        ((key === "setPreference" || key === "savePreference") && values.some((v) => isUserValue(v) || v.kind === "Unknown")) ||
+        (key === undefined && values.some(isUserValue))
+      ) {
+        preferenceWrite(ctx, site, { node: undefined });
+      }
+      if (key === undefined || !Object.hasOwn(METHOD_OPS, key) || tables.length === 0) continue;
+      recordWrite(ctx, site, METHOD_OPS[key]!, tables);
     }
+  };
+
+  /** `x.name = v` on a record that may be a user preference (B-259): the name it gets; a field the analyzer cannot name may be the name. */
+  const preferenceAssignment = (node: MemberExpression, name: string | undefined, values: readonly AbstractValue[], ctx: WalkContext): void => {
+    if (!mayBePreference(values)) return;
+    if (name !== undefined && normalizeNeverName(name) !== PREFERENCE_NAME_FIELD) return;
+    markNamed(node.object, ctx, true);
+    const parent = ctx.parent;
+    if (name === undefined) preferenceRunTime ??= "given a field the analyzer cannot name";
+    else if (parent?.type === "AssignmentExpression" && parent.left === node && parent.operator === "=") notePreferenceName(parent.right, ctx);
+    else preferenceRunTime ??= "given a name the analyzer cannot resolve";
   };
 
   const visitMember = (node: MemberExpression, ctx: WalkContext): void => {
     visitGlobal(node, ctx);
     detached(node, ctx);
+    const name = memberName(node, ctx);
+    const site = { position: positionOf(node.property), what: memberWhat(node, name, ctx), receiver: node.object };
+    callReference(ctx, node.object, name, site);
+    if (name === undefined && node.computed && mayBeMethod(node, ctx)) {
+      // A name the analyzer reads as one of some strings (`c ? 'a' : 'b'`): each of them; one it
+      // cannot read waits for the script's names (B-259 review round 8).
+      const values = ctx.values.valueOf(node.property);
+      const texts = values.flatMap((v) => (v.kind === "Str" ? [v.value] : []));
+      if (texts.length === values.length) for (const text of new Set(texts)) callReference(ctx, node.object, text, site);
+      else unnamedMembers.push(site);
+    }
+    classWordReference(node, ctx);
     if (!isAssignTarget(node, ctx)) return;
     const values = ctx.values.valueOf(node.object);
+    preferenceAssignment(node, name, values, ctx);
     if (!values.some((v) => isFieldRecord(v) || isFieldElement(v) || v.kind === "Unknown")) return;
-    noteField(memberName(node, ctx));
+    noteField(name);
     for (const value of values) if (isFieldElement(value)) value.path.forEach(noteField);
   };
 
@@ -1145,10 +3225,13 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
    * What the strings that may name a table name (the v4 rule): the listed tables a whole word of
    * them names (a token that starts with a prefix row's stem counts), and the values of encoded
    * queries; the ones a table argument may spell in parts, some of them known and all of those
-   * table-name characters; the ones a `--file` names as the script's strings do; and whether they
-   * name `sys_properties` that way, and where.
+   * table-name characters; the ones a `--file` names as the script's strings do; whether they
+   * name `sys_properties` that way, and where; and whether the script's strings or table arguments
+   * name `sys_user_preference` (B-259).
    */
-  const tableNames = (ctx: FinishContext): { named: Array<{ hit: NeverHit<NeverTableMatcher>; from: NameSource }>; sysProperties?: NameSource } => {
+  const tableNames = (
+    ctx: FinishContext,
+  ): { named: Array<{ hit: NeverHit<NeverTableMatcher>; from: NameSource }>; sysProperties?: NameSource; userPreferences: boolean } => {
     const texts = tableStrings.flatMap((node) => runsOf(partsOf(node, ctx)));
     const maySpell = spelledNameTest(spelledArguments(ctx));
     for (const root of queryRoots) {
@@ -1163,13 +3246,15 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
     add(neverNamesIn(texts).tables, "script");
     add(neverSpelledTableHits(maySpell), "argument");
     add(neverNamesIn(files).tables, "file");
-    const namesIt = (text: string): boolean =>
+    const namesTable = (text: string, table: string): boolean =>
       text
         .toLowerCase()
         .match(/[a-z0-9_]+/g)
-        ?.includes("sys_properties") === true;
+        ?.includes(table) === true;
+    const namesIt = (text: string): boolean => namesTable(text, "sys_properties");
     const sysProperties = texts.some(namesIt) ? "script" : maySpell("sys_properties") ? "argument" : files.some(namesIt) ? "file" : undefined;
-    return { named, ...(sysProperties ? { sysProperties } : {}) };
+    const userPreferences = texts.some((text) => namesTable(text, NEVER_PREFERENCE_TABLE)) || maySpell(NEVER_PREFERENCE_TABLE);
+    return { named, ...(sysProperties ? { sysProperties } : {}), userPreferences };
   };
 
   /** True when `node` is an operand of a `+` around it: only the outermost `+` of a tree is kept. */
@@ -1189,13 +3274,22 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
       CallExpression: visitCall,
       NewExpression(node, ctx) {
         if (node.arguments.length > 0) calls.push(node);
+        for (const argument of node.arguments) noteEscape(argument, ctx);
         noteArgumentPositions(node, ctx);
         if (mayCreateRecord(unwrap(node.callee), ctx)) noteTableArgument(node.arguments[0]);
       },
       TaggedTemplateExpression: visitTagged,
       Identifier(node, ctx) {
         if (withObjects.length > 0) withNames.push(node);
+        identifiers.add(node.name.toLowerCase());
         visitGlobal(node, ctx);
+        classWordReference(node, ctx);
+        // A GlideQuery variable narrowed more than once (`q = q.where(…)` twice): what reaches each read of it.
+        const binding = isVariableName(ctx.parent, ctx.key) ? ctx.scopes.resolve(node) : undefined;
+        if (binding && binding.definitions.length > 1 && ctx.values.bindingValue(binding).some((v) => v.kind === "GQ")) {
+          const reaching = reachingDefinitions(node, ctx);
+          if (reaching) reachingAt.set(node, reaching);
+        }
       },
       MemberExpression: visitMember,
       ObjectPattern: destructured,
@@ -1214,7 +3308,10 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
         noteString(node, ctx);
       },
       AssignmentExpression(node, ctx) {
-        if (node.left.type === "MemberExpression") escapes.push(node.right);
+        if (node.left.type === "MemberExpression") {
+          escapes.push(node.right);
+          noteEscape(node.right, ctx);
+        }
         const [outer, body, statement] = [undefined, undefined, undefined, ...ctx.ancestors].slice(-3);
         if (node.operator === "=" && statement?.type === "ExpressionStatement" && body && (body.type === "Program" || (outer && isFunction(outer)))) {
           statements.push({ write: node, body });
@@ -1222,18 +3319,41 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
         // `with (record) { create_access = 'x'; }`: a name the script does not bind may be a field.
         if (withObjects.length === 0 || !unbound(node.left, ctx)) return;
         if (withObjects.some((object) => ctx.values.valueOf(object).some(isFieldRecord))) noteField((node.left as { name: string }).name);
+        // `with (preference) { name = 'sys_update_set'; }` (B-259).
+        const left = (node.left as { name: string }).name;
+        const records = withObjects.filter((object) => mayBePreference(ctx.values.valueOf(object)));
+        if (records.length > 0 && normalizeNeverName(left) === PREFERENCE_NAME_FIELD) {
+          if (node.operator === "=") notePreferenceName(node.right, ctx);
+          else preferenceRunTime ??= "given a name the analyzer cannot resolve";
+          for (const object of records) markNamed(object, ctx, true);
+        }
       },
       AssignmentPattern(node) {
         defaults.push(node);
       },
-      ArrayExpression(node) {
-        for (const element of node.elements) if (element) escapes.push(element);
+      ArrayExpression(node, ctx) {
+        for (const element of node.elements) {
+          if (!element) continue;
+          escapes.push(element);
+          noteEscape(element, ctx);
+        }
       },
-      ObjectExpression(node) {
-        for (const property of node.properties) escapes.push(property.type === "SpreadElement" ? property.argument : property.value);
+      ObjectExpression(node, ctx) {
+        for (const property of node.properties) {
+          const value = property.type === "SpreadElement" ? property.argument : property.value;
+          escapes.push(value);
+          noteEscape(value, ctx);
+        }
       },
-      ReturnStatement(node) {
-        if (node.argument) escapes.push(node.argument);
+      ReturnStatement(node, ctx) {
+        if (!node.argument) return;
+        escapes.push(node.argument);
+        noteEscape(node.argument, ctx);
+      },
+      ThrowStatement(node, ctx) {
+        escapes.push(node.argument);
+        // A thrown namespace object goes where the walk does not follow it, to a catch (review round 9).
+        noteEscape(node.argument, ctx);
       },
       WithStatement(node) {
         withObjects.push(node.object);
@@ -1245,6 +3365,16 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
       },
     },
     finish(ctx) {
+      // A namespace the script stores, returns or hands where the walk does not follow it, in a
+      // script that reads a class-word member from a value the walk cannot type: the member may
+      // be that namespace's (review round 7).
+      if (namespaceEscape !== undefined) {
+        const line = positionOf(namespaceEscape).line;
+        for (const read of classWordReads) {
+          const what = `${read.what}, read from a value that may hold the namespace the script puts where the analyzer does not follow it (line ${line}),`;
+          report(ctx, read.hit.row.rule, neverClassMessage(what, read.hit), read.position);
+        }
+      }
       // The listed properties the script's strings spell (B-287's check): read once, when needed.
       let mentioned: Array<{ hit: NeverHit<NeverPropertyMatcher>; from: NameSource }> | undefined;
       const mentions = (): Array<{ hit: NeverHit<NeverPropertyMatcher>; from: NameSource }> => {
@@ -1264,8 +3394,9 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
       // A write to a table the analyzer cannot resolve (fail closed): the rows of the listed tables
       // the script's strings name, out of the positions that name no table, or a `--file` names; in
       // a script that also names sys_properties, the rows of the listed properties it spells.
-      if (unresolvedSites.length > 0) {
-        const { named, sysProperties } = tableNames(ctx);
+      const names = unresolvedSites.length > 0 ? tableNames(ctx) : undefined;
+      if (names) {
+        const { named, sysProperties } = names;
         for (const site of unresolvedSites) {
           for (const { hit, from } of named) {
             if (!hit.matcher.ops.some((op) => site.ops.includes(op))) continue;
@@ -1277,6 +3408,84 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
             const inFiles = sysProperties === "file" || from === "file";
             report(ctx, hit.row.rule, neverUnresolvedPropertyMessage(site.what, hit, inFiles), site.position, "medium");
           }
+        }
+      }
+      // The update set's calls on a value the analyzer cannot type (B-259): in a script that names
+      // the class, as a whole word of its code or of its strings (fail closed, confidence medium).
+      if (untypedCalls.length > 0) {
+        const words = new Set(identifiers);
+        for (const text of stringValues(ctx)) for (const word of text.toLowerCase().match(/[a-z0-9_$]+/g) ?? []) words.add(word);
+        const named = [...NEVER_CALL_CLASSES].filter((cls) => words.has(cls.split(".").pop()!));
+        for (const site of untypedCalls) {
+          for (const cls of named) {
+            const hit = neverCallHit(cls, site.method);
+            if (!hit || !isNamedCall(hit)) continue;
+            report(
+              ctx,
+              hit.row.rule,
+              neverCallMessage(site.what, hit, `on a value the analyzer cannot type, in a script that names ${cls}`),
+              site.position,
+              "medium",
+            );
+          }
+        }
+      }
+      // A member by a computed name the analyzer cannot read, in a script whose code or strings name
+      // a method of a call matcher on every receiver (`setCurrentUpdateSetId`): that call (review
+      // round 8), as a computed call is a write of a listed table the script names (B-019).
+      if (unnamedMembers.length > 0) {
+        const words = new Set(identifiers);
+        for (const text of stringValues(ctx)) for (const word of text.toLowerCase().match(/[a-z0-9_$]+/g) ?? []) words.add(word);
+        const named = new Map<string, { hit: NeverHit<NeverCallMatcher>; word: string }>();
+        for (const word of words) {
+          const hit = neverCallHit(undefined, word);
+          if (hit && !named.has(hit.matcher.id)) named.set(hit.matcher.id, { hit, word });
+        }
+        for (const site of unnamedMembers) {
+          for (const { hit, word } of named.values())
+            report(
+              ctx,
+              hit.row.rule,
+              neverCallMessage(site.what, hit, `by a name the analyzer cannot read, in a script that names ${word}`),
+              site.position,
+              "medium",
+            );
+        }
+      }
+      // The user preferences (B-259): a sys_user_preference write (or one of a table the analyzer
+      // cannot resolve, in a script that names that table) is refused when a name the script gives
+      // such a record is listed, is known only at run time, or when the record it writes is neither
+      // selected nor named by a literal name (an update of every preference of a user).
+      const preferences: PreferenceSite[] = [...preferenceSites];
+      if (names?.userPreferences) for (const site of unresolvedSites) preferences.push({ ...site, unresolved: true });
+      if (preferences.length > 0) {
+        if (preferenceRunTime === undefined) {
+          if (preferenceHandedOver(ctx)) preferenceRunTime = "handed to code the analyzer does not follow, which may give it any name";
+        }
+        const hits = new Map<string, NeverHit<NeverPreferenceMatcher>>();
+        for (const name of preferenceNames) {
+          const hit = neverPreferenceHit(name);
+          if (hit && !hits.has(hit.pattern)) hits.set(hit.pattern, hit);
+        }
+        for (const site of preferences) {
+          const what = site.unresolved ? `${site.what}, on a table the analyzer cannot determine in a script that names ${NEVER_PREFERENCE_TABLE},` : site.what;
+          const table = site.unresolved ? undefined : NEVER_PREFERENCE_TABLE;
+          for (const hit of hits.values())
+            report(ctx, hit.row.rule, neverPreferenceMessage(what, hit), site.position, site.unresolved ? "medium" : undefined, table);
+          if (hits.size > 0) continue;
+          const named =
+            !site.shadowed &&
+            (site.namedByObject === true ||
+              (site.unresolved || site.receiver === undefined
+                ? (preferenceNames.size > 0 && everyPreferenceRecordNamed(ctx)) ||
+                  (site.receiver !== undefined && recordNamed(site.receiver, ctx, 0, site.reaching))
+                : recordNamed(site.receiver, ctx, 0, site.reaching)));
+          // A filter does not decide the name of a record the script names by a literal and inserts (review round 2).
+          const select = site.ops.every((op) => op === "insert") && insertNamedBySet(site, ctx) ? undefined : preferenceSelectRunTime;
+          const why = preferenceRunTime ?? select ?? (named ? undefined : unnamedReason(site.receiver, ctx));
+          if (why === undefined) continue;
+          for (const hit of neverPreferenceRunTimeHits())
+            report(ctx, hit.row.rule, neverPreferenceRunTimeMessage(what, hit, why), site.position, "medium", table);
         }
       }
       if (fieldSites.length > 0 && !unnamedField) {

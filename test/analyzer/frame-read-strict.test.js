@@ -370,6 +370,7 @@ const CORPUS = {
   "agent/change-request-classes.js": "refused", // the instance's own classes (ChangeRequest, CIUtils, Helper); javascript: in its encoded query
   "agent/ci-relationships.js": "refused", // query values read from a record; gs.info
   "agent/count-open-by-priority.js": "pass",
+  "agent/deploy-payload-fields.js": "refused", // fields read from values the analyzer cannot type; a script include (Class), this, a prototype
   "agent/group-members.js": "refused", // a function's argument as a query value
   "agent/property-values.js": "pass",
   "agent/recent-changes.js": "refused", // javascript: in its encoded query

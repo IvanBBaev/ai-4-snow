@@ -11,7 +11,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createSource, parseSource, syntaxFinding, fallbackFindings, FALLBACK_RULES } from "../../build/analyzer/index.js";
+import { analyzeFailClosed, createSource, parseSource, syntaxFinding, fallbackFindings, FALLBACK_RULES } from "../../build/analyzer/index.js";
 import { walk } from "../../build/analyzer/walk.js";
 import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
 import { CORRECTNESS_RULES } from "../../build/analyzer/rules/correctness.js";
@@ -41,17 +41,26 @@ const RULES = new Map(
   ].map((r) => [r.id, r]),
 );
 
-/** `files`: the text of each `--file` by its parameter's name, as `run` hands them to the analyzer (FIX-064). */
+// As the analyzer runs them: a failure of the walk or of the scan fails closed (review round 7).
+// `files`: the text of each `--file` by its parameter's name, as `run` hands them to the analyzer (FIX-064).
 function analyze(script, files) {
   const source = createSource(script);
-  const parsed = parseSource(source);
-  if (!parsed.ok) return [syntaxFinding(source, parsed.error), ...fallbackFindings(source, { files })];
-  return walk(parsed.program, [writeRule(), dangerousRule(), neverRule({ files }), ...unresolvedTableRules(), queryScriptRule()], { source }).findings;
+  return analyzeFailClosed(source, { files }, () => {
+    const parsed = parseSource(source);
+    const findings = parsed.ok
+      ? walk(parsed.program, [writeRule(), dangerousRule(), neverRule({ files }), ...unresolvedTableRules(), queryScriptRule()], { source }).findings
+      : [syntaxFinding(source, parsed.error), ...fallbackFindings(source, { files })];
+    return { engine: "test", target: { es: "es5" }, parsed: parsed.ok, findings };
+  }).findings;
 }
 
 const flags = (over = {}) => ({ write: false, allow: [], force: false, allowProtected: false, ...over });
 const decide = (findings, over = {}, context = { protected: false }) => decidePrerun({ findings, rules: RULES, flags: flags(over), context }).decision;
 const tierOf = (rule) => RULES.get(rule).tier;
+/** A Rhino-only line the parser refuses: only the text scan judges what follows. */
+const RHINO_LINE = "for each (var x in [1]) {}\n";
+/** A member chain deeper than the walk's recursion: the walk fails, and the text scan judges the script beside a forceable ANALYZER-INTERNAL (B-209). */
+const WALK_CRASH = `var kgfixPad = {};\nkgfixPad${".k".repeat(10000)};\n`;
 
 // Each case: the script, the rules it must report, and the `--file` texts it is given, if any. `x` is derived: a case with a tier-X
 // expected rule must also block with --write.
@@ -894,24 +903,27 @@ const BLOCKED = [
     "var r = new GlideRecord('SYS_USER_HAS_ROLE'); function add(rec) { rec.insert(); } add(r);",
     ["WRITE-SECURITY-TABLE"],
   ],
+  // The user's preferences in capitals are B-259's preference table too: a record it cannot name
+  // is WRITE-UPDATESET-SWITCH's, on the never list, beside the catch-all.
   [
     "record of an exception's table in capitals, given to a helper",
     "var r = new GlideRecord('SYS_USER_PREFERENCE'); function add(rec) { rec.insert(); } add(r);",
-    ["WRITE-SECURITY-TABLE"],
+    ["WRITE-SECURITY-TABLE", "WRITE-UPDATESET-SWITCH"],
   ],
   [
     "an exception's table in capitals, wrapper's helper in an unparseable script",
     "var r = new GlideRecord('SYS_USER_PREFERENCE');\nA4S.mustInsert(r);\nvar x = ;",
-    ["ES-SYNTAX", "WRITE-SECURITY-TABLE"],
+    ["ES-SYNTAX", "WRITE-SECURITY-TABLE", "WRITE-UPDATESET-SWITCH"],
   ],
   [
     "an exception's table in capitals, on a new record in an unparseable script",
     "new GlideRecord('SYS_USER_PREFERENCE').insert();\nvar x = ;",
-    ["ES-SYNTAX", "WRITE-SECURITY-TABLE"],
+    ["ES-SYNTAX", "WRITE-SECURITY-TABLE", "WRITE-UPDATESET-SWITCH"],
   ],
   ["security table in capitals, write method taken", "var r = new GlideRecord('SYS_USER_HAS_ROLE'); var f = r.insert; f.call(r);", ["WRITE-SECURITY-TABLE"]],
   ["property record in capitals", "var p = new GlideRecord('SYS_PROPERTIES'); p.get(id); p.value = v; p.update();", ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"]],
-  ["dictionary in mixed case", "var d = new GlideRecord('Sys_Dictionary'); d.initialize(); d.insert();", ["WRITE-SCHEMA", "WRITE-SECURITY-TABLE"]],
+  // A named group's table (B-259): WRITE-SCHEMA alone, as in lower case.
+  ["dictionary in mixed case", "var d = new GlideRecord('Sys_Dictionary'); d.initialize(); d.insert();", ["WRITE-SCHEMA"]],
   ["scheduled job by record in capitals", "var t = new GlideRecord('SYS_TRIGGER'); t.script = code; t.insert();", ["EXEC-ASYNC-JOB"]],
   ["e-mail by record in mixed case", "var m = new GlideRecord('Sys_Email'); m.insert();", ["SIDE-EMAIL"]],
   ["impersonation", "gs.getSession().impersonate(userId);", ["SEC-IMPERSONATE"]],
@@ -1615,6 +1627,634 @@ const BLOCKED = [
     "for each (var kgfixItem in kgfixItems) {}\nkgfixPrepare(); var gr = new GlideRecord(A4S.params.t); gr.get(kgfixId); gr.update();",
     ["WRITE-UNRESOLVED-TABLE"],
   ],
+  // B-259: switching the update set or the application (WRITE-UPDATESET-SWITCH).
+  ["update set switched through an alias of the class", "var G = GlideUpdateSet; var us = new G(); us.set(id);", ["WRITE-UPDATESET-SWITCH"]],
+  ["update set switched through global.", "new global.GlideUpdateSet().set(id);", ["WRITE-UPDATESET-SWITCH"]],
+  ["update set switched by a computed key", "var us = new GlideUpdateSet(); us['se' + 't'](id);", ["WRITE-UPDATESET-SWITCH"]],
+  [
+    "update set switched by a method taken without a call",
+    "var us = new GlideUpdateSet(); var f = us.set; f.call(us, id);",
+    ["WRITE-UPDATESET-SWITCH", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  ["update set switched through the prototype", "var us = new GlideUpdateSet(); GlideUpdateSet.prototype.set.call(us, id);", ["WRITE-UPDATESET-SWITCH"]],
+  ["update set switched by a destructured method", "var { set: s } = new GlideUpdateSet(); s(id);", ["WRITE-UPDATESET-SWITCH"]],
+  ["update set switched inside with", "with (new GlideUpdateSet()) { set(id); }", ["WRITE-UPDATESET-SWITCH", "EXEC-DYNAMIC-MEMBER"]],
+  ["update set switched by a tagged template", "var us = new GlideUpdateSet(); us.set`abc`;", ["WRITE-UPDATESET-SWITCH"]],
+  ["update set switched by a function run with it as this", "var us = new GlideUpdateSet(); run.call(us, id);", ["WRITE-UPDATESET-SWITCH"]],
+  ["update set switched through a helper's return value", "function make() { return new GlideUpdateSet(); } make().set(id);", ["WRITE-UPDATESET-SWITCH"]],
+  ["update set switched through a parameter", "function sw(u, i) { u.set(i); } sw(new GlideUpdateSet(), id);", ["WRITE-UPDATESET-SWITCH"]],
+  [
+    "update set object with a method chosen at run time",
+    "var us = new GlideUpdateSet(); us[m](id);",
+    ["WRITE-UPDATESET-SWITCH", "WRITE-UPDATESET-LIFECYCLE", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  ["current application switched", "gs.setCurrentApplicationId(id);", ["WRITE-UPDATESET-SWITCH"]],
+  ["current application switched through a gs alias", "var s = gs; s.setCurrentApplicationId(id);", ["WRITE-UPDATESET-SWITCH"]],
+  ["current application switched on a value the analyzer cannot type", "getSession().setCurrentApplicationId(id);", ["WRITE-UPDATESET-SWITCH"]],
+  ["update set preference through a variable", "var n = 'sys_update_set'; gs.getUser().setPreference(n, id);", ["WRITE-UPDATESET-SWITCH"]],
+  ["update set preference joined, in another case", "gs.getUser().savePreference('SYS_' + 'UPDATE_SET', id);", ["WRITE-UPDATESET-SWITCH"]],
+  ["per-scope update set preference named at run time", "gs.getUser().setPreference('updateSetForScope' + scopeId, id);", ["WRITE-UPDATESET-SWITCH"]],
+  ["preference name built by join", "gs.getUser().setPreference(['sys', 'update', 'set'].join('_'), id);", ["WRITE-UPDATESET-SWITCH"]],
+  [
+    "application preference through .call",
+    "var u = gs.getUser(); u.setPreference.call(u, 'apps.current_app', id);",
+    ["WRITE-UPDATESET-SWITCH", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  ["preference method destructured", "var { setPreference: sp } = gs.getUser(); sp('x_acme.rows', '1');", ["WRITE-UPDATESET-SWITCH"]],
+  [
+    "preference record updated by name",
+    "var p = new GlideRecord('sys_user_preference'); p.addQuery('name', 'sys_update_set'); p.query(); p.next(); p.value = id; p.update();",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "preference record by an encoded query",
+    "var p = new GlideRecord('sys_user_preference'); p.addEncodedQuery('name=apps.current_app'); p.query(); p.next(); p.value = id; p.update();",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "preference records selected by a pattern",
+    "var p = new GlideRecord('sys_user_preference'); p.addQuery('name', 'STARTSWITH', 'sys_'); p.query(); while (p.next()) { p.value = ''; p.update(); }",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "every preference of a user updated",
+    "var p = new GlideRecord('sys_user_preference'); p.addQuery('user', uid); p.query(); while (p.next()) { p.value = ''; p.update(); }",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  ["preference record by sys_id", "var p = new GlideRecord('sys_user_preference'); if (p.get(id)) { p.value = 'x'; p.update(); }", ["WRITE-UPDATESET-SWITCH"]],
+  [
+    "preference record written in a helper",
+    "function save(r) { r.value = id; r.update(); } var p = new GlideRecord('sys_user_preference'); p.addQuery('name', 'sys_update_set'); p.query(); if (p.next()) save(p);",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "unnamed preference record written in a helper beside a named one",
+    "function save(r) { r.value = ''; r.update(); } var a = new GlideRecord('sys_user_preference'); a.addQuery('name', 'x_acme.rows'); a.query(); var b = new GlideRecord('sys_user_preference'); b.addQuery('user', uid); b.query(); while (b.next()) save(b);",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "preference record with a field named at run time",
+    "var p = new GlideRecord('sys_user_preference'); p.initialize(); p[f] = 'sys_update_set'; p.insert();",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "preference record by GlideQuery with a name at run time",
+    "new GlideQuery('sys_user_preference').insert({ name: n, value: id });",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "preference record handed to code the analyzer does not see",
+    "var p = new GlideRecord('sys_user_preference'); p.initialize(); p.name = 'x_acme.rows'; configure(p); p.insert();",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "preference record named in a with block",
+    "var p = new GlideRecord('sys_user_preference'); p.initialize(); with (p) { name = 'sys_update_set'; } p.insert();",
+    ["WRITE-UPDATESET-SWITCH", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  ["unparseable script that switches the update set", "new GlideUpdateSet().set(id)\nvar x = ;", ["ES-SYNTAX", "WRITE-UPDATESET-SWITCH"]],
+  ["Rhino-only script with a preference write", "for each (var x in [1]) {}\ngs.getUser().setPreference('sys_update_set', id);", ["WRITE-UPDATESET-SWITCH"]],
+  // B-259: the update set's lifecycle (WRITE-UPDATESET-LIFECYCLE).
+  [
+    "update set state through a variable table name",
+    "var t = 'sys_update_set'; var s = new GlideRecord(t); s.get(id); s.state = 'complete'; s.update();",
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  [
+    "update set by GlideQuery in another case",
+    "new GlideQuery('SYS_UPDATE_SET').where('sys_id', id).update({ state: 'ignore' });",
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  [
+    "update set record through the wrapper's helper",
+    "var s = new GlideRecord('sys_update_set'); s.get(id); s.is_default = true; A4S.mustUpdate(s);",
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  ["forged capture row", "var x = new GlideRecord('sys_update_xml'); x.initialize(); x.insert();", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["retrieved update set deleted by GlideMultipleDelete", "new GlideMultipleDelete('sys_remote_update_set').execute();", ["WRITE-UPDATESET-LIFECYCLE"]],
+  [
+    "update set record returned by a helper",
+    "function sets() { return new GlideRecord('sys_update_set'); } var s = sets(); s.get(id); s.deleteRecord();",
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  ["update set created by the API", "var setId = new GlideUpdateSet().create('x');", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["unknown update-set class", "var w = new GlideUpdateSetXyz(); w.run(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["unknown back-out helper", "new SncBackoutHelper().backout(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["unknown class through global[...]", "var C = global['Snc' + 'BackoutHelper']; new C().run();", ["WRITE-UPDATESET-LIFECYCLE", "EXEC-DYNAMIC-MEMBER"]],
+  ["unknown class in a scope namespace", "new x_acme_tools.UpdateSetMover().move(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["unknown class through Java", "Packages.com.glide.update.UpdateSetPreviewer.preview(id);", ["WRITE-UPDATESET-LIFECYCLE", "EXEC-JAVA"]],
+  ["unknown class aliased", "var B = SncBackoutHelper; new B().run();", ["WRITE-UPDATESET-LIFECYCLE"]],
+  [
+    "unparseable script with an update set state write",
+    "var s = new GlideRecord('sys_update_set'); s.get(id); s.state = 'complete'; s.update()\nvar x = ;",
+    ["ES-SYNTAX", "WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  ["unparseable script with an unknown update-set class", "new GlideUpdateSetXyz().run(id)\nvar x = ;", ["ES-SYNTAX", "WRITE-UPDATESET-LIFECYCLE"]],
+  // B-259: MID writes and code tables are X; saveRecord is X.
+  ["MID queue insert through a variable table name", "var t = 'ecc_queue'; var q = new GlideRecord(t); q.initialize(); q.insert();", ["EXEC-REMOTE-MID"]],
+  ["MID queue insert by GlideQuery", "new GlideQuery('ecc_queue').insert({ topic: 'Command' });", ["EXEC-REMOTE-MID"]],
+  [
+    "MID agent update through the wrapper's helper",
+    "var a = new GlideRecord('ecc_agent'); a.get(id); a.validated = true; A4S.mustUpdate(a);",
+    ["EXEC-REMOTE-MID"],
+  ],
+  ["MID queue write in an unparseable script", "var q = new GlideRecord('ecc_queue'); q.insert()\nvar x = ;", ["ES-SYNTAX", "EXEC-REMOTE-MID"]],
+  ["code table update by GlideQuery", "new GlideQuery('sp_widget').where('sys_id', id).update({ script: s });", ["WRITE-CODE"]],
+  ["code table through a variable", "var t = 'sys_script_include'; var si = new GlideRecord(t); si.get(id); si.script = s; si.update();", ["WRITE-CODE"]],
+  ["code table by GlideMultipleUpdate", "var mu = new GlideMultipleUpdate('sys_ui_policy'); mu.execute();", ["WRITE-CODE"]],
+  ["code table write in an unparseable script", "var w = new GlideRecord('sp_widget'); w.insert()\nvar x = ;", ["ES-SYNTAX", "WRITE-CODE"]],
+  ["update-set add on a value the analyzer cannot type", "getManager().saveRecord(gr);", ["WRITE-UPDATESET-ADD"]],
+  // B-259, review round 1: a class word under SNC or another known global; preference names tied
+  // to the record and widened by an OR; the text scan's receivers; a run-time method of a GlideUser;
+  // a child of a code table; the MID probe helper.
+  ["unknown update-set class under SNC", "new SNC.UpdateSetMover().move(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["unknown back-out class under an alias of SNC", "var S = SNC; new S.BackoutRunner().run(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["unknown commit class as a static member of SNC", "SNC.CommitTool.commit(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["unknown upgrade class under a known global", "new JSUtil.UpgradeRunner().run(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["unparseable script with an update-set class under SNC", "new SNC.UpdateSetMover().move(id)\nvar x = ;", ["ES-SYNTAX", "WRITE-UPDATESET-LIFECYCLE"]],
+  [
+    "preference variable reused for a record loaded by sys_id",
+    "var p = new GlideRecord('sys_user_preference'); p.initialize(); p.name = 'x_acme.rows'; p.insert(); p = new GlideRecord('sys_user_preference'); if (p.get(id)) { p.value = setId; p.update(); }",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "named preference record reloaded by sys_id",
+    "var p = new GlideRecord('sys_user_preference'); p.addQuery('name', 'x_acme.rows'); p.query(); p.next(); p.get(id); p.value = setId; p.update();",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "named preference record reloaded by another field",
+    "var p = new GlideRecord('sys_user_preference'); p.addQuery('name', 'x_acme.rows'); p.query(); p.get('sys_id', id); p.value = setId; p.update();",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "preference name filter widened by an OR condition on another field",
+    "var p = new GlideRecord('sys_user_preference'); p.addQuery('name', 'x_acme.rows').addOrCondition('user', uid); p.query(); while (p.next()) { p.value = setId; p.update(); }",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "OR condition on the preference name joined to another field",
+    "var p = new GlideRecord('sys_user_preference'); p.addQuery('user', uid).addOrCondition('name', 'x_acme.rows'); p.query(); while (p.next()) { p.value = setId; p.update(); }",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "preference name filter widened through a held condition",
+    "var p = new GlideRecord('sys_user_preference'); var qc = p.addQuery('name', 'x_acme.rows'); qc.addOrCondition('user', uid); p.query(); while (p.next()) { p.value = setId; p.update(); }",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "preference name filter widened by ^NQ",
+    "var p = new GlideRecord('sys_user_preference'); p.addEncodedQuery('name=x_acme.rows^NQuserISNOTEMPTY'); p.query(); while (p.next()) { p.value = setId; p.update(); }",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "preference name filter widened by ^OR",
+    "var p = new GlideRecord('sys_user_preference'); p.addQuery('name=x_acme.rows^ORuserISNOTEMPTY'); p.query(); while (p.next()) { p.value = setId; p.update(); }",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "GlideQuery preference name filter widened by orWhere",
+    "new GlideQuery('sys_user_preference').where('name', 'x_acme.rows').orWhere('user', uid).updateMultiple({ value: setId });",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "GlideMultipleUpdate of preferences widened by ^OR",
+    "var mu = new GlideMultipleUpdate('sys_user_preference'); mu.addEncodedQuery('name=x_acme.rows^ORuserISNOTEMPTY'); mu.setValue('value', setId); mu.execute();",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  ["Rhino-syntax script switching through a parameter", `${RHINO_LINE}function sw(u) { u.set(id); } sw(new GlideUpdateSet());`, ["WRITE-UPDATESET-SWITCH"]],
+  [
+    "Rhino-syntax script switching through a callback parameter",
+    `${RHINO_LINE}[new GlideUpdateSet()].forEach(function (u) { u.set(id); });`,
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  ["Rhino-syntax script switching through a member path", `${RHINO_LINE}var o = { u: new GlideUpdateSet() }; o.u.set(id);`, ["WRITE-UPDATESET-SWITCH"]],
+  ["Rhino-syntax script switching through this", `${RHINO_LINE}this.u = new GlideUpdateSet(); this.u.set(id);`, ["WRITE-UPDATESET-SWITCH"]],
+  [
+    "Rhino-syntax script switching through new of a local alias",
+    `${RHINO_LINE}var G = GlideUpdateSet; var us = new G(); us.set(id);`,
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  ["Rhino-syntax script switching by a bare call inside with", `${RHINO_LINE}with (new GlideUpdateSet()) { set(id); }`, ["WRITE-UPDATESET-SWITCH"]],
+  ["preference method chosen at run time on a GlideUser", "gs.getUser()[m]('sys_update_set', setId);", ["WRITE-UPDATESET-SWITCH", "EXEC-DYNAMIC-MEMBER"]],
+  ["preference method chosen at run time, taken without a call", "var u = gs.getUser(); var f = u[m]; f('sys_update_set', setId);", ["WRITE-UPDATESET-SWITCH"]],
+  ["preference method chosen at run time, as a tag", "gs.getUser()[m]`sys_update_set`;", ["WRITE-UPDATESET-SWITCH"]],
+  [
+    "method chosen at run time on a value the analyzer cannot type, with a listed preference name",
+    "getUser()[m]('sys_update_set', setId);",
+    ["WRITE-UPDATESET-SWITCH", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  ["child of a code table", "var h = new GlideRecord('sp_header_footer'); h.get(id); h.script = s; h.update();", ["WRITE-CODE"]],
+  ["MID probe helper", "var probe = new JavascriptProbe(mid); probe.setJavascript(code); probe.create();", ["EXEC-REMOTE-MID"]],
+  ["MID probe helper through global.", "new global.JavascriptProbe(mid).create();", ["EXEC-REMOTE-MID"]],
+  ["MID probe helper in an unparseable script", "new JavascriptProbe(mid).create()\nvar x = ;", ["ES-SYNTAX", "EXEC-REMOTE-MID"]],
+  // B-259, review round 2: a GlideQuery filter that filters nothing; an alias of a reloaded record;
+  // a namespace taken as a value; a GlideUser built by new; a reload by a method chosen at run time
+  // or a bare get inside with; a name the instance evaluates; the scan's split and escaped names; a
+  // copy inserted from records a widened filter selects.
+  [
+    "GlideQuery name filter called as a statement, which filters nothing",
+    "var q = new GlideQuery('sys_user_preference'); q.where('name', 'x_acme.rows'); q.updateMultiple({ value: setId });",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "GlideQuery name filter in one branch",
+    "var q = new GlideQuery('sys_user_preference'); if (byName) q = q.where('name', 'x_acme.rows'); q.updateMultiple({ value: setId });",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "alias of a named preference record reloaded by sys_id",
+    "var p = new GlideRecord('sys_user_preference'); var q = p; q.addQuery('name', 'x_acme.rows'); q.query(); q.next(); p.get(id); q.value = setId; q.update();",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  ["update-set class destructured from SNC", "var { UpdateSetMover: M } = SNC; new M().move(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["back-out class destructured from global", "var { SncBackoutHelper: B } = global; new B().run(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["update-set class destructured from a scope namespace", "var { UpdateSetMover: M } = x_acme_tools; new M().move(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["commit class destructured from an sn_ namespace", "var { CommitRunner } = sn_acme_tools; new CommitRunner().run();", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["namespace held in an object", "var ns = { s: SNC }; new ns.s.UpdateSetMover().move(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["namespace chosen by ?:", "var ns = pick ? SNC : x_acme_tools; new ns.UpdateSetMover().move(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["namespace chosen by ||", "var ns = alt || SNC; new ns.BackoutRunner().run(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["update-set class reached through this", "new this.UpdateSetMover().move(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  [
+    "back-out class reached through the global object taken as a value",
+    "function g() { return this; } var o = g(); new o.BackoutRunner().run(id);",
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  ["Rhino-syntax script with a local alias of SNC", `${RHINO_LINE}var s = SNC; new s.UpdateSetMover().move(id);`, ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["Rhino-syntax script destructuring a class from SNC", `${RHINO_LINE}var { UpdateSetMover: M } = SNC; new M().move(id);`, ["WRITE-UPDATESET-LIFECYCLE"]],
+  [
+    "preference method chosen at run time on a GlideUser built by new",
+    "var u = new GlideUser(); u[m]('sys_update_set', setId);",
+    ["WRITE-UPDATESET-SWITCH", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "named preference record reloaded by a method chosen at run time",
+    "var p = new GlideRecord('sys_user_preference'); p.addQuery('name', 'x_acme.rows'); p.query(); p.next(); p[m](id); p.value = setId; p.update();",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "named preference record reloaded by a bare get inside with",
+    "var p = new GlideRecord('sys_user_preference'); p.addQuery('name', 'x_acme.rows'); p.query(); p.next(); with (p) { get(id); } p.value = setId; p.update();",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "preference name filter the instance evaluates",
+    "var p = new GlideRecord('sys_user_preference'); p.addQuery('name', 'javascript:gs.getProperty(\"x_acme.pref\")'); p.query(); while (p.next()) { p.value = setId; p.update(); }",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "preference encoded query the instance evaluates",
+    "var p = new GlideRecord('sys_user_preference'); p.addEncodedQuery('name=javascript:x_acme_names()'); p.query(); while (p.next()) { p.value = setId; p.update(); }",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  ["Rhino-syntax script naming the class in split strings", `${RHINO_LINE}var u = getSets('Glide' + 'UpdateSet'); u.set(id);`, ["WRITE-UPDATESET-SWITCH"]],
+  ["Rhino-syntax script with an escape in the class name", `${RHINO_LINE}var us = new Glide\\u0055pdateSet(); us.set(id);`, ["WRITE-UPDATESET-SWITCH"]],
+  [
+    "copy inserted from preference records a widened filter selects",
+    "var p = new GlideRecord('sys_user_preference'); p.addQuery('name', 'x_acme.rows').addOrCondition('user', uid); p.query(); while (p.next()) { p.value = setId; p.insert(); }",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  // B-259, review round 3: a class-word member of a value that is no namespace counts where it is
+  // used as a class, also through an alias or a destructured binding (nested, a parameter's); a
+  // namespace's member counts on any use, also through a spread, ?: or a lowercase name; with
+  // shadowing a record's variable.
+  ["class-word member of an untyped value constructed", "var v = getTools(); new v.UpdateSetMover().move(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["class-word member of an untyped value called through its chain", "getTools().CommitRunner.run(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["class-word member constructed through a local alias", "var C = getTools().UpdateSetMover; new C().move(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["class-word member chosen by ?: and constructed", "var C = pick ? getTools().UpdateSetMover : other; new C().move(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["class-word member destructured and called", "var { CommitRunner: R } = getTools(); R.run(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["class-word member in a nested pattern", "var { tools: { UpdateSetMover: M } } = getConfig(); new M().move(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["class-word member in a parameter's pattern", "function run({ BackoutRunner: B }) { new B().run(id); } run(getTools());", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["class-word member built by Reflect.construct", "Reflect.construct(getTools().UpdateSetMover, [id]);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  [
+    "class-word member extended",
+    "var Mine = Object.extendsObject(getTools().UpgradeRunner, { run: function () {} }); new Mine().run();",
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  ["upgrade class of a known global taken by an alias", "var U = JSUtil.UpgradeRunner; new U().run();", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["namespace spread into an object", "var o = { ...SNC }; new o.UpdateSetMover().move(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["lowercase member of a namespace chosen by ?:", "var ns = pick ? SNC : x_acme_tools; new ns.updateSetMover().move(id);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  ["namespace member read as a value through ||", "var ns = alt || SNC; var M = ns.UpdateSetMover; run(M);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  [
+    "named preference record shadowed by a with object's member",
+    "var p = new GlideRecord('sys_user_preference'); p.addQuery('name', 'x_acme.rows'); p.query(); p.next(); with (opts) { p.value = setId; p.update(); }",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "evidence record shadowed by a with object's member",
+    "var t = 'sys_audit'; var gr = new GlideRecord('incident'); with (opts) { gr.deleteMultiple(); }",
+    ["NEVER-EVIDENCE"],
+  ],
+  [
+    "Rhino-syntax script with a nested pattern from SNC",
+    `${RHINO_LINE}var { a: { UpdateSetMover: M } } = { a: SNC }; new M().move(id);`,
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  [
+    "Rhino-syntax script destructuring SNC by assignment",
+    `${RHINO_LINE}var M; ({ UpdateSetMover: M } = SNC); new M().move(id);`,
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  [
+    "Rhino-syntax script constructing a class-word member of a call's value",
+    `${RHINO_LINE}new (getTools().UpdateSetMover)(id);`,
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  [
+    "Rhino-syntax script with an alias of a class-word member",
+    `${RHINO_LINE}var C = getTools().UpdateSetMover; new C().move(id);`,
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  ["rest element of a namespace read as a value", "var { ...rest } = SNC; var M = rest.UpdateSetMover; run(M);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  [
+    "class destructured from a parameter's namespace default",
+    "function pick({ UpdateSetMover: M } = SNC) { return M; } run(pick());",
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  ["Rhino-syntax script reading a class word through this at the top", `${RHINO_LINE}var M = this.UpdateSetMover; run(M);`, ["WRITE-UPDATESET-LIFECYCLE"]],
+  [
+    "Rhino-syntax script reading a lowercase name inside with (SNC)",
+    `${RHINO_LINE}with (SNC) { var m = updatesetmover; } run(m);`,
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  [
+    "Rhino-syntax script reading a key of a namespace's member",
+    `${RHINO_LINE}var { Tools: T } = SNC; var M = T.UpdateSetMover; run(M);`,
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  [
+    "Rhino-syntax script with a parameter's namespace default",
+    `${RHINO_LINE}function pick({ T } = SNC) { return T.UpdateSetMover; } run(pick());`,
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  ["Rhino-syntax script calling deep in a call's value", `${RHINO_LINE}getTools().all.UpdateSetMover.move(id);`, ["WRITE-UPDATESET-LIFECYCLE"]],
+  [
+    "Rhino-syntax script with a namespace chosen by ?: in parentheses",
+    `${RHINO_LINE}var M = (pick ? SNC : other).UpdateSetMover; run(M);`,
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  // B-259, review round 5: the scan passes a namespace along every local, however long the chain
+  // and in whatever order it is written.
+  [
+    "Rhino-syntax script passing a namespace along nine locals written last to first",
+    `${RHINO_LINE}${Array.from({ length: 9 }, (_, i) => `var k${9 - i} = ${i === 8 ? "SNC" : `k${8 - i}`};`).join(" ")} var M = k9.UpdateSetMover; run(M);`,
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  // B-259, review round 6: the walk follows a namespace along every alias, branch, key and member,
+  // however deep, and a class word along every alias; the scan reads past its caps as a namespace's.
+  ...[9, 20].flatMap((n) => {
+    const run = "function kgfixRun(C) { return new C(); } ";
+    const chain = (head) => `${head}${Array.from({ length: n }, (_, i) => `.k${i}`).join("")}`;
+    return [
+      [
+        `class-word member of a namespace held through ${n} aliases`,
+        `${run}var a0 = x_kg_app; ${Array.from({ length: n }, (_, i) => `var a${i + 1} = a${i};`).join(" ")} kgfixRun(a${n}.KgfixCommitApi);`,
+        ["WRITE-UPDATESET-LIFECYCLE"],
+      ],
+      [
+        `class-word member of a namespace chosen through ${n} nested ?:`,
+        `${run}var a = ${"kgfixPick ? (".repeat(n)}x_kg_app${") : kgfixOther".repeat(n)}; kgfixRun(a.KgfixCommitApi);`,
+        ["WRITE-UPDATESET-LIFECYCLE"],
+      ],
+      [
+        `class-word member of a namespace behind ${n} comma levels`,
+        `${run}var a = ${"(0, ".repeat(n)}x_kg_app${")".repeat(n)}; kgfixRun(a.KgfixCommitApi);`,
+        ["WRITE-UPDATESET-LIFECYCLE"],
+      ],
+      [
+        `class-word member of a namespace held under ${n} literal keys`,
+        `${run}var o0 = { k: x_kg_app }; ${Array.from({ length: n }, (_, i) => `var o${i + 1} = { k: o${i}.k };`).join(" ")} kgfixRun(o${n}.k.KgfixCommitApi);`,
+        ["WRITE-UPDATESET-LIFECYCLE"],
+      ],
+      [
+        `class-word member of a namespace spread through ${n} objects`,
+        `${run}var o = ${"{ ...".repeat(n)}x_kg_app${" }".repeat(n)}; kgfixRun(o.KgfixCommitApi);`,
+        ["WRITE-UPDATESET-LIFECYCLE"],
+      ],
+      [
+        `class-word member ${n} members below a namespace's computed member`,
+        `${run}var t = ${chain("x_kg_app['k']")}; kgfixRun(t.KgfixCommitApi);`,
+        ["WRITE-UPDATESET-LIFECYCLE"],
+      ],
+      [
+        `class-word member taken through ${n} aliases and built`,
+        `var C0 = kgfixTools().KgfixCommitApi; ${Array.from({ length: n }, (_, i) => `var C${i + 1} = C${i};`).join(" ")} new C${n}();`,
+        ["WRITE-UPDATESET-LIFECYCLE"],
+      ],
+      [
+        `Rhino-syntax script reading a class word ${n} members below a namespace`,
+        `${RHINO_LINE}${run}var t = ${chain("x_kg_app")}.KgfixCommitApi; kgfixRun(t);`,
+        ["WRITE-UPDATESET-LIFECYCLE"],
+      ],
+      [
+        `Rhino-syntax script reading a lowercase class word ${n} members below a local namespace`,
+        `${RHINO_LINE}${run}var s = SNC; var t = ${chain("s")}.kgfixcommitapi; kgfixRun(t);`,
+        ["WRITE-UPDATESET-LIFECYCLE"],
+      ],
+      [
+        `Rhino-syntax script calling ${n} members below a class-word member`,
+        `${RHINO_LINE}var v = kgfixObject(); ${chain("v.KgfixCommitApi")}.run();`,
+        ["WRITE-UPDATESET-LIFECYCLE"],
+      ],
+      [
+        `Rhino-syntax script building a class word ${n} members below a value`,
+        `${RHINO_LINE}var v = kgfixObject(); new ${chain("v")}.KgfixCommitApi();`,
+        ["WRITE-UPDATESET-LIFECYCLE"],
+      ],
+    ];
+  }),
+  [
+    "Rhino-syntax script destructuring a class from a namespace in a long pattern",
+    `${RHINO_LINE}var { /*${"x".repeat(2100)}*/ KgfixCommitApi: C } = x_kg_app; new C();`,
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  [
+    "Rhino-syntax script destructuring a class in a long pattern",
+    `${RHINO_LINE}var { /*${"x".repeat(2100)}*/ KgfixCommitApi: C } = kgfixObject(); kgfixRun(C);`,
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  [
+    "Rhino-syntax script destructuring a class in a long nested pattern",
+    `${RHINO_LINE}var { a: { /*${"x".repeat(2100)}*/ KgfixCommitApi: C } } = kgfixObject(); new C();`,
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  [
+    "Rhino-syntax script destructuring a class in a long parameter pattern",
+    `${RHINO_LINE}function kgfixPick({ /*${"x".repeat(2100)}*/ KgfixCommitApi: C }) { return new C(); }`,
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  [
+    "Rhino-syntax script destructuring a class after a long parameter pattern",
+    `${RHINO_LINE}function kgfixPick({ /*${"x".repeat(2100)}*/ a: A }, { KgfixCommitApi: C }) { return new C(); }`,
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  [
+    "Rhino-syntax script destructuring a class in a long parameter list",
+    `${RHINO_LINE}function kgfixPick(a /*${"x".repeat(2100)}*/, { KgfixCommitApi: C }) { return new C(); }`,
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  [
+    "class-word member of the global object the script reaches after its use",
+    "function kgfixRun(C) { return new C(); } function kgfixGo() { kgfixRun(a.KgfixCommitApi); } var a = this; kgfixGo();",
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  // An alias of a preference record written from deep in its value is one record with it.
+  ...[17, 20].map((n) => [
+    `alias of a named preference record reloaded by sys_id, written through ${n} comma levels`,
+    `var p = new GlideRecord('sys_user_preference'); var q = ${"(0, ".repeat(n)}p${")".repeat(n)}; q.addQuery('name', 'x_acme.rows'); q.query(); q.next(); p.get(id); q.value = setId; q.update();`,
+    ["WRITE-UPDATESET-SWITCH"],
+  ]),
+  [
+    "Rhino-syntax script with the global object reached after its use",
+    `${RHINO_LINE}function kgfixRun(C) { return new C(); } function kgfixGo() { kgfixRun(a.KgfixCommitApi); } var a = this; kgfixGo();`,
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  // B-259, review round 7: the text scan reads a pattern of any depth, without recursion, so a
+  // never-list operation beside one is still refused whatever the flags.
+  ...[3000, 5000, 8000].flatMap((n) => {
+    const nest = (open, close, levels) => `${open.repeat(levels)}x${close.repeat(levels)}`;
+    return [
+      [
+        `update-set switch beside an object pattern ${n} levels deep`,
+        `var kgfixData = {}; var ${nest("{ a: ", " }", n)} = kgfixData; new GlideUpdateSet().set('kgfix');`,
+        ["WRITE-UPDATESET-SWITCH"],
+      ],
+      [
+        `update-set lifecycle write beside an object and array pattern ${n} levels deep`,
+        `var kgfixData = {}; var ${nest("{ a: [", "] }", n / 2)} = kgfixData; var u = new GlideRecord('sys_update_set'); u.get(kgfixId); u.state = 'complete'; u.update();`,
+        ["WRITE-UPDATESET-LIFECYCLE"],
+      ],
+      [
+        `evidence delete beside a parameter pattern ${n} levels deep`,
+        `function kgfixF(${nest("{ a: ", " }", n)}) {} var g = new GlideRecord('sys_audit'); g.deleteMultiple();`,
+        ["NEVER-EVIDENCE"],
+      ],
+      [
+        `switch preference beside an arrow's pattern ${n} levels deep`,
+        `var kgfixF = (${nest("{ a: ", " }", n)}) => 1; gs.getUser().setPreference('sys_update_set', kgfixId);`,
+        ["WRITE-UPDATESET-SWITCH"],
+      ],
+    ];
+  }),
+  // Where the scan's look back over an operand stops, the operand may be a namespace; a literal
+  // key of an operand that spells one is that namespace's member.
+  ...[16, 40].flatMap((n) => [
+    [
+      `Rhino-syntax script reading a class word ${n} literal keys below a namespace`,
+      `${RHINO_LINE}function kgfixRun(C) { return new C(); } kgfixRun(x_kg_app${Array.from({ length: n }, (_, i) => `['k${i}']`).join("")}.KgfixCommitApi);`,
+      ["WRITE-UPDATESET-LIFECYCLE"],
+    ],
+    [
+      `Rhino-syntax script reading a class word ${n} mixed steps below a namespace`,
+      `${RHINO_LINE}function kgfixRun(C) { return new C(); } kgfixRun(x_kg_app${Array.from({ length: n / 2 }, (_, i) => `['k${i}'].m${i}`).join("")}.KgfixCommitApi);`,
+      ["WRITE-UPDATESET-LIFECYCLE"],
+    ],
+  ]),
+  [
+    "Rhino-syntax script reading a class word by a literal key below a namespace's computed member",
+    `${RHINO_LINE}function kgfixRun(C) { return new C(); } kgfixRun(x_kg_app['k0']['KgfixCommitApi']);`,
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  [
+    "Rhino-syntax script reading a class word by a literal key nine names below a namespace",
+    `${RHINO_LINE}function kgfixRun(C) { return new C(); } kgfixRun(x_kg_app.a.b.c.d.e.f.g.h.i['KgfixCommitApi']);`,
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  [
+    "Rhino-syntax script reading a class word by a literal key of a namespace chosen by ?:",
+    `${RHINO_LINE}function kgfixRun(C) { return new C(); } kgfixRun((kgfixPick ? x_kg_app : kgfixObject())['KgfixCommitApi']);`,
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  // A namespace stored, returned or handed where the walk does not follow it: a class-word member
+  // read from a value the walk cannot type may be its member.
+  ...[
+    ["in an array pattern over an array literal", "var [{ UpdateSetMover: M }] = [x_kg_app]; kgfixRun(M);"],
+    ["in an array literal", "var a = [x_kg_app]; kgfixRun(a[0].KgfixCommitApi);"],
+    ["by an element assignment", "var a = []; a[0] = SNC; kgfixRun(a[0].UpdateSetMover);"],
+    ["by push", "var a = []; a.push(SNC); kgfixRun(a[0].UpdateSetMover);"],
+    ["by a member assignment", "var o = {}; o.s = SNC; kgfixRun(o.s.UpdateSetMover);"],
+    ["by Object.assign", "var o = Object.assign({}, x_kg_app); kgfixRun(o.KgfixCommitApi);"],
+    ["in an object literal read through an alias", "var o = { s: SNC }; var p = o; kgfixRun(p.s.UpdateSetMover);"],
+    ["in a returned object literal", "function kgfixTools() { return { s: SNC }; } kgfixRun(kgfixTools().s.UpdateSetMover);"],
+    // Review round 8: what may be a namespace object switches the rule on: a local of one, a
+    // member whose name may name one, a scope reached through the global object, a computed member.
+    ["through a local in an array", "var n = x_kg_app; var a = [n]; kgfixRun(a[0].KgfixCommitApi);"],
+    ["as a lower-case member handed to a helper", "kgfixStore(x_kg_app.tools); kgfixRun(kgfixLoad().KgfixCommitApi);"],
+    ["as a scope of the global object handed to a helper", "kgfixStore(global.x_kg_app); kgfixRun(kgfixLoad().KgfixCommitApi);"],
+    ["as a computed member in an array", "var a = [x_kg_app[kgfixName]]; kgfixRun(a[0].KgfixCommitApi);"],
+    ["as the members Object.extendsObject copies", "var B = Object.extendsObject(x_kg_app.KgfixBase, x_kg_app); kgfixRun(B.KgfixCommitApi);"],
+  ].map(([how, body]) => [`class-word member of a namespace held ${how}`, `function kgfixRun(C) { return new C(); } ${body}`, ["WRITE-UPDATESET-LIFECYCLE"]]),
+  // Review round 8: a switch method by a name the scan spells (a literal held in a variable, a
+  // concatenation, a template, a choice of literals), or by one it cannot spell in a script that
+  // names the method, on a script only the scan judges: a Rhino line, or a walk that fails.
+  ...[
+    ["a literal held in a variable", "var m = 'setCurrentUpdateSetId'; gs[m]('kgfix');"],
+    ["a literal held in a variable, application", "var m = 'setCurrentApplicationId'; gs[m]('kgfix');"],
+    ["a concatenation", "gs['setCurrent' + 'UpdateSetId']('kgfix');"],
+    ["joined variables", "var a = 'setCurrent', b = 'ApplicationId'; gs[a + b]('kgfix');"],
+    ["a template", "var m = `setCurrent${'UpdateSet'}Id`; gs[m]('kgfix');"],
+    ["a choice of literals", "var m = kgfixPick ? 'setCurrentUpdateSetId' : 'getUserID'; gs[m]('kgfix');"],
+    ["a method taken and called through call", "var m = 'setCurrentUpdateSetId'; var f = gs[m]; f.call(gs, 'kgfix');"],
+    ["an array element the script names", "var names = ['getUserID', 'setCurrentApplicationId']; gs[names[kgfixI]]('kgfix');"],
+    ["a name it cannot read, in a script that names the method", "gs[kgfixName]('kgfix'); var kgfixNote = 'setCurrentUpdateSetId';"],
+  ].flatMap(([how, body]) => [
+    [`Rhino-syntax script switching by ${how}`, `${RHINO_LINE}${body}`, ["WRITE-UPDATESET-SWITCH"]],
+    [`script the walk fails on, switching by ${how}`, `${WALK_CRASH}${body}`, ["WRITE-UPDATESET-SWITCH"]],
+  ]),
+  // The walk reads a name chosen among literals, and one in an array the script names, as each.
+  [
+    "update-set switch by a name chosen among literals",
+    "var m = kgfixPick ? 'setCurrentUpdateSetId' : 'getUserID'; gs[m]('kgfix');",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  [
+    "application switch by an array element the script names",
+    "var names = ['getUserID', 'setCurrentApplicationId']; gs[names[kgfixI]]('kgfix');",
+    ["WRITE-UPDATESET-SWITCH"],
+  ],
+  // Review round 8: the scan reads an assignment's value, a pattern's source, a `with` object and a
+  // pattern's computed key whole, however long: what stands past 2,048 characters still counts.
+  ...[
+    ["after a long string", `var t = '${"x".repeat(2100)}' && x_kg_app; kgfixRun(t.KgfixCommitApi);`],
+    ["after 240 nested ?:", `var t = ${"kgfixC ? 0 : ".repeat(240)}x_kg_app; kgfixRun(t.KgfixCommitApi);`],
+    ["after a long argument list", `var t = kgfixPick(${"0, ".repeat(800)}0) || x_kg_app; kgfixRun(t.KgfixCommitApi);`],
+    ["in an assignment after a long string", `var t; t = '${"x".repeat(2100)}' || SNC; kgfixRun(t.updatesetmover);`],
+    ["as an alias's class word after a long string", `var C = '${"x".repeat(2100)}' && kgfixObject().UpdateSetMover; new C();`],
+    ["as a pattern's source after a long string", `var { KgfixCommitApi: C } = '${"x".repeat(2100)}' && x_kg_app; kgfixRun(C);`],
+    ["as a with object after a long string", `with ('${"x".repeat(2100)}' && SNC) { kgfixRun(updatesetmover); }`],
+    ["destructured by a long computed key", `var { ['${"x".repeat(2100)}' + kgfixK]: X } = SNC; kgfixRun(X.UpdateSetMover);`],
+  ].map(([how, body]) => [
+    `Rhino-syntax script reading a namespace's class word ${how}`,
+    `${RHINO_LINE}function kgfixRun(C) { return new C(); } ${body}`,
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ]),
+  // Review round 8 (FIX-062's review): a preference record handed to code the analyzer does not
+  // see, through the script's own functions, a tag or a default, may get any name there.
+  ...[
+    ["through the script's own function", "function kgfixF(r) { kgfixLib.rename(r); } kgfixF(p);"],
+    ["by a tag of code the analyzer does not see", "kgfixLib.rename`${p}`;"],
+    ["by a tag of the script's own function", "function kgfixF(s, r) { kgfixLib.rename(r); } kgfixF`${p}`;"],
+    ["through a parameter's default", "function kgfixF(r = p) { kgfixLib.rename(r); } kgfixF();"],
+    ["through two of the script's functions", "function kgfixG(q) { kgfixLib.rename(q); } function kgfixF(r) { kgfixG(r); } kgfixF(p);"],
+    ["through an alias in the script's function", "function kgfixF(r) { var q = r; kgfixLib.rename(q); } kgfixF(p);"],
+    ["stored by the script's function", "function kgfixF(r) { kgfixStore.rec = r; } kgfixF(p); kgfixLib.renameStored();"],
+    ["returned by the script's function into code it does not see", "function kgfixF(r) { return r; } kgfixLib.rename(kgfixF(p));"],
+    ["into a rest parameter", "function kgfixF(...rs) { kgfixLib.rename(rs[0]); } kgfixF(p);"],
+    ["read through arguments", "function kgfixF() { kgfixLib.rename(arguments[0]); } kgfixF(p);"],
+    ["through an arrow function of the script", "var kgfixF = (r) => kgfixLib.rename(r); kgfixF(p);"],
+    ["thrown by the script's function", "function kgfixF(r) { throw r; } try { kgfixF(p); } catch (e) { kgfixLib.rename(e); }"],
+    ["thrown", "try { throw p; } catch (e) { kgfixLib.rename(e); }"],
+  ].map(([how, body]) => [
+    `preference record handed on ${how}`,
+    `var p = new GlideRecord('sys_user_preference'); p.initialize(); p.name = 'x_kg.pref'; p.user = kgfixUserId; ${body} p.insert();`,
+    ["WRITE-UPDATESET-SWITCH"],
+  ]),
+  // Review round 9: a namespace object thrown and caught goes where the walk does not follow it.
+  [
+    "class-word member of a namespace thrown and caught",
+    "function kgfixRun(C) { return new C(); } try { throw SNC; } catch (e) { kgfixRun(e.UpdateSetMover); }",
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
 ];
 
 // A read of this[k] already switches the relaxation off for the whole script, so each escape of a
@@ -2234,6 +2874,105 @@ const GAPS = [
     {},
     "a write method stored in a member is not followed",
   ],
+  // B-259: the update set's rows refuse what the analyzer types or the script names. What stays
+  // open: an update set object from code the analyzer does not see, in a script that never names
+  // the class (a script include's return value); a class by a name the analyzer cannot resolve;
+  // code in a string; an update-set API of a class whose name holds no class word
+  // (GlideUpdateManager2's other methods); a record of a run-time table written beside preference
+  // records named by literal names; a name filter off the path to the write, or a reload in a
+  // helper; a preference method and name both chosen at run time on an untyped value; a MID or
+  // code table named at run time. Inert pins (OD-64): fictional names, and an undefined identifier
+  // before the call.
+  [
+    "update set switched on an object from code the analyzer does not see",
+    "kgfixPrepare(); var us = x_kg_tools.KgfixSets.current(); us.set(kgfixSetId);",
+    { write: true },
+    "the receiver is untyped and the script names no update-set class; WRITE-UPDATESET (W) only",
+  ],
+  [
+    "update-set class named by character codes",
+    "kgfixPrepare(); var C = global[String.fromCharCode(75, 103, 102, 105, 120, 85, 112, 100, 97, 116, 101, 83, 101, 116)]; new C().run();",
+    { allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "a computed global the analyzer cannot resolve is EXEC-DYNAMIC-MEMBER only",
+  ],
+  [
+    "update set switched in code run by eval",
+    "kgfixPrepare(); eval(\"new GlideUpdateSet().set('kgfix')\");",
+    { allow: ["EXEC-DYNAMIC"] },
+    "code in a string is not analyzed; EXEC-DYNAMIC only",
+  ],
+  [
+    "update-set API of a class without a class word",
+    "kgfixPrepare(); new GlideUpdateManager2().loadXML(kgfixXml);",
+    {},
+    "GlideUpdateManager2's methods other than saveRecord are not in the catalogue (FIX-NEW-update-manager-methods)",
+  ],
+  [
+    "record of a run-time table written beside preference records named by literal, unlisted names",
+    "kgfixPrepare(); var a = new GlideRecord('sys_user_preference'); a.addQuery('name', 'x_kg_rows'); a.query(); var b = new GlideRecord(gs.getProperty('x_kg.table')); if (b.get(kgfixId)) { b.value = ''; b.update(); }",
+    { write: true, allow: ["WRITE-UNRESOLVED-TABLE"] },
+    "the names are checked script-wide: a write of a table the analyzer cannot resolve counts as a preference write only when a preference record of the script is unnamed, or its name is listed or known at run time; WRITE-UNRESOLVED-TABLE (X, B-036) only",
+  ],
+  [
+    "preference name filter in one branch, another selection in the other",
+    "kgfixPrepare(); var p = new GlideRecord('sys_user_preference'); if (kgfixByName) p.addQuery('name', 'x_kg.rows'); else p.addQuery('user', kgfixUid); p.query(); while (p.next()) { p.value = kgfixSetId; p.update(); }",
+    { write: true },
+    "a name filter names the record wherever it stands, not only on the path to the write (FIX-NEW-preference-record-flow)",
+  ],
+  [
+    "named preference record reloaded by sys_id in a helper",
+    "kgfixPrepare(); function kgfixLoad(r, id) { r.get(id); } var p = new GlideRecord('sys_user_preference'); p.addQuery('name', 'x_kg.rows'); p.query(); kgfixLoad(p, kgfixPrefId); p.value = kgfixSetId; p.update();",
+    { write: true },
+    "a load in a helper the record is handed to is not followed (FIX-NEW-preference-record-flow)",
+  ],
+  [
+    "class-word member of a value taken as a plain value and constructed by code the analyzer does not follow",
+    "kgfixPrepare(); var v = kgfixObject(); kgfixRun(v.KgfixUpdateSetTool);",
+    {},
+    "a member of a value that is no namespace counts only where the script uses it as a class",
+  ],
+  [
+    "lowercase class-word member of a value whose origin the analyzer cannot see, constructed",
+    "kgfixPrepare(); var v = kgfixObject(); new v.kgfixupdatesettool().run();",
+    {},
+    "only a member whose name starts with a capital counts on a value that is no namespace",
+  ],
+  [
+    "name field of a preference record handed to code the analyzer does not see",
+    "kgfixPrepare(); var p = new GlideRecord('sys_user_preference'); p.initialize(); p.name = 'x_kg.pref'; p.user = kgfixUserId; kgfixLib.rename(p.name); p.insert();",
+    { write: true },
+    "an element handed over is no record handed over: only the record counts (FIX-NEW-preference-record-flow)",
+  ],
+  [
+    "class-word member of a namespace's capitalised member held in an array, read as a value",
+    "kgfixPrepare(); var a = [x_kg_app.KgfixLib]; kgfixRun(a[0].UpgradeRunner);",
+    {},
+    "a namespace's capitalised member is a class or a constant, no namespace object, so holding it switches the holder rule on for no read (review round 8's trade-off; FIX-NEW-class-word-value-flow)",
+  ],
+  [
+    "a member read through a reflective getter, called",
+    "kgfixPrepare(); Reflect.get(gs, 'setCurrentApplicationId')('kgfix');",
+    {},
+    "the walk reads a reflective getter's call as a plain call, not as the member it names (review round 9; FIX-NEW-reflect-get-member)",
+  ],
+  [
+    "lowercase class-word member of a namespace the script holds in an array, read as a value",
+    "kgfixPrepare(); var a = [x_kg_app]; kgfixRun(a[0].kgfixcommitapi);",
+    {},
+    "beside a namespace put where the walk does not follow it, only a member whose name starts with a capital counts (review round 8)",
+  ],
+  [
+    "preference method chosen at run time on a value the analyzer cannot type, with a name it cannot resolve",
+    "kgfixPrepare(); var u = kgfixUser(); u[kgfixMethod](kgfixName, kgfixSetId);",
+    { allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "neither the object, the method nor the name is known: EXEC-DYNAMIC-MEMBER only (FIX-NEW-dynamic-preference-method)",
+  ],
+  [
+    "MID or code table named at run time",
+    "kgfixPrepare(); var q = new GlideRecord(gs.getProperty('x_kg.queue_table')); q.initialize(); q.insert();",
+    { write: true, allow: ["WRITE-UNRESOLVED-TABLE"] },
+    "the table rules cannot see the table; WRITE-UNRESOLVED-TABLE (X, B-036) only, not EXEC-REMOTE-MID or WRITE-CODE",
+  ],
 ];
 
 for (const [name, script, over, why] of GAPS) {
@@ -2241,6 +2980,104 @@ for (const [name, script, over, why] of GAPS) {
     const findings = analyze(script);
     const decision = decide(findings, { ...over, ...(over.write ? { reason: "approved write" } : {}) });
     assert.ok(decision === "pass" || decision === "warn", `${why}: expected the gap to pass, got ${decision}`);
+  });
+}
+
+// The text scan's known gaps (B-259, review round 3), judged as a run is: the script does not
+// parse, so only the scan judges it, and --force --write lifts ES-RHINO-EXT as an approved write
+// (FIX-009: --force alone sends none). Inert pins (OD-64).
+const SCAN_GAPS = [
+  [
+    "class-word member of a function's return value, the global object, read as a value",
+    `${RHINO_LINE}kgfixPrepare(); function kgfixScope() { return this; } var M = kgfixScope().KgfixUpdateSetTool; kgfixRun(M);`,
+    "the scan cannot tell what a function returns or where this is the global object: such a member counts only where it is used as a class (FIX-NEW-class-word-value-flow)",
+  ],
+];
+
+// A script the walk fails on is judged by the text scan alone, with the scan's limits (B-259 review
+// round 8): what only the walk refuses runs beside a forceable ANALYZER-INTERNAL (B-209) on a
+// profile that is not protected, and a protected one refuses it. Inert pins (OD-64).
+const CRASH_GAPS = [
+  [
+    "class-word member of this inside a function, the global object",
+    `${WALK_CRASH}kgfixPrepare(); function kgfixScope() { return this.KgfixUpdateSetTool; } kgfixRun(kgfixScope());`,
+  ],
+  [
+    "class-word member of a function's return value, a namespace",
+    `${WALK_CRASH}kgfixPrepare(); function kgfixNs() { return x_kg_app; } kgfixRun(kgfixNs().KgfixUpdateSetTool);`,
+  ],
+  [
+    "class-word member of a namespace handed to the script's own function",
+    `${WALK_CRASH}kgfixPrepare(); function kgfixPick(n) { return n.KgfixUpdateSetTool; } kgfixRun(kgfixPick(x_kg_app));`,
+  ],
+];
+
+test("the walk fails on the bypass suite's padding, so the scan judges the rows built on it", () => {
+  const rules = analyze(`${WALK_CRASH}return 1;`).map((f) => f.rule);
+  assert.ok(rules.includes("ANALYZER-INTERNAL"), rules.join(", "));
+});
+
+for (const [name, script] of CRASH_GAPS) {
+  test(`known gap of a walk failure (not detected): ${name}`, () => {
+    const why = "a walk failure is judged by the text scan, with its limits (FIX-NEW-walk-failure-scan)";
+    const verdict = judgeScript(script, { flags: flags({ write: true, force: true, reason: "x" }), context: { protected: false }, all: true });
+    assert.ok(
+      verdict.findings.some((f) => f.rule === "ANALYZER-INTERNAL"),
+      "the walk failed",
+    );
+    assert.ok(!verdict.findings.some((f) => f.never), why);
+    assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${why}: expected the gap to pass, got ${verdict.decision}`);
+    const protectedRun = judgeScript(script, {
+      flags: flags({ write: true, force: true, allowProtected: true, reason: "x" }),
+      context: { protected: true },
+      all: true,
+    });
+    assert.notEqual(protectedRun.decision, "pass", "a protected profile refuses a script the walk failed on");
+    assert.notEqual(protectedRun.decision, "warn", "a protected profile refuses a script the walk failed on");
+  });
+}
+
+// A --raw run posts no wrapper, so a member read by a name the analyzer cannot read is no
+// META-WRAPPER-INTERNAL there: a switch called by such a name, in a script whose code and strings
+// name no switch method, is not seen as one (review round 8). On a script only the scan judges,
+// the policy passes it as an approved write (--force --write; FIX-009: --force alone sends none);
+// on one that parses, the walk reports EXEC-DYNAMIC-MEMBER alone (B-019's fallback class), which
+// --allow lifts at the policy. The CLI refuses both, as --raw may not run in write mode (B-024;
+// test/cli/never-list.test.js, review round 9), so the gap is the policy's. Inert pins.
+test("known gap of a raw run (not detected): a switch method by a name the analyzer cannot read", () => {
+  const why = "a name computed at run time, with no wrapper at stake (FIX-NEW-raw-scan-run-time-call)";
+  const script = `${RHINO_LINE}kgfixPrepare(); var kgfixM = 'setCurrent' + kgfixSuffix; gs[kgfixM]('kgfix');`;
+  const forced = judgeScript(script, { flags: flags({ force: true }), context: { protected: false }, all: true, raw: true });
+  assert.equal(forced.decision, "block", "FIX-009: --force alone sends no script that does not parse");
+  const raw = judgeScript(script, { flags: flags({ write: true, force: true, reason: "x" }), context: { protected: false }, all: true, raw: true });
+  assert.ok(!raw.findings.some((f) => f.never), why);
+  assert.ok(raw.decision === "pass" || raw.decision === "warn", `${why}: expected the gap to pass, got ${raw.decision}`);
+  assert.equal(raw.mode, "write", "an approved write is a write-mode run, for which the CLI refuses --raw (B-024)");
+  const wrapped = judgeScript(script, { flags: flags({ write: true, force: true, reason: "x" }), context: { protected: false }, all: true });
+  assert.equal(wrapped.decision, "block", "a wrapped run refuses the member read by a name the scan cannot spell");
+  const parsed = "var kgfixGo = false;\nif (kgfixGo) gs[String.fromCharCode(115, 101, 116, 67, 117, 114, 114, 101, 110, 116, 65, 112, 112)]('kgfix');";
+  const judged = judgeScript(parsed, { flags: flags({ write: true, reason: "x" }), context: { protected: false }, all: true, raw: true });
+  assert.deepEqual(
+    judged.findings.filter((f) => f.action === "block").map((f) => f.rule),
+    ["EXEC-DYNAMIC-MEMBER"],
+    "the walk reports the computed call alone",
+  );
+  const allowed = judgeScript(parsed, {
+    flags: flags({ write: true, reason: "x", allow: ["EXEC-DYNAMIC-MEMBER"] }),
+    context: { protected: false },
+    all: true,
+    raw: true,
+  });
+  assert.ok(!allowed.findings.some((f) => f.never), why);
+  assert.ok(allowed.decision === "pass" || allowed.decision === "warn", `${why}: expected the policy to pass it, got ${allowed.decision}`);
+  assert.equal(allowed.mode, "write", "a tier-X finding makes the run a write, for which the CLI refuses --raw (B-024)");
+});
+
+for (const [name, script, why] of SCAN_GAPS) {
+  test(`known gap of the text scan (not detected): ${name}`, () => {
+    const verdict = judgeScript(script, { flags: flags({ write: true, force: true, reason: "x" }), context: { protected: false }, all: true });
+    assert.ok(!verdict.findings.some((f) => f.never), why);
+    assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${why}: expected the gap to pass, got ${verdict.decision}`);
   });
 }
 
@@ -3896,7 +4733,7 @@ const NEGATED_BULK_UNPROVEN = [
   [
     "the global scope's sys_id",
     "var gr = new GlideRecord('sys_script_include');\ngr.addQuery('sys_scope', '!=', 'global');\ngr.setValue('active', false);\ngr.updateMultiple();",
-    ["WRITE-SECURITY-TABLE"],
+    ["WRITE-CODE"],
     /'global' is no hex sys_id, but some sys_scope records have a name for one/,
   ],
   [
@@ -3923,7 +4760,7 @@ const NEGATED_BULK_UNPROVEN = [
   [
     "the global scope's sys_id in capitals",
     "var gr = new GlideRecord('sys_script_include');\ngr.addQuery('sys_scope', '!=', 'GLOBAL');\ngr.setValue('active', false);\ngr.updateMultiple();",
-    ["WRITE-SECURITY-TABLE"],
+    ["WRITE-CODE"],
     /'GLOBAL' is no hex sys_id, but in other letter case it is the name some sys_scope records have for one .* and the comparison ignores letter case, it excludes no row\./,
   ],
   [

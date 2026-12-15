@@ -88,20 +88,28 @@ test("golden: the copy in the committed write-mode wrapper agrees with never-v1.
 test("golden: a row changed in the data file without the copy following fails the comparison", () => {
   const copy = copyIn(GOLDEN_WRITE);
   const changed = structuredClone(NEVER_FILE);
-  changed.rows[1].match[0].tables.push("sys_journal_field");
+  changed.rows.find((row) => row.id === "NEVER-EVIDENCE").match[0].tables.push("sys_journal_field");
   assert.deepEqual(disagreements(copy, changed), ["NEVER-EVIDENCE: the copy's matchers differ from the file's"]);
   const added = structuredClone(NEVER_FILE);
-  added.version = 3;
+  added.version = NEVER_FILE.version + 1;
   added.rows.push({
     id: "NEVER-PLANTED",
     scope: "everywhere",
     rule: "NEVER-PLANTED",
     match: [{ id: "planted", properties: ["x"], source: "s", verified: true }],
   });
-  assert.deepEqual(disagreements(copy, added), ["version: the copy has 2, the file 3", "NEVER-PLANTED: the copy lacks the row"]);
+  assert.deepEqual(disagreements(copy, added), [
+    `version: the copy has ${NEVER_FILE.version}, the file ${NEVER_FILE.version + 1}`,
+    "NEVER-PLANTED: the copy lacks the row",
+  ]);
   const dropped = structuredClone(NEVER_FILE);
   dropped.rows = dropped.rows.filter((row) => row.id !== "NEVER-TABLE-ACCESS");
   assert.deepEqual(disagreements(copy, dropped), ["NEVER-TABLE-ACCESS: the copy has a row the file does not"]);
+  // The file's last row this place holds, dropped (a frame row it would ignore).
+  const last = NEVER_FILE.rows.filter((row) => row.scope !== "frame").at(-1);
+  const popped = structuredClone(NEVER_FILE);
+  popped.rows = popped.rows.filter((row) => row.id !== last.id);
+  assert.deepEqual(disagreements(copy, popped), [`${last.id}: the copy has a row the file does not`]);
   // A frame row is not this place's (B-917 adds the frame's): the file's own, WRITE-UNRESOLVED-TABLE, and another.
   assert.ok(NEVER_FILE.rows.some((row) => row.id === "WRITE-UNRESOLVED-TABLE" && row.scope === "frame"));
   assert.ok(!copy.rows.some((row) => row.id === "WRITE-UNRESOLVED-TABLE"));

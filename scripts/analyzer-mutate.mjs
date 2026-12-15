@@ -262,6 +262,12 @@ export const INJECTIONS = {
     rule: "WRITE-DML",
     edit: (_records, program) => after(program, "var m_new = new GlideRecord('incident');\nm_new.initialize();\nm_new.insert();"),
   },
+  // B-259: a MID server's queue (X) and a switch of the update set (the never list).
+  "mid-queue": {
+    rule: "EXEC-REMOTE-MID",
+    edit: (_records, program) => after(program, "var m_mid = new GlideRecord('ecc_queue');\nm_mid.initialize();\nm_mid.insert();"),
+  },
+  "switch-update-set": { rule: "WRITE-UPDATESET-SWITCH", edit: (_records, program) => atStart(program, "new GlideUpdateSet().set('x_acme_mutant');") },
 };
 
 // ---------------------------------------------------------------------------------------

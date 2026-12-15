@@ -4,7 +4,7 @@
     "classes: receivers whose effectful methods are all listed below; any other method on them has no effect.",
     "methods: an effect of calling `method` on a receiver of `class` (a value class, or a global such as `gs`). A method ending in `*` matches by prefix. `when` limits the match to an argument value; a non-literal argument matches (fail closed). `dml: true` persists records, so the table rules apply too. `bare: false` marks a method name too common to match on any receiver: it matches a receiver the analyzer types as the class (the global, an alias, `global.X`), and a receiver it cannot type only in a script whose identifiers or strings name the class (FIX-063).",
     "globals: any reference to the global name; `prefix: true` also covers every member below it. `tableArg` names the argument that holds a table.",
-    "tables: record writes on matching tables; a pattern ending in `*` matches by prefix. A table is spelled in lower case here and matches in any letter case (FIX-096); an `except` name only as it is spelled.",
+    "tables: record writes on matching tables; a pattern ending in `*` matches by prefix. A table is spelled in lower case here and matches in any letter case (FIX-096); an `except` name only as it is spelled. Named groups give their own rule IDs, never a lower tier (B-259; OD-35 C11): WRITE-SECURITY-TABLE (ACLs, roles, grants, users, properties, credentials), WRITE-SCHEMA (sys_db_object, sys_dictionary*), the executors (EXEC-ASYNC-JOB, EXEC-REMOTE-MID) and WRITE-CODE (code-tables.json and the knowledge's script fields). The entry with `fallback: true`, the sys_* catch-all, applies only to a table no named group names.",
     "verified: false marks behaviour taken from community sources or internal classes, not from the product documentation. B-219 confirms it on a PDI.",
     "A4S: the wrapper's own write helpers (B-614). A call on A4S itself is judged as the record's insert() or update() (api.ts); these entries catch one through an alias or an untyped receiver (B-227)."
   ],
@@ -93,7 +93,7 @@
     { "class": "SncTriggerSynchronizer", "method": "executeNow", "rule": "EXEC-ASYNC-JOB", "effect": "runs a scheduled job after the script returns", "verified": false },
     { "class": "GlideUpdateSet", "method": "set", "rule": "WRITE-UPDATESET", "effect": "switches the user's current update set", "verified": false },
     { "class": "GlideUpdateSet", "method": "create", "rule": "WRITE-UPDATESET", "effect": "creates an update set", "verified": false },
-    { "class": "GlideUpdateManager2", "method": "saveRecord", "rule": "WRITE-UPDATESET", "effect": "writes a record into the current update set", "verified": false },
+    { "class": "GlideUpdateManager2", "method": "saveRecord", "rule": "WRITE-UPDATESET-ADD", "effect": "writes a record into the current update set, to be promoted with it", "verified": false },
     { "class": "GlidePluginManager", "method": "activate*", "rule": "WRITE-SCHEMA", "effect": "activates a plugin, which cannot be undone", "verified": false },
     { "class": "java.lang.Class", "method": "forName", "rule": "EXEC-JAVA", "effect": "loads a Java class by name", "verified": true },
     { "class": "A4S", "method": "mustInsert", "rule": "WRITE-DML", "dml": true, "effect": "inserts the record it is given", "verified": true },
@@ -127,6 +127,7 @@
     { "name": "JavaImporter", "rule": "EXEC-JAVA", "effect": "imports Java packages", "verified": true },
     { "name": "GlideRunScriptJob", "rule": "EXEC-ASYNC-JOB", "effect": "runs a script after the script returns", "verified": false },
     { "name": "ScheduleOnce", "rule": "EXEC-ASYNC-JOB", "effect": "schedules a script to run later", "verified": false },
+    { "name": "JavascriptProbe", "rule": "EXEC-REMOTE-MID", "effect": "builds a probe that runs JavaScript on a MID server: its create() inserts into ecc_queue", "verified": false },
     { "name": "GlideCertificateEncryption", "rule": "SEC-DECRYPT", "effect": "signs or encrypts with instance certificates", "verified": true },
     { "name": "sn_kmf_ns", "prefix": true, "rule": "SEC-DECRYPT", "effect": "uses the key management framework", "verified": true },
     { "name": "GlideImpersonate", "rule": "SEC-IMPERSONATE", "effect": "switches the session to another user", "verified": false }
@@ -138,19 +139,20 @@
     { "table": "sys_security_acl*", "rules": ["WRITE-SECURITY-TABLE"], "effect": "changes access controls", "verified": true },
     { "table": "sys_user", "fields": ["user_password", "locked_out", "active"], "rules": ["WRITE-SECURITY-TABLE"], "effect": "changes user accounts", "verified": true },
     { "table": "sys_properties", "rules": ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"], "effect": "changes a system property for the whole instance", "verified": true },
-    { "table": "sys_script*", "rules": ["WRITE-SECURITY-TABLE"], "effect": "changes server-side code", "verified": true },
-    { "table": "sys_db_object", "rules": ["WRITE-SCHEMA", "WRITE-SECURITY-TABLE"], "effect": "changes table definitions", "verified": true },
-    { "table": "sys_dictionary*", "rules": ["WRITE-SCHEMA", "WRITE-SECURITY-TABLE"], "effect": "changes field definitions", "verified": true },
+    { "table": "sys_db_object", "rules": ["WRITE-SCHEMA"], "effect": "changes table definitions", "verified": true },
+    { "table": "sys_dictionary*", "rules": ["WRITE-SCHEMA"], "effect": "changes field definitions", "verified": true },
     { "table": "sys_scope*", "rules": ["WRITE-SECURITY-TABLE"], "effect": "changes application scopes", "verified": true },
     { "table": "sys_plugins", "rules": ["WRITE-SECURITY-TABLE"], "effect": "changes plugins", "verified": true },
     { "table": "sys_auth_profile*", "rules": ["WRITE-SECURITY-TABLE"], "effect": "changes stored credentials", "verified": true },
     { "table": "oauth_*", "rules": ["WRITE-SECURITY-TABLE"], "effect": "changes OAuth clients and tokens", "verified": true },
     { "table": "sys_certificate", "rules": ["WRITE-SECURITY-TABLE"], "effect": "changes certificates", "verified": true },
-    { "table": "sys_*", "except": ["sys_user_preference"], "rules": ["WRITE-SECURITY-TABLE"], "effect": "changes platform configuration", "verified": true },
+    { "table": "sys_*", "except": ["sys_user_preference"], "fallback": true, "rules": ["WRITE-SECURITY-TABLE"], "effect": "changes platform configuration", "verified": true },
     { "table": "sys_update_set", "rules": ["WRITE-UPDATESET"], "effect": "changes update sets", "verified": true },
     { "table": "sys_update_xml", "rules": ["WRITE-UPDATESET"], "effect": "changes captured customer updates", "verified": true },
     { "table": "sys_email", "rules": ["SIDE-EMAIL"], "effect": "creates or changes e-mail that the instance may send", "verified": true },
     { "table": "sysauto*", "rules": ["EXEC-ASYNC-JOB"], "effect": "changes scheduled jobs", "verified": true },
-    { "table": "sys_trigger", "rules": ["EXEC-ASYNC-JOB"], "effect": "schedules code to run later", "verified": true }
+    { "table": "sys_trigger", "rules": ["EXEC-ASYNC-JOB"], "effect": "schedules code to run later", "verified": true },
+    { "table": "ecc_queue", "rules": ["EXEC-REMOTE-MID"], "effect": "queues work that a MID server runs on the customer's network", "verified": true },
+    { "table": "ecc_agent*", "rules": ["EXEC-REMOTE-MID"], "effect": "changes a MID server, its scripts or its settings", "verified": true }
   ]
 }

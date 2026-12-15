@@ -115,7 +115,8 @@ GRC's labels, exact text:
 ## 13. The never list
 
 File: `src/never/never-v1.json` (B-019), rows WRITE-POLICY-PROPERTY, NEVER-EVIDENCE, NEVER-CONTROL,
-NEVER-PLATFORM-APP and NEVER-TABLE-ACCESS; in a frame only, WRITE-UNRESOLVED-TABLE (B-036).
+NEVER-PLATFORM-APP, NEVER-TABLE-ACCESS, WRITE-UPDATESET-SWITCH and WRITE-UPDATESET-LIFECYCLE; in a frame
+only, WRITE-UNRESOLVED-TABLE (B-036).
 
 - Narrow, versioned, in code, "no flag unlocks this"; the policy only adds; one file in four places (the analyzer, the change-set and frame validators, `before()`), every profile, a test per row and place (OD-42 D6; OD-53 I4-U3).
 - Rows: OD-42 D6's five as amended (protected and production; the set's lifecycle; the evidence; the controls, MFA and IP restrictions included; grants and secrets), plus platform application tables, `sys_db_object` access, `TableUtils.drop*`, tables named at run time (OD-42 D6; OD-53 I4-U3, I4-U4, I4-Q13; OD-54 I4-Q14).

@@ -136,6 +136,8 @@ test("write detection tokenizes: write calls count, comments, strings and reads 
   assert.deepEqual(writeTokens("gr['deleteMultiple']();"), ["deleteMultiple"]);
   assert.deepEqual(writeTokens("gs.setProperty('glide.x', 'y');"), ["setProperty"]);
   assert.deepEqual(writeTokens("var u = new GlideUpdateSet(); u.set(id);"), ["GlideUpdateSet"]);
+  // saveRecord is WRITE-UPDATESET-ADD since B-259: still a write.
+  assert.deepEqual(writeTokens("new GlideUpdateManager2().saveRecord(gr);"), ["saveRecord"]);
   assert.deepEqual(writeTokens(READ), []);
   assert.deepEqual(writeTokens("// gr.update();\nvar s = 'gr.deleteMultiple()'; gr.getValue('update');"), []);
   // A script that does not tokenize falls back to text matching, still fail-closed.

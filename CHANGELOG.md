@@ -98,6 +98,13 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Added
 
+- The history's line for a script the CLI generates itself (B-038, OD-56): `command: "story"`
+  with `generated: {name, version}`, `story: {id, step}` and HMACs of the text and of its
+  canonical input, never the text or a value of the input, and a `finished` line with the
+  outcome's codes, never a message; `history show` and `list` print `generated`, `story` and
+  `note: "text not kept: generated from the story's change set"`. The text can be generated again
+  from the input (`regenerate`) where the story keeps it (not on `confidential`). No command writes
+  such a line yet: the story's POSTs (B-911, B-916, B-918, B-921) will.
 - The MIT licence (replaced by GPL-3.0-or-later, see Changed): a `LICENSE` file, the `license` field, and the contribution terms (a DCO
   sign-off by a person for outside contributions) (B-501).
 - Exit-code contract keyed to the agent's next action (0, 1, 2, 3, 4, 64, 70) and a JSON error

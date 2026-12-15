@@ -45,11 +45,22 @@ const NAMES: ReadonlyMap<number, string> = new Map([
   [0x2062, "INVISIBLE TIMES"],
   [0x2063, "INVISIBLE SEPARATOR"],
   [0x2064, "INVISIBLE PLUS"],
+  [0x17b4, "KHMER VOWEL INHERENT AQ"],
+  [0x17b5, "KHMER VOWEL INHERENT AA"],
   [0x2066, "LEFT-TO-RIGHT ISOLATE"],
   [0x2067, "RIGHT-TO-LEFT ISOLATE"],
   [0x2068, "FIRST STRONG ISOLATE"],
   [0x2069, "POP DIRECTIONAL ISOLATE"],
+  [0x206a, "INHIBIT SYMMETRIC SWAPPING"],
+  [0x206b, "ACTIVATE SYMMETRIC SWAPPING"],
+  [0x206c, "INHIBIT ARABIC FORM SHAPING"],
+  [0x206d, "ACTIVATE ARABIC FORM SHAPING"],
+  [0x206e, "NATIONAL DIGIT SHAPES"],
+  [0x206f, "NOMINAL DIGIT SHAPES"],
   [0x3164, "HANGUL FILLER"],
+  [0xfff9, "INTERLINEAR ANNOTATION ANCHOR"],
+  [0xfffa, "INTERLINEAR ANNOTATION SEPARATOR"],
+  [0xfffb, "INTERLINEAR ANNOTATION TERMINATOR"],
   [0xfeff, "ZERO WIDTH NO-BREAK SPACE"],
   [0xffa0, "HALFWIDTH HANGUL FILLER"],
 ]);
@@ -61,7 +72,8 @@ const MAX_NAMED = 10;
 function rangeName(codePoint: number): string | undefined {
   if (codePoint >= 0xfe00 && codePoint <= 0xfe0f) return `VARIATION SELECTOR-${codePoint - 0xfe00 + 1}`;
   if (codePoint >= 0xe0100 && codePoint <= 0xe01ef) return `VARIATION SELECTOR-${codePoint - 0xe0100 + 17}`;
-  return codePoint >= 0xe0000 && codePoint <= 0xe007f ? "TAG" : undefined;
+  if (codePoint >= 0xe0000 && codePoint <= 0xe007f) return "TAG";
+  return "FORMAT OR DEFAULT-IGNORABLE CHARACTER";
 }
 
 /** `U+202E RIGHT-TO-LEFT OVERRIDE`; a Unicode tag (U+E0000–U+E007F) is a `TAG`, U+FE0F `VARIATION SELECTOR-16`. */

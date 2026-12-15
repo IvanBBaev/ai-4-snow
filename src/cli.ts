@@ -152,7 +152,7 @@ import { OBJECT_PAGE_ID_FORMS, parseObjectPageId } from "./knowledge/pages/objec
 import { missingPoliciesHint } from "./knowledge/pages/policies.js";
 import { parsePartName, TABLE_PARTS } from "./knowledge/pages/table.js";
 import { DIAGRAM_COMMANDS, DIAGRAM_FLAGS, DIAGRAM_USAGE, diagramFlags, diagramPage, diagramView, isDiagramPageId } from "./knowledge/pages/diagram-views.js";
-import { failureDetail, postedScript, type FailureDetail, type ProbeResult } from "./runner.js";
+import { failureDetail, HOOK_FAILURES, postedScript, type FailureDetail, type ProbeResult, type Ran } from "./runner.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import { insecureTlsProblem, protectedTransportProblem, proxyProblem } from "./http.js";
 import { judgeScript, readOnlyNext, type Verdict } from "./analyzer/verdict.js";
@@ -170,7 +170,7 @@ import { writeFailureNext, writeUnknownNext, type RollbackHandles } from "./roll
 import { attributionTrailer, DEFAULT_MAX_RESULT_KB, newNonce, nonceTag, sanitiseReason, type Attribution } from "./protocol.js";
 import { ES_PROBE_SCRIPT, isGlobalScope, resolveTarget, type ScopeLookup, type Target } from "./analyzer/target.js";
 import { suggest } from "./analyzer/suggest.js";
-import { globalCapability, judgeProbe, recordCapabilities } from "./knowledge/capabilities.js";
+import { globalCapability, judgeProbe, recordCapabilities, voidCapability } from "./knowledge/capabilities.js";
 import { escapeHiddenInJson, looksLikeInstructions, markAnalysis, markdownBlock, markUntrusted, tripped } from "./untrusted.js";
 import type { LiveIdentity, Precondition, SchemaMiss } from "./protocol.js";
 import type { Frame } from "./story/frame.js";
@@ -552,14 +552,24 @@ function printHistory<T extends HistoryShowOutput | HistoryListOutput>(ctx: Cont
 }
 
 /** Exit code of a run/probe/discover result, plus its stderr line when it failed. */
-function outcome(ctx: Context, result: { ok: boolean; failure?: string; message?: string; ran?: string; precondition?: Precondition }): number {
+function outcome(ctx: Context, result: RunLike & { message?: string }): number {
+  if (!result.ok) write(ctx.io.stderr, `ai-4-snow: ${result.failure ?? "failed"}: ${result.message ?? ""}\n`);
+  return runExit(result);
+}
+
+type RunLike = { ok: boolean; failure?: string; ran?: string; precondition?: Precondition };
+
+/** The exit code of a run/probe/discover result. */
+export function runExit(result: RunLike): number {
   if (result.ok) return EXIT.ok;
-  write(ctx.io.stderr, `ai-4-snow: ${result.failure ?? "failed"}: ${result.message ?? ""}\n`);
   if (result.failure === "script") return EXIT.script;
+  if (result.ran === "unknown") return EXIT.unknown;
   if (result.failure === "precondition" && result.precondition) return preconditionExit(result.precondition.kind);
   // B-023: a write of the same script whose outcome is unknown refused the run, nothing sent: the user decides (B-279's row).
   if (result.failure === "unresolved" && result.ran === "no") return EXIT.notSent;
-  return result.ran === "unknown" ? EXIT.unknown : EXIT.notRun;
+  // FIX-080: a POST hook refused with its own failure (B-279's rows): a decision, not a failed connection.
+  if (result.ran === "no" && (HOOK_FAILURES as readonly string[]).includes(result.failure ?? "")) return EXIT.notSent;
+  return EXIT.notRun;
 }
 
 /**
@@ -729,7 +739,7 @@ interface KnowledgeBuild extends FailureDetail {
   failure?: string;
   message?: string;
   precondition?: Precondition;
-  ran?: "no";
+  ran?: Ran;
   cause?: NetworkCause;
   startedAt?: string;
   resumable?: true;
@@ -773,7 +783,8 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile, attributio
       failure: result.failure,
       message: result.message,
       ...failureDetail(result),
-      ...(result.precondition ? { precondition: result.precondition, ran: "no" as const } : {}),
+      ...(result.precondition ? { precondition: result.precondition } : {}),
+      ...(result.ran ? { ran: result.ran } : {}),
       ...(result.cause ? { cause: result.cause } : {}),
       ...(result.startedAt ? { startedAt: result.startedAt } : {}),
       ...(result.resumable ? { resumable: true } : {}),
@@ -991,6 +1002,12 @@ function markLive(
   const currentStale = !kb || checked?.id === current.id ? stale : staleness(ctx, name, current, meta, live);
   const key = readIdentity(name, ctx.home, current)?.key ?? name;
   recordLive(root, observed, currentStale ? staleMarkdown(name, key, meta.host, meta.buildId || current.id, currentStale) : undefined, meta.host);
+}
+
+/** FIX-005: voids the `probe --capabilities` record that the run's live marker contradicts, with or without knowledge. Local only. */
+function voidStaleCapability(ctx: Context, profile: InstanceProfile, result: { build?: string; live?: LiveIdentity }): void {
+  const host = new URL(profile.baseUrl).host;
+  voidCapability(knowledgeDir(profile.name, ctx.home), liveRecord(host, ctx.deps.now(), result.build, result.live));
 }
 
 /**
@@ -2027,7 +2044,7 @@ async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promis
         });
         probed.capabilities!.recorded = true;
       });
-    }
+    } else afterRun(ctx, probed, "capability record not voided", () => voidStaleCapability(ctx, profile, exec));
   }
   if (!ctx.values["no-history"]) {
     historyWrite(ctx, profile, () => ({
@@ -2550,7 +2567,7 @@ const COMMANDS: readonly Command[] = [
         kind: "finished",
         id,
         at: new Date(ctx.deps.now()).toISOString(),
-        outcome: { ok: result.ok, ...(result.failure ? { failure: result.failure } : {}), ran: result.ok ? "yes" : "no" },
+        outcome: { ok: result.ok, ...(result.failure ? { failure: result.failure } : {}), ran: result.ok ? "yes" : (result.ran ?? "no") },
         durationMs: Date.now() - started,
       }));
       const discovered: DiscoverOutput = { v: 1, command: "discover", instance: profile.name, ...result, ...shown, host: new URL(profile.baseUrl).host };
@@ -3216,6 +3233,7 @@ const COMMANDS: readonly Command[] = [
       // The script ran (or may have): from here on, local failures are warnings, never the exit code.
       if (historyWarnings.length) output.warnings = [...(output.warnings ?? []), ...historyWarnings];
       if (!knowledge) afterRun(ctx, output, "knowledge marker not written", () => markLive(ctx, profile, kb, result, output));
+      afterRun(ctx, output, "capability record not voided", () => voidStaleCapability(ctx, profile, result));
       // B-025: a result is fingerprinted only under a key whose stores are this instance's own; a run that
       // never reached the instance (ran no) has no result, and binds nothing.
       let ownStores = false;

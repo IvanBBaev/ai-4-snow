@@ -6,7 +6,7 @@ import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
 import { scannedNames } from "../../build/analyzer/scan-names.js";
 import { RULE_CATALOG, judgeScript, nextStep } from "../../build/analyzer/verdict.js";
 import { NEVER_RULES } from "../../build/never/index.js";
-import { budgetMs } from "../support/timing.mjs";
+import { assertLinear, budgetMs } from "../support/timing.mjs";
 
 // Every script below ends in an unclosed `if (`, so acorn rejects it.
 const BROKEN = "\nif (";
@@ -758,8 +758,7 @@ test("a parameter, a loop's or a catch's variable and a pattern's name hold a va
 });
 
 test("the scan is linear on adversarial input", () => {
-  const size = 200_000;
-  const inputs = [
+  const units = [
     "`${",
     "/*\n",
     "'",
@@ -775,14 +774,11 @@ test("the scan is linear on adversarial input", () => {
     "a = new B(",
     "new GlideRecord(t); t += 'x' + s; gr.update();\n",
   ];
-  const tables = Array.from({ length: size / 40 }, (_, i) => `g = new GlideRecord('t${i}'); g.update();`).join("\n");
-  for (const unit of [...inputs, tables]) {
-    const text = unit.length > 100 ? unit : unit.repeat(Math.ceil(size / unit.length));
-    const started = performance.now();
-    fallbackFindings(createSource(text));
-    const elapsed = performance.now() - started;
-    assert.ok(elapsed < budgetMs(3000), `${JSON.stringify(unit)}: ${Math.round(elapsed)} ms`);
-  }
+  const tables = (size) => Array.from({ length: size / 40 }, (_, i) => `g = new GlideRecord('t${i}'); g.update();`).join("\n");
+  const shapes = [...units.map((unit) => [JSON.stringify(unit), (size) => unit.repeat(Math.ceil(size / unit.length))]), ["a table per line", tables]];
+  // The small size is over the scan's fixed limits (MAX_ARGUMENTS_SCAN, 4,096, is the longest), so a
+  // character costs about the same in both, up to 5 times on a busy machine. Quadratic work costs up to 32.
+  for (const [what, text] of shapes) assertLinear((script) => fallbackFindings(createSource(script)), text, [6_400, 204_800], 8, what);
 });
 
 test("an analyzer crash fails closed with ANALYZER-INTERNAL, the fallback findings and the stack", () => {

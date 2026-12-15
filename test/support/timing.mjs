@@ -2,6 +2,8 @@
 // slows CPU-bound code about two-fold (more on a busy CI runner); under coverage a budget is
 // multiplied by COVERAGE_SLOWDOWN so that it still catches a regression, not the instrumentation.
 // `npm test` (no coverage) keeps the exact budgets.
+import assert from "node:assert/strict";
+
 export const UNDER_COVERAGE = process.env.NODE_V8_COVERAGE !== undefined;
 export const COVERAGE_SLOWDOWN = 3;
 
@@ -24,4 +26,53 @@ export function coldBudgetMs(ms) {
 export function uninstrumentedEnv(env = process.env) {
   const { NODE_V8_COVERAGE: _coverage, ...rest } = env;
   return rest;
+}
+
+/**
+ * Runs `run` and gives its result and what it cost, in ms: the process's CPU time where that is
+ * less than the wall clock, which also counts the wait for a busy processor. Windows counts CPU
+ * time in steps of 16 ms, too coarse here, so there it is the wall clock.
+ */
+export function costOf(run) {
+  const cpu = process.cpuUsage();
+  const started = performance.now();
+  const result = run();
+  const wall = performance.now() - started;
+  const { user, system } = process.cpuUsage(cpu);
+  return { ms: process.platform === "win32" ? wall : Math.min(wall, (user + system) / 1000), result };
+}
+
+/**
+ * Asserts that `large` costs at most `most` times as much as `small`: work on one runner, not
+ * milliseconds (FIX-135). `small` is the fastest of eight runs, so that a slow one does not hide
+ * a regression. A busy runner only adds time, so a ratio over the bound is measured again, five
+ * times in all: quadratic work is over it each time. One over twice the bound is no noise by the
+ * second time, so a slow regression fails before the time a test file may take is up. Returns the
+ * last result of `large`.
+ */
+export function assertCostRatio(small, large, most, what) {
+  let [base, cost] = [Infinity, Infinity];
+  for (let tries = 0; tries < 5; tries++) {
+    for (let i = 0; i < 8; i++) base = Math.min(base, costOf(small).ms);
+    const { ms, result } = costOf(large);
+    cost = Math.min(cost, ms);
+    if (cost <= most * base) return result;
+    if (tries > 0 && cost > 2 * most * base) break;
+  }
+  assert.fail(`${what}: ${cost.toFixed(1)} ms against ${base.toFixed(1)} ms, ${(cost / base).toFixed(1)} times as much, over ${most.toFixed(1)}`);
+}
+
+/**
+ * Asserts that `run` is linear in the size of its input: a unit of `input(large)` costs at most
+ * `most` times as much as one of `input(small)`. Quadratic work costs up to `large / small` times
+ * as much, so the sizes lie far apart, and every factor of the guarded cost must grow with the size.
+ */
+export function assertLinear(run, input, [small, large], most, what) {
+  const [few, many] = [input(small), input(large)];
+  return assertCostRatio(
+    () => run(few),
+    () => run(many),
+    (most * large) / small,
+    `${what}, ${large} against ${small}`,
+  );
 }

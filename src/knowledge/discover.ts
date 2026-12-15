@@ -22,7 +22,17 @@ import { sentLine } from "../flags/timeout.js";
 import { MASK_VERSION } from "../mask.js";
 import type { NetworkCause } from "../net-errors.js";
 import { freshAttribution, type Attribution, type Precondition } from "../protocol.js";
-import { failureDetail, withExecutor, type FailureDetail, type FailureKind, type PostInfo, type ScriptExecutor, type SessionOutcome } from "../runner.js";
+import {
+  failureDetail,
+  HOOK_FAILURES,
+  withExecutor,
+  type FailureDetail,
+  type FailureKind,
+  type PostInfo,
+  type Ran,
+  type ScriptExecutor,
+  type SessionOutcome,
+} from "../runner.js";
 import type { FetchLike } from "../session.js";
 import {
   DATASETS,
@@ -37,6 +47,7 @@ import {
   type InstanceInfo,
   type PageTarget,
 } from "./extract.js";
+import { voidCapability } from "./capabilities.js";
 import type { InstanceIdentity } from "./identity.js";
 import { assessStaleness, DEFAULT_KB_MAX_AGE_DAYS, instanceKey, liveRecord, recordLive, staleMarkdown } from "./identity.js";
 import { incrementalSpecs, mergeIncremental, planIncremental, rawFiles, refreshMeta, type IncrementalPlan } from "./incremental.js";
@@ -93,7 +104,8 @@ export type DiscoverResult =
       message: string;
       /** precondition: the refusal that stopped it before any page (B-268). */
       precondition?: Precondition;
-      ran?: "no";
+      /** Only with a precondition or a POST hook's refusal (FIX-080): "unknown" once a script of the session was sent. */
+      ran?: Ran;
       cause?: NetworkCause;
       /** busy: when the discover holding the lock started. */
       startedAt?: string;
@@ -256,6 +268,12 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
   const outcome = await open(async (executor) => {
     try {
       const info = await instanceInfo(executor, attribution);
+      // FIX-005: at once, so it holds however this discover ends, and a probe made meanwhile keeps its record.
+      try {
+        voidCapability(root, liveRecord(host, (now ?? Date.now)(), info.build, info));
+      } catch (error) {
+        notes.push(`capability record not voided: ${errorText(error)}`);
+      }
       // FIX-021: before any page, rows another instance staged on this host (a clone or reset) stop the resume.
       if (resuming && stagedByAnother(root, host, info)) return { another: true as const, info };
       // A domain-separated instance reads the domain columns and the domains (B-611), in the
@@ -308,6 +326,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       throw error;
     }
   });
+  notes.push(...(outcome.warnings ?? []));
   const withNotes = (result: DiscoverResult): DiscoverResult => (notes.length ? { ...result, warnings: [...notes, ...(result.warnings ?? [])] } : result);
   const failed = (result: Extract<DiscoverResult, { ok: false }>): DiscoverResult => {
     if (!hasCheckpoint(root)) return withNotes(result);
@@ -324,6 +343,8 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       message: outcome.message,
       ...failureDetail(outcome),
       ...(outcome.cause ? { cause: outcome.cause } : {}),
+      ...(outcome.precondition ? { precondition: outcome.precondition } : {}),
+      ...(outcome.precondition || (HOOK_FAILURES as readonly string[]).includes(outcome.failure) ? { ran: outcome.ran } : {}),
     });
   if ("lost" in outcome.value) throw outcome.value.lost;
   if ("production" in outcome.value) {
@@ -440,9 +461,14 @@ function recordLiveIdentity(
     const text = stale ? staleMarkdown(instance, key, host, current.meta.buildId || current.build.id, stale) : undefined;
     recordLive(knowledgeDir(instance, home), live, text, current.meta.host);
   } catch (error) {
-    const code = (error as { code?: unknown } | undefined)?.code;
-    notes.push(`knowledge marker not written: ${typeof code === "string" ? code : error instanceof Error ? error.message : String(error)}`);
+    notes.push(`knowledge marker not written: ${errorText(error)}`);
   }
+}
+
+/** A failed local write's code, else its message: the code names no path. */
+function errorText(error: unknown): string {
+  const code = (error as { code?: unknown } | undefined)?.code;
+  return typeof code === "string" ? code : error instanceof Error ? error.message : String(error);
 }
 
 /** The same instance key (B-301), as assessStaleness matches a live record's host; false when either has none. */

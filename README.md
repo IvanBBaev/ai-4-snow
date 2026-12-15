@@ -799,8 +799,9 @@ instance. Warnings do not stop the run; they come back in `analysis`.
   match wins: `--es`; for `check --scope <sys_id|namespace>`, the scope's `js_level` in the
   instance's knowledge (`es_latest` → es2021, `helsinki_es5`, `traditional` or empty → es5; a
   scope the current knowledge does not list is `KB-UNKNOWN-SCOPE`, exit 64); in the global scope,
-  the result of `probe --capabilities` until a later record of its host (wherever `live.json`
-  keeps it) shows another build tag, `instance_name` or `instance_id` (FIX-020); else es5.
+  the result of `probe --capabilities` until a later run or `discover` on its host reports another
+  build tag, `instance_name` or `instance_id`, with or without knowledge (FIX-005, FIX-020); else
+  es5.
   `probe --capabilities` posts one compile test with ES2015+ syntax and no table
   (it needs the user's consent like any run, and is kept in history): a compilation error
   records `es5`, a clean run records `es2021` in `<data>/knowledge/<instance>/capabilities.json`
@@ -998,8 +999,8 @@ The first Ctrl+C (SIGINT), SIGTERM or SIGHUP stops the session (B-033). While a 
 out, ai-4-snow sends that cancel once (abandoned after 3 s), then signs out (abandoned after
 2 s), and sends nothing else; `run` then exits 4 with `failure: "interrupted"`, `ran: "unknown"`
 and `cancel`. An interrupt while another outcome's cancel runs leaves that cancel 3 s, so it and
-the sign-out end within the grace below. Before the POST, or between two scripts of one session,
-it only signs out (`ran: "no"`, exit 2). Whether the cancel endpoint stops the script is not
+the sign-out end within the grace below. Before the POST it only signs out (`ran: "no"`, exit 2),
+and so it does between two of `discover`'s scripts (exit 2). Whether the cancel endpoint stops the script is not
 verified on a live instance yet (PDI-9). A second Ctrl+C ends the process at once, without a
 cancel or a sign-out; the 6 s grace after the first skips them only when the outcome is not
 printed by then. On Windows, Ctrl+C in a console works the same way; closing the window or

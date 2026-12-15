@@ -189,10 +189,8 @@ test("the bounds of the path search hold exactly at their limit", () => {
   assert.deepEqual(findingsOf(skipped(MAX_SKIPPED_RESETS)), []);
   assert.equal(findingsOf(skipped(MAX_SKIPPED_RESETS + 1)).length, 1);
 
-  // A chain of aliases longer than the walk to its record (MAX_RECORD_ALIASES), whose value the
-  // values do not know either (they stop past 255 links when the chain is first read from its end:
-  // the writing function comes first in the text), may still lead to a record: reported, never
-  // certain, in either order.
+  // A chain of aliases longer than the walk to its record (MAX_RECORD_ALIASES): reported, never
+  // certain, in either order (the writing function first in the text, or the chain).
   const chainOf = (n, writeFirst) => {
     const save = `function kgfixSave() {\n  a${n}.get('KGFIX_MISSING');\n  a${n}.update();\n}`;
     const chain = ["var a0 = new GlideRecord('x_kg_ticket');", ...Array.from({ length: n }, (_, i) => `var a${i + 1} = a${i};`)].join("\n");

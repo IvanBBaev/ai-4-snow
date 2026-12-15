@@ -136,3 +136,147 @@ test("globalName: dotted names rooted in an unbound identifier", () => {
   const names = parsed.program.body.slice(1).map((s) => globalName(s.expression, scopes));
   assert.deepEqual(names, ["sn_ws.RESTMessageV2", undefined, "gs"]);
 });
+
+// --- Reading order (FIX-087) ---------------------------------------------------------------
+
+/** The program's variables, and a reader that gives their values in the order they are asked for. */
+const variablesOf = (script) => {
+  const parsed = parseSource(createSource(script));
+  assert.ok(parsed.ok, "the script must parse");
+  const scopes = analyzeScopes(parsed.program);
+  const bindings = [...scopes.program.bindings.values()];
+  const reader = () => {
+    const values = createValues(scopes);
+    return (binding) => values.bindingValue(binding).map(describeValue).join(" | ");
+  };
+  return { bindings, reader };
+};
+
+test("a chain of variables resolves at any length, from either end", () => {
+  for (const n of [255, 256, 20_000]) {
+    const chain = ["var a0 = 'incident';", ...Array.from({ length: n }, (_, i) => `var a${i + 1} = a${i};`)].join("\n");
+    const { bindings, reader } = variablesOf(chain);
+    assert.equal(reader()(bindings[n]), 'Str{"incident"}', `${n} links, its end first`);
+    const inOrder = reader();
+    assert.equal(bindings.map(inOrder)[n], 'Str{"incident"}', `${n} links, in order`);
+  }
+});
+
+/** The values in a fixed order: `?` last. */
+const inOrderOf = (value) =>
+  value
+    .split(" | ")
+    .sort((a, b) => Number(a === "?") - Number(b === "?") || (a < b ? -1 : 1))
+    .join(" | ");
+
+test("variables that depend on each other have the same values whichever is read first, and hold what each of them is given", () => {
+  for (const [script, expected] of [
+    ["var t = 'incident';\nvar u = t;\nt = u;", ['Str{"incident"} | ?', 'Str{"incident"} | ?']],
+    // The name reaches d only through the other three.
+    ["var a = b || c;\nvar c = a;\nvar d = c;\nvar b = 'incident';\nb = a;\nb = d;", Array(4).fill('Str{"incident"} | ?')],
+    // Another turn of the loop adds no GlideQuery and no field of its own.
+    ["var q = new GlideQuery('incident');\nvar r = q.where('active', true);\nq = r;", ["GQ{incident} | ?", "GQ{incident.where} | ?"]],
+    ["var gr = new GlideRecord('incident');\nvar el = gr.parent;\nel = el.parent;", ["GR{GlideRecord,incident}", "Element{incident,parent} | ?"]],
+    ["var s = 'a';\ns = s + 'b';", ['Str{"a"} | ?']],
+    // Two names that follow each other round the cycle.
+    ["var v1 = v0;\nvar v3 = v2;\nvar v2 = v1;\nv2 = 'task';\nvar v0 = v3;\nv1 = 'incident';", Array(4).fill('Str{"incident"} | Str{"task"} | ?')],
+  ]) {
+    const { bindings, reader } = variablesOf(script);
+    const first = reader();
+    assert.deepEqual(
+      bindings.map((binding) => inOrderOf(first(binding))),
+      expected,
+      script,
+    );
+    const last = reader();
+    assert.deepEqual(
+      [...bindings]
+        .reverse()
+        .map((binding) => inOrderOf(last(binding)))
+        .reverse(),
+      expected,
+      script,
+    );
+  }
+});
+
+test("a variable of a cycle whose values do not fit a union keeps all those it had, and the unknown one", () => {
+  // `t` holds each name in turn until the union is full; the name it is given first stays.
+  const many = Array.from({ length: MAX_UNION + 4 }, (_, i) => `t = u${i};\nvar u${i} = c ? 't${i}' : t;`).join("\n");
+  const full = variablesOf(`var t = 'incident';\n${many}`);
+  assert.match(full.reader()(full.bindings[0]), /Str\{"incident"\}/);
+  // A conditional expression too large for a union gives nothing for a pass: no name is lost by it.
+  for (const at of [0, MAX_UNION - 2]) {
+    const names = Array.from({ length: MAX_UNION - 1 }, (_, i) => (i === at ? "wanted" : `x${i}`));
+    const script = [
+      `var v0 = v2; var v1 = '${names[0]}'; var v2 = v0; var v3 = v0; var v4 = v0; v0 = v2;`,
+      ...names.slice(1).map((name) => `v1 = '${name}';`),
+      "v2 = v1; v0 = v4; v2 = c ? v4 : v3; v3 = 'incident';",
+    ].join("\n");
+    const { bindings, reader } = variablesOf(script);
+    assert.match(reader()(bindings[0]), /Str\{"wanted"\}/, `the name is number ${at + 1}`);
+  }
+});
+
+test("no value depends on the order the variables are read in: generated scripts", () => {
+  let seed = 87;
+  const pick = (n) => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return Math.floor(seed / 65536) % n;
+  };
+  for (let i = 0; i < 4000; i++) {
+    const count = 2 + pick(5);
+    const v = () => `v${pick(count)}`;
+    const plain = [() => v(), () => v(), () => v(), () => `${v()} || ${v()}`, () => `c ? ${v()} : ${v()}`, () => "'incident'", () => "'where'"];
+    const other = [
+      () => `${v()} + 'x'`,
+      () => `\`a\${${v()}}b\${${v()}}\``,
+      () => `new GlideRecord(${v()})`,
+      () => `new GlideQuery(${v()})`,
+      () => `${v()}.getElement(${v()})`,
+      () => `${v()}.where()`,
+      () => `${v()}[${v()}]()`,
+      () => `${v()}[${v()}]`,
+    ];
+    // Half of the scripts only pass names on; the others hide one variable behind another too.
+    const forms = i % 2 === 0 ? plain : [...plain, ...other];
+    const value = () => forms[pick(forms.length)]();
+    const lines = Array.from({ length: count }, (_, k) => `var v${k} = ${value()};`);
+    for (let k = pick(5); k > 0; k--) lines.push(`${v()} = ${value()};`);
+    const { bindings, reader } = variablesOf(lines.join("\n"));
+    const alone = new Map(bindings.map((binding) => [binding, reader()(binding)]));
+    for (let round = 0; round < 3; round++) {
+      const order = [...bindings];
+      for (let k = order.length - 1; k > 0; k--) {
+        const j = pick(k + 1);
+        [order[k], order[j]] = [order[j], order[k]];
+      }
+      const read = reader();
+      for (const binding of order) assert.equal(read(binding), alone.get(binding), `${binding.name} in\n${lines.join("\n")}`);
+    }
+  }
+});
+
+test("a cycle of thousands of variables is resolved, and one that needs a pass for each of them stays bounded", () => {
+  const n = 20_000;
+  const ring = ["var a0 = 'incident';", ...Array.from({ length: n }, (_, i) => `var a${i + 1} = a${i};`), `a0 = a${n};`].join("\n");
+  const { bindings, reader } = variablesOf(ring);
+  assert.ok(bindings.map(reader()).every((value) => inOrderOf(value) === 'Str{"incident"} | ?'));
+
+  // The name moves one variable a pass, and `all` names every variable, so each pass reads them
+  // all. Past MAX_CYCLE_WORK the passes stop, and each variable keeps what it has, `?` included.
+  const slow = (m) => {
+    const names = Array.from({ length: m }, (_, i) => `a${i}`);
+    const chain = names.map((name, i) => `var ${name} = ${i === m - 1 ? "'incident'" : `a${i + 1}`};`);
+    return variablesOf([...chain, `var all = \`${names.map((name) => `\${${name}}`).join("")}\`;`, `a${m - 1} = all;`].join("\n"));
+  };
+  const short = slow(50);
+  assert.equal(inOrderOf(short.reader()(short.bindings[0])), 'Str{"incident"} | ?');
+  const long = slow(4000);
+  for (const order of [long.bindings, [...long.bindings].reverse()]) {
+    const read = long.reader();
+    const values = new Map(order.map((binding) => [binding, read(binding)]));
+    assert.equal(values.get(long.bindings[0]), "?", "the bound was reached");
+    assert.equal(inOrderOf(values.get(long.bindings[3999])), 'Str{"incident"} | ?');
+  }
+});

@@ -25,6 +25,7 @@ build/analyzer/index.js
 build/analyzer/invocations.js
 build/analyzer/parse.js
 build/analyzer/policy/prerun.js
+build/analyzer/resolve.js
 build/analyzer/rules/correctness.js
 build/analyzer/rules/dangerous.js
 build/analyzer/rules/data.js

@@ -1819,7 +1819,7 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
    * A value that may be a GlideRecord or GlideRecordSecure: typed so, or a variable whose record
    * (through its plain aliases) may be one made in place, A4S.table(…) through an alias of A4S too.
    * A chain of aliases longer than the walk (MAX_RECORD_ALIASES) whose value the values do not know
-   * (they stop at their own bound) may still lead to one: a record, so its overflow makes the
+   * may still lead to one: a record, so its overflow makes the
    * finding uncertain (fail closed).
    */
   const isRecord = (expr: AnyNode, ctx: WalkContext): boolean => {

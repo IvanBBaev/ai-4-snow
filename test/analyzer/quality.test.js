@@ -460,6 +460,98 @@ test("a chain of thousands of variables is judged, not a stack overflow, and a w
   assert.deepEqual([verdict.decision, actionOf(verdict, "ANALYZER-INTERNAL"), actionOf(verdict, "WRITE-BULK")], ["block", undefined, "block"]);
 });
 
+// FIX-087: the values stopped past 255 links when a chain was first read from its end, as a
+// function that uses it and comes first in the text does, and no table rule applied to the table.
+const tableChain = (table, n, use, useFirst) => {
+  const chain = [`var t0 = '${table}';`, ...Array.from({ length: n }, (_, i) => `var t${i + 1} = t${i};`)];
+  const body = `function kgfixUse() {\n  var kgfixRecord = new GlideRecord(t${n});\n  ${use}\n}`;
+  return (useFirst ? [body, ...chain, "kgfixUse();"] : [...chain, body, "kgfixUse();"]).join("\n");
+};
+
+for (const useFirst of [true, false]) {
+  for (const n of [255, 256, 5000]) {
+    test(`a table ${n} variables away keeps its table rules, ${useFirst ? "its use" : "the chain"} first in the text (FIX-087)`, () => {
+      const label = tableChain(
+        "sys_db_object",
+        n,
+        "if (kgfixRecord.get(A4S.params.id)) { kgfixRecord.setValue('label', 'x'); kgfixRecord.update(); }",
+        useFirst,
+      );
+      const write = judge(label, { write: true, reason: "approved" });
+      assert.deepEqual([write.decision, actionOf(write, "WRITE-SCHEMA"), actionOf(write, "ANALYZER-INTERNAL")], ["block", "block", undefined]);
+
+      const scan = tableChain("syslog", n, "kgfixRecord.query();\n  gs.info(kgfixRecord.next());", useFirst);
+      for (const [extra, context] of [
+        [{ force: true }, { protected: false }],
+        [{ force: true, allowProtected: true, reason: "confirmed" }, { protected: true }],
+      ]) {
+        const verdict = judge(scan, extra, context);
+        assert.deepEqual([verdict.decision, actionOf(verdict, "PERF-HUGE-TABLE")], ["block", "block"]);
+      }
+    });
+  }
+}
+
+test("a table named through variables that depend on each other keeps its write rules, wherever its use stands (FIX-087)", () => {
+  const use =
+    "function kgfixUse() {\n  var kgfixRecord = new GlideRecord(d);\n  if (kgfixRecord.get(A4S.params.id)) { kgfixRecord.setValue('label', 'x'); kgfixRecord.update(); }\n}";
+  const lines = ["var a = b || c;", "var c = a;", "var d = c;", "var b = 'sys_db_object';", "b = a;", "b = d;"];
+  for (const script of [
+    [use, ...lines],
+    [...lines, use],
+    [...lines.slice(3), ...lines.slice(0, 3), use],
+  ]) {
+    const verdict = judge([...script, "kgfixUse();"].join("\n"), { write: true, reason: "approved" });
+    assert.deepEqual([verdict.decision, actionOf(verdict, "WRITE-SCHEMA")], ["block", "block"]);
+  }
+});
+
+test("a table that goes round a ring of variables behind names that follow each other keeps its write rules (FIX-087)", () => {
+  // The small cycle's two names used to change places in every pass, until the work was spent.
+  const script = (n) =>
+    [
+      "var v1 = v0; var v3 = v2; var v2 = v1; v2 = 'task'; var v0 = v3; v1 = 'incident';",
+      "var r0 = 'sys_db_object'; r0 = v0;",
+      ...Array.from({ length: n }, (_, i) => `var r${i + 1} = r${i};`),
+      `v0 = r${n};`,
+      `var kgfixRecord = new GlideRecord(r${n});`,
+      "if (kgfixRecord.get(A4S.params.id)) { kgfixRecord.setValue('label', 'x'); kgfixRecord.update(); }",
+    ].join("\n");
+  for (const n of [300, 1500, 5000]) {
+    const verdict = judge(script(n), { write: true, reason: "approved" });
+    assert.deepEqual([verdict.decision, actionOf(verdict, "WRITE-SCHEMA")], ["block", "block"], `${n} variables`);
+  }
+});
+
+test("a record variable of a cycle that holds as many tables as a union can keeps them through an alias (FIX-087)", () => {
+  const names = Array.from({ length: 14 }, (_, i) => `x_kg_${i}`);
+  for (const at of [0, 7, 14]) {
+    const tables = [...names.slice(0, at), "sys_db_object", ...names.slice(at)];
+    const script = [
+      "var gr;",
+      ...tables.map((table) => `gr = new GlideRecord('${table}');`),
+      "gr = new GlideRecord(t); var t = gr.f; t = 'x_kg_last';",
+      "var k = gr;",
+    ].join("\n");
+    for (const name of ["gr", "k"]) {
+      const write = `if (${name}.get(A4S.params.id)) { ${name}.setValue('label', 'x'); ${name}.update(); }`;
+      const verdict = judge(`${script}\n${write}`, { write: true, reason: "r" });
+      assert.ok(
+        verdict.findings.some((f) => f.rule === "WRITE-SCHEMA"),
+        `through ${name}, the table is number ${at + 1}`,
+      );
+      assert.equal(verdict.decision, "block");
+    }
+  }
+});
+
+test("a chain of variables is resolved in linear time, from either end (FIX-087)", () => {
+  for (const useFirst of [true, false]) {
+    const analysis = assertLinear((n) => analyzeScript(tableChain("syslog", n, "kgfixRecord.query();", useFirst)), 10_000, 20_000);
+    assert.ok(analysis.findings.some((f) => f.rule === "PERF-HUGE-TABLE"));
+  }
+});
+
 test("an alias chain too long to follow still blocks a change of the print path", () => {
   const chain = Array.from({ length: 3000 }, (_, i) => `var a${i + 1} = a${i};`).join("\n");
   const verdict = judge(`var a0 = JSON;\n${chain}\nObject.defineProperty(a3000, 'stringify', { value: function () { return ''; } });\nreturn 1;`);

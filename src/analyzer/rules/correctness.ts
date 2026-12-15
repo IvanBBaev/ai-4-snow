@@ -31,7 +31,7 @@ import type {
   ReturnStatement,
 } from "../../../vendor/acorn/acorn.mjs";
 import { scopeNamespace, serverGlobal, stripGlobal } from "../api.js";
-import { calledMember, childrenOf, isFunction, isLoop, isVariableName, staticPropertyName, type CallNode } from "../ast.js";
+import { calledMember, childrenOf, isFunction, isLoop, isVariableName, parentMap, staticPropertyName, type CallNode } from "../ast.js";
 import { memberNameOf, methodRuns, runsOthers } from "../invocations.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import type { Binding, Definition, Scope, ScopeAnalysis } from "../scope.js";
@@ -1991,23 +1991,8 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
       for (const f of functions) if (f.start <= node.start && node.end <= f.end && (best === program || f.start > best.start)) best = f;
       return best;
     };
-    let parents: Map<AnyNode, AnyNode> | undefined;
-    /** The node `node` is a child of (a parent map, built once when needed). */
-    const parentOf = (node: AnyNode): AnyNode | undefined => {
-      if (!parents) {
-        const map = new Map<AnyNode, AnyNode>();
-        const stack: AnyNode[] = [program];
-        while (stack.length) {
-          const n = stack.pop()!;
-          for (const { node: c } of childrenOf(n)) {
-            map.set(c, n);
-            stack.push(c);
-          }
-        }
-        parents = map;
-      }
-      return parents.get(node);
-    };
+    /** The node `node` is a child of (the tree's parent map, built once when needed). */
+    const parentOf = (node: AnyNode): AnyNode | undefined => parentMap(program).get(node);
     /** The enclosing nodes of `node` within its function, outermost first. */
     const pathTo = (node: AnyNode): AnyNode[] => {
       const out: AnyNode[] = [];

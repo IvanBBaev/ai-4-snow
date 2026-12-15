@@ -3,7 +3,6 @@
 // `next` sentence that says whether to edit the script or to ask the user (reviews/07 §2.2, §8).
 // Pure: no I/O.
 
-import { createHash } from "node:crypto";
 import { ANALYZER_INTERNAL, FALLBACK_RULES } from "./fallback.js";
 import { groupFindings } from "./group.js";
 import { analyzeWithComments } from "./index.js";
@@ -36,6 +35,10 @@ import { WRITE_TIER_RULES } from "./rules/write.js";
 import { parseSuppressions, SUPPRESS_RULES, unusedSuppressions } from "./suppress.js";
 import type { Analysis, EsLevel, Finding, WriteTargets } from "./types.js";
 import { quoteInstance } from "../untrusted.js";
+
+// node:crypto as its CommonJS object: an `import` of it builds its whole namespace, which loads WebCrypto as well, and a
+// verdict needs one hash (FIX-138).
+const { createHash } = process.getBuiltinModule("node:crypto");
 
 /** Every rule the run-time analyzer can report, with its tier. */
 export const RULE_CATALOG: RuleCatalog = new Map<string, RuleDef>(

@@ -9,6 +9,7 @@ import { WRITE_TIER_RULES, writeRule } from "../../build/analyzer/rules/write.js
 import { DANGEROUS_RULES, dangerousRule } from "../../build/analyzer/rules/dangerous.js";
 import { DATA_RULES, dataRule } from "../../build/analyzer/rules/data.js";
 import { neverRule } from "../../build/analyzer/rules/never.js";
+import { correctnessRule } from "../../build/analyzer/rules/correctness.js";
 
 const RULES = new Map([...WRITE_TIER_RULES, ...DANGEROUS_RULES, ...DATA_RULES].map((r) => [r.id, r]));
 
@@ -201,6 +202,69 @@ for (const [analysis, rule, finds, script] of [
     assert.deepEqual(
       walk(program, [rule()], { source }).findings.map((f) => [f.rule, f.action]),
       [[finds, "block"]],
+    );
+  });
+}
+
+/** The script judged by `rule` on a tree whose parent map, which the rules build when they first go up from a node, fails. */
+function withFailingParents(script, rule) {
+  const source = createSource(script);
+  const parsed = parseSource(source);
+  assert.ok(parsed.ok, script);
+  let entered = 0;
+  const inParentMap = () => {
+    const limit = Error.stackTraceLimit;
+    Error.stackTraceLimit = Infinity;
+    const { stack } = new Error();
+    Error.stackTraceLimit = limit;
+    return stack.includes("at parentMap ");
+  };
+  const program = new Proxy(parsed.program, {
+    get(target, name) {
+      if (inParentMap()) {
+        entered++;
+        throw new TypeError("parentMap failed");
+      }
+      return target[name];
+    },
+  });
+  const analysis = analyzeFailClosed(source, {}, () => ({
+    engine: "x",
+    target: { es: "es5" },
+    parsed: true,
+    findings: walk(program, [rule], { source }).findings,
+  }));
+  return { analysis, entered };
+}
+
+for (const [user, rule, finds, script] of [
+  // A read method taken as a value, bound again: where its value goes is read up the tree.
+  [
+    "a taken method's uses",
+    dataRule,
+    "DATA-SECRET-FIELD",
+    "var gr = new GlideRecord('x_acme_vault');\ngr.get('abc');\nvar f = gr.getValue;\nf = f.bind(gr, 'u_name');\nreturn f();",
+  ],
+  // A write after a load in one branch only: what runs between them is read up the tree.
+  [
+    "the writes to an unloaded record",
+    correctnessRule,
+    "CORR-UPDATE-UNLOADED",
+    "var gr = new GlideRecord('incident');\nif (x) {\n  gr.get('abc');\n} else {\n  gr.initialize();\n}\ngr.update();",
+  ],
+]) {
+  test(`a failure of the parent map, which ${user} build when first needed, still blocks the script (FIX-138)`, () => {
+    const { analysis: judged, entered } = withFailingParents(script, rule());
+    assert.equal(entered, 1, "the parent map was built and failed");
+    assert.equal(judged.parsed, false);
+    assert.equal(judged.internalError.message, "TypeError: parentMap failed");
+    assert.equal(judged.findings.find((f) => f.rule === "ANALYZER-INTERNAL")?.action, "block");
+    // Without the failure the rule reports the script.
+    const source = createSource(script);
+    const { program } = parseSource(source);
+    assert.ok(
+      walk(program, [rule()], { source }).findings.some((f) => f.rule === finds),
+      finds,
     );
   });
 }

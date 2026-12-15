@@ -355,7 +355,8 @@ function holdFrame(f: PolicyFinding): void {
 function usageErrors(flags: PolicyFlags, rules: ReadonlyMap<string, RuleDef>, context: PolicyContext): string[] {
   const errors: string[] = [];
   // A reason of invisible characters or blank glyphs only is no reason (FIX-066, FIX-104): the requirement tests the cleaned text.
-  const hasReason = hasReasonText(flags.reason);
+  // A run without --reason has no text to clean, so the masking it would go through is not run (FIX-138).
+  const hasReason = flags.reason !== undefined && hasReasonText(flags.reason);
   // A protected instance refuses the write itself (OD-11), so it never asks for its reason.
   if (flags.write && !hasReason && !context.protected) errors.push('--write needs --reason "<why the change is made>"');
   if (flags.allowProtected && !hasReason) errors.push('a confirmed run on a protected instance needs --reason "<why the run is needed>"');

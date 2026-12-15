@@ -11,7 +11,7 @@
 // method may, so that the write rules count them as the write where they are taken (fail closed).
 
 import type { AnyNode, Identifier, MemberExpression } from "../../vendor/acorn/acorn.mjs";
-import { childrenOf, isCalled, staticPropertyName, unwrap, valueFlow, type CallNode } from "./ast.js";
+import { isCalled, parentMap, staticPropertyName, unwrap, valueFlow, type CallNode } from "./ast.js";
 import type { Binding, ScopeAnalysis } from "./scope.js";
 import { aliasedGlobalName, globalName, type Values } from "./values.js";
 
@@ -85,7 +85,6 @@ interface Resolved {
   readonly others: Set<AnyNode>;
   /** The places that read each variable, without the ones that write it. */
   readonly uses: Map<Binding, readonly Identifier[]>;
-  parents?: WeakMap<AnyNode, AnyNode>;
 }
 
 /** The resolution of each analysis (one `Values` per walk), so that each node is read once. */
@@ -307,20 +306,6 @@ interface Uses {
   lost: boolean;
 }
 
-function parentsOf(program: AnyNode, resolved: Resolved): WeakMap<AnyNode, AnyNode> {
-  if (resolved.parents) return resolved.parents;
-  const parents = new WeakMap<AnyNode, AnyNode>();
-  const stack: AnyNode[] = [program];
-  while (stack.length > 0) {
-    const node = stack.pop()!;
-    for (const child of childrenOf(node)) {
-      parents.set(child.node, node);
-      stack.push(child.node);
-    }
-  }
-  return (resolved.parents = parents);
-}
-
 function readsOf(binding: Binding, resolved: Resolved): readonly Identifier[] {
   let reads = resolved.uses.get(binding);
   if (!reads) {
@@ -333,7 +318,7 @@ function readsOf(binding: Binding, resolved: Resolved): readonly Identifier[] {
 /** Follows the value of `member`, a method of some object, to where it is called. */
 function usesOf(member: MemberExpression, ctx: InvocationContext & { readonly program: AnyNode }): Uses {
   const resolved = resolvedOf(ctx);
-  const parents = parentsOf(ctx.program, resolved);
+  const parents = parentMap(ctx.program);
   const uses: Uses = { runs: false, calls: false, borrowed: false, lost: false };
   const seen = new Set<Binding>();
   const queue: AnyNode[] = [member];

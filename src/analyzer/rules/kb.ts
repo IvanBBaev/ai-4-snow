@@ -848,8 +848,9 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
   // FIX-095: the writes that may reach a query's rows and the places where a record steps through
   // them, for the negated conditions the value checks find. Collected with knowledge only.
   const calls: Runs | undefined = knowledge ? runs({ raw: options.raw === true }) : undefined;
-  // FIX-120: every call that adds a condition, in the forms the checks above do not read too.
-  const filters = conditions();
+  // FIX-120: every call that adds a condition, in the forms the checks above do not read too. With
+  // knowledge only, as the checks that read them (FIX-138).
+  const filters = knowledge ? conditions() : undefined;
   const writes: WriteSite[] = [];
   const iterations: Iteration[] = [];
   /** Functions written in place that an Optional calls, once at most per call there: where that call is. */
@@ -1338,7 +1339,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       // records). A script with none only reads, and keeps its verdict (review round 2), and a
       // table check of its own (FIX-123, below).
       const ruledIn = writing || writes.some((w) => !w.maybe);
-      const reader = filters.reader(ctx, keysOf);
+      const reader = filters!.reader(ctx, keysOf);
       const reachMemo = new Map<string, Reach | undefined>();
       /** The first write of the record's own rows, or of rows its values select. */
       const ownReach = (record: AnyNode | undefined): Reach | undefined => {
@@ -1450,7 +1451,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
           out.set(key, next);
           changed.push(key);
         };
-        for (const use of filters.uses) {
+        for (const use of filters!.uses) {
           const given = use.kind === "nested" ? [use.inner] : use.kind === "query" && use.query ? (reader.query(use.query)?.copies ?? []) : [];
           if (given.length === 0) continue;
           const to = reader.origin(use.on);
@@ -1929,7 +1930,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       };
       const checkConditions = (): void => {
         if (writes.length === 0) return;
-        for (const use of filters.uses) checkCondition(use);
+        for (const use of filters!.uses) checkCondition(use);
       };
 
       // FIX-008: a field written as its label needs no knowledge to be reported; a knowledge read
@@ -2025,7 +2026,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
         checkConditions();
       } catch {
         // A bulk write whose conditions were not checked is not known to be narrowed (FIX-120).
-        const use = filters.uses.find((u) => u.kind !== "field" || u.op !== "=");
+        const use = filters!.uses.find((u) => u.kind !== "field" || u.op !== "=");
         const write = writes.find((w) => !w.maybe && (w.bulk || w.looped || w.fn.type !== "Program"));
         if (use && write) {
           const reached = { what: write.what, line: write.line, start: write.start, row: false, doubt: true };
@@ -2061,5 +2062,5 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       NewExpression: reachNew,
     },
   };
-  return composeRules("kb", [calls.rule, reach, filters.rule, own]);
+  return composeRules("kb", [calls.rule, reach, filters!.rule, own]);
 }

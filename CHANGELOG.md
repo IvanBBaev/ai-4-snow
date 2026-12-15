@@ -165,6 +165,11 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   in the earlier `{id: masking}` form still reads), and `run --kb` with such a build names the
   masking. `doctor`'s knowledge check counts the replaced builds still waiting and says when they
   fall due (OD-62, FIX-032).
+- The analyzer does less work for a script, with the same verdicts: a run without `--reason` does not
+  run the masking a reason goes through, a verdict loads `node:crypto` without its WebCrypto, the rules
+  that go up from a node share one map of the script's tree, and the knowledge rules make their
+  condition reader only with knowledge. A fresh process judges the 1,000-line cold-start script with
+  about 3 % fewer instructions (FIX-138).
 
 ### Added
 

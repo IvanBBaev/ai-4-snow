@@ -104,6 +104,29 @@ export function childrenOf(node: AnyNode): readonly Child[] {
   return children;
 }
 
+const parentMaps = new WeakMap<AnyNode, ReadonlyMap<AnyNode, AnyNode>>();
+
+/**
+ * The node each node below `root` is a child of. One map per tree, built the first time a rule
+ * asks, so the rules that go up from a node share one pass over the tree (FIX-138).
+ */
+export function parentMap(root: AnyNode): ReadonlyMap<AnyNode, AnyNode> {
+  let parents = parentMaps.get(root);
+  if (!parents) {
+    const map = new Map<AnyNode, AnyNode>();
+    const stack: AnyNode[] = [root];
+    while (stack.length > 0) {
+      const node = stack.pop()!;
+      for (const child of childrenOf(node)) {
+        map.set(child.node, node);
+        stack.push(child.node);
+      }
+    }
+    parentMaps.set(root, (parents = map));
+  }
+  return parents;
+}
+
 /** True when an identifier in this position names a variable (not a property key or label). */
 export function isVariableName(parent: AnyNode | undefined, key: string): boolean {
   if (!parent) return true;

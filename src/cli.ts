@@ -39,7 +39,17 @@ import {
   type ApproveInput,
 } from "./flags/approve.js";
 import { notBuiltFlag } from "./flags/not-built.js";
-import { currentMeta, kbBuild, kbBuildMeta, kbCurrentBuild, liveKnowledge, NOT_CHECKED, resolveOnce, type ResolvedBuild } from "./flags/build.js";
+import {
+  currentMeta,
+  kbBuild,
+  kbBuildMeta,
+  kbCurrentBuild,
+  liveKnowledge,
+  NOT_CHECKED,
+  rebuildAdvice,
+  resolveOnce,
+  type ResolvedBuild,
+} from "./flags/build.js";
 import { maxStdout, outTarget, writeRunFile } from "./flags/out.js";
 import { sendProbe, sendRun, TIMEOUT_HELP, timeoutSeconds, UNRESOLVED_HELP } from "./flags/timeout.js";
 import { historyOptions, historyWrite, journalAhead, refuseWriteModeFlags, writeAhead, type WriteAheadFailure } from "./flags/write-ahead.js";
@@ -146,7 +156,7 @@ import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import { insecureTlsProblem, protectedTransportProblem, proxyProblem } from "./http.js";
 import { judgeScript, readOnlyNext, type Verdict } from "./analyzer/verdict.js";
 import { NEVER_LIST } from "./never/index.js";
-import type { AnalyzerKnowledge } from "./analyzer/rules/kb.js";
+import { SCHEMA_NAME, type AnalyzerKnowledge } from "./analyzer/rules/kb.js";
 import { createSource } from "./analyzer/source.js";
 import type { Edit, Finding } from "./analyzer/types.js";
 import { openSchema, type Schema } from "./knowledge/schema.js";
@@ -917,11 +927,13 @@ function analyzerKnowledge(
   ctx: Context,
   name: string,
   host: string,
-  build: Snapshot | undefined,
+  known: ResolvedBuild["known"],
   warnings: string[],
   access: KnowledgeAccess = {},
 ): SchemaKnowledge | undefined {
-  if (!build) return undefined;
+  // Without a usable meta.json the build is not read; resolveOnce warned of it.
+  if (!known?.meta) return undefined;
+  const { build } = known;
   let schema: Schema | undefined;
   let reason = "cannot be read";
   try {
@@ -939,18 +951,31 @@ function analyzerKnowledge(
     /* unreadable knowledge: the KB rules are skipped */
   }
   schema?.close();
-  warnings.push(
-    `knowledge build ${build.id} of instance "${name}" ${reason}: ${NOT_CHECKED}. Ask the user whether to rebuild it: ai-4-snow discover -i ${name}`,
-  );
+  warnings.push(`knowledge build ${build.id} of instance "${name}" ${reason}: ${NOT_CHECKED}. ${rebuildAdvice(name)}`);
   return undefined;
 }
 
 /** The analyzer's knowledge with the Schema itself, to close (B-602: it may hold index.db open). */
 type SchemaKnowledge = AnalyzerKnowledge & { schema: Schema };
 
-/** judgeScript with the instance's knowledge, released as soon as the verdict is in. */
-function judgeWith(knowledge: SchemaKnowledge | undefined, judge: (knowledge: AnalyzerKnowledge | undefined) => Verdict): Verdict {
+/**
+ * judgeScript with the instance's knowledge, released as soon as the verdict is in. Of a build
+ * without tables.tsv (`gone`, FIX-033) every table reads as unknown. A script that reads is judged
+ * without that claim. One that writes, or is sent with --write, is judged with it, so the damage
+ * never lets through a write that the knowledge refuses.
+ */
+function judgeWith(
+  knowledge: SchemaKnowledge | undefined,
+  { gone, write }: { gone: readonly string[]; write: boolean },
+  judge: (knowledge: AnalyzerKnowledge | undefined) => Verdict,
+): Verdict {
   try {
+    if (knowledge && !write && gone.includes("tables")) {
+      // Assigned, not defined: judgeScript reads the schema through a Proxy, which must be free to answer its own function.
+      const schema = Object.assign(Object.create(knowledge.schema) as Schema, { hasTable: (name: string) => SCHEMA_NAME.test(name) });
+      const verdict = judge({ ...knowledge, schema });
+      if (verdict.mode === "read") return verdict;
+    }
     return judge(knowledge);
   } finally {
     knowledge?.schema.close();
@@ -986,15 +1011,15 @@ function markLive(
   result: { build?: string; live?: LiveIdentity },
   output: RunOutput,
 ): void {
-  if (!known?.meta) return;
   const name = profile.name;
   const host = new URL(profile.baseUrl).host;
   const root = knowledgeDir(name, ctx.home);
   const observed = liveRecord(host, ctx.deps.now(), result.build, result.live);
   const live = readLive(root, observed);
-  const stale = staleness(ctx, name, known.build, known.meta, live);
-  output.kb = kb ? { ...kb.check, stale } : { build_id: known.build.id, stale };
-  if (stale && stale.reason === "identity") {
+  const stale = known?.meta && staleness(ctx, name, known.build, known.meta, live);
+  if (kb) output.kb = { ...kb.check, ...(stale === undefined ? {} : { stale }) };
+  else if (known && stale !== undefined) output.kb = { build_id: known.build.id, stale };
+  if (known && stale && stale.reason === "identity") {
     // What differs is instance text: it stays in kb.stale.detail, which `untrusted` lists (FIX-098).
     output.warnings = [
       ...(output.warnings ?? []),
@@ -1005,7 +1030,7 @@ function markLive(
   const now = liveKnowledge(ctx, name);
   if (!now?.meta) return;
   const { build: current, meta } = now;
-  const currentStale = known.build.id === current.id ? stale : staleness(ctx, name, current, meta, live);
+  const currentStale = known?.build.id === current.id && stale !== undefined ? stale : staleness(ctx, name, current, meta, live);
   const key = readIdentity(name, ctx.home, current)?.key ?? name;
   recordLive(root, observed, currentStale ? staleMarkdown(name, key, meta.host, meta.buildId || current.id, currentStale) : undefined, meta.host);
 }
@@ -1794,10 +1819,12 @@ const PLAIN_SCOPE = /^[a-z][a-z0-9_]{0,39}$/i;
  * answers a scope's js_level, its capability record the global ES level; both only for the
  * host the profile points to. Refusals are usage errors (exit 64).
  */
-function judgeTarget(ctx: Context, name: string | undefined, host: string | undefined, build: Snapshot | undefined, access: KnowledgeAccess = {}): Target {
+function judgeTarget(ctx: Context, name: string | undefined, host: string | undefined, { known, gone }: ResolvedBuild, access: KnowledgeAccess = {}): Target {
   const scope = ctx.values.scope;
+  const build = known?.build;
   let lookup: ScopeLookup;
-  if (!isGlobalScope(scope) && name && host && build) {
+  // Without scopes.tsv every scope reads as unknown, so none is looked up (FIX-033).
+  if (!isGlobalScope(scope) && name && host && build && !gone.includes("scopes")) {
     let schema: Schema | undefined;
     try {
       schema = openSchema(name, ctx.home, build, access);
@@ -2187,10 +2214,11 @@ const COMMANDS: readonly Command[] = [
       // `check -i <name>` (or the default instance): that instance's current knowledge, if any.
       // R-09 (OD-37): check may be auto-approved, so it writes nothing outside `.ai4snow/`: an old
       // layout is read where it is, not moved into a build, and no row index is written.
-      const { rules, damage } = resolveOnce(ctx, name, undefined, { migrate: false });
-      const notices = damage ? [damage] : [];
-      const target = judgeTarget(ctx, name, host, rules, READ_ONLY);
-      const verdict = judgeWith(name && host ? analyzerKnowledge(ctx, name, host, rules, notices, READ_ONLY) : undefined, (knowledge) =>
+      const resolved = resolveOnce(ctx, name, undefined, { migrate: false });
+      const notices = [...resolved.warnings];
+      const target = judgeTarget(ctx, name, host, resolved, READ_ONLY);
+      const usable = name && host ? analyzerKnowledge(ctx, name, host, resolved.known, notices, READ_ONLY) : undefined;
+      const verdict = judgeWith(usable, { gone: resolved.gone, write: Boolean(ctx.values.write) }, (knowledge) =>
         judgeScript(script, {
           target,
           raw: Boolean(ctx.values.raw),
@@ -2990,10 +3018,13 @@ const COMMANDS: readonly Command[] = [
         ...(fileParams ? { params: fileParams.params } : {}),
       };
       // FIX-033: resolved once; every step below that reads or names the knowledge takes this build.
-      const { known, rules, damage } = resolveOnce(ctx, profile.name, kb);
-      const notices = damage ? [damage] : [];
-      const target = judgeTarget(ctx, profile.name, new URL(profile.baseUrl).host, rules);
-      const verdict = judgeWith(analyzerKnowledge(ctx, profile.name, new URL(profile.baseUrl).host, rules, notices), (schemaKnowledge) =>
+      const resolved = resolveOnce(ctx, profile.name, kb);
+      const { known } = resolved;
+      const notices = [...resolved.warnings];
+      const host = new URL(profile.baseUrl).host;
+      const target = judgeTarget(ctx, profile.name, host, resolved);
+      const usable = analyzerKnowledge(ctx, profile.name, host, known, notices);
+      const verdict = judgeWith(usable, { gone: resolved.gone, write: policyFlags.write }, (schemaKnowledge) =>
         judgeScript(script, {
           target,
           raw: Boolean(values.raw),
@@ -3016,7 +3047,6 @@ const COMMANDS: readonly Command[] = [
       // B-017: the run's canonical input (input.v0) from the one read of the script and of every
       // --file above, with the text the POST carries (a fixed nonce and run id); the dry run prints
       // that text and the hash, and the started line keeps the hash.
-      const host = new URL(profile.baseUrl).host;
       const live = readLive(knowledgeDir(profile.name, ctx.home));
       const posted = postedScript(
         script,

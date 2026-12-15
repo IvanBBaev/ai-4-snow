@@ -705,9 +705,10 @@ instance. Warnings do not stop the run; they come back in `analysis`.
   The tables and fields of `KB-UNKNOWN-TABLE`, `KB-UNKNOWN-FIELD` and `KB-FIELD-ON-CHILD` may be
   newer than the build (the message says so), so every run that sends them checks them on the
   instance first (see the helpers above). `analysis.knowledge` names the build they were checked
-  against; without knowledge the KB rules report only fields written as labels. A build that is
-  there but not used (files partly deleted, another host, a clone) is a warning of `check`, `run`
-  and the dry run that names it and the reason (FIX-033).
+  against; without knowledge the KB rules report only fields written as labels. A build that
+  cannot be used (another host, a clone, a `meta.json` that is gone or does not read), or that lacks a
+  file the checks read, is a warning of `check`, `run` and the dry run that names it and the reason;
+  a missing file skips only the checks that need it (FIX-033).
 - Correctness and performance (`CORR-*`, `PERF-*`, read tier): mistakes that fail at run time
   block with `resolve: "fix"` (an undeclared name that is a typo of a declared one,
   `current`/`g_form` in a background script, `next()` without `query()`, `getAggregate` without

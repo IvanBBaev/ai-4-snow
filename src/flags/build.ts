@@ -36,10 +36,10 @@ export interface KbBuild {
 export interface ResolvedBuild {
   /** The build with its meta, as both were when the command started: what its output describes. */
   known?: CurrentKnowledge;
-  /** The build the target and the knowledge rules judge the script with; absent when there is none, or files they need are gone. */
-  rules?: Snapshot;
-  /** The warning that names a build whose files are partly deleted. */
-  damage?: string;
+  /** The files of {@link RULE_FILES} that its meta counts rows for and the build no longer has. */
+  gone: string[];
+  /** The warnings that name a build with files gone. */
+  warnings: string[];
 }
 
 /**
@@ -48,33 +48,50 @@ export interface ResolvedBuild {
  * nothing outside `.ai4snow/`, so with `migrate: false` an old layout is read where it is, not moved.
  */
 export function resolveOnce(ctx: BuildContext, name: string | undefined, kb: KbBuild | undefined, options: { migrate?: boolean } = {}): ResolvedBuild {
-  if (!name) return {};
-  const root = knowledgeDir(name, ctx.home);
+  if (!name) return { gone: [], warnings: [] };
   const known = kb ? { build: kb.build, meta: kb.meta } : readCurrent(name, ctx.home, options);
-  const partly = (id: string, gone: string, effect: string): string =>
-    `knowledge build ${id} of instance "${name}" is partly deleted or damaged (${gone}): ${effect}. Ask the user whether to rebuild it: ai-4-snow discover -i ${name}`;
-  if (known) {
-    const gone = missingFiles(known);
-    if (gone) return { known, damage: partly(known.build.id, gone, NOT_CHECKED) };
-  }
-  // The build current.txt names lost its meta.json: the store reads the newest complete one instead, if any.
-  const named = kb ? undefined : pointedBuild(root);
-  const lost = named !== undefined && named !== known?.build.id && !existsSync(path.join(root, BUILDS_DIR, named, "meta.json"));
-  const damage = lost ? { damage: partly(named, "no meta.json", known ? `build ${known.build.id} was used in its place` : NOT_CHECKED) } : {};
-  return { ...(known ? { known, rules: known.build } : {}), ...damage };
+  const warnings: string[] = [];
+  const warn = (id: string, text: string): void => void warnings.push(`knowledge build ${id} of instance "${name}" ${text}. ${rebuildAdvice(name)}`);
+  // The build current.txt names lost its meta.json: the store took the newest complete one instead, if any.
+  const lost = kb ? undefined : lostBuild(knowledgeDir(name, ctx.home), known?.build.id);
+  if (lost) warn(lost.id, `${lost.why}: ${known ? `the newest complete build, ${known.build.id}, was taken in its place` : NOT_CHECKED}`);
+  if (known && !known.meta) warn(known.build.id, `cannot be used (its meta.json does not read, or another version of ai-4-snow wrote it): ${NOT_CHECKED}`);
+  const gone = known ? missingFiles(known) : [];
+  if (known && gone.length) warn(known.build.id, `is not whole (no ${gone.map((file) => `${file}.tsv`).join(", ")}): ${effectOf(gone)}`);
+  return { ...(known ? { known } : {}), gone, warnings };
 }
 
 /** What a warning says of a script that the knowledge rules did not judge. */
 export const NOT_CHECKED = "the script was not checked against the instance's knowledge";
 
+/** The end of each warning about a build that was not used, or not whole. */
+export const rebuildAdvice = (name: string): string => `Ask the user whether to rebuild it: ai-4-snow discover -i ${name}`;
+
 /** The files the target and the knowledge rules read (src/knowledge/schema.ts); without one, its rows read as none. */
 const RULE_FILES = ["tables", "fields", "choices", "scopes", "script_includes"];
 
-/** What the rules need and the build no longer has, by its meta's row counts; undefined when all is there. */
-function missingFiles({ build, meta }: CurrentKnowledge): string | undefined {
-  if (!meta) return "its meta.json is missing or not usable";
-  const gone = RULE_FILES.filter((file) => (meta.counts[file] ?? 0) > 0 && !existsSync(path.join(build.dir, `${file}.tsv`)));
-  return gone.length ? `no ${gone.map((file) => `${file}.tsv`).join(", ")}` : undefined;
+/** The {@link RULE_FILES} its meta counts rows for and the build no longer has. */
+function missingFiles({ build, meta }: CurrentKnowledge): string[] {
+  return meta ? RULE_FILES.filter((file) => (meta.counts[file] ?? 0) > 0 && !existsSync(path.join(build.dir, `${file}.tsv`))) : [];
+}
+
+/** What a build without these files does to the verdict (judgeWith and judgeTarget in cli.ts). */
+function effectOf(gone: readonly string[]): string {
+  const skipped = "the checks that need it were skipped";
+  return gone.includes("tables") ? `${skipped} for a script that reads, and one that writes is refused for each table it names` : skipped;
+}
+
+/**
+ * The build current.txt names when its meta.json is gone, and why it was not taken; undefined
+ * while it is the one that was. Asked again before it is called lost: a discover may have
+ * published another one since, and pruned this one.
+ */
+function lostBuild(root: string, taken: string | undefined): { id: string; why: string } | undefined {
+  const id = pointedBuild(root);
+  if (id === undefined || id === taken) return undefined;
+  const dir = path.join(root, BUILDS_DIR, id);
+  if (existsSync(path.join(dir, "meta.json")) || pointedBuild(root) !== id) return undefined;
+  return { id, why: existsSync(dir) ? "has no meta.json" : "is gone" };
 }
 
 /** The build id in current.txt; undefined without one. */

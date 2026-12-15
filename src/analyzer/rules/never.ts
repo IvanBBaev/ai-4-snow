@@ -33,8 +33,8 @@
 // and no flag or comment lowers it. The analyzer is an accident guard (R-10): a name the script
 // spells neither whole nor in part (`join`, `fromCharCode`), code in a string (`eval`,
 // evaluators, `new Function`), Java (`Packages`) and a property name it cannot resolve stay with
-// the rules that see them (EXEC-DYNAMIC, EXEC-JAVA, WRITE-PROPERTY, …);
-// test/analyzer/bypass.test.js pins those gaps (FIX-048, B-036).
+// the rules that see them (WRITE-UNRESOLVED-TABLE, EXEC-DYNAMIC, EXEC-JAVA, WRITE-PROPERTY, …);
+// test/analyzer/bypass.test.js pins them (FIX-048 closes the property names).
 
 import type {
   AnyNode,
@@ -132,7 +132,7 @@ const LISTED = `it is on ai-4-snow's never list (version ${NEVER_LIST.version}),
 /** The fix of every never finding. */
 export const NEVER_FIX = "Remove this write. If the change is needed, a person makes it in the instance; ai-4-snow never sends it.";
 
-function verbOf(ops: readonly NeverOp[]): string {
+export function verbOf(ops: readonly NeverOp[]): string {
   if (ops.length === 1) return ops[0] === "insert" ? "inserts a record into" : ops[0] === "update" ? "updates records of" : "deletes records of";
   return ops.length === 2 && ops.includes("insert") && ops.includes("update") ? "inserts or updates records of" : "writes records of";
 }
@@ -290,12 +290,24 @@ const isFieldElement = (v: AbstractValue): v is Extract<AbstractValue, { kind: "
  * The ops of a call whose method name is one of `names` (each value of a computed key): those of
  * its write methods; every op when a name is not a known string (fail closed).
  */
-function opsOfNames(names: readonly AbstractValue[]): readonly NeverOp[] {
+export function opsOfNames(names: readonly AbstractValue[]): readonly NeverOp[] {
   if (!names.every((v) => v.kind === "Str")) return NEVER_OPS;
   const ops = new Set<NeverOp>();
   for (const v of names)
     if (NEVER_DML_METHODS.has((v as { value: string }).value)) for (const op of neverMethodOps((v as { value: string }).value)) ops.add(op);
   return NEVER_OPS.filter((op) => ops.has(op));
+}
+
+/** The ops of `target` run with a record as `this`: a method a record has by name counts as that method, anything else as every op. */
+export function opsOfThisCall(target: AnyNode, ctx: WalkContext): readonly NeverOp[] {
+  if (target.type !== "MemberExpression") return NEVER_OPS;
+  const name = memberName(target, ctx);
+  const owner = globalName(target.object, ctx.scopes) ?? aliasedGlobalName(target.object, ctx.scopes);
+  const ownMethod =
+    recordTables(ctx.values.valueOf(target.object)).length > 0 ||
+    (owner !== undefined && RECORD_CLASSES.has(stripGlobal(owner).replace(/\.prototype$/, "")) && owner.endsWith(".prototype"));
+  if (name === undefined || !ownMethod) return NEVER_OPS;
+  return NEVER_DML_METHODS.has(name) ? neverMethodOps(name) : [];
 }
 
 /** True when a function's own body (not a nested function's) returns a value. */
@@ -310,7 +322,7 @@ function returnsValue(fn: AnyNode): boolean {
 }
 
 /** A function the script defines: the walk sees its body. */
-function isScriptFunction(callee: AnyNode, scopes: ScopeAnalysis): boolean {
+export function isScriptFunction(callee: AnyNode, scopes: ScopeAnalysis): boolean {
   if (callee.type === "FunctionExpression" || callee.type === "ArrowFunctionExpression") return true;
   if (callee.type !== "Identifier") return false;
   const binding = scopes.resolve(callee);
@@ -323,7 +335,7 @@ function isScriptFunction(callee: AnyNode, scopes: ScopeAnalysis): boolean {
 }
 
 /** A member write target: `x.f = …`, `x.f++`, `for (x.f in …)`, `({ a: x.f } = …)`. */
-function isAssignTarget(node: MemberExpression, ctx: WalkContext): boolean {
+export function isAssignTarget(node: MemberExpression, ctx: WalkContext): boolean {
   const parent = ctx.parent;
   const key = ctx.key;
   if (!parent) return false;
@@ -658,21 +670,10 @@ export function neverRule(options: Pick<AnalyzeOptions, "files"> = {}): WalkRule
    * op. A literal, `this` or a value the analyzer cannot type counts for nothing here.
    */
   const thisCall = (ctx: WalkContext, node: CallExpression, callee: MemberExpression, site: Site): void => {
-    const target = unwrap(callee.object);
     const thisArg = node.arguments[0];
     if (!thisArg || thisArg.type === "SpreadElement") return;
     const records = typedTables(ctx.values.valueOf(thisArg));
-    if (records.length === 0) return;
-    let ops: readonly NeverOp[] = NEVER_OPS;
-    if (target.type === "MemberExpression") {
-      const name = memberName(target, ctx);
-      const owner = globalName(target.object, ctx.scopes) ?? aliasedGlobalName(target.object, ctx.scopes);
-      const ownMethod =
-        recordTables(ctx.values.valueOf(target.object)).length > 0 ||
-        (owner !== undefined && RECORD_CLASSES.has(stripGlobal(owner).replace(/\.prototype$/, "")) && owner.endsWith(".prototype"));
-      if (name !== undefined && ownMethod) ops = NEVER_DML_METHODS.has(name) ? neverMethodOps(name) : [];
-    }
-    recordWrite(ctx, site, ops, records);
+    if (records.length > 0) recordWrite(ctx, site, opsOfThisCall(unwrap(callee.object), ctx), records);
   };
 
   /**

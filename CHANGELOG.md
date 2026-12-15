@@ -12,6 +12,21 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Changed
 
+- A write on a table the analyzer cannot resolve to a literal name is the new tier-X finding
+  `WRITE-UNRESOLVED-TABLE`, beside the write's own: a `deleteRecord()` loop on
+  `new GlideRecord(A4S.params.table)`, a name from a parameter, a property or a `join`, a record a
+  function returned, a write method taken without a call. `--write` alone no longer sends such a
+  script (exit 3, `blocked`): `next` asks for a read-only `A4S.count(table, query)` first, then for
+  `--allow WRITE-UNRESOLVED-TABLE`. Naming the table as a literal removes the finding; a protected
+  instance refuses it whatever the flags, and in a story frame it is a row of the never list, whose
+  version is now 2. A record handed to the script's own function on a literal system or security
+  table now gets that table's own rules (`WRITE-SECURITY-TABLE`, …), which it did not before. A
+  literal does not count as one in a script with a `with`, nor where the script may replace it
+  through the global object (`t = 'x_acme_request'; this.t = …`). `update()` on an object of the
+  script's own class, which the analyzer cannot type, is tier X now. In a script that does not
+  parse, the text scan also sees a record write called by its bare name inside `with`, through an
+  optional call, or by a method called in parentheses or taken into a variable and called. A
+  run-time guard of the never list's tables is built and switched off (B-036, OD-53).
 - With knowledge, a bulk write whose filter has a negated condition that the analyzer cannot read,
   or cannot prove to exclude rows, is refused with `--write` (exit 3, nothing sent), and neither
   `--force`, a suppression comment nor stale knowledge lowers it. A new rule,
@@ -32,7 +47,7 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   and `IN` (FIX-120).
 - `--force` on a script the analyzer could not parse (Rhino-only syntax, `ES-RHINO-EXT`) is accepted
   only together with `--write`, on every profile that is not protected: only a text scan judged the
-  script, and it can miss a write, such as one inside `with`. Without `--write` the run exits 3
+  script, and it can miss a write, such as one a script include makes. Without `--write` the run exits 3
   (`blocked`) before any request, and `next` names `--write` where only that is missing; with it the script goes as a write
   (`--reason`, `--approve`, rollback recorded). `META-UNUSED-WRITE` no longer says to drop
   `--write` for a script that did not parse. `ANALYZER-INTERNAL` says to report the failure, and

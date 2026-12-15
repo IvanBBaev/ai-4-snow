@@ -1,13 +1,14 @@
 {
   "$comment": [
-    "NEVER-LIST v1 (B-019; OD-42 D6, OD-53 I4-U3): what ai-4-snow never sends, on every profile, whatever the flags or comments. No flag unlocks a row; the owner's policy only adds to the list, and a frame cannot change it.",
+    "NEVER-LIST (B-019; OD-42 D6, OD-53 I4-U3): what ai-4-snow never sends, on every profile, whatever the flags or comments. No flag unlocks a row; the owner's policy only adds to the list, and a frame cannot change it.",
     "Loaded and validated by src/never/index.ts (a leaf: it imports nothing of the analyzer, the CLI or the output). Every row added or changed bumps `version`, and every row id is named in docs/story/story-v1.md section 13.",
     "A row: `id` (the never rule), `scope` (`everywhere`: every run; `frame`: inside a story frame only), `rule` (the rule ID its findings carry), `match` (one or more matchers), `source`, and `verified` (true only when every matcher is).",
-    "A matcher: its own `id`, `source` and `verified`, and exactly one kind: `tables` with `ops` (insert, update, delete), optionally narrowed to a write that sets one of `fields` (or, with `fieldNamedAtRunTime`, a field the analyzer cannot name); or `properties` (a write of a system property by that name).",
+    "A matcher: its own `id`, `source` and `verified`, and exactly one kind: `tables` with `ops` (insert, update, delete), optionally narrowed to a write that sets one of `fields` (or, with `fieldNamedAtRunTime`, a field the analyzer cannot name); `properties` (a write of a system property by that name); or `unresolvedTable` (true) with `ops` (a record write on a table the analyzer cannot resolve to a literal name).",
     "Patterns are lower case; a trailing `*` matches by prefix. Names are compared trimmed and in lower case. A property name is taken by the first matcher, in file order, that matches it: `ai4snow.policy` is WRITE-POLICY-PROPERTY, not NEVER-CONTROL.",
+    "Version 2 (B-036, OD-53 I4-Q13) added WRITE-UNRESOLVED-TABLE, the first row of scope `frame`: outside a frame `--allow WRITE-UNRESOLVED-TABLE` unlocks that rule.",
     "OD-66 (E6-Q12): no `glide.security.*` row as a whole; only the Scripting Governance prefixes below. verified: false marks names no family has confirmed yet (NEVER-TABLE-ACCESS until B-904's descriptor and PDI-7)."
   ],
-  "version": 1,
+  "version": 2,
   "rows": [
     {
       "id": "WRITE-POLICY-PROPERTY",
@@ -112,6 +113,22 @@
       ],
       "source": "OD-53 (I4-U3, SEC)",
       "verified": false
+    },
+    {
+      "id": "WRITE-UNRESOLVED-TABLE",
+      "scope": "frame",
+      "rule": "WRITE-UNRESOLVED-TABLE",
+      "match": [
+        {
+          "id": "unresolved-table",
+          "unresolvedTable": true,
+          "ops": ["insert", "update", "delete"],
+          "source": "OD-53 (I4-Q13, I4-U3)",
+          "verified": true
+        }
+      ],
+      "source": "OD-53 (I4-Q13, I4-U3)",
+      "verified": true
     }
   ]
 }

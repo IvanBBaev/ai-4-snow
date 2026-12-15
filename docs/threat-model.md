@@ -111,7 +111,8 @@ human ──TB1──▶ agent ──TB2──▶ ai-4-snow ──TB4──▶ i
    unsupported, and no harness recipe auto-approves `run` (B-404).
 7. **Evasive script.** `gr['dele'+'teRecord']()`, `eval`, evaluators, aliasing, a `javascript:`
    value in a query that is not one allow-listed helper call, also one split across known parts
-   of a query the script joins. Today: blocked (fail closed, B-208, B-018). Known gaps (script
+   of a query the script joins, a write on a table named at run time. Today: blocked (fail
+   closed, B-208, B-018, B-036). Known gaps (script
    includes, business rules, flows, `javascript:` in a query built at run time, the platform's
    query parser as the analyzer models it, …) are listed in
    [SECURITY.md](../SECURITY.md#analyzer-limits).

@@ -228,6 +228,8 @@ export interface WrapHooks {
   write?: boolean;
   /** The run's resolved write targets (B-034), carried in the run's literal as `P.targets` in write mode. */
   targets?: WriteTargets;
+  /** With `write`: the run-time guard of the never list's tables (B-036). Off: no CLI path sets it until B-261's measurement. */
+  tableGuard?: boolean;
   /** Replaces prelude slots (tests of the registry, B-279). */
   slots?: Partial<Record<SlotName, PreludeSlot>>;
 }
@@ -508,6 +510,7 @@ export function wrapScript(script: string, nonce: string, params: Record<string,
       ...(hooks.maxResult ? { maxResult: hooks.maxResult } : {}),
       ...(hooks.write ? { write: true } : {}),
       ...(targets ? { targets } : {}),
+      ...(hooks.write && hooks.tableGuard ? { tableGuard: true } : {}),
       params,
     },
     hooks.slots,

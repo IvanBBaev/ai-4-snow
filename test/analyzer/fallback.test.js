@@ -40,11 +40,11 @@ test("masking blanks comments and literal contents with equal-length spaces and 
 });
 
 test("an unterminated comment, string, regex or template masks only to its line break", () => {
-  assert.deepEqual(rulesAt("/* note\ngr.deleteRecord();"), ["WRITE-DML@2:4"]);
-  assert.deepEqual(rulesAt("var s = 'abc\ngr.deleteRecord();"), ["WRITE-DML@2:4"]);
-  assert.deepEqual(rulesAt("var r = /abc\ngr.deleteRecord();"), ["WRITE-DML@2:4"]);
-  assert.deepEqual(rulesAt("var t = `abc\ngr.deleteRecord();"), ["WRITE-DML@2:4"]);
-  assert.deepEqual(rulesAt("var t = `${a}\n`; var u = `abc\ngr.deleteRecord();"), ["WRITE-DML@3:4"]);
+  assert.deepEqual(rulesAt("/* note\ngr.deleteRecord();"), ["WRITE-DML@2:4", "WRITE-UNRESOLVED-TABLE@2:4"]);
+  assert.deepEqual(rulesAt("var s = 'abc\ngr.deleteRecord();"), ["WRITE-DML@2:4", "WRITE-UNRESOLVED-TABLE@2:4"]);
+  assert.deepEqual(rulesAt("var r = /abc\ngr.deleteRecord();"), ["WRITE-DML@2:4", "WRITE-UNRESOLVED-TABLE@2:4"]);
+  assert.deepEqual(rulesAt("var t = `abc\ngr.deleteRecord();"), ["WRITE-DML@2:4", "WRITE-UNRESOLVED-TABLE@2:4"]);
+  assert.deepEqual(rulesAt("var t = `${a}\n`; var u = `abc\ngr.deleteRecord();"), ["WRITE-DML@3:4", "WRITE-UNRESOLVED-TABLE@3:4"]);
   // A closed multi-line template stays masked.
   assert.deepEqual(rulesAt("var t = `abc\ngr.deleteRecord();`;"), []);
 });
@@ -115,7 +115,12 @@ test("typed receivers, tables, argument conditions and plain built-ins", () => {
   assert.deepEqual(rulesAt("Object.create(null); JSON.parse(s).update;"), []);
   assert.deepEqual(rulesAt("gr.setWorkflow(true); gr.setWorkflow(false); gr.setWorkflow(flag);"), ["WRITE-NO-WORKFLOW@1:26", "WRITE-NO-WORKFLOW@1:49"]);
   assert.deepEqual(rulesAt("gs.include('Fixed'); gs.include(name);"), ["EXEC-DYNAMIC@1:25"]);
-  assert.deepEqual(rulesAt("gr.deleteRecord.call(gr); gr?.update(); gr.update"), ["WRITE-DML@1:4", "WRITE-DML@1:31"]);
+  assert.deepEqual(rulesAt("gr.deleteRecord.call(gr); gr?.update(); gr.update"), [
+    "WRITE-DML@1:4",
+    "WRITE-UNRESOLVED-TABLE@1:4",
+    "WRITE-DML@1:31",
+    "WRITE-UNRESOLVED-TABLE@1:31",
+  ]);
 });
 
 test("GlideProperties.set in an unparseable script is WRITE-PROPERTY: on the class, and on a receiver the scan cannot type where the script names the class (FIX-063)", () => {
@@ -182,7 +187,7 @@ test("the never list in an unparseable script: literal or joined names, any case
   assert.deepEqual([never.action, never.resolve, never.never, never.unlock, never.confidence], ["block", "none", true, undefined, "medium"]);
   assert.match(
     never.message,
-    /^update\(\) on sys_history_line: updates records of sys_history_line, .*never list \(version 1\), and no flag unlocks it\. The script does not parse/,
+    /^update\(\) on sys_history_line: updates records of sys_history_line, .*never list \(version 2\), and no flag unlocks it\. The script does not parse/,
   );
 });
 
@@ -211,7 +216,7 @@ test("a script only the scan judges fails closed on the never list: a write in a
   const [coarse] = never("var t = 'sys_audit';\nvar gr = new GlideRecord(t);\ngr.deleteMultiple();");
   assert.match(
     coarse.message,
-    /^deleteMultiple\(\): writes in a script whose text names a table matching sys_audit\*, .*the scan cannot tell what it writes; it is on ai-4-snow's never list \(version 1\)/,
+    /^deleteMultiple\(\): writes in a script whose text names a table matching sys_audit\*, .*the scan cannot tell what it writes; it is on ai-4-snow's never list \(version 2\)/,
   );
   // The ops of the write count: syslog's rows refuse an update or a delete, not an insert; a read is no write.
   assert.deepEqual(never("var t = 'syslog';\nvar gr = new GlideRecord(t);\ngr.insert();"), []);
@@ -337,11 +342,270 @@ test("the scan reads a long name, and the space before one, once (FIX-065)", () 
   }
 });
 
+test("a record write the scan cannot tie to tables it spells is WRITE-UNRESOLVED-TABLE, confidence medium; a tied one carries its table's rules (B-036)", () => {
+  const unresolved = (text) => scan(text).filter((f) => f.rule === "WRITE-UNRESOLVED-TABLE");
+  const typed = "var gr = new GlideRecord('x_acme_task'); ";
+  const param = "var gr = new GlideRecord(A4S.params.t); ";
+  for (const text of [
+    param + "gr.update();",
+    param + "gr['update']();",
+    param + "gr?.update?.();",
+    param + "gr[m]();",
+    "new GlideRecord(t).insert();",
+    "(new GlideRecord(t)).insert();",
+    "new GlideQuery(t).where('a', 1).deleteMultiple();",
+    "var q = GlideQuery.parse(t, 'a=1'); q.where('b', 1).deleteMultiple();",
+    "var g = A4S.table(t); A4S.mustUpdate(g);",
+    "A4S.mustInsert(x);",
+    "new GlideMultipleDelete(t).execute();",
+    "var M = GlideMultipleDelete; new M('x_acme_task').execute();",
+    "for each (var gr in list) { gr.update(); }",
+    // The variable may hold another record than the one created on a literal table.
+    typed + "gr = other; gr.update();",
+    typed + "[gr] = [other]; gr.update();",
+    typed + "var h = gr; h.update();",
+    "function f(gr) { gr.update(); } " + typed + "f(other);",
+    "var o = { f(gr) { gr.update(); } }; " + typed + "o.f(other);",
+    typed + "with (o) { gr.update(); }",
+    "var gr = new GlideRecord('x_acme_task') || o; gr.update();",
+    "var gr = new GlideRecord('x_acme_task').ref; gr.update();",
+    "var GlideRecord = Foo; new GlideRecord('x_acme_task').update();",
+    // The method runs on a record given later.
+    typed + "gr.update.call(other);",
+    typed + "gr['update'].call(other);",
+    typed + "var f = gr.update; f.call(other);",
+    typed + "var f = gr['deleteRecord'];",
+    typed + "var { deleteRecord: d } = gr; d.call(other);",
+    typed + "var { update: u } = gr; u();",
+    typed + "with (gr) { update(); }",
+  ]) {
+    const found = unresolved(text);
+    assert.equal(found.length, 1, text);
+    assert.deepEqual([found[0].action, found[0].resolve, found[0].confidence], ["block", "approve", "medium"], text);
+    assert.match(found[0].message, /a table the analyzer cannot resolve to a literal name/);
+  }
+  for (const text of [
+    typed + "gr.query();\nwhile (gr.next()) { gr.update(); }",
+    "var gr = new GlideRecord('x_acme_task')\ngr.query()\nif (gr.next()) { gr.update() }",
+    typed + "gr.update(); gr = new GlideRecord('x_acme_' + 'item'); gr.deleteRecord();",
+    "var t = p ? 'x_acme_a' : 'x_acme_b'; var gr = new GlideRecord(t); gr.update();",
+    typed + "gr?.update();",
+    typed + "gr.update``;",
+    "new GlideRecord('x_acme_task').insert();",
+    "var q = new GlideQuery('x_acme_task').where('b', 2); q.where('a', 1).deleteMultiple();",
+    "var g = A4S.table('x_acme_task'); g.next(); A4S.mustUpdate(g);",
+    "A4S.mustInsert(new GlideRecord('x_acme_task'));",
+    "new GlideMultipleDelete('x_acme_task').execute();",
+    "if (opts.update) { gs.info('x'); } opts.update = 1; a[0] = 1; " + typed + "gr.update();",
+    param + "gr.query(); gs.info(gr.number);",
+  ])
+    assert.deepEqual(unresolved(text), [], text);
+  // The scan's own table rules read a literal only: what it ties by a variable or a helper is reported too.
+  for (const text of [
+    "var t = 'sys_user_has_role'; var gr = new GlideRecord(t); gr.insert();",
+    "var g = A4S.table('sys_user_has_role'); A4S.mustInsert(g);",
+    "new GlideRecord('sys_user_has_role').insert();",
+  ])
+    assert.ok(
+      scan(text).some((f) => f.rule === "WRITE-SECURITY-TABLE"),
+      text,
+    );
+});
+
+const isUnresolved = (text) => scan(text).some((f) => f.rule === "WRITE-UNRESOLVED-TABLE");
+const BAD = "new GlideRecord(A4S.params.t)";
+
+test("the scan ties a variable only when every occurrence that may bind or write it is an assignment it lists (B-036)", () => {
+  const record = "var gr = new GlideRecord('x_acme_task'); ";
+  const table = "var t = 'x_acme_task'; ";
+  const use = "new GlideRecord(t).insert();";
+  for (const text of [
+    // A table's name: a parameter, a pattern, a loop, another object's member of that name.
+    table + `var o = { purge(t) { ${use} } }; o.purge(A4S.params.t);`,
+    table + `var o = { 'purge'(t) { ${use} } };`,
+    table + `function f(t) { ${use} }`,
+    table + `function f(t = (1)) { ${use} }`,
+    table + `var f = (t, b = (2)) => ${use}`,
+    table + `var f = t => ${use}`,
+    table + `try { f(); } catch (t) { ${use} }`,
+    table + `[t] = [A4S.params.t]; ${use}`,
+    table + `({ t } = A4S.params); ${use}`,
+    table + `var { t } = A4S.params; ${use}`,
+    table + `for each ([t] in A4S.params.list) { ${use} }`,
+    table + `for (t of A4S.params.list) { ${use} }`,
+    table + `(t) = A4S.params.t; ${use}`,
+    table + `t += A4S.params.t; ${use}`,
+    table + `t ||= A4S.params.t; ${use}`,
+    table + `\\u0074 = A4S.params.t; ${use}`,
+    table + `this.t = A4S.params.t; ${use}`,
+    table + `global['t'] = A4S.params.t; ${use}`,
+    table + `this[A4S.params.k] = A4S.params.t; ${use}`,
+    table + "var o = { purge(t) { new GlideMultipleDelete(t).execute(); } };",
+    // A record, under any name of a method.
+    ...["each", "if", "'close'", "['close']", "3", "*close", "set x"].map((name) => `${record}var o = { ${name}(gr) { gr.insert(); } };`),
+    record + "var o = { close(gr, b = (1)) { gr.insert(); } };",
+    record + "function f(a = (1), gr) { gr.insert(); }",
+    record + `(gr) = ${BAD}; gr.insert();`,
+    record + `((gr)) = ${BAD}; gr.insert();`,
+    record + `\\u0067r = ${BAD}; gr.insert();`,
+    record + "function f(g\\u0072) { gr.insert(); }",
+    record + "for (g\\u0072 of A4S.params.list) gr.insert();",
+    record + `let (gr = ${BAD}) { gr.insert(); }`,
+    // The class or the helper that creates it is another one.
+    "function GlideRecord() { return A4S.params.r; } " + record + "gr.insert();",
+    "class GlideRecord { insert() {} } " + record + "gr.insert();",
+    "global.GlideRecord = A4S.params.K; " + record + "gr.insert();",
+    "A4S.table = A4S.params.f; A4S.table('x_acme_task').insert();",
+  ])
+    assert.ok(isUnresolved(text), text);
+  for (const text of [
+    table + use,
+    table + "t = 'x_acme_item'; " + use,
+    table + "gs.info(t); if (seen[t]) { f(t, 1); } " + use,
+    record + "function f(a, b) { gs.info(a); } f(gr, 1); gr.insert();",
+    record + "var o = { each(a) { gs.info(a); } }; var list = [gr.number, 1]; gr.insert();",
+    // A syntax error's open parenthesis holds arguments.
+    record + "gr.addQuery('active', true; gr.insert();",
+  ])
+    assert.equal(isUnresolved(text), false, text);
+});
+
+test("the scan ties a table's name only where every value of its variable is spelled whole (B-036)", () => {
+  const use = "new GlideRecord(t).insert();";
+  for (const value of [
+    "'x_acme_{0}'.replace('{0}', A4S.params.kind)",
+    "'x_acme_{0}'\n  .replace('{0}', A4S.params.kind)",
+    "`x_acme_{0}`.replace('{0}', A4S.params.kind)",
+    "('x_acme_{0}').replace('{0}', A4S.params.kind)",
+    "('x_acme_' + 'a').concat(A4S.params.kind)",
+    "'xx_acme_task'.slice(1)",
+    "'x_acme_task'[0]",
+    "'x_acme_task'\n[0]",
+    "'x_acme_task'?.concat(A4S.params.kind)",
+    "'ksat_emca_x'.split('').reverse().join('')",
+    "'x_acme_' + 'b'.concat(A4S.params.kind)",
+    "'x_acme_' + ('b').concat(A4S.params.kind)",
+    "A4S.params.k ? 'x_acme_a' : 'x_acme_b'.concat(A4S.params.kind)",
+    "A4S.params.k ? 'x_acme_a'.concat(A4S.params.kind) : 'x_acme_b'",
+    "'' || 'x_acme_b'.concat(A4S.params.kind)",
+    "'x_acme_a' == A4S.params.t",
+    "'x_acme_a' in A4S.params",
+    "'x_acme_a' - A4S.params.t",
+    "'x_acme_a' > A4S.params.t",
+    "`${'x_acme_a'.concat(A4S.params.kind)}`",
+  ]) {
+    for (const text of [
+      `var t = ${value}; ${use}`,
+      `var t = 'x_acme_task'; t = ${value}; ${use}`,
+      `var b = ${value}; var t = b; ${use}`,
+      `var b = ${value}; var t = 'x_' + b; ${use}`,
+      `new GlideRecord(${value}).insert();`,
+      `var t = ${value}; new GlideMultipleDelete(t).execute();`,
+    ])
+      assert.ok(isUnresolved(text), text);
+  }
+  assert.ok(isUnresolved(`var b = 'x_acme_{0}'; var t = b.replace('{0}', A4S.params.kind); ${use}`));
+  for (const text of [
+    `var t = 'x_acme_task'\n${use}`,
+    `var t = 'x_acme_task', n = 1; ${use}`,
+    `var t = 'x_acme_task' // a note\n\nif (n) { f(); }\n${use}`,
+    `var t; if (n) { t = 'x_acme_a' } else t = 'x_acme_b'; ${use}`,
+    `var t = ('x_acme_' + 'task'); ${use}`,
+    `var t = n ? 'x_acme_a' : 'x_acme_b'; ${use}`,
+    `var b = 'x_acme_'; var t = b + 'task'; ${use}`,
+    "var b = 'x_acme_'; var t = `${b}task`; " + use,
+    `${use} var t = 'x_acme_task'`,
+  ])
+    assert.equal(isUnresolved(text), false, text);
+  // The never list's names are not told by that rule: there a part that is spelled counts.
+  assert.ok(scan(`var t = 'sys_auditX'.replace('X', ''); new GlideRecord(t).deleteMultiple();`).some((f) => f.rule === "NEVER-EVIDENCE"));
+});
+
+test("text the masker may misread unties every name: it may hide the write of one (B-036)", () => {
+  const record = "var gr = new GlideRecord('x_acme_task'); ";
+  for (const text of [
+    `${record}if (n) /'/.test(gr = ${BAD}); var q = /'/; gr.insert();`,
+    `${record}var x = <a>'</a>; gr = ${BAD}; var y = <a>'</a>; gr.insert();`,
+  ])
+    assert.ok(isUnresolved(text), text);
+  for (const text of [`${record}if (a < b) { f(); } gr.insert();`, `${record}var n = (a + b) / 2; gr.insert();`]) assert.equal(isUnresolved(text), false, text);
+});
+
+test("the scan takes a member named global for the global object (B-036)", () => {
+  const name = "var t = 'x_acme_task'; ";
+  const use = "g[A4S.params.k] = A4S.params.t; new GlideRecord(t).insert();";
+  for (const text of [
+    `${name}var g = this.global; ${use}`,
+    `${name}var g = this['global']; ${use}`,
+    `${name}var g = global.global; ${use}`,
+    `${name}o.global[A4S.params.k] = 1; new GlideRecord(t).insert();`,
+  ])
+    assert.ok(isUnresolved(text), text);
+  for (const text of [`${name}global.count = 1; var g = {}; ${use}`, `${name}var g = global.list; ${use}`]) assert.equal(isUnresolved(text), false, text);
+});
+
+test("the scan reports update and insert read without a call, of a record or where the value is called (B-036)", () => {
+  const gr = `var gr = ${BAD}; `;
+  for (const text of [
+    gr + "gr.insert.bind(gr)();",
+    gr + "gr.update?.call(gr);",
+    gr + "gr.update.call?.(gr);",
+    gr + "gr.insert['call'](gr);",
+    gr + "gr.update?.['call'](gr);",
+    gr + "gr['insert']?.();",
+    gr + "gr?.['insert']?.();",
+    gr + "(gr['insert'])();",
+    gr + "(0, gr.insert)();",
+    gr + "var o = { u: gr.update }; o.u();",
+    `run(${BAD}.update);`,
+    `(${BAD}.update)();`,
+    "(load(1).update)();",
+    "var u = true && load(1).update; u();",
+    "var u; (u = load(1).update)();",
+    "var D = new global['GlideMultipleDelete'](t);",
+  ])
+    assert.ok(isUnresolved(text), text);
+  // The whole of a statement, and a value nobody calls.
+  for (const text of [gr + "gr.update;", "var last = load(1).update; gs.info(last);", "if (opts.insert) { f(); }"])
+    assert.equal(isUnresolved(text), false, text);
+});
+
+test("an object's keys named insert and update are no writes; in a pattern or a parameter list they are (B-036)", () => {
+  const pattern = "var [k, v] = pair; ";
+  for (const text of [
+    pattern + "var ops = { insert: 0, update: 0 };",
+    pattern + "f({ update: 1, a: { insert: 2 } });",
+    "for (var [k, v] in Iterator({ insert: 0, update: 0 })) { gs.info(k); }",
+  ])
+    assert.equal(isUnresolved(text), false, text);
+  for (const text of [
+    "var { update: u } = gr; u();",
+    "var { a: { insert: u } } = gr; u();",
+    "[{ update: u }] = list; u();",
+    "function f({ update: u }) { u(); }",
+  ])
+    assert.ok(isUnresolved(text), text);
+});
+
+test("in a script with a `with` the scan ties no write (B-036)", () => {
+  for (const text of [
+    "var t = 'x_acme_task'; with (o) { new GlideRecord(t).insert(); }",
+    "with (o) { new GlideRecord('x_acme_task').insert(); }",
+    "with (o) { new GlideMultipleDelete('x_acme_task').execute(); }",
+  ])
+    assert.ok(isUnresolved(text), text);
+});
+
 test("globals, escaped names and computed calls with a literal name are found", () => {
   assert.deepEqual(rulesAt("\\u0065val(s);"), ["EXEC-DYNAMIC@1:1"]);
   assert.deepEqual(rulesAt("var F = Function; global.eval(s);"), ["EXEC-DYNAMIC@1:9", "EXEC-DYNAMIC@1:19"]);
   assert.deepEqual(rulesAt("var f = new Packages.java.io.File(p);"), ["EXEC-JAVA@1:13"]);
-  assert.deepEqual(rulesAt("gr['delete\\u0052ecord'](); gr[\"update\"].call(gr); gr['update'];"), ["WRITE-DML@1:4", "WRITE-DML@1:31"]);
+  assert.deepEqual(rulesAt("gr['delete\\u0052ecord'](); gr[\"update\"].call(gr); gr['update'];"), [
+    "WRITE-DML@1:4",
+    "WRITE-UNRESOLVED-TABLE@1:4",
+    "WRITE-UNRESOLVED-TABLE@1:31",
+    "WRITE-DML@1:31",
+  ]);
   // Mentions in comments, strings, templates and regexes are not.
   assert.deepEqual(rulesAt("// eval(s)\nvar a = 'eval(s)' + `gr.update()` + /Packages/;"), []);
 });

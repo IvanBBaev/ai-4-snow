@@ -114,6 +114,16 @@ test("an instance that says it is production: the info script is the only reques
   assert.equal((await instanceInfo(executor, freshAttribution("discover"))).instanceName, "x");
 });
 
+test("the wrapper's own refusal of the info script is a production refusal, not an extract failure", async () => {
+  const executor = {
+    formFields: [],
+    async exec() {
+      return { ok: false, failure: "precondition", precondition: { kind: "production" }, message: "refused", logs: [] };
+    },
+  };
+  await assert.rejects(instanceInfo(executor, freshAttribution("discover")), ProductionRefused);
+});
+
 const INSERT = "var gr = new GlideRecord('incident');\ngr.initialize();\ngr.short_description = 'x';\nreturn gr.insert() ? 'ran' : 'no';";
 
 async function cliRun(value, argv, body = INSERT) {

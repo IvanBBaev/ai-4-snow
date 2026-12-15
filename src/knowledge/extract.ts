@@ -808,6 +808,7 @@ async function extractDataset(
 /** Runs the instance info script and checks its answer. */
 export async function instanceInfo(executor: ScriptExecutor, attribution: Attribution): Promise<InstanceInfo> {
   const infoRun = await executor.exec(INSTANCE_SCRIPT, { trailer: infoTrailer(attribution) });
+  if (!infoRun.ok && infoRun.precondition?.kind === "production") throw new ProductionRefused();
   if (!infoRun.ok) throw new ExtractError(`instance info: ${describe(infoRun)}`);
   if (isRecord(infoRun.result) && infoRun.result.production === "true") throw new ProductionRefused();
   const info = checkInfo(infoRun.result);

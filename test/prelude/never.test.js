@@ -223,6 +223,20 @@ test("the analysis's literal targets: tables with their ops, the fields set on t
     tables: [],
     properties: ["ai4snow.policy", "glide.y"],
   });
+  // A write run without its call (FIX-106) writes the record it runs on, and the property it is given.
+  assert.deepEqual(
+    targetsOf(
+      "var a = new GlideRecord('incident');\nvar b = new GlideRecord('problem');\na.update.call(b);\nReflect.apply(gs.setProperty, gs, ['Glide.X', '1']);\n" +
+        "var q = new GlideQuery('u_t');\nq.insert.call(q, { c: 1 });\nq.deleteMultiple.bind(q)();",
+    ),
+    {
+      tables: [
+        { table: "problem", ops: ["update"] },
+        { table: "u_t", ops: ["insert", "delete"], fields: ["c"] },
+      ],
+      properties: ["glide.x"],
+    },
+  );
   assert.deepEqual(
     targetsOf("var g = new GlideRecord('sys_db_object');\ng.get('x');\ng.applyEncodedQuery('create_access=true^label=y');\ng.update();").tables,
     [{ table: "sys_db_object", ops: ["update"], fields: ["create_access", "label"] }],

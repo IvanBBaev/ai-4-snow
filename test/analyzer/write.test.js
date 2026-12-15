@@ -113,6 +113,75 @@ test("a write method as a template's tag is reported as its call: the position, 
   }
 });
 
+test("a write method run without its call is reported as its call: the position, the message and the binding (FIX-106)", () => {
+  const prefix = "var gr = new GlideRecord('incident');\ngr.addQuery('active', false);\n";
+  for (const [method, rule] of [
+    ["update", "WRITE-DML"],
+    ["deleteMultiple", "WRITE-BULK"],
+  ]) {
+    const { snippet, ...expected } = analyze(`${prefix}gr.${method}();`)[0];
+    assert.ok(snippet.endsWith("();"));
+    // At the method's name where the call names it, else at the call's own name.
+    for (const [script, column] of [
+      [`gr.${method}.call(gr);`, 4],
+      [`gr.${method}.apply(gr, []);`, 4],
+      [`gr.${method}.bind(gr)();`, 4],
+      [`gr.${method}.bind(gr)\`x\`;`, 4],
+      [`(gr?.${method}).call(gr);`, 6],
+      [`Reflect.apply(gr.${method}, gr, []);`, 18],
+      [`var f = gr.${method}; f.call(gr);`, 22 + method.length - 6],
+      [`var f = gr.${method}.bind(gr); f();`, 29 + method.length - 6],
+    ]) {
+      const found = analyze(prefix + script);
+      assert.deepEqual({ ...found[0], snippet: undefined }, { ...expected, column, snippet: undefined }, script);
+      assert.deepEqual(rulesOf(found), [rule, "WRITE-NO-ROLLBACK"], script);
+      assert.deepEqual([found[1].line, found[1].column], [3, column], script);
+      assert.deepEqual(rulesOf(analyze(prefix + script, { rollback: true })), [rule], script);
+    }
+  }
+});
+
+test("the record a detached write runs on gives its table and binding; one the analyzer cannot tell is any table (FIX-106)", () => {
+  const prefix = "var gr = new GlideRecord('incident');\nvar task = new GlideRecord('sc_task');\n";
+  const dml = (script) => analyze(prefix + script, { rollback: true }).filter((f) => f.rule === "WRITE-DML");
+  const [known] = dml("gr.update.call(task);");
+  assert.match(known.message, /in sc_task\.$/);
+  assert.equal(known.binding, dml("task.update();")[0].binding);
+  for (const [script, binding] of [
+    ["gr.update.call(kgfixOther);", undefined],
+    ["gr.update.call();", undefined],
+    ["gr.update.apply(...A4S.params.args);", undefined],
+    ["var f = gr.update; f();", undefined],
+  ]) {
+    const [found] = dml(script);
+    assert.match(found.message, /in incident or a table the analyzer cannot determine\.$/, script);
+    assert.equal(found.binding, binding, script);
+  }
+  // A method of a value the analyzer cannot type runs on the record it is given.
+  assert.match(dml("kgfixOther.update.call(task);")[0].message, /cannot determine, so it is treated as .*in sc_task\.$/);
+});
+
+test("a write method the analyzer does not follow to its call is that write where it is taken (FIX-106)", () => {
+  const prefix = "var gr = new GlideRecord('incident');\n";
+  for (const script of ["var all = [gr.update];", "[1].forEach(gr.update, gr);", "var o = {}; o.save = gr.update;", "kgfixSave = gr.update;"]) {
+    const found = analyze(prefix + script, { rollback: true });
+    assert.deepEqual(rulesOf(found), ["WRITE-DML", "WRITE-UPDATESET"], script);
+    assert.match(found[0].message, /^gr\.update takes the method without calling it.*in incident or a table the analyzer cannot determine\.$/, script);
+  }
+  // Followed to every call: reported there only.
+  for (const script of ["var f = gr.update;\nif (f) f.call(gr);", "var f = gr.update.bind(gr);\nf();"]) {
+    const found = analyze(prefix + script, { rollback: true });
+    assert.deepEqual(
+      found.map((f) => [f.rule, f.line]),
+      [["WRITE-DML", 3]],
+      script,
+    );
+  }
+  // A method of an untyped value kept in a variable no call reads may be any property.
+  for (const script of ["var insert = opts.insert; insert.push(1);", "if (opts.update) gs.info('x');", "var { update } = { update: 1 };"])
+    assert.deepEqual(rulesOf(analyze(script, { rollback: true })), [], script);
+});
+
 test("record writes carry the binding of their record, shared with other rules of the analysis", () => {
   const findings = analyze(
     "var a = new GlideRecord('incident'); a.addQuery('active', false); a.deleteMultiple();\n" +

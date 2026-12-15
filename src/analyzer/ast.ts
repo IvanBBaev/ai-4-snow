@@ -163,7 +163,7 @@ export function staticPropertyName(node: NodeOf<"MemberExpression">): string | u
 export type CallNode = NodeOf<"CallExpression" | "TaggedTemplateExpression">;
 
 /** `node` without the parentheses and the optional chain around it: the `gr.update` of `(gr?.update)()`. */
-function bare(node: AnyNode): AnyNode {
+export function unwrap(node: AnyNode): AnyNode {
   let n = node;
   while (n.type === "ChainExpression" || n.type === "ParenthesizedExpression") n = n.expression;
   return n;
@@ -171,7 +171,7 @@ function bare(node: AnyNode): AnyNode {
 
 /** The member a call calls or a template uses as its tag, in parentheses and an optional chain too. */
 export function calledMember(node: CallNode): NodeOf<"MemberExpression"> | undefined {
-  const called = bare(node.type === "CallExpression" ? node.callee : node.tag);
+  const called = unwrap(node.type === "CallExpression" ? node.callee : node.tag);
   return called.type === "MemberExpression" ? called : undefined;
 }
 
@@ -182,7 +182,7 @@ export function calledMember(node: CallNode): NodeOf<"MemberExpression"> | undef
 export function isCalled(node: AnyNode, ancestors: readonly AnyNode[]): boolean {
   let child = node;
   let i = ancestors.length - 1;
-  for (; i >= 0 && bare(ancestors[i]!) !== ancestors[i]; i--) child = ancestors[i]!;
+  for (; i >= 0 && unwrap(ancestors[i]!) !== ancestors[i]; i--) child = ancestors[i]!;
   const p = ancestors[i];
   return (p?.type === "CallExpression" && p.callee === child) || (p?.type === "TaggedTemplateExpression" && p.tag === child);
 }
@@ -192,11 +192,15 @@ const CALL_METHODS: ReadonlySet<string> = new Set(["call", "apply", "bind"]);
 
 /**
  * Where the value of `node` flows, given its ancestors (innermost last): `stored` (a variable,
- * property, array, return value), `function` (called indirectly, passed as an argument, the
- * object of `.call`/`.apply`/`.bind`, or the tag of a template), or undefined when it is only
- * tested, compared or read.
+ * property, array, return value), `function` (called indirectly, passed as an argument or in a
+ * template to its tag, the object of `.call`/`.apply`/`.bind`, or the tag of a template), or undefined when it is only
+ * tested, compared or read. `nameOf` reads a member's name (a joined one too, with the values).
  */
-export function valueFlow(node: AnyNode, ancestors: readonly AnyNode[]): "stored" | "function" | undefined {
+export function valueFlow(
+  node: AnyNode,
+  ancestors: readonly AnyNode[],
+  nameOf: (member: NodeOf<"MemberExpression">) => string | undefined = staticPropertyName,
+): "stored" | "function" | undefined {
   let child: AnyNode = node;
   for (let i = ancestors.length - 1; i >= 0; i--) {
     const p = ancestors[i]!;
@@ -221,9 +225,14 @@ export function valueFlow(node: AnyNode, ancestors: readonly AnyNode[]): "stored
       case "TaggedTemplateExpression":
         // A tag is called with the template's parts (`gr.deleteMultiple```), never a plain read.
         return p.tag === child ? "function" : undefined;
+      case "TemplateLiteral": {
+        // A template's values are its tag's arguments; without a tag they are made a string.
+        const outer = ancestors[i - 1];
+        return outer?.type === "TaggedTemplateExpression" && outer.quasi === p ? "function" : undefined;
+      }
       case "MemberExpression": {
         if (p.object !== child) return undefined;
-        const name = staticPropertyName(p);
+        const name = nameOf(p);
         return name !== undefined && CALL_METHODS.has(name) ? "function" : undefined;
       }
       case "VariableDeclarator":

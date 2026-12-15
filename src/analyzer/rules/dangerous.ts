@@ -2,8 +2,9 @@
 // Pure: no I/O.
 //
 // One walk rule reports the tier-X effects of the catalogue (api.ts): calls, template tags
-// (`gr.insert`x`` calls gr.insert), global references and record writes on sensitive tables. The tier-W effects of the same calls
-// are left to the write rules (write.ts); both rules run in the same walk.
+// (`gr.insert`x`` calls gr.insert), methods run another way (`gr.insert.call(gr)`, invocations.ts),
+// global references and record writes on sensitive tables. The tier-W effects of the same calls are
+// left to the write rules (write.ts); both rules run in the same walk.
 //
 // The analyzer is an accident guard, not a security boundary (R-10). The cheap ways to
 // hide a call from it stay visible and are reported as tier X, so they need the user's
@@ -32,9 +33,10 @@ import {
   type EffectMatch,
   type TableEntry,
 } from "../api.js";
-import { childrenOf, isFunction, isVariableName, staticPropertyName, valueFlow, type CallNode } from "../ast.js";
+import { childrenOf, isFunction, isVariableName, staticPropertyName, unwrap, valueFlow, type CallNode } from "../ast.js";
 import dangerousData from "../data/dangerous.json" with { type: "json" };
 import { parseEncodedQuery } from "../encoded-query.js";
+import { memberNameOf, takenFlow, takenMethod } from "../invocations.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import type { Binding, ScopeAnalysis } from "../scope.js";
 import type { Confidence, Position } from "../types.js";
@@ -166,14 +168,9 @@ function aliasGroups(scopes: ScopeAnalysis): Map<Binding, Set<Binding>> {
 // ---------------------------------------------------------------------------------------
 // Helpers
 
-const unwrap = (node: AnyNode): AnyNode => (node.type === "ChainExpression" || node.type === "ParenthesizedExpression" ? unwrap(node.expression) : node);
-
 const positionOf = (node: AnyNode): Position => ({ line: node.loc!.start.line, column: node.loc!.start.column + 1 });
 
-/** The name of a member: an identifier, a literal key or a key that is a known string. */
-function memberName(node: MemberExpression, ctx: WalkContext): string | undefined {
-  return staticPropertyName(node) ?? (node.computed ? ctx.values.stringOf(node.property) : undefined);
-}
+const memberName = (node: MemberExpression, ctx: WalkContext): string | undefined => memberNameOf(node, ctx.values);
 
 function sourceName(node: AnyNode): string {
   if (node.type === "Identifier") return node.name;
@@ -455,7 +452,7 @@ function isDirectCallee(node: AnyNode, ctx: WalkContext): boolean {
 
 /** Where the value of `node` flows (ast.ts `valueFlow`), from the walk's ancestors. */
 function flowOf(node: AnyNode, ctx: WalkContext): "stored" | "function" | undefined {
-  return valueFlow(node, ctx.ancestors);
+  return valueFlow(node, ctx.ancestors, (member) => memberName(member, ctx));
 }
 
 /** The variable a stored value is written to (`var f = …`, `f = …`), if any. */
@@ -504,8 +501,10 @@ interface Reported {
 }
 
 interface BulkSite {
-  call: CallNode;
-  receiver: AnyNode;
+  /** Where the write runs: the call, the template, or the member taken without a call the analyzer reads. */
+  call: AnyNode;
+  /** The records' object; undefined when the analyzer cannot tell. */
+  receiver: AnyNode | undefined;
   position: Position;
   what: string;
   effect: string;
@@ -610,7 +609,7 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
   const functionMethod = (node: CallExpression, ctx: WalkContext): void => {
     const callee = unwrap(node.callee);
     if (callee.type !== "MemberExpression") return;
-    const name = staticPropertyName(callee);
+    const name = memberName(callee, ctx);
     if (name === undefined || !FUNCTION_METHODS.has(name)) return;
     const target = unwrap(callee.object);
     if (target.type === "MemberExpression" && target.computed && memberName(target, ctx) === undefined && isDynamicReceiver(target.object, ctx)) {
@@ -635,6 +634,23 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
     );
   };
 
+  const bulkSite = (ctx: WalkContext, match: EffectMatch, call: AnyNode, position: Position, name: string, receiver: AnyNode | undefined): void => {
+    const entry = match.entry;
+    if (entry.kind !== "method") return;
+    bulkSites.push({
+      call,
+      receiver,
+      position,
+      what:
+        match.via === "bare"
+          ? `${name || entry.method}() on a value whose type the analyzer cannot determine (treated as ${entry.class}.${name || entry.method}())`
+          : `${match.receiver ?? entry.class}.${name || entry.method}()`,
+      effect: entry.effect,
+      tables: match.tables,
+      binding: receiver && recordBindingKey(receiver, ctx.scopes),
+    });
+  };
+
   /** A call, or a template whose tag is a method: `gr.insert`x`` calls gr.insert (FIX-070). */
   const visitCall = (node: CallNode, ctx: WalkContext): void => {
     const call = node.type === "CallExpression" ? node : undefined;
@@ -642,33 +658,25 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
     const member = callee.type === "MemberExpression" ? callee : undefined;
     const position = member ? positionOf(member.property) : positionOf(node);
     const name = member ? (memberName(member, ctx) ?? "") : "";
-    const matches = effectsAt(node, ctx);
-    reportMatches(ctx, matches, position, name);
-
-    for (const match of matches) {
+    for (const match of effectsAt(node, ctx)) {
+      // A method run another way (`gr.insert.call(gr)`) has its own place, name and record (FIX-106).
+      const run = match.run;
+      const at = run ? positionOf(run.at) : position;
+      const method = run ? (memberName(run.member, ctx) ?? "") : name;
+      const receiver = run ? run.on : member?.object;
+      reportMatches(ctx, [match], at, method);
       const entry = match.entry;
-      if (entry.kind !== "method" || !member) continue;
+      if (entry.kind !== "method") continue;
       if (entry.rule === "WRITE-BULK") {
-        bulkSites.push({
-          call: node,
-          receiver: member.object,
-          position,
-          what:
-            match.via === "bare"
-              ? `${name || entry.method}() on a value whose type the analyzer cannot determine (treated as ${entry.class}.${name || entry.method}())`
-              : `${match.receiver ?? entry.class}.${name || entry.method}()`,
-          effect: entry.effect,
-          tables: match.tables,
-          binding: recordBindingKey(member.object, ctx.scopes),
-        });
+        bulkSite(ctx, match, node, at, method, receiver);
       } else if (entry.rule === "SIDE-EVENT") {
-        const arg = node.type === "CallExpression" ? node.arguments[0] : node.quasi;
+        const arg = run ? run.args[0] : node.type === "CallExpression" ? node.arguments[0] : node.quasi;
         const event = arg && arg.type !== "SpreadElement" ? ctx.values.stringOf(arg) : undefined;
         if (event !== undefined && NOTIFICATION_EVENT.test(event)) {
           report(ctx, {
             rule: "SIDE-EMAIL",
-            message: `${name || entry.method}() queues the event '${event}', whose name looks like a notification; e-mail sent to real people cannot be undone.`,
-            position,
+            message: `${method || entry.method}() queues the event '${event}', whose name looks like a notification; e-mail sent to real people cannot be undone.`,
+            position: at,
             confidence: "medium",
           });
         }
@@ -777,17 +785,23 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
 
     // A write method read without a call: `var f = gr.deleteRecord;`, `gs.setProperty.call(gs, …)`.
     if (name !== undefined && !isDirectCallee(node, ctx)) {
-      const flow = flowOf(node, ctx);
+      const flow = takenFlow(node, ctx);
       if (flow === undefined) return;
       const matches = memberEffects(node, undefined, ctx).filter((m) => m.entry.rule !== null);
       if (matches.length === 0) return;
       const typed = matches.filter((m) => m.via === "class");
+      // Where no call the analyzer reads runs the method, its tables and effects are judged here (FIX-106).
+      if (takenMethod(node, typed.length > 0, ctx)) {
+        reportMatches(ctx, matches, position, name);
+        // The record it runs on is not known there, so neither are its filters.
+        for (const match of matches) if (match.entry.rule === "WRITE-BULK") bulkSite(ctx, match, node, position, name, undefined);
+      }
       const what = `${sourceName(node.object) || "a value"}.${name}`;
       const message =
         `${what} takes the method ${name} without calling it, so the analyzer cannot follow where it is called; ` + `it ${matches[0]!.entry.effect}.`;
       if (typed.length > 0 || flow === "function") {
         dynamicMember(ctx, position, message);
-      } else {
+      } else if (flow === "stored") {
         // An untyped receiver: report only when the variable it is stored in is called.
         const binding = storedInto(node, ctx);
         if (binding) storedReads.push({ binding, position, message });
@@ -851,6 +865,7 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
 
   function bulkFilter(site: BulkSite, ctx: FinishContext, groups: Map<Binding, Set<Binding>>): FilterState {
     const states: FilterState[] = [];
+    if (!site.receiver) return "unfiltered";
     let untyped = false;
     for (const value of ctx.values.valueOf(site.receiver)) {
       if (value.kind === "GQ") states.push(value.chain.some((m) => GLIDE_QUERY_FILTERS.has(m)) ? "filtered" : "unfiltered");
@@ -862,8 +877,8 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
   }
 
   function bindingFilter(site: BulkSite, ctx: FinishContext, groups: Map<Binding, Set<Binding>>): FilterState {
-    const receiver = unwrap(site.receiver);
-    if (receiver.type !== "Identifier") return "unfiltered";
+    const receiver = site.receiver && unwrap(site.receiver);
+    if (receiver?.type !== "Identifier") return "unfiltered";
     const binding = ctx.scopes.resolve(receiver);
     if (!binding) return "unfiltered";
     let state: FilterState = "unfiltered";

@@ -2,8 +2,9 @@
 // owns and the sweep that removes one instance's part of it. Raising the class (B-271) and
 // `forget` work from this list. test/policy.test.js runs a fixture flow and checks that every file
 // the CLI wrote into the data and config folders belongs to a store here, so a new store adds its
-// entry (and a step of that flow) in the same commit. A leaf module: node:fs and node:path only;
-// the file names repeat the owning modules' constants, and the test compares them.
+// entry (and a step of that flow) in the same commit. A leaf module: node:fs, node:path, the lock
+// and the attempt guard whose file it rewrites; the other file names repeat the owning modules'
+// constants, and the test compares them.
 //
 // A sweep never follows a link and never touches another instance's part. It first removes what
 // makes a build readable (current.txt, each build's meta.json, the flat layout's meta.json, the
@@ -16,6 +17,8 @@
 
 import { lstatSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
 import path from "node:path";
+import { withAttemptsLock } from "./analyzer/attempts.js";
+import { LockBusyError, retryFs } from "./lock.js";
 
 function deepFreeze<T>(value: T): T {
   if (value && typeof value === "object" && !Object.isFrozen(value)) {
@@ -134,7 +137,8 @@ const REGISTRY: Record<StoreId, StoreDefinition> = {
   },
   locks: {
     id: "locks",
-    title: "locks (knowledge/<instance>/lock, history/<instance>.jsonl.lock, and beside each the claims and marks of its last epochs)",
+    title:
+      "locks (knowledge/<instance>/lock, history/<instance>.jsonl.lock, state/attempts.json.lock, and beside each the claims and marks of its last epochs)",
     locations: ["data"],
     raise: {
       sweep: false,
@@ -154,6 +158,8 @@ export const STORE_IDS: readonly StoreId[] = deepFreeze(Object.keys(REGISTRY) as
 export type Ownership = { store: StoreId; instance?: string } | { container: true; instance?: string };
 
 const TEMP = /\.tmp-\d+$/;
+/** A temporary file of the attempt guard's writers (src/analyzer/attempts.ts, and the sweep below). */
+const ATTEMPTS_TEMP = /^attempts\.json\.\d+\.tmp$/;
 const BUILD_ID = /^\d{8}T\d{6}Z-[0-9a-f]{6}$/;
 const FLAT_FILE = /^(?:meta\.json|INDEX\.md|[a-z_]+\.tsv)$/;
 const SPILL_FILE = /^(.+)-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z(?:-\d+)?\.json$/;
@@ -215,7 +221,11 @@ function knowledgeOwner([name, entry, ...rest]: string[]): Ownership | undefined
 
 function stateOwner([name, file, ...rest]: string[]): Ownership | undefined {
   if (name === undefined) return folder();
-  if (name === "attempts.json" || /^attempts\.json\.\d+\.tmp$/.test(name)) return file === undefined ? own("attempts") : undefined;
+  if (name === "attempts.json" || ATTEMPTS_TEMP.test(name)) return file === undefined ? own("attempts") : undefined;
+  if (name.startsWith("attempts.json.lock")) {
+    const sibling = name.slice("attempts.json.lock".length);
+    return file === undefined && (sibling === "" || LOCK_SIBLING.test(sibling)) ? own("locks") : undefined;
+  }
   if (name.includes(".") || rest.length) return undefined;
   if (file === undefined) return folder(name);
   if (file === "auth-fail.json") return own("auth-backoff", name);
@@ -353,8 +363,15 @@ function readabilityMarker(location: Location, relative: string): boolean {
   return rest.length === 3 && first === "builds" && BUILD_ID.test(second ?? "") && third === "meta.json";
 }
 
+/** Records a path the sweep could not cover. */
+type Skip = (location: Location, relative: string, why: string) => void;
+
+/** Why a link is in the receipt although the sweep removes it. */
+const LINK_ONLY = "a link, never followed: the sweep removes the link only, not what it points to";
+
 interface Removal {
   file: string;
+  size: number;
   location: Location;
   root: string;
   relative: string;
@@ -376,7 +393,7 @@ export function sweepInstance(instance: string, options: SweepOptions): SweepRec
   // The installation key is shared by every instance (each has its own salt): it is not counted as swept.
   const counts = new Map<StoreId, SweepCount>(sweeps.filter((store) => store !== "history-key").map((store) => [store, { store, files: 0, bytes: 0 }]));
   const skipped = new Map<string, SweepSkip>();
-  const skip = (location: Location, relative: string, why: string): void => {
+  const skip: Skip = (location, relative, why) => {
     const key = `${location}:${relative}`;
     if (!skipped.has(key)) skipped.set(key, { location, path: relative, why });
   };
@@ -384,11 +401,8 @@ export function sweepInstance(instance: string, options: SweepOptions): SweepRec
   const removals: Removal[] = [];
   const folders: string[] = [];
   const plan = (location: Location, root: string, store: StoreId, file: string, size: number, link: boolean, first: boolean): void => {
-    const count = counts.get(store);
-    if (!count) return;
-    count.files++;
-    count.bytes += link ? 0 : size;
-    removals.push({ file, location, root, relative: path.relative(root, file).split(path.sep).join("/"), store, link, first });
+    if (!counts.has(store)) return;
+    removals.push({ file, size, location, root, relative: path.relative(root, file).split(path.sep).join("/"), store, link, first });
   };
 
   /**
@@ -417,7 +431,7 @@ export function sweepInstance(instance: string, options: SweepOptions): SweepRec
       if (store === undefined) skip(location, relative, "a link, never followed: nothing below it is swept");
       else if (own && counts.has(store)) {
         plan(location, root, store, file, stat.size, true, true);
-        skip(location, relative, "a link, never followed: the sweep removes the link only, not what it points to");
+        skip(location, relative, LINK_ONLY);
       }
       return;
     }
@@ -460,8 +474,17 @@ export function sweepInstance(instance: string, options: SweepOptions): SweepRec
     ...removals.filter((removal) => removal.first && path.basename(removal.file) !== "current.txt"),
     ...removals.filter((removal) => !removal.first),
   ];
-  if (!dryRun) {
-    for (const { file, link, location, root, relative } of ordered) {
+  // Counted when it is gone (FIX-046); a dry run counts what it would remove.
+  const tally = ({ store, size, link }: Removal): void => {
+    const count = counts.get(store);
+    if (!count) return;
+    count.files++;
+    count.bytes += link ? 0 : size;
+  };
+  if (dryRun) ordered.forEach(tally);
+  else {
+    for (const removal of ordered) {
+      const { file, location, root, relative } = removal;
       options.beforeRemove?.(file);
       // The parents were links-free when planned; a swap since then must not redirect the removal.
       const swapped = swappedParent(root, file);
@@ -470,15 +493,17 @@ export function sweepInstance(instance: string, options: SweepOptions): SweepRec
         continue;
       }
       try {
-        if (link) unlinkSync(file);
-        else rmSync(file, RM);
+        const went = removeFile(file);
+        if (went.link && !removal.link) skip(location, relative, LINK_ONLY);
+        tally({ ...removal, ...went });
       } catch (error) {
-        skip(location, relative, `cannot remove it (${errorCode(error)}): not swept`);
+        // Gone already: nothing is left behind, and this sweep did not remove it.
+        if (errorCode(error) !== "ENOENT") skip(location, relative, `cannot remove it (${errorCode(error)}): not swept`);
       }
     }
   }
   const attempts = counts.get("attempts");
-  if (attempts) attempts.entries = sweepAttempts(options.dataDir, target, dryRun, skip);
+  if (attempts) sweepAttempts(options.dataDir, target, dryRun, attempts, skip);
   if (!dryRun) {
     // Deepest first; a folder that still holds anything (a lock, another store) stays.
     for (const dir of folders.sort((a, b) => b.length - a.length)) {
@@ -491,6 +516,14 @@ export function sweepInstance(instance: string, options: SweepOptions): SweepRec
   }
   const skips = [...skipped.values()];
   return { instance, reason: options.reason, dryRun, swept: [...counts.values()], kept, skipped: skips, complete: skips.length === 0 };
+}
+
+/** Removes a file, or a link without what it points to, and says what went, as it was then; ENOENT when it was gone already. */
+function removeFile(file: string): { size: number; link: boolean } {
+  const stat = lstatSync(file);
+  if (stat.isDirectory()) throw Object.assign(new Error("a folder"), { code: "EISDIR" });
+  retryFs(() => unlinkSync(file));
+  return { size: stat.size, link: stat.isSymbolicLink() };
 }
 
 /** Why a removal must not go ahead: a folder between `root` and `file` is now a link or not a folder. */
@@ -515,7 +548,7 @@ function swappedParent(root: string, file: string): string | undefined {
 }
 
 /** lstat, or undefined: absent (ENOENT) quietly, any other failure recorded as skipped. */
-function lstatOrSkip(file: string, location: Location, relative: string, skip: (location: Location, relative: string, why: string) => void): Stats | undefined {
+function lstatOrSkip(file: string, location: Location, relative: string, skip: Skip): Stats | undefined {
   try {
     return lstatSync(file);
   } catch (error) {
@@ -525,82 +558,116 @@ function lstatOrSkip(file: string, location: Location, relative: string, skip: (
 }
 
 /**
- * Drops the instance's entries from the attempt guard's shared file and returns how many went.
- * Only a real `state/` folder and a real file are read and rewritten (never through a link); the
- * rewrite goes through a new temporary file (`wx`).
+ * Drops the instance's entries from the attempt guard's shared file, and the temporary files that
+ * a crashed writer left beside it, which can hold them too (FIX-046). Only a real `state/` folder
+ * and a real file are read and rewritten (never through a link). The read, the change and the
+ * rename happen under the lock the guard's own writer takes, so no save of another instance's run
+ * is lost; the rewrite goes through a new temporary file (`wx`).
  */
-function sweepAttempts(dataDir: string, instance: string, dryRun: boolean, skip: (location: Location, relative: string, why: string) => void): number {
-  const folder = lstatOrSkip(path.join(dataDir, "state"), "data", "state", skip);
-  if (!folder) return 0;
+function sweepAttempts(dataDir: string, instance: string, dryRun: boolean, count: SweepCount, skip: Skip): void {
+  count.entries = 0;
+  const dir = path.join(dataDir, "state");
+  const folder = lstatOrSkip(dir, "data", "state", skip);
+  if (!folder) return;
   if (!folder.isDirectory()) {
     skip("data", "state", folder.isSymbolicLink() ? "a link, never followed: nothing below it is swept" : "not a folder: not swept");
-    return 0;
+    return;
   }
-  const file = path.join(dataDir, "state", "attempts.json");
+  const present = (): string[] => {
+    try {
+      return readdirSync(dir).filter((name) => name === "attempts.json" || ATTEMPTS_TEMP.test(name));
+    } catch {
+      return []; // the walk of the state folder has reported it
+    }
+  };
+  if (!present().length) return;
+  const sweep = (held: () => boolean): void => {
+    for (const name of present().filter((entry) => ATTEMPTS_TEMP.test(entry))) sweepLeftover(path.join(dir, name), dryRun, count, held, skip);
+    count.entries = rewriteAttempts(path.join(dir, "attempts.json"), instance, dryRun, count, held, skip);
+  };
+  if (dryRun) return sweep(() => true);
+  try {
+    withAttemptsLock(dataDir, (lock) => sweep(() => lock.held()));
+  } catch (error) {
+    const why = error instanceof LockBusyError ? "another command holds its lock" : `cannot lock it (${errorCode(error)})`;
+    skip("data", "state/attempts.json", `${why}: the attempt guard's entries are not swept`);
+  }
+}
+
+/** Removes a temporary file no writer is using (the caller holds the lock), or the link in its place. */
+function sweepLeftover(file: string, dryRun: boolean, count: SweepCount, held: () => boolean, skip: Skip): void {
+  const relative = `state/${path.basename(file)}`;
+  const stat = lstatOrSkip(file, "data", relative, skip);
+  if (!stat) return;
+  if (stat.isDirectory()) return skip("data", relative, "not a file: not swept");
+  if (stat.isSymbolicLink()) skip("data", relative, LINK_ONLY);
+  try {
+    removeHeld(file, dryRun ? stat : undefined, count, held);
+  } catch (error) {
+    if (errorCode(error) !== "ENOENT") skip("data", relative, `cannot remove it (${errorCode(error)}): not swept`);
+  }
+}
+
+/** Removes a file of the guard while its lock is held, and counts it; with `planned`, a dry run, it counts only. */
+function removeHeld(file: string, planned: Stats | undefined, count: SweepCount, held: () => boolean): void {
+  if (!planned && !held()) throw lockLost(); // the file may be the next holder's
+  const { size, link } = planned ? { size: planned.size, link: planned.isSymbolicLink() } : removeFile(file);
+  count.files++;
+  count.bytes += link ? 0 : size;
+}
+
+const lockLost = (): Error => Object.assign(new Error("the lock was lost"), { code: "ELOCKLOST" });
+
+/**
+ * Rewrites attempts.json without the instance's entries and returns how many went. A file that is
+ * no JSON object is removed whole: it may still hold the instance's keys, and the guard starts over
+ * on one anyway (attempts.ts).
+ */
+function rewriteAttempts(file: string, instance: string, dryRun: boolean, count: SweepCount, held: () => boolean, skip: Skip): number {
   const stat = lstatOrSkip(file, "data", "state/attempts.json", skip);
   if (!stat) return 0;
   if (!stat.isFile()) {
     skip("data", "state/attempts.json", stat.isSymbolicLink() ? "a link, never followed: the attempt guard's entries are not swept" : "not a file: not swept");
     return 0;
   }
-  const read = (): Record<string, unknown> | undefined => {
-    let text: string;
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (error) {
+    if (errorCode(error) !== "ENOENT") skip("data", "state/attempts.json", `cannot read it (${errorCode(error)}): the attempt guard's entries are not swept`);
+    return 0;
+  }
+  let state: unknown;
+  try {
+    state = JSON.parse(text);
+  } catch {
+    /* removed below */
+  }
+  if (!state || typeof state !== "object" || Array.isArray(state)) {
     try {
-      text = readFileSync(file, "utf8");
+      removeHeld(file, dryRun ? stat : undefined, count, held);
     } catch (error) {
-      if (errorCode(error) !== "ENOENT") skip("data", "state/attempts.json", `cannot read it (${errorCode(error)}): the attempt guard's entries are not swept`);
-      return undefined;
+      if (errorCode(error) !== "ENOENT") skip("data", "state/attempts.json", `cannot remove it (${errorCode(error)}): not swept`);
     }
-    try {
-      const state: unknown = JSON.parse(text);
-      return state && typeof state === "object" && !Array.isArray(state) ? (state as Record<string, unknown>) : undefined;
-    } catch {
-      return undefined; // not JSON: the guard starts over anyway (attempts.ts)
-    }
-  };
-  const without = (record: Record<string, unknown>): string[] => Object.keys(record).filter((key) => key.split("\n")[0]?.toLowerCase() === instance);
-  const first = read();
-  if (!first) return 0;
-  const theirs = without(first);
+    return 0;
+  }
+  const record = state as Record<string, unknown>;
+  const theirs = Object.keys(record).filter((key) => key.split("\n")[0]?.toLowerCase() === instance);
   if (!theirs.length || dryRun) return theirs.length;
+  for (const key of theirs) delete record[key];
   const temp = `${file}.${process.pid}.tmp`;
-  const fail = (what: string, error: unknown): number => {
+  try {
+    writeFileSync(temp, `${JSON.stringify(record)}\n`, { mode: 0o600, flag: "wx" });
+    if (!held()) throw lockLost();
+    retryFs(() => renameSync(temp, file));
+    return theirs.length;
+  } catch (error) {
     try {
       rmSync(temp, RM);
     } catch {
       /* the skip below says the entries stay */
     }
-    skip("data", `state/${path.basename(temp)}`, `${what} (${errorCode(error)}): the attempt guard's entries are not swept`);
+    skip("data", "state/attempts.json", `cannot rewrite it (${errorCode(error)}): the attempt guard's entries are not swept`);
     return 0;
-  };
-  const write = (record: Record<string, unknown>): void => {
-    try {
-      writeFileSync(temp, `${JSON.stringify(record)}\n`, { mode: 0o600, flag: "wx" });
-    } catch (error) {
-      if (errorCode(error) !== "EEXIST") throw error;
-      lstatSync(temp); // a stale temporary file of an earlier run (or a link): removed, once, never followed
-      unlinkSync(temp);
-      writeFileSync(temp, `${JSON.stringify(record)}\n`, { mode: 0o600, flag: "wx" });
-    }
-  };
-  const before = JSON.stringify(first);
-  let removed = theirs.length;
-  try {
-    for (const key of theirs) delete first[key];
-    write(first);
-    // The writer (attempts.ts) may have saved since the first read: merge its entries before the rename.
-    const latest = read();
-    if (!latest) return fail("the file changed or vanished", new Error());
-    if (JSON.stringify(latest) !== before) {
-      const current = without(latest);
-      for (const key of current) delete latest[key];
-      removed = current.length;
-      rmSync(temp, RM);
-      write(latest);
-    }
-    renameSync(temp, file);
-  } catch (error) {
-    return fail("cannot rewrite it", error);
   }
-  return removed;
 }

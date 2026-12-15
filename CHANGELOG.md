@@ -525,6 +525,8 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Fixed
 
+- The message of a `discover` stopped between two of its scripts no longer says that the script did
+  not run: an earlier one was sent. Its exit stays 2 (FIX-080).
 - `PERF-HUGE-TABLE` and `PERF-HOT-TABLE-SCAN` judge a table whose name the script builds (`join`,
   `concat`, `split`, `slice`, `replace`, `+=`, a change of case, …), keeps in an object's property, or
   gets from a helper's return value, `.call`, `.apply`, `.bind` or a method of an object (FIX-124).

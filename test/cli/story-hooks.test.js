@@ -7,7 +7,9 @@ import assert from "node:assert/strict";
 import { DATASETS } from "../../build/knowledge/extract.js";
 import { discover } from "../../build/knowledge/discover.js";
 import * as protocol from "../../build/protocol.js";
-import { probe, runScript, withExecutor } from "../../build/runner.js";
+import { runExit, storyExit } from "../../build/cli.js";
+import { EXIT } from "../../build/errors.js";
+import { HookRefusal, probe, runScript, withExecutor } from "../../build/runner.js";
 import { UiSession } from "../../build/session.js";
 import { FORM, fakeFetch, nonceOf, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { keysetPage } from "../support/knowledge.mjs";
@@ -204,7 +206,7 @@ test("a refused POST ends the session: the capability probe and a later script o
   assert.match(result.message, /^refused before the POST: another run holds the lock; /);
   assert.deepEqual(probed.log(), [...SESSION, "GET logout.do"]);
 
-  // The second POST is refused after the first ran: not "unknown" because of the first POST's phase.
+  // FIX-080: the second POST is refused after the first was handed over, so what the session did is unknown.
   let asked = 0;
   const instance = fakeFetch(scriptsBackground([scriptResult(1), scriptResult(2), scriptResult(3)]));
   const beforePost = () => {
@@ -214,8 +216,134 @@ test("a refused POST ends the session: the capability probe and a later script o
     for (const script of ["return 1;", "return 2;", "return 3;"]) await executor.exec(script, { trailer: TRAILER });
     return "all three ran";
   });
-  assert.deepEqual([outcome.ok, outcome.failure, outcome.ran, asked], [false, "transport", "no", 2]);
+  assert.deepEqual([outcome.ok, outcome.failure, outcome.ran, outcome.cancel, asked], [false, "transport", "unknown", undefined, 2]);
+  assert.match(
+    outcome.message,
+    /^refused before the POST: another run holds the lock; the next script was not sent, but an earlier one of the session was: the script may have run/,
+  );
   assert.deepEqual(instance.log(), [...SESSION, POST, "GET logout.do"]);
+});
+
+test("a typed refusal keeps its failure and its reason: exit 3 before the first POST, with no script POST; ran unknown and exit 4 after one (FIX-080)", async () => {
+  const rows = [
+    [{ failure: "stopped" }, {}],
+    [{ failure: "budget" }, {}],
+    [{ failure: "never" }, {}],
+    [{ failure: "frame", reason: "expired" }, { reason: "expired" }],
+    [{ failure: "precondition", kind: "policy" }, { precondition: { kind: "policy", message: "story S1 says no" } }],
+  ];
+  for (const [refusal, detail] of rows) {
+    const label = JSON.stringify(refusal);
+    const refuse = async () => {
+      throw new HookRefusal(refusal, "story S1 says no");
+    };
+    const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+    const result = await runScript(profile, "return 1;", { trailer: TRAILER, fetchImpl: instance.fetchImpl, postHooks: { beforePost: refuse } });
+    const { reason, precondition } = result;
+    assert.deepEqual([result.ok, result.failure, result.ran], [false, refusal.failure, "no"], label);
+    assert.deepEqual({ ...(reason ? { reason } : {}), ...(precondition ? { precondition } : {}) }, detail, label);
+    assert.equal(result.message, "refused before the POST: story S1 says no; the script did not run", label);
+    assert.deepEqual([runExit(result), storyExit(result)], [EXIT.notSent, EXIT.notSent], label);
+    assert.deepEqual(instance.log(), [...SESSION, "GET logout.do"], label);
+
+    let asked = 0;
+    const second = fakeFetch(scriptsBackground([scriptResult(1), scriptResult(2)]));
+    const outcome = await withExecutor(
+      profile,
+      { fetchImpl: second.fetchImpl, postHooks: { beforePost: () => (asked++ === 0 ? undefined : refuse()) } },
+      async (executor) => {
+        await executor.exec("return 1;", { trailer: TRAILER });
+        await executor.exec("return 2;", { trailer: TRAILER });
+      },
+    );
+    assert.deepEqual([outcome.failure, outcome.ran, runExit(outcome), storyExit(outcome)], [refusal.failure, "unknown", EXIT.unknown, EXIT.unknown], label);
+    assert.deepEqual(second.log(), [...SESSION, POST, "GET logout.do"], label);
+  }
+  // Only a proven "no" exits 3.
+  assert.deepEqual([runExit({ ok: false, failure: "stopped" }), runExit({ ok: false, failure: "stopped", ran: "unknown" })], [EXIT.notRun, EXIT.unknown]);
+  // An error that only looks like one is any other throw.
+  const lookalike = () => {
+    throw Object.assign(new Error("no"), { refusal: { failure: "stopped" } });
+  };
+  const plain = fakeFetch(scriptsBackground(scriptResult(1)));
+  const result = await runScript(profile, "return 1;", { trailer: TRAILER, fetchImpl: plain.fetchImpl, postHooks: { beforePost: lookalike } });
+  assert.deepEqual([result.failure, result.ran, runExit(result)], ["transport", "no", EXIT.notRun]);
+});
+
+test("the refusal after an earlier POST keeps the hook's own text, also one that says the script did not run (FIX-080)", async () => {
+  let asked = 0;
+  const beforePost = () => {
+    if (asked++ === 1) throw new HookRefusal({ failure: "stopped" }, "story S1 is stopped; the script did not run");
+  };
+  const instance = fakeFetch(scriptsBackground([scriptResult(1), scriptResult(2)]));
+  const outcome = await withExecutor(profile, { fetchImpl: instance.fetchImpl, postHooks: { beforePost } }, async (executor) => {
+    for (const script of ["return 1;", "return 2;"]) await executor.exec(script, { trailer: TRAILER });
+  });
+  assert.equal(
+    outcome.message,
+    "refused before the POST: story S1 is stopped; the script did not run; the next script was not sent, but an earlier one of the session was: " +
+      "the script may have run (partially); check its effects before re-running a write",
+  );
+});
+
+test("a refusal ends the session's POSTs: a work that catches it gets it again, unasked, and its own value stands (FIX-080)", async () => {
+  let asked = 0;
+  const beforePost = () => {
+    if (asked++ === 1) throw new HookRefusal({ failure: "stopped" }, "story S1 is stopped");
+  };
+  const instance = fakeFetch(scriptsBackground([scriptResult(1), scriptResult(2), scriptResult(3)]));
+  const outcome = await withExecutor(profile, { fetchImpl: instance.fetchImpl, postHooks: { beforePost } }, async (executor) => {
+    const seen = [];
+    for (const script of ["return 1;", "return 2;", "return 3;"]) {
+      seen.push(
+        await executor.exec(script, { trailer: TRAILER }).then(
+          (result) => result.result,
+          () => "refused",
+        ),
+      );
+    }
+    return seen;
+  });
+  assert.deepEqual([outcome, asked], [{ ok: true, value: [1, "refused", "refused"] }, 2]);
+  assert.deepEqual(instance.log(), [...SESSION, POST, "GET logout.do"]);
+});
+
+test("a hook that throws a value nothing can describe changes no more than any other throw (FIX-080)", HELD, async (t) => {
+  const odd = {
+    "no prototype": () => Object.create(null),
+    "a message that is no text": () => Object.assign(new Error("x"), { code: "E1", message: undefined }),
+  };
+  for (const [label, value] of Object.entries(odd)) {
+    for (const onPostSent of [
+      () => {
+        throw value();
+      },
+      async () => {
+        throw value();
+      },
+    ]) {
+      const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+      const result = await runScript(profile, "return 1;", { trailer: TRAILER, fetchImpl: instance.fetchImpl, postHooks: { onPostSent } });
+      assert.deepEqual([result.ok, result.ran, result.warnings?.length], [true, "yes", 1], label);
+      assert.deepEqual(instance.log(), [...SESSION, POST, "GET logout.do"], label);
+    }
+    const refused = fakeFetch(scriptsBackground(scriptResult(1)));
+    const beforePost = () => {
+      throw value();
+    };
+    const result = await runScript(profile, "return 1;", { trailer: TRAILER, fetchImpl: refused.fetchImpl, postHooks: { beforePost } });
+    assert.deepEqual([result.failure, result.ran], ["transport", "no"], label);
+  }
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const post = held();
+  const instance = fakeFetch(scriptsBackground(post.handler, { "GET cancel_my_transaction.do": { body: "" } }));
+  const pollStop = () => {
+    throw Object.create(null);
+  };
+  const run = runScript(profile, "return 1;", { trailer: TRAILER, fetchImpl: instance.fetchImpl, postHooks: { pollStop } });
+  await post.reached;
+  t.mock.timers.tick(500);
+  assert.match((await run).message, /^Interrupted during post \(the stop poll failed: an error without a message\)/);
 });
 
 test("beforePost never outlasts the session: an abort before or while it runs sends nothing, ran no, no cancel", HELD, async () => {
@@ -283,7 +411,7 @@ test("onPostSent comes after the POST reached fetch and before its answer, once"
   assert.deepEqual(events, [...SESSION, POST, "onPostSent", "answer", "GET logout.do"]);
 });
 
-test("onPostSent only reports: its throw, or an async fill's rejection, leaves the POST's outcome as it is", async () => {
+test("onPostSent only reports: its throw, or an async fill's rejection, is a warning and leaves the POST's outcome as it is", async () => {
   const fills = {
     "a throw": () => {
       throw new Error("stderr is closed");
@@ -298,7 +426,20 @@ test("onPostSent only reports: its throw, or an async fill's rejection, leaves t
     const report = (post) => (asked++, onPostSent(post));
     const result = await runScript(profile, "return 1;", { trailer: TRAILER, fetchImpl: instance.fetchImpl, postHooks: { onPostSent: report } });
     assert.deepEqual([result.ok, result.ran, result.result, asked], [true, "yes", 1, 1], label);
+    assert.deepEqual(result.warnings, ["the script was sent, but its report (onPostSent) failed: stderr is closed"], label);
     assert.deepEqual(instance.log(), [...SESSION, POST, "GET logout.do"], label);
+
+    // Nothing else of the result changes, and a probe and a session that fails carry the warning too.
+    const quiet = fakeFetch(scriptsBackground(scriptResult(1)));
+    const { durationMs: _a, warnings: _w, ...told } = result;
+    const { durationMs: _b, ...untold } = await runScript(profile, "return 1;", { trailer: TRAILER, fetchImpl: quiet.fetchImpl });
+    assert.deepEqual(told, untold, label);
+    const probed = fakeFetch(scriptsBackground(scriptResult("1")));
+    const options = { script: "return '1';", trailer: TRAILER, fetchImpl: probed.fetchImpl, postHooks: { onPostSent } };
+    assert.deepEqual((await probe(profile, options)).warnings, result.warnings, label);
+    const hung = fakeFetch(scriptsBackground(hangUntilAbort, { "GET cancel_my_transaction.do": { body: "" } }));
+    const late = await runScript(profile, "return 1;", { trailer: TRAILER, fetchImpl: hung.fetchImpl, timeoutMs: 30, postHooks: { onPostSent } });
+    assert.deepEqual([late.failure, late.ran, late.warnings], ["timeout", "unknown", result.warnings], label);
   }
 });
 
@@ -373,16 +514,22 @@ test("pollStop is asked every 500 ms while the POST is pending, and never before
 test("pollStop's true, throw, rejection or any answer but false stops the session as an interrupt does: interrupted, ran unknown", HELD, async (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   const fills = {
-    true: () => true,
-    "a throw": () => {
-      throw new Error("the stop sentinel cannot be read");
-    },
-    "a rejection": async () => {
-      throw new Error("the stop sentinel cannot be read");
-    },
-    "no boolean": () => undefined,
+    true: [() => true, "found a stop"],
+    "a throw": [
+      () => {
+        throw new Error("the stop sentinel cannot be read");
+      },
+      "failed: the stop sentinel cannot be read",
+    ],
+    "a rejection": [
+      async () => {
+        throw new Error("the stop sentinel cannot be read");
+      },
+      "failed: the stop sentinel cannot be read",
+    ],
+    "no boolean": [() => undefined, "answered neither true nor false"],
   };
-  for (const [label, answer] of Object.entries(fills)) {
+  for (const [label, [answer, cause]] of Object.entries(fills)) {
     let asked = 0;
     const post = held();
     const instance = fakeFetch(scriptsBackground(post.handler, { "GET cancel_my_transaction.do": { body: "" } }));
@@ -395,12 +542,38 @@ test("pollStop's true, throw, rejection or any answer but false stops the sessio
     t.mock.timers.tick(500);
     const result = await run;
     assert.deepEqual([result.ok, result.failure, result.ran, result.cancel, asked], [false, "interrupted", "unknown", "requested", 2], label);
-    assert.match(result.message, /^Interrupted during post; the script may have run \(partially\)/, label);
+    // FIX-080: the message names the poll.
+    assert.ok(
+      result.message.startsWith(`Interrupted during post (the stop poll ${cause}); the script may have run (partially)`),
+      `${label}: ${result.message}`,
+    );
     assert.deepEqual(instance.log(), [...SESSION, POST, "GET cancel_my_transaction.do", "GET logout.do"], `${label}: B-033's cancel, then the logout`);
   }
 });
 
-test("a pending poll holds the next ones back, and an answer that comes after the POST's own is ignored", HELD, async (t) => {
+test(
+  "a poll that never answers stops the held POST when the next one is due: 1 s after the send, one cancel, named in the message (FIX-080)",
+  HELD,
+  async (t) => {
+    t.mock.timers.enable({ apis: ["setInterval"] });
+    let asked = 0;
+    const post = held();
+    const instance = fakeFetch(scriptsBackground(post.handler, { "GET cancel_my_transaction.do": { body: "" } }));
+    const pollStop = () => (asked++, new Promise(() => {}));
+    const run = runScript(profile, "return 1;", { trailer: TRAILER, fetchImpl: instance.fetchImpl, postHooks: { pollStop } });
+    await post.reached;
+    t.mock.timers.tick(999);
+    await settle();
+    assert.deepEqual([asked, instance.log()], [1, [...SESSION, POST]], "500 ms for its answer");
+    t.mock.timers.tick(1);
+    const result = await run;
+    assert.deepEqual([result.ok, result.failure, result.ran, result.cancel, asked], [false, "interrupted", "unknown", "requested", 1]);
+    assert.match(result.message, /^Interrupted during post \(the stop poll did not answer within 500 ms\); the script may have run/);
+    assert.deepEqual(instance.log(), [...SESSION, POST, "GET cancel_my_transaction.do", "GET logout.do"]);
+  },
+);
+
+test("a slow poll holds no later one back once it answered, and an answer that comes after the POST's own is ignored", HELD, async (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   let asked = 0;
   let answer;
@@ -414,13 +587,16 @@ test("a pending poll holds the next ones back, and an answer that comes after th
   const outcome = await withExecutor(profile, { fetchImpl: instance.fetchImpl, postHooks: { pollStop } }, async (executor) => {
     const one = executor.exec("return 1;", { trailer: TRAILER });
     await first.reached;
-    for (let i = 0; i < 3; i++) {
-      t.mock.timers.tick(500);
-      await settle();
-    }
-    seen.push(asked);
-    answer(false);
+    t.mock.timers.tick(500);
     await settle();
+    t.mock.timers.tick(499);
+    await settle();
+    seen.push(asked);
+    // The answer is in as the next poll falls due, its callback not yet run (a blocked event loop): it counts.
+    answer(false);
+    t.mock.timers.tick(1);
+    await settle();
+    seen.push(asked);
     t.mock.timers.tick(500);
     await settle();
     seen.push(asked);
@@ -431,7 +607,7 @@ test("a pending poll holds the next ones back, and an answer that comes after th
     const two = await executor.exec("return 2;", { trailer: TRAILER });
     return [ran.result, two.result];
   });
-  assert.deepEqual(seen, [1, 2], "one poll at a time");
+  assert.deepEqual(seen, [1, 1, 2], "one poll at a time");
   assert.deepEqual(outcome, { ok: true, value: [1, 2] }, "the late true stopped nothing");
   assert.deepEqual(instance.log(), [...SESSION, POST, POST, "GET logout.do"]);
 });
@@ -474,6 +650,53 @@ test("every script a discover posts through withExecutor, its pages included, as
     .map((call) => /\n\/\/ ai-4-snow \S+ discover \S+ ([^\n]+)\n/.exec(call.body.get("script"))?.[1]);
   assert.deepEqual(posted, ["info", "tables p1", "tables p2"]);
   assert.deepEqual(events, [...SESSION, ...posted.flatMap(() => ["beforePost", POST, "onPostSent"]), "GET logout.do"]);
+});
+
+test("a discover and a probe keep a typed refusal's failure and ran: exit 3 before any script, 4 once one was sent; a failed report is a warning (FIX-080)", async () => {
+  process.env.AI4SNOW_HOME = tempDir("ai4snow-hooks-");
+  const tables = DATASETS.find((spec) => spec.file === "tables");
+  const rows = [
+    ["t1", "incident", "Incident", "", "global", "0"],
+    ["t2", "task", "Task", "", "global", "0"],
+    ["t3", "sys_user", "User", "", "global", "0"],
+  ];
+  const onPostSent = () => {
+    throw new Error("stderr is closed");
+  };
+  const warning = "the script was sent, but its report (onPostSent) failed: stderr is closed";
+  for (const refusal of [{ failure: "stopped" }, { failure: "precondition", kind: "policy" }]) {
+    for (const [allowed, ran, exit] of [
+      [0, "no", EXIT.notSent],
+      [2, "unknown", EXIT.unknown],
+    ]) {
+      const label = `${refusal.failure} at POST ${allowed + 1}`;
+      let asked = 0;
+      const beforePost = () => {
+        if (asked++ === allowed) throw new HookRefusal(refusal, "story S1 says no");
+      };
+      const instance = fakeFetch(
+        scriptsBackground((call) => {
+          const script = call.body.get("script");
+          return scriptResult(script.includes("glide.sys.default.tz") ? INFO : keysetPage(rows, script))(call);
+        }),
+      );
+      const session = (work) => withExecutor(profile, { fetchImpl: instance.fetchImpl, postHooks: { beforePost, onPostSent } }, work);
+      const result = await discover(profile, { datasets: [{ ...tables, pageSize: 2 }], session });
+      assert.deepEqual(
+        [result.ok, result.failure, result.ran, result.precondition?.kind, runExit(result)],
+        [false, refusal.failure, ran, refusal.kind, exit],
+        label,
+      );
+      assert.equal((result.warnings ?? []).filter((line) => line === warning).length, allowed, label);
+      assert.equal(instance.log().filter((key) => key === POST).length, allowed, label);
+    }
+    const refuse = () => {
+      throw new HookRefusal(refusal, "story S1 says no");
+    };
+    const probed = fakeFetch(scriptsBackground(scriptResult("1")));
+    const result = await probe(profile, { script: "return '1';", trailer: TRAILER, fetchImpl: probed.fetchImpl, postHooks: { beforePost: refuse } });
+    assert.deepEqual([result.failure, result.ran, runExit(result)], [refusal.failure, "no", EXIT.notSent], `probe: ${refusal.failure}`);
+  }
 });
 
 // --- (f) the trailer ---

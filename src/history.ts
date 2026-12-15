@@ -1503,7 +1503,21 @@ const NONCE_TAG = /^[0-9a-f]{16}$/;
 /** The codes a generated script's finished line keeps of its outcome (runner.ts): closed sets, never free text. */
 const OUTCOME_CODES: { readonly [name in "ran" | "failure" | "cancel"]: ReadonlySet<string> } = {
   ran: new Set<Ran>(["no", "yes", "unknown"]),
-  failure: new Set<FailureKind>(["auth", "instance", "csrf", "transport", "timeout", "script", "unknown", "interrupted", "precondition"]),
+  failure: new Set<FailureKind>([
+    "auth",
+    "instance",
+    "csrf",
+    "transport",
+    "timeout",
+    "script",
+    "unknown",
+    "interrupted",
+    "precondition",
+    "stopped",
+    "budget",
+    "never",
+    "frame",
+  ]),
   cancel: new Set<CancelState>(["requested", "failed"]),
 };
 const SYS_ID = /^[0-9a-f]{32}$/;

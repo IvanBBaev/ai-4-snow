@@ -1170,6 +1170,15 @@ const CASES = {
         // FIX-112: a namespace's member read by reflection; a namespace thrown and caught.
         "new (Reflect.get(SNC, 'UpdateSetMover'))('abc');",
         "try {\n  throw SNC;\n} catch (e) {\n  kgfixRun(e.UpdateSetMover);\n}",
+        // FIX-110: a class-word member of a value that may hold a class, on any use but data, in any
+        // case: handed on, wrapped on its way to `new`, a static factory, built in lower case, read
+        // in lower case from a holder of a namespace; a member of a tag's value, whose type exempts nothing.
+        "var v = kgfixObject();\nkgfixRun(v.UpdateSetMover);\nreturn 1;",
+        "var v = kgfixObject();\nnew (v.UpdateSetMover || kgfixFallback)().move('abc');",
+        "var v = kgfixObject();\nv.UpdateSetMover.get('abc').move();",
+        "var v = kgfixObject();\nnew v.updatesetmover().move('abc');",
+        "var a = [SNC];\nkgfixRun(a[0].updatesetmover);",
+        "var u = gs.getUser`kgfix`;\nkgfixRun(u.UpdateSetMover);\nreturn 1;",
       ],
       neighbour: [
         // Review round 8: a namespace's class or constant handed on is no namespace object, and a
@@ -1196,6 +1205,17 @@ const CASES = {
         "var us = new GlideUpdateSet();\nreturn us.get();",
         "var Commit = Class.create();\nCommit.prototype = { run: function () {} };\nreturn new Commit().run();",
         "var u = new SNC.KgfixRecordHelper();\nreturn u.run(JSUtil.notNil(gs.getProperty('x_acme.upgrade_note')));",
+        // FIX-110: data reads (a string, a comparison, a log call, an ECMAScript method, the script's
+        // own result), a lower-case method, a record's or the user's fields, parsed data and the run's
+        // parameters handed on, and the script's own member of its class.
+        "var v = kgfixObject();\ngs.info('commit ' + v.CommitId);\nif (v.UpgradeMode === 'x') gs.info(v.UpdateSetId);\nreturn { commit: v.CommitId, count: v.Commits.length };",
+        "var v = kgfixObject();\nv.Commits.forEach(function (c) {\n  gs.info(c.id);\n});\nreturn v.commit();",
+        "var gr = new GlideRecord('x_acme_deploy');\ngr.get('abc');\nkgfixRun(gr.u_commit_id);\nreturn String(gr.u_upgrade_target);",
+        "var p = JSON.parse(A4S.params.kgfixText || '{}');\nkgfixRun(p.CommitId, A4S.params.UpgradeTarget);",
+        "var R = Class.create();\nR.prototype = {\n  initialize: function (m) {\n    this.UpgradeMode = m;\n  },\n  mode: function () {\n    return this.UpgradeMode;\n  },\n};\nreturn new R('x').mode();",
+        "var u = gs.getUser();\nkgfixRun(u.UpdateSetMover);\nreturn 1;",
+        // FIX-110 with FIX-112: a class-word member read by reflection, read as data.
+        "var v = kgfixObject();\ngs.info(Reflect.get(v, 'CommitId'));\nif (Reflect.get(v, 'UpgradeMode') === 'x') gs.info('y');",
       ],
     },
     fallback: {
@@ -1229,6 +1249,13 @@ const CASES = {
         `var t = '${"x".repeat(2100)}' || SNC;\nreturn t.UpdateSetMover;`,
         `with ('${"x".repeat(2100)}' && SNC) {\n  var m = updatesetmover;\n}\nreturn m;`,
         `var { ['${"x".repeat(2100)}' + kgfixK]: X } = SNC;\nreturn X.UpdateSetMover;`,
+        // FIX-110: on any use but data, in any case; `?:` on its way to `new`; `this` in a function; a
+        // member of a tag's value.
+        "var v = kgfixObject();\nkgfixRun(v.UpdateSetMover);",
+        "var v = kgfixObject();\nnew (kgfixPick ? v.UpdateSetMover : kgfixFallback)();",
+        "var v = kgfixObject();\nnew v.updatesetmover().move('abc');",
+        "function kgfixScope() {\n  kgfixRun(this.UpdateSetMover);\n}",
+        "kgfixRun(kgfixTag`kgfix`.UpdateSetMover);",
       ],
       neighbour: [
         `var t = '${"x".repeat(2100)}' || kgfixObject();\nreturn t.Commits.length;`,
@@ -1241,6 +1268,20 @@ const CASES = {
         "var updateSetCount = 0;\nvar commit = { upgrade: true };\nreturn updateSetCount;",
         "return gs.getMessage('Upgrade done');",
         "var u = new SNC.KgfixRecordHelper();\nreturn u.run('abc');",
+        // FIX-110: data reads, a lower-case method, a record's fields and parsed data handed on, a
+        // tag's member read as data.
+        "var v = kgfixObject();\ngs.info('commit ' + v.CommitId);\nif (v.UpgradeMode === 'x') gs.info(v.UpdateSetId);\nreturn { commit: v.CommitId, count: v.Commits.length };",
+        "var gr = new GlideRecord('x_acme_deploy');\ngr.get('abc');\nkgfixRun(gr.u_commit_id);",
+        "var p = JSON.parse(kgfixText);\nkgfixRun(p.CommitId);",
+        "function show(tx) {\n  return tx.commit();\n}",
+        "gs.info(kgfixTag`kgfix`.UpdateSetMover);",
+        // FIX-110 review round 3: a computed write on a local that is wholly a literal, and an
+        // assignment to a name declared in the arrow's body it stands in.
+        "var v = kgfixObject();\nvar g = {};\ng[A4S.params.kgfixName] = 1;\nreturn String(v.UpdateSetMover);",
+        "var v = kgfixObject();\nvar g = [kgfixGlobal()];\ng[A4S.params.kgfixName] = 1;\nreturn String(v.UpdateSetMover);",
+        "var v = kgfixObject();\nvar kgfixF = () => {\n  var kgfixalias;\n  kgfixalias = v.CommitId;\n  gs.info(kgfixalias);\n};",
+        // FIX-110 with FIX-112: a class-word member read by reflection, read as data.
+        "var v = kgfixObject();\ngs.info(Reflect.get(v, 'CommitId'));\nif (Reflect.get(v, 'UpgradeMode') === 'x') gs.info('y');",
       ],
     },
   },
@@ -2177,6 +2218,92 @@ test("what the analysis cannot complete or resolve is refused on every profile: 
   ]) {
     const verdict = judge2021(script);
     assert.ok(["pass", "warn"].includes(verdict.decision), `${script}: ${verdict.decision} ${verdict.findings.map((f) => f.rule).join(", ")}`);
+  }
+});
+
+// FIX-110 review round 1: B-259's counting stays as it was, and FIX-110 only adds to it. Each class
+// use B-259 counts (a global read from or called, a member of the global object read from, a call
+// through a capitalised member whatever type the analyzer gives its value, a call through a static
+// member below one, a local of one used as a class) stays refused wherever its value then goes as
+// data. The base (B-259 alone) refuses each on the walk; the scan refuses each too.
+const B259_USES = [
+  ["a lower-case global read from", "", "kgfixupdatesettool.kgfixId"],
+  ["a lower-case global called", "", "kgfixupdatesettool()"],
+  ["a lower-case member of the global object read from (this)", "", "this.kgfixupdatesettool.kgfixId"],
+  ["a lower-case member of the global object read from (global)", "", "global.kgfixupdatesettool.kgfixId"],
+  ["a call through a record's capitalised member", "var gr = new GlideRecord('incident');\ngr.get('kgfix');\n", "gr.KgfixUpdateSetTool.run()"],
+  ["call through a record's capitalised member", "var gr = new GlideRecord('incident');\ngr.get('kgfix');\n", "gr.KgfixUpdateSetTool.call(null)"],
+  ["a call through a capitalised member", "var v = kgfixObject();\n", "v.KgfixUpdateSetTool.run()"],
+  ["an ECMAScript method of a static member below", "var v = kgfixObject();\n", "v.KgfixUpdateSetTool.list.find(kgfixPick)"],
+  ["a local of a capitalised member called through", "var v = kgfixObject();\nvar C = v.KgfixUpdateSetTool;\n", "C.run()"],
+];
+const DATA_SINKS = [
+  ["a statement", (e) => `${e};`],
+  ["a log call", (e) => `gs.info(${e});`],
+  ["a test", (e) => `if (${e}) {\n  gs.info('kgfix');\n}`],
+  ["a comparison", (e) => `var kgfixSame = ${e} === 'kgfix';`],
+  ["a string", (e) => `var kgfixText = 'kgfix ' + ${e};`],
+  ["typeof", (e) => `var kgfixType = typeof ${e};`],
+  ["the script's result", (e) => `return ${e};`],
+  ["JSON.stringify", (e) => `return JSON.stringify(${e});`],
+];
+
+test("B-259's class uses stay refused wherever FIX-110 reads a value as data, on the walk and on the scan (FIX-110 review round 1)", () => {
+  assert.equal(B259_USES.length * DATA_SINKS.length, 72);
+  for (const [use, before, expr] of B259_USES) {
+    for (const [sink, write] of DATA_SINKS) {
+      const script = `${before}${write(expr)}`;
+      for (const [path, text] of [
+        ["walk", script],
+        ["scan", `for each (var kgfixItem in [1]) {}\n${script}`],
+      ]) {
+        const verdict = judge(text);
+        assert.ok(
+          verdict.findings.some((f) => f.never && f.rule === "WRITE-UPDATESET-LIFECYCLE"),
+          `${use}, to ${sink}, on the ${path}:\n${text}`,
+        );
+      }
+    }
+  }
+});
+
+// FIX-110: each use of a class-word member is found by one climb from it, each wrapper climbed once
+// however many values it passes on, and each local's members, parsed data and own members are read
+// once: the rule stays linear in the reads, the wrappers and the methods.
+test("the class-word use rule stays linear on thousands of reads, wrappers and methods (FIX-110)", () => {
+  const lines = (count, line) => Array.from({ length: count }, (_, i) => line(i)).join("\n");
+  const walkNever = (script) => {
+    const source = createSource(script);
+    const parsed = parseSource(source, { es: "es2021" });
+    assert.ok(parsed.ok);
+    return walk(parsed.program, [neverRule()], { source }).findings;
+  };
+  const shapes = [
+    ["class-word reads handed to a log call", (n) => `var v = kgfixObject();\n${lines(n, () => "gs.info('c ' + v.CommitId);")}`, [1_000, 8_000], 0],
+    ["class-word reads handed to a helper", (n) => `var v = kgfixObject();\n${lines(n, () => "kgfixRun(v.CommitId);")}`, [1_000, 8_000], 1],
+    ["a class-word local through a long || chain", (n) => `var C = kgfixObject().CommitId;\nkgfixRun(${Array(n).fill("C").join(" || ")});`, [250, 2_000], 1],
+    [
+      "class-word members in object literals of the script's result",
+      (n) => `var v = kgfixObject();\nreturn [${Array(n).fill("{ c: v.CommitId }").join(", ")}];`,
+      [1_000, 8_000],
+      0,
+    ],
+    ["locals of parsed data handed on", (n) => lines(n, (i) => `var p${i} = JSON.parse(kgfixText); kgfixRun(p${i}.CommitId);`), [1_000, 8_000], 0],
+    [
+      "an own member read in thousands of methods",
+      (n) =>
+        `var R = Class.create();\nR.prototype = {\n  initialize: function () { this.UpgradeMode = 1; },\n${lines(n, (i) => `  m${i}: function () { return this.UpgradeMode; },`)}\n};\nreturn new R().m0();`,
+      [1_000, 8_000],
+      0,
+    ],
+  ];
+  for (const [what, script, sizes, refused] of shapes) {
+    const findings = assertLinear(walkNever, script, sizes, 3, what);
+    assert.equal(
+      findings.some((f) => f.rule === "WRITE-UPDATESET-LIFECYCLE"),
+      refused > 0,
+      what,
+    );
   }
 });
 

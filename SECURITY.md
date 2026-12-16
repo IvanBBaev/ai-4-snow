@@ -656,30 +656,58 @@ tables, write the record where it is created, or inline the helper. Inside `with
 analyzer cannot type, a variable the script declares may be that value's member at run time, so a
 record write through it counts as a write of a table the analyzer cannot resolve, and as one of an
 unnamed preference record. A class word counts on any use in a global the script does not declare
-(one whose name starts in lower case where it is created, called or read from), in any member of a
-namespace (`x_*`, `sn_*`, `global`, `globalThis`, `Packages`, `java`, `javax`, `SNC`): directly, by a
-literal key, through a plain alias, a spread or a rest element, in a key destructured from it (also
-in a nested pattern or a parameter's default) and in a bare name inside `with` on it; in
-`this.<Name>` where `this` may be the global object; and in a member of a value the source shows may
-be a namespace (chosen by `?:` or `||`, an assignment's value, an object literal's member, the
-return value of a function of the script that returns one or `this`). A capitalised class-word
-member of any other value (one the analyzer cannot type, or a known global such as `gs`, `JSUtil`
-or `A4S.params`, but an ECMAScript built-in) counts only where it is used as a class: built by `new`
-or `Reflect.construct`, called or a tag's function, run by `call`, `apply`, `bind` or
-`Reflect.apply`, a call or `new` through it (but an ECMAScript method called directly on it, such as
-`forEach` or `join`), its `prototype` read, extended by `Object.extendsObject`, also through a local
-alias or a destructured binding (nested, a parameter's) chosen by `?:`, `||` or a reassignment; read
-as data (`JSON.parse(t).CommitId`, `push.Commits.length`) it is no class, and a member the script
-assigns is its own. But in a script that stores, returns or hands a value that may be a namespace
-object (a namespace, a local that holds one, or a member of one whose name may name one: in lower
-case, computed, or a namespace's own such as `global.SNC`) where the analyzer does not follow it
-(in an array, a member, an object literal, a return, a call's argument other than
-`Object.extendsObject`'s base class, or a `throw`: review round 9), a capitalised class word read
-from a value it cannot type,
-destructured or a bare name inside `with`, counts on any use: it may be that namespace's member
-(B-259 review rounds 7 and 8). A namespace's class or constant handed on (`x_kg_app.KgfixConst`,
-`global.AbstractAjaxProcessor`) is no namespace object, its own read judged where it stands, and a
-lower-case class word stays a method's name there (`tx.commit()`). The text scan refuses every
+(one whose name starts in lower case where it is created, called or read from, and on any other
+use but data, FIX-110), in any member of a namespace
+(`x_*`, `sn_*`, `global`, `globalThis`, `Packages`, `java`, `javax`, `SNC`): directly, by a literal
+key, through a plain alias, a spread or a rest element, in a key destructured from it (also in a
+nested pattern or a parameter's default) and in a bare name inside `with` on it; in `this.<Name>`
+where `this` may be the global object (in lower case, as a global's name does); and in a member of a value the source shows may be a
+namespace (chosen by `?:` or `||`, an assignment's value, an object literal's member, an array
+literal's element, the return value of a function of the script that returns one or `this`). A
+class-word member of any other value, in any letter case (one the analyzer cannot type, or a known
+global such as `gs` or `JSUtil`, but an ECMAScript built-in), counts on any use but data (FIX-110),
+and a capitalised one wherever B-259 counts it as used as a class (built, called, its `prototype`
+read, a call through it or through a member below it), whatever follows: FIX-110 adds refusals to
+B-259's and takes none away. Data is a read whose value goes only to a comparison, a string (`+`, a
+template, `String`, `JSON.stringify` with no replacer, `null` or a list of names: it calls a
+replacer function and hands it the value), a log call (`gs.info` and the like, unless the script
+may replace one: a member of `gs` or `JSON` written, `gs` or `JSON` handed on, a member by their
+names written on what may be the global object, or by a name the analyzer cannot read on any value
+it cannot type, a reflective writer, `with`), a test, `length`, an ECMAScript method called
+directly on the member itself whose value is a primitive or goes on only as data (`forEach`,
+`join`; not `call`, `apply`, `bind`, `valueOf`, `exec`, `test` or a Glide method, whatever type
+the analyzer gives the value, nor any method of a static member below it or of a local that holds
+one; another call on what one gives counts, but an ECMAScript method called on that value, directly
+or through a local, is read as data too: a limits row), or the script's own result, which the wrapper writes as JSON, also
+inside an array or object literal that goes there. Anything else counts, also through a local alias, a static member,
+what an ECMAScript method of it gives or a destructured binding (nested, a parameter's): whatever
+wraps it on its way to `new`, a call or a tag (`||`, `&&`, `??`, `?:`, a comma, an assignment), a
+static method called through it, handed to a call (a helper, a platform class that builds what it is
+given), held in an array, an object or a member, returned from a function, thrown or spread; and a
+value written inside `with` to a name that `let` or `const` does not bind in its body, which may
+store it in the object's member of that name. A
+lower-case one called directly is a method of its value and passes (`tx.commit()`); built, extended,
+its `prototype` read, a call through it or handed on, it counts. A member of a value that holds no
+class, a record, element or query the analyzer types (not a tag's value, whose type the never list
+does not rely on, FIX-108, and none in a script that writes or declares a record class's name,
+`this.GlideRecord = f`, `function GlideRecord() {}`, or a name the analyzer cannot read on a value it
+cannot type), parsed data (`JSON.parse(…)`, a local written
+only with it and read only for its members) or the run's parameters (`A4S.params`, read only as
+`A4S.params.x` and never written below), and a member that the script's own class gives itself
+(`this.UpgradeMode`, assigned by a method of the same object literal or prototype, B-234 keeping the
+method from another `this`), counts only where it is used as a class: built, its `prototype` read,
+and, a capitalised one, called or with any method called through it or through a member below it (a
+Glide method's name too: the type is no proof, as the script may have replaced the record class).
+But in a script that stores,
+returns or hands a value that may be a namespace object (a namespace, a local that holds one, or a
+member of one whose name may name one: in lower case, computed, or a namespace's own such as
+`global.SNC`) where the analyzer does not follow it (in an array, a member, an object literal, a
+return, a call's argument other than `Object.extendsObject`'s base class, or a `throw`: review round
+9), a class word read from a value it cannot type, in any case, destructured or a bare name inside
+`with`, counts on any use but a lower-case one called directly: it may be that namespace's member
+(B-259 review rounds 7 and 8; FIX-110). A namespace's class or constant handed on
+(`x_kg_app.KgfixConst`, `global.AbstractAjaxProcessor`) is no namespace object, its own read judged
+where it stands. The text scan refuses every
 `sys_user_preference` record write, whose name it
 cannot tell, and counts a method it cannot name (`u[m](n, v)`) of a receiver it does not type as a
 preference write of its first argument in a script whose text names a GlideUser or its preferences,
@@ -697,13 +725,30 @@ refused too, and so is a script that names the class and runs a function through
 counts a class word on any use in a member of a local whose value spells a
 namespace or `this` outside a function (assigned, destructured, a parameter's default), of an
 operand that spells one (`(c ? SNC : o).X`, `SNC['k']['X']`), in a key destructured from one and in a bare name inside
-`with` on one, and where it is used as a class in a capitalised member of any other local, of a
-value it cannot spell (`f().X`, `a[0].X`) and in a local that holds one (an alias, a destructured
-binding, nested or a parameter's); where it stops reading (past the eighth name of a dotted chain,
-past sixteen steps of an operand's look back, in a pattern or a parameter list longer than 2,048
-characters) it counts a class word as a namespace's member, and it reads a pattern of any depth and
-an assignment's value, a pattern's source, a `with` object and a pattern's computed key whole,
-however long (review round 8). It reads a member by reflection in the same forms (FIX-112): the
+`with` on one (in any case, a written one too), and, in any letter case, on any use it cannot read
+as data from the text around it, as the analyzer reads data, in a member of any other local, of a
+value it cannot spell (`f().X`, `a[0].X`, a tag's value, also after a closing brace, which may end a
+function expression that tags it, or after a template a tag ran), of `this` inside a function and
+of another global, and in a
+local that holds one (an alias, a destructured binding, nested or a parameter's; only the names a
+pattern or a parameter list binds are no use of it, so a default value's and anything past the
+brackets it reads count): a member of a local written only with `new` of a record class or with
+`JSON.parse(…)`, and of `A4S.params`, only where it is used as a class, and a lower-case one called
+directly passes (FIX-110). As the walk does, it keeps B-259's counting beside this: a global read
+from, a member of the global object read from (`global`, `globalThis`, and `this` inside a function
+too, where it cannot tell), a capitalised member used as a class or called through, also through a
+member below it, and a local of one used as a class; any method called on a local that holds a
+static member below a class-word member counts; a value given with `=` to a name the script does not
+declare in that function (an arrow's too) or one around it (a function or class expression's name,
+bound only inside it, is no declaration; a `let`, `const` or `class` in a block counts as the whole
+function's: a limits row), or inside `with` to one `let` or `const` does not bind, counts there; a
+record class's name written or declared (a variable, parameter, function or class of that name), or
+a member written by a name it cannot read on any value but a local each of whose values is wholly an
+object or array literal or a `new` call, leaves no record and no data function it trusts (FIX-110); where it stops reading (past the eighth name
+of a dotted chain, past sixteen steps of an operand's look back, in a pattern or a parameter list
+longer than 2,048 characters) it counts a class word as a namespace's member, and it reads a pattern
+of any depth and an assignment's value, a pattern's source, a `with` object and a pattern's computed
+key whole, however long (review round 8). It reads a member by reflection in the same forms (FIX-112): the
 getters and `Object`'s enumerators by a dotted name, a bracketed one it spells as one string as it
 tells a record's table (no name in a script with `with`, only one no pattern binds), an alias,
 destructuring or a bare name in a script with `with` on their owner, on `Reflect` or `Object` also
@@ -717,9 +762,11 @@ object and a name (not of a function the script declares) as a member by a name 
 and a switch method's name, as a whole argument of a call other than a query, a string test, a
 record's getter or a `gs` log call, as that switch (FIX-112). A script the analyzer fails on (a
 nesting deeper than its walk) is refused on every profile, whatever the flags: the walk did not
-complete, so what only it refuses (`this.<Name>` inside a function, a member of a function's
-return value, a namespace handed to the script's own function) cannot be excluded, and its
-ANALYZER-INTERNAL names no flag (FIX-112); the text scan's findings stand beside it.
+complete, so what only it refuses (a class word read as data in `this.<Name>` inside a function,
+in a member of a function's return value or in a member of a namespace handed to the script's own
+function, which the text scan counts only on other uses, FIX-110; and a class word read as data
+from a value that may be the namespace the script hands on, B-259's holder rule) cannot be
+excluded, and its ANALYZER-INTERNAL names no flag (FIX-112); the text scan's findings stand beside it.
 Their
 `next` says that a person selects the update set and the application in the instance's UI, and that
 for a separate AI account only a person's signed selection at frame opening may select it (B-945,
@@ -1269,8 +1316,14 @@ names its facts.
 | A record of `sys_dictionary` or `sys_db_object` stored in a global the script does not declare, which code the analyzer does not see (a script include) reads and changes before the script's own update | the analyzer does not follow the global object to such code, and a script include's effects are not seen; counting such a global as handed over would refuse a script that only omits `var` (FIX-NEW-narrowed-row-global-object) |
 | An update set object from code the analyzer does not see (a script include's return value) switched by `set()`, in a script that names no update-set class | the receiver is untyped and the script does not name `GlideUpdateSet`, so only `WRITE-UPDATESET` (W) applies |
 | A class whose name holds `UpdateSet`, `Upgrade`, `Backout` or `Commit` reached by a computed name the analyzer cannot resolve (`global[String.fromCharCode(…)]`) | a computed global is `EXEC-DYNAMIC-MEMBER` only, which `--allow` unlocks |
-| A class whose name holds a class word, a member of a value whose namespace origin the analyzer cannot see (code it does not see returns it, a parameter, a parsed object) in a script that stores, returns and hands no namespace object where the analyzer does not follow it, taken as a plain value and constructed by code the analyzer does not follow (handed to a helper or a platform API, stored, returned); such a member whose name starts in lower case, used as a class, or read from a namespace the script itself holds (in an array, a member, an object literal, a return or a call's argument) | such a member counts only where the script itself uses it as a class, so data read from a value (`JSON.parse(t).CommitId`) stays a read; in lower case it is a method. A namespace object the script puts in an array, a member, an object literal, a return, a call's argument or a `throw` makes every such capitalised read count (B-259 review rounds 7, 8 and 9); a namespace's class or constant handed on does not, so a class-word member of one held in an array passes (pinned, review round 9; FIX-NEW-class-word-value-flow) |
-| On the text-scan path (a script that does not parse), `this.<Name>` inside a function and a member of a function's return value holding a class word, read as a value | the scan cannot tell where `this` is the global object or what a function returns, so it counts them only where they are used as a class (FIX-NEW-class-word-value-flow) |
+| A class-word member of a value from code the analyzer does not see that is a namespace or a class at run time, read as data: a log call, a comparison, a string, a test, the script's result, or an ECMAScript method called directly on it (`forEach`, `join` and the like) | a read as data counts as no class use: such a value counts as no namespace unless the script itself puts one where the analyzer does not follow it (B-259's holder rule), so the read may load the class it names, and an ECMAScript method called on it runs that class's static method of the name, which may build it, and the array methods hand each element to their callback; anything else done with the member counts (FIX-110; FIX-NEW-unseen-namespace-data-read, FIX-NEW-ecmascript-named-static-call) |
+| An ECMAScript method called on what an ECMAScript method of a class-word member gives, directly or through a local (`v.X.find(…).forEach(…)`) | the value such a method gives is read as data, as it is for parsed data read with `slice` and then `forEach`; another call on it counts. If the member is a class, the first method may be its static method and give what it builds (FIX-NEW-class-word-given-value) |
+| A class-word member read as data in a script that replaces a conversion method of every function or object (`toString` or `valueOf` on `Function.prototype` or `Object.prototype`) | a string, a comparison, a log call or `String` then calls the script's own function with the class as `this`, which may build it; the analyzer reads such a use as data, and `META-WRAPPER-INTERNAL` guards only the wrapper's print path (`Function.prototype.call` and `apply`, a `toJSON`, `JSON.stringify`, `gs.print`) (FIX-NEW-conversion-hook-data-read) |
+| On a `--raw` run, a variable declared at the program's top level that holds a class-word member, read back as a member of the global object and built | a raw run's top-level variables are members of the global object, but the analyzer follows such a variable through its own uses only, on both paths (FIX-NEW-raw-program-var-global) |
+| A capitalised class-word name that the script uses as a global and also writes | the write makes the name a variable of the script for the scope analysis, so B-259's any-use rule for a global the script does not declare no longer reaches it, and no member of a value is behind it for the alias rule: building it may pass, on both paths (FIX-NEW-class-word-global-written) |
+| On the text scan alone (a script the walk cannot judge), a class-word member given with `=` to a name that a `let`, `const` or `class` declares only inside a block, outside that block, then read back as a member of the global object | the scan reads such a declaration as the whole function's, so the assignment hands the member to the script's own variable, not to a global; the walk reads block scope and refuses it (FIX-NEW-scan-declaration-scope) |
+| A local built by `new` of a class from code the analyzer does not see whose constructor returns the global object, on which a member is written by a name the analyzer cannot read | such a local counts as an instance, not the global object, on both paths, so the data functions (`String`, `gs`'s log methods) stay trusted and a class-word member given to one is read as data (FIX-NEW-unseen-constructor-global) |
+| On the text-scan path alone (a script that does not parse, sent with `--force --write` on a profile that is not protected), a class word read as data in `this.<Name>` inside a function, in a member of a function's return value or in a member of a namespace handed to the script's own function | the scan cannot tell where `this` is the global object, what a function returns or what it is handed, so it counts such a member on any use but data (FIX-110) and passes a read as data; the walk refuses it on any use, and a script the walk fails on is refused under every flag (FIX-112) |
 | A write of a never-list table, property or preference sent to the instance's own REST API (the Table API) by an outbound call the person allowed (`SIDE-OUTBOUND`) | the analyzer judges the script's own calls, not the URL or body of the request an approved outbound call sends; the call itself stays `SIDE-OUTBOUND` (X) |
 | A `GlideUpdateManager2` method other than `saveRecord` and `loadXML` on a value the analyzer cannot type (a helper's parameter or return value, a member, an array's element, a subclass, the class read through `this` or by a computed name), in a script that parses | the analyzer knows the class there only by a method's name, and `loadXML` is the one it knows besides `saveRecord`; on an object it types, each method but `saveRecord` is refused. In a script that does not parse, what stays open is the class or its variable reached without its name in the text: by a name built at run time, or by a walk over the members of the object that holds it (FIX-114) |
 | An update-set API of another class whose name holds no class word (`UpdateSet`, `Upgrade`, `Backout`, `Commit`) | no catalogue names it, so nothing tells it from any other class |

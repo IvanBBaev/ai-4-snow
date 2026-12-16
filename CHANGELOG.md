@@ -1617,6 +1617,27 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   property write on both paths: a never-list property given to it was `EXEC-DYNAMIC-MEMBER` only,
   which `--allow` unlocks, or nothing in a script that does not parse. `next` no longer asks for
   `--force --write` beside a block no flag lowers (FIX-112).
+- A class-word member (a name that holds `UpdateSet`, `Upgrade`, `Backout` or `Commit` and that no
+  catalogue names) of a value that may hold a class is the never list's `WRITE-UPDATESET-LIFECYCLE`
+  on any use but data, in any letter case, in the analyzer and in the text scan: whatever wraps it
+  on its way to `new`, a call or a tag (`||`, `&&`, `??`, `?:`, a comma, an assignment), a static
+  method called through it (also by a Glide read method's name, `exec` or `test`), a call but an
+  ECMAScript method's on what an ECMAScript method of it gives, any call on a member below it or on a
+  local that holds one, the member handed to a helper or a
+  platform class, held in an array, an object or a member, returned, thrown or spread, also through
+  an alias, a static member or a destructured binding, given to `JSON.stringify` beside a replacer or
+  as one, written inside `with` to a name the block does not bind, or given to a name the script does
+  not declare in that function or one around it; a lower-case one built, extended or handed on; a member read from an array that holds
+  a namespace; and in the text scan `this.<Name>` inside a function and a member of a function's or a
+  tag's return value. Before, such a member counted only where the script itself used it as a class
+  (B-259), so a class taken as a plain value and built by code the analyzer does not follow ran as a
+  read. B-259's counting stays as it was, a lower-case global read from included: the change only
+  adds refusals. A record's members are no exception in a script that writes or declares a record class's name,
+  and a write by a name the analyzer cannot read on a value it cannot type leaves no data function
+  trusted. Data stays a read: a comparison, a string, a log call, a test, `length`, an
+  ECMAScript method called directly on the member, the script's own result, a lower-case method's
+  call (`tx.commit()`), a lower-case field of a record (not of a tag's value, FIX-108), parsed data
+  and the run's parameters handed on, and a member the script's own class gives itself (FIX-110).
 
 ## [0.1.0] - 2026-12-12
 

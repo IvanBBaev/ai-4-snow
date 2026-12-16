@@ -585,11 +585,28 @@ const LIFECYCLE_FORMS = [
   "for each (var kgfixX in [1]) {}\nnew GlideUpdateManager2().kgfixOther('abc');\nreturn 1;",
 ];
 
-for (const [rule, forms] of [
+/**
+ * FIX-110: a class-word member of a value that may hold a class counts on any use but data, in any
+ * case: handed on, wrapped by `?:` on its way to `new`, a static factory by a Glide read method's
+ * name, built in lower case, read in lower case from a holder of a namespace; and on the scan path,
+ * where only the text scan judges the script (a Rhino extension), handed on, and `this` in a function.
+ */
+const CLASS_WORD_FORMS = [
+  "var v = kgfixObject();\nkgfixRun(v.KgfixUpdateSetTool);\nreturn 1;",
+  "var v = kgfixObject();\nnew (kgfixPick ? v.KgfixUpdateSetTool : kgfixFallback)();\nreturn 1;",
+  "var v = kgfixObject();\nv.KgfixUpdateSetTool.get('abc').run();\nreturn 1;",
+  "var v = kgfixObject();\nnew v.kgfixupdatesettool().run();\nreturn 1;",
+  "var a = [x_kg_app];\nkgfixRun(a[0].kgfixcommitapi);\nreturn 1;",
+  `${"for each (var kgfix in [1]) {}\n"}var v = kgfixObject();\nkgfixRun(v.KgfixUpdateSetTool);`,
+  `${"for each (var kgfix in [1]) {}\n"}function kgfixScope() {\n  kgfixRun(this.KgfixUpdateSetTool);\n}\nkgfixScope();`,
+];
+
+for (const [rule, forms, label = rule] of [
   ["WRITE-UPDATESET-SWITCH", SWITCH_FORMS],
   ["WRITE-UPDATESET-LIFECYCLE", LIFECYCLE_FORMS],
+  ["WRITE-UPDATESET-LIFECYCLE", CLASS_WORD_FORMS, "FIX-110's class-word use"],
 ]) {
-  test(`${rule}: each form is refused on an unprotected and a protected profile under every combination of the consent flags and a comment, nothing sent`, async () => {
+  test(`${label}: each form is refused on an unprotected and a protected profile under every combination of the consent flags and a comment, nothing sent`, async () => {
     for (const script of forms) {
       const others = othersOf(script);
       const allow = others.length ? ["--allow", others.join(",")] : [];

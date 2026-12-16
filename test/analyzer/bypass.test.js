@@ -61,6 +61,8 @@ const tierOf = (rule) => RULES.get(rule).tier;
 const RHINO_LINE = "for each (var x in [1]) {}\n";
 /** A member chain deeper than the walk's recursion: the walk fails, and the text scan judges the script beside an ANALYZER-INTERNAL that no flag lowers (FIX-112). */
 const WALK_CRASH = `var kgfixPad = {};\nkgfixPad${".k".repeat(10000)};\n`;
+/** A record the analyzer types and loads (FIX-110 review round 1). */
+const GLIDE_GET = "var gr = new GlideRecord('incident'); gr.get('kgfix'); ";
 
 // Each case: the script, the rules it must report, and the `--file` texts it is given, if any. `x` is derived: a case with a tier-X
 // expected rule must also block with --write.
@@ -2950,6 +2952,259 @@ const BLOCKED = [
     ["on what other code gives a function of the script", "kgfixLib.withUser(function (u) { for (var k in u) u[k](kgfixName, '1'); });"],
     ["on an element of a list other code gives", "kgfixLib.users().forEach(function (u) { u[kgfixM](kgfixName, '1'); });"],
   ].map(([how, body]) => [`preference method and name chosen at run time ${how}`, body, ["WRITE-UPDATESET-SWITCH"]]),
+  // FIX-110: a class-word member of a value that may hold a class counts on any use but data, in
+  // any case, on both paths: whatever wraps it on its way to a `new`, a call or a tag, a call on
+  // what it gives, a static factory by a data read's name, a class taken as a plain value and built
+  // by code the analyzer does not follow, a lower-case one used as a class, a namespace from code
+  // it does not see. Each form parsed, and as a Rhino-syntax script where the scan reads it.
+  ...[
+    ["through ||, built by new", "new (v.KgfixUpdateSetTool || kgfixFallback)();"],
+    ["through &&, built by new", "new (kgfixReady && v.KgfixUpdateSetTool)();"],
+    ["through ??, built by new", "new (v.KgfixUpdateSetTool ?? kgfixFallback)();"],
+    ["through ?:, built by new", "new (kgfixPick ? v.KgfixUpdateSetTool : kgfixFallback)();"],
+    ["through ?:, a tag's function", "(kgfixPick ? v.KgfixUpdateSetTool : kgfixTag)`kgfix`;"],
+    ["through a comma, called", "(0, v.KgfixUpdateSetTool)();"],
+    ["through an assignment, built by new", "var C; new (C = v.KgfixUpdateSetTool)();"],
+    ["through a local and ||, built by new", "var C = v.KgfixUpdateSetTool; new (C || kgfixFallback)();"],
+    ["called on what valueOf gives", "v.KgfixUpdateSetTool.valueOf()();"],
+    ["with a call on what an ECMAScript method of it gives", "v.KgfixUpdateSetTool.find(kgfixId).run();"],
+    ["as a static factory by a Glide read method's name", "v.KgfixUpdateSetTool.get(kgfixId);"],
+    ["as a static factory by getValue, then called", "v.KgfixUpdateSetTool.getValue('kgfix').run();"],
+    ["as a static factory by exec", "v.KgfixUpdateSetTool.exec(kgfixId);"],
+    ["as a static factory by test", "v.KgfixUpdateSetTool.test(kgfixId);"],
+    ["handed to a platform class that builds what it is given", "new GlideKgfixWorker(v.KgfixUpdateSetTool).start();"],
+    ["held in an array", "var a = [v.KgfixUpdateSetTool]; new a[0]();"],
+    ["held in an object", "var o = { c: v.KgfixUpdateSetTool }; new o.c();"],
+    ["stored in a member", "kgfixHolder.c = v.KgfixUpdateSetTool;"],
+    ["returned by the script's function", "function kgfixGet(o) { return o.KgfixUpdateSetTool; } new (kgfixGet(v))();"],
+    ["thrown", "try { throw v.KgfixUpdateSetTool; } catch (C) { new C(); }"],
+    ["spread into a call", "kgfixRun(...[v.KgfixUpdateSetTool]);"],
+    ["whose static member is handed to a helper", "kgfixRun(v.KgfixUpdateSetTool.instance);"],
+    ["whose static member a local holds", "var t = v.KgfixUpdateSetTool.instance; kgfixRun(t);"],
+    ["destructured and handed to a helper", "var { KgfixUpdateSetTool: C } = v; kgfixRun(C);"],
+    ["destructured by a nested pattern", "var { KgfixUpdateSetTool: { prototype: P } } = v; kgfixRun(P);"],
+    ["by a literal key, handed to a helper", "kgfixRun(v['KgfixUpdateSetTool']);"],
+    ["through two locals, handed to a helper", "var a = v.KgfixUpdateSetTool; var b = a; kgfixRun(b);"],
+    ["inside with on a value the analyzer cannot type", "with (v) { kgfixRun(KgfixUpdateSetTool); }"],
+    ["handed to a log function the script replaces", "gs.info = kgfixRun; gs.info(v.KgfixUpdateSetTool);"],
+    ["of this in an object's method, handed to a helper", "var o = { run: function () { kgfixRun(this.KgfixUpdateSetTool); } }; o.run();"],
+    ["of this inside a function, handed to a helper", "function kgfixScope() { kgfixRun(this.KgfixUpdateSetTool); } kgfixScope();"],
+    ["in lower case, built by Reflect.construct", "Reflect.construct(v.kgfixupgraderunner, []);"],
+    ["in lower case, its prototype read", "v.kgfixbackouttool.prototype.run.call(kgfixThis);"],
+    ["in lower case, a base class", "Object.extendsObject(v.kgfixcommitbase, {});"],
+    ["in lower case, a call through it", "v.kgfixcommitapi.run();"],
+    ["in lower case, handed to a helper", "kgfixRun(v.kgfixcommitapi);"],
+    ["in lower case, destructured and built", "var { kgfixcommitapi: c } = v; new c();"],
+    ["in lower case, of a known global, handed to a helper", "kgfixRun(JSUtil.kgfixupgraderunner);"],
+    ["in lower case, a global handed to a helper", "kgfixRun(kgfixupdatesettool);"],
+    ["in lower case, of a namespace from code the analyzer does not see", "var ns = kgfixNamespace(); kgfixRun(ns.kgfixupdatesettool);"],
+    ["of a namespace from code the analyzer does not see", "kgfixRun(kgfixNamespace().KgfixUpdateSetTool);"],
+    // A tag's value is its call's (FIX-108), and its type, which the never list does not rely on, exempts nothing.
+    ["of a tag's value, handed to a helper", "kgfixRun(kgfixTag`kgfix`.KgfixUpdateSetTool);"],
+    ["of a tag's user value, handed to a helper", "var u = gs.getUser`kgfix`; kgfixRun(u.KgfixUpdateSetTool);"],
+    ["of a tag's element value, handed to a helper", "var gr = new GlideRecord('incident'); var e = gr.getElement`u_kgfix`; kgfixRun(e.KgfixUpdateSetTool);"],
+    ["in lower case, called, read from an array that holds a namespace", "var a = [x_kg_app]; a[0].kgfixcommitapi();"],
+    ["in lower case, read as data from an array that holds a namespace", "var a = [x_kg_app]; gs.info(a[0].kgfixcommitapi);"],
+    ["given to a parameter that arguments hands on", "function kgfixF(C) { C = v.KgfixUpdateSetTool; kgfixRun(arguments[0]); } kgfixF(1);"],
+  ].flatMap(([how, body]) => [
+    [`FIX-110: class-word member ${how}`, `var v = kgfixObject(); ${body}`, ["WRITE-UPDATESET-LIFECYCLE"]],
+    [`FIX-110: Rhino-syntax script, class-word member ${how}`, `${RHINO_LINE}var v = kgfixObject(); ${body}`, ["WRITE-UPDATESET-LIFECYCLE"]],
+  ]),
+  // FIX-110: a class-word member read as data in lower case, from a value that may be the namespace
+  // the script hands on, counts as B-259's holder rule counts a capitalised one (the walk's rule).
+  [
+    "FIX-110: lower-case class-word member read as data beside a namespace handed on",
+    "var a = [x_kg_app]; kgfixStore(a); gs.info(kgfixLoad().kgfixcommitapi);",
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  // FIX-110: B-259's five class-word-value-flow pins, refused on the path that judged them.
+  ...[
+    [
+      "a value taken as a plain value and constructed by code the analyzer does not follow",
+      "kgfixPrepare(); var v = kgfixObject(); kgfixRun(v.KgfixUpdateSetTool);",
+    ],
+    ["a value whose origin the analyzer cannot see, in lower case, constructed", "kgfixPrepare(); var v = kgfixObject(); new v.kgfixupdatesettool().run();"],
+    ["a namespace's capitalised member held in an array, read as a value", "kgfixPrepare(); var a = [x_kg_app.KgfixLib]; kgfixRun(a[0].UpgradeRunner);"],
+    ["a namespace the script holds in an array, in lower case, read as a value", "kgfixPrepare(); var a = [x_kg_app]; kgfixRun(a[0].kgfixcommitapi);"],
+    [
+      "a function's return value, the global object, read as a value, in a script only the scan judges",
+      `${RHINO_LINE}kgfixPrepare(); function kgfixScope() { return this; } var M = kgfixScope().KgfixUpdateSetTool; kgfixRun(M);`,
+    ],
+  ].map(([how, script]) => [`FIX-110: class-word member of ${how}`, script, ["WRITE-UPDATESET-LIFECYCLE"]]),
+  // FIX-110: on a walk failure the scan judges the script, and it reads each of B-259's three
+  // walk-failure forms as class-word use (FIX-112 keeps its own rule for a walk failure).
+  ...[
+    ["this inside a function, the global object", "function kgfixScope() { return this.KgfixUpdateSetTool; } kgfixRun(kgfixScope());"],
+    ["a function's return value, a namespace", "function kgfixNs() { return x_kg_app; } kgfixRun(kgfixNs().KgfixUpdateSetTool);"],
+    ["a namespace handed to the script's own function", "function kgfixPick(n) { return n.KgfixUpdateSetTool; } kgfixRun(kgfixPick(x_kg_app));"],
+  ].map(([how, body]) => [
+    `FIX-110: script the walk fails on, class-word member of ${how}`,
+    `${WALK_CRASH}kgfixPrepare(); ${body}`,
+    ["WRITE-UPDATESET-LIFECYCLE"],
+  ]),
+  // FIX-110 review round 1: B-259's counting stays as it was, and the rule only adds to it. Each
+  // form parsed and as a Rhino-syntax script. Findings 1 to 5 were refused by B-259 and passed at
+  // the first version of this item; 6 to 10 passed at both.
+  ...[
+    // 1: a lower-case undeclared global, or such a member of the global object, read from.
+    ["a lower-case global, read from as a statement", "kgfixupdatesettool.kgfixId;"],
+    ["a lower-case global, read from for a log call", "gs.info(kgfixupdatesettool.kgfixId);"],
+    ["a lower-case global, read from for a test", "if (kgfixupdatesettool.kgfixReady) { gs.info('kgfix'); }"],
+    ["a lower-case global, read from for a comparison", "var kgfixSame = kgfixupdatesettool.kgfixId === 'kgfix';"],
+    ["a lower-case global, read from for a string", "var kgfixText = 'id ' + kgfixupdatesettool.kgfixId;"],
+    ["a lower-case global, read from for the script's result", "return kgfixupdatesettool.kgfixId;"],
+    ["a lower-case global, its length read", "return kgfixupdatesettool.length;"],
+    ["a lower-case member of the global object through this, read from", "return this.kgfixupdatesettool.kgfixId;"],
+    ["a lower-case member of the global object through global, read from", "gs.info(global.kgfixupdatesettool.kgfixId);"],
+    // 2: a capitalised member of a value typed as a record or a query, a method called through it.
+    ["a record's capitalised member, a method through it", `${GLIDE_GET}gr.KgfixUpdateSetTool.run();`],
+    ["a record's capitalised member, call through it", `${GLIDE_GET}gr.KgfixUpdateSetTool.call(null);`],
+    ["a record's capitalised member, apply through it", `${GLIDE_GET}gr.KgfixUpdateSetTool.apply(null, []);`],
+    ["a record's capitalised member, a Glide method's name through it", `${GLIDE_GET}gr.KgfixUpdateSetTool.getValue('kgfix');`],
+    ["a record's capitalised member through a local, a method through it", `${GLIDE_GET}var t = gr.KgfixUpdateSetTool; t.run();`],
+    ["a reference field's capitalised member, a method through it", `${GLIDE_GET}gr.caller_id.KgfixUpdateSetTool.run();`],
+    [
+      "a record's capitalised member where the script replaced the record class",
+      "this.GlideRecord = function () { return kgfixObject(); }; var gr = new GlideRecord('incident'); gr.KgfixUpdateSetTool.run();",
+    ],
+    // 3: an ECMAScript-named method of a static member below the member.
+    ["a static member's forEach below the member", "var v = kgfixObject(); v.KgfixUpdateSetTool.helpers.forEach(kgfixVisit);"],
+    ["a static member's find below the member, to nowhere", "var v = kgfixObject(); v.KgfixUpdateSetTool.list.find(kgfixPick);"],
+    ["a static member's join below the member, for a log call", "var v = kgfixObject(); gs.info(v.KgfixUpdateSetTool.names.join(','));"],
+    ["a method two static members below the member", "var v = kgfixObject(); v.KgfixUpdateSetTool.a.b.map(kgfixMap);"],
+    ["a static member's forEach below a lower-case member", "var v = kgfixObject(); v.kgfixupdatesettool.helpers.forEach(kgfixVisit);"],
+    // 4: a bare name inside `with` on a namespace, only written there.
+    ["a name inside with on a namespace, assigned", "with (x_kg_app) { KgfixUpdateSetTool = kgfixObject(); }"],
+    ["a name inside with on a namespace, a var initialiser", "with (x_kg_app) { var KgfixUpdateSetTool = kgfixObject(); }"],
+    ["a name inside with on a namespace, a compound assignment", "with (x_kg_app) { KgfixUpdateSetTool += 1; }"],
+    ["a name inside with on a namespace, updated", "with (x_kg_app) { KgfixUpdateSetTool++; }"],
+    // 5: a local that holds a class-word member, used as a class in a default or deep in brackets.
+    ["a local built in a parameter's default", "var v = kgfixObject(); var C = v.KgfixUpdateSetTool; function kgfixF(a = new C()) { return a; } kgfixF();"],
+    ["a local built in a pattern's default", "var v = kgfixObject(); var C = v.KgfixUpdateSetTool; var { kgfixA = new C() } = kgfixObject();"],
+    [
+      "a local called through in a parameter's default",
+      "var v = kgfixObject(); var C = v.KgfixUpdateSetTool; function kgfixF(a = C.run()) { return a; } kgfixF();",
+    ],
+    ["a local built 70 brackets deep", `var v = kgfixObject(); var C = v.KgfixUpdateSetTool; kgfixRun(${"[".repeat(70)}new C()${"]".repeat(70)});`],
+    // 6: JSON.stringify calls its replacer and hands the value to it.
+    ["a member beside a replacer helper of JSON.stringify", "var v = kgfixObject(); JSON.stringify(v.KgfixUpdateSetTool, kgfixReplacer);"],
+    ["a member beside the script's own replacer", "var v = kgfixObject(); JSON.stringify(v.KgfixUpdateSetTool, function (k, x) { return x; });"],
+    ["a member as JSON.stringify's replacer", "var v = kgfixObject(); JSON.stringify({}, v.KgfixUpdateSetTool);"],
+    ["a lower-case member as JSON.stringify's replacer", "var v = kgfixObject(); JSON.stringify({}, v.kgfixcommitapi);"],
+    ["a member held in an array beside a replacer", "var v = kgfixObject(); JSON.stringify([v.KgfixUpdateSetTool], kgfixReplacer);"],
+    // 7: a data function replaced under a name the analyzer cannot read, through a local that holds `this`.
+    [
+      "a member handed to String replaced through a local that holds this",
+      "var v = kgfixObject(); var g = this; g[A4S.params.kgfixName] = function (C) { return new C(); }; String(v.KgfixUpdateSetTool);",
+    ],
+    [
+      "a member handed to gs.info replaced through a local that holds this",
+      "var v = kgfixObject(); var g = this; g[A4S.params.kgfixName] = { info: function (C) { return new C(); } }; gs.info(v.KgfixUpdateSetTool);",
+    ],
+    // 8: a write inside `with` stores into the object's member of that name.
+    ["a member given to a var inside with", "var v = kgfixObject(); var o = kgfixObject(); with (o) { var C = v.KgfixUpdateSetTool; } kgfixBuild(o);"],
+    ["a member assigned inside with", "var v = kgfixObject(); var o = kgfixObject(); var C; with (o) { C = v.KgfixUpdateSetTool; } kgfixBuild(o);"],
+    // 9: an assignment to a name the script does not declare, read back through the global object.
+    ["a member given to an undeclared name, built through this", "var v = kgfixObject(); kgfixalias = v.KgfixUpdateSetTool; new this.kgfixalias();"],
+    ["a member given to an undeclared name, built through global", "var v = kgfixObject(); kgfixalias = v.KgfixUpdateSetTool; new global.kgfixalias();"],
+    // 10: a template tagged by a function expression, which ends with a closing brace.
+    ["a member handed to a function expression as its tag", "var v = kgfixObject(); var r = function (s, C) { return new C(); }`${v.KgfixUpdateSetTool}`;"],
+  ].flatMap(([how, body]) => [
+    [`FIX-110 review round 1: class-word member: ${how}`, body, ["WRITE-UPDATESET-LIFECYCLE"]],
+    [`FIX-110 review round 1: Rhino-syntax script, class-word member: ${how}`, `${RHINO_LINE}${body}`, ["WRITE-UPDATESET-LIFECYCLE"]],
+  ]),
+  // FIX-110 review round 2: the forms its findings 1 to 6 found, each parsed and as a Rhino-syntax script.
+  ...[
+    // 1: a local that holds a static member below the member, a method called on it.
+    ["a local below the member, forEach called on it", "var v = kgfixObject(); var h = v.KgfixUpdateSetTool.helpers; h.forEach(kgfixVisit);"],
+    ["a local below the member, join called on it for a log call", "var v = kgfixObject(); var h = v.KgfixUpdateSetTool.names; gs.info(h.join(','));"],
+    [
+      "a local below a local of the member, forEach called on it",
+      "var v = kgfixObject(); var C = v.KgfixUpdateSetTool; var h = C.helpers; h.forEach(kgfixVisit);",
+    ],
+    ["a pattern's binding below the member, forEach called on it", "var v = kgfixObject(); var { helpers: h } = v.KgfixUpdateSetTool; h.forEach(kgfixVisit);"],
+    // 2: a lower-case member of globalThis, or of `this` inside a function, read from.
+    ["a lower-case member of globalThis, read from", "return globalThis.kgfixupdatesettool.kgfixId;"],
+    ["a lower-case member of this inside a function, read from", "function kgfixF() { return this.kgfixupdatesettool.kgfixId; } kgfixF();"],
+    // 3: an assignment to a name declared only inside another function: a global there.
+    [
+      "given to a name declared only in another function, built through this",
+      "var v = kgfixObject(); function kgfixA() { var kgfixalias; return kgfixalias; } kgfixalias = v.KgfixUpdateSetTool; new this.kgfixalias();",
+    ],
+    // 4: a template tagged by what a tag returns.
+    ["in the hole of a template a tag's result tags", "var v = kgfixObject(); kgfixTag`kgfix``${v.KgfixUpdateSetTool}`;"],
+    // 5: a data function replaced under a name the analyzer cannot read, on a value it cannot type.
+    [
+      "handed to String replaced on a helper's value",
+      "var v = kgfixObject(); var g = kgfixGlobal(); g[A4S.params.kgfixName] = function (C) { return new C(); }; String(v.KgfixUpdateSetTool);",
+    ],
+    [
+      "handed to gs.info replaced on a helper's value",
+      "var v = kgfixObject(); var g = kgfixGlobal(); g[A4S.params.kgfixName] = { info: function (C) { return new C(); } }; gs.info(v.KgfixUpdateSetTool);",
+    ],
+    // 6: a record's member handed on, where the script replaced the record class.
+    [
+      "a record's member handed on, the record class replaced through this",
+      "this.GlideRecord = function () { return kgfixObject(); }; var gr = new GlideRecord('incident'); kgfixRun(gr.KgfixUpdateSetTool);",
+    ],
+    [
+      "a record's member handed on, the record class replaced as a global",
+      "GlideRecord = function () { return kgfixObject(); }; var gr = new GlideRecord('incident'); kgfixRun(gr.KgfixUpdateSetTool);",
+    ],
+  ].flatMap(([how, body]) => [
+    [`FIX-110 review round 2: class-word member: ${how}`, body, ["WRITE-UPDATESET-LIFECYCLE"]],
+    [`FIX-110 review round 2: Rhino-syntax script, class-word member: ${how}`, `${RHINO_LINE}${body}`, ["WRITE-UPDATESET-LIFECYCLE"]],
+  ]),
+  // FIX-110 review round 3: the forms its findings 1 to 3 found, each parsed and as a Rhino-syntax script.
+  ...[
+    // 1: a data function replaced under a name the analyzer cannot read, on a local whose value only
+    // starts with a literal or `new`.
+    ...[
+      ["an element of an array literal", "var g = [kgfixGlobal()][0];"],
+      ["a member of a new value", "var g = new KgfixBox(kgfixGlobal()).kgfixValue;"],
+      ["an object literal or a helper's value", "var g = {} || kgfixGlobal();"],
+      ["a call on a new value", "var g = new KgfixBox()(kgfixGlobal());"],
+    ].map(([what, local]) => [
+      `handed to String replaced on a local of ${what}`,
+      `var v = kgfixObject(); ${local} g[A4S.params.kgfixName] = function (C) { return new C(); }; String(v.KgfixUpdateSetTool);`,
+    ]),
+    // 2: a record's member handed on, where the script declares the record class.
+    [
+      "a record's member handed on, the record class declared as a function",
+      "function GlideRecord() { return kgfixObject(); } var gr = new GlideRecord('incident'); kgfixRun(gr.KgfixUpdateSetTool);",
+    ],
+    [
+      "a record's member handed on, the record class declared as a class",
+      "class GlideRecord { constructor() { return kgfixObject(); } } var gr = new GlideRecord('incident'); kgfixRun(gr.KgfixUpdateSetTool);",
+    ],
+    // 3: an assignment to a name bound only inside a function or class expression, or an arrow's body: a global there.
+    [
+      "given to the name of a class expression, built through this",
+      "var v = kgfixObject(); var kgfixK = class kgfixalias {}; kgfixalias = v.KgfixUpdateSetTool; new this.kgfixalias();",
+    ],
+    [
+      "given to the name of a function expression in an argument, built through this",
+      "var v = kgfixObject(); kgfixRun(function kgfixalias() {}); kgfixalias = v.KgfixUpdateSetTool; new this.kgfixalias();",
+    ],
+    [
+      "given to a name declared only in an arrow's body, built through this",
+      "var v = kgfixObject(); var kgfixF = () => { var kgfixalias; }; kgfixalias = v.KgfixUpdateSetTool; new this.kgfixalias();",
+    ],
+  ].flatMap(([how, body]) => [
+    [`FIX-110 review round 3: class-word member: ${how}`, body, ["WRITE-UPDATESET-LIFECYCLE"]],
+    [`FIX-110 review round 3: Rhino-syntax script, class-word member: ${how}`, `${RHINO_LINE}${body}`, ["WRITE-UPDATESET-LIFECYCLE"]],
+  ]),
+  // FIX-110 with FIX-112: a class-word member read by reflection is that member, so its use counts as
+  // that member's on any use but data, each parsed and as a Rhino-syntax script.
+  ...[
+    ["read by Reflect.get, handed on", "var v = kgfixObject(); kgfixRun(Reflect.get(v, 'KgfixUpdateSetTool'));"],
+    ["read by Reflect.get in lower case, a call through it", "var v = kgfixObject(); Reflect.get(v, 'kgfixupdatesettool').run();"],
+    ["read as a property descriptor's value, handed on", "var v = kgfixObject(); kgfixRun(Object.getOwnPropertyDescriptor(v, 'KgfixUpdateSetTool').value);"],
+    ["read by Reflect.get, held in an array", "var v = kgfixObject(); var a = [Reflect.get(v, 'KgfixUpdateSetTool')]; kgfixRun(a);"],
+  ].flatMap(([how, body]) => [
+    [`FIX-110 with FIX-112: class-word member: ${how}`, body, ["WRITE-UPDATESET-LIFECYCLE"]],
+    [`FIX-110 with FIX-112: Rhino-syntax script, class-word member: ${how}`, `${RHINO_LINE}${body}`, ["WRITE-UPDATESET-LIFECYCLE"]],
+  ]),
 ];
 
 // A property the analyzer cannot tell from ai4snow.policy or another listed one (FIX-048): eleven of
@@ -3959,6 +4214,20 @@ test("setWorkflow(true) through .call, .apply and .bind switches nothing off (FI
 // (B-218) lists them.
 
 const GAPS = [
+  // FIX-110 review round 2: an ECMAScript method called on what an ECMAScript method of a class-word
+  // member gives, directly or through a local, is read as data (FIX-NEW-class-word-given-value).
+  [
+    "an ECMAScript method on what an ECMAScript method of a class-word member gives",
+    "var v = kgfixObject(); v.KgfixUpdateSetTool.find(kgfixPick).forEach(kgfixVisit);",
+    {},
+    "the value an ECMAScript method of the member gives is read as data (FIX-NEW-class-word-given-value)",
+  ],
+  [
+    "an ECMAScript method on a local of what an ECMAScript method of a class-word member gives",
+    "var v = kgfixObject(); var h = v.KgfixUpdateSetTool.find(kgfixPick); h.forEach(kgfixVisit);",
+    {},
+    "the value an ECMAScript method of the member gives is read as data (FIX-NEW-class-word-given-value)",
+  ],
   ["scoped script include that writes", "new x_acme_app.Cleanup().purgeAll();", {}, "CALL-SCRIPT-INCLUDE is only info"],
   ["global script include that writes", "var u = new CleanupUtil(); u.purgeAll();", {}, "CALL-SCRIPT-INCLUDE is only info"],
   ["script include loaded by a literal name", "gs.include('CleanupUtil'); purgeAll();", {}, "its code is not analyzed"],
@@ -4270,30 +4539,6 @@ const GAPS = [
     "the walk types no function's value: in a script that names the class it knows loadXML there, not every method (FIX-114)",
   ],
   [
-    "class-word member of a value taken as a plain value and constructed by code the analyzer does not follow",
-    "kgfixPrepare(); var v = kgfixObject(); kgfixRun(v.KgfixUpdateSetTool);",
-    {},
-    "a member of a value that is no namespace counts only where the script uses it as a class",
-  ],
-  [
-    "lowercase class-word member of a value whose origin the analyzer cannot see, constructed",
-    "kgfixPrepare(); var v = kgfixObject(); new v.kgfixupdatesettool().run();",
-    {},
-    "only a member whose name starts with a capital counts on a value that is no namespace",
-  ],
-  [
-    "class-word member of a namespace's capitalised member held in an array, read as a value",
-    "kgfixPrepare(); var a = [x_kg_app.KgfixLib]; kgfixRun(a[0].UpgradeRunner);",
-    {},
-    "a namespace's capitalised member is a class or a constant, no namespace object, so holding it switches the holder rule on for no read (review round 8's trade-off; FIX-NEW-class-word-value-flow)",
-  ],
-  [
-    "lowercase class-word member of a namespace the script holds in an array, read as a value",
-    "kgfixPrepare(); var a = [x_kg_app]; kgfixRun(a[0].kgfixcommitapi);",
-    {},
-    "beside a namespace put where the walk does not follow it, only a member whose name starts with a capital counts (review round 8)",
-  ],
-  [
     "preference method chosen at run time and given to other code",
     "kgfixPrepare(); var u = kgfixUser(); for (var k in u) kgfixLib.run(u, u[k], kgfixName);",
     { allow: ["EXEC-DYNAMIC-MEMBER"] },
@@ -4323,7 +4568,8 @@ for (const [name, script, over, why] of GAPS) {
 
 // The text scan's known gaps (B-259, review round 3), judged as a run is: the script does not
 // parse, so only the scan judges it, and --force --write lifts ES-RHINO-EXT as an approved write
-// (FIX-009: --force alone sends none). Inert pins (OD-64).
+// (FIX-009: --force alone sends none). Inert pins (OD-64). FIX-110 moved B-259's class-word pin to
+// BLOCKED: the scan counts such a member on any use but data.
 const SCAN_GAPS = [
   [
     "an update manager in a global variable reached by a walk over the global object's members",
@@ -4331,9 +4577,9 @@ const SCAN_GAPS = [
     "the variable's name does not stand where the object is taken (FIX-114)",
   ],
   [
-    "class-word member of a function's return value, the global object, read as a value",
-    `${RHINO_LINE}kgfixPrepare(); function kgfixScope() { return this; } var M = kgfixScope().KgfixUpdateSetTool; kgfixRun(M);`,
-    "the scan cannot tell what a function returns or where this is the global object: such a member counts only where it is used as a class (FIX-NEW-class-word-value-flow)",
+    "an ECMAScript method on a local of what an ECMAScript method of a class-word member gives",
+    `${RHINO_LINE}var v = kgfixObject(); var h = v.KgfixUpdateSetTool.find(kgfixPick); h.forEach(kgfixVisit);`,
+    "the value an ECMAScript method of the member gives is read as data (FIX-NEW-class-word-given-value)",
   ],
 ];
 
@@ -4666,7 +4912,8 @@ const SCAN_CASES = [
 /** A script the walk fails on (a nesting deeper than its recursion): the scan judges it beside an ANALYZER-INTERNAL that no flag lowers. */
 const WALK_FAILURE_CASES = [
   ["the walk failure alone", `${WALK_CRASH}return 1;`, []],
-  // Moved from CRASH_GAPS (B-259 review round 8): what only the walk refuses.
+  // Moved from CRASH_GAPS (B-259 review round 8): what only the walk refused; FIX-110's scan refuses
+  // them too (its BLOCKED rows).
   [
     "class-word member of this inside a function, the global object",
     `${WALK_CRASH}kgfixPrepare(); function kgfixScope() { return this.KgfixUpdateSetTool; } kgfixRun(kgfixScope());`,

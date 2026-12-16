@@ -793,6 +793,26 @@ test("the scan is linear on adversarial input", () => {
     "var{[k]:X}=SNC;X.Commit;",
     "a=c?0:",
   ];
+  // FIX-110: a class-word member's use read from the text around it, through the literals that hold
+  // it, a data call's arguments, the locals of records and parsed data, and the run's parameters.
+  const classWordUses = [
+    "v.Commit||",
+    "gs.info(v.Commit,",
+    "[v.Commit,\n",
+    "{a:v.Commit,",
+    "return{a:[v.Commit]};",
+    "function f(){return this.Commit;}",
+    "var p=JSON.parse(t);p.Commit;",
+    "A4S.params.Commit;",
+    "x.Commit.find(i).run();",
+    "var{Commit:C}=v;C(",
+    "v.commit=",
+    // Review round 3: many small functions that each declare and assign the same name, assignments
+    // in `with` bodies, and computed writes on a local of a literal beside a data call.
+    "function f(){var a;a=v.Commit;}",
+    "with(o){a=v.Commit;}",
+    "g={};g[A4S.params.k]=1;gs.info(v.Commit);",
+  ];
   const repeatTo = (unit) => (size) => unit.repeat(Math.ceil(size / unit.length));
   const tables = (size) => Array.from({ length: size / 40 }, (_, i) => `g = new GlideRecord('t${i}'); g.update();`).join("\n");
   // FIX-112: members read by reflection, through aliases, `.bind`, `with` and destructuring, values
@@ -844,9 +864,11 @@ test("the scan is linear on adversarial input", () => {
     ],
     ["Reflect handed on again and again", (size) => `f(${"Reflect, ".repeat(Math.ceil(size / 9))}0);`],
     ["calls of calls' results in a row", (size) => `${"f()".repeat(Math.ceil(size / 3))}(1);`],
+    // FIX-110: a class-word member deep in the literals of the script's result, each read through them.
+    ["class-word members 100 literals deep", repeatTo(`return ${"{a:[".repeat(100)}v.Commit${"]}".repeat(100)};\n`)],
   ];
   const shapes = [
-    ...[...units, ...classWords, ...pastCaps, ...wholeReads, ...reflection].map((unit) => [JSON.stringify(unit), repeatTo(unit)]),
+    ...[...units, ...classWords, ...pastCaps, ...wholeReads, ...reflection, ...classWordUses].map((unit) => [JSON.stringify(unit), repeatTo(unit)]),
     ["a table per line", tables],
     ...long,
   ];

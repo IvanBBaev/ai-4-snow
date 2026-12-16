@@ -21201,6 +21201,177 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **What to do:** a doubted alias refuses a property row only where the direct form would.
 - **Acceptance criteria:** the probe's property rows get the direct form's verdict.
 
+### FIX-152 — Outside a frame a form the analyzer does not model is X on every profile, and never-blocked when the script can name a never-list target
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-112, FIX-140 · **Effort:** L · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** 27 drafts of one class in the Outcomes of landed items, each a form that the
+  analyzer's model of a parsed script does not cover, so that a write or a never-list switch reads
+  as data or as no effect:
+  - B-026: `undocumented-platform-method` (a method of a closed catalogue class that no row lists
+    counts as no effect);
+  - B-035: `copied-reflective-thrown-method`, `replaced-closed-class`, `detached-effect-method`;
+  - B-259: `receiver-copy-typing`;
+  - B-967: `shared-global-writes`, `rhino-receivers`, `platform-conversions`,
+    `computed-prototype-write` (each rests on an engine fact no PDI has confirmed, so a doubt joins);
+  - FIX-041: `wrapper-internal-indirect-reads`;
+  - FIX-062: `narrowed-row-global-object`, `narrowed-row-own-replacer`, `with-bound-name`;
+  - FIX-063: `destructured-write-methods`, `reflective-global-reads`;
+  - FIX-110: `unseen-namespace-data-read`, `raw-program-var-global`, `class-word-global-written`,
+    `ecmascript-named-static-call`, `class-word-given-value`, `conversion-hook-data-read`,
+    `unseen-constructor-global`;
+  - FIX-112: `reflected-owner`, `switch-name-in-container`, `raw-descriptor-map`, `with-unseen-getter`,
+    `raw-global-rewrite`.
+
+  FIX-112 made what the walk cannot complete or resolve X. These forms complete and resolve, to the
+  wrong value: a copied, destructured, enumerated or thrown member; a value from unseen code, an
+  unseen constructor or `with`; reflection and the descriptor APIs; an accessor or a conversion hook
+  that turns a read into a call; a write to a built-in prototype or the global object; a rewritable
+  top-level variable under `--raw`; a switch name kept in a container; a method the catalogue does
+  not list on a class it closes. The drafts' detail stays in the private record (OD-64).
+- **Files:** `src/analyzer/**`, `src/never/**`, `test/analyzer/bypass.test.js`, the never list's
+  tests, SECURITY.md.
+- **What to do:**
+  1. One rule, tier X, for the class: outside a frame a script that uses any of its forms needs
+     `--allow` with the rule's name on a profile that is not protected; a protected profile and a
+     production instance refuse it. In a frame the forms are outside the positive list (B-967), so
+     the frame refuses them; the positive list assumes no engine fact a PDI has not confirmed.
+  2. Never-blocked, whatever the flags: a script of the class whose text can name a never-list
+     target (a table, property, preference, namespace class word or switch or lifecycle method of
+     the never list, in code, strings or comments, in any decoding the engine applies) is refused
+     on every profile, as the never list is.
+  3. The rule closes the class, not the forms: each draft's form is a test case, and a later
+     review's finding of a form of the class is added to this item's tests, not filed as a new item
+     (CONTRIBUTING's convergence rule).
+- **Acceptance criteria:**
+  1. Every form of the 27 drafts gets the rule on every profile, and the never-blocked verdict where
+     its text can name a never-list target; BLOCKED rows on both paths where both apply.
+  2. A script with no form of the class keeps its verdict: the corpus, the fixtures and the suite's
+     scripts, before and after, as FIX-138's criterion 1 compares them.
+  3. The negative corpus keeps 0 blocks, or the Outcome lists each new X with the form it uses.
+
+### FIX-153 — A script the analyzer cannot parse is never-blocked when its text, in any decoding, can name a never-list target, and gets each write's tier wherever the name stands
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-112 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** 9 drafts of one class, each a place where the text scan (`src/analyzer/fallback.ts`)
+  reads a script that does not parse otherwise than the engine runs it: B-035's
+  `text-scan-effect-method`; FIX-063's `scan-call-forms`; FIX-110's `scan-declaration-scope`;
+  FIX-112's `with-bare-set-scan`, `scan-loose-computed-key`, `own-object-reflect`; FIX-113's
+  `scan-joined-literal-never-body`, `scan-literal-decoding`, `scan-misread-literal-exemption`. Its
+  scope, literal bounds and decoding, joined literals, computed keys and call forms each let a
+  never-list write or a write method pass.
+- **Files:** `src/analyzer/fallback.ts`, its tests (split by FIX-151, which lands first), SECURITY.md.
+- **What to do:** the scan stops relying on its own reading for the never list and the write tiers:
+  1. The whole text, in every decoding the engine may apply (each escape form, literals joined by
+     `+`, a template's parts, comments included), is searched for the never list's targets and
+     switch names; a hit is never-blocked.
+  2. A write method's name found anywhere in those decodings gives its tier, whatever the scan reads
+     as its receiver or call form.
+  3. The scan's finer reading may add findings, never remove one these give.
+- **Acceptance criteria:** every draft's form is refused as the never list or the write tier
+  requires; the scan stays linear; the corpus's scripts that do not parse keep their verdicts, or
+  the Outcome lists each change.
+
+### FIX-154 — NEVER-CONTROL covers the named control records, the undocumented tables and the properties of MFA, audit and Scripting Governance; a listed table's drop and a preference in a `--file` are refused
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-062, FIX-064 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-062's `control-shared-records`, `control-undocumented-tables` and
+  `control-properties-coverage` (pinned, inert, in `test/analyzer/bypass.test.js`'s GAPS); B-035's
+  `never-list-table-drop` (a `TableUtils` drop of a listed table is only WRITE-SCHEMA); B-259's
+  `preference-file-names` (the preference check does not read `--file` texts).
+- **Files:** `src/never/**`, the never list's four places and their tests.
+- **What to do:**
+  1. A write to a named control record (a group, an ACL or a job by its documented name) in a table
+     that also holds ordinary data is never-blocked.
+  2. The MFA and audit configuration's tables that the documentation does not name are matched by
+     their families' name patterns, failing closed: a match is a never table unless it is a
+     documented data table.
+  3. The control-weakening properties the drafts name join NEVER-CONTROL's property matchers.
+  4. A drop of a listed table through `TableUtils` is never-blocked.
+  5. The preference check reads `--file` texts, as FIX-064 does for tables.
+  6. The never list's version moves, with cases in every place.
+- **Acceptance criteria:** the three GAPS pins become BLOCKED rows; each draft's form is refused in
+  every place; ordinary records of the shared tables still pass.
+
+### FIX-155 — The KB rules refuse in write mode as with `--write`, and check every table and field form a write uses
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-034, FIX-123 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:**
+  - FIX-123's `kb-write-mode-refusal`: in write mode without `--write` (a tier-X write unlocked by
+    `--allow`, B-255) the KB refusals never apply, as the policy keys them on `--write`
+    (`src/analyzer/policy/prerun.ts` ~:242), so a bulk write over a misspelt filter on a table the
+    knowledge lacks runs with a warning and no rollback;
+  - FIX-123's `kb-unseen-tables`: the tables of `GlideMultipleUpdate`, `GlideMultipleDelete` and
+    `GlideQuery.parse` get no KB-UNKNOWN-TABLE;
+  - FIX-034's `label-unread-forms` and `label-value-model`: a label in a form the KB rules do not
+    read, or from a place the value model does not follow, passes an approved write.
+- **Files:** `src/analyzer/rules/kb.ts`, `src/analyzer/policy/prerun.ts`, the value model, tests,
+  SECURITY.md.
+- **What to do:**
+  1. `KB_WRITE_REFUSAL` and `KB_CERTAIN_WRITE_REFUSAL` apply whenever the run is in write mode.
+  2. Those classes' tables are table uses, and their conditions field uses.
+  3. With knowledge, a condition of a record the script writes whose field name the KB rules cannot
+     read is refused on the write, as FIX-120 refuses an unread condition of a bulk write.
+- **Acceptance criteria:** the pinned gaps of FIX-034 and FIX-123 become BLOCKED rows; the cases of
+  FIX-034, FIX-120 and FIX-123 keep their verdicts; the negative corpus keeps 0 blocks.
+
+### FIX-156 — A query's script the analyzer cannot read in full is X, a dynamic filter and a GlideFilter condition are judged, and a value's script that replaces trusted code drops the script's trust
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** B-018, FIX-113 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-018's `runtime-query-script` (a `javascript:` value built at run time runs as a
+  read, on a protected instance too) and `query-dynamic-operator` (a `DYNAMIC` term runs a filter's
+  script no rule judges); B-967's `glidefilter-condition` (a condition handed to `GlideFilter` passes
+  as a read outside a frame); FIX-113's `query-script-runtime-never-body` (the never list reads a
+  value's script only up to its first part built at run time) and `value-script-outer-trust` (a
+  value's script that replaces a data function, a data owner's member or a record class stays
+  trusted by the rest of the script).
+- **Files:** `src/analyzer/**` (query scripts, encoded queries, the catalogue), the wrapper's
+  `A4S.assertQuery`, tests, SECURITY.md.
+- **What to do:**
+  1. A `javascript:` value built at run time is refused on a protected profile and in a frame, and
+     X elsewhere; or the wrapper refuses, before the query runs, a `javascript:` value that
+     `query-script.json` does not allow.
+  2. A `DYNAMIC` term gets at least CALL-SCRIPT-INCLUDE's finding; the dynamic filters B-137 observes
+     as read-only may pass.
+  3. `GlideFilter`'s condition methods join the effect catalogue, and their condition is judged as an
+     encoded query.
+  4. The never list reads a value's whole known text, also after a part built at run time; such a
+     value that can name a never-list target is never-blocked.
+  5. A value's script that writes a data root, a data owner's member or a record class drops the
+     trust of the whole script.
+- **Acceptance criteria:** each draft's form is refused as stated, with BLOCKED rows on both paths;
+  an allowed read-only helper and a built query without `javascript:` still pass.
+
+### FIX-157 — A bare secret in a free-text `--reason` or `--ticket` is masked in the trailer and the journal
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** B-276, FIX-002 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-276's `reason-free-text-secret` (I3-GRC-10's open point): a bare secret value in a
+  free-text reason reaches the attribution trailer and the journal unmasked.
+- **Files:** `src/reason.ts`, the masking, the trailer's writer, the journal's writer, tests.
+- **What to do:** `--reason` and `--ticket` go through the masking's free-text reading (masking
+  version 7's shapes, a bare value of a secret's shape included) before the trailer and the
+  journal; FIX-119's re-mask on read covers the lines written before.
+- **Acceptance criteria:** planted secret values in a reason or a ticket show neither in the trailer
+  nor in the journal nor in `history show`; an ordinary reason is kept as written.
+
+### FIX-158 — `production` shows in doctor, target and instances; a write on a confidential instance warns while SMTP is on; B-271's class function reads the flag
+- **Wave:** FIX · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** B-268 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-268's Limit, its known-issue part: the information that its first slice left out.
+- **Files:** `src/doctor.ts`, the `target` and `instances` output and their schemas, the wrapper's
+  write warning, B-271's class function.
+- **What to do:** B-268's steps 5 to 7: `production` in the three outputs and their schemas; a
+  `confidential` `--write` warns while `glide.email.smtp.active` is on; B-271's class function reads
+  the flag.
+- **Acceptance criteria:** B-268's criterion 3's SMTP case and its step 7's outputs, with schema
+  tests.
+
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no

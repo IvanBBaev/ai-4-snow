@@ -135,6 +135,12 @@ interface Count {
   n: number;
   /** The merge's third reading (mergeReadings): in a value's chain, a call's first argument that is an encoded query is masked as one. */
   queries?: boolean;
+  /**
+   * FIX-145's reading, merged with version 10's (additive): every compound assignment is an operator after a secret-named
+   * name, and a value's chain reads on past `typeof`, past `new` before a call that gives its argument back, and over a
+   * comparison to a ternary's branches.
+   */
+  compound?: boolean;
 }
 
 const MARKER_ONLY = /^\[REDACTED:[a-z]+\]$/;
@@ -636,11 +642,11 @@ const STABLE_PASSES = 3;
  * stores and what run output shows masks to itself (FIX-002). Text that a third pass still changes
  * (broken text, such as `u_token=' 'u_token=' 'u_token=' 'u_token='…`) becomes one marker.
  */
-function stable(value: string, mask: (text: string, count: Count) => string, queries = false): { value: string; count: number } {
+function stable(value: string, mask: (text: string, count: Count) => string, queries = false, compound = false): { value: string; count: number } {
   let current = value;
   let total = 0;
   for (let n = 0; n < STABLE_PASSES; n++) {
-    const count: Count = queries ? { n: 0, queries } : { n: 0 };
+    const count: Count = { n: 0, queries, compound };
     const next = mask(current, count);
     if (next === current) return { value: current, count: total };
     total += count.n;
@@ -812,12 +818,77 @@ const identChar = (code: number): boolean =>
   (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 46 || code === 36 || code === 45;
 /** Comparison and assignment operators after a secret-named identifier, longest first. */
 const OPERATORS = ["===", "!==", "==", "!=", "<>", ">=", "<=", ":=", "=", ":", ">", "<"];
+/** Those and every compound assignment (`token += '…'`), longest first: FIX-145's reading (Count.compound). */
+const COMPOUND_OPERATORS = [
+  ">>>=",
+  "===",
+  "!==",
+  "**=",
+  "<<=",
+  ">>=",
+  "&&=",
+  "||=",
+  "??=",
+  "==",
+  "!=",
+  "<>",
+  ">=",
+  "<=",
+  ":=",
+  "+=",
+  "-=",
+  "*=",
+  "/=",
+  "%=",
+  "&=",
+  "|=",
+  "^=",
+  "=",
+  ":",
+  ">",
+  "<",
+];
+/** Where a compound assignment stands: only there can FIX-145's operators read otherwise than version 10's (compoundShapes). */
+const COMPOUND_ASSIGNMENT = /(?:>>>|\*\*|<<|>>|&&|\|\||\?\?|[-+*/%&|^])=/;
 /** An unquoted value in code (a condition of the knowledge) ends at one of these. */
 const CODE_VALUE_END = /[\s"'`,;&)\]}<>|^]/;
 /** An unquoted value in a log line is data: it ends only at white space, a quote, `,`, `;` or `&` (as B-216's pattern did). */
 const DATA_VALUE_END = /[\s"'`,;&]/;
 /** Unquoted words that are never a secret. */
 const NOT_SECRET = new Set(["null", "undefined", "true", "false", "NaN", "new", "typeof", "function"]);
+/**
+ * Of those, the keywords before an operand that a value's chain reads on to in FIX-145's reading: `typeof x`, and `new`
+ * before a call that gives its argument back (`new String('…')`); before any other call (`new GlideRecord('…')`) the chain
+ * stops there, as before.
+ */
+function beforeOperand(text: string, at: number, end: number, word: string): boolean {
+  if (word === "typeof") return true;
+  if (word !== "new") return false;
+  const callee = MEMBER_PATH.exec(text.slice(skipSpace(text, at, end), Math.min(end, at + SCAN_MAX)))?.[0];
+  return callee !== undefined && takesValue(callee.slice(callee.lastIndexOf(".") + 1));
+}
+/** Comparisons in a value's chain: the operand after one is compared, not the value (`typeof x === 'undefined' ? '…' : y`), longest first. */
+const CHAIN_COMPARISONS = ["===", "!==", "==", "!=", ">=", "<=", ">", "<"];
+
+/**
+ * True where one operand that names no secret, a literal, a name or a number, stands at `at` and a ternary's `?` after
+ * it: only then does a value's chain read on over the comparison before it to the branches (FIX-145).
+ */
+function beforeTernary(text: string, at: number, end: number): boolean {
+  let p = skipSpace(text, at, end);
+  const delimiter = delimiterAt(text, p);
+  if (delimiter !== undefined) {
+    const literal = literalAt(text, p, end, delimiter);
+    if (!literal || namesSecret(text.slice(literal.start, literal.end))) return false;
+    p = literal.end + delimiter.length;
+  } else {
+    const operand = /^(?:[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*|\d+(?:\.\d+)?)/.exec(text.slice(p, Math.min(end, p + SCAN_MAX)))?.[0];
+    if (operand === undefined || isSecretName(operand)) return false;
+    p += operand.length;
+  }
+  p = skipSpace(text, p, end);
+  return text[p] === "?" && text[p + 1] !== "." && text[p + 1] !== "?";
+}
 /** After a bare `pass` an unquoted number of at most three digits is a count (`Tests pass: 5, fail: 0`); after any other secret name a number is masked (a PIN, an OTP). */
 const BARE_PASS = /^pass$/i;
 const PASS_COUNT = /^\d{1,3}$/;
@@ -1269,6 +1340,8 @@ function isPropertyRead(text: string, at: number, end: number): boolean {
 
 /** Functions that give their argument back in another form. */
 const SAME_ARGUMENT = new Set(DATA.sameArgument);
+/** Their names and `concat` anywhere in a text (compoundShapes). */
+const GIVES_ARGUMENT_BACK = new RegExp([...SAME_ARGUMENT, "concat"].map((name) => name.replace(/[$.]/g, "\\$&")).join("|"));
 /** A term of an encoded query in a literal: a field, its operator, and maybe more terms (maskValueChain). */
 const QUERY_TERM = /^(?:\^?(?:OR|NQ)?[a-z][a-z0-9_.]*(?:[!<>=]|[A-Z]))/;
 /** A literal that starts as such a term: only in text that holds one can the merge's third reading differ from the first. */
@@ -1318,6 +1391,8 @@ function maskValueChain(text: string, at: number, end: number, code: boolean, co
   };
   let operand = code;
   let ternary = 0;
+  /** True for the operand after a comparison in the chain (FIX-145). */
+  let compares = false;
   let name: number | undefined;
   /** The path read last, while it is the operand a call may follow. */
   let callee: string | undefined;
@@ -1329,11 +1404,17 @@ function maskValueChain(text: string, at: number, end: number, code: boolean, co
     if (operand) {
       const delimiter = delimiterAt(text, p);
       const path = delimiter ? undefined : MEMBER_PATH.exec(text.slice(p, stop))?.[0];
+      if (count.compound === true && path !== undefined && /\s/.test(text[p + path.length] ?? "") && beforeOperand(text, p + path.length, stop, path)) {
+        p += path.length;
+        continue;
+      }
       const number = delimiter || path ? undefined : /^\d+(?:\.\d+)?/.exec(text.slice(p, Math.min(stop, p + 32)))?.[0];
       name = undefined;
-      // The first operand of a call or an index names a property or a field; any later one is a value.
-      const named = first[first.length - 1] === true && c !== ")" && c !== "]";
-      if (named) first[first.length - 1] = false;
+      // The first operand of a call or an index names a property or a field, and a compared one is no value; any other one is.
+      const argument = !compares && first[first.length - 1] === true && c !== ")" && c !== "]";
+      if (argument) first[first.length - 1] = false;
+      const named = argument || compares;
+      compares = false;
       callee = path;
       if (delimiter) {
         const literal = literalAt(text, p, stop, delimiter);
@@ -1397,6 +1478,15 @@ function maskValueChain(text: string, at: number, end: number, code: boolean, co
         ternary--;
         join = 1;
       } else if (c === "," && first.length > 0) join = 1;
+      else if (count.compound === true && !compared && closers.length === 0 && (name === undefined || !isSecretName(callee ?? ""))) {
+        // A comparison before a ternary's branches: `typeof x === 'undefined' ? '…' : y`. One with a secret-named operand
+        // on its left, or one whose operand names a secret, is the tokenizer's to read (`x ? current.u_token == '…' : y`).
+        const comparison = CHAIN_COMPARISONS.find((op) => text.startsWith(op, p) && text[p + op.length] !== "=");
+        if (comparison !== undefined && beforeTernary(text, p + comparison.length, stop)) {
+          join = comparison.length;
+          compares = true;
+        }
+      }
     }
     if (!join) return name ?? p;
     p += join;
@@ -1772,6 +1862,7 @@ function secretOperandAt(text: string, at: number, end: number): string | undefi
  * term.
  */
 function maskPairs(text: string, start: number, end: number, mode: ValueMode, count: Count, named?: ReadonlyMap<number, Took>): string {
+  const operators = count.compound === true ? COMPOUND_OPERATORS : OPERATORS;
   let out = "";
   let copied = start;
   const replace: Replace = (from, to, value) => {
@@ -1932,7 +2023,7 @@ function maskPairs(text: string, start: number, end: number, mode: ValueMode, co
       let q = p;
       while (q < to && identChar(text.charCodeAt(q))) q++;
       const at = skipSpace(text, q, to);
-      if (at < to && isSecretName(text.slice(Math.max(p, q - 64), q)) && OPERATORS.some((op) => text.startsWith(op, at))) return p;
+      if (at < to && isSecretName(text.slice(Math.max(p, q - 64), q)) && operators.some((op) => text.startsWith(op, at))) return p;
       // A term with a word operator that ends the value, whose own quoted value the closing quote opens (`…u_tokenLIKE'…'`).
       const term = q === to ? queryTermAt(text, p, q) : undefined;
       if (term?.word === true && term.value === q) return p;
@@ -2013,7 +2104,7 @@ function maskPairs(text: string, start: number, end: number, mode: ValueMode, co
    * inside a value read again (readAgain).
    */
   const namedValue = (from: number, to: number, after: number): boolean => {
-    const operatorAt = (p: number): boolean => OPERATORS.some((op) => text.startsWith(op, p < to ? p : skipSpace(text, after, end)));
+    const operatorAt = (p: number): boolean => operators.some((op) => text.startsWith(op, p < to ? p : skipSpace(text, after, end)));
     const marker = MARKER_AT.exec(text.slice(from, Math.min(to, from + 32)))?.[0];
     // A marker followed by a call's `(`: a URL took the call's name, and its arguments are read, not chained.
     if (marker !== undefined && from + marker.length === to) return (operatorAt(to) || text[skipSpace(text, after, end)] === "(") && readAgain(from, to);
@@ -2148,7 +2239,7 @@ function maskPairs(text: string, start: number, end: number, mode: ValueMode, co
     const spaced = opStart > after;
     let operator =
       found.operator ??
-      OPERATORS.find((op) => text.startsWith(op, opStart) && bareComparison(text, i, opStart, op, found.quoted)) ??
+      operators.find((op) => text.startsWith(op, opStart) && bareComparison(text, i, opStart, op, found.quoted)) ??
       (found.comma && after === found.k && text[opStart] === "," ? "," : undefined);
     let compared = operator !== undefined && COMPARISONS.has(operator);
     if (operator === undefined && spaced && !query) {
@@ -2267,7 +2358,9 @@ function maskPairs(text: string, start: number, end: number, mode: ValueMode, co
     // The rest of the value is read also after a kept part: `password = '' + "…"`, `token = null || "…"`.
     // In an encoded query a term's value is done; the value given to a call (`setRequestHeader("Authorization", "Basic " + …)`) is code.
     if (query && !(operator === "," && found.comma === "call" && value.quoted)) return Math.max(later(value.next), j);
-    return Math.max(later(maskValueChain(text, value.next, end, false, compared, count, replace)), j);
+    // In FIX-145's reading a keyword before an operand (`token = new String('…')`) is read on as code: the operand after it is the value.
+    const before = count.compound === true && !value.quoted && beforeOperand(text, value.next, end, literal);
+    return Math.max(later(maskValueChain(text, value.next, end, before, compared, count, replace)), j);
   };
 
   /**
@@ -2338,7 +2431,7 @@ function maskPairs(text: string, start: number, end: number, mode: ValueMode, co
         // What the URL took with the name: the operator, read already, and maybe the start of the value.
         const took = named?.get(after);
         const at = skipSpace(text, after, end);
-        const operator = took?.operator || OPERATORS.find((op) => text.startsWith(op, at));
+        const operator = took?.operator || operators.find((op) => text.startsWith(op, at));
         const value = took?.value === true ? after : operator === undefined || took?.operator ? at : skipSpace(text, at + operator.length, end);
         // A quote there that ends the string the marker stands in is no value (`'https://h/x?api_key=[REDACTED:secret]' && …`):
         // in a condition by the reading of its quotes; in a log line, whose quotes that reading cannot pair (comments and
@@ -2774,17 +2867,61 @@ function mergeReadings(text: string, readings: readonly Merged[]): Masked {
 }
 
 /** Free text read as code, as a condition is (FIX-002), or as data, as a log line is (B-250): maskText's two readings. */
-function textAs(text: string, mode: "text" | "query", context: MaskContext, reading: "code" | "data", queries = false): Masked {
-  return stable(text, (value, count) => maskLoose(value, count, (whole) => maskFreeText(whole, mode, { ...context, drop: true }, count, reading)), queries);
+function textAs(text: string, mode: "text" | "query", context: MaskContext, reading: "code" | "data", queries = false, compound = false): Masked {
+  return stable(
+    text,
+    (value, count) => maskLoose(value, count, (whole) => maskFreeText(whole, mode, { ...context, drop: true }, count, reading)),
+    queries,
+    compound,
+  );
 }
 
 /** A journal script read as code (FIX-002), or cut to its outline (`outline`: it does not parse, FIX-118): maskScript's first reading. */
-function scriptAsCode(script: string, outline: boolean, context: MaskContext, queries = false): Masked {
+function scriptAsCode(script: string, outline: boolean, context: MaskContext, queries = false, compound = false): Masked {
   return stable(
     script,
     (value, count) => maskCode(value, outline, count, (part, reading) => maskFreeText(part, "text", { ...context, drop: false }, count, reading)),
     queries,
+    compound,
   );
+}
+
+/** A log line read as version 10 does, or (`compound`) as FIX-145's reading does: maskLogLine merges the two. */
+function logLineAs(line: string, context: MaskContext, compound: boolean): Masked {
+  return stable(
+    line,
+    (value, count) => maskLoose(value, count, (whole) => maskFreeText(whole, "text", { ...context, drop: false }, count, "data")),
+    false,
+    compound,
+  );
+}
+
+/**
+ * True where one of FIX-145's rules can read the text otherwise than version 10 does: it holds a compound assignment,
+ * `typeof`, `new` before a call that gives its argument back, or a comparison and a ternary's `?`. Masking only puts
+ * markers in, which make none of these, so what a later pass or round reads holds one only where the text did: elsewhere
+ * the two readings are one.
+ */
+function compoundShapes(text: string): boolean {
+  if (COMPOUND_ASSIGNMENT.test(text) || /\btypeof\b/.test(text)) return true;
+  if (/===?|!==?|[<>]/.test(text) && /\?(?![.?])/.test(text)) return true;
+  // `new` and a call that gives its argument back, anywhere: more than beforeOperand reads, never less, and linear.
+  return /\bnew\b/.test(text) && GIVES_ARGUMENT_BACK.test(text);
+}
+
+/**
+ * FIX-145's reading of a text, which only adds to version 10's: where it can read otherwise (compoundShapes), what either
+ * version hides of the text is hidden (mergeReadings), and the result masks to itself under both; elsewhere it is version
+ * 10's. `read(text, compound, first)`: the text read by version 10 or by FIX-145's rules; `first` for the text as given,
+ * else for text masked already (a journal script read again, FIX-119).
+ */
+function additive(text: string, read: (text: string, compound: boolean, first: boolean) => Masked): Masked {
+  const before = read(text, false, true);
+  if (!compoundShapes(text)) return before;
+  return mergeReadings(text, [
+    { value: before.value, again: (current) => read(current, false, false).value, settled: true },
+    { value: read(text, true, true).value, again: (current) => read(current, true, false).value, settled: true },
+  ]);
 }
 
 /**
@@ -2794,7 +2931,7 @@ function scriptAsCode(script: string, outline: boolean, context: MaskContext, qu
  */
 export function readingsOf(text: string, kind: "script" | "text" | "query", context: MaskContext = {}): { code: string; data: string; queries: string } {
   const code = kind === "script" ? scriptAsCode(text, brokenScript(text), context).value : textAs(text, kind, context, "code").value;
-  const data = kind === "script" ? maskLogLine(text, context).value : textAs(text, kind, context, "data").value;
+  const data = kind === "script" ? logLineAs(text, context, false).value : textAs(text, kind, context, "data").value;
   if (kind === "script" ? !thirdReading(text) : !QUERY_LITERAL.test(text)) return { code, data, queries: code };
   return { code, data, queries: kind === "script" ? scriptAsCode(text, false, context, true).value : textAs(text, kind, context, "code", true).value };
 }
@@ -2806,22 +2943,27 @@ export function readingsOf(text: string, kind: "script" | "text" | "query", cont
  * qualifier, is read as a log line too, and what either reading hides of it is hidden
  * (mergeReadings): a value glued to the code after it (`password=<value>gr.query()`) or a term in a
  * call's argument (`token = gr.addEncodedQuery('u_token=<value>')`), which the reading as code
- * takes for code, does not show. Elsewhere the reading is FIX-002's.
+ * takes for code, does not show. Elsewhere the reading is FIX-002's. FIX-145's reading only adds (additive).
  */
 export function maskText(text: string, mode: "text" | "query" = "text", context: MaskContext = {}): string {
-  const asCode = textAs(text, mode, context, "code");
+  return additive(text, (current, compound) => textReading(current, mode, context, compound)).value;
+}
+
+/** maskText's reading, as version 10 reads (FIX-144) or with FIX-145's rules (`compound`). */
+function textReading(text: string, mode: "text" | "query", context: MaskContext, compound: boolean): Masked {
+  const asCode = textAs(text, mode, context, "code", false, compound);
   // Decided on what the reading as code leaves, so that masking that again takes the same way.
   const code = mode === "text" || /^\s*javascript:/i.test(text);
-  if (!code || !namesSecret(asCode.value) || !parsesAsCode(asCode.value)) return asCode.value;
-  const read = (reading: "code" | "data") => (current: string) => textAs(current, mode, context, reading).value;
+  if (!code || !namesSecret(asCode.value) || !parsesAsCode(asCode.value)) return asCode;
+  const read = (reading: "code" | "data") => (current: string) => textAs(current, mode, context, reading, false, compound).value;
   const readings: Merged[] = [
     { value: asCode.value, again: read("code"), settled: true },
-    { value: textAs(text, mode, context, "data").value, again: read("data"), settled: true },
+    { value: textAs(text, mode, context, "data", false, compound).value, again: read("data"), settled: true },
   ];
   // Where the text holds no literal that starts as a query's term, the third reading is the first one.
-  const queries = (current: string): string => (QUERY_LITERAL.test(current) ? textAs(current, mode, context, "code", true).value : current);
+  const queries = (current: string): string => (QUERY_LITERAL.test(current) ? textAs(current, mode, context, "code", true, compound).value : current);
   if (QUERY_LITERAL.test(text)) readings.push({ value: queries(text), again: queries, settled: true });
-  return mergeReadings(text, readings).value;
+  return mergeReadings(text, readings);
 }
 
 /** What every credential format, URL, connection string and sink holds one of: a short name, a flag or a number never does. */
@@ -2843,9 +2985,9 @@ export function maskPlain(text: string, context: MaskContext = {}): string {
   return stable(text, (value, count) => maskFreeText(value, "text", { ...context, drop: true }, count, false)).value;
 }
 
-/** A log line of a run with its secrets masked, and how many were (B-216, B-250). */
+/** A log line of a run with its secrets masked, and how many were (B-216, B-250); FIX-145's reading only adds (additive). */
 export function maskLogLine(line: string, context: MaskContext = {}): { value: string; count: number } {
-  return stable(line, (value, count) => maskLoose(value, count, (whole) => maskFreeText(whole, "text", { ...context, drop: false }, count, "data")));
+  return additive(line, (current, compound) => logLineAs(current, context, compound));
 }
 
 /**
@@ -2857,20 +2999,26 @@ export function maskLogLine(line: string, context: MaskContext = {}): { value: s
  * (mergeReadings): a value glued to the code after it or a term in a call's argument, which the
  * reading as code takes for code, does not show. The result masks to itself when a journal line is
  * masked again on read (`masked`: the script is one this function masked before, a journal line's
- * `scriptMasked`, FIX-119).
+ * `scriptMasked`, FIX-119). FIX-145's reading only adds (additive).
  */
 export function maskScript(script: string, masked = false, context: MaskContext = {}): Masked {
+  // Read again, the result is a script masked already (FIX-119).
+  return additive(script, (current, compound, first) => scriptReading(current, first ? masked : true, context, compound));
+}
+
+/** maskScript's reading, as version 10 reads (FIX-144) or with FIX-145's rules (`compound`). */
+function scriptReading(script: string, masked: boolean, context: MaskContext, compound: boolean): Masked {
   // Masking can leave code that no longer parses (`hasPassword: [REDACTED:secret]),`), so a script the caller
   // says is masked already is not read as broken: masking a kept script again changes nothing.
   const broken = !masked && brokenScript(script);
-  const first = scriptAsCode(script, broken, context);
+  const first = scriptAsCode(script, broken, context, false, compound);
   if (!namesSecret(script)) return first;
   // The later rounds read the script as masked already, as a journal line is when it is read again (FIX-119).
   const readings: Merged[] = [
-    { value: first.value, again: (current) => scriptAsCode(current, false, context).value, settled: !broken },
-    { value: maskLogLine(script, context).value, again: (current) => maskLogLine(current, context).value, settled: true },
+    { value: first.value, again: (current) => scriptAsCode(current, false, context, false, compound).value, settled: !broken },
+    { value: logLineAs(script, context, compound).value, again: (current) => logLineAs(current, context, compound).value, settled: true },
   ];
-  const queries = (text: string): string => (QUERY_LITERAL.test(text) ? scriptAsCode(text, false, context, true).value : text);
+  const queries = (text: string): string => (QUERY_LITERAL.test(text) ? scriptAsCode(text, false, context, true, compound).value : text);
   const taken = masked || thirdReading(script);
   // Where the first round does not read the third way (a script that does not parse) and the script holds such a literal,
   // the next round does, as a line read again does (FIX-119).
@@ -2891,7 +3039,21 @@ const QUERY_START = /^(?:OR|NQ)?[a-z][a-z0-9_.]*(?:[!<>=]|[A-Z])[^\n]*\^/;
 /** The text of a literal or a comment in code (code.ts): an encoded query as one, anything else as a log line; its URLs as in run output. */
 export function maskCodeText(text: string, context: MaskContext = {}): string {
   if (!QUERY_START.test(text)) return maskLogLine(text, context).value;
-  return stable(text, (value, count) => maskLoose(value, count, (whole) => maskFreeText(whole, "query", { ...context, drop: false }, count, "code"))).value;
+  const asQuery = (current: string, compound: boolean): Masked =>
+    stable(
+      current,
+      (value, count) => maskLoose(value, count, (whole) => maskFreeText(whole, "query", { ...context, drop: false }, count, "code")),
+      false,
+      compound,
+    );
+  return additive(text, asQuery).value;
+}
+
+/** For the tests: what version 10 (FIX-144) makes of a text, which FIX-145's reading only adds to. */
+export function maskAsVersion10(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
+  if (kind === "script") return scriptReading(text, false, context, false).value;
+  if (kind === "log") return logLineAs(text, context, false).value;
+  return textReading(text, kind, context, false).value;
 }
 
 /** A string of a run's result with its secrets masked, and how many were; `name=value` pairs stay (B-216: logs only). */

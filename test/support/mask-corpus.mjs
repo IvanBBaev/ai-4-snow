@@ -1,5 +1,5 @@
-// Generated texts with planted values for the masking's tests and measurements (FIX-144): FIX-002's glued pieces, and
-// the review's encoded queries in a call's argument. Each generator is seeded: the same seed gives the same texts, each
+// Generated texts with planted values for the masking's tests and measurements (FIX-144, FIX-145): FIX-002's glued
+// pieces, the review's encoded queries in a call's argument, and its getter-compared family. Each generator is seeded: the same seed gives the same texts, each
 // with the values planted in it. Every value is made at run time, so no file holds one.
 
 /** The values of `values` that `masked` shows. */
@@ -144,14 +144,55 @@ export function gluedPieces(seed, family) {
   };
 }
 
+/** Compound assignments (FIX-145). */
+const COMPOUND_OPS = [" += ", " -= ", " ||= ", " ??= ", " &&= ", " |= ", "+="];
+
+/** A value compared with a getter of a secret-named property or field (FIX-145, FIX-149), a ternary's condition or not. */
+function getterCompared(V, pick, q = pick(["'", '"'])) {
+  const getter = pick(["gs.getProperty", "current.getValue", "gr.getValue", "current.getDisplayValue"]);
+  const name = pick(["x.api_key", "x_acme.api_key", "u_token", "u_password", "u_client_secret"]);
+  return `${getter}(${q}${name}${q}) ${pick(["==", "===", "!=", "!=="])} ${q}${V()}${q}${pick([" ? a : b", "", " && y", " ? '' : x"])}`;
+}
+
+/**
+ * The review's getter-compared family (round 2, FIX-145): a statement whose value, after `=` or a compound assignment to a
+ * secret-named name, compares a planted value with a getter of a secret-named property or field; one to three of them,
+ * apart or glued. Every value is planted where a rule should find it.
+ */
+export function getterCompare(seed) {
+  const random = mulberry32(seed);
+  const int = (n) => Math.floor(random() * n);
+  const pick = (xs) => xs[int(xs.length)];
+  let k = seed * 100000;
+  let values = [];
+  const V = () => {
+    const v = `Zq7${(k++).toString(36)}x${pick(["aB", "cD", "eF", "gH"])}${int(1000)}`;
+    values.push(v);
+    return v;
+  };
+  const lhs = () => pick(["token", "password", "var api_key", "current.u_token", "this.secret", "credential", "x.u_api_key"]);
+  const op = () => pick([" = ", " += ", " -= ", " ||= ", " ??= ", " &&= ", " |= ", "+="]);
+  return () => {
+    values = [];
+    let text = "";
+    for (let i = 0, n = 1 + int(3); i < n; i++) {
+      if (i > 0) text += pick(["\n", "; ", ";", ""]);
+      text += `${lhs()}${op()}${getterCompared(V, pick)}${pick([";", ""])}`;
+    }
+    return { text, values };
+  };
+}
+
 /**
  * The review's encoded queries in a call's argument (round 2): statements whose value after a secret's name is a call,
  * an element or a parenthesis holding an encoded query (`var token = gr.addEncodedQuery('u_token=<value>^…')`), between
  * other statements, glued or apart. Values come in five shapes: mixed letters, hex, lower case, digits and base64.
  * `targeted` false: every value is planted, also where no rule looks (`x = '<value>'`); true: only where a rule should
- * find it, the same shapes standing unplanted elsewhere.
+ * find it, the same shapes standing unplanted elsewhere. `compound` (FIX-145): compound assignments join the operators, and a
+ * value compared with a getter (`gs.getProperty('x.api_key') == '<value>' ? a : b`) the chains; without it the draw is
+ * FIX-144's.
  */
-export function queryArguments(seed, targeted) {
+export function queryArguments(seed, targeted, { compound = false } = {}) {
   const random = mulberry32(seed);
   const int = (n) => Math.floor(random() * n);
   const pick = (xs) => xs[int(xs.length)];
@@ -197,7 +238,7 @@ export function queryArguments(seed, targeted) {
   const UN = ["u_password", "u_token", "u_api_key", "u_client_secret", "u_secret"];
   const FIELD = ["active", "state", "sys_id", "name", "u_x", "priority", "caller_id.name"];
   const QUOTES = ["'", '"', "`"];
-  const OP = ["=", " = ", "==", " == ", "===", " != ", ": ", ":", ...(targeted ? [] : [" || ", " && "])];
+  const OP = ["=", " = ", "==", " == ", "===", " != ", ": ", ":", ...(targeted ? [] : [" || ", " && "]), ...(compound ? COMPOUND_OPS : [])];
   const QUERY_OP = ["=", "!=", "LIKE", "STARTSWITH", "IN", ">=", "NOT LIKE", "ENDSWITH", "NOT IN", "<"];
   const CALLEES = [
     "gr.addEncodedQuery",
@@ -234,6 +275,7 @@ export function queryArguments(seed, targeted) {
     const op = pick(OP);
     const pre = targeted ? (chance(0.2) ? pick(["x + ", "("]) : "") : chance(0.3) ? pick(["current.u_x || ", "x + ", "!", "("]) : "";
     const q = pick(QUOTES);
+    if (compound && chance(0.3)) return `${lhs}${op}${pre}${getterCompared(V, pick, q)}`;
     const inner = chance(0.2)
       ? `map[${q}${query()}${q}]`
       : chance(0.5)

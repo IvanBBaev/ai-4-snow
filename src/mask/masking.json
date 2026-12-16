@@ -28,6 +28,11 @@
       "version": 10,
       "relaxes": false,
       "what": "FIX-144: a journal script that names a secret, and a condition whose reading as code leaves code that parses and names a secret, is read as code, as a log line and, where it holds a literal that starts as an encoded query's term and parses, as code that masks such a literal in a call's first argument; what any reading hides of the text stays hidden."
+    },
+    {
+      "version": 11,
+      "relaxes": false,
+      "what": "FIX-145: a literal compound-assigned to a secret-named name (`+=` and every other compound assignment), the argument of `new String(…)` and a ternary's branch after a comparison in a secret's value are masked in every reading; where a text holds such a shape it is read by version 10 too, and what either hides stays hidden, so nothing version 10 hides shows."
     }
   ],
   "fieldNames": [

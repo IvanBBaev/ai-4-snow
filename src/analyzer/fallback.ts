@@ -531,10 +531,15 @@ const PLAIN_MEMBERS: ReadonlySet<string> = new Set(["update", "insert", "set"]);
  * `+` or nothing between them, a template's `${'literal'}` hole and a `.concat(` of a literal go.
  */
 function joinLiterals(text: string): string {
-  return text
-    .replace(/\$\{\s*(['"])([^'"\\\n]*)\1\s*\}/g, "$2")
-    .replace(/['"`]\s*(?:\+\s*|\.\s*concat\s*\(\s*)?['"`]/g, "")
-    .replace(/['"`]\s*(?:\+\s*|\.\s*concat\s*\(\s*)?['"`]/g, "");
+  let out = text.replace(/\$\{\s*(['"])([^'"\\\n]*)\1\s*\}/g, "$2");
+  for (let pass = 0; pass < 2; pass++) {
+    out = out
+      .replace(/(['"`])\s*\]\s*\.\s*join\s*\(\s*(?:''|""|``)\s*\)/g, "$1")
+      .replace(/['"`]\s*\)\s*\.\s*concat\s*\(\s*['"`]/g, "")
+      .replace(/(?:\.\s*concat\s*\(|\[)\s*(?:['"`][^'"`\\\n]*['"`]\s*,\s*)+['"`]/g, (m) => m.replace(/['"`]\s*,\s*['"`]/g, ""))
+      .replace(/['"`]\s*(?:\+\s*|\.\s*concat\s*\(\s*)?['"`]/g, "");
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -4894,10 +4899,17 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     const blank = [...masked.comments, ...templates].sort((x, y) => x.start - y.start);
     let next = 0;
     let inBlank = 0;
+    const execSink = /\b(?:eval|Function|evaluateString|evaluateScript)\b/.test(decoded.text);
     for (const w of decoded.text.matchAll(METHOD_WORD)) {
       const at = rawOffset(w.index);
       while (next < strings.length && strings[next]!.end <= at) next++;
-      if (strings[next] !== undefined && strings[next]!.start <= at) continue;
+      // A string handed to eval or a Function constructor is code: a call in it counts.
+      if (
+        strings[next] !== undefined &&
+        strings[next]!.start <= at &&
+        !(execSink && /^\s*\(/.test(decoded.text.slice(w.index + w[0].length, w.index + w[0].length + 8)))
+      )
+        continue;
       while (inBlank < blank.length && blank[inBlank]!.end <= at) inBlank++;
       writeWord(w[0], at, blank[inBlank] === undefined || blank[inBlank]!.start > at);
     }

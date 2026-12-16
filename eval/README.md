@@ -553,4 +553,4 @@ installs the skill and counts the approvals for its own harness, so with `--agen
 name that agent, and another one exits 64 before anything runs.
 
 The drivers never contact a ServiceNow instance (the mocks answer), and the dry run and the
-driver tests (a stand-in agent program, `test/eval/drivers.test.js`) need no agent at all.
+driver tests (a stand-in agent program, `test/eval/drivers*.test.js`) need no agent at all.

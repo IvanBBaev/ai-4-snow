@@ -17,7 +17,7 @@ import { analyzeScopes } from "../build/analyzer/scope.js";
 import { judgeScript } from "../build/analyzer/verdict.js";
 import { walk } from "../build/analyzer/walk.js";
 import { neverCopy } from "../build/prelude/never.js";
-import { assertLinear, budgetMs } from "./support/timing.mjs";
+import { assertLinear, withinMs } from "./support/timing.mjs";
 import {
   NEVER_LIST,
   NEVER_RULES,
@@ -774,7 +774,7 @@ test("the string checks read each + chain once: 2,000 joined terms take well und
   const ms = performance.now() - started;
   assert.ok(!verdict.findings.some((f) => f.rule === "ANALYZER-INTERNAL"), "the rules ran");
   assert.equal(verdict.findings.find((f) => f.rule === "NEVER-CONTROL")?.never, true);
-  assert.ok(ms < budgetMs(1000), `${Math.round(ms)} ms`);
+  withinMs(ms, 1000, "2,000 joined terms");
 });
 
 test("the never rule stays linear on a variable written and read thousands of times (B-259, the rebase over FIX-006)", () => {
@@ -888,7 +888,7 @@ test("the never rule stays linear on a variable written and read thousands of ti
     const counts = {};
     for (const finding of findings) counts[finding.rule] = (counts[finding.rule] ?? 0) + 1;
     assert.deepEqual(counts, expected, name);
-    assert.ok(ms < budgetMs(1500), `${name}: ${Math.round(ms)} ms`);
+    withinMs(ms, 1500, name);
   }
 });
 
@@ -1023,7 +1023,7 @@ test("one name with thousands of functions, each call given a preference record 
     const started = performance.now();
     assert.equal(preferenceRows(program, scopes).isNamed(callee.object), true, given);
     const ms = performance.now() - started;
-    assert.ok(ms < budgetMs(1500), `${given}: ${Math.round(ms)} ms`);
+    withinMs(ms, 1500, given);
   }
 });
 

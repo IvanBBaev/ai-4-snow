@@ -11,7 +11,7 @@ import { analyzeScript } from "../../build/analyzer/index.js";
 import { MAX_GUARD_DEPTH, MAX_GUARD_WORK, MAX_PATH_STATEMENTS, MAX_RECORD_ALIASES, MAX_SKIPPED_RESETS } from "../../build/analyzer/rules/correctness.js";
 import { judgeScript } from "../../build/analyzer/verdict.js";
 import { fixtureFiles, negativeCorpus, readFixture } from "../support/analyzer-corpus.mjs";
-import { budgetMs } from "../support/timing.mjs";
+import { withinMs } from "../support/timing.mjs";
 
 const RULE = "CORR-UPDATE-UNLOADED";
 const NO_FLAGS = { write: false, allow: [], force: false, allowProtected: false };
@@ -257,7 +257,7 @@ test("reading flags is linear in the flags, and bounded per write", () => {
       found.every((f) => f.certain === undefined),
       "uncertain",
     );
-    assert.ok(elapsed < budgetMs(2000), `${levels} levels: ${Math.round(elapsed)} ms`);
+    withinMs(elapsed, 2000, `${levels} levels`);
   }
 
   // A flag set in n places costs about n²/2 steps (each place searches back to the get()).
@@ -271,9 +271,9 @@ test("reading flags is linear in the flags, and bounded per write", () => {
   const within = Math.floor(Math.sqrt(MAX_GUARD_WORK));
   let started = performance.now();
   assert.deepEqual(findingsOf(setAt(within, 1000)), [], "read once for a thousand writes");
-  assert.ok(performance.now() - started < budgetMs(2000), `${Math.round(performance.now() - started)} ms`);
+  withinMs(performance.now() - started, 2000, "a flag set in many places");
   started = performance.now();
   const [past] = findingsOf(setAt(Math.ceil(Math.sqrt(4 * MAX_GUARD_WORK))));
   assert.ok(past && past.certain === undefined, "past the budget: reported, and never certain");
-  assert.ok(performance.now() - started < budgetMs(1000), `${Math.round(performance.now() - started)} ms`);
+  withinMs(performance.now() - started, 1000, "past the budget");
 });

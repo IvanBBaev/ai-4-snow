@@ -16,7 +16,7 @@ import { writeKnowledge } from "../../build/knowledge/store.js";
 import { KB_FIXTURES, fixtureFiles, fixtureFolders, negativeCorpus, readFixture } from "../support/analyzer-corpus.mjs";
 import { syntheticScript } from "../support/analyzer-synthetic.mjs";
 import { plausible } from "../support/knowledge.mjs";
-import { budgetMs, costOf } from "../support/timing.mjs";
+import { costOf, withinMs } from "../support/timing.mjs";
 import { closeBeforeCleanup, tempDir } from "../support/tmp.mjs";
 
 let knowledge;
@@ -1682,12 +1682,12 @@ test("the KB rules add at most 20 ms to a 500-line script (KNW-19)", (t) => {
   // Alternately, so that a busy runner slows both; the fastest of 20 each, as it only ever adds time.
   // A difference over the budget is measured again, three times in all (FIX-135).
   let [without, withKb] = [Infinity, Infinity];
-  for (let tries = 0; tries < 3 && !(withKb - without < budgetMs(20)); tries++) {
+  for (let tries = 0; tries < 3 && !(withKb - without < 20); tries++) {
     for (let i = 0; i < 20; i++) {
       without = Math.min(without, judged({}));
       withKb = Math.min(withKb, judged({ knowledge }));
     }
   }
   t.diagnostic(`500 lines: ${without.toFixed(1)} ms without knowledge, ${withKb.toFixed(1)} ms with`);
-  assert.ok(withKb - without < budgetMs(20), `${(withKb - without).toFixed(1)} ms`);
+  withinMs(withKb - without, 20, "the KB rules");
 });

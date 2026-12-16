@@ -2,6 +2,11 @@
 // slows CPU-bound code about two-fold (more on a busy CI runner); under coverage a budget is
 // multiplied by COVERAGE_SLOWDOWN so that it still catches a regression, not the instrumentation.
 // `npm test` (no coverage) keeps the exact budgets.
+//
+// FIX-151: the coverage legs measure coverage, the test legs measure time. Under coverage `assertLinear` and
+// `assertCostRatio` run each size once and check what the run returns, but assert no ratio, and `withinMs`
+// asserts no ceiling: instrumented, a ratio of 1.8 against 1.8 or a ceiling on a busy runner is noise, and the
+// exact bounds are held on the test legs. A test file must also stay under the 180 s it may take there.
 import assert from "node:assert/strict";
 
 export const UNDER_COVERAGE = process.env.NODE_V8_COVERAGE !== undefined;
@@ -9,6 +14,11 @@ export const COVERAGE_SLOWDOWN = 3;
 
 export function budgetMs(ms) {
   return UNDER_COVERAGE ? ms * COVERAGE_SLOWDOWN : ms;
+}
+
+/** Asserts that `ms` is under `limit`; under coverage nothing is asserted (FIX-151), the test legs hold the limit. */
+export function withinMs(ms, limit, what) {
+  if (!UNDER_COVERAGE) assert.ok(ms < limit, `${what}: ${Math.round(ms)} ms, over ${limit} ms`);
 }
 
 /**
@@ -51,6 +61,10 @@ export function costOf(run) {
  * last result of `large`.
  */
 export function assertCostRatio(small, large, most, what) {
+  if (UNDER_COVERAGE) {
+    small();
+    return large();
+  }
   let [base, cost] = [Infinity, Infinity];
   for (let tries = 0; tries < 5; tries++) {
     for (let i = 0; i < 8; i++) base = Math.min(base, costOf(small).ms);
@@ -68,6 +82,8 @@ export function assertCostRatio(small, large, most, what) {
  * as much, so the sizes lie far apart, and every factor of the guarded cost must grow with the size.
  */
 export function assertLinear(run, input, [small, large], most, what) {
+  // Under coverage the sizes are the small one and twice it: the results are checked, no ratio is (FIX-151).
+  if (UNDER_COVERAGE) large = small * 2;
   const [few, many] = [input(small), input(large)];
   return assertCostRatio(
     () => run(few),

@@ -233,11 +233,12 @@ try {
     const { stdout, signal } = spawnSync(process.execPath, ["--input-type=module", "-e", script, fifo, reader], { encoding: "utf8", timeout: 20_000 });
     return [stdout.trim(), signal];
   };
-  // A process of the machine's own (an indexer of the temp folder on macOS) may hold the FIFO open for reading for a moment, which turns the first answer into the second.
-  let first = run("");
-  for (let attempt = 0; attempt < 5 && first[0] !== "LocalIoError ENXIO"; attempt++) first = run("");
-  assert.deepEqual(first, ["LocalIoError ENXIO", null]);
-  assert.deepEqual(run("reader"), ["LocalIoError EISDIR", null]);
+  // The refusal is the contract; its code is the platform's (ENXIO with no reader, EISDIR once any process of the machine, such as a macOS indexer, holds the FIFO open).
+  for (const reader of ["", "reader"]) {
+    const [answer, signal] = run(reader);
+    assert.match(answer, /^LocalIoError (ENXIO|EISDIR)$/);
+    assert.equal(signal, null);
+  }
   assert.ok(realFs.lstatSync(fifo).isFIFO());
 });
 

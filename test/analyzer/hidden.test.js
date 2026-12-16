@@ -212,7 +212,7 @@ test("FIX-072: no code point of the set stands raw in a history line, appended o
   assert.deepEqual(missing(stderrLine(text), control), LISTED);
   for (const cp of LISTED) assert.equal(stderrLine(char(cp)), `ai-4-snow: ${visibleText(char(cp))}\n`, label(cp));
   // bin.ts keeps a copy of the set for what it prints before the CLI is loaded, or when the CLI fails: here each one and its
-  // neighbours, as a pipe takes 64 KiB before the process ends.
+  // neighbours.
   const near = [...new Set(LISTED.flatMap((cp) => [cp - 1, cp, cp + 1]))].filter((cp) => all.includes(cp)).map(char);
   // The same pattern, with the blocks an older Unicode table would miss.
   const pattern = (name) => /\/(\[\\p\{Cf\}.*\])\/g?u;/.exec(readFileSync(new URL(`../../build/${name}.js`, import.meta.url), "utf8"))?.[1];
@@ -229,10 +229,30 @@ await import(${JSON.stringify(bin)});
 process.emit("uncaughtException", new Error(readFileSync(${JSON.stringify(path.join(home, "text"))}, "utf8")));
 `,
   );
-  writeFileSync(path.join(home, "text"), near.join(""));
-  const { stderr, status } = spawnSync(process.execPath, [crash], { encoding: "utf8" });
-  assert.equal(status, 70, stderr.slice(0, 500));
-  assert.equal(stderr, `ai-4-snow: internal error: ${visibleText(near.join(""))}\n`);
+  // bin.ts exits at once after its write, so only what the reader's socket took from that write arrives. spawnSync's
+  // pipe is a socket pair that this process makes: on macOS it takes 8 KiB when Node 22.13.0 makes it, and 64 KiB from
+  // 22.22.2 on, while Ubuntu's takes the whole line. So each crash prints its share of the set and its neighbours in a line
+  // of at most 6 KiB (FIX-210).
+  const prefix = "ai-4-snow: internal error: ";
+  const shares = [[]];
+  let size = Buffer.byteLength(`${prefix}\n`);
+  for (const c of near) {
+    const more = Buffer.byteLength(visibleText(c));
+    if (size + more > 6 * 1024) {
+      shares.push([]);
+      size = Buffer.byteLength(`${prefix}\n`);
+    }
+    shares.at(-1).push(c);
+    size += more;
+  }
+  assert.deepEqual(shares.flat(), near);
+  for (const share of shares) {
+    writeFileSync(path.join(home, "text"), share.join(""));
+    const { stderr, status } = spawnSync(process.execPath, [crash], { encoding: "utf8" });
+    assert.equal(status, 70, stderr.slice(0, 500));
+    assert.ok(Buffer.byteLength(stderr) <= 8 * 1024, `${Buffer.byteLength(stderr)} bytes in one crash`);
+    assert.equal(stderr, `${prefix}${visibleText(share.join(""))}\n`);
+  }
 });
 
 // --- Every code point, in every position, with every flag and comment, on every profile -------

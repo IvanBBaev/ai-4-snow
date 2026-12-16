@@ -594,6 +594,32 @@ test("a chain of thousands of variables is judged, not a stack overflow, and a w
   assert.deepEqual([verdict.decision, actionOf(verdict, "ANALYZER-INTERNAL"), actionOf(verdict, "WRITE-BULK")], ["block", undefined, "block"]);
 });
 
+test("thousands of undeclared aliases of A4S, each read after or before its assignment, are judged in linear time (FIX-140)", () => {
+  const script = (n) =>
+    Array.from({ length: n }, (_, i) =>
+      i % 2
+        ? `var kgfixRec${i} = kgfixApi${i}.table('x_kg_table');\nkgfixRec${i}.insert();\nkgfixApi${i} = A4S;`
+        : `kgfixApi${i} = A4S;\nvar kgfixRec${i} = kgfixApi${i}.table('x_kg_table');\nkgfixRec${i}.insert();`,
+    ).join("\n");
+  const analysis = assertLinear(analyzeScript, script, [500, 4_000], LINEAR, "undeclared aliases");
+  // Only the first is assigned before anything that may run code; each other is read before its assignment, or after code.
+  assert.equal(analysis.findings.filter((f) => f.rule === "WRITE-UNRESOLVED-TABLE").length, 4_000 - 1);
+});
+
+test("records handed to thousands of functions that may be entered in ways the analyzer does not see are judged in linear time (FIX-140)", () => {
+  const script = (n) =>
+    "var kgfixSave;\n" +
+    Array.from({ length: n }, (_, i) =>
+      i % 2
+        ? `kgfixSave = function (r) {\n  r.insert();\n};\nkgfixSave(new GlideRecord('sys_user_has_role'));`
+        : `function kgfixSave${i}(r) {\n  r.insert();\n}\nkgfixSave${i}(new GlideRecord('sys_user_has_role'));\nA4S.params.kgfix_list.forEach(kgfixSave${i});`,
+    ).join("\n");
+  const analysis = assertLinear(analyzeScript, script, [500, 4_000], LINEAR, "handed records");
+  // A function handed out keeps the table of the call the analyzer sees; one name given thousands of functions gives none.
+  const count = (rule) => analysis.findings.filter((f) => f.rule === rule).length;
+  assert.deepEqual([count("WRITE-SECURITY-TABLE"), count("WRITE-UNRESOLVED-TABLE")], [2_000, 4_000]);
+});
+
 // FIX-087: the values stopped past 255 links when a chain was first read from its end, as a
 // function that uses it and comes first in the text does, and no table rule applied to the table.
 const tableChain = (table, n, use, useFirst) => {

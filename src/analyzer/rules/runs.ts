@@ -55,6 +55,8 @@ export interface Runs {
   parentOf(fn: AnyNode): AnyNode | undefined;
   /** Every way `fn` is entered; undefined when it may be entered in a way the analyzer does not see. */
   entries(fn: AnyNode, ctx: FinishContext): readonly RunEntry[] | undefined;
+  /** The calls the analyzer sees enter `fn` by a name that holds it alone, or at once, also where it may be entered in other ways (`entries` is undefined then). */
+  seenEntries(fn: AnyNode, ctx: FinishContext): readonly RunEntry[];
   /** The calls in `outer` through which `fn` runs (see the module comment). */
   pointsIn(fn: AnyNode, outer: AnyNode, ctx: FinishContext): readonly RunPoint[] | undefined;
   /** True when `fn` may run more than once (see the module comment); false for the program. */
@@ -183,8 +185,8 @@ export function runs(options: { raw?: boolean } = {}): Runs {
     },
   };
 
-  const entries = (fn: AnyNode, ctx: FinishContext): readonly RunEntry[] | undefined => {
-    if (entryMemo.has(fn)) return entryMemo.get(fn);
+  /** The bindings that hold a function: its declaration's name, a variable given it. */
+  const holdersOf = (fn: AnyNode, ctx: FinishContext): readonly Binding[] => {
     if (!bindingsOfFunction) {
       bindingsOfFunction = new Map();
       for (const binding of ctx.scopes.bindings) {
@@ -197,6 +199,11 @@ export function runs(options: { raw?: boolean } = {}): Runs {
         }
       }
     }
+    return bindingsOfFunction.get(fn) ?? [];
+  };
+
+  const entries = (fn: AnyNode, ctx: FinishContext): readonly RunEntry[] | undefined => {
+    if (entryMemo.has(fn)) return entryMemo.get(fn);
     // Every name the function is held in (a variable, a declaration, a function expression's own
     // name) must be used only to call it: any other use, a name written twice, `arguments.callee`
     // or no call at all leaves the ways it runs unknown. The wrapper runs the script inside a
@@ -207,7 +214,7 @@ export function runs(options: { raw?: boolean } = {}): Runs {
     // elsewhere than to one variable.
     const once = direct.get(fn);
     let answer: RunEntry[] | undefined = once ? [once] : [];
-    for (const binding of bindingsOfFunction.get(fn) ?? []) {
+    for (const binding of holdersOf(fn, ctx)) {
       if (binding.definitions.length !== 1) {
         answer = undefined;
         break;
@@ -264,5 +271,12 @@ export function runs(options: { raw?: boolean } = {}): Runs {
     return out;
   };
 
-  return { rule, parentOf: (fn) => parents.get(fn), entries, pointsIn, repeats };
+  const seenEntries = (fn: AnyNode, ctx: FinishContext): readonly RunEntry[] => {
+    const once = direct.get(fn);
+    // A name given another value too may call that one: its calls are not this function's alone.
+    const holders = holdersOf(fn, ctx).filter((binding) => binding.definitions.length === 1);
+    return [...(once ? [once] : []), ...holders.flatMap((binding) => byName.get(binding) ?? [])];
+  };
+
+  return { rule, parentOf: (fn) => parents.get(fn), entries, seenEntries, pointsIn, repeats };
 }

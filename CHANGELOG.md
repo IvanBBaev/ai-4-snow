@@ -872,6 +872,26 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Security
 
+- A write through a name the script assigns `A4S` without declaring it (`api = A4S`) is one on a
+  table the analyzer cannot resolve again, as before FIX-089: it needs
+  `--allow WRITE-UNRESOLVED-TABLE` beside `--write`, which `--force` does not lift. Such a name is a
+  member of the global object, so a read may still see the instance's own value of it, or one that
+  code the analyzer does not see put there. Since FIX-089, `--write` alone sent such a write where
+  the script read the name before assigning it, assigned it only in a function, a branch or a `try`,
+  read it on a loop's turn before the assignment, copied it into another variable first, or ran code
+  between the assignment and the read. The name still resolves as `A4S` itself where its only
+  assignment is the program's first statement that may run code and its only read is the first
+  thing the next such statement reads. Its record stays one on its table for every other rule: a
+  write on it keeps the table's own rules (`WRITE-SECURITY-TABLE`, `WRITE-CODE`, `WRITE-SCHEMA`, …)
+  beside `WRITE-UNRESOLVED-TABLE`, also in a function of the script it is handed to, where the
+  analyzer follows the record into the function. So does a record handed to such a function that
+  the analyzer cannot be sure of for another reason (a name the script also writes through the
+  global object, a `with`, a helper the script may replace, a value of no known type beside it,
+  another call that passes something else, a way into the function the analyzer does not see):
+  there only `WRITE-UNRESOLVED-TABLE` was reported, so allowing it sent a write on a role, code or
+  schema table. In such a function a table that only the instance's knowledge makes a code table
+  (one with a script field) still gets no `WRITE-CODE`, and SECURITY.md names the handed records
+  the analyzer does not follow. A read through such a name is judged as before (FIX-140).
 - Claude Code's recipe asks for a write in the forms that name the CLI, also in `auto` mode
   (FIX-163). Each `ask` rule for `run`, `probe`, `discover`, `history`, `migrate`, `agent`, a
   `check` path with `..` and the write flags has twins with a `*` before the name, so a path to

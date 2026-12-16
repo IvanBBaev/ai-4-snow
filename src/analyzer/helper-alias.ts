@@ -6,6 +6,13 @@
 // record is typed with care: the value model always marks it as one that may be another value
 // (values.ts `mayBeOther`), and adds the unknown value where the code here shows a way to replace the
 // helper (fail closed).
+//
+// A name the script assigns `A4S` without declaring it is a member of the global object (FIX-140): a
+// read may still see the instance's own value of that name, or one that code the analyzer does not see
+// put there. Its record stays one on its table for every rule, and a write on it is also one on a table
+// the analyzer cannot resolve, beside the table's own rules, wherever the write stands (global-names.ts,
+// unresolved-table.ts), unless the assignment provably runs before the name's only read
+// ({@link mayHoldOther}).
 
 import type { AnyNode } from "../../vendor/acorn/acorn.mjs";
 import { childrenOf, staticPropertyName, unwrap } from "./ast.js";
@@ -61,6 +68,107 @@ function named(expr: AnyNode, scopes: ScopeAnalysis): string | null {
 
 /** True for `A4S`, or a variable that holds nothing else, also through any number of other such variables. */
 export const isHelper = (expr: AnyNode, scopes: ScopeAnalysis): boolean => named(unwrap(expr), scopes) === HELPER;
+
+/** For each variable the script assigns without declaring, whether a read of it may see another value than `A4S`; once for each. */
+const doubted = new WeakMap<ScopeAnalysis, Map<Binding, boolean>>();
+
+/**
+ * True for a variable the script assigns `A4S` without declaring it, also through other variables
+ * (FIX-140): a read may see the instance's own value of that name, or one that code the analyzer does
+ * not see put there. False where its one assignment provably runs before its one read, with nothing
+ * before or between them that may run code ({@link runsFirst}), and for any other variable.
+ */
+export function mayHoldOther(binding: Binding, scopes: ScopeAnalysis): boolean {
+  if (binding.kind !== "implicit") return false;
+  let known = doubted.get(scopes);
+  if (!known) doubted.set(scopes, (known = new Map()));
+  let doubt = known.get(binding);
+  if (doubt === undefined) known.set(binding, (doubt = heldBy(binding, scopes) === HELPER && !runsFirst(binding, scopes)));
+  return doubt;
+}
+
+/** The indexes of the program's statements that may run code, read once for each program. */
+const codeOf = new WeakMap<AnyNode, readonly number[]>();
+
+/**
+ * True where the one write of a variable is a statement `name = …;` of the program itself, the first
+ * one that may run code, and its one read is the first thing that the next statement which may run
+ * code reads: what stands before and between them runs nothing. So a read before the write, a second
+ * read, a write or a read in a function, a loop, a branch or a `try`, and either one after a call, a
+ * `new`, a tag or a member read or written, are not: such code may have made the name another value.
+ */
+function runsFirst(binding: Binding, scopes: ScopeAnalysis): boolean {
+  const [write, ...others] = binding.definitions;
+  const program = scopes.program.node;
+  // The name of the global object may stay its own, whatever the script gives it.
+  if (!write || others.length > 0 || write.kind !== "assign" || write.operator !== "=" || program?.type !== "Program" || GLOBAL_OBJECTS.has(binding.name))
+    return false;
+  let code = codeOf.get(program);
+  if (!code) codeOf.set(program, (code = program.body.flatMap((statement, i) => (runsNothing(statement) ? [] : [i]))));
+  const first = code[0] === undefined ? undefined : program.body[code[0]];
+  if (first?.type !== "ExpressionStatement" || first.expression !== write.node) return false;
+  const read = code[1] === undefined ? undefined : firstRead(program.body[code[1]]!, scopes);
+  return binding.references.every((id) => id === write.target || id === read);
+}
+
+/** A value whose making runs no code: a literal, a template with no `${…}`, a function. */
+const isInert = (value: AnyNode): boolean =>
+  value.type === "Literal" ||
+  (value.type === "TemplateLiteral" && value.expressions.length === 0) ||
+  value.type === "FunctionExpression" ||
+  value.type === "ArrowFunctionExpression";
+
+/** A statement that runs no code where it stands: an empty one, a function's declaration, variables declared with no value or an inert one. */
+const runsNothing = (statement: AnyNode): boolean =>
+  statement.type === "EmptyStatement" ||
+  statement.type === "FunctionDeclaration" ||
+  (statement.type === "VariableDeclaration" &&
+    statement.declarations.every((declarator) => declarator.id.type === "Identifier" && (!declarator.init || isInert(declarator.init))));
+
+/**
+ * The name a statement reads before it runs anything: the start of the chain of members and calls it
+ * begins with, as `api` in `var gr = api.table('x');`, `api.table('x').query();` or `return api…;`, also
+ * set to a variable the script declares; undefined for any other statement.
+ */
+function firstRead(statement: AnyNode, scopes: ScopeAnalysis): AnyNode | undefined {
+  let node: AnyNode | null | undefined = statement;
+  while (node) {
+    switch (node.type) {
+      case "Identifier":
+        return node;
+      case "ExpressionStatement":
+      case "ChainExpression":
+      case "ParenthesizedExpression":
+        node = node.expression;
+        break;
+      case "ReturnStatement":
+        node = node.argument;
+        break;
+      case "VariableDeclaration":
+        node = node.declarations.find((declarator) => declarator.init)?.init;
+        break;
+      case "AssignmentExpression": {
+        // A variable the script declares is set without running anything; an undeclared one is a member of the global object.
+        const target: Binding | undefined = node.left.type === "Identifier" ? scopes.resolve(node.left) : undefined;
+        node = node.operator === "=" && target !== undefined && target.kind !== "implicit" ? node.right : undefined;
+        break;
+      }
+      case "MemberExpression":
+        node = node.object;
+        break;
+      case "CallExpression":
+      case "NewExpression":
+        node = node.callee;
+        break;
+      case "TaggedTemplateExpression":
+        node = node.tag;
+        break;
+      default:
+        return undefined;
+    }
+  }
+  return undefined;
+}
 
 const replaced = new WeakMap<ScopeAnalysis, boolean>();
 

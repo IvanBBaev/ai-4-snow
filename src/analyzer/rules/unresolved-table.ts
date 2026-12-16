@@ -21,23 +21,42 @@
 // A table NAME that is anything else (a parameter, `arguments[0]`, `A4S.params.t`, a member, an
 // element, a looked-up or computed name) never is, even where the script's own call passes a
 // literal: no other table rule sees through it either. A RECORD handed to a local function
-// (`function close(r) { r.update(); } close(inc);`) is followed to the argument when the analyzer
-// sees every way the function is entered (runs.ts) and each gives a record on a literal table at
-// that position. No other rule does that, so the tier-X effects of those tables (WRITE-SECURITY-TABLE,
-// WRITE-SCHEMA, …) are reported here, at the write, under their own rule. Everything else (a
+// (`function close(r) { r.update(); } close(inc);`) is followed to the arguments of the calls the
+// analyzer sees enter the function (runs.ts): each that gives a record on literal tables at that
+// position gives those tables. No other rule does that, so the tier-X effects of those tables
+// (WRITE-SECURITY-TABLE, WRITE-SCHEMA, …) are reported here, at the write, under their own rule,
+// but for the tables the table rules already see written there (by a call or a tag of the member,
+// or by a run of it through `.call`, `.apply` or `Reflect.apply`). Where another call gives
+// anything else, the function may be entered in a way the analyzer does not see, or the record may
+// be another one (below), the write is WRITE-UNRESOLVED-TABLE beside them. Everything else (a
 // record a function returned, getRefRecord(), an array's element, `current`, a caught value, a
 // parameter that is written again or has a default, one on more than MAX_RECORD_TABLES tables) is
 // not resolved: fail closed. A tier-X rule is reported once per write, however many of its tables
 // have it, so neither the cost nor the findings are writes times tables.
 //
-// Two things make a literal the value model read untrue, so then no write is resolved by it:
+// Three things leave the record a write is on in doubt, so then the write is WRITE-UNRESOLVED-TABLE,
+// and the literal tables the analyzer follows the record to keep their own rules beside it, as on a
+// record written where it is made (FIX-140):
 //   - a `with` anywhere in the script: inside it any name may be a member of its object. A write
 //     by its bare name in `with (record)` keeps the record's literal tables, unless it is inside a
 //     second `with` or the record was created inside one;
 //   - a name the record, its class or its table is read from that the script may also write as a
-//     member of the global object (`this.gr = …`, global-names.ts).
+//     member of the global object (`this.gr = …`), or that is an undeclared alias of `A4S` in doubt
+//     (global-names.ts);
+//   - a record beside another value: one the analyzer cannot type beside it (a helper that may be
+//     replaced, FIX-089), and for a parameter a call that gives it anything else, `arguments` read
+//     in the function, a call of it nobody sees through the global object, a way into it the
+//     analyzer does not see.
 
-import type { AnyNode, CallExpression, MemberExpression, NewExpression, ObjectPattern, TaggedTemplateExpression } from "../../../vendor/acorn/acorn.mjs";
+import type {
+  AnyNode,
+  CallExpression,
+  Identifier,
+  MemberExpression,
+  NewExpression,
+  ObjectPattern,
+  TaggedTemplateExpression,
+} from "../../../vendor/acorn/acorn.mjs";
 import { effectsAt, memberEffects, serverGlobal, stripGlobal, tableEffects, type EffectMatch, type TableEntry } from "../api.js";
 import { isFunction, staticPropertyName, valueFlow } from "../ast.js";
 import { isReflectApply } from "../invocations.js";
@@ -106,6 +125,11 @@ interface Site {
   fix?: string;
   /** The record written, when the write names one: followed to its table after the walk. */
   record?: AnyNode;
+  /**
+   * The literal tables the table rules see written here: those of a call or tag of the member, and
+   * of the record a run of it through `.call`, `.apply` or `Reflect.apply` is on. Their findings come from there.
+   */
+  seen?: ReadonlySet<string>;
   /** The receiver's type is not known, so the value may be no record at all. */
   untyped: boolean;
   /** Counts only when one of these variables, which hold the method, is called. */
@@ -123,6 +147,15 @@ interface Site {
 
 /** The tier-X rules of some tables: the first table each comes from, and how many more have it. */
 type TableRules = ReadonlyMap<string, { table: string; entry: TableEntry; more: number }>;
+
+/** Where a followed record comes from: the literal tables it is on, and whether it may be another value too. */
+interface RecordTables {
+  readonly tables: ReadonlySet<string>;
+  /** The record may be another value as well (the module comment's three things): the write is WRITE-UNRESOLVED-TABLE beside the tables' rules. */
+  readonly open: boolean;
+  /** Why, in part: a name on the way may change through the global object or code the analyzer does not see, so the fix is to declare it. */
+  readonly global: boolean;
+}
 
 const positionOf = (node: AnyNode): Position => ({ line: node.loc!.start.line, column: node.loc!.start.column + 1 });
 
@@ -169,8 +202,14 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
 
   const isRecord = (node: AnyNode, ctx: WalkContext): boolean => ctx.valueOf(node).some((v) => v.kind === "GR" || v.kind === "GQ");
 
-  /** A call of a member (or its use as a tag, or after `new`): the writes of `matches` on `record`. */
-  const memberWrite = (member: MemberExpression, matches: readonly EffectMatch[], record: AnyNode | undefined, ctx: WalkContext): void => {
+  /** The literal tables the record-write effects among `matches` write. */
+  const writtenTables = (matches: readonly EffectMatch[]): ReadonlySet<string> =>
+    new Set(
+      matches.flatMap((match) => (match.entry.kind === "method" && match.entry.dml ? match.tables.filter((table): table is string => table !== null) : [])),
+    );
+
+  /** A call of a member (or its use as a tag, `called`, or after `new`): the writes of `matches` on `record`. */
+  const memberWrite = (member: MemberExpression, matches: readonly EffectMatch[], record: AnyNode | undefined, ctx: WalkContext, called = false): void => {
     const open = unresolved(matches);
     const name = memberName(member, ctx) ?? "";
     if (open.length === 0) {
@@ -190,6 +229,7 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
       what: typed?.receiver ? `${typed.receiver}.${name}()` : `${name}()`,
       ops: opsOf(open),
       ...(record ? { record } : {}),
+      ...(called ? { seen: writtenTables(matches) } : {}),
       untyped: !typed,
     });
   };
@@ -238,7 +278,7 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
     // `A4S` (`api.mustUpdate(gr)`), nothing says that the argument is what is written.
     const helper = matches.some((match) => match.entry.kind === "method" && match.entry.class === "A4S");
     const argument = node.arguments[0]?.type === "SpreadElement" ? undefined : node.arguments[0];
-    memberWrite(callee, matches, helper ? undefined : ownerOf(callee.object, ctx) === "A4S" ? argument : callee.object, ctx);
+    memberWrite(callee, matches, helper ? undefined : ownerOf(callee.object, ctx) === "A4S" ? argument : callee.object, ctx, true);
   };
 
   /** `f.call(gr)`: a function the analyzer does not see, run with a record whose table it does not know. */
@@ -297,7 +337,9 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
     if (!isHelper && (isThrough || isApplied)) {
       const record = isApplied ? parent.arguments[1] : (call as CallExpression).arguments[0];
       const known = record && record.type !== "SpreadElement" ? record : undefined;
-      add(node, { ...site, ...(known ? { record: known } : {}), untyped: !known || !mayBeUnresolvedRecord(known, ctx) });
+      // `.call`, `.apply` and `Reflect.apply` run it here, on that record; a bound one runs elsewhere.
+      const seen = known && (isApplied || through !== "bind") ? { seen: tablesHere(known, ctx) } : {};
+      add(node, { ...site, ...(known ? { record: known } : {}), ...seen, untyped: !known || !mayBeUnresolvedRecord(known, ctx) });
       return;
     }
     const typed = isHelper || matches.some((match) => match.via === "class");
@@ -407,7 +449,7 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
       else {
         const matches = memberEffects(tag, undefined, ctx);
         const helper = matches.some((match) => match.entry.kind === "method" && match.entry.class === "A4S");
-        memberWrite(tag, matches, helper ? undefined : tag.object, ctx);
+        memberWrite(tag, matches, helper ? undefined : tag.object, ctx, true);
       }
     }
     if (tag.type === "Identifier") withWrite(tag, ctx);
@@ -429,57 +471,82 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
   // -------------------------------------------------------------------------------------
   // After the walk: where a record comes from
 
-  const known = new Map<Binding, ReadonlySet<string> | undefined>();
+  const known = new Map<Binding, RecordTables | undefined>();
 
-  /** The literal tables a record may be on, when every one is known; undefined otherwise. */
-  const recordTables = (expr: AnyNode, ctx: FinishContext, steps: number): ReadonlySet<string> | undefined => {
+  /** The literal tables of the records among an expression's values, which the table rules see where it is written. */
+  const tablesHere = (node: AnyNode, ctx: Pick<FinishContext, "valueOf">): Set<string> =>
+    new Set(ctx.valueOf(unwrap(node)).flatMap((value) => ((value.kind === "GR" || value.kind === "GQ") && value.table !== null ? [value.table] : [])));
+
+  /**
+   * The literal tables a record may be on, and whether it may be another value too (`open`): a
+   * record beside a value the analyzer cannot type, one read from a name that may stand for another
+   * value, one a parameter gets beside such a value. Undefined when no table is known.
+   */
+  const recordTables = (expr: AnyNode, ctx: FinishContext, steps: number): RecordTables | undefined => {
     const node = unwrap(expr);
-    // `this.gr = …` may write the variable the record is read from.
-    if (globals.mayChange(node, ctx)) return undefined;
-    const tables = new Set<string>();
-    let typed = true;
-    for (const value of ctx.valueOf(node)) {
-      if ((value.kind === "GR" || value.kind === "GQ") && value.table !== null) tables.add(value.table);
-      else typed = false;
-    }
-    if (typed) return tables;
-    if (node.type !== "Identifier" || steps >= MAX_RECORD_STEPS) return undefined;
+    // `this.gr = …` may write the variable the record is read from (B-036), and so may code the
+    // analyzer does not see for an undeclared alias of A4S (FIX-140).
+    const global = globals.mayChange(node, ctx);
+    const tables = tablesHere(node, ctx);
+    if (ctx.valueOf(node).every((value) => (value.kind === "GR" || value.kind === "GQ") && value.table !== null)) return { tables, open: global, global };
+    const followed = node.type === "Identifier" && steps < MAX_RECORD_STEPS ? bindingTables(node, ctx, steps) : undefined;
+    // A record beside a value of no known type keeps its tables' rules; the write stays unresolved too.
+    if (!followed) return tables.size > 0 ? { tables, open: true, global } : undefined;
+    return {
+      tables: tables.size > 0 ? new Set([...followed.tables, ...tables]) : followed.tables,
+      open: followed.open || global,
+      global: followed.global || global,
+    };
+  };
+
+  /** The tables of the one write of a variable, or of what the calls give a parameter. */
+  const bindingTables = (node: Identifier, ctx: FinishContext, steps: number): RecordTables | undefined => {
     const binding = ctx.scopes.resolve(node);
     if (!binding || binding.definitions.length !== 1) return undefined;
     if (known.has(binding)) return known.get(binding);
     // A parameter that reaches itself (recursion) is not resolved.
     known.set(binding, undefined);
     const definition = binding.definitions[0]!;
-    let answer: ReadonlySet<string> | undefined;
+    let answer: RecordTables | undefined;
     if (definition.kind === "param") answer = parameterTables(definition.node, definition.target, ctx, steps + 1);
     else if ((definition.kind === "init" || definition.kind === "assign") && definition.value) answer = recordTables(definition.value, ctx, steps + 1);
     known.set(binding, answer);
     return answer;
   };
 
-  /** The tables of the argument each call gives a parameter; undefined when a call is not seen or gives anything else. */
-  const parameterTables = (fn: AnyNode, target: AnyNode, ctx: FinishContext, steps: number): ReadonlySet<string> | undefined => {
-    if (!isFunction(fn) || readsArguments.has(fn)) return undefined;
+  /**
+   * The tables of the arguments the calls give a parameter. A call that gives anything else, one
+   * whose arguments are not the parameters in place (`.call`, `.apply`, `forEach`, a spread), one
+   * nobody sees through the global object, `arguments` read in the function, and a way into it the
+   * analyzer does not see, leave it open; undefined when no call gives a table, or past MAX_RECORD_TABLES.
+   */
+  const parameterTables = (fn: AnyNode, target: AnyNode, ctx: FinishContext, steps: number): RecordTables | undefined => {
+    if (!isFunction(fn)) return undefined;
     // A default value, a pattern and a rest parameter are not plain parameters.
     const index = fn.params.findIndex((param) => param === target);
-    const entries = index < 0 ? undefined : entered.entries(fn, ctx);
-    if (!entries) return undefined;
+    if (index < 0) return undefined;
+    const every = entered.entries(fn, ctx);
     const tables = new Set<string>();
-    for (const { call, iterated } of entries) {
-      // `.call`, `.apply` and `forEach` do not pass the parameters in place.
+    let open = every === undefined || readsArguments.has(fn);
+    let global = false;
+    for (const { call, iterated } of every ?? entered.seenEntries(fn, ctx)) {
       const callee = unwrap(call.callee);
-      if (iterated || callee.type === "MemberExpression") return undefined;
       // `global.close(gr)`, where the function's name is never declared, is a call nobody sees.
       const name = callee.type === "Identifier" ? ctx.scopes.resolve(callee) : undefined;
-      if (name && globals.mayBeReached(name, ctx)) return undefined;
-      if (firstSpread(call) <= index) return undefined;
-      const argument = call.arguments[index];
+      if (name && globals.mayBeReached(name, ctx)) open = true;
+      const inPlace = !iterated && callee.type !== "MemberExpression" && firstSpread(call) > index;
+      const argument = inPlace ? call.arguments[index] : undefined;
       const given = argument && recordTables(argument, ctx, steps);
-      if (!given) return undefined;
-      for (const table of given) tables.add(table);
+      if (!given) {
+        open = true;
+        continue;
+      }
+      for (const table of given.tables) tables.add(table);
       if (tables.size > MAX_RECORD_TABLES) return undefined;
+      open ||= given.open;
+      global ||= given.global;
     }
-    return tables;
+    return open && tables.size === 0 ? undefined : { tables, open, global };
   };
 
   const spreads = new Map<CallExpression, number>();
@@ -601,17 +668,19 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
         if (site.heldIn?.every((binding) => ctx.facts(binding, CALLED_FACT).length === 0)) continue;
         if (site.aliasOf && onlyCalled(site.aliasOf, ctx)) continue;
         if (site.reads && !isMisread(site, ctx)) continue;
-        // Inside `with`, any name may be a member of the object: no variable is followed.
-        const tables = site.record && !hasWith ? recordTables(site.record, ctx, 0) : undefined;
-        if (!tables) {
-          const fix = site.reads || (site.record && hasWith) ? (hasWith ? WITH_FIX : GLOBAL_FIX) : (site.fix ?? FIX);
+        // Inside `with`, any name may be a member of the object: the tables the record is followed to stand beside any other.
+        const found = site.record ? recordTables(site.record, ctx, 0) : undefined;
+        if (!found || found.open || hasWith) {
+          const fix = site.reads || (site.record && hasWith) || found?.global ? (hasWith ? WITH_FIX : GLOBAL_FIX) : (site.fix ?? FIX);
           report(ctx, UNRESOLVED_TABLE_RULE, site, unresolvedTableMessage(site.what, site.ops), {
             fix: options.frame ? NEVER_FIX : fix,
             ...(site.untyped ? { confidence: "medium" } : {}),
           });
-          continue;
         }
-        // The table rules see no table at this write: their findings come from here.
+        if (!found) continue;
+        // The table rules see the tables written here (`seen`), and no other: the others' findings come from here.
+        const seen = site.seen;
+        const tables = seen?.size ? new Set([...found.tables].filter((table) => !seen.has(table))) : found.tables;
         for (const [rule, { table, entry, more }] of rulesOf(tables)) {
           report(ctx, rule, site, tableMessage(site.what, more > 0 ? `${table} and ${more} more such table${more > 1 ? "s" : ""}` : table, entry));
         }

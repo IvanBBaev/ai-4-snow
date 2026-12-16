@@ -18,10 +18,15 @@
 // Not seen is a change no member of the script's text shows: a platform function that writes the
 // members it is given (`Object.assign`, `Object.defineProperty`, `Reflect.set`), and code outside
 // the script that gets the global object.
+//
+// A name the script assigns `A4S` without declaring it may hold another value at any read, so it
+// counts as changed too, unless its one assignment provably runs before its one read with nothing
+// before or between them that may run code (helper-alias.ts `mayHoldOther`, FIX-140).
 
 import type { AnyNode, MemberExpression, ObjectPattern } from "../../../vendor/acorn/acorn.mjs";
 import { stripGlobal } from "../api.js";
 import { calledMember, isAssignTarget, staticPropertyName } from "../ast.js";
+import { mayHoldOther } from "../helper-alias.js";
 import { memberNameOf } from "../invocations.js";
 import type { Binding } from "../scope.js";
 import { aliasedGlobalName, globalName } from "../values.js";
@@ -275,7 +280,7 @@ export function globalNames(options: { raw?: boolean } = {}): GlobalNames {
     changed.set(binding, true);
     steps++;
     const answer =
-      (isProperty(binding, ctx) && (written.has(binding.name) || unnamedWrite(ctx))) ||
+      (isProperty(binding, ctx) && (written.has(binding.name) || unnamedWrite(ctx) || mayHoldOther(binding, ctx.scopes))) ||
       binding.definitions.some((d) => d.value !== undefined && mayChange(d.value, ctx));
     steps--;
     changed.set(binding, answer);

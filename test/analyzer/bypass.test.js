@@ -7279,6 +7279,219 @@ for (const [name, script] of [
   });
 }
 
+// FIX-140: a name the script assigns A4S without declaring it is a member of the global object, so a read may see
+// the instance's own value of that name, or one that code the analyzer does not see put there. A write on what its
+// `table` gives is one on a table the analyzer cannot resolve, as before FIX-089, unless the assignment, a statement
+// of the program itself and the name's only write, is the program's first statement that may run code, and the
+// name's only read is the first thing the next one reads. The record stays one on its table for every other rule, and
+// a write on it keeps its table's own rule wherever it stands, also in a function of the script it is handed to.
+const UNDECLARED_RECORD = "var kgfixRec = kgfixApi.table('x_kg_table');\n";
+const UNDECLARED_WRITES = [
+  ["an insert", "kgfixRec.initialize();\nkgfixRec.x_kg_stage = 1;\nkgfixRec.insert();\n"],
+  ["an update of the record it loads", "if (kgfixRec.get(A4S.params.kgfix_id)) {\n  kgfixRec.x_kg_stage = 2;\n  kgfixRec.update();\n}\n"],
+  ["a delete of every match", "kgfixRec.addQuery('x_kg_stage', 1);\nkgfixRec.deleteMultiple();\n"],
+  ["a delete of each row it reads", "kgfixRec.addQuery('x_kg_stage', 1);\nkgfixRec.query();\nwhile (kgfixRec.next()) kgfixRec.deleteRecord();\n"],
+];
+/** The record handed to a function of the script that writes it. */
+const HANDED_WRITE = "function kgfixSave(r) {\n  r.initialize();\n  r.insert();\n}\nkgfixSave(kgfixRec);\n";
+/** Each form, with the code that makes the record and uses it. */
+const UNDECLARED_DOUBTED = [
+  ["read before it is assigned", (code) => `${UNDECLARED_RECORD}${code}kgfixApi = A4S;\n`],
+  ["assigned only in a function nobody calls", (code) => `function kgfixSetUp() {\n  kgfixApi = A4S;\n}\n${UNDECLARED_RECORD}${code}`],
+  ["assigned in a function the script calls first", (code) => `function kgfixSetUp() {\n  kgfixApi = A4S;\n}\nkgfixSetUp();\n${UNDECLARED_RECORD}${code}`],
+  ["assigned in a branch", (code) => `if (A4S.params.kgfix_flag) {\n  kgfixApi = A4S;\n}\n${UNDECLARED_RECORD}${code}`],
+  [
+    "assigned in a try that may stop before it",
+    (code) => `try {\n  gs.info(A4S.params.kgfix_held.kgfix_part);\n  kgfixApi = A4S;\n} catch (kgfixError) {}\n${UNDECLARED_RECORD}${code}`,
+  ],
+  [
+    "read on a loop's turn before it is assigned",
+    (code) => `for (var kgfixTurn = 0; kgfixTurn < 2; kgfixTurn++) {\n${UNDECLARED_RECORD}${code}kgfixApi = A4S;\n}\n`,
+  ],
+  [
+    "copied into a variable before it is assigned",
+    (code) => `var kgfixCopy = kgfixApi;\nkgfixApi = A4S;\nvar kgfixRec = kgfixCopy.table('x_kg_table');\n${code}`,
+  ],
+  ["read after a call of code the analyzer does not see", (code) => `kgfixApi = A4S;\nKgfixLibrary.kgfixPrepare();\n${UNDECLARED_RECORD}${code}`],
+  ["read after an object of a class it does not see is made", (code) => `kgfixApi = A4S;\nnew KgfixHelper();\n${UNDECLARED_RECORD}${code}`],
+  ["read after a library is included", (code) => `kgfixApi = A4S;\ngs.include('KgfixLibrary');\n${UNDECLARED_RECORD}${code}`],
+  [
+    "read after a write that may run business rules",
+    (code) => `kgfixApi = A4S;\nvar kgfixLog = new GlideRecord('x_kg_log');\nkgfixLog.initialize();\nkgfixLog.insert();\n${UNDECLARED_RECORD}${code}`,
+  ],
+  ["read after a tag", (code) => `kgfixApi = A4S;\nString.raw\`kgfix\`;\n${UNDECLARED_RECORD}${code}`],
+  ["read after a member is read", (code) => `kgfixApi = A4S;\nvar kgfixPart = A4S.params.kgfix_held;\n${UNDECLARED_RECORD}${code}`],
+  ["read after a member is written", (code) => `kgfixApi = A4S;\nthis.kgfix_state = 1;\n${UNDECLARED_RECORD}${code}`],
+  ["read after a call in its own statement", (code) => `kgfixApi = A4S;\nvar kgfixRec = (KgfixLibrary.kgfixPrepare(), kgfixApi.table('x_kg_table'));\n${code}`],
+  ["read after another record is made through it", (code) => `kgfixApi = A4S;\nvar kgfixOther = kgfixApi.table('x_kg_other');\n${UNDECLARED_RECORD}${code}`],
+  ["assigned twice", (code) => `kgfixApi = A4S;\n${UNDECLARED_RECORD}${code}kgfixApi = A4S;\n`],
+  // Code that runs before the assignment may have made the name another value too (review round 1).
+  ["assigned after a call of code the analyzer does not see", (code) => `KgfixLibrary.kgfixPrepare();\nkgfixApi = A4S;\n${UNDECLARED_RECORD}${code}`],
+  ["assigned after an object of a class it does not see is made", (code) => `new KgfixHelper();\nkgfixApi = A4S;\n${UNDECLARED_RECORD}${code}`],
+  ["assigned after a library is included", (code) => `gs.include('KgfixLibrary');\nkgfixApi = A4S;\n${UNDECLARED_RECORD}${code}`],
+  [
+    "assigned after a write that may run business rules",
+    (code) => `var kgfixLog = new GlideRecord('x_kg_log');\nkgfixLog.initialize();\nkgfixLog.insert();\nkgfixApi = A4S;\n${UNDECLARED_RECORD}${code}`,
+  ],
+  ["assigned after a declared alias of it", (code) => `var kgfixFirst = A4S;\nkgfixApi = kgfixFirst;\n${UNDECLARED_RECORD}${code}`],
+  [
+    "assigned and read first in a function the script calls",
+    (code) => `function kgfixRun() {\n  kgfixApi = A4S;\n  ${UNDECLARED_RECORD}${code}}\nkgfixRun();\n`,
+  ],
+  [
+    "assigned and read first on each turn of a loop",
+    (code) => `for (var kgfixTurn = 0; kgfixTurn < 2; kgfixTurn++) {\n  kgfixApi = A4S;\n  ${UNDECLARED_RECORD}${code}}\n`,
+  ],
+  ["assigned and read first in a branch", (code) => `if (A4S.params.kgfix_flag) {\n  kgfixApi = A4S;\n  ${UNDECLARED_RECORD}${code}}\n`],
+  ["assigned and read first in a try", (code) => `try {\n  kgfixApi = A4S;\n  ${UNDECLARED_RECORD}${code}} catch (kgfixError) {}\n`],
+];
+const judgeUndeclared = (script, over, isProtected = false) =>
+  judgeScript(script, { flags: flags({ reason: "approved run", ...over }), context: { protected: isProtected } });
+/** The same script with each record made by `A4S.table` itself. */
+const throughA4S = (script) => script.replace(/[\w$]+\.table\('/g, "A4S.table('");
+/** A verdict's decision and findings, to compare two of them. */
+const verdictOf = (verdict) => [verdict.decision, [...new Set(verdict.findings.map((f) => `${f.rule}:${f.action}`))].sort()];
+const UNDECLARED_READ = "kgfixRec.addQuery('x_kg_stage', 1);\nkgfixRec.setLimit(1);\nkgfixRec.query();\nreturn kgfixRec.next();\n";
+const UNDECLARED_SCAN = "kgfixRec.query();\nreturn kgfixRec.next();\n";
+const RULE_TABLES = [
+  ["sys_user_has_role", "WRITE-SECURITY-TABLE"],
+  ["sys_script_include", "WRITE-CODE"],
+];
+/** On a role table and on a code table instead of x_kg_table, the write blocks by its table's rule beside WRITE-UNRESOLVED-TABLE, also once that is allowed. */
+const assertBothRules = (script, at) => {
+  for (const [table, rule] of RULE_TABLES)
+    for (const [over, unresolved] of [
+      [{ write: true }, "block"],
+      [{ write: true, allow: ["WRITE-UNRESOLVED-TABLE"] }, "info"],
+    ]) {
+      const verdict = judgeScript(script.replaceAll("'x_kg_table'", `'${table}'`), {
+        flags: flags({ reason: "approved run", ...over }),
+        context: { protected: false },
+        includeInfo: true,
+      });
+      const actions = (id) => verdict.findings.filter((f) => f.rule === id).map((f) => f.action);
+      assert.deepEqual(
+        [verdict.decision, actions(rule), actions("WRITE-UNRESOLVED-TABLE")],
+        ["block", ["block"], [unresolved]],
+        `${at}: ${table}, ${JSON.stringify(over)}`,
+      );
+    }
+};
+for (const [name, place] of UNDECLARED_DOUBTED) {
+  test(`a write through an undeclared alias of A4S ${name} is one on a table the analyzer cannot resolve`, () => {
+    for (const [write, code] of UNDECLARED_WRITES)
+      for (const over of [{ write: true }, { write: true, force: true }]) {
+        const verdict = judgeUndeclared(place(code), over);
+        assert.deepEqual([verdict.decision, rulesAt(verdict, "WRITE-UNRESOLVED-TABLE")], ["block", 1], `${write}, ${JSON.stringify(over)}`);
+      }
+  });
+  test(`a record of an undeclared alias of A4S ${name}, handed to a function of the script, keeps its table's own rule`, () => {
+    assertBothRules(place(HANDED_WRITE), name);
+  });
+  test(`a read through an undeclared alias of A4S ${name} is judged as one through A4S.table`, () => {
+    const read = place(UNDECLARED_READ);
+    assert.deepEqual(verdictOf(judgeUndeclared(read, {})), verdictOf(judgeUndeclared(throughA4S(read), {})));
+    // The record stays one on its table: a full scan of a huge table is refused on a confirmed protected run.
+    const scan = place(UNDECLARED_SCAN).replaceAll("'x_kg_table'", "'syslog'");
+    const confirmed = { allowProtected: true, allowHeavy: true };
+    const verdict = judgeUndeclared(scan, confirmed, true);
+    assert.equal(rulesAt(verdict, "PERF-HUGE-TABLE"), 1);
+    assert.deepEqual(verdictOf(verdict), verdictOf(judgeUndeclared(throughA4S(scan), confirmed, true)));
+  });
+}
+
+// A record in doubt for another reason keeps its table's own rule beside WRITE-UNRESOLVED-TABLE in a function of the
+// script it is handed to, as where it is written itself (FIX-140, review round 1).
+for (const [name, script] of [
+  [
+    "a record the script also writes as a member of the global object",
+    `kgfixRec = new GlideRecord('x_kg_table');\nthis.kgfixRec = A4S.params.kgfix_held;\n${HANDED_WRITE}`,
+  ],
+  ["a record in a script with a with", `var kgfixRec = new GlideRecord('x_kg_table');\nwith (A4S.params) {\n  gs.info('kgfix');\n}\n${HANDED_WRITE}`],
+  [
+    "a record of an alias of A4S whose helper the script may replace",
+    `var kgfixApi = A4S;\nkgfixApi.table = A4S.params.kgfix_f;\n${UNDECLARED_RECORD}${HANDED_WRITE}`,
+  ],
+  [
+    "a record beside a value of no known type",
+    `var kgfixRec = A4S.params.kgfix_flag ? new GlideRecord('x_kg_table') : A4S.params.kgfix_held;\n${HANDED_WRITE}`,
+  ],
+  ["a record the function is given beside another value", `var kgfixRec = new GlideRecord('x_kg_table');\n${HANDED_WRITE}kgfixSave(A4S.params.kgfix_held);\n`],
+  [
+    "a record of a function that writes its arguments",
+    "var kgfixRec = new GlideRecord('x_kg_table');\nfunction kgfixSave(r) {\n  arguments[0] = A4S.params.kgfix_held;\n  r.initialize();\n  r.insert();\n}\nkgfixSave(kgfixRec);\n",
+  ],
+  [
+    "a record of a function the global object may call",
+    "var kgfixRec = new GlideRecord('x_kg_table');\nkgfixSave = function (r) {\n  r.initialize();\n  r.insert();\n};\nkgfixSave(kgfixRec);\nglobal.kgfixSave(A4S.params.kgfix_held);\n",
+  ],
+  [
+    "a record of a function the script also hands out as a callback",
+    `var kgfixRec = new GlideRecord('x_kg_table');\n${HANDED_WRITE}A4S.params.kgfix_list.forEach(kgfixSave);\n`,
+  ],
+  ["a record of a function the script also keeps in an array", `var kgfixRec = new GlideRecord('x_kg_table');\n${HANDED_WRITE}var kgfixLater = [kgfixSave];\n`],
+]) {
+  test(`${name}, handed to a function of the script, keeps its table's own rule beside WRITE-UNRESOLVED-TABLE`, () => assertBothRules(script, name));
+}
+
+// The table rules see the record a call or a tag of its method is on, and the one a run through `.call` or
+// `Reflect.apply` is on: there its table's rule is reported once. A bound method runs elsewhere, so the rule stays
+// at the write (FIX-140, review round 1).
+test("a record on a role table keeps its table's rule once at a write the table rules see, and at one they do not", () => {
+  for (const [record, make] of [
+    ["a record", "var kgfixRec = new GlideRecord('sys_user_has_role');\n"],
+    ["a record beside a value of no known type", "var kgfixRec = A4S.params.kgfix_flag ? new GlideRecord('sys_user_has_role') : A4S.params.kgfix_held;\n"],
+  ])
+    for (const [write, code] of [
+      ["in place", "kgfixRec.insert();\n"],
+      ["as a tag", "kgfixRec.insert`kgfix`;\n"],
+      ["through call", "kgfixSrc.insert.call(kgfixRec);\n"],
+      ["through Reflect.apply", "Reflect.apply(kgfixSrc.insert, kgfixRec, []);\n"],
+      ["bound and handed to code the analyzer does not see", "KgfixLibrary.kgfixLater(kgfixSrc.insert.bind(kgfixRec));\n"],
+    ]) {
+      const script = `${make}var kgfixSrc = new GlideRecord('x_kg_table');\n${code}`;
+      const verdict = judgeScript(script, { flags: flags({ reason: "approved run", write: true }), context: { protected: false }, includeInfo: true });
+      assert.deepEqual([verdict.decision, rulesAt(verdict, "WRITE-SECURITY-TABLE")], ["block", 1], `${record}, ${write}`);
+    }
+});
+
+// Where the assignment provably runs first, the undeclared alias resolves as A4S itself does; so do a declared
+// alias and A4S itself (FIX-140).
+const UNDECLARED_PROVEN = [
+  ["assigned right before the read", (code) => `kgfixApi = A4S;\n${UNDECLARED_RECORD}${code}`],
+  ["assigned before a function's declaration and the read", (code) => `kgfixApi = A4S;\nfunction kgfixNote() {\n  return 1;\n}\n${UNDECLARED_RECORD}${code}`],
+  [
+    "assigned before variables given a literal, a template or a function",
+    (code) =>
+      `kgfixApi = A4S;\nvar kgfixTable = 'x_kg_table', kgfixNone;\nvar kgfixText = \`kgfix\`;\nvar kgfixMake = function () {};\n${UNDECLARED_RECORD}${code}`,
+  ],
+  [
+    "assigned after variables and a function are declared",
+    (code) => `var kgfixTable = 'x_kg_table', kgfixNone;\nfunction kgfixNote() {\n  return 1;\n}\nkgfixApi = A4S;\n${UNDECLARED_RECORD}${code}`,
+  ],
+  ["copied right after into a declared variable", (code) => `kgfixFirst = A4S;\nvar kgfixApi = kgfixFirst;\n${UNDECLARED_RECORD}${code}`],
+  ["read into a declared variable", (code) => `var kgfixRec;\nkgfixApi = A4S;\nkgfixRec = kgfixApi.table('x_kg_table');\n${code}`],
+].map(([name, place]) => [`an undeclared alias of A4S ${name}`, place]);
+for (const [name, place] of [
+  ...UNDECLARED_PROVEN,
+  ["A4S itself", (code) => `var kgfixRec = A4S.table('x_kg_table');\n${code}`],
+  ...["var", "let", "const"].map((kind) => [`an alias of A4S declared with ${kind}`, (code) => `${kind} kgfixApi = A4S;\n${UNDECLARED_RECORD}${code}`]),
+]) {
+  test(`a write through ${name} resolves its table`, () => {
+    for (const [write, code] of UNDECLARED_WRITES)
+      for (const over of [{ write: true }, { write: true, force: true }]) {
+        const verdict = judgeUndeclared(place(code), over);
+        assert.equal(rulesAt(verdict, "WRITE-UNRESOLVED-TABLE"), 0, `${write}, ${JSON.stringify(over)}`);
+        assert.deepEqual(verdictOf(verdict), verdictOf(judgeUndeclared(throughA4S(place(code)), over)), `${write}, ${JSON.stringify(over)}`);
+      }
+    // The table's own rule judges it, also in a function of the script it is handed to.
+    for (const code of ["kgfixRec.initialize();\nkgfixRec.insert();\n", HANDED_WRITE]) {
+      const role = judgeUndeclared(place(code).replaceAll("'x_kg_table'", "'sys_user_has_role'"), { write: true });
+      assert.deepEqual([role.decision, rulesAt(role, "WRITE-SECURITY-TABLE"), rulesAt(role, "WRITE-UNRESOLVED-TABLE")], ["block", 1, 0], code);
+    }
+  });
+}
+
 // ---------------------------------------------------------------------------------------
 // FIX-095: a bulk write whose filter negates a value its field cannot hold, by the knowledge (a
 // value that is no sys_id, or cannot be part of one, against a reference; a choice's label or no

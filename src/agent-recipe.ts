@@ -129,10 +129,11 @@ function claudeCode(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
         "npx ai-4-snow*",
         "npx -* ai-4-snow*",
         // FIX-163: twins with a `*` before the name, which match wherever it stands (a path to the binary, npm exec,
-        // pnpm dlx, bunx, env, sh -c); a command only as a whole word, so `kb table discovery_schedule` stays approved.
+        // pnpm dlx, bunx, env, sh -c); a command word only whole or right after the name, so `kb table discovery_schedule`
+        // stays approved.
         ...WRITE_FLAGS.map((flag) => `*ai-4-snow* --${flag}*`),
         "*ai-4-snow* check *..*",
-        ...ASK.flatMap((command) => [`*ai-4-snow* ${command} *`, `*ai-4-snow* ${command}`]),
+        ...ASK.flatMap((command) => [`*ai-4-snow* ${command} *`, `*ai-4-snow* ${command}`, `*ai-4-snow ${command}*`]),
       ]),
       deny: [
         ...rules([...DENY, ...PERSON].map((command) => `ai-4-snow ${command}*`)),
@@ -156,10 +157,10 @@ function claudeCode(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
     snippet: json(settings),
     limits: [
       ...COMMON_LIMITS,
-      `Claude Code starts in auto mode from 2.1.283: a classifier, not you, decides a command that no rule matches and may run it without a prompt, while no mode runs a command that an ask rule matches without asking (${CLAUDE_CODE_DOCS}). So the snippet has ask rules for global flags before the command, ai-4-snow.cmd and npx too, and each ask rule for run, probe, discover, history, migrate, agent, a check path with .. and the write flags has a twin with a * before the name, which a pattern may have at its start, so that it matches wherever ai-4-snow stands in the command line: after a path to the binary, npm exec, pnpm dlx, bunx or env, or inside sh -c. A form that hides the name (a variable that holds it, text built inside sh -c, an alias or a wrapper script under another name), shell quoting of the command word or right after it (sh -c 'ai-4-snow probe'), a tab and, in the Bash tool on macOS or Windows, another letter case of the name can still escape every rule, and in auto mode the classifier decides them.`,
+      `Claude Code starts in auto mode from 2.1.283: a classifier, not you, decides a command that no rule matches and may run it without a prompt, while no mode runs a command that an ask rule matches without asking (${CLAUDE_CODE_DOCS}). So the snippet has ask rules for global flags before the command, ai-4-snow.cmd and npx too, and each ask rule for run, probe, discover, history, migrate, agent, a check path with .. and the write flags has twins with a * before the name, which a pattern may have at its start, so that they match wherever ai-4-snow stands in the command line: after a path to the binary, npm exec, pnpm dlx, bunx or env, or inside sh -c. A form that hides the name (a variable that holds it, text built inside sh -c, an alias or a wrapper script under another name), shell quoting of the command word or of a flag, a tab and, in the Bash tool on macOS or Windows, another letter case of the name can still escape every rule, and in auto mode the classifier decides them.`,
       `In any session that can write, set permissions.disableBypassPermissionsMode to "disable": in bypassPermissions mode only the deny and ask rules hold, and every other command runs without a prompt (${CLAUDE_CODE_DOCS}).`,
       "Rules are evaluated deny > ask > allow, so check with a write flag or a .. in its path asks. Bash and PowerShell rules are separate; the snippet has both.",
-      "check runs without a prompt only for a script in the .ai4snow/ scratch folder; check reads the file it is given. Written as ai-4-snow check, its ask rules cover stdin, an option before the path and an absolute, home, variable or ./ path; in any form they cover a .. in the path and a write flag. Any other path (a relative one such as q.js or .env, a Windows drive path, or a path after a path to the binary, npm exec, pnpm dlx, bunx, env or sh -c) matches no rule, so the mode decides it, and in auto mode the classifier may run it without a prompt.",
+      "check runs without a prompt only for a script in the .ai4snow/ scratch folder; check reads the file it is given. Written as ai-4-snow check, its ask rules cover stdin, an option before the path and an absolute, home, variable or ./ path; in any form they cover a .. in the path and a write flag that is not quoted. Any other path (a relative one such as q.js or .env, a Windows drive path, or a path after a path to the binary, npm exec, pnpm dlx, bunx, env or sh -c) matches no rule, so the mode decides it, and in auto mode the classifier may run it without a prompt.",
       "ai-4-snow.cmd asks for every command, kb included: where PowerShell's execution policy blocks the npm shim, the Bash tool runs ai-4-snow without it.",
       "The Read and Edit denials cover the default folders; adjust them when AI4SNOW_HOME, AI4SNOW_CONFIG, AI4SNOW_DATA or XDG_* move the folders.",
       "The Bash tool stops a command after 120 s by default; keep --timeout below it (the guide says 90).",

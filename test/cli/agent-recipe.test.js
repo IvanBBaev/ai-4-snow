@@ -474,8 +474,8 @@ const WRITE_LINES = [
   "ai-4-snow migrate --pretty",
   "ai-4-snow agent install --project .",
 ];
-/** The commands that reach an instance or change local files, bare: every form but sh -c, which quotes right after them. */
-const BARE_LINES = ["ai-4-snow probe", "ai-4-snow discover", "ai-4-snow history", "ai-4-snow migrate"];
+/** The commands that reach an instance or change local files, bare: the twin right after the name takes sh -c's closing quote. */
+const BARE_LINES = ["ai-4-snow run", "ai-4-snow probe", "ai-4-snow discover", "ai-4-snow history", "ai-4-snow migrate", "ai-4-snow agent"];
 /** The allow-listed commands in their documented forms; the kb names and words look like command words. */
 const DOCUMENTED_SAFE = [
   ...SAFE,
@@ -488,11 +488,11 @@ const DOCUMENTED_SAFE = [
   "ai-4-snow check .ai4snow/sub/count-v2.js --pretty",
 ];
 
-test("the Claude Code recipe asks for run, each write flag and every command that reaches an instance in every form that names the CLI, in both tools, and the allow-listed commands match no ask rule (FIX-163)", async () => {
+test("the Claude Code recipe asks for run, each write flag and every command that reaches an instance in every listed form that names the CLI, in both tools, and the allow-listed commands match no ask rule (FIX-163)", async () => {
   const { json } = await runCli(["agent", "recipe", "claude-code"]);
   const model = recipeModel("claude-code", json.snippet);
   for (const [form, write] of Object.entries(NAMED_FORMS)) {
-    for (const line of [...WRITE_LINES, ...(form === "sh -c" ? [] : BARE_LINES)].map(write)) {
+    for (const line of [...WRITE_LINES, ...BARE_LINES].map(write)) {
       assert.deepEqual(model.askedIn(line), ["Bash", "PowerShell"], `${form}: ${line}`);
       assert.ok(model.asks(line) && !model.approves(line), `${form} asks: ${line}`);
     }
@@ -502,8 +502,13 @@ test("the Claude Code recipe asks for run, each write flag and every command tha
     assert.ok(model.approves(line), `claude-code approves: ${line}`);
   }
   // What the limit names as escaping every rule stays a gap until a rule can name it: a variable that holds the name,
-  // text built inside sh -c, and a quote right after the command word.
-  for (const line of ["$A4S run .ai4snow/q.js -i dev --write", 'sh -c "ai-4-$(printf snow) run .ai4snow/q.js -i dev --write"', "sh -c 'ai-4-snow probe'"]) {
+  // text built inside sh -c, and shell quoting of the command word or of a flag.
+  for (const line of [
+    "$A4S run .ai4snow/q.js -i dev --write",
+    'sh -c "ai-4-$(printf snow) run .ai4snow/q.js -i dev --write"',
+    'ai-4-snow "probe" -i dev',
+    'ai-4-snow check .ai4snow/q.js "--write"',
+  ]) {
     assert.deepEqual(model.askedIn(line), [], `still a gap: ${line}`);
   }
   assert.ok(json.limits.some((line) => /A form that hides the name \(a variable that holds it, text built inside sh -c/.test(line)));

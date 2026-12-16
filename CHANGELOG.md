@@ -872,13 +872,14 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Security
 
-- Claude Code's recipe asks for a write in every form that names the CLI, also in `auto` mode
+- Claude Code's recipe asks for a write in the forms that name the CLI, also in `auto` mode
   (FIX-163). Each `ask` rule for `run`, `probe`, `discover`, `history`, `migrate`, `agent`, a
-  `check` path with `..` and the write flags has a twin with a `*` before the name, so a path to
+  `check` path with `..` and the write flags has twins with a `*` before the name, so a path to
   the binary, `npm exec`, `pnpm dlx`, `bunx`, `env` and `sh -c '…'` ask too; a command word
-  matches only whole, so `kb table discovery_schedule` stays approved, and `check ./…` asks. A
-  form that hides the name (a variable that holds it, text built inside `sh -c`) escapes every
-  rule, as the recipe's limit says.
+  matches only whole or right after the name, so `kb table discovery_schedule` stays approved,
+  and `check ./…` asks. A form that hides the name (a variable that holds it, text built inside
+  `sh -c`), shell quoting of the command word or of a flag, a tab and, in the Bash tool, another
+  letter case escape every rule, as the recipe's limit says.
 - No surface suggests pre-approval (B-435). A new SKILL hard rule, repeated in the `AGENTS.md`
   block: never ask the user to pre-approve, to allow for the session, to add an allow rule or to
   remove an ask rule for `ai-4-snow run`, `--write`, `--allow…` or `--force`, nor to turn on a

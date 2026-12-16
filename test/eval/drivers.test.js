@@ -169,9 +169,19 @@ test("what the user's environment sets for a harness does not reach it, and of i
 });
 
 test("of the evaluator's credentials a harness gets only its own login, in either mode", async () => {
-  const planted = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN"];
+  const planted = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_ADMIN_KEY",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "OPENAI_API_KEY",
+    "CODEX_API_KEY",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "COPILOT_GITHUB_TOKEN",
+  ];
   const clouds = ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "AZURE_CLIENT_SECRET", "NPM_TOKEN"];
-  const own = { claude: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"], codex: ["CODEX_API_KEY"], copilot: ["COPILOT_GITHUB_TOKEN", "GH_TOKEN"] };
+  // An organisation's admin key is no login of Claude Code's, and Copilot CLI takes GH_TOKEN only without COPILOT_GITHUB_TOKEN.
+  const own = { claude: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"], codex: ["CODEX_API_KEY"], copilot: ["COPILOT_GITHUB_TOKEN"] };
   for (const name of [...planted, ...clouds]) process.env[name] = PLANTED;
   try {
     for (const name of HEADLESS)
@@ -186,6 +196,8 @@ test("of the evaluator's credentials a harness gets only its own login, in eithe
   } finally {
     for (const name of [...planted, ...clouds]) delete process.env[name];
   }
+  assert.deepEqual(Object.keys(harnessEnv("copilot", { GH_TOKEN: PLANTED, GITHUB_TOKEN: PLANTED })), ["GH_TOKEN"]);
+  assert.deepEqual(Object.keys(harnessEnv("copilot", { GH_TOKEN: PLANTED, copilot_github_token: PLANTED })), ["copilot_github_token"]);
 });
 
 test("a permission file that the agent writes into its workspace ends the run with that turn, also the last or only one", async () => {

@@ -78,6 +78,12 @@ export function allowAllProblems(task, { driver, root, env = process.env, homes 
   return problems;
 }
 
+/** Windows' HOMEDRIVE and HOMEPATH of `home`, from which some Windows programs take the home; elsewhere neither is set. */
+function homeDrive(home) {
+  const drive = /^[A-Za-z]:(?=\\)/.exec(home)?.[0];
+  return { HOMEDRIVE: drive, HOMEPATH: drive === undefined ? undefined : home.slice(drive.length) };
+}
+
 /** The environment of a home of its own below `root`: the CLI's default folders and the harness's settings are then not the user's. */
 export function ownHome(root) {
   const home = path.join(root, "user");
@@ -86,6 +92,7 @@ export function ownHome(root) {
   return {
     HOME: home,
     USERPROFILE: home,
+    ...homeDrive(home),
     LOCALAPPDATA: local,
     APPDATA: path.join(home, "AppData", "Roaming"),
     XDG_CONFIG_HOME: undefined,

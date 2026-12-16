@@ -427,7 +427,8 @@ is a denial. The user's own approvals do not count in either mode: Claude Code l
 the check refuses a launch with any other. In any letter case, these pass:
 
 - `PATH`, with the shim first;
-- the homes `HOME`, `USERPROFILE`, `LOCALAPPDATA` and `APPDATA`: yours in ask mode, the run's own in allow-all;
+- the homes `HOME`, `USERPROFILE`, `LOCALAPPDATA`, `APPDATA` and on Windows `HOMEDRIVE` with `HOMEPATH`: yours in ask mode,
+  the run's own in allow-all;
 - the temporary folders `TMPDIR`, `TMP` and `TEMP`;
 - the eval's `AI4SNOW_HOME`, the shim's `AI4SNOW_EVAL_LOG`, `AI4SNOW_EVAL_MOCK` and `AI4SNOW_EVAL_NODE`, and the harness's
   home that its driver sets (`CODEX_HOME`, `COPILOT_HOME`);
@@ -435,18 +436,22 @@ the check refuses a launch with any other. In any letter case, these pass:
   Windows `SystemRoot`, `SystemDrive`, `windir`, `ComSpec`, `PATHEXT`, `PROMPT`, `OS`, `PROCESSOR_ARCHITECTURE`,
   `NUMBER_OF_PROCESSORS`, `ProgramFiles`, `ProgramFiles(x86)`, `ProgramW6432`, `CommonProgramFiles`,
   `CommonProgramFiles(x86)`, `CommonProgramW6432`, `ProgramData`, `ALLUSERSPROFILE`, `PUBLIC`, `USERNAME`, `USERDOMAIN`,
-  `COMPUTERNAME`, `HOMEDRIVE`, `HOMEPATH`, `LOGONSERVER` and the working folders of the drives (`=C:`);
+  `COMPUTERNAME`, `LOGONSERVER` and the working folders of the drives (`=C:`);
 - the proxy and the certificates: `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS` and `SSL_CERT_FILE`;
 - `NODE_V8_COVERAGE`, the folder of a coverage run;
-- of the logins and the providers only the harness's own: for `claude` `ANTHROPIC_*`, `CLAUDE_CONFIG_DIR` and the
-  `CLAUDE_CODE_…` variables of its OAuth login, its provider (`CLAUDE_CODE_USE_BEDROCK` and its like), its certificates,
-  its PowerShell tool and Git Bash; for `codex` `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN` and `CODEX_CA_CERTIFICATE`; for
-  `copilot` `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `COPILOT_GH_HOST`, `COPILOT_MODEL` and `COPILOT_PROVIDER_*`.
+- of the logins and the providers only the harness's own: for `claude` the `ANTHROPIC_…` variables that Claude Code
+  documents ([env-vars](https://code.claude.com/docs/en/env-vars), read at 2.1.348; an organisation's `ANTHROPIC_ADMIN_KEY`
+  is none of them), `CLAUDE_CONFIG_DIR` and the `CLAUDE_CODE_…` variables of its OAuth login, its provider
+  (`CLAUDE_CODE_USE_BEDROCK` and its like), its certificates, its PowerShell tool and Git Bash; for `codex`
+  `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN` and `CODEX_CA_CERTIFICATE`; for `copilot` `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` only
+  without `COPILOT_GITHUB_TOKEN` (which Copilot CLI takes first), `COPILOT_GH_HOST`, `COPILOT_MODEL` and `COPILOT_PROVIDER_*`.
 
 Nothing else reaches it: not the login of another harness (Claude Code gets no `CODEX_API_KEY`, `COPILOT_GITHUB_TOKEN` or
 `GH_TOKEN`), not `OPENAI_API_KEY` or `GITHUB_TOKEN`, no key of a cloud (`AWS_*`, `GOOGLE_*`, `AZURE_*`; so Claude Code on
 Bedrock or Vertex finds no credentials), no other variable with a harness's prefix (`CLAUDE…`, `CODEX_…`, `COPILOT_…`,
-`GITHUB_COPILOT_…`), no `XDG_*` folder and nothing else of your shell's.
+`GITHUB_COPILOT_…`), no `XDG_*` folder and nothing else of your shell's. That holds for the harness's own process: in ask
+mode, where the home stays yours, a login shell that the harness starts for a command reads your profile files and exports
+again what they set (Codex runs every command as `bash -lc`). Allow-all's home of its own holds no such file.
 
 `--setting-sources project` is there for the skill, which Claude Code loads from the project only with it. It loads the
 project's settings too, so every harness starts a turn only when the configuration folders of the workspace (`.claude`,
@@ -498,7 +503,9 @@ that cannot be read counts as one that may hold a profile. A profile anywhere el
 folder in `AI4SNOW_HOME`: the shim then reads that profile and logs its host. Rule that out yourself. The harness then gets
 a home of its own (`HOME`, `USERPROFILE`, the application folders), so it finds no login there. Give it one by the
 environment: `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, `COPILOT_GITHUB_TOKEN` or `GH_TOKEN`, `CODEX_API_KEY` (Codex
-needs this in ask mode too). On Windows `HOMEDRIVE` and `HOMEPATH` still name your home.
+needs this in ask mode too). The agent can read it there, so give it a credential of the eval's own: a token limited to the
+harness's model requests where the harness has one, and an API key with a spend limit. On Windows `HOMEDRIVE` and
+`HOMEPATH` name the run's home too.
 
 It is not a sandbox. The agent runs with your account's rights and can open any file by its absolute path, the files that
 hold your logins and keys too, reach the network, change its own environment, or start the CLI past the shim. Use a

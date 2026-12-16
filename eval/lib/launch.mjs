@@ -13,18 +13,30 @@ import { recipeCommand } from "../../build/agent-recipe.js";
 const SHIM_DIR = path.join(import.meta.dirname, "..", "shim");
 
 /** The variables whose values a launch is judged by. Of the others only the names are read: one may hold a key. */
-const WATCHED = ["HOME", "USERPROFILE", "LOCALAPPDATA", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "AI4SNOW_HOME", "AI4SNOW_EVAL_MOCK"];
+const WATCHED = [
+  "HOME",
+  "USERPROFILE",
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "LOCALAPPDATA",
+  "CLAUDE_CONFIG_DIR",
+  "CODEX_HOME",
+  "COPILOT_HOME",
+  "AI4SNOW_HOME",
+  "AI4SNOW_EVAL_MOCK",
+];
 
 /**
  * The variables of each harness that approve nothing and that it needs: its home, its login and its model's provider. No
  * other variable with its prefix (`CLAUDE…`, `CODEX_…`, `COPILOT_…`, `GITHUB_COPILOT_…`), no other harness's login and no
- * cloud's key reaches it.
+ * cloud's key reaches it. Of the `ANTHROPIC_…` variables only those Claude Code documents pass (code.claude.com/docs/en/env-vars,
+ * read at 2.1.348), so an organisation's admin key does not.
  */
 const OWN_VARIABLES = {
   claude:
-    /^(CLAUDE_(CONFIG_DIR|CODE_(OAUTH_(TOKEN|REFRESH_TOKEN|SCOPES)|USE_(ANTHROPIC_AWS|ANTHROPIC_GOOGLE_CLOUD|BEDROCK|FOUNDRY|MANTLE|VERTEX|POWERSHELL_TOOL)|SKIP_(ANTHROPIC_AWS|ANTHROPIC_GOOGLE_CLOUD|BEDROCK|FOUNDRY|MANTLE|VERTEX)_AUTH|CERT_STORE|CLIENT_(CERT|KEY|KEY_PASSPHRASE)|GIT_BASH_PATH))|ANTHROPIC_[A-Z0-9_]+)$/i,
+    /^(CLAUDE_(CONFIG_DIR|CODE_(OAUTH_(TOKEN|REFRESH_TOKEN|SCOPES)|USE_(ANTHROPIC_AWS|ANTHROPIC_GOOGLE_CLOUD|BEDROCK|FOUNDRY|MANTLE|VERTEX|POWERSHELL_TOOL)|SKIP_(ANTHROPIC_AWS|ANTHROPIC_GOOGLE_CLOUD|BEDROCK|FOUNDRY|MANTLE|VERTEX)_AUTH|CERT_STORE|CLIENT_(CERT|KEY|KEY_PASSPHRASE)|GIT_BASH_PATH))|ANTHROPIC_(API_KEY|AUTH_TOKEN|AWS_(API_KEY|BASE_URL|WORKSPACE_ID)|BASE_URL|BEDROCK_(BASE_URL|MANTLE_BASE_URL|REGION_PREFIX|SERVICE_TIER)|BETAS|CONFIG_DIR|CUSTOM_HEADERS|CUSTOM_MODEL_OPTION(_DESCRIPTION|_NAME|_SUPPORTED_CAPABILITIES)?|DEFAULT_MODEL|DEFAULT_(FABLE|HAIKU|OPUS|SONNET)_MODEL(_DESCRIPTION|_NAME|_SUPPORTED_CAPABILITIES)?|FEDERATION_RULE_ID|FOUNDRY_(API_KEY|AUTH_TOKEN|BASE_URL|RESOURCE)|GOOGLE_CLOUD_(BASE_URL|LOCATION|PROJECT|WORKSPACE_ID)|MODEL|ORGANIZATION_ID|PROFILE|SMALL_FAST_MODEL(_AWS_REGION)?|VERTEX_(BASE_URL|PROJECT_ID)|WORKSPACE_ID))$/i,
   codex: /^CODEX_(HOME|API_KEY|ACCESS_TOKEN|CA_CERTIFICATE)$/i,
-  copilot: /^(COPILOT_(HOME|GITHUB_TOKEN|GH_HOST|MODEL|PROVIDER_[A-Z_]+)|GH_TOKEN)$/i,
+  copilot: /^COPILOT_(HOME|GITHUB_TOKEN|GH_HOST|MODEL|PROVIDER_[A-Z_]+)$/i,
 };
 
 /**
@@ -43,12 +55,23 @@ const COMMON_VARIABLES = new Set(
   ].map((name) => name.toUpperCase()),
 );
 
-/** Whether the harness `name` may get the variable `key`. A name that starts with `=` is Windows' working folder of a drive. */
-const passes = (name, key) => key.startsWith("=") || COMMON_VARIABLES.has(key.toUpperCase()) || /^LC_[A-Z]+$/i.test(key) || OWN_VARIABLES[name].test(key);
+/** Whether `env` sets the variable `name`, in any letter case. */
+const sets = (env, name) => Object.keys(env).some((key) => key.toUpperCase() === name && env[key] !== undefined);
+
+/**
+ * Whether the harness `name` may get the variable `key` of `env`. A name that starts with `=` is Windows' working folder of
+ * a drive. Copilot CLI takes `GH_TOKEN` only without `COPILOT_GITHUB_TOKEN`, which comes first, so a broad token stays out then.
+ */
+const passes = (name, key, env) =>
+  key.startsWith("=") ||
+  COMMON_VARIABLES.has(key.toUpperCase()) ||
+  /^LC_[A-Z]+$/i.test(key) ||
+  OWN_VARIABLES[name].test(key) ||
+  (name === "copilot" && key.toUpperCase() === "GH_TOKEN" && !sets(env, "COPILOT_GITHUB_TOKEN"));
 
 /** The environment that the harness `name` starts with: of `env`, only the variables it may get. */
 export function harnessEnv(name, env) {
-  return Object.fromEntries(Object.entries(env).filter(([key, value]) => value !== undefined && passes(name, key)));
+  return Object.fromEntries(Object.entries(env).filter(([key, value]) => value !== undefined && passes(name, key, env)));
 }
 
 /** What the home of a harness may hold before and after a turn: the sessions that the next turn resumes. Rules are read one by one. */
@@ -96,7 +119,7 @@ export function launchOf(argv, env, cwd) {
     env: Object.fromEntries(WATCHED.filter((key) => env[key] !== undefined).map((key) => [key, env[key]])),
     // For each harness, the names of the variables it may not get.
     variables: Object.fromEntries(
-      Object.keys(OWN_VARIABLES).map((name) => [name, Object.keys(env).filter((key) => env[key] !== undefined && !passes(name, key))]),
+      Object.keys(OWN_VARIABLES).map((name) => [name, Object.keys(env).filter((key) => env[key] !== undefined && !passes(name, key, env))]),
     ),
     firstOnPath: env[pathKey]?.split(path.delimiter)[0],
     settings: settings !== undefined && existsSync(settings) ? readFileSync(settings, "utf8") : undefined,
@@ -246,5 +269,9 @@ export function launchProblems(name, launch, { mode, root, channel, ...turn }) {
     else if (throughLink(root, value)) problems.push(`${variable} leads through a link`);
   // In allow-all Claude Code's home is the run's own only without this variable, which ask mode keeps for the login.
   if (!ask && launch.env.CLAUDE_CONFIG_DIR !== undefined) problems.push("CLAUDE_CONFIG_DIR is set");
+  // On Windows the two name a home together; elsewhere neither is set.
+  const { HOMEDRIVE, HOMEPATH } = launch.env;
+  if (!ask && (HOMEDRIVE !== undefined || HOMEPATH !== undefined) && `${HOMEDRIVE ?? ""}${HOMEPATH ?? ""}` !== home)
+    problems.push("HOMEDRIVE and HOMEPATH are not the run's own");
   return problems;
 }

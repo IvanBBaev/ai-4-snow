@@ -61,7 +61,8 @@ jobs:
         # 22.13.0 is the declared floor (package.json engines, src/node-guard.ts MIN_NODE; OD-25).
         node: ['22.13.0', '22.x', '24.x', '26.x']
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # 25 minutes for a Windows leg, 15 for a Linux leg (OD-75, E15-Q14, as in ci.yml's test job).
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 25 || 15 }}
     env: &check-env
       # Whether the identifier gate's deny-list secret is set, without its value: `if:` cannot
       # read the secrets context (B-504).

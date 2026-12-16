@@ -76,8 +76,8 @@ test("CI runs on work branches before merge, runs on main are never cancelled, a
   assert.match(nightly, /^on:\n {2}schedule:\n {4}- cron: '\d+ \d+ \* \* \*'\n(?: {4}- cron: '\d+ \*\/4 \* \* \*'\n)? {2}workflow_dispatch:\n\n/m);
   // OD-71: the nightly also runs every 4 hours exactly while macOS is off the branch gates.
   assert.equal(/^ {4}- cron: '\d+ \*\/4 \* \* \*'$/m.test(nightly), !BRANCH_MACOS, "the 4-hourly nightly and BRANCH_MACOS change together (OD-71)");
-  // OD-71's limits: 45 minutes for a macOS leg, 15 for every other leg.
-  assert.equal(jobField(ciJobs.get("test"), "timeout-minutes"), "${{ matrix.os == 'macos-latest' && 45 || 15 }}");
+  // The limits of OD-71 as OD-75 (E15-Q14) amends them: 45 minutes for a macOS leg, 25 for a Windows leg, 15 for every other leg.
+  assert.equal(jobField(ciJobs.get("test"), "timeout-minutes"), "${{ matrix.os == 'macos-latest' && 45 || matrix.os == 'windows-latest' && 25 || 15 }}");
 });
 
 test("a claim push (a new wp/** branch without commits) runs no CI job, every other push does (B-118)", () => {
@@ -137,6 +137,11 @@ test("the legs of each tier: ci.yml takes its matrices and floor from the plan a
   assert.match(nightlyJobs.get("check"), /^ {6}- run: npm run check\n/m);
   assert.match(nightlyJobs.get("check-macos"), /^ {6}max-parallel: 2$/m);
   assert.equal(jobField(nightlyJobs.get("check-macos"), "timeout-minutes"), "45", "OD-71's limit for a macOS leg");
+  assert.equal(
+    jobField(nightlyJobs.get("check"), "timeout-minutes"),
+    "${{ matrix.os == 'windows-latest' && 25 || 15 }}",
+    "OD-75's 25 for a Windows leg, 15 for Linux",
+  );
   assert.match(nightlyJobs.get("check-macos"), /^ {4}env: \*check-env\n {4}steps: \*check-steps\n?$/m);
   assert.equal(jobField(nightlyJobs.get("check-macos"), "name"), jobField(nightlyJobs.get("check"), "name"));
   const pack = [...nightlyJobs.get("pack-smoke").matchAll(/^ {10}- \{ os: ([\w-]+), shells: '([\w,]+)' \}$/gm)].map(([, os, shells]) => ({ os, shells }));

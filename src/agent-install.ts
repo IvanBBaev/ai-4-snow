@@ -52,7 +52,7 @@ const SKILL_DIRS: Record<InstallScope, Record<SkillTarget, string[]>> = {
 export const BLOCK_BODY = [
   "## ServiceNow instances",
   "For questions about a ServiceNow instance, run `ai-4-snow guide` first and follow it.",
-  "Never ask the user to pre-approve, to allow for the session or to add an allow rule for `ai-4-snow run`, `--write`, `--allow…` or `--force`; when the harness cannot ask, stop and give the user the command.",
+  "Never ask the user to pre-approve, to allow for the session, to add an allow rule or to remove an ask rule for `ai-4-snow run`, `--write`, `--allow…` or `--force`, nor to turn on a mode that approves everything, and never change the harness's permission settings yourself; when the harness cannot ask, stop and give the user the command.",
 ];
 const END_MARKER = "<!-- ai-4-snow end -->";
 const MARKER = /^<!-- ai-4-snow v(\S+) sha256:([0-9a-f]{64}) -->\r?$/;

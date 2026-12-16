@@ -2075,8 +2075,9 @@ the Copilot coding agent is unsupported) and the auto-approve recipe to paste in
 settings. `ai-4-snow agent recipe <agent>` prints that recipe as JSON, with the snippet in the
 agent's own format under `snippet`. Every recipe auto-approves only `kb`, `instances`, `guide`, `scratch`
 and, where the harness can match the path and exclude write flags, `check` of a script in the
-`.ai4snow/` scratch folder; `check` of any other path, `run`, `probe` and `discover` always
-ask. An auto-approved command makes no requests, prints no content of files outside
+`.ai4snow/` scratch folder; no recipe approves `check` of any other path, `run`, `probe` or
+`discover`, and a mode that approves everything removes their prompt. An auto-approved command
+makes no requests, prints no content of files outside
 `.ai4snow/` and writes nothing outside `.ai4snow/` (R-09 as OD-37 amends it); `check` of a
 script in `.ai4snow/` keeps to it. The Claude Code, Codex and Gemini CLI recipes deny the
 person's commands `story frame`, `story approve` and `approval-key`; Copilot CLI's snippet denies

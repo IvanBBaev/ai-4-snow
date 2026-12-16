@@ -288,8 +288,8 @@ test("agent recipe refuses a missing or unknown agent and the install options", 
 });
 
 // B-435 (OD-41 D4, OD-37 C19; U8): no surface suggests pre-approval; Claude Code, whose default auto mode hands a form
-// no rule matches to a classifier, asks for the other forms its patterns can express; no limit says that such a form
-// asks; and README, docs/agents.md and the SKILL carry the honesty line for writes.
+// no rule matches to a classifier, asks for the other forms B-435 names and for what its limits say asks; no limit says
+// that a form no rule matches asks; and README, docs/agents.md and the SKILL carry the honesty line for writes.
 
 /** Text as a reader sees it: no code-span backticks or emphasis, one space for each run of white space. */
 const prose = (text) => text.replace(/[`*]/g, "").replace(/\s+/g, " ").trim();
@@ -324,7 +324,7 @@ const RETRACTED = {
   "don't ask again": /\bdon['’]t ask again\b/gi,
   "allow-all": /\ballow-all\b/gi,
 };
-const FORBIDS = /\b(?:never|not|nor)\b|n['’]t\b/i;
+const FORBIDS = /\b(?:never|nor|do not|must not)\b|\bdon['’]t\b/i;
 const retractedFindings = (places) =>
   Object.entries(places).flatMap(([place, text]) =>
     sentences(text).flatMap((sentence) =>
@@ -346,6 +346,7 @@ test("no surface suggests pre-approval: a retracted phrase stands only where its
     "Allow ai-4-snow for the session.",
     'Pick "don\'t ask again" for ai-4-snow.',
     "Deny rules win over saved approvals and --allow-all.",
+    "If it does not ask, pre-approve it.",
   ]) {
     assert.equal(retractedFindings({ planted }).length, 1, planted);
   }
@@ -357,7 +358,7 @@ test("no surface suggests pre-approval: a retracted phrase stands only where its
   );
 });
 
-/** The forms other than `ai-4-snow <command>` that Claude Code's patterns can express: global flags first, `.cmd`, npx. */
+/** The other forms of a command that B-435 names (global flags first, the `.cmd` shim, npx): Claude Code asks for them. */
 const OTHER_FORMS = [
   "ai-4-snow --pretty run .ai4snow/q.js -i dev",
   "ai-4-snow --quiet kb table incident",
@@ -372,8 +373,31 @@ const OTHER_FORMS = [
   "npx -y ai-4-snow run .ai4snow/q.js -i dev",
   "npx --yes ai-4-snow@1 check .ai4snow/q.js",
 ];
+/** What the Claude Code limits say asks, besides the other forms: an ask rule matches each in both tools. */
+const CLAUDE_CODE_ASKS = [
+  "ai-4-snow check",
+  "ai-4-snow check -",
+  "ai-4-snow check - -i dev",
+  "ai-4-snow check -i dev .ai4snow/q.js",
+  "ai-4-snow check /home/dev/.ssh/id_rsa -i dev",
+  "ai-4-snow check ~/.config/ai-4-snow/instances/dev.env",
+  "ai-4-snow check $HOME/.env",
+  "ai-4-snow check .ai4snow/../.env",
+  "ai-4-snow check .ai4snow/q.js --write",
+  "ai-4-snow check --force .ai4snow/q.js",
+  "ai-4-snow run .ai4snow/q.js -i dev",
+  "ai-4-snow probe -i dev",
+  "ai-4-snow discover -i dev",
+];
+/** The check paths the Claude Code limit says match no rule, so the mode decides them: a rule that names one moves it out. */
+const CLAUDE_CODE_CHECK_GAPS = [
+  "ai-4-snow check q.js -i dev",
+  "ai-4-snow check .env",
+  "ai-4-snow check other/.ai4snow/q.js",
+  "ai-4-snow check C:/Users/dev/q.js",
+];
 /** A sentence about a form no rule matches that says it asks; "without a prompt", "without asking" and an ask rule do not. */
-const UNMATCHED = /\bno rules?\b|\bnot match|\bmatch(?:es)? no\b|\bunmatched\b|\bnot name/i;
+const UNMATCHED = /\bno rules?\b|\bnot match|\bmatch(?:es)? no\b|\bunmatched\b|\bnot name|\bany other\b/i;
 const ASKS = /\b(?:asks?|prompts?)\b/i;
 const NOT_ASKING = /\bwithout (?:a prompt|asking)\b|\bask rules?\b/gi;
 const unmatchedAskFindings = (places) =>
@@ -383,16 +407,20 @@ const unmatchedAskFindings = (places) =>
       .map((sentence) => `${place}: ${sentence}`),
   );
 
-test("the Claude Code recipe asks for every other form its patterns can express, and no limit says that a form no rule matches asks (B-435)", async () => {
+test("the Claude Code recipe asks for the other forms B-435 names and for what its limits say asks, and no limit says that a form no rule matches asks (B-435)", async () => {
   const { json } = await runCli(["agent", "recipe", "claude-code"]);
   const model = recipeModel("claude-code", json.snippet);
-  for (const line of OTHER_FORMS) assert.ok(model.asks(line) && !model.approves(line), `claude-code asks: ${line}`);
+  for (const line of [...OTHER_FORMS, ...CLAUDE_CODE_ASKS]) assert.ok(model.asks(line) && !model.approves(line), `claude-code asks: ${line}`);
+  for (const line of CLAUDE_CODE_CHECK_GAPS) {
+    assert.ok(!model.asks(line) && !model.approves(line) && !model.denies(line), `claude-code: no rule matches ${line}, as its limit says`);
+  }
   const limits = {};
   for (const agent of AGENTS) limits[`agent recipe ${agent}`] = (await runCli(["agent", "recipe", agent])).json.limits.join("\n\n");
   assert.deepEqual(unmatchedAskFindings({ ...limits, "docs/agents.md": read("docs", "agents.md") }), []);
   for (const planted of [
     "Invoke exactly as `ai-4-snow <command>`: npx, a path to the binary, global flags before the command or a wrapper script do not match these rules and ask.",
     "| `npx ai-4-snow …`, global flags before the command | ask (no rule matches) | Invoke exactly as `ai-4-snow <command>`. |",
+    "check runs without a prompt only for a script in the .ai4snow/ scratch folder; any other path asks, since check reads that file.",
   ]) {
     assert.equal(unmatchedAskFindings({ planted }).length, 1, planted);
   }

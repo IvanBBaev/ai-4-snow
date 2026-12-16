@@ -54,7 +54,7 @@ nothing, reads the knowledge without writing a cache, and quotes only that scrip
 | `kb …`, `instances`, `guide` | auto-approve | Local knowledge, the instance list and the guide; no instance is contacted, no write flag is accepted. |
 | `scratch` | auto-approve | Creates the `.ai4snow/` scratch folder (owner-only, with a `.gitignore` of `*`) and writes nothing else; no request, and it refuses a link on the path (exit 64). The agent then writes its script there with its file tool and runs `run .ai4snow/<name>.js -i <name>`; no recipe approves a pipe into `run -`. |
 | `check .ai4snow/<script>` | auto-approve where the harness can match the path and exclude write flags (Claude Code, VS Code, Gemini CLI); else ask | Offline analysis of a script the agent wrote into its scratch folder, but it accepts write flags. |
-| `check` of any other path, or of stdin | ask | `check` reads the file it is given. Its findings then come without the file's lines (OD-37), but a path outside the scratch folder still reads a local file (B-251). |
+| `check` of any other path, or of stdin | never auto-approved; Claude Code's `ask` rules cover stdin, an option before the path, an absolute, home or variable path and a `..`, and the harness's mode decides a relative path | `check` reads the file it is given. Its findings then come without the file's lines (OD-37), but a path outside the scratch folder still reads a local file (B-251). |
 | `run`, `probe`, `discover` | ask, always | They sign in to an instance. |
 | `history`, `migrate`, `agent` | ask | They read the local journal or change local files. |
 | `add`, `use`, `class` | deny | Instance profiles and their data class are set up by a person in their own terminal. |
@@ -167,6 +167,11 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
       "Bash(ai-4-snow * --force*)",
       "Bash(ai-4-snow * --allow*)",
       "Bash(ai-4-snow check *..*)",
+      "Bash(ai-4-snow check)",
+      "Bash(ai-4-snow check -*)",
+      "Bash(ai-4-snow check /*)",
+      "Bash(ai-4-snow check ~*)",
+      "Bash(ai-4-snow check $*)",
       "Bash(ai-4-snow run*)",
       "Bash(ai-4-snow probe*)",
       "Bash(ai-4-snow discover*)",
@@ -181,6 +186,11 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
       "PowerShell(ai-4-snow * --force*)",
       "PowerShell(ai-4-snow * --allow*)",
       "PowerShell(ai-4-snow check *..*)",
+      "PowerShell(ai-4-snow check)",
+      "PowerShell(ai-4-snow check -*)",
+      "PowerShell(ai-4-snow check /*)",
+      "PowerShell(ai-4-snow check ~*)",
+      "PowerShell(ai-4-snow check $*)",
       "PowerShell(ai-4-snow run*)",
       "PowerShell(ai-4-snow probe*)",
       "PowerShell(ai-4-snow discover*)",
@@ -224,15 +234,23 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
     rule matches without asking
     ([permission modes](https://code.claude.com/docs/en/permission-modes), checked at Claude Code
     2.1.348). So the recipe has `ask` rules for global flags before the command, `ai-4-snow.cmd`
-    and `npx` too. A path to the binary, a wrapper script or `sh -c` still matches no rule.
+    and `npx` too. A path to the binary, another package runner (`npm exec`, `pnpm dlx`,
+    `bunx`), `env`, a wrapper script, `sh -c`, shell quoting, a second space and, in the Bash tool
+    on macOS or Windows, another letter case of the name can still escape every rule, and in
+    `auto` mode the classifier decides them.
   - In any session that can write, set `permissions.disableBypassPermissionsMode` to
     `"disable"`: in `bypassPermissions` mode only the deny and ask rules hold, and every other
     command runs without a prompt ([permissions](https://code.claude.com/docs/en/permissions),
     checked at Claude Code 2.1.348).
   - Rules are evaluated deny > ask > allow, so `check` with a write flag or a `..` in its path
     asks.
-  - `check` runs without a prompt only for a script in the `.ai4snow/` scratch folder; any
-    other path asks.
+  - `check` runs without a prompt only for a script in the `.ai4snow/` scratch folder; `check`
+    reads the file it is given. Its `ask` rules cover stdin, an option before the path and an
+    absolute, home or variable path. Any other path (a relative one such as `q.js` or `.env`, or
+    a Windows drive path) matches no rule, so the mode decides it, and in `auto` mode the
+    classifier may run it without a prompt.
+  - `ai-4-snow.cmd` asks for every command, `kb` included: where PowerShell's execution policy
+    blocks the npm shim, the Bash tool runs `ai-4-snow` without it.
   - `Bash(…)` and `PowerShell(…)` rules are separate; the recipe has both.
   - The Bash tool stops a command after 120 s by default: keep `--timeout` below it (the guide
     says 90).
@@ -271,7 +289,8 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
   - Rules apply to each sub-command of a command line; the write-flag rule has
     `matchCommandLine`, so it checks the whole line and `check` with a write flag asks.
   - `check` runs without a prompt only for a script in the `.ai4snow/` scratch folder, written
-    with forward slashes; any other path asks.
+    with forward slashes. No rule approves any other path, since `check` reads that file, and
+    the harness's mode decides it.
   - VS Code cannot deny the agent reads of single folders: the guide forbids reading the
     profiles, the history and the history key, and nothing enforces it.
   - VS Code cannot deny `ai-4-snow story frame`, `story approve` or `approval-key`: they are the
@@ -442,8 +461,8 @@ denyMessage = "A person runs this in their own terminal."
 
 - **Limits:**
   - The rule with the highest priority wins, so `check` with a write flag asks.
-  - `check` runs without a prompt only for a script in the `.ai4snow/` scratch folder; any
-    other path asks.
+  - `check` runs without a prompt only for a script in the `.ai4snow/` scratch folder. No rule
+    approves any other path, since `check` reads that file, and the harness's mode decides it.
   - In non-interactive (headless) mode `ask_user` means deny: instance commands do not run
     there.
 

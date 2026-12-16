@@ -225,6 +225,12 @@ export function rawFiles(staging: Staging, specs: DatasetSpec[]): Record<string,
   return files;
 }
 
+/** The spec hash of every staged dataset but the skipped ones (B-330): a build that lacks one never holds what one with no rows does. */
+export function readSpecs(staging: Staging, specs: DatasetSpec[]): Record<string, string> {
+  const read = specs.filter(({ file }) => staging.state(file) && staging.state(file)?.skipped === undefined);
+  return Object.fromEntries(read.map((spec) => [spec.file, specHash(spec)]));
+}
+
 /** The refresh record of a new build. */
 export function refreshMeta(staging: Staging, specs: DatasetSpec[], plan: IncrementalPlan | undefined): RefreshMeta {
   const datasets = watermarks(staging, specs);

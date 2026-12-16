@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { LIVE_FILE, STALE_FILE } from "../../build/knowledge/identity.js";
+import { LINEAGE_FILE } from "../../build/knowledge/lineage.js";
 import { BUILDS_DIR, CURRENT_FILE, knowledgeDir, writeKnowledge } from "../../build/knowledge/store.js";
 import { assertSchema } from "../support/schema.mjs";
 import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
@@ -244,7 +245,7 @@ test("the only build without meta.json, or with one that does not read or is of 
   }
 });
 
-test("run --kb on a kept build whose meta.json does not read: warned, not called missing, and the marker is still written", async () => {
+test("run --kb on a replaced build whose meta.json does not read goes by its line in builds.jsonl; without the line it exits 64 (B-330)", async () => {
   const ctx = setup();
   const current = ctx.write(kb({ tag: NEW_TAG }), FIXED_NOW);
   writeFileSync(path.join(ctx.dir(ctx.build), "meta.json"), "{");
@@ -252,10 +253,18 @@ test("run --kb on a kept build whose meta.json does not read: warned, not called
   assert.equal(exit, 0);
   assertSchema(json, 0);
   assert.equal(json.knowledge, undefined);
-  assert.deepEqual(json.kb, { checked: ctx.build, current: false });
-  assert.match(json.warnings[0], new RegExp(`^knowledge build ${ctx.build} .* cannot be used`));
+  // The two builds hold the same rows; the run is judged against the current one, which the instance's tag contradicts.
+  const { stale, ...checked } = json.kb;
+  assert.deepEqual([checked, stale.reason], [{ checked: ctx.build, current: false, build_id: current, changed: false }, "build"]);
+  assert.match(json.warnings[0], new RegExp(`^knowledge build ${ctx.build} is no longer the current one .* ${current}, which holds the same rows`));
   assert.equal(JSON.parse(readFileSync(path.join(ctx.root, LIVE_FILE), "utf8")).build, OLD_TAG);
   assert.match(readFileSync(path.join(ctx.root, STALE_FILE), "utf8"), new RegExp(`build=${current} stale=build`));
+
+  rmSync(path.join(ctx.root, LINEAGE_FILE));
+  const fake = instance(OLD_TAG);
+  const unproven = await run(ctx, fake, "--kb", ctx.build);
+  assert.equal(unproven.exit, 64);
+  assert.match(unproven.json.message, new RegExp(`^knowledge build ${ctx.build} is not shown to be of the instance`));
 });
 
 test("the approval's input carries the warnings of the knowledge, for check and for run", async () => {

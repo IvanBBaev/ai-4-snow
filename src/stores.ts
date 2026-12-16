@@ -37,6 +37,7 @@ export type StoreId =
   | "index-db"
   | "builds"
   | "deleted-builds"
+  | "lineage"
   | "live"
   | "capabilities"
   | "attempts"
@@ -86,7 +87,8 @@ const REGISTRY: Record<StoreId, StoreDefinition> = {
   "index-db": { id: "index-db", title: "the SQLite index of every build (index.db)", locations: ["data"], raise: SWEEP, forget: SWEEP },
   builds: {
     id: "builds",
-    title: "knowledge builds (the current one and the one before it), discover's staging and the staleness notice",
+    title:
+      "knowledge builds (the current one and the one before it), discover's staging, the staleness notice and the record of the last discover that found the current build unchanged",
     locations: ["data"],
     raise: SWEEP,
     forget: SWEEP,
@@ -96,6 +98,14 @@ const REGISTRY: Record<StoreId, StoreDefinition> = {
     title: "the builds deleted for their masking version (knowledge/<instance>/deleted-builds.json: build id, reason, masking version, time)",
     locations: ["data"],
     raise: { sweep: false, keeps: "a value-free receipt: build ids, masking versions and times, no instance data" },
+    forget: SWEEP,
+  },
+  lineage: {
+    id: "lineage",
+    title:
+      "the list of published builds (knowledge/<instance>/builds.jsonl: ids, times, the instance's identity, content hashes, names of changed datasets and tables)",
+    locations: ["data"],
+    raise: SWEEP,
     forget: SWEEP,
   },
   live: { id: "live", title: "the last identity a run reported (live.json)", locations: ["data"], raise: SWEEP, forget: SWEEP },
@@ -231,6 +241,9 @@ function knowledgeOwner([name, entry, ...rest]: string[]): Ownership | undefined
   if (named(entry, "capabilities.json")) return own("capabilities", name);
   if (entry === "lock" || (entry.startsWith("lock.") && LOCK_SIBLING.test(entry.slice("lock".length)))) return own("locks", name);
   if (named(entry, "deleted-builds.json")) return own("deleted-builds", name);
+  // B-330: with the names src/fs/atomic.ts writes them under first.
+  if (entry === "builds.jsonl" || /^\.builds\.jsonl\.[0-9a-f]{16}\.tmp$/.test(entry)) return own("lineage", name);
+  if (entry === "confirmed.json" || /^\.confirmed\.json\.[0-9a-f]{16}\.tmp$/.test(entry)) return own("builds", name);
   if (named(entry, "current.txt") || named(entry, "STALE.md") || FLAT_FILE.test(entry.replace(TEMP, ""))) return own("builds", name);
   return undefined;
 }

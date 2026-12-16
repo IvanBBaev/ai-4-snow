@@ -115,6 +115,10 @@
       "minimum": 0,
       "description": "Days since discoveredAt: information only; age never makes knowledge stale (OD-16)."
     },
+    "confirmedAt": {
+      "type": "string",
+      "description": "B-330, status ready: an ISO 8601 date and time, the last discover that found the build unchanged and so published none. discoveredAt and ageDays stay those of the build. Absent when there was none."
+    },
     "fullEveryDays": {
       "type": "number",
       "exclusiveMinimum": 0,

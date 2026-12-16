@@ -362,12 +362,15 @@ test("knowledge that no longer fits the instance: kb is listed and scanned, and 
     assert.match(refused.json.message, /no longer matches .*\(ai-4-snow kb status -i dev shows what differs\)/);
     assert.ok(!/dev9|gnore previous/.test(refused.stdout + refused.stderr), refused.stdout);
   }
-  // kb status judges the current build, so the refusal of an older one names that instead.
+  // With an older build the run would go against the current one (B-330), so the refusal names that, which kb status judges.
   plant(env, "dev", { label: "Waiting" });
   const currentId = currentBuild("dev", dataDir(env)).id;
   assert.notEqual(currentId, cloneId);
   const kept = await runCli(["run", "-", "-i", "dev", "--kb", cloneId], { env, stdin: "return 1;", now });
-  assert.equal(kept.json.message, `knowledge build ${cloneId} no longer matches instance "dev" (the current build is ${currentId}). Nothing was sent`);
+  assert.equal(
+    kept.json.message,
+    `knowledge build ${currentId} no longer matches instance "dev" (ai-4-snow kb status -i dev shows what differs). Nothing was sent`,
+  );
 });
 
 test("the scope a page reports is listed and scanned where it is printed (FIX-098)", async () => {

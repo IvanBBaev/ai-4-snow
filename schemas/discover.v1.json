@@ -87,6 +87,14 @@
       "const": true,
       "description": "Failure only: the pages stored so far are kept; `discover --resume` (after the user agrees) continues from the last stored page instead of starting over."
     },
+    "published": {
+      "type": "boolean",
+      "description": "Success only (B-330): a new build was published. false, with unchanged, when the current build already held everything that was read: it stays, and buildId, dir and discoveredAt are its own."
+    },
+    "unchanged": {
+      "const": true,
+      "description": "Only with published false: nothing changed in the instance's metadata, in how it was read or in the warnings of the read."
+    },
     "resumedAt": {
       "type": "object",
       "description": "Success only, with --resume: the dataset and page where this run picked up the interrupted discover.",

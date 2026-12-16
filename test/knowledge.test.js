@@ -15,6 +15,7 @@ import { discover, DISCOVER_LOCK_TTL_MS } from "../build/knowledge/discover.js";
 import { acquireLock, LOCK_GRACE_MS } from "../build/lock.js";
 import { indexNotice, sqliteStatus } from "../build/knowledge/index-db.js";
 import { LIVE_FILE, STALE_FILE } from "../build/knowledge/identity.js";
+import { LINEAGE_FILE, readLineage } from "../build/knowledge/lineage.js";
 import { CHECKPOINT_FILE, Staging, STAGING_DIR } from "../build/knowledge/staging.js";
 import { MASK_VERSION } from "../build/mask/index.js";
 import {
@@ -672,7 +673,7 @@ test("a required dataset failing after 3 pages keeps the previous knowledge and 
   assert.equal(readMeta("dev").discoveredAt, previous.discoveredAt);
   assert.deepEqual(readdirSync(kbParent()), ["dev"]);
   // No lock: only the claim of its epoch and the mark that it is done stay (B-022).
-  assert.deepEqual(readdirSync(knowledgeDir("dev")).sort(), [BUILDS_DIR, CURRENT_FILE, "lock.e1", "lock.r1", STAGING_DIR], "no lock");
+  assert.deepEqual(readdirSync(knowledgeDir("dev")).sort(), [BUILDS_DIR, LINEAGE_FILE, CURRENT_FILE, "lock.e1", "lock.r1", STAGING_DIR], "no lock");
   assert.equal(readdirSync(path.join(knowledgeDir("dev"), BUILDS_DIR)).length, 1);
 });
 
@@ -883,7 +884,11 @@ test("an interruption at page N resumes at page N, without fetching the finished
     readTsv("dev", "fields").map((f) => `${f.table}.${f.field}`),
     extracted.datasets.fields.map((r) => `${r[0]}.${r[1]}`),
   );
-  assert.deepEqual(readdirSync(knowledgeDir("dev")).sort(), [BUILDS_DIR, CURRENT_FILE, "lock.e1", "lock.e2", "lock.r1", "lock.r2"], "the staging is gone");
+  assert.deepEqual(
+    readdirSync(knowledgeDir("dev")).sort(),
+    [BUILDS_DIR, LINEAGE_FILE, CURRENT_FILE, "lock.e1", "lock.e2", "lock.r1", "lock.r2"],
+    "the staging is gone",
+  );
 });
 
 // B-033: an abort while a discover page is out cancels that page's transaction, then signs out, and no
@@ -1486,7 +1491,8 @@ test("a reader in flight keeps a build of an older masking that a discover repla
 // OD-36 (C8) ratifies B-250's full re-read: it deletes every build and staging area from before the fix.
 test("every build and staging area masked before B-250 goes at the next discover, even a failed one; their rows are never resumed", async () => {
   const live = liveInstance(extracted);
-  for (let n = 0; n < 2; n++) assert.equal((await discover(PROFILE, { session: live.session, datasets: small(25) })).ok, true);
+  assert.equal((await discover(PROFILE, { session: liveInstance(next).session, datasets: small(25) })).published, true);
+  assert.equal((await discover(PROFILE, { session: live.session, datasets: small(25) })).published, true);
   const failing = (file, start, value) => (file === "fields" && start === 25 ? scriptResult("not a page") : scriptResult(value));
   assert.equal((await discover(PROFILE, { fetchImpl: fakeInstance(extracted, failing).fetchImpl, datasets: small(25) })).resumable, true);
   const root = knowledgeDir("dev");
@@ -1501,6 +1507,9 @@ test("every build and staging area masked before B-250 goes at the next discover
     unstamp(path.join(root, BUILDS_DIR, id, "meta.json"));
     writeFileSync(path.join(root, BUILDS_DIR, id, "fields.tsv"), `${planted}\n`, { flag: "a" });
   }
+  // Their lines in the list of builds, with a name of theirs (B-330).
+  const listed = readLineage(root).map((entry) => ({ ...entry, masking: 1, changed: { datasets: ["fields"], tables: [planted], more: 0 } }));
+  writeFileSync(path.join(root, LINEAGE_FILE), listed.map((entry) => `${JSON.stringify(entry)}\n`).join(""));
   unstamp(path.join(root, STAGING_DIR, CHECKPOINT_FILE));
   writeFileSync(path.join(root, STAGING_DIR, "fields.tsv"), `${planted}\n`, { flag: "a" });
   const leftover = path.join(root, BUILDS_DIR, "pending.staging-99999");
@@ -1529,6 +1538,11 @@ test("every build and staging area masked before B-250 goes at the next discover
   ]);
   assert.deepEqual(builds(), [current, "pending.staging-88888"].sort());
   assert.deepEqual(holders(), [path.join(root, BUILDS_DIR, current, "fields.tsv")], "the current build stays until it is replaced");
+  assert.deepEqual(
+    readLineage(root),
+    listed.map((entry) => ({ ...entry, changed: null })),
+    "the list keeps the builds and drops the names",
+  );
   assert.equal(readMeta("dev").buildId, current, "kb still reads it");
   rmSync(writing, { recursive: true });
   // A script pinned to a deleted build is told why, and which build to use.
@@ -1566,7 +1580,8 @@ test("every build and staging area masked before B-250 goes at the next discover
 
 test("a newer ai-4-snow's builds and staged rows are left alone: kb warns, and resuming its rows is refused before anything is sent", async () => {
   const live = liveInstance(extracted);
-  for (let n = 0; n < 2; n++) assert.equal((await discover(PROFILE, { session: live.session, datasets: small(25) })).ok, true);
+  assert.equal((await discover(PROFILE, { session: liveInstance(next).session, datasets: small(25) })).published, true);
+  assert.equal((await discover(PROFILE, { session: live.session, datasets: small(25) })).published, true);
   const failing = (file, start, value) => (file === "fields" && start === 25 ? scriptResult("not a page") : scriptResult(value));
   await discover(PROFILE, { fetchImpl: fakeInstance(extracted, failing).fetchImpl, datasets: small(25) });
   // As a newer ai-4-snow left them: a higher masking version.
@@ -1737,7 +1752,14 @@ test("run --kb of a kept build of an older masking answers as for a deleted one,
   const kept = await run(current);
   assert.equal(kept.exit, 0, kept.stdout);
   assert.deepEqual([kept.json.kb.checked, kept.json.kb.current], [current, false]);
-  assert.ok(kept.json.warnings.includes(`knowledge build ${current} is no longer the current one of "dev"; re-read the knowledge before relying on it`));
+  // B-330: it runs against the current build, which holds the same rows under another build tag.
+  const now = currentBuild("dev").id;
+  assert.deepEqual([kept.json.kb.build_id, kept.json.kb.changed], [now, false]);
+  assert.ok(
+    kept.json.warnings.includes(
+      `knowledge build ${current} is no longer the current one of "dev"; the run goes by the current build, ${now}, which holds the same rows (unchanged)`,
+    ),
+  );
 });
 
 test("run --kb keeps the build its check accepted for the whole run: a build published meanwhile changes neither the analyzer's knowledge nor kb.stale (FIX-040)", async () => {
@@ -1861,7 +1883,7 @@ test("a build lands in builds/<utc compact>-<hash6>/ and current.txt names it", 
   assert.match(pointer(), /^\d{8}T\d{6}Z-[0-9a-f]{6}$/);
   assert.deepEqual(builds(), [pointer()]);
   assert.deepEqual(currentBuild("dev"), { id: pointer(), dir: path.join(knowledgeDir("dev"), BUILDS_DIR, pointer()) });
-  assert.deepEqual(readdirSync(knowledgeDir("dev")).sort(), [BUILDS_DIR, CURRENT_FILE]);
+  assert.deepEqual(readdirSync(knowledgeDir("dev")).sort(), [BUILDS_DIR, LINEAGE_FILE, CURRENT_FILE]);
 });
 
 test("a reader during an in-progress build sees the previous build", () => {
@@ -1950,7 +1972,7 @@ test("the old flat layout moves into a build on first read", async () => {
   assert.equal(meta.info.build, "glide-test");
   assert.match(pointer(), /^\d{8}T\d{6}Z-[0-9a-f]{6}$/);
   assert.deepEqual(readdirSync(currentBuild("dev").dir).sort(), files.sort());
-  assert.deepEqual(readdirSync(root).sort(), [BUILDS_DIR, CURRENT_FILE], "the flat files are gone");
+  assert.deepEqual(readdirSync(root).sort(), [BUILDS_DIR, LINEAGE_FILE, CURRENT_FILE], "the flat files are gone");
   writeInstance({ AI4SNOW_HOME: process.env.AI4SNOW_HOME }, "dev");
   const { exit, stdout } = await runCli(["kb", "table", "incident", "-i", "dev"], { env: { AI4SNOW_HOME: process.env.AI4SNOW_HOME } });
   assert.equal(exit, 0);

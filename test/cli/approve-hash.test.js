@@ -615,7 +615,7 @@ test("FIX-NEW-dry-run-kb-not-current: the dry run says whether --kb is the curre
   const current = writeKnowledge("dev", "dev1.service-now.com", mini, 1, dataDir(env), { now: () => new Date(taken + 1000) }).buildId;
   const stale = await runCli([...writeArgv(setup, ["--kb", older]), "--dry-run"], { env, fetchImpl: fakeFetch({}).fetchImpl });
   assert.equal(stale.exit, 0, stale.stdout);
-  assert.deepEqual([stale.json.kb, stale.json.approveHash], [{ checked: older, current: false }, undefined]);
+  assert.deepEqual([stale.json.kb, stale.json.approveHash], [{ checked: older, current: false, build_id: current, changed: false }, undefined]);
   const fresh = await dryRun(env, writeArgv(setup, ["--kb", current]));
   assert.deepEqual(fresh.kb, { checked: current, current: true });
   for (const approve of [[], ["--approve", fresh.approveHash]]) {

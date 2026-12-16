@@ -317,6 +317,7 @@ export const STORES = {
   "index-db": { proof: true },
   builds: { proof: true },
   "deleted-builds": { none: "build ids, masking versions and times" },
+  lineage: { none: "build ids, times, hashes, the instance's identity, and names of datasets and tables in the form of an identifier" },
   live: { none: "the instance's identity" },
   capabilities: { none: "an ES level" },
   "data-class": { none: "the class and role a person confirmed, the instance's identity, times and counts" },

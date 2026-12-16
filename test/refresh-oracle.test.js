@@ -125,6 +125,15 @@ function instance(datasets = [...ALWAYS, "business_rules", "ui_policies"].map(sp
       assert.deepEqual(differences(path.join(at.last.dir, RAW_DIR), at.full), {});
       return at.last;
     },
+    /** Nothing changed since the last refresh: another one, in part or in full, publishes nothing (B-330). */
+    async unchanged(incremental = true) {
+      const { buildId } = at.last.meta;
+      const last = at.last;
+      at.last = incremental ? await at.refresh() : await at.discover();
+      assert.deepEqual([at.last.published, at.last.meta.buildId, at.last.dir], [false, buildId, last.dir]);
+      assert.equal(at.last.pages, undefined);
+      return at.last;
+    },
     /** The current build is the one a full discover writes, in everything sameKnowledge compares. */
     async sameAsFull() {
       sameKnowledge(at.last, await at.discover({ home: path.join(home, "full") }));
@@ -307,6 +316,8 @@ const MUTATIONS = {
 const NO_ROWS = ["a host re-point", "a clone", "an upgrade", "another page size", "another masking version"];
 const settings = (at) =>
   JSON.stringify([at.host, at.db.properties, at.datasets, JSON.parse(readFileSync(path.join(at.last.dir, "meta.json"), "utf8")).masking]);
+/** Everything a build is made from: what the last full read gave, the settings and the session's domain. */
+const stateOf = (at) => JSON.stringify([at.full, settings(at), at.db.sessionDomain]);
 /** The raw rows the last read gave, but for the domains: those differ for every session. */
 const rowsRead = (at) => JSON.stringify({ ...at.full, domains: undefined });
 
@@ -339,9 +350,15 @@ for (const seed of SEEDS) {
       done.push(name);
       const effect = NO_ROWS.includes(name) ? settings : rowsRead;
       const before = effect(at);
+      const [full, state] = [at.full, stateOf(at)];
       const reason = mutation(at, rand);
       const set = effect(at);
+      const changed = stateOf(at) !== state;
       await at.refresh(reason);
+      // B-330: a build is published when, and only when, something it is made from changed.
+      assert.equal(at.last.published, changed || JSON.stringify(at.full) !== JSON.stringify(full), `published after "${name}"`);
+      // Every other time a second refresh follows, and the next change is read from where that one stopped.
+      if (done.length % 2) await at.unchanged();
       if ((NO_ROWS.includes(name) ? set : effect(at)) !== before) made.add(name);
     };
     try {
@@ -723,10 +740,38 @@ test(
   },
 );
 
-test("an unchanged state publishes nothing", { todo: "B-330" }, async () => {
+test("an unchanged state publishes nothing, read in part or in full, and the watermarks and the last full read move on (B-330)", async () => {
   const at = await built();
-  const { buildId } = at.last.meta;
-  assert.equal((await at.refresh()).meta.buildId, buildId);
+  const before = at.last;
+  const builds = path.dirname(before.dir);
+  const FULL = Date.parse("2026-01-02T00:00:00.000Z");
+  const clock = { now: () => new Date(FULL) };
+  for (let n = 0; n < 2; n++) await at.unchanged();
+  assert.equal(at.last.meta.refresh.fullAt, before.meta.discoveredAt, "a refresh counts from the full read it builds on");
+  at.last = await at.discover({ hooks: clock });
+  assert.deepEqual([at.last.published, at.last.meta.buildId], [false, before.meta.buildId]);
+  assert.equal(at.last.meta.refresh.fullAt, "2026-01-02T00:00:00.000Z", "an unchanged full discover moves the date on");
+  assert.equal(at.last.meta.discoveredAt, before.meta.discoveredAt);
+  assert.deepEqual(readdirSync(builds), [before.meta.buildId], "no staged build is left");
+  // The next refresh is measured from that full read: not due at 29 days, due at 31.
+  at.last = await at.discover({ incremental: true, now: () => FULL + 29 * DAY });
+  assert.deepEqual([at.last.refresh.mode, at.last.published], ["incremental", false]);
+  at.last = await at.discover({ incremental: true, now: () => FULL + 31 * DAY });
+  assert.deepEqual([at.last.refresh.mode, at.last.published], ["full", false]);
+  assert.match(at.last.refresh.reason, /^the last full discover was 31 days ago/);
+});
+
+test("a row that was only touched publishes nothing, and the next refresh starts from its new time (B-330)", async () => {
+  const at = await built();
+  // The overlap reads the latest rows of every dataset again.
+  const { changed: latest } = (await at.unchanged()).refresh;
+  const row = at.db.rows("sys_choice")[2];
+  at.db.importRow("sys_choice", { ...row, sys_updated_on: formatTime(at.db.now) });
+  await at.unchanged();
+  assert.equal(at.last.refresh.changed, latest + 1, "the touched row beside the latest one");
+  assert.equal(at.last.meta.refresh.datasets.choices.updated, formatTime(at.db.now));
+  await at.sameAsFull();
+  assert.equal((await at.unchanged()).refresh.changed, latest, "the touched row is the latest one now");
 });
 
 test.todo("a story inserts a field and uses it: the table is marked until a read begun after the write covers it (B-320)");

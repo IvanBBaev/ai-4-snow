@@ -1,17 +1,20 @@
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
-import fs, { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CAPABILITIES_FILE, readCapabilities, recordCapabilities } from "../../build/knowledge/capabilities.js";
+import { LIVE_FILE, STALE_FILE } from "../../build/knowledge/identity.js";
+import { CONFIRMED_FILE, LINEAGE_FILE } from "../../build/knowledge/lineage.js";
 import { knowledgeDir, writeKnowledge } from "../../build/knowledge/store.js";
 import { runCli, testEnv, writeInstance, dataDir, FIXED_NOW } from "../support/cli.mjs";
-import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
-import { keysetPage, pageRequest, plausible } from "../support/knowledge.mjs";
+import { fakeFetch, scriptOutput, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
+import { bodyOf, keysetPage, pageRequest, plausible } from "../support/knowledge.mjs";
 import { DATASETS } from "../../build/knowledge/extract.js";
 import { setSqliteStatus, sqliteStatus } from "../../build/knowledge/index-db.js";
 import { tempDir } from "../support/tmp.mjs";
+import { createRuntime, scriptsPageAnswer } from "../../eval/fake-glide/index.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const KNOWLEDGE = plausible({
@@ -91,14 +94,14 @@ test("README and SKILL no longer promise an automatic build on first use", () =>
 });
 
 /** A fake instance that pages through KNOWLEDGE and answers `info`; `fail(file, start)` may answer a page with garbage. */
-function pagingInstance(fail = () => false, page = {}, info = KNOWLEDGE.info) {
+function pagingInstance(fail = () => false, page = {}, info = KNOWLEDGE.info, datasets = KNOWLEDGE.datasets) {
   return fakeFetch(
     scriptsBackground((call) => {
       const script = call.body.get("script");
       if (script.includes("glide.sys.default.tz")) return scriptResult(info)(call);
       const { table, after } = pageRequest(script);
       const { file } = DATASETS.find((d) => d.table === table);
-      const rows = KNOWLEDGE.datasets[file] ?? [];
+      const rows = datasets[file] ?? [];
       return scriptResult(fail(file, after) ? "not a page" : keysetPage(rows, script, page))(call);
     }),
   );
@@ -227,15 +230,17 @@ test("discover --resume, with or without --incremental, stops at a changed insta
 
 test("discover --incremental reports how the rows were read and what became of the cached pages", async () => {
   const { env } = setup();
-  const live = () => pagingInstance(undefined, { updated: "2026-11-01 10:00:00" }).fetchImpl;
+  const live = (datasets) => pagingInstance(undefined, { updated: "2026-11-01 10:00:00" }, undefined, datasets).fetchImpl;
   const first = await runCli(["discover", "-i", "dev", "--incremental"], { env, fetchImpl: live() });
   assert.equal(first.exit, 0, first.stdout);
   assert.deepEqual(first.json.refresh, { mode: "full", reason: "there is no knowledge to refresh yet" });
   assert.equal(first.json.pages, undefined);
   assert.equal((await runCli(["kb", "table", "incident", "-i", "dev"], { env })).exit, 0);
 
-  const next = await runCli(["discover", "-i", "dev", "--incremental"], { env, fetchImpl: live() });
+  const another = { ...KNOWLEDGE.datasets, rest_messages: [["", "Another message", "https://example.com/api", "", "global"]] };
+  const next = await runCli(["discover", "-i", "dev", "--incremental"], { env, fetchImpl: live(another) });
   assert.equal(next.exit, 0, next.stdout);
+  assert.deepEqual([next.json.published, next.json.unchanged], [true, undefined]);
   assert.equal(next.json.refresh.mode, "incremental");
   assert.equal(next.json.refresh.base, first.json.buildId);
   assert.ok(
@@ -243,7 +248,7 @@ test("discover --incremental reports how the rows were read and what became of t
     "code metadata is read in full (B-328)",
   );
   assert.deepEqual(next.json.pages, { copied: 2, rendered: 0, dropped: 0 });
-  assert.deepEqual(next.json.counts, first.json.counts);
+  assert.deepEqual(next.json.counts, { ...first.json.counts, rest_messages: 1 });
 
   const help = await runCli(["discover", "--help"], { env });
   assert.match(help.stdout, /--incremental\s+Read only the rows changed since the current build, and code metadata in full .*AI4SNOW_KB_FULL_EVERY_DAYS/);
@@ -314,4 +319,166 @@ test("AI4SNOW_KB_FULL_EVERY_DAYS and its old name set the full re-read interval;
   const failed = await runCli(["discover", "-i", "dev", "--incremental"], { env: { ...env, AI4SNOW_KB_MAX_AGE_DAYS: "7" }, fetchImpl: malformed });
   assert.equal(failed.exit, 2, failed.stdout);
   assert.equal(told(failed).length, 1);
+});
+
+test("a discover that finds nothing new publishes nothing: published false, unchanged, the build's own id and date; kb status has when it was confirmed (B-330)", async () => {
+  const { env, script } = setup();
+  const live = (info = KNOWLEDGE.info) => pagingInstance(undefined, { updated: "2026-11-01 10:00:00" }, info).fetchImpl;
+  const discover = async (...argv) => {
+    const { exit, json } = await runCli(["discover", "-i", "dev", ...argv], { env, fetchImpl: live() });
+    assert.equal(exit, 0, json.message);
+    return json;
+  };
+  const status = async () => (await runCli(["kb", "status", "-i", "dev"], { env })).json;
+  const built = await discover();
+  assert.deepEqual([built.published, built.unchanged], [true, undefined]);
+  // The full discover was 20 days ago, its pages are cached, and a run has found another platform build since.
+  const file = path.join(built.dir, "meta.json");
+  const meta = JSON.parse(readFileSync(file, "utf8"));
+  const before = new Date(FIXED_NOW - 20 * 86_400_000).toISOString();
+  writeFileSync(file, JSON.stringify({ ...meta, discoveredAt: before }));
+  writeFileSync(path.join(built.dir, "INDEX.md"), readFileSync(path.join(built.dir, "INDEX.md"), "utf8").replace(built.discoveredAt, before));
+  assert.equal((await runCli(["kb", "table", "incident", "-i", "dev"], { env })).exit, 0);
+  const pages = readdirSync(path.join(built.dir, "pages"), { recursive: true }).sort();
+  const root = knowledgeDir("dev", dataDir(env));
+  const first = await status();
+  assert.deepEqual([first.confirmedAt, first.discoveredAt], [undefined, before]);
+  const until = (at) => new Date(Date.parse(at) + 30 * 86_400_000).toISOString();
+  assert.equal(first.nextFullReadAt, until(before));
+  writeFileSync(path.join(root, STALE_FILE), "stale\n");
+
+  const refreshed = await discover("--incremental");
+  assert.deepEqual([refreshed.published, refreshed.unchanged, refreshed.refresh.mode], [false, true, "incremental"]);
+  assert.deepEqual([refreshed.buildId, refreshed.dir, refreshed.discoveredAt, refreshed.pages], [built.buildId, built.dir, before, undefined]);
+  assert.deepEqual(refreshed.counts, built.counts);
+  assert.deepEqual(readdirSync(path.join(built.dir, "pages"), { recursive: true }).sort(), pages, "the cached pages stay");
+  assert.equal(existsSync(path.join(root, STALE_FILE)), false, "the identity just read fits the build");
+  assert.equal(existsSync(path.join(root, LIVE_FILE)), true);
+  assert.equal(existsSync(path.join(root, "staging")), false, "nothing is left to resume");
+  const second = await status();
+  assert.equal(second.confirmedAt, JSON.parse(readFileSync(path.join(root, CONFIRMED_FILE), "utf8")).at);
+  assert.deepEqual([second.discoveredAt, second.nextFullReadAt], [before, until(before)], "a refresh is no full read");
+
+  const full = await discover();
+  assert.deepEqual([full.published, full.refresh.mode, full.buildId], [false, "full", built.buildId]);
+  const third = await status();
+  assert.deepEqual([third.discoveredAt, third.nextFullReadAt], [before, until(third.confirmedAt)], "a full read is");
+  assert.equal(readFileSync(path.join(root, LINEAGE_FILE), "utf8").split("\n").length, 2, "one build, one line");
+  // The id from before both still is the current one.
+  const run = await runCli(["run", script, "-i", "dev", "--kb", built.buildId], { env, fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl });
+  assert.deepEqual([run.exit, run.json.kb.current], [0, true]);
+});
+
+test("a file of the knowledge that cannot be read or written never fails a discover: a build that is not whole is replaced, anything beside it is a warning (B-330)", async (t) => {
+  if (process.platform === "win32" || process.getuid?.() === 0) return t.skip("chmod refuses nothing here");
+  // By file: whether the discover that meets it publishes. The root's own files are not the build.
+  const files = {
+    "build/fields.tsv": true,
+    "build/raw/fields.tsv": true,
+    "build/raw": true,
+    "build/INDEX.md": true,
+    "build/instance.json": true,
+    "build/meta.json": true,
+    "builds.jsonl": false,
+    "confirmed.json": false,
+    "live.json": false,
+    "STALE.md": false,
+  };
+  if (sqliteStatus().sqlite) files["build/index.db"] = true;
+  for (const [name, publishes] of Object.entries(files)) {
+    for (const flags of [[], ["--incremental"], ["--resume"]]) {
+      // The rows a refresh merges into are read before anything is compared: it fails there, as it did before B-330.
+      if (name === "build/raw/fields.tsv" && flags.includes("--incremental")) continue;
+      const { env } = setup();
+      const live = () => pagingInstance(undefined, { updated: "2026-11-01 10:00:00" }).fetchImpl;
+      const discover = (...argv) => runCli(["discover", "-i", "dev", ...argv], { env, fetchImpl: live() });
+      await discover();
+      const { json: before } = await discover();
+      assert.equal(before.unchanged, true);
+      const root = knowledgeDir("dev", dataDir(env));
+      writeFileSync(path.join(root, STALE_FILE), "stale\n");
+      const file = name.startsWith("build/") ? path.join(before.dir, name.slice("build/".length)) : path.join(root, name);
+      const mode = statSync(file).mode & 0o777;
+      chmodSync(file, 0);
+      const { exit, json } = await discover(...flags);
+      const label = `${name} ${flags}: ${json.message ?? JSON.stringify(json.warnings)}`;
+      if (existsSync(file)) chmodSync(file, mode);
+      assert.deepEqual([exit, json.published], [0, publishes], label);
+      assert.doesNotMatch(JSON.stringify(json.warnings ?? []), new RegExp(root), label);
+    }
+  }
+});
+
+test("a current.txt that is lost, torn or names a build without meta.json is written again by the next discover, which publishes (B-330)", async () => {
+  for (const [what, breakIt] of [
+    ["lost", ({ pointer }) => rmSync(pointer)],
+    ["torn", ({ pointer }) => writeFileSync(pointer, readFileSync(pointer, "utf8").slice(0, 12))],
+    ["of a build that is not there", ({ pointer }) => writeFileSync(pointer, "20260101T000000Z-abcdef\n")],
+    ["of a build without meta.json", ({ dir }) => rmSync(path.join(dir, "meta.json"))],
+  ]) {
+    const { env } = setup();
+    const discover = async (instance = pagingInstance()) => (await runCli(["discover", "-i", "dev"], { env, fetchImpl: instance.fetchImpl })).json;
+    // Readers fall back to a build that holds just what the next discover reads: the only one, or the one before.
+    let { dir, buildId } = await discover();
+    if (what === "of a build without meta.json")
+      ({ dir, buildId } = await discover(pagingInstance(undefined, {}, { ...KNOWLEDGE.info, timeZone: "Europe/Sofia" })));
+    const pointer = path.join(knowledgeDir("dev", dataDir(env)), "current.txt");
+    breakIt({ pointer, dir });
+    const next = await discover();
+    assert.equal(next.published, true, what);
+    assert.notEqual(next.buildId, buildId, what);
+    assert.equal(readFileSync(pointer, "utf8").trim(), next.buildId, what);
+    assert.equal((await discover()).unchanged, true, `${what}: the pointer is whole again`);
+  }
+});
+
+test("a discover that publishes nothing keeps the production flag --raw goes by: the false a wrapped run read, and a refusal until a wrapped run reads false (B-330)", async () => {
+  const { env } = setup();
+  const script = path.join(tempDir("ai4snow-disc-"), "print.js");
+  writeFileSync(script, "gs.print('x');");
+  // On an instance that says it is production, the wrapper refuses every script before its first line.
+  const production = createRuntime();
+  production.setProperty("glide.installation.production", "true");
+  let refuses = false;
+  const instance = fakeFetch(
+    scriptsBackground((call) => {
+      const posted = call.body.get("script");
+      // A raw script has no wrapper, so no markers come back.
+      if (!posted.includes('"nonce":"')) return { body: "Script completed in scope global: script<PRE>*** Script: x<BR/></PRE>" };
+      if (refuses) return scriptsPageAnswer(production)(call);
+      if (posted.includes("glide.sys.default.tz")) return scriptResult(KNOWLEDGE.info)(call);
+      if (/var T = "/.test(bodyOf(posted))) {
+        const { file } = DATASETS.find((d) => d.table === pageRequest(posted).table);
+        return scriptResult(keysetPage(KNOWLEDGE.datasets[file] ?? [], posted, { updated: "2026-11-01 10:00:00" }))(call);
+      }
+      const meta = { capture: {}, production: "false", instanceName: KNOWLEDGE.info.instanceName, build: KNOWLEDGE.info.build };
+      return scriptOutput((markers) => [`${markers.result}1`, `${markers.meta}${JSON.stringify(meta)}`])(call);
+    }),
+  );
+  let ticks = 0;
+  const now = () => FIXED_NOW + (ticks += 1000);
+  const cli = (...argv) => runCli([...argv, "-i", "dev"], { env, fetchImpl: instance.fetchImpl, validate: false, rawProduction: null, now });
+  const posts = () => instance.log().filter((key) => key === "POST sys.scripts.do").length;
+  const raw = async () => {
+    const before = posts();
+    const { exit, json } = await cli("run", script, "--raw", "--no-history");
+    return [exit, json.precondition?.kind, posts() - before];
+  };
+  const unchanged = async () => {
+    const { exit, json } = await cli("discover");
+    assert.deepEqual([exit, json.published, json.unchanged], [0, false, true], JSON.stringify(json));
+  };
+  assert.equal((await cli("discover")).json.published, true);
+  assert.equal((await cli("run", script, "--no-history")).exit, 0);
+  assert.deepEqual(await raw(), [0, undefined, 1]);
+  await unchanged();
+  assert.deepEqual(await raw(), [0, undefined, 1], "the false a wrapped run read stays");
+
+  refuses = true;
+  assert.equal((await cli("discover")).exit, 3);
+  refuses = false;
+  await unchanged();
+  assert.deepEqual(await raw(), [3, "production", 0], "a refusal stays until a wrapped run reads false");
+  assert.equal((await cli("run", script, "--no-history")).exit, 0);
+  assert.deepEqual(await raw(), [0, undefined, 1]);
 });

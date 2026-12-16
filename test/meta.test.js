@@ -33,6 +33,7 @@ const INFO = {
   dictUpdated: "2026-11-30 10:11:12",
   domainSeparated: true,
   sessionDomain: "c90d4b084a362312013398f051272c0d",
+  clock: "2026-12-01 08:00:00",
 };
 
 const extracted = plausible({
@@ -58,7 +59,7 @@ test("instance info v2 keeps identity, dictionary and domain separation fields a
 
 test("a provisional field the platform did not answer defaults; a wrong type is malformed", () => {
   const core = { instanceName: "dev1", build: "glide-test", war: "", timeZone: "UTC", dateFormat: "", timeFormat: "" };
-  assert.deepEqual(checkInfo(core), { ...core, instanceId: "", dictCount: -1, dictUpdated: "", domainSeparated: null, sessionDomain: "" });
+  assert.deepEqual(checkInfo(core), { ...core, instanceId: "", dictCount: -1, dictUpdated: "", domainSeparated: null, sessionDomain: "", clock: "" });
   assert.equal(checkInfo({ ...core, domainSeparated: null }).domainSeparated, null);
   for (const [key, value] of [
     ["instanceId", 7],
@@ -68,6 +69,7 @@ test("a provisional field the platform did not answer defaults; a wrong type is 
     ["dictUpdated", null],
     ["domainSeparated", "true"],
     ["sessionDomain", false],
+    ["clock", 1],
   ]) {
     assert.equal(checkInfo({ ...core, [key]: value }), `${key} of the wrong type`, `${key}=${JSON.stringify(value)}`);
   }

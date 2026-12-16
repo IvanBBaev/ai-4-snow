@@ -7,6 +7,8 @@
 //                            or an asking command deletes replaced builds, and beside it the
 //                            claims and marks of its last epochs (src/lock.ts)
 //     deleted-builds.json    the builds deleted because an older masking version masked them (FIX-032)
+//     builds.jsonl           one line per published build, also after the build is deleted, and
+//     confirmed.json         the last discover that found the current build unchanged (lineage.ts, B-330)
 //     builds/<build_id>/     one immutable build; the current one and the one before it are kept,
 //                            the one before, if an older masking version masked it, until the
 //                            first asking command an hour after the publish (FIX-032)
@@ -24,6 +26,7 @@
 //       merges the changed rows into (B-802; src/knowledge/incremental.ts)
 // A build is written into a staging folder, renamed into builds/, and only then published by
 // replacing current.txt, so readers always see a complete build (no symlinks; Windows-safe).
+// A discover that finds what the current build holds publishes nothing (refreshKnowledgeFrom, B-330).
 // The flat layout of older versions (files directly in <instance>/) moves into a build on
 // first read.
 // TSV with a header row; tabs, newlines and backslashes inside values are escaped. The files
@@ -51,9 +54,21 @@ import path from "node:path";
 import { dataHome } from "../config.js";
 import { acquireLock, LockBusyError, LockLostError, retryFs, type Lock, type LockInfo } from "../lock.js";
 import { MASK_VERSION, type MaskRule } from "../mask/index.js";
+import { asPublished, changesBetween, contentFiles, contentHash, sameFiles, type Changed, type ContentFiles } from "./content.js";
 import { DOMAIN_SCOPED, ExtractError, SESSION_ONLY, triggerTarget, type DomainScope, type Extracted, type InstanceInfo } from "./extract.js";
 import { buildIdentity, IDENTITY_FILE, parseIdentity, releaseOf, STALE_FILE, type InstanceIdentity } from "./identity.js";
-import { indexNotice, writeIndexDb } from "./index-db.js";
+import { IndexDb, indexNotice, sqliteStatus, writeIndexDb } from "./index-db.js";
+import {
+  appendLineage,
+  CONFIRMED_FILE,
+  LINEAGE_FILE,
+  lineageEntry,
+  readConfirmed,
+  sameInstance,
+  withConfirmed,
+  writeConfirmed,
+  type LineageEntry,
+} from "./lineage.js";
 import { INDEXED_DATASETS, RowRuns, storeRowIndex } from "./row-index.js";
 import { escapeTsv, FileWriter, tsvLine, unescapeTsv } from "./staging.js";
 
@@ -108,6 +123,13 @@ export interface KnowledgeMeta {
   counts: Record<string, number>;
   /** sha256 of each stored TSV file, by file name. Absent in v1 knowledge. */
   datasetHashes?: Record<string, string>;
+  /**
+   * What the build holds (content.ts): its datasets' rows, stored and raw, whatever their order, the spec hash of each
+   * dataset that was read and the masking version; absent in builds made before B-330, or whose files did not read back.
+   */
+  contentHash?: string;
+  /** The build that was current before this one and what differs from it, for builds.jsonl (B-330); nulls when there is none or it cannot be read. */
+  lineage?: { previous: string | null; changed: Changed | null };
   /**
    * The masking version (src/mask/masking.json) the rows were masked with before storage (B-250);
    * absent in builds made before it. `kb` masks an older build again when it shows a value.
@@ -221,34 +243,13 @@ export function currentBuild(instance: string, home?: string, { migrate = true }
 }
 
 /**
- * The complete build `id` of the instance that a run may start on, the strict default and
- * `run --kb`'s entry check: the current one, or one kept for readers in flight. A kept build that
- * an older masking version masked is withdrawn (FIX-040): it stays on disk until FIX-032's purge
- * deletes it, but no run starts on it, and deletedForMasking names its masking for `run --kb`'s
- * message.
- */
-export function findBuild(instance: string, id: string, home?: string): Snapshot | undefined {
-  const build = findAcceptedBuild(instance, id, home);
-  return build && withdrawnMasking(instance, id, build.dir, home) === undefined ? build : undefined;
-}
-
-/**
- * The complete build `id` of the instance, current or kept, without the withdrawal: only for a
- * build that `run --kb`'s check (findBuild) accepted at the start of this run, which the run keeps
- * to its end as a reader in flight (OD-62), also once a publish has made it a withdrawn build.
+ * The complete build `id` of the instance while it is on disk, current or kept for readers in flight, whatever masked it.
+ * No run reads a build found here unless it was the current one when the run started (checkKb in cli.ts, OD-62).
  */
 export function findAcceptedBuild(instance: string, id: string, home?: string): Snapshot | undefined {
   if (!BUILD_ID.test(id)) return undefined;
   const dir = path.join(knowledgeDir(instance, home), BUILDS_DIR, id);
   return complete(dir) ? { id, dir } : undefined;
-}
-
-/** The other instances whose knowledge holds build `id` (a build id names one instance's build). */
-export function buildOwners(id: string, home: string = dataHome()): string[] {
-  if (!BUILD_ID.test(id)) return [];
-  return safeReaddir(path.join(home, "knowledge"))
-    .filter((name) => complete(path.join(home, "knowledge", name, BUILDS_DIR, id)))
-    .sort();
 }
 
 /**
@@ -707,6 +708,7 @@ function fromV1(meta: KnowledgeMeta, build: Snapshot): KnowledgeMeta {
       dictUpdated: "",
       domainSeparated: null,
       sessionDomain: "",
+      clock: "",
       ...info,
     } as InstanceInfo,
   };
@@ -969,6 +971,8 @@ export interface KnowledgeSource {
   /** Files of raw rows (escaped TSV, no header) to keep in the build's raw/ folder, by dataset. */
   raw?: Record<string, string>;
   refresh?: RefreshMeta;
+  /** The spec hash of each dataset that was read, by dataset (B-330); one that was skipped is not there. */
+  specs?: Readonly<Record<string, string>>;
   /** The discover's domain scope (B-340); `session` when absent. */
   domainScope?: DomainScope;
   /** `domainScope: "all"`: the opt-in's reason. */
@@ -1376,6 +1380,11 @@ ${meta.warnings.length ? `\nWarnings:\n${meta.warnings.map((w) => `- ${w}`).join
 export interface WriteHooks {
   /** Called when the new build is complete in builds/ and not yet published (tests inject crashes here). */
   beforePublish?: (buildId: string) => void;
+  /**
+   * Throws when the caller no longer holds the instance's lock (B-022): called before an unchanged read is recorded, and
+   * before each line of builds.jsonl, where a throw leaves the line to the next discover.
+   */
+  fence?: () => void;
   /** Told why the build has no index.db (B-602), e.g. node:sqlite is not available. */
   notice?: (message: string) => void;
   /** Clock for discoveredAt; a fixed one makes the build reproducible (the synthetic snapshot does). */
@@ -1407,6 +1416,183 @@ export function writeKnowledgeFrom(
   home?: string,
   hooks: WriteHooks = {},
 ): KnowledgeMeta {
+  return writeBuild(instance, host, source, durationMs, home, hooks, false).meta;
+}
+
+export interface WrittenKnowledge {
+  /** The current build: the new one, or the one that stayed. */
+  build: Snapshot;
+  meta: KnowledgeMeta;
+  /** False when the current build already held everything that was read, and stayed. */
+  published: boolean;
+}
+
+/**
+ * writeKnowledgeFrom() for a discover (B-330): when the current build already holds what was read (alreadyCurrent), the
+ * staged build is dropped, current.txt stays, and confirmed.json records when the instance was read, the last full read
+ * and the watermarks; `meta` has them too, with this discover's duration.
+ */
+export function refreshKnowledgeFrom(
+  instance: string,
+  host: string,
+  source: KnowledgeSource,
+  durationMs: number,
+  home?: string,
+  hooks: WriteHooks = {},
+): WrittenKnowledge {
+  return writeBuild(instance, host, source, durationMs, home, hooks, true);
+}
+
+/** The parts of `info` that every discover reads anew and that make no build by themselves. */
+const VOLATILE_INFO = ["dictCount", "dictUpdated", "clock"];
+
+/** What a build says beside its rows and that a reader relies on: the instance, its settings and the domains. The warnings of the read are in INDEX.md. */
+function factsOf(meta: KnowledgeMeta): string {
+  const info = Object.entries(meta.info)
+    .filter(([name]) => !VOLATILE_INFO.includes(name))
+    .sort(([a], [b]) => (a < b ? -1 : 1));
+  const { format, host, masking, platformBuild, release, identity, domainSeparated, domainScope, domainNames } = meta;
+  const { key, instanceName, instanceId } = identity ?? {};
+  return JSON.stringify([
+    format,
+    masking,
+    host.toLowerCase(),
+    platformBuild,
+    release,
+    key,
+    instanceName,
+    instanceId,
+    domainSeparated,
+    domainScope,
+    domainNames,
+    info,
+  ]);
+}
+
+/**
+ * Whether the current build is what publishing the staged one would give, but for its id and date: current.txt names it,
+ * the same content hash, the same facts (factsOf), the same INDEX.md, which has the warnings, and whole on disk: its files
+ * still hold the rows it was published with, its instance.json reads, and it has an index.db if one can be built here.
+ * Otherwise the staged build is published, also when something of the current one cannot be read. A build that readers only
+ * fall back to (currentBuild: current.txt is lost, torn, or names a build without meta.json) is replaced too: it may be one
+ * that a crash left unpublished, and only a publish writes current.txt, whose age the purge of replaced builds goes by.
+ */
+function alreadyCurrent(
+  instance: string,
+  home: string | undefined,
+  { build, meta }: { build: Snapshot; meta: KnowledgeMeta },
+  staged: { meta: KnowledgeMeta; files: ContentFiles },
+): boolean {
+  if (readPointer(knowledgeDir(instance, home)) !== build.id) return false;
+  if (!meta.contentHash || meta.contentHash !== staged.meta.contentHash) return false;
+  try {
+    if (factsOf(meta) !== factsOf(staged.meta) || readIdentity(instance, home, build)?.key !== staged.meta.identity.key) return false;
+    const index = indexMarkdown({ ...staged.meta, buildId: meta.buildId, discoveredAt: meta.discoveredAt });
+    if (readFileSync(path.join(build.dir, "INDEX.md"), "utf8") !== index) return false;
+    if (sqliteStatus().sqlite) {
+      const db = IndexDb.open(build.dir);
+      if (!db) return false;
+      db.close();
+    }
+    return sameFiles(contentFiles(build.dir, RAW_DIR), staged.files);
+  } catch {
+    return false;
+  }
+}
+
+/** The content hashes of the staged build; none when its files cannot be read back, which then publishes without a contentHash. */
+function stagedFiles(dir: string): ContentFiles | undefined {
+  try {
+    return contentFiles(dir, RAW_DIR);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * What differs between the current build and the staged one; null without a current build, and for one that was masked by
+ * another version, is of another instance, or whose files do not read or are not the ones it was published with
+ * (`datasetHashes`): a row that damage took from it could hide a change.
+ */
+function changedFrom(
+  instance: string,
+  home: string | undefined,
+  previous: Snapshot | undefined,
+  staged: { dir: string; meta: KnowledgeMeta; files: ContentFiles | undefined },
+): Changed | null {
+  const before = previous && previous.id !== "legacy" ? readMeta(instance, home, previous) : undefined;
+  if (!previous || !before || !staged.files || before.masking !== MASK_VERSION) return null;
+  try {
+    if (!sameInstance(lineageEntry(before), lineageEntry(staged.meta)) || !asPublished(previous.dir, before.datasetHashes)) return null;
+    return changesBetween({ dir: previous.dir, files: contentFiles(previous.dir, RAW_DIR) }, { dir: staged.dir, files: staged.files });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The lines builds.jsonl must have once `build` is current: its own, and those of the builds before it that are still on
+ * disk, oldest first. appendLineage writes the missing ones, so a line that a crash or a full disk cost is made up for.
+ */
+function lineageOf(instance: string, home: string | undefined, build: Snapshot, meta: KnowledgeMeta): LineageEntry[] {
+  const entries = [lineageEntry(meta, build.id)];
+  for (let id = entries[0]?.previous; id && !entries.some((entry) => entry.id === id); id = entries[0]?.previous) {
+    const before = findAcceptedBuild(instance, id, home);
+    const known = before && readMeta(instance, home, before);
+    if (!known) break;
+    entries.unshift(lineageEntry(known, id));
+  }
+  return entries;
+}
+
+/** Best effort, after the build is current: a failure, or a lock lost meanwhile, is a notice and never undoes the publish. */
+function recordLineage(instance: string, home: string | undefined, build: Snapshot, meta: KnowledgeMeta, hooks: WriteHooks): void {
+  try {
+    appendLineage(knowledgeDir(instance, home), lineageOf(instance, home, build, meta), hooks.fence);
+  } catch (error) {
+    const why = error instanceof LockLostError ? "the instance lock was lost" : errorCode(error);
+    hooks.notice?.(`the line of build ${build.id} in ${LINEAGE_FILE} was not written (${why}): the next discover writes it`);
+  }
+}
+
+const errorCode = (error: unknown): string => {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? code : "write failed";
+};
+
+/** Records a read that the current build already holds: confirmed.json, and the build's line if it has none. */
+function confirm(
+  instance: string,
+  home: string | undefined,
+  current: { build: Snapshot; meta: KnowledgeMeta },
+  read: KnowledgeMeta,
+  hooks: WriteHooks,
+): KnowledgeMeta {
+  const { build, meta } = current;
+  const root = knowledgeDir(instance, home);
+  let confirmed = readConfirmed(root, build.id);
+  if (read.refresh) {
+    try {
+      confirmed = writeConfirmed(root, build.id, read.discoveredAt, read.refresh);
+    } catch (error) {
+      hooks.notice?.(
+        `nothing changed, but ${CONFIRMED_FILE} was not written (${errorCode(error)}): nextFullReadAt still counts from the full read recorded before, and the next refresh reads again what this one did`,
+      );
+    }
+  }
+  recordLineage(instance, home, build, meta, hooks);
+  return { ...withConfirmed(meta, confirmed), durationMs: read.durationMs };
+}
+
+function writeBuild(
+  instance: string,
+  host: string,
+  source: KnowledgeSource,
+  durationMs: number,
+  home: string | undefined,
+  hooks: WriteHooks,
+  keepUnchanged: boolean,
+): WrittenKnowledge {
   const root = knowledgeDir(instance, home);
   const builds = path.join(root, BUILDS_DIR);
   const created = [root, builds].filter((dir) => !existsSync(dir));
@@ -1428,9 +1614,7 @@ export function writeKnowledgeFrom(
     const { info } = source;
     const violations = invariantViolations(info, counts, tableNames);
     if (violations.length) throw new ExtractError(`the extracted knowledge is implausible: ${violations.join("; ")}`);
-    // Optional and derived from the TSVs: without it, readers use the TSV files.
-    const indexed = writeIndexDb(staging);
-    if (!indexed.ok) hooks.notice?.(indexNotice(indexed.reason));
+    const files = stagedFiles(staging);
     const discoveredAt = (hooks.now?.() ?? new Date()).toISOString();
     previous = currentBuild(instance, home);
     const identity = buildIdentity({ profile: instance, host, info, counts, now: discoveredAt, previous: readIdentity(instance, home, previous) });
@@ -1452,9 +1636,29 @@ export function writeKnowledgeFrom(
       info,
       counts,
       datasetHashes: Object.fromEntries(names.map((name) => [name, hashes[name] ?? ""])),
+      ...(files ? { contentHash: contentHash(files, source.specs ?? {}, MASK_VERSION) } : {}),
       masking: MASK_VERSION,
       ...(source.refresh ? { refresh: source.refresh } : {}),
       warnings: source.warnings,
+    };
+    const before = keepUnchanged && previous ? readMeta(instance, home, previous) : undefined;
+    if (previous && before && files && alreadyCurrent(instance, home, { build: previous, meta: before }, { meta, files })) {
+      hooks.fence?.();
+      const { reason } = sqliteStatus();
+      if (reason !== undefined) hooks.notice?.(indexNotice(reason));
+      try {
+        rmSync(staging, RM);
+      } catch {
+        /* an open handle (Windows): purgeOtherMasking or prune removes it later */
+      }
+      return { build: previous, meta: confirm(instance, home, { build: previous, meta: before }, meta, hooks), published: false };
+    }
+    // Optional and derived from the TSVs: without it, readers use the TSV files.
+    const indexed = writeIndexDb(staging);
+    if (!indexed.ok) hooks.notice?.(indexNotice(indexed.reason));
+    meta.lineage = {
+      previous: previous && previous.id !== "legacy" ? previous.id : null,
+      changed: changedFrom(instance, home, previous, { dir: staging, meta, files }),
     };
     // The id hashes the build's content (meta includes each file's sha256); meta.json then records it.
     const content = JSON.stringify(meta);
@@ -1488,6 +1692,9 @@ export function writeKnowledgeFrom(
     }
     throw error;
   }
+  const build = { id, dir: path.join(builds, id) };
+  // Before prune, so that a build never goes without its line if the line could be written.
+  recordLineage(instance, home, build, meta, hooks);
   // The build before stays for readers in flight, also one of an older masking version (B-250): the first asking
   // command deletes that one once it has been replaced for an hour (purgeReplacedBuilds, FIX-032), else this rotation.
   prune(root, previous && previous.id !== "legacy" ? [id, previous.id] : [id]);
@@ -1497,5 +1704,5 @@ export function writeKnowledgeFrom(
   } catch {
     /* an open handle (Windows); the next run rewrites or removes it */
   }
-  return meta;
+  return { build, meta, published: true };
 }

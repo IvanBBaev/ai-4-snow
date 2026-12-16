@@ -13,6 +13,7 @@ import { isBrokenPipe, type ErrorEnvelope } from "./errors.js";
 import type { HistoryRecord } from "./history.js";
 import type { DomainRef } from "./knowledge/domains.js";
 import type { InstanceIdentity, Staleness } from "./knowledge/identity.js";
+import type { ChangedSince } from "./knowledge/lineage.js";
 import type { NetworkCause } from "./net-errors.js";
 import type { InstanceTime } from "./prelude/clock.js";
 import type { DataClass, EnvironmentRole } from "./policy.js";
@@ -38,6 +39,11 @@ export interface KbCheck {
  */
 export interface RunKb extends Partial<KbCheck> {
   build_id?: string;
+  /**
+   * With `current: false` (B-330): what changed between the checked build and `build_id`, the current one, which the run was
+   * judged against; false when both hold the same rows, "unknown" when the list of builds does not tell.
+   */
+  changed?: ChangedSince;
   stale?: Staleness;
 }
 
@@ -366,6 +372,10 @@ export interface DiscoverOutput extends VerboseFields, FailureDetail {
   refresh?: { mode: "full" | "incremental"; base?: string; changed?: number; readInFull?: { dataset: string; reason: string }[]; reason?: string };
   /** Success: what became of the previous build's cached pages (KNW-13). */
   pages?: { copied: number; rendered: number; dropped: number };
+  /** Success (B-330): whether a new build was published; false only with `unchanged`. */
+  published?: boolean;
+  /** The current build already held everything that was read, and stayed: `buildId`, `dir` and `discoveredAt` are its own. */
+  unchanged?: true;
   dir?: string;
   discoveredAt?: string;
   build?: string;
@@ -589,6 +599,8 @@ export interface KbStatusOutput {
   role: EnvironmentRole;
   dir?: string;
   discoveredAt?: string;
+  /** The last discover that found the build unchanged, and so published nothing (B-330); absent when there was none. */
+  confirmedAt?: string;
   /** Days since `discoveredAt`: information only, never a reason to call the knowledge stale (OD-16). */
   ageDays?: number;
   /** The full re-read interval in force (AI4SNOW_KB_FULL_EVERY_DAYS, default 30). */

@@ -30,10 +30,21 @@ import { profileCheck } from "../build/doctor.js";
 import { HISTORY_KEY_FILE, historyFile, readHistory } from "../build/history.js";
 import { CAPABILITIES_FILE } from "../build/knowledge/capabilities.js";
 import { LIVE_FILE, STALE_FILE } from "../build/knowledge/identity.js";
+import { CONFIRMED_FILE, LINEAGE_FILE } from "../build/knowledge/lineage.js";
 import { INDEX_DB_FILE, sqliteStatus } from "../build/knowledge/index-db.js";
 import { MANIFEST_FILE, PAGES_DIR } from "../build/knowledge/pages/core.js";
 import { CHECKPOINT_FILE, STAGING_DIR } from "../build/knowledge/staging.js";
-import { BUILDS_DIR, CURRENT_FILE, currentBuild, DELETED_FILE, findBuild, knowledgeDir, lockFile, RAW_DIR, readMeta } from "../build/knowledge/store.js";
+import {
+  BUILDS_DIR,
+  CURRENT_FILE,
+  currentBuild,
+  DELETED_FILE,
+  findAcceptedBuild,
+  knowledgeDir,
+  lockFile,
+  RAW_DIR,
+  readMeta,
+} from "../build/knowledge/store.js";
 import { ALLOW_TOKENS } from "../build/mandate.js";
 import {
   CELLS,
@@ -499,7 +510,7 @@ const BIG_RESULT = "var a = []; for (var i = 0; i < 2500; i++) { a.push('row ' +
 const WRITES = "var gr = new GlideRecord('incident');\ngr.query();\nwhile (gr.next()) { gr.deleteRecord(); }\n";
 
 /**
- * A fixture flow that writes every store the CLI has today, for `dev` (two discovers, a cached
+ * A fixture flow that writes every store the CLI has today, for `dev` (two discovers of a changing instance, a cached
  * page, a spilled run that deletes the build before, masked by an older version, and records it,
  * a third discover, a blocked script, a run that makes the knowledge stale, the capability probe)
  * and `other` (a run, a blocked script, an interrupted discover, a failed sign-in).
@@ -513,7 +524,10 @@ async function fixtureFlow() {
   writeFileSync(scripts.big, BIG_RESULT);
   writeFileSync(scripts.one, "return 1;");
   writeFileSync(scripts.writes, WRITES);
-  const fake = fakeFetch(scriptsBackground(scriptsPageAnswer(createRuntime())));
+  const runtime = createRuntime();
+  const fake = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime)));
+  // A discover that finds nothing new publishes nothing (B-330).
+  const change = (name) => runtime.db.edit(runtime.db.rows("sys_script")[0], { name });
   // The real clock: discover stamps its build with it, and a live marker older than the build is ignored.
   const cli = async (argv, fetchImpl = fake.fetchImpl, exit = 0) => {
     const result = await runCli(argv, { env, fetchImpl, cwd: () => cwd, now: () => Date.now() });
@@ -522,6 +536,7 @@ async function fixtureFlow() {
   };
   await cli(["use", "dev"]);
   await cli(["discover", "-i", "dev"]);
+  change("Set opened_at again");
   await cli(["discover", "-i", "dev"]);
   // FIX-032: the build before, masked as before B-250 recorded a version, an hour after the publish.
   const knowledge = knowledgeDir("dev", dataDir(env));
@@ -536,8 +551,10 @@ async function fixtureFlow() {
   assert.equal(spilled.json.truncated, true);
   assert.equal(existsSync(path.join(knowledge, BUILDS_DIR, replaced)), false, "the run deleted the replaced build");
   assert.ok(existsSync(path.join(knowledge, DELETED_FILE)), "and recorded it");
-  // A build before again, for the sweeps below.
+  // A build before again, for the sweeps below; then a discover that finds it unchanged (confirmed.json).
+  change("Set opened_at once more");
   await cli(["discover", "-i", "dev"]);
+  assert.equal((await cli(["discover", "-i", "dev"])).json.unchanged, true);
   await cli(["run", scripts.writes, "-i", "dev"], fake.fetchImpl, 3);
   // Another build tag than the knowledge's: the run writes STALE.md.
   const seed = loadSeed();
@@ -607,6 +624,10 @@ test("the registry's names are the owning modules' names", async () => {
     [`${knowledge}/${LIVE_FILE}`, "live"],
     [`${knowledge}/${CAPABILITIES_FILE}`, "capabilities"],
     [`${knowledge}/${DELETED_FILE}`, "deleted-builds"],
+    [`${knowledge}/${LINEAGE_FILE}`, "lineage"],
+    [`${knowledge}/.${LINEAGE_FILE}.0123456789abcdef.tmp`, "lineage"],
+    [`${knowledge}/${CONFIRMED_FILE}`, "builds"],
+    [`${knowledge}/.${CONFIRMED_FILE}.0123456789abcdef.tmp`, "builds"],
     [`${rel(build.dir)}/meta.json`, "builds"],
     [`${rel(build.dir)}/${RAW_DIR}/tables.tsv`, "raw"],
     [`${rel(build.dir)}/${INDEX_DB_FILE}`, "index-db"],
@@ -690,7 +711,7 @@ test("forget sweeps every store of one instance, touches no other instance, and 
   assert.deepEqual(receipt.swept, dry.swept);
   assert.deepEqual([receipt.complete, receipt.skipped], [true, []]);
   const removed = Object.fromEntries(receipt.swept.map(({ store, files, entries }) => [store, entries ?? files]));
-  for (const store of ["journal", "spill", "pages", "raw", "builds", "deleted-builds", "live", "capabilities", "attempts"])
+  for (const store of ["journal", "spill", "pages", "raw", "builds", "deleted-builds", "lineage", "live", "capabilities", "attempts"])
     assert.ok(removed[store] > 0, store);
   assert.deepEqual(
     receipt.kept.map(({ store }) => store),
@@ -772,6 +793,7 @@ const RAISED = {
   "index-db": "swept",
   builds: "swept",
   "deleted-builds": "kept",
+  lineage: "swept",
   live: "swept",
   capabilities: "swept",
   attempts: "kept",
@@ -1224,7 +1246,7 @@ test("an interrupted sweep never leaves a half-deleted build that reads as whole
   assert.equal(removed[0], CURRENT_FILE);
   assert.deepEqual([...removed].sort(), [...markers].sort());
   assert.equal(currentBuild("dev", copy.dataDir), undefined);
-  for (const id of ids) assert.equal(findBuild("dev", id, copy.dataDir), undefined, id);
+  for (const id of ids) assert.equal(findAcceptedBuild("dev", id, copy.dataDir), undefined, id);
   assert.equal(readMeta("dev", copy.dataDir), undefined);
   assert.ok(existsSync(path.join(root, BUILDS_DIR, ids[0], "tables.tsv")), "only the markers went");
   assert.equal(sweepInstance("dev", { ...copy, reason: "raise" }).complete, true, "a second run finishes");
@@ -1239,7 +1261,7 @@ test("an interrupted sweep never leaves a half-deleted build that reads as whole
     if (++calls === 3) throw new Error("interrupted");
   };
   assert.throws(() => sweepInstance("dev", { ...second, reason: "raise", beforeRemove: stopAtThird }), /interrupted/);
-  const readable = readdirSync(builds).filter((id) => findBuild("dev", id, second.dataDir));
+  const readable = readdirSync(builds).filter((id) => findAcceptedBuild("dev", id, second.dataDir));
   assert.equal(readable.length, 1);
   assert.equal(currentBuild("dev", second.dataDir).id, readable[0]);
   assert.deepEqual(listTree(path.join(builds, readable[0])), before[readable[0]]);

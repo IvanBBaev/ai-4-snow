@@ -15,6 +15,9 @@
 // it, and the code metadata is read in full (incremental.ts); anything else that a timestamp
 // cannot show makes it a full discover. Every new build starts its page cache from the previous
 // build's pages (carryPages, KNW-13).
+// A discover, full or not, that read what the current build holds publishes nothing (B-330): the
+// build stays, confirmed.json keeps the time, the last full read and the watermarks, and the
+// identity read is recorded as after a run, so a STALE.md that it contradicts goes.
 
 import path from "node:path";
 import type { InstanceProfile } from "../config.js";
@@ -58,11 +61,13 @@ import {
   mergeIncremental,
   planIncremental,
   rawFiles,
+  readSpecs,
   refreshMeta,
   shortReads,
   type FullRead,
   type IncrementalPlan,
 } from "./incremental.js";
+import { dropOlderNames, readConfirmed, withConfirmed } from "./lineage.js";
 import { carryPages } from "./pages/cache.js";
 import { pageContext } from "./pages/core.js";
 import { discardStaging, hasCheckpoint, maskingReason, purgeStaleStaging, Staging, stagedByAnother, stagedMasking, type ResumePoint } from "./staging.js";
@@ -73,10 +78,11 @@ import {
   purgeOtherMasking,
   readIdentity,
   readMeta,
-  writeKnowledgeFrom,
+  refreshKnowledgeFrom,
   type KnowledgeMeta,
   type Snapshot,
   type WriteHooks,
+  type WrittenKnowledge,
 } from "./store.js";
 
 /** How the rows of a new build were read. */
@@ -105,6 +111,8 @@ export type DiscoverResult =
       dir: string;
       meta: KnowledgeMeta;
       identity?: InstanceIdentity;
+      /** False when the current build already held what was read (B-330): `dir` and `meta` are that build's. */
+      published: boolean;
       /** Set when the run continued an interrupted discover: where it picked up. */
       resumedAt?: ResumePoint;
       refresh: RefreshResult;
@@ -297,8 +305,15 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
   if (purged.length) progress(`deleted ${purged.length} build(s) masked by an older version`);
   // Resolved once: the lock keeps another discover from publishing meanwhile.
   const previous = currentBuild(profile.name, home);
-  const previousMeta = previous ? readMeta(profile.name, home, previous) : undefined;
+  const stored = previous ? readMeta(profile.name, home, previous) : undefined;
+  // With what the last unchanged discover recorded: the plan counts from its full read and its watermarks (B-330).
+  const previousMeta = previous && stored ? withConfirmed(stored, readConfirmed(root, previous.id)) : undefined;
   const notes: string[] = stale && resume ? [`cannot resume: ${stale}, and they were deleted; starting from the first page`] : [];
+  try {
+    dropOlderNames(root, MASK_VERSION, () => lock.renew());
+  } catch (error) {
+    notes.push(`the names that an older masking left in the list of builds were not removed: ${errorText(error)}`);
+  }
   const resuming = Boolean(resume) && !stale;
   const open = options.session ?? (<T>(work: (executor: ScriptExecutor) => Promise<T>) => withExecutor(profile, session, work));
   const outcome = await open(async (executor) => {
@@ -410,7 +425,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
     });
   }
   const { info, staging, read, plan, refresh, resumedAt, warnings } = outcome.value;
-  let meta: KnowledgeMeta;
+  let written: WrittenKnowledge;
   try {
     const source = {
       info,
@@ -418,13 +433,15 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       rows: (file: string) => staging.rows(file),
       raw: rawFiles(staging, read),
       refresh: refreshMeta(staging, read, plan),
+      specs: readSpecs(staging, read),
       domainScope: reading.scope,
       domainNames: reading.names,
       ...(reading.scope === "all" && options.domainsReason ? { domainScopeReason: options.domainsReason } : {}),
     };
-    meta = writeKnowledgeFrom(profile.name, host, source, Date.now() - started, home, {
+    written = refreshKnowledgeFrom(profile.name, host, source, Date.now() - started, home, {
       ...hooks,
-      // The publish is the write the lock fences last: a discover that lost the lock publishes nothing.
+      fence: () => lock.renew(),
+      // A discover that lost the lock publishes nothing.
       beforePublish: (id) => {
         lock.renew();
         hooks?.beforePublish?.(id);
@@ -441,14 +458,17 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
     staging.remove();
     return withNotes({ ok: false, failure: "extract", message: error.message });
   }
-  const build = currentBuild(profile.name, home);
+  const { build, meta, published } = written;
+  // The identity just read stands over an older record that contradicted the build that stays; the production flag stays.
+  if (!published) recordLiveIdentity(profile.name, home, host, info, (now ?? Date.now)(), { build, meta }, notes, { keepProduction: true });
   const identity = readIdentity(profile.name, home, build);
   const carried =
-    build && previous && previousMeta ? carryForward(profile.name, home, { build: previous, meta: previousMeta }, { build, meta }, notes) : undefined;
+    published && previous && previousMeta ? carryForward(profile.name, home, { build: previous, meta: previousMeta }, { build, meta }, notes) : undefined;
   return withNotes({
     ok: true,
-    dir: build?.dir ?? knowledgeDir(profile.name, home),
+    dir: build.dir,
     meta,
+    published,
     ...(identity ? { identity } : {}),
     ...(resumedAt ? { resumedAt } : {}),
     refresh,
@@ -475,12 +495,14 @@ function carryForward(
 }
 
 /**
- * After a clone stop (FIX-021), what a run records (B-312, markLive in cli.ts): the identity the
+ * After a clone stop (FIX-021), or a discover that published nothing (B-330), what a run records (B-312, markLive in cli.ts): the identity the
  * instance reported goes to live.json, and the current build is judged by it, so STALE.md and
  * `kb` flag a build of the other instance at once. Nothing without a current build, nor for a
  * build of another host: assessStaleness ignores such a record, and writing it would delete the
  * STALE.md of a clone recorded for the build's own host. Best effort, as after a run: a failure
- * is a note, never another outcome.
+ * is a note, never another outcome. With `keepProduction` (a discover that published nothing), the
+ * production flag `--raw` goes by stays as live.json holds it, as a discover that publishes leaves it:
+ * discover's own reading of it is kept only as a refusal (FIX-162).
  */
 function recordLiveIdentity(
   instance: string,
@@ -490,6 +512,7 @@ function recordLiveIdentity(
   at: number,
   current: { build: Snapshot; meta: KnowledgeMeta } | undefined,
   notes: string[],
+  { keepProduction = false }: { keepProduction?: boolean } = {},
 ): void {
   if (!current || !sameInstanceKey(host, current.meta.host)) return;
   try {
@@ -498,7 +521,7 @@ function recordLiveIdentity(
     const stale = assessStaleness({ meta: current.meta, identity, live, now: at });
     const key = identity?.key ?? instance;
     const text = stale ? staleMarkdown(instance, key, host, current.meta.buildId || current.build.id, stale) : undefined;
-    recordLive(knowledgeDir(instance, home), live, text, current.meta.host);
+    recordLive(knowledgeDir(instance, home), live, text, current.meta.host, keepProduction);
   } catch (error) {
     notes.push(`knowledge marker not written: ${errorText(error)}`);
   }

@@ -26,6 +26,7 @@ import {
   recordLive,
   staleMarkdown,
 } from "../build/knowledge/identity.js";
+import { LINEAGE_FILE } from "../build/knowledge/lineage.js";
 import { BUILDS_DIR, CURRENT_FILE, currentBuild, knowledgeDir, readIdentity, readMeta, writeKnowledge } from "../build/knowledge/store.js";
 
 beforeEach(() => {
@@ -118,7 +119,11 @@ test("writeKnowledge writes instance.json into the build: key, host, profile, cr
   });
   assert.equal("instanceId" in identity.fingerprint, false, "unverified properties stay absent");
   assert.deepEqual(readIdentity("dev"), identity);
-  assert.deepEqual(readdirSync(knowledgeDir("dev")).sort(), [BUILDS_DIR, CURRENT_FILE], "the folder stays named by profile; nothing at its root");
+  assert.deepEqual(
+    readdirSync(knowledgeDir("dev")).sort(),
+    [BUILDS_DIR, LINEAGE_FILE, CURRENT_FILE],
+    "the folder stays named by profile; no build file at its root",
+  );
 });
 
 test("a rebuild keeps created, moves updated and the fingerprint, and keeps the profiles seen", () => {

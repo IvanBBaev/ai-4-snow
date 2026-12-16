@@ -73,7 +73,7 @@ Every `kb` output starts with a tag line:
 `[ai4snow] instance=<key> host=<host> build=<build> release=<release> stale=<no|reason>`.
 - It must name the instance of your `-i`. `source=default` means you forgot `-i`: stop and ask
   the user which one. After switching instance, look up again; never reuse another's field lists.
-- Pass `build=` to `run --kb`. A build of another instance exits 64 and nothing is sent.
+- Pass `build=` to `run --kb`. Look `kb.changed`'s tables up again, also any that extends one of them.
 - `stale=build` or `schema` (`kb.stale: {reason, detail}` in `run` and `kb status`; age alone never):
   names may be outdated: tell the user a rebuild may help, also when it predates the current masking.
 - `stale=identity`: the instance is no longer the one the knowledge describes (a clone or

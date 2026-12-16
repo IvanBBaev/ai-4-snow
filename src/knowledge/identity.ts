@@ -551,6 +551,23 @@ function leaveMark(root: string, host: string, production: "true" | "unknown", a
 }
 
 /**
+ * `live`, a record that read no production flag (a discover's, B-330), with the flag of its host's stored record, at the
+ * time that record read it: a `true` always, a `false` only while neither instance_name nor instance_id differs, so a
+ * `false` read on another instance never lets `--raw` run on this one.
+ */
+function withStoredProduction(live: LiveRecord, stored: LiveRecord | undefined): LiveRecord {
+  const prior = stored ? liveFor(stored, live.host) : undefined;
+  if (live.production || !prior?.production) return live;
+  if (prior.production === "false" && (differs(live.instanceName, prior.instanceName) || differs(live.instanceId, prior.instanceId))) return live;
+  return {
+    ...live,
+    production: prior.production,
+    productionAt: prior.productionAt ?? prior.at,
+    productionAnsweredAt: new Date(answeredAt(prior)).toISOString(),
+  };
+}
+
+/**
  * Runs `change` while holding live.json's lock, which sits beside it and is its own (the discover lock lasts a whole
  * discover). A writer that cannot take the lock in time writes nothing and says so.
  */
@@ -579,17 +596,20 @@ function underLiveLock(root: string, lock: LockOptions | undefined, onBusy: () =
 
 /**
  * Writes live.json with `live` on top; nothing when the run reported no record. It reads, merges and replaces the file
- * under live.json's lock, and the production flag keeps the newest read (FIX-195).
+ * under live.json's lock, and the production flag keeps the newest read (FIX-195). A record without the flag is a run
+ * that could not tell, and drops the stored one; with `keepProduction` it is a record that read none, and keeps it.
  */
-export function saveLive(root: string, live: LiveRecord | undefined, lock?: LockOptions): void {
+export function saveLive(root: string, live: LiveRecord | undefined, lock?: LockOptions, keepProduction = false): void {
   if (!live) return;
+  // A record that read no flag (keepProduction) has no production read to leave as a mark (FIX-211): it writes nothing.
   const busy = (): boolean => {
-    if (live.production === "false") return false;
+    if (keepProduction || live.production === "false") return false;
     leaveMark(root, live.host, live.production ?? "unknown", Date.parse(live.at), live.productionAt, answeredAt(live));
     return true;
   };
   underLiveLock(root, lock, busy, (marks) => {
-    const merged = withNewestProduction(live, readStoredLive(root, marks));
+    const stored = readStoredLive(root, marks);
+    const merged = withNewestProduction(keepProduction ? withStoredProduction(live, stored) : live, stored);
     writeAtomic(path.join(root, LIVE_FILE), `${JSON.stringify(readLive(root, merged, marks), null, 2)}\n`);
   });
 }
@@ -634,10 +654,10 @@ export function recordProduction(root: string, host: string, at: number, lock?: 
  * another host's build (a publish that could not remove it) goes at the first run that finds the
  * current build current. A STALE.md this run could not read is never removed. The last writer wins
  * without a lock: a profile points at one host at a time, so the runs that share its knowledge root
- * write the same instance's record. Never touches a build.
+ * write the same instance's record. Never touches a build. `keepProduction` is saveLive's.
  */
-export function recordLive(root: string, live: LiveRecord | undefined, staleText: string | undefined, buildHost?: string): void {
-  saveLive(root, live);
+export function recordLive(root: string, live: LiveRecord | undefined, staleText: string | undefined, buildHost?: string, keepProduction = false): void {
+  saveLive(root, live, undefined, keepProduction);
   const file = path.join(root, STALE_FILE);
   let previous: string | undefined;
   try {

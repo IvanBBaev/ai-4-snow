@@ -216,7 +216,13 @@ const STEPS = {
   // The states that write the other stores, as test/policy.test.js reaches them.
   stores: async ({ env, go, dev, seed, instanceOf }) => {
     // The probes above left a failed sign-in behind, which the next command waits for.
-    await go(on("dev", "discover", "--incremental", "--retry-auth"), { fetchImpl: dev });
+    // Every choice is gone, so that the list of builds and the run below name the changed tables; then nothing changed (B-330).
+    const first = currentBuild("dev", dataDir(env)).id;
+    const changed = instanceOf({ ...seed, tables: { ...seed.tables, sys_choice: { ...seed.tables.sys_choice, rows: [] } } });
+    assert.equal((await go(on("dev", "discover", "--incremental", "--retry-auth"), { fetchImpl: changed })).json.published, true);
+    assert.equal((await go(on("dev", "discover", "--incremental"), { fetchImpl: changed })).json.unchanged, true);
+    const { json: older } = await go(on("dev", "run", "one.js", "--kb", first), { fetchImpl: dev });
+    assert.ok(older.kb.changed.tables.length > 0 || older.kb.changed.moreTables, JSON.stringify(older.kb));
     // A build of an older masking, replaced more than an hour ago: the next run deletes and records it (FIX-032).
     const knowledge = knowledgeDir("dev", dataDir(env));
     const replaced = readdirSync(path.join(knowledge, BUILDS_DIR)).find((id) => id !== currentBuild("dev", dataDir(env)).id);

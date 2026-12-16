@@ -166,7 +166,7 @@ test("the moved code lives in its flag file, no longer in src/cli.ts, and no hoo
     "src/flags/out.ts": ["DEFAULT_MAX_STDOUT", "MIN_MAX_STDOUT", "function maxStdout(", "function writeSpill(", "--out not written: ", "spilled to "],
     "src/flags/timeout.ts": ["MIN_TIMEOUT_SEC", "MAX_TIMEOUT_SEC", "--timeout must be between"],
     "src/flags/add.ts": ["addInstance(", "--protected and --unprotected exclude each other"],
-    "src/flags/build.ts": ["findBuild(", "readMeta(", "currentBuild(", "readCurrent(name, ctx.home, options)"],
+    "src/flags/build.ts": ["readMeta(", "readCurrent(name, ctx.home, options)"],
   };
   for (const [file, texts] of Object.entries(moved)) {
     for (const text of texts) {

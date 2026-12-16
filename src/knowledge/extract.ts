@@ -704,6 +704,8 @@ export const INSTANCE_SCRIPT = [
   "  ds = String(plugins.isActive('com.glide.domain.msp_extensions')) === 'true' || String(plugins.isActive('com.glide.domain')) === 'true';",
   "} catch (e) { ds = null; }",
   "if (ds) { try { domain = String(gs.getSession().getCurrentDomainID() || ''); } catch (e) { domain = ''; } }",
+  "var clock = '';",
+  "try { clock = String(new GlideDateTime().getValue() || ''); } catch (e) { clock = ''; }",
   "return {",
   "  production: production,",
   "  instanceName: p('instance_name'),",
@@ -716,7 +718,8 @@ export const INSTANCE_SCRIPT = [
   "  dictCount: dictCount,",
   "  dictUpdated: dictUpdated,",
   "  domainSeparated: ds,",
-  "  sessionDomain: domain",
+  "  sessionDomain: domain,",
+  "  clock: clock",
   "};",
 ].join("\n");
 
@@ -737,6 +740,8 @@ export interface InstanceInfo {
   domainSeparated: boolean | null;
   /** The discovering session's domain sys_id when domain separated, else "". */
   sessionDomain: string;
+  /** The instance's clock when the discover began, `YYYY-MM-DD HH:MM:SS` UTC; "" when it could not be read (B-330). */
+  clock: string;
 }
 
 export interface Extracted {
@@ -779,6 +784,7 @@ const INFO_EXTRA: { [K in Exclude<keyof InstanceInfo, (typeof INFO_KEYS)[number]
   dictUpdated: [(v) => typeof v === "string", ""],
   domainSeparated: [(v) => typeof v === "boolean" || v === null, null],
   sessionDomain: [(v) => typeof v === "string", ""],
+  clock: [(v) => typeof v === "string", ""],
 };
 
 /** The instance info, or why its shape is wrong. */

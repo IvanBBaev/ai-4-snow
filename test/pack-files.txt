@@ -117,6 +117,7 @@ build/invocation.js
 build/keys.js
 build/kinds/index.js
 build/knowledge/capabilities.js
+build/knowledge/content.js
 build/knowledge/discover.js
 build/knowledge/domains.js
 build/knowledge/extract.js
@@ -125,6 +126,7 @@ build/knowledge/grep.js
 build/knowledge/identity.js
 build/knowledge/incremental.js
 build/knowledge/index-db.js
+build/knowledge/lineage.js
 build/knowledge/pages/cache.js
 build/knowledge/pages/core.js
 build/knowledge/pages/diagram-views.js
@@ -148,6 +150,7 @@ build/knowledge/pages/scope.js
 build/knowledge/pages/si.js
 build/knowledge/pages/table.js
 build/knowledge/paths.js
+build/knowledge/replaced.js
 build/knowledge/row-index.js
 build/knowledge/schema.js
 build/knowledge/sources.js

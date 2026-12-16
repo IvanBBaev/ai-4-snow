@@ -138,7 +138,7 @@ test("a read-only run with a KB warning is sent and reports the warning", async 
   assert.deepEqual(json.analysis.knowledge, { build, stale: false });
 });
 
-test("run --kb judges the script against the named build of the instance, not the current one", async () => {
+test("run --kb judges the script against the current build, also when the named one was replaced (B-330)", async () => {
   const { env, build } = setup();
   const withField = {
     ...MINI,
@@ -155,8 +155,8 @@ test("run --kb judges the script against the named build of the instance, not th
     now,
   });
   assert.equal(exit, 0);
-  assert.equal(json.analysis.knowledge.build, build);
-  assert.equal(kbFinding(json).rule, "KB-UNKNOWN-FIELD");
+  assert.deepEqual([json.analysis.knowledge.build, kbFinding(json)], [current, undefined]);
+  assert.deepEqual(json.kb.changed, { datasets: ["fields"], tables: ["incident"] });
 });
 
 test("each instance's own knowledge decides: the field of acme-dev is unknown on acme-prod", async () => {

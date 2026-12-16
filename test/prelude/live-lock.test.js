@@ -83,6 +83,46 @@ test("another instance's record is not touched by the merge", () => {
   assert.equal(stored?.others?.[0]?.production, "false");
 });
 
+test("B-330: a record that read no flag keeps the stored one with its read time: a true always, a false only of the same instance", () => {
+  const discovered = liveRecord(HOST, at(20), "build-1", { instanceName: "dev1", instanceId: "id-1" });
+  for (const [production, identity, readAt, kept] of [
+    ["false", { instanceName: "dev1", instanceId: "id-1" }, at(1), "false"],
+    ["false", { instanceName: " DEV1" }, at(1), "false"],
+    ["false", undefined, undefined, "false"],
+    ["false", { instanceName: "dev1-clone", instanceId: "id-1" }, at(1), undefined],
+    ["false", { instanceName: "dev1", instanceId: "id-2" }, at(1), undefined],
+    ["true", { instanceName: "dev1-clone", instanceId: "id-2" }, at(1), "true"],
+  ]) {
+    const root = tempDir("live-lock");
+    saveLive(root, liveRecord(HOST, at(9), "build-1", identity, production, readAt));
+    saveLive(root, discovered, undefined, true);
+    const { instanceName, at: written, production: flag, productionAt } = readLive(root);
+    const when = kept && new Date(readAt ?? at(9)).toISOString();
+    assert.deepEqual([instanceName, written, flag, productionAt], ["dev1", discovered.at, kept, when || undefined], JSON.stringify(identity));
+  }
+  const root = tempDir("live-lock");
+  saveLive(root, run("false", 1, 9));
+  saveLive(root, discovered);
+  assert.equal(readLive(root)?.production, undefined, "without keepProduction it is a run that could not tell");
+});
+
+test("B-330: a carried flag keeps the time its read was answered, and a discover's record leaves no mark on a busy lock (FIX-211)", () => {
+  const discovered = liveRecord(HOST, at(20), "build-1", { instanceName: "dev1", instanceId: "id-1" });
+  // A true whose request left at 1 and whose answer came at 9, carried by an unchanged discover: a false whose request left
+  // at 5, before that answer, gives way to it.
+  const root = tempDir("live-lock");
+  saveLive(root, run("true", 1, 9));
+  saveLive(root, discovered, undefined, true);
+  saveLive(root, run("false", 5, 30));
+  assert.equal(readLive(root)?.production, "true");
+  // A record that read no flag has no read to leave as a mark: on a busy lock it writes nothing at all.
+  const busy = tempDir("live-lock");
+  saveLive(busy, run("false", 1, 9));
+  locked(busy, (lock) => assert.throws(() => saveLive(busy, discovered, lock, true), /nothing was written/));
+  assert.deepEqual(marks(busy), []);
+  assert.equal(readLive(busy)?.production, "false");
+});
+
 test("a writer that cannot take the lock writes nothing, and leaves what is on disk", () => {
   const root = tempDir("live-lock");
   recordProduction(root, HOST, at(5));

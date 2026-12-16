@@ -53,17 +53,7 @@ import {
   type ApproveInput,
 } from "./flags/approve.js";
 import { notBuiltFlag } from "./flags/not-built.js";
-import {
-  currentMeta,
-  kbBuild,
-  kbBuildMeta,
-  kbCurrentBuild,
-  liveKnowledge,
-  NOT_CHECKED,
-  rebuildAdvice,
-  resolveOnce,
-  type ResolvedBuild,
-} from "./flags/build.js";
+import { currentMeta, kbCurrent, liveKnowledge, NOT_CHECKED, rebuildAdvice, resolveOnce, type ResolvedBuild } from "./flags/build.js";
 import { reportedFloors, unheldFloors } from "./class-record.js";
 import { maxStdout, outProfile, outTarget, ranProfile, writeRunFile, type OutProfile } from "./flags/out.js";
 import { discoverHooks, sendProbe, sendRun, TIMEOUT_HELP, timeoutSeconds, UNRESOLVED_HELP } from "./flags/timeout.js";
@@ -117,6 +107,7 @@ import {
   type KnowledgeReport,
   type Output,
   type ProbeOutput,
+  type RunKb,
   type RunOutput,
   type RunSummaryOutput,
   type WaivedTarget,
@@ -143,9 +134,10 @@ import {
   type LiveRecord,
   type Staleness,
 } from "./knowledge/identity.js";
+import { lineageEntry, readConfirmed, withConfirmed, type ChangedSince } from "./knowledge/lineage.js";
+import { replacedBuild, replacedWarning } from "./knowledge/replaced.js";
 import {
   BUILD_ID,
-  buildOwners,
   deletedForMasking,
   domainNamesKept,
   domainScopeOf,
@@ -155,6 +147,7 @@ import {
   readCurrent,
   readIdentity,
   readTsv,
+  type CurrentKnowledge,
   type KnowledgeMeta,
   type Snapshot,
 } from "./knowledge/store.js";
@@ -815,6 +808,8 @@ interface KnowledgeBuild extends FailureDetail {
   resumedAt?: { dataset: string; page: number };
   refresh?: RefreshResult;
   pages?: PagesResult;
+  published?: boolean;
+  unchanged?: true;
   dir?: string;
   discoveredAt?: string;
   build?: string;
@@ -881,6 +876,8 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile, attributio
   });
   return {
     ok: true,
+    published: result.published,
+    ...(result.published ? {} : { unchanged: true as const }),
     dir: result.dir,
     discoveredAt: meta.discoveredAt,
     build: meta.info.build,
@@ -1000,50 +997,90 @@ function runDomain(ctx: Context, name: string, known: ResolvedBuild["known"], re
   return domainRef(domainNamesOf(ctx, name, known.build), id);
 }
 
+/** What `run --kb` settled: the check, and the current build, which the run reads whether `--kb` names it or not. */
+interface KbChecked {
+  check: KbCheck;
+  build: Snapshot;
+  meta: KnowledgeMeta | undefined;
+  /** Only with `current: false` (B-330). */
+  changed?: ChangedSince;
+}
+
 /**
- * `run --kb <build_id>` (KNW-18): the knowledge build the script was written from must be a
- * build of the selected instance. Checked locally, before anything is sent.
+ * `run --kb <build_id>` (KNW-18, B-330): the knowledge build the script was written from must be a
+ * build of the instance that the current knowledge describes, and the run goes against the current
+ * build, also when the one named is no longer current. Checked locally, before anything is sent.
  */
-function checkKb(ctx: Context, profile: InstanceProfile, id: string): { check: KbCheck; build: Snapshot; meta: KnowledgeMeta | undefined } {
+function checkKb(ctx: Context, profile: InstanceProfile, id: string): KbChecked {
   const name = profile.name;
   const hint = `pass the buildId that "ai-4-snow kb status -i ${name}" prints`;
   if (!BUILD_ID.test(id)) throw new UsageError(`--kb takes a knowledge build id such as 20260102T030405Z-3f9a1c, not "${id}"`, hint);
-  const build = kbBuild(ctx, name, id);
-  const masking = build ? undefined : deletedForMasking(name, id, ctx.home);
-  if (masking !== undefined) {
-    const current = kbCurrentBuild(ctx, name);
+  const host = new URL(profile.baseUrl).host.toLowerCase();
+  const current = kbCurrent(ctx, name);
+  const changed = current?.build.id === id ? undefined : changedSinceKb(ctx, name, host, id, current);
+  if (!current) throw unknownKb(id, name, hint);
+  const { build, meta } = current;
+  // The host is in instance.json and in meta.json: either is enough to refuse, so a lost instance.json opens nothing. A build
+  // with neither is never the current one of a replaced id: changedSinceKb refused it, as nothing shows whose it is.
+  for (const of of [readIdentity(name, ctx.home, build), meta && lineageEntry(meta, build.id)]) {
+    if (of?.key && of.key !== instanceKey(host)) throw otherHost(id, of.host, name, host);
+  }
+  const stale = meta ? staleness(ctx, name, build, meta) : false;
+  if (stale && stale.reason === "identity") {
+    // What differs is instance text, and no refusal lists its message in `untrusted` (FIX-098).
     throw new KnowledgeError(
-      `knowledge build ${id} of instance "${name}" was deleted because an older version of the masking masked it (masking ${masking}, now ${MASK_VERSION}). Nothing was sent: ` +
-        (current ? `look the schema up in the current build and pass --kb ${current.id}` : `rebuild the knowledge: ai-4-snow discover -i ${name}`),
-      current ? `the current build is ${current.id}` : hint,
+      `knowledge build ${build.id} no longer matches instance "${name}" (ai-4-snow kb status -i ${name} shows what differs). Nothing was sent`,
+      staleAdvice("identity", name),
     );
   }
-  if (!build) {
-    const owners = buildOwners(id, ctx.home).filter((owner) => owner !== name);
-    const of = owners.length ? `; it is a build of ${owners.map((owner) => `"${owner}"`).join(", ")}` : "";
+  return { check: { checked: id, current: changed === undefined }, build, meta, ...(changed === undefined ? {} : { changed }) };
+}
+
+const unknownKb = (id: string, name: string, hint: string): KnowledgeError =>
+  new KnowledgeError(`no knowledge build ${id} is known for instance "${name}". Nothing was sent: look the schema up in its current knowledge`, hint);
+
+const otherHost = (id: string, host: string, name: string, now: string): KnowledgeError =>
+  new KnowledgeError(
+    `knowledge build ${id} describes ${host}, but instance "${name}" now points at ${now}. Nothing was sent`,
+    `ask the user whether to rebuild the knowledge: ai-4-snow discover -i ${name}`,
+  );
+
+/**
+ * B-330: what changed since build `id`, which is not the current one. Exit 64 for an id that no
+ * knowledge here held, for a build of another instance or one that nothing shows to be of this
+ * one, and for a build that an older version of the masking masked (FIX-040).
+ */
+function changedSinceKb(ctx: Context, name: string, host: string, id: string, current: CurrentKnowledge | undefined): ChangedSince {
+  const hint = `pass the buildId that "ai-4-snow kb status -i ${name}" prints`;
+  const masked = (masking: number): KnowledgeError =>
+    new KnowledgeError(
+      `knowledge build ${id} of instance "${name}" was deleted because an older version of the masking masked it (masking ${masking}, now ${MASK_VERSION}). Nothing was sent: ` +
+        (current ? `look the schema up in the current build and pass --kb ${current.build.id}` : `rebuild the knowledge: ai-4-snow discover -i ${name}`),
+      current ? `the current build is ${current.build.id}` : hint,
+    );
+  const masking = deletedForMasking(name, id, ctx.home);
+  if (masking !== undefined) throw masked(masking);
+  const known = replacedBuild(name, id, current, ctx.home);
+  if (!known) throw unknownKb(id, name, hint);
+  if (known.same) {
+    if (known.masking !== undefined && known.masking < MASK_VERSION) throw masked(known.masking);
+    return known.changed;
+  }
+  if (known.owner !== name) {
     throw new KnowledgeError(
-      `knowledge build ${id} is not a build of instance "${name}"${of}. Nothing was sent: look the schema up in the knowledge of the instance the script runs on`,
+      `knowledge build ${id} is not a build of instance "${name}"; it is a build of "${known.owner}". Nothing was sent: look the schema up in the knowledge of the instance the script runs on`,
       hint,
     );
   }
-  const host = new URL(profile.baseUrl).host;
-  const identity = readIdentity(name, ctx.home, build);
-  if (identity && identity.key !== instanceKey(host)) {
-    throw new KnowledgeError(
-      `knowledge build ${id} describes ${identity.host}, but instance "${name}" now points at ${host.toLowerCase()}. Nothing was sent`,
-      `ask the user whether to rebuild the knowledge: ai-4-snow discover -i ${name}`,
-    );
-  }
-  const meta = kbBuildMeta(ctx, name, build);
-  const stale = meta ? staleness(ctx, name, build, meta) : false;
-  const current = kbCurrentBuild(ctx, name)?.id;
-  if (stale && stale.reason === "identity") {
-    // What differs is instance text, and no refusal lists its message in `untrusted` (FIX-098). kb status judges the current build only.
-    const more = current === undefined || current === id ? `ai-4-snow kb status -i ${name} shows what differs` : `the current build is ${current}`;
-    throw new KnowledgeError(`knowledge build ${id} no longer matches instance "${name}" (${more}). Nothing was sent`, staleAdvice("identity", name));
-  }
-  return { check: { checked: id, current: current === id }, build, meta };
+  if (known.host !== undefined && instanceKey(known.host) !== instanceKey(host)) throw otherHost(id, known.host, name, host);
+  throw new KnowledgeError(
+    `knowledge build ${id} is not shown to be of the instance that the current knowledge of "${name}" describes: its instance_name or instance_id differs, or one of the two builds does not record it or cannot be read. Nothing was sent: look the schema up in the current knowledge`,
+    hint,
+  );
 }
+
+/** The `kb` field of a run with `--kb`: the check and, for a build that is not current, the build the run went against and what changed. */
+const kbField = ({ check, build, changed }: KbChecked): RunKb => (changed === undefined ? check : { ...check, build_id: build.id, changed });
 
 /**
  * B-315: the knowledge build the analyzer's KB rules check a script against: the `--kb` build
@@ -1135,7 +1172,7 @@ function staleness(
 function markLive(
   ctx: Context,
   profile: InstanceProfile,
-  kb: ReturnType<typeof checkKb> | undefined,
+  kb: KbChecked | undefined,
   known: ResolvedBuild["known"],
   result: { build?: string; live?: LiveIdentity; production?: "true" | "false" },
   output: RunOutput,
@@ -1147,7 +1184,7 @@ function markLive(
   const observed = liveRecord(host, ctx.deps.now(), result.build, result.live, result.production, sentAt);
   const live = readLive(root, observed);
   const stale = known?.meta && staleness(ctx, name, known.build, known.meta, live);
-  if (kb) output.kb = { ...kb.check, ...(stale === undefined ? {} : { stale }) };
+  if (kb) output.kb = { ...kbField(kb), ...(stale === undefined ? {} : { stale }) };
   else if (known && stale !== undefined) output.kb = { build_id: known.build.id, stale };
   if (known && stale && stale.reason === "identity") {
     // What differs is instance text: it stays in kb.stale.detail, which `untrusted` lists (FIX-098).
@@ -1205,16 +1242,14 @@ function checkStoreIdentity(
 /** Run warnings from the stored knowledge and the run's meta marker; no extra request. */
 function knowledgeWarnings(
   profile: InstanceProfile,
-  kb: ReturnType<typeof checkKb> | undefined,
+  kb: KbChecked | undefined,
   meta: KnowledgeMeta | undefined,
   result: { ran: string; build?: string },
 ): string[] {
   const warnings: string[] = [];
-  if (kb && !kb.check.current)
-    warnings.push(`knowledge build ${kb.check.checked} is no longer the current one of "${profile.name}"; re-read the knowledge before relying on it`);
   if (kb && meta && result.build && meta.platformBuild && result.build !== meta.platformBuild) {
     // Names no build tag: a warning is not listed in `untrusted`, `build` is (FIX-098).
-    warnings.push(`the instance runs another platform build (see build) than knowledge build ${kb.check.checked} was taken on; verify critical fields live`);
+    warnings.push(`the instance runs another platform build (see build) than knowledge build ${kb.build.id} was taken on; verify critical fields live`);
   }
   if (meta?.domainSeparated === true && result.ran !== "no") {
     warnings.push(`instance "${profile.name}" is domain separated: results and counts depend on the session's domain; say so when reporting them`);
@@ -1343,9 +1378,12 @@ const RUN_UNTRUSTED = [
   ...["build", "live", "capture", "excerpt", "scope"],
 ] as const;
 
-/** A run document with its instance text marked; `kb` too when its `stale.detail` quotes what the instance reported. */
+/** Whether `kb` holds instance text: its `stale.detail` quotes what the instance reported, or its `changed` names tables. */
+const kbQuotes = (kb: RunKb | undefined): boolean => Boolean(kb?.stale) || typeof kb?.changed === "object";
+
+/** A run document with its instance text marked. */
 function markRun(output: RunOutput): RunOutput {
-  return markUntrusted(output, output.kb?.stale ? [...RUN_UNTRUSTED, "kb"] : RUN_UNTRUSTED);
+  return markUntrusted(output, kbQuotes(output.kb) ? [...RUN_UNTRUSTED, "kb"] : RUN_UNTRUSTED);
 }
 
 /** B-028: a write run's handles, as the run document and the `finished` line carry them; `historyId` is already there. */
@@ -2922,6 +2960,7 @@ const COMMANDS: readonly Command[] = [
         // Knowledge of an older version (meta v1, no instance.json) stays usable, with rebuild hints.
         const identity = readIdentity(name, ctx.home, build);
         const renamed = kbMaxAgeWarning(ctx.deps.env);
+        const confirmed = readConfirmed(knowledgeDir(name, ctx.home), build.id);
         const hints = [
           ...(stale ? [staleAdvice(stale.reason, name)] : []),
           ...(meta.format < 2 ? [metaHint(name)] : []),
@@ -2938,7 +2977,8 @@ const COMMANDS: readonly Command[] = [
           dir: build.dir,
           discoveredAt: meta.discoveredAt,
           ...ageField(meta.discoveredAt, ctx.deps.now()),
-          ...fullReadFields(ctx, meta),
+          ...(confirmed ? { confirmedAt: confirmed.at } : {}),
+          ...fullReadFields(ctx, withConfirmed(meta, confirmed)),
           build: meta.info.build,
           ...metaFields(meta),
           ...sessionDomainField(ctx, name, build, meta),
@@ -3269,6 +3309,8 @@ const COMMANDS: readonly Command[] = [
       const resolved = resolveOnce(ctx, profile.name, kb);
       const { known } = resolved;
       const notices = [...resolved.warnings];
+      // B-330: in every document of the run, the dry run's and the approval's refusal too.
+      if (kb?.changed !== undefined) notices.push(replacedWarning(profile.name, kb.check.checked, kb.build.id, kb.changed));
       const host = new URL(profile.baseUrl).host;
       const target = judgeTarget(ctx, profile.name, host, resolved);
       const usable = analyzerKnowledge(ctx, profile.name, host, known, notices);
@@ -3349,7 +3391,8 @@ const COMMANDS: readonly Command[] = [
           inputHash,
           wrapped: posted,
         });
-        printRun(ctx, { ...dry, ...approveFields(approval) }, stdoutLimit);
+        const shown: RunOutput = { ...dry, ...approveFields(approval), ...(kb ? { kb: kbField(kb) } : {}) };
+        printRun(ctx, kbQuotes(shown.kb) ? markUntrusted(shown, ["kb"]) : shown, stdoutLimit);
         if (!refusal) return EXIT.ok;
         write(ctx.io.stderr, `ai-4-snow: ${refusal.failure}: ${refusal.message}\n`);
         return refusal.exit;
@@ -3547,7 +3590,7 @@ const COMMANDS: readonly Command[] = [
         ...(domain ? { domain } : {}),
         returned,
         ...(knowledge ? { knowledge } : {}),
-        ...(kb ? { kb: kb.check } : {}),
+        ...(kb ? { kb: kbField(kb) } : {}),
         ...(verdict.findings.length || verdict.schemaAssertions ? { analysis: analysisOutput(verdict, target, input) } : {}),
         ...shownTarget,
         host: new URL(profile.baseUrl).host,

@@ -302,12 +302,16 @@ test("B-017: the posted form is bound: the schema check the knowledge or --kb ad
   const taken = Date.parse("2026-01-01T00:00:00.000Z");
   // The older build lacks incident.u_missing, the current one has it.
   const older = writeKnowledge("dev", "dev1.service-now.com", MINI, 1, dataDir(env), { now: () => new Date(taken) }).buildId;
+  const checked = await dryHash(env, ["run", script, "-i", "dev", "--kb", older]);
+  assert.equal((await startedHash(env, ["run", script, "-i", "dev", "--kb", older], "dev")).inputHash, checked.inputHash);
   const field = ["incident", "u_missing", "Missing", "string", "", "40", "0", "0", "1", "0", "global"];
   writeKnowledge("dev", "dev1.service-now.com", { ...MINI, datasets: { ...MINI.datasets, fields: [...MINI.datasets.fields, field] } }, 1, dataDir(env), {
     now: () => new Date(taken + 1000),
   });
   const current = await dryHash(env, ["run", script, "-i", "dev"]);
-  const checked = await dryHash(env, ["run", script, "-i", "dev", "--kb", older]);
+  // B-330: the older build is replaced now, and --kb of it is judged against the current one.
+  const replaced = await dryHash(env, ["run", script, "-i", "dev", "--kb", older]);
+  assert.deepEqual([replaced.wrapped, replaced.inputHash], [current.wrapped, current.inputHash]);
   const none = await dryHash(env, ["run", script, "-i", "bare"]);
   assert.doesNotMatch(current.wrapped, /"schema":/);
   assert.match(checked.wrapped, /"schema":\{"incident":\["u_missing"\]\}/);
@@ -315,7 +319,6 @@ test("B-017: the posted form is bound: the schema check the knowledge or --kb ad
   assert.notEqual(checked.inputHash, current.inputHash, "the wrapper with the check and the one without hash differently");
   assert.deepEqual([none.wrapped, none.inputHash], [current.wrapped, current.inputHash], "no knowledge and knowledge that flags nothing post the same text");
   assert.notEqual(none.inputHash, checked.inputHash);
-  assert.equal((await startedHash(env, ["run", script, "-i", "dev", "--kb", older], "dev")).inputHash, checked.inputHash);
 });
 
 test("B-017, B-020: the dry run's wrapped is the text the run posts but for its nonce, its run id and its tag: a read-only wrapper, --raw and a --file with hidden characters too", async () => {

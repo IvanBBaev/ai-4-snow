@@ -17,6 +17,20 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   is refused with zero requests: exit 3, kind `production` or `production-unknown`. `probe
   --capabilities` on a production instance is refused after the wrapper's check, before any line of
   the compile test, with the same kind (FIX-139).
+- A `discover`, full or `--incremental`, that read what the current build already holds publishes
+  nothing: the build, its `buildId` and its `discoveredAt` stay, and the output says
+  `published: false, unchanged: true`. Any other says `published: true`. When the build was last
+  confirmed is `confirmedAt` in `kb status`, and `nextFullReadAt` counts from the last full read, also
+  an unchanged one. `meta.json` has `contentHash`, and `builds.jsonl` in the instance's knowledge
+  folder lists every published build with the datasets and tables that changed, also after the build
+  is deleted (B-330).
+- `run --kb <build_id>` takes every listed build of the same instance, also one that was replaced and
+  deleted: the run goes by the current build, `kb` has `current: false`, `build_id` and `changed`, and
+  a warning names the changed tables or says `unchanged`. It used to check the script against the
+  older build while that was kept, and to exit 64 after. An unknown id and a build of another instance
+  exit 64 with different messages. The host's key, `instance_name` and `instance_id` decide which
+  instance a build is of: one from before a clone or a reset is refused also when both were taken from
+  the same host. A write with a `--kb` build that is not the current one is refused as before (B-330).
 - `discover --incremental` reads the code metadata (business rules, script includes, client scripts,
   UI actions, flows and flow triggers) in full every time, so a change that keeps an older
   `sys_updated_on` is seen there, and a deleted record there no longer makes it read everything.

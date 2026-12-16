@@ -20,6 +20,8 @@ try {
   ds = String(plugins.isActive('com.glide.domain.msp_extensions')) === 'true' || String(plugins.isActive('com.glide.domain')) === 'true';
 } catch (e) { ds = null; }
 if (ds) { try { domain = String(gs.getSession().getCurrentDomainID() || ''); } catch (e) { domain = ''; } }
+var clock = '';
+try { clock = String(new GlideDateTime().getValue() || ''); } catch (e) { clock = ''; }
 return {
   production: production,
   instanceName: p('instance_name'),
@@ -32,6 +34,7 @@ return {
   dictCount: dictCount,
   dictUpdated: dictUpdated,
   domainSeparated: ds,
-  sessionDomain: domain
+  sessionDomain: domain,
+  clock: clock
 };
 // ai-4-snow <version> discover <id> info

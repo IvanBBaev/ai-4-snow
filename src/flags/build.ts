@@ -1,8 +1,8 @@
 // Which knowledge build `run` and `check` read (B-919's flag file; FIX-033). resolveOnce resolves it
 // once per command, with its meta, before the analyzer; the target, the analyzer, the run's domain,
 // its warnings and its `kb` field all take that build, so a discover that publishes another one
-// meanwhile changes none of them. With `run --kb` it is the build checkKb accepted, which the run
-// keeps to its end (FIX-040); kbBuild, the entry check, stays the strict findBuild.
+// meanwhile changes none of them. With `run --kb` it is the build that was current when checkKb
+// looked, also when `--kb` names one it replaced (B-330), and the run keeps it to its end (FIX-040).
 
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -10,8 +10,6 @@ import {
   BUILD_ID,
   BUILDS_DIR,
   CURRENT_FILE,
-  currentBuild,
-  findBuild,
   knowledgeDir,
   readCurrent,
   readMeta,
@@ -26,7 +24,7 @@ export interface BuildContext {
   home: string;
 }
 
-/** What they read of `run --kb <build_id>`'s check (cli.ts's checkKb): the build it accepted, and that build's meta. */
+/** What they read of `run --kb <build_id>`'s check (cli.ts's checkKb): the current build, and that build's meta. */
 export interface KbBuild {
   build: Snapshot;
   meta: KnowledgeMeta | undefined;
@@ -44,7 +42,7 @@ export interface ResolvedBuild {
 
 /**
  * `run` and `check` (FIX-033): the build this command reads, resolved once, before the analyzer:
- * the `--kb` build checkKb accepted, else the instance's current one. R-09 (OD-37): check writes
+ * the one checkKb took with `--kb`, else the instance's current one. R-09 (OD-37): check writes
  * nothing outside `.ai4snow/`, so with `migrate: false` an old layout is read where it is, not moved.
  */
 export function resolveOnce(ctx: BuildContext, name: string | undefined, kb: KbBuild | undefined, options: { migrate?: boolean } = {}): ResolvedBuild {
@@ -53,7 +51,7 @@ export function resolveOnce(ctx: BuildContext, name: string | undefined, kb: KbB
   const warnings: string[] = [];
   const warn = (id: string, text: string): void => void warnings.push(`knowledge build ${id} of instance "${name}" ${text}. ${rebuildAdvice(name)}`);
   // The build current.txt names lost its meta.json: the store took the newest complete one instead, if any.
-  const lost = kb ? undefined : lostBuild(knowledgeDir(name, ctx.home), known?.build.id);
+  const lost = lostBuild(knowledgeDir(name, ctx.home), known?.build.id);
   if (lost) warn(lost.id, `${lost.why}: ${known ? `the newest complete build, ${known.build.id}, was taken in its place` : NOT_CHECKED}`);
   if (known && !known.meta) warn(known.build.id, `cannot be used (its meta.json does not read, or another version of ai-4-snow wrote it): ${NOT_CHECKED}`);
   const gone = known ? missingFiles(known) : [];
@@ -117,17 +115,10 @@ export function liveKnowledge(ctx: BuildContext, name: string): CurrentKnowledge
   return readCurrent(name, ctx.home);
 }
 
-/** checkKb: the build `--kb <id>` names, when a run may start on it: complete, current or kept, and not withdrawn for an older masking (findBuild, FIX-040). */
-export function kbBuild(ctx: BuildContext, name: string, id: string): Snapshot | undefined {
-  return findBuild(name, id, ctx.home);
-}
-
-/** checkKb: the instance's current build, which its messages name and `kb.current` compares. */
-export function kbCurrentBuild(ctx: BuildContext, name: string): Snapshot | undefined {
-  return currentBuild(name, ctx.home);
-}
-
-/** checkKb: the meta of the build `--kb` names. */
-export function kbBuildMeta(ctx: BuildContext, name: string, build: Snapshot): KnowledgeMeta | undefined {
-  return readMeta(name, ctx.home, build);
+/**
+ * checkKb: the instance's current build with its meta, read together: the one a run with `--kb` goes against and
+ * `kb.current` compares, also when `--kb` names a build that it replaced (B-330).
+ */
+export function kbCurrent(ctx: BuildContext, name: string): CurrentKnowledge | undefined {
+  return readCurrent(name, ctx.home);
 }

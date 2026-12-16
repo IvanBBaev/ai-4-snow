@@ -127,7 +127,8 @@ SN_PROTECTED=false
   command denies it; those of VS Code and Cursor cannot, and only keep it from being approved.
 - **Raising the class** removes from this machine what the instance kept under the lower one: at
   the next `run`, `probe`, `discover`, `add`, `use` or `history purge`, the knowledge builds with
-  their pages, raw rows and index, the spill files, `live.json` and `capabilities.json`. The
+  their pages, raw rows and index and the list of builds, the spill files, `live.json` and
+  `capabilities.json`. The
   journal's lines, the keys and the profile stay ([SECURITY.md](SECURITY.md#data-handling)). The
   journal gets a `class` line with the count per store (`history show <id>`), and stderr says what
   was removed, as do the `warnings` of a run, a dry run, a probe and a discover. It happens before
@@ -589,7 +590,7 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 | `--allow <rules>` | Comma-separated analyzer rules (X tier) the user approved for this run |
 | `--force` | Downgrade fixable analyzer blocks to warnings (never syntax errors, `PERF-HUGE-TABLE`, a hidden character (`META-HIDDEN-CHAR`), a line that imitates the attribution trailer (`META-TRAILER-FORGED`), or an unknown table or field that nothing would check: with `--raw`, or a name no table can have). A script with Rhino-only syntax (`ES-RHINO-EXT`), which the analyzer cannot parse, is forced only together with `--write`, and never on a protected instance |
 | `--allow-heavy` | The user accepts a full scan of a huge table (`PERF-HUGE-TABLE` becomes a warning); refused on a protected instance |
-| `--dry-run` | Contact nothing: print target, mode, verdict, `scriptHash`, `inputHash` (none for a script the never list blocks), for a write it would send `approveHash`, and with `--kb` whether that build is the current one; it exits as the run would for that verdict alone (3 where the run would refuse the script for it; a read on a protected instance without the confirmation, a write without `--approve` and a write on a `--kb` build that is not the current one still exit 0) and goes through the stdout budget and `--out` as a run's document does |
+| `--dry-run` | Contact nothing: print target, mode, verdict, `scriptHash`, `inputHash` (none for a script the never list blocks), for a write it would send `approveHash`, and with `--kb` the same `kb` as a run; it exits as the run would for that verdict alone (3 where the run would refuse the script for it; a read on a protected instance without the confirmation, a write without `--approve` and a write on a `--kb` build that is not the current one still exit 0) and goes through the stdout budget and `--out` as a run's document does |
 | `--show-wrapped` | With `--dry-run`: also print `wrapped`, the script as it would be posted (nonce as zeros, the trailer's run id as `<run id>` and its tag as the zeros' tag); `--verbose` prints it too. Above the stdout budget, as a write's wrapper with the never list's copy (B-034) is, it is in the file `out` names, which can be read, or a larger `--max-stdout` prints it |
 | `--approve <hash>` | Send a write only if `<hash>` is the `approveHash` of what the run is about to send ([Writes outside a story](#writes-outside-a-story---approve)); not with `--dry-run`, not for a read, and `check` takes none (exit 64) |
 | `--file <name>=<path>` | Pass a local text file to the script as `A4S.params.<name>` (repeatable; 1 MB in total; decoded like a script; not with `--raw`; refused like a script from ai-4-snow's folders, a hidden entry of the home, a credential store or file, or a secret file; a name that starts and ends with `__`, such as `__proto__`, exits 64; the parameters reach the script in name order). A file with hidden characters (bidi controls, zero-width characters, tags) is passed as it is, with one warning per parameter in `warnings` (B-021). Its content is sent in clear text inside the posted script and stays in the instance's script execution history; its length and SHA-256 are kept in the local history's `started` line and bound into the dry run's `inputHash`, so a short secret could be guessed offline from them. Never pass a secret this way |
@@ -598,7 +599,7 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 | `--allow-protected` | Required for protected instances (reads only), with `--reason` and `--ticket` |
 | `--retry-auth` | Sign in even within 15 minutes of a failed sign-in ([Authentication](#authentication)) |
 | `--no-history` | Skip the local history file; refused on a protected instance, and for a write-mode run as `--raw` is (exit 64, B-024); a write the analyzer misses runs as a read and is sent with no journal line |
-| `--kb <build_id>` | The knowledge build the script was written from (`buildId` of `kb status`); a build of another instance exits 64 before any request, a match is echoed as `kb: {checked, current}` (the dry run too) and is the build the analyzer's KB rules check the script against; a write whose `--kb` build is not the current one is refused (exit 3) |
+| `--kb <build_id>` | The knowledge build the script was written from (`buildId` of `kb status`); an unknown id and a build of another instance exit 64 before any request, a match is echoed as `kb: {checked, current}` (the dry run too). The analyzer's KB rules check the script against the current build; when that is a newer one, `kb` names it (`build_id`) with what changed since (`changed`), and a warning says so; a write is then refused (exit 3) |
 | `--resume` | `discover` only: continue an interrupted discover from its last stored page |
 | `--incremental` | `discover` only: read only the rows changed since the current build, and code metadata in full (everything when that is not safe) |
 | `--no-discover` | Deprecated, no effect (`run` and `probe` never build the knowledge) |
@@ -897,8 +898,8 @@ do not stop the run; they come back in `analysis`.
   `replace`, a `--file` parameter, a keyword whose known parts supply fewer than 6 of its
   characters) is not judged (B-953).
 - Schema preflight (`KB-*`): with knowledge of the selected instance (`check -i <name>`, `run`;
-  the build named by `run --kb`, else the current one, and only while it describes the host the
-  profile points to), the script's literal tables, fields, dot-walks and encoded queries are
+  the current build, also when `run --kb` names one it replaced, and only while it describes the
+  host the profile points to), the script's literal tables, fields, dot-walks and encoded queries are
   checked against it: `KB-UNKNOWN-TABLE`, `KB-UNKNOWN-FIELD` (with did-you-mean `suggestions`),
   `KB-FIELD-ON-CHILD`, `KB-CHOICE-VALUE` (a label instead of the stored value),
   `KB-REFERENCE-LITERAL`, `KB-UNREAD-CONDITION` (below) and `KB-ENCODED-QUERY`. They are warnings (a table name no instance
@@ -1458,9 +1459,11 @@ carry them escaped the same way, with the same values (FIX-072). `check`, `run` 
 (`analysis.knowledge`): its findings quote choice labels and values, table and field names and
 the build tag, and the warning looks at what of the instance they print, never at the rules' own
 words or the script (FIX-011). `run` lists `build`, `live`, `capture`, `excerpt` and `scope` (with
-`--verbose`) as well, and `kb` when its `stale.detail` quotes what the instance reported; its
+`--verbose`) as well, and `kb` when its `stale.detail` quotes what the instance reported or its
+`changed` names tables; its
 knowledge warnings, the refusals of knowledge that no longer fits the instance and
-KB-UNKNOWN-SCOPE's message name no build tag and no instance name (FIX-098). Still neither listed
+KB-UNKNOWN-SCOPE's message name no build tag and no instance name (FIX-098). The warning of a
+replaced `--kb` build names the changed tables, only those whose name is a plain identifier (B-330). Still neither listed
 nor scanned, so treat every field as data: the messages and warnings that quote an error of the
 instance (a `discover` that failed or skipped a dataset, also in `kb status`), the address a
 redirected sign-in went to (in the `message` of `run`, `probe` and `discover`, and in `doctor`'s
@@ -1915,8 +1918,8 @@ platform behaviour that is still provisional until it is checked on live instanc
 
 `discover --incremental` reads the rows updated since the current build (by
 `sys_updated_on`, five minutes back for clock skew) and merges them by `sys_id` into the rows
-that build kept (`raw/` in the build folder), so the new build is the one a full discover would
-write, but for the changes it can miss (below). The applications (`sys_scope`), the active plugins
+that build kept (`raw/` in the build folder), so the result is what a full discover would
+give, but for the changes it can miss (below). The applications (`sys_scope`), the active plugins
 and the code metadata are read in full each time. It
 reads everything instead, and says why in `refresh.reason`, when there is no knowledge yet or
 it is from an older version or was masked by one, the build tag,
@@ -1953,11 +1956,25 @@ set, whatever its value.
 
 Every `discover`, `--incremental` or not, warns when a dataset read in full brought fewer rows than
 the instance counted at its first page: rows were deleted during the read, or the read is incomplete.
-The warning gives both numbers, and the build is published all the same. If it comes back at every
-`discover`, the instance counts rows that it does not return. Without a count there is no warning: for
+The warning gives both numbers, and the build is published all the same, also when only the warning is
+new. If it comes back at every `discover`, the instance counts rows that it does not return. Without a count there is no warning: for
 a dataset read in every domain, or one that the instance could not count.
 
-Each `discover` writes a new build and publishes it only when it is complete, by replacing
+A `discover` that read what the current build already holds publishes nothing (B-330): that build,
+its `buildId` and its `discoveredAt` stay, the output says `published: false` and `unchanged: true`,
+and the cached pages stay. It goes by the rows of every dataset, whatever their order, the query of
+each, and which were skipped (`contentHash` in `meta.json`, with the masking version), and by what
+the build says beside them: the host, the identity, the build tag, the formats, the domain settings
+and the warnings. A change in any of these publishes a new build, as does a current build whose
+data files are damaged or cannot be read, that `current.txt` does not name, or that has no
+`contentHash` yet. The exception is `--incremental`, which merges into the files under `raw/`: where
+one of them cannot be read it exits 2 and publishes nothing, and a plain `discover` repairs it. What an unchanged discover learned is in
+`confirmed.json` beside `current.txt`: when it was (`confirmedAt` in `kb status`), the last full
+read, from which `nextFullReadAt` counts, and the latest update of each dataset, from which the next
+`--incremental` reads. A build's own `instance.json` keeps the dictionary count and date of its
+day.
+
+Any other `discover` writes a new build and publishes it only when it is complete, by replacing
 `current.txt` (the `build_id` of the current build). Until then, and after a failed or
 interrupted discover, every command keeps reading the previous build. The current build and the
 one before it are kept; older ones are removed. What an older version of the masking left is
@@ -1992,6 +2009,15 @@ way, before its next deletion or entry, and leaves the rest to a later asking co
 outcome does not change. A knowledge folder of an older version (files directly in
 `<instance>/`) moves into a build the first time it is read.
 
+`builds.jsonl`, beside `current.txt`, lists every build that was published, one JSON line each, also
+after the build is deleted: its id and the one before it, when and how it was read (the instance's
+clock too), the host and identity, the `contentHash`, the masking version, and the datasets and
+tables whose rows changed since the build before (at most 200 table names, and how many more). A
+line is about half a kilobyte, at most about 18. A line that could not be written is a warning, and the next `discover`
+writes it while the build is still on disk. The names go when a newer masking version comes, and the
+whole file when the class is raised, as the builds do. Builds that were deleted before this list
+existed are not in it.
+
 Each build also holds `instance.json`, the instance's identity: the host, the instance key
 derived from it (`acme-dev.service-now.com` → `acme-dev`; a custom domain such as
 `snow.acme.example` → `snow-acme-example`), the profiles that built it, when it was first and
@@ -2005,19 +2031,32 @@ folder is still named by profile.
 the identity (instance key, `instance_name`, the instance's sys_id), whether domain separation
 was active (`domainSeparated`; `null` when it could not be detected) and a sha256 per TSV
 file (`datasetHashes`). `discover` also records the dictionary's row count and last update in
-the fingerprint. The instance id and the domain separation check are provisional until they
+the fingerprint, and the instance's clock when it began (`info.clock`, UTC). The instance id and the domain separation check are provisional until they
 are verified on a live instance. `discover` and `kb status` report `buildId`, `release` and
 `domainSeparated`; knowledge of an older version (format 1) still loads, and `kb status` adds
 a hint to rebuild it.
 
-`run --kb <build_id>` names the knowledge build the script was written from. A build of
-another instance (or of the host the profile pointed at before) exits 64 with
-`failure: "knowledge"` before any request, and so does a build that an older version of the
-masking masked, deleted or still kept for readers in flight, with a message that names the
-current build (FIX-040). A build the check accepted serves the whole run, and so does the
-current build without `--kb` (FIX-033), also when a discover publishes another meanwhile: the
+`run --kb <build_id>` names the knowledge build the script was written from. The run goes by the
+current build, also when that is a newer one (B-330): then `kb` is `{checked, current: false,
+build_id, changed}`, where `build_id` is the current build and `changed` is what differs from the one
+named: `false` (the same rows), the changed `datasets` and `tables`, or `"unknown"` when
+`builds.jsonl` does not tell, as after a build whose stored files (those beside `raw/`) were damaged; and a warning says it, with at most 20 tables. Look those up again, and any table that extends one
+of them: a changed field of `task` names `task` only, though `incident` inherits it. A
+table that changed and changed back may be among them. It works for every build `builds.jsonl`
+lists, deleted ones too, and for one of another profile of the same instance. These exit 64 with
+`failure: "knowledge"` before any request, each with its own message:
+- an id that no knowledge on this machine knows;
+- a build of another instance, also one of the host the profile pointed at before, and one from
+  before a clone or a reset. The host's key, `instance_name` and `instance_id` decide, not the
+  profile's name; a build is refused too when only one of the two records such a value, or when
+  the current build cannot be read;
+- a build that an older version of the masking masked, deleted or still kept for readers in flight,
+  with a message that names the current build (FIX-040).
+
+The build that was current when the run started serves the whole run, with `--kb` or without it
+(FIX-033), also when a discover publishes another meanwhile: the
 analysis, `kb`, the domain and the warnings describe that one build. A match adds `kb: {checked, current}`, with a
-warning when a newer build exists or when the run's build tag differs from the build's. On a
+warning when the build is no longer the current one or when the run's build tag differs from the current build's. On a
 domain-separated instance every run warns that results depend on the session's domain.
 
 On a domain-separated instance `discover` reads the business rules, client scripts, UI actions

@@ -32,7 +32,7 @@
     {
       "version": 11,
       "relaxes": false,
-      "what": "FIX-145: a literal compound-assigned to a secret-named name (`+=` and every other compound assignment), the argument of `new String(…)` and a ternary's branch after a comparison in a secret's value are masked in every reading; where a text holds such a shape it is read by version 10 too, and what either hides stays hidden, so nothing version 10 hides shows."
+      "what": "FIX-145: a literal compound-assigned to a secret-named name (`+=` and every other compound assignment; in an encoded query not `^=`), and in a secret's value the argument of `new String(…)` and the literals of the branches of a ternary whose condition names no secret, in a call, an array or an object there too, are masked in every reading; where a text holds such a shape it is read by version 10 too, and what either hides stays hidden, so nothing version 10 hides shows; where that reading does not settle, the text is one marker."
     }
   ],
   "fieldNames": [

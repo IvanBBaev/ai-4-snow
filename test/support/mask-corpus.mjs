@@ -1,5 +1,5 @@
 // Generated texts with planted values for the masking's tests and measurements (FIX-144, FIX-145): FIX-002's glued
-// pieces, the review's encoded queries in a call's argument, and its getter-compared family. Each generator is seeded: the same seed gives the same texts, each
+// pieces, the review's encoded queries in a call's argument, and its getter-compared and ternary families. Each generator is seeded: the same seed gives the same texts, each
 // with the values planted in it. Every value is made at run time, so no file holds one.
 
 /** The values of `values` that `masked` shows. */
@@ -178,6 +178,106 @@ export function getterCompare(seed) {
     for (let i = 0, n = 1 + int(3); i < n; i++) {
       if (i > 0) text += pick(["\n", "; ", ";", ""]);
       text += `${lhs()}${op()}${getterCompared(V, pick)}${pick([";", ""])}`;
+    }
+    return { text, values };
+  };
+}
+
+/**
+ * The review's ternary family (FIX-145, round 1's F145-1): a statement whose value, after `=` or a compound assignment to
+ * a secret-named name, is a ternary or holds one (`fn(<ternary>)`, `x + (<ternary>)`). Its condition joins one to three
+ * tests with `&&` or `||`, also in brackets: comparisons, `in`, `instanceof`, `typeof`, a bare name, a call; each branch
+ * is a literal, a name, a call, an array, an object or another ternary. One to three statements, apart or glued. Values
+ * come in the five shapes of queryArguments. `targeted` false: every value is planted; true: only in the branches of a
+ * ternary whose condition holds no secret-named operand, where FIX-145's rule finds it, the same shapes standing unplanted
+ * in the branches of one whose condition does (`current.u_token != '' ? fn('<value>') : z`) and in conditions.
+ */
+export function ternaryBranches(seed, targeted = false) {
+  const random = mulberry32(seed);
+  const int = (n) => Math.floor(random() * n);
+  const pick = (xs) => xs[int(xs.length)];
+  const chance = (p) => random() < p;
+  const AL = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const LOW = "abcdefghijkmnpqrstuvwxyz";
+  const al = (n) => Array.from({ length: n }, () => AL[int(AL.length)]).join("");
+  const letters = (n, size) => Array.from({ length: size }, (_, i) => LOW[Math.floor(n / 24 ** (size - 1 - i)) % 24]).join("");
+  let k = seed * 100000;
+  let values = [];
+  const shaped = () => {
+    const n = k++;
+    const shape = pick(["mixed", "mixed", "hex", "lower", "digits", "b64"]);
+    if (shape === "mixed") return `Zq7${n.toString(36)}x${al(4)}`;
+    if (shape === "hex") return `a1${(n * 7919 + 1000003).toString(16)}e4c9${int(4096).toString(16)}f`;
+    if (shape === "lower") return `qzv${letters(n, 6)}${letters(int(1e6), 3)}`;
+    if (shape === "digits") return `${918273645 + 7 * n}`;
+    return `Mz${n.toString(36)}Q${al(3)}+${al(2)}/${al(3)}=`;
+  };
+  const V = () => {
+    const v = shaped();
+    values.push(v);
+    return v;
+  };
+  const lhs = () => pick(["var password", "token", "var api_key", "current.u_password", "this.secret", "credential", "var pwd", "x.u_api_key"]);
+  const op = () => pick([" = ", " = ", " = ", "=", " += ", " ||= ", " ??= "]);
+  const name = () => pick(["x", "y", "this.ok", "opts.value", "gr.name", "a.b"]);
+  const test = () =>
+    pick([
+      () => `${name()} != null`,
+      () => `${name()} != ''`,
+      () => `${name()} !== undefined`,
+      () => `${name()}.length > 0`,
+      () => `!${name()}`,
+      () => `${name()} === 'a'`,
+      () => `typeof ${name()} === 'string'`,
+      () => `'k' in ${name()}`,
+      () => `${name()} in obj`,
+      () => `${name()} instanceof Y`,
+      () => `fn(${name()})`,
+      () => name(),
+      () => `gs.nil(${name()})`,
+    ])();
+  const secretTest = () =>
+    pick([
+      () => "current.u_token != ''",
+      () => `gs.getProperty('x.api_key') == '${(targeted ? shaped : V)()}'`,
+      () => "current.u_password",
+      () => "password != null",
+    ])();
+  const condition = (secret) => {
+    const tests = Array.from({ length: 1 + int(3) }, test);
+    if (secret) tests[int(tests.length)] = secretTest();
+    const joined = tests.join(pick([" && ", " || "]));
+    return chance(0.3) ? `(${joined})` : joined;
+  };
+  const branch = (planted, depth = 0) => {
+    const v = planted ? V : shaped;
+    const q = pick(["'", '"']);
+    return pick([
+      () => `${q}${v()}${q}`,
+      () => `${q}${v()}${q}`,
+      () => name(),
+      () => `fn(${q}${v()}${q})`,
+      () => `gs.getProperty('x.y', ${q}${v()}${q})`,
+      () => `String(${q}${v()}${q})`,
+      () => `[${q}${v()}${q}]`,
+      () => `['a', ${q}${v()}${q}]`,
+      () => `{ k: ${q}${v()}${q} }`,
+      () => `{ "k": "${v()}" }`,
+      () => (depth > 0 ? name() : `${name()} ? ${branch(planted, 1)} : ${branch(planted, 1)}`),
+    ])();
+  };
+  const ternary = () => {
+    const secret = chance(0.25);
+    const planted = !targeted || !secret;
+    return `${condition(secret)} ? ${branch(planted)} : ${branch(planted)}`;
+  };
+  const value = () => pick([ternary, ternary, ternary, () => `fn(${ternary()})`, () => `x + (${ternary()})`])();
+  return () => {
+    values = [];
+    let text = "";
+    for (let i = 0, n = 1 + int(3); i < n; i++) {
+      if (i > 0) text += pick(["\n", "; ", ";", ""]);
+      text += `${lhs()}${op()}${value()}${pick([";", ""])}`;
     }
     return { text, values };
   };

@@ -138,7 +138,7 @@ interface Count {
   /**
    * FIX-145's reading, merged with version 10's (additive): every compound assignment is an operator after a secret-named
    * name, and a value's chain reads on past `typeof`, past `new` before a call that gives its argument back, and over a
-   * comparison to a ternary's branches.
+   * ternary's condition that holds no secret-named operand to its branches, whose literals it masks (maskValueChain).
    */
   compound?: boolean;
 }
@@ -174,6 +174,8 @@ export function isSecretName(name: string): boolean {
 const CREDENTIAL_KEY = new RegExp(DATA.credentialKeys.pattern, DATA.credentialKeys.flags);
 /** True for the name of a header, a cookie or a member that holds a credential though it names no secret (`Authorization`, `Cookie`, `g_ck`; B-240). */
 export const isCredentialKey = (name: string): boolean => CREDENTIAL_KEY.test(name);
+/** One of those names anywhere in a text (compoundShapes). */
+const CREDENTIAL_WORD = new RegExp(DATA.credentialKeys.pattern.replace(/^\^/, "").replace(/\$$/, ""), DATA.credentialKeys.flags);
 
 /** Credentials inside text (PEM, bearer, basic, JWT) and vendor tokens, as global regular expressions; `keep`: the first group, the name before the value, stays. */
 const TOKENS: Array<{ id: string; regex: RegExp; keep: boolean }> = [
@@ -889,6 +891,153 @@ function beforeTernary(text: string, at: number, end: number): boolean {
   p = skipSpace(text, p, end);
   return text[p] === "?" && text[p + 1] !== "." && text[p + 1] !== "?";
 }
+
+/** A name or a dotted path in a ternary's condition (ternaryAhead). */
+const CONDITION_WORD = /[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*/y;
+/** A number there. */
+const CONDITION_NUMBER = /\d[\w.]*/y;
+/** An operator there, longest first: one that `=` follows is an assignment (`+=`, `&&=`), which ends the condition. */
+const CONDITION_OPERATOR = /===|!==|==|!=|<=|>=|&&|\|\||\?\?|>>>|<<|>>|\*\*|[<>+\-*%&|^~!.]/y;
+/** Words that end a ternary's condition: a statement starts (STATEMENT_KEYWORDS and the others). */
+const CONDITION_ENDS = new Set([
+  "var",
+  "let",
+  "const",
+  "if",
+  "for",
+  "while",
+  "return",
+  "function",
+  "throw",
+  "try",
+  "switch",
+  "else",
+  "case",
+  "default",
+  "do",
+  "class",
+  "catch",
+  "finally",
+  "import",
+  "export",
+]);
+
+/** True where a `:` that is no marker's stands in (at, end): a ternary's `?` is followed by one (FIX-145). Masking puts markers in only, so text masked again holds one only where the text did. */
+function colonAfter(text: string, at: number, end: number): boolean {
+  for (let q = at + 1; q < end; q++) if (text[q] === ":" && !text.startsWith("[REDACTED", q - 9)) return true;
+  return false;
+}
+
+/** The brackets an unquoted value opens and does not close (`(x` of `password = (x != null && …) ? …`). */
+function openedBrackets(value: string): number {
+  let open = 0;
+  for (let i = 0; i < value.length; i++) open = value[i] === "(" ? open + 1 : value[i] === ")" ? Math.max(0, open - 1) : open;
+  return open;
+}
+
+/**
+ * In FIX-145's reading of a value's chain, the ternary whose condition the chain stopped in at `from`: where its `?`
+ * stands, at the chain's depth or after the condition closes some of the chain's brackets, and the depth there. The
+ * condition is any expression of names, literals, numbers, calls, indexes, members and operators (`x != null && x != ''`,
+ * `k in o`, `(a || b) && !c`). Undefined where the condition holds a secret-named operand (`segment` and `group`: the
+ * chain read one there before `from`, per depth since the last `,`, `?` or `:` and since its bracket opened), where it
+ * ends first (`;`, a `,` or `:` at its depth, an assignment, a statement's word, a bracket the chain did not open), where
+ * it cannot be read (a `/`, which may start a regular expression), and at `stop`. `outer`: the brackets that the value
+ * opened before the chain (`password = (x != null && …) ? …`, its first operand masked with them), which the condition
+ * may close too, and `outerSecret` whether that operand named a secret; the brackets of those still open at the `?`.
+ */
+function ternaryAhead(
+  text: string,
+  from: number,
+  stop: number,
+  closers: readonly string[],
+  segment: readonly boolean[],
+  group: readonly boolean[],
+  outer: number,
+  outerSecret: boolean,
+): { at: number; depth: number; outer: number } | undefined {
+  /** The brackets the condition opens itself. */
+  const own: string[] = [];
+  let depth = closers.length;
+  let secret = segment[depth] === true;
+  let whole = group[depth] === true;
+  let opened = outer;
+  let q = from;
+  while (q < stop) {
+    const c = text[q] as string;
+    if (isSpace(c)) {
+      q++;
+      continue;
+    }
+    if (text.startsWith(MARKER, q)) {
+      q += MARKER.length;
+      continue;
+    }
+    const delimiter = delimiterAt(text, q);
+    if (delimiter !== undefined) {
+      const literal = literalAt(text, q, stop, delimiter);
+      if (!literal) return undefined;
+      if (namesSecret(text.slice(literal.start, literal.end))) secret = whole = true;
+      q = literal.end + delimiter.length;
+      continue;
+    }
+    CONDITION_WORD.lastIndex = q;
+    const word = CONDITION_WORD.exec(text)?.[0];
+    if (word !== undefined) {
+      if (CONDITION_ENDS.has(word)) return undefined;
+      if (isSecretName(word)) secret = whole = true;
+      q += word.length;
+      continue;
+    }
+    if (c >= "0" && c <= "9") {
+      CONDITION_NUMBER.lastIndex = q;
+      q += (CONDITION_NUMBER.exec(text)?.[0] ?? c).length;
+      continue;
+    }
+    if (c === "(" || c === "[" || c === "{") {
+      own.push(c === "(" ? ")" : c === "[" ? "]" : "}");
+      q++;
+      continue;
+    }
+    if (c === ")" || c === "]" || c === "}") {
+      if (own.length > 0) {
+        if (own.pop() !== c) return undefined;
+      } else if (depth > 0 && closers[depth - 1] === c) {
+        // The condition closes a bracket of the chain's: it goes on in the bracket's parent, with what the bracket held.
+        depth--;
+        secret = segment[depth] === true || whole;
+        whole = group[depth] === true || whole;
+      } else if (depth === 0 && c === ")" && opened > 0) {
+        // Or one that the value opened before the chain, with its first operand.
+        opened--;
+        secret = whole = outerSecret || whole;
+      } else return undefined;
+      q++;
+      continue;
+    }
+    if (c === "?" && text[q + 1] === ".") {
+      q += 2;
+      continue;
+    }
+    if (c === "?" && text[q + 1] !== "?") {
+      // A ternary inside the condition's own brackets is a part of it.
+      if (own.length > 0) {
+        q++;
+        continue;
+      }
+      return secret || !colonAfter(text, q, stop) ? undefined : { at: q, depth, outer: opened };
+    }
+    if ((c === ":" || c === ",") && own.length > 0) {
+      q++;
+      continue;
+    }
+    CONDITION_OPERATOR.lastIndex = q;
+    const operator = CONDITION_OPERATOR.exec(text)?.[0];
+    if (operator === undefined || text[q + operator.length] === "=") return undefined;
+    q += operator.length;
+  }
+  return undefined;
+}
 /** After a bare `pass` an unquoted number of at most three digits is a count (`Tests pass: 5, fail: 0`); after any other secret name a number is masked (a PIN, an OTP). */
 const BARE_PASS = /^pass$/i;
 const PASS_COUNT = /^\d{1,3}$/;
@@ -1371,32 +1520,101 @@ export const takesValue = (name: string): boolean => name === "concat" || SAME_A
  * `code`: the chain starts with an operand, a value that is code; else with the join after a
  * literal. Returns where the tokenizer goes on: where the chain ends, or at the last name in it
  * when the chain ends right after one, so that a comparison there
- * (`foo(current.u_token == "…")`) is still read.
+ * (`foo(current.u_token == "…")`) is still read. In FIX-145's reading (Count.compound), after an
+ * assignment: a ternary whose condition holds no secret-named operand, whatever else it is
+ * (`x != null && x != '' ? x : "…"`, `k in o ? …`), has every literal of its branches masked, a
+ * call's first argument and the elements of an array or the values of an object there too
+ * (`x ? fn("…") : ["…"]`); the chain reads on over a condition it cannot read itself to the `?`
+ * (ternaryAhead).
  */
-function maskValueChain(text: string, at: number, end: number, code: boolean, compared: boolean, count: Count, replace: Replace): number {
+function maskValueChain(
+  text: string,
+  at: number,
+  end: number,
+  code: boolean,
+  compared: boolean,
+  count: Count,
+  replace: Replace,
+  groups = 0,
+  groupsSecret = false,
+): number {
   const stop = Math.min(end, at + SCAN_MAX);
+  /** The brackets the value opened before `at` with its first operand, which a ternary's condition may close (FIX-145). */
+  let outer = groups;
+  /** FIX-145's reading of a ternary in a value after an assignment. */
+  const wide = count.compound === true && !compared;
   /** Per open call, index or group: the bracket that closes it, and true until its first operand is read (a name, which stays). */
   const closers: string[] = [];
   const first: boolean[] = [];
+  /**
+   * Per depth, the chain's own and its open brackets' (FIX-145): whether the operands read since the last `,`, `?` or `:`
+   * there hold a secret-named one, and whether those since the bracket opened do.
+   */
+  const segment: boolean[] = [false];
+  const group: boolean[] = [false];
+  /** The ternaries whose branches are masked whole (FIX-145): the depth of each one's `?` and the count of ternaries after it. */
+  const branches: Array<{ depth: number; level: number }> = [];
+  let ternary = 0;
+  /** True while a ternary's branches are read whose condition holds no secret-named operand. */
+  const inBranch = (): boolean => {
+    for (let top = branches.at(-1); top !== undefined && (closers.length < top.depth || ternary < top.level - 1); top = branches.at(-1)) branches.pop();
+    return branches.length > 0;
+  };
   const open = (closer: string, firstArgument: boolean): void => {
     closers.push(closer);
-    first.push(firstArgument);
+    // In a ternary's branches a call's first argument is masked too.
+    first.push(firstArgument && !inBranch());
+    segment.push(false);
+    group.push(false);
   };
   /** Closes the innermost bracket with `c`; false when `c` does not close it, which ends the chain. */
   const close = (c: string): boolean => {
     if (closers[closers.length - 1] !== c) return false;
     closers.pop();
     first.pop();
+    segment.pop();
+    if (group.pop() === true) segment[segment.length - 1] = group[group.length - 1] = true;
     return true;
   };
+  const secretOperand = (): void => {
+    segment[segment.length - 1] = group[group.length - 1] = true;
+  };
   let operand = code;
-  let ternary = 0;
   /** True for the operand after a comparison in the chain (FIX-145). */
   let compares = false;
   let name: number | undefined;
   /** The path read last, while it is the operand a call may follow. */
   let callee: string | undefined;
   let p = at;
+  /** Where the first `:` that is no marker's stands after the `?` read last, or `stop`: each character is looked at once. */
+  let colon = at;
+  /** A ternary's `?` read: its branches are masked whole where its condition holds no secret-named operand (FIX-145). */
+  const question = (): void => {
+    ternary++;
+    if (!wide || segment[segment.length - 1]) return;
+    if (colon <= p) {
+      colon = p + 1;
+      while (colon < stop && (text[colon] !== ":" || text.startsWith("[REDACTED", colon - 9))) colon++;
+    }
+    if (colon < stop) branches.push({ depth: closers.length, level: ternary });
+  };
+  /** On over a condition the chain cannot read to its ternary's `?`, read as such, where ternaryAhead finds one (FIX-145). */
+  const ahead = (): boolean => {
+    if (!wide) return false;
+    const found = ternaryAhead(text, p, stop, closers, segment, group, outer, groupsSecret);
+    if (found === undefined) return false;
+    while (closers.length > found.depth) close(closers[closers.length - 1] as string);
+    outer = found.outer;
+    p = found.at;
+    question();
+    segment[segment.length - 1] = false;
+    p++;
+    operand = true;
+    name = undefined;
+    callee = undefined;
+    compares = false;
+    return true;
+  };
   for (;;) {
     p = skipSpace(text, p, stop);
     if (p >= stop) return name ?? p;
@@ -1420,7 +1638,10 @@ function maskValueChain(text: string, at: number, end: number, code: boolean, co
         const literal = literalAt(text, p, stop, delimiter);
         if (!literal) return p;
         const value = text.slice(literal.start, literal.end);
-        if (!named && !keptValue(value) && !NOT_SECRET.has(value)) {
+        // An object's key in a ternary's branch (`{ "k": … }`) names its value, as a call's first argument does (FIX-145).
+        const key = closers[closers.length - 1] === "}" && text[skipSpace(text, literal.end + delimiter.length, stop)] === ":";
+        if (wide && namesSecret(value)) secretOperand();
+        if (!named && !key && !keptValue(value) && !NOT_SECRET.has(value)) {
           count.n++;
           replace(literal.start, literal.end, MARKER);
         } else if (named && count.queries === true && QUERY_TERM.test(value)) {
@@ -1431,6 +1652,7 @@ function maskValueChain(text: string, at: number, end: number, code: boolean, co
         }
         p = literal.end + delimiter.length;
       } else if (path) {
+        if (wide && isSecretName(path)) secretOperand();
         name = p;
         p += path.length;
       } else if (number) p += number.length;
@@ -1442,10 +1664,16 @@ function maskValueChain(text: string, at: number, end: number, code: boolean, co
       } else if (c === "!") {
         p++;
         continue;
-      } else if ((c === ")" || c === "]") && close(c)) {
+      } else if ((c === ")" || c === "]" || c === "}") && close(c)) {
         // An empty call: `getToken()`.
         p++;
-      } else return p;
+      } else if ((c === "[" || c === "{") && inBranch()) {
+        // An array or an object in a ternary's branch, whose literals are masked (FIX-145).
+        open(c === "[" ? "]" : "}", false);
+        p++;
+        continue;
+      } else if (ahead()) continue;
+      else return p;
       operand = false;
       continue;
     }
@@ -1458,8 +1686,12 @@ function maskValueChain(text: string, at: number, end: number, code: boolean, co
       name = undefined;
       continue;
     }
-    if (c === ")" || c === "]") {
-      if (!close(c)) return name ?? p;
+    if (c === ")" || c === "]" || (c === "}" && closers[closers.length - 1] === "}")) {
+      if (!close(c)) {
+        // Where the value opened the bracket before the chain, a ternary's condition may end in it (FIX-145).
+        if (ahead()) continue;
+        return name ?? p;
+      }
       p++;
       name = undefined;
       continue;
@@ -1469,12 +1701,15 @@ function maskValueChain(text: string, at: number, end: number, code: boolean, co
     if (!member) {
       const looser = text.startsWith("||", p) || text.startsWith("??", p) || c === "?" || (c === ":" && ternary > 0);
       if (looser && compared && closers.length === 0) return name ?? p;
-      if (text.startsWith("||", p) || text.startsWith("??", p)) join = 2;
+      // In FIX-145's reading `||=` and `??=` are compound assignments, which end the value as `+=` does: no join.
+      if (count.compound === true && (text.startsWith("||=", p) || text.startsWith("??=", p))) join = 0;
+      else if (text.startsWith("||", p) || text.startsWith("??", p)) join = 2;
       else if (c === "+" && text[p + 1] !== "+" && text[p + 1] !== "=") join = 1;
       else if (c === "?") {
-        ternary++;
+        question();
         join = 1;
-      } else if (c === ":" && ternary > 0) {
+      } else if (c === ":" && closers[closers.length - 1] === "}") join = 1;
+      else if (c === ":" && ternary > 0) {
         ternary--;
         join = 1;
       } else if (c === "," && first.length > 0) join = 1;
@@ -1487,8 +1722,13 @@ function maskValueChain(text: string, at: number, end: number, code: boolean, co
           compares = true;
         }
       }
+      // A ternary's branch, an argument and an object's member each start what a ternary's condition may be.
+      if (join > 0 && (c === "?" || c === ":" || c === ",")) segment[segment.length - 1] = false;
     }
-    if (!join) return name ?? p;
+    if (!join) {
+      if (ahead()) continue;
+      return name ?? p;
+    }
     p += join;
     operand = true;
     name = undefined;
@@ -2354,13 +2594,21 @@ function maskPairs(text: string, start: number, end: number, mode: ValueMode, co
     // A value that took the secret-named name glued to it (`u_token=<value>token == '…'`; a marker where it was masked), or
     // a quoted name read as a value (`current.u_token LIKE "client_secret": "…"`), is read on as a name.
     if (!query && (!kept || MARKER_AT.test(literal)) && namedValue(value.start, value.end, value.next)) return Math.max(value.start, j);
+    // In FIX-145's reading a bracket that ends the value and opens a ternary's condition (`password = ('k' in o) ? …`)
+    // is that condition: reading goes on at the ternary's `?`, so that its branches are read.
+    if (call !== undefined && count.compound === true && !compared && text[call] === "(") {
+      const found = ternaryAhead(text, call + 1, Math.min(end, call + SCAN_MAX), [")"], [false, false], [false, false], 0, false);
+      if (found?.depth === 0) return Math.max(later(maskValueChain(text, found.at, end, false, false, count, replace)), j);
+    }
     if (call !== undefined) return Math.max(call, j);
     // The rest of the value is read also after a kept part: `password = '' + "…"`, `token = null || "…"`.
     // In an encoded query a term's value is done; the value given to a call (`setRequestHeader("Authorization", "Basic " + …)`) is code.
     if (query && !(operator === "," && found.comma === "call" && value.quoted)) return Math.max(later(value.next), j);
     // In FIX-145's reading a keyword before an operand (`token = new String('…')`) is read on as code: the operand after it is the value.
     const before = count.compound === true && !value.quoted && beforeOperand(text, value.next, end, literal);
-    return Math.max(later(maskValueChain(text, value.next, end, before, compared, count, replace)), j);
+    // In FIX-145's reading the brackets that an unquoted value opened (`password = (x != null && …) ? …`) may end a ternary's condition.
+    const groups = count.compound === true && !value.quoted ? openedBrackets(literal) : 0;
+    return Math.max(later(maskValueChain(text, value.next, end, before, compared, count, replace, groups, groups > 0 && namesSecret(literal))), j);
   };
 
   /**
@@ -2898,13 +3146,18 @@ function logLineAs(line: string, context: MaskContext, compound: boolean): Maske
 
 /**
  * True where one of FIX-145's rules can read the text otherwise than version 10 does: it holds a compound assignment,
- * `typeof`, `new` before a call that gives its argument back, or a comparison and a ternary's `?`. Masking only puts
- * markers in, which make none of these, so what a later pass or round reads holds one only where the text did: elsewhere
- * the two readings are one.
+ * `typeof`, `new` before a call that gives its argument back, a comparison and a ternary's `?`, or a `?` with a `:` after
+ * it that is no marker's (colonAfter) and a secret's name or a credential's key, after which alone a value's chain reads
+ * a ternary's branches. Masking only puts markers in, which make none of these, so what a later pass or round reads holds
+ * one only where the text did: elsewhere the two readings are one.
  */
 function compoundShapes(text: string): boolean {
   if (COMPOUND_ASSIGNMENT.test(text) || /\btypeof\b/.test(text)) return true;
-  if (/===?|!==?|[<>]/.test(text) && /\?(?![.?])/.test(text)) return true;
+  const question = /\?(?![.?])/.exec(text);
+  if (question === null) return /\bnew\b/.test(text) && GIVES_ARGUMENT_BACK.test(text);
+  if (/===?|!==?|[<>]/.test(text)) return true;
+  // A ternary's branches are read in a secret's value only: after a secret's name or a credential's key.
+  if (colonAfter(text, question.index, text.length) && (namesSecret(text) || CREDENTIAL_WORD.test(text))) return true;
   // `new` and a call that gives its argument back, anywhere: more than beforeOperand reads, never less, and linear.
   return /\bnew\b/.test(text) && GIVES_ARGUMENT_BACK.test(text);
 }

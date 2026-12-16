@@ -1121,14 +1121,21 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `history show` and `list` read older lines this way when they print them. The masking
   version is 10, so the next `discover` reads everything again.
 - A literal compound-assigned to a secret-named name (`token += '<value>'`, `||=`, `??=`, `&&=` and
-  every other compound assignment), the argument of `new String('<value>')` in a secret's value and
-  a ternary's branch after a comparison there (`token = typeof x === 'undefined' ? '<value>' : y`)
-  are masked in conditions, log lines, encoded queries and the journal's script (FIX-145). Before,
-  each showed in all of them. These rules only add to version 10's reading: where a text holds such
-  a shape, both read it and what either hides stays hidden, so a value that version 10 hides, such
-  as one compared with a getter after a compound assignment
-  (`token += gs.getProperty('x.api_key') == '<value>' ? a : b`), never shows. The masking version
-  is 11, so the next `discover` reads everything again.
+  every other compound assignment), and in a secret's value the argument of `new String('<value>')`
+  and the literals of the branches of a ternary whose condition names no secret, whatever the
+  condition (`var password = x != null && x != '' ? x : '<value>'`,
+  `k in o ? fn('<value>') : ['<value>']`, an object's values too), are masked in conditions, log
+  lines, the journal's script and its other texts, and in encoded queries but for `^=` (FIX-145).
+  Before, each showed in all of them. These rules only add to version 10's reading: where a text
+  holds such a shape, both read it and what either hides stays hidden, so a value that version 10
+  hides, such as one compared with a getter after a compound assignment
+  (`token += gs.getProperty('x.api_key') == '<value>' ? a : b`), never shows. A ternary whose
+  condition names a secret keeps version 10's reading. Where these rules' reading of such a text
+  does not settle, the whole text is one marker, which is new for run-output log lines and the
+  journal's free text: in the compound generator of `test/support/mask-corpus.mjs` (30,000 texts,
+  and 30,000 targeted), log lines go from 13 and 53 whole markers to 32 and 80, scripts from 20 and
+  68 to 47 and 99, conditions from 48 and 63 to 87 and 104; FIX-002's realistic scripts have none.
+  The masking version is 11, so the next `discover` reads everything again.
 - A result value written before B-252 could stay on disk in a part of a history line that the
   scrub kept as it was: a finished line glued onto a `started` or `blocked` line in a file the
   scrub had already marked, an entry glued where a value starts, a line past the 1,024-piece cap

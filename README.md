@@ -1620,8 +1620,9 @@ whatever the operator (`u_token=…`, `u_tokenLIKE…`, `u_token>=…`, every el
 `u_tokenIN…,…` or `IN ('…', '…')`, `current.u_api_key != "…"`, `token += "…"` and every other
 compound assignment, `addQuery('u_token', 'CONTAINS', '…')`, `setBasicAuth("u", "…")`), also with
 the literal first (`'…' == current.u_token`) or behind a getter
-(`gs.getProperty('x_acme.api_key', '') == '…'`), and also given to `new String('…')` or as a
-ternary's branch after a comparison (`token = typeof x === 'undefined' ? '…' : y`). A
+(`gs.getProperty('x_acme.api_key', '') == '…'`), and also given to `new String('…')` or in a
+branch of a ternary whose condition names no secret (`token = x != null && x != '' ? x : '…'`,
+also inside a call, an array or an object there). A
 quoted operator (`'CONTAINS'`, `'LIKE'`, `'>='`) is never the value; any other quoted word in
 capitals is an operator only in `addQuery`, `addOrCondition` or `addCondition` before a third
 argument, and in any other call it is the value; the literals in the arguments after a call's

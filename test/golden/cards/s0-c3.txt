@@ -1,0 +1,13 @@
+CARD M7FXQ2 · card 67cb786b13be
+story "s0" · step "c3" · phase "items" · data · 1 of 10 operations
+frame f2cafff95421 r1 · "demo-instance.example.test" synthetic · never v1 · key "SHA256:abcdefghijklmnop"
+NEW KEY: this approval key was made in the last 24 hours; check that you made it
+depends on: "c1"
+1 remove x_acme_story_item ref "i3" "Skeleton item three" "751bbbe8" · app "Acme Story" · mod 1 · R1 · capture "x_acme_story_item"
+Not shown: nothing
+effects not evaluated: business rules 0; flows 0; notifications 0; data policies 0
+detects concurrent edits; not atomic
+knowledge coverage: not computed
+Local approval signature: shows that the holder of this workstation's approval key approved this
+card's hash at this time. It does not prove a person's identity to a third party, it is not an
+electronic signature under any regulation, and it is not an independent review.

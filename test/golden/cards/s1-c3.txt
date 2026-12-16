@@ -1,0 +1,31 @@
+CARD JWBOBB · card 4d82e086277d
+story "s1" · step "c3" · phase "config" · config · 3 of 10 operations
+frame a73a2d8c638a r1 · "demo-instance.example.test" synthetic · never v1 · key "SHA256:abcdefghijklmnop"
+NEW KEY: this approval key was made in the last 24 hours; check that you made it
+1 insert sys_ui_policy ref "policy" "A case needs its category" "77179444" · app "Acme Story" · new · R1 · capture "sys_ui_policy"
+  | table = "x_acme_case"
+  | short_description = "A case needs its category"
+  | run_scripts = false
+  | active = true
+  | order = 100
+2 insert sys_ui_policy_action ref "action-category" "action-category" "cc32c2d4" · app "Acme Story" · new · R1 · capture "sys_ui_policy_action"
+  | ui_policy = {ref "policy"}
+  | table = "x_acme_case"
+  | field = "u_category"
+  | visible = "ignore"
+  | mandatory = "true"
+  | disabled = "ignore"
+3 insert sys_ui_policy_action ref "action-description" "action-description" "3973ba81" · app "Acme Story" · new · R1 · capture "sys_ui_policy_action"
+  | ui_policy = {ref "policy"}
+  | table = "x_acme_case"
+  | field = "short_description"
+  | visible = "ignore"
+  | mandatory = "true"
+  | disabled = "ignore"
+Not shown: nothing
+effects not evaluated: business rules 2 ("Validate UI policy", "Sync UI policy actions"); flows 0; notifications 0; data policies 0
+detects concurrent edits; not atomic
+knowledge coverage: not computed
+Local approval signature: shows that the holder of this workstation's approval key approved this
+card's hash at this time. It does not prove a person's identity to a third party, it is not an
+electronic signature under any regulation, and it is not an independent review.

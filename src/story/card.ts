@@ -27,8 +27,7 @@ export const NAME = /^[a-z][a-z0-9_]{0,79}$/;
 const EFFECT_NAMES = 3;
 const LABEL_WIDTH = 96;
 
-export const SPLIT =
-  "split the change set: one kind a card, at most 10 operations, and dependent steps apart; the CLI never splits a card itself";
+export const SPLIT = "split the change set: one kind a card, at most 10 operations, and dependent steps apart; the CLI never splits a card itself";
 
 /** `input: card-too-large` (exit 64): nothing is stored, and the agent splits the change set. */
 class CardTooLargeError extends CliError {
@@ -37,7 +36,7 @@ class CardTooLargeError extends CliError {
   }
 }
 
-/** A field's value as the card shows it: v1 frames are `synthetic`, so values are shown; any other class shows them by hash and length. */
+/** A field's value as the card shows it: v1 builds cards on `synthetic` frames only, so values are shown. */
 export type CardValue = ChangeValue;
 
 /** One record an operation touches, from B-911's record manifest (the preview POST's live read), in the change set's order (B-916). */
@@ -164,13 +163,13 @@ function checkName(name: string, what: string): Identifier {
   return name;
 }
 
-/** A value, or its hash and length when it is long or the class hides values. */
-function shown(item: CardValue, values: boolean, hidden: { values: number }): string {
+/** A value, or its hash and length when it is over MAX_VALUE characters. */
+function shown(item: CardValue, hidden: { values: number }): string {
   if (item === null) return "(none)";
   if (typeof item === "object") return `{ref ${quoted(item.ref)}}`;
   if (typeof item !== "string") return String(item);
   const length = [...item].length;
-  if (values && length <= MAX_VALUE) return quoted(item);
+  if (length <= MAX_VALUE) return quoted(item);
   hidden.values++;
   return `(sha256 ${createHash("sha256").update(item, "utf8").digest("hex").slice(0, 12)}, ${length} characters)`;
 }
@@ -222,7 +221,8 @@ export const build: CardApi["build"] = (input) => {
   const { frame, changeSet, records } = input;
   if (changeSet.ops.length > MAX_OPERATIONS) throw new CardTooLargeError(`${changeSet.ops.length} operations, at most ${MAX_OPERATIONS}`);
   if (records.length !== changeSet.ops.length) throw new InputError(`card: ${records.length} records for ${changeSet.ops.length} operations`);
-  const values = frame.class === "synthetic";
+  // v1 opens frames on synthetic data only (OD-52 I4-Q6), so a card shows values; any other class is refused, never half-masked.
+  if (frame.class !== "synthetic") throw new InputError(`card: v1 builds cards on synthetic frames only, and this frame's class is ${frame.class}`);
   const hidden = { values: 0 };
   const newKey = input.now - input.key.createdAt < NEW_KEY_MS;
   const attestation = frame.info?.attestation ?? null;
@@ -241,7 +241,7 @@ export const build: CardApi["build"] = (input) => {
     );
     for (const { field, before, after } of record.fields) {
       const name = checkName(field, "field");
-      const change = record.op === "insert" ? ` = ${shown(after, values, hidden)}` : `: ${shown(before, values, hidden)} → ${shown(after, values, hidden)}`;
+      const change = record.op === "insert" ? ` = ${shown(after, hidden)}` : `: ${shown(before, hidden)} → ${shown(after, hidden)}`;
       lines.push(`  | ${name}${change}`);
     }
   });

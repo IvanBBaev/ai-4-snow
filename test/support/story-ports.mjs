@@ -399,7 +399,7 @@ const previewEngine = {
       manifest: changeSet.ops.map((op, index) => ({
         op: op.op,
         table: op.table,
-        ref: op.op === "insert" ? op.ref : ("ref" in op.target ? op.target.ref : null),
+        ref: op.op === "insert" ? op.ref : "ref" in op.target ? op.target.ref : null,
         name: String(op.values?.short_description ?? op.values?.label ?? op.values?.name ?? ops[index].ref),
         sysId: ops[index].sysId,
         application: "Acme Story",

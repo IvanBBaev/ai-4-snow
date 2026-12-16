@@ -1139,11 +1139,12 @@ function markLive(
   known: ResolvedBuild["known"],
   result: { build?: string; live?: LiveIdentity; production?: "true" | "false" },
   output: RunOutput,
+  sentAt: number | undefined,
 ): void {
   const name = profile.name;
   const host = new URL(profile.baseUrl).host;
   const root = knowledgeDir(name, ctx.home);
-  const observed = liveRecord(host, ctx.deps.now(), result.build, result.live, result.production);
+  const observed = liveRecord(host, ctx.deps.now(), result.build, result.live, result.production, sentAt);
   const live = readLive(root, observed);
   const stale = known?.meta && staleness(ctx, name, known.build, known.meta, live);
   if (kb) output.kb = { ...kb.check, ...(stale === undefined ? {} : { stale }) };
@@ -3403,6 +3404,14 @@ const COMMANDS: readonly Command[] = [
       const trailer = attributionTrailer(attributionOf(ctx, profile, "run", runId));
       // B-959: what a record that goes during the run held; the run's document never follows a lower class than this one.
       const atStart = classStateOf(ctx, profile);
+      // FIX-195: the run reads the production flag after this time; live.json keeps the newest read. A clock that
+      // fails here fails where the run's own records need it, not before the request.
+      let sentAt: number | undefined;
+      try {
+        sentAt = ctx.deps.now();
+      } catch {
+        sentAt = undefined;
+      }
       const result = await sendRun(
         profile,
         script,
@@ -3568,7 +3577,7 @@ const COMMANDS: readonly Command[] = [
       const ignoredResults = historyResultsWarning(ctx.deps.env);
       if (ignoredResults) output.warnings = [...(output.warnings ?? []), ignoredResults];
       if (historyWarnings.length) output.warnings = [...(output.warnings ?? []), ...historyWarnings];
-      afterRun(ctx, output, "knowledge marker not written", () => markLive(ctx, profile, kb, known, result, output));
+      afterRun(ctx, output, "knowledge marker not written", () => markLive(ctx, profile, kb, known, result, output, sentAt));
       afterRun(ctx, output, "capability record not voided", () => voidStaleCapability(ctx, profile, result));
       // B-025: a result is fingerprinted only under a key whose stores are this instance's own; a run that
       // never reached the instance (ran no) has no result, and binds nothing.

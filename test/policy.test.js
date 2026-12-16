@@ -699,7 +699,7 @@ test("forget sweeps every store of one instance, touches no other instance, and 
   const left = filesOf(copy.dataDir, "dev");
   assert.ok(left.includes("locks knowledge/dev/lock"), "the caller's lock stays");
   assert.deepEqual(
-    left.filter((line) => !/^locks (knowledge\/dev\/lock|history\/dev\.jsonl\.lock|state\/dev\/class\.json\.lock)\.[er]\d+$/.test(line)),
+    left.filter((line) => !/^locks (knowledge\/dev\/(lock|live\.json\.lock)|history\/dev\.jsonl\.lock|state\/dev\/class\.json\.lock)\.[er]\d+$/.test(line)),
     ["data-class state/dev/class.json", "locks knowledge/dev/lock"],
     "only the confirmed class (B-271) and the locks stay: the caller's, and the claims and marks of the last epochs of the instance's locks (B-022)",
   );

@@ -240,5 +240,9 @@ test("no knowledge: the run carries knowledge.missing and no kb object, and keep
   assert.equal(json.knowledge.status, "missing");
   assert.equal(json.kb, undefined);
   const root = knowledgeDir("dev", dataDir(env));
-  assert.deepEqual(readdirSync(root), [LIVE_FILE]);
+  // The lock's own claims and marks (FIX-195) stay beside it.
+  assert.deepEqual(
+    readdirSync(root).filter((name) => !name.startsWith(`${LIVE_FILE}.lock`)),
+    [LIVE_FILE],
+  );
 });

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createRuntime, scriptsPageAnswer } from "../../eval/fake-glide/index.mjs";
-import { dataDir, runCli, testEnv, writeInstance } from "../support/cli.mjs";
+import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptsBackground } from "../support/fake-fetch.mjs";
 import { tempDir } from "../support/tmp.mjs";
 import { INSTANCE_SCRIPT, instanceInfo, ProductionRefused } from "../../build/knowledge/extract.js";
@@ -266,7 +266,10 @@ async function rawSession() {
   const instance = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime)));
   const file = path.join(tempDir("ai4snow-prod-"), "q.js");
   writeFileSync(file, "gs.print('x');");
-  const cli = (argv) => runCli(argv, { env, fetchImpl: instance.fetchImpl, validate: false, rawProduction: null });
+  // Each call is later than the last: live.json keeps the newest read of the flag (FIX-195), and a tie keeps a refusal.
+  let ticks = 0;
+  const now = () => FIXED_NOW + (ticks += 1000);
+  const cli = (argv) => runCli(argv, { env, fetchImpl: instance.fetchImpl, validate: false, rawProduction: null, now });
   const posts = () => instance.log().filter((key) => key === "POST sys.scripts.do").length;
   const raw = async () => {
     const before = posts();

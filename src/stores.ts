@@ -150,7 +150,7 @@ const REGISTRY: Record<StoreId, StoreDefinition> = {
   locks: {
     id: "locks",
     title:
-      "locks (knowledge/<instance>/lock, history/<instance>.jsonl.lock, state/attempts.json.lock, state/<instance>/class.json.lock, and beside each the claims and marks of its last epochs)",
+      "locks (knowledge/<instance>/lock, knowledge/<instance>/live.json.lock, history/<instance>.jsonl.lock, state/attempts.json.lock, state/<instance>/class.json.lock, and beside each the claims and marks of its last epochs)",
     locations: ["data"],
     raise: {
       sweep: false,
@@ -224,6 +224,7 @@ function knowledgeOwner([name, entry, ...rest]: string[]): Ownership | undefined
   if (entry === "staging") return own("builds", name);
   if (rest.length) return undefined;
   if (named(entry, "live.json")) return own("live", name);
+  if (entry.startsWith("live.json.lock") && (entry === "live.json.lock" || LOCK_SIBLING.test(entry.slice("live.json.lock".length)))) return own("locks", name);
   if (named(entry, "capabilities.json")) return own("capabilities", name);
   if (entry === "lock" || (entry.startsWith("lock.") && LOCK_SIBLING.test(entry.slice("lock".length)))) return own("locks", name);
   if (named(entry, "deleted-builds.json")) return own("deleted-builds", name);

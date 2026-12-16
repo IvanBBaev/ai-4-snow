@@ -6,10 +6,13 @@
 
 import { byCodePoint } from "../view.js";
 import type { PageInput } from "./core.js";
-import { capped, ident, listPages, normalLabel, text, type EntryModel, type Shard } from "./entry-model.js";
+import { capped, ident, listPages, listPartTemplate, normalLabel, text, type EntryModel, type Shard } from "./entry-model.js";
 
 export const GLOSSARY_TEMPLATE = "glossary@1";
 export const GLOSSARY_INDEX_TEMPLATE = "glossary-index@1";
+/** The templates of the parts a long list continues in. */
+export const GLOSSARY_PART_TEMPLATE = listPartTemplate(GLOSSARY_TEMPLATE);
+export const GLOSSARY_INDEX_PART_TEMPLATE = listPartTemplate(GLOSSARY_INDEX_TEMPLATE);
 
 const SHARED_NAMES = 3;
 const HEAD = ["| label | technical name | kind | note |", "|---|---|---|---|"];

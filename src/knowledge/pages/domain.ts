@@ -5,10 +5,13 @@
 
 import type { PageInput } from "./core.js";
 import { fileBase } from "./table.js";
-import { capped, ident, listPages, optIdent, text, type DomainInfo, type EntryModel } from "./entry-model.js";
+import { capped, ident, listPages, listPartTemplate, optIdent, text, type DomainInfo, type EntryModel } from "./entry-model.js";
 
 export const DOMAIN_TEMPLATE = "domain@1";
 export const DOMAIN_INDEX_TEMPLATE = "domain-index@1";
+/** The templates of the parts a long list continues in. */
+export const DOMAIN_PART_TEMPLATE = listPartTemplate(DOMAIN_TEMPLATE);
+export const DOMAIN_INDEX_PART_TEMPLATE = listPartTemplate(DOMAIN_INDEX_TEMPLATE);
 
 const PAGE_TABLES = 40;
 const CUSTOMISED = 20;

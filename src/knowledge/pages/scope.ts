@@ -6,10 +6,13 @@ import { objectName } from "../paths.js";
 import type { Row } from "../store.js";
 import { byCodePoint } from "../view.js";
 import type { PageInput } from "./core.js";
-import { capped, ident, listPages, optIdent, text, yesNo, type EntryModel, type ScopeInfo } from "./entry-model.js";
+import { capped, ident, listPages, listPartTemplate, optIdent, text, yesNo, type EntryModel, type ScopeInfo } from "./entry-model.js";
 
 export const SCOPE_TEMPLATE = "scope@1";
 export const SCOPE_INDEX_TEMPLATE = "scope-index@1";
+/** The templates of the parts a long list continues in. */
+export const SCOPE_PART_TEMPLATE = listPartTemplate(SCOPE_TEMPLATE);
+export const SCOPE_INDEX_PART_TEMPLATE = listPartTemplate(SCOPE_INDEX_TEMPLATE);
 
 const PAGE_TABLES = 40;
 const EDGES = 20;

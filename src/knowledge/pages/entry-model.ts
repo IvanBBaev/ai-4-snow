@@ -397,6 +397,9 @@ export interface ListSpec {
 
 const lineTokens = (lines: string[]): number => lines.reduce((sum, line) => sum + estimateTokens(line) + 1, 0);
 
+/** The template of the parts of a list page rendered with `template`: `scope@1` gives `scope-part@1`. */
+export const listPartTemplate = (template: string): string => template.replace("@", "-part@");
+
 /**
  * A page with a list: the intro, then as many rows as fit the soft target (at most `pageRows`),
  * then a pointer to the parts `<id>.tables`, `<id>.tables-2`, … holding the rest (N10), each
@@ -462,7 +465,7 @@ export function listPages(spec: ListSpec): PageInput[] {
     },
   ];
   const hash = sourceHash(spec.source, spec.template);
-  const partTemplate = spec.template.replace("@", "-part@");
+  const partTemplate = listPartTemplate(spec.template);
   chunks.forEach((rows, i) => {
     pages.push({
       ...base,

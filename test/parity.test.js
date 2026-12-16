@@ -1,7 +1,9 @@
-// B-630: the parity harness (test/support/parity.mjs) on the acme-dev fixture and a small B-309 snapshot. Every kb view
-// and every page type renders the same bytes with index.db and with SQLite switched off, and no SQLite prefilter drops a
-// row the TSV path's predicate accepts. The test of the test: a prefilter that drops one accepted row fails both, and a
-// view or a template without a parity row fails the completeness check.
+// B-630: the parity harness (test/support/parity.mjs) on the acme-dev fixture and a small B-309 snapshot, and on a build
+// whose every list page continues in parts. Every kb view and every page type renders the same bytes with index.db and
+// with SQLite switched off, and no SQLite prefilter drops a row the TSV path's predicate accepts. Where node:sqlite has no
+// FTS5 (Node 22.13.0) no build has an index.db, so there is nothing to compare and these tests skip. The test of the
+// test: a prefilter that drops one accepted row fails both, and a view or a template without a parity row fails the
+// completeness check.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { HOST, writeSnapshot } from "../scripts/gen-snapshot.mjs";
@@ -16,24 +18,24 @@ import {
   buildOf,
   cardsTwice,
   coverage,
+  gaps,
   parityRows,
   parityTargets,
   prefilterCases,
   random,
   renderTwice,
-  uncovered,
+  spillingExtraction,
 } from "./support/parity.mjs";
 
 const { sqlite, reason } = sqliteStatus();
 const needsSqlite = sqlite ? {} : { skip: `node:sqlite is not usable here: ${reason}` };
+const TAKEN = () => new Date("2026-01-01T00:00:00.000Z");
 
 /** The committed acme-dev fixture as a build. */
 function fixture() {
   const env = testEnv();
   writeInstance(env, "acme-dev", { host: "acme-dev.service-now.com" });
-  writeKnowledge("acme-dev", "acme-dev.service-now.com", knowledgeFixture("acme-dev"), 1, dataDir(env), {
-    now: () => new Date("2026-01-01T00:00:00.000Z"),
-  });
+  writeKnowledge("acme-dev", "acme-dev.service-now.com", knowledgeFixture("acme-dev"), 1, dataDir(env), { now: TAKEN });
   return { instance: "acme-dev", env };
 }
 
@@ -45,40 +47,57 @@ function snapshot() {
   return { instance: "synthetic", env };
 }
 
-const BUILDS = { "the acme-dev fixture": fixture, "a small B-309 snapshot": snapshot };
+/** A build whose every list page continues in parts (spillingExtraction). */
+function lists() {
+  const env = testEnv();
+  writeInstance(env, "acme-lists", { host: "acme-lists.service-now.com" });
+  writeKnowledge("acme-lists", "acme-lists.service-now.com", spillingExtraction(), 1, dataDir(env), { now: TAKEN });
+  return { instance: "acme-lists", env };
+}
+
+/** The builds of the byte comparison, with their rows; the spilling build needs only the entry pages, which `page index` renders. */
+const BUILDS = {
+  "the acme-dev fixture": { make: fixture, rows: parityRows, cards: true },
+  "a small B-309 snapshot": { make: snapshot, rows: parityRows, cards: true },
+  "a build whose every list continues in parts": { make: lists, rows: () => [["page", "index"]], cards: false },
+};
 /** What each build's parity test covered, by build: the completeness test needs them all. */
 const covered = new Map();
 
-for (const [name, make] of Object.entries(BUILDS))
+for (const [name, { make, rows, cards }] of Object.entries(BUILDS))
   test(`every kb view and every page render the same bytes with index.db and with SQLite switched off: ${name}`, needsSqlite, async () => {
     const target = make();
-    const rendered = [...(await renderTwice(target, parityRows(target))), ...cardsTwice(target)];
+    const rendered = [...(await renderTwice(target, rows(target))), ...(cards ? cardsTwice(target) : [])];
     assertSame(rendered);
     covered.set(name, coverage(rendered));
   });
 
-test("every kb view, page type and template has a parity row", needsSqlite, async () => {
+test("every kb view, page type and template has a parity row, and every one rendered is a target", needsSqlite, async () => {
   assert.deepEqual([...covered.keys()], Object.keys(BUILDS), "the parity test of every build ran first");
   const union = { views: new Set(), types: new Set(), templates: new Set() };
   for (const one of covered.values()) for (const [kind, set] of Object.entries(one)) for (const item of set) union[kind].add(item);
-  assert.deepEqual(uncovered(await parityTargets(), union), []);
+  assert.deepEqual(gaps(await parityTargets(), union), []);
 });
 
-test("a kb view, a page type or a template without a parity row fails the completeness check", async () => {
+test("a kb view, a page type or a template without a parity row, or one rendered that is no target, fails the completeness check", async () => {
   const targets = await parityTargets();
   const all = { views: new Set(targets.views), types: new Set(targets.types), templates: new Set(targets.templates) };
   assert.ok(
-    targets.views.includes("table") && targets.types.includes("table-part") && targets.templates.includes("flow@2"),
-    "the lists are read from the build",
+    targets.views.includes("table") && targets.types.includes("table-part") && ["flow@2", "scope-index-part@1"].every((t) => targets.templates.includes(t)),
+    "the lists are read from the build, the part templates of the lists among them",
   );
-  assert.deepEqual(uncovered(targets, all), []);
+  assert.deepEqual(gaps(targets, all), []);
   const grown = { views: [...targets.views, "brand-new"], types: [...targets.types, "brand-new"], templates: [...targets.templates, "brand-new@1"] };
-  assert.deepEqual(uncovered(grown, all), ["kb brand-new", "page type brand-new", "template brand-new@1"]);
+  assert.deepEqual(gaps(grown, all), ["kb brand-new", "page type brand-new", "template brand-new@1"]);
+  all.templates.add("brand-new-part@1");
+  assert.deepEqual(gaps(targets, all), ["template brand-new-part@1 is rendered but is no target"]);
 });
 
 const SEEDS = [1, 2, 3];
+/** The builds of the property test: the spec's two. */
+const PROPERTY_BUILDS = { "the acme-dev fixture": fixture, "a small B-309 snapshot": snapshot };
 
-for (const [name, make] of Object.entries(BUILDS))
+for (const [name, make] of Object.entries(PROPERTY_BUILDS))
   test(`no SQLite prefilter drops a row the TSV path's predicate accepts (seeded): ${name}`, needsSqlite, () => {
     const target = make();
     const { home, build } = buildOf(target);

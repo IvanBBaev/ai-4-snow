@@ -16,6 +16,7 @@ import { fileBase } from "../../build/knowledge/pages/table.js";
 import { currentBuild, readIdentity, readMeta, readTsv } from "../../build/knowledge/store.js";
 import { ancestry, byCodePoint, CODE_DATASETS, loadKnowledge, rowsWhere } from "../../build/knowledge/view.js";
 import { dataDir, runCli } from "./cli.mjs";
+import { plausible } from "./knowledge.mjs";
 
 /** SQLite switched off: every reader takes the TSV path. */
 export const TSV_ONLY = Object.freeze({ reason: "switched off by the parity harness" });
@@ -39,12 +40,25 @@ export async function parityTargets() {
   return { views: [...KB_SUBCOMMANDS].sort(byCodePoint), types: Object.keys(TOKEN_BUDGETS).sort(byCodePoint), templates: await exportedTemplates() };
 }
 
-/** The targets no row covers, as `kb <view>`, `page type <type>` and `template <template>`; empty when every one has a row. */
-export function uncovered(targets, covered) {
+/**
+ * What the rows leave out: a target no row covers (`kb <view>`, `page type <type>`, `template <template>`), and a view,
+ * page type or template the rows rendered that is no target (a template no page module exports, a list's part form
+ * among them). Empty when complete.
+ */
+export function gaps(targets, covered) {
+  const kinds = [
+    ["views", "kb"],
+    ["types", "page type"],
+    ["templates", "template"],
+  ];
   return [
-    ...targets.views.filter((view) => !covered.views.has(view)).map((view) => `kb ${view}`),
-    ...targets.types.filter((type) => !covered.types.has(type)).map((type) => `page type ${type}`),
-    ...targets.templates.filter((template) => !covered.templates.has(template)).map((template) => `template ${template}`),
+    ...kinds.flatMap(([kind, label]) => targets[kind].filter((item) => !covered[kind].has(item)).map((item) => `${label} ${item}`)),
+    ...kinds.flatMap(([kind, label]) =>
+      [...covered[kind]]
+        .filter((item) => !targets[kind].includes(item))
+        .sort(byCodePoint)
+        .map((item) => `${label} ${item} is rendered but is no target`),
+    ),
   ];
 }
 
@@ -298,6 +312,30 @@ export function parityRows(target) {
     ["logic", coded],
     ["logic", coded, "--diagrams"],
   ];
+}
+
+/**
+ * A hand-made extraction whose every list page continues in parts (listPages): 90 vendors with one custom application
+ * each, for the domain, scope and glossary indexes; 100 tables in the first application, for its scope and glossary
+ * pages; and 45 u_ tables, for global-custom's domain page. `kb page index` renders all of them.
+ */
+export function spillingExtraction() {
+  const scopes = [["global", "global", "Global", "", "", "sys_scope", "", "true"]];
+  const tables = [];
+  const fields = [];
+  const add = (sysId, name, label, scope) => {
+    tables.push([sysId, name, label, "", scope, "0"]);
+    fields.push([name, "u_state", "State", "string", "", "40", "0", "0", "1", "0", scope]);
+  };
+  for (let v = 1; v <= 90; v++) {
+    const n = String(v).padStart(3, "0");
+    const scope = `x_v${n}_field_service_work_orders_app`;
+    scopes.push([`s${n}`, scope, `Field service work orders of vendor ${n}`, "1.0.0", `Vendor ${n} Inc`, "sys_app", "es_latest", "true"]);
+    for (let t = 1; t <= (v === 1 ? 100 : 1); t++) add(`t${n}_${t}`, `${scope}_t${String(t).padStart(3, "0")}`, `Work order list ${n} ${t}`, `s${n}`);
+  }
+  for (let u = 1; u <= 45; u++) add(`u${u}`, `u_work_order_${String(u).padStart(3, "0")}`, `Work order ${u}`, "global");
+  const info = { instanceName: "acme_lists", build: "glide-test", war: "", timeZone: "UTC", dateFormat: "", timeFormat: "", discoveredBy: "admin" };
+  return plausible({ info, warnings: [], datasets: { scopes, tables, fields } });
 }
 
 // --- the property: no SQLite prefilter drops a row the TSV path's predicate accepts ---

@@ -36,7 +36,8 @@ interface Scored {
   score: number;
 }
 
-const definesField = (kb: Knowledge, table: string, field: string): boolean =>
+/** Whether `table` itself defines a field named `field`: index.db's tablesWithField, or the table's own fields on the TSV path. */
+export const definesField = (kb: Knowledge, table: string, field: string): boolean =>
   kb.index ? kb.index.tablesWithField(field).has(table) : (kb.fieldsByTable.get(table) ?? []).some((f) => f.field === field);
 
 /** The tables and fields to score: all of them, or index.db's candidates holding every word. */
@@ -68,7 +69,11 @@ function boost(kb: Knowledge, row: Row): number {
   return score;
 }
 
-function scoreTable(kb: Knowledge, row: Row, query: string[], raw: string): number | undefined {
+/**
+ * find's predicate for a table (`query`: the query's tokens, `raw`: the query trimmed and in lower case): its score
+ * before the boosts, undefined when the table does not match. Every SQLite prefilter must keep what it accepts (B-630).
+ */
+export function matchTable(row: Row, query: string[], raw: string): number | undefined {
   // Every test is on token sets, so the order of the words never changes the rank.
   const name = row.name ?? "";
   const label = row.label ?? "";
@@ -81,6 +86,18 @@ function scoreTable(kb: Knowledge, row: Row, query: string[], raw: string): numb
   else if (containsAll(labelTokens, query)) base = 300;
   else if (containsAll(nameTokens, query)) base = 200;
   else if (containsAll([...labelTokens, ...nameTokens], query)) base = 150;
+  return base;
+}
+
+/** find's predicate for a field: its score before the boost of a custom table, undefined when the field does not match (B-630, as matchTable). */
+export function matchField(row: Row, want: string[]): number | undefined {
+  const labelTokens = tokens(row.label ?? "");
+  const fieldTokens = tokens((row.field ?? "").replace(/_/g, " "));
+  return sameSet(labelTokens, want) ? 100 : containsAll(labelTokens, want) ? 80 : containsAll(fieldTokens, want) ? 60 : undefined;
+}
+
+function scoreTable(kb: Knowledge, row: Row, query: string[], raw: string): number | undefined {
+  const base = matchTable(row, query, raw);
   return base === undefined ? undefined : base + boost(kb, row);
 }
 
@@ -112,9 +129,7 @@ export function find(kb: Knowledge, query: string, options: FindOptions = {}, in
   const fields: Array<{ row: Row; score: number }> = [];
   if (kind !== "table") {
     for (const row of scan.fields) {
-      const labelTokens = tokens(row.label ?? "");
-      const fieldTokens = tokens((row.field ?? "").replace(/_/g, " "));
-      const score = sameSet(labelTokens, want) ? 100 : containsAll(labelTokens, want) ? 80 : containsAll(fieldTokens, want) ? 60 : undefined;
+      const score = matchField(row, want);
       if (score !== undefined) fields.push({ row, score: score + (/^(x_|u_)/.test(row.table ?? "") ? 10 : 0) });
     }
     fields.sort((a, b) => b.score - a.score || byCodePoint(`${a.row.table}.${a.row.field}`, `${b.row.table}.${b.row.field}`));

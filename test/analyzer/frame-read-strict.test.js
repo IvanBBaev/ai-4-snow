@@ -174,41 +174,53 @@ for (const file of FORMS) {
   });
 }
 
-/** The frameless verdicts of the fixtures, unprotected and protected, as they were before FRAME-READ-STRICT existed (but for the write findings of FIX-106). */
+/**
+ * The frameless verdicts of the fixtures, unprotected and protected, as they were before
+ * FRAME-READ-STRICT existed (but for the write findings of FIX-106, and EXEC-UNMODELED, FIX-152: a
+ * write to a global or a prototype, a getter, reflection and the like are X outside a frame).
+ */
 const FRAMELESS = {
   "neg-functions-where-named.js": ["pass", "protected"],
   "neg-listed-reads.js": ["pass", "protected"],
-  "neg-owned-values.js": ["pass", "protected"],
+  "neg-owned-values.js": ["block EXEC-UNMODELED", "protected EXEC-UNMODELED"],
   "neg-strings.js": ["pass", "protected"],
   "pos-borrowed-receiver.js": ["pass", "protected"],
-  "pos-dynamic-code.js": ["block EXEC-DYNAMIC", "protected EXEC-DYNAMIC"],
+  "pos-dynamic-code.js": ["block EXEC-DYNAMIC EXEC-UNMODELED", "protected EXEC-DYNAMIC EXEC-UNMODELED"],
   "pos-field-assignment.js": ["pass", "protected"],
-  "pos-foreign-function-kept.js": ["block EXEC-DYNAMIC-MEMBER META-WRAPPER-INTERNAL", "protected EXEC-DYNAMIC-MEMBER META-WRAPPER-INTERNAL"],
+  // FIX-152 round 3: JSON.parse kept as a value is a decoding the analyzer cannot fold, in a script of the class.
+  "pos-foreign-function-kept.js": [
+    "block EXEC-DYNAMIC-MEMBER EXEC-UNMODELED META-WRAPPER-INTERNAL NEVER-CONTROL NEVER-EVIDENCE NEVER-PLATFORM-APP NEVER-TABLE-ACCESS WRITE-UPDATESET-LIFECYCLE WRITE-UPDATESET-SWITCH",
+    "block EXEC-DYNAMIC-MEMBER EXEC-UNMODELED META-WRAPPER-INTERNAL NEVER-CONTROL NEVER-EVIDENCE NEVER-PLATFORM-APP NEVER-TABLE-ACCESS WRITE-UPDATESET-LIFECYCLE WRITE-UPDATESET-SWITCH",
+  ],
   "pos-foreign-function-member.js": ["block EXEC-DYNAMIC-MEMBER", "protected EXEC-DYNAMIC-MEMBER"],
   "pos-glide-evaluator.js": ["block EXEC-DYNAMIC", "protected EXEC-DYNAMIC"],
   "pos-glidefilter-javascript.js": ["pass", "protected"],
-  "pos-global-assignment.js": ["pass", "protected"],
+  // FIX-152 round 3: JSON.parse kept as a value is a decoding the analyzer cannot fold, in a script of the class.
+  "pos-global-assignment.js": [
+    "block EXEC-UNMODELED NEVER-CONTROL NEVER-EVIDENCE NEVER-PLATFORM-APP NEVER-TABLE-ACCESS WRITE-UPDATESET-LIFECYCLE WRITE-UPDATESET-SWITCH",
+    "block EXEC-UNMODELED NEVER-CONTROL NEVER-EVIDENCE NEVER-PLATFORM-APP NEVER-TABLE-ACCESS WRITE-UPDATESET-LIFECYCLE WRITE-UPDATESET-SWITCH",
+  ],
   "pos-gs-include.js": ["pass", "protected"],
-  "pos-implicit-members.js": ["pass", "protected"],
+  "pos-implicit-members.js": ["block EXEC-UNMODELED", "protected EXEC-UNMODELED"],
   "pos-javascript-encoded-query.js": ["pass", "protected"],
   "pos-javascript-folded.js": ["pass", "protected"],
   "pos-javascript-query-value.js": ["pass", "protected"],
   "pos-non-literal-query.js": ["pass", "protected"],
-  "pos-object-create.js": ["pass", "protected"],
+  "pos-object-create.js": ["block EXEC-UNMODELED", "protected EXEC-UNMODELED"],
   "pos-packages.js": ["block EXEC-JAVA", "protected EXEC-JAVA"],
   "pos-printing.js": ["pass", "protected"],
-  "pos-prototype-assignment.js": ["pass", "protected"],
+  "pos-prototype-assignment.js": ["block EXEC-UNMODELED", "protected EXEC-UNMODELED"],
   "pos-receiver-changing.js": ["pass", "protected"],
-  "pos-reflective-writes.js": ["pass", "protected"],
+  "pos-reflective-writes.js": ["block EXEC-UNMODELED", "protected EXEC-UNMODELED"],
   "pos-reviver-and-run-time-prototype.js": ["pass", "protected"],
   "pos-scoped-evaluator.js": ["block EXEC-DYNAMIC", "protected EXEC-DYNAMIC"],
   "pos-script-include.js": ["pass", "protected"],
-  "pos-this-and-with.js": ["block CORR-UNDEFINED-VAR EXEC-DYNAMIC-MEMBER", "protected CORR-UNDEFINED-VAR EXEC-DYNAMIC-MEMBER"],
-  "pos-trusted-name-call.js": ["pass", "protected"],
+  "pos-this-and-with.js": ["block CORR-UNDEFINED-VAR EXEC-DYNAMIC-MEMBER EXEC-UNMODELED", "protected CORR-UNDEFINED-VAR EXEC-DYNAMIC-MEMBER EXEC-UNMODELED"],
+  "pos-trusted-name-call.js": ["block EXEC-UNMODELED", "protected EXEC-UNMODELED"],
   "pos-unknown-class.js": ["pass", "protected"],
   "pos-unresolved-call.js": [
-    "block CORR-UPDATE-UNLOADED ES-LEVEL EXEC-DYNAMIC-MEMBER WRITE-DML WRITE-UNRESOLVED-TABLE WRITE-UPDATESET",
-    "protected CORR-UPDATE-UNLOADED ES-LEVEL EXEC-DYNAMIC-MEMBER WRITE-DML WRITE-UNRESOLVED-TABLE WRITE-UPDATESET",
+    "block CORR-UPDATE-UNLOADED ES-LEVEL EXEC-DYNAMIC-MEMBER EXEC-UNMODELED WRITE-DML WRITE-UNRESOLVED-TABLE WRITE-UPDATESET",
+    "protected CORR-UPDATE-UNLOADED ES-LEVEL EXEC-DYNAMIC-MEMBER EXEC-UNMODELED WRITE-DML WRITE-UNRESOLVED-TABLE WRITE-UPDATESET",
   ],
   "pos-untyped-member-value.js": ["block ES-LEVEL", "block ES-LEVEL"],
   "pos-wrapper-arguments.js": ["block ES-LEVEL", "block ES-LEVEL"],

@@ -291,13 +291,7 @@ for (const [name, script, target] of WRAPPER_INTERNAL) {
 // Inert pins (OD-64): fictional names only. A member read that is no computed member reaches
 // past the rule: a name resolved inside `with` (a reflective read is read as the member since
 // FIX-112). SECURITY.md lists it; a pin that starts to be reported moves up.
-const WRAPPER_INTERNAL_GAPS = [
-  [
-    "a member read as a name inside with",
-    "function kgfixRead() {\n  with (arguments) {\n    return kgfixMember;\n  }\n}\nreturn kgfixRead();",
-    "a name inside with may be a member of its object; with on arguments is no EXEC-DYNAMIC-MEMBER either",
-  ],
-];
+const WRAPPER_INTERNAL_GAPS = [];
 
 for (const [name, script, why] of WRAPPER_INTERNAL_GAPS) {
   test(`known gap of META-WRAPPER-INTERNAL (not detected): ${name}`, () => {
@@ -707,6 +701,21 @@ const FRAME_BLOCKED = [
   ],
 ];
 
+// FIX-152: what B-967 took on trust that no PDI has confirmed: the receiver a built-in gives an
+// ECMAScript callable, a lower-case member of an untyped value used as a value, the platform's own
+// conversion of its values.
+FRAME_BLOCKED.push(
+  ["ECMAScript's own callable given as a callback", "return ['1', '2'].map(Number).length;"],
+  [
+    "a lower-case member of a value the analyzer cannot type, read as a value",
+    "function kgfixPick(v) {\n  return v.kgfix_field;\n}\nreturn kgfixPick({}) === undefined;",
+  ],
+  [
+    "the platform's own conversion of a field read in a string",
+    "var gr = new GlideRecord('x_kg_task');\ngr.setLimit(1);\ngr.query();\nreturn gr.next() ? 'state ' + gr.kgfix_state : '';",
+  ],
+);
+
 for (const [name, script] of FRAME_BLOCKED) {
   test(`FRAME-READ-STRICT refuses in a frame, whatever the flags: ${name}`, () => {
     for (const isProtected of [false, true]) {
@@ -741,26 +750,6 @@ const FRAME_GAPS = [
     "a listed read of a table whose query business rule, ACL script or calculated field runs code",
     "var gr = new GlideRecordSecure('x_kg_hooked');\ngr.setLimit(1);\ngr.query();\nreturn gr.next() ? gr.getDisplayValue('u_kgfix_calculated') : null;",
     "the instance runs its own read-time scripts on a listed read",
-  ],
-  [
-    "ECMAScript's own callable given as a callback",
-    "return ['1', '2'].map(Number).length;",
-    "a built-in runs it with the receiver the caller passes, which it is taken to ignore, as ECMAScript says; Rhino's handling is not yet checked on an instance",
-  ],
-  [
-    "a lower-case member of a value the analyzer cannot type, read as a value",
-    "function kgfixPick(v) {\n  return v.kgfix_field;\n}\nreturn kgfixPick({}) === undefined;",
-    "it may be a record's field; a call of it, .call, .apply, a callback, a member a built-in calls by itself and a call under a method's name of an object that keeps it are refused",
-  ],
-  [
-    "a write by a name the analyzer cannot tell, which may name the prototype at run time",
-    "var kgfixBox = {};\nkgfixBox[A4S.params.kgfix_key] = 1;\nreturn kgfixBox;",
-    "its value must be no function the script did not write, and calls on the object stay ECMAScript's own; a prototype set so answers reads",
-  ],
-  [
-    "the platform's own conversion of a field read in a string",
-    "var gr = new GlideRecord('x_kg_task');\ngr.setLimit(1);\ngr.query();\nreturn gr.next() ? 'state ' + gr.kgfix_state : '';",
-    "a field's toString, and the platform's other conversions of its own values, are taken as reads",
   ],
   [
     "javascript: built at run time and given to a listed read that takes no query term",
@@ -870,12 +859,6 @@ const HUGE_TABLE_GAPS = [
     `var kgfixLogs = new GlideRecord('syslog');\n${KGFIX_WINDOW}\nkgfixLogs.addEncodedQuery('level=2^NQlevel=3');\nkgfixLogs.query();\nreturn kgfixLogs.next();`,
     {},
     "a condition added by addQuery is taken to hold in every ^NQ query of the filter",
-  ],
-  [
-    "with --raw, a top-level function reached through an alias of this",
-    `var kgfixLogs = new GlideRecord('syslog');\nfunction kgfixShow() {\n  kgfixLogs.query();\n}\nvar kgfixSelf = this;\nkgfixSelf.kgfixShow();\n${KGFIX_WINDOW}\nkgfixShow();\nkgfixLogs.next();`,
-    { raw: true },
-    "only this.name and global.name are read as a call of a top-level function; an alias, globalThis or (0, this) is not",
   ],
   [
     "a callback the script's own forEach keeps and calls later",
@@ -1509,6 +1492,8 @@ for (const [name, place] of UNDECLARED_DOUBTED) {
       for (const over of [{ write: true }, { write: true, force: true }]) {
         const verdict = judgeUndeclared(place(code), over);
         assert.deepEqual([verdict.decision, rulesAt(verdict, "WRITE-UNRESOLVED-TABLE")], ["block", 1], `${write}, ${JSON.stringify(over)}`);
+        // The undeclared write is a form of EXEC-UNMODELED's class too, stacked (FIX-152).
+        assert.ok(rulesAt(verdict, "EXEC-UNMODELED") > 0, `${write}, ${JSON.stringify(over)}: EXEC-UNMODELED`);
       }
   });
   test(`a record of an undeclared alias of A4S ${name}, handed to a function of the script, keeps its table's own rule`, () => {
@@ -1651,6 +1636,17 @@ for (const [name, place] of [
       const role = judgeUndeclared(place(code).replaceAll("'x_kg_table'", "'sys_user_has_role'"), { write: true });
       assert.deepEqual([role.decision, rulesAt(role, "WRITE-SECURITY-TABLE"), rulesAt(role, "WRITE-UNRESOLVED-TABLE")], ["block", 1, 0], code);
     }
+    // FIX-152, stacked: an undeclared alias's write is EXEC-UNMODELED wherever it stands, the proof notwithstanding, so
+    // --write alone sends no write through it and the user's --allow EXEC-UNMODELED does; A4S itself and a declared
+    // alias are no form of the class.
+    const undeclared = name.startsWith("an undeclared alias");
+    const insert = place("kgfixRec.initialize();\nkgfixRec.insert();\n");
+    const written = judgeUndeclared(insert, { write: true });
+    assert.equal(rulesAt(written, "EXEC-UNMODELED") > 0, undeclared, "EXEC-UNMODELED");
+    assert.equal(written.decision, undeclared ? "block" : judgeUndeclared(throughA4S(insert), { write: true }).decision);
+    // (--force lowers the ES level of a template, which one of the forms holds.)
+    if (undeclared)
+      assert.ok(["pass", "warn"].includes(judgeUndeclared(insert, { write: true, force: true, allow: ["EXEC-UNMODELED"] }).decision), "--allow EXEC-UNMODELED");
   });
 }
 // FIX-142: the wrapper's helpers taken as a value (into a variable, by a pattern, through a sequence or
@@ -3956,21 +3952,6 @@ test("a write of the runner property stays WRITE-PROPERTY (tier X), and is no EX
 // code the analyzer does not see (a script include, B-274). SECURITY.md lists them.
 const ATF_GAPS = [
   ["an executor a script include makes", "var kgfixT = new x_acme_app.AtfHelper().executor(); kgfixT.start();", "CALL-SCRIPT-INCLUDE is only info (B-274)"],
-  [
-    "statics an enumerator a script include returns hands out, from a class through a helper's parameters, called without this",
-    "function kgfixEach(kgfixO, kgfixX) { return kgfixO.values(kgfixX); } kgfixEach(new x_acme_app.Util().objectApi(), sn_atf.TestHelper).forEach(function (kgfixF) { kgfixF(); });",
-    "neither parameter is typed, what the script include returns is an unknown effect, and a static runs without a this (B-274; B-035's draft FIX-NEW-copied-reflective-thrown-method)",
-  ],
-  [
-    "a function code the analyzer does not see returns, run with an object of the namespace given through a parameter as this",
-    "function kgfixUse(kgfixT) { new x_acme_app.Util().pick().call(kgfixT); } kgfixUse(new sn_atf.TestHelper());",
-    "the parameter is not typed, so no object of the namespace is this where the function runs, and what the script include returns is an unknown effect (B-274; B-035's draft FIX-NEW-copied-reflective-thrown-method)",
-  ],
-  [
-    "Object reached by a reflective read of constructor, enumerating a parameter",
-    "function kgfixUse(kgfixX) { return Reflect.get({}, 'constructor').values(kgfixX); } kgfixUse(sn_atf.TestHelper).forEach(function (kgfixF) { kgfixF(); });",
-    "what Reflect.get returns is not typed, so values() on it counts only on an object of the namespace, and the parameter is not typed (B-035's draft FIX-NEW-copied-reflective-thrown-method)",
-  ],
 ];
 
 for (const [name, script, why] of ATF_GAPS) {
@@ -4364,8 +4345,15 @@ test("the text scan keeps the table's rules for what a replaced A4S.table gives,
 });
 // Neighbours keep main's verdict: no channel, or a rule that only adds findings.
 test("with no channel that may replace it, A4S.table keeps its trusted record (FIX-141)", () => {
+  // The record is GlideRecord's: no helper FIX-141 distrusts refuses its setProperty. The API reference does not list
+  // that method for the class, a form of EXEC-UNMODELED's class (FIX-152, B-026's draft), and the text names a listed
+  // property, so the never list refuses the script through that rule's text test alone.
   const setter = kgfixRun(`var kgfixR = A4S.table('x_kg_table');\n${KGFIX_SETTER}return 1;`, { write: true });
-  assert.equal(setter.decision, "pass", setter.findings.map((f) => f.rule).join(", "));
+  assert.ok(!setter.findings.some((f) => f.rule === "WRITE-UNRESOLVED-TABLE"), setter.findings.map((f) => f.rule).join(", "));
+  assert.ok(
+    setter.findings.filter((f) => f.action === "block").every((f) => f.rule === "EXEC-UNMODELED" || (f.never && /does not model/.test(f.message))),
+    setter.findings.map((f) => `${f.rule}: ${f.message}`).join(" | "),
+  );
   const insert = kgfixRun("var kgfixR = A4S.table('x_kg_item');\nkgfixR.initialize();\nkgfixR.insert();\nreturn 1;", { write: true });
   assert.ok(!insert.findings.some((f) => f.rule === "WRITE-UNRESOLVED-TABLE"), "a literal table of no rule resolves");
   const helper = kgfixRun("var kgfixR = new GlideRecord('sys_db_object');\nif (kgfixR.get('x_kg_id')) A4S.mustUpdate(kgfixR);\nreturn 1;", {

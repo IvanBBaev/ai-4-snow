@@ -4,6 +4,7 @@
 // of a value the analyzer cannot type, an element), put there by a literal, a write, a getter or a
 // prototype. In a story frame such a call is refused.
 function wrap(api, list) {
+  // expect: FRAME-READ-STRICT@+1
   var own = { map: api.kgfix_fn };
   // expect: FRAME-READ-STRICT@+1
   own.map('x_kg_task', A4S.params.kgfix_q);
@@ -11,6 +12,7 @@ function wrap(api, list) {
   box.concat = list[0];
   // expect: FRAME-READ-STRICT@+1
   box.concat(',');
+  // expect: FRAME-READ-STRICT@+1
   var lazy = { get filter() { return api.kgfix_fn; } };
   // expect: FRAME-READ-STRICT@+1
   lazy.filter(0);

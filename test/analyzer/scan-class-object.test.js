@@ -18,19 +18,33 @@ const FOLLOWED = [
   "function save(gr) {\n  var rows, um;\n  um = new GlideUpdateManager2();\n  um /* the set */ .saveRecord(gr);\n}",
   "var um = null;\nif (!um) um = new GlideUpdateManager2();\nif (um !== null && null != um) um?.saveRecord(gr);",
   "if (typeof GlideUpdateManager2 === 'undefined') gs.info('none');\nvar um = new GlideUpdateManager2(), gr = 1;\num.saveRecord(gr);",
-  "kgfixLog();\num = new GlideUpdateManager2()\num.saveRecord(gr)",
   "kgfixLog()\nvar um = new GlideUpdateManager2()\num.saveRecord(gr)",
   "switch (kgfixX) {\n  case 1: var um = new GlideUpdateManager2(); um.saveRecord(gr); break;\n  default: kgfixLog(); um = new GlideUpdateManager2(); um.saveRecord(gr);\n}",
-  "var o = { save: function (gr) { um = new GlideUpdateManager2(); um.saveRecord(gr); }, add(gr) { um = new GlideUpdateManager2(); um.saveRecord(gr); } };",
   "rows.forEach(function each(gr) { var n, um; um = new GlideUpdateManager2(); um.saveRecord(gr); });",
-  "go(gr => { um = new GlideUpdateManager2(); um.saveRecord(gr); });",
   "for (var i = 0, um; i < 1; i++) {\n  um = new GlideUpdateManager2();\n  um.saveRecord(gr);\n}",
-  "for each (var r in rows) um = new GlideUpdateManager2();\num.saveRecord(gr);",
-  "with (kgfixO) { um = new GlideUpdateManager2(); }\num.saveRecord(gr);",
-  "try { um = new GlideUpdateManager2(); } finally { um = null; }",
   "var ok = kgfixX instanceof GlideUpdateManager2;",
   "gs.info('GlideUpdateManager2 saved it'); // GlideUpdateManager2",
   "var glideUpdateManager2 = new GlideUpdateManager2();\nglideUpdateManager2.saveRecord(gr);",
+  // The same with the variable declared: a write to a name the script does not declare, and `with`, are
+  // EXEC-UNMODELED's forms (FIX-152), refused below as the text names the class.
+  "var um;\nkgfixLog();\num = new GlideUpdateManager2()\num.saveRecord(gr)",
+  "var um;\nvar o = { save: function (gr) { um = new GlideUpdateManager2(); um.saveRecord(gr); }, add(gr) { um = new GlideUpdateManager2(); um.saveRecord(gr); } };",
+  "var um;\ngo(gr => { um = new GlideUpdateManager2(); um.saveRecord(gr); });",
+  "var um;\nfor each (var r in rows) um = new GlideUpdateManager2();\num.saveRecord(gr);",
+  "var um;\ntry { um = new GlideUpdateManager2(); } finally { um = null; }",
+];
+
+/**
+ * A script of EXEC-UNMODELED's class (a write to a name it does not declare, `with`), whose text names
+ * the class: refused as the lifecycle on every profile, however the scan follows the object (FIX-152).
+ */
+const CLASS_FORMS = [
+  "kgfixLog();\num = new GlideUpdateManager2()\num.saveRecord(gr)",
+  "var o = { save: function (gr) { um = new GlideUpdateManager2(); um.saveRecord(gr); }, add(gr) { um = new GlideUpdateManager2(); um.saveRecord(gr); } };",
+  "go(gr => { um = new GlideUpdateManager2(); um.saveRecord(gr); });",
+  "for each (var r in rows) um = new GlideUpdateManager2();\num.saveRecord(gr);",
+  "with (kgfixO) { um = new GlideUpdateManager2(); }\num.saveRecord(gr);",
+  "try { um = new GlideUpdateManager2(); } finally { um = null; }",
 ];
 
 /** The class or an object of it in a place the scan does not follow; no method is named, so nothing else can refuse it. */
@@ -128,6 +142,10 @@ const LOST = [
 
 test("saveRecord on an update manager the scan follows is no lifecycle finding", () => {
   for (const script of FOLLOWED) assert.equal(refused(script), false, script);
+});
+
+test("a script of the class FIX-152 refuses that names the update manager is refused as the lifecycle, however the scan follows it", () => {
+  for (const script of CLASS_FORMS) assert.equal(refused(script), true, script);
 });
 
 test("the class or an object of it that goes where the scan does not follow it is refused as the lifecycle", () => {

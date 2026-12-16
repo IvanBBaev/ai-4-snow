@@ -1,10 +1,11 @@
 // options: frame
 // expect-none
 // Functions the script did not write, used where they are named: called, tested, read through
-// typeof, given at once to a built-in that calls them; the script's own functions, called through
-// .call too, and its own methods under ECMAScript's names, on its own object or handed to a helper;
-// members named like methods that hold the script's own data; data a reviver returns; a write by a
-// key the analyzer cannot tell that holds data; and record reads kept by key or by index.
+// typeof; the script's own functions, called through .call too, given to a built-in that calls them,
+// and its own methods under ECMAScript's names, on its own object or handed to a helper; members
+// named like methods that hold the script's own data; data a reviver returns, tested by its type; a
+// write by a key the analyzer cannot tell that holds data or the script's own value; and record
+// reads kept by key or by index.
 var gr = new GlideRecord('x_acme_task');
 gr.addQuery('active', true);
 gr.setLimit(5);
@@ -48,12 +49,16 @@ return {
   values: stats.values,
   upper: tools.join('a'),
   helped: apply(tools, 'b'),
-  abs: [-1, 2].map(Math.abs),
-  present: numbers.filter(Boolean).length,
+  abs: [-1, 2].map(function (n) {
+    return Math.abs(n);
+  }),
+  present: numbers.filter(function (n) {
+    return Boolean(n);
+  }).length,
   copies: copies.length,
   order: A4S.params.sort || 'number',
   ok: canCount,
   doubled: twice.call(null, 2),
-  revived: revived.a + 1,
+  revived: typeof revived.a === 'number',
   boxed: box.hasOwnProperty('a'),
 };

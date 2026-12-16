@@ -198,6 +198,8 @@ const ROW_WHAT: Readonly<Record<string, string>> = {
 };
 
 const rowWhat = (rule: string): string => ROW_WHAT[rule] ?? "a change ai-4-snow never sends";
+/** What the row of a never rule guards, in words, for another rule's never findings (FIX-152). */
+export const neverRowWhat = rowWhat;
 
 const LISTED = `it is on ai-4-snow's never list (version ${NEVER_LIST.version}), and no flag unlocks it`;
 

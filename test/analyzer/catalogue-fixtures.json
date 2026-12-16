@@ -32,6 +32,7 @@
   "GlideSession.clearClientData": "gs.getSession().clearClientData('k');",
   "GlideSession.setStrictQuery": "gs.getSession().setStrictQuery(false);",
   "GlideSession.setLanguage": "gs.getSession().setLanguage('de');",
+  "GlideSession.getCurrentDomainID": "return gs.getSession().getCurrentDomainID();",
   "gs.setProperty": "gs.setProperty('x_acme_app.flag', 'true');",
   "GlideProperties.set": "GlideProperties.set('x_acme_app.flag', 'true');",
   "gs.eventQueue": "gs.eventQueue('x_acme_app.event', gr, '1', '2');",

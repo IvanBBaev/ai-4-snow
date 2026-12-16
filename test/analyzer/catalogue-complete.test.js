@@ -64,7 +64,7 @@ const METHOD_COUNTS = {
   GlideDuration: 10,
   GlideSchedule: 8,
   GlideSysAttachment: 10,
-  GlideSession: 19,
+  GlideSession: 20,
   GlideUser: 29,
   GlideFilter: 4,
   GlideTableHierarchy: 10,

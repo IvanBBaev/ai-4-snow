@@ -58,8 +58,8 @@ const textOfCode = (code: number): number => -3 - code;
  * A test of the patterns of the never list (lower case, a trailing `*` matches by prefix) against
  * the names of `roots`: true when one of them may spell a name the pattern matches.
  */
-export function spelledNameTest(roots: readonly SpelledName[], maxWork = MAX_WORK): (pattern: string) => boolean {
-  const test = compileNames(roots, false, maxWork);
+export function spelledNameTest(roots: readonly SpelledName[], maxWork = MAX_WORK, strictPrefix = false): (pattern: string) => boolean {
+  const test = compileNames(roots, false, maxWork, strictPrefix);
   return (pattern) => test(pattern).some(Boolean);
 }
 
@@ -73,9 +73,11 @@ export function propertyNameTest(roots: readonly SpelledName[], maxWork = MAX_WO
 
 /**
  * Both tests: `property` gives an answer for each of `roots`, and counts a name made of unknown
- * parts alone; without it there is one answer, for all of them together.
+ * parts alone; without it there is one answer, for all of them together. With `strictPrefix` (FIX-152's container
+ * form) a name counts only where a known part lies inside a prefix pattern's fixed text: one that stands after it
+ * (`x + '_done'` against `setcurrentapplication*`) spells none of the name the pattern matches.
  */
-function compileNames(roots: readonly SpelledName[], property: boolean, maxWork: number): (pattern: string) => readonly boolean[] {
+function compileNames(roots: readonly SpelledName[], property: boolean, maxWork: number, strictPrefix = false): (pattern: string) => readonly boolean[] {
   const composites: Composite[] = [];
   const texts: string[] = [];
   const indexOf = new Map<SpelledName, number>();
@@ -158,7 +160,7 @@ function compileNames(roots: readonly SpelledName[], property: boolean, maxWork:
       for (let at = 0; at <= end; at++) {
         if (at + text.length <= end) {
           if (target.startsWith(text, at)) inside |= 1 << at;
-        } else if (prefix && text.startsWith(target.slice(at))) completes |= 1 << at;
+        } else if (prefix && (!strictPrefix || at < end) && text.startsWith(target.slice(at))) completes |= 1 << at;
       }
       return { inside, completes, length: text.length };
     });
@@ -198,8 +200,16 @@ function compileNames(roots: readonly SpelledName[], property: boolean, maxWork:
             } else if (code < 0) {
               const fit = fits[textOfCode(code)]!;
               if (fit.length === 0) continue;
-              known = textEnds(plain | known, fit);
-              plain = 0;
+              if (strictPrefix && prefix) {
+                // A part after the pattern's whole fixed text leaves the name as it was: matched, but not by it.
+                const done = 1 << end;
+                const keptKnown = known & done;
+                known = textEnds((plain | known) & ~done, fit) | keptKnown;
+                plain &= done;
+              } else {
+                known = textEnds(plain | known, fit);
+                plain = 0;
+              }
             } else {
               known = through(known, plainEnds, code) | through(plain | known, knownEnds, code);
               plain = through(plain, plainEnds, code);
@@ -212,7 +222,7 @@ function compileNames(roots: readonly SpelledName[], property: boolean, maxWork:
             else if (code === UNREAD) known |= unknownEnds(1 << start);
             else if (code < 0) {
               const fit = fits[textOfCode(code)]!;
-              if (fit.length === 0) plain |= 1 << start;
+              if (fit.length === 0 || (strictPrefix && prefix && start === end)) plain |= 1 << start;
               else known |= textEnds(1 << start, fit);
             } else {
               plain |= plainEnds[code * states + start]!;

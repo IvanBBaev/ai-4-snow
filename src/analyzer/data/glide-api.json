@@ -60,6 +60,7 @@
     { "class": "GlideSession", "method": "clearClientData", "rule": "SEC-SESSION-MUTATION", "effect": "removes client data from the user's session", "verified": true },
     { "class": "GlideSession", "method": "setStrictQuery", "rule": "SEC-SESSION-MUTATION", "effect": "changes how the session treats invalid queries", "verified": false },
     { "class": "GlideSession", "method": "setLanguage", "rule": "SEC-SESSION-MUTATION", "effect": "changes the session language", "verified": false },
+    { "class": "GlideSession", "method": "getCurrentDomainID", "rule": null, "effect": "reads the sys_id of the session's current domain, as ai-4-snow's own discovery and run prelude do (ARCH-09)", "verified": false },
     { "class": "gs", "method": "setProperty", "rule": "WRITE-PROPERTY", "effect": "changes a system property for the whole instance", "verified": true },
     { "class": "GlideProperties", "method": "set", "rule": "WRITE-PROPERTY", "bare": false, "effect": "changes a system property for the whole instance", "verified": false },
     { "class": "gs", "method": "eventQueue", "rule": "SIDE-EVENT", "effect": "queues an event that can trigger notifications and script actions", "verified": true },

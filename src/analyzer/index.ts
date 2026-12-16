@@ -21,6 +21,7 @@ import { mergeTargets, targetsRule, type TargetsSink } from "./rules/targets.js"
 import { knowledgeHooks, recordTracker } from "./rules/records.js";
 import { trailerFindings } from "./rules/trailer.js";
 import { holdTrimmed, unresolvedTableRules } from "./rules/unresolved-table.js";
+import { unmodeledRule, withoutRepeatedNever } from "./rules/unmodeled.js";
 import { writeRule } from "./rules/write.js";
 import type { Comment, Program } from "../../vendor/acorn/acorn.mjs";
 import { createSource, type Source } from "./source.js";
@@ -83,7 +84,8 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
               readsLikely(kbRule(options.knowledge, { raw: options.raw, write: options.write, sink: kb })),
               correctnessRule({ raw: options.raw, scoped: options.scoped ?? (options.scope !== undefined && options.scope !== "global"), tracker, ...hooks }),
               readsLikely(perfRule({ ...hooks, raw: options.raw, tracker })),
-              ...(options.frame ? [frameRule()] : []),
+              // Outside a frame a form the analyzer does not model is X, never-blocked where the text can name a never-list target (FIX-152); in one the frame refuses it.
+              ...(options.frame ? [frameRule()] : [unmodeledRule({ raw: options.raw, files: options.files })]),
               // After the never rule: its `finish` leaves in the sink the fields this one reads.
               targetsRule(sink),
             ],
@@ -91,12 +93,13 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
           ).findings,
         )
       : [...unparsedFindings(source, parsed.error, { raw: options.raw }), ...scan!.findings];
+    const judged = parsed.ok ? withoutRepeatedNever(findings) : findings;
     const targets = mergeTargets(sink.targets, bodySink.targets);
     return {
       engine: ENGINE_VERSION,
       target: { es },
       parsed: parsed.ok,
-      findings,
+      findings: judged,
       ...(targets ? { targets } : {}),
       ...(scan?.error !== undefined ? { internalError: internalErrorOf(scan.error) } : {}),
       ...(kb.checkExempted ? { checkExempted: true as const } : {}),

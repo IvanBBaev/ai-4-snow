@@ -110,13 +110,16 @@ test("every catalogue method and global with a rule is found in an unparseable s
 
 test("typed receivers, tables, argument conditions and plain built-ins", () => {
   assert.deepEqual(rulesAt("var gr = new GlideRecord('sys_user_has_role');\ngr.insert();"), ["WRITE-DML@2:4", "WRITE-SECURITY-TABLE@2:4"]);
-  // A catalogued class has no effect for a method the catalogue does not list.
-  assert.deepEqual(rulesAt("var gr = new GlideRecord('incident');\ngr.set(1); gs.info('x');"), []);
+  // A method of a closed catalogued class that the API reference does not list and no row names is
+  // an unknown effect: EXEC-UNMODELED (B-026's draft, FIX-152).
+  assert.deepEqual(rulesAt("var gr = new GlideRecord('incident');\ngr.set(1); gs.info('x');"), ["EXEC-UNMODELED@2:1"]);
   assert.deepEqual(rulesAt("x.set(1);"), ["WRITE-UPDATESET@1:3"]);
   assert.deepEqual(rulesAt("Object.create(null); JSON.parse(s).update;"), []);
   assert.deepEqual(rulesAt("gr.setWorkflow(true); gr.setWorkflow(false); gr.setWorkflow(flag);"), ["WRITE-NO-WORKFLOW@1:26", "WRITE-NO-WORKFLOW@1:49"]);
   assert.deepEqual(rulesAt("gs.include('Fixed'); gs.include(name);"), ["EXEC-DYNAMIC@1:25"]);
+  // `gr` is a global the scan does not know here: a function of it run by `.call` is a form of EXEC-UNMODELED's class.
   assert.deepEqual(rulesAt("gr.deleteRecord.call(gr); gr?.update(); gr.update"), [
+    "EXEC-UNMODELED@1:1",
     "WRITE-DML@1:4",
     "WRITE-UNRESOLVED-TABLE@1:4",
     "WRITE-DML@1:31",
@@ -140,12 +143,20 @@ test("GlideProperties.set in an unparseable script is WRITE-PROPERTY: on the cla
   assert.deepEqual(rulesAt("x.set('k', 'v');\nvar n = 'glide.rollback.x';"), ["WRITE-UPDATESET@1:3", "NEVER-CONTROL@1:3"]);
   assert.deepEqual(rulesAt("x.set?.('glide.rollback.x', 'v');"), ["NEVER-CONTROL@1:3"]);
   assert.deepEqual(rulesAt("(x.set)('glide.rollback.x', 'v');"), ["NEVER-CONTROL@1:4"]);
-  assert.deepEqual(rulesAt("var { set: s } = x;\ns('glide.rollback.x', 'v');"), ["NEVER-CONTROL@1:7"]);
+  // A destructuring pattern is a form of EXEC-UNMODELED's class too (FIX-152).
+  assert.deepEqual(rulesAt("var { set: s } = x;\ns('glide.rollback.x', 'v');"), ["EXEC-UNMODELED@1:1", "NEVER-CONTROL@1:7"]);
   assert.deepEqual(rulesAt("x.set`glide.rollback.x`;"), ["WRITE-UPDATESET@1:3", "NEVER-CONTROL@1:3"]);
   assert.deepEqual(rulesAt("x['set']?.('glide.rollback.x', 'v');"), ["NEVER-CONTROL@1:3"]);
-  assert.deepEqual(rulesAt("var { 'setProperty': sp } = gs;\nsp('ai4snow.policy', 'v');"), ["WRITE-POLICY-PROPERTY@1:7"]);
-  // A case label, a setter and a script that spells no listed property are not refused.
-  assert.deepEqual(rulesAt("switch (op) { case 'set': n = 'glide.rollback.x'; }\nvar o = { set v(a) {} };"), []);
+  assert.deepEqual(rulesAt("var { 'setProperty': sp } = gs;\nsp('ai4snow.policy', 'v');"), ["EXEC-UNMODELED@1:1", "WRITE-POLICY-PROPERTY@1:7"]);
+  // A case label and a setter are no property write; a script that spells no listed property is not
+  // refused. A setter and a name the script does not declare are EXEC-UNMODELED's (FIX-152), and its
+  // text names a listed property, so the never list refuses it.
+  assert.deepEqual(rulesAt("switch (op) { case 'set': n = 'glide.rollback.x'; }\nvar o = { set v(a) {} };"), [
+    "EXEC-UNMODELED@1:27",
+    "NEVER-CONTROL@1:27",
+    "EXEC-UNMODELED@2:10",
+  ]);
+  assert.deepEqual(rulesAt("switch (op) { case 'set': var n = 'x_acme.flag'; }\nvar o = { v: 1 };"), []);
   assert.deepEqual(rulesAt("x.set?.('k', 'v');"), []);
 });
 
@@ -617,7 +628,8 @@ test("globals, escaped names and computed calls with a literal name are found", 
 /** The CORR-UPDATE-UNLOADED findings of a script only the text scan judges, judged as `run --force --write` judges it. */
 function unloaded(script) {
   const verdict = judgeScript(`for each (var kgfix in []) {}\n${script}`, {
-    flags: { write: true, reason: "approved", force: true, allow: ["EXEC-DYNAMIC-MEMBER", "WRITE-UNRESOLVED-TABLE"], allowProtected: false },
+    // EXEC-UNMODELED: the forms of FIX-152's class some of these scripts use (`with`, an undeclared name).
+    flags: { write: true, reason: "approved", force: true, allow: ["EXEC-DYNAMIC-MEMBER", "WRITE-UNRESOLVED-TABLE", "EXEC-UNMODELED"], allowProtected: false },
     context: { protected: false },
     all: true,
   });

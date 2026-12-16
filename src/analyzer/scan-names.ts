@@ -78,8 +78,14 @@ interface Read {
   variable?: boolean;
 }
 
-/** The names the expressions at the offsets `starts` of a masked script may spell. */
-export function scannedNames({ text: m, strings, templates }: MaskedSource, starts: readonly number[]): SpelledName[] {
+/** A value the caller reads itself where it starts (FIX-152: a decoder's or a character-code call), with where it ends. */
+export type ScannedFold = (offset: number) => { name: SpelledName; end: number } | undefined;
+
+/**
+ * The names the expressions at the offsets `starts` of a masked script may spell; `fold` reads the
+ * operands it knows (the never check's table reading passes none).
+ */
+export function scannedNames({ text: m, strings, templates }: MaskedSource, starts: readonly number[], fold?: ScannedFold): SpelledName[] {
   if (starts.length === 0) return [];
   const n = m.length;
   const literalEnd = new Map([...strings, ...templates].map((literal) => [literal.start, Math.min(literal.end, n)]));
@@ -353,6 +359,8 @@ export function scannedNames({ text: m, strings, templates }: MaskedSource, star
 
   /** A literal, a template, parentheses or a variable, without the members read of it. */
   function primary(k: number): Read {
+    const folded = fold?.(k);
+    if (folded) return { name: folded.name, end: Math.min(folded.end, n) };
     const literal = stringAt.get(k);
     if (literal) return { name: textName(literal.value), end: literal.end };
     const template = templateAt.get(k);

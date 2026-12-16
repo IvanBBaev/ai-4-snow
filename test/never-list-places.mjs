@@ -396,6 +396,28 @@ const SCOPED_SHAPES = [
     "var handlers = {};\nhandlers['incident'] = x_kg_app.KgfixIncidentHandler;\nhandlers['change'] = x_kg_app.KgfixChangeHandler;\nvar H = handlers[A4S.params.kgfixKind] || x_kg_app.KgfixDefaultHandler;\nvar result = new H().describe();\nreturn { result: result, commit: JSON.parse(result).CommitId };",
   ],
   [
+    "message looked up with a scoped label",
+    "var msg = gs.getMessage('kgfix.read', [x_kg_app.KgfixConst.LABEL, A4S.params.kgfixName]);\nvar t = JSON.parse(A4S.params.kgfixT || '{}');\nreturn { msg: msg, commits: t.Commits ? t.Commits.length : 0 };",
+  ],
+  [
+    "constant returned by a helper",
+    "function kgfixVersion() {\n  return x_kg_app.KgfixConst.VERSION;\n}\nvar info = JSON.parse(A4S.params.kgfixInfo || '{}');\nreturn { version: kgfixVersion(), commit: info.CommitId, mode: info.UpgradeMode };",
+  ],
+  [
+    "GlideQuery filtered by a scoped constant, with a transaction helper",
+    "var rows = new global.GlideQuery('x_kg_app_task').where('state', x_kg_app.KgfixConst.OPEN).select('number').toArray(10);\nfunction kgfixClose(tx) {\n  return tx.commit();\n}\nvar push = JSON.parse(A4S.params.kgfixPush || '{}');\nreturn { rows: rows, last: push.Commit ? push.Commit.Id : null, close: typeof kgfixClose };",
+  ],
+];
+
+/**
+ * Scoped-app code that reads a class-word member of a value from code the analyzer does not see
+ * (what a script include or a namespace's class gives, a helper's parameter that may hold a class):
+ * EXEC-UNMODELED's class (FIX-152; FIX-110's FIX-NEW-unseen-namespace-data-read), and its text
+ * names a namespace class word, so the never list refuses it. B-259 review round 8 kept them as
+ * data reads.
+ */
+const SCOPED_UNSEEN = [
+  [
     "factory returning a scoped class",
     "function kgfixReader(kind) {\n  if (kind == 'audit') return x_kg_app.KgfixAuditReader;\n  return x_kg_app.KgfixRowReader;\n}\nvar R = kgfixReader(A4S.params.kgfixKind);\nvar out = new R().read();\nreturn { commit: out.CommitId, upgrade: out.UpgradeTarget };",
   ],
@@ -410,18 +432,6 @@ const SCOPED_SHAPES = [
   [
     "utility object holding a scoped class",
     "var KgfixUtil = {\n  Logger: x_kg_app.KgfixLogger,\n  describe: function (rec) {\n    return rec.UpgradeMode + ':' + rec.CommitId;\n  },\n};\nvar rec = JSON.parse(A4S.params.kgfixRec || '{}');\nreturn KgfixUtil.describe(rec);",
-  ],
-  [
-    "message looked up with a scoped label",
-    "var msg = gs.getMessage('kgfix.read', [x_kg_app.KgfixConst.LABEL, A4S.params.kgfixName]);\nvar t = JSON.parse(A4S.params.kgfixT || '{}');\nreturn { msg: msg, commits: t.Commits ? t.Commits.length : 0 };",
-  ],
-  [
-    "constant returned by a helper",
-    "function kgfixVersion() {\n  return x_kg_app.KgfixConst.VERSION;\n}\nvar info = JSON.parse(A4S.params.kgfixInfo || '{}');\nreturn { version: kgfixVersion(), commit: info.CommitId, mode: info.UpgradeMode };",
-  ],
-  [
-    "GlideQuery filtered by a scoped constant, with a transaction helper",
-    "var rows = new global.GlideQuery('x_kg_app_task').where('state', x_kg_app.KgfixConst.OPEN).select('number').toArray(10);\nfunction kgfixClose(tx) {\n  return tx.commit();\n}\nvar push = JSON.parse(A4S.params.kgfixPush || '{}');\nreturn { rows: rows, last: push.Commit ? push.Commit.Id : null, close: typeof kgfixClose };",
   ],
 ];
 
@@ -623,6 +633,10 @@ const CASES = {
   "control-audit-dictionary": {
     analyzer: {
       refused: [
+        // FIX-152: a replacer the script gives JSON.stringify, `with` and destructuring of a record, forms
+        // of EXEC-UNMODELED's class, in a script whose text names a listed table.
+        "function kgfixReplacer(k, v) {\n  return v;\n}\nvar d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  gs.info(JSON.stringify(d, null, 2) + JSON.stringify(d, ['name']) + JSON.stringify(d, kgfixReplacer));\n  gs.info(kgfixLib.fmt`label ${d.getValue('column_label')}`);\n  var { name, column_label } = d;\n  gs.info(name + column_label);\n  with (d) {\n    gs.info(element);\n  }\n  d.column_label = 'Note';\n  d.update();\n}",
+        "var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  gs.info(JSON['stringify'](d) + JSON.parse('{}'));\n  with (d.column_label) {\n    gs.info(getDisplayValue());\n  }\n  with (d) {\n    gs.info(getElement('name').getDisplayValue());\n  }\n  d.column_label = 'Note';\n  d.update();\n}",
         "var d = new GlideRecord('sys_dictionary');\nd.addQuery('name', 'x_acme_request');\nd.addQuery('internal_type', 'collection');\nd.query();\nif (d.next()) {\n  d.audit = false;\n  d.update();\n}",
         "var d = new GlideRecord('SYS_Dictionary');\nif (d.get('abc')) {\n  d.setValue('attributes', 'no_audit');\n  d.update();\n}",
         "new GlideQuery('sys_dictionary').where('name', 'x_acme_request').where('element', 'u_note').updateMultiple({ attributes: 'no_audit' });",
@@ -661,10 +675,12 @@ const CASES = {
       neighbour: [
         // Review round 4: JSON.stringify by a computed key without a replacer, and JSON.parse; an element read
         // inside with; a bare getElement read inside with.
-        "var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  gs.info(JSON['stringify'](d) + JSON.parse('{}'));\n  with (d.column_label) {\n    gs.info(getDisplayValue());\n  }\n  with (d) {\n    gs.info(getElement('name').getDisplayValue());\n  }\n  d.column_label = 'Note';\n  d.update();\n}",
         // Review round 3: JSON.stringify without a replacer the analyzer does not see, a tag given a read value,
         // other fields taken by destructuring, a default that is no record, a name read inside with and logged.
-        "function kgfixReplacer(k, v) {\n  return v;\n}\nvar d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  gs.info(JSON.stringify(d, null, 2) + JSON.stringify(d, ['name']) + JSON.stringify(d, kgfixReplacer));\n  gs.info(kgfixLib.fmt`label ${d.getValue('column_label')}`);\n  var { name, column_label } = d;\n  gs.info(name + column_label);\n  with (d) {\n    gs.info(element);\n  }\n  d.column_label = 'Note';\n  d.update();\n}",
+        // FIX-152: a replacer, `with` and destructuring are EXEC-UNMODELED's forms, refused above; the same reads
+        // without them pass.
+        "var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  gs.info(JSON.stringify(d, null, 2) + JSON.stringify(d, ['name']) + JSON['stringify'](d) + JSON.parse('{}'));\n  gs.info(kgfixLib.fmt`label ${d.getValue('column_label')}`);\n  gs.info(d.getElement('name').getDisplayValue() + d.column_label.getDisplayValue());\n  d.column_label = 'Note';\n  d.update();\n}",
+        "var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  var name = d.name, column_label = d.column_label;\n  gs.info(name + column_label);\n  d.column_label = 'Note';\n  d.update();\n}",
         "function kgfixLabel(entry, label = 'Note') {\n  entry.column_label = label;\n  entry.update();\n}\nvar d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) kgfixLabel(d);",
         // Review round 2: a helper that sets another field through its parameter; elements of other fields
         // returned or handed to gs; a method chosen at run time on gs, which is no record.
@@ -1193,13 +1209,16 @@ const CASES = {
         "Reflect.apply(Reflect.get(gs, 'setCurrentApplicationId'), gs, ['abc']);",
         "Reflect['get'](gs, 'setCurrentApplicationId')('abc');",
         "[Reflect.get][0](gs, 'setCurrentApplicationId')('abc');",
+        // FIX-152 review round 2: a switch method's name as a key is EXEC-UNMODELED's container form, with no
+        // exception for the script's own method of that name (code it hands the object to may read the key), and the
+        // text names it.
+        "var o = { setCurrentApplicationId: function (id) {\n  return id;\n} };\nreturn o.setCurrentApplicationId('abc');",
       ],
       neighbour: [
         "return Reflect.get(gs, 'getCurrentApplicationId')();",
         "return Object.keys(gs).length;",
         "return typeof Reflect === 'object';",
         "return gs.getCurrentApplicationId();",
-        "var o = { setCurrentApplicationId: function (id) {\n  return id;\n} };\nreturn o.setCurrentApplicationId('abc');",
         "var names = ['getUserID', 'getUserName'];\nreturn gs[names[kgfixI]]();",
       ],
     },
@@ -1369,6 +1388,16 @@ const CASES = {
   "update-set-classes": {
     analyzer: {
       refused: [
+        // FIX-152: a class-word member of a value from code the analyzer does not see (also read by
+        // reflection, or of a variable read before its own definition), which EXEC-UNMODELED's class
+        // holds, in a script whose text names a class word: refused as the never list refuses it.
+        ...SCOPED_UNSEEN.map(([, script]) => script),
+        "var v = kgfixObject();\ngs.info(Reflect.get(v, 'CommitId'));\nif (Reflect.get(v, 'UpgradeMode') === 'x') gs.info('y');",
+        "var v = kgfixObject();\ngs.info('commit ' + v.CommitId);\nif (v.UpgradeMode === 'x') gs.info(v.UpdateSetId);\nreturn { commit: v.CommitId, count: v.Commits.length };",
+        "var v = kgfixObject();\nv.Commits.forEach(function (c) {\n  gs.info(c.id);\n});\nreturn v.commit();",
+        "var push = kgfixPayload();\npush.Commits.forEach(function (c) {\n  gs.info(c.id);\n});\nreturn [push.Commit.Id, push.Commits.length];",
+        "function show(c) {\n  return c.Commit + '';\n}\nreturn show(kgfixPayload);",
+        "var o = { k: o.k };\nreturn o.k.UpdateSetMover;",
         "new SncBackoutHelper().backout('abc');",
         "var w = new GlideUpdateSetWorker();\nw.start();",
         "x_acme_tools.UpgradeRunner.run();",
@@ -1423,7 +1452,6 @@ const CASES = {
         ...SCOPED_SHAPES.map(([, script]) => script),
         // Review round 6: the same aliases of a value that is no namespace, and a cycle through a literal's key.
         `var a0 = JSON.parse(kgfixText);\n${Array.from({ length: 20 }, (_, i) => `var a${i + 1} = a${i};`).join("\n")}\nreturn a20.UpdateSetMover;`,
-        "var o = { k: o.k };\nreturn o.k.UpdateSetMover;",
         // Review round 7: an array of values that are no namespace, and a namespace's members stored
         // in an array with no class word read.
         "var rows = [JSON.parse(kgfixText)];\nreturn rows[0].UpdateSetId;",
@@ -1431,9 +1459,7 @@ const CASES = {
         "var o = { CommitCount: 0 };\no.CommitCount++;\nreturn o.CommitCount;",
         // Review round 3: class-word members read as data, never used as classes.
         "var t = JSON.parse(kgfixText);\nreturn t.CommitId;",
-        "function show(c) {\n  return c.Commit + '';\n}\nreturn show(kgfixPayload);",
         "return A4S.params.UpgradeTarget;",
-        "var push = kgfixPayload();\npush.Commits.forEach(function (c) {\n  gs.info(c.id);\n});\nreturn [push.Commit.Id, push.Commits.length];",
         "var updateSetCount = 0;\nvar commit = { upgrade: true };\nreturn updateSetCount + (commit.upgrade ? 1 : 0);",
         "return gs.getMessage('Upgrade done');",
         "var us = new GlideUpdateSet();\nreturn us.get();",
@@ -1442,18 +1468,26 @@ const CASES = {
         // FIX-110: data reads (a string, a comparison, a log call, an ECMAScript method, the script's
         // own result), a lower-case method, a record's or the user's fields, parsed data and the run's
         // parameters handed on, and the script's own member of its class.
-        "var v = kgfixObject();\ngs.info('commit ' + v.CommitId);\nif (v.UpgradeMode === 'x') gs.info(v.UpdateSetId);\nreturn { commit: v.CommitId, count: v.Commits.length };",
-        "var v = kgfixObject();\nv.Commits.forEach(function (c) {\n  gs.info(c.id);\n});\nreturn v.commit();",
         "var gr = new GlideRecord('x_acme_deploy');\ngr.get('abc');\nkgfixRun(gr.u_commit_id);\nreturn String(gr.u_upgrade_target);",
         "var p = JSON.parse(A4S.params.kgfixText || '{}');\nkgfixRun(p.CommitId, A4S.params.UpgradeTarget);",
         "var R = Class.create();\nR.prototype = {\n  initialize: function (m) {\n    this.UpgradeMode = m;\n  },\n  mode: function () {\n    return this.UpgradeMode;\n  },\n};\nreturn new R('x').mode();",
         "var u = gs.getUser();\nkgfixRun(u.UpdateSetMover);\nreturn 1;",
-        // FIX-110 with FIX-112: a class-word member read by reflection, read as data.
-        "var v = kgfixObject();\ngs.info(Reflect.get(v, 'CommitId'));\nif (Reflect.get(v, 'UpgradeMode') === 'x') gs.info('y');",
+        // FIX-152: the same data reads of parsed data, which no form of EXEC-UNMODELED's class reads.
+        "var p = JSON.parse(kgfixText);\ngs.info('commit ' + p.CommitId);\nif (p.UpgradeMode === 'x') gs.info(p.UpdateSetId);\nreturn { commit: p.CommitId, count: p.Commits.length };",
+        "var p = JSON.parse(kgfixText);\np.Commits.forEach(function (c) {\n  gs.info(c.id);\n});\nreturn p.Commits.length;",
       ],
     },
     fallback: {
       refused: [
+        // FIX-152: a class-word member of a value from code the scan does not see (also read by
+        // reflection, or of a tag's value), which EXEC-UNMODELED's class holds, in a script whose text
+        // names a class word: refused as the never list refuses it.
+        "var v = kgfixObject();\ngs.info('commit ' + v.CommitId);\nif (v.UpgradeMode === 'x') gs.info(v.UpdateSetId);\nreturn { commit: v.CommitId, count: v.Commits.length };",
+        "var v = kgfixObject();\ngs.info(Reflect.get(v, 'CommitId'));\nif (Reflect.get(v, 'UpgradeMode') === 'x') gs.info('y');",
+        "var v = kgfixObject();\nvar kgfixF = () => {\n  var kgfixalias;\n  kgfixalias = v.CommitId;\n  gs.info(kgfixalias);\n};",
+        "var v = kgfixObject();\nvar g = [kgfixGlobal()];\ng[A4S.params.kgfixName] = 1;\nreturn String(v.UpdateSetMover);",
+        "var v = kgfixObject();\nvar g = {};\ng[A4S.params.kgfixName] = 1;\nreturn String(v.UpdateSetMover);",
+        "gs.info(kgfixTag`kgfix`.UpdateSetMover);",
         "new SncBackoutHelper().backout('abc');",
         "var w = new GlideUpdateSetWorker();\nw.start();",
         "new SNC.UpdateSetMover().move('abc');",
@@ -1504,18 +1538,12 @@ const CASES = {
         "var u = new SNC.KgfixRecordHelper();\nreturn u.run('abc');",
         // FIX-110: data reads, a lower-case method, a record's fields and parsed data handed on, a
         // tag's member read as data.
-        "var v = kgfixObject();\ngs.info('commit ' + v.CommitId);\nif (v.UpgradeMode === 'x') gs.info(v.UpdateSetId);\nreturn { commit: v.CommitId, count: v.Commits.length };",
         "var gr = new GlideRecord('x_acme_deploy');\ngr.get('abc');\nkgfixRun(gr.u_commit_id);",
         "var p = JSON.parse(kgfixText);\nkgfixRun(p.CommitId);",
         "function show(tx) {\n  return tx.commit();\n}",
-        "gs.info(kgfixTag`kgfix`.UpdateSetMover);",
-        // FIX-110 review round 3: a computed write on a local that is wholly a literal, and an
-        // assignment to a name declared in the arrow's body it stands in.
-        "var v = kgfixObject();\nvar g = {};\ng[A4S.params.kgfixName] = 1;\nreturn String(v.UpdateSetMover);",
-        "var v = kgfixObject();\nvar g = [kgfixGlobal()];\ng[A4S.params.kgfixName] = 1;\nreturn String(v.UpdateSetMover);",
-        "var v = kgfixObject();\nvar kgfixF = () => {\n  var kgfixalias;\n  kgfixalias = v.CommitId;\n  gs.info(kgfixalias);\n};",
-        // FIX-110 with FIX-112: a class-word member read by reflection, read as data.
-        "var v = kgfixObject();\ngs.info(Reflect.get(v, 'CommitId'));\nif (Reflect.get(v, 'UpgradeMode') === 'x') gs.info('y');",
+        // FIX-152: the same data reads of parsed data, which no form of EXEC-UNMODELED's class reads.
+        "var p = JSON.parse(kgfixText);\ngs.info('commit ' + p.CommitId);\nif (p.UpgradeMode === 'x') gs.info(p.UpdateSetId);\nreturn { commit: p.CommitId, count: p.Commits.length };",
+        "var o = {};\no['kgfix'] = 1;\nreturn String(JSON.parse(kgfixText).UpdateSetId);",
       ],
     },
   },
@@ -1580,6 +1608,7 @@ export {
   READ_IDIOMS,
   RHINO,
   SCOPED_SHAPES,
+  SCOPED_UNSEEN,
   applies,
   assertRefused,
   contextOf,

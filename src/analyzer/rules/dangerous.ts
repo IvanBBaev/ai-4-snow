@@ -450,6 +450,19 @@ export function thisNodeMayBeGlobal(node: AnyNode, ctx: WalkContext): boolean {
 }
 
 /**
+ * Whether a `this` node may be the global object by B-234's reading of its own functions only: at
+ * the top level, or in a function the script may call plainly. A construct that reaches a member by
+ * a name the analyzer cannot follow does not make every `this` the global object here: what reads
+ * such a member is judged where it stands (EXEC-UNMODELED's writes to the global object, FIX-152).
+ */
+export function thisNodeMayBeGlobalByFunction(node: AnyNode, ctx: WalkContext): boolean {
+  const trace = sharedTrace(ctx);
+  const chain: AnyNode[] = [];
+  for (let parent = trace.parents.get(node); parent; parent = trace.parents.get(parent)) chain.push(parent);
+  return thisIsGlobal(chain.reverse(), ctx, trace.untracked ? { ...trace, untracked: false } : trace);
+}
+
+/**
  * A function or class of the script whose `prototype` stays its own: one definition, and no use
  * but `new X(…)` and `X.prototype.name`, so nothing assigns, aliases or hands out the prototype.
  */

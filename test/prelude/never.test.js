@@ -272,9 +272,13 @@ test("the analysis's literal targets: tables with their ops, the fields set on t
   assert.deepEqual(targetsOf(withLabel).tables, [{ table: "sys_db_object", ops: ["update"], fields: ["label"] }]);
   assert.deepEqual(targetsOf(withAccess).tables, [{ table: "sys_db_object", ops: ["update"], fields: ["create_access"] }]);
   const judged = (script) => judgeScript(script, { flags: { ...flags, reason: "r", force: true }, context: { protected: false } });
-  assert.equal(
-    judged(withLabel).findings.some((f) => f.never),
-    false,
+  // `with` is a form of EXEC-UNMODELED's class (FIX-152), whose text test refuses a script that names a never-list
+  // table whatever field it writes; the never rule itself reads the label as no listed field, as before() does.
+  const labelNever = judged(withLabel).findings.filter((f) => f.never);
+  assert.ok(labelNever.length > 0, "the class's text test names sys_db_object");
+  assert.ok(
+    labelNever.every((f) => /does not model/.test(f.message)),
+    labelNever.map((f) => `${f.rule}: ${f.message}`).join(" | "),
   );
   assert.equal(
     judged(withAccess).findings.some((f) => f.rule === "NEVER-TABLE-ACCESS"),

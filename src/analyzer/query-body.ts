@@ -13,6 +13,9 @@
 //     write or a drop on a table the script computes, refused whatever the flags outside a story frame
 //     (`A4S.params` holds no run's parameters there), the frame's row inside one (FIX-154, the lead's
 //     call of 06:49, 2026-12-17); its literal write targets join the script's, which `before()` checks (B-034);
+//     EXEC-UNMODELED's never-list half judges it so too (FIX-152): a value's script with a form of the class
+//     whose text, the script's around it and the `--file` texts can name a never-list target is refused under
+//     that row (its X is B-018's, EXEC-QUERY-SCRIPT, here);
 //   - a script that does not parse, where the instance may run it (encoded-query.ts `runs`: a
 //     value's start, a part after `@` or `,` where the operator has such parts or is not known, a
 //     place in no value B-018's parser reads) and no text built at run time goes on with it, is
@@ -42,6 +45,7 @@ import { NEVER_FIX, NO_DATA_TRUST, neverRule, type DataTrust } from "./rules/nev
 import { runsCode } from "./params-trust.js";
 import { mergeTargets, targetsRule, type TargetsSink } from "./rules/targets.js";
 import { UNRESOLVED_TABLE_RULE, unresolvedTableRules } from "./rules/unresolved-table.js";
+import { unmodeledRule } from "./rules/unmodeled.js";
 import { createSource } from "./source.js";
 import type { Confidence, Finding, Position, WriteTargets } from "./types.js";
 import { walk } from "./walk.js";
@@ -344,6 +348,12 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
         // A write or a drop on a table the value's script computes is FIX-159's, refused whatever the flags: `--allow
         // EXEC-QUERY-SCRIPT` lifts B-018's finding only (FIX-154). With no wrapper around it, no `A4S.params` names one.
         ...unresolvedTableRules({ raw: true, ...(options.frame ? { frame: true } : {}) }),
+        // A form of the class in it, and its text, the script's around it and the --file texts, naming a target (FIX-152).
+        unmodeledRule({
+          raw: true,
+          ...(options.files ? { files: options.files } : {}),
+          ...(options.script !== undefined ? { around: options.script } : {}),
+        }),
       ];
       const findings = walk(program, rules, { source, raw: true }).findings.filter((f) => f.never === true || f.rule === UNRESOLVED_TABLE_RULE);
       // FIX-265: what the script may write, and whether it may itself change the global object, which another such script reads.

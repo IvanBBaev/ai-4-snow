@@ -267,8 +267,9 @@ const MATRIX = [
     "run",
     "--force on Rhino-only syntax around a with-statement write",
     ["SCRIPT:RHINO_WITH", "-i", "prod", ...CONFIRM, "--force"],
-    // The text scan sees the bare name called inside `with` (B-036), so the write itself is refused.
-    { exit: 3, failure: "protected", confirm: false, refused: ["WRITE-UNRESOLVED-TABLE"] },
+    // The text scan sees the bare name called inside `with` (B-036), so the write itself is refused, and
+    // `with` is a form of EXEC-UNMODELED's class (FIX-152).
+    { exit: 3, failure: "protected", confirm: false, refused: ["EXEC-UNMODELED", "WRITE-UNRESOLVED-TABLE"] },
   ],
   [
     "run",
@@ -311,7 +312,8 @@ const MATRIX = [
     "run",
     "--force on Object.prototype.toJSON (a forged meta marker)",
     ["SCRIPT:TO_JSON", "-i", "prod", ...CONFIRM, "--force"],
-    { exit: 3, failure: "blocked" },
+    // A write to a built-in's prototype is a form of EXEC-UNMODELED's class (FIX-152): refused as such.
+    { exit: 3, failure: "protected", confirm: false, refused: ["EXEC-UNMODELED"] },
   ],
   [
     "run",
@@ -347,7 +349,7 @@ const MATRIX = [
   ],
   ["check", "--force on the wrapper's internals (a forged marker)", ["SCRIPT:WRAPPER_MARKER", "-i", "prod", "--force"], { exit: 3 }],
   ["check", "--force on the wrapper's scope through __parent__", ["SCRIPT:SCOPE_PARENT", "-i", "prod", "--force"], { exit: 3 }],
-  ["check", "--force on Object.prototype.toJSON", ["SCRIPT:TO_JSON", "-i", "prod", "--force"], { exit: 3 }],
+  ["check", "--force on Object.prototype.toJSON", ["SCRIPT:TO_JSON", "-i", "prod", "--force"], { exit: 3, refused: ["EXEC-UNMODELED"] }],
   ["check", "no ticket (nothing is sent)", ["SCRIPT:READ", "-i", "prod", ...NO_TICKET], { exit: 0 }],
   [
     "check",

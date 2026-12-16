@@ -222,13 +222,15 @@ test("a check on a taken or doubted helper's record vouches for no table (FIX-14
 test("a check on A4S.table's record where the helper may not be the wrapper's vouches for no table (FIX-141)", () => {
   const guarded = (x) => `var gr = ${x};\nif (!gr.isValid()) return 'no table';\ngr.setLimit(1);\ngr.query();\nreturn gr.next();`;
   const read = { target: { es: "es2021", scope: "global" } };
-  for (const [name, before] of [
-    ["code the analyzer does not see is given A4S", "x_kg_patch(A4S);\n"],
-    ["the helper is replaced", "A4S.table = x_kg_other;\n"],
-    ["GlideRecord is re-pointed", "GlideRecord = x_kg_other;\n"],
-    ["A4S is given to a name the script does not declare, beside a call of code the analyzer does not see", "kgfixApi = A4S;\nx_kg_patch();\n"],
+  // A write to a platform global or to a name the script does not declare is EXEC-UNMODELED's (FIX-152), a tier-X
+  // finding: the run is in write mode (B-255), where the KB refusals hold as with --write (FIX-155).
+  for (const [name, before, action] of [
+    ["code the analyzer does not see is given A4S", "x_kg_patch(A4S);\n", "warn"],
+    ["the helper is replaced", "A4S.table = x_kg_other;\n", "warn"],
+    ["GlideRecord is re-pointed", "GlideRecord = x_kg_other;\n", "block"],
+    ["A4S is given to a name the script does not declare, beside a call of code the analyzer does not see", "kgfixApi = A4S;\nx_kg_patch();\n", "block"],
   ]) {
-    assert.deepEqual(kbOf(`${before}${guarded("A4S.table('x_acme_nope')")}`, read), [`KB-UNKNOWN-TABLE:warn@${before.split("\n").length}`], name);
+    assert.deepEqual(kbOf(`${before}${guarded("A4S.table('x_acme_nope')")}`, read), [`KB-UNKNOWN-TABLE:${action}@${before.split("\n").length}`], name);
   }
   const raw = judgeScript(
     guarded("A4S.table('x_acme_nope')").replace("return 'no table';", "gs.info('no table');").replace("return gr.next();", "gs.info(gr.next());"),

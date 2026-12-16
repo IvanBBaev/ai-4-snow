@@ -553,6 +553,7 @@
         { "method": "getClientData", "effect": "read" },
         { "method": "getClientIP", "effect": "read" },
         { "method": "getCurrentApplicationId", "effect": "read" },
+        { "method": "getCurrentDomainID", "effect": "read", "documented": false, "note": "the session's current domain, which ai-4-snow's own discovery and run prelude read (ARCH-09); a catalogue row, so that a method of the closed class no row names stays an unknown effect (FIX-152)" },
         { "method": "getLanguage", "effect": "read" },
         { "method": "getProperty", "effect": "read" },
         { "method": "getRoles", "effect": "read" },

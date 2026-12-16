@@ -9,6 +9,7 @@ import { WRITE_TIER_RULES, writeRule } from "../../build/analyzer/rules/write.js
 import { DANGEROUS_RULES, dangerousRule } from "../../build/analyzer/rules/dangerous.js";
 import { NEVER_RULE_DEFS, neverRule } from "../../build/analyzer/rules/never.js";
 import { UNRESOLVED_TABLE_RULES, unresolvedTableRules } from "../../build/analyzer/rules/unresolved-table.js";
+import { UNMODELED_RULES, unmodeledRule, withoutRepeatedNever } from "../../build/analyzer/rules/unmodeled.js";
 import { judgeScript } from "../../build/analyzer/verdict.js";
 import { QUERY_SCRIPT_RULES, queryScriptRule } from "../../build/analyzer/rules/query-script.js";
 
@@ -18,6 +19,7 @@ export const RULES = new Map(
     ...DANGEROUS_RULES,
     ...NEVER_RULE_DEFS,
     ...UNRESOLVED_TABLE_RULES,
+    ...UNMODELED_RULES,
     ...QUERY_SCRIPT_RULES,
     ...FALLBACK_RULES,
     // The text scan also refuses a computed member name it cannot spell (FIX-041) and a write on a record nothing loads (FIX-088).
@@ -32,8 +34,13 @@ export function analyze(script, files) {
   const source = createSource(script);
   return analyzeFailClosed(source, { files }, () => {
     const parsed = parseSource(source);
+    // EXEC-UNMODELED (FIX-152) as the analyzer runs it: outside a frame, one never refusal per row.
     const findings = parsed.ok
-      ? walk(parsed.program, [writeRule(), dangerousRule(), neverRule({ files }), ...unresolvedTableRules(), queryScriptRule()], { source }).findings
+      ? withoutRepeatedNever(
+          walk(parsed.program, [writeRule(), dangerousRule(), neverRule({ files }), ...unresolvedTableRules(), queryScriptRule(), unmodeledRule({ files })], {
+            source,
+          }).findings,
+        )
       : [syntaxFinding(source, parsed.error), ...fallbackFindings(source, { files })];
     return { engine: "test", target: { es: "es5" }, parsed: parsed.ok, findings };
   }).findings;

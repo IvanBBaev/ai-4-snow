@@ -5212,6 +5212,181 @@ BLOCKED.push(
   ]),
 );
 
+// FIX-152: a form the analyzer does not model is EXEC-UNMODELED (tier X); where the script's
+// text names a never-list target, the never list refuses it too. Each was a known gap of its rule.
+BLOCKED.push(
+  [
+    "TableUtils drop: an instance's members copied by a computed key into a literal",
+    "var tu = new TableUtils('x_acme_tmp'); var o = {}; for (var k in tu) o[k] = tu[k]; o.drop();",
+    ["EXEC-UNMODELED"],
+  ],
+  [
+    "TableUtils drop: an alias of the prototype's members copied by a computed key",
+    "var p = TableUtils.prototype; var o = {}; for (var k in p) o[k] = p[k]; o.dropAndClean('x_acme_tmp');",
+    ["EXEC-UNMODELED"],
+  ],
+  [
+    "TableUtils drop: the prototype setter taken as a value",
+    "var kgfixSet = Object.setPrototypeOf; var o = {}; kgfixSet(o, new TableUtils()); o.drop('x_acme_tmp');",
+    ["EXEC-UNMODELED"],
+  ],
+  [
+    "TableUtils drop: the prototype setter called through .call",
+    "var o = {}; Object.setPrototypeOf.call(Object, o, new TableUtils()); o.drop('x_acme_tmp');",
+    ["EXEC-UNMODELED"],
+  ],
+  [
+    "TableUtils drop: the member copy run by Reflect.apply",
+    "var o = {}; Reflect.apply(Object.assign, Object, [o, new TableUtils()]); o.drop('x_acme_tmp');",
+    ["EXEC-UNMODELED"],
+  ],
+  [
+    "TableUtils drop: the prototype setter given an alias",
+    "var o = {}; var kgfixA = o; Object.setPrototypeOf(kgfixA, new TableUtils()); o.drop('x_acme_tmp');",
+    ["EXEC-UNMODELED"],
+  ],
+  [
+    "TableUtils drop: the prototype setter given a helper's parameter",
+    "function kgfixChain(x, y) { Object.setPrototypeOf(x, y); } var o = {}; kgfixChain(o, new TableUtils()); o.drop('x_acme_tmp');",
+    ["EXEC-UNMODELED"],
+  ],
+  [
+    "TableUtils drop: a parameter's method thrown and caught",
+    "function wipe(tu) { try { throw tu.drop; } catch (d) { d.call(tu, 'x_acme_tmp'); } } wipe(new TableUtils());",
+    ["EXEC-UNMODELED"],
+  ],
+  [
+    "an ECMAScript method on what an ECMAScript method of a class-word member gives",
+    "var v = kgfixObject(); v.KgfixUpdateSetTool.find(kgfixPick).forEach(kgfixVisit);",
+    ["EXEC-UNMODELED", "WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  [
+    "an ECMAScript method on a local of what an ECMAScript method of a class-word member gives",
+    "var v = kgfixObject(); var h = v.KgfixUpdateSetTool.find(kgfixPick); h.forEach(kgfixVisit);",
+    ["EXEC-UNMODELED", "WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  [
+    "never-list record as this of a function the analyzer cannot resolve",
+    "function purge(r) { kgfixCleanup.call(r); } purge(new GlideRecord('sys_audit_kgfix'));",
+    ["EXEC-UNMODELED", "NEVER-EVIDENCE"],
+  ],
+  ["the global object in a variable a pattern writes", "var { global: kgfixG } = this; kgfixG['gs'].info('x');", ["EXEC-UNMODELED"]],
+  [
+    "never-list table set by setTableName",
+    "var gr = new GlideRecord('x_kg_scratch'); gr.setTableName('sys_audit_kgfix'); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple();",
+    ["EXEC-UNMODELED", "NEVER-EVIDENCE"],
+  ],
+  [
+    "never-list delete of a parameter's method thrown and caught",
+    "function purge(r) { try { throw r.deleteMultiple; } catch (f) { f.call(r); } } var gr = new GlideRecord('sys_audit'); gr.addQuery('tablename', kgfixTable); purge(gr);",
+    ["EXEC-UNMODELED", "NEVER-EVIDENCE"],
+  ],
+  [
+    "TableUtils drop: an unlisted drop of an untyped value handed straight to a function, in a script that does not name TableUtils",
+    "function kgfixRun(x) { [x_kg_tmp].forEach(x.dropColumn, x); } kgfixRun(kgfixHelper());",
+    ["EXEC-UNMODELED"],
+  ],
+  [
+    "TableUtils drop: a closed class replaced by TableUtils through global",
+    "global.GlideQuery = TableUtils; new GlideQuery('x_acme_tmp').drop();",
+    ["EXEC-UNMODELED"],
+  ],
+  [
+    "TableUtils drop: a closed class's prototype re-chained onto TableUtils's",
+    "Object.setPrototypeOf(GlideQuery.prototype, TableUtils.prototype); new GlideQuery('x_acme_tmp').drop();",
+    ["EXEC-UNMODELED"],
+  ],
+  [
+    "TableUtils drop: a closed class's prototype assigned TableUtils's",
+    "GlideQuery.prototype = TableUtils.prototype; new GlideQuery('x_acme_tmp').drop();",
+    ["EXEC-UNMODELED"],
+  ],
+  [
+    "TableUtils drop: a closed class's prototype assigned an instance",
+    "GlideQuery.prototype = new TableUtils('x_acme_tmp'); new GlideQuery('x_acme_tmp').drop();",
+    ["EXEC-UNMODELED"],
+  ],
+  [
+    "TableUtils drop: TableUtils's members copied onto a closed class's prototype",
+    "Object.assign(GlideQuery.prototype, TableUtils.prototype); new GlideQuery('x_acme_tmp').drop();",
+    ["EXEC-UNMODELED"],
+  ],
+  [
+    "TableUtils drop: TableUtils's members copied onto GlideRecord's prototype by the member copy in a variable",
+    "var kgfixCopy = Object.assign; kgfixCopy(GlideRecord.prototype, TableUtils.prototype); new GlideRecord('x_acme_tmp').drop();",
+    ["EXEC-UNMODELED"],
+  ],
+  [
+    "a dictionary record in an undeclared global, changed by code the analyzer does not see",
+    "kgfixPrepare(); kgfixHolder = new GlideRecord('sys_dictionary'); if (kgfixHolder.get('kgfix1')) { kgfixLib.offGlobal(); kgfixHolder.update(); }",
+    ["EXEC-UNMODELED", "NEVER-CONTROL"],
+  ],
+  [
+    "an update manager in a global variable reached by a walk over the global object's members",
+    `${RHINO_LINE}kgfixPrepare(); um = new GlideUpdateManager2(); for each (var kgfixV in this) kgfixV.kgfixOther(kgfixXml);`,
+    ["EXEC-UNMODELED", "WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  // FIX-159's scan gap (FIX-NEW-scan-record-as-this): the scan reads no write in a function run through .call, and
+  // holds the run of code it does not see with a record as this as EXEC-UNMODELED's form (FIX-152).
+  [
+    "a function run with a record as this, on a table the run's parameters do not name, in a script only the text scan judges",
+    `${RHINO_LINE}kgfixPrepare(); var gr = new GlideRecord(A4S.params.kgfixTable); gr.get(kgfixId); kgfixRun.call(gr);`,
+    ["EXEC-UNMODELED"],
+  ],
+  [
+    "an ECMAScript method on a local of what an ECMAScript method of a class-word member gives",
+    `${RHINO_LINE}var v = kgfixObject(); var h = v.KgfixUpdateSetTool.find(kgfixPick); h.forEach(kgfixVisit);`,
+    ["EXEC-UNMODELED", "WRITE-UPDATESET-LIFECYCLE"],
+  ],
+  [
+    "table drop read by Reflect.get, in a script only the text scan judges",
+    SCAN_ONLY + "var kgfixTu = new TableUtils('x_kg_tmp'); var kgfixD = Reflect.get(kgfixTu, 'drop'); kgfixD.call(kgfixTu);",
+    ["EXEC-UNMODELED"],
+  ],
+  [
+    "table drop read from its property descriptor, in a script only the text scan judges",
+    SCAN_ONLY + "var kgfixD = Object.getOwnPropertyDescriptor(TableUtils.prototype, 'dropAndClean').value; kgfixD.call(new TableUtils(), 'x_kg_tmp');",
+    ["EXEC-UNMODELED"],
+  ],
+  [
+    "a member read as a name inside with",
+    "function kgfixRead() {\n  with (arguments) {\n    return kgfixMember;\n  }\n}\nreturn kgfixRead();",
+    ["EXEC-UNMODELED"],
+  ],
+  [
+    "statics an enumerator a script include returns hands out, from a class through a helper's parameters, called without this",
+    "function kgfixEach(kgfixO, kgfixX) { return kgfixO.values(kgfixX); } kgfixEach(new x_acme_app.Util().objectApi(), sn_atf.TestHelper).forEach(function (kgfixF) { kgfixF(); });",
+    ["EXEC-UNMODELED"],
+  ],
+  [
+    "a function code the analyzer does not see returns, run with an object of the namespace given through a parameter as this",
+    "function kgfixUse(kgfixT) { new x_acme_app.Util().pick().call(kgfixT); } kgfixUse(new sn_atf.TestHelper());",
+    ["EXEC-UNMODELED"],
+  ],
+  [
+    "Object reached by a reflective read of constructor, enumerating a parameter",
+    "function kgfixUse(kgfixX) { return Reflect.get({}, 'constructor').values(kgfixX); } kgfixUse(sn_atf.TestHelper).forEach(function (kgfixF) { kgfixF(); });",
+    ["EXEC-UNMODELED"],
+  ],
+  // Review round 1: the global object handed where the alias model does not follow it (FIX-049's routes).
+  [
+    "property object read by a name the analyzer cannot build from the global object given to a function",
+    "kgfixPrepare(); function kgfixName(a, b) { return a + b; } function kgfixSet(g) { g[kgfixName('Glide', 'Properties')].set('x_kg_flag', 'x'); } kgfixSet(global);",
+    ["EXEC-UNMODELED"],
+  ],
+  ["the global object in a parameter", "(function (kgfixG) { kgfixG['gs'].info('x'); })(global);", ["EXEC-UNMODELED"]],
+  ["the global object returned by a function", "var kgfixG = (function () { return this; })(); kgfixG['gs'].info('x');", ["EXEC-UNMODELED"]],
+  ["the global object in a variable that is reassigned", "var kgfixG = global; kgfixG['gs'].info('x'); kgfixG = null;", ["EXEC-UNMODELED"]],
+  [
+    "the global object in two variables written from each other",
+    "var kgfixA = global, kgfixB = kgfixA; kgfixA = kgfixB; kgfixA['gs'].info('x');",
+    ["EXEC-UNMODELED"],
+  ],
+  ["a function's this behind a fallback", "function kgfixRun(o) { (o || this)['gs'].info('x'); } kgfixRun();", ["EXEC-UNMODELED"]],
+  ["the global object in an object's property", "var kgfixO = { g: global }; kgfixO.g['gs'].info('x');", ["EXEC-UNMODELED"]],
+  ["the this of a function in a variable", "function kgfixRun() { var kgfixG = this; kgfixG['gs'].info('x'); } kgfixRun();", ["EXEC-UNMODELED"]],
+);
+
 for (const [name, script, expected, files] of BLOCKED) {
   test(`bypass blocked: ${name}`, () => {
     const findings = analyze(script, files);
@@ -5220,8 +5395,9 @@ for (const [name, script, expected, files] of BLOCKED) {
     assert.equal(decide(findings), "block", "blocks without flags");
     if (expected.some((rule) => tierOf(rule) === "X")) {
       assert.equal(decide(findings, { write: true, reason: "approved write" }), "block", "a tier-X evasion still blocks with --write");
-      // --allow of a never rule is a usage error; the never list refuses the script on every profile.
-      const never = expected.some((rule) => NEVER_RULES.has(rule));
+      // --allow of a never rule is a usage error; the never list refuses the script on every profile,
+      // also where EXEC-UNMODELED's text test names a row the case does not expect (FIX-152).
+      const never = expected.some((rule) => NEVER_RULES.has(rule)) || findings.some((f) => f.never === true);
       const allowAll = [...new Set(findings.filter((f) => tierOf(f.rule) === "X" && !NEVER_RULES.has(f.rule)).map((f) => f.rule))];
       const protectedRun = decide(findings, { write: true, allow: allowAll, allowProtected: true, reason: "x" }, { protected: true });
       assert.equal(protectedRun, never ? "block" : "protected", "tier X is refused on a protected instance");
@@ -5258,7 +5434,17 @@ for (const [name, script] of BLOCKED.filter(([, , expected, files]) => expected.
         const held = verdict.findings.filter((f) => f.rule === "WRITE-UNRESOLVED-TABLE");
         if (!scanned) assert.ok(held.length > 0, at);
         for (const f of held) assert.deepEqual([f.action, f.resolve, f.unlock], ["block", "none", undefined], at);
-        assert.doesNotMatch(verdict.next, /--(allow|write|force|reason)\b/, at);
+        if (scanned && held.length === 0) {
+          // The scan does not see this write, so it holds none; the form of EXEC-UNMODELED's class it reads there (FIX-152)
+          // is X, whose flag `next` names beside the fixes, which block the script under every allow (above).
+          const named = [...verdict.next.matchAll(/--allow ([\w,-]+)/g)].flatMap((m) => m[1].split(","));
+          assert.deepEqual(
+            named.filter((rule) => rule !== "EXEC-UNMODELED"),
+            [],
+            at,
+          );
+          assert.doesNotMatch(verdict.next, /--(write|force)\b/, at);
+        } else assert.doesNotMatch(verdict.next, /--(allow|write|force|reason)\b/, at);
       }
       const guarded = judge({ allow, write: true, reason: "x", allowProtected: true }, { protected: true });
       assert.equal(guarded.decision, guarded.neverBlocked ? "block" : "protected", text);
@@ -5641,9 +5827,10 @@ for (const [form, run] of Object.entries(DETACHED_FORMS).filter(([form]) => !for
       run(method, "gs")
         .replace("[]", `[${args}]`)
         .replace(/\(gs\)/, `(gs, ${args})`);
-    const property = judge(given("gs.setProperty", "'x_kg_flag', 'x'"), { allow: ["EXEC-DYNAMIC-MEMBER"], write: true, reason: "approved" });
+    // Reflect.apply is a form of EXEC-UNMODELED's class too (FIX-152), allowed here beside the call's own rules.
+    const property = judge(given("gs.setProperty", "'x_kg_flag', 'x'"), { allow: ["EXEC-DYNAMIC-MEMBER", "EXEC-UNMODELED"], write: true, reason: "approved" });
     assert.deepEqual([property.decision, property.findings.filter((f) => f.action === "block").map((f) => f.rule)], ["block", ["WRITE-PROPERTY"]]);
-    const event = judge(given("gs.eventQueue", "'x_kg.send.email', null"), { allow: ["EXEC-DYNAMIC-MEMBER"] });
+    const event = judge(given("gs.eventQueue", "'x_kg.send.email', null"), { allow: ["EXEC-DYNAMIC-MEMBER", "EXEC-UNMODELED"] });
     assert.deepEqual(
       event.findings
         .filter((f) => f.action === "block")
@@ -5911,7 +6098,11 @@ const DETACHED_READS = [
 for (const [name, script] of DETACHED_READS) {
   test(`no write reported beside FIX-106's forms: ${name}`, () => {
     const verdict = judgeScript(script, { flags: flags({}), context: { protected: false }, all: true, target: ES2021 });
-    assert.deepEqual([verdict.mode, verdict.findings.filter((f) => ["W", "X"].includes(tierOf(f.rule)))], ["read", []]);
+    // A thrown member and Reflect are forms of EXEC-UNMODELED's class (FIX-152), no write rule's.
+    assert.deepEqual(
+      verdict.findings.filter((f) => ["W", "X"].includes(tierOf(f.rule)) && f.rule !== "EXEC-UNMODELED"),
+      [],
+    );
   });
 }
 
@@ -5973,18 +6164,6 @@ test("setWorkflow(true) through .call, .apply and .bind switches nothing off (FI
 const GAPS = [
   // FIX-110 review round 2: an ECMAScript method called on what an ECMAScript method of a class-word
   // member gives, directly or through a local, is read as data (FIX-NEW-class-word-given-value).
-  [
-    "an ECMAScript method on what an ECMAScript method of a class-word member gives",
-    "var v = kgfixObject(); v.KgfixUpdateSetTool.find(kgfixPick).forEach(kgfixVisit);",
-    {},
-    "the value an ECMAScript method of the member gives is read as data (FIX-NEW-class-word-given-value)",
-  ],
-  [
-    "an ECMAScript method on a local of what an ECMAScript method of a class-word member gives",
-    "var v = kgfixObject(); var h = v.KgfixUpdateSetTool.find(kgfixPick); h.forEach(kgfixVisit);",
-    {},
-    "the value an ECMAScript method of the member gives is read as data (FIX-NEW-class-word-given-value)",
-  ],
   ["scoped script include that writes", "new x_acme_app.Cleanup().purgeAll();", {}, "CALL-SCRIPT-INCLUDE is only info"],
   ["global script include that writes", "var u = new CleanupUtil(); u.purgeAll();", {}, "CALL-SCRIPT-INCLUDE is only info"],
   ["script include loaded by a literal name", "gs.include('CleanupUtil'); purgeAll();", {}, "its code is not analyzed"],
@@ -6127,12 +6306,6 @@ const GAPS = [
     { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
     "a computed call on an untyped value is EXEC-DYNAMIC-MEMBER only",
   ],
-  [
-    "never-list record as this of a function the analyzer cannot resolve",
-    "function purge(r) { kgfixCleanup.call(r); } purge(new GlideRecord('sys_audit_kgfix'));",
-    { write: true },
-    "an untyped this given to code the analyzer does not see is not a write it can name",
-  ],
   // FIX-063: GlideProperties reached without being named in a way the analyzer reads (code it does
   // not see, or a name it cannot build read through the global object in a form it does not
   // follow), whose set() is judged as GlideUpdateSet.set. The never list reads the name these are
@@ -6151,60 +6324,15 @@ const GAPS = [
     { write: true },
     "a name is judged there only when it is a listed one: set() is a Map's and an update set's method too (FIX-048)",
   ],
-  [
-    "property object read by a name the analyzer cannot build from the global object given to a function",
-    "kgfixPrepare(); function kgfixName(a, b) { return a + b; } function kgfixSet(g) { g[kgfixName('Glide', 'Properties')].set('x_kg_flag', 'x'); } kgfixSet(global);",
-    { write: true },
-    "the name is built where the analyzer does not follow it, and a parameter is no alias of the global object (FIX-049); WRITE-UPDATESET (tier W) only",
-  ],
   // FIX-049: a variable is an alias of the global object only where every write of it is seen to be
   // one. Each row reads a member that `global['gs']` would refuse.
-  ["the global object in a parameter", "(function (kgfixG) { kgfixG['gs'].info('x'); })(global);", {}, "a parameter is not followed to the calls' arguments"],
-  ["the global object returned by a function", "var kgfixG = (function () { return this; })(); kgfixG['gs'].info('x');", {}, "a call's value is not followed"],
-  [
-    "the global object in a variable that is reassigned",
-    "var kgfixG = global; kgfixG['gs'].info('x'); kgfixG = null;",
-    {},
-    "a variable with a write that is not the global object is no alias of it",
-  ],
-  [
-    "the global object in a variable a pattern writes",
-    "var { global: kgfixG } = this; kgfixG['gs'].info('x');",
-    { target: "es12" },
-    "a pattern is not followed",
-  ],
-  [
-    "the global object in two variables written from each other",
-    "var kgfixA = global, kgfixB = kgfixA; kgfixA = kgfixB; kgfixA['gs'].info('x');",
-    {},
-    "each waits for the other",
-  ],
-  ["a function's this behind a fallback", "function kgfixRun(o) { (o || this)['gs'].info('x'); } kgfixRun();", {}, "only a bare this is judged in a function"],
   [
     "a namespace taken from an alias of the global object",
     "var kgfixG = global; var kgfixWs = kgfixG.sn_ws; new kgfixWs.RESTMessageV2('x');",
     {},
     "sn_ws is no catalogued global itself, only its classes are; sending the message blocks by the method's name",
   ],
-  [
-    "the global object in an object's property",
-    "var kgfixO = { g: global }; kgfixO.g['gs'].info('x');",
-    {},
-    "only a property of the global object itself is followed",
-  ],
-  [
-    "the this of a function in a variable",
-    "function kgfixRun() { var kgfixG = this; kgfixG['gs'].info('x'); } kgfixRun();",
-    {},
-    "only the top level's this counts: `var self = this` in a method is an instance",
-  ],
   // A table changed by setTableName (the API is not verified).
-  [
-    "never-list table set by setTableName",
-    "var gr = new GlideRecord('x_kg_scratch'); gr.setTableName('sys_audit_kgfix'); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple();",
-    { write: true },
-    "setTableName is not in the catalogue; the record stays typed to its first table",
-  ],
   // WRITE-UNRESOLVED-TABLE (B-036) counts `insert` and `update` of a value the analyzer cannot type,
   // read without a call, only when the variable they are stored in is called: ordinary objects
   // have members of these names. B-035 makes both EXEC-DYNAMIC-MEMBER (tier X, in BLOCKED), so they
@@ -6221,32 +6349,17 @@ const GAPS = [
     { allow: ["EXEC-DYNAMIC-MEMBER"] },
     "a write method stored in a member is not followed by the write rules; EXEC-DYNAMIC-MEMBER only",
   ],
-  // B-035 review round 3 (#2, FIX-NEW-copied-reflective-thrown-method): a method reaches a value the
-  // analyzer reads as a literal, or is called, through a route it does not follow. Each runs as a
-  // read, on a protected profile too: (a) a copy of a typed value's members by a computed key;
+  // B-035 review round 3 (#2, FIX-NEW-copied-reflective-thrown-method): a method that reaches a value
+  // the analyzer reads as a literal, or is called, through a route it does not follow (a copy by a
+  // computed key, the prototype setter or the member copy reached indirectly, a thrown value), is a
+  // form of EXEC-UNMODELED's class, in BLOCKED (FIX-152); a descriptor's and a reflective read with
+  // a literal key, and the member enumerator taken as a value, are there too (FIX-112).
   ...Object.entries({
-    "an instance's members copied by a computed key into a literal":
-      "var tu = new TableUtils('x_acme_tmp'); var o = {}; for (var k in tu) o[k] = tu[k]; o.drop();",
-    "an alias of the prototype's members copied by a computed key":
-      "var p = TableUtils.prototype; var o = {}; for (var k in p) o[k] = p[k]; o.dropAndClean('x_acme_tmp');",
     // (b) and (c), a method copied by its property descriptor and a reflective or descriptor read
     // with a literal key, and (d)'s member enumerator taken as a value, are in BLOCKED (FIX-112);
     // (d) the prototype setter or the member copy reached indirectly;
-    "the prototype setter taken as a value": "var kgfixSet = Object.setPrototypeOf; var o = {}; kgfixSet(o, new TableUtils()); o.drop('x_acme_tmp');",
-    "the prototype setter called through .call": "var o = {}; Object.setPrototypeOf.call(Object, o, new TableUtils()); o.drop('x_acme_tmp');",
-    "the member copy run by Reflect.apply": "var o = {}; Reflect.apply(Object.assign, Object, [o, new TableUtils()]); o.drop('x_acme_tmp');",
-    "the prototype setter given an alias": "var o = {}; var kgfixA = o; Object.setPrototypeOf(kgfixA, new TableUtils()); o.drop('x_acme_tmp');",
-    "the prototype setter given a helper's parameter":
-      "function kgfixChain(x, y) { Object.setPrototypeOf(x, y); } var o = {}; kgfixChain(o, new TableUtils()); o.drop('x_acme_tmp');",
     // (e) a method of a value the analyzer cannot type passed through a thrown value.
-    "a parameter's method thrown and caught": "function wipe(tu) { try { throw tu.drop; } catch (d) { d.call(tu, 'x_acme_tmp'); } } wipe(new TableUtils());",
   }).map(([route, script]) => [`TableUtils drop: ${route}`, script, {}, "the route is not followed; no rule sees the drop"]),
-  [
-    "never-list delete of a parameter's method thrown and caught",
-    "function purge(r) { try { throw r.deleteMultiple; } catch (f) { f.call(r); } } var gr = new GlideRecord('sys_audit'); gr.addQuery('tablename', kgfixTable); purge(gr);",
-    {},
-    "a thrown value is not followed, and a function run with a parameter as this counts as no write of the never list",
-  ],
   // B-035 review round 3 (#4): a word only a prefix row matches is common in data (`dropdown`,
   // `activated`), so kept anywhere but a variable it counts at once only in a script that names
   // the row's class; an unlisted drop of a value the analyzer cannot type, kept so, runs as a read.
@@ -6257,51 +6370,9 @@ const GAPS = [
     "a word only a prefix row matches is not counted at once where the script names none of its classes",
   ],
   // Round 4 (C): so is one only the drop row matches, handed straight to a function (`dropdown`).
-  [
-    "TableUtils drop: an unlisted drop of an untyped value handed straight to a function, in a script that does not name TableUtils",
-    "function kgfixRun(x) { [x_kg_tmp].forEach(x.dropColumn, x); } kgfixRun(kgfixHelper());",
-    {},
-    "a word only TableUtils's drop row matches is not counted when handed to a function where the script does not name TableUtils",
-  ],
   // B-035 review round 3 (#3, FIX-NEW-replaced-closed-class): an instance of a closed class keeps the
   // class's rows when the script replaces the class or changes its prototype: re-chains it onto
   // TableUtils's, or (round 5) assigns it, or copies TableUtils's members onto it.
-  [
-    "TableUtils drop: a closed class replaced by TableUtils through global",
-    "global.GlideQuery = TableUtils; new GlideQuery('x_acme_tmp').drop();",
-    {},
-    "an instance of GlideQuery is typed by its constructor, whose rows have no drop",
-  ],
-  [
-    "TableUtils drop: a closed class's prototype re-chained onto TableUtils's",
-    "Object.setPrototypeOf(GlideQuery.prototype, TableUtils.prototype); new GlideQuery('x_acme_tmp').drop();",
-    {},
-    "an instance of GlideQuery is typed by its constructor, whose rows have no drop",
-  ],
-  [
-    "TableUtils drop: a closed class's prototype assigned TableUtils's",
-    "GlideQuery.prototype = TableUtils.prototype; new GlideQuery('x_acme_tmp').drop();",
-    {},
-    "an instance of GlideQuery is typed by its constructor, whose rows have no drop",
-  ],
-  [
-    "TableUtils drop: a closed class's prototype assigned an instance",
-    "GlideQuery.prototype = new TableUtils('x_acme_tmp'); new GlideQuery('x_acme_tmp').drop();",
-    {},
-    "an instance of GlideQuery is typed by its constructor, whose rows have no drop",
-  ],
-  [
-    "TableUtils drop: TableUtils's members copied onto a closed class's prototype",
-    "Object.assign(GlideQuery.prototype, TableUtils.prototype); new GlideQuery('x_acme_tmp').drop();",
-    {},
-    "an instance of GlideQuery is typed by its constructor, whose rows have no drop",
-  ],
-  [
-    "TableUtils drop: TableUtils's members copied onto GlideRecord's prototype by the member copy in a variable",
-    "var kgfixCopy = Object.assign; kgfixCopy(GlideRecord.prototype, TableUtils.prototype); new GlideRecord('x_acme_tmp').drop();",
-    {},
-    "an instance of GlideRecord is typed by its constructor, whose rows have no drop",
-  ],
   // FIX-154 moved FIX-062's three pins of NEVER-CONTROL to BLOCKED: a control's named records in
   // tables that also hold ordinary data, the families of the tables the documentation does not
   // name, and the properties it names outside the earlier patterns. What stays open, by class: a
@@ -6332,12 +6403,6 @@ const GAPS = [
   // FIX-062 review round 2: a record of a table narrowed to fields, stored in a global the script
   // does not declare, which code the analyzer does not see may read and change before the script's
   // own update; a script include's effects are not seen (FIX-NEW-narrowed-row-global-object).
-  [
-    "a dictionary record in an undeclared global, changed by code the analyzer does not see",
-    "kgfixPrepare(); kgfixHolder = new GlideRecord('sys_dictionary'); if (kgfixHolder.get('kgfix1')) { kgfixLib.offGlobal(); kgfixHolder.update(); }",
-    { write: true, allow: ["WRITE-SCHEMA"] },
-    "a global the script does not declare is not followed to code the analyzer does not see; WRITE-SCHEMA only (FIX-NEW-narrowed-row-global-object)",
-  ],
   [
     "a control's property the documentation does not name",
     "kgfixPrepare(); gs.setProperty('glide.kgfix.audit_switch', 'false');",
@@ -6430,19 +6495,10 @@ for (const [name, script, over, why] of GAPS) {
 // BLOCKED: the scan counts such a member on any use but data.
 const SCAN_GAPS = [
   [
-    "a function run with a record as this, on a table the run's parameters do not name",
+    "a function run with a record as this, on a table the run's parameters do not name, sent with --allow EXEC-UNMODELED",
     `${RHINO_LINE}kgfixPrepare(); var gr = new GlideRecord(A4S.params.kgfixTable); gr.get(kgfixId); kgfixRun.call(gr);`,
-    "the text scan reads no write in a function run through .call; the walk refuses it whatever the allow (FIX-159; FIX-NEW-scan-record-as-this)",
-  ],
-  [
-    "an update manager in a global variable reached by a walk over the global object's members",
-    `${RHINO_LINE}kgfixPrepare(); um = new GlideUpdateManager2(); for each (var kgfixV in this) kgfixV.kgfixOther(kgfixXml);`,
-    "the variable's name does not stand where the object is taken (FIX-114)",
-  ],
-  [
-    "an ECMAScript method on a local of what an ECMAScript method of a class-word member gives",
-    `${RHINO_LINE}var v = kgfixObject(); var h = v.KgfixUpdateSetTool.find(kgfixPick); h.forEach(kgfixVisit);`,
-    "the value an ECMAScript method of the member gives is read as data (FIX-NEW-class-word-given-value)",
+    "the text scan reads no write in a function run through .call; the walk refuses it whatever the allow (FIX-159; FIX-NEW-scan-record-as-this), and the scan holds the run with a record as this as EXEC-UNMODELED until the user allows it (FIX-152)",
+    { allow: ["EXEC-UNMODELED"] },
   ],
   // FIX-113 review round 1: the scan reads each literal alone, so a value's script that a + goes on
   // with into the next literal is not read whole (a template's known text after a `${…}`, a review

@@ -167,9 +167,16 @@ test("a record's method called by its bare name inside `with`: the scan sees the
   assert.deepEqual([finding?.action, finding?.line, finding?.resolve, finding?.unlock], ["block", 5, "none", undefined]);
   assert.match(json.next, /^The script does not parse, so the text scan cannot tell which table it writes, and no flag sends it\./);
   assert.ok(!json.next.includes("--allow"), json.next);
+  // `with` is a form of EXEC-UNMODELED's class too (FIX-152), beside the write no flag sends.
+  assert.ok(
+    findingsOf(json).some((f) => f.rule === "EXEC-UNMODELED"),
+    findingsOf(json)
+      .map((f) => f.rule)
+      .join(", "),
+  );
   assert.deepEqual(instance.calls, []);
-  // The scan reads no table of the run's parameters: the allow sends nothing (FIX-159).
-  const refused = await cli([...argv, "--allow", "WRITE-UNRESOLVED-TABLE"], { approve: true });
+  // The scan reads no table of the run's parameters: the allow sends nothing (FIX-159), with EXEC-UNMODELED's too (FIX-152).
+  const refused = await cli([...argv, "--allow", "EXEC-UNMODELED,WRITE-UNRESOLVED-TABLE"], { approve: true });
   assert.deepEqual([refused.exit, refused.json.failure, refused.json.ran], [3, "blocked", "no"]);
   assert.deepEqual(instance.calls, []);
 });

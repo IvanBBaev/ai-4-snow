@@ -183,8 +183,26 @@ const OBJECT_METHODS: ReadonlySet<string> = new Set([
 const RECORD_READS: ReadonlySet<string> = new Set(
   ["glide-record", "glide-aggregate", "glide-element"].flatMap((id) => frameRow(id).methods).filter((name) => !ECMASCRIPT_VALUES.methods.includes(name)),
 );
-/** Statics that use their receiver as a constructor: given as a callback, `this` would be what the caller passes. */
-const RECEIVER_STATICS: ReadonlySet<string> = new Set(["Array.from", "Array.of"]);
+/** Operators that convert an operand the platform made, by its own conversion (B-967; FIX-152). */
+const CONVERTING_OPERATORS: ReadonlySet<string> = new Set(["+", "==", "!=", "<", "<=", ">", ">="]);
+/** ECMAScript's functions that convert the value they are given. */
+const CONVERTING_CALLS: ReadonlySet<string> = new Set(["String", "Number", "JSON.stringify", "parseInt", "parseFloat"]);
+/** Record and field reads whose result is text or a number, never an object: a computed write of one sets no prototype. */
+const TEXT_READS: ReadonlySet<string> = new Set([
+  "getValue",
+  "getDisplayValue",
+  "getUniqueValue",
+  "getAggregate",
+  "getRowCount",
+  "getTableName",
+  "toString",
+  "getRecordClassName",
+  "getProperty",
+]);
+
+/** A field read as a value, which the platform may convert by its own code (B-967; FIX-152). */
+const fieldValueMessage = (name: string, of: string): string =>
+  `.${name} of ${of} is read as a value: it may be a field, which the platform converts by its own code where the value is used, and no PDI has confirmed what that runs; in a story frame read a field with getValue(), getDisplayValue() or another listed read.`;
 
 /** Why a global outside the list is refused, past "not on the list". */
 const GLOBAL_REASONS: Readonly<Record<string, string>> = {
@@ -1146,7 +1164,11 @@ export function frameRule(): WalkRule {
     }
   };
 
-  /** A function given to a built-in that calls it: the script's own, ECMAScript's own, or data that is no function. */
+  /**
+   * A function given to a built-in that calls it: the script's own, or data that is no function.
+   * ECMAScript's own callables and the listed statics are not (B-967; FIX-152): the built-in runs
+   * them with the receiver it passes, and no PDI has confirmed that Rhino's ignore it.
+   */
   const callbackOk = (arg: AnyNode, ctx: WalkContext): boolean => {
     const target = unwrap(arg);
     if (isFunctionNode(target) || target.type === "Literal" || target.type === "TemplateLiteral") return true;
@@ -1154,7 +1176,7 @@ export function frameRule(): WalkRule {
     if (target.type === "Identifier") {
       if (isGlobalId(target, ctx)) {
         const row = frameGlobal(target.name);
-        return Boolean(row && row.kind === "ecmascript" && (row.call || row.value));
+        return Boolean(row && row.kind === "ecmascript" && row.value && !row.call);
       }
       if (isScriptFunction(ctx.scopes.resolve(target))) return true;
     }
@@ -1162,9 +1184,7 @@ export function frameRule(): WalkRule {
     if (global) {
       const row = frameGlobal(global.root);
       const first = global.path[0];
-      if (!row || first === undefined) return false;
-      if (row.data.includes(first)) return true;
-      return global.path.length === 1 && row.statics.includes(first) && !row.query.includes(first) && !RECEIVER_STATICS.has(`${global.root}.${first}`);
+      return Boolean(row && first !== undefined && row.data.includes(first));
     }
     return ctx.values.valueOf(target).every((v) => v.kind === "Str" || v.kind === "Plain");
   };
@@ -1181,7 +1201,7 @@ export function frameRule(): WalkRule {
         report(
           ctx,
           arg,
-          `${name}() is given a function the analyzer cannot resolve, which it would call: in a story frame a callback is one of the script's own functions or ECMAScript's own.`,
+          `${name}() is given a function that is not the script's own, which it would call with a receiver of its choosing: in a story frame a callback is one of the script's own functions.`,
         );
       }
     }
@@ -1431,8 +1451,12 @@ export function frameRule(): WalkRule {
     report(ctx, node, `${owner}.${name} is not on the frame's read list${only}${note}.`);
   };
 
-  /** Whether a receiver has a member on the list; the refusal's message when it has not. */
-  const memberProblem = (receiver: Exclude<Receiver, { kind: "made" }>, name: string | undefined, called: boolean): string | undefined => {
+  /**
+   * Whether a receiver has a member on the list; the refusal's message when it has not. `chained`:
+   * the member is only read to read its own member or test its type (`gr.state.toString()`), not
+   * used as a value, which the platform may convert (B-967; FIX-152).
+   */
+  const memberProblem = (receiver: Exclude<Receiver, { kind: "made" }>, name: string | undefined, called: boolean, chained = false): string | undefined => {
     if (name === undefined) {
       if (called) return "A method the analyzer cannot name is called: in a story frame a script names every call it makes.";
       if (receiver.kind === "untyped")
@@ -1457,12 +1481,14 @@ export function frameRule(): WalkRule {
           return `${name}() changes a value the analyzer cannot type, which may be a record or an object every script shares: in a story frame a script changes only its own object and array literals.`;
         return undefined;
       }
-      if (UNTYPED_METHODS.has(name) || INDEX.test(name) || (FIELD_NAME.test(name) && !NO_FIELD_NAMES.has(name))) return undefined;
+      if (UNTYPED_METHODS.has(name) || INDEX.test(name) || name === "length") return undefined;
+      if (FIELD_NAME.test(name) && !NO_FIELD_NAMES.has(name)) return chained ? undefined : fieldValueMessage(name, "a value the analyzer cannot type");
       return `.${name} of a value the analyzer cannot type is read as a value: it is no field and no method the frame's read list has, so in a story frame the script does not take it.`;
     }
     const row = receiver.row;
     if (row.methods.includes(name)) return undefined;
-    if (!called && (row === ECMASCRIPT_VALUES || (row.fields && FIELD_NAME.test(name) && !RECORD_WRITE_NAMES.has(name)))) return undefined;
+    if (!called && row === ECMASCRIPT_VALUES) return undefined;
+    if (!called && row.fields && FIELD_NAME.test(name) && !RECORD_WRITE_NAMES.has(name)) return chained ? undefined : fieldValueMessage(name, receiver.label);
     return called
       ? `${name}() on ${receiver.label} is not on the frame's read list${effectNote(classOf(receiver), name)}.`
       : `.${name} on ${receiver.label} is not on the frame's read list: it is no field, and no read method the list has.`;
@@ -1499,7 +1525,7 @@ export function frameRule(): WalkRule {
     const read = name ?? (node.computed && numericKey(node.property, ctx) ? "0" : undefined);
     for (const receiver of kinds) {
       if (receiver.kind === "made") continue;
-      const problem = memberProblem(receiver, read, isCalled(use));
+      const problem = memberProblem(receiver, read, isCalled(use), use.kind === "member" || use.kind === "typeof" || use.kind === "instanceof");
       if (problem) {
         report(ctx, node.property, problem);
         return;
@@ -1595,16 +1621,97 @@ export function frameRule(): WalkRule {
       );
       return;
     }
+    // A name the analyzer cannot tell may be `__proto__`: a value the script did not make set there
+    // makes the object answer with that value's members, and no PDI has confirmed that a write to
+    // such an object never reaches a record's fields (B-967; FIX-152).
+    if (use.kind === "write" && name === undefined && node.computed && !numericKey(node.property, ctx) && !madeOrText(use.value, Boolean(use.unknown), ctx)) {
+      report(
+        ctx,
+        node,
+        "This sets a member by a name the analyzer cannot tell, which may be the object's prototype, to a value the script did not make: in a story frame such a write sets text, a number or the script's own value.",
+      );
+      return;
+    }
     if (use.kind === "write" && !(name === undefined && node.computed && numericKey(node.property, ctx))) {
       const problem = implicitMemberProblem(name, use.value, Boolean(use.unknown), ctx);
       if (problem) report(ctx, node, problem);
     }
   };
 
+  /** A value the script made, or text or a number: what a write by a name the analyzer cannot tell may set. */
+  const madeOrText = (value: AnyNode | undefined, unknown: boolean, ctx: WalkContext, depth = 0): boolean => {
+    if (unknown) return false;
+    if (value === undefined) return true;
+    const target = unwrap(value);
+    if (depth >= 16) return false;
+    switch (target.type) {
+      case "Literal":
+      case "TemplateLiteral":
+      case "BinaryExpression":
+      case "UnaryExpression":
+      case "UpdateExpression":
+        return true;
+      case "ConditionalExpression":
+        return madeOrText(target.consequent, false, ctx, depth + 1) && madeOrText(target.alternate, false, ctx, depth + 1);
+      case "LogicalExpression":
+        // `a && b` gives b, or a falsy value of a, which is no object.
+        return (target.operator === "&&" || madeOrText(target.left, false, ctx, depth + 1)) && madeOrText(target.right, false, ctx, depth + 1);
+      case "CallExpression": {
+        if (isOwned(target, ctx, depth)) return true;
+        const callee = unwrap(target.callee);
+        // A listed read that gives text (a record's getValue()); a call of it elsewhere is judged where it stands.
+        if (callee.type === "MemberExpression") return TEXT_READS.has(memberName(callee, ctx) ?? "");
+        return callee.type === "Identifier" && ownReturns(callee, ctx, depth + 1);
+      }
+      default:
+        return isOwned(target, ctx, depth);
+    }
+  };
+
+  /** The script's own function, each of whose returns is a value it made or text (one level: what it calls is not followed). */
+  const ownReturns = (callee: Identifier, ctx: WalkContext, depth: number): boolean => {
+    const binding = ctx.scopes.resolve(callee);
+    if (!binding || !isScriptFunction(binding) || binding.definitions.length !== 1) return false;
+    const only = binding.definitions[0]!;
+    const fn = only.kind === "function" ? only.node : only.value;
+    if (!fn || !isFunction(fn)) return false;
+    if (fn.body.type !== "BlockStatement") return isOwned(fn.body, ctx, depth) || madeOrText(fn.body, false, ctx, 16);
+    const returns: AnyNode[] = [];
+    const left: AnyNode[] = [fn.body];
+    for (let next = left.pop(); next; next = left.pop()) {
+      if (next.type === "ReturnStatement") {
+        if (next.argument) returns.push(next.argument);
+        continue;
+      }
+      for (const child of childrenOf(next)) if (!isFunctionNode(child.node)) left.push(child.node);
+    }
+    // A return of another call of the script's own function is not followed: one level only.
+    return returns.every((r) => {
+      const value = unwrap(r);
+      const callee = value.type === "CallExpression" ? unwrap(value.callee) : undefined;
+      return madeOrText(value, false, ctx, depth + 1) && !(callee?.type === "Identifier" && isScriptFunction(ctx.scopes.resolve(callee)));
+    });
+  };
+
+  /** The platform's own conversion of a record or a field: an operand of `+` or a comparison, a template's part, String() and the like (B-967; FIX-152). */
+  const converted = (ctx: WalkContext, node: AnyNode): void => {
+    const target = unwrap(node);
+    if (target.type === "MemberExpression") return; // a field read as a value is refused where it is read.
+    const kinds = ctx.values.valueOf(target);
+    if (!kinds.some((v) => v.kind === "GR" || v.kind === "GQ" || v.kind === "Element" || v.kind === "User" || v.kind === "Session")) return;
+    report(
+      ctx,
+      node,
+      "A record or a field is converted where it is used, by the platform's own code, and no PDI has confirmed what that runs: in a story frame read a field with getValue(), getDisplayValue() or another listed read.",
+    );
+  };
+
   /** `x.m(…)`, `f(…)`, `G.m(…)`: the function called, its query terms and its callbacks. */
   const visitCall = (node: CallExpression, ctx: WalkContext): void => {
     const callee = unwrap(node.callee);
     if (isFunctionNode(callee)) return;
+    const converter = globalPath(callee, ctx);
+    if (converter && CONVERTING_CALLS.has([converter.root, ...converter.path].join("."))) for (const arg of node.arguments) converted(ctx, arg);
     if (callee.type === "Identifier") {
       if (isGlobalId(callee, ctx)) return; // the identifier's own visit judges a global.
       if (!isScriptFunction(ctx.scopes.resolve(callee)))
@@ -1992,9 +2099,17 @@ export function frameRule(): WalkRule {
       },
       TemplateLiteral(node, ctx) {
         checkText(ctx, node, templateTexts(node, ctx));
+        for (const expression of node.expressions) converted(ctx, expression);
       },
       BinaryExpression(node, ctx) {
         if (node.operator === "+" && !insidePlus(ctx)) checkText(ctx, node, plusTexts(node, ctx));
+        if (CONVERTING_OPERATORS.has(node.operator)) {
+          if (node.left.type !== "PrivateIdentifier") converted(ctx, node.left);
+          converted(ctx, node.right);
+        }
+      },
+      AssignmentExpression(node, ctx) {
+        if (node.operator === "+=") converted(ctx, node.right);
       },
     },
   };

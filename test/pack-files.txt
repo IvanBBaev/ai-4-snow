@@ -15,6 +15,7 @@ build/analyzer/data/es-features.json
 build/analyzer/data/frame-read-strict.v1.json
 build/analyzer/data/glide-api.json
 build/analyzer/data/hot-tables.json
+build/analyzer/data/platform-methods.json
 build/analyzer/data/query-script.json
 build/analyzer/data/secret-patterns.json
 build/analyzer/data/server-globals.json
@@ -29,6 +30,7 @@ build/analyzer/helper-runs.js
 build/analyzer/index.js
 build/analyzer/invocations.js
 build/analyzer/java-roots.js
+build/analyzer/never-text.js
 build/analyzer/params-trust.js
 build/analyzer/parse.js
 build/analyzer/policy/prerun.js
@@ -57,12 +59,14 @@ build/analyzer/rules/runs.js
 build/analyzer/rules/table-args.js
 build/analyzer/rules/targets.js
 build/analyzer/rules/trailer.js
+build/analyzer/rules/unmodeled.js
 build/analyzer/rules/unresolved-table.js
 build/analyzer/rules/write.js
 build/analyzer/scan-class-object.js
 build/analyzer/scan-loads.js
 build/analyzer/scan-names.js
 build/analyzer/scan-text.js
+build/analyzer/scan-unmodeled.js
 build/analyzer/scan-windows.js
 build/analyzer/scope.js
 build/analyzer/source.js

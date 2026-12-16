@@ -31,6 +31,7 @@ import { FULL_SCAN_CONSENT, PERF_RULES } from "./rules/perf.js";
 import { QUERY_SCRIPT_RULES } from "./rules/query-script.js";
 import { TRAILER_RULES } from "./rules/trailer.js";
 import { UNRESOLVED_TABLE_RULE, UNRESOLVED_TABLE_RULES } from "./rules/unresolved-table.js";
+import { UNMODELED_RULES } from "./rules/unmodeled.js";
 import { WRITE_TIER_RULES } from "./rules/write.js";
 import { QUERY_BODY_FIX, QUERY_SCAN_FIX, QUERY_TEXT_FIX, QUERY_UNFOLLOWED_FIX, isValueGlobalsFix } from "./query-body.js";
 import { parseSuppressions, SUPPRESS_RULES, unusedSuppressions } from "./suppress.js";
@@ -49,6 +50,7 @@ export const RULE_CATALOG: RuleCatalog = new Map<string, RuleDef>(
     ...DANGEROUS_RULES,
     ...NEVER_RULE_DEFS,
     ...UNRESOLVED_TABLE_RULES,
+    ...UNMODELED_RULES,
     ...QUERY_SCRIPT_RULES,
     ...DATA_RULES,
     ...KB_RULES,

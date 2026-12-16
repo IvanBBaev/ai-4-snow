@@ -322,7 +322,8 @@ const WITH_COMMENTS = ["no flag", "--force", "every flag at once"];
  * `refusesWrites`: the script holds a write a protected instance refuses whatever the flags (a tier-X finding), so its decision there is
  * `protected`; `raw`: such a write only as the text scan reads it, so only where it judges the script (--raw, whose top-level
  * `return` does not parse); `either`: one of the two, where a reading of the script holds a never-list row, which is refused
- * first. `cp`: the code point each finding names, or a pattern its message matches.
+ * first; `never`: every reading holds one, so it is blocked on both profiles under every flag. `cp`: the code point each
+ * finding names, or a pattern its message matches.
  */
 function assertRefused(script, lines, cp, isProtected, variant, what, refusesWrites = false) {
   const flags = { ...NO_FLAGS, ...variant.flags };
@@ -335,6 +336,7 @@ function assertRefused(script, lines, cp, isProtected, variant, what, refusesWri
   // A protected instance refuses --write before anything else (B-227); the finding still blocks. `either`: where a
   // reading of the script holds a never-list row too, which is refused first.
   if (refusesWrites === "either") assert.ok(["block", "protected"].includes(verdict.decision), what);
+  else if (refusesWrites === "never") assert.equal(verdict.decision, "block", what);
   else {
     const refuses = refusesWrites === "raw" ? variant.raw === true : refusesWrites;
     assert.equal(verdict.decision, isProtected && (flags.write || refuses) ? "protected" : "block", what);
@@ -625,14 +627,15 @@ test("FIX-208, on the text scan's path: a code alias is refused wherever it stan
 // The item's rows: each refused, as the hidden characters are, on both profiles under every flag and comment.
 const ALIAS_ROWS = [
   ["ev, U+1200B, al(…), which the engine runs as eval", ["var x = ev\u{1200B}al('1 + 1');", "return x;"], 0x1200b, [1]],
-  // The parse reads another member's name; the text scan, which judges it under --raw, reads the bulk delete in one of
-  // its decodings (FIX-153), a tier-X write a protected instance refuses whatever the flags.
+  // The parse reads another member's name, one the API reference does not list for a record: EXEC-UNMODELED's form, tier
+  // X (FIX-152); the text scan, which judges it under --raw, reads the bulk delete in one of its decodings (FIX-153), a
+  // tier-X write. A protected instance refuses each whatever the flags.
   [
     "U+1200B between a member's dot and its name",
     ["var gr = new GlideRecord('incident');", "gr.addQuery('active', false);", "gr.query();", "gr.\u{1200B}deleteMultiple();", "return 1;"],
     0x1200b,
     [4],
-    "raw",
+    true,
   ],
   ["U+1200B between tokens", ["var a = 1;", "var b = a +\u{1200B}2;", "return b;"], 0x1200b, [2]],
   ["U+1200B inside a regular expression literal", ["var r = /inc\u{1200B}ident/;", "return r.source;"], 0x1200b, [1]],
@@ -675,14 +678,16 @@ const commentEnd = (c) => valueOf(`/* a *${c}/ var g = new GlideRecord('sys_audi
 const RAW_ROWS = [
   ["String.raw whose raw text spells sys_audit with U+10061, which a tag gets as `a`", ["var t = String.raw`sys_\u{10061}udit`;", "return t;"], 0x10061, [1]],
   ["a tagged template with an emoji (an accepted false block)", ["var t = String.raw`sent \u{1F680}`;", "return t;"], 0x1f680, [1]],
-  ["U+1200B inside a javascript: value's script, beside a never-list call", valueScript("delete\u{1200B}Multiple"), 0x1200b, [2], true],
-  ["U+1200B that a string's escapes put inside a javascript: value's script", valueScript("delete\\uD808\\uDC0BMultiple"), 0x1200b, [2], true],
+  // The value's script calls a record's method the API reference does not list (U+1200B in its name), a form of
+  // EXEC-UNMODELED's class, and names sys_audit: it is refused under NEVER-EVIDENCE on every profile (FIX-152).
+  ["U+1200B inside a javascript: value's script, beside a never-list call", valueScript("delete\u{1200B}Multiple"), 0x1200b, [2], "never"],
+  ["U+1200B that a string's escapes put inside a javascript: value's script", valueScript("delete\\uD808\\uDC0BMultiple"), 0x1200b, [2], "never"],
   [
     "U+1200B inside a javascript: value's script, where the script does not parse",
     ["for each (var k in [1]) {}", ...valueScript("delete\\uD808\\uDC0BMultiple")],
     0x1200b,
     [3],
-    true,
+    "never",
   ],
   // The lead's call of 23:51, 2026-12-16, and of 23:58: a value's script gets the script's own rules, its string's escapes decoded.
   ["an escaped U+200B that ends a block comment in a javascript: value's script, before a delete from sys_audit", commentEnd("\\u200B"), 0x200b, [2], true],
@@ -1333,7 +1338,10 @@ test("mutation: a hidden character injected into any script of the negative corp
       if (mutant === null) return;
       for (const isProtected of [false, true]) {
         const verdict = judgeScript(mutant, { flags: { ...NO_FLAGS, force: true }, context: { protected: isProtected }, all: true });
-        assert.equal(verdict.decision, "block", `${name} ${label(cp)} mutant ${j}`);
+        // A character inside the first word can break a `var`, which leaves the names after it undeclared:
+        // a form of EXEC-UNMODELED's class (FIX-152), tier X, which a protected profile refuses as such.
+        const unmodeled = isProtected && verdict.findings.some((f) => f.rule === "EXEC-UNMODELED");
+        assert.ok(verdict.decision === "block" || (unmodeled && verdict.decision === "protected"), `${name} ${label(cp)} mutant ${j}: ${verdict.decision}`);
         assert.ok(
           verdict.findings.some((f) => f.rule === RULE && f.action === "block"),
           `${name} ${label(cp)} mutant ${j}`,

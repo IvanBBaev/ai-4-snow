@@ -157,6 +157,7 @@ import {
   neverMentionEffect,
   neverMethodOps,
   neverNamedEffect,
+  neverRowWhat,
   neverPreferenceEffect,
   neverPreferenceRunTimeEffect,
   neverPropertyEffect,
@@ -179,6 +180,9 @@ import { UNRESOLVED_TABLE_RULE, unresolvedTableEffect } from "./rules/unresolved
 import { A4S_MEMBERS, runsCode } from "./params-trust.js";
 import { JAVA_CLASS_MEMBER, JAVA_ROOTS } from "./java-roots.js";
 import { unfollowedClass } from "./scan-class-object.js";
+import { decodedCalls, partialSpellings, unmodeledScan } from "./scan-unmodeled.js";
+import { neverTextHits } from "./never-text.js";
+import { UNMODELED_RULE, unlistedMethodOf } from "./rules/unmodeled.js";
 import { unloadedWrites } from "./scan-loads.js";
 import { scannedNames } from "./scan-names.js";
 import { scanText } from "./scan-text.js";
@@ -311,6 +315,10 @@ const MAX_GROUPS = 8;
 const MAX_HEAD = 200;
 /** Keywords a `(` may follow: no call of a method by its bare name. */
 const CALL_KEYWORDS: ReadonlySet<string> = new Set([...REGEX_KEYWORDS, "if", "for", "while", "switch", "catch", "function", "with", "super", "import"]);
+/** What EXEC-UNMODELED's scan finding says (FIX-152). */
+const UNMODELED_SCAN_EFFECT =
+  "a form the analyzer does not model, so a write or a never-list change behind it may pass as a read; it runs only once the user approves it, on a profile that is not protected";
+
 const isLineBreak = (c: string | undefined): boolean => c === "\n" || c === "\r" || c === "\u2028" || c === "\u2029";
 const isSpace = (c: string | undefined): boolean => c !== undefined && /\s/.test(c);
 const isWordChar = (c: string): boolean => /[\w$\\]/.test(c) || (c.charCodeAt(0) >= 0x80 && !/\s/.test(c));
@@ -5376,6 +5384,47 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     const { line, column } = source.positionAt(write.offset);
     return unloadedScanFinding(write, { line, column }, source.snippet(line, column));
   });
+
+  // EXEC-UNMODELED (FIX-152): the forms of the class the text shows, tier X; in a script whose text,
+  // in any decoding the scan reads, can name a never-list target, each row it can name, refused on
+  // every profile (never-text.ts).
+  const unmodeled = unmodeledScan({
+    masked,
+    ownFunctions,
+    assigned: (variable) => assignedAt.get(variable)?.map((at) => m.slice(at, at + 64)),
+    assignedAt: (variable) => assignedAt.get(variable),
+    raw: options.raw === true,
+    unlisted: unlistedMethodOf,
+    classesOf: (variable) => {
+      const assigned = variables.get(variable);
+      if (!assigned) return undefined;
+      const names = [...assigned.values()].map((r) => r.name);
+      return names.every((name) => name !== undefined) ? (names as string[]) : undefined;
+    },
+  });
+  for (const form of unmodeled) hit(form.offset, UNMODELED_RULE, form.what, UNMODELED_SCAN_EFFECT);
+  const first = unmodeled[0];
+  if (first) {
+    // FIX-153's decoding of the whole text (every escape decoded, comments kept, literals joined): what it reads, the text test reads.
+    const whole = decodeWithOffsets(source.text).text;
+    const texts = [
+      source.text,
+      whole,
+      joinLiterals(whole),
+      ...strings.map((s) => s.value),
+      ...templates.flatMap((t) => t.quasis),
+      ...joinedStrings(),
+      ...escapedWords,
+      ...decodedCalls(masked),
+      ...Object.values(options.files ?? {}),
+    ];
+    // One refusal per row: a row the scan's own checks refuse already is not repeated.
+    const refused = new Set([...hits.values()].map((h) => h.rule));
+    // A decoding the scan cannot fold names every target in a script of the class (FIX-152 rounds 3 and 4).
+    for (const h of neverTextHits(texts, partialSpellings(masked)))
+      if (!refused.has(h.rule))
+        hit(first.offset, h.rule, first.what, `a form the scan does not model, in a script whose text ${h.what}: ${neverRowWhat(h.rule)}`);
+  }
 
   return [
     ...internals.sort((a, b) => a.line - b.line || a.column - b.column),

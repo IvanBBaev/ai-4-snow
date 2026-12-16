@@ -92,8 +92,9 @@ test("a write method as a template's tag needs --write --reason: --allow EXEC-DY
 });
 
 test("a write method run by .call, .apply, .bind or Reflect.apply needs --write --reason: --allow EXEC-DYNAMIC-MEMBER alone never sends it (FIX-106)", async () => {
-  const allow = ["--force", "--allow", "EXEC-DYNAMIC-MEMBER", "--reason", "user asked"];
   for (const form of ["gr.update.call(gr);", "gr.update.apply(gr, []);", "gr.update.bind(gr)();", "Reflect.apply(gr.update, gr, []);"]) {
+    // Reflect is a form of EXEC-UNMODELED's class (FIX-152), which the user allows too.
+    const allow = ["--force", "--allow", form.startsWith("Reflect") ? "EXEC-DYNAMIC-MEMBER,EXEC-UNMODELED" : "EXEC-DYNAMIC-MEMBER", "--reason", "user asked"];
     const script = WRITE.replace("gr.update();", form);
     const unapproved = await run(script, allow);
     assert.deepEqual([unapproved.exit, unapproved.json.failure, unapproved.json.ran], [3, "blocked", "no"], form);
@@ -118,9 +119,11 @@ test("a secret read as a template's tag or by .call, .apply, .bind or Reflect.ap
       unapproved.json.analysis.findings.some((f) => f.rule === "DATA-SECRET-PROPERTY" && f.action === "block"),
       form,
     );
-    const approved = await run(script, allow("EXEC-DYNAMIC-MEMBER,DATA-SECRET-PROPERTY"));
+    // Reflect is a form of EXEC-UNMODELED's class (FIX-152), which the user allows too.
+    const rules = `EXEC-DYNAMIC-MEMBER,DATA-SECRET-PROPERTY${form.startsWith("Reflect") ? ",EXEC-UNMODELED" : ""}`;
+    const approved = await run(script, allow(rules));
     assert.equal(approved.exit, 0, form);
-    const prod = await run(script, [...allow("EXEC-DYNAMIC-MEMBER,DATA-SECRET-PROPERTY"), "--allow-protected", "--ticket", "CHG1"], {
+    const prod = await run(script, [...allow(rules), "--allow-protected", "--ticket", "CHG1"], {
       protectedProd: true,
       instance: "prod",
     });

@@ -787,9 +787,9 @@ do not stop the run; they come back in `analysis`.
   not follow it (an object, an array, other code), it is that drop where it is taken, its table
   unresolved, and `EXEC-DYNAMIC-MEMBER` (tier X) too. Taken without a call in a form no run the
   analyzer reads follows (by destructuring, by reflection, among an instance's members handed out
-  at once, or by its bare name inside `with`), it is `EXEC-DYNAMIC-MEMBER` only, which
-  `--allow EXEC-DYNAMIC-MEMBER` unlocks without `WRITE-SCHEMA` and without a table (SECURITY.md,
-  Analyzer limits). The finding's `table` names the dropped table from the method's literal
+  at once, or by its bare name inside `with`), it is `EXEC-DYNAMIC-MEMBER` and `EXEC-UNMODELED`
+  (FIX-152) only, which the user's `--allow` of both unlocks without `WRITE-SCHEMA` and without a
+  table (SECURITY.md, Analyzer limits). The finding's `table` names the dropped table from the method's literal
   argument, or else from the constructor's, and is absent when the analyzer cannot resolve it.
   `getTables()` and `TableUtils`'s other documented reads stay reads. `TableUtils` is an open
   class: a script can replace it or its prototype, so a method none of its rows matches is looked

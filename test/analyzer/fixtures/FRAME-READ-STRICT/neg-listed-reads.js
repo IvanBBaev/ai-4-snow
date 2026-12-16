@@ -32,7 +32,9 @@ var weekAgo = new GlideDateTime();
 weekAgo.addDaysUTC(-7);
 var days = Math.floor((now.getNumericValue() - weekAgo.getNumericValue()) / 86400000);
 var keys = Object.keys(byState)
-  .filter(Boolean)
+  .filter(function (key) {
+    return Boolean(key);
+  })
   .sort(function (a, b) {
     return a < b ? -1 : 1;
   });

@@ -212,8 +212,10 @@ for (const row of NEVER_LIST.rows) {
   }
 }
 
+// FIX-152 took the four shapes that read a class-word member of a value from code the analyzer does
+// not see (SCOPED_UNSEEN): EXEC-UNMODELED's class, refused as the never list's class words.
 test("realistic scoped-app shapes are no never refusal and run read-only: a namespace's class or constant handed on (B-259 review round 8)", () => {
-  assert.equal(SCOPED_SHAPES.length, 14);
+  assert.equal(SCOPED_SHAPES.length, 10);
   for (const [name, script] of SCOPED_SHAPES) {
     for (const context of [{ protected: false }, { protected: true }]) {
       const verdict = judge(script, {}, context);
@@ -1128,7 +1130,8 @@ test("a growing variable that can spell no listed name, and one that is no table
     "var id = inc.getUniqueValue();\nvar key = id + '_done';",
   ];
   for (const line of lines) {
-    assert.notEqual(judge(`${close}${line}\nreturn 1;`, { write: true, reason: "approved" }).decision, "block", line);
+    // A write of a name the script does not declare is EXEC-UNMODELED's (FIX-152), which the user's --allow lifts.
+    assert.notEqual(judge(`${close}${line}\nreturn 1;`, { write: true, reason: "approved", allow: ["EXEC-UNMODELED"] }).decision, "block", line);
     const scanned = judge(`${RHINO}${close}${line}\nreturn 1;`, { write: true, reason: "approved" });
     assert.deepEqual(
       scanned.findings.filter((f) => f.never).map((f) => f.message),

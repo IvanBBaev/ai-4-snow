@@ -241,7 +241,8 @@ test("B-035, FIX-154: a TableUtils drop taken by destructuring, in each form, is
     // A member read by a key the analyzer cannot resolve, and the rest element's `Object.values`, stay
     // META-WRAPPER-INTERNAL's (FIX-041, FIX-112); every other form is FIX-159's computed write too.
     const unread = what.endsWith("cannot resolve") || what === "a rest element";
-    const refused = unread ? ["EXEC-DYNAMIC-MEMBER"] : ["EXEC-DYNAMIC-MEMBER", "WRITE-UNRESOLVED-TABLE"];
+    // A pattern on a value that is not the script's own data is a form of EXEC-UNMODELED's class too (FIX-152).
+    const refused = unread ? ["EXEC-DYNAMIC-MEMBER", "EXEC-UNMODELED"] : ["EXEC-DYNAMIC-MEMBER", "EXEC-UNMODELED", "WRITE-UNRESOLVED-TABLE"];
     const checked = await run(["check"], script, "prod");
     assert.deepEqual([checked.json.analysis.target.es, checked.json.analysis.target.source], ["es2021", "probe"], what);
     assert.deepEqual([checked.exit, checked.json.decision, checked.json.protected], [3, "block", true], what);
@@ -250,8 +251,8 @@ test("B-035, FIX-154: a TableUtils drop taken by destructuring, in each form, is
     const comment = "// ai4snow-disable-file EXEC-DYNAMIC-MEMBER -- the user approved it\n";
     for (const [argv, text] of [
       [["run", ...TICKET], script],
-      [["run", ...TICKET, "--write", "--force", "--allow", "EXEC-DYNAMIC-MEMBER"], comment + script],
-      [["run", "--dry-run", ...TICKET, "--allow", "EXEC-DYNAMIC-MEMBER"], script],
+      [["run", ...TICKET, "--write", "--force", "--allow", "EXEC-DYNAMIC-MEMBER,EXEC-UNMODELED"], comment + script],
+      [["run", "--dry-run", ...TICKET, "--allow", "EXEC-DYNAMIC-MEMBER,EXEC-UNMODELED"], script],
     ]) {
       const at = `${what}: ${argv.join(" ")}`;
       const { exit, json, instance } = await run(argv, text, "prod");
@@ -264,8 +265,9 @@ test("B-035, FIX-154: a TableUtils drop taken by destructuring, in each form, is
     assert.deepEqual([blocked.exit, blocked.json.failure, blocked.json.ran], [3, "blocked", "no"], what);
     assert.deepEqual(blocked.instance.calls, [], `${what}: nothing is sent`);
     assert.equal(blocked.json.analysis.findings.find((f) => f.rule === "EXEC-DYNAMIC-MEMBER")?.unlock, "--allow EXEC-DYNAMIC-MEMBER", what);
-    // The allow lifts EXEC-DYNAMIC-MEMBER's block only: the computed write's, or META-WRAPPER-INTERNAL's, stays.
-    const allowed = await run(["check", "--allow", "EXEC-DYNAMIC-MEMBER"], script);
+    // The allow lifts EXEC-DYNAMIC-MEMBER's and EXEC-UNMODELED's blocks only: the computed write's, or
+    // META-WRAPPER-INTERNAL's, stays.
+    const allowed = await run(["check", "--allow", "EXEC-DYNAMIC-MEMBER,EXEC-UNMODELED"], script);
     const blocks = allowed.json.analysis.findings.filter((f) => f.action === "block").map((f) => f.rule);
     assert.deepEqual(blocks, unread ? ["META-WRAPPER-INTERNAL"] : ["WRITE-UNRESOLVED-TABLE"], what);
   }

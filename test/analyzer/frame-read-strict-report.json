@@ -86,9 +86,53 @@
       "findings": [
         {
           "lines": [
+            6
+          ],
+          "message": ".name of a value the analyzer cannot type is read as a value: it may be a field, which the platform converts by its own code where the value is used, and no PDI has confirmed what that runs; in a story frame read a field with getValue(), getDisplayValue() or another listed read."
+        },
+        {
+          "lines": [
+            6,
+            7,
+            9
+          ],
+          "message": ".dropdown of a value the analyzer cannot type is read as a value: it may be a field, which the platform converts by its own code where the value is used, and no PDI has confirmed what that runs; in a story frame read a field with getValue(), getDisplayValue() or another listed read."
+        },
+        {
+          "lines": [
             8
           ],
           "message": "gs.info is not on the frame's read list; of gs the list has only getProperty: printing is outside the list, as the result comes back through return."
+        },
+        {
+          "lines": [
+            8
+          ],
+          "message": ".dropped of a value the analyzer cannot type is read as a value: it may be a field, which the platform converts by its own code where the value is used, and no PDI has confirmed what that runs; in a story frame read a field with getValue(), getDisplayValue() or another listed read."
+        },
+        {
+          "lines": [
+            12
+          ],
+          "message": ".id of a value the analyzer cannot type is read as a value: it may be a field, which the platform converts by its own code where the value is used, and no PDI has confirmed what that runs; in a story frame read a field with getValue(), getDisplayValue() or another listed read."
+        },
+        {
+          "lines": [
+            12
+          ],
+          "message": ".activated of a value the analyzer cannot type is read as a value: it may be a field, which the platform converts by its own code where the value is used, and no PDI has confirmed what that runs; in a story frame read a field with getValue(), getDisplayValue() or another listed read."
+        },
+        {
+          "lines": [
+            16
+          ],
+          "message": ".flushed of a value the analyzer cannot type is read as a value: it may be a field, which the platform converts by its own code where the value is used, and no PDI has confirmed what that runs; in a story frame read a field with getValue(), getDisplayValue() or another listed read."
+        },
+        {
+          "lines": [
+            16
+          ],
+          "message": ".size of a value the analyzer cannot type is read as a value: it may be a field, which the platform converts by its own code where the value is used, and no PDI has confirmed what that runs; in a story frame read a field with getValue(), getDisplayValue() or another listed read."
         }
       ]
     },
@@ -145,6 +189,12 @@
             27
           ],
           "message": ".Commits of a value the analyzer cannot type is read as a value: it is no field and no method the frame's read list has, so in a story frame the script does not take it."
+        },
+        {
+          "lines": [
+            20
+          ],
+          "message": ".id of a value the analyzer cannot type is read as a value: it may be a field, which the platform converts by its own code where the value is used, and no PDI has confirmed what that runs; in a story frame read a field with getValue(), getDisplayValue() or another listed read."
         },
         {
           "lines": [
@@ -268,6 +318,18 @@
             36
           ],
           "message": "add() is called on a value the analyzer cannot type, and no value on the frame's read list has add: in a story frame a script calls only the listed read methods."
+        },
+        {
+          "lines": [
+            36
+          ],
+          "message": ".total of a value the analyzer cannot type is read as a value: it may be a field, which the platform converts by its own code where the value is used, and no PDI has confirmed what that runs; in a story frame read a field with getValue(), getDisplayValue() or another listed read."
+        },
+        {
+          "lines": [
+            36
+          ],
+          "message": ".value of a value the analyzer cannot type is read as a value: it may be a field, which the platform converts by its own code where the value is used, and no PDI has confirmed what that runs; in a story frame read a field with getValue(), getDisplayValue() or another listed read."
         }
       ]
     },

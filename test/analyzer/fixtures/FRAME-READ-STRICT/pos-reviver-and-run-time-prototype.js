@@ -4,11 +4,13 @@
 // prototype, so the written value's members stand under the object's names too.
 function wrap(api) {
   var parsed = JSON.parse('{"map":1}', function (key, value) {
+    // expect: FRAME-READ-STRICT@+1
     return key === 'map' ? api.kgfix_fn : value;
   });
   // expect: FRAME-READ-STRICT@+1
   parsed.map('x_kg_task', A4S.params.kgfix_q);
   var box = {};
+  // expect: FRAME-READ-STRICT@+1
   box[A4S.params.kgfix_k] = { concat: api.kgfix_fn };
   // expect: FRAME-READ-STRICT@+1
   box.concat('x_kg_task');

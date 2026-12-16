@@ -945,6 +945,139 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
 
 ### Security
 
+- **What the analyzer's model of a script completes but may resolve to the wrong value is one rule,
+  `EXEC-UNMODELED`, tier X, for the class** (FIX-152; OD-68 E8-Q7; FIX-292 closes the routes it still
+  reads as one it cannot tell). FIX-112 refuses what the
+  analysis cannot complete or resolve; this class completes, and reads a write or a never-list switch
+  behind it as data or as no effect: `with`; reflection, `Proxy`, the descriptor and prototype APIs
+  and `Object` taken as a value; a copy, a destructuring pattern (a declaration's, an assignment's, a
+  parameter's or a default's), an enumeration or a thrown value of what is not the script's own
+  data; a getter, a setter or a function given to `JSON.stringify`; a write to a name the script
+  does not declare; a write to the global object, a built-in or a
+  prototype, through a path or an alias the analyzer follows and under such a name or `prototype` on
+  a value it cannot type; the global object or a built-in's prototype handed where the alias model
+  does not follow it (FIX-049's routes), a tagged template's substitution included; a prototype
+  given a value that is not the script's own, the platform's class helper over a closed or
+  catalogued class included; on a `--raw` run, a top-level variable the global object or unseen code
+  may rewrite; a value from code the analyzer does not see (each of Java's ways too, FIX-159's one
+  set, beside its `EXEC-JAVA`) where it may be a namespace, a class, the global object, `Object` or
+  `Reflect`; a member of a platform object that is no record by a name the
+  analyzer cannot tell; a switch method's name kept in an array or an object, as an element, a value
+  or any key, built of literals in any form the reader below reads, the script's own method of that
+  name too, and written into the script's own object, list or `Map` that the script hands on (a
+  member's write, a filling method; a container it only writes into, or returns as the run's result,
+  hands nothing on), or in `JSON.parse`'s container; a method of a closed catalogue class that the
+  platform's API reference does not list.
+  Each of the rule's readers takes every operand a
+  choice, a logical operator, a comma, an assignment or parentheses may give. Outside a story frame
+  such a script runs only with the user's `--allow EXEC-UNMODELED` on a profile that is not
+  protected; a protected profile refuses it, and so does an instance that says it is production.
+  Where its text, in every decoding the engine applies to it (code, strings and comments, escapes,
+  on the text scan wherever they stand as FIX-153 decodes the whole text, joined and folded
+  strings, a table or a call matcher's method spelled in parts as the never list
+  reads a table argument (a name grown by `+=` too), a `--file`, and what `String.fromCharCode`,
+  `String.fromCodePoint`,
+  `decodeURIComponent`, `decodeURI`, `unescape`, `JSON.parse` and the platform's documented base64,
+  URL and HTML decoders make of a known input, joined, in a variable or in a container), can name a
+  target of the never list, it is refused on every profile under that row, whatever the flags. Only
+  the script's own text names a target: a value read at run time spells nothing there, so a run-time
+  value before a literal that may complete a switch method's name (`x + 'tion'`) is the container
+  form, X, and a run-time value grown by `+=` in a script of the class is X. Through a replacement
+  that may fill the script's own template with such a value, by a callback or by a text, the
+  template's own text is not read either, so kept in a container as the script's only form such a
+  template is no form, even where its own text spells a switch method's name whole or may complete
+  one beside the fill, where the same text joined by `+` with such a value is never-blocked, or X
+  (FIX-292 closes this); one by a callback run by `.apply` is the false block below. One
+  reader of the script's own literals per path serves the container form, this test and a decoder's
+  input alike: joins in every form (`+`, `+=`, `concat`, a template, a list's `join`, a loop's or a
+  callback's sum, `reduce`), lists (an array, `push`, `unshift`, an element written, `Array.from`,
+  `Array.of`, a copy, a `Set`, a text's `split`, an own object's keys, values or entries) and iteration
+  (a loop over a list's elements, values, entries or keys, `shift` or `pop` off a copy, every array
+  callback, its parameters destructured too); where the order is not known, any sequence of the
+  elements; past its bounds a value is unread. It folds the language's text methods on a known text
+  (a part, a trim, a pad, a repeat, a replacement by a text or by a pattern it runs, one whose
+  quantifiers' ranges and groups' alternatives, times the text's length, keep a match from
+  backtracking long, a normalization, `String.raw`, a change of case, a match, a method run by
+  `.call`), reads `null` and `undefined` in a list's join or text as no text, as the
+  language does, and reads the script's own code as a direct call is through these routes: its
+  functions' returns (a declaration's, an IIFE's, an object's method, a generator's yields, a
+  parameter's default and each call's argument), a function `bind` makes or another returns, a
+  callback handed to its own function, a closure, an object its own constructor or class makes (its
+  fields, its methods' `this`), an own object's method's `this`, a getter, an async function's value
+  by `then` or `await`, a caught value of its own `throw`, a spread into its own function, a
+  generator it makes (its object and its steps, wherever the script keeps them) or drives, what it
+  keeps in its own object or list and reads back through it, and its writes through `this` or a
+  parameter as into the container; a `Map`,
+  `Array(…)` and `new Array(…)`, a pattern's source and flags, a function of the language run by
+  `.call` or `.apply`, a JSON copy of its own data (its strings are read where the script builds
+  them) and a value that reads itself. A value is one it cannot tell where a value read at run time
+  or code the analyzer does not see may reach it (a parameter given one, a name inside `with`, such
+  code's result), and so, still, is a value the script's own code gives through some routes the
+  reader does not follow: no container form is made there (FIX-292 closes them); a text method it
+  cannot fold is any text of the characters its inputs hold, and one it cannot tell where some of
+  those characters may come from a value read at run time (a template a callback fills with a
+  record's values, save through `.apply`: below), a number spells digits only (in a base over ten a
+  literal number, or a variable that holds only one, exactly, the script's own number it cannot fold
+  that base's digits, and one read at run time stays such a value), a character code too short to
+  spell a name is an ordinary unknown only where it stands alone (joined, summed or spread, each
+  code's characters where the codes are a known list's, else any text), and any other part of the
+  script's own text it cannot
+  spell is any text. A decoding of the
+  script's own text that the analyzer cannot fold (every part of its input the script's own:
+  literals, through any of the reader's forms) counts as naming every target, whoever decodes it (a
+  decryption and XML parsing too, what a document parsed from such text gives, `String` of it); kept
+  in a container it is the container form itself, so it is refused so even as the script's only form.
+  One the analyzer cannot
+  tell from a value read at run time (a join of the script's text with such a value too) makes no
+  form, and counts as naming every target in a script of the class through another form; a value
+  read at run time is an ordinary run-time part (what Java gives is not), and outside the class
+  such a decoding is an
+  ordinary unknown; the text scan reads a string's legacy octal escapes as FIX-141's decoder does.
+  The script of a `javascript:` value in a query is judged so too, with the script around it. Both
+  paths judge it: the walk, and the text scan for a script that does not parse. Inside a frame FRAME-READ-STRICT
+  refuses the class's frame forms too: a callback that is not the script's own function, a field
+  or a record used as a value the platform converts by its own code, and a write by a name the
+  analyzer cannot tell of a value the script did not make. Scripts that change: a class-word member
+  of a value from code the analyzer does not see, read as data, is now refused as the never list's
+  class words; a script that writes an undeclared variable or a built-in's prototype needs
+  `--allow EXEC-UNMODELED`; a script whose own object has a method named like a switch is refused
+  as the switch, and so is one that keeps a switch method's name joined from literals by `concat`, a
+  list's `join`, a sum or `reduce` in a container, as its `+` join was, around a `null` too; a script
+  that keeps a run-time value before a literal that may complete a switch method's name in a
+  container is X, which `--allow EXEC-UNMODELED` lifts (through a replacement that fills its own
+  template it keeps its verdict: FIX-292; by a callback run by `.apply`, the false block below); a
+  script that keeps the script's own text the
+  analyzer cannot spell in a container (a counter in base 31 to 36 among them, which a key written in
+  base 10 or as a literal avoids, a value its own code
+  gives through some routes the reader does not follow, and a value past the reader's bounds: more than
+  1,024 joined literals on the text scan, 64 levels deep on the walk) is refused as the never list,
+  and so is one that keeps a switch method's name its own code builds through any route the reader
+  follows (character codes summed or spread, a bound or returned function, a callback, a closure, a
+  constructor's field, an async value, a write through `this` or a parameter); a script of the class whose
+  text grows a listed table's or a switch's name by `+=` is refused as the never list, with
+  `--allow EXEC-UNMODELED` too; a script of the class that decodes its own text where the analyzer
+  cannot fold it,
+  or keeps a decoder as a value, is refused as the never list, and so is one that keeps such a
+  decoding of its own text in a literal container, handed on or not (in one it writes into, where it
+  hands that on): a decryption or an XML parse of a
+  literal handed to a script include among them, and a literal the platform's base64 or URL decoder
+  rejects (a URL-safe `-` or `_`, a lone `%`), which the analyzer reads as its own text it cannot
+  fold (FIX-243 narrows this to a container handed to code the analyzer does not see); a script with
+  no form of the class that decodes a value read at run time, or joins one with its own text (a
+  template a callback fills with a record's values too), keeps its verdict, save where the walk reads
+  a callback that a function of the language gets through `.call` or `.apply` as the script's own
+  code, not by what it returns: a replacement run by `.apply` (`String.prototype.replace.apply`,
+  `replaceAll`'s or `''.replace.apply`, with a literal list or a variable's), a sum by `reduce` or
+  `reduceRight` run by `.call` or `.apply`, and others of the kind (a find by `.apply`, `Array.from`'s
+  map by `.call` or by `.apply` with a literal list, a map, a filter or a sort by `.apply` given its
+  callback in a variable's list). There a template filled with a record's values, a sum of them or
+  such a function's other result, kept in a container, is refused as the never list where it passed
+  before, a false block FIX-298 narrows (the lead's call of 01:20, 2026-12-18), which calling the
+  function directly (`replace` on the template, `reduce` on the list), or `replace` by `.call`,
+  avoids. A frame refuses
+  `filter(Boolean)`, `map(Number)`, a field returned
+  as a value and `'' + gr.field`. `GlideSession.getCurrentDomainID`, which ai-4-snow's own discovery reads, is a
+  catalogued read (FIX-152).
 - The person's commands `story frame`, `story approve` and `approval-key` exit 64, with nothing
   sent, unless the binary was invoked by its exact name `ai-4-snow` (or as its own
   `build/bin.js`, which the Windows shims and `node build/bin.js` run) and outside a package

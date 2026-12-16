@@ -27,6 +27,8 @@ const NEVER_TABLE_FORMS = [
   ["literals joined by an array join", "var g = new GlideRecord(['sys_', 'audit'].join('')); g.deleteRecord();"],
   ["a write in a string run by eval", "eval(\"var g = new GlideRecord('sys_audit'); g.deleteRecord();\");"],
   ["a write in a string run by a Function constructor", "var g = new GlideRecord('sys_audit'); new Function('g', 'g.deleteRecord()')(g);"],
+  ["a write in a template run by eval", "var g = new GlideRecord('sys_audit'); eval(`g.deleteRecord()`);"],
+  ["a write called through .call in a string run by eval", "var g = new GlideRecord('sys_audit'); eval('g.deleteRecord.call(g)');"],
   ["a name in a comment", "/* sys_audit */ var g = lookup(); g.deleteRecord();"],
 ];
 for (const [name, script] of NEVER_TABLE_FORMS) {

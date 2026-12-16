@@ -4903,15 +4903,10 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     for (const w of decoded.text.matchAll(METHOD_WORD)) {
       const at = rawOffset(w.index);
       while (next < strings.length && strings[next]!.end <= at) next++;
-      // A string handed to eval or a Function constructor is code: a call in it counts.
-      if (
-        strings[next] !== undefined &&
-        strings[next]!.start <= at &&
-        !(execSink && /^\s*\(/.test(decoded.text.slice(w.index + w[0].length, w.index + w[0].length + 8)))
-      )
-        continue;
+      // A string handed to eval or a Function constructor is code: with such a sink named, a word in a string or a template counts as code.
+      if (!execSink && strings[next] !== undefined && strings[next]!.start <= at) continue;
       while (inBlank < blank.length && blank[inBlank]!.end <= at) inBlank++;
-      writeWord(w[0], at, blank[inBlank] === undefined || blank[inBlank]!.start > at);
+      writeWord(w[0], at, execSink || blank[inBlank] === undefined || blank[inBlank]!.start > at);
     }
     for (const lit of strings) if (METHOD_NAME.test(lit.value)) writeWord(lit.value, lit.start, true);
     for (const lit of joinedLiterals()) if (METHOD_NAME.test(lit.value)) writeWord(lit.value, lit.start, true, true);

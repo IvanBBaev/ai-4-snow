@@ -656,7 +656,7 @@ const newVerb = {
   async run(ctx) {
     const id = ctx.storyId;
     if (id === null) throw new UsageError("story new needs the story's id");
-    await storeDir(ctx.cwd, id);
+    // `new` writes only below the working folder's `.ai4snow/` (B-919's write class `ai4snow`; B-906 AC 5).
     const file = path.join(draftDir(ctx.cwd, id), "plan.md");
     if (!existsSync(file)) {
       mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -952,13 +952,10 @@ const verifyVerb = {
     if (check) return refused(command, id, check, "the frame does not hold");
     const report = await (await port("story/verify")).verify(ctx, step);
     await append(id, { type: "verify", step, result: report.result, criteria: report.criteria, capture: report.capture, historyRows: report.historyRows });
-    return answer(
-      command,
-      id,
-      { step, result: report.result },
-      `write the next change set, then ${cli(`preview ${id} --changes <file>`)}; once every step is verified the person closes the frame`,
-      awaiting("agent", null, `step ${step} is ${report.result}`),
-    );
+    // `next` and `await` come from the story's state (OD-55 I4-Q18): after a stop, the person's resume.
+    const { state: after } = await stateOf(id);
+    const said = (await port("story/next")).next(after);
+    return answer(command, id, { step, result: report.result }, said.next, said.await);
   },
 };
 

@@ -4,9 +4,10 @@
 // and no environment switch in src/story/**. Every story item keeps this file green.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { s0, s1, stepsOf } from "../../build/story/flow.js";
 import { DOCUMENTATION, createHarness, mutate, reconciles, runStory, violations } from "../support/story-deps.mjs";
 import { PORTS } from "../support/story-ports.mjs";
@@ -130,7 +131,17 @@ test("after a stop the CLI's reconciliation read still runs: the CHECK of an app
   const stop = run.journal.find((line) => line.type === "stop");
   assert.ok(run.journal.find((line) => line.type === "verify").seq > stop.seq, "the CHECK ran after the stop");
   assert.ok(!run.journal.some((line) => line.seq > stop.seq && ["preview", "posting"].includes(line.type)));
+  const check = run.flow.records.find((record) => record.step.name === "verify").answer.output;
+  assert.deepEqual([check.result, check.await.who], ["verified", "person"], "the CHECK's answer waits for the person's resume");
   assert.equal(answerOf(run, "status").output.frame.state, "stopped");
+});
+
+test("story new writes only below the working folder's .ai4snow/, nothing in the data folder (write class ai4snow)", async () => {
+  const harness = await createHarness();
+  const { exit } = await harness.invoke(["story", "new", "s9"]);
+  assert.equal(exit, 0);
+  assert.ok(existsSync(path.join(harness.cwd, ".ai4snow", "stories", "s9", "plan.md")));
+  assert.ok(!existsSync(path.join(harness.dataDir, "stories")));
 });
 
 test("without deps.story every story entry refuses not-built B-930, with zero requests", async () => {
@@ -161,9 +172,18 @@ const walk = (dir) =>
     const rel = `${dir}/${entry}`;
     return statSync(path.join(root, rel)).isDirectory() ? walk(rel) : rel.endsWith(".ts") ? [rel] : [];
   });
-/** The code of a file without its comments: `process` in prose is fine, in code it is the environment's way in. */
-const code = (text) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
-const SWITCH = (text) => /\bprocess\b/.test(code(text)) || /AI4SNOW_EXPERIMENTAL/.test(text);
+/** `process` as an identifier of the code, by TypeScript's own parse: never a comment's or a string's word. */
+function namesProcess(text) {
+  const source = ts.createSourceFile("check.ts", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  let found = false;
+  const visit = (node) => {
+    if (ts.isIdentifier(node) && node.text === "process") found = true;
+    else ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}
+const SWITCH = (text) => namesProcess(text) || text.includes("AI4SNOW_EXPERIMENTAL");
 
 test("src/story/** names no process and no AI4SNOW_EXPERIMENTAL: the story comes in through the seam, never a switch", () => {
   const files = walk("src/story");
@@ -175,10 +195,14 @@ test("src/story/** names no process and no AI4SNOW_EXPERIMENTAL: the story comes
     "const { env } = process;",
     "process?.env",
     "globalThis.process",
+    'const s = "a//b"; const p = process.env;',
+    "const url = `${scheme}//${process.env.HOST}`;",
+    'const glob = "stories/*.json";\nconst home = process.env.AI4SNOW_HOME;\n/** a doc */',
     "const on = 'AI4SNOW_EXPERIMENTAL';",
   ])
     assert.ok(SWITCH(planted), planted);
-  assert.ok(!SWITCH("// the process that holds the session\nconst a = 1;"), "a comment may say process");
+  for (const prose of ["// the process that holds the session\nconst a = 1;", 'throw new Error("another ai-4-snow process holds the story lease");'])
+    assert.ok(!SWITCH(prose), prose);
 });
 
 test("each port of the skeleton is a stub that names its item, and its fake holds every export (the item that fills it deletes its row)", () => {

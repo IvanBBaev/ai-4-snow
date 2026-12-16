@@ -2,6 +2,9 @@
 // the review's encoded queries in a call's argument. Each generator is seeded: the same seed gives the same texts, each
 // with the values planted in it. Every value is made at run time, so no file holds one.
 
+/** The values of `values` that `masked` shows. */
+export const showing = (masked, values) => values.filter((value) => masked.includes(value));
+
 /** The tests' seeded random numbers in [0, 1). */
 export function mulberry32(seed) {
   let a = seed;

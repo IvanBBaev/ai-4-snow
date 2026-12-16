@@ -572,6 +572,10 @@ test("the Claude Code recipe denies add, use and class in every listed form that
     "cmd /c ai-4-snow.cmd --pretty use dev",
     "sh -c 'ai-4-snow.cmd probe'",
     "sh -c 'pnpm dlx ai-4-snow@1 probe'",
+    '"/opt/a4s/bin/ai-4-snow" --pretty use dev',
+    "npm exec 'ai-4-snow' -- use dev",
+    '"/opt/a4s/bin/ai-4-snow"  class -i dev --lower',
+    '"C:/Program Files/nodejs/ai-4-snow.cmd" use dev',
   ]) {
     assert.deepEqual(model.deniedIn(line), [], `not denied: ${line}`);
     assert.ok(model.asks(line), `asks: ${line}`);
@@ -579,6 +583,8 @@ test("the Claude Code recipe denies add, use and class in every listed form that
   // node with a path into the package escapes every rule for these commands, as the limit says.
   const node = "node /usr/lib/node_modules/ai-4-snow/build/bin.js use dev";
   assert.deepEqual([model.deniedIn(node), model.askedIn(node)], [[], []], `still a gap: ${node}`);
+  // The side effect the limit names: text that holds the name, one space and one of the words is denied, wherever it stands.
+  assert.deepEqual(model.deniedIn("git -C /Users/dev/src/ai-4-snow add README.md"), ["Bash", "PowerShell"]);
   for (const line of [...DOCUMENTED_SAFE, ...SETUP_WORDS_SAFE]) {
     assert.deepEqual(model.deniedIn(line), [], `not denied: ${line}`);
     assert.ok(model.approves(line), `claude-code approves: ${line}`);
@@ -595,7 +601,9 @@ test("the Claude Code recipe denies add, use and class in every listed form that
     json.limits.some(
       (line) =>
         /^The deny rules for add, use and class /.test(line) &&
-        /Global flags before the command, a second space and a version after the name escape them/.test(line),
+        /Global flags before the command, a second space, a version after the name, a quote with anything else after it and a quoted path to a shim escape them/.test(
+          line,
+        ),
     ),
   );
 });

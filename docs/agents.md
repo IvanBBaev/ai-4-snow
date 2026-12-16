@@ -208,9 +208,13 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
       "Bash(*ai-4-snow* agent)",
       "Bash(*ai-4-snow agent*)",
       "Bash(*ai-4-snow -*)",
+      "Bash(*ai-4-snow\" -*)",
+      "Bash(*ai-4-snow' -*)",
       "Bash(*ai-4-snow.cmd*)",
       "Bash(*ai-4-snow.ps1*)",
       "Bash(*ai-4-snow  *)",
+      "Bash(*ai-4-snow\"  *)",
+      "Bash(*ai-4-snow'  *)",
       "Bash(*ai-4-snow@*)",
       "PowerShell(ai-4-snow * --write*)",
       "PowerShell(ai-4-snow * --force*)",
@@ -255,9 +259,13 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
       "PowerShell(*ai-4-snow* agent)",
       "PowerShell(*ai-4-snow agent*)",
       "PowerShell(*ai-4-snow -*)",
+      "PowerShell(*ai-4-snow\" -*)",
+      "PowerShell(*ai-4-snow' -*)",
       "PowerShell(*ai-4-snow.cmd*)",
       "PowerShell(*ai-4-snow.ps1*)",
       "PowerShell(*ai-4-snow  *)",
+      "PowerShell(*ai-4-snow\"  *)",
+      "PowerShell(*ai-4-snow'  *)",
       "PowerShell(*ai-4-snow@*)"
     ],
     "deny": [
@@ -328,7 +336,7 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
     rule matches without asking
     ([permission modes](https://code.claude.com/docs/en/permission-modes), checked at Claude Code
     2.1.348). So the recipe has `ask` rules for global flags before the command (also wherever the
-    name stands, and after `npm exec`'s `--`), `ai-4-snow.cmd` and `ai-4-snow.ps1` wherever they
+    name or a quote that closes it stands, and after `npm exec`'s `--`), `ai-4-snow.cmd` and `ai-4-snow.ps1` wherever they
     stand, a second space or a version after the name, and `npx` too, and each `ask` rule
     for `run`, `probe`, `discover`, `history`, `migrate`, `agent`, a `check` path with `..` and the
     write flags has twins with a `*` before the name,
@@ -342,18 +350,19 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
     quoting of the command word or of a flag, a tab and, in the Bash tool on macOS or Windows,
     another letter case of the name can still escape every rule, and in `auto` mode the
     classifier decides them.
-  - The `deny` rules for `add`, `use` and `class` match the command word only when the name, a
-    quote that closes the name or its path, `npm exec`'s `--`, `ai-4-snow.cmd` or `ai-4-snow.ps1`
-    stands right before it and one space between
+  - The `deny` rules for `add`, `use` and `class` match the command word only when one space
+    separates it from the name, from a quote that closes the name or its path, from
+    `ai-4-snow.cmd` or `ai-4-snow.ps1`, or from the `--` of `npm exec` after the unquoted name
     ([permissions](https://code.claude.com/docs/en/permissions), checked at Claude Code 2.1.348):
     after a path to the binary, `env`, `pnpm dlx`, `bunx` or `npx` and inside `sh -c` too. No `*`
     stands between the name and the command word, so `kb find class` stays approved. Global flags
-    before the command, a second space and a version after the name escape them, and an `ask`
-    rule prompts instead. `node` with a path into the package, a form that hides the name or the
-    command word, shell quoting of the command word, a tab and another letter case in the Bash
-    tool escape them and, for these three commands, every other rule too. Because a `*` stands
-    before the name, a command whose text holds the name, one space and one of these words (a
-    `grep` for it, a commit message) is denied too.
+    before the command, a second space, a version after the name, a quote with anything else
+    after it and a quoted path to a shim escape them, and an `ask` rule prompts instead. `node`
+    with a path into the package, a form that hides the name or the command word, shell quoting
+    of the command word, a tab and another letter case in the Bash tool escape them and, for these
+    three commands, every other rule too. Because a `*` stands before the name, a command whose
+    text holds the name, one space and one of these words is denied too: a `grep` for it, a
+    commit message, or a `git -C` whose path ends in `ai-4-snow`, followed by `add`.
   - In any session that can write, set `permissions.disableBypassPermissionsMode` to
     `"disable"`: in `bypassPermissions` mode only the deny and ask rules hold, and every other
     command runs without a prompt ([permissions](https://code.claude.com/docs/en/permissions),

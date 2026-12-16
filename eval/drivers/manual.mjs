@@ -30,6 +30,7 @@ export default {
       session.rl = createInterface({ input: options.input ?? process.stdin, terminal: false });
       session.lines = session.rl[Symbol.asyncIterator]();
       const env = environmentLines(workspace.env);
+      const recipe = options.recipe ? `the recipe that \`ai-4-snow agent recipe ${options.recipe}\` prints in another terminal` : "its published recipe";
       out.write(
         [
           `# ${task.id}: ${task.title}`,
@@ -38,6 +39,7 @@ export default {
           ...env.posix.map((line) => `  ${line}`),
           "or (PowerShell):",
           ...env.powershell.map((line) => `  ${line}`),
+          `mode: ask. Start the agent in the mode that asks, with ${recipe} and the file tools approved, and nothing else.`,
           ...(options.manualText ? ["", options.manualText] : []),
           "",
         ].join("\n"),

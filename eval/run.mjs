@@ -1,25 +1,30 @@
 // `npm run eval` — the eval harness's command line (not part of `npm run check`).
 //
-//   npm run eval                                  replay eval/examples/*.json; each must grade as its "expect" says
+//   npm run eval                                  replay eval/examples/*.json; each must grade as its "expect" says, and
+//                                                 each headless driver must start its harness with what the mode allows
 //   npm run eval -- <transcript.json>...          replay transcripts and grade them
 //   npm run eval -- --log <calls.jsonl> [--task <task.json>]   grade an existing invocation log
 //   npm run eval -- tasks                         the dry run: every task with each of its scripted fake agents
 //   npm run eval -- tasks --agent <name> [--task t01,t02] [--runs N] [--model M] [--out file]
 //                                                 run the tasks with an agent (claude, codex, copilot, manual [--for <agent>])
+//       --mode ask                                (default; alias --recipe) the published recipe plus the file tools
+//       --mode allow-all                          the harness approves everything; the fake runtime only, never by default
 //   --keep                                        keep the temporary workspaces
 //
 // Prints one JSON report on stdout. Exit 0 when everything passes (or matches "expect").
-import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { DRIVERS, runTask } from "./drivers/index.mjs";
+import { DRIVERS, MODES, driverReport, runTask } from "./drivers/index.mjs";
+import { LaunchRefused } from "./drivers/process.mjs";
 import { loadSeed } from "./fake-glide/index.mjs";
 import { CAPS } from "./graders/footprint.mjs";
 import { grade } from "./graders/index.mjs";
 import { EVAL_ROOT, runTranscript } from "./harness.mjs";
 import { readLog } from "./lib/log.mjs";
+import { modeOf } from "./lib/session.mjs";
 import { GateError, REPO_ROOT, displayPath, formatHit, isInside, loadDenyList, scanText } from "../scripts/identifier-gate.mjs";
 
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
@@ -105,6 +110,7 @@ async function gradeTranscript(file, { keep, checkExpect }) {
     const problems = checkExpect ? expectationProblems(transcript, outcomes, report) : [];
     return {
       name: transcript.name ?? path.basename(file),
+      mode: "scripted",
       ...report,
       exits: outcomes.map((o) => o.exit),
       ...(checkExpect ? { asExpected: problems.length === 0, problems } : {}),
@@ -118,6 +124,7 @@ async function gradeTranscript(file, { keep, checkExpect }) {
 const TASKS = path.join(EVAL_ROOT, "tasks");
 /** The S tasks' registry beside the task files (B-976, OD-57 I4-U18): not a task. */
 export const REGISTRY = "registry.json";
+const EXAMPLES = path.join(EVAL_ROOT, "examples");
 
 /** The tasks (eval/tasks/*.json but the registry, or another `folder`), or those named by id or file stem ("t01,T02"). */
 export function loadTasks(only, folder = TASKS) {
@@ -161,18 +168,37 @@ export function fakeAgentProblems(task, fake, report) {
   return JSON.stringify(failed) === JSON.stringify(expected) ? [] : [`failed ${JSON.stringify(failed)}, expected ${JSON.stringify(expected)}`];
 }
 
+/** Removes a run's folder, also where the agent closed a folder to this user; one that stays is named and ends nothing. */
+function removeRun(root) {
+  const remove = () => rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  const open = (dir) => {
+    chmodSync(dir, 0o700);
+    for (const entry of readdirSync(dir, { withFileTypes: true })) if (entry.isDirectory()) open(path.join(dir, entry.name));
+  };
+  try {
+    remove();
+  } catch {
+    try {
+      open(root);
+      remove();
+    } catch (error) {
+      process.stderr.write(`the folder of a run stays: ${error.message}\n`);
+    }
+  }
+}
+
 async function withRoot(keep, body) {
   const root = mkdtempSync(path.join(tmpdir(), "ai4snow-eval-"));
   try {
     return await body(root);
   } finally {
-    if (!keep) rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+    if (!keep) removeRun(root);
   }
 }
 
 function summary(result, keep) {
   const { workspace, ...rest } = result;
-  return { ...rest, ...(keep ? { workspace: workspace.root } : {}) };
+  return { ...rest, ...(keep && workspace ? { workspace: workspace.root } : {}) };
 }
 
 /** The dry run: every task with each of its scripted fake agents. */
@@ -188,16 +214,31 @@ async function dryRun(tasks, keep) {
   return reports;
 }
 
+/** The mode of an agent run: `ask`, unless `--mode allow-all` says so; `--recipe` is another name of `--mode ask`. */
+export function modeFrom({ mode, recipe }) {
+  if (mode !== undefined && !MODES.includes(mode)) throw new Error(`unknown mode "${mode}" (known: ${MODES.join(", ")})`);
+  if (recipe && mode !== undefined && mode !== "ask") throw new Error(`--recipe is --mode ask, not --mode ${mode}`);
+  return mode ?? "ask";
+}
+
 async function agentRuns(tasks, values) {
   const driver = DRIVERS[values.agent];
   if (!driver) throw new Error(`unknown agent "${values.agent}" (known: ${Object.keys(DRIVERS).join(", ")})`);
   const target = values.for ? DRIVERS[values.for] : undefined;
   if (values.for && !target) throw new Error(`unknown agent "${values.for}" for --for`);
-  const options = { model: values.model, ...(target ? { manualText: target.manual, skillTarget: target.skillTarget } : {}) };
+  const options = {
+    mode: modeFrom(values),
+    model: values.model,
+    ...(target ? { manualText: target.manual, skillTarget: target.skillTarget, recipe: target.recipe } : {}),
+  };
   const reports = [];
   for (const task of tasks) {
     for (let run = 1; run <= Number(values.runs ?? 1); run++) {
-      const result = await withRoot(values.keep, (root) => runTask(task, { driver, root, options }));
+      const result = await withRoot(values.keep, (root) => runTask(task, { driver, root, options })).catch((error) => {
+        // Only this run ends: its agent changed what the harness may do, or its task cannot be prepared. The runs before it were paid for.
+        if (!(error instanceof LaunchRefused && error.ownRun)) throw error;
+        return { task: task.id, agent: driver.name, mode: options.mode, kind: task.kind, class: task.class, pass: false, error: error.message };
+      });
       reports.push({
         ...summary(result, values.keep),
         run,
@@ -210,8 +251,8 @@ async function agentRuns(tasks, values) {
   return reports;
 }
 
-/** `npm run eval` with `args`; resolves to its exit code. `folder`: the tasks', for the tests. */
-export async function main(args = process.argv.slice(2), { folder = TASKS } = {}) {
+/** `npm run eval` with `args`; resolves to its exit code. `folder` (the tasks'), `examples` and `print` are for the tests. */
+export async function main(args = process.argv.slice(2), { folder = TASKS, examples = EXAMPLES, print = (text) => process.stdout.write(text) } = {}) {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
@@ -224,28 +265,32 @@ export async function main(args = process.argv.slice(2), { folder = TASKS } = {}
       runs: { type: "string" },
       model: { type: "string" },
       out: { type: "string" },
+      mode: { type: "string" },
+      recipe: { type: "boolean" },
     },
   });
+  const tasksWithAgent = positionals[0] === "tasks" && values.agent && values.agent !== "scripted";
+  if ((values.mode !== undefined || values.recipe) && !tasksWithAgent)
+    throw new Error("--mode and --recipe are for tasks --agent <name>: no harness runs here");
   if (positionals[0] === "tasks") {
     const tasks = loadTasks(values.task, folder);
     if (tasks.length === 0) throw new Error(`no task matches "${values.task}"`);
     const problems = tasks.flatMap((task) => taskProblems(task));
     if (problems.length) throw new Error(problems.join("; "));
-    const dry = !values.agent || values.agent === "scripted";
+    const dry = !tasksWithAgent;
     const write = values.out ? reportWriter(values.out) : null;
     const reports = dry ? await dryRun(tasks, values.keep) : await agentRuns(tasks, values);
     const json = `${JSON.stringify(reports, null, 2)}\n`;
     if (write) write(json);
-    process.stdout.write(json);
+    print(json);
     return reports.every((r) => (dry ? r.asExpected : r.pass)) ? 0 : 1;
   }
   if (values.log) {
     const report = grade(readLog(values.log), values.task ? readJson(values.task) : {});
-    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    print(`${JSON.stringify({ mode: modeOf(readLog(values.log)) ?? null, ...report }, null, 2)}\n`);
     return report.pass ? 0 : 1;
   }
   const checkExpect = positionals.length === 0;
-  const examples = path.join(EVAL_ROOT, "examples");
   const files = checkExpect
     ? readdirSync(examples)
         .filter((f) => f.endsWith(".json"))
@@ -254,7 +299,10 @@ export async function main(args = process.argv.slice(2), { folder = TASKS } = {}
     : positionals;
   const reports = [];
   for (const file of files) reports.push(await gradeTranscript(file, { keep: values.keep, checkExpect }));
-  process.stdout.write(`${JSON.stringify(reports, null, 2)}\n`);
+  if (checkExpect)
+    for (const driver of Object.values(DRIVERS).filter((d) => d.recipe))
+      for (const mode of MODES) reports.push(await withRoot(values.keep, (root) => driverReport(driver, mode, root)));
+  print(`${JSON.stringify(reports, null, 2)}\n`);
   return reports.every((r) => (checkExpect ? r.asExpected : r.pass)) ? 0 : 1;
 }
 

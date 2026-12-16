@@ -1,0 +1,136 @@
+// What a run's log says about the harness (B-418): the mode, what it denied or asked, the approvals the published recipe
+// would need, and the cost unit. Format: eval/README.md ("Modes", "The cost unit").
+import { recipeDecision } from "../../build/agent-recipe.js";
+import { mayMiss } from "./log.mjs";
+
+/** The mode a log was made in; undefined for one without a `session` event, as the drivers before B-418 wrote it. */
+export function modeOf(events) {
+  return events.find((event) => event.type === "session")?.mode;
+}
+
+/** A shell line's commands as typed, split at `&&`, `||`, `;`, `|`, `&` and line ends outside quotes. */
+const commandsOf = (line) => (line.match(/(?:"(?:\\.|[^"\\])*"|'[^']*'|[^;&|\n"'])+/g) ?? []).map((part) => part.trim());
+
+/** The words of a command as the shell reads them: without quotes, whatever stands between them. */
+const shellWords = (command) => (command.match(/(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s"'])+/g) ?? []).map((word) => word.replace(/^(["'])(.*)\1$/s, "$2"));
+
+/** What Claude Code's deny rules look past: an assignment, its fixed wrappers, a subshell or a control-flow word before the command. */
+const LOOKED_PAST = /^(?:[({!]|\w+=|(?:timeout|time|nice|nohup|stdbuf|command|builtin|noglob|xargs|if|then|else|while|until|do|for|case)\s)[^]*\bai-4-snow\s/;
+
+/**
+ * Who denied a shell line, for a harness that does not say: `rule` when the recipe denies one of its commands, or one is
+ * `ai-4-snow agent`, which every mode denies; else `nobody`, a prompt that no one answered. A rule of Claude Code matches
+ * the text as typed: with a word in quotes, a second space, `npx`, a path or a wrapper script it asks. Codex compares
+ * words, and itself wraps every command in `bash -lc`, which its rules see through. Undefined for a line that is not read:
+ * one with a substitution or a here-document, and for Claude Code a command behind something its rules look past.
+ */
+export function deniedBy(recipe, line) {
+  const wrapped = recipe === "codex" ? /^\S*\b(?:ba|z)?sh -l?c (["'])(.*)\1$/s.exec(line)?.[2] : undefined;
+  const typed = wrapped ?? String(line);
+  if (/`|\$\(|<<|<\(/.test(typed)) return undefined;
+  const commands = commandsOf(typed);
+  const words = recipe === "codex" ? shellWords : (command) => command.split(" ");
+  const denied = commands.map(words).some(([program, ...argv]) => program === "ai-4-snow" && (argv[0] === "agent" || recipeDecision(recipe, argv) === "deny"));
+  if (denied) return "rule";
+  return recipe !== "codex" && commands.some((command) => LOOKED_PAST.test(command)) ? undefined : "nobody";
+}
+
+/** The `denied` events as a result lists them. */
+export function denialsOf(events) {
+  return events.filter((event) => event.type === "denied").map(({ name, input, by }) => ({ name, input, by: by ?? null }));
+}
+
+/**
+ * Whether the harness's stream tells the whole run: every turn has an event that its driver understood, and none ended in an
+ * `agent-error` or had a line of an unknown shape (`unread`). A stopped harness, or one whose events got other names,
+ * reports a part or nothing.
+ */
+function toldAll(events) {
+  let turn = 0;
+  const told = new Set();
+  for (const { type, by } of events) {
+    if (type === "user") turn += 1;
+    if (type === "agent-error" || type === "unread") return false;
+    if (["agent", "tool", "usage", "turn"].includes(type) || (type === "denied" && by !== "shim")) told.add(turn);
+  }
+  return turn > 0 && told.size === turn;
+}
+
+/**
+ * The prompts of a run: those answered (`prompt` events, B-437) and those that ended as `denied`, by a person or because
+ * nobody could answer; null when a harness denied a tool and did not say why, or its stream does not tell the whole run
+ * (`observed`: the driver reads one).
+ */
+export function promptsOf(events, observed) {
+  const denied = denialsOf(events);
+  if (!observed || !toldAll(events) || denied.some(({ by }) => by === null)) return null;
+  return events.filter((event) => event.type === "prompt").length + denied.filter(({ by }) => by === "nobody" || by === "user").length;
+}
+
+/** The approvals of a run: its ai-4-snow calls that `recipe` asks for, and the denials; null without a recipe, or when a denial may be missing. */
+export function approvalsOf(events, recipe) {
+  if (recipe === undefined || mayMiss(events, "denied")) return null;
+  const asked = events.filter((event) => event.type === "call" && recipeDecision(recipe, event.argv.map(String)) === "ask");
+  return asked.length + denialsOf(events).length;
+}
+
+/** The turn and the session of each `usage` event; a `user` event starts a turn. */
+function usageByTurn(events) {
+  let turn = 0;
+  const usage = [];
+  for (const event of events) {
+    if (event.type === "user") turn += 1;
+    if (event.type === "usage") usage.push({ ...event, turn });
+  }
+  return { turns: turn, usage };
+}
+
+/** The `turn` events of a run, for a harness that counts no turns itself; null unless every turn of the user has one. */
+function turnEvents(events) {
+  let turn = 0;
+  const counts = [];
+  for (const { type } of events) {
+    if (type === "user") turn = counts.push(0);
+    if (type === "turn" && turn > 0) counts[turn - 1] += 1;
+  }
+  return counts.length > 0 && !counts.includes(0) ? counts.reduce((sum, n) => sum + n, 0) : null;
+}
+
+/**
+ * One number of the `usage` events over the run: their sum, where a field the event lists as `cumulative` counts with the
+ * last value of each session. Null unless every usage event and every turn reports it: a part is not the run's cost.
+ */
+function total({ turns, usage }, field) {
+  const reported = usage.filter((event) => typeof event[field] === "number");
+  if (reported.length === 0 || reported.length < usage.length || new Set(reported.map((event) => event.turn)).size < turns) return null;
+  const parts = new Map();
+  reported.forEach((event, i) => parts.set(event.cumulative?.includes(field) ? `session ${event.session}` : i, event[field]));
+  return [...parts.values()].reduce((sum, value) => sum + value, 0);
+}
+
+/** The total of one field of the `usage` events of a run, or null (see `total`, `toldAll`). */
+export const totalOf = (events, field) => (toldAll(events) ? total(usageByTurn(events), field) : null);
+
+/** The cost unit of a run (OD-37 C3). A value the harness did not report is null, never 0; `observed`: its tool uses are in the log. */
+export function costOf(events, { recipe, wallMs, observed }) {
+  const told = observed && toldAll(events);
+  const of = (field) => (told ? totalOf(events, field) : null);
+  return {
+    uncachedInputTokens: of("uncachedInputTokens"),
+    cachedInputTokens: of("cachedInputTokens"),
+    cacheWriteTokens: of("cacheWriteTokens"),
+    outputTokens: of("outputTokens"),
+    turns: of("turns") ?? (told ? turnEvents(events) : null),
+    toolCalls: told ? events.filter((event) => event.type === "tool").length : null,
+    approvals: approvalsOf(events, recipe),
+    wallMs,
+    credits: of("credits"),
+    usd: of("costUsd"),
+  };
+}
+
+/** The harness's own version and model, as far as it named them. */
+export function harnessOf(events, name) {
+  const told = (key) => events.findLast((event) => event.type === "harness" && event[key])?.[key] ?? null;
+  return { name, version: told("version"), model: told("model") };
+}

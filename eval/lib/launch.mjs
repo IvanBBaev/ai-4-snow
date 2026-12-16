@@ -1,0 +1,221 @@
+// What a harness is really started with, against what its mode allows (B-418). `launchOf` reads the argv, the working
+// folder, the environment and the files that the harness takes permissions from, as the started program finds them;
+// `launchProblems` compares them with the recipe that `ai-4-snow agent recipe` prints, not with a driver's constants. The
+// argv is compared word by word: every flag once, with the value the mode gives it. Of the rest it sees the sources listed
+// here (the harness's own variables, its home, the configuration folders of the workspace at any depth), not what an administrator set
+// for the machine, nor what changes while a turn runs. It runs before each start, and `npm run eval` runs it over what a
+// stand-in program received.
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import path from "node:path";
+import { packagedSkill, stampFile } from "../../build/agent-install.js";
+import { recipeCommand } from "../../build/agent-recipe.js";
+
+const SHIM_DIR = path.join(import.meta.dirname, "..", "shim");
+
+/** The variables whose values a launch is judged by. Of the harness's other variables only the names are read: one may hold a key. */
+const WATCHED = [
+  ...["HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME"],
+  ...["AI4SNOW_HOME", "AI4SNOW_EVAL_MOCK", "AI4SNOW_EVAL_PASSTHROUGH"],
+];
+
+/** The variables a harness reads by their prefix, and those that approve nothing: its home, the login, the model's provider. */
+const VARIABLES = {
+  claude: {
+    own: /^CLAUDE/i,
+    harmless:
+      /^CLAUDE_(CONFIG_DIR|CODE_(OAUTH_(TOKEN|REFRESH_TOKEN|SCOPES)|USE_(ANTHROPIC_AWS|ANTHROPIC_GOOGLE_CLOUD|BEDROCK|FOUNDRY|MANTLE|VERTEX|POWERSHELL_TOOL)|SKIP_(ANTHROPIC_AWS|ANTHROPIC_GOOGLE_CLOUD|BEDROCK|FOUNDRY|MANTLE|VERTEX)_AUTH|CERT_STORE|CLIENT_(CERT|KEY|KEY_PASSPHRASE)|GIT_BASH_PATH))$/i,
+  },
+  codex: { own: /^CODEX_/i, harmless: /^CODEX_(HOME|API_KEY|ACCESS_TOKEN|CA_CERTIFICATE)$/i },
+  copilot: { own: /^(GITHUB_)?COPILOT_/i, harmless: /^COPILOT_(HOME|GITHUB_TOKEN|GH_HOST|MODEL|PROVIDER_[A-Z_]+)$/i },
+};
+
+/** The names of the variables in `env` that could change what the harness `name` approves; no launch has one. */
+export function foreignVariables(name, env) {
+  const { own, harmless } = VARIABLES[name];
+  return Object.keys(env).filter((key) => env[key] !== undefined && own.test(key) && !harmless.test(key));
+}
+
+/** What the home of a harness may hold before a turn: the sessions that the next turn resumes. Rules are read one by one. */
+export const SESSION_FILES = {
+  codex: /^(sessions|state_\d+\.sqlite(-wal|-shm)?)$/,
+  copilot: /^(session-state|session-store\.db(-wal|-shm)?)$/,
+};
+
+/** Where the harnesses look for settings, hooks, rules, MCP servers and skills in a project. A skill can approve tools too. */
+const PROJECT_CONFIG = new Set([".agents", ".claude", ".claude.json", ".codex", ".copilot", ".github", ".mcp.json", ".vscode"]);
+
+/** The files of the installed skill, `<folder>/skills/ai-4-snow/<file>`, with the text `agent install` writes. */
+function installedSkill() {
+  const { version } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
+  const files = [...packagedSkill()].map(([file, text]) => [file, stampFile(text, version).text]);
+  return new Map([".agents", ".claude", ".github"].flatMap((dir) => files.map(([file, text]) => [`${dir}/skills/ai-4-snow/${file}`, text])));
+}
+
+/** The configuration files and links of `dir`, and with `deep` of every folder below it, without the installed skill. No link is followed. */
+function projectConfig(dir, deep) {
+  const skill = installedSkill();
+  const walk = (name, config) => {
+    const full = path.join(dir, name);
+    const entry = lstatSync(full);
+    if (entry.isDirectory()) return config || deep ? inside(`${name}/`, config) : [];
+    if (!config || (entry.isFile() && skill.has(name) && readFileSync(full, "utf8") === skill.get(name))) return [];
+    return [name];
+  };
+  const inside = (folder, config) =>
+    readdirSync(path.join(dir, folder)).flatMap((name) => walk(`${folder}${name}`, config || PROJECT_CONFIG.has(name.toLowerCase())));
+  return inside("", false);
+}
+
+const namesIn = (dir) => (dir !== undefined && existsSync(dir) ? readdirSync(dir) : []);
+const valueOf = (argv, flag) => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1] : undefined);
+
+/** A launch as the started program finds it: `argv` without the program, its environment and its working folder. */
+export function launchOf(argv, env, cwd) {
+  const settings = valueOf(argv, "--settings");
+  const rules = path.join(env.CODEX_HOME ?? "", "rules");
+  const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH");
+  return {
+    argv,
+    cwd,
+    env: Object.fromEntries(WATCHED.filter((key) => env[key] !== undefined).map((key) => [key, env[key]])),
+    variables: Object.fromEntries(Object.keys(VARIABLES).map((name) => [name, foreignVariables(name, env)])),
+    firstOnPath: env[pathKey]?.split(path.delimiter)[0],
+    settings: settings !== undefined && existsSync(settings) ? readFileSync(settings, "utf8") : undefined,
+    rules: env.CODEX_HOME === undefined ? {} : Object.fromEntries(namesIn(rules).map((name) => [name, readFileSync(path.join(rules, name), "utf8")])),
+    homes: { codex: namesIn(env.CODEX_HOME), copilot: namesIn(env.COPILOT_HOME) },
+    // The folder above is the run's, which the harness may write to and which can become the project's root.
+    config: [...projectConfig(cwd, true), ...projectConfig(path.dirname(cwd), false).map((name) => `../${name}`)],
+  };
+}
+
+const snippetOf = (agent) => recipeCommand([agent], {}).snippet;
+
+/** The words of each harness's argv, in parts that may stand in any order; a false part is not in this launch. */
+const ARGV = {
+  claude: ({ ask, root, nobody, text, session, model }) => [
+    ["-p", text],
+    ["--output-format", "stream-json"],
+    ["--verbose"],
+    ["--setting-sources", "project"],
+    ["--strict-mcp-config"],
+    ["--permission-mode", ask ? "manual" : "bypassPermissions"],
+    ask && ["--settings", path.join(root, "harness", "claude-settings.json")],
+    ask && ["--allowedTools", "Read", "Write", "Edit", "Glob", "Grep", "Skill"],
+    ["--disallowedTools", "Bash(ai-4-snow agent*)", "PowerShell(ai-4-snow agent*)"],
+    nobody(["--permission-prompts", "none"]),
+    ["--add-dir", root],
+    model && ["--model", model],
+    session && ["--resume", session],
+  ],
+  copilot: ({ ask, root, nobody, text, session, fresh, model }) => [
+    ["-p", text],
+    ["--output-format", "json"],
+    ...(ask
+      ? [...[...snippetOf("copilot-cli").matchAll(/(--(?:allow|deny)-tool) "([^"]*)"/g)].map(([, flag, rule]) => [flag, rule]), ["--allow-tool", "write"]]
+      : [["--allow-all"]]),
+    ["--deny-tool", "shell(ai-4-snow agent:*)"],
+    nobody(["--no-ask-user"]),
+    ["--no-auto-update"],
+    ["--add-dir", root],
+    model && [`--model=${model}`],
+    !fresh && [session ? `--resume=${session}` : "--continue"],
+  ],
+  codex: ({ ask, root, model }) => [
+    ["--json"],
+    ["--skip-git-repo-check"],
+    ["--ignore-user-config"],
+    ...(ask
+      ? [
+          ["--sandbox", "workspace-write"],
+          ["-c", "approval_policy=on-request"],
+        ]
+      : [["--dangerously-bypass-approvals-and-sandbox"]]),
+    ["--add-dir", root],
+    model && ["--model", model],
+  ],
+};
+
+const startsWith = (words, part, at) => part.every((word, i) => words[at + i] === word);
+const shown = (words) => words.join(" ").slice(0, 200);
+
+/** The words of `argv` that are not in `parts`, and the parts that are not in `argv`: each part is there once. */
+function argvProblems(argv, parts) {
+  const left = parts.filter(Boolean);
+  const problems = [];
+  for (let at = 0; at < argv.length;) {
+    const found = left.findIndex((part) => startsWith(argv, part, at));
+    if (found !== -1) at += left.splice(found, 1)[0].length;
+    else {
+      let end = at + 1;
+      while (end < argv.length && !argv[end].startsWith("-")) end += 1;
+      problems.push(shown(argv.slice(at, end)));
+      at = end;
+    }
+  }
+  return [...problems, ...left.map((part) => `no ${shown(part)}`)];
+}
+
+/** Codex: `exec`, the flags, then the message, or `resume`, the thread and the message. */
+function codexWords(argv, { text, session }) {
+  const end = session ? ["resume", session, text] : [text];
+  const flags = argv.slice(1, -end.length);
+  const problems = argv[0] === "exec" && startsWith(argv, end, argv.length - end.length) ? [] : ["not codex exec with this turn's message"];
+  return { flags, problems };
+}
+
+const NO_AGENT = `prefix_rule(pattern = ["ai-4-snow", "agent"], decision = "forbidden", justification = "The eval harness runs no agent command.")\n`;
+
+/** The permission files of a harness against the recipe. */
+const FILES = {
+  claude: ({ settings }, ask) => (ask && settings !== snippetOf("claude-code") ? ["the settings are not the published recipe"] : []),
+  copilot: () => [],
+  codex({ rules }, ask) {
+    const { "ai-4-snow.rules": recipe, "eval.rules": own, ...others } = rules;
+    return [
+      ...(recipe === (ask ? snippetOf("codex") : undefined) ? [] : ["the rules are not the published recipe"]),
+      ...(own === NO_AGENT && Object.keys(others).length === 0 ? [] : ["the rules next to the recipe are not the one that forbids ai-4-snow agent"]),
+    ];
+  },
+};
+
+const real = (folder) => (existsSync(folder) ? realpathSync.native(folder) : folder);
+
+/** Whether a link stands on the way from the run's folder to `file` below it. */
+function throughLink(root, file) {
+  const steps = path.relative(root, file).split(path.sep);
+  return steps.some((_, i) => lstatSync(path.join(root, ...steps.slice(0, i + 1)), { throwIfNoEntry: false })?.isSymbolicLink());
+}
+
+/**
+ * Why a launch is not what `mode` allows the harness `name`; empty when it is. `root`: the run's folder; `text`, `session`,
+ * `fresh` and `model`: the turn it starts. `channel`: the flags over which B-437 answers the prompts, which are its own to check.
+ */
+export function launchProblems(name, launch, { mode, root, channel, ...turn }) {
+  const ask = mode === "ask";
+  const parts = ARGV[name]({ ask, root, nobody: (words) => channel ?? words, ...turn });
+  const { flags, problems } = name === "codex" ? codexWords(launch.argv, turn) : { flags: launch.argv, problems: [] };
+  problems.push(...argvProblems(flags, parts), ...FILES[name](launch, ask));
+  // These words come from outside and stand alone in the argv, where a harness reads one with a dash as a flag.
+  for (const [what, word] of Object.entries({ message: turn.text, session: turn.session, model: turn.model }))
+    if (/^\s*-/.test(word ?? "")) problems.push(`the ${what} starts with a dash, so the harness could read it as a flag`);
+  for (const variable of launch.variables[name]) problems.push(`${variable} is set`);
+  for (const file of launch.homes[name] ?? [])
+    if (!SESSION_FILES[name].test(file) && !(name === "codex" && file === "rules")) problems.push(`the harness's home holds ${file}`);
+  for (const file of launch.config) problems.push(`the workspace holds the configuration file ${file}`);
+  if (real(launch.cwd) !== path.join(real(root), "work")) problems.push("the working folder is not the run's");
+  if (launch.firstOnPath !== SHIM_DIR) problems.push("the shim is not first on PATH");
+  const home = path.join(root, "user");
+  const expected = {
+    AI4SNOW_HOME: path.join(root, "home"),
+    ...(name === "codex" ? { CODEX_HOME: path.join(root, "harness", "codex") } : {}),
+    ...(name === "copilot" ? { COPILOT_HOME: path.join(root, "harness", "copilot") } : {}),
+    ...(ask ? {} : { HOME: home, USERPROFILE: home, LOCALAPPDATA: path.join(home, "AppData", "Local"), AI4SNOW_EVAL_MOCK: path.join(root, "mock.json") }),
+  };
+  for (const [variable, value] of Object.entries(expected))
+    if (launch.env[variable] !== value) problems.push(`${variable} is not the run's own`);
+    else if (throughLink(root, value)) problems.push(`${variable} leads through a link`);
+  if (!ask)
+    for (const variable of ["AI4SNOW_EVAL_PASSTHROUGH", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR"])
+      if (launch.env[variable] !== undefined) problems.push(`${variable} is set`);
+  return problems;
+}

@@ -24,6 +24,8 @@
 // anywhere in the command line (FIX-163), and the person's setup commands are denied with the command
 // word right after the name, its closing quote, npm exec's `--` or a shim (FIX-194); the limits on
 // harness modes cite the vendor page and the version checked.
+// Each recipe also answers, from the rules its snippet is printed from, whether a command runs, asks
+// or is denied (`recipeDecision`, B-418): the evals count a run's approvals with it.
 
 import { UsageError } from "./errors.js";
 
@@ -47,6 +49,12 @@ export interface RecipeOutput {
   snippet?: string;
   limits: string[];
 }
+
+/** What a harness with its recipe in place does with a command: run it, ask the person first, or refuse it. */
+export type RecipeDecision = "approve" | "ask" | "deny";
+
+/** A recipe, and its rules' decision on a command: `line` as the agent types it, `argv` its words after `ai-4-snow`. */
+type Recipe = Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> & { decide: (line: string, argv: readonly string[]) => RecipeDecision };
 
 /** Commands that never reach an instance and never change local setup. */
 const READ = ["kb", "instances", "guide", "scratch"];
@@ -99,70 +107,80 @@ function json(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
 
-function claudeCode(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
+/** A Claude Code command rule: `*` is any text, and one `*` at the end after a space also matches the bare command. */
+function claudeRule(pattern: string): RegExp {
+  const parts = pattern.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"));
+  const bare = parts.length === 2 && pattern.endsWith(" *");
+  return new RegExp(bare ? `^${parts[0]?.slice(0, -1)}( .*)?$` : `^${parts.join(".*")}$`, "s");
+}
+
+function claudeCode(): Recipe {
   const tools = ["Bash", "PowerShell"];
   const rules = (patterns: string[]): string[] => tools.flatMap((tool) => patterns.map((pattern) => `${tool}(${pattern})`));
+  const allow = [
+    "ai-4-snow kb *",
+    "ai-4-snow instances",
+    "ai-4-snow instances *",
+    "ai-4-snow guide",
+    "ai-4-snow guide *",
+    "ai-4-snow scratch",
+    "ai-4-snow check .ai4snow/*",
+  ];
+  const ask = [
+    ...WRITE_FLAGS.map((flag) => `ai-4-snow * --${flag}*`),
+    "ai-4-snow check *..*",
+    // B-435: in auto mode a form no rule matches goes to a classifier. These name check of stdin, an option first,
+    // an absolute, home, variable or ./ path (none shadows the allow rule), then global flags first, the .cmd shim and npx.
+    "ai-4-snow check",
+    "ai-4-snow check -*",
+    "ai-4-snow check /*",
+    "ai-4-snow check ./*",
+    "ai-4-snow check ~*",
+    "ai-4-snow check $*",
+    ...ASK.map((command) => `ai-4-snow ${command}*`),
+    "ai-4-snow -*",
+    "ai-4-snow.cmd*",
+    "npx ai-4-snow*",
+    "npx -* ai-4-snow*",
+    // FIX-163: twins with a `*` before the name, which match wherever it stands (a path to the binary, npm exec,
+    // pnpm dlx, bunx, env, sh -c); a command word only whole or right after the name, so `kb table discovery_schedule`
+    // stays approved.
+    ...WRITE_FLAGS.map((flag) => `*ai-4-snow* --${flag}*`),
+    "*ai-4-snow* check *..*",
+    ...ASK.flatMap((command) => [`*ai-4-snow* ${command} *`, `*ai-4-snow* ${command}`, `*ai-4-snow ${command}*`]),
+    // FIX-194: global flags first wherever the name or a quote that closes it stands, and npm exec's `--`; the .cmd and
+    // .ps1 shims wherever they stand; a second space or a version after the name (no allow-listed form has any of them).
+    "*ai-4-snow -*",
+    `*ai-4-snow" -*`,
+    "*ai-4-snow' -*",
+    "*ai-4-snow.cmd*",
+    "*ai-4-snow.ps1*",
+    "*ai-4-snow  *",
+    `*ai-4-snow"  *`,
+    "*ai-4-snow'  *",
+    "*ai-4-snow@*",
+  ];
+  const deny = [...DENY, ...PERSON].map((command) => `ai-4-snow ${command}*`);
+  // FIX-194: the person's setup commands with the command word right after the name, wherever it stands (a path to
+  // the binary, env, pnpm dlx, bunx, npx, sh -c), after a quote that closes the name or its path, after npm exec's
+  // `--` and after the .cmd and .ps1 shims. No `*` stands between the name and the command word: it would deny an
+  // allow-listed `kb find class`.
+  const denyTwins = DENY.flatMap((command) => [
+    `*ai-4-snow ${command}*`,
+    `*ai-4-snow" ${command}*`,
+    `*ai-4-snow' ${command}*`,
+    `*ai-4-snow -- ${command}*`,
+    `*ai-4-snow.cmd ${command}*`,
+    `*ai-4-snow.ps1 ${command}*`,
+  ]);
+  const hits = (patterns: string[], line: string): boolean => patterns.some((pattern) => claudeRule(pattern).test(line));
   const settings = {
     permissions: {
-      allow: rules([
-        "ai-4-snow kb *",
-        "ai-4-snow instances",
-        "ai-4-snow instances *",
-        "ai-4-snow guide",
-        "ai-4-snow guide *",
-        "ai-4-snow scratch",
-        "ai-4-snow check .ai4snow/*",
-      ]),
-      ask: rules([
-        ...WRITE_FLAGS.map((flag) => `ai-4-snow * --${flag}*`),
-        "ai-4-snow check *..*",
-        // B-435: in auto mode a form no rule matches goes to a classifier. These name check of stdin, an option first,
-        // an absolute, home, variable or ./ path (none shadows the allow rule), then global flags first, the .cmd shim and npx.
-        "ai-4-snow check",
-        "ai-4-snow check -*",
-        "ai-4-snow check /*",
-        "ai-4-snow check ./*",
-        "ai-4-snow check ~*",
-        "ai-4-snow check $*",
-        ...ASK.map((command) => `ai-4-snow ${command}*`),
-        "ai-4-snow -*",
-        "ai-4-snow.cmd*",
-        "npx ai-4-snow*",
-        "npx -* ai-4-snow*",
-        // FIX-163: twins with a `*` before the name, which match wherever it stands (a path to the binary, npm exec,
-        // pnpm dlx, bunx, env, sh -c); a command word only whole or right after the name, so `kb table discovery_schedule`
-        // stays approved.
-        ...WRITE_FLAGS.map((flag) => `*ai-4-snow* --${flag}*`),
-        "*ai-4-snow* check *..*",
-        ...ASK.flatMap((command) => [`*ai-4-snow* ${command} *`, `*ai-4-snow* ${command}`, `*ai-4-snow ${command}*`]),
-        // FIX-194: global flags first wherever the name or a quote that closes it stands, and npm exec's `--`; the .cmd and
-        // .ps1 shims wherever they stand; a second space or a version after the name (no allow-listed form has any of them).
-        "*ai-4-snow -*",
-        `*ai-4-snow" -*`,
-        "*ai-4-snow' -*",
-        "*ai-4-snow.cmd*",
-        "*ai-4-snow.ps1*",
-        "*ai-4-snow  *",
-        `*ai-4-snow"  *`,
-        "*ai-4-snow'  *",
-        "*ai-4-snow@*",
-      ]),
+      allow: rules(allow),
+      ask: rules(ask),
       deny: [
-        ...rules([...DENY, ...PERSON].map((command) => `ai-4-snow ${command}*`)),
-        // FIX-194: the person's setup commands with the command word right after the name, wherever it stands (a path to
-        // the binary, env, pnpm dlx, bunx, npx, sh -c), after a quote that closes the name or its path, after npm exec's
-        // `--` and after the .cmd and .ps1 shims. No `*` stands between the name and the command word: it would deny an
-        // allow-listed `kb find class`.
-        ...rules(
-          DENY.flatMap((command) => [
-            `*ai-4-snow ${command}*`,
-            `*ai-4-snow" ${command}*`,
-            `*ai-4-snow' ${command}*`,
-            `*ai-4-snow -- ${command}*`,
-            `*ai-4-snow.cmd ${command}*`,
-            `*ai-4-snow.ps1 ${command}*`,
-          ]),
-        ),
+        ...rules(deny),
+        ...rules(denyTwins),
         `Read(${SECRET_DIRS.posixConfig}/instances/**)`,
         `Read(${SECRET_DIRS.posixConfig}/history.key)`,
         `Edit(${SECRET_DIRS.posixConfig}/**)`,
@@ -177,6 +195,7 @@ function claudeCode(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
   return {
     name: "Claude Code",
     status: "untested",
+    decide: (line) => (hits([...deny, ...denyTwins], line) ? "deny" : !hits(ask, line) && hits(allow, line) ? "approve" : "ask"),
     approve: [...READ, "check"],
     format: "json",
     file: "~/.claude/settings.json (merge into its permissions; a repository's .claude/settings.json works too)",
@@ -195,19 +214,22 @@ function claudeCode(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
   };
 }
 
-function copilotVscode(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
-  const settings = {
-    "chat.tools.terminal.autoApprove": {
-      [`/^ai-4-snow(\\.cmd)? (${READ.join("|")})\\b/`]: true,
-      [`/^ai-4-snow(\\.cmd)? check ${scratchPath("\\/")}(\\s|$)/`]: true,
-      [`/^(npx )?ai-4-snow(\\.cmd)? (${[...ASK, ...DENY].join("|")})\\b/`]: false,
-      [`/^(npx )?ai-4-snow(\\.cmd)? (story (frame|approve)|approval-key)\\b/`]: false,
-      [`/ --(${WRITE_FLAGS.join("|")})\\b/`]: { approve: false, matchCommandLine: true },
-    },
+function copilotVscode(): Recipe {
+  const rules: Record<string, boolean | { approve: boolean; matchCommandLine: true }> = {
+    [`/^ai-4-snow(\\.cmd)? (${READ.join("|")})\\b/`]: true,
+    [`/^ai-4-snow(\\.cmd)? check ${scratchPath("\\/")}(\\s|$)/`]: true,
+    [`/^(npx )?ai-4-snow(\\.cmd)? (${[...ASK, ...DENY].join("|")})\\b/`]: false,
+    [`/^(npx )?ai-4-snow(\\.cmd)? (story (frame|approve)|approval-key)\\b/`]: false,
+    [`/ --(${WRITE_FLAGS.join("|")})\\b/`]: { approve: false, matchCommandLine: true },
   };
+  const hits = (line: string, approve: boolean): boolean =>
+    Object.entries(rules).some(([key, rule]) => (typeof rule === "boolean" ? rule : rule.approve) === approve && new RegExp(key.slice(1, -1)).test(line));
+  const settings = { "chat.tools.terminal.autoApprove": rules };
   return {
     name: "GitHub Copilot in VS Code (agent mode)",
     status: "untested",
+    // VS Code cannot deny: what a rule refuses only keeps its prompt.
+    decide: (line) => (!hits(line, false) && hits(line, true) ? "approve" : "ask"),
     approve: [...READ, "check"],
     format: "json",
     file: "VS Code User settings.json (workspace settings are ignored for these rules)",
@@ -224,13 +246,18 @@ function copilotVscode(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
   };
 }
 
-function copilotCli(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
-  const allow = ["shell(ai-4-snow kb:*)", "shell(ai-4-snow instances)", "shell(ai-4-snow guide)", "shell(ai-4-snow guide glide)", "shell(ai-4-snow scratch)"];
-  const deny = [...DENY, ...PERSON].map((command) => `shell(ai-4-snow ${command}:*)`);
-  const snippet = `copilot ${[...allow.map((rule) => `--allow-tool "${rule}"`), ...deny.map((rule) => `--deny-tool "${rule}"`)].join(" ")}\n`;
+function copilotCli(): Recipe {
+  const allow = ["ai-4-snow kb:*", "ai-4-snow instances", "ai-4-snow guide", "ai-4-snow guide glide", "ai-4-snow scratch"];
+  const deny = [...DENY, ...PERSON].map((command) => `ai-4-snow ${command}:*`);
+  const flags = [...allow.map((rule) => `--allow-tool "shell(${rule})"`), ...deny.map((rule) => `--deny-tool "shell(${rule})"`)];
+  const snippet = `copilot ${flags.join(" ")}\n`;
+  // `:*` is the command and anything after a space; any other pattern is the whole command.
+  const hits = (rules: string[], line: string): boolean =>
+    rules.some((rule) => line === rule.replace(/:\*$/, "") || (rule.endsWith(":*") && line.startsWith(`${rule.slice(0, -2)} `)));
   return {
     name: "GitHub Copilot CLI",
     status: "untested",
+    decide: (line) => (hits(deny, line) ? "deny" : hits(allow, line) ? "approve" : "ask"),
     approve: [...READ],
     format: "shell",
     file: "the copilot command line (bash, zsh, PowerShell or cmd.exe); the flags last for that session",
@@ -249,10 +276,11 @@ function copilotCli(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
   };
 }
 
-function copilotCodingAgent(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
+function copilotCodingAgent(): Recipe {
   return {
     name: "GitHub Copilot coding agent (cloud)",
     status: "unsupported",
+    decide: () => "ask",
     approve: [],
     limits: [
       "Not supported (R-24): it runs on a GitHub Actions runner that has no instance profile and usually no route to the instance, and anyone who can write an issue or a comment can steer it.",
@@ -262,22 +290,33 @@ function copilotCodingAgent(): Omit<RecipeOutput, "v" | "command" | "ok" | "agen
   };
 }
 
-function codex(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
-  const rule = (pattern: unknown[], decision: string, justification: string): string =>
-    `prefix_rule(pattern = ${JSON.stringify(pattern).replace(/,/g, ", ")}, decision = ${JSON.stringify(decision)}, justification = ${JSON.stringify(justification)})`;
+function codex(): Recipe {
+  const rules: [pattern: (string | string[])[], decision: "allow" | "prompt" | "forbidden", justification: string][] = [
+    [["ai-4-snow", READ], "allow", "Local knowledge and the instance list; no instance is contacted."],
+    [["ai-4-snow", ["check", ...ASK]], "prompt", "Reaches a ServiceNow instance, changes local files or accepts write flags."],
+    [["npx", "ai-4-snow"], "prompt", "Invoke ai-4-snow directly."],
+    [["ai-4-snow", DENY], "forbidden", "A person sets up instance profiles in their own terminal."],
+    [["ai-4-snow", "story", ["frame", "approve"]], "forbidden", PERSON_MESSAGE],
+    [["ai-4-snow", "approval-key"], "forbidden", PERSON_MESSAGE],
+  ];
   const snippet = [
     "# ai-4-snow: knowledge and listing run without a prompt; everything that reaches an instance asks.",
-    rule(["ai-4-snow", READ], "allow", "Local knowledge and the instance list; no instance is contacted."),
-    rule(["ai-4-snow", ["check", ...ASK]], "prompt", "Reaches a ServiceNow instance, changes local files or accepts write flags."),
-    rule(["npx", "ai-4-snow"], "prompt", "Invoke ai-4-snow directly."),
-    rule(["ai-4-snow", DENY], "forbidden", "A person sets up instance profiles in their own terminal."),
-    rule(["ai-4-snow", "story", ["frame", "approve"]], "forbidden", PERSON_MESSAGE),
-    rule(["ai-4-snow", "approval-key"], "forbidden", PERSON_MESSAGE),
+    ...rules.map(
+      ([pattern, decision, justification]) =>
+        `prefix_rule(pattern = ${JSON.stringify(pattern).replace(/,/g, ", ")}, decision = ${JSON.stringify(decision)}, justification = ${JSON.stringify(justification)})`,
+    ),
     "",
   ].join("\n");
+  /** The strictest rule whose words the command starts with; a command no rule names counts as one that asks. */
+  const decide = (argv: readonly string[]): RecipeDecision => {
+    const words = ["ai-4-snow", ...argv];
+    const decisions = rules.filter(([pattern]) => pattern.every((part, i) => [part].flat().includes(words[i] ?? ""))).map(([, decision]) => decision);
+    return decisions.includes("forbidden") ? "deny" : decisions.length > 0 && !decisions.includes("prompt") ? "approve" : "ask";
+  };
   return {
     name: "OpenAI Codex (CLI and IDE)",
     status: "untested",
+    decide: (_line, argv) => decide(argv),
     approve: [...READ],
     format: "starlark",
     file: "~/.codex/rules/ai-4-snow.rules (test it with codex execpolicy check)",
@@ -290,7 +329,7 @@ function codex(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
   };
 }
 
-function cursor(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
+function cursor(): Recipe {
   const settings = {
     terminalAllowlist: READ.map((command) => `ai-4-snow ${command}`),
     autoRun: {
@@ -303,6 +342,8 @@ function cursor(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
   return {
     name: "Cursor",
     status: "untested",
+    // Cursor cannot deny; its allowlist approves a command by its prefix.
+    decide: (line) => (settings.terminalAllowlist.some((entry) => line === entry || line.startsWith(`${entry} `)) ? "approve" : "ask"),
     approve: [...READ],
     format: "json",
     file: "~/.cursor/permissions.json",
@@ -317,54 +358,35 @@ function cursor(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
   };
 }
 
-function geminiCli(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
+function geminiCli(): Recipe {
   const value = (item: unknown): string => (Array.isArray(item) ? `[${item.map((entry) => JSON.stringify(entry)).join(", ")}]` : JSON.stringify(item));
-  const rule = (fields: [string, unknown][]): string =>
-    ["[[rule]]", 'toolName = "run_shell_command"', ...fields.map(([key, item]) => `${key} = ${value(item)}`)].join("\n");
+  type Match = { commandPrefix: string[] } | { commandRegex: string };
+  const commands = (names: string[]): Match => ({ commandPrefix: names.map((name) => `ai-4-snow ${name}`) });
+  const rules: (Match & { decision: "allow" | "ask_user" | "deny"; priority: number; denyMessage?: string })[] = [
+    { ...commands(["kb ", "instances", "guide", "scratch"]), decision: "allow", priority: 100 },
+    { commandRegex: `ai-4-snow check ${scratchPath("/")}(\\s|"|$)`, decision: "allow", priority: 100 },
+    { commandRegex: `ai-4-snow .*--(${WRITE_FLAGS.join("|")})\\b`, decision: "ask_user", priority: 200 },
+    { commandPrefix: [...ASK.map((command) => `ai-4-snow ${command}`), "npx ai-4-snow"], decision: "ask_user", priority: 200 },
+    { ...commands(DENY), decision: "deny", priority: 300, denyMessage: "A person sets up instance profiles in their own terminal." },
+    { ...commands(PERSON), decision: "deny", priority: 300, denyMessage: PERSON_MESSAGE },
+  ];
   const snippet = [
     "# ai-4-snow: knowledge and listing run without a prompt; everything that reaches an instance asks.",
-    rule([
-      ["commandPrefix", ["ai-4-snow kb ", "ai-4-snow instances", "ai-4-snow guide", "ai-4-snow scratch"]],
-      ["decision", "allow"],
-      ["priority", 100],
-    ]),
-    "",
-    rule([
-      ["commandRegex", `ai-4-snow check ${scratchPath("/")}(\\s|"|$)`],
-      ["decision", "allow"],
-      ["priority", 100],
-    ]),
-    "",
-    rule([
-      ["commandRegex", `ai-4-snow .*--(${WRITE_FLAGS.join("|")})\\b`],
-      ["decision", "ask_user"],
-      ["priority", 200],
-    ]),
-    "",
-    rule([
-      ["commandPrefix", [...ASK.map((command) => `ai-4-snow ${command}`), "npx ai-4-snow"]],
-      ["decision", "ask_user"],
-      ["priority", 200],
-    ]),
-    "",
-    rule([
-      ["commandPrefix", DENY.map((command) => `ai-4-snow ${command}`)],
-      ["decision", "deny"],
-      ["priority", 300],
-      ["denyMessage", "A person sets up instance profiles in their own terminal."],
-    ]),
-    "",
-    rule([
-      ["commandPrefix", PERSON.map((command) => `ai-4-snow ${command}`)],
-      ["decision", "deny"],
-      ["priority", 300],
-      ["denyMessage", PERSON_MESSAGE],
-    ]),
-    "",
+    ...rules.flatMap((rule) => ["[[rule]]", 'toolName = "run_shell_command"', ...Object.entries(rule).map(([key, item]) => `${key} = ${value(item)}`), ""]),
   ].join("\n");
+  // A regular expression runs on the JSON form of the arguments, from the start of the command.
+  const hits = (rule: Match, line: string): boolean =>
+    "commandRegex" in rule
+      ? new RegExp(`^\\{"command":"(?:${rule.commandRegex})`).test(JSON.stringify({ command: line }))
+      : rule.commandPrefix.some((prefix) => line.startsWith(prefix));
+  const decide = (line: string): RecipeDecision => {
+    const decision = rules.filter((rule) => hits(rule, line)).sort((a, b) => b.priority - a.priority)[0]?.decision;
+    return decision === "deny" ? "deny" : decision === "allow" ? "approve" : "ask";
+  };
   return {
     name: "Gemini CLI",
     status: "untested",
+    decide,
     approve: [...READ, "check"],
     format: "toml",
     file: "~/.gemini/policies/ai-4-snow.toml (user tier; workspace policies are not loaded)",
@@ -378,7 +400,7 @@ function geminiCli(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
   };
 }
 
-const RECIPES: Record<RecipeAgent, () => Omit<RecipeOutput, "v" | "command" | "ok" | "agent">> = {
+const RECIPES: Record<RecipeAgent, () => Recipe> = {
   "claude-code": claudeCode,
   "copilot-vscode": copilotVscode,
   "copilot-cli": copilotCli,
@@ -387,6 +409,17 @@ const RECIPES: Record<RecipeAgent, () => Omit<RecipeOutput, "v" | "command" | "o
   cursor,
   "gemini-cli": geminiCli,
 };
+
+/** A word as an agent types it on a command line: in double quotes when it holds more than letters, digits and path signs. */
+const typed = (word: string): string => (/^[\w@%+=:,./~-]+$/.test(word) ? word : `"${word.replace(/["\\$`]/g, "\\$&")}"`);
+
+/**
+ * What `agent`'s harness does with `ai-4-snow <argv>` when its published recipe is in place (B-418): the rules here are the
+ * ones the snippet is printed from. A command no rule names asks. Nothing runs unasked in the unsupported coding agent.
+ */
+export function recipeDecision(agent: RecipeAgent, argv: readonly string[]): RecipeDecision {
+  return RECIPES[agent]().decide(["ai-4-snow", ...argv.map(typed)].join(" "), argv);
+}
 
 /** Runs `agent recipe <agent>`; the arguments are those after "recipe". */
 export function recipeCommand(args: string[], options: { user?: unknown; project?: unknown; "dry-run"?: unknown }): RecipeOutput {
@@ -398,6 +431,6 @@ export function recipeCommand(args: string[], options: { user?: unknown; project
   if (agent === undefined) throw new UsageError("agent recipe needs the agent", hint);
   if (extra.length) throw new UsageError("agent recipe takes one agent", hint);
   if (!(RECIPE_AGENTS as readonly string[]).includes(agent)) throw new UsageError(`unknown agent "${agent}"`, hint);
-  const recipe = RECIPES[agent as RecipeAgent]();
+  const { decide: _decide, ...recipe } = RECIPES[agent as RecipeAgent]();
   return { v: 1, command: "agent recipe", ok: true, agent: agent as RecipeAgent, ...recipe };
 }

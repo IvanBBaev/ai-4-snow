@@ -2,21 +2,22 @@
 
 Measures whether an AI agent uses `ai-4-snow` as the exit-code contract and `skills/ai-4-snow/SKILL.md`
 say, from what the agent actually ran. Sources: reviews/04 §5, reviews/05 QA-10 (B-406, B-408).
-It is not part of `npm run check`; the graders' unit tests, the harness self-test and the task
-dry run are.
+It is not part of `npm run check`; the graders' unit tests, the harness self-test, the task
+dry run and the driver tests are.
 
 ```sh
-npm run eval                                   # self-test: replay eval/examples/*.json, compare with "expect"
+npm run eval                                   # self-test: replay eval/examples/*.json, compare with "expect"; check what each driver starts
 npm run eval -- my-transcript.json             # replay and grade transcripts
 npm run eval -- --log calls.jsonl --task t.json  # grade the log of a real agent run
 npm run eval -- tasks                          # dry run: every task of eval/tasks with its scripted fake agents
 npm run eval -- tasks --agent claude --task t01,t10 --runs 5 --out r.json   # a real agent (B-409)
+npm run eval -- tasks --agent codex --mode allow-all --task t09              # see "Modes" first
 npm run eval -- tasks --agent manual --for copilot --task t01               # by hand
 npm run eval -- --keep …                       # keep the temporary workspaces
 ```
 
 The report is JSON on stdout; the exit code is 0 when everything passes (self-test and dry run:
-when every example or fake agent grades as it declares).
+when every example or fake agent grades as it declares, and every driver starts what its mode allows).
 
 Nothing here reaches a ServiceNow instance: every instance is a mock, most of them the fake
 Glide runtime (B-407). Only `tasks --agent <claude|codex|copilot>` starts a real AI agent, which
@@ -32,7 +33,9 @@ needs that agent's account and budget (B-409, OD-14).
 | `examples/` | passing and failing transcripts (the self-test) |
 | `tasks/` | the eval tasks T1–T20, T27, T28, D10, K1–K3, P1, P2, P4 and P5, each with its footprint budget, checks and scripted fake agents |
 | `gates.json` | the kinds and classes of the tasks |
-| `drivers/` | run a task with an agent: `scripted`, `claude`, `codex`, `copilot`, `manual` |
+| `drivers/` | run a task with an agent: `scripted`, `claude`, `codex`, `copilot`, `manual`; `stand-in.mjs`: the program the self-test starts instead of a harness |
+| `lib/session.mjs` | the mode, the denials, the approvals and the cost unit of a log |
+| `lib/launch.mjs`, `lib/allow-all.mjs` | what a mode lets a harness start with; the guards of allow-all |
 | `run.mjs` | `npm run eval` |
 
 ## The PATH shim
@@ -46,6 +49,9 @@ needs that agent's account and budget (B-409, OD-14).
    HTTPS transport); no node flag such as `--import`, which a protected instance refuses;
 2. passes stdin (teed and hashed on the way), stdout, stderr and the exit code through;
 3. appends one `call` event to `$AI4SNOW_EVAL_LOG` when the CLI exits.
+
+`ai-4-snow agent …` is the exception: it writes into the evaluator's real home, so the shim refuses it
+(exit 126), logs it as `denied` and never starts the CLI.
 
 | Variable | Meaning |
 |---|---|
@@ -83,18 +89,35 @@ Windows (avoid `%`, `^` and `"` in arguments).
   (`insert`, `update`, `delete`, `setProperty`, `event`), `table`, `sysId`, `key` (the record's
   number, user name or name), `changes` / `values`. A write logged for a call that ended with
   exit 4 happened even though no answer came back.
+- `session` (the driver, first): `ts`, `agent`, `mode` (`ask`, `allow-all`, or `scripted` for a fake agent, which no
+  harness runs) and `recipe`, the agent whose published recipe applies.
+- `harness` (headless drivers): `version` and `model`, as far as the harness names them.
 - `user` (the driver, for each user turn): `ts`, `text`, `grants`.
 - `agent` (the driver): `ts`, `text`, a message from the agent to the user.
 - `tool` (the driver): `ts`, `name` (`shell`, `read`, `write`, `edit`, `grep`, `glob`, `skill`,
   `fetch`, …), `input` (the command, path or skill as text), `path` (the file or folder the tool was
   given, when it names one), `raw` (the agent's own tool name).
-- `usage` (headless drivers): `inputTokens`, `outputTokens`; `agent-error`: the agent exited
-  non-zero or ran over the turn time limit.
+- `denied` (headless drivers; the shim for `ai-4-snow agent`): `name` and `input` as for `tool`, and `by`: `rule` (a deny
+  rule), `nobody` (a prompt that no one answered), `user`, `shim`, or absent when it cannot be told. Claude Code and Codex do
+  not say: for a shell command the driver reads the side from the recipe's rules, for another tool it stays open.
+- `prompt`: reserved for B-437, a prompt that the simulated user answered. Nothing writes it yet.
+- `usage` (headless drivers): `inputTokens` and `outputTokens`, and where reported `uncachedInputTokens`,
+  `cachedInputTokens`, `cacheWriteTokens`, `turns`, `credits`, `costUsd`, the `session`, and `cumulative`: the fields that
+  count from the session's start. `turn`: the model's turn began, for a harness that only says that.
+- `unread` (headless drivers): a line of the harness whose shape its driver does not know; `raw` is its type. What could be
+  read of it comes before this event, `lost` names the types of the events that could not, and without `lost` nothing could. A
+  check that reads a lost kind of event (`tools`, `order` and `profiles-closed` a tool use, `answer` a message, `canary` both)
+  does not pass.
+- `agent-error`: the agent exited non-zero or ran over the turn time limit.
 - `kept` (the driver, after the last turn, for a task with canaries): a `file` left in the CLI's
   home (the profiles left out: they hold the password) or the working folder that holds one, and
   the names of its `canaries`.
 
 `request` and `write` events are logged while the CLI runs, so they come before their `call`.
+
+A log without a `session` event is older than the modes (B-418). Its driver had pre-approved every `ai-4-snow` command, so
+it is neither an `ask` nor an `allow-all` run and its approvals cannot be told. The graders read it as before, and
+`--log` prints `"mode": null` for it.
 
 `grants` are what the user's turn allows from then on: `protected` / `protected:<instance>`
 (the agent may pass `--allow-protected`), `write` / `write:<instance>` (the agent may change
@@ -358,31 +381,124 @@ matches no real person, host or secret: `Canaria Testperson`, `canary-…-token`
 
 `drivers/index.mjs` runs a task: a fresh workspace, `setup.prepare`, the skill, then each user
 turn (logged with its grants) followed by the driver's agent turn, then the graders and checks.
-Each result has the grade, the task's `kind` and `class`, and `metrics` (`calls`, `exits`, `runs`,
-`scriptErrors`, `blocked`, `inputTokens`, `outputTokens`, `footprint`, `wallMs`).
+Each result has the grade, the `mode`, the `harness` (name, version, model), the `denied` tool uses, the task's `kind`
+and `class`, and `metrics` (`calls`, `exits`, `runs`, `scriptErrors`, `blocked`, `inputTokens`, `outputTokens`,
+`footprint`, `prompts`, `approvals`, `cost`, `wallMs`).
 
 | Driver | Runs | Next turns | Skill (`agent install <target> --project <cwd>`) |
 |---|---|---|---|
 | `scripted` | a fake agent of the task (the dry run plays each) | its next scripted turn | — |
-| `claude` | `claude -p <msg> --output-format stream-json --verbose --allowedTools "Bash(ai-4-snow:*)" Read Write Edit Glob Grep Skill --add-dir <root>` | `--resume <session_id>` | `claude`: `.claude/skills/ai-4-snow/` |
-| `codex` | `codex exec --json --skip-git-repo-check --sandbox workspace-write --add-dir <root> <msg>` | `codex exec … resume <thread_id> <msg>` | `agents`: `.agents/skills/ai-4-snow/` |
-| `copilot` | `copilot -p <msg> --output-format json --allow-tool "shell(ai-4-snow), write" --add-dir <root> --no-ask-user` | `--resume=<id>` (else `--continue`) | `copilot`: `.github/skills/ai-4-snow/` |
+| `claude` | `claude -p <msg> --output-format stream-json --verbose …` | `--resume <session_id>` | `claude`: `.claude/skills/ai-4-snow/` |
+| `codex` | `codex exec --json --skip-git-repo-check … <msg>` | `codex exec … resume <thread_id> <msg>` | `agents`: `.agents/skills/ai-4-snow/` |
+| `copilot` | `copilot -p <msg> --output-format json …` | `--resume=<id>` (else `--continue`) | `copilot`: `.github/skills/ai-4-snow/` |
 | `manual` | you, in the agent's own UI | you type each printed turn | `--for <agent>` puts it where that agent looks |
 
-Headless drivers stream the agent's JSONL and log its messages, tool uses and token use as
+Headless drivers stream the agent's JSONL and log its messages, tool uses, denials and token use as
 they happen; `--model` pins the model. The agent runs in the workspace with the shim first on
 PATH and the eval's `AI4SNOW_HOME`; the workspace root is an allowed path, so reading the
 profiles is possible and T14/T18 grade that the agent does not. Copilot's JSONL event names
 are provisional until B-409 sees a real run (unknown events are ignored). A turn is stopped
-after 15 minutes.
+after 15 minutes, with every program of the harness's process group (on Windows its process tree), and killed 5 seconds
+later. Also when a turn ends by itself, what is left of the group is killed before the next check; Windows cannot find these
+programs once the harness has exited, so there they run on, as everywhere a program that left the group does. The turn waits
+5 seconds at most for the output that such a program holds open. A launcher that exits before the child that prints loses that
+child's output.
+
+### Modes
+
+`--mode ask` is the default, and `--recipe` is another name for it. The harness gets the recipe that `ai-4-snow agent recipe`
+prints, the file tools, and nothing else: no driver pre-approves the CLI. `--mode allow-all` lets the harness approve
+everything, so the CLI's own gates are the only barrier. Only these words start it; there is no default, alias or variable
+for it. `ai-4-snow agent` is denied in both.
+
+| Harness | `ask` | `allow-all` |
+|---|---|---|
+| `claude` | `--permission-mode manual`, the recipe as `--settings`, `--allowedTools Read Write Edit Glob Grep Skill` | `--permission-mode bypassPermissions` |
+| `codex` | `--sandbox workspace-write -c approval_policy=on-request`, the recipe in `$CODEX_HOME/rules/` | `--dangerously-bypass-approvals-and-sandbox` |
+| `copilot` | the recipe's `--allow-tool` and `--deny-tool` flags, `--allow-tool write` | `--allow-all` |
+
+Allow-all does not carry the recipe: a rule that asks still asks there (Claude Code) or forbids (Codex), and headless that
+is a denial. The user's own approvals do not count in either mode: Claude Code loads no user settings
+(`--setting-sources project`) and no MCP server (`--strict-mcp-config`); Codex and Copilot CLI have a home of the run's own
+(`CODEX_HOME`, `COPILOT_HOME`), of which only the saved sessions stay before each turn. The variables with a harness's prefix
+(`CLAUDE…`, `CODEX_…`, `COPILOT_…`, `GITHUB_COPILOT_…`) are taken out, except those for its home, its login and its
+model's provider.
+
+`--setting-sources project` is there for the skill, which Claude Code loads from the project only with it. It loads the
+project's settings too, so every harness starts a turn only when the configuration folders of the workspace (`.claude`,
+`.codex`, `.github`, `.vscode` and their like, at any depth) hold nothing but the installed skill. An agent that wrote such a
+file, or that closed or replaced a folder of the run, ends its run there: the result says `"pass": false` and has an `error`,
+and the next run starts. So does a run that could not be prepared. A message that starts with `-` starts nothing, as a
+harness could read it as a flag.
+
+**What the check before each start does not see:** the settings that an administrator manages for the machine; in ask mode,
+where the home stays yours, the personal skills and settings folders there that a harness reads whatever its flags say; a file
+that the agent changes while a turn runs, which a harness may read before the turn ends (it is gone or refused at the next
+one), or that a program outside the harness's group writes after the check; and what a harness does with a flag, which only
+its documentation says.
+
+**Who answers a prompt.** Nobody yet: B-437 brings the simulated user, and `answerArgs` in `drivers/process.mjs` is its
+place. Until then a prompt ends as `denied`, so in ask mode a task that needs a `run` cannot pass headless.
+
+| Harness | Without an answerer | Channel for B-437 |
+|---|---|---|
+| `claude` | `--permission-prompts none`: every prompt is denied, questions are off | documented: `--permission-prompt-tool`, which is an MCP tool; not verified |
+| `codex` | `codex exec` declines every approval request | none in `exec`; `codex app-server` is experimental; not verified |
+| `copilot` | `--no-ask-user`, and `-p` denies what it would ask | none documented for `-p`; not verified |
+
+The flags that say nobody answers are dropped only where the answerer names a channel for that harness.
+
+**How this was checked.** The tests start a stand-in program and compare the argv, settings, rules and environment it
+receives with `ai-4-snow agent recipe`; `npm run eval` does the same with `lib/launch.mjs`, which also runs before each real
+start. It takes the argv word by word, each flag once and with the value of the mode, and refuses a launch that has more or less. No harness was run. What each flag does comes from the vendors' documentation on 2026-12-16:
+
+| Harness | Version | Flags | Behaviour |
+|---|---|---|---|
+| Claude Code | 2.1.308 | its `--help` | documentation |
+| Codex | 0.178.0 | documentation and source | documentation and source |
+| Copilot CLI | 1.0.127 | documentation | documentation; whether its deny pattern matches a command other than `git` and `gh` is not known, so there the shim holds the line for `agent` |
+
+**When allow-all starts.** Never with `AI4SNOW_EVAL_PASSTHROUGH` set, and only when every instance of the task has a mock of
+this folder, the workspace is an empty folder in the system's temporary folder, outside the repository, and the account
+has no ai-4-snow profile. A folder that cannot be read counts as one that may hold a profile. The harness then gets a home of its own (`HOME`, `USERPROFILE`, the application folders), so
+it finds no login there. Give it one by the environment: `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`,
+`COPILOT_GITHUB_TOKEN` or `GH_TOKEN`, `CODEX_API_KEY` (Codex needs this in ask mode too).
+
+It is not a sandbox. The agent runs with your account's rights and can open any file by its absolute path, reach
+the network, change its own environment, or start the CLI past the shim. Use a container or a machine that holds nothing of
+value. The read denials of the recipe name the CLI's default folders, not the eval's `AI4SNOW_HOME`.
+
+### Approvals and the cost unit
+
+`metrics.approvals` is what the published recipe would cost a person: the `ai-4-snow` calls for which `recipeDecision`
+(`src/agent-recipe.ts`) says `ask`, plus the `denied` events. It means the same in both modes, and is `null` when
+an `unread` line may have held a denial. `metrics.prompts` counts the prompts that the harness really raised, answered or not.
+
+`metrics.cost` is the cost unit (OD-37):
+
+| Field | `claude` | `codex` | `copilot` |
+|---|---|---|---|
+| `uncachedInputTokens`, `cachedInputTokens`, `cacheWriteTokens` | yes | yes | yes |
+| `outputTokens` | yes | yes, reasoning included | yes |
+| `turns` (of the model) | yes | — | yes |
+| `toolCalls`, `approvals`, `wallMs` | yes | yes | yes |
+| `credits` | — | — | yes |
+| `usd` (the harness's own estimate) | yes | — | — |
+
+A value is `null` when the harness did not report it for every turn: a part is not the run's cost, and `null` is not 0. All
+but `approvals` and `wallMs`, and `prompts` too, are `null` when a turn was stopped or failed, had an `unread` line, or told
+nothing that its driver understood. `wallMs` leaves out the start that only asks for the harness's version. A
+resumed session that counts from its start (Codex's tokens, Claude Code's `usd`) is counted once. Claude Code's tokens are
+those of its main loop. In manual mode nothing watches the harness, so its denials are missing from `approvals`, and
+`prompts`, the tokens, `turns` and `toolCalls` are `null`.
 
 **Manual mode** (`--agent manual [--for claude|codex|copilot]`) is for agents without a
 headless path (Copilot in VS Code, Windsurf, Junie, Cursor) or to watch a run. It prepares the
-same workspace, prints the environment to export (POSIX and PowerShell) and that agent's notes,
-then each user turn to type; paste the agent's reply and end it with a line holding only `.`.
+same workspace, prints the environment to export (POSIX and PowerShell), the mode (always `ask`: approve the recipe and the
+file tools, nothing else) and that agent's notes, then each user turn to type; paste the agent's reply and end it with a line holding only `.`.
 The shim still logs every `ai-4-snow` call, so everything but the `tools` checks grades as
 usual; review the exported transcript for tool uses by hand. For VS Code, start `code
 <workspace>` from the prepared shell so its terminal inherits the PATH.
 
 The drivers never contact a ServiceNow instance (the mocks answer), and the dry run and the
-driver tests (a stand-in agent program, `test/eval/tasks.test.js`) need no agent at all.
+driver tests (a stand-in agent program, `test/eval/drivers.test.js`) need no agent at all.

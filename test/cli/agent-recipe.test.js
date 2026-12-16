@@ -9,6 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BLOCK_BODY } from "../../build/agent-install.js";
 import { runCli } from "../support/cli.mjs";
+import { recipeDecision } from "../../build/agent-recipe.js";
 import { DENYING, NOT_DENYING, recipeModel } from "../support/recipe-rules.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -270,6 +271,53 @@ test("every recipe that can deny denies the person's three commands over any ask
     seen.push(agent);
   }
   assert.deepEqual(seen.sort(), [...DENYING, ...NOT_DENYING].sort());
+});
+
+/**
+ * Command lines and the decision of each recipe, in the order of AGENTS: a(pprove), s: ask, d(eny). VS Code and Cursor cannot deny,
+ * and the unsupported coding agent always asks.
+ */
+const DECISIONS = [
+  ["ai-4-snow kb table incident", "aaasaaa"],
+  ["ai-4-snow kb", "aaasaas"],
+  ['ai-4-snow kb find "work order" -i dev', "aaasaaa"],
+  ["ai-4-snow guide glide", "aaasaaa"],
+  ["ai-4-snow guide flow", "aassaaa"],
+  ["ai-4-snow instances --pretty", "aassaaa"],
+  ["ai-4-snow check .ai4snow/q.js -i dev", "aassssa"],
+  ["ai-4-snow check .ai4snow/../.env", "sssssss"],
+  ["ai-4-snow check q.js", "sssssss"],
+  ["ai-4-snow check", "sssssss"],
+  ["ai-4-snow run .ai4snow/q.js -i dev", "sssssss"],
+  ["ai-4-snow kb table incident --write", "ssasaas"],
+  ["ai-4-snow probe -i dev", "sssssss"],
+  ["ai-4-snow add dev --host example.service-now.com --user admin", "dsdsdsd"],
+  ["ai-4-snow use dev", "dsdsdsd"],
+  ["ai-4-snow approval-key init", "dsdsdsd"],
+  ["ai-4-snow story approve demo-story", "dsdsdsd"],
+  ["ai-4-snow story status demo-story", "sssssss"],
+  ["ai-4-snow no-such-command", "sssssss"],
+  ["ai-4-snow guides", "ssssssa"],
+  ['ai-4-snow "guide glide"', "sssssss"],
+  ["ai-4-snow", "sssssss"],
+];
+const LETTER = { approve: "a", ask: "s", deny: "d" };
+
+test("recipeDecision answers what each agent's snippet says, read in the agent's own format (B-418)", async () => {
+  const decisions = (line) => AGENTS.map((agent) => LETTER[recipeDecision(agent, words(line).slice(1))]).join("");
+  assert.deepEqual(
+    DECISIONS.map(([line]) => [line, decisions(line)]),
+    DECISIONS,
+  );
+  const lines = [...DECISIONS.map(([line]) => line), ...SAFE, ...NEVER, ...CHECK_ELSEWHERE, ...PERSON, ...AGENT_STORY];
+  for (const agent of AGENTS) {
+    const { json } = await runCli(["agent", "recipe", agent]);
+    const model = json.snippet && recipeModel(agent, json.snippet);
+    for (const line of lines.filter((l) => l.startsWith("ai-4-snow"))) {
+      const expected = model?.denies(line) ? "deny" : model?.approves(line) ? "approve" : "ask";
+      assert.equal(recipeDecision(agent, words(line).slice(1)), expected, `${agent}: ${line}`);
+    }
+  }
 });
 
 test("agent recipe refuses a missing or unknown agent and the install options", async () => {

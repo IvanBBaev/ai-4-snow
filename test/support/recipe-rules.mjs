@@ -20,13 +20,18 @@ export function words(line) {
 const escape = (text) => text.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
 
 const MODELS = {
-  /** Claude Code: deny > ask > allow; `*` is any text; the Bash and the PowerShell tool each need their own rule. */
+  /**
+   * Claude Code: deny > ask > allow; `*` is any text, and where it is the only one and ends the rule after a space, the bare
+   * command matches too; the Bash and the PowerShell tool each need their own rule.
+   */
   "claude-code"(snippet) {
     const { permissions } = JSON.parse(snippet);
     const hits = (rules, tool, line) =>
       rules.some((rule) => {
         const m = new RegExp(`^${tool}\\((.*)\\)$`, "s").exec(rule);
-        return m !== null && new RegExp(`^${m[1].split("*").map(escape).join(".*")}$`, "s").test(line);
+        if (m === null) return false;
+        const bare = /^[^*]* \*$/.test(m[1]) && line === m[1].slice(0, -2);
+        return bare || new RegExp(`^${m[1].split("*").map(escape).join(".*")}$`, "s").test(line);
       });
     const tools = ["Bash", "PowerShell"];
     return {

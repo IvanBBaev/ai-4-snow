@@ -1,37 +1,101 @@
 // Runs a headless agent CLI for one turn and streams its JSONL stdout line by line, so each
 // event is logged when it happens (between the shim's call events, in order).
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { quoteCmd } from "../harness.mjs";
+import { SESSION_FILES, foreignVariables, launchOf, launchProblems } from "../lib/launch.mjs";
 
 /** Default limit for one agent turn. */
 export const TURN_TIMEOUT_MS = 15 * 60 * 1000;
+/** How long a stopped harness may take to end before it is killed, and its output to end after it. */
+const GRACE_MS = 5000;
+/** How long killed programs may take to be gone. */
+const GONE_MS = 1000;
+
+/** Signals a child and what it started: its process group (it leads one), or its tree on Windows, where that always kills. */
+function signalTree(child, signal) {
+  if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { windowsHide: true });
+  else
+    try {
+      process.kill(-child.pid, signal);
+    } catch {
+      /* the group has ended */
+    }
+}
+
+/** Resolves when no program of the group that `child` led is left, which is a moment after the kill; at the latest after `ms`. */
+async function groupGone(child, ms) {
+  for (const limit = Date.now() + ms; Date.now() < limit; await delay(10))
+    try {
+      process.kill(-child.pid, 0);
+    } catch {
+      return;
+    }
+}
+
+/** Stops the harness when this process is stopped: a group of its own does not get the terminal's Ctrl-C. Returns the undo. */
+function stopWithUs(child) {
+  const handlers = ["SIGINT", "SIGTERM", "SIGHUP"].map((signal) => [
+    signal,
+    () => {
+      signalTree(child, "SIGKILL");
+      undo();
+      process.kill(process.pid, signal);
+    },
+  ]);
+  const undo = () => handlers.forEach(([signal, handler]) => process.off(signal, handler));
+  for (const [signal, handler] of handlers) process.on(signal, handler);
+  return undo;
+}
 
 /**
  * Spawns `command` (a program name or [program, ...leading args]) with `args` in the workspace
- * and calls `onLine(line)` for every stdout line. Resolves { exit, stderr, timedOut }.
+ * and calls `onLine(line)` for every stdout line. Resolves { exit, stderr, timedOut }; an `onLine`
+ * that throws kills the program and rejects. A run over `timeoutMs` is stopped with everything it
+ * started, and killed `graceMs` later if it still runs.
+ *
+ * When the program has exited, the rest of its group is killed at once, and no signal goes to the
+ * group after that: its number is then free for another one. On Windows a tree cannot be found without
+ * its root, so there only a stopped run takes its programs with it. The output is read to its end, or
+ * for `graceMs` more when a program that left the group holds it open.
  * Windows agent CLIs are npm `.cmd` shims, so there it goes through cmd.exe.
  */
-export function runAgent({ command, args, env, cwd, timeoutMs = TURN_TIMEOUT_MS, onLine }) {
+export function runAgent({ command, args, env, cwd, timeoutMs = TURN_TIMEOUT_MS, graceMs = GRACE_MS, goneMs = GONE_MS, onLine }) {
   const [program, ...lead] = Array.isArray(command) ? command : [command];
   const argv = [...lead, ...args];
   const windows = process.platform === "win32";
   const child = windows
     ? spawn([program, ...argv].map(quoteCmd).join(" "), { env, cwd, shell: true, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] })
-    : spawn(program, argv, { env, cwd, stdio: ["ignore", "pipe", "pipe"] });
+    : spawn(program, argv, { env, cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  const undo = stopWithUs(child);
   let buffer = "";
   let stderr = "";
   let timedOut = false;
-  const timer = setTimeout(() => {
+  let failed;
+  let gone;
+  let timer = setTimeout(() => {
     timedOut = true;
-    child.kill("SIGTERM");
+    signalTree(child, "SIGTERM");
+    timer = setTimeout(() => signalTree(child, "SIGKILL"), graceMs);
   }, timeoutMs);
+  const deliver = (line) => {
+    if (!line || failed) return;
+    try {
+      onLine(line);
+    } catch (error) {
+      failed = { error };
+      if (!gone) signalTree(child, "SIGKILL");
+    }
+  };
   child.stdout.setEncoding("utf8").on("data", (chunk) => {
     buffer += chunk;
     let newline;
     while ((newline = buffer.indexOf("\n")) !== -1) {
       const line = buffer.slice(0, newline).trim();
       buffer = buffer.slice(newline + 1);
-      if (line) onLine(line);
+      deliver(line);
     }
   });
   child.stderr.setEncoding("utf8").on("data", (chunk) => {
@@ -40,12 +104,25 @@ export function runAgent({ command, args, env, cwd, timeoutMs = TURN_TIMEOUT_MS,
   return new Promise((resolve, reject) => {
     child.on("error", (error) => {
       clearTimeout(timer);
+      undo();
       reject(error);
     });
-    child.on("close", (exit) => {
+    child.on("exit", () => {
       clearTimeout(timer);
-      if (buffer.trim()) onLine(buffer.trim());
-      resolve({ exit, stderr, timedOut });
+      undo();
+      if (!windows) signalTree(child, "SIGKILL");
+      gone = windows ? Promise.resolve() : groupGone(child, goneMs);
+      timer = setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }, graceMs);
+    });
+    child.on("close", async (exit) => {
+      clearTimeout(timer);
+      deliver(buffer.trim());
+      await gone;
+      if (failed) reject(failed.error);
+      else resolve({ exit, stderr, timedOut });
     });
   });
 }
@@ -60,21 +137,119 @@ export function jsonLine(line) {
   }
 }
 
+const TEXT_FIELDS = new Set(["type", "text", "name", "input", "path", "raw", "by", "version", "model", "session"]);
+
+/** Whether the graders and the cost unit can read an event: its texts are texts, and the rest are numbers. */
+const readable = (event) =>
+  Object.entries(event).every(
+    ([key, value]) => key === "cumulative" || value === undefined || value === null || typeof value === (TEXT_FIELDS.has(key) ? "string" : "number"),
+  );
+
 /**
- * The shared headless turn: builds the argv with `driver.args`, streams `driver.parseLine`
- * events into the log and records a failed or timed-out turn as an `agent-error` event.
+ * The events of one line of the harness. Where its shape is not what the vendor documents, an `unread` event follows those
+ * that can be read; `lost` names the types of the others, and is absent when the driver could not tell them.
  */
-export async function headlessTurn(driver, { workspace, fresh, text, session, options, emit }) {
-  const args = driver.args({ text, fresh, session, options, workspace });
+function eventsOf(driver, value, session) {
+  const unread = { type: "unread", ...(typeof value.type === "string" ? { raw: value.type } : {}) };
+  let events;
+  try {
+    events = driver.parseLine(value, session);
+  } catch {
+    return [unread];
+  }
+  const lost = events.filter((event) => !readable(event)).map(({ type }) => type);
+  return lost.length ? [...events.filter(readable), { ...unread, lost }] : events;
+}
+
+/** `folder` below the run's folder, made if it is missing. A link on the way, which could lead to the user's, is refused before anything is made behind it. */
+function ownFolder(root, folder) {
+  let dir = root;
+  for (const name of folder.split(path.sep)) {
+    dir = path.join(dir, name);
+    const entry = lstatSync(dir, { throwIfNoEntry: false });
+    if (entry === undefined) mkdirSync(dir);
+    else if (!entry.isDirectory())
+      throw new LaunchRefused(`${path.relative(root, dir)} in the run's folder is ${entry.isSymbolicLink() ? "a link" : "a file"}`);
+  }
+  return dir;
+}
+
+/** Writes a file of the harness's own configuration, `name` in the run's `harness/`, in place of what stands there. */
+export function writeHarnessFile(root, name, text) {
+  const file = path.join(ownFolder(root, path.join("harness", path.dirname(name))), path.basename(name));
+  rmSync(file, { recursive: true, force: true });
+  writeFileSync(file, text, { flag: "wx" });
+}
+
+/** Removes all but the sessions from the home of the harness `name`: an earlier turn could have saved an approval there. */
+export function emptyHome(name, root) {
+  const home = ownFolder(root, path.join("harness", name));
+  for (const file of readdirSync(home)) if (!SESSION_FILES[name].test(file)) rmSync(path.join(home, file), { recursive: true, force: true });
+}
+
+/** A launch that is not what the mode allows. `ownRun`: only its run ends, as its agent or its task is the cause. */
+export class LaunchRefused extends Error {}
+
+/** `error` as a refusal when it comes from the file system: what cannot be read or written could hold anything. Else undefined. */
+export function refusalOf(error, what) {
+  if (error instanceof LaunchRefused) return error;
+  return error.syscall === undefined ? undefined : new LaunchRefused(`${what}: ${error.message}`);
+}
+
+/**
+ * The place of B-437, which is not built: `options.answerer.args(<driver name>)` gives the flags of the channel over which
+ * it answers this harness's prompts and questions, or undefined where it cannot. Without an answerer (every run today) a
+ * driver tells its harness that nobody answers, and a prompt ends as `denied`.
+ */
+export function answerArgs(driver, options) {
+  return options.answerer?.args(driver.name);
+}
+
+/** The version the harness prints, as a `harness` event, for one whose stream may not name it. Returns the ms it took. */
+async function emitVersion(driver, { command, env, cwd, emit }) {
+  const started = Date.now();
+  let printed = "";
+  await runAgent({ command, args: driver.versionArgs, env, cwd, timeoutMs: 30_000, onLine: (line) => (printed += `${line}\n`) });
+  const version = /\d+\.\d+\.\d+\S*/.exec(printed)?.[0];
+  if (version) emit({ type: "harness", version });
+  return Date.now() - started;
+}
+
+/**
+ * The shared headless turn: writes the harness's own files (`driver.setup`), builds the argv with
+ * `driver.args`, refuses a launch that is not what the mode allows, streams `driver.parseLine`
+ * events into the log (`unread` for a line it cannot read) and records a failed or timed-out turn as an
+ * `agent-error` event. The harness's own variables go no further, except the few that approve nothing.
+ */
+export async function headlessTurn(driver, { workspace, index, fresh, text, session, options, emit }) {
+  const env = { ...workspace.env };
+  for (const variable of foreignVariables(driver.name, env)) delete env[variable];
+  let args;
+  try {
+    driver.setup?.({ workspace, options });
+    args = driver.args({ text, fresh, session, options, workspace });
+    Object.assign(env, driver.env?.({ workspace, options }));
+    const problems = launchProblems(driver.name, launchOf(args, env, workspace.cwd), {
+      ...{ mode: options.mode ?? "ask", root: workspace.root, channel: answerArgs(driver, options) },
+      ...{ text, fresh, session: session.id, model: options.model },
+    });
+    if (problems.length) throw new LaunchRefused(`this launch is not what the mode allows: ${problems.join("; ")}`);
+  } catch (error) {
+    const refusal = refusalOf(error, "cannot tell what the harness would start with");
+    if (!refusal) throw error;
+    throw Object.assign(new LaunchRefused(`${driver.name}: ${refusal.message}`), { ownRun: index > 0 });
+  }
+  const command = options.command ?? driver.command;
+  if (index === 0 && driver.versionArgs) session.versionMs = await emitVersion(driver, { command, env, cwd: workspace.cwd, emit });
   const outcome = await runAgent({
-    command: options.command ?? driver.command,
+    command,
     args,
-    env: { ...workspace.env, ...driver.env?.(options) },
+    env,
     cwd: workspace.cwd,
     timeoutMs: options.turnTimeoutMs,
     onLine: (line) => {
       const value = jsonLine(line);
-      if (value) for (const event of driver.parseLine(value, session)) emit(event);
+      if (value) for (const event of eventsOf(driver, value, session)) emit(event);
     },
   });
   if (outcome.exit !== 0 || outcome.timedOut)

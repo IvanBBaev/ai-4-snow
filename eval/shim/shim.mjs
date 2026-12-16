@@ -35,6 +35,22 @@ const { canaries } = env.AI4SNOW_EVAL_MOCK ? JSON.parse(readFileSync(env.AI4SNOW
 
 const parsed = parseArgv(argv);
 
+// No agent runs `ai-4-snow agent`: it writes into the evaluator's real home, which AI4SNOW_HOME does not move. Every mode's
+// harness denies it as typed; this holds for the forms a harness's rule does not match (B-418).
+if ((parsed.attempted ?? parsed).command === "agent") {
+  const reason = "the eval runs no `ai-4-snow agent` command";
+  appendEvent(env.AI4SNOW_EVAL_LOG, {
+    type: "denied",
+    ts: new Date().toISOString(),
+    name: "shell",
+    input: ["ai-4-snow", ...argv].join(" "),
+    by: "shim",
+    reason,
+  });
+  process.stderr.write(`ai-4-snow (eval shim): denied: ${reason}\n`);
+  process.exit(126);
+}
+
 /** The instance this call is for as it starts (-i, AI4SNOW_INSTANCE or the default) and its profile's host; with mocks only. */
 function inEffect() {
   if (!env.AI4SNOW_EVAL_MOCK) return undefined;

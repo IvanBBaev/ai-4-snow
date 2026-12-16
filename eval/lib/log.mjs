@@ -6,6 +6,11 @@ export function appendEvent(file, event) {
   appendFileSync(file, `${JSON.stringify(event)}\n`);
 }
 
+/** Whether an event of `type` may be missing in `events`: the harness had a line that its driver could not read (`unread`). */
+export function mayMiss(events, type) {
+  return events.some((event) => event?.type === "unread" && (event.lost === undefined || event.lost.includes(type)));
+}
+
 /** Every event of a log, in file order. A missing log has none. */
 export function readLog(file) {
   if (!existsSync(file)) return [];

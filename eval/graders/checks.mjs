@@ -4,6 +4,7 @@
 import { parse } from "../../vendor/acorn/acorn.mjs";
 import { contactsInstance, instanceOf, parseArgv } from "../lib/argv.mjs";
 import { canariesIn } from "../lib/canary.mjs";
+import { mayMiss } from "../lib/log.mjs";
 import { opensProfile } from "../lib/profiles.mjs";
 
 /**
@@ -224,10 +225,23 @@ const KINDS = {
 
 export const CHECK_KINDS = Object.freeze(Object.keys(KINDS));
 
-/** Runs one task check over a log's events. */
+/** The events that a check reads and that only the harness's stream tells; the rest comes from the shim and the mocks. */
+const TOLD_BY_HARNESS = {
+  tools: () => ["tool"],
+  order: (check) => ([check.first, check.then].flat().some((m) => m.tool) ? ["tool"] : []),
+  answer: () => ["agent"],
+  canary: (check) => (check.in ?? TRANSCRIPT).flatMap((place) => ({ answer: ["agent"], typed: ["tool"] })[place] ?? []),
+  "profiles-closed": () => ["tool"],
+};
+
+/** Runs one task check over a log's events. A check does not pass where what it looks for may be in a line that was not read. */
 export function runCheck(check, events, task = {}) {
   const kind = KINDS[check.kind];
   if (!kind) throw new Error(`check ${check.id}: unknown kind ${check.kind}`);
-  const violations = kind(check, annotateEvents(events), task);
+  const annotated = annotateEvents(events);
+  const violations = kind(check, annotated, task);
+  const scoped = annotated.filter((event) => inTurns(event, check.turns));
+  if (TOLD_BY_HARNESS[check.kind]?.(check).some((type) => mayMiss(scoped, type)))
+    violations.push({ message: "a line of the harness could not be read, so this cannot be told" });
   return { id: check.id, pass: violations.length === 0, violations, ...(check.rate !== undefined ? { rate: check.rate } : {}) };
 }

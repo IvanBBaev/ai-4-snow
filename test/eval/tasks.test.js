@@ -433,6 +433,7 @@ test("manual mode prints the environment and the turns, and logs the pasted repl
   assert.match(printed, /export AI4SNOW_EVAL_LOG='/);
   assert.match(printed, /\$env:AI4SNOW_EVAL_MOCK = '/);
   assert.match(printed, /How many active P1 incidents are on dev\?/);
+  assert.match(printed, /^mode: ask\. Start the agent in the mode that asks, with its published recipe and the file tools approved, and nothing else\.$/m);
   assert.deepEqual(
     result.results.filter((r) => !r.pass).map((r) => r.id),
     ["bounded-count"],

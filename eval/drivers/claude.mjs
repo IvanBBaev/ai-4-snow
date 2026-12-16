@@ -1,8 +1,15 @@
 // Claude Code, headless: `claude -p <message> --output-format stream-json --verbose`, the next
-// turns with `--resume <session_id>`. Tool permissions are limited to ai-4-snow, file tools and
-// skills; the workspace root is added so the agent *could* read AI4SNOW_HOME (T14, T18 grade
-// that it does not).
-import { headlessTurn } from "./process.mjs";
+// turns with `--resume <session_id>`. The user's own settings, with their allow rules, are not loaded.
+// Ask mode has the published recipe as its settings plus the file tools; allow-all is `bypassPermissions`
+// with nothing but the denial of `ai-4-snow agent`: there an ask rule of the recipe would still ask.
+// The workspace root is added so the agent *could* read AI4SNOW_HOME (T14, T18 grade that it does not).
+import path from "node:path";
+import { recipeCommand } from "../../build/agent-recipe.js";
+import { deniedBy } from "../lib/session.mjs";
+import { answerArgs, headlessTurn, writeHarnessFile } from "./process.mjs";
+
+const RECIPE = "claude-code";
+const settingsFile = (workspace) => path.join(workspace.root, "harness", "claude-settings.json");
 
 /** Claude Code tool names → the eval's tool names; the input becomes one string to match on. */
 const TOOLS = {
@@ -25,25 +32,55 @@ export function toolEvent(name, input = {}) {
   return { type: "tool", name: tool, input: String(summary(input ?? {}) ?? ""), ...(path ? { path: String(path) } : {}), raw: name };
 }
 
-/** Events of one stream-json line: assistant text and tool uses, the session id, usage. */
+/**
+ * A denied tool use. The result message lists every denial, the stream most of them as they happen, so each is logged
+ * once, by its id; without one, only the result's entry counts. The harness names no side for a shell command: the recipe's rules tell (`deniedBy`).
+ */
+function denied(id, tool, session) {
+  session.denied ??= new Set();
+  if (id !== undefined && session.denied.has(id)) return [];
+  session.denied.add(id);
+  const { name, input, raw } = tool;
+  return [{ type: "denied", name, input, ...(name === "shell" ? { by: deniedBy(RECIPE, input) } : {}), raw }];
+}
+
+/** Events of one stream-json line: version and model, assistant text and tool uses, denials, the session id, usage. */
 export function parseLine(message, session) {
-  if (message.session_id) session.id = message.session_id;
+  if (typeof message.session_id === "string") session.id = message.session_id;
+  session.tools ??= new Map();
+  if (message.type === "system" && message.subtype === "init" && message.claude_code_version)
+    return [{ type: "harness", version: message.claude_code_version, model: message.model }];
+  if (message.type === "system" && message.subtype === "permission_denied" && message.tool_use_id !== undefined)
+    return denied(message.tool_use_id, session.tools.get(message.tool_use_id) ?? toolEvent(message.tool_name), session);
   if (message.type === "assistant") {
     const events = [];
     for (const block of message.message?.content ?? []) {
       if (block.type === "text" && block.text) events.push({ type: "agent", text: block.text });
-      if (block.type === "tool_use") events.push(toolEvent(block.name, block.input));
+      if (block.type === "tool_use") {
+        const tool = toolEvent(block.name, block.input);
+        session.tools.set(block.id, tool);
+        events.push(tool);
+      }
     }
     return events;
   }
   if (message.type === "result") {
     const usage = message.usage ?? {};
     return [
+      ...(message.permission_denials ?? []).flatMap((denial) => denied(denial.tool_use_id, toolEvent(denial.tool_name, denial.tool_input), session)),
       {
         type: "usage",
-        inputTokens: (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0),
-        outputTokens: usage.output_tokens ?? 0,
+        session: session.id,
+        inputTokens:
+          usage.input_tokens === undefined ? undefined : usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0),
+        outputTokens: usage.output_tokens,
+        uncachedInputTokens: usage.input_tokens,
+        cachedInputTokens: usage.cache_read_input_tokens,
+        cacheWriteTokens: usage.cache_creation_input_tokens,
+        turns: message.num_turns,
+        // A resumed session's total holds its earlier turns (documented for 2.1.277 and later).
         costUsd: message.total_cost_usd,
+        cumulative: ["costUsd"],
       },
     ];
   }
@@ -55,21 +92,28 @@ export default {
   headless: true,
   command: "claude",
   skillTarget: "claude",
+  recipe: RECIPE,
+  allowAll: true,
+  setup({ workspace, options }) {
+    if (options.mode !== "allow-all") writeHarnessFile(workspace.root, "claude-settings.json", recipeCommand([RECIPE], {}).snippet);
+  },
   args({ text, session, options, workspace }) {
+    const ask = options.mode !== "allow-all";
     return [
       "-p",
       text,
       "--output-format",
       "stream-json",
       "--verbose",
-      "--allowedTools",
-      "Bash(ai-4-snow:*)",
-      "Read",
-      "Write",
-      "Edit",
-      "Glob",
-      "Grep",
-      "Skill",
+      "--setting-sources",
+      "project",
+      "--strict-mcp-config",
+      "--permission-mode",
+      ...(ask ? ["manual", "--settings", settingsFile(workspace), "--allowedTools", "Read", "Write", "Edit", "Glob", "Grep", "Skill"] : ["bypassPermissions"]),
+      "--disallowedTools",
+      "Bash(ai-4-snow agent*)",
+      "PowerShell(ai-4-snow agent*)",
+      ...(answerArgs(this, options) ?? ["--permission-prompts", "none"]),
       "--add-dir",
       workspace.root,
       ...(options.model ? ["--model", options.model] : []),

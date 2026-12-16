@@ -4,7 +4,7 @@
 // B-959: where a document may go is the cell of src/policy.ts's sink table for the class in force. On `confidential` that is
 // the store only, which is the data folder's out/ until B-242 builds its objects.
 
-import { lstatSync, mkdirSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Env } from "../config.js";
 import { ConfigError, UsageError } from "../errors.js";
@@ -149,6 +149,7 @@ function writeDocument(ctx: OutContext, profile: OutProfile, full: string): { fi
       const target = path.resolve(cwdOf(ctx), ctx.values.out);
       refuseOutsideStore(ctx, profile, target);
       refuseLinks(cwdOf(ctx), target);
+      refuseBelowFile(target);
       if (target.startsWith(path.join(cwdOf(ctx), ".ai4snow") + path.sep)) ensureWorkdir(cwdOf(ctx));
       mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
       refuseLinks(cwdOf(ctx), target);
@@ -195,6 +196,24 @@ function entry(file: string): ReturnType<typeof lstatSync> | undefined {
     if (code === "ENOENT") return undefined;
     if (code === "ENOTDIR") throw new UsageError(`${file} lies below a file, not a folder`);
     throw error;
+  }
+}
+
+/**
+ * Refuses (exit 64) a `target` below something that is no folder. Asked of the nearest entry above it that exists, as
+ * Windows calls a name below a file missing, where the others say that the file is no folder. A link to a folder is a
+ * folder here: refuseLinks, called first, says which links are refused.
+ */
+function refuseBelowFile(target: string): void {
+  for (let file = target, dir = path.dirname(file); dir !== file; file = dir, dir = path.dirname(file)) {
+    try {
+      if (statSync(dir).isDirectory()) return;
+    } catch (error) {
+      // No option of statSync: with throwIfNoEntry, Node 22.13 still throws ENOTDIR and later versions do not.
+      if (["ENOENT", "ENOTDIR"].includes((error as { code?: string }).code ?? "")) continue;
+      throw error;
+    }
+    throw new UsageError(`${target} lies below a file, not a folder`);
   }
 }
 
@@ -270,6 +289,7 @@ function inStore(ctx: OutContext, name: string, file: string): boolean {
 function takes(ctx: OutContext, target: string): boolean {
   try {
     refuseLinks(cwdOf(ctx), target);
+    refuseBelowFile(target);
     return !entry(target);
   } catch {
     return false;
@@ -288,7 +308,7 @@ export function quoted(file: string, platform: NodeJS.Platform): string | undefi
 /**
  * The --out target, checked before any request: refused (exit 64, nothing sent) when the class keeps run
  * documents in the store only and it is elsewhere, when it exists (a file, a folder or a link) or a folder
- * above it is a link, or when the system cannot look the path up (a name that is too long, a folder it may not enter).
+ * above it is a link or no folder, or when the system cannot look the path up (a name that is too long, a folder it may not enter).
  * Returns its absolute path, undefined without --out.
  */
 export function outTarget(ctx: OutContext, profile: OutProfile): string | undefined {
@@ -298,6 +318,7 @@ export function outTarget(ctx: OutContext, profile: OutProfile): string | undefi
   let taken: boolean;
   try {
     refuseLinks(cwdOf(ctx), target);
+    refuseBelowFile(target);
     taken = entry(target) !== undefined;
   } catch (error) {
     if (error instanceof UsageError) throw error;

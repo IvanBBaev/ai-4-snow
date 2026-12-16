@@ -262,7 +262,7 @@ test("B-959 (AC 2, AC 3): where the class in force is confidential, --out outsid
     assert.deepEqual(instance.calls, [], label);
     assert.deepEqual(left(ctx.cwd), [], label);
     // The alternative the hint names is taken as it stands; the registry knows the file as the instance's.
-    const named = (await cli("--out", "x.json")).json.hint.match(/: --out (.+)$/)[1];
+    const named = (await cli("--out", "x.json")).json.hint.match(/: --out (.+)$/)[1].replace(/^"(.+)"$/, "$1");
     assert.equal(named, path.join(store, "dev-2026-01-02T03-04-05-000Z.json"));
     const { exit, json } = await cli("--out", named);
     assert.deepEqual([exit, json.out, json.result], [0, named, undefined], label);
@@ -319,7 +319,20 @@ test("B-959: on confidential a document that the data folder cannot take goes no
   const named = await run(BIG, ["--out", path.join(store, "dev-2026-01-02T03-04-05-000Z.json")], ctx);
   assert.deepEqual([named.exit, named.json.failure], [64, "usage"]);
   assert.match(named.json.message, /lies below a file, not a folder$/);
-  assert.equal((await run(1, ["--out", "q.js/x.json"], setup())).json.failure, "usage");
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  for (const out of ["q.js/x.json", "q.js/a/b/x.json", path.join(ctx.script, "a", "b", "x.json")]) {
+    const other = setup();
+    const { exit, json: refused } = await runCli(["run", other.script, "-i", "dev", "--out", out], {
+      env: other.env,
+      fetchImpl: instance.fetchImpl,
+      cwd: () => other.cwd,
+    });
+    assert.deepEqual([exit, refused.failure, /lies below a file, not a folder$/.test(refused.message)], [64, "usage", true], out);
+  }
+  assert.deepEqual(instance.calls, []);
+  // The hint names no path that the store, a file here, would not take.
+  const { hint } = (await run(1, ["--out", "x.json"], ctx)).json;
+  assert.doesNotMatch(hint, /--out /);
 });
 
 test("B-959: on confidential a linked out/ takes neither --out nor a spill, and a file that appeared is kept, the document beside it", async (t) => {
@@ -371,6 +384,37 @@ test("B-959: on synthetic and internal a spill still follows a linked out/ (B-23
     assert.deepEqual([file, warnings], [path.join(ctx.home, "out", "dev-1970-01-01T00-00-00-000Z.json"), []], dataClass);
     assert.deepEqual(readdirSync(elsewhere), ["dev-1970-01-01T00-00-00-000Z.json"], dataClass);
   }
+});
+
+test("B-959: --out works where the working folder, the data folder or a folder further up is a link to a folder", (t) => {
+  const real = tempDir("ai4snow-real-");
+  const link = path.join(tempDir("ai4snow-links-"), "link");
+  if (!linked(t, real, link)) return;
+  mkdirSync(path.join(real, "sub"));
+  const store = path.join(link, "out", "dev-1970-01-01T00-00-00-000Z.json");
+  for (const [dataClass, cwd, out] of [
+    ["synthetic", link, "x.json"],
+    ["synthetic", link, path.join("a", "b", "x.json")],
+    ["synthetic", real, path.join(link, "sub", "x.json")],
+    ["synthetic", real, path.join(link, "c", "d", "x.json")],
+    ["confidential", real, store],
+  ]) {
+    const ctx = { values: { out }, deps: { env: testEnv(), now: () => 0, cwd: () => cwd }, home: link };
+    const target = path.resolve(cwd, out);
+    assert.equal(outTarget(ctx, profileOf(dataClass)), target, out);
+    assert.deepEqual(writeRunFile(ctx, profileOf(dataClass), "{}"), { file: target, warnings: [] }, out);
+    assert.equal(readFileSync(target, "utf8"), "{}", out);
+  }
+});
+
+test("B-959: where the folder of --out became a file during the run, the warning says so and the document goes to the store", () => {
+  const ctx = { ...setup(), home: tempDir("ai4snow-home-") };
+  writeFileSync(path.join(ctx.cwd, "sub"), "a file where the folder was");
+  const deps = { env: ctx.env, now: () => 0, cwd: () => ctx.cwd };
+  const { file, warnings } = writeRunFile({ values: { out: path.join("sub", "x.json") }, deps, home: ctx.home }, profileOf("synthetic"), "{}");
+  assert.equal(file, path.join(ctx.home, "out", "dev-1970-01-01T00-00-00-000Z.json"));
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /^--out not written: .*x\.json lies below a file, not a folder$/);
 });
 
 test("B-959: a folder that becomes a link as soon as it is made takes neither the --out file nor a confidential spill", (t) => {

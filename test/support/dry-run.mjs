@@ -16,7 +16,7 @@ const AT_ONCE = 4;
 /** Every fake agent of every task, in the tasks' order, as [task, fake]. */
 export const fakeAgents = () => loadTasks().flatMap((task) => Object.keys(task.fakeAgents).map((fake) => [task, fake]));
 
-/** The agents of part `part` (1 to PARTS): every PARTS-th one, so a part has some of each family. */
+/** The agents of part `part` (1 to PARTS): every PARTS-th one, so the families spread over the parts. */
 export const partAgents = (part) => fakeAgents().filter((_, i) => i % PARTS === part - 1);
 
 /** Declares part `part` of the dry run. */

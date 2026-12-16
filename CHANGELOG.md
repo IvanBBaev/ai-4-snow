@@ -1196,6 +1196,14 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   parts and one that holds a date; a value shaped like a GUID or a sys_id, or of letters that read
   as words or are of one case, still shows. The masking version is 12, so the next `discover` reads
   everything again.
+- A literal that is the first argument of a call in a secret's value and reads as a log line's
+  text, a secret's name with `:` or `=` or a JSON object (`token = gs.info('pwd: <value>')`,
+  `u_token=gs.info('{"u_token":"<value>"}')`), is masked in the journal's script, written and
+  when `history show` reads the line back, and in conditions (FIX-146). Before, each showed its
+  value there. The rule only adds to version 12's reading: what that hides stays hidden. In the
+  log-style family of `test/support/mask-corpus.mjs` (6 seeds of 1,500 texts), the 51 values of
+  this class that version 12 shows are now 0, and none that version 12 hides shows. The masking
+  version is 13, so the next `discover` reads everything again.
 - A result value written before B-252 could stay on disk in a part of a history line that the
   scrub kept as it was: a finished line glued onto a `started` or `blocked` line in a file the
   scrub had already marked, an entry glued where a value starts, a line past the 1,024-piece cap

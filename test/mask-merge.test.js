@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { maskLine } from "../build/history.js";
 import { maskShown } from "../build/history-view.js";
 import { MARKER, maskLogLine, maskScript, maskText } from "../build/mask/index.js";
+import { maskAsVersion12 } from "../build/mask/text.js";
 import { gluedPieces, mulberry32, queryArguments, showing } from "./support/mask-corpus.mjs";
 
 const M = MARKER;
@@ -235,4 +236,62 @@ test("history show reads a line an older masking wrote the third way wherever it
     const shown = maskShown({ kind: "started", script, scriptMasked: true, maskVersion: 9 }).script;
     assert.ok(!shown.includes(value), shown);
   }
+});
+
+const LOG_NAMES = "(?:password|passwd|pwd|passphrase|secret|token|api_?key|apiKey|private_key|client_secret|access_token)";
+const LOG_CLASS = new RegExp(`${LOG_NAMES}\\s*(?:===?|:=|=|:)\\s*(?:<o>)?[\\w$.]*\\(\\s*(['"])(?:${LOG_NAMES}\\s*[:=]\\s*|\\{"${LOG_NAMES}":")<V>`, "i");
+
+test("a log line's text in the first argument of a call that is a secret's value hides its value in the journal's script, written and read back, and in a condition (FIX-146)", () => {
+  // The value's halves apart, so that no committed line looks like a credential.
+  const value = ["Zq7Gh", "2Kx9W"].join("");
+  const texts = [
+    `token = gs.info('pwd: ${value}')`,
+    `u_token=gs.info('{"u_token":"${value}"}')`,
+    `token=gs.info("password=${value}")`,
+    `var secret = x.y('{"api_key":"${value}"}');`,
+  ];
+  for (const text of texts) {
+    const written = maskLine({ kind: "started", script: text });
+    const fields = {
+      "written to the journal": written.script,
+      "masked again on read": maskScript(text, true).value,
+      "history show": maskShown({ kind: "started", script: text, scriptMasked: true, maskVersion: 12 }).script,
+      "a condition": maskText(text),
+    };
+    for (const [field, masked] of Object.entries(fields)) assert.ok(!masked.includes(value), `${field}: ${masked}`);
+    assert.equal(maskLine(written).script, written.script, text);
+    assert.equal(maskText(fields["a condition"]), fields["a condition"], text);
+  }
+  assert.equal(maskScript(texts[0]).value, `token = gs.info('pwd: ${M}')`);
+});
+
+test("the log-style family shows none of this class, and nothing that version 12 hides shows now (FIX-146)", () => {
+  const shown = { "version 12": 0, "version 13": 0 };
+  let lost = 0;
+  let planted = 0;
+  for (const seed of [11, 12, 13, 14, 15, 16]) {
+    const next = gluedPieces(seed, "gluedlog");
+    for (let i = 0; i < 600; i++) {
+      const { text, values } = next();
+      planted += values.length;
+      for (const kind of ["script", "text", "log"]) {
+        const now = kind === "script" ? maskScript(text).value : kind === "text" ? maskText(text) : maskLogLine(text).value;
+        const before = maskAsVersion12(text, kind);
+        for (const value of values) {
+          if (now.includes(value) && !before.includes(value)) lost++;
+          if (kind !== "script") continue;
+          const shape = values.reduce((part, other) => part.split(other).join(other === value ? "<V>" : "<o>"), text);
+          if (!LOG_CLASS.test(shape)) continue;
+          if (before.includes(value)) shown["version 12"]++;
+          if (now.includes(value)) shown["version 13"]++;
+        }
+        // Masked twice, nothing changes.
+        assert.equal(kind === "script" ? maskScript(now, true).value : kind === "text" ? maskText(now) : maskLogLine(now).value, now, text);
+      }
+    }
+  }
+  assert.ok(planted > 5000, `${planted} values planted`);
+  assert.equal(lost, 0);
+  assert.ok(shown["version 12"] > 0, "the class shows in version 12");
+  assert.equal(shown["version 13"], 0);
 });

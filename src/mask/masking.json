@@ -38,6 +38,11 @@
       "version": 12,
       "relaxes": false,
       "what": "FIX-157: a person's free text (a reason, a ticket, a ticket waiver, a suppression's reason) is read as a log line, and then every run shaped like a secret is masked whatever names stand around it: a run no program's names are like (FIX-118's random-run test), and a run of 20 or more base62, base64url or hex characters that url.highEntropy flags and that is no field's name."
+    },
+    {
+      "version": 13,
+      "relaxes": false,
+      "what": "FIX-146: a literal that is the first argument of a call in a secret's value and reads as a log line's text (a secret's name with ':' or '=', or a JSON object) is masked as a log line in the journal's script and in conditions, added to what version 12 hides."
     }
   ],
   "fieldNames": [

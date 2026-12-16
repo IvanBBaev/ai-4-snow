@@ -1493,8 +1493,12 @@ const SAME_ARGUMENT = new Set(DATA.sameArgument);
 const GIVES_ARGUMENT_BACK = new RegExp([...SAME_ARGUMENT, "concat"].map((name) => name.replace(/[$.]/g, "\\$&")).join("|"));
 /** A term of an encoded query in a literal: a field, its operator, and maybe more terms (maskValueChain). */
 const QUERY_TERM = /^(?:\^?(?:OR|NQ)?[a-z][a-z0-9_.]*(?:[!<>=]|[A-Z]))/;
-/** A literal that starts as such a term: only in text that holds one can the merge's third reading differ from the first. */
-const QUERY_LITERAL = /["'`]\^?(?:OR|NQ)?[a-z][a-z0-9_.]*(?:[!<>=]|[A-Z])/;
+/** A literal that reads as a log line's text (FIX-146): a name with `:` or `=` after it, or a JSON object. */
+const LOG_TEXT = /^\s*(?:\{\s*\\?["']|[\w$.-]{1,64}\s*[:=])/;
+/** False only while maskAsVersion12 reads: a log line's text in a call's argument is then left to the reading before FIX-146. */
+let logTextRead = true;
+/** A literal of either kind: the merge's third reading differs from the first only in text that holds one. */
+const THIRD_LITERAL = /["'`]\s*(?:\^?(?:OR|NQ)?[a-z][a-z0-9_.]*(?:[!<>=]|[A-Z])|\{\s*\\?["']|[\w$.-]{1,64}\s*[:=])/;
 
 /**
  * True where a journal script as written is read the third way in the merge's first round (maskScript): it holds a literal
@@ -1503,7 +1507,7 @@ const QUERY_LITERAL = /["'`]\^?(?:OR|NQ)?[a-z][a-z0-9_.]*(?:[!<>=]|[A-Z])/;
  * one marker (FIX-144). Read again (FIX-119) and in the later rounds, a text is read the third way wherever it holds such a
  * literal, so a line prints with the readings it was written with.
  */
-const thirdReading = (script: string): boolean => QUERY_LITERAL.test(script) && !brokenScript(script);
+const thirdReading = (script: string): boolean => THIRD_LITERAL.test(script) && !brokenScript(script);
 /** True for a function whose arguments are the value itself, or joined to it, and name no property (also in code.ts). */
 export const takesValue = (name: string): boolean => name === "concat" || SAME_ARGUMENT.has(name);
 
@@ -1644,10 +1648,16 @@ function maskValueChain(
         if (!named && !key && !keptValue(value) && !NOT_SECRET.has(value)) {
           count.n++;
           replace(literal.start, literal.end, MARKER);
-        } else if (named && count.queries === true && QUERY_TERM.test(value)) {
+        } else if (named && count.queries === true && (QUERY_TERM.test(value) || (logTextRead && LOG_TEXT.test(value)))) {
           // Only in the merge's third reading: a first argument that is an encoded query is masked as one
-          // (`token = gr.addEncodedQuery('u_token=…^active=true')`), where the chain keeps it as a field's name.
-          const masked = maskEncodedQuery(value, count);
+          // (`token = gr.addEncodedQuery('u_token=…^active=true')`), where the chain keeps it as a field's name;
+          // one that reads as a log line's text (`gs.info('pwd: …')`) is masked as that (FIX-146).
+          let masked = QUERY_TERM.test(value) ? maskEncodedQuery(value, count) : value;
+          if (masked === value && LOG_TEXT.test(value)) {
+            const line = maskLogLine(value);
+            count.n += line.count;
+            masked = line.value;
+          }
           if (masked !== value) replace(literal.start, literal.end, masked);
         }
         p = literal.end + delimiter.length;
@@ -3185,7 +3195,7 @@ function additive(text: string, read: (text: string, compound: boolean, first: b
 export function readingsOf(text: string, kind: "script" | "text" | "query", context: MaskContext = {}): { code: string; data: string; queries: string } {
   const code = kind === "script" ? scriptAsCode(text, brokenScript(text), context).value : textAs(text, kind, context, "code").value;
   const data = kind === "script" ? logLineAs(text, context, false).value : textAs(text, kind, context, "data").value;
-  if (kind === "script" ? !thirdReading(text) : !QUERY_LITERAL.test(text)) return { code, data, queries: code };
+  if (kind === "script" ? !thirdReading(text) : !THIRD_LITERAL.test(text)) return { code, data, queries: code };
   return { code, data, queries: kind === "script" ? scriptAsCode(text, false, context, true).value : textAs(text, kind, context, "code", true).value };
 }
 
@@ -3214,8 +3224,8 @@ function textReading(text: string, mode: "text" | "query", context: MaskContext,
     { value: textAs(text, mode, context, "data", false, compound).value, again: read("data"), settled: true },
   ];
   // Where the text holds no literal that starts as a query's term, the third reading is the first one.
-  const queries = (current: string): string => (QUERY_LITERAL.test(current) ? textAs(current, mode, context, "code", true, compound).value : current);
-  if (QUERY_LITERAL.test(text)) readings.push({ value: queries(text), again: queries, settled: true });
+  const queries = (current: string): string => (THIRD_LITERAL.test(current) ? textAs(current, mode, context, "code", true, compound).value : current);
+  if (THIRD_LITERAL.test(text)) readings.push({ value: queries(text), again: queries, settled: true });
   return mergeReadings(text, readings);
 }
 
@@ -3271,11 +3281,11 @@ function scriptReading(script: string, masked: boolean, context: MaskContext, co
     { value: first.value, again: (current) => scriptAsCode(current, false, context, false, compound).value, settled: !broken },
     { value: logLineAs(script, context, compound).value, again: (current) => logLineAs(current, context, compound).value, settled: true },
   ];
-  const queries = (text: string): string => (QUERY_LITERAL.test(text) ? scriptAsCode(text, false, context, true, compound).value : text);
+  const queries = (text: string): string => (THIRD_LITERAL.test(text) ? scriptAsCode(text, false, context, true, compound).value : text);
   const taken = masked || thirdReading(script);
   // Where the first round does not read the third way (a script that does not parse) and the script holds such a literal,
   // the next round does, as a line read again does (FIX-119).
-  readings.push({ value: taken ? queries(script) : script, again: queries, settled: taken || !QUERY_LITERAL.test(script) });
+  readings.push({ value: taken ? queries(script) : script, again: queries, settled: taken || !THIRD_LITERAL.test(script) });
   return mergeReadings(script, readings);
 }
 
@@ -3307,6 +3317,18 @@ export function maskAsVersion10(text: string, kind: "script" | "text" | "query" 
   if (kind === "script") return scriptReading(text, false, context, false).value;
   if (kind === "log") return logLineAs(text, context, false).value;
   return textReading(text, kind, context, false).value;
+}
+
+/** For the tests: what version 12 (FIX-157) makes of a text, which FIX-146's reading only adds to. */
+export function maskAsVersion12(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
+  logTextRead = false;
+  try {
+    if (kind === "script") return maskScript(text, false, context).value;
+    if (kind === "log") return maskLogLine(text, context).value;
+    return maskText(text, kind, context);
+  } finally {
+    logTextRead = true;
+  }
 }
 
 /** A string of a run's result with its secrets masked, and how many were; `name=value` pairs stay (B-216: logs only). */

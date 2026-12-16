@@ -4,7 +4,7 @@
 // B-959: where a document may go is the cell of src/policy.ts's sink table for the class in force. On `confidential` that is
 // the store only, which is the data folder's out/ until B-242 builds its objects.
 
-import { lstatSync, mkdirSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Env } from "../config.js";
 import { ConfigError, UsageError } from "../errors.js";
@@ -199,6 +199,18 @@ function entry(file: string): ReturnType<typeof lstatSync> | undefined {
 }
 
 /**
+ * Refuses (exit 64) a `target` below something that is no folder. Asked of the nearest entry above it that exists, as
+ * Windows calls a name below a file missing, where the others say that the file is no folder.
+ */
+function refuseBelowFile(target: string): void {
+  for (let file = target, dir = path.dirname(file); dir !== file; file = dir, dir = path.dirname(file)) {
+    const above = statSync(dir, { throwIfNoEntry: false });
+    if (above?.isDirectory()) return;
+    if (above) throw new UsageError(`${target} lies below a file, not a folder`);
+  }
+}
+
+/**
  * Refuses (exit 64) when `target` or a folder above it is a link, existing or dangling. Below `root`
  * every folder from `root` down is checked (B-254's rule); a target outside `root` is checked at its own folder.
  */
@@ -269,6 +281,7 @@ function inStore(ctx: OutContext, name: string, file: string): boolean {
 /** Whether an --out file at `target` would pass the checks for links and for a file that is there. */
 function takes(ctx: OutContext, target: string): boolean {
   try {
+    refuseBelowFile(target);
     refuseLinks(cwdOf(ctx), target);
     return !entry(target);
   } catch {
@@ -288,7 +301,7 @@ export function quoted(file: string, platform: NodeJS.Platform): string | undefi
 /**
  * The --out target, checked before any request: refused (exit 64, nothing sent) when the class keeps run
  * documents in the store only and it is elsewhere, when it exists (a file, a folder or a link) or a folder
- * above it is a link, or when the system cannot look the path up (a name that is too long, a folder it may not enter).
+ * above it is a link or no folder, or when the system cannot look the path up (a name that is too long, a folder it may not enter).
  * Returns its absolute path, undefined without --out.
  */
 export function outTarget(ctx: OutContext, profile: OutProfile): string | undefined {
@@ -297,6 +310,7 @@ export function outTarget(ctx: OutContext, profile: OutProfile): string | undefi
   refuseOutsideStore(ctx, profile, target);
   let taken: boolean;
   try {
+    refuseBelowFile(target);
     refuseLinks(cwdOf(ctx), target);
     taken = entry(target) !== undefined;
   } catch (error) {

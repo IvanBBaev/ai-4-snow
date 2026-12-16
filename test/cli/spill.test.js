@@ -262,7 +262,7 @@ test("B-959 (AC 2, AC 3): where the class in force is confidential, --out outsid
     assert.deepEqual(instance.calls, [], label);
     assert.deepEqual(left(ctx.cwd), [], label);
     // The alternative the hint names is taken as it stands; the registry knows the file as the instance's.
-    const named = (await cli("--out", "x.json")).json.hint.match(/: --out (.+)$/)[1];
+    const named = (await cli("--out", "x.json")).json.hint.match(/: --out (.+)$/)[1].replace(/^"(.+)"$/, "$1");
     assert.equal(named, path.join(store, "dev-2026-01-02T03-04-05-000Z.json"));
     const { exit, json } = await cli("--out", named);
     assert.deepEqual([exit, json.out, json.result], [0, named, undefined], label);
@@ -319,7 +319,20 @@ test("B-959: on confidential a document that the data folder cannot take goes no
   const named = await run(BIG, ["--out", path.join(store, "dev-2026-01-02T03-04-05-000Z.json")], ctx);
   assert.deepEqual([named.exit, named.json.failure], [64, "usage"]);
   assert.match(named.json.message, /lies below a file, not a folder$/);
-  assert.equal((await run(1, ["--out", "q.js/x.json"], setup())).json.failure, "usage");
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  for (const out of ["q.js/x.json", "q.js/a/b/x.json", path.join(ctx.script, "a", "b", "x.json")]) {
+    const other = setup();
+    const { exit, json: refused } = await runCli(["run", other.script, "-i", "dev", "--out", out], {
+      env: other.env,
+      fetchImpl: instance.fetchImpl,
+      cwd: () => other.cwd,
+    });
+    assert.deepEqual([exit, refused.failure, /lies below a file, not a folder$/.test(refused.message)], [64, "usage", true], out);
+  }
+  assert.deepEqual(instance.calls, []);
+  // The hint names no path that the store, a file here, would not take.
+  const { hint } = (await run(1, ["--out", "x.json"], ctx)).json;
+  assert.doesNotMatch(hint, /--out /);
 });
 
 test("B-959: on confidential a linked out/ takes neither --out nor a spill, and a file that appeared is kept, the document beside it", async (t) => {

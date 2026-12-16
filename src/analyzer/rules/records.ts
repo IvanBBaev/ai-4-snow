@@ -4,7 +4,9 @@
 // A tracker joins the shared walk and records, per binding, every member call and field
 // access in source order, and whether the binding escapes (is passed, returned, stored or
 // read in another way), in which case other code may call methods on it. After the walk,
-// `records()` keeps the bindings whose every write is a GlideRecord-like value, and
+// `records()` keeps the bindings whose every write is a GlideRecord-like value and, for the rules
+// that only report, the ones that may hold the wrapper's helper's record or anything else (FIX-142,
+// `doubted`): a record the value model does not rely on (values.ts `mayBeOther`) beside other values.
 // `filterOf()` reads the conditions of a record's query into a small OR-of-ANDs model;
 // `encodedQueryFilter()` reads the query of an `A4S.count(table, query)` the same way (B-253).
 
@@ -14,8 +16,9 @@ import { calledMember, staticPropertyName } from "../ast.js";
 import { isScriptType } from "../api.js";
 import { parseEncodedQuery } from "../encoded-query.js";
 import { isHelper } from "../helper-alias.js";
+import { TABLE_HELPER } from "../helper-runs.js";
 import type { Binding } from "../scope.js";
-import type { GlideRecordClass, Values } from "../values.js";
+import { mayBeOther, type GlideRecordClass, type Values } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import type { AnalyzerKnowledge, KnowledgeSchema } from "./kb.js";
 
@@ -63,6 +66,12 @@ export interface RecordUse {
   members: MemberUse[];
   /** The binding is used other than through its members: other code may call methods on it. */
   escapes: boolean;
+  /**
+   * The binding may also hold a value that is no record (FIX-142): "a record or anything", the
+   * helper's record in a form that may give another value. `cls` and `table` are the record's;
+   * nothing may rely on the value being one.
+   */
+  doubted: boolean;
 }
 
 /** One condition of a filter: a field (undefined when not a known string) and its operator. */
@@ -207,7 +216,7 @@ export interface RecordTracker {
   readonly rule: WalkRule;
   /** Member uses of any binding (records and the query conditions they return). */
   membersOf(binding: Binding): readonly MemberUse[];
-  /** The bindings whose every write is a GlideRecord-like value, in declaration order. */
+  /** The bindings whose every write is a GlideRecord-like value, and the `doubted` ones a tracker made to keep them has, in declaration order. */
   records(ctx: FinishContext): RecordUse[];
   /** True when the binding is used other than through its members. */
   escaped(binding: Binding): boolean;
@@ -217,7 +226,13 @@ export interface RecordTracker {
   conditionOf(call: CallExpression, ctx: ArgReader): Readonly<Condition>;
 }
 
-export function recordTracker(): RecordTracker {
+/**
+ * `doubted`: `records()` also keeps a binding that may hold a record the value model does not rely
+ * on (`mayBeOther`, the wrapper's helper's) beside any other value (FIX-142), and a write of the
+ * helper in any form (helper-runs.ts) makes the record in place. Only for rules that report what such
+ * a record does: no rule may let it vouch for anything.
+ */
+export function recordTracker(options: { doubted?: boolean } = {}): RecordTracker {
   const members = new Map<Binding, MemberUse[]>();
   const escapes = new Set<Binding>();
   const writes = new Map<AnyNode, { arms: AnyNode[]; fn: AnyNode }>();
@@ -320,16 +335,21 @@ export function recordTracker(): RecordTracker {
       const uses = members.get(binding);
       if (!uses || binding.definitions.length === 0) continue;
       const value = ctx.values.bindingValue(binding);
-      if (!value.every((v) => v.kind === "GR")) continue;
-      const classes = new Set(value.map((v) => (v as { class: GlideRecordClass }).class));
-      const tables = new Set(value.map((v) => (v as { table: string | null }).table));
+      const records = value.filter((v) => v.kind === "GR");
+      const doubted = records.length < value.length;
+      if (records.length === 0 || (doubted && !(options.doubted === true && records.some(mayBeOther)))) continue;
+      const classes = new Set(records.map((v) => v.class));
+      const tables = new Set(records.map((v) => v.table));
+      const made = (expr: AnyNode): boolean =>
+        isFreshRecord(expr, ctx.values, ctx) || (options.doubted === true && ((ctx.values.helperRun(unwrap(expr))?.helpers ?? 0) & TABLE_HELPER) !== 0);
       out.push({
         binding,
         cls: classes.size === 1 ? [...classes][0] : undefined,
         table: tables.size === 1 ? [...tables][0]! : null,
-        fresh: binding.definitions.every((d) => d.value !== undefined && isFreshRecord(d.value, ctx.values, ctx)),
+        fresh: binding.definitions.every((d) => d.value !== undefined && made(d.value)),
         members: uses,
         escapes: escapes.has(binding),
+        doubted,
       });
     }
     return out;

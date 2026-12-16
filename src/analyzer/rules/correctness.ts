@@ -32,6 +32,7 @@ import type {
 } from "../../../vendor/acorn/acorn.mjs";
 import { scopeNamespace, serverGlobal, stripGlobal } from "../api.js";
 import { calledMember, childrenOf, isFunction, isLoop, isVariableName, parentMap, staticPropertyName, type CallNode } from "../ast.js";
+import { TABLE_HELPER } from "../helper-runs.js";
 import { memberNameOf, methodRuns, runsOthers } from "../invocations.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import type { Binding, Definition, Scope, ScopeAnalysis } from "../scope.js";
@@ -480,7 +481,7 @@ interface Reported {
 
 /** The CORR-* rules, as one rule of the shared walk. */
 export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule {
-  const tracker = options.tracker ?? recordTracker();
+  const tracker = options.tracker ?? recordTracker({ doubted: true });
   const unloaded = unloadedWriteRule(tracker);
   const reported = new Set<string>();
   const undefinedNames = new Set<string>();
@@ -1698,10 +1699,11 @@ function storedAlong(expr: AnyNode, scopes: ScopeAnalysis, hold: (binding: Bindi
   }
 }
 
-/** A record made in place, which nothing loaded yet: new GlideRecord(…), new GlideRecordSecure(…), A4S.table(…). */
+/** A record made in place, which nothing loaded yet: new GlideRecord(…), new GlideRecordSecure(…), A4S.table(…), the helper in any form too (FIX-142). */
 function freshRecord(expr: AnyNode, scopes: ScopeAnalysis, values: Values): boolean {
   const e = valueNode(expr);
   if (e.type === "NewExpression") return mayBeRecord(values.valueOf(e));
+  if (((values.helperRun(e)?.helpers ?? 0) & TABLE_HELPER) !== 0) return true;
   const callee = e.type === "CallExpression" || e.type === "TaggedTemplateExpression" ? calledMember(e) : undefined;
   if (!callee) return false;
   const through = globalThrough(callee.object, scopes);

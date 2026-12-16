@@ -4512,7 +4512,10 @@ export function neverRule(
     let i = ancestors.length - 1;
     const creation = ancestors[i];
     if ((creation?.type !== "NewExpression" && creation?.type !== "CallExpression") || creation.arguments[0] !== node) return { read: false };
-    const count = creation.type === "CallExpression" && ctx.values.implicitAggregate(creation) !== undefined;
+    // A count that may run something else than the helper (another form of it, or one the script may
+    // have replaced) reads nothing for certain (FIX-142).
+    const aggregate = creation.type === "CallExpression" ? ctx.values.implicitAggregate(creation) : undefined;
+    const count = aggregate !== undefined && aggregate.doubted !== true;
     if (count || !ctx.values.valueOf(creation).every((v) => v.kind === "GQ")) return { creation, read: count };
     // `new GlideQuery('sys_properties').where(…).select(…)`: what a read gives, and all it is then asked for, is no query.
     for (; i >= 2; i -= 2) {

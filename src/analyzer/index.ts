@@ -51,8 +51,9 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
     const es = options.es ?? DEFAULT_ES_LEVEL;
     const hooks = options.knowledge ? knowledgeHooks(options.knowledge) : {};
     const sink: TargetsSink = {};
-    // Two rules read what the script does with its records; correctnessRule runs the tracker.
-    const tracker = recordTracker();
+    // Two rules read what the script does with its records; correctnessRule runs the tracker. Both
+    // only report, so they judge a record that may be anything else too (FIX-142).
+    const tracker = recordTracker({ doubted: true });
     // The literal write targets of the scripts of the script's `javascript:` values (FIX-113).
     const bodySink: TargetsSink = {};
     // A text scan that fails leaves, beside the parse error, an ANALYZER-INTERNAL that no flag

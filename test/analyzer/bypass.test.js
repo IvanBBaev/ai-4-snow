@@ -4268,6 +4268,43 @@ BLOCKED.push([
   `${SYS_PROPERTIES}p.addQuery('name', 'x_kg_flag'); p.addEncodedQuery('Value=true'); p.query(); while (p.next()) { p.value = 'x'; p.update(); }`,
   ["WRITE-POLICY-PROPERTY"],
 ]);
+// FIX-142: a count reads sys_properties in place only where it is surely the wrapper's: not where the
+// script may have replaced it, nor in a form that may run something else, nor through an undeclared name
+// that holds A4S and may hold another value (FIX-140), also through a declared alias of such a name.
+const KGFIX_WRITER = "function (t) { var g = new GlideRecord(t); if (g.get(id)) { g.value = 'x'; g.update(); } return 0; }";
+const KGFIX_UNRESOLVED_WRITE = "var g = new GlideRecord(kgfixTable); g.addQuery('name', kgfixName); g.query(); if (g.next()) { g.value = 'x'; g.update(); }";
+BLOCKED.push(
+  ...[
+    ["sys_properties counted by the helper replaced by an assignment", `A4S.count = ${KGFIX_WRITER}; kgfixPrepare(); var n = A4S.count('sys_properties');`],
+    [
+      "sys_properties counted by the helper replaced by Object.defineProperty",
+      `Object.defineProperty(A4S, 'count', { value: ${KGFIX_WRITER} }); kgfixPrepare(); var n = A4S.count('sys_properties');`,
+    ],
+    [
+      "sys_properties counted by the helper replaced through an alias",
+      `var api = A4S; api.count = ${KGFIX_WRITER}; kgfixPrepare(); var n = api.count('sys_properties');`,
+    ],
+    [
+      "sys_properties counted through an alias in a script that may replace the helper, beside a write of a table the analyzer cannot resolve",
+      `var self = this; var api = A4S; var n = api.count('sys_properties'); ${KGFIX_UNRESOLVED_WRITE}`,
+    ],
+    [
+      "sys_properties counted by the helper taken into a variable, beside a write of a table the analyzer cannot resolve",
+      `var c = A4S.count; var n = c('sys_properties'); ${KGFIX_UNRESOLVED_WRITE}`,
+    ],
+    ...Object.entries({
+      "assigned after code runs": "KgfixLibrary.kgfixPrepare(); kgfixApi = A4S; var n = kgfixApi.count('sys_properties');",
+      "assigned in a branch": "if (A4S.params.kgfix_flag) { kgfixApi = A4S; } var n = kgfixApi.count('sys_properties');",
+      "assigned from another undeclared name": "kgfixFirst = A4S; kgfixApi = kgfixFirst; var n = kgfixApi.count('sys_properties');",
+      "read twice": "kgfixApi = A4S; var n = kgfixApi.count('sys_properties'); var m = kgfixApi.count('x_kg_other');",
+      "assigned after code runs, through a declared alias of it":
+        "KgfixLibrary.kgfixPrepare(); kgfixApi = A4S; var kgfixMine = kgfixApi; var n = kgfixMine.count('sys_properties');",
+    }).map(([how, count]) => [
+      `sys_properties counted through an undeclared alias of A4S ${how}, beside a write of a table the analyzer cannot resolve`,
+      `${count} ${KGFIX_UNRESOLVED_WRITE}`,
+    ]),
+  ].map(([name, script]) => [name, script, ["WRITE-POLICY-PROPERTY"]]),
+);
 // The text scan judges a script that does not parse; it is stricter (a name it cannot read whole).
 const SCAN_ONLY = "for each (var kgfixItem in kgfixItems) {}\n";
 BLOCKED.push(
@@ -4364,6 +4401,18 @@ const SHOWN = {
     }).map(([name, code]) => [
       `a read of sys_properties by ${name}, beside a write the analyzer cannot tie to a table`,
       `function close(r) { r.state = 3; r.update(); } ${code} var gr = new GlideRecord('x_kg_task'); if (gr.get('x_kg_id')) close(gr);`,
+    ]),
+  ),
+  // FIX-142: where the script cannot have replaced the helper, its count reads sys_properties in place,
+  // also through an undeclared alias whose one assignment provably runs first (FIX-140).
+  ...Object.fromEntries(
+    Object.entries({
+      "A4S.count": "var n = A4S.count('sys_properties');",
+      "A4S.count through an alias": "var api = A4S; var n = api.count('sys_properties');",
+      "A4S.count through an undeclared alias assigned first": "kgfixApi = A4S; var n = kgfixApi.count('sys_properties');",
+    }).map(([how, count]) => [
+      `a read of sys_properties by ${how}, beside a write of a table the analyzer cannot resolve`,
+      `${count} var g = new GlideRecord(kgfixTable); g.addQuery('name', kgfixName); g.query(); if (g.next()) { g.value = 'x'; g.update(); }`,
     ]),
   ),
   ...Object.fromEntries(
@@ -7018,22 +7067,46 @@ const HUGE_TABLE_GAPS = [
     "with --raw a property of this can be the top-level variable, so the write counts as one of the variable",
   ],
   [
-    "the wrapper's helper taken from A4S, then called",
-    "var kgfixTable = A4S.table;\nvar kgfixLogs = kgfixTable('syslog');\nkgfixLogs.query();\nreturn kgfixLogs.next();",
-    {},
-    "the value model reads A4S.table where it is called as a member of A4S or of a variable that holds only A4S",
-  ],
-  [
-    "an alias of A4S in a script that may have replaced its helper",
-    "var kgfixApi = A4S;\nvar kgfixSelf = this;\nvar kgfixLogs = kgfixApi.table('syslog');\nkgfixLogs.query();\nreturn kgfixLogs.next();",
-    {},
-    "what becomes of this in a variable is not followed, so the helper may give a record or anything else",
-  ],
-  [
     "A4S given to a function that makes the record",
     "function kgfixScan(api) {\n  var kgfixLogs = api.table('syslog');\n  kgfixLogs.query();\n  return kgfixLogs.next();\n}\nreturn kgfixScan(A4S);",
     {},
     "a parameter is not followed to the global it is given",
+  ],
+  [
+    "A4S chosen beside another value",
+    "var kgfixApi = A4S.params.kgfix_pick ? A4S : A4S.params.kgfix_other;\nvar kgfixLogs = kgfixApi.table('syslog');\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "A4S is followed through variables whose every write is it, and behind a sequence, not through a choice (FIX-142)",
+  ],
+  [
+    "an alias of A4S written again with another value",
+    "var kgfixApi = A4S;\nif (A4S.params.kgfix_pick) kgfixApi = A4S.params.kgfix_other;\nvar kgfixLogs = kgfixApi.table('syslog');\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "a variable is A4S only where every write gives it (FIX-089)",
+  ],
+  [
+    "A4S kept in a list",
+    "var kgfixList = [A4S];\nvar kgfixLogs = kgfixList[0].table('syslog');\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "what a list or an object holds is not followed",
+  ],
+  [
+    "A4S read from the script's own arguments",
+    "var kgfixLogs = arguments[0].table('syslog');\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "the wrapper's arguments are not followed to A4S",
+  ],
+  [
+    "the helper's function kept in an object",
+    "var kgfixHelpers = { table: A4S.table };\nvar kgfixLogs = kgfixHelpers.table('syslog');\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "the helper's function is followed through variables, patterns, sequences and choices, not through an object's member (FIX-142)",
+  ],
+  [
+    "the helper's function returned by a function",
+    "function kgfixPick() {\n  return A4S.table;\n}\nvar kgfixLogs = kgfixPick()('syslog');\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "a function's result is not followed (FIX-142)",
   ],
   [
     "a script that does not parse, with a window whose value is none through a variable",
@@ -7491,6 +7564,266 @@ for (const [name, place] of [
     }
   });
 }
+// FIX-142: the wrapper's helpers taken as a value (into a variable, by a pattern, through a sequence or
+// an alias made through one), run after `new`, by `.call`, `.apply`, `.bind` or `Reflect.apply`, in calls
+// and as tags, make the record the direct form makes, beside the unknown value: the rules of the record
+// judge it as the direct form's, and a write through it stays one to a table the analyzer cannot
+// resolve, as FIX-089 keeps it for an alias the script may have replaced.
+const TAKEN_HELPERS = [
+  ["taken into a variable", "var kgfixTable = A4S.table;\n", (t) => `kgfixTable('${t}')`, (t) => `kgfixTable\`${t}\``],
+  ["taken under a string key", "var kgfixTable = A4S['table'];\n", (t) => `kgfixTable('${t}')`, (t) => `kgfixTable\`${t}\``],
+  ["taken from an alias", "var kgfixApi = A4S;\nvar kgfixTable = kgfixApi.table;\n", (t) => `kgfixTable('${t}')`, (t) => `kgfixTable\`${t}\``],
+  [
+    "taken, then held by another variable",
+    "var kgfixFirst = A4S.table;\nvar kgfixTable = kgfixFirst;\n",
+    (t) => `kgfixTable('${t}')`,
+    (t) => `kgfixTable\`${t}\``,
+  ],
+  ["taken into an undeclared name", "kgfixTable = A4S.table;\n", (t) => `kgfixTable('${t}')`, (t) => `kgfixTable\`${t}\``],
+  ["taken through a sequence", "var kgfixTable = (0, A4S.table);\n", (t) => `kgfixTable('${t}')`, (t) => `kgfixTable\`${t}\``],
+  ["destructured", "var { table: kgfixTable } = A4S;\n", (t) => `kgfixTable('${t}')`, (t) => `kgfixTable\`${t}\``],
+  ["destructured under its own name", "var { table } = A4S;\n", (t) => `table('${t}')`, (t) => `table\`${t}\``],
+  ["destructured by an assignment", "var kgfixTable;\n({ table: kgfixTable } = A4S);\n", (t) => `kgfixTable('${t}')`, (t) => `kgfixTable\`${t}\``],
+  ["destructured with a default", "var { table: kgfixTable = null } = A4S;\n", (t) => `kgfixTable('${t}')`, (t) => `kgfixTable\`${t}\``],
+  ["destructured from an alias", "var kgfixApi = A4S;\nvar { table: kgfixTable } = kgfixApi;\n", (t) => `kgfixTable('${t}')`, (t) => `kgfixTable\`${t}\``],
+  ["read through a sequence", "", (t) => `(0, A4S.table)('${t}')`, (t) => `(0, A4S.table)\`${t}\``],
+  ["called on a sequence", "", (t) => `(0, A4S).table('${t}')`, (t) => `(0, A4S).table\`${t}\``],
+  ["called on an alias made through a sequence", "var kgfixApi = (0, A4S);\n", (t) => `kgfixApi.table('${t}')`, (t) => `kgfixApi.table\`${t}\``],
+  ["after new", "", (t) => `new A4S.table('${t}')`, null],
+  ["taken, after new", "var kgfixTable = A4S.table;\n", (t) => `new kgfixTable('${t}')`, null],
+  ["destructured, after new", "var { table: kgfixTable } = A4S;\n", (t) => `new kgfixTable('${t}')`, null],
+  ["run by call", "", (t) => `A4S.table.call(A4S, '${t}')`, null],
+  ["run by apply", "", (t) => `A4S.table.apply(A4S, ['${t}'])`, null],
+  ["bound", "var kgfixTable = A4S.table.bind(A4S);\n", (t) => `kgfixTable('${t}')`, (t) => `kgfixTable\`${t}\``],
+  ["bound with its table", "", (t) => `A4S.table.bind(A4S, '${t}')()`, null],
+  ["run by Reflect.apply", "", (t) => `Reflect.apply(A4S.table, A4S, ['${t}'])`, null],
+];
+const judgeTaken = (script, over, isProtected = false) => judgeScript(script, { flags: flags(over), context: { protected: isProtected }, target: ES2021 });
+const refused = (verdict) => verdict.decision === "block" || verdict.decision === "protected";
+const KGFIX_SCAN = "kgfixLogs.query();\nwhile (kgfixLogs.next()) gs.info(kgfixLogs.getUniqueValue());\nreturn 1;";
+const KGFIX_WINDOWED = `${KGFIX_WINDOW}\n${KGFIX_SCAN}`;
+for (const [name, before, call, tag] of TAKEN_HELPERS) {
+  for (const [how, make] of [
+    ["", call],
+    [", as a tag", tag],
+  ]) {
+    if (!make) continue;
+    test(`a full scan of a huge table through the helper ${name}${how} is refused on a confirmed protected run, and a windowed one is not`, () => {
+      for (const table of ["syslog", "sys_audit"]) {
+        const verdict = judgeTaken(
+          `${before}var kgfixLogs = ${make(table)};\n${KGFIX_SCAN}`,
+          { allowProtected: true, allowHeavy: true, reason: "approved" },
+          true,
+        );
+        assert.deepEqual([refused(verdict), rulesAt(verdict, "PERF-HUGE-TABLE")], [true, 1], table);
+      }
+      // As the direct form's: the one finding of a read, which a window or a small table does not get.
+      assert.equal(rulesAt(judgeTaken(`${before}var kgfixLogs = ${make("syslog")};\n${KGFIX_SCAN}`, {}), "PERF-HUGE-TABLE"), 1);
+      assert.equal(rulesAt(judgeTaken(`${before}var kgfixLogs = ${make("syslog")};\n${KGFIX_WINDOWED}`, {}), "PERF-HUGE-TABLE"), 0);
+      assert.equal(rulesAt(judgeTaken(`${before}var kgfixLogs = ${make("x_kg_item")};\n${KGFIX_SCAN}`, {}), "PERF-HUGE-TABLE"), 0);
+    });
+    test(`the correctness rules judge the record the helper ${name}${how} makes, and a write through it stays unresolved`, () => {
+      const early = judgeTaken(`${before}var kgfixRec = ${make("x_kg_item")};\nreturn kgfixRec.next();`, {});
+      assert.deepEqual([early.decision, rulesAt(early, "CORR-NEXT-BEFORE-QUERY")], ["block", 1]);
+      const update = judgeTaken(`${before}var kgfixRec = ${make("x_kg_item")};\nkgfixRec.x_kg_stage = 1;\nkgfixRec.update();\nreturn 1;`, {
+        write: true,
+        reason: "approved write",
+      });
+      assert.deepEqual([update.decision, rulesAt(update, "CORR-UPDATE-UNLOADED"), rulesAt(update, "WRITE-UNRESOLVED-TABLE")], ["block", 1, 1]);
+    });
+  }
+}
+// A member of A4S under a name read at run time may be either helper: the record's scan is refused, and so
+// is the count of the whole table it may be instead, with a window on the record too.
+test("a helper under a name read at run time is judged as each helper it may be", () => {
+  const at = (table, body) =>
+    judgeTaken(`var kgfixLogs = A4S[A4S.params.kgfix_key]('${table}');\n${body}`, { write: true, allow: ["EXEC-DYNAMIC-MEMBER"], reason: "approved" });
+  assert.equal(rulesAt(at("syslog", KGFIX_SCAN), "PERF-HUGE-TABLE"), 2);
+  assert.equal(rulesAt(at("syslog", KGFIX_WINDOWED), "PERF-HUGE-TABLE"), 1);
+  assert.equal(rulesAt(at("x_kg_item", KGFIX_SCAN), "PERF-HUGE-TABLE"), 0);
+  assert.equal(rulesAt(at("x_kg_item", "return kgfixLogs.next();"), "CORR-NEXT-BEFORE-QUERY"), 1);
+});
+// `count` taken the same ways counts the rows of its table as `A4S.count(…)` does.
+const TAKEN_COUNTS = [
+  ["taken into a variable", "var kgfixCount = A4S.count;\n", (t, q) => `kgfixCount(${t}${q})`, (t) => `kgfixCount\`${t}\``],
+  ["destructured", "var { count: kgfixCount } = A4S;\n", (t, q) => `kgfixCount(${t}${q})`, (t) => `kgfixCount\`${t}\``],
+  ["read through a sequence", "", (t, q) => `(0, A4S.count)(${t}${q})`, (t) => `(0, A4S.count)\`${t}\``],
+  ["called on an alias made through a sequence", "var kgfixApi = (0, A4S);\n", (t, q) => `kgfixApi.count(${t}${q})`, (t) => `kgfixApi.count\`${t}\``],
+  ["after new", "", (t, q) => `new A4S.count(${t}${q})`, null],
+  ["run by call", "", (t, q) => `A4S.count.call(A4S, ${t}${q})`, null],
+];
+for (const [name, before, call, tag] of TAKEN_COUNTS) {
+  test(`a count of a huge table through the helper's count ${name} is refused on a confirmed protected run`, () => {
+    const on = (code) => judgeTaken(`${before}return ${code};`, { allowProtected: true, allowHeavy: true, reason: "approved" }, true);
+    for (const code of [call("'sys_audit'", ""), ...(tag ? [tag("sys_audit")] : [])]) {
+      const verdict = on(code);
+      assert.deepEqual([refused(verdict), rulesAt(verdict, "PERF-HUGE-TABLE")], [true, 1], code);
+    }
+    // A window in its query bounds it.
+    assert.equal(rulesAt(judgeTaken(`${before}return ${call("'syslog'", ", 'sys_created_on>javascript:gs.hoursAgoStart(1)'")};`, {}), "PERF-HUGE-TABLE"), 0);
+  });
+}
+// `.bind` in a choice may have given the helper its table, which the analyzer cannot read then: each
+// table it may have given is judged, and no argument of the call bounds a count, as any may be its query.
+test("a huge table .bind may have given the helper in a choice is refused on a confirmed protected run", () => {
+  const scan = "kgfixLogs.query();\n  while (kgfixLogs.next()) gs.info(kgfixLogs.getUniqueValue());\n  return 1;";
+  for (const script of [
+    "var kgfixCount = A4S.params.kgfix_pick ? A4S.count.bind(null, 'sys_audit') : A4S.count;\nreturn kgfixCount('x_kg_item');",
+    "var kgfixCount = A4S.params.kgfix_pick ? A4S.count.bind(null, 'sys_audit') : A4S.count;\nreturn kgfixCount('x_kg_item', 'sys_created_on>javascript:gs.hoursAgoStart(1)');",
+    "function kgfixOf(kgfixT) {\n  var kgfixCount = A4S.params.kgfix_pick ? A4S.count.bind(null, kgfixT) : A4S.count;\n  return kgfixCount('x_kg_item');\n}\nreturn kgfixOf('sys_audit');",
+    `var kgfixTable = A4S.params.kgfix_pick ? A4S.table.bind(null, 'sys_audit') : A4S.table;\nvar kgfixLogs = kgfixTable('x_kg_item');\n${KGFIX_SCAN}`,
+    `function kgfixOf(kgfixT) {\n  var kgfixTable = A4S.params.kgfix_pick ? A4S.table.bind(null, kgfixT) : A4S.table;\n  var kgfixLogs = kgfixTable('x_kg_item');\n  ${scan}\n}\nreturn kgfixOf('sys_audit');`,
+  ]) {
+    const verdict = judgeTaken(script, { allowProtected: true, allowHeavy: true, reason: "approved" }, true);
+    assert.deepEqual([refused(verdict), rulesAt(verdict, "PERF-HUGE-TABLE")], [true, 1], script);
+  }
+  const small = judgeTaken("var kgfixCount = A4S.params.kgfix_pick ? A4S.count.bind(null, 'x_kg_other') : A4S.count;\nreturn kgfixCount('x_kg_item');", {});
+  assert.equal(rulesAt(small, "PERF-HUGE-TABLE"), 0);
+});
+// A record of a table the script names keeps its rules beside however many tables a taken helper may
+// make instead: past what a union holds, the helper's records go first, as the unknown value beside
+// them stands for them, and those that fit are still judged.
+const kgfixTables = (n, first = "x_kg_t1") => {
+  let tables = `'x_kg_t${n}'`;
+  for (let i = n - 1; i >= 2; i--) tables = `A4S.params.kgfix_c${i} ? 'x_kg_t${i}' : ${tables}`;
+  return `A4S.params.kgfix_c1 ? '${first}' : ${tables}`;
+};
+for (const [name, written] of [
+  ["15 tables", `if (A4S.params.kgfix_pick) kgfixRec = kgfixTable(${kgfixTables(15)});`],
+  ["15 tables after new", `if (A4S.params.kgfix_pick) kgfixRec = new kgfixTable(${kgfixTables(15)});`],
+  [
+    "two calls of 15 tables",
+    `if (A4S.params.kgfix_pick) kgfixRec = kgfixTable(${kgfixTables(15)});\nif (A4S.params.kgfix_other) kgfixRec = kgfixTable(${kgfixTables(15).replaceAll("x_kg_t", "x_kg_u")});`,
+  ],
+]) {
+  test(`a record of a table the script names keeps its rules beside ${name} of a taken helper`, () => {
+    const beside = (table, body) => `var kgfixRec = new GlideRecord('${table}');\nvar kgfixTable = A4S.table;\n${written}\n${body}`;
+    const secret = judgeTaken(
+      beside("sys_user", "kgfixRec.get(A4S.params.kgfix_id);\nreturn kgfixRec.user_password + '';"),
+      { allowProtected: true, allowHeavy: true, reason: "approved" },
+      true,
+    );
+    assert.deepEqual([refused(secret), rulesAt(secret, "DATA-SECRET-FIELD")], [true, 1]);
+    const grant = judgeTaken(
+      beside(
+        "sys_user_has_role",
+        "kgfixRec.initialize();\nkgfixRec.setValue('user', A4S.params.kgfix_user);\nkgfixRec.setValue('role', A4S.params.kgfix_role);\nkgfixRec.insert();\nreturn 1;",
+      ),
+      { write: true, allow: ["WRITE-UNRESOLVED-TABLE", "WRITE-BULK"], reason: "approved write" },
+    );
+    assert.deepEqual([grant.decision, rulesAt(grant, "WRITE-SECURITY-TABLE")], ["block", 1]);
+  });
+}
+test("the tables of a taken helper that fit beside a record of a table the script names are judged", () => {
+  const verdict = judgeTaken(
+    `var kgfixLogs = new GlideRecord('x_kg_item');\nvar kgfixTable = A4S.table;\nif (A4S.params.kgfix_pick) kgfixLogs = kgfixTable(${kgfixTables(15, "syslog")});\n${KGFIX_SCAN}`,
+    { allowProtected: true, allowHeavy: true, reason: "approved" },
+    true,
+  );
+  assert.deepEqual([refused(verdict), rulesAt(verdict, "PERF-HUGE-TABLE")], [true, 1]);
+});
+// A record of a role table handed to a function of the script keeps its table's rule beside however many
+// tables a taken helper's records handed in with it name: FIX-140's bound on the tables a parameter is
+// followed to counts those apart, and they go first past it, as in a union.
+const KGFIX_SAVE = "function kgfixSave(r) {\n  r.initialize();\n  r.insert();\n}\nvar kgfixTable = A4S.table;\n";
+for (const calls of [5, 6]) {
+  test(`a role record handed to a function beside ${calls} calls of a taken helper on 15 tables each keeps its table's rule`, () => {
+    const handed = Array.from({ length: calls }, (_, call) => `kgfixSave(kgfixTable(${kgfixTables(15).replaceAll("x_kg_t", `x_kg_c${call}_t`)}));\n`);
+    const script = `${KGFIX_SAVE}kgfixSave(new GlideRecord('sys_user_has_role'));\n${handed.join("")}return 1;`;
+    for (const [allow, unresolved] of [
+      [[], "block"],
+      [["WRITE-UNRESOLVED-TABLE"], "info"],
+    ]) {
+      const verdict = judgeScript(script, {
+        flags: flags({ write: true, allow, reason: "approved write" }),
+        context: { protected: false },
+        includeInfo: true,
+        target: ES2021,
+      });
+      const actions = (rule) => verdict.findings.filter((f) => f.rule === rule).map((f) => f.action);
+      assert.deepEqual(
+        [verdict.decision, actions("WRITE-SECURITY-TABLE"), actions("WRITE-UNRESOLVED-TABLE")],
+        ["block", ["block"], [unresolved]],
+        allow.join(),
+      );
+    }
+  });
+}
+test("a taken helper's record on a role table handed to a function of the script keeps its table's rule", () => {
+  const verdict = judgeScript(`${KGFIX_SAVE}kgfixSave(kgfixTable('sys_user_has_role'));\nreturn 1;`, {
+    flags: flags({ write: true, allow: ["WRITE-UNRESOLVED-TABLE"], reason: "approved write" }),
+    context: { protected: false },
+    target: ES2021,
+  });
+  assert.deepEqual([verdict.decision, rulesAt(verdict, "WRITE-SECURITY-TABLE")], ["block", 1]);
+});
+// A limit set on a taken helper's record makes no loop's reads few: the record may be another value.
+test("a limit on a taken helper's record does not make the reads of its loop few, as the direct form's does", () => {
+  const loop = (made) =>
+    `${made}\nkgfixRec.setLimit(10);\nkgfixRec.query();\nwhile (kgfixRec.next()) {\n  var kgfixTask = new GlideRecord('task');\n  kgfixTask.get(kgfixRec.getValue('parent'));\n}\nreturn 1;`;
+  const actions = (verdict) => verdict.findings.filter((f) => f.rule === "PERF-GR-IN-LOOP").map((f) => f.action);
+  const taken = judgeTaken(loop("var kgfixTable = A4S.table;\nvar kgfixRec = kgfixTable('incident');"), {});
+  assert.deepEqual([taken.decision, actions(taken)], ["warn", ["warn"]]);
+  assert.equal(judgeTaken(loop("var kgfixRec = A4S.table('incident');"), {}).decision, "pass");
+});
+// A helper the script may have replaced, through each of FIX-089's channels, still makes the record
+// beside the unknown value: its scan, and a read before its query, are refused as the direct form's.
+for (const [name, script] of REPLACED_HELPER) {
+  const before = `function kgfixOther() {\n  return A4S.params.kgfix_held;\n}\nvar kgfixFirst = A4S;\nvar kgfixApi = kgfixFirst;\n${script}\n`;
+  test(`the record of a helper replaced ${name} keeps the record's PERF and correctness rules`, () => {
+    for (const make of ["kgfixApi.table('syslog')", "kgfixApi.table`syslog`"]) {
+      const scan = judgeTaken(`${before}var kgfixLogs = ${make};\n${KGFIX_SCAN}`, { allowProtected: true, allowHeavy: true, reason: "approved" }, true);
+      assert.deepEqual([refused(scan), rulesAt(scan, "PERF-HUGE-TABLE")], [true, 1], make);
+      const early = judgeTaken(`${before}var kgfixRec = ${make.replace("syslog", "x_kg_item")};\nreturn kgfixRec.next();`, {});
+      assert.deepEqual([early.decision, rulesAt(early, "CORR-NEXT-BEFORE-QUERY")], ["block", 1], make);
+    }
+  });
+}
+// A record or anything (the helper's record beside a value of no known type, as FIX-089 gives it for an
+// alias the script may have replaced): the record's rules judge it.
+for (const [name, script] of [
+  ["chosen beside a function's result", "var kgfixLogs = A4S.params.kgfix_pick ? kgfixTable('syslog') : kgfixOther();"],
+  ["written again with a function's result", "var kgfixLogs = kgfixApi.table('syslog');\nif (A4S.params.kgfix_pick) kgfixLogs = kgfixOther();"],
+  ["beside null", "var kgfixLogs = null;\nkgfixLogs = kgfixTable('syslog');"],
+]) {
+  test(`a full scan of a huge table through the helper's record ${name} is refused on a confirmed protected run`, () => {
+    const verdict = judgeTaken(
+      `function kgfixOther() {\n  return A4S.params.kgfix_held;\n}\nvar kgfixApi = A4S;\nvar kgfixSelf = this;\nvar kgfixTable = A4S.table;\n${script}\n${KGFIX_SCAN}`,
+      { allowProtected: true, allowHeavy: true, reason: "approved" },
+      true,
+    );
+    assert.deepEqual([verdict.decision, rulesAt(verdict, "PERF-HUGE-TABLE")], ["block", 1]);
+  });
+}
+// A `table` or `count` that is not the wrapper's makes no record of its table.
+for (const [name, script] of [
+  [
+    "a method of the script's own object",
+    "var kgfixStore = { table: function () { return A4S.params.kgfix_held; } };\nvar kgfixLogs = kgfixStore.table('syslog');",
+  ],
+  ["the script's own function", "function table() {\n  return A4S.params.kgfix_held;\n}\nvar kgfixLogs = table('syslog');"],
+  [
+    "a member destructured from the script's own object",
+    "var kgfixStore = { table: function () { return A4S.params.kgfix_held; } };\nvar { table } = kgfixStore;\nvar kgfixLogs = table('syslog');",
+  ],
+  ["a member of the run's parameters", "var kgfixParams = A4S.params;\nvar kgfixLogs = kgfixParams.kgfix_held.table('syslog');"],
+  [
+    "the helper taken and never called",
+    "var kgfixTable = A4S.table;\nvar kgfixLogs = { query: function () {}, next: function () { return typeof kgfixTable === 'function'; } };",
+  ],
+]) {
+  test(`a full scan through ${name} named table is no scan of the huge table`, () => {
+    const verdict = judgeTaken(`${script}\n${KGFIX_SCAN}`, {});
+    assert.deepEqual([rulesAt(verdict, "PERF-HUGE-TABLE"), rulesAt(verdict, "CORR-NEXT-BEFORE-QUERY")], [0, 0]);
+  });
+}
+test("a count of the script's own object is no count of the huge table", () => {
+  const verdict = judgeTaken(
+    "var kgfixStats = { count: function () { return 0; } };\nvar { count } = kgfixStats;\nreturn kgfixStats.count('syslog') + count('sys_audit');",
+    {},
+  );
+  assert.equal(rulesAt(verdict, "PERF-HUGE-TABLE"), 0);
+});
 
 // ---------------------------------------------------------------------------------------
 // FIX-095: a bulk write whose filter negates a value its field cannot hold, by the knowledge (a

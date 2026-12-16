@@ -63,7 +63,7 @@ import { isReflectApply } from "../invocations.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import { isScriptFunction, type Binding } from "../scope.js";
 import type { Position } from "../types.js";
-import { aliasedGlobalName, globalName } from "../values.js";
+import { aliasedGlobalName, globalName, isTaken } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import { NEVER_OPS, type NeverOp } from "../../never/index.js";
 import { CALLED_FACT, TIER_X, tableMessage } from "./dangerous.js";
@@ -80,7 +80,7 @@ export const UNRESOLVED_TABLE_RULES: readonly RuleDef[] = [{ id: UNRESOLVED_TABL
 /** Variables and parameters followed from one record to where it is created, at most: past it the table is not resolved. */
 export const MAX_RECORD_STEPS = 16;
 
-/** Tables one record is followed to, at most: past it the table is not resolved. */
+/** Tables one record is followed to, at most: past it the table is not resolved. A taken helper's tables count apart (FIX-142). */
 export const MAX_RECORD_TABLES = 64;
 
 const FIX = "Name the table as a literal where the record is created, such as new GlideRecord('x_acme_request'), so the analyzer can check the write.";
@@ -151,6 +151,11 @@ type TableRules = ReadonlyMap<string, { table: string; entry: TableEntry; more: 
 /** Where a followed record comes from: the literal tables it is on, and whether it may be another value too. */
 interface RecordTables {
   readonly tables: ReadonlySet<string>;
+  /**
+   * The tables among `tables` that only a taken helper's record gives (values.ts `isTaken`, FIX-142):
+   * the unknown value beside it stands for them, so past MAX_RECORD_TABLES they go first, as in a union.
+   */
+  readonly taken?: ReadonlySet<string>;
   /** The record may be another value as well (the module comment's three things): the write is WRITE-UNRESOLVED-TABLE beside the tables' rules. */
   readonly open: boolean;
   /** Why, in part: a name on the way may change through the global object or code the analyzer does not see, so the fix is to declare it. */
@@ -477,6 +482,17 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
   const tablesHere = (node: AnyNode, ctx: Pick<FinishContext, "valueOf">): Set<string> =>
     new Set(ctx.valueOf(unwrap(node)).flatMap((value) => ((value.kind === "GR" || value.kind === "GQ") && value.table !== null ? [value.table] : [])));
 
+  /** The tables among `tablesHere` that only a taken helper's record gives there (values.ts `isTaken`, FIX-142). */
+  const takenHere = (node: AnyNode, ctx: Pick<FinishContext, "valueOf">): ReadonlySet<string> | undefined => {
+    const values = ctx.valueOf(unwrap(node));
+    if (!values.some(isTaken)) return undefined;
+    const taken = new Set<string>();
+    const sure = new Set<string>();
+    for (const value of values) if ((value.kind === "GR" || value.kind === "GQ") && value.table !== null) (isTaken(value) ? taken : sure).add(value.table);
+    for (const table of sure) taken.delete(table);
+    return taken.size > 0 ? taken : undefined;
+  };
+
   /**
    * The literal tables a record may be on, and whether it may be another value too (`open`): a
    * record beside a value the analyzer cannot type, one read from a name that may stand for another
@@ -489,11 +505,19 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
     const global = globals.mayChange(node, ctx);
     const tables = tablesHere(node, ctx);
     if (ctx.valueOf(node).every((value) => (value.kind === "GR" || value.kind === "GQ") && value.table !== null)) return { tables, open: global, global };
+    const taken = takenHere(node, ctx);
     const followed = node.type === "Identifier" && steps < MAX_RECORD_STEPS ? bindingTables(node, ctx, steps) : undefined;
     // A record beside a value of no known type keeps its tables' rules; the write stays unresolved too.
-    if (!followed) return tables.size > 0 ? { tables, open: true, global } : undefined;
+    if (!followed) return tables.size > 0 ? { tables, ...(taken ? { taken } : {}), open: true, global } : undefined;
+    const all = tables.size > 0 ? new Set([...followed.tables, ...tables]) : followed.tables;
+    // Only a taken helper's where neither side gives it otherwise.
+    const onlyTaken =
+      taken || followed.taken
+        ? [...all].filter((table) => (!followed.tables.has(table) || followed.taken?.has(table) === true) && (!tables.has(table) || taken?.has(table) === true))
+        : [];
     return {
-      tables: tables.size > 0 ? new Set([...followed.tables, ...tables]) : followed.tables,
+      tables: all,
+      ...(onlyTaken.length > 0 ? { taken: new Set(onlyTaken) } : {}),
       open: followed.open || global,
       global: followed.global || global,
     };
@@ -519,6 +543,8 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
    * whose arguments are not the parameters in place (`.call`, `.apply`, `forEach`, a spread), one
    * nobody sees through the global object, `arguments` read in the function, and a way into it the
    * analyzer does not see, leave it open; undefined when no call gives a table, or past MAX_RECORD_TABLES.
+   * The tables only a taken helper's record gives count apart: they are kept while they fit, the
+   * unknown value beside such a record standing for the rest (values.ts `shed`, FIX-142).
    */
   const parameterTables = (fn: AnyNode, target: AnyNode, ctx: FinishContext, steps: number): RecordTables | undefined => {
     if (!isFunction(fn)) return undefined;
@@ -527,6 +553,7 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
     if (index < 0) return undefined;
     const every = entered.entries(fn, ctx);
     const tables = new Set<string>();
+    const taken = new Set<string>();
     let open = every === undefined || readsArguments.has(fn);
     let global = false;
     for (const { call, iterated } of every ?? entered.seenEntries(fn, ctx)) {
@@ -541,12 +568,20 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
         open = true;
         continue;
       }
-      for (const table of given.tables) tables.add(table);
+      for (const table of given.tables) {
+        if (given.taken?.has(table) !== true) tables.add(table);
+        else if (taken.size < MAX_RECORD_TABLES) taken.add(table);
+        else open = true;
+      }
       if (tables.size > MAX_RECORD_TABLES) return undefined;
       open ||= given.open;
       global ||= given.global;
     }
-    return open && tables.size === 0 ? undefined : { tables, open, global };
+    const extra = [...taken].filter((table) => !tables.has(table));
+    const kept = extra.slice(0, MAX_RECORD_TABLES - tables.size);
+    for (const table of kept) tables.add(table);
+    if (kept.length < extra.length) open = true;
+    return open && tables.size === 0 ? undefined : { tables, ...(kept.length > 0 ? { taken: new Set(kept) } : {}), open, global };
   };
 
   const spreads = new Map<CallExpression, number>();

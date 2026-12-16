@@ -713,6 +713,17 @@ test("a chain of variables is resolved in linear time, from either end (FIX-087)
   }
 });
 
+test("the wrapper's helper taken at the end of a chain of variables, bound in choices and called as often, is judged in linear time (FIX-142)", () => {
+  const script = (n) => {
+    const lines = ["var kgfixHelper0 = A4S.table.bind(A4S);"];
+    for (let i = 1; i <= n; i++) lines.push(`var kgfixHelper${i} = A4S.params.kgfix_pick ? kgfixHelper${i - 1} : kgfixHelper${i - 1};`);
+    for (let i = 0; i < n; i++) lines.push(`var kgfixLogs${i} = kgfixHelper${n}('syslog');`, `kgfixLogs${i}.query();`);
+    return lines.join("\n");
+  };
+  const findings = assertLinear(analyzeScript, script, [250, 2_000], LINEAR, "helpers and calls").findings.filter((f) => f.rule === "PERF-HUGE-TABLE");
+  assert.equal(findings.length, 2_000);
+});
+
 test("an object of sn_atf held through 8 levels of variables, each written several times, is judged in linear time (B-026)", () => {
   // The object is made under a name the value model does not type, and 20 calls run a function the
   // analyzer cannot resolve with it as `this`. Following every write of every level cost writes^8 per

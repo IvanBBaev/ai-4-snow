@@ -793,7 +793,8 @@ export function queryScriptRule(config: QueryScriptOptions = {}): WalkRule {
     const aggregate = ctx.values.implicitAggregate(node);
     if (aggregate) {
       addSite(aggregate.query, "query", undefined, "A4S.count()", tableOf(aggregate.record));
-      return;
+      // A count that may run something else than the helper is read as the call it is too (FIX-142).
+      if (!aggregate.doubted) return;
     }
     if (callee.type !== "MemberExpression") return;
     const name = memberName(callee, ctx);

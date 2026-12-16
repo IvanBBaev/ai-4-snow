@@ -304,7 +304,7 @@ interface QuerySite {
 
 /** The PERF-* rules, as one rule of the shared walk. */
 export function perfRule(options: PerfRuleOptions = {}): WalkRule {
-  const tracker = options.tracker ?? recordTracker();
+  const tracker = options.tracker ?? recordTracker({ doubted: true });
   const args = tableArgs({
     rank: (table) => (isHuge(table) ? "huge" : hotTable(table, options.parentOf) !== undefined ? "large" : undefined),
     startsHuge: (text) => {
@@ -318,8 +318,8 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
   const inLoop: Array<{ position: Position; what: string; depth: number; driver?: Binding; small: boolean }> = [];
   /** GlideQuery reads, judged in `finish` (a helper's call may come after the read). */
   const glideQueries: Array<{ node: CallNode; method: string }> = [];
-  /** `A4S.count(table, query)`: a GlideAggregate COUNT with an encoded query (B-253). */
-  const counts: Array<{ node: CallNode; site: QuerySite }> = [];
+  /** `A4S.count(table, query)`: a GlideAggregate COUNT with an encoded query (B-253), the argument that names its table, what `.bind` may have given instead, and the literal tables of its record. */
+  const counts: Array<{ table: AnyNode | undefined; unbound: readonly AnyNode[]; known: string[]; site: QuerySite }> = [];
 
   const report = (ctx: WalkContext | FinishContext, r: Reported): void => {
     const { line, column } = r.position;
@@ -366,13 +366,13 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
 
   const isNextLoop = (frame: LoopFrame): boolean => frame.driverRole === "iterator" && (frame.driverMethod === "next" || frame.driverMethod === "_next");
 
-  /** `gr.query()`, `gr.get(id)`, `el.getRefRecord()`, a GlideQuery read, `A4S.count(…)`: one database round trip. */
-  const databaseRead = (node: CallNode, ctx: WalkContext): string | undefined => {
-    const callee = calledMember(node);
+  /** `gr.query()`, `gr.get(id)`, `el.getRefRecord()`, a GlideQuery read, `A4S.count(…)` (the helper in any form, FIX-142): one database round trip. */
+  const databaseRead = (node: CallNode | NewExpression, ctx: WalkContext): string | undefined => {
+    if (ctx.values.implicitAggregate(node)) return "A4S.count()";
+    const callee = node.type === "NewExpression" ? undefined : calledMember(node);
     if (!callee) return undefined;
     const method = staticPropertyName(callee) ?? (callee.computed ? ctx.values.stringOf(callee.property) : undefined);
     if (method === undefined) return undefined;
-    if (ctx.values.implicitAggregate(node)) return "A4S.count()";
     const object = unwrap(callee.object);
     const values = ctx.valueOf(object);
     const name = sourceName(object) || "the record";
@@ -382,7 +382,49 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     return undefined;
   };
 
+  /** Where a finding about a call points: the method's name, else the callee (a helper taken as a value, FIX-142). */
+  const callPosition = (node: CallNode | NewExpression): Position => {
+    const member = node.type === "NewExpression" ? undefined : calledMember(node);
+    return positionOf(member ? member.property : node.type === "TaggedTemplateExpression" ? node.tag : node.callee);
+  };
+
+  /** `A4S.count(table, query)`, in every form of the helper (FIX-142). */
+  const noteCount = (node: CallNode | NewExpression, ctx: WalkContext): void => {
+    const count = ctx.values.implicitAggregate(node);
+    if (!count) return;
+    const tables = new Set(count.record.map((v) => (v.kind === "GR" ? v.table : null)));
+    counts.push({
+      table: count.table,
+      unbound: count.unbound ?? [],
+      known: [...tables].filter((table): table is string => table !== null),
+      site: {
+        what: "A4S.count()",
+        table: tables.size === 1 ? [...tables][0]! : null,
+        // What `.bind` gave cannot be read: any argument may be the query, so none bounds the count.
+        filter: encodedQueryFilter(count.unbound ? undefined : count.query, ctx),
+        position: callPosition(node),
+        aggregate: true,
+        encoded: true,
+      },
+    });
+  };
+
+  /** A database read in a loop, for PERF-GR-IN-LOOP and PERF-NESTED-QUERY. */
+  const noteRead = (node: CallNode | NewExpression, ctx: WalkContext): void => {
+    const read = databaseRead(node, ctx);
+    if (read === undefined) return;
+    const depth = loopDepth(ctx);
+    if (depth === 0) return;
+    const loops = ctx.loops;
+    const frame = [...loops].reverse().find(isNextLoop);
+    const counted = loops[loops.length - 1];
+    const small = depth === 1 && counted?.bounds !== undefined && counted.bounds.iterations <= SMALL_LOOP;
+    inLoop.push({ position: callPosition(node), what: read, depth, ...(frame?.driver ? { driver: frame.driver } : {}), small });
+  };
+
   const visitCall = (node: CallNode, ctx: WalkContext): void => {
+    noteCount(node, ctx);
+    noteRead(node, ctx);
     const callee = calledMember(node);
     if (!callee) return;
     const method = staticPropertyName(callee);
@@ -397,36 +439,8 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
       });
     }
 
-    const read = databaseRead(node, ctx);
-    if (read !== undefined) {
-      const depth = loopDepth(ctx);
-      if (depth > 0) {
-        const loops = ctx.loops;
-        const frame = [...loops].reverse().find(isNextLoop);
-        const counted = loops[loops.length - 1];
-        const small = depth === 1 && counted?.bounds !== undefined && counted.bounds.iterations <= SMALL_LOOP;
-        inLoop.push({ position: positionOf(callee.property), what: read, depth, ...(frame?.driver ? { driver: frame.driver } : {}), small });
-      }
-    }
-
     if (method !== undefined && GLIDE_QUERY_READS.has(method) && ctx.valueOf(callee.object).some((v) => v.kind === "GQ")) {
       glideQueries.push({ node, method });
-    }
-
-    const count = ctx.values.implicitAggregate(node);
-    if (count) {
-      const tables = new Set(count.record.map((v) => (v.kind === "GR" ? v.table : null)));
-      counts.push({
-        node,
-        site: {
-          what: "A4S.count()",
-          table: tables.size === 1 ? [...tables][0]! : null,
-          filter: encodedQueryFilter(count.query, ctx),
-          position: positionOf(callee.property),
-          aggregate: true,
-          encoded: true,
-        },
-      });
     }
   };
 
@@ -512,8 +526,9 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
         });
         continue;
       }
+      // A record that may be anything else vouches for no limit (FIX-142).
       const outer = q.driver ? byBinding.get(q.driver) : undefined;
-      const limit = outer ? filterOf(outer, tracker, ctx).limit : undefined;
+      const limit = outer && !outer.doubted ? filterOf(outer, tracker, ctx).limit : undefined;
       const small = q.small || (limit !== undefined && limit <= SMALL_LOOP);
       report(ctx, {
         rule: "PERF-GR-IN-LOOP",
@@ -582,8 +597,9 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
       }
       if (!heavy) for (const site of possible) hotRule(site, ctx);
     }
-    for (const { node, site } of counts) {
-      const tables = site.table === null ? args.tables(argumentsOf(node)[0], ctx) : [site.table];
+    for (const { table: argument, unbound, known, site } of counts) {
+      // The tables its record names, and those its table's argument, or what `.bind` may have given, can take (FIX-142).
+      const tables = site.table === null ? [...new Set([...known, ...[argument, ...unbound].flatMap((arg) => args.tables(arg, ctx))])] : [site.table];
       const heavy = tables.filter((table) => hugeRule({ ...site, table }, ctx)).length > 0;
       if (!heavy) for (const table of tables) hotRule({ ...site, table }, ctx);
     }
@@ -664,6 +680,11 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     enter: {
       CallExpression: visitCall,
       TaggedTemplateExpression: visitCall,
+      // `new A4S.count('syslog')` runs the count as well (FIX-142).
+      NewExpression(node, ctx) {
+        noteCount(node, ctx);
+        noteRead(node, ctx);
+      },
       MemberExpression: visitMember,
       ForStatement: visitLoop,
       WhileStatement: visitLoop,
@@ -698,7 +719,10 @@ function oneWriteTables(definition: Definition, args: TableArgs, ctx: FinishCont
   const records = ctx.valueOf(value).filter((v) => v.kind === "GR");
   for (const v of records) if (v.table !== null) tables.add(v.table);
   if (records.some((v) => v.table === null) && (value.type === "NewExpression" || value.type === "CallExpression")) {
-    for (const table of args.tables(value.arguments[0], ctx)) tables.add(table);
+    // The helper's table is its own argument, wherever the call puts it (`A4S.table.call(A4S, t)`), or one
+    // `.bind` may have given where the analyzer cannot read what it bound (FIX-142).
+    const run = ctx.values.helperRun(value);
+    for (const arg of run ? [run.args[0], ...(run.unbound ?? [])] : [value.arguments[0]]) for (const table of args.tables(arg, ctx)) tables.add(table);
   }
   return [...tables];
 }

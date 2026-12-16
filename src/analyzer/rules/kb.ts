@@ -25,8 +25,11 @@
 // first line in write mode only (--write, or a write or tier-X operation the analyzer found;
 // verdict.ts), so a read with one warns and runs (FIX-034).
 // `A4S.count(table, query)` is checked as `new GlideAggregate(table)` with
-// `addEncodedQuery(query)`. A field name with capitals is looked up in lower case: `Active` is
-// reported against `active` (FIX-010).
+// `addEncodedQuery(query)`, and both helpers so in every form the value model reads (taken,
+// destructured, in a sequence, bound, after `new`: helper-runs.ts, FIX-142). The helper's record
+// that may also be a value the analyzer cannot tell, "a record or anything", is checked as a record of
+// its literal tables, and no check of it vouches for a table or a field (FIX-142). A field name with
+// capitals is looked up in lower case: `Active` is reported against `active` (FIX-010).
 //
 // A negated condition (`!=`, `NOT IN`, `NOT LIKE`, `DOES NOT CONTAIN`, and their encoded forms)
 // whose value the knowledge proves the field cannot hold (a value that is no sys_id, or cannot be
@@ -70,12 +73,12 @@ import { effectsAt } from "../api.js";
 import { calledMember, isFunction, staticPropertyName, valueFlow, type CallNode } from "../ast.js";
 import { parseEncodedQuery, type FieldRole } from "../encoded-query.js";
 import { isHelper } from "../helper-alias.js";
-import { memberNameOf } from "../invocations.js";
+import { TABLE_HELPER } from "../helper-runs.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import type { Binding } from "../scope.js";
 import { suggest } from "../suggest.js";
 import type { Confidence } from "../types.js";
-import { aliasedGlobalName, globalName, isUntyped, MAX_UNION, type ValueSet } from "../values.js";
+import { aliasedGlobalName, globalName, isUntyped, MAX_UNION, mayBeOther, type ValueSet } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import { conditions, SESSION_USER_ID, type ConditionUse, type RecordKeys } from "./conditions.js";
 import { composeRules, stringFragments, UNKNOWN_OPERAND } from "./records.js";
@@ -550,23 +553,29 @@ function sourceName(node: AnyNode): string {
 /**
  * A receiver one of whose values is a `kind`: its distinct literal tables, and `open` when some value's table is not a
  * literal or the receiver may also hold a value the analyzer cannot tell (`var gr = null`), so only labels are read
- * (FIX-034). Undefined when no value is a `kind`, or one is another known kind.
+ * (FIX-034). The wrapper's helper's record that may be such a value (`mayBeOther`, in a form that may run something
+ * else) is "a record or anything": checked as a record of its tables, `doubted`, so that no check of it vouches for a
+ * table or a field (FIX-142). Undefined when no value is a `kind`, or one is another known kind.
  */
-function receiverOf(values: ValueSet, kind: "GR" | "GQ"): { tables: string[]; open: boolean } | undefined {
+function receiverOf(values: ValueSet, kind: "GR" | "GQ"): { tables: string[]; open: boolean; doubted: boolean } | undefined {
   const tables: string[] = [];
   let open = false;
+  let unknown = false;
+  let helper = false;
   let typed = false;
   for (const value of values) {
     if (value.kind === "Unknown") {
-      open = true;
+      unknown = true;
       continue;
     }
     if (value.kind !== kind) return undefined;
     typed = true;
+    if (kind === "GR" && mayBeOther(value)) helper = true;
     if (value.table === null) open = true;
     else if (!tables.includes(value.table)) tables.push(value.table);
   }
-  return typed ? { tables, open } : undefined;
+  if (unknown && !helper) open = true;
+  return typed ? { tables, open, doubted: unknown } : undefined;
 }
 
 /** The distinct tables of a receiver whose every value is a `kind` with a literal table. */
@@ -724,7 +733,29 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     }
   };
 
+  /**
+   * The wrapper's helpers in every form the value model reads (FIX-142): the table of `A4S.table(…)`,
+   * and `A4S.count(table, query)`, the wrapper's new GlideAggregate(table) with
+   * addEncodedQuery(query) (B-253); also each table `.bind` may have given where the analyzer cannot
+   * read what it bound. True when the node may run one.
+   */
+  const helperCall = (node: CallNode | NewExpression, ctx: WalkContext): boolean => {
+    const run = ctx.values.helperRun(node);
+    const bound = run?.unbound ?? [];
+    if (run && (run.helpers & TABLE_HELPER) !== 0) for (const table of [run.template ?? run.args[0], ...bound]) tableUse(ctx, table, "A4S.table");
+    const count = ctx.values.implicitAggregate(node);
+    if (count) {
+      for (const table of [count.table ?? run?.template, ...bound]) tableUse(ctx, table, "A4S.count");
+      const tables = tablesOf(count.record, "GR");
+      const query = count.query && ctx.values.stringOf(count.query);
+      if (count.query) queryLabels(ctx, count.query, "A4S.count()", receiverOf(count.record, "GR")?.tables ?? []);
+      if (tables && count.query && query !== undefined) queryUses.push({ node: count.query, how: "A4S.count()", query, tables, own: true });
+    }
+    return run !== undefined || count !== undefined;
+  };
+
   const visitCall = (node: CallExpression, ctx: WalkContext): void => {
+    if (helperCall(node, ctx)) return;
     const callee = unwrap(node.callee);
     if (callee.type !== "MemberExpression") return;
     const method = staticPropertyName(callee) ?? (callee.computed ? ctx.values.stringOf(callee.property) : undefined);
@@ -735,20 +766,6 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     if (global === "gs" && method === "tableExists") {
       const table = first && ctx.values.stringOf(first);
       if (table) guardedTables.add(table);
-      return;
-    }
-    if (method === "table" && isHelper(object, ctx.scopes)) {
-      tableUse(ctx, first, "A4S.table");
-      return;
-    }
-    // A4S.count(table, query): the wrapper's new GlideAggregate(table) with addEncodedQuery(query) (B-253).
-    const count = ctx.values.implicitAggregate(node);
-    if (count) {
-      tableUse(ctx, first, "A4S.count");
-      const tables = tablesOf(count.record, "GR");
-      const query = count.query && ctx.values.stringOf(count.query);
-      if (count.query) queryLabels(ctx, count.query, "A4S.count()", receiverOf(count.record, "GR")?.tables ?? []);
-      if (tables && count.query && query !== undefined) queryUses.push({ node: count.query, how: "A4S.count()", query, tables, own: true });
       return;
     }
     // GlideQuery.parse(table, query): the labels of its query (FIX-034).
@@ -765,7 +782,8 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     const receiver = ctx.valueOf(object);
     const onRecord = receiverOf(receiver, "GR");
     if (onRecord) {
-      if (!onRecord.open || (method !== "isValid" && method !== "isValidField")) recordCall(node, method, object, onRecord.tables, ctx, onRecord.open);
+      const vouches = !onRecord.open && !onRecord.doubted;
+      if (vouches || (method !== "isValid" && method !== "isValidField")) recordCall(node, method, object, onRecord.tables, ctx, onRecord.open);
       return;
     }
     const onQuery = receiverOf(receiver, "GQ");
@@ -773,6 +791,8 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
   };
 
   const visitNew = (node: NewExpression, ctx: WalkContext): void => {
+    // `new A4S.table('syslog')` is the helper's record (FIX-142).
+    if (helperCall(node, ctx)) return;
     const values = ctx.valueOf(node);
     const value = values[0];
     if (!value || (value.kind !== "GR" && value.kind !== "GQ")) return;
@@ -814,17 +834,14 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       return;
     }
     const values = ctx.valueOf(node);
-    // A record that may also be a value the analyzer cannot tell is read for labels only (FIX-034);
-    // one that may be another known value is not read.
+    // A record that may also be a value the analyzer cannot tell is read for labels only (FIX-034),
+    // the helper's as a record of its tables (FIX-142); one that may be another known value is not read.
     if (ctx.valueOf(node.object).some((v) => v.kind !== "GR" && v.kind !== "Element" && v.kind !== "Unknown")) return;
     const tables: string[] = [];
     let path: string | undefined;
-    let open = false;
+    let open = values.some((v) => v.kind === "Unknown") && !values.some((v) => v.kind === "Element" && mayBeOther(v));
     for (const value of values) {
-      if (value.kind === "Unknown") {
-        open = true;
-        continue;
-      }
+      if (value.kind === "Unknown") continue;
       if (value.kind !== "Element" || (path !== undefined && path !== value.field)) return;
       path = value.field;
       if (value.table === null) open = true;
@@ -1149,12 +1166,9 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     enter: {
       CallExpression: visitCall,
       NewExpression: visitNew,
-      // `` A4S.table`incident` `` is A4S.table('incident') (FIX-108).
+      // `` A4S.table`incident` `` is A4S.table('incident') (FIX-108), in every form of the helper (FIX-142).
       TaggedTemplateExpression(node, ctx) {
-        const tag = calledMember(node);
-        if (!tag || node.quasi.expressions.length > 0) return;
-        if (isHelper(tag.object, ctx.scopes) && memberNameOf(tag, ctx.values) === "table") tableUse(ctx, node.quasi, "A4S.table");
-        else if (ctx.values.implicitAggregate(node)) tableUse(ctx, node.quasi, "A4S.count");
+        if (node.quasi.expressions.length === 0) helperCall(node, ctx);
       },
       MemberExpression: visitMember,
     },

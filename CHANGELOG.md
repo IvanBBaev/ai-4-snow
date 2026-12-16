@@ -1035,6 +1035,21 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   tag's record passed before), a negated `where` gets its `KB-…` finding, and a write method of
   another record run on it counts for that record's table too. A member of `A4S` written under a name
   the analyzer cannot tell counts as a replaced helper now too.
+- The wrapper's `table` and `count` taken as a value (`var t = A4S.table; t('syslog')`), destructured
+  (`var { table } = A4S`), read through a sequence (`(0, A4S.table)(…)`, `(0, A4S).table(…)`, an alias
+  made through one), run after `new`, by `.call`, `.apply`, `.bind`, `Reflect.apply` or
+  `Reflect.construct`, or under a member name read at run time, in calls and as tags, make the record
+  or the count the direct form makes, beside a value of no known type (FIX-142). So a full scan of a
+  huge table through them gets `PERF-HUGE-TABLE`, on a protected profile too, a table or a field the
+  knowledge lacks its `KB-…` finding, a read before the query `CORR-NEXT-BEFORE-QUERY` and an update
+  of the record they make `CORR-UPDATE-UNLOADED`; before, none did. A write through them still needs
+  `--allow WRITE-UNRESOLVED-TABLE`. The record of an alias or a tag that may be anything else, where
+  the script may have replaced the helper, is no longer dropped from the PERF and correctness rules,
+  and its fields are checked against the knowledge; no check of such a record (`isValid()`) vouches
+  for a table or a field. A count of `sys_properties` that may run something else than the helper
+  (in such a form, where the script may have replaced it, or through an undeclared name that holds
+  `A4S` and may hold another value, FIX-140) is no read in place either: a write of a table the
+  analyzer cannot resolve beside it is refused as one of a property (`WRITE-POLICY-PROPERTY`).
 - A method that reads a secret field or property is judged as its call when it is the tag of a
   template or runs through `.call`, `.apply`, `.bind` or `Reflect.apply`, in parentheses and an
   optional chain, under a joined name, and through variables the method is kept in: it gets

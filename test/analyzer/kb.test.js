@@ -166,6 +166,76 @@ test("a tag's record is its call's for the KB rules: its query, its filter and i
   assert.ok(found("return A4S.count`Incident`;").includes("KB-UNKNOWN-TABLE:block"));
 });
 
+// FIX-142: the helper taken as a value, destructured, through a sequence or after `new`, `count` too,
+// and an alias the script may have replaced, are checked as the direct form is: the table, and the
+// fields of the record beside the value of no known type such a form may give instead.
+const TAKEN_HELPERS = [
+  ["taken", "var t = A4S.table;\n", (x) => `t(${x})`],
+  ["destructured", "var { table } = A4S;\n", (x) => `table(${x})`],
+  ["read through a sequence", "", (x) => `(0, A4S.table)(${x})`],
+  ["on an alias made through a sequence", "var api = (0, A4S);\n", (x) => `api.table(${x})`],
+  ["after new", "", (x) => `new A4S.table(${x})`],
+  ["bound", "var t = A4S.table.bind(A4S);\n", (x) => `t(${x})`],
+  ["taken, as a tag", "var t = A4S.table;\n", (x) => `t\`${x.slice(1, -1)}\``],
+  ["on an alias the script may have replaced", "var api = A4S;\nvar self = this;\n", (x) => `api.table(${x})`],
+  ["on an alias the script may have replaced, as a tag", "var api = A4S;\nvar self = this;\n", (x) => `api.table\`${x.slice(1, -1)}\``],
+];
+const writeRun = { flags: { write: true, reason: "r" }, target: { es: "es2021", scope: "global" } };
+const kbOf = (script, options = writeRun) => kbFindings(judge(script, options).findings).map((f) => `${f.rule}:${f.action}@${f.line}`);
+/** The direct form, as many lines down as `before` puts the taken one. */
+const direct = (before, body) => `${"// the direct form\n".repeat(before.split("\n").length - 1)}${body}`;
+
+test("the table and the fields of a taken or doubted helper's record are checked as the direct form's (FIX-142)", () => {
+  const table = (x) => `var gr = ${x};\ngr.setLimit(1);\ngr.query();\nreturn gr.next();`;
+  const fields = (x) => `var gr = ${x};\ngr.addQuery('u_nope', 'x');\ngr.setLimit(1);\ngr.query();\nreturn gr.next() ? gr.u_also_nope + '' : '';`;
+  for (const [name, before, make] of TAKEN_HELPERS) {
+    for (const [what, body, on, expected] of [
+      ["an unknown table", table, "'x_acme_nope'", ["KB-UNKNOWN-TABLE:block"]],
+      ["unknown fields", fields, "'incident'", ["KB-UNKNOWN-FIELD:block", "KB-UNKNOWN-FIELD:block"]],
+    ]) {
+      const taken = kbOf(`${before}${body(make(on))}`);
+      assert.deepEqual(taken, kbOf(direct(before, body(`A4S.table(${on})`))), `${name}, ${what}`);
+      assert.deepEqual(
+        taken.map((f) => f.split("@")[0]),
+        expected,
+        `${name}, ${what}`,
+      );
+    }
+  }
+});
+
+test("a check on a taken or doubted helper's record vouches for no table (FIX-142)", () => {
+  // isValid() keeps a table the knowledge lacks from KB-UNKNOWN-TABLE on a read of the direct form only (FIX-123).
+  const guarded = (x) => `var gr = ${x};\nif (!gr.isValid()) return 'no table';\ngr.setLimit(1);\ngr.query();\nreturn gr.next();`;
+  const read = { target: { es: "es2021", scope: "global" } };
+  assert.deepEqual(kbOf(guarded("A4S.table('x_acme_nope')"), read), []);
+  for (const [name, before, make] of TAKEN_HELPERS.slice(0, 6)) {
+    assert.deepEqual(kbOf(`${before}${guarded(make("'x_acme_nope'"))}`, read), [`KB-UNKNOWN-TABLE:warn@${before.split("\n").length}`], name);
+  }
+});
+
+test("a count through a taken or destructured helper is checked as A4S.count's (FIX-142)", () => {
+  for (const [name, before, count] of [
+    ["taken", "var c = A4S.count;\n", "c"],
+    ["destructured", "var { count: c } = A4S;\n", "c"],
+    ["read through a sequence", "", "(0, A4S.count)"],
+    ["after new", "", "new A4S.count"],
+  ]) {
+    for (const args of ["'x_acme_nope'", "'incident', 'active=true^Assignment group=network'"]) {
+      const taken = kbOf(`${before}return ${count}(${args});`);
+      assert.deepEqual(taken, kbOf(direct(before, `return A4S.count(${args});`)), `${name}: ${args}`);
+      assert.ok(taken.length > 0, `${name}: ${args}`);
+    }
+  }
+});
+
+test("a table .bind may have given either helper in a choice is checked as its call's (FIX-142)", () => {
+  const table =
+    "var t = A4S.params.p ? A4S.table.bind(null, 'x_acme_nope') : A4S.table;\nvar gr = t('incident');\ngr.setLimit(1);\ngr.query();\nreturn gr.next();";
+  assert.deepEqual(kbOf(table), ["KB-UNKNOWN-TABLE:block@1"]);
+  assert.deepEqual(kbOf("var c = A4S.params.p ? A4S.count.bind(null, 'x_acme_nope') : A4S.count;\nreturn c('incident');"), ["KB-UNKNOWN-TABLE:block@1"]);
+});
+
 test("what a function given to a stream's map by a tag returns is not followed, as its call's (FIX-108)", () => {
   // The rows deleted are the first query's, whose negated condition the analyzer cannot read.
   const mapped = (map) =>

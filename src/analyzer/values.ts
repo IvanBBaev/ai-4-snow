@@ -6,9 +6,10 @@
 // `Plain`, so a write-method name on it is ignored.
 
 import type { AnyNode, NewExpression, TemplateLiteral } from "../../vendor/acorn/acorn.mjs";
-import { calledMember, childrenOf, staticPropertyName, type CallNode } from "./ast.js";
+import { calledMember, childrenOf, staticPropertyName, unwrap, type CallNode } from "./ast.js";
 import glideApiData from "./data/glide-api.json" with { type: "json" };
-import { isHelper, mayReplaceTable } from "./helper-alias.js";
+import { isHelper, mayHoldOther, mayReplaceTable } from "./helper-alias.js";
+import { COUNT_HELPER, helperRun, TABLE_HELPER, type HelperRun } from "./helper-runs.js";
 import { createResolver } from "./resolve.js";
 import type { Binding, ScopeAnalysis } from "./scope.js";
 import { isOwnStep, replacesMembers } from "./tag-results.js";
@@ -18,15 +19,17 @@ export type GlideRecordClass = "GlideRecord" | "GlideRecordSecure" | "GlideAggre
 /**
  * `tagged` marks what a template's tag returned, or `table` called on a variable that holds `A4S`
  * (FIX-089), and what is read from it: the analyzer gives it the type its call has, but does not rely
- * on it ({@link mayBeOther}, FIX-108).
+ * on it ({@link mayBeOther}, FIX-108). `taken` marks, beside it, the record of the helper in a form
+ * that holds the unknown value beside it, and what is read from it (FIX-142): that value stands for
+ * it, so a union too large to hold both drops it first ({@link union}).
  */
 export type AbstractValue =
   /** A GlideRecord-like object; `table` is null when it is not a known string. */
-  | { kind: "GR"; class: GlideRecordClass; table: string | null; tagged?: true }
+  | { kind: "GR"; class: GlideRecordClass; table: string | null; tagged?: true; taken?: true }
   /** A GlideQuery and the methods called on it so far (one run by a tag is marked, {@link tagStep}); the terminal call decides the effect. `tagged`: a tag made the query or ran a step. */
   | { kind: "GQ"; table: string | null; chain: readonly string[]; tagged?: true }
   /** A field of a GR; a dot-walk through a reference extends `path`. `field` is `path` joined by dots. */
-  | { kind: "Element"; table: string | null; field: string; path: readonly string[]; tagged?: true }
+  | { kind: "Element"; table: string | null; field: string; path: readonly string[]; tagged?: true; taken?: true }
   | { kind: "User"; tagged?: true }
   | { kind: "Session"; tagged?: true }
   /**
@@ -54,6 +57,8 @@ const ARGUMENT_METHODS = new Set(["table", "parse", "getElement"]);
 const GLIDE_RECORD_CLASSES = new Set<string>(["GlideRecord", "GlideRecordSecure", "GlideAggregate"]);
 
 const TAG_MARK = "``";
+/** The mark of a taken helper's record in {@link describeValue}: it is no value of the same type a tag or an alias gives. */
+const TAKEN_MARK = "``taken:";
 
 /**
  * True for a value whose type holds only if the platform's own function made it, which the script may
@@ -61,6 +66,9 @@ const TAG_MARK = "``";
  * does not have, are judged as if the value might be anything (fail closed, FIX-108).
  */
 export const mayBeOther = (value: AbstractValue): boolean => "tagged" in value && value.tagged === true;
+
+/** True for the record of a helper in a form that holds the unknown value beside it, and what is read from it (FIX-142). */
+export const isTaken = (value: AbstractValue): boolean => "taken" in value && value.taken === true;
 
 /** A value the analyzer cannot type, or whose type it does not rely on. */
 export const isUntyped = (value: AbstractValue): boolean => value.kind === "Unknown" || mayBeOther(value);
@@ -75,7 +83,7 @@ const CONSTRUCTOR_TABLES: ReadonlyMap<string, number> = new Map(
 /** A short, stable rendering, e.g. `GR{GlideRecord,incident}` or `Str{"active=true"}`. */
 export function describeValue(value: AbstractValue): string {
   const table = (t: string | null): string => t ?? "?";
-  const mark = mayBeOther(value) ? TAG_MARK : "";
+  const mark = isTaken(value) ? TAKEN_MARK : mayBeOther(value) ? TAG_MARK : "";
   switch (value.kind) {
     case "GR":
       return `GR{${mark}${value.class},${table(value.table)}}`;
@@ -97,10 +105,11 @@ export function describeValue(value: AbstractValue): string {
   }
 }
 
-type Mark = { tagged?: true };
+type Mark = { tagged?: true; taken?: true };
 const TAGGED: Mark = { tagged: true };
-/** The mark of a value, for what is read from it. */
-const markOf = (value: AbstractValue): Mark => (mayBeOther(value) ? TAGGED : {});
+const TAKEN: Mark = { tagged: true, taken: true };
+/** The mark of a value, for what is read from it; a tag's too keeps the mark of a helper's record (FIX-142). */
+const markOf = (value: AbstractValue): Mark => (isTaken(value) ? TAKEN : mayBeOther(value) ? TAGGED : {});
 
 /** The step of a chain that a tag runs: what it filters is not read, so it is not the step its call is (FIX-108). */
 const tagStep = (method: string): string => `${method}${TAG_MARK}`;
@@ -119,12 +128,34 @@ function extendsValue(value: AbstractValue, of: AbstractValue): boolean {
     );
   }
   if (value.kind === "Element" && of.kind === "Element") {
-    return value.table === of.table && value.tagged === of.tagged && value.path.length > of.path.length && of.path.every((name, i) => name === value.path[i]);
+    return (
+      value.table === of.table &&
+      value.tagged === of.tagged &&
+      value.taken === of.taken &&
+      value.path.length > of.path.length &&
+      of.path.every((name, i) => name === value.path[i])
+    );
   }
   return false;
 }
 
-/** Union of value sets, deduplicated, in first-seen order; collapses to `Unknown` past {@link MAX_UNION}. */
+/**
+ * `values`, more than `room`, cut to it in their order: the last records of a taken helper go
+ * (FIX-142), and the unknown value that stands for them stays. Undefined when the others do not fit.
+ */
+function shed(values: readonly AbstractValue[], room: number): AbstractValue[] | undefined {
+  const unknown = values.some((value) => value.kind === "Unknown");
+  const others = values.filter((value) => !isTaken(value)).length + (unknown ? 0 : 1);
+  if (others > room) return undefined;
+  let kept = room - others;
+  const out = values.filter((value) => !isTaken(value) || kept-- > 0);
+  return unknown ? out : [...out, UNKNOWN];
+}
+
+/**
+ * Union of value sets, deduplicated, in first-seen order; collapses to `Unknown` past {@link MAX_UNION},
+ * where it cannot first drop the records of a taken helper ({@link shed}).
+ */
 export function union(...sets: ValueSet[]): ValueSet {
   const seen = new Map<string, AbstractValue>();
   for (const set of sets)
@@ -132,7 +163,8 @@ export function union(...sets: ValueSet[]): ValueSet {
       const key = describeValue(value);
       if (!seen.has(key)) seen.set(key, value);
     }
-  if (seen.size === 0 || seen.size > MAX_UNION) return [UNKNOWN];
+  if (seen.size === 0) return [UNKNOWN];
+  if (seen.size > MAX_UNION) return shed([...seen.values()], MAX_UNION) ?? [UNKNOWN];
   return [...seen.values()];
 }
 
@@ -190,6 +222,15 @@ export interface ImplicitAggregate {
   record: ValueSet;
   /** The encoded-query argument; absent when the call passes none. */
   query: AnyNode | undefined;
+  /** The argument that names the table; absent for a template, whose text names it. */
+  table?: AnyNode;
+  /** The call may run another function than the helper (FIX-142): nothing it gives or reads is relied on. */
+  doubted?: true;
+  /**
+   * Where `.bind` may have given the helper's arguments and the analyzer cannot read them (helper-runs.ts):
+   * each first one it may have given, which may name the table; then the query is not known either.
+   */
+  unbound?: readonly AnyNode[];
 }
 
 export interface Values {
@@ -209,8 +250,14 @@ export interface Values {
    * possible value, or one that is not known, makes it false.
    */
   isNone(expr: AnyNode): boolean;
-  /** The GlideAggregate query of an `A4S.count(…)` call, also one by a tag; undefined for any other node. */
+  /** The GlideAggregate query of an `A4S.count(…)` call, also one by a tag or in any form of {@link helperRun}; undefined for any other node. */
   implicitAggregate(node: AnyNode): ImplicitAggregate | undefined;
+  /**
+   * The wrapper's helper that a call, a template's tag or a `new` may run, in any form (FIX-142):
+   * called on `A4S`, taken, destructured, in a sequence, bound, run by `.call`, `.apply` or
+   * `Reflect`, or after `new` (helper-runs.ts). Undefined where none may run.
+   */
+  helperRun(node: AnyNode): HelperRun | undefined;
 }
 
 type Primitive = string | number | boolean | null;
@@ -256,8 +303,13 @@ export function createValues(scopes: ScopeAnalysis): Values {
       return next.some(longer) ? next.filter((value) => !longer(value) || held.some((h) => describeValue(h) === describeValue(value))) : next;
     },
     unknown: [UNKNOWN],
-    // It still fits a union: one more value would make every alias of the variable unknown.
-    withUnknown: (set) => [...set.filter((value) => value.kind !== "Unknown").slice(0, MAX_UNION - 1), UNKNOWN],
+    // It still fits a union: one more value would make every alias of the variable unknown. A taken
+    // helper's record goes first, as in a union (FIX-142).
+    withUnknown: (set) => {
+      const known = set.filter((value) => value.kind !== "Unknown");
+      if (known.length < MAX_UNION) return [...known, UNKNOWN];
+      return shed([...known, UNKNOWN], MAX_UNION) ?? [...known.slice(0, MAX_UNION - 1), UNKNOWN];
+    },
     work: () => work,
   });
 
@@ -292,6 +344,9 @@ export function createValues(scopes: ScopeAnalysis): Values {
   };
 
   const evaluateNew = (node: NewExpression): ValueSet => {
+    // `new A4S.table('syslog')` gives the record the helper returns (FIX-142).
+    const helper = helperValue(node);
+    if (helper.length > 0) return union(helper);
     const name = globalName(node.callee, scopes) ?? aliasedGlobalName(node.callee, scopes);
     if (name === undefined) return [UNKNOWN];
     const bare = name.startsWith("global.") ? name.slice("global.".length) : name;
@@ -321,7 +376,8 @@ export function createValues(scopes: ScopeAnalysis): Values {
     const call = node.type === "CallExpression";
     const mark = call ? {} : TAGGED;
     const callee = call ? node.callee : calledMember(node);
-    if (callee?.type !== "MemberExpression") return [UNKNOWN];
+    // The helper taken, destructured, in a sequence or bound (FIX-142).
+    if (callee?.type !== "MemberExpression") return orUnknown(helperValue(node));
     // The parts are read first, whatever the method's value is (resolve.ts); the argument only for
     // a method that may use it, so that a long chain of calls does not read each one again.
     const method = memberName(callee);
@@ -329,7 +385,7 @@ export function createValues(scopes: ScopeAnalysis): Values {
     const written = staticPropertyName(callee);
     const first = call && (written === undefined || ARGUMENT_METHODS.has(written)) ? node.arguments[0] : undefined;
     const argument = !call ? templateText(node.quasi) : first && first.type !== "SpreadElement" ? valueOf(first) : undefined;
-    if (method === undefined) return [UNKNOWN];
+    if (method === undefined) return orUnknown(helperValue(node));
     const receiver = globalName(callee.object, scopes);
     // The wrapper's helper A4S.table(name) returns a GlideRecord on that table (B-614). Through a
     // variable that holds A4S it does too, marked as a value that may be another one, and beside the
@@ -350,9 +406,10 @@ export function createValues(scopes: ScopeAnalysis): Values {
       return [UNKNOWN];
     }
     return union(
+      helperValue(node),
       ...object.map((value): ValueSet => {
         if (value.kind === "GQ") return queryStep(value, method, !call);
-        const marked = call ? markOf(value) : TAGGED;
+        const marked = call || isTaken(value) ? markOf(value) : TAGGED;
         if (value.kind === "GR" && method === "getElement") {
           const fields = argument && stringsIn(argument);
           if (!fields) return [UNKNOWN];
@@ -374,6 +431,27 @@ export function createValues(scopes: ScopeAnalysis): Values {
     const own = isOwnStep(method) && (query.tagged || query.chain.every(isOwnStep));
     return own ? [{ ...next, tagged: true }] : [{ ...next, tagged: true }, UNKNOWN];
   };
+
+  /** The tables a helper's run names: its first argument's strings, or its template's text; and any other one where `.bind` may have given it. */
+  const runTables = (run: HelperRun): Array<string | null> => {
+    const tables = tablesIn(run.template ? templateText(run.template) : run.args[0] ? valueOf(run.args[0]) : undefined);
+    return run.unbound ? [...tables, ...run.unbound.flatMap((first) => tablesIn(valueOf(first))), null] : tables;
+  };
+
+  /**
+   * The record of the helper that `node` may run in a form other than `A4S.table(…)` on `A4S` or on a
+   * variable that holds only it (FIX-142), beside the unknown value: such a form may give anything
+   * else too, so a rule that refuses what it cannot type still refuses it (fail closed). Marked
+   * `taken`: where a union cannot hold both, the unknown value stands for it, and no other value goes.
+   * Empty where no `table` may run.
+   */
+  const helperValue = (node: AnyNode): ValueSet => {
+    const run = helperRun(node, scopes, stringOf);
+    if (!run || (run.helpers & TABLE_HELPER) === 0) return [];
+    return [...runTables(run).map((table): AbstractValue => ({ kind: "GR", class: "GlideRecord", table, ...TAKEN })), UNKNOWN];
+  };
+
+  const orUnknown = (values: ValueSet): ValueSet => (values.length > 0 ? union(values) : [UNKNOWN]);
 
   let replaced: boolean | undefined;
   /** What a tag returns is in doubt where the script may have replaced the function it runs. */
@@ -588,17 +666,80 @@ export function createValues(scopes: ScopeAnalysis): Values {
   };
 
   const implicitAggregate = (node: AnyNode): ImplicitAggregate | undefined => {
-    if (node.type !== "CallExpression" && node.type !== "TaggedTemplateExpression") return undefined;
+    if (node.type !== "CallExpression" && node.type !== "TaggedTemplateExpression") return helperAggregate(node);
     const callee = calledMember(node);
-    if (!callee || memberName(callee) !== "count") return undefined;
-    if (!isHelper(callee.object, scopes)) return undefined;
+    if (!callee || memberName(callee) !== "count") return helperAggregate(node);
+    if (!isHelper(callee.object, scopes)) return helperAggregate(node);
     // A template gives a table and no query: its second argument is its first `${…}`, which leaves the table unknown.
     const query = node.type === "CallExpression" ? node.arguments[1] : undefined;
     const tables = node.type === "CallExpression" ? tablesOf(node.arguments) : tablesIn(templateText(node.quasi));
+    const table = node.type === "CallExpression" ? node.arguments[0] : undefined;
     return {
       record: union(tables.map((table) => ({ kind: "GR", class: "GlideAggregate", table }))),
       query: query && query.type !== "SpreadElement" ? query : undefined,
+      ...(table && table.type !== "SpreadElement" ? { table } : {}),
+      // Where the script may have replaced the helper, or a name on the way to it may hold another
+      // value (FIX-140), the count may run something else too (FIX-142).
+      ...(mayReplaceTable(scopes) || throughDoubt(callee.object) ? { doubted: true as const } : {}),
     };
+  };
+
+  // FIX-140: an undeclared name that holds `A4S` may hold another value at a read (helper-alias.ts `mayHoldOther`).
+  let doubtsNames: boolean | undefined;
+  /** For each variable, whether one on its way to `A4S` may hold another value; set where it is final. */
+  const doubtedWay = new Map<Binding, boolean>();
+  /**
+   * True where a variable on the way from `expr` to `A4S` is one FIX-140 doubts: `mayHoldOther` is
+   * false for a declared variable, also one that holds such a name.
+   */
+  const throughDoubt = (expr: AnyNode): boolean => {
+    doubtsNames ??= scopes.bindings.some((binding) => mayHoldOther(binding, scopes));
+    const root = unwrap(expr);
+    const start = doubtsNames && root.type === "Identifier" ? scopes.resolve(root) : undefined;
+    if (!start) return false;
+    const seen = new Set<Binding>();
+    const visit = (binding: Binding): boolean => {
+      const known = doubtedWay.get(binding);
+      if (known !== undefined) return known;
+      if (seen.has(binding)) return false;
+      seen.add(binding);
+      if (mayHoldOther(binding, scopes)) return true;
+      return binding.definitions.some((definition) => {
+        if ((definition.kind !== "init" && definition.kind !== "assign") || !definition.value) return false;
+        const value = unwrap(definition.value);
+        const next = value.type === "Identifier" ? scopes.resolve(value) : undefined;
+        return next !== undefined && visit(next);
+      });
+    };
+    const answer = visit(start);
+    // Where none is, none is on the way from any variable seen; where one is, it is on the way from the first.
+    if (answer) doubtedWay.set(start, true);
+    else for (const binding of seen) doubtedWay.set(binding, false);
+    return answer;
+  };
+
+  /** `count` in any other form of the helper (FIX-142), which may run something else instead. */
+  const helperAggregate = (node: AnyNode): ImplicitAggregate | undefined => {
+    const run = helperRunAt(node);
+    if (!run || (run.helpers & COUNT_HELPER) === 0) return undefined;
+    const [table, query] = run.template ? [] : run.args;
+    return {
+      record: union(runTables(run).map((table) => ({ kind: "GR", class: "GlideAggregate", table }))),
+      query,
+      ...(table ? { table } : {}),
+      doubted: true,
+      ...(run.unbound ? { unbound: run.unbound } : {}),
+    };
+  };
+
+  // Every rule asks for every call; a computed key's name is final once no variable is being read.
+  const runs = new Map<AnyNode, HelperRun | null>();
+  const helperRunAt = (node: AnyNode): HelperRun | undefined => {
+    const known = runs.get(node);
+    if (known !== undefined) return known ?? undefined;
+    const run = helperRun(node, scopes, stringOf);
+    if (reading === 0) runs.set(node, run ?? null);
+    return run;
   };
 
   // The rules ask for the same expressions again and again. Only they go through this: what is read
@@ -611,5 +752,5 @@ export function createValues(scopes: ScopeAnalysis): Values {
     return value;
   };
 
-  return { valueOf: known, bindingValue, stringOf: (expr) => single(known(expr)), isNone, implicitAggregate };
+  return { valueOf: known, bindingValue, stringOf: (expr) => single(known(expr)), isNone, implicitAggregate, helperRun: helperRunAt };
 }

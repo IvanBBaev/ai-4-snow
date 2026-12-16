@@ -25,6 +25,7 @@ build/analyzer/frame-list.js
 build/analyzer/global-object.js
 build/analyzer/group.js
 build/analyzer/helper-alias.js
+build/analyzer/helper-runs.js
 build/analyzer/index.js
 build/analyzer/invocations.js
 build/analyzer/parse.js

@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSource, fallbackFindings } from "../../build/analyzer/index.js";
-import { assertLinear } from "../support/timing.mjs";
+import { UNDER_COVERAGE, assertLinear } from "../support/timing.mjs";
+
+// Under coverage no ratio is asserted, so these tests use the small size and twice it (FIX-151).
+const sizes = ([small, large]) => (UNDER_COVERAGE ? [small, small * 2] : [small, large]);
 
 // The cost of the text scan against the size of its input, apart from fallback.test.js: under coverage a file may take
 // 180 s, and these tests measure the most work in the suite (FIX-151).
@@ -129,7 +132,7 @@ test("the scan is linear on adversarial input", () => {
   const scan = (script) => fallbackFindings(createSource(script));
   // The small size is over the scan's fixed limits (MAX_ARGUMENTS_SCAN, 4,096, is the longest), so a
   // character costs about the same in both, up to 5 times on a busy machine. Quadratic work costs up to 32.
-  for (const [what, text] of shapes) assertLinear(scan, text, [6_400, 204_800], 8, what);
+  for (const [what, text] of shapes) assertLinear(scan, text, sizes([6_400, 204_800]), 8, what);
   // Review round 7: patterns thousands of levels deep, read without recursion; the sizes are levels.
   const deep = [
     ["an object pattern", (n) => `var ${"{ a: ".repeat(n)}x${" }".repeat(n)} = d;`],
@@ -137,7 +140,7 @@ test("the scan is linear on adversarial input", () => {
     ["a parameter pattern", (n) => `function f(${"{ a: ".repeat(n)}x${" }".repeat(n)}) {}`],
     ["an arrow's parameter pattern", (n) => `var f = (${"{ a: ".repeat(n)}x${" }".repeat(n)}) => 1;`],
   ];
-  for (const [what, text] of deep) assertLinear(scan, text, [250, 8_000], 8, what);
+  for (const [what, text] of deep) assertLinear(scan, text, sizes([250, 8_000]), 8, what);
 });
 
 test("the text scan ties windows in time that grows with the script (FIX-125)", () => {

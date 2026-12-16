@@ -82,8 +82,6 @@ export function assertCostRatio(small, large, most, what) {
  * as much, so the sizes lie far apart, and every factor of the guarded cost must grow with the size.
  */
 export function assertLinear(run, input, [small, large], most, what) {
-  // Under coverage the sizes are the small one and twice it: the results are checked, no ratio is (FIX-151).
-  if (UNDER_COVERAGE) large = small * 2;
   const [few, many] = [input(small), input(large)];
   return assertCostRatio(
     () => run(few),

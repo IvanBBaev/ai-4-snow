@@ -21339,8 +21339,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   `test/analyzer/update-unloaded.test.js`, `test/analyzer/kb.test.js`.
 - **What to do:** test-only; the 180 s limit and every assertion stay.
   1. The `assertLinear` tests of `fallback.test.js` go to their own file.
-  2. Under coverage `assertLinear` and `assertCostRatio` run each size and check the results, but assert no
-     ratio and no ceiling, and `assertLinear` uses its small size and twice it. The coverage legs measure
+  2. Under coverage `assertLinear` and `assertCostRatio` run each size and return the result, but assert no
+     ratio and no ceiling, and the split file uses its small size and twice it. The coverage legs measure
      coverage; the test legs keep the exact ratio.
   3. The wall-clock budgets still in the gate become ratios, or move to `*.perf.js` where they measure an
      absolute cost: `never-list.test.js`, `update-unloaded.test.js`, `fallback.test.js`, `kb.test.js` (the KB

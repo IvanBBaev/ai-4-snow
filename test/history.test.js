@@ -1031,7 +1031,63 @@ test("FIX-022: after a line whose start, as B-252 read it, can hold a result, no
   assert.ok(!JSON.stringify(readHistory("dev", home)).includes(EMAIL));
 });
 
-test("FIX-022: of a line over the limit that holds no result, readers show only members that are scalars or objects of scalars", () => {
+test("FIX-059: of a line over the limit that holds no result, readers show its flags and a blocked line's analysis, never a plain hash", () => {
+  const files = [{ name: "rows", bytes: 8, sha256: sha256("a,b\n1,2\n") }];
+  const flags = { write: false, allow: ["SEC-EVAL", "PERF-ROWS"], files };
+  const analysis = { decision: "block", scriptHash: "ab", findings: [{ rule: "SEC-EVAL", action: "block", line: 1 }], shown: 1 };
+  const long = { script: "x".repeat(4096) };
+  const journaled = [
+    { ...started("rA", "2026-01-05T00:00:00.000Z"), flags, deep: { list: [{ in: { it: 1 } }] }, deeper: { in: { it: 1 } }, top: [1], ...long },
+    // With hashes where this CLI never wrote them.
+    { ...blockedLine("rB", "2026-01-05T00:00:01.000Z"), flags, analysis: { ...analysis, sha256: files[0].sha256, files }, ...long },
+  ];
+  const { home, file } = journal(`${[MARKER, ...journaled.map((line) => JSON.stringify(line))].join("\n")}\n`);
+  const shownFlags = { ...flags, files: [{ name: "rows", bytes: 8 }] };
+  // As they are read, and as the next rewrite writes them in place of the lines.
+  for (const read of [() => readHistory("dev", home, { maxLine: 1024 }), () => (purgeHistory("dev", home, 0, { maxLine: 1024 }), readHistory("dev", home))]) {
+    const [a, b] = read();
+    assert.deepEqual([a.started.flags, b.blocked.flags, b.blocked.analysis], [shownFlags, shownFlags, { ...analysis, files: shownFlags.files }]);
+    assert.ok(!JSON.stringify([a, b]).includes(files[0].sha256));
+    assert.ok(!["deep", "deeper", "top"].some((name) => name in a.started), "nothing nested deeper, no list of its own");
+  }
+  assert.ok(!readFileSync(file, "utf8").includes(files[0].sha256));
+});
+
+test("FIX-059: no value of a result shows in the view of a line over the limit, wherever a line was glued on", () => {
+  const at = "2026-01-05T00:00:00.000Z";
+  const results = [EMAIL, [EMAIL], [{ email: EMAIL }], { value: EMAIL }, { returned: true, value: [{ email: EMAIL }] }];
+  const glued = results.flatMap((result) => [
+    { at, script: "return 1;", result }, // a 0.1 line with no options, which would be flat but for its result
+    { at, options: { scope: "global" }, script: "return 1;", result },
+    { ...started("rF", at), kind: "finished", outcome: { ok: true, ran: "yes" }, result },
+  ]);
+  const base = { ...started("rE", at), flags: { files: [1] } };
+  for (const line of glued) {
+    const text = JSON.stringify(line);
+    const whole = JSON.stringify({ ...base, flags: "HERE", more: { list: ["THERE"], one: "ONE" } });
+    for (const place of ['"HERE"', '"THERE"', '"ONE"']) {
+      const head = whole.replace(place, () => text);
+      for (const cut of [head, head.slice(0, head.indexOf(text) + text.length)]) {
+        const [record] = readHistory("dev", journal(`${MARKER}\n${cut}${" ".repeat(2048)}\n`).home, { maxLine: 300 });
+        assert.equal(record.id, "rE");
+        assert.ok(!JSON.stringify(record).includes(EMAIL), cut);
+      }
+    }
+  }
+});
+
+test("FIX-059: a line over the limit that is no finished line of a version this CLI knows shows no member named `result`", () => {
+  const at = "2026-01-05T00:00:00.000Z";
+  for (const result of [EMAIL, [EMAIL], { rows: [{ email: EMAIL }] }, { value: EMAIL }])
+    for (const line of [started("rG", at), { ...started("rG", at), v: 4, kind: "finished" }]) {
+      const { home, file } = journal(`${MARKER}\n${JSON.stringify({ ...line, result, script: "x".repeat(2048) })}\n`);
+      assert.ok(!JSON.stringify(readHistory("dev", home, { maxLine: 300 })).includes(EMAIL));
+      purgeHistory("dev", home, 0, { maxLine: 300 });
+      assert.ok(!readFileSync(file, "utf8").includes(EMAIL));
+    }
+});
+
+test("FIX-022: of a line over the limit that holds no result, readers show no member that is another line", () => {
   // rE's started line cut short where its flags start, with an old finished line glued on there.
   const line = glue(cutAfter(started("rE", "2026-01-05T00:00:00.000Z"), "flags"), oldValue("rF", "2026-01-05T00:00:01.000Z", [{ email: EMAIL }]));
   assert.ok(Buffer.byteLength(line) > 300);

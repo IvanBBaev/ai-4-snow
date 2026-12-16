@@ -906,18 +906,29 @@ function pieceHead(piece: Piece): string {
 }
 
 /**
+ * Whether readers show a member of an oversized line: a scalar, or an object whose members are scalars, arrays of scalars
+ * or arrays of objects of scalars, such as `flags` and a blocked line's `analysis` (FIX-059). Never an object with a
+ * `result` at either level: a line glued on where a value starts is not shown.
+ */
+function isShown(value: unknown): boolean {
+  const flat = (item: unknown): boolean => isRecord(item) && !Object.hasOwn(item, "result") && Object.values(item).every(isScalar);
+  const list = (item: unknown): boolean => Array.isArray(item) && item.every((one) => isScalar(one) || flat(one));
+  return isScalar(value) || (isRecord(value) && !Object.hasOwn(value, "result") && Object.values(value).every((item) => isScalar(item) || list(item)));
+}
+
+/**
  * A piece as readers take it: its value, else what B-252 keeps of an unreadable or oversized line
- * (undefined: nothing). Of an oversized line that holds no result, only the members that are
- * scalars or objects of scalars are shown: a line glued on where a value starts is never one.
+ * (undefined: nothing). Of an oversized line that holds no result, only the members
+ * that isShown takes are shown, never one named `result`: a line glued on where a value starts is never one.
  * The view is built from the line's first 64 KiB, so it stays far below the size limit; scrub
  * version 3 writes it in place of the line (FIX-057).
  */
 function pieceValue(piece: Piece): unknown {
   if (!("text" in piece)) {
-    const shown = Object.entries(leadingMembers(piece.head)).filter(
-      ([name, value]) => !PLAIN_HASH_NAMES.has(name) && (isScalar(value) || (isRecord(value) && Object.values(value).every(isScalar))),
-    );
-    return placeholderLine(piece.head, piece.bytes, "oversized") ?? { ...Object.fromEntries(shown), oversized: piece.bytes };
+    const shown = Object.entries(leadingMembers(piece.head)).filter(([name, value]) => name !== "result" && isShown(value));
+    // Without plain hashes at any level.
+    const view = JSON.parse(JSON.stringify(Object.fromEntries(shown)), (name, item: unknown) => (PLAIN_HASH_NAMES.has(name) ? undefined : item)) as object;
+    return placeholderLine(piece.head, piece.bytes, "oversized") ?? { ...view, oversized: piece.bytes };
   }
   return piece.parsed ?? placeholderLine(pieceHead(piece), piece.bytes, "unreadable");
 }

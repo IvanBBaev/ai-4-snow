@@ -1292,8 +1292,8 @@ marked is rewritten again only when a line in it needs the scrub (one an older C
 append cut short). Version 3 keeps no part of a line as it was unless it is JSON, and
 B-239's rule holds in every line it keeps or writes. A part it cannot parse becomes what
 `history` shows of it: the placeholder above, or, of a line over 64 MiB that holds no result, its
-leading members that are plain values or objects of plain values, never a plain hash, and its
-size. A part `history` shows nothing of is dropped and leaves a
+leading members that are plain values or objects of plain values and of lists of them (so its
+`flags` and `analysis`, FIX-059), never a plain hash, and its size. A part `history` shows nothing of is dropped and leaves a
 `{"kind":"dropped","bytes":…}` line, with the part's time and run id only when they are in the
 form this CLI writes them, which `history` skips; such a part can hold entries an older version
 glued there, which `history` never showed either. So no value from before B-252 stays in any
@@ -1311,8 +1311,8 @@ glued together, as earlier versions could leave one, is read, scrubbed and purge
 (FIX-022). It is cut only where the JSON shows that another line begins, never where a value may
 start, so no part of a stored result is cut out as an entry; and what readers keep of a line they
 cannot read whole (a placeholder's id, time and outcome, or the leading members of a line over
-64 MiB) holds only plain values or objects of plain values, so a line glued on where one of them
-starts is never shown as it. A line glued on just where a value would start stays part of the
+64 MiB) holds only such values and never a member that is or has a `result`, so a line glued on where one of
+them starts is never shown as it. A line glued on just where a value would start stays part of the
 line before it; after text that is not JSON, or 512 levels deep, nothing more of the line is cut;
 and a line over 64 MiB, or one that would be cut into more than 1,024 pieces, is not cut at all:
 each such part is judged whole, as above. `history purge --before` removes a `dropped` line by

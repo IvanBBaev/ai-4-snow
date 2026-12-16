@@ -299,7 +299,9 @@ adversaries). S4–S6 have no content yet.
 Every task id begins with one of the families T, D, P, K, F, S or J (`families` in the registry)
 and is unique in any letter case. Another letter is adopted by a decision epoch before a task
 id may begin with it. `test/eval/registry.test.js` checks all of this, that no task file is an S
-task the registry lacks, and that `eval/` names the code stage only as CODE-1.
+task the registry lacks, and that `eval/` keeps none of the labels OD-57 retired: not the story
+tasks' old range, and the code stage only as CODE-1 wherever a JSON `id` or `stage`, or a sentence
+of prose or of a JSON string that says "code stage", names it.
 
 ### Task checks
 

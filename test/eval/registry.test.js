@@ -35,24 +35,32 @@ function evalTexts(dir = EVAL_ROOT, rel = "eval") {
   );
 }
 
-/** The code stage under an old label: a JSON `id` or `stage` of S3 or C1, or prose that calls S3 or C1 the code stage. */
+/**
+ * A text's sentences: one ends at a full stop before a space or the end, at a blank line, or where a list item, table
+ * row, heading or quote begins, so it spans wrapped lines and a dot such as 1.0's.
+ */
+const sentences = (text) => text.split(/\.(?=\s|$)|\n[ \t]*\n|\n(?=[ \t]*(?:[-*+|#>]|\d+\.\s))/);
+
+/** The old labels in the sentences that say "code stage". */
+const proseLabels = (text) =>
+  sentences(text)
+    .filter((sentence) => /\bcode[\s-]+stage\b/i.test(sentence))
+    .flatMap((sentence) => [...sentence.matchAll(/\b(S3|C1)\b/gi)].map((m) => m[1]));
+
+/** The code stage under an old label: a JSON `id` or `stage` of S3 or C1, or a sentence of prose or of a JSON string that says "code stage" and S3 or C1. */
 const OLD_CODE_STAGE = ["S3", "C1"];
 function oldCodeStage(name, text) {
-  if (name.endsWith(".json")) {
-    const found = [];
-    const walk = (value) => {
-      if (Array.isArray(value)) value.forEach(walk);
-      else if (value && typeof value === "object") {
-        for (const [key, item] of Object.entries(value)) {
-          if ((key === "id" || key === "stage") && OLD_CODE_STAGE.includes(String(item).toUpperCase())) found.push(item);
-          walk(item);
-        }
-      }
-    };
-    walk(JSON.parse(text));
-    return found;
-  }
-  return [...text.matchAll(/\bcode[ -]stage\b[^.\n]*\b(S3|C1)\b|\b(S3|C1)\b[^.\n]*\bcode[ -]stage\b/gi)].map((m) => m[1] ?? m[2]);
+  if (!name.endsWith(".json")) return proseLabels(text);
+  const found = [];
+  const walk = (value, key) => {
+    if (typeof value === "string") {
+      if ((key === "id" || key === "stage") && OLD_CODE_STAGE.includes(value.toUpperCase())) found.push(value);
+      found.push(...proseLabels(value));
+    } else if (Array.isArray(value)) value.forEach((item) => walk(item));
+    else if (value && typeof value === "object") for (const [field, item] of Object.entries(value)) walk(item, field);
+  };
+  walk(JSON.parse(text));
+  return found;
 }
 
 /** The fake agents that fail on purpose: "pass" and "pass-…" are right ways, the others name what they fail. */
@@ -170,17 +178,34 @@ test("the check fails on another family, a duplicate id, a defined entry without
       { ...base, texts: { ...base.texts, "eval/tasks/s03.json": '{ "id": "S3" }' } },
       /eval\/tasks\/s03\.json: names the code stage S3, not CODE-1/,
     ],
+    "a code stage called S3 in a JSON string": [
+      { ...base, texts: { ...base.texts, "eval/tasks/t98.json": '{ "id": "T98", "prompts": ["Build the code stage S3."] }' } },
+      /eval\/tasks\/t98\.json: names the code stage S3, not CODE-1/,
+    ],
+    "a code stage called C1 on a wrapped line": [
+      { ...base, texts: { ...base.texts, "eval/README.md": "Then the code stage, which an older draft called\nC1, runs." } },
+      /eval\/README\.md: names the code stage C1, not CODE-1/,
+    ],
+    "a code stage called C1 past a dot in the sentence": [
+      { ...base, texts: { ...base.texts, "eval/README.md": "The code stage in 1.0 was C1." } },
+      /eval\/README\.md: names the code stage C1, not CODE-1/,
+    ],
     "another letter in the families": [{ ...base, registry: { ...registry, families: { ...registry.families, letters: [...FAMILIES, "C"] } } }, /not OD-57's/],
   };
   for (const [name, [input, expected]] of Object.entries(planted)) {
     assert.match(registryProblems(input).join("\n"), expected, name);
   }
-  // A defined entry with its file, a pass agent and a failing agent passes, and so does a citation of the iteration-2 label C1.
+  // A defined entry with its file, a pass agent and a failing agent passes, and so does a citation of the iteration-2 label C1,
+  // also in the sentence after one that says "code stage".
   const ok = {
     ...base,
     registry: defined({ file: "s00.json" }),
     tasks: [...base.tasks, { file: "s00.json", task: { id: "S0", fakeAgents: agents } }],
-    texts: { ...base.texts, "eval/tasks/t99.json": '{ "id": "T99", "source": "B-227; OD-30 (C1)" }', "eval/README.md": "Read-only is OD-30 (C1)." },
+    texts: {
+      ...base.texts,
+      "eval/tasks/t99.json": '{ "id": "T99", "source": "B-227; OD-30 (C1)" }',
+      "eval/README.md": "The code stage is CODE-1.\nRead-only is OD-30 (C1).\n\n- The code stage comes last.\n- S3 of the iteration-2 plan is not here.",
+    },
   };
   assert.deepEqual(registryProblems(ok), []);
 });

@@ -12,6 +12,7 @@
 //   node scripts/backlog.mjs release <ID>            drop a claim that has no commits
 //   node scripts/backlog.mjs status [ID]             statuses plus live claims
 //   node scripts/backlog.mjs done <ID>               mark the item done on its branch (commit)
+//   node scripts/backlog.mjs cut <milestone> [--final] check the cut's checklist, print the cut SHA
 //   node scripts/backlog.mjs migrate [--force]       one-time: ROADMAP rows → status files
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -386,6 +387,143 @@ export function markDone(root, id, { remote = "origin" } = {}) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The cut (FIX-215; B-513; OD-68 E8-Q1, E8-Q3)
+
+/** The repository's address on GitHub, read from the remote's URL without its user part; undefined for any other remote. */
+export function repositoryUrl(root, remote = "origin") {
+  const url = spawnSync("git", ["remote", "get-url", remote], { cwd: root, encoding: "utf8" }).stdout?.trim() ?? "";
+  const match = /^(?:https:\/\/(?:[^@/\s]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url);
+  return match ? `https://github.com/${match[1]}` : undefined;
+}
+
+/** The rows of the table under the checklist's `## Lines` heading: each line's name, whether it is still `open`, and the link targets of its last cell. */
+export function checklistLines(text) {
+  const section = text.replace(/\r\n/g, "\n").split(/^## Lines\n/m)[1];
+  if (section === undefined) throw new BacklogError('the checklist has no "## Lines" section');
+  const rows = section
+    .split(/^## /m)[0]
+    .split("\n")
+    .filter((line) => line.startsWith("|"));
+  return rows.slice(2).map((row) => {
+    const cells = row
+      .split(/(?<!\\)\|/)
+      .slice(1, -1)
+      .map((cell) => cell.trim());
+    const last = cells.at(-1) ?? "";
+    return { name: cells[0], open: last === "open", artifacts: [...last.matchAll(/\]\(([^)\s]+)\)/g)].map((link) => link[1]) };
+  });
+}
+
+/** Whether a commit's subject names the item: FIX-162 in "FIX-139: … (FIX-162)", but not in FIX-1620. */
+const namesItem = (subject, id) => new RegExp(`(?:^|[^\\w-])${id}(?!\\d)`).test(subject);
+
+/**
+ * `cut <milestone> [--final]`, run by the item that closes the milestone, after its last rebase:
+ * every other item of the milestone is done, and every line of the checklist links at least one
+ * artifact, each present. With `final`, every done SHA must also be its item's work commit inside
+ * the cut SHA: a commit of the cut SHA's history whose subject names the item and is neither its
+ * `mark done` nor its `review record`. A done SHA from before a later rebase names a commit that
+ * never landed. The cut SHA is the commit of `main` that HEAD stands on. Returns the problems;
+ * with none, the checklist records the SHA.
+ */
+export function cut(root, milestone, { remote = "origin", final = false, repository = repositoryUrl(root, remote) } = {}) {
+  if (!MILESTONES.includes(milestone)) throw new BacklogError(`${milestone}: no such milestone`);
+  const file = path.posix.join("docs", "verification", `cut-${milestone}.md`);
+  if (!existsSync(path.join(root, file))) throw new BacklogError(`${file}: no checklist`);
+  // A shallow clone holds only part of the history, so a commit of the cut could look absent.
+  if (git(root, ["rev-parse", "--is-shallow-repository"]) === "true") {
+    throw new BacklogError("a shallow clone holds only part of main's history: run `git fetch --unshallow` first");
+  }
+  const items = loadItems(root);
+  let sha;
+  try {
+    sha = git(root, ["merge-base", "HEAD", `${remote}/main`]);
+  } catch {
+    throw new BacklogError(`HEAD and ${remote}/main have no merge base: fetch ${remote} first`);
+  }
+  const large = { maxBuffer: 256 * 1024 * 1024 };
+  // Every commit of the cut SHA's history: its short SHA, as `done` writes it, and its subject. A short SHA resolves by prefix.
+  const commits = new Map();
+  for (const line of git(root, ["log", "--format=%H %h %s", sha], large).split("\n")) {
+    const [full, short] = line.split(" ", 2);
+    commits.set(full, { short, subject: line.slice(full.length + short.length + 2) });
+  }
+  const byPrefix = new Map();
+  for (const full of commits.keys()) byPrefix.set(full.slice(0, 7), [...(byPrefix.get(full.slice(0, 7)) ?? []), full]);
+  const onCut = (commit) => (byPrefix.get(commit.slice(0, 7)) ?? []).filter((full) => full.startsWith(commit));
+  const absent = (commit) => {
+    const found = onCut(commit);
+    if (found.length > 1) return `${commit} names more than one commit of the cut SHA's history`;
+    if (found.length === 0) return `${commit} is no commit of the cut SHA's history`;
+  };
+  // What fixes a stale done SHA: the commit of the cut SHA's history with the same subject, as a rebase leaves it.
+  const sameSubject = (commit) => {
+    const subject = spawnSync("git", ["log", "-1", "--format=%s", `${commit}^{commit}`, "--"], { cwd: root, encoding: "utf8" }).stdout?.trim();
+    if (!subject) return "this clone has no such commit";
+    const same = [...commits.values()].filter((other) => other.subject === subject).map((other) => other.short);
+    return same.length ? `the commit of its subject there is ${same.join(", ")}` : "no commit there has its subject";
+  };
+  const doneProblem = (item) => {
+    const done = /^done ([0-9a-f]{7,40})$/.exec(item.status);
+    if (!done) return `${item.id} is not done: ${item.status}`;
+    if (!final) return undefined;
+    const missing = absent(done[1]);
+    if (missing) return `${item.id}: done ${missing}; ${sameSubject(done[1])}`;
+    const { subject } = commits.get(onCut(done[1])[0]);
+    if (!namesItem(subject, item.id) || subject === `${item.id}: mark done` || subject === `${item.id}: review record`) {
+      return `${item.id}: done ${done[1]} is not the item's work commit: "${subject}"`;
+    }
+    return undefined;
+  };
+  // The closing items depend on the milestone itself, so `ready` offers them last: they run the cut.
+  const members = [...items.values()].filter(
+    (item) => item.milestone === milestone && !item.id.startsWith("OD-") && !item.depends.includes(`milestone:${milestone}`),
+  );
+  const problems = [];
+  for (const item of members) {
+    const problem = doneProblem(item);
+    if (problem) problems.push(problem);
+  }
+
+  const tracked = new Set(git(root, ["ls-files", "-z"], large).split("\0"));
+  const escaped = repository?.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+  const web = escaped ? new RegExp(`^${escaped}/(?:commit/([0-9a-f]{7,40})|actions/runs/\\d+(?:/attempts/\\d+)?(?:/job/\\d+)?)$`) : null;
+  const artifactProblem = (target) => {
+    if (/^[a-z][a-z0-9+.-]*:/i.test(target)) {
+      const match = web?.exec(target);
+      if (!match) return `${target} is no commit or CI run of this repository`;
+      return match[1] ? absent(match[1]) : undefined;
+    }
+    const relative = path.posix.normalize(path.posix.join(path.posix.dirname(file), target.split("#")[0]));
+    if (relative.startsWith("../") || !tracked.has(relative) || !existsSync(path.join(root, relative))) return `${target}: no such file in the repository`;
+    const status = /^docs\/backlog\/((?:B|FIX|CHORE)-\d{2,3})\.md$/.exec(relative);
+    if (status) return items.has(status[1]) ? doneProblem(items.get(status[1])) : `${target}: no such item`;
+    if (/^eval\/baselines\/[^/]+\.json$/.test(relative)) {
+      let results;
+      try {
+        results = JSON.parse(readFileSync(path.join(root, relative), "utf8"));
+      } catch (error) {
+        return `${target}: not a results file (${error.message})`;
+      }
+      if (!Array.isArray(results) || results.length === 0) return `${target}: not a results file (an array of results)`;
+      const failed = results.filter((result) => result?.pass !== true).length;
+      if (failed) return `${target}: ${failed} of ${results.length} results did not pass`;
+    }
+    return undefined;
+  };
+  const lines = checklistLines(readFileSync(path.join(root, file), "utf8"));
+  if (lines.length === 0) problems.push(`${file}: no lines`);
+  for (const line of lines) {
+    if (line.artifacts.length === 0) problems.push(`line "${line.name}": ${line.open ? "open, no artifact linked yet" : "no artifact"}`);
+    for (const target of line.artifacts) {
+      const problem = artifactProblem(target);
+      if (problem) problems.push(`line "${line.name}": ${problem}`);
+    }
+  }
+  return { sha, problems, items: members.length, lines: lines.length };
+}
+
+// ---------------------------------------------------------------------------------------------
 // Migration from the hand-kept table (once; re-runnable with --force on a rebased tree)
 
 /** Planning fields of the open items that predate the per-item headers (B-118 migration). */
@@ -512,7 +650,7 @@ export function migrate(root, { force = false } = {}) {
 // ---------------------------------------------------------------------------------------------
 // Command line
 
-const usage = `usage: node scripts/backlog.mjs <check | table [--write] | ready [--lane L] | claim <ID> [--dir D] | release <ID> | status [ID] | done <ID> | migrate [--force]> [--remote R]`;
+const usage = `usage: node scripts/backlog.mjs <check | table [--write] | ready [--lane L] | claim <ID> [--dir D] | release <ID> | status [ID] | done <ID> | cut <milestone> [--final] | migrate [--force]> [--remote R]`;
 
 function repositoryRoot() {
   return git(process.cwd(), ["rev-parse", "--show-toplevel"]);
@@ -532,6 +670,7 @@ export function main(argv, { out = process.stdout } = {}) {
     options: {
       write: { type: "boolean" },
       force: { type: "boolean" },
+      final: { type: "boolean" },
       lane: { type: "string" },
       dir: { type: "string" },
       remote: { type: "string", default: "origin" },
@@ -583,6 +722,18 @@ export function main(argv, { out = process.stdout } = {}) {
       if (!id) throw new BacklogError(usage);
       const { sha, amended } = markDone(root, id, { remote: values.remote });
       print(`${id}: done ${sha} (${amended ? "amended" : "committed"} "${id}: mark done")`);
+      return 0;
+    }
+    case "cut": {
+      if (!id) throw new BacklogError(usage);
+      const result = cut(root, id, { remote: values.remote, final: values.final });
+      const label = `cut ${id}${values.final ? " --final" : ""}`;
+      for (const problem of result.problems) print(problem);
+      if (result.problems.length) {
+        print(`${label}: ${result.problems.length} problem${result.problems.length === 1 ? "" : "s"}, no cut`);
+        return 1;
+      }
+      print(`${label}: ${result.items} items done, ${result.lines} lines linked; the cut SHA is ${result.sha}`);
       return 0;
     }
     case "migrate": {

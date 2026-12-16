@@ -3,13 +3,15 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { tempDir } from "./support/tmp.mjs";
 import {
   TABLE_END,
   TABLE_START,
   checkRepository,
+  checklistLines,
   claimedId,
+  cut,
   loadItems,
   markDone,
   parseItem,
@@ -19,6 +21,7 @@ import {
   remoteClaims,
   release,
   renderTable,
+  repositoryUrl,
   serializeItem,
   validate,
   writeItem,
@@ -288,4 +291,147 @@ test("the one-time migration reads the hand-kept table, escaped pipes included",
       ["B-258", "`run --builtin count|get`: fixed scripts", "OD-01, B-123", "todo"],
     ],
   );
+});
+
+test("cut: every other item of the milestone is done and every line links a present artifact; with --final each done SHA is its item's work commit inside the cut SHA; it prints the cut SHA (FIX-215)", async () => {
+  const items = backlog(
+    item("B-001"),
+    item("B-002"),
+    item("B-513", { lane: "PLAN", depends: ["milestone:0.9-internal"] }),
+    item("B-100", { milestone: "story-v1" }),
+  );
+  const { base, remote } = fixtureRepo(items);
+  const clone = cloneOf(remote, path.join(base, "cut"));
+  const repository = "https://github.com/example/repo";
+  const write = (dir, files) => {
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+      writeFileSync(path.join(dir, name), text);
+    }
+  };
+  const commit = (message, files = {}) => {
+    write(clone, files);
+    git(clone, "add", "-A");
+    git(clone, "commit", "--quiet", "--allow-empty", "-m", message);
+    return git(clone, "rev-parse", "--short", "HEAD");
+  };
+  const setStatus = (id, status) => {
+    writeItem(clone, { ...loadItems(clone).get(id), status });
+    writeTable(clone);
+  };
+  // B-002's work commit also carries a fix of B-001's and names it, as FIX-139's carried FIX-162's.
+  const feature = commit("B-001: the feature", { "test/feature.test.js": "// the feature's test\n" });
+  const report = commit("B-002: the report, with B-001's link (B-001)", { "docs/report.md": "# Report\n" });
+  setStatus("B-001", `done ${feature}`);
+  const marked = commit("B-001: mark done");
+  setStatus("B-002", `done ${report}`);
+  commit("B-002: mark done");
+  git(clone, "push", "--quiet", "origin", "HEAD:main");
+  const main = git(clone, "rev-parse", "HEAD");
+  // The same work commit rebased onto another base: a SHA main does not hold, as FIX-144's and FIX-145's were.
+  const stale = git(clone, "rev-parse", "--short", git(clone, "commit-tree", `${feature}^{tree}`, "-p", main, "-m", "B-001: the feature"));
+
+  // The closing item's branch: the checklist, linked, and a results file.
+  const lines = [
+    "| U1–U19 | iteration 2 closed | [B-001](../backlog/B-001.md), [its test](../../test/feature.test.js) |",
+    `| Report | the report | [report](../report.md#top), [its commit](${repository}/commit/${report}) |`,
+    `| CI | the full tier and the nightly | [full tier](${repository}/actions/runs/101), [nightly](${repository}/actions/runs/102/attempts/2/job/7) |`,
+    "| Results | a results file passed in full | [results](../../eval/baselines/0.9-internal.json) |",
+  ];
+  const checklist = (rows) =>
+    `# The cut\n\n## Lines\n\n| Line | What holds | Artifacts |\n|---|---|---|\n${rows.join("\n")}\n\n## The mark\n\n- Cut SHA: open\n`;
+  const results = (...passes) => JSON.stringify(passes.map((pass, i) => ({ task: `t2${i + 1}`, pass })));
+  const file = "docs/verification/cut-0.9-internal.md";
+  const own = commit("B-513: the checklist", { "eval/baselines/0.9-internal.json": results(true, true), [file]: checklist(lines) });
+
+  for (const final of [false, true]) {
+    const passed = cut(clone, "0.9-internal", { repository, final });
+    assert.deepEqual(passed.problems, []);
+    assert.deepEqual([passed.sha, passed.items, passed.lines], [main, 2, 4], "B-513 closes the milestone and runs the cut; B-100 is not of it");
+  }
+
+  const problems = (files, { final = false, status = {} } = {}) => {
+    write(clone, files);
+    for (const [id, value] of Object.entries(status)) setStatus(id, value);
+    try {
+      return cut(clone, "0.9-internal", { repository, final }).problems;
+    } finally {
+      git(clone, "checkout", "--quiet", "--", ".");
+      git(clone, "clean", "--quiet", "-fd");
+    }
+  };
+  assert.deepEqual(problems({ [file]: checklist([...lines, "| Story verbs | every verb refuses | open |", "| Corpus | 0 blocks | — |"]) }), [
+    'line "Story verbs": open, no artifact linked yet',
+    'line "Corpus": no artifact',
+  ]);
+  assert.deepEqual(problems({}, { status: { "B-002": "todo" } }), ["B-002 is not done: todo"]);
+  // Without --final a done SHA counts by its form; with it, only as the item's work commit inside the cut SHA.
+  assert.deepEqual(problems({}, { status: { "B-001": `done ${stale}` } }), []);
+  const rebased = `B-001: done ${stale} is no commit of the cut SHA's history; the commit of its subject there is ${feature}`;
+  assert.deepEqual(problems({}, { final: true, status: { "B-001": `done ${stale}` } }), [rebased, `line "U1–U19": ${rebased}`]);
+  assert.deepEqual(
+    problems({}, { final: true, status: { "B-001": `done ${own}` } }).at(0),
+    `B-001: done ${own} is no commit of the cut SHA's history; no commit there has its subject`,
+  );
+  assert.deepEqual(problems({}, { final: true, status: { "B-001": `done ${marked}`, "B-002": `done ${feature}` } }), [
+    `B-001: done ${marked} is not the item's work commit: "B-001: mark done"`,
+    `B-002: done ${feature} is not the item's work commit: "B-001: the feature"`,
+    `line "U1–U19": B-001: done ${marked} is not the item's work commit: "B-001: mark done"`,
+  ]);
+  assert.deepEqual(problems({}, { final: true, status: { "B-001": `done ${report}` } }), [], "another item's work commit that names the item counts");
+  assert.deepEqual(
+    problems({
+      [file]: checklist(["| Missing | a test | [test](../../test/missing.test.js) |", "| Untracked | a file | [file](../../untracked.md) |"]),
+      "untracked.md": "x\n",
+    }),
+    ['line "Missing": ../../test/missing.test.js: no such file in the repository', 'line "Untracked": ../../untracked.md: no such file in the repository'],
+  );
+  assert.deepEqual(problems({ "eval/baselines/0.9-internal.json": results(true, false) }), [
+    'line "Results": ../../eval/baselines/0.9-internal.json: 1 of 2 results did not pass',
+  ]);
+  assert.deepEqual(
+    problems({
+      [file]: checklist([
+        `| Hosts | elsewhere | [instance](https://example.service-now.com/x), [fork](https://github.com/example/other/actions/runs/1), [own](${repository}/commit/${own}) |`,
+      ]),
+    }),
+    [
+      'line "Hosts": https://example.service-now.com/x is no commit or CI run of this repository',
+      'line "Hosts": https://github.com/example/other/actions/runs/1 is no commit or CI run of this repository',
+      `line "Hosts": ${own} is no commit of the cut SHA's history`,
+    ],
+  );
+
+  // The repository's address comes from the remote's URL, without its user part; any other host gives none.
+  for (const url of ["git@github.com:example/repo.git", "ssh://git@github.com/example/repo", "https://user@github.com/example/repo/"]) {
+    git(clone, "remote", "set-url", "origin", url);
+    assert.equal(repositoryUrl(clone), repository, url);
+  }
+  git(clone, "remote", "set-url", "origin", "https://example.com/example/repo.git");
+  assert.equal(repositoryUrl(clone), undefined);
+  // The command prints the problems and exits 1, or prints the SHA.
+  git(clone, "remote", "set-url", "origin", `${repository}.git`);
+  assert.deepEqual(await runScript(clone, ["cut", "0.9-internal", "--final"]), {
+    code: 0,
+    output: `cut 0.9-internal --final: 2 items done, 4 lines linked; the cut SHA is ${main}\n`,
+  });
+  setStatus("B-002", "blocked-owner");
+  assert.deepEqual(await runScript(clone, ["cut", "0.9-internal"]), {
+    code: 1,
+    output: "B-002 is not done: blocked-owner\ncut 0.9-internal: 1 problem, no cut\n",
+  });
+
+  // A shallow clone holds only part of the history, so it cannot tell what the cut SHA holds.
+  const shallow = path.join(base, "shallow");
+  execFileSync("git", ["clone", "--quiet", "--depth", "1", pathToFileURL(remote).href, shallow], { stdio: "ignore" });
+  write(shallow, { [file]: checklist(lines) });
+  assert.throws(() => cut(shallow, "0.9-internal", { repository }), /a shallow clone holds only part of main's history/);
+});
+
+test("the 0.9-internal checklist parses into lines, each open or linked, and names no host but GitHub (FIX-215)", () => {
+  const text = readFileSync(path.join(root, "docs", "verification", "cut-0.9-internal.md"), "utf8");
+  const lines = checklistLines(text);
+  assert.ok(lines.length > 0);
+  for (const line of lines) assert.ok(line.name && (line.open || line.artifacts.length > 0), `line "${line.name}": open or linked`);
+  for (const url of text.match(/\bhttps?:\/\/[^\s)<>\]]+/g) ?? []) assert.equal(new URL(url).host, "github.com", url);
 });

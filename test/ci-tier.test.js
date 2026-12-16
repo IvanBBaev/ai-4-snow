@@ -159,9 +159,13 @@ test("the legs of each tier: docs runs the check leg only, branch the unit tests
   assert.deepEqual(CHECK_LEG, { os: "ubuntu-latest", node: FLOOR });
 });
 
-test("OD-71: until the 0.9-internal cut a branch's platform path adds Windows on the floor and no macOS leg; the full tier keeps every macOS leg", () => {
+test("OD-71, kept after the 0.9-internal cut (OD-73, E13-Q1): a branch's platform path adds Windows on the floor and no macOS leg; the full tier keeps every macOS leg", () => {
   const names = (picked) => picked.test.map((leg) => `${leg.os} ${leg.node}`);
-  assert.deepEqual(names(legs({ tier: "branch", platform: true })), [...BRANCH, `windows-latest ${FLOOR}`], "B-513's cut commit turns macOS back on");
+  assert.deepEqual(
+    names(legs({ tier: "branch", platform: true })),
+    [...BRANCH, `windows-latest ${FLOOR}`],
+    "only a new decision entry returns macOS to the branch gates (OD-73, E13-Q1)",
+  );
   assert.deepEqual(names(legs({ tier: "branch", platform: true, macos: true })), [...BRANCH, `windows-latest ${FLOOR}`, "macos-latest 24.x"]);
   assert.deepEqual(
     legs({ tier: "full" })

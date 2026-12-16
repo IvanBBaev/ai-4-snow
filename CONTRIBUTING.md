@@ -89,7 +89,7 @@ runtime dependencies; the parser (acorn) is vendored under `vendor/acorn/` and r
 | `npm run test:perf` | The budget tests (`test/**/*.perf.js`: the analyzer's cold start, the discover memory peak), one file at a time after the main suite, so other test files do not compete for the machine while they are measured. The cold start's budgets scale by the runner's speed (OD-75): a fixed workload, a fresh child in which the vendored parser parses the test's 1,000-line script, alternates with the analyzer's runs, and the workload's best divided by its best on the reference machine (`COLD_REFERENCE` in `test/support/timing.mjs`), clamped to [1, 2], multiplies them; the factor is printed, and on Windows CI the budgets at least double. Part of `npm test` and `npm run check`; CI runs them in the nightly run and the `full` tier only. |
 | `npm run golden:update` | Rewrite `test/golden/` from the current build after an intended change to a script posted to the instance. Review the diff: every changed byte is sent to the instance. It also rewrites the analyzer's golden `check` outputs (`test/analyzer/golden/*.json`). |
 | `npm run analyzer:mutate` | The analyzer's mutation recall: renames, aliases, computed members, hoisted strings and wrappers applied to the positive fixtures, plus writes injected into the negative corpus; prints recall per block rule and operator (`-- --json` for JSON) and exits 1 when a block rule is below 98 %. `npm run check` enforces the same gate (`test/analyzer/mutation.test.js`). |
-| `node scripts/backlog.mjs <command>` | The backlog status files in `docs/backlog/` and the generated ROADMAP table: `ready`, `claim`, `release`, `status`, `done`, `table --write`, `check` (see [Working on a backlog item](#working-on-a-backlog-item)). The `check` also runs in `npm test` (`test/backlog.test.js`). |
+| `node scripts/backlog.mjs <command>` | The backlog status files in `docs/backlog/` and the generated ROADMAP table: `ready`, `claim`, `release`, `status`, `done`, `table --write`, `check` (see [Working on a backlog item](#working-on-a-backlog-item)), and `cut <milestone> [--final]`, which checks a cut's checklist ([docs/verification/cut-0.9-internal.md](docs/verification/cut-0.9-internal.md)) and prints the cut SHA. The `check` also runs in `npm test` (`test/backlog.test.js`). |
 | `node scripts/review-gate.mjs <command>` | The review gate (B-120): `check [--branch <name>] [--base <rev>]` says whether the branch needs a review record and whether its record passes (CI's `review` job), `patch-id` prints the branch's patch-id for the record, `lint` lints every file in `docs/review-records/` (also in `npm test`, `test/review-gate.test.js`). |
 | `npm run test:live` | The opt-in live tier against a PDI (see [Test tiers](#test-tiers)). Never part of `check`. |
 | `npm run pack:smoke` | Pack the tarball, install it into a temporary prefix and run the installed shim in every shell found on this machine, with an empty `AI4SNOW_HOME`. Contacts no instance. |
@@ -153,10 +153,13 @@ the platform list (`test/ci-tier.test.js`).
 A platform path adds only Windows 22.13.0 on a branch (OD-71 as OD-73 amends it): macOS runs in
 the nightly, which also runs every 4 hours, in every `full` dispatch and on the cut SHA. It
 returns to the branch gates only by a new decision entry (`BRANCH_MACOS` in
-`scripts/ci-tier.mjs`). A macOS leg that no runner acquired is re-run. A test leg may run 15 minutes,
-a macOS leg 45 until the 0.9-internal cut and 15 from then (OD-71; OD-73, E13-Q1), and a Windows leg
-25, in the test job and in the nightly (OD-75, E15-Q14): on 2026-12-16 the Windows legs took up to 15.1
-minutes, and two 22.13.0 legs ran out of time at 15 with every test passing so far.
+`scripts/ci-tier.mjs`). A macOS leg that no runner acquired is re-run. A test leg may run 15 minutes
+and a Windows leg 25, in the test job and in the nightly (OD-75, E15-Q14): on 2026-12-16 the Windows
+legs took up to 15.1 minutes, and two 22.13.0 legs ran out of time at 15 with every test passing so
+far. A macOS leg that runs `check`, in the full tier and in the nightly, may run 45 minutes, after the
+0.9-internal cut too, and a macOS `test:unit` leg 15; the check job may run 25 (OD-77, E17-Q3,
+amending OD-73 E13-Q1): on 2026-12-16 the nightly's macOS `npm run check` took 16 to 21 minutes, and
+a gate's coverage step up to 12.5.
 
 **On `main`**, one job runs: `audit` (`scripts/ci-audit.mjs`) checks that the pushed tip, the
 head of the fast-forward, has a `gate` check run from GitHub Actions that completed with success.

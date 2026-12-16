@@ -8,10 +8,10 @@ name: CI
 #   docs    every path is documentation: `check` only (Linux, Node 22.13.0)    about $0.01-0.03
 #   branch  anything else: `check`, and `test` on Linux 26.x and Windows 24.x  about $0.15-0.3
 #           a platform path adds `test` on Windows 22.13.0 and macOS 24.x      about +$0.5
-#           (macOS only while BRANCH_MACOS holds: OD-71 turns it off until the 0.9-internal cut
-#           and sets a macOS leg's limit to 45 minutes; OD-75 gives a Windows leg 25. A leg that no
-#           hosted runner acquires still fails after about 15 minutes, whatever its limit; only a
-#           re-run helps)
+#           (macOS only while BRANCH_MACOS holds: OD-71 turned it off, and only a new decision entry
+#           turns it back on (OD-73, E13-Q1). A macOS leg that runs `test:unit` may take 15 minutes and
+#           one that runs `check` 45 (OD-77, E17-Q3), a Windows leg 25 (OD-75). A leg that no hosted
+#           runner acquires still fails after about 15 minutes, whatever its limit; only a re-run helps)
 #           a packaging path adds `pack-smoke` on Linux and Windows            about +$0.05
 #   full    a dispatch: every OS with every Node version running `npm run check`
 #           (perf tests included), and every pack smoke                        about $1.1-2.6
@@ -106,7 +106,9 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
     name: check (ubuntu-latest, Node ${{ needs.plan.outputs.floor }})
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # 25 minutes (OD-77, E17-Q3): on 2026-12-16 the coverage step took 7 to 12.5 minutes in the
+    # gates, and one gate ran out of time at 15.
+    timeout-minutes: 25
     env:
       # Whether the identifier gate's deny-list secret is set, without its value: `if:` cannot
       # read the secrets context (B-504).
@@ -175,9 +177,11 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.test) }}
     runs-on: ${{ matrix.os }}
-    # Running time: 45 minutes for a macOS leg (OD-71), 25 for a Windows leg (OD-75, E15-Q14: on
-    # 2026-12-16 two 22.13.0 legs ran out of time at 15 with every test passing so far), 15 for the rest.
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 45 || matrix.os == 'windows-latest' && 25 || 15 }}
+    # Running time: 45 minutes for a macOS leg that runs `check`, as in the full tier and the nightly
+    # (OD-77, E17-Q3: on 2026-12-16 the nightly's macOS `npm run check` took 16 to 21 minutes), 25 for
+    # a Windows leg (OD-75, E15-Q14: on 2026-12-16 two 22.13.0 legs ran out of time at 15 with every
+    # test passing so far), 15 for the rest, a macOS `test:unit` leg included.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && matrix.script == 'check' && 45 || matrix.os == 'windows-latest' && 25 || 15 }}
     env:
       DENYLIST_SET: ${{ secrets.AI4SNOW_DENYLIST != '' }}
     steps:

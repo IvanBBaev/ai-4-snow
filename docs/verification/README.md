@@ -79,3 +79,10 @@ paused or resumed state and no date check, as nothing expires any more.
   observation (B-138, B-139, B-141).
 - `contradicted`: observations of the family disagree; both rows stay, and what the fact would
   gate stays off for the family that disagrees (B-139).
+
+## The cut checklists
+
+[cut-0.9-internal.md](cut-0.9-internal.md) is the checklist of milestone 0.9-internal (OD-39 C18;
+OD-68 E8-Q1, E8-Q3): one line per kept C18 line, each linked at the cut to its artifact on the cut
+SHA, and the mark. `node scripts/backlog.mjs cut 0.9-internal --final` checks it and prints the
+cut SHA (FIX-215).

@@ -13,8 +13,9 @@
 //   docs    every changed path is documentation: only the `check` job (static checks and coverage
 //           on Linux with the floor Node version)
 //   branch  anything else: also the unit tests on Linux 26.x and Windows 24.x. A platform path adds
-//           Windows on the floor, and macOS 24.x while BRANCH_MACOS holds (OD-71 turns it off until
-//           the 0.9-internal cut); a packaging path adds the pack smoke on Linux and Windows.
+//           Windows on the floor, and macOS 24.x while BRANCH_MACOS holds (OD-71 turned it off, and
+//           only a new decision entry turns it back on: OD-73, E13-Q1); a packaging path adds the
+//           pack smoke on Linux and Windows.
 //   full    a dispatch only: every OS with every Node version running `npm run check` (with the
 //           perf tests), and every pack smoke
 // On main (ci.yml plans there only when the audit found no green gate) the tier is at least branch,
@@ -55,8 +56,9 @@ const PLATFORM_LEGS = [
 ];
 /**
  * Whether a branch's platform path also adds the macOS leg. OD-71 (E11-Q1) takes macOS off the
- * branch gates until the 0.9-internal cut: it runs in the nightly (also every 4 hours until then),
- * in every full-tier dispatch and on the cut SHA. B-513's cut commit sets it back to true.
+ * branch gates, and the 0.9-internal cut does not bring it back (OD-73, E13-Q1): it runs in the
+ * nightly (also every 4 hours while this is false), in every full-tier dispatch and on the cut SHA.
+ * Only a new decision entry sets it back to true.
  */
 export const BRANCH_MACOS = false;
 const PACK_OSES = ["ubuntu-latest", "windows-latest"];

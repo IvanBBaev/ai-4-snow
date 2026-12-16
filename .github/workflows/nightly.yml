@@ -6,8 +6,9 @@ name: Nightly
 # to main). Before a release, dispatch it on main once the release commit is main's tip
 # (docs/RELEASING.md). A scheduled run skips the matrix when a nightly run already passed it on
 # main's tip less than 7 days ago: no change, no spend. The macOS legs run two at a time (FIX-052).
-# Until the 0.9-internal cut it also runs every 4 hours (OD-71): macOS is off the branch gates
-# (BRANCH_MACOS in scripts/ci-tier.mjs), and the cut removes the second schedule.
+# While macOS is off the branch gates (BRANCH_MACOS in scripts/ci-tier.mjs) it also runs every 4
+# hours (OD-71). The 0.9-internal cut keeps both (OD-73, E13-Q1): only a new decision entry returns
+# macOS to the branch gates, and the second schedule goes with that change.
 on:
   schedule:
     - cron: '17 3 * * *'
@@ -124,7 +125,8 @@ jobs:
         os: [macos-latest]
         node: ['22.13.0', '22.x', '24.x', '26.x']
     runs-on: ${{ matrix.os }}
-    # OD-71's limit for a macOS leg; a leg that no runner acquires still fails as above.
+    # OD-71's limit for a macOS leg, kept after the 0.9-internal cut (OD-77, E17-Q3); a leg that no
+    # runner acquires still fails as above.
     timeout-minutes: 45
     env: *check-env
     steps: *check-steps

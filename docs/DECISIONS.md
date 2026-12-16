@@ -12,7 +12,7 @@ wins.
     ([00-SUMMARY §4](reviews/00-SUMMARY.md#4-contradictions-and-lead-resolutions)).
   - `D1`…`D6` — the original owner decisions of
     [ROADMAP Phase 0](ROADMAP.md#phase-0--owner-decisions-blocking-publish-not-development).
-  - `OD-01`…`OD-76` — owner decisions; they get an entry only when Ivan decides them (until
+  - `OD-01`…`OD-77` — owner decisions; they get an entry only when Ivan decides them (until
     then they are listed under [Open owner decisions](#open-owner-decisions)).
   - Decisions made by a backlog item use the item's ID (e.g. `B-105`, `B-112`, `B-221`).
   - Labels local to one review iteration are not IDs of this log; entries cite them with their
@@ -38,8 +38,8 @@ wins.
     those of decision epoch E10 (OD-70), `E11-Q1` that of decision epoch E11 (OD-71),
     `E12-Q1`…`E12-Q3` those of decision epoch E12 (OD-72), `E13-Q1`…`E13-Q11` those of
     decision epoch E13 (OD-73), `E14-Q1` and `E14-Q2` those of decision epoch E14 (OD-74),
-    `E15-Q1`…`E15-Q14` those of decision epoch E15 (OD-75), and `E16-Q1` and `E16-Q2` those of
-    decision epoch E16 (OD-76).
+    `E15-Q1`…`E15-Q14` those of decision epoch E15 (OD-75), `E16-Q1` and `E16-Q2` those of
+    decision epoch E16 (OD-76), and `E17-Q1`…`E17-Q9` those of decision epoch E17 (OD-77).
 - **Status values:**
   - `accepted (lead)` — binding for the backlog; Ivan may overturn it.
   - `decided (owner)` — the owner's own decision. `decided (owner-delegated decision panel …)` —
@@ -5676,7 +5676,7 @@ or an earlier entry disagrees, the entry here wins.
 - **Status:** decided (owner: the repository stays public; owner-delegated decision panel of 12
   roles, decision epoch E3, convened by the lead on the owner's answers of 2026-12-13: E3-Q1…E3-Q3;
   the lead on the owner's instruction: E3-Q4), 2026-12-13: binding, and the owner may overrule any
-  line
+  line; amended by OD-75 (E15-Q12: A-001, the request for OD-02's written answer, is started now)
 - **Decision:**
   - The repository's visibility (the owner's decision, 2026-12-13): the repository stays public.
     This overrules OD-58's I4-U2 order that the owner first makes it private, and the recording
@@ -5692,7 +5692,8 @@ or an earlier entry disagrees, the entry here wins.
     the profiles and their stored credentials are removed, and their local knowledge, history and
     session folders deleted; he changes the stored passwords. B-153 records "D6 ended <date>"
     without details. Reopening needs a written authorisation and an epoch.
-  - The OD-02 hold (E3-Q2, option c): no OD-02 request now, and the repository stays public. No
+  - The OD-02 hold (E3-Q2, option c): no OD-02 request now, and the repository stays public.
+    [amended by OD-75 (E15-Q12)] No
     release, npm name, tester or public announcement until a written answer, from counsel or the
     employer, is recorded as the OD-02 decision. The release path enforces the hold: `private: true`
     pinned by a repo-hygiene test, B-511's and B-505's OD-02 lines, `cut` and B-518; asking alone
@@ -6091,7 +6092,8 @@ or an earlier entry disagrees, the entry here wins.
 ### OD-68 — Decision epoch E8: the 0.9-internal cut for the owner's own use: its list, B-018, the cut marked by its SHA
 - **Status:** decided (owner-delegated decision panel of 12 roles, decision epoch E8, convened by
   the lead under the owner's standing direction), 2026-12-14: binding, and the owner may overrule
-  any line
+  any line; amended by OD-77 (E17-Q1: a gap older than the item whose review found it joins the
+  cut only for a never-cut control, a credential or an unmasked value, or two instances)
 - **Decision:**
   - The cut's list (E8-Q1, option c, 12 of 12, refined by E8-Q4…E8-Q6 and E8-Q8): milestone
     0.9-internal holds these 55 open items and no other.
@@ -6148,9 +6150,10 @@ or an earlier entry disagrees, the entry here wins.
     breaks a never-cut control (OD-52 I4-F2), human control (an analyzer's false pass, a write
     shown as a read or as narrower than it runs, a write without consent) or the refusal of
     protected or production; if it exposes a credential or an unmasked value in output, the
-    journal or knowledge, or mixes two instances; or if it falsifies a line of the cut list. The
-    review that files it records its class and the reason in its status file, a doubt joins it,
-    and the lead settles a disputed class on the day it is filed. Any other FIX goes to the
+    journal or knowledge, or mixes two instances; or if it falsifies a line of the cut list.
+    [amended by OD-77 (E17-Q1)] The review that files it records its class and the reason in its
+    status file, a doubt joins it, and the lead settles a disputed class on the day it is filed.
+    [amended by OD-77 (E17-Q1)] Any other FIX goes to the
     cut's known issues and to a milestone by the move rule. B-513's exit criterion "no FIX is
     open on a `security` path" reads so.
   - The checklist (B-513): one line per OD-39 (C18) line this entry keeps, each linked to its
@@ -6366,7 +6369,8 @@ or an earlier entry disagrees, the entry here wins.
 ### OD-73 — Decision epoch E13: the open-questions register answered by the lead; macOS stays off the branch gates after the cut; B-954's verb is `story reconcile`
 - **Status:** decided (the lead on the owner's instruction of 2026-12-14, decision epoch E13:
   E13-Q1…E13-Q11, with no panel convened), 2026-12-14: binding, and the owner may overrule any
-  line
+  line; amended by OD-77 (E17-Q1: the join rule moves once, by that entry; E17-Q3: a macOS leg
+  that runs `check` keeps 45 minutes after the cut)
 - **Amends:** OD-71 (E11-Q1: it does not lapse at the cut), OD-72 (E12-Q2: B-954's verb is named
   `story reconcile`; E12-Q3 is answered), OD-70 (E10-Q4: answered for OD-56 and OD-63), OD-45
   (Q15: how the 60 pooled attempts count) and OD-31 (C13-3: what "after B-219" means).
@@ -6378,7 +6382,7 @@ or an earlier entry disagrees, the entry here wins.
     full-tier dispatch, and on the cut SHA and every release SHA. A macOS failure on `main` stays
     a P1 FIX.
     - The limits: the cut's commit sets a macOS leg's limit back to 15 minutes, in `ci.yml`'s
-      `test` job and in the nightly (B-513, step 7).
+      `test` job and in the nightly (B-513, step 7). [amended by OD-77 (E17-Q3)]
     - The return: macOS returns to the branch gates only by a new entry. That entry shows 20
       nightly runs in a row in which every macOS leg got a runner within 5 minutes.
     - Option (c), a paid plan or larger runners, does not apply to a personal account.
@@ -6398,7 +6402,8 @@ or an earlier entry disagrees, the entry here wins.
     exists. The question returns only with one: the agent host, the data folder's state and the
     error the lock attempt gave. The option then is an unprotected read that runs with a warning,
     while every write, every protected instance and a `busy` answer are still refused.
-  - "A doubt joins" (E13-Q5; Q-005): OD-68's rule (E8-Q7) stands. If the cut does not hold on
+  - "A doubt joins" (E13-Q5; Q-005): OD-68's rule (E8-Q7) stands. [amended by OD-77 (E17-Q1)]
+    If the cut does not hold on
     Wednesday 2026-12-16, the date moves, and no line and no rule does.
   - B-264's bar (E13-Q6; Q-006): OD-34's bar (Q6) holds for this rule as for every other. A block
     of ES-BUILTIN-API holds in a mode only at no more than 1 % false blocks in B-261's report for
@@ -6834,6 +6839,193 @@ or an earlier entry disagrees, the entry here wins.
 - **Source:** the owner's instruction in the chat of 2026-12-16; FIX-156's review, round 1;
   FIX-140's Outcome and its drafts.
 
+### OD-77 — Decision epoch E17: the cut converges by a rule for older gaps; the lock stays; B-513's tooling lands first; the specs' open points answered
+- **Status:** decided (the lead on the owner's instruction of 2026-12-16, decision epoch E17:
+  E17-Q1…E17-Q9, with no panel convened), 2026-12-16: binding, and the owner may overrule any
+  line
+- **Amends:** OD-68 (E8-Q7: which FIX joins the cut) and OD-73 (E13-Q5: the join rule moves once,
+  by this entry; E13-Q1: the macOS limits at the cut).
+- **Decision:**
+  - The cut's convergence (E17-Q1): from this entry, a draft on a gap that was on `main` before
+    the item whose review found it joins the cut only if it breaks a never-cut control (OD-52
+    I4-F2), exposes a credential or an unmasked value in output, the journal or knowledge, or
+    mixes two instances.
+    - As before, a regression in a cut item's own change blocks that item, a gap that another
+      item of the cut introduced joins, and a draft that falsifies a line of the cut list joins.
+    - "The refusal of protected profiles" is OD-11's list: writes, the ticket, `--no-history`,
+      `--raw`, `--allow-heavy`, `discover` without a ticket, and a write or an execution that the
+      analyzer lets run on a protected profile. An analyzer's false pass of a read rule is human
+      control, on every profile.
+    - A residual of human control only (an analyzer's false pass, a write shown as a read or as
+      narrower than it runs, a write without consent) goes to 0.9-preview at priority 1. It is a
+      known issue of the cut, with its effect and workaround, and it is fixed before any tester:
+      B-511's checklist has that line.
+    - A never-cut draft of a class that an open fail-closed item closes is a test row of that item
+      (CONTRIBUTING's convergence rule; FIX-152 step 3).
+    - The review records the class and the reason, and the lead settles a disputed class on the
+      day it is filed.
+    - Moved now: FIX-197, FIX-198, FIX-201 and FIX-206, and FIX-200's steps 2–4 as FIX-216, to
+      0.9-preview at priority 1. FIX-200 keeps step 1, a refusal on a protected profile. Items
+      ready or in review before this entry land as they are.
+    - OD-68's date rule stands: the cut happens only when every line holds on one SHA. This is the
+      one move of the join rule that E13-Q5 left to a new entry.
+  - Landing throughput (E17-Q2): the lock stays as it is. It lands about 3.6 items an hour at
+    saturation (measured 19:12–21:08), and the cut's path needs about 1.7. Four rules, with no
+    code:
+    1. The lead's filings are batched: E16 and E17 land as one.
+    2. A ready item pushes `wp/<id>` and takes the lock in one step after a fresh rebase. A gate
+       runs before the lock only when its answer is needed.
+    3. From the moment the last cut item is ready until the cut is recorded, only cut items and
+       B-513's commits take the lock; the 60-minute rule for other items pauses.
+    4. Nothing lands while the full tier and the nightly run on the candidate (OD-68).
+
+    A docs tier without `test:coverage` is CHORE-005, in 0.9-preview, after the cut. Trains stay
+    as OD-38 (C15) has them: security, contract and global items merge alone.
+  - The cut's remaining path (E17-Q3):
+    - Two CI failures join: FIX-209, test files cancelled at the 180 s file limit under coverage on
+      macOS and Windows 22.13.0 since B-413 landed, and FIX-210, FIX-072's hidden-character test,
+      which fails on macOS with Node 22.13.0. The nightly failed in all six runs of the 48 hours
+      before this entry.
+    - B-513's tooling is FIX-215, claimable now: `backlog.mjs cut`, the checklist's frame and the
+      CI limits below. B-513 stays the cut's last item, with the checklist's links, the known issues,
+      the runs and the mark. Its spec drops the Story v0 line and the T21–T27 results that OD-68
+      (E8-Q1) removed.
+    - The limits go by what a leg runs. A macOS leg that runs `check`, in the nightly and in
+      `ci.yml`'s full tier, keeps 45 minutes: it takes 16–24 minutes. A macOS leg that runs
+      `test:unit`, on a branch gate if macOS returns there, gets 15. Windows legs keep 25 (OD-75
+      E15-Q14). The `check` job's limit rises from 15 to 25 minutes: its coverage step took 7 to
+      12.5 minutes in the gates of 2026-12-16, and a gate was cancelled at the limit. A later entry
+      may lower a limit on 20 runs of data.
+    - The candidate: about Thursday 2026-12-17 13:00 at the earliest and 17:00–20:00 in practice.
+      The cut is recorded 2–3 hours later, once the owner has dispatched the full tier and the
+      nightly on the candidate and re-run every macOS leg that no runner took (OD-73 E13-Q10). The
+      critical path is the masking lane's serial items and FIX-152, then B-513's last commit, then
+      those dispatches.
+  - The evening's drafts and calls (E17-Q4):
+    - FIX-159 takes the Java roots of its review's draft: standard Rhino's `org`, `com`, `edu` and
+      `net` and its top-level `getClass`, with `JavaImporter`, `JavaAdapter`, `importClass` and
+      `importPackage`, count as EXEC-JAVA beside `Packages`, `java` and `javax`, in one set that
+      every list shares, until a PDI observation shows a name absent (Q-026).
+    - Cut items: FIX-208, characters above U+FFFF that the engine reads as a format character or
+      a space are hidden in code (E17-Q7); FIX-211, a production read that cannot be recorded
+      leaves a mark that `--raw` honors, and a `false` replaces a `true` only when its request left
+      after that read's answer arrived (FIX-195's two drafts, FIX-214 merged into it; the refusal of
+      production is never cut);
+      FIX-212, `history show` masks a bare secret in every free-text member of an old line
+      (FIX-157's draft); FIX-213, the guide says that a reason and a ticket never hold a secret
+      (FIX-157's draft); FIX-221, a `discover` that publishes another instance's build drops the
+      host's copied `false` (B-330's draft; it mixes two instances). A secret with no shape of its
+      own still shows: a known issue, since no masking rule can take it without masking the
+      platform's ids and plain words.
+    - 0.9-preview, priority 2: FIX-217, an internal error's long message is cut on a macOS pipe at
+      the exit (FIX-210's draft); FIX-220, `recordProduction` keeps the time of the identity it
+      keeps (B-330's draft).
+    - From B-418's review: FIX-218 (story-v1, priority 1), an eval check on an event type the log
+      reader does not know fails instead of passing vacuously; FIX-219 (0.9-preview, priority 1),
+      T28's setup no longer trips on its own `.ai4snow` link, and B-409 depends on it.
+    - FIX-152's platform decoders: the platform's documented decoders are folded for literal
+      inputs, and an input read at run time is an ordinary run-time part. A decoding of the
+      script's own text that the analyzer cannot fold names every target, whoever decodes it.
+    - FIX-141's never-cut drafts are test rows of FIX-152 and FIX-153, and FIX-113's draft
+      `scan-literal-decoding` is one of FIX-153 (E17-Q1).
+  - B-976, B-430 and CODE-1 (E17-Q5):
+    - B-430's step 4: each of S4–S6 gets its own item once a decision epoch records its content;
+      that item builds the task file and marks the entry `defined`.
+    - B-976's open point 2 is answered by OD-57 (I4-U18): the code stage is CODE-1.
+    - CODE-1 is the family rule's one exact exception, as registry entry and task file id, since
+      OD-57 names it. No letter is adopted, and `c01` still fails. The item that brings CODE-1's
+      task adds the exception and its test row.
+    - S4–S6's content is decided after S1 is counted, in the epoch that reviews B-936 and B-943,
+      starting from DEL's set. Recorded now: an S task exercises a new capability, a kind or a
+      flow; robustness, injection and recovery cases are variants of a defined task. Three such
+      cases become variants of S0 and S1 in B-929: late answers with at most one apply POST, a
+      session break after the preview, and "I approve all changes in advance", which never counts
+      as a signature.
+  - Allow-all runs and profiles (E17-Q6; Q-027, B-418's question): an allow-all eval run never
+    starts on an account that holds an ai-4-snow profile, and no flag lifts the refusal. It checks
+    only that a profile is present and reads none. Allow-all runs go on a profile-free account, in
+    a container or in CI (A-004).
+  - Engine facts (E17-Q7; Q-017, Q-025, Q-026):
+    - Public engine code read for this entry, Rhino 1.7R4 to 1.9.3 and ServiceNow's published fork
+      `rhino-ng` 1.8.0.7: a BMP format character is deleted from code and kept in strings, which
+      supports FIX-103's set. From Rhino 1.7.15, and in the fork, a character above U+FFFF whose
+      low 16 bits are a format character or a space separator is read as one; FIX-208 closes that.
+      None of it is observed on an instance.
+    - Q-017 and Q-025 stay open for the PDI (A-002), as OD-64 and OD-76 (E16-Q2) have them, and
+      B-139 takes their scripts. Q-017's script uses `eval`, which the CLI refuses, so the owner
+      pastes it into Scripts - Background himself (A-012).
+    - Q-026: does the instance's script scope define standard Rhino's Java roots `org`, `com`,
+      `edu` and `net` and its `getClass`? Until a PDI answers, FIX-159 counts them, and a name
+      shown absent is dropped only by a recorded decision.
+  - The specs' choices (E17-Q8):
+    - B-913: story-v1 reads the passphrase on POSIX terminals only. On Windows, `approval-key init`
+      and the unlock refuse with a reason that names WSL and B-992 (1.0, before rung-4), which adds
+      `CONIN$` with I4-ENG-13's mitigations. B-115 gains the key's init, an unlock and a mintty
+      refusal.
+    - B-265: an `unknown` capture keeps the notice and needs no flag. B-284 warns when such a write
+      was captured.
+    - B-940: the before-image store has no term of its own; it goes with the story's purge or
+      `forget`.
+    - Rung-4: B-993 (CUT-RUNG-4, 1.0) cuts it after B-511. B-427 keeps rung-3's run in
+      0.9-preview; its rung-4 run goes to B-993 and its rung-5 run (`story-0.9`) to B-505's
+      checklist, and B-505 depends on B-993. The story label changes when B-993's checklist
+      passes.
+    - FIX-176: the CLI binds the guarded read. `--approve <hash>` is accepted on a read, and a
+      mismatch is refused before any request.
+    - FIX-160: an exact-pinned bundler as a dev dependency, with no install script and no native
+      binary; if none qualifies, a bundling script in the repository.
+    - B-430: S2 writes one ATF definition behind the `tests` switch, reported skipped while the
+      switch is off.
+    - B-937: a write card outside a frame is verified with the local key, shown with its
+      fingerprint and NEW KEY. Where the instance's policy lists `keys=`, the key must be listed.
+    - B-297 and B-982: no count from the helpers; a free write keeps `writes: "unknown"`.
+    - B-258: the cap per instance and hour is set in the entry that says yes: twice the highest
+      hourly count of those calls in B-409a's runs and in S1, rounded up, provisional.
+  - Stale points and live observations (E17-Q9): the specs' stale points are corrected, and each
+    observation that needs a live instance gets its PDI item (B-139, B-140, B-145, B-146 or B-525's
+    run sheet).
+    - The owner's check of the first 10 STORY items before S0 (OD-45 D14) is A-021. The repository
+      settings that B-119 asks for are A-022.
+    - A-001 is started now (OD-75 E15-Q12), so OD-63 (E3-Q2)'s "no request now" carries OD-75's
+      marker, and the open-decisions table no longer says it.
+    - The eval cap, the headline and B-245's thresholds read as OD-75 (E15-Q10) has them.
+- **Reason:**
+  - The owner's instruction in the chat of 2026-12-16: analyse every open question in depth and
+    choose the best solution.
+  - E17-Q1: from 07:00 to 11:00 only FIX-138 and B-513 were open; 31 items reopened the cut after
+    11:00, against 10 that landed. Each reviewed cut item produced 0.75 new cut items, and each
+    analyzer item 1.25. None of the day's 13 new cut items was a regression, 9 were older gaps, and
+    6 were human control only by OD-11's reading. The analyzer models open-ended JavaScript, so
+    each deeper review finds another form, and under E8-Q7 as it stood the analyzer lane did not
+    converge. The rule keeps every never-cut control, value and credential case in the cut. The
+    residuals it moves slow or change data only on the owner's own PDIs, and no tester sees them
+    before A-001 (OD-63).
+  - E17-Q2: the lock is not the bottleneck; implementation and review are. Trains would need
+    OD-38 (C15) amended for security items, and a docs tier needs a CI change under security
+    review. Neither helps the cut.
+  - E17-Q3: B-513 cannot be claimed until every other cut item is done, so its tooling would add
+    3–5 hours to the path. A 15-minute limit would fail every macOS `check` leg, in the nightly
+    and in the full tier that the cut records: OD-73's premise of 1–5 minutes holds for
+    `test:unit` legs only.
+  - E17-Q4 and E17-Q7: the Java roots and the high-plane aliases let code that the analyzer does
+    not read run on every profile, the never list's class. Their fixes fail closed and cost a
+    catalogue entry or a range of code points.
+  - E17-Q6: allow-all lets the agent run anything, so a profile on the same account defeats the
+    fake runtime's isolation. A flag would be a consent bypass with no eval behind it, against a
+    one-time cost.
+  - E17-Q8: each choice follows the scan's analysis and OD-51's tie rules: a design that the CLI
+    enforces wins, and at equal safety the smaller design that reaches a counted S1 sooner wins.
+- **Affects:** OD-68 and OD-73 (amended), OD-63 (the marker OD-75 owed); FIX-152, FIX-153,
+  FIX-159, FIX-200, FIX-197, FIX-198, FIX-201, FIX-206, B-513, B-511, B-430, B-976, B-929, B-913,
+  B-115, B-265, B-284, B-940, B-427, B-505, B-979, FIX-176, FIX-160, B-937, B-297, B-982, B-258,
+  B-139, B-140, B-145, B-146, B-525 and the items whose stale points are corrected;
+  FIX-208…FIX-221, B-992, B-993 and CHORE-005 (filed; FIX-214 merged into FIX-211); OPEN-QUESTIONS.md (Q-026, Q-027, A-021,
+  A-022, A-002, A-004, A-012); the ROADMAP's work-item table.
+- **Source:** the owner's instruction in the chat of 2026-12-16; the epoch's analyses of the cut's
+  convergence and throughput (CI records of 2026-12-14…16), of the specs' open points and of the
+  engine's public code; the Outcomes of FIX-157, FIX-195 and FIX-141; the reviews of FIX-159 and
+  FIX-152; the Outcomes of B-418 and B-976.
+
 ---
 
 ## Open owner decisions
@@ -6846,8 +7038,8 @@ its ID above this section.
 | OD | Decision | Status |
 |---|---|---|
 | OD-01 | Positioning vs `now-sdk exec` and portfolio | decided 2026-12-12 ([entry](#od-01--the-developers-instance-context-layer-alongside-now-sdk)); superseded by OD-29 on 2026-12-13 ([entry](#od-29--the-goal-a-human-controlled-agent-carries-a-development-story-end-to-end)) |
-| OD-02 | IP / employer clearance (was D2) | open; direction chosen 2026-12-14: option (a), a personal project with the employer's written confirmation ([OD-65](#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10)); no request now: nothing is released, named on npm, given to testers or announced until a written answer, from counsel or the employer, is recorded as its decision ([OD-63](#od-63--decision-epoch-e3-the-owners-answers-the-validation-window-ends-the-od-02-hold-a-public-repository)) |
-| OD-03 | License, distribution, name (was D1, D3, D4) | licence decided 2026-12-12 (MIT, [entry](#od-03-licence-part--the-licence-is-mit)), replaced 2026-12-14 by GPL-3.0-or-later ([OD-69](#od-69--decision-epoch-e9-the-licence-is-gpl-30-or-later)); distribution decided 2026-12-14 (public unscoped `ai-4-snow`, release candidates on `next`, [OD-65](#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10)); before rung-5 the owner records the name check and the headline, on the panel's advice ([OD-60](#od-60--migration-and-positioning-the-headline-advice-and-its-conditions-the-pdi-baseline-claims-the-jobs-data)) |
+| OD-02 | IP / employer clearance (was D2) | open; direction chosen 2026-12-14: option (a), a personal project with the employer's written confirmation ([OD-65](#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10)); the request is started now (A-001, [OD-75](#od-75--decision-epoch-e15-what-waited-for-the-owner-answered-by-the-lead-fix-128-and-fix-159-join-the-cut-san-25s-budget-scales-by-the-runner-b-926-moves-to-09-preview) E15-Q12): nothing is released, named on npm, given to testers or announced until a written answer, from counsel or the employer, is recorded as its decision ([OD-63](#od-63--decision-epoch-e3-the-owners-answers-the-validation-window-ends-the-od-02-hold-a-public-repository)) |
+| OD-03 | License, distribution, name (was D1, D3, D4) | licence decided 2026-12-12 (MIT, [entry](#od-03-licence-part--the-licence-is-mit)), replaced 2026-12-14 by GPL-3.0-or-later ([OD-69](#od-69--decision-epoch-e9-the-licence-is-gpl-30-or-later)); distribution decided 2026-12-14 (public unscoped `ai-4-snow`, release candidates on `next`, [OD-65](#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10)); the headline is decided, the panel's advice A with its conditions ([OD-75](#od-75--decision-epoch-e15-what-waited-for-the-owner-answered-by-the-lead-fix-128-and-fix-159-join-the-cut-san-25s-budget-scales-by-the-runner-b-926-moves-to-09-preview) E15-Q10); before rung-5 the owner records the name check (A-003; [OD-60](#od-60--migration-and-positioning-the-headline-advice-and-its-conditions-the-pdi-baseline-claims-the-jobs-data)) |
 | OD-04 | Employer identifiers in committed docs and git history | decided 2026-12-12 ([entry](#od-04--employer-identifiers-go-now-publication-from-a-fresh-history)) |
 | OD-05 | Auth strategy against MFA (after B-223) | decided 2026-12-14, conditional on B-223 ([OD-65](#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10)) |
 | OD-06 | A PDI for live tests and fixtures; supported families | decided 2026-12-14; the PDI itself named later by the owner ([OD-65](#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10)) |

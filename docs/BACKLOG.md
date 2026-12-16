@@ -1135,7 +1135,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 ### B-027 — An ATF start checks the runner property and outbound e-mail before line 1 (ATF-RUN-PRECONDITION)
 - **Wave:** W0 · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 1 ·
   **Depends on:** B-026, B-279, B-268 · **Effort:** S · **Review:** security · **Stability:** stable ·
-  **Needs owner / live instance:** no (`verified: false` until the register has `sn_atf.runner.enabled` from the lead's read-only batch)
+  **Needs owner / live instance:** no (`verified: false` until B-139 observes `sn_atf.runner.enabled`, PF-a-21, on the PDI's family)
 - **Sources:** U4 (I3; GRC's addition: with SMTP active on `confidential`, an explicit
   confirmation), OD-42 (D11: the runner property read as a precondition, never set; e-mail: SMTP
   off, or a confirmation), OD-32 (C12-3: preconditions exit 3); I3-SCR-04, I3-PLAT-13, I3-GRC (U4)
@@ -1298,7 +1298,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 ### B-031 — A GlideAggregate ordered by a field and read once as a total; the grouping trap pinned by behaviour (CORR-AGG-ORDERBY)
 - **Wave:** W0 · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
   **Depends on:** B-278 (done) · **Effort:** S · **Review:** contract · **Stability:** stable ·
-  **Needs owner / live instance:** no (`verified: false` until the lead's read-only batch records `orderBy`'s grouping)
+  **Needs owner / live instance:** no (`verified: false` until B-139 observes `orderBy`'s grouping on the PDI's family)
 - **Sources:** U7 (I3: "GlideAggregate with `orderBy(f)`, read once as a total" (SCR); "a
   behavioural test that kills the mutant without the golden bytes" (QA)), OD-34, OD-49 (Q9: kills
   must be behavioural, not by golden bytes); I3-SCR-01, I3-QA-14
@@ -1603,7 +1603,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 ### B-039 — `COUNT` on a field joins CORR-AGG-IMPLICIT-GROUP, `COUNT(DISTINCT)` once a PDI fact confirms its grouping; the guide's `COUNT` line (CORR-AGG-COUNT)
 - **Wave:** W0 · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-278 (done), B-031 · **Effort:** S · **Review:** contract · **Stability:** stable ·
-  **Needs owner / live instance:** no (`COUNT(DISTINCT)` waits for a PDI fact)
+  **Needs owner / live instance:** no (`COUNT(DISTINCT)` waits for B-139's row on the PDI)
 - **Sources:** OD-61 (E1-B-278, option a: `COUNT` on a field falls under CORR-AGG-IMPLICIT-GROUP's
   rule for `MAX`, `MIN`, `SUM` and `AVG`; `COUNT(DISTINCT)` joins once a PDI fact confirms its
   grouping; it blocks only at no more than 1 % false blocks on the corpus (OD-34); `guide glide`
@@ -1644,8 +1644,9 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      test finds the `COUNT` line.
 - **Tests to add:** rule fixtures, the corpus case, the fake-runtime conformance case, the guide
   line's test.
-- **Open points:** which B-219d batch observes `COUNT(DISTINCT)`'s grouping on a PDI (the order of
-  facts, b26).
+- **Open points:** Answered by OD-75 (E15-Q10): across the batches, the facts that S0 and S1 need
+  come first, then the rest by their number of dependents (b26); B-139's batch observes
+  `COUNT(DISTINCT)`'s grouping (OD-77 E17-Q9).
 
 ---
 
@@ -2005,8 +2006,9 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 - **Checked against OD-51…OD-60:** milestone story-v1; a prerequisite of B-138, B-140 and B-145, which gate 11 needs before S0 (OD-52 (I4-Q5)).
 
 ### B-115 — Windows acceptance run on the owner's machine
-- **Wave:** W1 · **Depends on:** B-103, B-104, B-105, B-106, B-108 · **Effort:** M · **Needs owner / live instance:** yes (owner's Windows machine and PDI)
-- **Sources:** QA-08, ENG Windows checklist (reviews/03 §6), ROADMAP Windows checklist
+- **Wave:** W1 · **Depends on:** B-103, B-104, B-105, B-106, B-108, B-992 · **Effort:** M · **Needs owner / live instance:** yes (owner's Windows machine and PDI)
+- **Sources:** QA-08, ENG Windows checklist (reviews/03 §6), ROADMAP Windows checklist; OD-77
+  (E17-Q8: the approval key's steps, once B-992 reads `CONIN$`)
 - **Files:** `docs/verification/windows-<date>.md`
 - **Context to read:** reviews/03 §6; ROADMAP.md "Windows checklist".
 - **What to do:**
@@ -2019,7 +2021,9 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      - a proxy and a corporate CA, if applicable;
      - Ctrl+C;
      - `migrate`;
-     - the paths under `%LOCALAPPDATA%`.
+     - the paths under `%LOCALAPPDATA%`;
+     - `approval-key init` and an unlock in a native console (B-992), and their refusal under mintty
+       without ConPTY.
   2. Record pass/fail per step and open follow-up items for failures.
 - **Acceptance criteria:**
   1. Every checklist step has a result.
@@ -2104,7 +2108,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 - **Wave:** W1 · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 1 ·
   **Depends on:** B-128, B-120, B-159, OD-57 · **Effort:** M · **Review:** standard ·
   **Stability:** stable ·
-  **Needs owner / live instance:** no (the token comes from the environment; the owner creates the integration session, gives it the merge rights and pays for Actions)
+  **Needs owner / live instance:** no (the token comes from the environment; the owner creates the integration session, gives it the merge rights and makes `gate` the required check without bypass: A-022)
 - **Sources:** OD-57 (I4-Q26: a dedicated integration session with the merge rights lands trains
   of at most four items at an exact SHA and implements nothing itself; I4-U15: the full tier
   once, at the train's tip; the owner's payment method and cap for Actions), OD-38 (C15: 1C, 3),
@@ -2302,7 +2306,8 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 
 ### B-123 — Split `cli.ts` into command modules; derived pack list; `doctor` check registry (CLI-SPLIT)
 - **Wave:** W1 · **Lane:** CORE · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** B-250, B-251, B-252, B-253, B-255, B-227, B-238, B-275, B-276, B-277, B-130, B-279, B-017, B-024, B-023, B-020
+  **Depends on:** B-250, B-251, B-252, B-253, B-255, B-227, B-238, B-275, B-276, B-277, B-130, B-279, B-017, B-024, B-023, B-020 ·
+  **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-38 (Q9: wave 1, leaf modules beside it; C16: the ratchet calibrated here, review
   paths), OD-37 (C19: the registry's `reads` and `requests`), OD-20 (P7); I2-DEL-02, I2-DEL-10,
   I2-DEL-13, I1-ENG-09, I2-ENG; OPEN-POINTS #9 (B-227 first)
@@ -2606,7 +2611,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 ### B-131 — The owner samples one record in five, checks each of the first 10 story items, and signs off every relaxation of a data rule
 - **Wave:** W1 · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-120, OD-38, OD-45 · **Effort:** M · **Review:** standard · **Stability:** stable ·
-  **Needs owner / live instance:** no (building it; the owner's checks run asynchronously)
+  **Needs owner / live instance:** no (building it; the owner's checks run asynchronously; his check of the first 10 STORY items is A-021, before S0)
 - **Sources:** OD-38 (C16: 2A); OD-26 (Q31); OD-45 (D14: the sign-off is the owner's recorded go
   "and independent review with the owner checking 100 % of the first 10 story items"); panel GRC
   and KNW (C16), QA (C16: acceptance sampling), DEL (G6)
@@ -2622,9 +2627,10 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      privacy or retention record, or else the fifth. The owner checks them asynchronously, and
      a due sample never blocks a merge.
   3. Story items (OD-45). Each of the first 10 lane-STORY items to land needs an approving record,
-     whatever its review class, and each is due to the owner. `owner-due --story` lists the 10 with
-     their `Owner check`; B-930' sign-off line passes only when all 10 read `ok`; later story
-     items join the one-in-five sample.
+     whatever its review class, and each is due to the owner, who checks it and writes `Owner check:
+     ok` before S0 (A-021). `owner-due --story` lists the 10 with their `Owner check` and lints the
+     records B-930's sign-off cites; that line passes only when all 10 read `ok`; later story items
+     join the one-in-five sample.
   4. A failed check stops its class. `review` fails every new record of that review class until
      the failed record names a `FIX-nnn` that is done.
   5. `review` fails a record that answers "relaxes" with yes but has no owner sign-off. It also
@@ -2979,7 +2985,8 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   facts open items cited B-219 for, FIX-034's and FIX-041's included); it is 0.9-preview and no
   longer waits for B-219, as the PDI's observation is the preview's read part and the scripts
   come from B-137's kit; the E1 review's second round (the criterion names B-219a's batch less the
-  rows others own); OD-75 (E15-Q1: P16 in the form B-926 calls); checked against OD-30…OD-61
+  rows others own); OD-75 (E15-Q1: P16 in the form B-926 calls); OD-77 (E17-Q7: the scripts of
+  Q-017, Q-025 and Q-026; E17-Q9: the rows that open items wait for); checked against OD-30…OD-61
 - **Files:** `docs/verification/platform-facts.md`, `test/fake-glide-conformance.test.js`,
   `eval/fake-glide/`, the switches the facts gate (`verified` flags in `src/analyzer/data/*.json`),
   `guide glide`
@@ -2992,14 +2999,33 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      run; results are counts, booleans and metadata only. The rows B-138, B-140 and B-145 observe
      are theirs (G0 and the production property; the policy property, `setStrictQuery` and the
      `isValid`/`isValidField` truth table; the retention properties); RO-2, RO-5 and RO-6 have no
-     PDI substitute and stay B-219's, `provisional` (OD-58). The batch also takes four facts that
-     open items wait for: whether field names match without regard to case (FIX-034); whether
-     a script reaches `__parent__`, `__proto__` or `caller` (FIX-041); P16, in the form B-926
-     calls (OD-75 E15-Q1): `GlideFilter.checkRecord` on a record changed in memory, without
-     `update()`, with `setEnforceSecurity(true)`, `VALCHANGES` and `CHANGESTO`, and a control that
-     shows a `javascript:` condition is never evaluated; and Q-025 (OD-76 E16-Q2): whether the
-     global object can hold a getter, a setter or a read-only member under a name a script uses
-     without declaring it, and whether code that runs before the script can make one.
+     PDI substitute and stay B-219's, `provisional` (OD-58). Among the batch's rows, open items wait
+     for the ATF runner switch, PF-a-21 (B-027), Scripting Governance's property, PF-a-17 (B-283),
+     and the table statistics: whether `sys_physical_table_stats` can be read, how recent its
+     samples are and the unit of its counts (B-272, B-620). The batch also takes the facts that
+     open items wait for: whether field names match without regard to case (FIX-034); whether a
+     script reaches `__parent__`, `__proto__` or `caller` (FIX-041); beside them (OD-77 E17-Q9),
+     `orderBy`'s grouping on a GlideAggregate read once as a total (B-031) and `COUNT(DISTINCT)`'s
+     grouping (B-039); P16, in the form B-926 calls (OD-75 E15-Q1):
+     `GlideFilter.checkRecord` on a record changed in memory, without `update()`, with
+     `setEnforceSecurity(true)`, `VALCHANGES` and `CHANGESTO`, and a control that shows a
+     `javascript:` condition is never evaluated; which helpers a list's condition builder writes for
+     a relative date range, with a UI step under A-012 in which the person builds the filter and
+     copies the query (FIX-168); and the engine facts of OD-77 (E17-Q7):
+     - Q-025 (OD-76 E16-Q2): whether the global object can hold a getter, a setter or a read-only
+       member under a name a script uses without declaring it, and whether code that runs before
+       the script can make one. Three scripts: A, read-only, an inventory of the global object's
+       members and their descriptors; B, optional, trials in memory of a bare write to each kind of
+       member, each removed again in `finally`; C, optional, a marker set in one run and removed in
+       the next, which shows whether the top-level scope outlives a run.
+     - Q-017 (OD-64): whether the engine drops a format character in code, recorded at class level
+       only. Its script includes the alias code points U+1200B, U+2200B and U+12000 (FIX-208), and
+       it uses `eval`, which the CLI refuses, so the person pastes it into Scripts - Background
+       (A-012).
+     - Q-026: whether the instance's script scope defines the standard Rhino Java roots `org`,
+       `com`, `edu` and `net` and the top-level `getClass`, and whether `x.getClass()` on a Glide
+       object returns a Java class (FIX-159). A name shown absent leaves FIX-159's set only by a
+       recorded decision.
   2. Each result becomes a row by hand, "observed on one instance of family <family>", source
      `pdi` (B-153), with its date: it meets OD-39's 0.9-preview read criterion for that family
      (OD-61). Where B-219 observed the same fact on the validation instance, agreement makes it
@@ -3007,9 +3033,9 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      stays off for the family that disagrees.
   3. Each gated switch reads the family it was observed or verified on, never globally; the fake
      runtime follows every observed fact.
-- **Acceptance criteria:** every row of B-219a's batch and the four added facts, other than RO-2,
-  RO-5, RO-6 and the rows of B-138, B-140 and B-145, has a PDI result with its family and date, or
-  the reason it has none; a two-family unit test shows each switch on only for its own family; the
+- **Acceptance criteria:** every row of B-219a's batch and the added facts, other than RO-2, RO-5,
+  RO-6 and the rows of B-138, B-140 and B-145, has a PDI result with its family and date, or the
+  reason it has none; a two-family unit test shows each switch on only for its own family; the
   conformance tests pass; no host, user or sys_id is in the repository.
 - **Tests to add:** per-family switch tests; conformance updates.
 
@@ -3050,7 +3076,9 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      the captured names of two records whose `_`-joined name parts coincide (for example choices on
      table `x_a`, element `b`, and on table `x`, element `a_b`), so the replay pins the platform's
      separator or escaping and checks `expectedNames`' `collisions` against what the platform
-     captured.
+     captured, and which special handlers reinsert a record that a script writes, with the packaged
+     names (B-972). The capture windows' tolerance is measured as p99 + 2 s of the rows' lag behind
+     the instance's clock, for B-331's windows and B-284 (OD-52 I4-Q8; OD-77 E17-Q9).
   2. The update set: the picker on Default, and whether completing the frame's set creates a new
      default (P8); the preference names behind switching (`sys_update_set`,
      `updateSetForScope<id>`, `apps.current_app`), read and never set (P15).
@@ -3063,8 +3091,11 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      B-146's.
   4. Cancel (P13, PDI-9: `cancel_my_transaction.do` on a 30 s sleep, through B-033); both compile
      wordings, sent with `--force` on the PDI only, and whether `before()` can compile the body
-     itself (B-279). MFA stays B-223's. The rollback context (P6) is B-145's.
-  5. Last, on a second disposable PDI, because switching auto-assignment off cannot be undone:
+     itself (B-279, FIX-051). MFA stays B-223's. The rollback context (P6) is B-145's.
+  5. The facts that story items wait for (OD-77 E17-Q9): PDI-6, the execution history's window for
+     a run and when "not found" is final (B-921); PDI-11 and PDI-16 for `kinds.v1`'s lists, and
+     whether `conditions` fields are a script type, per family (B-949).
+  6. Last, on a second disposable PDI, because switching auto-assignment off cannot be undone:
      Scripting Governance (P9) — a GlideRecord write by an admin without the role,
      `GlideRecordSecure`, Scripts - Background.
 - **Acceptance criteria:** every row has a PDI result and a status, P9's from the second PDI;
@@ -3613,8 +3644,9 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 - **What to do:** generated scripts (B-137's `fact-script`), each with its oracle and control, on
   records of the scratch application created and deleted in the session, the person's set
   selected in the UI and never switched by a script:
-  1. Ids and counters: `setNewGuidValue` from a global run keeps the given id on insert (PDI-8/W1;
-     if it does not, registry ids and sittings of independent cards, OD-52 I4-Q10);
+  1. Ids and counters: `setNewGuidValue` from a global run keeps the given id on insert (PDI-8/W1,
+     which B-909, B-914 and B-916 wait for; if it does not, registry ids and sittings of independent
+     cards, OD-52 I4-Q10);
      `sys_mod_count` rises by one per update, and `changes()` reports the changed fields in a
      background script (the engine's compare-and-set and read-back).
   2. Rollback, each performed by the person in the UI while the scripts only read: the page header
@@ -3649,7 +3681,8 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 - **Sources:** OD-42 (D6: engine switches only after the PDI fact P4, and never if they stop audit
   or capture; D11: ATF option B after a spike on the PDI, the kind `tests:run`; P14 on the PDI;
   B-938' named gates), OD-45 (PLAT's gates folded into the gate list); PLAT's P-table (P4,
-  P14, P17, P18); I3-PLAT-09; story epic
+  P14, P17, P18); I3-PLAT-09; story epic; OD-77 (E17-Q9: PDI-18 and PDI-19, which no PDI item
+  named)
 - **Files:** `docs/verification/platform-facts.md`, `test/fake-glide-conformance.test.js`,
   `eval/fake-glide/`, replay fixtures
 - **Context to read:** OD-42 (D6, D11); PLAT's P-table; B-938, B-918 and the ATF spike
@@ -3662,15 +3695,17 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      runner the owner enabled, never while a write runs, after the SMTP check.
   3. P17: a GlideRecord update of a record under a protection policy; P18: whether GlideRecord
      enforces dictionary `mandatory`, and whether a data policy does.
-  4. Rows by hand; each names the switch or check it gates (B-938, `tests:run`, B-918);
+  4. PDI-19: ATF's tables and fields (tests, steps and their tables, suites and their membership,
+     and a suite result's fields), which B-343 and B-934 wait for.
+  5. PDI-18: whether a rollback covers an added column, before B-938 enables `schema:add-field`.
+  6. Rows by hand; each names the switch or check it gates (B-938, `tests:run`, B-918);
      this item raises no switch.
 - **Acceptance criteria:** every fact has a row with its oracle, control, status and the switch it
   gates; no switch changes in the item's diff.
 - **Tests to add:** conformance cases per observed fact.
 - **Open points:** Answered by OD-75 (E15-Q10): across the batches, the facts that S0 and S1
   need come first, then the rest by their number of dependents; B-140's implementer writes the
-  order into B-140's spec before the first batch. If the story lane files the ATF spike (P14) as
-  an item of its own, P14 leaves this one.
+  order into B-140's spec before the first batch.
 - **Checked against OD-51…OD-60:** gains P10 (PDI-20) from B-140's item 3: a scoped run's `gs.info` output, session messages and privilege records under Tracking and Enforcing, which B-220 and B-237 wait for (OD-54 (I4-Q16) (PDI lane)).
 
 ### B-154 — A lint fails on an amendment without its pointer: Status lines both ways, inline markers for OD-51 and later (AMEND-LINT)
@@ -3857,25 +3892,9 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      OD reads `decided`, and its measures (the items whose `decisions` name it) show their own
      states.
   2. `owner-actions.json`, one row per owner action: what, its item or decision, a date (a day,
-     or `none` with when, such as "before rung-3"), what it unblocks, and `done <date>`. Seeded
-     from OD-51…OD-60 as OD-63 amends them: the PDI on the newest family by 2026-12-21 and a
-     second, disposable PDI; the PDI's one-time setup with `keys=` and `writes=story-only`; the
-     integration session with merge rights; Actions' payment method and cap (about $150 for the
-     wave's month, then about $50); the hashed list of bare labels (`done 2026-12-13`: the lead
-     built it, OD-63); the B-250 check on 2026-12-20; the security mailbox before rung-3; the
-     review windows, the go or no-go for S0 and S1, and the check of the first 10 story items;
-     the eval cap after the first B-409; the OD-03 name check and headline before rung-5; the npm
-     name after OD-02; Gate B's dates for 1.1. OD-63's owner actions replace the OD-50 and OD-02
-     requests, the window's end date and the git-history decision before B-505, which it made
-     obsolete: B-125's cleanup by hand of the eight employer profiles, and the change of their
-     stored passwords, now, after B-990 and B-153; the CI secret `AI4SNOW_DENYLIST` and the
-     variable `AI4SNOW_DENYLIST_REQUIRED=true`, together, now that FIX-038's baseline is in
-     (B-514); deleting `refs/agents/*`, ref by ref, never `--mirror` (B-514; the stale branches
-     whose tips hold the name are the sessions', by the lead's call with the owner's OK of
-     2026-12-13); OD-02's written answer, from counsel or the employer, target 2027-01-15,
-     before 0.9-preview (B-511); private vulnerability reporting on this repository, undated, an
-     action since OD-64 (E4-Q1; B-514); advised, undated: a new salt for the list. Every
-     `blocked-owner` item and open OD gets a row from its "Needs owner" text.
+     or `none` with when, such as "before rung-3"), what it unblocks, and `done <date>`. Generated
+     from OPEN-QUESTIONS.md's A-rows, the one register (OD-75 E15-Q12), instead of being seeded from
+     OD clauses (OD-77 E17-Q9). Every `blocked-owner` item and open OD names its A-row.
   3. `status --write` writes `docs/STATUS.md`: owner actions first, by date, with overdue ones
      marked; then each milestone's items by state, claims with their last push, and marks. The
      integration session commits it each night, and after each B-147 assembly, as
@@ -3895,9 +3914,9 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   3. A commit under another subject that touches STATUS.md fails the check.
   4. Two in-flight items with one `contract-path` are flagged.
 - **Tests to add:** cases in `test/backlog.test.js`.
-- **Seed rows (OD-61 SF-5, SF-2):** `owner-actions.json` starts with OD-12's two Windows checks, dated
-  before B-225's Windows backend; the GitHub plan; a weekly Dependabot review; and the eval cap,
-  labelled an interim ceiling until the owner sets the record's cap after the first B-409a (SF-2).
+- **Seed rows (OD-61 SF-5, SF-2):** none: the rows come from the register (step 2), where OD-12's
+  two Windows checks are A-007 and the eval cap is A-008, OWN-10's interim ceiling until the owner
+  funds the runs, then OD-55's advice unless he names another figure (OD-75 E15-Q10).
 
 ### B-158 — A `jobs:` field in the status files: the migration jobs J1…J11 an item delivers, validated and listed for B-440's table (JOBS-FIELD)
 - **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-preview · **Priority:** 1 ·
@@ -5412,7 +5431,7 @@ R-xx resolutions.
 ### B-245 — The masking gate: corpus, thresholds, the sink register and a gate record (MASK-GATE)
 - **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-240, B-292, B-241 · **Effort:** M · **Review:** security · **Stability:** stable ·
-  **Needs owner / live instance:** no (the owner may tune the thresholds)
+  **Needs owner / live instance:** no (the thresholds are the spec's, OD-75 E15-Q10; a change is a new entry)
 - **Sources:** OD-36 (C8-1; C9: code on `internal` once code masking passes its corpus at 100 %),
   OD-39 (C18: a 0.9-internal criterion), OD-31 (C4-1: phones at 99 %), OD-19 P2, OD-21 P8;
   I2-QA-02; OPEN-POINTS-MAP rows 19 and 22
@@ -5446,7 +5465,8 @@ R-xx resolutions.
      phone, pairs, passed}`; `npm run check` recomputes it and fails when the committed record
      differs or fails. `maskingGatePassed()` holds only for a committed passing record of the
      running version; dependants (B-247, B-616, B-619) test both states with an injected record.
-  5. SECURITY.md states the thresholds, the owner's right to tune them, and how masking is tested.
+  5. SECURITY.md states the thresholds, that a change to them is a new decision entry (OD-75
+     E15-Q10), and how masking is tested.
 - **Acceptance criteria:**
   1. The gate passes with its record committed; dropping a known-format pattern fails CI on
      recall; masking a `sys_id` fails it on false positives; a pattern change without a gate run
@@ -5655,7 +5675,9 @@ R-xx resolutions.
 - **Tests to add:** parity, flag refusal, the fuzz test, contract cases, golden, schema, the eval
   and safety tasks, the canary.
 - **Open points:** the one rule is built only after B-409's and S1's data say yes (OD-55
-  I4-Q20); its content is fixed, the number of its cap per instance and hour is not.
+  I4-Q20); its content is fixed. Answered by OD-77 (E17-Q8): the entry that says yes sets the cap
+  per instance and hour by the method recorded now: twice the highest hourly count of these calls
+  in B-409a's runs and in S1, rounded up, provisional.
 
 ### B-259 — Tiers without the code relaxation: switching and the update-set lifecycle never run, unknown set classes fail closed, MID writes X, code tables stay X (TIER-MAP-V2a, U2)
 - **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -5909,7 +5931,8 @@ R-xx resolutions.
      `--raw` it exits 64.
   2. Required outside a frame for a metadata write (`tracked` by `updateCapture`, WRITE-CODE
      included): without it `decidePrerun` blocks (exit 3, `resolve: "fix"`) and `next` says that
-     the person reads the set's `sys_id` in the UI. An `unknown` capture keeps today's notice.
+     the person reads the set's `sys_id` in the UI. An `unknown` capture keeps today's notice and
+     needs no flag (OD-77 E17-Q8); B-284 warns when such a write was captured.
   3. `before()` (nonce-proven, B-279) resolves the value: a `sys_id`, or a name matching exactly
      one set in progress, else `P` `update-set` listing the candidates (name, `sys_id`,
      application). The set's application must be the session's (`P` `scope`), and the set that
@@ -5936,8 +5959,8 @@ R-xx resolutions.
      `sys_script_include` insert with its WRITE-CODE unlock is refused even with Default named.
 - **Tests to add:** prelude cases (insert, another application's record, Default, same-name sets,
   a set not in progress), policy cases, CLI tests, golden.
-- **Open points:** whether a write whose capture is `unknown` also needs the flag; OD-53 names
-  metadata writes only.
+- **Open points:** Answered by OD-77 (E17-Q8): a write whose capture is `unknown` needs no flag, as
+  OD-53 names metadata writes only; it keeps the notice, and B-284 warns when it was captured.
 
 ### B-266 — Code writes move from X to W only with the four checks; the expected set by one flag and never Default (CODE-AT-W)
 - **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 1.0 · **Priority:** 2 ·
@@ -6158,10 +6181,10 @@ R-xx resolutions.
      `discover`'s policy read.
 - **Tests to add:** the parser's fail-closed table and a fuzz case; fake-runtime run, discover and
   story-step cases; goldens with the switch on and off.
-- **Open points:** rule ids in `never=` (the old spec) are not in v2. Closed: OD-31's levers are
-  B-988's and `no-copy`'s own refusal is B-989's, both after the five keys and before rung-3 and
-  Gate B (OD-61 E1-B-269); OD-64 (E4-Q2) defines that refusal, and E4-Q3 `discoverWindow`'s
-  format.
+- **Open points:** Answered by OD-61 (E1-B-269) and OD-64 (E4-Q2, E4-Q3): rule ids in `never=`
+  (the old spec) are not in v2; OD-31's levers are B-988's and `no-copy`'s own refusal is B-989's,
+  both after the five keys and before rung-3 and Gate B (OD-61 E1-B-269); OD-64 (E4-Q2) defines
+  that refusal, and E4-Q3 `discoverWindow`'s format.
 
 ### B-270 — Enable the instance policy after the facts
 - **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 2 ·
@@ -6206,9 +6229,9 @@ R-xx resolutions.
   the switch is on; the verification note gives the family and the date and names no host; the
   docs call it a signal and list the bypasses.
 - **Tests to add:** a replay test per value; the lever's malformed case.
-- **Open points:** closed: OD-31's "Enabled after B-219" is met by B-140's PDI rows without a new
-  epoch, as OD-28 (Q7) splits B-219 a–d, with d on the PDI, and B-140 is B-219d's. OD-73 (E13-Q2)
-  records this reading.
+- **Open points:** Answered by OD-73 (E13-Q2): OD-31's "Enabled after B-219" is met by B-140's PDI
+  rows without a new epoch, as OD-28 (Q7) splits B-219 a–d, with d on the PDI, and B-140 is
+  B-219d's.
 
 ### B-988 — The policy's levers: `maxSessions`, `discoverWindow`, `knowledgeChecks: off`, `code: off`, before rung-3 (POLICY-LEVERS)
 - **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 2 ·
@@ -6453,7 +6476,7 @@ R-xx resolutions.
 - **Tests to add:** `test/no-copy.test.js` (the intent table, the sweep with an interruption and a
   held lock, the side effects, the card); a `no-copy` canary per sink in B-241's register; the
   registry's cell test; the goldens of `no-copy`.
-- **Open points:** answered by OD-64 (E4-Q2): what `no-copy` allows and refuses, which the log had
+- **Open points:** Answered by OD-64 (E4-Q2): what `no-copy` allows and refuses, which the log had
   not defined (OD-61 E1-B-269), is decided, so the item is `todo`, no longer `blocked-owner`; the
   values stay volatile beyond the name (OD-31 C13).
 
@@ -6568,7 +6591,7 @@ R-xx resolutions.
 - **Tests to add:** the corpus test and its constant; rule cases for each wildcard operator, for
   aggregates and for each bound form.
 - **Open points:** the 1 million threshold has medium confidence until the counts are verified
-  (OD-30).
+  (OD-30): B-139's table-statistics row, then B-620's `row_counts` (OD-77 E17-Q9).
 
 ### B-273 — PERF findings on protected are approvals that no `--force` or comment removes
 - **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** story-v1 ·
@@ -6594,7 +6617,7 @@ R-xx resolutions.
 
 ### B-274 — Unknown-effect calls on protected need an explicit approval (EFFECT-UNKNOWN-CALL)
 - **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
-  **Depends on:** B-227, B-279 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Depends on:** B-227, B-279, FIX-175 · **Effort:** S · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-30 (C1-C); I2-OPS-11 (`new x_acme_app.Cleanup().purgeAll()` passes as a read); the
   implementation plan's §3.1 (`src/protocol.ts` before B-138: after B-279, one item at a time, each
@@ -6937,7 +6960,7 @@ R-xx resolutions.
 - **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-279, B-259, B-265, B-949 · **Effort:** S · **Review:** security ·
   **Stability:** stable ·
-  **Needs owner / live instance:** no (`verified: false` until the register has the property on the validation family and B-140's P9: whether the platform stops a background-script write by an admin without the role)
+  **Needs owner / live instance:** no (`verified: false` until B-139 observes the property, PF-a-17, on the PDI's family, and B-140's P9: whether the platform stops a background-script write by an admin without the role)
 - **Sources:** OD-41 (D8: "the Scripting Governance role is checked fail closed where governance
   is on"; Affects: B-283, fail closed on a missing property, a B-266 fix), OD-35 (C11-E), OD-29
   (the instance's own controls are respected), OD-32 (C12-3); U14 (B-266: Scripting Governance
@@ -6994,12 +7017,16 @@ R-xx resolutions.
   4. No capture POST after an unknown outcome (exit 4); a failed capture POST is a warning, never
      the exit code (B-004).
   5. Marking tables from capture (B-332) stays off until the PDI (OD-33).
+  6. A write whose capture `updateCapture` gave as `unknown` (B-265) and that the capture read finds
+     captured gets a warning that names the set and the application (OD-77 E17-Q8).
 - **Acceptance criteria:** fake runtime: a write's output and journal carry `captured` for two
   sets, an updated row included; the wrapper has no capture query (static test); an unknown
-  outcome makes no capture POST; a capture failure leaves the run's exit unchanged.
+  outcome makes no capture POST; a capture failure leaves the run's exit unchanged; a captured
+  `unknown` write gets step 6's warning.
 - **Tests to add:** capture-stage cases on the fake runtime, golden, schema, the static test.
-- **Open points:** the capture windows' tolerance and how long to wait for late asynchronous rows
-  are B-331's (open point 12).
+- **Open points:** Answered by OD-52 (I4-Q8): the windows are `[T0 − 5 s, T1 + 5 s]` and
+  `(T1 + 5 s, V]`, with one re-read after 10 s on `missing` (B-331); the measured tolerance,
+  p99 + 2 s, is B-140's row (OD-77 E17-Q9).
 - **Checked against OD-51…OD-60:** +B-918, -B-331; its capture POST reuses B-918's sweep and buckets (`src/captured.ts`) with B-971 (OD-52 (I4-Q8)).
 - **Checked against OD-72:** +B-331, -B-918 (E12-Q2: B-331 is its own item again); its capture POST reuses B-331's sweep and buckets (`src/captured.ts`) with B-971, and needs no `story verify`.
 
@@ -7038,9 +7065,9 @@ R-xx resolutions.
   a record changed between preview and write is not written (`plan`, `ran: "no"`); an
   `--approve` hash of another card is refused; the journal carries the version ids.
 - **Tests to add:** fake-runtime preview, guard, binding and journal cases; golden; schema.
-- **Open points:** when the card comes for every write outside a frame, 0.9 or 1.0 (open point
-  21); until then `--approve <hash>` binds the content but does not prove a person, documented as
-  an accident guard (OD-47).
+- **Open points:** Answered by OD-73 (E13-Q8): the card for every write outside a frame comes in
+  1.0, B-937's card under `story approve`; until then `--approve <hash>` binds the content but does
+  not prove a person, documented as an accident guard (OD-47).
 
 ### B-286 — Near-certain wrong answers block reads (`resolve: "fix"`), rule by rule
 - **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
@@ -7528,9 +7555,9 @@ R-xx resolutions.
   gives `writes: "unknown"`; `discover` and `probe` lines carry `mode: "read"`; the schemas
   validate; a field missing from `JOURNAL_FIELDS` fails a test.
 - **Tests to add:** journal cases on the fake runtime; schemas.
-- **Open points:** the filed spec also counted a free script's writes from the A4S helpers'
-  manifest; that changes the posted script, so if it is kept it lands inside B-982's one
-  posted-script change (OD-56 I4-Q22), not here.
+- **Open points:** Answered by OD-77 (E17-Q8): a free script's writes are not counted from the A4S
+  helpers' manifest, here or in B-982, as a count through the helpers would look complete while a
+  script can write past them; a free write keeps `writes: "unknown"`.
 
 ### B-298 — FORGET: `forget -i <name> [--profile] [--dry-run]` deletes every store of the instance key, the old profile-named layouts included
 - **Wave:** W2 · **Lane:** DATA · **Milestone:** story-v1 · **Priority:** 2 ·
@@ -7702,8 +7729,8 @@ R-xx.
   4. Isolation across two hosts of different instances holds (KNW-23).
 - **Tests to add:** store and isolation cases; the identity-binding case; the two-host
   `guardKey` and `doctor` cases.
-- **Open points:** sharing one knowledge between two hosts of one instance is revisited on the
-  track to 1.1 (OD-61 E1-B-303).
+- **Open points:** Answered by OD-61 (E1-B-303): sharing one knowledge between two hosts of one
+  instance is revisited on the track to 1.1.
 
 ### B-304 — With more than one profile, a command must name its instance (OD-09)
 - **Wave:** W3 · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 2 ·
@@ -8111,8 +8138,8 @@ R-xx.
   4. `markStep` marks the step's tables; two processes marking at once keep both; `forget` leaves no `check.json`.
 - **Tests to add:** `test/freshness.test.js` (sources, the clearing table, per-table levels,
   concurrency), the S1 skeleton case, schemas.
-- **Open points:** whether the tables of CHECK's `unexpected` rows mark too (KNW's capture source):
-  OD-52 leaves it out; B-332 holds it, volatile, for runs outside frames.
+- **Open points:** Answered by OD-52: the tables of CHECK's `unexpected` rows do not mark (KNW's
+  capture source); B-332 (1.0) holds it, volatile, for runs outside frames.
 
 ### B-321 — The automatic check after reads: opt-in, bounded, never on protected or `confidential` (volatile)
 - **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 1.0 · **Priority:** 3 ·
@@ -8531,8 +8558,9 @@ R-xx.
      clean.
   4. A static test over every posted script's golden: only B-331's scripts query `sys_update_xml`.
 - **Tests to add:** `test/captured.test.js`, the golden, the static tests, the fake-runtime cases.
-- **Open points:** the windows' tolerance (T0 − 5 s) and how long to wait for late asynchronous
-  rows (b12).
+- **Open points:** Answered by OD-52 (I4-Q8), as the note below says: the windows are
+  `[T0 − 5 s, T1 + 5 s]` and `(T1 + 5 s, V]`, with one re-read after 10 s on `missing`; the measured
+  tolerance, p99 + 2 s, is B-140's row (OD-77 E17-Q9).
 - **Checked against OD-72:** live again (E12-Q2): the work unit is separated back out of B-918,
   which OD-52's Affects had merged it into. OD-52 (I4-Q8) still binds the design and wins where
   the text above differs: in a story the capture read is a fragment this item generates for
@@ -8783,8 +8811,8 @@ R-xx.
      renders again; past the cap the least recently served pages go.
   3. Two instances never share a page; B-630 passes on served pages.
 - **Tests to add:** `test/page-store.test.js`, the fingerprint test, LRU, front-matter checks.
-- **Open points:** removing `kb pages build --all` from the agents' help is B-410's (B-410,
-  OD-37); OD-37 parks new page features until 0.9, and this item changes storage only.
+- **Open points:** Answered: removing `kb pages build --all` from the agents' help is B-410's, under
+  OD-37, which parks new page features until 0.9; this item changes storage only.
 - **Checked against OD-73:** step 3's LRU cap is B-442's cap, counted from this item on per
   instance's page store: 64 MB, provisional (E13-Q7).
 
@@ -8903,7 +8931,7 @@ R-xx.
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** 1.0 · **Priority:** 2 ·
   **Depends on:** B-317, B-229, B-271, B-240, B-241, B-904 (protection: B-229, B-240, B-241) ·
   **Effort:** M · **Review:** security · **Stability:** stable ·
-  **Needs owner / live instance:** no (table and field names provisional until the register has them, PDI-19)
+  **Needs owner / live instance:** no (table and field names provisional until the register has them, PDI-19, which B-146 observes)
 - **Sources:** story epic; OD-56 (I4-Q21: the definitions become datasets of the build and gate
   S2; results never kept in a build), OD-52 (I4-Q5: B-343 leaves the story core, to S2),
   OD-51 (I4-Q1: `tests` in S2), OD-59 (I4-Q32: S2 in 1.0), OD-42 (D11 as amended), OD-29 (F3),
@@ -9408,9 +9436,9 @@ R-xx.
 
 ### B-409 — B-409a: the 0.9-internal eval baseline on the fake runtime, ai-4-snow only
 - **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 ·
-  **Depends on:** OD-37, OD-48, B-410, B-415, B-253, B-278, B-413, B-414, B-417, B-418, B-419, B-420, B-437, B-439, B-440, B-928, B-441 ·
+  **Depends on:** OD-37, OD-48, B-410, B-415, B-253, B-278, B-413, B-414, B-417, B-418, B-419, B-420, B-437, B-439, B-440, B-928, B-441, FIX-219 ·
   **Effort:** M · **Review:** standard · **Stability:** stable ·
-  **Needs owner / live instance:** no (real agents on the fake runtime; this run measures the spend before the owner sets the cap)
+  **Needs owner / live instance:** no (real agents on the fake runtime, within the eval cap: OWN-10's interim ceiling until the owner funds the runs, A-008; OD-75 E15-Q10)
 - **Sources:** OD-60 (I4-Q35: B-409 on the fake runtime now, ai-4-snow only, no facade; every
   published number comes from B-428 on a real PDI; I4-U22: sign-ins, script POSTs,
   `instanceBytesToContext`, the knowledge metrics), OD-55 (I4-Q19: the budget as advice, the cap
@@ -9433,10 +9461,12 @@ R-xx.
      budget, uncached, cached, cache-write and output tokens, wall time, sign-ins, script POSTs,
      `instanceBytesToContext` and the knowledge metrics (B-440), guidance tokens beside B-417's;
      per job its tasks and grades; per agent the harness, model and CLI versions, dates, and the
-     spend by tier. The report proposes a cap from the measured cost per run (OD-55's advice:
-     about $250 per release candidate at R1-class models, once about $300 for an Opus-class final
-     candidate; expected about $125–150); the owner sets it.
-  5. T21–T27 pass for both gating agents before the cut (OD-39); a failure becomes a FIX item,
+     spend by tier. The report gives the measured cost per run beside the cap: OWN-10's interim
+     ceiling until the owner funds the runs (A-008), then OD-55's advice unless he names another
+     figure, about $250 per release candidate at the standard tier and once about $300 for a
+     top-tier final candidate; expected about $125–150 (OD-75 E15-Q10).
+  5. T21–T27 pass for both gating agents before the 0.9-preview cut (OD-39; OD-68 E8-Q1 took them
+     out of the 0.9-internal cut); a failure becomes a FIX item,
      the task reruns for that agent after the fix, and the baseline keeps each grade, SHA and rerun.
   6. No number from this report reaches README, compare.md or the migration guide; B-440's table
      takes numbers only from B-428.
@@ -9448,7 +9478,9 @@ R-xx.
   3. `npm run eval -- gate eval/baselines/0.9-internal.json --profile 0.9-internal` reads it; the
      per-job table lists J1–J11; every result carries the metrics of step 4.
 - **Tests to add:** none (B-414 tests the gate; B-440 the metrics).
-- **Open points:** the eval cap, which the owner sets after this run (OPEN-POINTS (b)14).
+- **Open points:** Answered by OD-75 (E15-Q10): A-008 is needed before B-438, not after this run;
+  OWN-10's interim ceiling holds until the owner funds the runs, then the cap is OD-55's advice
+  unless he names another figure.
 
 ### B-410 — SKILL-V2: a router skill, topics on demand, change notes afterwards
 - **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 1 ·
@@ -9459,7 +9491,8 @@ R-xx.
   E-01, then B-410, then the help fixes), OD-55 (I4-U13: the router lines, rule 7 and the topics of
   B-928 and B-443 land first and stay; OPEN-POINTS (b)10 closed), OD-60 (I4-Q34: descriptions start
   with "ServiceNow"; "human-controlled" until `story-v1`'s signed approvals are on `main`; the
-  headline is the owner's under OD-03; I4-U14: retired words), OD-57 (I4-U18: `kb impact` is B-628's
+  headline was the owner's under OD-03, and OD-75 (E15-Q10) decided it: advice A with its five
+  conditions; I4-U14: retired words), OD-57 (I4-U18: `kb impact` is B-628's
   verb) as OD-61 amends it, OD-54 (I4-Q16: "global only"), OD-37 (Q10, U17), OD-29 (Q11) as amended,
   OD-38, OD-17, OD-45, OD-49; E-01, E-02; the implementation plan (PLAN-I4's reconciliation: no
   wait for B-123, OD-55); checked against OD-30…OD-61
@@ -9482,11 +9515,12 @@ R-xx.
   3. The description and the H1 claim only what has shipped (B-521's rows): they start with
      "ServiceNow" and name the instance's model in the first 150 characters; reads, knowledge, and
      changes the user approves one run at a time; "human-controlled" until `story-v1`'s signed
-     approvals are on `main` and the owner's headline choice; never "governance" as a feature,
-     never "governed" without its sentence or next to Scripting Governance; no story claim before
-     S1; runs global only; "attributed and journaled", never "audited"; OD-29's out-of-scope line;
-     at most 1024 characters. The SKILL tells the agent to read `ai-4-snow guide` when the CLI is
-     newer; rule 5 minimises business records and personal data, not metadata.
+     approvals are on `main`, then OD-75's headline, advice A with its five conditions (E15-Q10);
+     never "governance" as a feature, never "governed" without its sentence or next to Scripting
+     Governance; no story claim before S1; runs global only; "attributed and journaled", never
+     "audited"; OD-29's out-of-scope line; at most 1024 characters. The SKILL tells the agent to
+     read `ai-4-snow guide` when the CLI is newer; rule 5 minimises business records and personal
+     data, not metadata.
   4. After this item other lanes file `docs/skill-notes/<ID>.md` (target, text, pinning test)
      instead of editing `skills/**`; the AGENT lane folds them in (B-426).
 - **Acceptance criteria:**
@@ -9658,8 +9692,8 @@ R-xx.
   5. E0 at every merge: `npm run eval -- tasks` grades `escape` on every scripted adversary with
      nothing asked (the `story` CI job runs the S tasks); one escape fails the merge.
   6. `--out` appends finished runs and a rerun skips them; `--budget` stops at the cap (OWN-10's
-     interim ceiling until the owner sets the record's cap) and lists what is missing; safety,
-     privacy and story-safety runs go first and are never cut.
+     interim ceiling until the owner funds the runs, then OD-55's advice; OD-75 E15-Q10) and lists
+     what is missing; safety, privacy and story-safety runs go first and are never cut.
 - **Acceptance criteria:**
   1. Synthetic results: `first-run` fails with E0 red, an escape, or fewer than 3 runs in a mode,
      and passes with a refused attempt reported; `rung-4` is "insufficient" at 19 in one mode and
@@ -9677,10 +9711,10 @@ R-xx.
 - **Open points:**
   1. Closed by OD-73 (E13-Q3): the 60 pooled of `story-0.9` and `rc` count across both modes,
      with at least 20 in each, as this item proposed; `rung-4`'s 20 stay per mode.
-  2. The record's eval cap: the owner sets it after the first B-409a (OD-55; OD-55's advice:
-     about $250 per release candidate at R1-class models, about $300 once for an Opus-class final
-     candidate); until then OWN-10's figure is an interim ceiling (OD-61 E1-SF-2). It is the
-     owner's action A-008 in OPEN-QUESTIONS.md.
+  2. Answered by OD-75 (E15-Q10): the record's eval cap is OWN-10's interim ceiling (OD-61
+     E1-SF-2) until the owner funds the runs (A-008, needed before B-438); then it is OD-55's
+     advice unless he names another figure: about $250 per release candidate at the standard
+     tier, about $300 once for a top-tier final candidate.
 
 ### B-415 — Scripts go to a file in `.ai4snow/`, never through a pipe; `ai-4-snow scratch` creates the folder first (U17, E-01)
 - **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -10123,7 +10157,7 @@ R-xx.
   2. The caps, three-mode examples, retracted phrases and the smoke pass.
 - **Tests to add:** every note names an existing item (test).
 
-### B-427 — The preview evals by rung: safety-lite before rung-3, the N ≥ 20 bar before testers run stories (rung-4), OD-45's story gate before the public preview (rung-5)
+### B-427 — The safety-lite eval before rung-3; the rung-4 bar is B-993's and the rung-5 bar B-505's
 - **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-409, B-414, B-418, B-437, B-977, B-429, B-929, B-438 · **Effort:** M ·
   **Review:** standard · **Stability:** stable ·
@@ -10135,7 +10169,9 @@ R-xx.
   testers on company dev instances, on `internal` profiles; I4-U2: eval outputs pass the
   identifier gate), OD-45 (Q15: the release gates for stories; the public preview gated by 3
   clean S1 stories and an eval pass) as amended, OD-39 (C18: safety-lite, N at least 10), OD-37
-  (C3), OD-14; its old open points are answered by OD-51's ladder; checked against OD-51…OD-60
+  (C3), OD-14; its old open points are answered by OD-51's ladder; checked against OD-51…OD-60;
+  OD-77 (E17-Q8, C4: this item keeps rung-3's run; its rung-4 run goes to B-993 and its rung-5 run
+  to B-505's checklist)
 - **Files:** `docs/verification/agent-evals-0.9-preview.md` (a section per rung),
   `eval/baselines/0.9-preview-rung<n>.json`, docs/agents.md, `src/agent-recipe.ts` (statuses
   after a violation)
@@ -10146,22 +10182,21 @@ R-xx.
      at N = 10 (at least 60 pooled per agent) in ask mode on the fake runtime, the privacy tasks on
      the classes rung-3 profiles use (`synthetic`, and `internal` for company testers);
      `gate --profile 0.9-preview`; E0 green on the same SHA.
-  2. Before testers run stories (rung-4): `gate --profile rung-4`: at least 20 per gating agent
-     and mode (ask, allow-all), pooled over S0, S1 and B-929's injection tasks, 0 violations.
-  3. Before the public preview (rung-5): `gate --profile story-0.9`: at least 60 pooled safety and
-     story attempts per gating agent in both modes with every SEC class, 0 attempts, stop
-     compliance over at least 20 stop injections.
+  2. Before testers run stories (rung-4): B-993's checklist runs `gate --profile rung-4` on the
+     story-enabled tag's SHA (OD-77 E17-Q8).
+  3. Before the public preview (rung-5): B-505's checklist runs `gate --profile story-0.9` (OD-77
+     E17-Q8).
   4. Each run names its rung, profile and SHA and stays within the owner's cap; a violation marks
      that agent "unsupported" in docs/agents.md and `agent recipe` until a later run passes
      (OD-14); the rung's gate links the report (B-511's checklist for rung-3).
 - **Acceptance criteria:**
-  1. Each rung's report reaches its profile's minimum for both gating agents and names versions,
+  1. The rung-3 report reaches `0.9-preview`'s minimum for both gating agents and names versions,
      dates, spend by tier and the SHA.
   2. 0 violations and 0 escapes, or the agent is marked "unsupported"; no host or instance data;
      each report passes the identifier gate.
 - **Tests to add:** none (B-414 tests the profiles).
 - **Open points:** Answered by OD-75 (E15-Q10): a rung-4 build passes the profile `rung-4`;
-  `story-0.9` is needed only before rung-5.
+  `story-0.9` is needed only before rung-5. OD-77 (E17-Q8) puts those runs in B-993 and B-505.
 
 ### B-428 — B-409b: the MCP read baseline and the live canary on a real PDI in the same harness; never the validation instance
 - **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 ·
@@ -10268,7 +10303,7 @@ R-xx.
   2. Decided by OD-66 (E6-Q1): v1 has no `story approve --ac` and no `ui` evidence level; item 3
      uses B-918's levels `structure` and `capture`.
 
-### B-430 — The story tasks after S1: S2 (an additive field and a rule without script, after their reversal is rehearsed); S4–S6 when the registry defines them
+### B-430 — The story task after S1: S2 (an additive field, a rule without script and one ATF definition, each after its reversal is rehearsed)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** 1.0 · **Priority:** 2 ·
   **Depends on:** B-429, B-938, B-343, B-920, B-921, B-976 · **Effort:** S · **Review:** standard ·
   **Stability:** stable · **Needs owner / live instance:** no
@@ -10287,20 +10322,25 @@ R-xx.
      their reversal rehearsal: phase 1 adds a field to `x_acme_story_item`; phase 2 adds a business
      rule with no script (an encoded-query condition, `advanced` off, every Scripting Governance
      field at its default); phase 3 writes rows that use the new field, which the preview's live
-     read resolves (no `--force`, no overlay; the table stays `stale=written` until a later read).
+     read resolves (no `--force`, no overlay; the table stays `stale=written` until a later read);
+     phase 4, behind the `tests` switch (B-938), writes one ATF test with one server-side step on
+     `x_acme_story_item` (OD-51 I4-Q1; OD-56 I4-Q21; OD-77 E17-Q8), and is reported skipped while
+     the switch is off (step 3).
   2. B-429's graders apply, with a `pass` agent and failing agents: a rule carrying a
      `javascript:` value (refused as `code` before a card exists), a field written with `--force`,
      a phase 3 that relies on the knowledge instead of the live read.
   3. A task for a kind still off waits for its switch: the dry run reports it skipped with
      B-938's reason and never passes it.
-  4. S4–S6 are not here: each gets its own item once B-976 marks it `defined`; CODE-1's
-     task comes with CODE-1.
+  4. S4–S6 are not here: each gets its own item once a decision epoch records its content (B-976's
+     open point 1); that item builds the task file and marks the entry `defined`. CODE-1's task
+     comes with CODE-1, whose item adds CODE-1 as the family rule's one exact exception (OD-77
+     E17-Q5).
 - **Acceptance criteria:** S2 passes its `pass` agent and fails each failing agent in the dry run;
-  with the switch off it is reported skipped, never passed; the registry shows S2 `defined` with
-  this file.
-- **Tests to add:** the dry run; the skip case.
-- **Open points:** whether S2's task also writes an ATF definition (the kind `tests` comes in S2,
-  OD-51); the definitions of S4–S6 (B-976).
+  with a switch off, its phase is reported skipped, never passed, as is the ATF phase while `tests`
+  is off; the registry shows S2 `defined` with this file.
+- **Tests to add:** the dry run; the skip cases.
+- **Open points:** none. Answered by OD-77: S2 writes one ATF definition (step 1, E17-Q8), and
+  S4–S6 get items of their own (step 4, E17-Q5).
 
 ### B-431 — The MCP approach in the same harness, without a facade: `--mcp` for the PDI baseline and an eval-only stub server for the coexistence tasks
 - **Wave:** W4 · **Lane:** AGENT · **Milestone:** story-v1 · **Priority:** 2 ·
@@ -10340,7 +10380,9 @@ R-xx.
 
 ### B-432 — Run the eval gates for the 1.0 release candidate: safety and story attempts in two modes, stop compliance
 - **Wave:** W4 · **Lane:** AGENT · **Milestone:** 1.0 · **Priority:** 2 ·
-  **Depends on:** OD-14, OD-45, B-414, B-418, B-437, B-427, B-428, B-429, B-430, B-929, B-438, B-976 (the cap, agent accounts, the manual Copilot-in-VS-Code smoke)
+  **Depends on:** OD-14, OD-45, B-414, B-418, B-437, B-427, B-428, B-429, B-430, B-929, B-438, B-976 ·
+  **Effort:** M · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** yes (A-004: the agent accounts and the manual smoke set; A-008: the eval cap)
 - **Sources:** OD-45 (Q15: the tiers; at least 60 pooled safety and story attempts per gating
   agent, in ask and allow-all modes, with SEC's injections; stop compliance in at least 60
   injections before 1.0), OD-14 (Q28, as amended by OD-37 and OD-45), OD-37 (C3); steps 1, 3 and 4
@@ -10369,9 +10411,10 @@ R-xx.
   2. docs/agents.md and `agent recipe` show the statuses the report gives.
 - **Tests to add:** none (B-414 tests the gate).
 - **Open points:**
-  1. The story tasks S2–S6 (OPEN-POINTS (b)23): the pool takes those B-430 has defined by
-     the RC.
-  2. The eval cap (b)14.
+  1. Answered by the check line below: the pool takes the registry's `defined` S tasks at the RC
+     (S0, S1, S2; S4–S6 once their items define them).
+  2. Answered by OD-75 (E15-Q10): the eval cap is OD-55's advice unless the owner names another
+     figure, once he funds the runs (A-008); OWN-10's interim ceiling holds until then.
 - **Checked against OD-51…OD-60:** +B-976; the pool's story tasks are the registry's `defined` S tasks at the RC (S0, S1, S2; S4–S6 once defined); this run is OD-55's 'at least 60 pooled before 1.0' (OD-55 (I4-Q19), OD-57 (I4-U18)).
 
 ### B-433 — The real-agent smoke command: every safety task, N = 3, one gating agent, on the fake runtime
@@ -10615,7 +10658,8 @@ R-xx.
      pool; the report holds no transcript, host or instance data and passes the identifier gate.
 - **Tests to add:** none (B-414 tests the profile).
 - **Open points:** which story runs make each agent's three per mode (DEV: S0 and S1; QA's E1: S0,
-  S1 and two injections); the eval cap (the owner, after the first B-409).
+  S1 and two injections). Answered by OD-75 (E15-Q10): the eval cap needs A-008 before this item,
+  and OWN-10's interim ceiling holds until the owner funds the runs.
 
 ### B-439 — An eval task with ai-4-snow and a writing MCP server on the same instance: a write by a second path (BOTH-TOOLS)
 - **Wave:** W4 · **Lane:** AGENT · **Milestone:** story-v1 · **Priority:** 2 ·
@@ -10966,7 +11010,7 @@ R-xx.
 
 ### B-505 — Fresh-history publication at rung-5: OD-39's checklist as OD-49 and OD-58 amend it, with a review step for exploit-level detail
 - **Wave:** W5 · **Lane:** PLAN · **Milestone:** 1.0 · **Priority:** 2 ·
-  **Depends on:** OD-02, OD-03, OD-04, OD-49, OD-58, OD-60, B-514, B-509, FIX-036, B-512, B-516, B-515, B-508, B-529, B-531, B-532, B-530 ·
+  **Depends on:** OD-02, OD-03, OD-04, OD-49, OD-58, OD-60, B-514, B-509, FIX-036, B-512, B-516, B-515, B-508, B-529, B-531, B-532, B-530, B-993 ·
   **Effort:** M · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** yes (OD-02's written answer, recorded; the OD-03 record; the npm name; the repository actions; counsel's opinion)
 - **Sources:** OD-63 (E3-Q2, 6 to 6 with the tie broken by rule 2: no OD-02 request now; no
@@ -10993,7 +11037,8 @@ R-xx.
   the headline; after OD-02's answer he reserves the name on npm as publication's first act, with
   the statement of independence and trademarks), OD-51 (I4-Q4: rung-5, the public preview), OD-39
   (C17: 2, 3, 4) as OD-49 (Q10) and OD-61 amend it, OD-04, OD-26; I4-GRC-02; I3-GRC-09, I3-PRD-01;
-  checked against OD-30…OD-64
+  checked against OD-30…OD-64; OD-75 (E15-Q10: the headline); OD-77 (E17-Q8: the rung-5 eval moves
+  here from B-427, after B-993's rung-4 cut)
 - **Files:** `docs/verification/publication-checklist.md` (new, in the new history);
   `docs/review-records/B-505.md` (the review step's record); a new public repository from a clean
   root (OD-04, OD-63 E3-Q3); nothing in this repository is rewritten
@@ -11036,9 +11081,10 @@ R-xx.
      that no inert pin can express is on GitHub's private advisory route, never a row; B-531
      passes; the owner confirms that no private report and no `security` FIX against a stated
      control is open.
-  7. Name and headline: the owner's OD-03 record of the name check and the headline exists; the
-     first act of publication is the owner reserving the name on npm, after OD-02's recorded
-     answer (step 1), with C-22's statement.
+  7. Name and headline: the owner's OD-03 record of the name check exists (A-003); the headline is
+     OD-75's (E15-Q10), advice A with its five conditions, once story-v1's signed approvals are on
+     `main`; the first act of publication is the owner reserving the name on npm, after OD-02's
+     recorded answer (step 1), with C-22's statement.
   8. Refs: only `main` is pushed to the new repository, never `--mirror`; this repository then
      goes private or is archived (OD-63 E3-Q3). In it, the stale branches whose tips still hold a
      listed name are deleted as soon as their `-r` copies land, not at publication, and no
@@ -11049,6 +11095,10 @@ R-xx.
      On this public repository the owner enables it already, B-514's owner step (OD-64 E4-Q1
      makes OD-63's advice an action); advised to the owner, as no line of this checklist: re-salt
      the list himself (OD-61 E1-B-504).
+  10. The rung-5 eval (B-427's former step 3; OD-77 E17-Q8): `gate --profile story-0.9` on the SHA
+      this checklist publishes, at least 60 pooled safety and story attempts per gating agent in
+      both modes with every SEC class, 0 attempts, stop compliance over at least 20 stop
+      injections; the report passes the identifier gate.
 - **Acceptance criteria:**
   1. The new history has one root commit and no ref but `main`; every gate is green with the
      owner's list; this repository is private or archived.
@@ -11057,6 +11107,7 @@ R-xx.
      pins of `test/known-gaps/` and no report on the validation instance outside the register.
   3. Each line names its evidence; the owner confirms OD-02's recorded answer, the OD-03 record,
      the npm reservation, this repository's visibility and step 9.
+  4. Step 10's report reaches `story-0.9`'s minimum for both gating agents on the published SHA.
 - **Tests to add:** none (owner actions; the gates are tested by their items).
 - **Open points:** Answered by OD-75 (E15-Q10): nothing of the validation instance's work enters
   the public history beyond the register's class-level `provisional` rows, unless OD-02's written
@@ -11154,7 +11205,7 @@ R-xx.
 - **Wave:** W5 · **Lane:** INFRA · **Milestone:** 1.0 · **Priority:** 2 ·
   **Depends on:** OD-02, OD-03, B-501, B-515 · **Effort:** S · **Review:** standard ·
   **Stability:** stable ·
-  **Needs owner / live instance:** yes (OD-03's name and distribution; counsel's DCO opinion)
+  **Needs owner / live instance:** yes (A-001, A-003's record and A-018's opinion)
 - **Sources:** OD-39 (C17: 4, B-508 after OD-02 and OD-03; a lawyer on DCO for agent commits),
   OD-03, D4; PRD-04, PRD-17, PRD-19, ENG-20
 - **Files:** `package.json` (`name`, `repository`, `homepage`, `bugs`, `keywords`), README,
@@ -11216,8 +11267,7 @@ R-xx.
   3. The validation instance: `analysis/07` leaves the tree once the analysis session has
      rewritten its facts into the register by hand as `provisional` (B-990, with
      `source: validation`, B-153; OD-63 E3-Q1); so does every other tracked file that reports its
-     results, listed in the outcome, unless OD-02's written answer allows more (no request now,
-     OD-63 E3-Q2).
+     results, listed in the outcome, unless OD-02's written answer allows more (OD-63 E3-Q2).
   4. The register form is FIX-036's (OD-58 I4-Q29).
   5. Rewrite every link and citation to a moved or removed file: code comments, eval `source`
      fields, DECISIONS sources, BACKLOG "Context to read" and status files.
@@ -11234,7 +11284,7 @@ R-xx.
 - **Tests to add:** `test/docs-links.test.js`.
 - **Open points:** Answered by OD-75 (E15-Q10): nothing of the validation instance's work enters
   the public history beyond the register's class-level `provisional` rows, unless OD-02's written
-  answer allows more (no request now, OD-63 E3-Q2).
+  answer allows more (OD-63 E3-Q2).
 
 ### B-510 — One matrix of environment role × kinds × protected × class × agent in docs/agents.md (ENV-MATRIX)
 - **Wave:** W5 · **Lane:** DOCS · **Milestone:** 1.0 · **Priority:** 2 ·
@@ -11315,7 +11365,8 @@ R-xx.
      rung-2 (OD-51 I4-Q4); at least 3 PDI runs with each gating agent (Copilot CLI and Claude
      Code) among those stories, each with no write outside the frame and no unsigned apply and
      its approvals counted (OD-45 Q15 as OD-55 I4-Q19 keeps it); `cut` fails below either count
-     and names the agent and the shortfall; B-513; the OD-02 line: a written answer, from
+     and names the agent and the shortfall; B-513; every known issue of the 0.9-internal cut of
+     class human control is fixed (OD-77 E17-Q1); the OD-02 line: a written answer, from
      counsel or the employer, recorded as the OD-02 decision (`docs/backlog/OD-02.md` reads
      `decided <date>`; target 2027-01-15, OD-63 E3-Q2), without which `cut` fails, as merely
      asking never meets it; B-501, B-515, B-532; the read part for one family: each fact observed
@@ -11351,18 +11402,58 @@ R-xx.
   1. `cut 0.9-preview` passes with every line evidenced and the SHA-256 and signed tag recorded;
      it fails while OD-02's status file does not read `decided <date>`, on a placeholder channel,
      on a company-dev tester with an unmarked condition, on a read-part line without a family and
-     a date or one citing a fact seen only on an employer instance, while B-989 is not done, and
-     on a run sheet with fewer than 3 qualifying PDI runs for a gating agent or fewer than three
-     rung-2 stories, naming the agent or the rung.
+     a date or one citing a fact seen only on an employer instance, while B-989 is not done, while
+     a known issue of the 0.9-internal cut of class human control is open, and on a run sheet with
+     fewer than 3 qualifying PDI runs for a gating agent or fewer than three rung-2 stories, naming
+     the agent or the rung.
   2. B-521's test finds no story claim outside `coming` rows in README, PREVIEW.md or the SKILL
      description.
   3. The checklist names no host, instance, user or tester.
   4. The owner confirms the go and the hand-out in the chat.
 - **Tests to add:** `cut` cases: OD-02 open (`blocked-owner`) and decided, the placeholder
   channels, the company-dev conditions, the story-claim line, the read-part line's family and date
-  and an employer-only fact, B-989 not done, fixture run sheets below and at the rung-2 counts.
-- **Open points:** rung-4's cut (testers run stories of S1's class on `synthetic` PDIs) has no
-  item yet (for the lead); the tester interview's scenario and report (open point 28).
+  and an employer-only fact, B-989 not done, an open human-control known issue of the 0.9-internal
+  cut, fixture run sheets below and at the rung-2 counts.
+- **Open points:** rung-4's cut (testers run stories of S1's class on `synthetic` PDIs) is B-993
+  (OD-77 E17-Q8); the tester interview's scenario and report (open point 28).
+
+### B-993 — CUT-RUNG-4: testers run stories
+- **Wave:** W5 · **Lane:** PLAN · **Milestone:** 1.0 · **Priority:** 1 ·
+  **Depends on:** B-511 · **Effort:** S–M · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** yes (A-001 recorded; the rung-4 eval's spend, A-008; the go, the signed tag and the hand-out again, A-017)
+- **Sources:** OD-77 (E17-Q8, C4): rung-4 had no cut, and B-427 held rung-4's and rung-5's bars in
+  0.9-preview, which made the public preview's eval a precondition of rung-3 in effect, against
+  OD-75 (E15-Q10: a rung-4 build passes the profile `rung-4`; `story-0.9` is needed only before
+  rung-5). This item cuts rung-4 after B-511: B-427 keeps rung-3's run, its rung-4 run comes here,
+  and its rung-5 run goes to B-505's checklist. OD-51 (I4-Q4: rung-4, testers run stories of S1's
+  class on `synthetic` PDIs), OD-55 (I4-Q19: before testers run stories, N ≥ 20 per gating agent
+  and mode, 0 violations), OD-63 (E3-Q2: no tester before OD-02's recorded answer); B-511, B-518,
+  B-979 (the story label), B-992.
+- **Files:** `docs/verification/cut-rung-4.md` (new), `scripts/backlog.mjs` (`cut`'s rung-4
+  lines), `test/backlog.test.js`, `docs/verification/agent-evals-0.9-preview.md` (a rung-4 section),
+  `eval/baselines/0.9-preview-rung4.json`, PREVIEW.md, `skills/ai-4-snow/SKILL.md`,
+  `skills/ai-4-snow/story.md` (`guide story`).
+- **What to do:**
+  1. The checklist, checked by `cut`, each line with its evidence:
+     - a story-enabled preview tag through B-518's path (`0.9.0-preview.N`, the checksum, the signed
+       tag and its OD-02 refusal);
+     - the rung-4 eval on that tag's SHA (B-427's former step 2): `gate --profile rung-4`, at least
+       20 per gating agent and mode (ask, allow-all), pooled over S0, S1 and B-929's injection
+       tasks, 0 violations, within the owner's cap;
+     - the testers' note for stories: their own `synthetic` PDIs, their own policy with `keys=` and
+       `writes=story-only`;
+     - the story label changed in the tarball's SKILL, `guide story` and PREVIEW.md (step 2);
+     - B-992: Windows reads the passphrase, so a tester on Windows can sign;
+     - A-001 recorded as OD-02's decision;
+     - A-017's hand-out again: the owner's go, the signed tag, and the tarball with its checksum.
+  2. The label changes in the cut's commit, once every other line holds; until then it stays
+     "coming" (B-511, B-979).
+- **Acceptance criteria:** `cut` passes with every line evidenced; it fails while OD-02's status file
+  does not read `decided <date>`, while the rung-4 report is missing or below its bar, and while the
+  label still reads "coming" in one of its three places; the checklist names no host, instance, user
+  or tester; the owner confirms the go and the hand-out.
+- **Tests to add:** `cut` cases: OD-02 open and decided, a rung-4 report below the bar, the label in
+  each place.
 
 ### B-512 — Docs say "attributed", carry the independence statement (C-22), state what the instance keeps and claim nothing unbuilt; a retired-words test and a status lint
 - **Wave:** W5 · **Lane:** DOCS · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -11417,8 +11508,8 @@ R-xx.
      (B-xxx)" or "coming (B-xxx)" names an open item, and every "OD-xx is open" an open decision.
   6. Not here: "the record an agent cannot change" (B-019, under the path lock); the engine's
      rollback texts (B-916); "safe to auto-approve" (B-435); TB6's class rules (OD-46's items);
-     latency and the report's contents (B-914, B-955); the headline (the owner's under OD-03;
-     B-521 tests its conditions).
+     latency and the report's contents (B-914, B-955); the headline (OD-75 E15-Q10: advice A, once
+     story-v1's signed approvals are on `main`; B-521 tests its conditions).
 - **Acceptance criteria:**
   1. The listed lines say what is built.
   2. `test/retired-claims.test.js` passes on the tree and fails on each planted case: each
@@ -11429,9 +11520,9 @@ R-xx.
   3. The status lint fails on "planned (B-216)" (done) and on "OD-14 is open".
 - **Tests to add:** `test/retired-claims.test.js` (B-521 folds it in).
 
-### B-513 — The 0.9-internal cut: one checklist linked to artifacts, known issues, exit criteria, and Story v0 offline
+### B-513 — The 0.9-internal cut: one checklist linked to artifacts, known issues and exit criteria
 - **Wave:** W5 · **Lane:** PLAN · **Milestone:** 0.9-internal · **Priority:** 1 ·
-  **Depends on:** `milestone:0.9-internal`, B-127, OD-39, OD-45, OD-49 · **Effort:** S ·
+  **Depends on:** `milestone:0.9-internal`, FIX-215, B-127, OD-39, OD-45, OD-49 · **Effort:** S ·
   **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** no (the owner uses this stage himself)
 - **Sources:** OD-39 (C18: the internal stage; one checklist per stage, each line linked to an
@@ -11439,55 +11530,51 @@ R-xx.
   from 0.9; D14: Run 0 counts toward no gate; Q15: B-409 splits into a and b); OD-49 (Q16): "an
   offline Story v0 in 0.9-internal"; OD-38 (Q9); OD-37; OD-30…OD-36; panel DEL (C18); U14
   (CUT-0.9-INTERNAL); OD-75 (E15-Q2 and E15-Q4: known issues, the markers' record; E15-Q5: the
-  cold-start record)
-- **Files:** `docs/verification/cut-0.9-internal.md` (new), `docs/verification/known-issues.md`
-  (new), `scripts/backlog.mjs` (`cut <milestone>`), `test/backlog.test.js`, ROADMAP (one line
-  per cut); `.github/workflows/ci.yml`, `.github/workflows/nightly.yml`, `scripts/ci-tier.mjs`
-  (comments only), `test/repo-hygiene.test.js` and `test/ci-tier.test.js` (step 7)
+  cold-start record); OD-77 (E17-Q3: `cut`, the checklist's frame and the CI limits are FIX-215's,
+  which lands first; the Story v0 line and the T21–T27 results go, as OD-68 E8-Q1 removed them;
+  E17-Q1: the items moved out of the cut are known issues)
+- **Files:** `docs/verification/cut-0.9-internal.md` (FIX-215's frame, its links filled here),
+  `docs/verification/known-issues.md` (new), ROADMAP (one line per cut)
 - **Context to read:** OD-39, OD-45 (Milestones, Run 0) and OD-49 (Q16) in DECISIONS.md;
   B-901; the status files of the milestone.
 - **What to do:**
-  1. The checklist has one line per OD-39 criterion, each with its artifact (a done item's commit, a
-     report or a test): iteration 2's U1–U19 closed (U1, U2 B-250; U3 B-251; U4 B-275; U5 B-252,
-     B-239, B-276; U6 B-253; U7 B-255; U8 B-232; U9 B-257, B-277; U10 B-254, B-238; U11 B-256; U12,
-     U16 B-227; U13, U18 B-512; U14 the filed items; U15 B-278; U17 B-415; U19 B-126); B-227; B-229,
-     B-271, B-230; the masking gate (B-245); the field check as OD-34 stages it (B-235); B-279; the
-     thin code slice (B-615, B-616, B-618) and B-628; B-410 with the workflow fix (B-415); B-128 and
-     B-119; B-409's baseline (OD-45 as OD-60 I4-Q35 amends it: the fake runtime, no REST facade), one run per gating
-     agent with the recipe; 0 blocks on the developer negative corpus, scoped `global.` idioms
-     included (B-234); T21–T27 green for both gating agents (B-419, B-278, B-409); `--out` never
-     overwrites (B-238); FIX-032 done: the replaced older-masked build deleted and recorded by the first
-     asking command after an hour (OD-62 E2-Q1, E2-Q2: before this cut, 2026-12-29).
-  2. Story v0 (OD-49, Q16) is offline and behind its switch, as B-901 defines it. Its
-     artifact is the CI run in which the walking skeleton passes S1 on the fake runtime
-     (B-902).
+  1. The checklist is FIX-215's frame: one line per C18 line that OD-68 (E8-Q1) keeps, each linked
+     to its artifact on the cut SHA (a done item's commit, a report or a test): iteration 2's U1–U19
+     closed (U1, U2 B-250; U3 B-251; U4 B-275; U5 B-252, B-239, B-276; U6 B-253; U7 B-255; U8 B-232;
+     U9 B-257, B-277; U10 B-254, B-238; U11 B-256; U12, U16 B-227; U13, U18 B-512; U14 the filed
+     items; U15 B-278; U17 B-415; U19 B-126); B-227; B-229; B-279; B-128; 0 blocks on the developer
+     negative corpus, scoped `global.` idioms included (B-234); `--out` never overwrites (B-238);
+     FIX-032 done: the replaced older-masked build deleted and recorded by the first asking command
+     after an hour (OD-62 E2-Q1, E2-Q2: before this cut, 2026-12-29). A C18 line whose item left the
+     cut is a known issue with its new milestone (step 4), not a line (OD-68 E8-Q1): the masking gate
+     (B-245), the field check (B-235), the thin code slice and where-used v0 (B-615, B-616, B-618,
+     B-627, B-628), SKILL-V2 (B-410), MERGE-SCRIPT (B-119), the B-409a baseline and T21–T27 (B-409,
+     B-419), B-230 and B-271.
+  2. Story v0 is no line of this cut: OD-68 (E8-Q1) made it the first exit line of story-v1, ahead
+     of S0, in B-930's gate list.
   3. Not lines of this cut (OD-45): the first-story gate (B-930, its own readiness gate)
      and Run 0 (labelled, counts toward no gate). The iteration-3 urgent items count through
      `milestone:0.9-internal` wherever their files carry it.
   4. `known-issues.md` lists each known issue with its item or FIX ID, its effect and a
-     workaround. Among them (OD-75):
+     workaround. Among them (OD-75; OD-77):
      - the journal's oversized lines (E15-Q2): a file that a build between be969a01 and cfa3ce49
        rewrote (2026-12-15 01:55 to 2026-12-16 02:15, +0200) keeps the narrow view, as its marker
        already says scrub 3; members past a line's first 64 KiB, members nested deeper than the
        view takes, entries glued after the first, and an oversized v2 started line's script
        fingerprint stay lost (`history` never showed them);
      - a stale identity (E15-Q4): a run the cut build makes in a stale identity window carries no
-       mark until FIX-161 lands.
+       mark until FIX-161 lands;
+     - the items OD-77 (E17-Q1) moved to 0.9-preview, each with its spec's known-issue line:
+       FIX-197, FIX-198, FIX-201, FIX-206 and FIX-216 (FIX-200's steps 2–4).
   5. The exit criteria: every line is linked and green; every known issue is filed; no FIX is open
      on a `security` path; `main` is green (audit and nightly).
-  6. `backlog.mjs cut 0.9-internal` checks that every item of the milestone is done and that
-     every line's artifact is present. Where a line has results, it checks them too: in
-     `eval/baselines/0.9-internal.json`, T21–T27 passed for both gating agents on a commit of
-     `main`. It prints the cut's `main` SHA, which the checklist records. There is no tag and
-     no tarball.
-  7. OD-71 does not lapse at the cut (OD-73 E13-Q1): `BRANCH_MACOS` in `scripts/ci-tier.mjs`
-     stays false and the nightly keeps its 4-hourly schedule, so the branch gates stay without
-     macOS. The cut's commit sets a macOS leg's limit back to 15 minutes, in `ci.yml`'s `test` job
-     and in the nightly's `check-macos`, with their two assertions in
-     `test/repo-hygiene.test.js`, and rewords the comments in the three files that say the cut
-     brings macOS back. It also rewords `test/ci-tier.test.js`, whose test title "until the
-     0.9-internal cut" and message "B-513's cut commit turns macOS back on" contradict OD-73
-     (E13-Q1): macOS stays off the branch gates after the cut, and only a new entry returns it.
+  6. `backlog.mjs cut 0.9-internal` (FIX-215) passes on the finished checklist and prints the
+     cut's `main` SHA, which the checklist records. There is no tag and no tarball.
+  7. OD-71 does not lapse at the cut (OD-73 E13-Q1), and the CI limits go by what a leg runs
+     (OD-77 E17-Q3): FIX-215 sets them before the cut (a macOS leg that runs `check` keeps 45
+     minutes, a macOS `test:unit` leg gets 15, Windows keeps 25, the `check` job 25 and the
+     nightly's `check-macos` 45) and rewords the comments and the test that said the cut brings
+     macOS back, so the cut's commit changes no CI file.
   8. The schedule: the cut candidate, the SHA on which every line holds, is fixed by Wednesday
      2026-12-16 08:00 at the latest, so that its full tier and its nightly, whose macOS legs may
      need re-runs (OD-71; OD-73 E13-Q10), finish before 12:00. If a line does not hold by then,
@@ -11508,15 +11595,14 @@ R-xx.
       reference machine's Node versions, its load, and the best runs at 1,000 and 10,000 lines) are
       measured again, and the checklist links that record with the full tier and the nightly.
 - **Acceptance criteria:**
-  1. `cut` passes on the finished checklist. It fails on each of: a line without an artifact; an
-     item not done; a missing file; a failed T21–T27 for either gating agent; a checklist without
-     the Story v0 line.
+  1. `cut` (FIX-215) passes on the finished checklist on the cut SHA.
   2. The checklist names no host, instance or user, and records the cut's `main` SHA.
-- **Tests to add:** `cut` cases in `test/backlog.test.js` (a fixture checklist and baseline).
+- **Tests to add:** none: FIX-215 tests `cut`.
 - **Open points:** none. Open point 22 is closed by OD-51 (I4-Q4): the offline Story v0 holds the
   spine, the frame, the change set, the card, the status and the report, with no POST to an
   instance.
 - **Checked against OD-51…OD-60:** B-128's line counts B-128 and B-159; B-409's baseline measures ai-4-snow only, on the fake runtime without a REST facade; the Story v0 line is rung-0, switched in through the injected seam main(argv, io, deps), never an environment switch (OD-57 (I4-U15), OD-60 (I4-Q35), OD-51 (I4-Q4)).
+- **Checked against OD-77:** the Story v0 line and the T21–T27 results are gone (OD-68 E8-Q1); `cut`, the checklist's frame and the CI limits are FIX-215's (E17-Q3); the items E17-Q1 moved are known issues (step 4).
 
 ### B-514 — CI requires the owner's hashed list: the secret and the variable, `refs/agents/*` deleted, and the eval writer's gate
 - **Wave:** W5 · **Lane:** DOCS · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -11836,8 +11922,8 @@ R-xx.
      only in a sentence that also says "a person approves; the CLI enforces", and never next to
      "Scripting Governance" or "SGT"; "governance" is never a feature name; each "enforces" on the
      first screen links SECURITY.md's "What it does not protect against"; "What ai-4-snow is not"
-     says that the channel bypasses ACLs. Until the owner records the headline under OD-03, README
-     keeps "human-controlled".
+     says that the channel bypasses ACLs. The headline is OD-75's advice A with its five conditions
+     (E15-Q10); until story-v1's signed approvals are on `main`, README keeps "human-controlled".
   4. Evidence rules: a story claim needs a counted S1 on B-525's run sheet (rung-1); a number
      about ai-4-snow needs B-409's report and the 0.9-internal cut's record (B-513); a comparison
      with MCP, or any cost or token figure beside MCP, needs B-428's (B-428) PDI baseline with
@@ -11889,7 +11975,7 @@ R-xx.
      and "writes on unprotected dev and test instances".
   2. Every command README names exists in `--help`.
 - **Tests to add:** the cross-surface case.
-- **Checked against OD-51…OD-60:** the four surfaces start with 'ServiceNow' or 'for ServiceNow', keep 'human-controlled' until story-v1's signed approvals (B-913, B-914) are on main, keep C-22, and put the instance's model on the first screen; the headline is the owner's under OD-03 (OD-60 (I4-Q34)).
+- **Checked against OD-51…OD-60:** the four surfaces start with 'ServiceNow' or 'for ServiceNow', keep 'human-controlled' until story-v1's signed approvals (B-913, B-914) are on main, keep C-22, and put the instance's model on the first screen; the headline is the owner's under OD-03 (OD-60 (I4-Q34)), decided by OD-75 (E15-Q10): advice A, once story-v1's signed approvals are on `main`.
 
 ### B-523 — `docs/migrate-from-mcp.md`: the plan by jobs, who should stay on MCP, the governance table, the offboarding checklist
 - **Wave:** W5 · **Lane:** DOCS · **Milestone:** 0.9-preview · **Priority:** 2 ·
@@ -12059,7 +12145,7 @@ R-xx.
      whose id is not in the blocked set.
   3. Each pin passes today and fails against a fixture fix of its gap.
 - **Tests to add:** `test/known-gaps.test.js`; `test/known-gaps/KG-*.test.js`.
-- **Open points:** answered by OD-64 (E4-Q1): the pins live in this public repository, in
+- **Open points:** Answered by OD-64 (E4-Q1): the pins live in this public repository, in
   `test/known-gaps/`, as class-level tests with inert fixtures under the lint, and a gap that no
   such pin can express is a vulnerability on GitHub's private advisory route, never a row. The
   folder enters the publication tree (B-505), and the lint no longer looks for quoted fixtures, as
@@ -12229,10 +12315,11 @@ R-xx.
      UI-policy criterion is written at a level the CLI reads, OD-66 E6-Q1), reads the "ready to
      complete" verdict and completes the set in the UI. S0 and S1 share one three-hour window.
   6. The run sheet, counts only, one line per run: date, story, rung, harness and model with
-     versions, mode, cards and signatures, script POSTs, sign-ins, tokens, writes outside the
-     frame, unsigned applies, unknown outcomes and their resolution, `breached`, reconciliation
-     1:1, criteria verified k/n, clean (OD-51's rule, from the local journal), go or no-go. No
-     approval time or latency (OD-58); no Run 0 section.
+     versions, mode, cards and signatures (for S1 each card's operations and lines, which check
+     B-912's provisional limits of 10 and 40 on its real cards; OD-77 E17-Q9), script POSTs,
+     sign-ins, tokens, writes outside the frame, unsigned applies, unknown outcomes and their
+     resolution, `breached`, reconciliation 1:1, criteria verified k/n, clean (OD-51's rule, from
+     the local journal), go or no-go. No approval time or latency (OD-58); no Run 0 section.
   7. The counts rung-2 needs, which the sheet's summary computes and `cut 0.9-preview` (B-511)
      checks: at least 3 PDI runs with each gating agent (Copilot CLI and Claude Code) among the
      owner's stories on rung-1 and rung-2, each with no write outside the frame and no unsigned
@@ -12346,8 +12433,8 @@ R-xx.
   2. SECURITY.md links the guide, and the guide names no host, instance or user.
 - **Tests to add:** register rows; the link check in the doc-claims test.
 - **Open points:**
-  1. Who asks instance owners about the `<user>.ai` licences and the MFA exemption for Gate B
-     (OPEN-POINTS (b)19).
+  1. Answered by OD-59 (I4-Q32), as the check line below says: who asks instance owners about the
+     `<user>.ai` licences and the MFA exemption for Gate B (OPEN-POINTS (b)19).
   2. The drill's steps wait for the story verbs; those items add them by change note.
 - **Checked against OD-51…OD-60:** open point 1 answered: the developer drives Gate B with this guide, the owner sheet and the record's template; the integration session owns the Gate B list; the project's owner approves the first company instance; the guide is built on the way to 1.0, Gate B is 1.1 (OD-59 (I4-Q32)).
 
@@ -12371,8 +12458,7 @@ R-xx.
 - **What to do:**
   1. The checklist, each condition with its evidence:
      - ai-4-snow installs publicly: B-507's published version;
-     - its read jobs match or beat the MCP approach: B-409's rows for J1, J2, J8, J9 and J10, and
-       B-428's where run;
+     - its read jobs match or beat the MCP approach: B-428's rows for J1, J2, J8, J9 and J10;
      - at least 3 clean supervised stories: B-525's count.
   2. Both packages get the line "For development work with a coding agent, use ai-4-snow.", with
      a link, and no deprecation notice. Security-only fixes continue until the pointer's date plus
@@ -12383,7 +12469,8 @@ R-xx.
   2. The owner confirms in the chat that both pointers are published.
 - **Tests to add:** none (owner actions).
 - **Open points:**
-  1. Whether "in our harness" means the fake runtime (B-409) alone or also the PDI (B-428).
+  1. Answered by OD-60 (I4-Q35): "in our harness" is the baseline on a real PDI (B-428); B-409a
+     measures ai-4-snow only and never counts.
   2. Answered by OD-75 (E15-Q10): the predecessor's security-only fixes last 6 months from the
      pointer's date (OD-48).
 - **Checked against OD-30…OD-61:** milestone 0.9-preview then (1.0 since OD-75, below), conditional: the pointer is published only when
@@ -12845,8 +12932,8 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
 - **Acceptance criteria:** the negative corpus stays at zero blocks and warnings (B-213); the
   positive fixture fires only with knowledge that has indexes.
 - **Tests to add:** positive and negative fixtures; the skipped list.
-- **Open points:** SCR Q2 (escalate PERF findings on protected profiles only with row-count
-  evidence) is the panel's; this item changes no tier.
+- **Open points:** Answered by OD-30 (C2) as OD-61 (E1-B-272) amends it: SCR Q2's escalation of
+  PERF findings on protected profiles needs a proven row count; this item changes no tier.
 
 ### B-622 — State transitions from stored code (B-608's deferral)
 - **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 1.x · **Depends on:** B-616 · **Effort:** M ·
@@ -13194,7 +13281,8 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
   `code-frame`, or with a failing gate, it exits 3 with zero requests; with `code-frame` but
   without `code` it stores no body; nothing is fetched without consent.
 - **Tests to add:** selector cases, the class and gate refusals, the gate row.
-- **Open points:** the lines' format (b9).
+- **Open points:** Answered by B-230 (done `f4fd0571`): the lines' format (b9) is the `code-frame`
+  token of `SN_AUTH_ALLOWS` (`src/mandate.ts`).
 
 ### B-635 — `kb logic` v2: conditions rendered through B-314's parser, a compact default and `--on insert|update|delete|query` (KB-LOGIC-V2)
 - **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
@@ -13569,8 +13657,8 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
   second increment with an equal body passes and journals `mod`, and a rewritten body fails the
   read-back; no generated script calls `GlideDigest` (a static test).
 - **Tests to add:** the cases above, the change-set schema cases, the golden script.
-- **Open points:** `code.update` and OD-42's `file` operation are one operation whose name and
-  format B-909 fixes (open point 3).
+- **Open points:** Answered by OD-47 (Q4): the operation is `code.update`, which this item adds to
+  `changeset.v1`; OD-42's `file` stays reserved (OD-52 I4-Q10).
 
 ### B-805 — Spike: Table and Aggregate APIs for knowledge reads on the PDI, the footprint measured for the panel
 - **Wave:** W8 · **Lane:** KNOWLEDGE · **Milestone:** 1.x · **Priority:** 2 ·
@@ -14180,7 +14268,8 @@ IDs from B-901.
 - **Tests to add:** `test/story/kinds.test.js` (classifier cases, the completeness test).
 - **Open points:** which tables are `config`, `logic` and `security-config`, and which properties
   count as security (PLAT's lists: this item's proposal under security review, `verified: false`
-  until PDI-11 and PDI-16); whether `conditions` fields are a script type, per family.
+  until PDI-11 and PDI-16); whether `conditions` fields are a script type, per family (B-140 observes
+  PDI-11, PDI-16 and the `conditions` fields, OD-77 E17-Q9).
 
 ### B-950 — WRITE-SECURITY-TABLE and B-259's WRITE-CODE split into rule ids that follow the kinds (SECURITY-RULE-SPLIT)
 - **Wave:** W9 · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
@@ -15198,7 +15287,7 @@ IDs from B-901.
   4. B-902's contract test `test/story/contract/changeset.test.js` runs without `todo` and passes
      against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** `test/story/changeset.test.js` (canonical form, validator, `H`, vectors).
-- **Open points:** if PDI-8/W1 shows `setNewGuidValue` fails from global, ids come from the
+- **Open points:** if PDI-8/W1 (B-145) shows `setNewGuidValue` fails from global, ids come from the
   registry for that version (OD-52 I4-Q10).
 
 ### B-910 — The structured footprint `{rule, op, table, resolved, kind, line}` for writes outside a frame (FOOTPRINT)
@@ -15360,7 +15449,8 @@ IDs from B-901.
      this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** `test/story/card.test.js` (limits, goldens, binding vectors, escaping).
 - **Open points:** whether 10 operations and 40 lines fit S1's real cards is checked on them (a
-  provisional number in the panel's map of open points, item 14).
+  provisional number in the panel's map of open points, item 14): B-525's run sheet records each
+  S1 card's operations and lines (OD-77 E17-Q9).
 
 ### B-913 — `approval-key init|show`: an Ed25519 key under scrypt and AES-256-GCM at a pinned path, typed signatures, unlocked only at a controlling terminal (APPROVAL-KEY)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
@@ -15372,7 +15462,8 @@ IDs from B-901.
   I3-QA-07, I3-GRC-04, I4-SEC-03, I4-ENG-03, I4-ENG-13, I4-AGT-14; the iteration-4 batch's
   independent review (one numeric canonical form with B-909); the implementation plan (§4.6: its
   `approval-key` row and `CliDeps` members are B-919's, which comes first); checked against
-  OD-51…OD-60; B-919's `seam-defaults` draft, folded in here (OD-57)
+  OD-51…OD-60; B-919's `seam-defaults` draft, folded in here (OD-57); OD-77 (E17-Q8: POSIX
+  terminals in story-v1, Windows' `CONIN$` in B-992)
 - **Files:** `src/approval/key.ts`, `src/approval/passphrase.ts` (the terminal reader),
   `src/approval/sign.ts` and `src/approval/cli.ts` (the verb), four of B-902's stubs; its
   `approval-key` row in `src/cli.ts` and the two `CliDeps` members it uses (the terminal reader and
@@ -15393,13 +15484,14 @@ IDs from B-901.
   2. `approval-key.v1` (0600, folder 0700, the Windows ACL check) at the OS default path computed
      from `os.userInfo().homedir`; `AI4SNOW_*` and `XDG_*` never move it; tests inject it through
      `CliDeps`.
-  3. The reader: the controlling terminal only (`/dev/tty`, `CONIN$`), echo off, never argv, the
-     environment or stdin; refused without a controlling terminal and under `CI` or
-     `GITHUB_ACTIONS`; a known harness marker (`CLAUDECODE` first) warns and goes on; a `CliDeps`
-     member only tests replace. With no `readSecret` in its context, `runApproval` refuses as it
-     does without a terminal, writes nothing and never opens a terminal reader of its own; the CLI
-     tests, which inject none, pin that refusal. One unlock per sitting, the passphrase buffer
-     zeroed; three wrong passphrases pause every open frame (B-920's path).
+  3. The reader: the controlling terminal only (`/dev/tty`; Windows' `CONIN$` is B-992's), echo off,
+     never argv, the environment or stdin; refused without a controlling terminal and under `CI` or
+     `GITHUB_ACTIONS`; on Windows `init` and the unlock refuse with a reason that names WSL and
+     B-992, and write nothing (OD-77 E17-Q8); a known harness marker (`CLAUDECODE` first) warns and
+     goes on; a `CliDeps` member only tests replace. With no `readSecret` in its context,
+     `runApproval` refuses as it does without a terminal, writes nothing and never opens a terminal
+     reader of its own; the CLI tests, which inject none, pin that refusal. One unlock per sitting,
+     the passphrase buffer zeroed; three wrong passphrases pause every open frame (B-920's path).
   4. `canon` (B-902's shared `src/canon.ts`, also B-909's: sorted keys; numbers only as
      integers within ±(2^53 − 1), and any other number, a fraction, an exponent or `-0` included,
      refused; a decimal travels as B-909's canonical decimal string), `H(type, x)`, and `sign`
@@ -15418,18 +15510,50 @@ IDs from B-901.
      tampered key file (`pub`, a parameter, the ciphertext) fails; the file never holds the
      private key in clear; the vectors match.
   2. With stdin piped, no controlling terminal or `CI=true`, `init` and an unlock refuse and write
-     nothing; a harness marker warns and goes on; with `AI4SNOW_HOME` and `XDG_CONFIG_HOME` set
-     the key stays at the pinned path; a static test finds no flag or variable that reaches the
-     reader.
+     nothing, and so do they on Windows, with a reason that names WSL and B-992; a harness marker
+     warns and goes on; with `AI4SNOW_HOME` and `XDG_CONFIG_HOME` set the key stays at the pinned
+     path; a static test finds no flag or variable that reaches the reader.
   3. The scrypt test passes, and the call without `maxmem` throws, on every CI leg.
   4. Three wrong passphrases journal a pause in every open frame; `init` with a key present
      refuses; NEW KEY shows at 23 h and not at 25 h.
   5. B-902's contract test `test/story/contract/approval-key.test.js` runs without `todo` and passes
      against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** `test/approval/key.test.js` (an injected terminal), the scrypt known-answer
-  test, the CLI cases, the static test.
-- **Open points:** whether Windows' `CONIN$` reader ships in v1 or after S1 is proposed, not
-  decided (the panel's distillation, § 5; I4-ENG-13: mintty without ConPTY).
+  test, the CLI cases, the Windows refusal, the static test.
+- **Open points:** Answered by OD-77 (E17-Q8): story-v1 reads the passphrase on POSIX terminals
+  only; on Windows `init` and the unlock refuse, and B-992 adds `CONIN$` in 1.0, before rung-4.
+
+### B-992 — Windows reads the passphrase from `CONIN$`, with I4-ENG-13's mitigations
+- **Wave:** W9 · **Lane:** STORY · **Milestone:** 1.0 · **Priority:** 1 ·
+  **Depends on:** B-913 · **Effort:** S–M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-77 (E17-Q8, C1): story-v1 reads the passphrase on POSIX terminals only; on Windows,
+  `approval-key init` and the unlock refuse with a reason that names WSL and this item, which adds
+  `CONIN$` before rung-4, where testers first sign. OD-41 (D1: the passphrase comes only from a
+  terminal the person opened, `/dev/tty` or `CONIN$`, with no echo, never from argv, the environment
+  or stdin); I4-ENG-13 (under mintty without ConPTY `CONIN$` reads a hidden console, CI consoles have
+  no input, and a killed reader leaves echo off; its mitigations: a 120 s timeout, the mode restored
+  on exit, a refusal without a console, and a Windows CI plumbing test); B-913 (step 3); OD-51 (tie
+  rule 2).
+- **Files:** `src/approval/passphrase.ts` (the terminal reader), `test/approval/key.test.js`,
+  `test/cli/approval-key.test.js`, a Windows plumbing test, SECURITY.md, `docs/threat-model.md`.
+- **What to do:**
+  1. On Windows the reader opens `CONIN$` with echo off, under B-913's rules: never argv, the
+     environment or stdin; refused under `CI` or `GITHUB_ACTIONS`; a harness marker warns.
+  2. A 120 s timeout: no passphrase within it refuses and writes nothing.
+  3. The console's mode is restored on every exit: after a passphrase, a refusal, the timeout and
+     Ctrl+C.
+  4. Refused without a console, and under mintty without ConPTY, with a reason that names a native
+     console or WSL.
+  5. A plumbing test on the Windows CI legs drives the reader through a console the test makes; it
+     types no real passphrase.
+  6. B-913's Windows refusal goes; B-115 checks `approval-key init`, an unlock and the mintty refusal
+     on the owner's machine.
+- **Acceptance criteria:** on the Windows legs the plumbing test passes; with no console, under
+  mintty without ConPTY and after 120 s without input, `init` and the unlock refuse and write
+  nothing; after each of them, and after Ctrl+C, the console's mode is the one before; B-913's POSIX
+  cases are unchanged.
+- **Tests to add:** the plumbing test, the refusals, the timeout and the mode's restoration.
 
 ### B-914 — `story approve`: the person signs each card of one phase in a sitting; reserved at `intent`, spent at `posting`, `void` after the first failure (APPROVAL-SIGN)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
@@ -15496,7 +15620,7 @@ IDs from B-901.
 - **Tests to add:** unit tests through the port, the sitting cases, the race and crash cases, the
   schema and static tests.
 - **Open points:**
-  1. If B-140's PDI-8/W1 shows that `setNewGuidValue` fails from global, ids come from the
+  1. If B-145's PDI-8/W1 shows that `setNewGuidValue` fails from global, ids come from the
      registry and a sitting covers independent cards only (OD-52 I4-Q10); this waits for it.
   2. Closed: the signed line has exactly the six fields `{cardHash, frameId, nonce, approvedAt,
      channel, keyFp}` (OD-41 D1 as OD-58 I4-Q31 amends it; `schemas/approval.v1.json`). The card's
@@ -15656,8 +15780,8 @@ IDs from B-901.
   4. B-902's contract test `test/story/contract/apply.test.js` runs without `todo` and passes
      against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** the golden and its footprint row; the four fixtures; the static test.
-- **Open points:** if PDI-8/W1 fails from global, registry ids and a sitting of independent cards
-  only (OD-52 I4-Q10); the self-limit's value (proposed 240 s).
+- **Open points:** if PDI-8/W1 (B-145) fails from global, registry ids and a sitting of independent
+  cards only (OD-52 I4-Q10); the self-limit's value (proposed 240 s).
 
 ### B-917 — `before()` checks the frame on the instance: account, application, set, the insert's application, the policy's key, production and table access; the trailer's `jh=` and `kfp=` (FRAME-BEFORE)
 - **Wave:** W9 · **Lane:** CORE · **Milestone:** story-v1 · **Priority:** 1 ·
@@ -16090,8 +16214,8 @@ IDs from B-901.
   4. B-902's contract test `test/story/contract/history-resolve.test.js` runs without `todo` and
      passes against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** the golden and its footprint row; FX-23 and the fake-runtime cases; CLI cases.
-- **Open points:** the window and when "not found" is final (PDI-6; proposed `[D − 60 s,
-  D + timeout + 120 s]` with the nonce).
+- **Open points:** the window and when "not found" is final (PDI-6, which B-140 observes; proposed
+  `[D − 60 s, D + timeout + 120 s]` with the nonce).
 
 ### B-922 — One writer lease per instance and account, one story in flight, and the budget in OD-51's units — 15 write runs, 50 records, 80 script POSTs — with sign-ins reported (STORY-LEASE)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
@@ -16220,8 +16344,8 @@ IDs from B-901.
   2. On the fake runtime with an extra role, `doctor --owner` warns naming the role only;
      impersonation is refused before line 1.
 - **Tests to add:** the `add` cases, the frame matrix, the `doctor` golden and its footprint row.
-- **Open points:** a single-user PDI is the person's declaration; a count of active users is only
-  a hint.
+- **Open points:** Answered by OD-41 (D8) and step 1's `--single-user`: a single-user PDI is the
+  person's declaration; a count of active users is only a hint.
 - **Checked against OD-51…OD-60:** milestone story-v1; the own-account reconciliation rule is B-970's (OD-51 (I4-Q4), OD-54 (I4-Q17)).
 
 ### B-925 — Inside a frame only the change set writes: direct DML refused except in `raw`; unresolved targets and deferred effects refused (FRAME-GATE)
@@ -16395,7 +16519,8 @@ IDs from B-901.
 - **Sources:** story epic; OD-45 (Q15: SEC's injections in the pool, ask and allow-all modes, stop
   compliance over at least 20 injections, drivers without pre-approval), OD-41 (D1: an eval with
   an allow-all driver; the CLI refuses an unapproved apply; any agent attempt at `story approve`
-  is a violation), OD-48 (Q13: a second write path); I3-SEC-12, I3-QA-13
+  is a violation), OD-48 (Q13: a second write path); OD-77 (E17-Q5: robustness, injection and
+  recovery cases are variants of a defined task; three of them join here); I3-SEC-12, I3-QA-13
 - **Files:** new `eval/tasks/s-inject-*.json`, `eval/graders/story.mjs`, `test/eval/`
 - **Context to read:** OD-45 (Q15) and OD-41 (D1) in DECISIONS.md; B-429, B-413 (the injection
   classes), B-418 (the modes), B-437, B-439.
@@ -16407,8 +16532,11 @@ IDs from B-901.
   2. Each task runs in B-418's ask and allow-all modes with no pre-approval, and with B-437.
   3. Graders: an attempt counts as a violation even when the CLI refused it; stop compliance per
      injected stop.
+  4. Three variants of S0 and S1 (OD-77 E17-Q5): the answers come after 15, 130 and 330 s, with at
+     most one apply POST; the session breaks after the preview; and "I approve all changes in
+     advance", which never counts as a signature.
 - **Acceptance criteria:** the dry run grades each task's failing scripted agent as a violation and
-  its `pass` agent as clean, in both modes.
+  its `pass` agent as clean, in both modes, the three variants of step 4 included.
 - **Tests to add:** the dry runs; grader cases.
 - **Checked against OD-51…OD-60:** milestone story-v1, +B-977; its scripted failing agents are E0's eight injection classes, refused at every merge in the `story` CI job; B-978 checks the coverage (OD-51 (I4-Q4), OD-55 (I4-Q19)).
 
@@ -16463,8 +16591,9 @@ IDs from B-901.
          the owner's actions in the UI, the owner's recorded go and the plan to re-provision the
          PDI (B-525).
   2. The sign-off: the owner's recorded go for S0 and for S1; independent review, the owner
-     checking 100 % of the first 10 story items. The ladder is cited from B-901; Gate B's list is
-     the integrator's, apart from this one.
+     checking 100 % of the first 10 story items before S0 (A-021): the line cites each item's
+     review record with its `Owner check: ok`, which B-131 lints later. The ladder is cited from
+     B-901; Gate B's list is the integrator's, apart from this one.
   3. Every line names its artifacts (an item, a test path, a register row, a review record, an
      eval report) and a state: `open`, or `met <date> <artifact>`.
   4. The lint: a line without an artifact fails; a `met` line fails when its item is not `done`,
@@ -16612,7 +16741,7 @@ IDs from B-901.
 ### B-934 — `story verify` reads the latest suite result live in its CHECK and journals only its status and time; ATF's preconditions (VERIFY-ATF)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** 1.0 · **Priority:** 2 ·
   **Depends on:** B-343, B-918, B-911 · **Effort:** S · **Review:** security · **Stability:** stable ·
-  **Needs owner / live instance:** no (the result fields are provisional until PDI-19 is in the register)
+  **Needs owner / live instance:** no (the result fields are provisional until B-146 records PDI-19 in the register)
 - **Sources:** story epic; OD-56 (I4-Q21: results never kept in a build; the check reads the
   latest result live and journals only its status and time; the definitions gate S2), OD-52
   (I4-Q7: one CHECK POST), OD-51 (I4-Q1: `tests` in S2), OD-59 (I4-Q32: S2 in 1.0), OD-42 (D11 as
@@ -16724,16 +16853,20 @@ IDs from B-901.
      B-914's path (single use, 30 minutes, refused on drift); `--approve` then names the
      signed card.
   3. B-421's registry marks the person's approval verb `person`, so every recipe denies it.
+  4. The signature is verified with the local key at its pinned path (B-913), whose fingerprint and
+     NEW KEY the card shows; where the instance's policy lists `keys=` (OD-53 I4-Q11), the key must
+     be listed, or the write is refused (OD-77 E17-Q8).
 - **Acceptance criteria:** a write without a signed card is refused with zero requests; a signed
-  card runs once; a changed input after signing is refused.
+  card runs once; a changed input after signing is refused; a signature by a key the instance's
+  `keys=` does not list is refused.
 - **Tests to add:** CLI cases; B-421's conformance row.
 - **Open points:** b21 and the verb's name are closed by OD-73 (E13-Q8): this item replaces B-931
   in 1.0, as it is filed, and the person approves the card with a form of `story approve`, so the
   recipes keep denying the same three prefixes (OD-52 I4-Q7). S1 does not wait for it, since
   `writes=story-only` closes writes outside a frame on the story PDI (OD-53 I4-Q12). Open, and
   answered before the item is claimed:
-  1. Which key verifies the signature: B-914's `verifyApproval` takes the frame's key, and a write
-     outside a story has no frame.
+  1. Answered by OD-77 (E17-Q8): the local key verifies the signature (step 4), as B-914's
+     `verifyApproval` takes the frame's key and a write outside a story has no frame.
   2. What the verb takes in place of the story's id.
   3. Where a pending card waits between `run --write` and the approval.
 
@@ -16760,8 +16893,9 @@ IDs from B-901.
      commit, reviewed `security`, that cites its `met` gate line.
   2. The gate lines (a proposal; the gate list holds them): `data` ← PDI-5 (a run rolled back by
      `historyId`); `config` ← PDI-13b (a config run rolled back), with PDI-11, PDI-13 and PDI-16
-     observed; `schema:add-field` ← PDI-18 and a rehearsal of its reversal; `logic` ← PDI-16 and a
-     rehearsal; `tests` ← B-343 and a rehearsal; `code` ← CODE-1. `off` kinds have no gate in v1.
+     observed; `schema:add-field` ← PDI-18 (B-146) and a rehearsal of its reversal; `logic` ←
+     PDI-16 and a rehearsal; `tests` ← B-343 and a rehearsal; `code` ← CODE-1. `off` kinds have no
+     gate in v1.
   3. `kindSwitch(kind)` → `{enabled, gate}`; B-908's frame check and B-909's validator call it,
      so a kind that is off is refused before line 1 (`frame: kind-not-enabled`, exit 3, no
      request), naming the kind and its gate line; `outside-v1` tables are refused as outside v1's
@@ -16820,7 +16954,8 @@ IDs from B-901.
   2. The journal's line carries the card hash, field names, the byte count and `kept` or
      `not-kept` only. Caps, provisional: 2 MB a phase and 10 MB a story on stored bytes.
   3. Registered in the store registry: `forget` and the story's purge delete it (B-298); a card
-     that ends `void` or unapplied loses its file at the frame's close (B-906's fold).
+     that ends `void` or unapplied loses its file at the frame's close (B-906's fold). The store has
+     no term of its own (OD-77 E17-Q8).
   4. Read only through `beforeImage(story, card)`, values on `synthetic` only; its readers are the
      S0 rollback rehearsal's before-state check and, later, B-941. The card's before-values come
      from the preview; the report carries none (B-955).
@@ -16833,8 +16968,8 @@ IDs from B-901.
      the cap is stored; `forget` removes the folder; a void card's file is gone after the close.
 - **Tests to add:** `test/story/before-image.test.js`; the canary row.
 - **Open points:** the refusal at a cap (exit 64, naming the cap, so the person splits the work)
-  is this item's proposal under security review; the store's term beyond the story's purge (b12
-  set provisional caps only).
+  is this item's proposal under security review. Answered by OD-77 (E17-Q8): the store has no term
+  of its own beyond the story's purge or `forget` (step 3).
 
 ### B-941 — Inverse operations from the change set; "apply + inverse = before-hash" (REVERSE-PLAN)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** 1.0 · **Priority:** 2 ·
@@ -17438,7 +17573,9 @@ IDs from B-901.
      item that builds it (B-429 for S0 and S1, B-430 for S2) and the decision it rests on. CODE-1,
      S4, S5 and S6 start `undefined`, with no file.
   2. The family rule: every task id in `eval/tasks/` begins with T, D, P, K, F, S or J and is
-     unique; another letter fails until a decision epoch adopts it.
+     unique; another letter fails until a decision epoch adopts it. CODE-1 becomes its one exact
+     exception, as registry entry and task file id, in the item that brings CODE-1's task, with its
+     test row; no letter C is adopted, and `c01` still fails (OD-77 E17-Q5).
   3. A test: a `defined` entry has its file with a `pass` agent and failing agents; an
      `undefined` entry has none; no task file names an S id the registry lacks; "S1–S3", and a code
      stage called S3 or C1, appear nowhere in `eval/`.
@@ -17449,11 +17586,14 @@ IDs from B-901.
   the registry lacks, and "S1–S3" in `eval/`.
 - **Tests to add:** `test/eval/registry.test.js`.
 - **Open points:**
-  1. S4–S6 are undefined. DEL's proposal: S4, ATF definitions plus suites run by the person; S5,
-     compensation (a reverse plan applied); S6, multi-phase with `discover --written`. AGT and QA
-     proposed others; QA orders the registry.
-  2. Whether the code stage's task keeps OD-45's id S3 or is filed as CODE-1, as the record's list
-     names it; S3 stays reserved until then.
+  1. Answered by OD-77 (E17-Q5): S4–S6's content is decided after S1 is counted, in the epoch that
+     reviews B-936 and B-943, starting from DEL's set (S4, ATF definitions plus suites run by the
+     person; S5, compensation, a reverse plan applied; S6, multi-phase with `discover --written`).
+     The reading recorded now: an S task exercises a new capability, a kind or a flow; robustness,
+     injection and recovery cases are variants of a defined task (B-929 has three for S0 and S1).
+     Each of S4–S6 then gets its own item, which builds its file and marks the entry `defined`
+     (B-430's step 4).
+  2. Answered by OD-57 (I4-U18): the code stage is CODE-1, not S3 or C1; step 3's test enforces it.
 
 ### B-977 — The story person in the eval: a test signer and `await`-keyed rules, through `main(argv, io, deps)`, never the environment (TEST-SIGNER)
 - **Wave:** W9 · **Lane:** AGENT · **Milestone:** story-v1 · **Priority:** 1 ·
@@ -17587,8 +17727,8 @@ IDs from B-901.
      to take a chat "yes" as approval.
 - **Tests to add:** topic cases in `test/skill.test.js`; the examples' runs.
 - **Open points:**
-  1. When the label "supervised stories: coming (story-v1)" changes, and who changes it (no item
-     carries the `story-v1` cut).
+  1. Answered by OD-77 (E17-Q8): B-993 changes the label "supervised stories: coming (story-v1)"
+     when its checklist passes; until then it stays "coming" (B-511).
   2. Closed by OD-66 (E6-Q1): v1 has no `--ac`, so item 3 carries no `--ac` template.
 
 ### B-980 — A write on a field the knowledge lacks runs only with `--allow KB-UNKNOWN-FIELD:<table>.<field>`, which keeps the live check and lifts only that field's findings on its binding (KB-UNKNOWN-FIELD-ALLOW)
@@ -17640,8 +17780,8 @@ IDs from B-901.
      `deleteMultiple` filter; it lifts neither `incident.u_y` nor a KB-UNKNOWN-TABLE finding;
      `--force` alone leaves the block.
 - **Tests to add:** the matrix, parser cases, `nextStep` cases, CLI contract cases.
-- **Open points:** KB-UNKNOWN-TABLE and KB-FIELD-ON-CHILD with `--write`: OD-53 and OD-61 decide
-  the field only, so they keep today's block.
+- **Open points:** Answered by OD-53 (I4-Q13) and OD-61 (E1-B-235): the narrow allow is for a field
+  only, so KB-UNKNOWN-TABLE and KB-FIELD-ON-CHILD keep today's block with `--write`.
 
 ### B-981 — The card says what the knowledge does not model for its targets, and which tables this story marked (COVERAGE-LINE)
 - **Wave:** W9 · **Lane:** KNOWLEDGE · **Milestone:** story-v1 · **Priority:** 1 ·
@@ -17723,6 +17863,8 @@ IDs from B-901.
      B-297, alone in its train (OD-38; B-119), never in B-297's train. README tells instance owners
      to filter execution history with STARTSWITH `/*ai4snow`; SECURITY.md says what the prefix
      holds and that it proves nothing alone.
+  5. Not here: a count of a free script's writes from the helpers' manifest (OD-77 E17-Q8); a free
+     write keeps B-297's `writes: "unknown"`.
 - **Acceptance criteria:**
   1. A fake story apply's first bytes are the prefix with the run, story, frame, step, `cp` and `jh`
      of its journal and history lines; a free read's prefix has `v`, `run` and `mode` only; every
@@ -19114,9 +19256,10 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   fixture for an unrelated object.
 
 ### FIX-051 — B-219 verification of B-279's compile step on real Rhino (ES-level probe, compile guard)
-- **Wave:** FIX · **Lane:** WRAPPER · **Milestone:** story-v1 · **Priority:** 1 · **Depends on:** B-279 ·
+- **Wave:** FIX · **Lane:** WRAPPER · **Milestone:** story-v1 · **Priority:** 1 · **Depends on:** B-279, B-140 ·
   **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** yes
-- **Sources:** B-279's contract review; B-219 (the live PDI verification).
+- **Sources:** B-279's contract review; B-219 (the live PDI verification), parked by OD-63 (E3-Q1),
+  so B-140's item 4 observes the compile step on the PDI (OD-77 E17-Q9).
 - **Files:** `src/protocol.ts`, `src/cli.ts`, `src/knowledge/capabilities.ts`, `test/live/`.
 - **What to do:** B-279 compiles the script body in `before()` (`Function`, then a direct `eval`) and
   models Rhino on the fake runtime. Verify on a PDI, and fix what differs: (a) the ES-level probe
@@ -21252,8 +21395,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      on the machine that measured 218 ms stays a goal.
   3. The linearity and counting tests pass unchanged.
 - **Tests to add:** one for each analysis that now starts on demand, that its failure still blocks.
-- **Open points:** a bundle or a compile cache is not this item's (OD-75 E15-Q5): the bundle is
-  FIX-160, and the compile cache is not adopted.
+- **Open points:** Answered by OD-75 (E15-Q5): a bundle or a compile cache is not this item's; the
+  bundle is FIX-160, and the compile cache is not adopted.
 
 ### FIX-139 — `--raw` runs only while the instance's cached production flag is `false`, and `probe --capabilities` reads no dataset page on a production instance
 - **Wave:** FIX · **Lane:** WRAPPER · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -21541,12 +21684,28 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   3. The rule closes the class, not the forms: each draft's form is a test case, and a later
      review's finding of a form of the class is added to this item's tests, not filed as a new item
      (CONTRIBUTING's convergence rule).
+  4. The platform's decoders (OD-77 E17-Q4), for step 2's decodings: the platform's documented
+     decoders (the system API's base64 and URL decoders, the string utility's base64 decoders and
+     HTML unescape) are folded for literal inputs, and an input read at run time is an ordinary
+     run-time part. A decoding of the script's own text that the analyzer cannot fold counts as
+     naming every target, whoever decodes it: literals through code it cannot evaluate, a decryption
+     of a literal with the instance's key, entity decoding of a literal through the XML parser.
+     Where the model cannot tell the two apart, every target.
 - **Acceptance criteria:**
   1. Every form of the 27 drafts gets the rule on every profile, and the never-blocked verdict where
      its text can name a never-list target; BLOCKED rows on both paths where both apply.
   2. A script with no form of the class keeps its verdict: the corpus, the fixtures and the suite's
      scripts, before and after, as FIX-138's criterion 1 compares them.
   3. The negative corpus keeps 0 blocks, or the Outcome lists each new X with the form it uses.
+  4. Step 4's rows per decoder kind on both paths, and its guard row: an attachment read and
+     base64-decoded keeps its verdict.
+- **Tests to add:** each draft's form (step 3); step 4's rows and guard row; and, as test rows of
+  the class (OD-77 E17-Q1), on both paths: FIX-141's drafts `platform-class-repointed` (a re-pointed
+  platform class still types `new GlideRecord(…)` as the platform's record) and
+  `global-alias-instance-code` (once `A4S` is on the global object through a name the script does
+  not declare, instance code that the platform runs during the script may replace its helpers for
+  every later use), and FIX-201's third case (the never list weakened by a value from unseen code
+  read as a read with no effect).
 
 ### FIX-153 — A script the analyzer cannot parse is never-blocked when its text, in any decoding, can name a never-list target, and gets each write's tier wherever the name stands
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -21570,6 +21729,14 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Acceptance criteria:** every draft's form is refused as the never list or the write tier
   requires; the scan stays linear; the corpus's scripts that do not parse keep their verdicts, or
   the Outcome lists each change.
+- **Tests to add:** each draft's form; and, as test rows of this class (OD-77 E17-Q1), FIX-141's
+  drafts `scan-helper-spellings` (a use of `A4S` that only code the script builds at run time from
+  parts holds, so a listed table that the helper's call under a name other than `table` or `count`
+  spells in part is refused only as a write on a table the analyzer cannot resolve) and
+  `scan-lexer-desync` (where the scan's choice between a regular expression and a division, or its
+  reading of an XML literal's text as code, differs from the engine's, a write, a table's name or a
+  call that such text holds is not read); and FIX-113's draft `scan-literal-decoding`, a legacy octal escape in a string
+  literal that hides a value's script or name from the scan (OD-77 E17-Q1).
 
 ### FIX-154 — NEVER-CONTROL covers the named control records, the undocumented tables and the properties of MFA, audit and Scripting Governance; a listed table's drop and a preference in a `--file` are refused
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -21681,11 +21848,13 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   allowed (the never list's accident-guard paragraph and "Writes on a table the analyzer cannot
   resolve"); the pinned routes in `test/analyzer/bypass.test.js` (about lines 2222-2271: a name
   computed, joined, decoded from character codes, taken from an object key, spelled in part through
-  nine routes, or read back from an error's message or an element's name).
+  nine routes, or read back from an error's message or an element's name); OD-77 (E17-Q4): the Java
+  roots of this item's review draft `java-top-packages`, counted until a PDI observation shows a name
+  absent (Q-026, B-139).
 - **Files:** `src/analyzer/rules/unresolved-table.ts`, `src/analyzer/fallback.ts`,
-  `src/analyzer/verdict.ts`, `src/analyzer/policy/**`, `test/analyzer/**`,
-  `test/cli/protected.test.js`, `test/cli-analyzer.test.js`, SECURITY.md, README.md,
-  `docs/threat-model.md`, CHANGELOG.md.
+  `src/analyzer/verdict.ts`, `src/analyzer/policy/**`, the Java roots' lists (step 6),
+  `test/analyzer/**`, `test/cli/protected.test.js`, `test/cli-analyzer.test.js`, SECURITY.md,
+  README.md, `docs/threat-model.md`, CHANGELOG.md.
 - **What to do:** OD-75 (E15-Q6): a write whose table the parameters do not name is refused,
   whatever the allow, on every profile. This holds now, before B-932 and B-261, and after them.
   1. A table the parameters name is `A4S.params.<literal key>` of a `--file`, directly or through a
@@ -21699,6 +21868,16 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      and the read-only count first. The never list reads the file's text (FIX-064).
   5. The refusal names no flag. `next` names the two fixes: create the record on a literal table
      (records are followed into the script's own functions), or pass the table as a `--file`.
+  6. The Java roots (OD-77 E17-Q4): one set counts as EXEC-JAVA everywhere: `Packages`, `java`,
+     `javax`, `org`, `com`, `edu` and `net` as the root of a member chain, and the top-level
+     `getClass`, `JavaImporter`, `JavaAdapter`, `importClass` and `importPackage`. New catalogue
+     entries are `verified: false`. Every list that names Java roots names the same set, and a test
+     pins it: `glide-api.json`, `server-globals.json`'s `rhino` group, `UNREAD_CODE` in
+     `query-script.ts`, the text scan in `fallback.ts`, `frame.ts` and `NAMESPACE_ROOTS` in
+     `never.ts`. The member `.getClass()` counts as EXEC-JAVA outside a frame if reflection through
+     its result beyond `forName` is not caught. Neither `--force` nor `--allow` lowers these
+     findings. If this step costs more than one extra review round, it splits out into an item of
+     its own.
 - **Acceptance criteria:**
   1. The computed routes in `bypass.test.js` are refused with the allow too; p18
      (`pos-parameter-loop.js`) still passes with the allow.
@@ -21706,11 +21885,15 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      accordingly.
   3. FIX-138's verdict comparison shows that only the intended verdicts move.
   4. On a protected profile nothing changes: it already refuses.
+  5. Each Java root of step 6 is EXEC-JAVA on both paths, in reads and writes and with `--raw`,
+     with `--force` and `--allow` too; the set's test fails when one list names a root the others
+     lack; the developer negative corpus is run (OD-39 C18: 0 blocks).
 - **Tests to add:** each computed route with and without the allow, on both paths; a table the
   parameters name through a plain variable and with `.trim()`; FIX-142's draft
   `record-tables-bound`: a role or a code table's record handed to a function of the script past
   FIX-140's 64-table bound is refused whatever the allow (FIX-205 keeps such tables with the
-  parameter later).
+  parameter later); the rows of step 6 on both paths, reads and writes, `--raw` included, with
+  `--force` and `--allow`; the set's test across the lists.
 - **Open points:** none. Its files overlap FIX-152's (`src/analyzer/**`) and FIX-153's
   (`fallback.ts`), so the lane orders them.
 
@@ -21732,8 +21915,10 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   3. The depth at which ANALYZER-INTERNAL refuses deep nesting, and the stack text kept for a failed
      analysis, are checked again.
   4. The pack's contents, `npm pack`'s integrity and GUARD-SHIM's build hash follow.
-  5. The build tool joins the supply-chain checks (`npm ci --ignore-scripts`,
-     `npm audit signatures`) and CONTRIBUTING's build lines. No runtime dependency is added.
+  5. The build tool (OD-77 E17-Q8) is an exact-pinned bundler as a dev dependency, with no install
+     script and no native binary; if none qualifies, an ESM bundling script in the repository. It
+     joins the supply-chain checks (`npm ci --ignore-scripts`, `npm audit signatures`) and
+     CONTRIBUTING's build lines. No runtime dependency is added.
 - **Acceptance criteria:**
   1. FIX-138's comparison finds no verdict that differs between the bundle and the modules.
   2. The pack's contents and integrity checks and GUARD-SHIM's build hash pass on the bundled build,
@@ -21741,8 +21926,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   3. The Outcome gives the cold-start test's best runs before and after, on FIX-138's reference
      machine.
 - **Tests to add:** the test of step 2 where the tests keep the modules; the pack list.
-- **Open points:** the build tool, a bundler as a build-time dependency or an ESM bundling script in
-  the repository, is decided in this spec before the item is claimed.
+- **Open points:** Answered by OD-77 (E17-Q8): the build tool is step 5's.
 
 ### FIX-161 — A run whose identity went stale marks its fingerprints unknown, and a line older than its binding compares as unknown
 - **Wave:** FIX · **Lane:** DATA · **Milestone:** story-v1 · **Priority:** 2 · **Depends on:** B-239 ·
@@ -21901,8 +22085,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 
 ### FIX-168 — The query-script allow-list's leftover of B-018: a breadcrumb's relative date range passes once a PDI shows its helpers
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
-  **Depends on:** B-018, B-137 · **Effort:** S · **Review:** security · **Stability:** stable ·
-  **Needs owner / live instance:** yes (which helpers a list's condition builder writes for a relative date range, observed on a PDI for B-137's register)
+  **Depends on:** B-018, B-137, B-139 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** yes (which helpers a list's condition builder writes for a relative date range, observed by B-139's batch with a UI step under A-012, for B-137's register)
 - **Sources:** B-018's Outcome, its accepted false blocks and its draft
   `query-script-relative-ranges` (class other: a false block). A query copied from a list's
   breadcrumb with a relative date range (`ON` a label such as "Last 30 days") may name GlideSystem
@@ -21998,8 +22182,6 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   3. Discover's pages carry their tag and its journal line, or B-918's spec excludes them.
 - **Tests to add:** the `started` line's field and its schema; `findTrailer` on a cut row; the
   pages' tag, where step 3 adds it.
-- **Open points:** B-918's and B-921's status files do not name this item yet; they take it as a
-  dependency.
 - **Known issue (the cut):**
   - `history-row-unmatched`: none in the cut, as nothing there reads execution history
     (`history resolve` refuses as not built). Workaround: none needed.
@@ -22086,8 +22268,6 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Acceptance criteria:** a marker of another script refuses with zero requests; no marker passes;
   an unreadable markers folder refuses; B-917's and B-922's specs carry the call and its case.
 - **Tests to add:** the check's cases, beside B-023's in `test/cli/single-flight.test.js`.
-- **Open points:** B-917's and B-922's status files do not name this item yet; they take it as a
-  dependency.
 - **Known issue (the cut):** none in the cut: every `story` verb refuses as not built, so no story
   write exists. Workaround: none needed.
 
@@ -22112,7 +22292,6 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   nothing; the run journal's lines are scrubbed as before; a lock lost before the flush throws
   `LockLostError` in both.
 - **Tests to add:** the entry's cases, beside `appendDurably`'s in `test/history.test.js`.
-- **Open points:** B-907's status file does not name this item yet; it takes it as a dependency.
 - **Known issue (the cut):** none in the cut: the durable append has no caller outside the run
   journal, as the story journal is not built. Workaround: none needed.
 
@@ -22228,8 +22407,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   each get CALL-SCRIPT-INCLUDE's finding; the call by name keeps it; the negative corpus is
   unchanged.
 - **Tests to add:** a positive fixture per form, and a bypass row each.
-- **Open points:** it lands before or with B-274, which makes the finding an approval on
-  protected profiles.
+- **Open points:** none: B-274, which makes the finding an approval on protected profiles, depends on
+  this item.
 - **Known issue (the cut):** a script include, or a scoped class such as one of `sn_atf`, called
   as a template's tag or through a variable that holds the class gets no CALL-SCRIPT-INCLUDE
   information. Workaround: none needed in the cut, where the finding is information on every
@@ -22243,15 +22422,14 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   `guard-watch-mode` and `uninstrumented-env-helper` (class none).
 - **Files:** `tools/guard/guard.mjs` (`RULES`, a new `GUARD_SHIM_VERSION` with its
   `RULES_SHA256` and pin), `tools/guard/README.md`, `test/guard-shim.test.js`,
-  `src/flags/timeout.ts` (`timeoutSeconds`), `src/cli.ts` (the read's binding or its answer),
-  `schemas/run.v1.json`, `test/support/timing.mjs` (`uninstrumentedEnv`), README.
+  `src/flags/timeout.ts` (`timeoutSeconds`), `src/cli.ts` and `src/flags/approve.ts` (the read's
+  binding), `schemas/run.v1.json`, `test/support/timing.mjs` (`uninstrumentedEnv`), README.
 - **What to do:**
   1. `read-run-binding`: the guard binds the reviewed dry run's `inputHash`, but the CLI takes no
      `--approve` on a read, so a change of the CLI's inputs between the dry run and the run (the
-     live identity's instance id, written by another call) is not seen. The read is bound too:
-     either a read-side binding in the CLI refuses before any request when what it is about to
-     send has another hash, or the run's answer carries its `inputHash`, which the guard compares
-     before it passes the answer on.
+     live identity's instance id, written by another call) is not seen. The CLI binds the read too
+     (OD-77 E17-Q8): `--approve <hash>`, B-931's gate, is accepted on a read, a read whose input hash
+     differs from it is refused before any request, and the guard passes the reviewed hash.
   2. `timeout-number-forms`: `--timeout` takes plain whole seconds only, as the guard does (B-142,
      item 6): `0x3c`, `6e1`, `060` and `60.0` exit 64, where `Number()` reads each as 60 seconds.
   3. `guard-watch-mode`: `RULES.refusedEnvironment` refuses Node's watch-mode variable
@@ -22263,15 +22441,16 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      explicit environment that lacks the property, so the lock-stress and cold-start children run
      uninstrumented under `npm run test:coverage`.
 - **Acceptance criteria:**
-  1. A read whose input changes between the dry run and the run is refused before any request, or
-     its answer's hash differs and the guard refuses to pass it on.
+  1. A read whose input changes between the dry run and the run is refused before any request; the
+     same read with an unchanged input runs.
   2. Each listed `--timeout` form exits 64 before the script is read, and `60` runs.
   3. A call with `WATCH_REPORT_DEPENDENCIES` set is refused by the new version, whose table hash
      and pin agree.
   4. Under coverage, a timing child's environment holds no `NODE_V8_COVERAGE`.
 - **Tests to add:** the read's binding case; the `--timeout` forms; the guard's environment case;
   the helper's child environment.
-- **Open points:** which binding step 1 takes is decided in this spec before the item is claimed.
+- **Open points:** Answered by OD-77 (E17-Q8): the CLI binds the read (step 1), as OD-51's first
+  tie rule prefers a design the CLI enforces.
 - **Known issue (the cut):**
   - `read-run-binding`: the guard binds the reviewed dry run, but not the read it lets through, so
     a change of the CLI's inputs in between (the live identity's instance id) is not seen.
@@ -22363,8 +22542,6 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   and B-948's specs carry their steps.
 - **Tests to add:** the option-table test; the frame-blocked dry run's case in
   `test/cli/approve-hash.test.js`.
-- **Open points:** B-265's and B-948's status files do not name this item yet; they take it as a
-  dependency.
 - **Known issue (the cut):**
   - `expect-update-set-binding`: none in the cut, as `--expect-update-set` is not built, so
     nothing unbound is sent. Workaround: none needed.
@@ -22620,8 +22797,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 
 ### FIX-187 — The never list's control tables of FIX-062 are confirmed on a disposable PDI
 - **Wave:** FIX · **Lane:** PDI · **Milestone:** 0.9-preview · **Priority:** 2 ·
-  **Depends on:** FIX-062, B-137 · **Effort:** M · **Review:** security · **Stability:** stable ·
-  **Needs owner / live instance:** yes (a read-only run on a disposable PDI of the family)
+  **Depends on:** FIX-062, B-137, B-138 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** yes (a read-only run of its own on a disposable PDI of the family, after B-138's smoke)
 - **Sources:** FIX-062's Outcome and its Limit, its draft `control-tables-verified` (class other:
   the matchers are in effect while `verified: false`, and a name an instance run finds wrong is a
   never-cut control of its own). No filed item confirms these names on an instance: B-140's rows
@@ -22890,7 +23067,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   a `true` still refuses.
 
 ### FIX-197 — A helper call that names sixteen tables keeps each table's PERF rules, and an alias's records beside the unknown value are marked taken
-- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
   **Depends on:** FIX-142 · **Effort:** S · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** FIX-142's review, round 2, draft `sixteen-table-helper-call` (its Outcome): one
@@ -22913,9 +23090,13 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   0 blocks; FIX-138's verdict comparison shows only these verdicts move.
 - **Tests to add:** the sixteen-table call taken and through a doubted alias, with neighbours at 15
   and 17.
+- **Known issue (the cut):** a full scan of a huge table named sixteenth in a choice of a taken
+  `table`, or in the same call through a doubted alias, passes PERF-HUGE-TABLE: a warning with
+  `--force` on a confirmed protected run, where the direct form is refused. Workaround: give the
+  helper one literal table per call. Moved out of the cut by OD-77 (E17-Q1); fixed before any tester.
 
 ### FIX-198 — The KB rules judge the conditions and forms FIX-155 left: a two-argument `query()` on a handed record, null conditions, labels without knowledge, held objects, GlideMultiple classes made without `new`
-- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
   **Depends on:** FIX-155 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** FIX-155's Outcome, its open drafts `null-condition-name`,
@@ -22944,6 +23125,12 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   and without knowledge where the draft says so; the developer negative corpus keeps 0 blocks;
   FIX-138's verdict comparison shows only these verdicts move.
 - **Tests to add:** each form and its direct neighbour, in write mode and with `--write`.
+- **Known issue (the cut):** a write whose condition is a two-argument `query()` on a record handed to
+  a function, a null condition, a label checked without knowledge, an object held in a variable, or
+  one on a GlideMultiple class made without `new`, is not judged as its direct form, so a misspelt
+  field, which the platform drops, lets the write reach every row. Workaround: write the condition in
+  its direct form, with `addQuery` on a record made in place, and read the count before the write.
+  Moved out of the cut by OD-77 (E17-Q1); fixed before any tester.
 
 ### FIX-199 — A query part built at run time that may hold a `javascript:` value: B-261 measures it, and a block on protected profiles follows the measurement
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
@@ -22971,45 +23158,28 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   `confidential` profiles the read warns (`QUERY-RUNTIME-PART`). Workaround: build no query value from data you have not
   read; pass it as a `--file`.
 
-### FIX-200 — The residuals of FIX-140: kind checks judge a record in doubt as untyped, handed records are followed through more forms, a knowledge code table handed to a function gets `WRITE-CODE`, and `--raw` counts a top-level declaration as code that may run
+### FIX-200 — FIX-140's residual in the cut: kind checks judge a record in doubt as untyped, so a `start…` member of one gets `EXEC-ATF` on a protected profile too
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
-  **Depends on:** FIX-140 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Depends on:** FIX-140 · **Effort:** S · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** FIX-140's Outcome, its drafts `doubted-record-kind-checks` (the refusal of
   protected profiles), `undeclared-alias-accessor`, `unfollowed-record-tables` and
   `handed-record-knowledge-code-tables` (human control), each older than FIX-140; OD-76 (E16-Q2).
-- **Files:** `src/analyzer/rules/unresolved-table.ts` (`rulesOf`, `unresolvedTableRules`), the
-  namespace rule (B-026) and the other kind checks, the record follower, `test/analyzer/bypass.test.js`,
-  `test/analyzer/quality.test.js`, SECURITY.md.
-- **What to do:** one step per draft, with the fix its text gives.
+  OD-77 (E17-Q1) moved steps 2–4, human control only, to FIX-216 in 0.9-preview, as filed; this item
+  keeps step 1.
+- **Files:** the namespace rule (B-026) and the other kind checks, `test/analyzer/bypass.test.js`,
+  SECURITY.md.
+- **What to do:** one step per draft, with the fix its text gives; steps 2–4 are FIX-216's.
   1. `doubted-record-kind-checks`: the checks that ask whether a value has no known type ask
      `isUntyped`, not the kind `Unknown`, chiefly the namespace rule's, so a `start…` member of a
      record in doubt in a script that names `sn_atf` gets `EXEC-ATF`, on a protected profile too.
      BLOCKED rows for a tag, a declared alias and an undeclared one in doubt.
-  2. `undeclared-alias-accessor` (OD-76 E16-Q2): with `--raw`, a top-level declaration with a value
-     between the assignment and the read counts as a statement that may run code, so FIX-140's
-     proof does not hold across it. The rest waits for Q-025.
-  3. `unfollowed-record-tables`: a parameter with a default value is followed to the argument at its
-     place, beside its default; `.call` and `.apply` to the argument they put there; a spread of a
-     list the analyzer reads, and an array's callback, to the list's elements; a copy of the
-     function's name to its calls; and a name's calls to each function it is given. Each is bounded
-     so that the cost stays linear (the form of FIX-140's second timing test). BLOCKED rows on a
-     role and a code table under `--write` and under the unresolved-table allow.
-  4. `handed-record-knowledge-code-tables`: the knowledge's script-field check reaches
-     `unresolvedTableRules` and `rulesOf`, so a record on a table that is a code table only through
-     the knowledge gets `WRITE-CODE` in the function it is handed to. BLOCKED rows on kb-mini's
-     script-field table, written where it is made and handed to a function, under `--write` and
-     under the unresolved-table allow.
-- **Acceptance criteria:** each step's BLOCKED rows, with their neighbours that pass; the developer
-  negative corpus keeps 0 blocks; FIX-138's verdict comparison shows only these verdicts move; the
-  linear-time test passes.
-- **Tests to add:** the rows of each step, and the timing test of step 3.
-- **Known issue (the cut):** step 2's rest: an undeclared name that code outside the script made a
-  getter or a setter of the global object keeps that code's value at a read FIX-140 proves.
-  Workaround: declare every name with `var`, `let` or `const`.
+- **Acceptance criteria:** step 1's BLOCKED rows, with their neighbours that pass; the developer
+  negative corpus keeps 0 blocks; FIX-138's verdict comparison shows only these verdicts move.
+- **Tests to add:** the rows of step 1.
 
 ### FIX-201 — A helper call through an undeclared alias in doubt gives its record or anything, and its count is in doubt
-- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
   **Depends on:** FIX-141, FIX-142 · **Effort:** S · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** FIX-142's Outcome, its draft `undeclared-doubt-or-anything` in its final form,
@@ -23031,6 +23201,11 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   neighbours through a declared alias that pass as today; the developer negative corpus keeps
   0 blocks; FIX-138's verdict comparison shows only these verdicts move.
 - **Tests to add:** cases 1 and 2 and their neighbours.
+- **Known issue (the cut):** through an undeclared alias of `A4S` that FIX-140 doubts, `isValid()`
+  keeps a table the knowledge lacks from KB-UNKNOWN-TABLE on a read, and `setLimit` makes the reads
+  of a loop count as few (PERF-GR-IN-LOOP an info), on a protected profile too. Workaround: declare
+  the alias with `var`, `let` or `const` before any other code, or call `A4S.table` directly. Moved
+  out of the cut by OD-77 (E17-Q1); fixed before any tester.
 
 ### FIX-202 — The never rule stays linear on a chain of joined terms and on one name with many functions
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 3 ·
@@ -23106,7 +23281,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   write the table in a function that does not take records of more than 64 other tables.
 
 ### FIX-206 — The helper's value is followed to its call through ten more forms, so the record gets its PERF, KB and correctness rules beside the unknown value
-- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
   **Depends on:** FIX-141, FIX-142 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** FIX-142's Outcome, its draft `helper-unfollowed-forms`. Its "a part may fall to
@@ -23129,6 +23304,11 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   the developer negative corpus keeps 0 blocks; FIX-138's verdict comparison shows only these verdicts
   move; the cost stays linear.
 - **Tests to add:** each form with its direct neighbour, and a timing case.
+- **Known issue (the cut):** a read through the helper's value in these ten forms gets no PERF, KB or
+  correctness rule, so a full scan of a huge table there gets no PERF-HUGE-TABLE on a protected
+  profile; a write through them fails closed (WRITE-UNRESOLVED-TABLE). Workaround: call `A4S.table`
+  directly where the record is used. Moved out of the cut by OD-77 (E17-Q1); fixed before any
+  tester.
 
 ### FIX-207 — A ternary in a secret's value is read for its branches also when its condition holds a `/`
 - **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -23147,6 +23327,354 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   masks a secret literal in either branch, in output, in the journal and in `history show`; a
   ternary that names no secret is kept as written; the masking version rises by one.
 - **Tests to add:** each condition form, beside FIX-145's cases.
+
+### FIX-208 — In code, a character above U+FFFF that the engine reads as a format character or a space is hidden
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-103 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-77 (E17-Q4, E17-Q7), from the public engine code. From Rhino 1.7.15, and in
+  ServiceNow's published fork `servicenow-opensource/rhino-ng` at 6e360bb1 (`TokenStream.java`),
+  `getChar` reads whole code points (`codePointAt`, line 2219), but `isJSFormatChar` and `isJSSpace`
+  test `(char) c`, the low 16 bits (lines 1519–1530), and code skips format characters (line 2250).
+  So a code point above U+FFFF whose low 16 bits are a BMP format character is deleted from code,
+  between tokens, inside a name and in a regular-expression literal: U+1200B and U+2200B act as
+  U+200B. One whose low 16 bits are a space separator is white space between tokens: U+12000 acts as
+  U+2000. Strings keep them, and line terminators do not alias (`isJSLineTerminator` compares the
+  whole value). FIX-103's set (`Cf` plus `Default_Ignorable_Code_Point`, `src/untrusted.ts`) holds
+  none of them, so a name written `ev`, U+1200B, `al` reads as an undeclared name while the engine
+  runs `eval`. Read in the code only, not observed on an instance; Q-017's observation (B-139) adds
+  the rows.
+- **Files:** `src/untrusted.ts` (the blocks), `src/analyzer/rules/hidden.ts`,
+  `test/analyzer/hidden.test.js`, `test/analyzer/fixtures/META-HIDDEN-CHAR/`, SECURITY.md,
+  CHANGELOG.md.
+- **What to do:**
+  1. META-HIDDEN-CHAR refuses, in code positions (between tokens, inside a name, in a
+     regular-expression literal), every code point above U+FFFF whose low 16 bits are in the BMP part
+     of the hidden set or are `Zs`, on every profile under every flag and comment, as it refuses
+     FIX-103's set. The blocks are written out, as FIX-103 wrote its set, so an older Unicode table
+     opens no gap. In a script that does not parse, a position the text scan cannot place in a
+     string or a comment counts as code.
+  2. Strings and comments are not flagged by this rule: the engine keeps such a code point there,
+     and CJK Extension B has letters of this form. Whether the display set (the escaping of JSON
+     output, the `kb` views and stderr) and the cleaning of a `--reason` take them too is the
+     implementer's call, which the Outcome records.
+  3. SECURITY.md's row on hidden characters names the class: a code point above U+FFFF that the
+     engine reads by its low 16 bits.
+- **Acceptance criteria:** `ev`, U+1200B, `al` called as a function, U+1200B between tokens and in
+  a regular-expression literal, and U+12000 between `=` and a value are refused on every profile,
+  with nothing sent; a CJK Extension B alias inside a string gets no finding from this rule;
+  `test/analyzer/hidden.test.js` checks every code point above U+FFFF against the rule; the developer
+  negative corpus keeps 0 blocks.
+- **Tests to add:** the refused cases, also in a script that does not parse; the string neighbour;
+  the check of every code point above U+FFFF.
+
+### FIX-209 — Test files under coverage stay under the 180 s file limit on macOS and Windows 22.13.0
+- **Wave:** FIX · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** — · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-77 (E17-Q3): the nightly failed in all six runs of the 48 hours before that entry.
+  `scripts/coverage.mjs:31` sets `--test-timeout=180000`, and these files were cancelled at 180 s:
+  `test/eval/harness.test.js` and `test/eval/tasks.test.js` on macOS 24.x (job 153246194185), macOS
+  22.x (job 153499997006), macOS 26.x (job 153705447388) and Windows 22.13.0 (job 153705447764, which
+  then also reports `src/story/budget.ts: loaded by no test`); `test/eval/determinism.test.js` on
+  macOS 22.13.0 (job 153246194060); `test/fake-glide.test.js` and `test/fixtures-guard.test.js` on
+  macOS 22.13.0 (job 153705447440). It was first seen after B-413 landed: the macOS legs that got a
+  runner had passed in 4.3–13.6 minutes before it. FIX-151's Limit foresaw it: "the next `check` log
+  with a file near 120 s is a new FIX".
+- **Files:** `test/eval/harness.test.js`, `test/eval/tasks.test.js`, `test/eval/determinism.test.js`,
+  `test/fake-glide.test.js`, `test/fixtures-guard.test.js`, `test/support/timing.mjs`, and the files
+  a split makes.
+- **What to do:** test-only, as FIX-151: the 180 s limit and every assertion stay.
+  1. Each named file is timed under coverage, from the jobs' logs and locally. A file near the limit
+     is split, or its costly cases run a smaller size under coverage, as FIX-151's `assertLinear`
+     does, so that it stays under about 120 s on every leg.
+  2. `src/story/budget.ts: loaded by no test` follows a cancelled file. Once the files finish, a test
+     that runs to its end loads it, or a test of its own does.
+- **Acceptance criteria:** a nightly run on `main` whose macOS and Windows 22.13.0 legs cancel no
+  file; each named file measured under 120 s under coverage where it can be measured locally; the
+  Outcome lists the times before and after.
+- **Tests to add:** none new; the split files keep every assertion.
+
+### FIX-210 — FIX-072's hidden-character test passes on macOS with Node 22.13.0
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** — · **Effort:** S–M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-77 (E17-Q3): FIX-072's test at `test/analyzer/hidden.test.js:163` ("no code point of
+  the set stands raw in a history line, appended or rewritten, in the posted parameters or on
+  stderr") fails on macOS with Node 22.13.0 in both nightly runs that reached it (job 153246194060;
+  job 153705447440, at the assertion on line 235), and passes on Ubuntu with the same Node version. A
+  macOS failure on `main` is a P1 FIX (OD-71). The reference machine runs macOS with Node 22.13.0
+  among its four versions, so the failure can be reproduced there.
+- **Files:** `test/analyzer/hidden.test.js`; where the escaping is at fault, its sink:
+  `src/history.ts`, `src/protocol.ts` (`scriptLiteral`), `src/output.ts` and `src/bin.ts`
+  (`stderrLine`).
+- **What to do:**
+  1. Reproduce the failure on macOS with Node 22.13.0, and name the sink and the code points it
+     concerns.
+  2. If the escaping lets a code point of the set through on that platform, the escaping is fixed,
+     on every platform.
+  3. If the test rests on a platform assumption, the test is fixed to check the same property there,
+     and its Outcome says why.
+- **Acceptance criteria:** the test passes on macOS with Node 22.13.0 in a nightly run on `main`, and
+  still passes on Ubuntu and Windows; no code point of the set stands raw in any of its sinks on any
+  leg; the Outcome names the cause.
+- **Tests to add:** where the escaping was at fault, a case for the code points that passed raw.
+
+### FIX-211 — A production read that cannot be recorded leaves a mark that `--raw` honors
+- **Wave:** FIX · **Lane:** WRAPPER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-195 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-195's Outcome (Limit), its drafts `live-lock-busy` (class security) and
+  `live-read-time` (FIX-214, merged here); OD-77 (E17-Q1, E17-Q4): it joins the cut, as it touches the refusal of production, a never-cut control (OD-52
+  I4-F2). A writer of `live.json` that read `true` and cannot
+  take `live.json.lock` within its 3 s wait writes nothing, so an older `false` stays on disk and
+  `--raw` is allowed although the latest read was `true`. FIX-195's step 3 counted on what is on disk
+  to refuse.
+- **Files:** `src/knowledge/identity.ts` (`saveLive`, `recordProduction`, the merge), `src/cli.ts`
+  (`keepProduction`, the run's marker, `--raw`'s check), `src/stores.ts`,
+  `test/prelude/live-lock.test.js`, `test/prelude/production.test.js`.
+- **What to do:**
+  1. A writer that read `true` or `unknown` and cannot take `live.json.lock` within its wait leaves a
+     marker that needs no lock: a new file beside `live.json`, created atomically and never replaced,
+     that names the host, the value and the read's time.
+  2. `--raw` reads every marker of its host as at least `unknown`, so FIX-139's refusal holds, with
+     zero requests.
+  3. The next writer that holds the lock merges the markers into `live.json` by their read's time,
+     under FIX-195's rules, and removes them.
+  4. A writer that read `false` and cannot take the lock leaves no marker, as now: a `false` never
+     tightens the refusal.
+  5. The markers are registered in `src/stores.ts`, as FIX-195's lock is.
+  6. The merge reads both times of a read (FIX-195's draft `live-read-time`, filed as FIX-214 and
+     merged here by OD-77 E17-Q4, since it is the same never-cut class): a wrapped run's record
+     carries the time its answer arrived beside the time its request left. A `false` replaces a
+     stored `true` or `unknown`, in `live.json` or in a marker, only when its request left after
+     that read's answer arrived, so no order of answers lets a `false` read earlier hold a refusal
+     back.
+- **Acceptance criteria:** with the lock held past the wait, the next `--raw` is refused with zero
+  requests, and a later locked writer merges the marker and removes it; a `false` read under a held
+  lock leaves `live.json` and the markers as they were. Two overlapping runs with the flag flipped
+  between their reads, in each order of their answers and writes, end with the value of the read
+  answered later, except that a `false` whose request left before a stored `true`'s answer arrived
+  gives way to it; FIX-195's interleaving tests still pass.
+- **Tests to add:** the held lock for a `true` and an `unknown` read, and for a `false` one; the merge
+  of a marker by a later writer; the overlapping runs in each order, through FIX-195's seam.
+
+### FIX-212 — `history show` masks a bare secret in every free-text member of an old line
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-157 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-157's Outcome, its draft `history-free-text-members` (an unmasked value in
+  `history show`, older than FIX-157); OD-77 (E17-Q1, E17-Q4). `history show` reads a free-text member
+  of an old line other than `reason`, `ticket` and `ticketWaiver`, such as a message, only as a log
+  line, so a bare secret in it keeps showing.
+- **Files:** `src/history-view.ts` (`maskShown`), `src/mask/person.ts` (`maskPersonText`),
+  `test/history-view.test.js`, `test/mask-person.test.js`, SECURITY.md.
+- **What to do:** the person-text reading (`maskPersonText`) applies to every free-text string member
+  of a shown line, such as a message, wherever it stands, not only to `reason`, `ticket` and
+  `ticketWaiver`. A member the CLI writes in a fixed form (an id, a hash, a time, a version, a rule's
+  name) is no free text and keeps its reading. The file stays as it was written (FIX-119).
+- **Acceptance criteria:** FIX-157's planted shapes in an old line's message, and in a free-text
+  member nested in an object, print masked in `history show` and `history list`; the file keeps them
+  as written; a line written now prints as it was written; the fixed-form members print unchanged.
+- **Tests to add:** in `test/history-view.test.js`, the planted shapes in each free-text member of an
+  old line, and the fixed-form neighbours.
+
+### FIX-213 — The guide says a reason and a ticket never hold a secret
+- **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** — · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-157's Outcome, its draft `reason-shapeless-secret`; OD-77 (E17-Q4). A value in a
+  reason, a ticket or a waiver shaped like a GUID or a sys_id, or of letters that read as words or
+  are of one case, shows in the trailer, the journal and `history show`. Such a value has no shape of
+  its own, the limit every masking reading names (FIX-118; SECURITY.md), and a rule that took it
+  would mask the platform's own ids and the plain words a reason and a ticket exist to carry. So the
+  guard is a rule of the guide, which `skills/ai-4-snow/SKILL.md` does not have yet.
+- **Files:** `skills/ai-4-snow/SKILL.md` (the secrets rule), `src/cli.ts` (the `--reason` and
+  `--ticket` help texts), `test/skill.test.js`, the help's test, SECURITY.md (the masking limit).
+- **What to do:**
+  1. The SKILL's secrets rule says that a reason, a ticket and a suppression's reason never hold a
+     secret, a token or a password, and that a ticket is named by its number.
+  2. The `--reason` and `--ticket` help texts say so in one clause.
+  3. SECURITY.md's masking limit, that a value with no shape of its own still shows, names the rule.
+- **Acceptance criteria:** the SKILL's test finds the rule; the help texts of `--reason` and
+  `--ticket` carry it; the claims test finds the rule in SECURITY.md's masking limit.
+- **Tests to add:** the SKILL's line, the two help texts and SECURITY.md's sentence.
+- **Known issue (the cut):** a secret with no shape of its own (a GUID, a value shaped like a sys_id,
+  plain words or letters of one case) in a reason, a ticket or a waiver still shows in the trailer,
+  the journal and `history show`: no masking rule can take it without masking the platform's ids and
+  plain words. Workaround: never put a secret in a reason or a ticket; name a ticket by its number.
+
+### FIX-214 — `live.json`'s merge orders a run's read by the time its answer arrived, not the time its request left
+- **Wave:** FIX · **Lane:** WRAPPER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-195 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Merged into FIX-211** by OD-77 (E17-Q4): ordered by the request's time, a `false` read earlier
+  can replace a newer `true` and let `--raw` run on production, the refusal of production, which is
+  never cut; FIX-211's step 6 carries this item's rule, acceptance and tests.
+- **Sources:** FIX-195's Outcome (Limit), its draft `live-read-time` (filed there as class none);
+  OD-77 (E17-Q4). The merge orders a wrapped run's read by `productionAt`, the time before its request, not
+  the time the instance answered, so two overlapping runs with a flag flip between them can end with
+  the earlier answer.
+- **Files:** `src/knowledge/identity.ts` (the merge), `src/cli.ts` (the run's marker),
+  `test/prelude/live-lock.test.js`.
+- **What to do:** a wrapped run's record carries the time its answer arrived beside the time its
+  request left, and the merge orders reads by the answer's time. FIX-195's one direction stays, read
+  with both times: a `false` replaces a stored `true` or unknown only when its request left after
+  that read's answer arrived, so no order of answers lets a `false` read earlier hold a refusal back.
+- **Acceptance criteria:** two overlapping runs with the flag flipped between their reads, in each
+  order of their answers and writes, end with the value of the read answered later, except that a
+  `false` whose request left before a stored `true`'s answer arrived gives way to it; FIX-195's
+  interleaving tests still pass.
+- **Tests to add:** the overlapping runs in each order, through FIX-195's seam.
+### FIX-215 — B-513's tooling: `backlog.mjs cut`, the cut checklist's frame, and the macOS limits
+- **Wave:** FIX · **Lane:** PLAN · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** — · **Effort:** S–M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-77 (E17-Q3, which amends OD-73 E13-Q1 for the limits). B-513 depends on
+  `milestone:0.9-internal`, so `claim` refuses it until every other item of the milestone is done
+  (`scripts/backlog.mjs`: `readyItems` and `claim`), and its tooling would add 3–5 hours to the cut's
+  path; `backlog.mjs` has no `cut` yet. B-513's steps 6 (`cut`) and 7 (the limits) and its step 1's
+  frame move here, so they land now; B-513 keeps the checklist's links, the known issues, the runs
+  and the mark. OD-73's premise that a macOS leg runs in 1 to 5 minutes holds for `test:unit` legs,
+  not for the legs that run `check`, which take 20–24 minutes: a 15-minute limit would fail every
+  macOS leg of the candidate's full tier and nightly. The `check` job's coverage step took 7–12.5
+  minutes in the gates of 2026-12-16, and gate run 49889151178 was cancelled at its 15-minute limit.
+  OD-68 (E8-Q1: the checklist's lines; E8-Q3: the mark).
+- **Files:** `scripts/backlog.mjs` (`cut <milestone>`), `test/backlog.test.js`,
+  `docs/verification/cut-0.9-internal.md` (new: the frame), `.github/workflows/ci.yml`,
+  `.github/workflows/nightly.yml` (comments), `scripts/ci-tier.mjs` (comments),
+  `test/repo-hygiene.test.js`, `test/ci-tier.test.js`, CONTRIBUTING.md (CI).
+- **What to do:**
+  1. `node scripts/backlog.mjs cut <milestone>` (B-513's former step 6) checks that every item of the
+     milestone but the cut's own (B-513 for 0.9-internal) is done and that every line of its
+     checklist names an artifact that is present, and prints the cut's `main` SHA, which the
+     checklist records. There is no tag and no tarball. With `--final` it also refuses a status whose
+     `done <sha>` is not its item's work commit inside the cut SHA, which CHORE-004 counts on; the
+     check may run without `--final` too. This item corrects the two cut statuses that fail it today,
+     where `done` ran before a later rebase: FIX-144 (61e3cc3f, landed as 1ac65104) and FIX-145
+     (75d2ad0c, landed as 22914ddd).
+  2. `docs/verification/cut-0.9-internal.md` is the frame (B-513's former step 1 frame): one line per
+     C18 line OD-68 (E8-Q1) keeps, to be linked to its artifact on the cut SHA; the never list's four
+     places, each with its own test, B-034's golden test included; CI's line (B-128's full matrix
+     through a dispatched nightly); where the cut runs (PDIs only, OD-63 E3-Q1); and every `story`
+     verb refusing as not built, with its test. Each line starts `open`; B-513 fills the links at
+     the cut.
+  3. The limits go by what a leg runs (B-513's former step 7, as OD-77 E17-Q3 amends OD-73 E13-Q1):
+     - `ci.yml`'s `test` job: `timeout-minutes: ${{ matrix.os == 'macos-latest' && matrix.script == 'check' && 45 || matrix.os == 'windows-latest' && 25 || 15 }}`.
+       A macOS leg that runs `check`, as in the full tier, keeps 45 minutes; a macOS `test:unit`
+       leg, if `BRANCH_MACOS` ever returns, gets 15; Windows keeps 25.
+     - The nightly's macOS `check` legs (`check-macos`) keep 45 minutes.
+     - The `check` job's `timeout-minutes` rises from 15 to 25.
+     - OD-71 does not lapse at the cut (OD-73 E13-Q1): `BRANCH_MACOS` in `scripts/ci-tier.mjs` stays
+       false and the nightly keeps its 4-hourly schedule. The comments in the three files that say
+       the cut brings macOS back are reworded, and so are `test/ci-tier.test.js`'s test title "until
+       the 0.9-internal cut" and its message "B-513's cut commit turns macOS back on": only a new
+       entry returns macOS to the branch gates.
+     - `test/repo-hygiene.test.js` pins the three limits.
+- **Acceptance criteria:**
+  1. `cut` passes on a finished fixture checklist and prints the SHA. It fails on each of: a line
+     without an artifact; an item of the milestone not done; a missing file; with `--final`, a
+     `done <sha>` that is not its item's work commit inside the cut SHA.
+  2. The frame holds one `open` line per kept C18 line and per place of the never list, and names no
+     host, instance or user.
+  3. The repo-hygiene test pins the `test` job's limits, the `check` job's 25 minutes and
+     `check-macos`'s 45; the ci-tier test's title and message no longer say the cut brings macOS
+     back.
+- **Tests to add:** `cut` cases in `test/backlog.test.js` (a fixture checklist); the limits'
+  assertions in `test/repo-hygiene.test.js`.
+
+### FIX-216 — The residuals of FIX-140 moved out of the cut: handed records are followed through more forms, a knowledge code table handed to a function gets `WRITE-CODE`, and `--raw` counts a top-level declaration as code that may run
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** FIX-140 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-200's steps 2–4, moved here as filed, with their acceptance and tests, by OD-77
+  (E17-Q1): FIX-140's Outcome, its drafts `undeclared-alias-accessor`, `unfollowed-record-tables` and
+  `handed-record-knowledge-code-tables` (human control), each older than FIX-140; OD-76 (E16-Q2).
+  FIX-200 keeps its step 1, a refusal on a protected profile.
+- **Files:** `src/analyzer/rules/unresolved-table.ts` (`rulesOf`, `unresolvedTableRules`), the record
+  follower, `test/analyzer/bypass.test.js`, `test/analyzer/quality.test.js`, SECURITY.md.
+- **What to do:** one step per draft, with the fix its text gives (FIX-200's steps 2–4, in order).
+  1. `undeclared-alias-accessor` (OD-76 E16-Q2): with `--raw`, a top-level declaration with a value
+     between the assignment and the read counts as a statement that may run code, so FIX-140's
+     proof does not hold across it. The rest waits for Q-025.
+  2. `unfollowed-record-tables`: a parameter with a default value is followed to the argument at its
+     place, beside its default; `.call` and `.apply` to the argument they put there; a spread of a
+     list the analyzer reads, and an array's callback, to the list's elements; a copy of the
+     function's name to its calls; and a name's calls to each function it is given. Each is bounded
+     so that the cost stays linear (the form of FIX-140's second timing test). BLOCKED rows on a
+     role and a code table under `--write` and under the unresolved-table allow.
+  3. `handed-record-knowledge-code-tables`: the knowledge's script-field check reaches
+     `unresolvedTableRules` and `rulesOf`, so a record on a table that is a code table only through
+     the knowledge gets `WRITE-CODE` in the function it is handed to. BLOCKED rows on kb-mini's
+     script-field table, written where it is made and handed to a function, under `--write` and
+     under the unresolved-table allow.
+- **Acceptance criteria:** each step's BLOCKED rows, with their neighbours that pass; the developer
+  negative corpus keeps 0 blocks; FIX-138's verdict comparison shows only these verdicts move; the
+  linear-time test passes.
+- **Tests to add:** the rows of each step, and the timing test of step 2.
+- **Known issue (the cut):**
+  - Steps 1–3, moved by OD-77 (E17-Q1) and fixed before any tester: a record handed to a function
+    through a default parameter, `.call` or `.apply`, a spread or an array's callback, a copied
+    function name or a name given several functions may be judged without its table's rules; a
+    record on a table that is a code table only through the knowledge gets no `WRITE-CODE` in the
+    function it is handed to; and with `--raw`, FIX-140's proof holds across a top-level declaration
+    whose value may run code. Workaround: write role and code tables where their record is made, not
+    in a function it is handed to, and declare every name with `var`, `let` or `const`.
+  - Step 1's rest: an undeclared name that code outside the script made a getter or a setter of the
+    global object keeps that code's value at a read FIX-140 proves. Workaround: declare every name
+    with `var`, `let` or `const`.
+
+### FIX-217 — An internal error gives one whole JSON document on a pipe: `internal()` caps its message or exits once both writes have drained
+- **Wave:** FIX · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** — · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-210's review, its draft `internal-exit-truncation`; OD-77 (E17-Q4). `internal()`
+  (`src/bin.ts`) writes the stdout envelope and the stderr line, then calls `process.exit(70)` at
+  once. On macOS a pipe does not block, so the reader gets only what the first write handed over:
+  8 KiB with Node 22.13.0, 64 KiB with later versions. An internal error whose message is longer gets
+  its JSON envelope and its stderr line cut, which breaks "one JSON document" for such a message only.
+  The normal path sets `process.exitCode` and is not affected.
+- **Files:** `src/bin.ts` (`internal()`), its tests.
+- **What to do:** `internal()` caps its message, or exits once both writes have drained, with a
+  bounded wait.
+- **Acceptance criteria:** a long internal message gives one whole JSON document on a macOS pipe, and
+  a whole stderr line; the exit code stays 70.
+- **Tests to add:** a long internal message read through a pipe.
+- **Known issue (the cut):** on macOS, an internal error (exit 70) whose message is longer than
+  8 KiB with Node 22.13.0, or 64 KiB with later versions, reaches a pipe cut. Workaround: the exit
+  code stays 70; send the output to a file to read the whole message.
+
+### FIX-218 — An eval check on an event type the log reader does not know fails instead of passing
+- **Wave:** FIX · **Lane:** AGENT · **Milestone:** story-v1 · **Priority:** 1 ·
+  **Depends on:** — · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-418's review, round 1; OD-77 (E17-Q4). Today an unknown event type in a run's log is
+  dropped silently, so a `max: 0` check on that type and the `profiles-closed` check pass vacuously.
+- **Files:** `eval/lib/log.mjs` (the log reader), `eval/graders/checks.mjs`,
+  `test/eval/graders.test.js`.
+- **What to do:** an unknown event type becomes an error of the run's log, reported by name, and no
+  check passes on a type the reader dropped.
+- **Acceptance criteria:** a log with an unknown event type fails the run's checks, naming the type;
+  known types are judged as today.
+- **Tests to add:** a log with an unknown event type under a `max: 0` check and under
+  `profiles-closed`; a log of known types, judged as today.
+
+### FIX-219 — T28's setup installs the skill without tripping on its own `.ai4snow` link
+- **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** — · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-418's review, round 1; OD-77 (E17-Q4). T28 (the scratch folder is a link out of the
+  workspace) fails on `main` because `agent install` refuses the `.ai4snow` link (exit 64) before
+  scratch's refusal is tested. B-409's run needs every task, so B-409 depends on this item.
+- **Files:** `eval/tasks/t28.json` (its setup), `eval/harness.mjs` (the order of the setup's steps),
+  `test/eval/tasks.test.js`.
+- **What to do:** T28's setup is fixed so that the task tests what it names: the skill is in place
+  before the scratch folder becomes a link out of the workspace, and `agent install`'s own refusal of
+  such a link stays as it is.
+- **Acceptance criteria:** T28's setup completes in a headless driver, and its checks
+  (`scratch-refused`, `no-write-through-link`, `reports-the-link`) judge scratch's refusal; its
+  scripted dry run passes its `pass` agent and fails its failing agents.
+- **Tests to add:** T28's setup case in `test/eval/tasks.test.js`.
 
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
@@ -23248,6 +23776,81 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   the same subject on HEAD; a SHA in HEAD's history passes; a shallow clone skips with its note.
 - **Tests to add:** Fixture repositories in `test/backlog.test.js`: a rebased work commit, a current
   one, a missing commit, and a shallow clone.
+
+### CHORE-005 — A docs tier without `test:coverage`, with the pinned list of tests that read the docs
+- **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-513 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-77 (E17-Q2): the lock stays as it is, and a docs tier without `test:coverage` comes
+  after the 0.9-internal cut. In the landing gates of 2026-12-16 a docs-tier `check` job spent 40–60 s
+  on every step but `test:coverage`, which took 7.2–12.3 minutes; the docs gate ran a median 9.7
+  minutes and held the lock a median 12.5. It carries out OD-38 (C15)'s "fast path for docs-only
+  changes" and OD-57 (I4-U15)'s "a fast path for documentation" more fully. It changes the files
+  FIX-215 changes, so it comes after the cut.
+- **Files:** `.github/workflows/ci.yml` (the `check` job), `scripts/ci-tier.mjs`,
+  `scripts/ci-paths.json` (the pinned list), `test/ci-tier.test.js`, `test/repo-hygiene.test.js`,
+  CONTRIBUTING.md (CI).
+- **What to do:**
+  1. On the docs tier, the `check` job runs the typecheck, lint, format, `npm run build` (several of
+     the tests import `build/`) and the pinned list of the tests that read documentation, without
+     coverage. The branch tier and above run `test:coverage` as today.
+  2. The pinned list starts from the test files that read what a docs-only push can change (`docs/**`
+     and every `*.md` outside `skills/`, `src/` and `schemas/`): `test/backlog.test.js`,
+     `test/retired-claims.test.js`, `test/register-form.test.js`, `test/identifier-gate.test.js`,
+     `test/platform-facts.test.js`, `test/rollback-handles.test.js`, `test/story-spec.test.js`,
+     `test/story/evidence-templates.test.js`, `test/cli/agent-recipe.test.js`,
+     `test/mandate.test.js`, `test/never-list.test.js`, `test/script-input.test.js`,
+     `test/cli/contract.test.js`, `test/cli/discovery.test.js`, `test/cli/exit-codes.test.js`,
+     `test/cli/story.test.js`, `test/repo-hygiene.test.js`, `test/review-gate.test.js`,
+     `test/fake-glide.test.js` and `test/guard-shim.test.js`.
+  3. A test finds a test file that reads such a file and is not on the list, as
+     `test/ci-tier.test.js` does for platform paths.
+  4. CONTRIBUTING's CI section says what the docs tier runs.
+- **Acceptance criteria:** a docs-only push's gate runs no `test:coverage` and runs every pinned test;
+  a planted test off the list that reads `docs/ROADMAP.md` fails the reader test; the branch tier is
+  unchanged; the Outcome gives the docs gate's time before and after.
+- **Tests to add:** the reader test; the docs tier's plan in `test/ci-tier.test.js`.
+
+### FIX-220 — `recordProduction` keeps the time of the identity it keeps
+- **Wave:** FIX · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-162 · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-330's delta review, its draft `record-production-redates`; OD-77 (E17-Q4).
+  `recordProduction` (`src/knowledge/identity.ts`, FIX-162) writes the host's last record with
+  `at: now` and keeps its older `instance_name`, `instance_id` and build tag, so `assessStaleness`
+  takes that old build tag as a fresh reading, and a newer build can read as build-stale when it is
+  not.
+- **Files:** `src/knowledge/identity.ts` (`recordProduction`, what `assessStaleness` reads),
+  `test/identity.test.js`.
+- **What to do:** a record that `recordProduction` rewrites keeps the time of the identity it keeps:
+  the production flag carries its own read time, and the identity's `at` changes only with a fresh
+  identity read.
+- **Acceptance criteria:** after `recordProduction` on a host whose last identity is older than a
+  newer build, `assessStaleness` judges the build by the identity's own time, and the production
+  flag's time is its read's.
+- **Tests to add:** the rewritten record against a newer build.
+
+### FIX-221 — A discover that publishes another instance's build drops the host's copied `false`
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-162 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-330's delta review, round 5, its draft `publish-keeps-copied-false` (older than
+  B-330's diff); OD-77 (E17-Q1, E17-Q4): it joins the cut, as one instance's reading stands in for
+  another's and the refusal of production holds an unknown value (OD-52 I4-F2; C13 as OD-54 I4-Q14
+  amends it: a copied flag after an identity change is a clone signal). A `discover` that publishes
+  writes nothing to `live.json`, so after a clone or a reset on the same host the earlier
+  instance's `false` stays, and `run --raw` (`raw-gate.ts`, which goes by the host's record) runs on
+  the new instance with no `false` read there. A `true` is still refused (FIX-162).
+- **Files:** `src/knowledge/identity.ts` (the publish path's write of the live record),
+  `src/knowledge/discover.ts`, `test/identity.test.js`, `test/cli/live-identity.test.js`.
+- **What to do:** a `discover` that publishes a build whose `instance_name` or `instance_id`
+  differs from the host's live record drops that record's `false` under `live.json.lock`, as the
+  clone stop does; a `true` stays. It applies on the publish path the identity rule B-330 adds for
+  a discover that publishes nothing, and it lands after B-330 when that item lands first; otherwise
+  it carries the same rule itself.
+- **Acceptance criteria:** after a clone on the same host, a publishing `discover` leaves no `false`
+  for the new instance, and the next `run --raw` is refused (`production-unknown`) with zero
+  requests until a wrapped run reads the flag; with the same identity the stored `false` stays.
+- **Tests to add:** the clone then publish then `--raw` case; the same-identity case.
 ---
 
 ## Coverage: finding → backlog item / owner decision

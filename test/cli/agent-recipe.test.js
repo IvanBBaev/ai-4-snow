@@ -4,9 +4,10 @@
 // (B-919), and matches docs/agents.md.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { BLOCK_BODY } from "../../build/agent-install.js";
 import { runCli } from "../support/cli.mjs";
 import { DENYING, NOT_DENYING, recipeModel } from "../support/recipe-rules.mjs";
 
@@ -284,4 +285,130 @@ test("agent recipe refuses a missing or unknown agent and the install options", 
     assert.equal(json.command, "agent recipe");
     assert.match(json.hint, /agent recipe <claude-code\|/);
   }
+});
+
+// B-435 (OD-41 D4, OD-37 C19; U8): no surface suggests pre-approval; Claude Code, whose default auto mode hands a form
+// no rule matches to a classifier, asks for the other forms its patterns can express; no limit says that such a form
+// asks; and README, docs/agents.md and the SKILL carry the honesty line for writes.
+
+/** Text as a reader sees it: no code-span backticks or emphasis, one space for each run of white space. */
+const prose = (text) => text.replace(/[`*]/g, "").replace(/\s+/g, " ").trim();
+/** A text's sentences: its blocks (split at blank lines, list items, table rows and headings), each split at sentence ends. */
+const sentences = (text) =>
+  text
+    .split(/\n\s*\n|\n(?=\s*(?:[-*]|\d+\.|#+|\|)\s)/)
+    .flatMap((block) => prose(block).split(/(?<=[.!?])\s+(?=[A-Z"'(])/))
+    .filter(Boolean);
+/** Every string of a JSON value, each its own block. */
+const strings = (value) => (typeof value === "string" ? [value] : value && typeof value === "object" ? Object.values(value).flatMap(strings) : []);
+const read = (...parts) => readFileSync(path.join(root, ...parts), "utf8");
+
+/** The packaged skill's files, the AGENTS.md block, docs/agents.md and every recipe's output. */
+async function surfaces() {
+  const skill = path.join(root, "skills", "ai-4-snow");
+  const recipes = await Promise.all(
+    AGENTS.map(async (agent) => [`agent recipe ${agent}`, strings((await runCli(["agent", "recipe", agent])).json).join("\n\n")]),
+  );
+  return {
+    ...Object.fromEntries(readdirSync(skill).map((name) => [`skills/ai-4-snow/${name}`, readFileSync(path.join(skill, name), "utf8")])),
+    "the AGENTS.md block": BLOCK_BODY.join("\n"),
+    "docs/agents.md": read("docs", "agents.md"),
+    ...Object.fromEntries(recipes),
+  };
+}
+
+/** The retracted phrases (U8): each stands only in a sentence that forbids it, after the word that forbids it. */
+const RETRACTED = {
+  "pre-approve": /\bpre-?approv\w*/gi,
+  "approve for the session": /\b(?:approv|allow)\w*(?: \S+){0,2} for the (?:(?:rest|remainder) of the )?(?:running )?session\b/gi,
+  "don't ask again": /\bdon['’]t ask again\b/gi,
+  "allow-all": /\ballow-all\b/gi,
+};
+const FORBIDS = /\b(?:never|not|nor)\b|n['’]t\b/i;
+const retractedFindings = (places) =>
+  Object.entries(places).flatMap(([place, text]) =>
+    sentences(text).flatMap((sentence) =>
+      Object.entries(RETRACTED).flatMap(([phrase, re]) =>
+        [...sentence.matchAll(re)].filter((m) => !FORBIDS.test(sentence.slice(0, m.index))).map(() => `"${phrase}" in ${place}: ${sentence}`),
+      ),
+    ),
+  );
+
+test("no surface suggests pre-approval: a retracted phrase stands only where its sentence forbids it, and neither the packaged skill nor the AGENTS.md block has allowed-tools (B-435)", async () => {
+  const places = await surfaces();
+  assert.deepEqual(retractedFindings(places), []);
+  for (const [place, text] of Object.entries(places)) {
+    if (place.startsWith("skills/") || place === "the AGENTS.md block") assert.doesNotMatch(text, /allowed-tools/i, place);
+  }
+  for (const planted of [
+    "Pre-approve ai-4-snow run so that it stops asking.",
+    'Choose "Yes, and approve TOOL for the rest of the running session".',
+    "Allow ai-4-snow for the session.",
+    'Pick "don\'t ask again" for ai-4-snow.',
+    "Deny rules win over saved approvals and --allow-all.",
+  ]) {
+    assert.equal(retractedFindings({ planted }).length, 1, planted);
+  }
+  assert.deepEqual(
+    retractedFindings({
+      planted: 'Never pre-approve run. Do not allow it for the session, and never save a "don\'t ask again" approval or use --allow-all-tools.',
+    }),
+    [],
+  );
+});
+
+/** The forms other than `ai-4-snow <command>` that Claude Code's patterns can express: global flags first, `.cmd`, npx. */
+const OTHER_FORMS = [
+  "ai-4-snow --pretty run .ai4snow/q.js -i dev",
+  "ai-4-snow --quiet kb table incident",
+  "ai-4-snow --verbose story approve demo-story",
+  "ai-4-snow -v",
+  "ai-4-snow.cmd run .ai4snow/q.js -i dev --write --reason fix",
+  "ai-4-snow.cmd kb table incident",
+  "ai-4-snow.cmd",
+  "npx ai-4-snow",
+  "npx ai-4-snow kb status",
+  "npx ai-4-snow@latest run .ai4snow/q.js -i dev",
+  "npx -y ai-4-snow run .ai4snow/q.js -i dev",
+  "npx --yes ai-4-snow@1 check .ai4snow/q.js",
+];
+/** A sentence about a form no rule matches that says it asks; "without a prompt", "without asking" and an ask rule do not. */
+const UNMATCHED = /\bno rules?\b|\bnot match|\bmatch(?:es)? no\b|\bunmatched\b|\bnot name/i;
+const ASKS = /\b(?:asks?|prompts?)\b/i;
+const NOT_ASKING = /\bwithout (?:a prompt|asking)\b|\bask rules?\b/gi;
+const unmatchedAskFindings = (places) =>
+  Object.entries(places).flatMap(([place, text]) =>
+    sentences(text)
+      .filter((sentence) => UNMATCHED.test(sentence) && ASKS.test(sentence.replace(NOT_ASKING, "")))
+      .map((sentence) => `${place}: ${sentence}`),
+  );
+
+test("the Claude Code recipe asks for every other form its patterns can express, and no limit says that a form no rule matches asks (B-435)", async () => {
+  const { json } = await runCli(["agent", "recipe", "claude-code"]);
+  const model = recipeModel("claude-code", json.snippet);
+  for (const line of OTHER_FORMS) assert.ok(model.asks(line) && !model.approves(line), `claude-code asks: ${line}`);
+  const limits = {};
+  for (const agent of AGENTS) limits[`agent recipe ${agent}`] = (await runCli(["agent", "recipe", agent])).json.limits.join("\n\n");
+  assert.deepEqual(unmatchedAskFindings({ ...limits, "docs/agents.md": read("docs", "agents.md") }), []);
+  for (const planted of [
+    "Invoke exactly as `ai-4-snow <command>`: npx, a path to the binary, global flags before the command or a wrapper script do not match these rules and ask.",
+    "| `npx ai-4-snow …`, global flags before the command | ask (no rule matches) | Invoke exactly as `ai-4-snow <command>`. |",
+  ]) {
+    assert.equal(unmatchedAskFindings({ planted }).length, 1, planted);
+  }
+});
+
+const HONESTY =
+  "A write's consent today is the command line your harness shows. A mode that approves everything removes it, and then only the CLI's gates hold, which are an accident guard, not a security boundary";
+
+test("README, docs/agents.md and the SKILL carry the honesty line for writes, and no surface says 'safe to auto-approve' (B-435)", async () => {
+  for (const file of ["README.md", "docs/agents.md", "skills/ai-4-snow/SKILL.md"]) assert.ok(prose(read(file)).includes(HONESTY), file);
+  const places = {
+    ...(await surfaces()),
+    README: read("README.md"),
+    "SECURITY.md": read("SECURITY.md"),
+    "CHANGELOG.md": read("CHANGELOG.md"),
+    "docs/threat-model.md": read("docs", "threat-model.md"),
+  };
+  for (const [place, text] of Object.entries(places)) assert.doesNotMatch(prose(text), /\bsafe to auto-?approve/i, place);
 });

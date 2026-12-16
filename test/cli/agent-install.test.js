@@ -104,7 +104,7 @@ test("--dry-run writes nothing and shows the diff", async () => {
   assert.deepEqual([snapshot(home), snapshot(project)], before, "nothing written");
   const block = dry.json.changes.find((c) => c.target === "agents-md");
   assert.equal(block.action, "update");
-  assert.match(block.diff, /^@@ -2,2 \+2,7 @@\n \n Use tabs\.\n\+\n\+<!-- ai-4-snow v\S+ sha256:[0-9a-f]{64} -->\n\+## ServiceNow instances\n/);
+  assert.match(block.diff, /^@@ -2,2 \+2,8 @@\n \n Use tabs\.\n\+\n\+<!-- ai-4-snow v\S+ sha256:[0-9a-f]{64} -->\n\+## ServiceNow instances\n/);
   const skill = dry.json.changes.find((c) => c.target === "copilot");
   assert.equal(skill.action, "create");
   assert.ok(skill.diff.startsWith("@@ -0,0 +1,"));

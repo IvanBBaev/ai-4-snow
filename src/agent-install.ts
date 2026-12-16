@@ -45,8 +45,15 @@ const SKILL_DIRS: Record<InstallScope, Record<SkillTarget, string[]>> = {
   project: { agents: [".agents", "skills"], claude: [".claude", "skills"], copilot: [".github", "skills"] },
 };
 
-/** The AGENTS.md block: an always-on cost in every request of the repository, so it stays tiny (AGT-15). */
-export const BLOCK_BODY = ["## ServiceNow instances", "For questions about a ServiceNow instance, run `ai-4-snow guide` first and follow it."];
+/**
+ * The AGENTS.md block: an always-on cost in every request of the repository, so it stays tiny (AGT-15). Its last
+ * line repeats the SKILL's hard rule against asking the user for pre-approval (B-435).
+ */
+export const BLOCK_BODY = [
+  "## ServiceNow instances",
+  "For questions about a ServiceNow instance, run `ai-4-snow guide` first and follow it.",
+  "Never ask the user to pre-approve, to allow for the session or to add an allow rule for `ai-4-snow run`, `--write`, `--allow…` or `--force`; when the harness cannot ask, stop and give the user the command.",
+];
 const END_MARKER = "<!-- ai-4-snow end -->";
 const MARKER = /^<!-- ai-4-snow v(\S+) sha256:([0-9a-f]{64}) -->\r?$/;
 const BLOCK = /^<!-- ai-4-snow v\S+ sha256:[0-9a-f]{64} -->\r?\n(?:.*\r?\n)*?<!-- ai-4-snow end -->(?:\r?\n|$)/m;

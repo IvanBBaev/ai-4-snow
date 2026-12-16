@@ -17,6 +17,9 @@
 // OD-14 is decided: Copilot CLI and Claude Code gate 1.0, Codex and Copilot in VS Code get a smoke
 // test. No agent has passed those eval gates yet, so every recipe is "untested" until B-432 runs
 // them. docs/agents.md carries the same snippets.
+// No limit claims that a form no rule matches asks (B-435): Claude Code starts in auto mode, whose
+// classifier may run such a form without a prompt, so its recipe asks explicitly for the other forms
+// its patterns can express; the limits on harness modes cite the vendor page and the version checked.
 
 import { UsageError } from "./errors.js";
 
@@ -75,10 +78,15 @@ const SECRET_DIRS = {
   winHistory: "~/AppData/Local/ai-4-snow/data/history",
 };
 
+/** The vendor pages the limits on harness modes rest on, and the harness version they were checked at (B-435). */
+const CLAUDE_CODE_DOCS = "code.claude.com/docs/en/permission-modes and /permissions, checked at Claude Code 2.1.348";
+const COPILOT_CLI_DOCS =
+  "docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/allowing-tools and /use-autopilot-mode, checked at Copilot CLI 1.0.127";
+
 const COMMON_LIMITS = [
   "Untested until B-432 runs the release's eval gates: OD-14 decided that Copilot CLI and Claude Code gate 1.0, and that Codex and Copilot in VS Code get a smoke test.",
   "run always asks: read-only is not enforced by the instance yet (OD-07, B-222). Read each script before you approve it; approve a write only when you asked for it.",
-  "Invoke exactly as `ai-4-snow <command>`: npx, a path to the binary, global flags before the command or a wrapper script do not match these rules and ask.",
+  "Invoke exactly as `ai-4-snow <command>`. A form that no rule of the snippet names (a path to the binary, a wrapper script, and npx, ai-4-snow.cmd or global flags before the command where the snippet has no rule for them) is left to the harness's mode, and a mode that approves everything runs it without a prompt.",
   "Cloud, CI and unattended agents: personal developer instances (PDIs) or disposable development instances only, never a protected profile (R-24).",
 ];
 
@@ -104,7 +112,11 @@ function claudeCode(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
         ...WRITE_FLAGS.map((flag) => `ai-4-snow * --${flag}*`),
         "ai-4-snow check *..*",
         ...ASK.map((command) => `ai-4-snow ${command}*`),
-        "npx ai-4-snow *",
+        // The other forms the patterns can express: in auto mode a form no rule matches goes to a classifier (B-435).
+        "ai-4-snow -*",
+        "ai-4-snow.cmd*",
+        "npx ai-4-snow*",
+        "npx -* ai-4-snow*",
       ]),
       deny: [
         ...rules([...DENY, ...PERSON].map((command) => `ai-4-snow ${command}*`)),
@@ -128,6 +140,8 @@ function claudeCode(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
     snippet: json(settings),
     limits: [
       ...COMMON_LIMITS,
+      `Claude Code starts in auto mode from 2.1.283: a classifier, not you, decides a command that no rule matches and may run it without a prompt, while no mode runs a command that an ask rule matches without asking (${CLAUDE_CODE_DOCS}). So the snippet has ask rules for global flags before the command, ai-4-snow.cmd and npx too. A path to the binary, a wrapper script or sh -c still matches no rule.`,
+      `In any session that can write, set permissions.disableBypassPermissionsMode to "disable": in bypassPermissions mode only the deny and ask rules hold, and every other command runs without a prompt (${CLAUDE_CODE_DOCS}).`,
       "Rules are evaluated deny > ask > allow, so check with a write flag or a .. in its path asks. Bash and PowerShell rules are separate; the snippet has both.",
       CHECK_LIMIT,
       "The Read and Edit denials cover the default folders; adjust them when AI4SNOW_HOME, AI4SNOW_CONFIG, AI4SNOW_DATA or XDG_* move the folders.",
@@ -180,10 +194,10 @@ function copilotCli(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
       ...COMMON_LIMITS,
       "Copilot CLI matches command prefixes and cannot exclude a flag, so check is not auto-approved (it accepts write flags) and run is never allowed.",
       "Whether sub-command patterns work for binaries other than git and gh is unverified; if kb still asks, approve per call rather than allowing all of ai-4-snow.",
-      'Never save a "don\'t ask again" approval for ai-4-snow run, probe or discover (saved approvals live in ~/.copilot/permissions-config.json); deny rules win over saved approvals and --allow-all.',
+      `Never choose, for ai-4-snow, the prompt's approval for the rest of the session, a "don't ask again" approval for the repository or folder (saved in ~/.copilot/permissions-config.json), allow-all (--allow-all-tools, --allow-all or --yolo, /permissions allow-all, /yolo), assisted permissions (/permissions assisted, --assisted-approval) or Autopilot mode: each removes the prompt, and then only the deny rules hold, which win over every approval (${COPILOT_CLI_DOCS}).`,
       personLimit(
         "Copilot CLI",
-        'the snippet denies them, but whether a pattern of two words matches a binary other than git or gh is unverified, so they may only ask: never run copilot with --allow-all-tools or /yolo, and never save a "don\'t ask again" approval for ai-4-snow',
+        "the snippet denies them, but whether a pattern of two words matches a binary other than git or gh is unverified, and where it does not, the session's approval mode decides them: never choose one that removes the prompt for ai-4-snow",
         true,
       ),
     ],

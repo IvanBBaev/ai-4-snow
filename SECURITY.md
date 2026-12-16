@@ -1752,11 +1752,13 @@ protected profile (R-24):
   person's `story frame`, `story approve` and `approval-key` (the Claude Code, Codex and Gemini
   CLI recipes deny these three; Copilot CLI's deny is unverified, and VS Code and Cursor cannot
   deny them; B-919), or reads of the `instances/` and `history/` folders and of
-  `history.key`. Safe to auto-approve: `kb`,
-  `instances`, `guide` and `check` of a script in the `.ai4snow/` scratch folder (R-09, narrowed
-  by B-251 and OD-37: an auto-approved command makes no requests, prints no content of files
-  outside `.ai4snow/` and writes nothing outside it); a test runs each of them with fetch and
-  every HTTP(S), TCP and TLS connection trapped (B-316). The recipes per harness are in
+  `history.key`. May be auto-approved under R-09: `kb`, `instances`, `guide`, `scratch` and
+  `check` of a script in the `.ai4snow/` scratch folder (narrowed by B-251 and OD-37: an
+  auto-approved command makes no requests, prints no content of files outside `.ai4snow/` and
+  writes nothing outside it); a test runs each of them with fetch and every HTTP(S), TCP and TLS
+  connection trapped (B-316). What they print still goes to the model's provider, as everything
+  the agent reads does: the knowledge `discover` kept counts as approved for that export, by the
+  profile's data class and its authorisation record (OD-37). The recipes per harness are in
   [docs/agents.md](docs/agents.md) and printed by `ai-4-snow agent recipe <agent>`.
 
 ## For instance owners

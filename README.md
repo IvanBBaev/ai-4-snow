@@ -29,8 +29,10 @@ What it gives the agent, and you:
   command carries explicit flags (`--write --reason`, `--allow`, `--allow-protected`), in a
   command the harness shows you; where the harness asks before it runs a command, that is where
   you approve them. The guide tells the agent never to add them on its own; never let an agent
-  harness auto-approve commands that carry them. This is an accident guard, not a security
-  boundary (see SECURITY.md). A protected instance takes reads only, with a ticket.
+  harness auto-approve commands that carry them. A write's consent today is the command line
+  your harness shows. A mode that approves everything removes it, and then only the CLI's gates
+  hold, which are an accident guard, not a security boundary (see SECURITY.md). A protected
+  instance takes reads only, with a ticket.
 - **A run that is attributed and journaled.** Approved work runs through the platform's own
   Scripts - Background path (`login.do` → `sys.scripts.do`), the same access an admin has in the
   browser. Every posted script ends with a trailer that carries its run id, reason and ticket,

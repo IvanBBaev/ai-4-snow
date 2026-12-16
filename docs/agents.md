@@ -61,15 +61,17 @@ nothing, reads the knowledge without writing a cache, and quotes only that scrip
 | `story frame`, `story approve`, `approval-key` | deny where the harness can (Claude Code, Codex, Gemini CLI; Copilot CLI's deny patterns are in its snippet but unverified); never auto-approved in VS Code, Cursor and Copilot CLI | The person's own commands (OD-52), run in their own terminal; not available yet. The CLI refuses anything before them (exit 64), so no order of the arguments slips past a prefix rule (but see below). |
 | any command with `--write`, `--force` or `--allow…` | ask, always | Write and override flags (R-09); the `--allow` prefix also covers the protected-instance override. |
 | reads of the `instances/` and `history/` folders and of `history.key`, edits of the config folder | deny where the harness can | The profiles hold credentials (SEC-R-03); the history key keeps result fingerprints from confirming guessed values (B-252). |
-| `npx ai-4-snow …`, `ai-4-snow.cmd …`, global flags before the command | ask (no rule matches) | Invoke exactly as `ai-4-snow <command>`. |
+| `npx ai-4-snow …`, `ai-4-snow.cmd …`, global flags before the command | ask in Claude Code, whose recipe has `ask` rules for them; elsewhere the harness's mode decides them (see each harness) | Invoke exactly as `ai-4-snow <command>`. |
 
 The deny rules for the person's commands match the command as the agent writes it.
 `npx ai-4-snow …`, `ai-4-snow.cmd …`, a path to the binary, a variable before the command and,
 on a case-insensitive file system (macOS, Windows), another case of the name (`AI-4-SNOW`) or a
 letter the file system folds (`ai-4-ſnow`) escape every one of them; shell quoting such as
 `ai-4-snow "story" approve` or a second space escapes those that match text rather than words
-(all but Codex's), although the shell hands the CLI the same command. Such a form is treated
-like any command no rule matches: it asks, unless the harness runs it without asking. A guard in
+(all but Codex's), although the shell hands the CLI the same command. Such a form gets the
+recipe's other rules (Claude Code asks for `npx`, `ai-4-snow.cmd` and global flags before the
+command) or, where none matches it, the harness's mode, and a mode that approves everything, or
+Claude Code's default `auto` mode through its classifier, may run it without a prompt. A guard in
 front of the CLI (B-142) and the approval key's terminal rule (B-913: the passphrase only from
 the controlling terminal) are to close that gap; neither is built yet.
 
@@ -98,11 +100,17 @@ with the dry run you were shown. A person's signature exists only in stories (`s
 planned (B-914)), and `run --write` is to be refused on a profile whose instance policy says
 `writes=story-only` and while a frame is open on the instance (planned (B-948)).
 
+**A write's consent today is the command line your harness shows.** A mode that approves
+everything removes it, and then only the CLI's gates hold, which are an accident guard, not a
+security boundary. So no recipe approves `run` or a write flag, and the guide tells the agent
+never to ask you to pre-approve them, to allow them for the session or to add an allow rule for
+them; when the harness cannot ask, the agent stops and gives you the command.
+
 Prefix-only harnesses (Copilot CLI, Codex, Cursor) cannot exclude a flag, so their recipes
 approve only `kb`, `instances`, `guide` and `scratch`. Never broaden a recipe to `ai-4-snow` as a whole,
-and never turn on an approve-everything mode (VS Code `chat.tools.global.autoApprove`, Copilot
-CLI `--allow-all`, Cursor "Run Everything", Gemini CLI `yolo`) in a session that has instance
-profiles.
+and never turn on an approve-everything mode (Claude Code `bypassPermissions`, VS Code
+`chat.tools.global.autoApprove`, Copilot CLI `--allow-all`, Cursor "Run Everything", Gemini CLI
+`yolo`) in a session that has instance profiles.
 
 Whatever the recipe, `check` and `run` refuse to read ai-4-snow's own folders, every hidden
 entry directly below a home folder but `~/.ai4snow` and the working folder's own `.ai4snow/`
@@ -165,7 +173,10 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
       "Bash(ai-4-snow history*)",
       "Bash(ai-4-snow migrate*)",
       "Bash(ai-4-snow agent*)",
-      "Bash(npx ai-4-snow *)",
+      "Bash(ai-4-snow -*)",
+      "Bash(ai-4-snow.cmd*)",
+      "Bash(npx ai-4-snow*)",
+      "Bash(npx -* ai-4-snow*)",
       "PowerShell(ai-4-snow * --write*)",
       "PowerShell(ai-4-snow * --force*)",
       "PowerShell(ai-4-snow * --allow*)",
@@ -176,7 +187,10 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
       "PowerShell(ai-4-snow history*)",
       "PowerShell(ai-4-snow migrate*)",
       "PowerShell(ai-4-snow agent*)",
-      "PowerShell(npx ai-4-snow *)"
+      "PowerShell(ai-4-snow -*)",
+      "PowerShell(ai-4-snow.cmd*)",
+      "PowerShell(npx ai-4-snow*)",
+      "PowerShell(npx -* ai-4-snow*)"
     ],
     "deny": [
       "Bash(ai-4-snow add*)",
@@ -205,6 +219,16 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
 ```
 
 - **Limits:**
+  - Claude Code starts in `auto` mode from 2.1.283: a classifier, not you, decides a command that
+    no rule matches and may run it without a prompt, while no mode runs a command that an `ask`
+    rule matches without asking
+    ([permission modes](https://code.claude.com/docs/en/permission-modes), checked at Claude Code
+    2.1.348). So the recipe has `ask` rules for global flags before the command, `ai-4-snow.cmd`
+    and `npx` too. A path to the binary, a wrapper script or `sh -c` still matches no rule.
+  - In any session that can write, set `permissions.disableBypassPermissionsMode` to
+    `"disable"`: in `bypassPermissions` mode only the deny and ask rules hold, and every other
+    command runs without a prompt ([permissions](https://code.claude.com/docs/en/permissions),
+    checked at Claude Code 2.1.348).
   - Rules are evaluated deny > ask > allow, so `check` with a write flag or a `..` in its path
     asks.
   - `check` runs without a prompt only for a script in the `.ai4snow/` scratch folder; any
@@ -276,13 +300,19 @@ copilot --allow-tool "shell(ai-4-snow kb:*)" --allow-tool "shell(ai-4-snow insta
   - Whether sub-command patterns such as `shell(ai-4-snow kb:*)` work for binaries other than
     `git` and `gh` is unverified. If `kb` still asks, approve per call rather than allowing all
     of `ai-4-snow`.
-  - Never save a "don't ask again" approval for `run`, `probe` or `discover` (saved approvals
-    live in `~/.copilot/permissions-config.json`). Deny rules win over saved approvals and
-    `--allow-all`.
+  - Never choose, for `ai-4-snow`, the prompt's approval for the rest of the session, a "don't
+    ask again" approval for the repository or folder (saved in
+    `~/.copilot/permissions-config.json`), allow-all (`--allow-all-tools`, `--allow-all` or
+    `--yolo`, `/permissions allow-all`, `/yolo`), assisted permissions (`/permissions assisted`,
+    `--assisted-approval`) or Autopilot mode: each removes the prompt, and then only the deny
+    rules hold, which win over every approval
+    ([allowing tools](https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/allowing-tools),
+    [Autopilot](https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/use-autopilot-mode),
+    checked at Copilot CLI 1.0.127).
   - The snippet denies `ai-4-snow story frame`, `story approve` and `approval-key`, the person's
     commands, but whether a pattern of two words matches a binary other than `git` or `gh` is
-    unverified, so they may only ask: never run `copilot` with `--allow-all-tools` or `/yolo`,
-    and never save a "don't ask again" approval for `ai-4-snow`.
+    unverified, and where it does not, the session's approval mode decides them: never choose
+    one that removes the prompt for `ai-4-snow`.
 
 ## GitHub Copilot coding agent (cloud) — `ai-4-snow agent recipe copilot-coding-agent`
 

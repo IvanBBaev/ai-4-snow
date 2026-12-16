@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { EXIT } from "../build/errors.js";
+import { BLOCK_BODY } from "../build/agent-install.js";
 import { packageVersion } from "../build/version.js";
 import { runCli } from "./support/cli.mjs";
 
@@ -27,9 +28,19 @@ test("the hard rules are in the first 40 lines of SKILL.md", () => {
     "--write --reason",
     "follow `next` literally",
     "Never delete or edit its files, an `unresolved` marker above all",
+    "**Never ask the user to pre-approve**",
+    "when the harness cannot ask, stop and give the user the command",
+    "A write's consent today is the command line your harness shows.",
   ]) {
     assert.ok(head.includes(phrase), phrase);
   }
+});
+
+test("the AGENTS.md block repeats the SKILL's rule against asking for pre-approval word for word (B-435)", () => {
+  const plain = (text) => text.replace(/[`*]/g, "").replace(/\s+/g, " ");
+  const rule = BLOCK_BODY.at(-1);
+  assert.match(rule, /^Never ask the user to pre-approve, /);
+  assert.ok(plain(skill).includes(plain(rule)), rule);
 });
 
 test("SKILL.md gives no scope or ES-level advice", () => {

@@ -867,6 +867,19 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Security
 
+- No surface suggests pre-approval (B-435). A new SKILL hard rule, repeated in the `AGENTS.md`
+  block: never ask the user to pre-approve, to allow for the session or to add an allow rule for
+  `ai-4-snow run`, `--write`, `--allow…` or `--force`; when the harness cannot ask, stop and give
+  the user the command. Claude Code starts in `auto` mode, whose classifier may run a command no
+  rule matches without a prompt, so its recipe asks for global flags before the command,
+  `ai-4-snow.cmd` and `npx` too, and says to set `permissions.disableBypassPermissionsMode` to
+  `"disable"` in a session that can write. The Copilot CLI recipe names the approvals and modes
+  that remove the prompt (the session approval, a saved approval, allow-all, assisted
+  permissions, Autopilot), never to be chosen for ai-4-snow. No recipe limit says any more that a
+  form no rule matches asks, and the limits on harness modes cite the vendor page and the version
+  checked. README, docs/agents.md and the SKILL say that a write's consent today is the command
+  line the harness shows, which a mode that approves everything removes; SECURITY.md lists what
+  may be auto-approved under R-09 and says that what it prints goes to the model's provider.
 - The never list judges the script of a `javascript:` value in a query as code of the script
   (FIX-113). Wherever `EXEC-QUERY-SCRIPT` refuses a string (an encoded query, the value of
   `addQuery`, a GlideQuery filter, `A4S.count`, any other string of the script; on a script that

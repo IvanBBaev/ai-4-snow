@@ -31,10 +31,10 @@ description: ServiceNow instance work through ai-4-snow, a human-controlled CLI 
 9. **ES5 everywhere** (`var`, `function`; no arrow functions, `let`, template literals).
 10. **Never weaken the analyzer with a comment** to get a write or call-out through.
 11. **ai-4-snow's data folder is the user's.** Never delete or edit its files, an `unresolved` marker above all (only the user removes one, after the write is checked on the instance), and never point `AI4SNOW_DATA`, `AI4SNOW_HOME` or `XDG_DATA_HOME` elsewhere yourself.
+12. **Never ask the user to pre-approve**, to allow for the session or to add an allow rule for `ai-4-snow run`, `--write`, `--allow…` or `--force`; when the harness cannot ask, stop and give the user the command.
 
-`ai-4-snow` gates every script (analysed offline first; a change needs explicit write flags in a
-command the harness shows), runs it through Scripts - Background, attributed and journaled, and
-prints one JSON document; `kb` answers schema questions offline. On Windows, if PowerShell blocks `ai-4-snow`, use `ai-4-snow.cmd`.
+`ai-4-snow` gates every script (analysed offline first), runs it through Scripts - Background, attributed and journaled, and prints one JSON document; `kb` answers schema questions offline. On Windows, if PowerShell blocks `ai-4-snow`, use `ai-4-snow.cmd`.
+A write's consent today is the command line your harness shows. A mode that approves everything removes it, and then only the CLI's gates hold, which are an accident guard, not a security boundary.
 
 ## Workflow
 

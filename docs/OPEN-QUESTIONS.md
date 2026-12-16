@@ -13,11 +13,12 @@ rule, 2026-12-14).
 ## Waiting for a decision
 
 No question waits for the owner's decision since OD-75 (decision epoch E15, 2026-12-16). Q-017
-waits for an observation on the PDI, not for a decision.
+and Q-025 wait for an observation on the PDI, not for a decision.
 
 | ID | Question | Source | Options | Who decides | Needed by | Status |
 |---|---|---|---|---|---|---|
 | Q-017 | Does the instance's script engine drop a Unicode format character (`Cf`) in code, so that the code it runs reads otherwise than it shows? The answer is recorded at class level only (OD-64). | FIX-067's `hidden-set-rest` draft; FIX-103 | It decides only whether FIX-103's fail-closed set may later be relaxed: (a) the engine drops such a character: the set stays as FIX-103 makes it; (b) it does not: a later item may relax the set, by a recorded decision. Until it is answered, FIX-103's set holds | an observation on the PDI the owner names (A-002) | after the cut | open |
+| Q-025 | Can the platform's global object hold a getter, a setter or a read-only member under a name a script uses without declaring it, and can code that runs before the script make one? If so, FIX-140's proof of an assignment that comes first does not hold for such a name. | FIX-140's draft `undeclared-alias-accessor`; FIX-200; OD-76 (E16-Q2) | (a) it can: a later item drops the proof for undeclared names, measured against the developer negative corpus; (b) it cannot: the known issue closes. Until it is answered, FIX-200's `--raw` rule holds and the rest is a known issue of the cut | an observation on the PDI the owner names (A-002), in B-139's batch | after the cut | open |
 
 ## Owner actions that unblock work
 

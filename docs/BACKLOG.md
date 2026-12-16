@@ -2992,12 +2992,14 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      run; results are counts, booleans and metadata only. The rows B-138, B-140 and B-145 observe
      are theirs (G0 and the production property; the policy property, `setStrictQuery` and the
      `isValid`/`isValidField` truth table; the retention properties); RO-2, RO-5 and RO-6 have no
-     PDI substitute and stay B-219's, `provisional` (OD-58). The batch also takes three facts that
+     PDI substitute and stay B-219's, `provisional` (OD-58). The batch also takes four facts that
      open items wait for: whether field names match without regard to case (FIX-034); whether
-     a script reaches `__parent__`, `__proto__` or `caller` (FIX-041); and P16, in the form B-926
+     a script reaches `__parent__`, `__proto__` or `caller` (FIX-041); P16, in the form B-926
      calls (OD-75 E15-Q1): `GlideFilter.checkRecord` on a record changed in memory, without
      `update()`, with `setEnforceSecurity(true)`, `VALCHANGES` and `CHANGESTO`, and a control that
-     shows a `javascript:` condition is never evaluated.
+     shows a `javascript:` condition is never evaluated; and Q-025 (OD-76 E16-Q2): whether the
+     global object can hold a getter, a setter or a read-only member under a name a script uses
+     without declaring it, and whether code that runs before the script can make one.
   2. Each result becomes a row by hand, "observed on one instance of family <family>", source
      `pdi` (B-153), with its date: it meets OD-39's 0.9-preview read criterion for that family
      (OD-61). Where B-219 observed the same fact on the validation instance, agreement makes it
@@ -3005,7 +3007,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      stays off for the family that disagrees.
   3. Each gated switch reads the family it was observed or verified on, never globally; the fake
      runtime follows every observed fact.
-- **Acceptance criteria:** every row of B-219a's batch and the three added facts, other than RO-2,
+- **Acceptance criteria:** every row of B-219a's batch and the four added facts, other than RO-2,
   RO-5, RO-6 and the rows of B-138, B-140 and B-145, has a PDI result with its family and date, or
   the reason it has none; a two-family unit test shows each switch on only for its own family; the
   conformance tests pass; no host, user or sys_id is in the repository.
@@ -21705,7 +21707,10 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   3. FIX-138's verdict comparison shows that only the intended verdicts move.
   4. On a protected profile nothing changes: it already refuses.
 - **Tests to add:** each computed route with and without the allow, on both paths; a table the
-  parameters name through a plain variable and with `.trim()`.
+  parameters name through a plain variable and with `.trim()`; FIX-142's draft
+  `record-tables-bound`: a role or a code table's record handed to a function of the script past
+  FIX-140's 64-table bound is refused whatever the allow (FIX-205 keeps such tables with the
+  parameter later).
 - **Open points:** none. Its files overlap FIX-152's (`src/analyzer/**`) and FIX-153's
   (`fallback.ts`), so the lane orders them.
 
@@ -22939,6 +22944,209 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   and without knowledge where the draft says so; the developer negative corpus keeps 0 blocks;
   FIX-138's verdict comparison shows only these verdicts move.
 - **Tests to add:** each form and its direct neighbour, in write mode and with `--write`.
+
+### FIX-199 — A query part built at run time that may hold a `javascript:` value: B-261 measures it, and a block on protected profiles follows the measurement
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-156, B-261 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-156's review, round 1 (INFO 15), and its Outcome's known-issue draft; OD-76
+  (E16-Q1): the analyzer cannot tell a plain part built at run time from one that carries a
+  `javascript:` value, so a script that arrives through such a part runs as a read, as OD-47's
+  rule for reads built at run time makes it; FIX-156's `QUERY-RUNTIME-PART` warns on protected and
+  `confidential` profiles.
+- **Files:** `src/analyzer/**` (the query rules), B-261's corpus report, `test/analyzer/**`,
+  SECURITY.md.
+- **What to do:**
+  1. B-261's report gives, per mode, how often a read with a part built at run time that may hold
+     text occurs in the corpus.
+  2. If a block on protected profiles holds there at no more than 1 % false blocks (OD-34 Q6),
+     such reads block on protected profiles, and the fix text says to pass the value as a `--file`.
+     Otherwise they keep OD-47's warning, and the item closes with the measurement.
+- **Acceptance criteria:** the Outcome gives the measurement per mode and the decision it supports;
+  where the block is adopted, BLOCKED rows on a protected profile and a neighbour on an unprotected
+  one that only warns.
+- **Tests to add:** the rows above.
+- **Known issue (the cut):** a script that arrives through a part built at run time (a value from a
+  record, a property, a script include or a helper) runs as a read, and on protected and
+  `confidential` profiles the read warns (`QUERY-RUNTIME-PART`). Workaround: build no query value from data you have not
+  read; pass it as a `--file`.
+
+### FIX-200 — The residuals of FIX-140: kind checks judge a record in doubt as untyped, handed records are followed through more forms, a knowledge code table handed to a function gets `WRITE-CODE`, and `--raw` counts a top-level declaration as code that may run
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-140 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-140's Outcome, its drafts `doubted-record-kind-checks` (the refusal of
+  protected profiles), `undeclared-alias-accessor`, `unfollowed-record-tables` and
+  `handed-record-knowledge-code-tables` (human control), each older than FIX-140; OD-76 (E16-Q2).
+- **Files:** `src/analyzer/rules/unresolved-table.ts` (`rulesOf`, `unresolvedTableRules`), the
+  namespace rule (B-026) and the other kind checks, the record follower, `test/analyzer/bypass.test.js`,
+  `test/analyzer/quality.test.js`, SECURITY.md.
+- **What to do:** one step per draft, with the fix its text gives.
+  1. `doubted-record-kind-checks`: the checks that ask whether a value has no known type ask
+     `isUntyped`, not the kind `Unknown`, chiefly the namespace rule's, so a `start…` member of a
+     record in doubt in a script that names `sn_atf` gets `EXEC-ATF`, on a protected profile too.
+     BLOCKED rows for a tag, a declared alias and an undeclared one in doubt.
+  2. `undeclared-alias-accessor` (OD-76 E16-Q2): with `--raw`, a top-level declaration with a value
+     between the assignment and the read counts as a statement that may run code, so FIX-140's
+     proof does not hold across it. The rest waits for Q-025.
+  3. `unfollowed-record-tables`: a parameter with a default value is followed to the argument at its
+     place, beside its default; `.call` and `.apply` to the argument they put there; a spread of a
+     list the analyzer reads, and an array's callback, to the list's elements; a copy of the
+     function's name to its calls; and a name's calls to each function it is given. Each is bounded
+     so that the cost stays linear (the form of FIX-140's second timing test). BLOCKED rows on a
+     role and a code table under `--write` and under the unresolved-table allow.
+  4. `handed-record-knowledge-code-tables`: the knowledge's script-field check reaches
+     `unresolvedTableRules` and `rulesOf`, so a record on a table that is a code table only through
+     the knowledge gets `WRITE-CODE` in the function it is handed to. BLOCKED rows on kb-mini's
+     script-field table, written where it is made and handed to a function, under `--write` and
+     under the unresolved-table allow.
+- **Acceptance criteria:** each step's BLOCKED rows, with their neighbours that pass; the developer
+  negative corpus keeps 0 blocks; FIX-138's verdict comparison shows only these verdicts move; the
+  linear-time test passes.
+- **Tests to add:** the rows of each step, and the timing test of step 3.
+- **Known issue (the cut):** step 2's rest: an undeclared name that code outside the script made a
+  getter or a setter of the global object keeps that code's value at a read FIX-140 proves.
+  Workaround: declare every name with `var`, `let` or `const`.
+
+### FIX-201 — A helper call through an undeclared alias in doubt gives its record or anything, and its count is in doubt
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-141, FIX-142 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-142's Outcome, its draft `undeclared-doubt-or-anything` in its final form,
+  older than FIX-140 (FIX-089 on; FIX-140 changed only the write through the alias): FIX-140 gives
+  an undeclared name that holds `A4S` and is in doubt the helper's record with no unknown value
+  beside it, and FIX-142's guards know a doubted record by that unknown value, so they take this
+  one as sure. `isValid()` on it keeps a table the knowledge lacks from KB-UNKNOWN-TABLE on a read
+  (case 1), and its `setLimit` makes the reads of its loop few, so PERF-GR-IN-LOOP is an info
+  (case 2). Its count is no read in place since FIX-142's review round 3. A third case, the never
+  list weakened by a value from unseen code read as a read with no effect, is FIX-152's class and
+  becomes a test row of FIX-152 on both paths.
+- **Files:** `src/analyzer/helper-alias.ts`, `src/analyzer/values.ts`, the consumers (KB, PERF,
+  correctness), `test/analyzer/bypass.test.js`, `test/analyzer/kb.test.js`.
+- **What to do:** such a name's helper call gives its record beside the unknown value, as where the
+  script may replace the helper (FIX-141), which changes FIX-140's rule that such a read is judged
+  as one through `A4S.table`. The guards then judge it with no exemption: `isValid()` on it keeps no
+  table from KB-UNKNOWN-TABLE, and its `setLimit` lowers no PERF finding.
+- **Acceptance criteria:** the draft's cases 1 and 2 are BLOCKED rows on both paths, with
+  neighbours through a declared alias that pass as today; the developer negative corpus keeps
+  0 blocks; FIX-138's verdict comparison shows only these verdicts move.
+- **Tests to add:** cases 1 and 2 and their neighbours.
+
+### FIX-202 — The never rule stays linear on a chain of joined terms and on one name with many functions
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 3 ·
+  **Depends on:** FIX-151 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-151's Outcome (Limit), its drafts `never-join-quadratic` (a chain of thousands of
+  joined terms is quadratic in the never rule) and `never-names-quadratic` (one name with thousands
+  of functions, each called, is quadratic). FIX-151 moved those two costs to `*.perf.js`, so the
+  gates no longer time them.
+- **Files:** the never rule (`src/analyzer/rules/never.ts` and the values it reads),
+  `test/never-list.perf.js`, `test/analyzer/quality.test.js`.
+- **What to do:** both shapes are judged in time linear in their size, with the same verdicts: the
+  joined terms are read once, and the functions under one name are kept by name rather than read
+  again at each call.
+- **Acceptance criteria:** both shapes pass `assertLinear` in the gates again, with the verdicts of
+  today; FIX-138's verdict comparison finds no verdict that moves.
+- **Tests to add:** both shapes under `assertLinear`, back in the gating test files.
+- **Known issue (the cut):** a script with thousands of joined terms, or one name with thousands of
+  functions, takes longer to judge. No workaround is needed: the verdict is the same, and the
+  cold-start budget covers ordinary scripts.
+
+### FIX-203 — A page shows an identifier-shaped value of at most 80 characters whole, and a longer one through `sanitize`
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 3 ·
+  **Depends on:** FIX-003 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-003's review, round 1, draft `flow-ident-length`: `ident()`
+  (`src/knowledge/pages/objects.ts`) shows any value of the form `[a-z0-9_]+` whole, so an
+  instance's trigger table name of any length lands on the flow page twice. Before FIX-003 such a
+  page exited 70; now it is served uncached at whatever size.
+- **Files:** `src/knowledge/pages/objects.ts`, `src/knowledge/pages/flow.ts`, the page tests.
+- **What to do:** an identifier-shaped value of at most 80 characters is shown whole; a longer one
+  goes through `sanitize` like any other text, with the same truncation mark.
+- **Acceptance criteria:** a flow whose trigger table name has 81 characters or more renders the
+  name through `sanitize` and keeps the page within the page cache's bounds; names of 80 characters
+  or fewer render as today.
+- **Tests to add:** the 80- and 81-character neighbours on the flow page.
+- **Known issue (the cut):** a flow page whose trigger table has a very long name is large and is not
+  cached. No workaround is needed: the page is still correct.
+
+### FIX-204 — The never-list row of a count through a name in doubt names its fixes, and SECURITY.md says such a name is no sure wrapper
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 3 ·
+  **Depends on:** FIX-142 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-142's Outcome, its draft `doubted-count-hint` (review round 4): the never-list
+  row that a count through a name FIX-140 doubts gets beside a write the analyzer cannot resolve
+  is lifted by no flag, as before, but its fix text names only the property (`gs.setProperty`, or a
+  `get` by a literal name).
+- **Files:** the never-list row's fix text, SECURITY.md's never-list row, its test.
+- **What to do:** the fix text also names declaring the alias before any code runs and naming the
+  write's table; SECURITY.md's row says that a name FIX-140 doubts is no sure wrapper either.
+- **Acceptance criteria:** the row's fix text names the three fixes, and the claims test finds the
+  sentence in SECURITY.md.
+- **Tests to add:** the fix text's case.
+- **Known issue (the cut):** the refusal's fix text names one fix of three. No workaround is needed:
+  the refusal fails safe.
+
+### FIX-205 — Past FIX-140's 64-table bound, the tables with a write-tier rule of their own stay with a handed record
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-159, FIX-142 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-142's Outcome, its draft `record-tables-bound` (review rounds 3 and 4): a record
+  of a role, code or schema table handed to a function of the script beside records on more than
+  64 literal tables in all (`MAX_RECORD_TABLES`, FIX-140) is not followed past the bound, and a
+  taken helper's role-table record handed in after 75 other taken tables loses its rule. FIX-159
+  refuses such a write whatever the allow, so in the cut it fails closed.
+- **Files:** `src/analyzer/rules/unresolved-table.ts` (`parameterTables`), `test/analyzer/bypass.test.js`.
+- **What to do:** past the bound the parameter stays open with the tables that carry a write-tier
+  rule of their own, those first, so such a write gets its table's rule and not FIX-159's refusal.
+- **Acceptance criteria:** BLOCKED rows on a role and a code table past the bound, under `--write`
+  and under the table's own `--allow`; the cost stays linear.
+- **Tests to add:** the rows above, and a timing case.
+- **Known issue (the cut):** such a write is refused whatever the allow (FIX-159). Workaround:
+  write the table in a function that does not take records of more than 64 other tables.
+
+### FIX-206 — The helper's value is followed to its call through ten more forms, so the record gets its PERF, KB and correctness rules beside the unknown value
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-141, FIX-142 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-142's Outcome, its draft `helper-unfollowed-forms`. Its "a part may fall to
+  FIX-141" was written before FIX-141's spec: FIX-141 changes trust, not following, so it closes none
+  of the forms. The `A4S` forms are doubt channels on main already (FIX-089's `findReplaced` counts
+  `A4S` leaving sight, even into the script's own code, and any read of `arguments`), and FIX-141
+  only widens that doubt. The helper's-function forms are channels in neither. Their writes already
+  fail closed (WRITE-UNRESOLVED-TABLE); their reads get no PERF, KB or correctness rule, so a full
+  scan of a huge table through them gets no PERF-HUGE-TABLE on a protected profile.
+- **Files:** `src/analyzer/helper-runs.ts`, `src/analyzer/values.ts`, the PERF, KB and correctness
+  rules, `test/analyzer/bypass.test.js`, `test/analyzer/kb.test.js`.
+- **What to do:** the analyzer follows the helper's value to the call in each form, and the record
+  it gives gets the PERF, KB and correctness rules beside the unknown value, vouching for nothing:
+  1. `A4S` through a parameter, a property, a list, a choice (`c ? A4S : other`), a variable also
+     written with another value, a function's result, or the top-level `arguments`;
+  2. the helper's function kept in an object or a list, handed to a function, or returned and then
+     called.
+- **Acceptance criteria:** for each of the ten forms, a full scan of a huge table on a confirmed
+  protected run is refused as in the direct form, and an unknown table or field gets its KB finding;
+  the developer negative corpus keeps 0 blocks; FIX-138's verdict comparison shows only these verdicts
+  move; the cost stays linear.
+- **Tests to add:** each form with its direct neighbour, and a timing case.
+
+### FIX-207 — A ternary in a secret's value is read for its branches also when its condition holds a `/`
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-145 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-145's review and its Outcome, draft `ternary-condition-with-slash`: masking's new
+  reading of a ternary in a secret's value does not read the branches when the condition holds a `/`
+  (a division or a regular expression), so a literal in such a branch shows in output and in the
+  journal, as in masking version 10.
+- **Files:** `src/mask/text.ts`, `src/mask/masking.json` (the version), `test/mask-compound.test.js`,
+  `test/support/mask-corpus.mjs`.
+- **What to do:** the reading tells a division and a regular expression in the condition from the
+  end of the condition, so the branches are read in either case. A condition it cannot read fails
+  closed: both branches are masked.
+- **Acceptance criteria:** a ternary with a division, a regular expression or both in its condition
+  masks a secret literal in either branch, in output, in the journal and in `history show`; a
+  ternary that names no secret is kept as written; the masking version rises by one.
+- **Tests to add:** each condition form, beside FIX-145's cases.
 
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·

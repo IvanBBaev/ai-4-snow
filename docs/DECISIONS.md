@@ -12,7 +12,7 @@ wins.
     ([00-SUMMARY §4](reviews/00-SUMMARY.md#4-contradictions-and-lead-resolutions)).
   - `D1`…`D6` — the original owner decisions of
     [ROADMAP Phase 0](ROADMAP.md#phase-0--owner-decisions-blocking-publish-not-development).
-  - `OD-01`…`OD-75` — owner decisions; they get an entry only when Ivan decides them (until
+  - `OD-01`…`OD-76` — owner decisions; they get an entry only when Ivan decides them (until
     then they are listed under [Open owner decisions](#open-owner-decisions)).
   - Decisions made by a backlog item use the item's ID (e.g. `B-105`, `B-112`, `B-221`).
   - Labels local to one review iteration are not IDs of this log; entries cite them with their
@@ -37,8 +37,9 @@ wins.
     decision epoch E8 (OD-68), `E9-Q1` that of decision epoch E9 (OD-69), `E10-Q1`…`E10-Q4`
     those of decision epoch E10 (OD-70), `E11-Q1` that of decision epoch E11 (OD-71),
     `E12-Q1`…`E12-Q3` those of decision epoch E12 (OD-72), `E13-Q1`…`E13-Q11` those of
-    decision epoch E13 (OD-73), `E14-Q1` and `E14-Q2` those of decision epoch E14 (OD-74), and
-    `E15-Q1`…`E15-Q14` those of decision epoch E15 (OD-75).
+    decision epoch E13 (OD-73), `E14-Q1` and `E14-Q2` those of decision epoch E14 (OD-74),
+    `E15-Q1`…`E15-Q14` those of decision epoch E15 (OD-75), and `E16-Q1` and `E16-Q2` those of
+    decision epoch E16 (OD-76).
 - **Status values:**
   - `accepted (lead)` — binding for the backlog; Ivan may overturn it.
   - `decided (owner)` — the owner's own decision. `decided (owner-delegated decision panel …)` —
@@ -3823,7 +3824,8 @@ or an earlier entry disagrees, the entry here wins.
 
 ### OD-47 — Writes outside a story and the analyzer residuals
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 3), 2026-12-13; amended
-  by OD-53 (I4-Q12, I4-Q13)
+  by OD-53 (I4-Q12, I4-Q13); amended by OD-76 (E16-Q1: a `javascript:` value whose text the
+  analyzer knows is a script, not a query built at run time)
 - **Decision:**
   - The write confirmation outside a story (Q4, B-411; option C as the target, A and B as the
     transition): the target is one write path, in which every write shows a card from the CLI,
@@ -3849,7 +3851,7 @@ or an earlier entry disagrees, the entry here wins.
     `A4S.assertQuery(table, q)` (`isValidEncodedQuery` plus `isValidField` for each term) before
     the first write, or the write is refused in a frame and X outside one; in reads they are
     info, with `answer: "unverified"` and a warning on protected and `confidential` profiles.
-    [amended by OD-53 (I4-Q13)] `A4S.assertQuery` is injected into the prelude only when used, since
+    [amended by OD-76 (E16-Q1)] [amended by OD-53 (I4-Q13)] `A4S.assertQuery` is injected into the prelude only when used, since
     every byte stays in execution history.
   - Common method names (Q5, B-264, SCR's rule): `values`, `keys`, `entries`, `at` and `fill`
     warn on unknown receivers and block only on typed ones (array and string literals, `split`,
@@ -6782,6 +6784,55 @@ or an earlier entry disagrees, the entry here wins.
 - **Source:** the owner's instruction in the chat of 2026-12-16; the register's questions Q-015,
   Q-018, Q-020, Q-021, Q-022 and Q-024, and the 37 `blocked-owner` items on `main` at 65357943;
   nightly run 49746130515.
+
+### OD-76 — Decision epoch E16: a `javascript:` value whose text the analyzer knows is a script, not OD-47's run-time read; an undeclared alias's accessor waits for the PDI
+- **Status:** decided (the lead on the owner's instruction of 2026-12-16, decision epoch E16:
+  E16-Q1 and E16-Q2, with no panel convened), 2026-12-16: binding, and the owner may overrule any
+  line
+- **Amends:** OD-47 (Q5: queries built at run time in reads).
+- **Decision:**
+  - A `javascript:` value in a query (E16-Q1; FIX-156): a `javascript:` value whose text the
+    analyzer knows, spelled in the script whole or built from its literals, is a script the
+    instance runs, not a query built at run time. FIX-156 refuses it on a protected profile and in
+    a frame, and makes it X elsewhere.
+    - OD-47's rule for reads built at run time stays for every part whose text the analyzer cannot
+      know: a value read from a record, a property, a script include or a helper's return. Such a
+      read is info. `main` had no such finding, so FIX-156 adds it, `QUERY-RUNTIME-PART`: it warns
+      on protected and `confidential` profiles, and its message names the risk that a part built at
+      run time may be a `javascript:` value, which the instance runs. `answer: "unverified"` comes
+      with B-280.
+    - Parts the analyzer knows hold no script (numbers, dates, a record's own `sys_id`, allow-listed
+      helpers, `--file` texts) are judged as today.
+    - The residual, a script that arrives through a part built at run time, is FIX-199
+      (0.9-preview). B-261's measurement decides whether such reads block on protected profiles
+      (OD-34 Q6).
+  - An undeclared alias's accessor (E16-Q2; FIX-140's draft `undeclared-alias-accessor`, FIX-200):
+    code outside the script, run before it, might make a script's undeclared name a getter, a
+    setter or a read-only member of the global object, so FIX-140's proof of an assignment that
+    comes first would not hold for that name.
+    - In the cut, FIX-200 counts, with `--raw`, a top-level declaration with a value between the
+      assignment and the read as a statement that may run code.
+    - The rest is a known issue of the cut until a PDI observation answers Q-025: whether the
+      platform's global object can hold such a member under a script's name, and whether code that
+      runs before the script can make one. If it can, a later item drops the proof for undeclared
+      names, measured against the developer negative corpus. If it cannot, the known issue closes.
+- **Reason:**
+  - The owner's instruction in the chat of 2026-12-16: decide what waits for him. FIX-156's review
+    (round 1, INFO 15) showed that the analyzer cannot tell a plain part built at run time from one
+    that carries a script.
+  - E16-Q1: refusing every read with a part built at run time on a protected profile would add a
+    block that no measurement supports, against OD-47's decision and OD-34 (Q6)'s bar. A
+    `javascript:` value the analyzer can read is not a query value but code, and code the analyzer
+    cannot read is X.
+  - E16-Q2: failing closed would put every undeclared alias in doubt, and with FIX-159 a write
+    through one would be refused whatever the allow. Writing through `gr = new GlideRecord(…)`
+    without `var` is common in background scripts. The member needs code outside the script to make
+    it, which no observation shows.
+- **Affects:** FIX-156 (step 1 reads as E16-Q1, and it adds `QUERY-RUNTIME-PART`), FIX-199 and
+  FIX-200 (filed), B-139 (Q-025 joins its batch), OPEN-QUESTIONS.md (Q-025), the ROADMAP's
+  work-item table.
+- **Source:** the owner's instruction in the chat of 2026-12-16; FIX-156's review, round 1;
+  FIX-140's Outcome and its drafts.
 
 ---
 

@@ -19,7 +19,7 @@ value means none.
 | `lane` | `PLAN`, `INFRA`, `CORE`, `DATA`, `KNOWLEDGE`, `ANALYZER`, `WRAPPER`, `AGENT`, `DOCS`, `PDI`, `STORY` (the story epic, OD-49); WIP limits in [lanes.json](lanes.json) |
 | `milestone` | in delivery order: `0.9-internal` (no input from the owner), `story-v1` (the first story: rung-0 offline, then rung-1 on the owner's PDI; OD-68), `0.9-preview` (the testers' preview), `1.0`, `1.1` (Gate B, company instances), `1.x` (OD-27, OD-39, OD-51, OD-59); merged items count as `0.9-internal` |
 | `priority` | `1` (first) to `3` |
-| `depends` | IDs that must be `done` (a decision: `decided`); `milestone:<m>` means every item of that milestone |
+| `depends` | IDs that must be `done` (a decision: `decided`); `milestone:<m>` means every other item of that milestone is done or parked (OD-75 E15-Q11) |
 | `protection` | the protective counterparts of an item that keeps, stores or shows more data, or grants more permission; they are in `depends` too, and the table says `waits for protection` until they are done |
 | `decisions` | the owner decisions the item implements |
 | `touches` | the files the item changes, for planning parallel work |

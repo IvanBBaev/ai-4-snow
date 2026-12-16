@@ -169,7 +169,7 @@ test("story-v1 comes between the two stages of 0.9, and 1.1 (Gate B) between 1.0
   );
 });
 
-test("ready honours dependencies, claims, WIP limits, the global rule and the order", () => {
+test("ready honours dependencies, claims, WIP limits, the global rule and the order; a parked item holds no milestone open", () => {
   const items = backlog(
     item("OD-01", { status: "decided 2026-12-12" }),
     item("B-001", { status: "done abc1234", milestone: "0.9-internal" }),
@@ -201,6 +201,11 @@ test("ready honours dependencies, claims, WIP limits, the global rule and the or
   assert.doesNotMatch(renderTable(items), /waits for protection/);
   for (const id of ["B-012", "B-013", "B-014", "B-017"]) items.set(id, { ...items.get(id), status: "done 1234567" });
   assert.ok(ids(readyItems(items)).includes("B-018"));
+  // A parked item of the milestone no longer holds it open; an open one, blocked-owner too, does (OD-75 E15-Q11).
+  items.set("B-012", { ...items.get("B-012"), status: "parked (merged into B-011)" });
+  assert.ok(ids(readyItems(items)).includes("B-018"));
+  items.set("B-013", { ...items.get("B-013"), status: "blocked-owner" });
+  assert.ok(!ids(readyItems(items)).includes("B-018"));
 });
 
 test("a claim counts only when the push created the branch: a second claim of the same commit loses", () => {
@@ -350,16 +355,17 @@ test("cut: every other item of the milestone is done and every line links a pres
     assert.deepEqual([passed.sha, passed.items, passed.lines], [main, 2, 4], "B-513 closes the milestone and runs the cut; B-100 is not of it");
   }
 
-  const problems = (files, { final = false, status = {} } = {}) => {
+  const outcome = (files, { final = false, status = {} } = {}) => {
     write(clone, files);
     for (const [id, value] of Object.entries(status)) setStatus(id, value);
     try {
-      return cut(clone, "0.9-internal", { repository, final }).problems;
+      return cut(clone, "0.9-internal", { repository, final });
     } finally {
       git(clone, "checkout", "--quiet", "--", ".");
       git(clone, "clean", "--quiet", "-fd");
     }
   };
+  const problems = (files, options) => outcome(files, options).problems;
   assert.deepEqual(problems({ [file]: checklist([...lines, "| Story verbs | every verb refuses | open |", "| Corpus | 0 blocks | — |"]) }), [
     'line "Story verbs": open, no artifact linked yet',
     'line "Corpus": no artifact',
@@ -379,6 +385,12 @@ test("cut: every other item of the milestone is done and every line links a pres
     `line "U1–U19": B-001: done ${marked} is not the item's work commit: "B-001: mark done"`,
   ]);
   assert.deepEqual(problems({}, { final: true, status: { "B-001": `done ${report}` } }), [], "another item's work commit that names the item counts");
+  // A parked item holds nothing open and is listed with its reason (OD-75 E15-Q11); one merged into another passes only once that one is done.
+  const merged = outcome({}, { final: true, status: { "B-002": "parked (merged into B-001)" } });
+  assert.deepEqual([merged.problems, merged.parked, merged.items], [[], [{ id: "B-002", reason: "merged into B-001" }], 1]);
+  assert.deepEqual(problems({}, { status: { "B-002": "parked (won't do: B-001 covers it)" } }), []);
+  assert.deepEqual(problems({}, { status: { "B-002": "parked (merged into B-100)" } }), ["B-002: parked (merged into B-100), and B-100 is not done: todo"]);
+  assert.deepEqual(problems({}, { status: { "B-002": "parked (merged into B-999)" } }), ["B-002: parked (merged into B-999), and B-999 is no such item"]);
   assert.deepEqual(
     problems({
       [file]: checklist(["| Missing | a test | [test](../../test/missing.test.js) |", "| Untracked | a file | [file](../../untracked.md) |"]),
@@ -413,12 +425,17 @@ test("cut: every other item of the milestone is done and every line links a pres
   git(clone, "remote", "set-url", "origin", `${repository}.git`);
   assert.deepEqual(await runScript(clone, ["cut", "0.9-internal", "--final"]), {
     code: 0,
-    output: `cut 0.9-internal --final: 2 items done, 4 lines linked; the cut SHA is ${main}\n`,
+    output: `cut 0.9-internal --final: 2 items done, 0 parked, 4 lines linked; the cut SHA is ${main}\n`,
   });
   setStatus("B-002", "blocked-owner");
   assert.deepEqual(await runScript(clone, ["cut", "0.9-internal"]), {
     code: 1,
     output: "B-002 is not done: blocked-owner\ncut 0.9-internal: 1 problem, no cut\n",
+  });
+  setStatus("B-002", "parked (merged into B-001)");
+  assert.deepEqual(await runScript(clone, ["cut", "0.9-internal"]), {
+    code: 0,
+    output: `parked B-002: merged into B-001\ncut 0.9-internal: 1 item done, 1 parked, 4 lines linked; the cut SHA is ${main}\n`,
   });
 
   // A shallow clone holds only part of the history, so it cannot tell what the cut SHA holds.

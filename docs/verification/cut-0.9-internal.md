@@ -10,8 +10,9 @@ files' markers and the owner's step after the cut (its steps 9 and 11).
 
 `node scripts/backlog.mjs cut 0.9-internal [--final]` checks the checklist (FIX-215):
 
-- Every item of the milestone is done. B-513 closes the milestone and runs the check, so it is the
-  one item left out.
+- Every item of the milestone is done or parked. It lists the parked items with their reasons, and a
+  parked item merged into others passes only once each of them is done (OD-75 E15-Q11). B-513
+  closes the milestone and runs the check, so it is the one item left out.
 - Every line links at least one artifact, and each is present: a file the repository tracks, the
   status file of a done item, a commit of the cut SHA's history, or a run of this repository's CI,
   which is checked by its address only. A results file under `eval/baselines/` must also have passed

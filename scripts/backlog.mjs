@@ -263,9 +263,10 @@ export const branchOf = (id) => `wp/${id.toLowerCase()}`;
 
 /**
  * The claimable items, in the order to take them: milestone, priority, stable before volatile,
- * then ID. An item is claimable when it is `todo`, every dependency is done or decided, nobody
- * holds its branch, its lane and the whole backlog are under their WIP limits, and no `global`
- * item is in flight (a `global` item itself waits until nothing is).
+ * then ID. An item is claimable when it is `todo`, every dependency is done or decided (a
+ * `milestone:<m>` once every other item of `<m>` is done or parked), nobody holds its branch, its
+ * lane and the whole backlog are under their WIP limits, and no `global` item is in flight (a
+ * `global` item itself waits until nothing is).
  */
 export function readyItems(items, { claims = new Set(), lanes, lane } = {}) {
   const limits = { default: 1, total: 6, milestones: {}, lanes: {}, ...lanes };
@@ -274,7 +275,8 @@ export function readyItems(items, { claims = new Set(), lanes, lane } = {}) {
     item.depends.every((dep) => {
       const milestone = /^milestone:(.+)$/.exec(dep);
       if (!milestone) return isClosed(items.get(dep));
-      return all.filter((other) => other !== item && other.milestone === milestone[1] && !other.id.startsWith("OD-")).every(isClosed);
+      // A parked item no longer holds its milestone open (OD-75 E15-Q11): only an open one does.
+      return all.filter((other) => other !== item && other.milestone === milestone[1] && !other.id.startsWith("OD-")).every((other) => !isOpen(other));
     });
   const inFlight = all.filter((item) => claims.has(item.id) && !isClosed(item));
   if (inFlight.some((item) => item.review === "global") || inFlight.length >= limits.total) return [];
@@ -419,8 +421,9 @@ const namesItem = (subject, id) => new RegExp(`(?:^|[^\\w-])${id}(?!\\d)`).test(
 
 /**
  * `cut <milestone> [--final]`, run by the item that closes the milestone, after its last rebase:
- * every other item of the milestone is done, and every line of the checklist links at least one
- * artifact, each present. With `final`, every done SHA must also be its item's work commit inside
+ * every other item of the milestone is done or parked, a parked one merged into other items only
+ * once each of them is done, and every line of the checklist links at least one artifact, each
+ * present. With `final`, every done SHA must also be its item's work commit inside
  * the cut SHA: a commit of the cut SHA's history whose subject names the item and is neither its
  * `mark done` nor its `review record`. A done SHA from before a later rebase names a commit that
  * never landed. The cut SHA is the commit of `main` that HEAD stands on. Returns the problems;
@@ -480,9 +483,25 @@ export function cut(root, milestone, { remote = "origin", final = false, reposit
     (item) => item.milestone === milestone && !item.id.startsWith("OD-") && !item.depends.includes(`milestone:${milestone}`),
   );
   const problems = [];
+  // A parked item no longer holds its milestone open (OD-75 E15-Q11), but one merged into other
+  // items passes only when each of them is done, so a merge cannot hide work that never landed.
+  const parked = [];
   for (const item of members) {
-    const problem = doneProblem(item);
-    if (problem) problems.push(problem);
+    const reason = /^parked \((.+)\)$/.exec(item.status)?.[1];
+    if (reason === undefined) {
+      const problem = doneProblem(item);
+      if (problem) problems.push(problem);
+      continue;
+    }
+    parked.push({ id: item.id, reason });
+    const merged = /^merged into\b(.*)$/.exec(reason);
+    if (!merged) continue;
+    const targets = merged[1].match(/\b(?:B|FIX|CHORE)-\d{2,3}\b/g) ?? [];
+    if (targets.length === 0) problems.push(`${item.id}: parked (${reason}) names no item it was merged into`);
+    for (const target of targets) {
+      const problem = items.has(target) ? doneProblem(items.get(target)) : `${target} is no such item`;
+      if (problem) problems.push(`${item.id}: parked (${reason}), and ${problem}`);
+    }
   }
 
   const tracked = new Set(git(root, ["ls-files", "-z"], large).split("\0"));
@@ -520,7 +539,7 @@ export function cut(root, milestone, { remote = "origin", final = false, reposit
       if (problem) problems.push(`line "${line.name}": ${problem}`);
     }
   }
-  return { sha, problems, items: members.length, lines: lines.length };
+  return { sha, problems, items: members.length - parked.length, parked, lines: lines.length };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -728,12 +747,15 @@ export function main(argv, { out = process.stdout } = {}) {
       if (!id) throw new BacklogError(usage);
       const result = cut(root, id, { remote: values.remote, final: values.final });
       const label = `cut ${id}${values.final ? " --final" : ""}`;
+      for (const { id: parkedId, reason } of result.parked) print(`parked ${parkedId}: ${reason}`);
       for (const problem of result.problems) print(problem);
       if (result.problems.length) {
         print(`${label}: ${result.problems.length} problem${result.problems.length === 1 ? "" : "s"}, no cut`);
         return 1;
       }
-      print(`${label}: ${result.items} items done, ${result.lines} lines linked; the cut SHA is ${result.sha}`);
+      print(
+        `${label}: ${result.items} item${result.items === 1 ? "" : "s"} done, ${result.parked.length} parked, ${result.lines} lines linked; the cut SHA is ${result.sha}`,
+      );
       return 0;
     }
     case "migrate": {

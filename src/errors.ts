@@ -437,5 +437,12 @@ export const OUTCOME_TABLE: readonly OutcomeRow[] = [
     writesMayHaveCommitted: "never",
     needsUserConfirmation: false,
   }),
-  reserved("B-230", { failure: "mandate", ran: "no", exit: EXIT.notSent, next: "the authorisation record is missing or expired" }),
+  built("B-230", "mandate-expired", {
+    failure: "mandate",
+    ran: "no",
+    exit: EXIT.notSent,
+    next: "the authorisation record is missing, does not count or expired: no flag unlocks it, a person writes it",
+    writesMayHaveCommitted: "never",
+    needsUserConfirmation: false,
+  }),
 ];

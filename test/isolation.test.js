@@ -20,7 +20,7 @@ function setup() {
   const env = testEnv();
   const builds = {};
   for (const { profile, host } of [DEV, PROD]) {
-    writeInstance(env, profile, { host });
+    writeInstance(env, profile, { host, dataClass: "none" });
     builds[profile] = writeKnowledge(profile, host, knowledgeFixture(profile), 1, dataDir(env)).buildId;
   }
   return { env, builds };

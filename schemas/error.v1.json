@@ -47,7 +47,7 @@
     },
     "needsUserConfirmation": {
       "type": "boolean",
-      "description": "true: the user must confirm in chat before anything is sent; never add flags because of this message. false (B-227): the protected instance is read-only and the command would write; no confirmation and no flag unlocks it (next says what to do)."
+      "description": "true: the user must confirm in chat before anything is sent; never add flags because of this message. false (B-227): the protected instance is read-only and the command would write; no confirmation and no flag unlocks it (next says what to do); the data class (class, B-271) or the profile's authorisation record (mandate, B-230) refuses the command: only a person changes either."
     },
     "ran": {
       "const": "no"

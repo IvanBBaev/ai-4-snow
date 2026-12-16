@@ -135,9 +135,10 @@ SN_PROTECTED=false
   the raise is reported as unfinished until you remove it. `kb`, `check` and `doctor` only warn. A
   file you wrote with `--out`, or a spill file in another working folder, is yours to delete.
 - What each class allows is decided in `src/policy.ts`. Today the class turns off scoped runs (not
-  built yet, B-220), `discover --all-domains` and domain names; a refusal has `failure: "class"`
-  (or `"protected"`), exit 3 and `needsUserConfirmation: false`: no flag unlocks it. That a
-  `confidential` profile needs an authorisation record to `discover` at all comes with B-230.
+  built yet, B-220) and domain names; a refusal has `failure: "class"` (or `"protected"`), exit 3
+  and `needsUserConfirmation: false`: no flag unlocks it. On a `confidential` profile, which one
+  without `SN_DATA_CLASS` is too, `discover` and its `--all-domains` need an
+  [authorisation record](#the-authorisation-record) (`failure: "mandate"`).
   The class and role in force show as `dataClass` and `role` in `instances`, `doctor`,
   `kb status`, every `target` and the journal's `started` lines, and as `class=` and `role=` in
   `kb`'s tag line.
@@ -227,6 +228,67 @@ SN_PROTECTED=false
 - Instance names are lower-cased by `add` and `use`, may not be Windows device names (`con`,
   `nul`, `com1`, …) and may not differ from an existing name only by case.
 - `AI4SNOW_INSTANCE` overrides the default instance.
+
+### The authorisation record
+
+Work on an instance with real data needs its owner's approval. On a `confidential` profile a person
+records it in the instance file, in their own editor, from this template:
+
+```ini
+SN_AUTH_OWNER=<who owns the instance>
+SN_AUTH_APPROVAL=<the approval's reference, which names who approved the AI processing>
+SN_AUTH_PURPOSE=<what the work is for>
+SN_AUTH_DATE=<YYYY-MM-DD, the day of the approval>
+SN_AUTH_EXPIRES=<YYYY-MM-DD, the last day it is valid, at most 12 months later>
+SN_AUTH_ALLOWS=<the lines below that were approved, separated by commas; empty: no opt-in>
+# a confidential profile with the role dev, test or clone also confirms the cleanup after the clone:
+SN_AUTH_CLEANUP=<email-off,integrations-redirected>
+SN_AUTH_CLEANUP_DATE=<YYYY-MM-DD, the day it was done>
+```
+
+| `SN_AUTH_ALLOWS` | What it allows |
+|---|---|
+| `runs:scoped` | scoped runs on `confidential` (they wait for 1.x: until then a scoped run there is refused as `class`) |
+| `code` | code bodies, masked (not built yet) |
+| `outline` | the outline of code: function names, parameters, line ranges; no body kept (not built yet, B-615) |
+| `edges` | the names that code uses: tables, fields, script includes, events, properties; no body kept (not built yet, B-615) |
+| `code-frame` | the code a story frame selects (not built yet) |
+| `values` | values in output (masked; never stored) |
+| `domains=<sys_id>\|<sys_id>` | `discover --all-domains`; the domains by their sys_id |
+| `story=<kind>+<kind>` | story frames of these kinds on an instance that is not `synthetic` (from 1.1) |
+| `provider=<harness>/<provider>/<plan>` | the AI provider such a frame may declare; repeat the token for each (from 1.1) |
+
+- **Nothing but a person writes it**: no command, `add` included, no flag and no environment variable
+  sets a field. `<config>/instances/` is a file any process running as you can edit, so the record is
+  an accident guard like the rest.
+- It is read fail closed. A field that is missing, unknown, defined twice or longer than its limit
+  (200 characters of text; 2,000 of `SN_AUTH_ALLOWS`), a day that is none, an expiry more than 12
+  months after the approval, a text that still holds a `<placeholder>`, and a token that is unknown, malformed or there twice are configuration
+  errors (exit 64) that name the file and the field, never the value, on every class. Days are UTC
+  days, and the day of expiry is the last valid one.
+- **On `confidential`**, without a valid record every `discover` (also `--resume`, `--incremental`
+  and `--all-domains`) exits 3 with `failure: "mandate"`, `needsUserConfirmation: false` and nothing
+  sent. `--all-domains` also needs `domains=`; which domains the instance then returns is not
+  compared with the named ones. `run` and `probe` work without one: a run warns, and the journal's
+  `started` line says `authId: null`, else the record's id, a hash of its fields. The id can confirm
+  a guess of a short owner, approval or purpose, so do not publish it. The `values` line changes nothing yet:
+  what a run returns is shown, its secrets masked, with or without it (B-231).
+- **An expired record** on `confidential` refuses `run` (a dry run too), `probe`, `discover` and
+  `doctor --online`: `mandate expired since <date>: ai-4-snow forget -i <name>`. Nothing is deleted
+  because of it, and `kb`, `check` and `history` keep working. `forget` is not available yet
+  (B-298): until then the files are yours to delete ([Where files live](#where-files-live)).
+- A record does not count while it starts on a later day, while a clone is suspected, while the
+  record of the confirmed class cannot be read, or without the cleanup that the role needs. A person
+  who confirms the class and role after a suspected clone (`class -i <name> --lower`) makes the same
+  record count again, its cleanup included, whose day is not compared with the clone's: check first
+  that the approval covers that instance and that the cleanup was done again after the clone.
+- The record and the mark of a suspected clone are local files. Without its lines a profile counts as
+  one that has no record, also where an expired one was: `run` and `probe` work again, `discover`
+  stays refused. A new data folder has no mark of a suspected clone, so a record that it voided
+  counts there.
+- `instances` and `doctor` show the record as `authorisation`: its state, id, expiry, allowances,
+  kinds, providers and cleanup, never the owner, the approval or the purpose. `synthetic` and
+  `internal` profiles need none and work as before.
 
 ### Where files live
 
@@ -539,7 +601,7 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 | 1 | the script ran and threw (`failure: "script"`, `ran: "yes"`), or the wrapper proved with the run's nonce that it did not compile (`error.kind: "compile"`) or names a table or field the instance lacks (`failure: "precondition"`, `precondition.kind: "schema"`), both `ran: "no"`: fix the script |
 | 1 | the same in write mode (`--write`, or a write or tier-X operation the analyzer found): `writesMayHaveCommitted: true`, `historyId`, `rollbackContext` when the run's history row has one, and a `next` that says not to re-run it, but to check the effects or have the user roll back, then run only on the remaining rows. A background script has no transaction, so its writes before the failure stay committed |
 | 2 | the script did not run, proven before execution (auth or instance with a `reason`, CSRF, network, timeout or interrupt before the POST; `failure: "io"` when the history line that had to go first could not be written: on a protected instance with `io: {code, path}`, and in write mode on every profile with `io: {code, path, retryable}`, `code: "EBUSY"` when the journal's lock was still held after 10 s); `failure: "busy"` with `kind: "inFlight"` and `inFlight: {runId, since, until}` when a run of the same script is in flight on the instance (never start it again: wait for that run's output; see [One run in flight](#one-run-in-flight)), and `failure: "io"` when the run's in-flight lock or a write's unresolved marker could not be used; `ran: "no"`. For `history purge`, `failure: "busy"`: another process holds the journal's lock, or the purge lost it, and no entry was removed |
-| 3 | not run: a precondition other than schema refused it (`failure: "precondition"`, `ran: "no"`, `needsUserConfirmation: false`, `stopRetrying: true`: do not retry it unchanged), a write outside a story waits for the user's approval of its `approveHash` (`precondition.kind: "approval"`, `needsUserConfirmation: true`; nothing was sent), the user must decide (`failure: "protected"`, `needsUserConfirmation: true`), a protected instance refuses a write (`failure: "protected"`, `needsUserConfirmation: false`: no flag unlocks it), the data class turns the function off (`failure: "class"`, `needsUserConfirmation: false`: only a person lowers the class), the script must change (`failure: "blocked"`, with `next` and `analysis`), or a write of the same script on the instance has an unknown outcome (`failure: "unresolved"`, `ran: "no"`: its transaction may still be running; never run it again, see [One run in flight](#one-run-in-flight)); a dry run exits 3 where the run would refuse its script for the verdict (`blocked`, or `protected` for a write the protected instance refuses), as a run document with that `failure` and `dryRun: true` |
+| 3 | not run: a precondition other than schema refused it (`failure: "precondition"`, `ran: "no"`, `needsUserConfirmation: false`, `stopRetrying: true`: do not retry it unchanged), a write outside a story waits for the user's approval of its `approveHash` (`precondition.kind: "approval"`, `needsUserConfirmation: true`; nothing was sent), the user must decide (`failure: "protected"`, `needsUserConfirmation: true`), a protected instance refuses a write (`failure: "protected"`, `needsUserConfirmation: false`: no flag unlocks it), the data class turns the function off (`failure: "class"`, `needsUserConfirmation: false`: only a person lowers the class), the authorisation record of a `confidential` profile is missing, does not count, does not allow it or expired (`failure: "mandate"`, `needsUserConfirmation: false`: only a person writes it), the script must change (`failure: "blocked"`, with `next` and `analysis`), or a write of the same script on the instance has an unknown outcome (`failure: "unresolved"`, `ran: "no"`: its transaction may still be running; never run it again, see [One run in flight](#one-run-in-flight)); a dry run exits 3 where the run would refuse its script for the verdict (`blocked`, or `protected` for a write the protected instance refuses), as a run document with that `failure` and `dryRun: true` |
 | 4 | outcome unknown: the POST was sent and no result came back (`failure: "unknown"`, or `"timeout"` / `"interrupted"` after the POST), or the page came back without any marker of the wrapper (`"unknown"`), or with a result, error or capped marker but without the closing marker after it (`"unknown"`, FIX-035: what it carried is a line of `logs`; in read mode `next` says the script may be run again), or the platform reported a compile error with no marker of the wrapper (`"unknown"`: nothing proves the script did not run); `ran: "unknown"`. Never re-run a write: in write mode `next` says not to re-run it but to check its effects with a read-only script, then run it only on the remaining rows, and names `history resolve <runId>` only as not available yet (B-921 builds it). Unless a page came back complete, `cancel` says whether the request to cancel the transaction reached the instance |
 | 64 | usage, configuration or input error (bad flag, `--no-history` or `--raw` in write mode, `--no-rollback` with `--write`, scoped run, missing, empty or non-UTF-8 script, a file the local-file guard refuses, unknown instance) |
 | 70 | internal error (a bug in ai-4-snow) |
@@ -1198,7 +1260,8 @@ unless a marker of its script refuses it first (exit 3 `unresolved`, which needs
 `next` names the path and the error to fix. Only where permissions or a read-only mount refuse
 the write does it also offer `AI4SNOW_DATA` set to a writable folder outside the project, and then
 only once each unresolved-write marker of the old folder is settled: a new data folder starts
-without the old one's markers, history and knowledge.
+without the old one's markers, history and knowledge, and without the confirmed classes and the
+marks of a suspected clone.
 
 The run's `started` history line goes once its lock is held and a write's marker is on disk,
 before the sign-in (B-024), so a write-mode run sends nothing unless its marker and its `started`
@@ -1344,7 +1407,7 @@ line holds the result's shape, its size, `hmac` and `maskVersion`. The shape giv
 its length and its first item's type (`"array(500) of object"`). Any key can be picked by the
 data (a count per user name, the candidates a script found to be admins), and the keys a script
 writes itself are in the script the `started` line keeps. The journal keeps no plain hash
-(lines are `v: 3`, B-239): `hmac` is `<keyId>:<hex>`, an HMAC-SHA256 of the result as masked for
+but `authId` (lines are `v: 3`, B-239): `hmac` is `<keyId>:<hex>`, an HMAC-SHA256 of the result as masked for
 every output, as JSON with its keys sorted, `maskVersion` naming that masking (beside a `started` line's script, the one that masked it); a `started` line's
 `scriptHmac` is one of the script as sent, its `inputHmac` one of the run's input (the text whose
 SHA-256 is the dry run's `inputHash`), and each `--file` in its `flags.files` keeps its name, its
@@ -1570,7 +1633,7 @@ reason, and the tag shows `stale=<reason>` plus a second line saying what to do:
 
 | Reason | When | Effect |
 |---|---|---|
-| `identity` | `instance_name` or `instance_id` changed (clone, zBoot, reset) | a run warns to re-check the profile's credentials and data class, and the class is `confidential` until a person confirms it (`class --lower`); `kb` reads and `run --kb` exit 64 until `discover` |
+| `identity` | `instance_name` or `instance_id` changed (clone, zBoot, reset) | a run warns to re-check the profile's credentials and data class, and the class is `confidential` until a person confirms it (`class --lower`); `kb` reads and `run --kb` exit 64 until `discover`, which waits for that confirmation |
 | `build` | `glide.buildtag` changed (upgrade, patch) | `kb` works; verify critical fields live |
 | `schema` | reserved: the dictionary fingerprint is read once per `discover`, never per run | — |
 
@@ -1829,9 +1892,9 @@ below it; `domains.tsv` lists only the domains the session sees. `discover --all
 reads every domain (`queryNoDomain()`); the opt-in is recorded in the build's `meta.json`
 (`domainScope: "all"` and the reason), in the journal's started line (`allDomains: true`) and in
 the trailer of every script the discover posts (`domains=all`). It is refused, with exit 3 and
-nothing sent, on a protected profile (no flag unlocks it) and on a `confidential` one (until an
-authorisation record can name the domains, B-230, every `confidential` profile, including a
-profile without `SN_DATA_CLASS`). `discover` and `kb status` report `domainScope` (`session` or
+nothing sent, on a protected profile (no flag unlocks it) and on a `confidential` one, including a
+profile without `SN_DATA_CLASS`, unless its [authorisation record](#the-authorisation-record) has
+`domains=`. `discover` and `kb status` report `domainScope` (`session` or
 `all`), and every `kb` Markdown output's tag line carries `domains=session` or `domains=all`;
 the scope is part of each domain dataset's spec, so switching it re-reads those datasets in full,
 also with `--incremental`. UI policies, data policies and ACLs are stored without domain columns,

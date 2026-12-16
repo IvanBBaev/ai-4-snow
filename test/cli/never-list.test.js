@@ -7,7 +7,7 @@
 // run show the list's version; reads of the same tables, `gs.info` and `gs.log` are sent.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { RULE_CATALOG, judgeScript } from "../../build/analyzer/verdict.js";
 import { approveBinding, approveHash } from "../../build/approve-hash.js";
@@ -28,7 +28,7 @@ const SCRIPTS = {
   "WRITE-UPDATESET-LIFECYCLE": "var s = new GlideRecord('SYS_UPDATE_' + 'SET');\ns.get('abc');\ns.state = 'complete';\ns.update();\nreturn 1;",
 };
 
-/** The profiles: SN_DATA_CLASS names the class; a profile without one counts as confidential. */
+/** The profiles, by protection and class. */
 const PROFILES = {
   unprotected: { protected: false, dataClass: "synthetic" },
   protected: { protected: true, dataClass: "internal" },
@@ -39,8 +39,7 @@ const TICKET = ["--allow-protected", "--reason", "the user confirmed", "--ticket
 
 function setup(script, profile) {
   const env = testEnv();
-  const file = writeInstance(env, "inst", { protected: profile.protected });
-  appendFileSync(file, `SN_DATA_CLASS=${profile.dataClass}\n`);
+  writeInstance(env, "inst", { protected: profile.protected, dataClass: profile.dataClass });
   const scriptFile = path.join(tempDir("ai4snow-never-"), "q.js");
   writeFileSync(scriptFile, script);
   return { env, scriptFile };

@@ -6,7 +6,7 @@
 // Apart from test/cli/never-list.test.js so that each file stays well under the per-file timeout.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { RULE_CATALOG } from "../../build/analyzer/verdict.js";
 import { recordCapabilities } from "../../build/knowledge/capabilities.js";
@@ -15,7 +15,7 @@ import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/c
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
-/** The profiles: SN_DATA_CLASS names the class. */
+/** The profiles, by protection and class. */
 const PROFILES = {
   unprotected: { protected: false, dataClass: "synthetic" },
   protected: { protected: true, dataClass: "internal" },
@@ -58,7 +58,7 @@ function dropHome({ es2021 = false } = {}) {
     ["inst", PROFILES.unprotected],
     ["prod", PROFILES.protected],
   ]) {
-    appendFileSync(writeInstance(env, name, { protected: profile.protected }), `SN_DATA_CLASS=${profile.dataClass}\n`);
+    writeInstance(env, name, { protected: profile.protected, dataClass: profile.dataClass });
     if (es2021) {
       const at = new Date(FIXED_NOW - 60_000).toISOString();
       recordCapabilities(knowledgeDir(name, dataDir(env)), {

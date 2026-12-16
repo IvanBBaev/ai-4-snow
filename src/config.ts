@@ -8,6 +8,8 @@
 // parsed fail-closed, `confidential` with a warning when missing.
 // SN_ENVIRONMENT=dev|test|uat|staging|clone is the environment's role (OD-31 C13, B-271), and
 // SN_WRITES=story-only keeps `run --write` off a profile (OD-53, B-948); `add` writes both.
+// SN_AUTH_* is the authorisation record (B-230; src/mandate.ts): only a person writes it into the
+// file, as the waiver; a record that is not complete and well formed is a ConfigError everywhere.
 // The default instance name lives in ~/.config/ai-4-snow/default (one line),
 // or comes from AI4SNOW_INSTANCE. AI4SNOW_HOME relocates the whole folder.
 
@@ -18,6 +20,7 @@ import { grantsBroadAccess, systemAclReader, type AclReader } from "./acl.js";
 import { ConfigError } from "./errors.js";
 import { writeFileAtomic } from "./fs/atomic.js";
 import { isDeviceName } from "./knowledge/paths.js";
+import { parseAuthRecord, type AuthorisationView, type AuthRecord } from "./mandate.js";
 import { resolvePaths, type Paths } from "./paths.js";
 import { sanitiseReason } from "./protocol.js";
 import { ENVIRONMENT_ROLES, isDataClass, type DataClass, type EnvironmentRole } from "./policy.js";
@@ -59,6 +62,8 @@ export interface InstanceSummary {
   default: boolean;
   /** SN_TICKET_WAIVER, one line: who waived the ticket a protected instance needs, and why. */
   ticketWaiver?: string;
+  /** The state of the profile's authorisation record and what it allows, which the CLI adds (B-230). */
+  authorisation?: AuthorisationView;
   /** Why the file cannot be used (it then counts as protected and not ready). */
   problem?: string;
 }
@@ -289,6 +294,7 @@ export function loadInstance(name: string, env: Env = process.env): InstanceProf
   const values = readInstanceFile(file);
   const isProtected = parseProtected(values.SN_PROTECTED, file);
   const { dataClass, warning } = parseDataClass(values.SN_DATA_CLASS, file);
+  parseAuthRecord(values, file); // a bad record is refused before anything else is; its readers take it from loadProfileFlags
   const missing = ["SN_INSTANCE", "SN_USER", "SN_PASSWORD"].filter((key) => !values[key]);
   if (missing.length) throw new ConfigError(`${file} is missing ${missing.join(", ")}`);
   const ticketWaiver = ticketWaiverOf(values);
@@ -318,6 +324,7 @@ export function describeInstances(env: Env = process.env): InstanceSummary[] {
     let problem: string | undefined;
     try {
       values = readInstanceFile(file);
+      parseAuthRecord(values, file); // first: a profile with a bad record counts as protected and confidential
       isProtected = parseProtected(values.SN_PROTECTED, file);
       dataClass = parseDataClass(values.SN_DATA_CLASS, file).dataClass;
       role = parseRole(values.SN_ENVIRONMENT, file);
@@ -460,11 +467,11 @@ export function profileHost(name: string, env: Env = process.env): string {
   return new URL(normalizeBaseUrl(values.SN_INSTANCE ?? "", { customDomain: customDomainFlag(values) })).host;
 }
 
-/** The protection, the ticket waiver and the data class of a profile, read without needing its password (for `check`). */
+/** The protection, the ticket waiver, the data class and the authorisation record of a profile, read without needing its password (for `check`). */
 export function loadProfileFlags(
   name: string,
   env: Env = process.env,
-): { protected: boolean; ticketWaiver?: string; dataClass: DataClass; dataClassWarning?: string; role: EnvironmentRole } {
+): { protected: boolean; ticketWaiver?: string; dataClass: DataClass; dataClassWarning?: string; role: EnvironmentRole; authorisation?: AuthRecord } {
   assertName(name);
   const file = path.join(instancesDir(env), `${name}.env`);
   if (!existsSync(file)) {
@@ -475,12 +482,14 @@ export function loadProfileFlags(
   const isProtected = parseProtected(values.SN_PROTECTED, file);
   const ticketWaiver = isProtected ? ticketWaiverOf(values) : undefined;
   const declared = parseDataClass(values.SN_DATA_CLASS, file);
+  const authorisation = parseAuthRecord(values, file);
   return {
     protected: isProtected,
     ...(ticketWaiver ? { ticketWaiver } : {}),
     dataClass: declared.dataClass,
     ...(declared.warning ? { dataClassWarning: declared.warning } : {}),
     role: parseRole(values.SN_ENVIRONMENT, file),
+    ...(authorisation ? { authorisation } : {}),
   };
 }
 

@@ -28,6 +28,7 @@ import { mkdirPrivate } from "./fs/dirs.js";
 import { NOFOLLOW } from "./fs/ops.js";
 import { acquireLock, type Lock, type LockOptions } from "./lock.js";
 import { STATE_DIR } from "./keys.js";
+import { recordOn, type AuthRecord } from "./mandate.js";
 import {
   cloneDecision,
   DATA_CLASSES,
@@ -252,6 +253,8 @@ export interface DeclaredClass {
   dataClass: DataClass;
   role: EnvironmentRole;
   protected: boolean;
+  /** The authorisation record in the profile (B-230). */
+  authorisation?: AuthRecord;
 }
 
 export interface ClassState {
@@ -272,8 +275,8 @@ export interface ClassState {
   raisedByHand: boolean;
 }
 
-/** The class, role and policy in force for a profile, from its file and its record. Reads only. */
-export function classState(declared: DeclaredClass, dataDir: string): ClassState {
+/** The class, role and policy in force for a profile at `now`, from its file and its record. Reads only. */
+export function classState(declared: DeclaredClass, dataDir: string, now: () => number = Date.now): ClassState {
   const read = readClassRecord(dataDir, declared.name);
   const record = read.state === "ok" ? read.record : undefined;
   const { name } = declared;
@@ -293,12 +296,16 @@ export function classState(declared: DeclaredClass, dataDir: string): ClassState
       `${name}: the record of its confirmed class is not usable (${read.why}), so the class is confidential, and what is stored was kept under a class nobody knows: a person confirms the class again with ${confirm}, and the next run, probe or discover then removes what is stored, unless the class is synthetic`,
     );
   }
+  const authorised = recordOn(declared.authorisation, now);
+  // Whether a clone was suspected is in that record: without it the authorisation does not count either.
+  if (read.state === "bad" && authorised.record === "valid")
+    Object.assign(authorised, { record: "invalid", recordWhy: "the record of the confirmed class cannot be read" });
   const policy = dataPolicy({
     profile: name,
     dataClass: read.state === "bad" ? "confidential" : confirmed,
     protected: declared.protected,
     role,
-    record: "missing",
+    ...authorised,
     signals: { clone: record?.clone !== undefined, production: (record?.production !== undefined) as Signal },
   });
   warnings.push(...policy.warnings.filter((warning) => policy.raisedBy.length > 0 && !/authorisation record/.test(warning)));

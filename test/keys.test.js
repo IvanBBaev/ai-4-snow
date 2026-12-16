@@ -418,11 +418,11 @@ function pagingInstance(instanceId) {
   );
 }
 
-function cliSetup() {
+function cliSetup(profile = {}) {
   const env = testEnv();
-  writeInstance(env, "a");
-  writeInstance(env, "b", { host: "a1.service-now.com" });
-  writeInstance(env, "c", { host: "b1.service-now.com" });
+  writeInstance(env, "a", profile);
+  writeInstance(env, "b", { ...profile, host: "a1.service-now.com" });
+  writeInstance(env, "c", { ...profile, host: "b1.service-now.com" });
   const script = path.join(tempDir("ai4snow-keys-cli-"), "q.js");
   writeFileSync(script, "return 1;");
   return { env, script };
@@ -451,7 +451,8 @@ test("two profiles on one host share one key and one salt, two hosts have two; a
 });
 
 test("a run reporting another instance_id for the key warns stale=identity and keeps the binding (AC 1)", async () => {
-  const { env, script } = cliSetup();
+  // Confidential with its record (B-230): a suspected clone raises no class here, so no run says that one went up.
+  const { env, script } = cliSetup({ dataClass: "none", auth: {} });
   const first = await runCli(["run", script, "-i", "a"], { env, fetchImpl: instance(1, { instanceId: "id-1" }).fetchImpl });
   assert.equal(first.json.warnings, undefined);
   const alias = await runCli(["run", script, "-i", "b"], { env, fetchImpl: instance(1, { instanceId: "id-1" }).fetchImpl });
@@ -476,6 +477,11 @@ test("while the key is stale a run's result gets no fingerprint; a full discover
   const clone = await run("id-2");
   assert.ok(clone.json.warnings.some((w) => w.startsWith("stale=identity: ")));
   assert.equal(lastHmac(env, "a"), undefined, "no fingerprint under the other instance's key");
+  // The suspected clone raised the class to confidential, where discover needs an authorisation record (B-230): a person confirms it first.
+  const refused = await runCli(["discover", "-i", "a"], { env });
+  assert.deepEqual([refused.exit, refused.json.failure], [3, "mandate"]);
+  const confirmed = await runCli(["class", "-i", "a", "--lower", "--data-class", "synthetic"], { env, stdinIsTTY: true, stdin: "a\n" });
+  assert.equal(confirmed.exit, 0, confirmed.stdout);
   const discover = (flags = []) => runCli(["discover", "-i", "a", ...flags], { env, fetchImpl: pagingInstance("id-2").fetchImpl });
   const full = await discover();
   assert.equal(full.exit, 0, full.stdout);

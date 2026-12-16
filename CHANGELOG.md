@@ -12,6 +12,15 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Changed
 
+- **On a `confidential` profile, which one without `SN_DATA_CLASS` is too, `discover` now needs an
+  authorisation record** (B-230): the `SN_AUTH_*` lines a person writes into the instance file from
+  README's template, with the owner, the approval, the purpose, an expiry at most 12 months after the
+  approval and what it allows. Without a valid one every `discover` exits 3 `mandate` with nothing
+  sent, and a run warns. An expired one refuses `run`, `probe`, `discover` and `doctor --online`
+  and deletes nothing. `discover --all-domains` works there once the record has `domains=`.
+  `instances` and `doctor` show the record as `authorisation`, and on `confidential` the journal's
+  `started` line has `authId`. A malformed record is a configuration error on every class.
+  `synthetic` and `internal` profiles need none.
 - A system property write whose script does not show that its property is none of the never list is
   refused whatever the flags (exit 3, nothing sent), as `WRITE-POLICY-PROPERTY`, or as the row a
   known start of the name belongs to; before, `--allow WRITE-PROPERTY` sent it. Refused now:
@@ -148,7 +157,8 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   lists only those domains. An account in a parent or top domain (or in global) still sees the
   tenants below it. `discover --all-domains --reason "<why>"` reads every domain
   (`queryNoDomain()`), recorded in `meta.json`, the journal and every posted trailer
-  (`domains=all`), and is refused (exit 3, nothing sent) on protected and `confidential` profiles.
+  (`domains=all`), and is refused (exit 3, nothing sent) on protected profiles, and on `confidential`
+  ones unless their authorisation record has `domains=`.
   `discover` and `kb status` report `domainScope`, `kb`'s tag line ends with `domains=`, a scope
   switch re-reads the domain datasets, and domain names are kept only on `synthetic` and
   `internal` profiles (B-340, OD-31 Q4).

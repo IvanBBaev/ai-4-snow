@@ -42,11 +42,40 @@ export function dataDir(env) {
   return dataHome(env);
 }
 
-/** Writes a complete instance file into env.AI4SNOW_HOME. */
+/** A complete authorisation record (B-230), valid on FIXED_NOW; `fields` replace its values, undefined drops one. */
+export const AUTH = Object.freeze({
+  SN_AUTH_OWNER: "Example Owner",
+  SN_AUTH_APPROVAL: "approval 17 of the data office",
+  SN_AUTH_PURPOSE: "maintain the incident rules",
+  SN_AUTH_DATE: "2025-06-01",
+  SN_AUTH_EXPIRES: "2026-06-01",
+  SN_AUTH_ALLOWS: "",
+  SN_AUTH_CLEANUP: "email-off,integrations-redirected",
+  SN_AUTH_CLEANUP_DATE: "2025-06-02",
+});
+export const authLines = (fields = {}) =>
+  Object.entries({ ...AUTH, ...fields })
+    .filter(([, value]) => value !== undefined)
+    .map(([key, value]) => `${key}=${value}\n`)
+    .join("");
+
+/**
+ * Writes a complete instance file into env.AI4SNOW_HOME: `synthetic`, where no command needs an authorisation record,
+ * unless `dataClass` says otherwise (`none`: no SN_DATA_CLASS, so confidential). `auth` adds a record (authLines' fields).
+ */
 export function writeInstance(
   env,
   name,
-  { host = `${name}1.service-now.com`, user = "admin", password = "pw", protected: isProtected = false, customDomain = false, dataClass } = {},
+  {
+    host = `${name}1.service-now.com`,
+    user = "admin",
+    password = "pw",
+    protected: isProtected = false,
+    customDomain = false,
+    dataClass = "synthetic",
+    role,
+    auth,
+  } = {},
 ) {
   const dir = path.join(env.AI4SNOW_HOME, "instances");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -54,7 +83,7 @@ export function writeInstance(
   const file = path.join(dir, `${name}.env`);
   writeFileSync(
     file,
-    `SN_INSTANCE=${host}\nSN_USER=${user}\nSN_PASSWORD=${password}\nSN_PROTECTED=${isProtected}\n${customDomain ? "SN_CUSTOM_DOMAIN=true\n" : ""}${dataClass ? `SN_DATA_CLASS=${dataClass}\n` : ""}`,
+    `SN_INSTANCE=${host}\nSN_USER=${user}\nSN_PASSWORD=${password}\nSN_PROTECTED=${isProtected}\n${customDomain ? "SN_CUSTOM_DOMAIN=true\n" : ""}${dataClass !== "none" ? `SN_DATA_CLASS=${dataClass}\n` : ""}${role ? `SN_ENVIRONMENT=${role}\n` : ""}${auth ? authLines(auth) : ""}`,
   );
   chmodSync(file, 0o600);
   return file;

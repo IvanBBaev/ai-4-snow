@@ -89,7 +89,7 @@ test("Markdown views: banner, fence, no raw bidi or control characters", async (
   assert.equal(visibleText("a\u202Eb\tc\n"), "a\\u202eb\tc\n");
 
   const env = testEnv();
-  writeInstance(env, "dev");
+  writeInstance(env, "dev", { dataClass: "none" });
   const KNOWLEDGE = plausible({
     info: { instanceName: "dev1", build: "glide-test", war: "", timeZone: "UTC", dateFormat: "", timeFormat: "", discoveredBy: "admin" },
     warnings: [],
@@ -297,7 +297,7 @@ test("run lists build, live, capture and excerpt as untrusted, in its document a
 test("knowledge that no longer fits the instance: kb is listed and scanned, and the warnings quote nothing of the instance (FIX-098)", async () => {
   const now = () => TAKEN + DAY;
   const env = testEnv();
-  writeInstance(env, "dev");
+  writeInstance(env, "dev", { dataClass: "none" });
   const taken = MINI.info.build;
   const run = async (fields, extra = []) =>
     (await runCli(["run", "-", "-i", "dev", "--no-history", ...extra], { env, stdin: "return 1;", fetchImpl: fakeFetch(meta(fields)).fetchImpl, now })).json;

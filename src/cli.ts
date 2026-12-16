@@ -39,6 +39,8 @@ import {
   type ClassSteps,
 } from "./flags/add.js";
 import { domainChoice, profileNamesDomains, type DomainChoice } from "./flags/all-domains.js";
+import { mandateRefusal, recordWarnings } from "./flags/mandate.js";
+import { authIdField, authorisationView } from "./mandate.js";
 import {
   APPROVE_HELP,
   approveFields,
@@ -358,7 +360,7 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   incremental: ["--incremental", "Read only the rows changed since the current build (a full discover when that is not safe)"],
   "all-domains": [
     "--all-domains",
-    'Read every domain of a domain-separated instance (needs --reason "<why>"; recorded; refused on protected and confidential profiles)',
+    'Read every domain of a domain-separated instance (needs --reason "<why>"; recorded; refused on protected profiles, and on confidential ones without domains= in the authorisation record)',
   ],
   kb: ["--kb <build_id>", "The knowledge build the script was written from; checked first"],
   kind: ["--kind <table|field|any>", "kb find: what to look for (default any)"],
@@ -891,6 +893,17 @@ function discoverDomains(ctx: Context, profile: InstanceProfile): DomainChoice {
   }
 }
 
+/**
+ * B-230: every command that reaches the instance calls it before its first request and its `started` line. An expired
+ * authorisation record refuses each, and `discover` needs a valid one on `confidential` (exit 3, journaled as `blocked`).
+ */
+function refuseMandate(ctx: Context, profile: InstanceProfile, command: HistoryCommand): void {
+  const error = mandateRefusal(classStateOf(ctx, profile).policy, profile.name, command);
+  if (!error) return;
+  if (!ctx.values["no-history"] && !ctx.values["dry-run"]) journalPolicyRefusal(ctx, profile, command, error, {});
+  throw error;
+}
+
 /** The `blocked` line of a command the data policy refused, as a protected refusal has one. */
 function journalPolicyRefusal(ctx: Context, profile: InstanceProfile, command: HistoryCommand, error: CliError, flags: Record<string, unknown>): void {
   historyWrite(ctx, profile, () => ({
@@ -941,7 +954,7 @@ function kbClass(ctx: Context, name: string): { dataClass: DataClass; role: Envi
 function domainNamesOf(ctx: Context, name: string, build: Snapshot | undefined): Map<string, string> {
   return domainNames(
     build ? readTsv(name, "domains", ctx.home, build) : [],
-    domainNamesKept(name, ctx.home, build) && profileNamesDomains(name, ctx.deps.env, ctx.home),
+    domainNamesKept(name, ctx.home, build) && profileNamesDomains(name, ctx.deps.env, ctx.home, ctx.deps.now),
   );
 }
 
@@ -1619,7 +1632,7 @@ function waivedTarget(ctx: Context, profile: InstanceProfile, waiver: string | u
 
 /** B-271: the class, role and policy in force for the profile (src/flags/add.ts). */
 function classStateOf(ctx: Context, profile: Pick<InstanceProfile, "name">): ReturnType<typeof classOf> {
-  return classOf(profile.name, ctx.deps.env, ctx.home);
+  return classOf(profile.name, ctx.deps.env, ctx.home, ctx.deps.now);
 }
 
 /** What bringing the data classes up to date removed, in the output too: stderr alone is easily missed. */
@@ -1711,6 +1724,7 @@ function startedLine(
 ): Parameters<typeof appendHistory>[1] {
   const { ticket, waiver } = ticketOf(ctx, profile);
   const key = sent ? journalKeyOf(ctx, profile, warnings) : undefined;
+  const inForce = classStateOf(ctx, profile);
   return {
     v: HISTORY_VERSION,
     kind: "started",
@@ -1721,7 +1735,8 @@ function startedLine(
     host: new URL(profile.baseUrl).host,
     user: profile.user,
     cliVersion: packageVersion(),
-    ...classFields(classStateOf(ctx, profile)),
+    ...classFields(inForce),
+    ...authIdField(inForce.policy),
     flags: journalFlags(flags, key, sent?.contents),
     reason: ctx.values.reason === undefined ? null : sanitiseReason(ctx.values.reason) || null,
     ticket: ticket ?? null,
@@ -2498,6 +2513,7 @@ const COMMANDS: readonly Command[] = [
       // OD-30: like probe, a sign-in to a protected instance needs a ticket and its history line first.
       const target = online ? onlineProfile(ctx) : undefined;
       if (target) {
+        refuseMandate(ctx, target, "doctor");
         refuseInsecureTransport(ctx, target);
         requireTicket(ctx, target);
       }
@@ -2558,9 +2574,10 @@ const COMMANDS: readonly Command[] = [
       const classWarnings: string[] = [];
       const instances = describeInstances(ctx.deps.env).map((instance) => {
         if (instance.problem) return instance; // counts as confidential, as it counts as protected
-        const state = classOf(instance.name, ctx.deps.env, ctx.home);
+        const state = classStateOf(ctx, instance);
         classWarnings.push(...state.warnings);
-        return { ...instance, ...classFields(state) };
+        const authorisation = authorisationView(state.policy);
+        return { ...instance, ...classFields(state), ...(authorisation ? { authorisation } : {}) };
       });
       const warnings = [
         ...permissionWarnings(
@@ -2689,6 +2706,7 @@ const COMMANDS: readonly Command[] = [
       warnNoDiscover(ctx);
       requireReason(ctx);
       const profile = selectInstance(ctx);
+      refuseMandate(ctx, profile, "probe");
       refuseOnProtected(ctx, profile.protected);
       refuseInsecureTransport(ctx, profile);
       requireTicket(ctx, profile);
@@ -2748,6 +2766,7 @@ const COMMANDS: readonly Command[] = [
       const profile = selectInstance(ctx);
       // B-340: the domain scope and its refusals come before every other gate; no flag unlocks them.
       const domains = discoverDomains(ctx, profile);
+      refuseMandate(ctx, profile, "discover");
       refuseInsecureTransport(ctx, profile);
       requireTicket(ctx, profile);
       const flags = { allowProtected: Boolean(ctx.values["allow-protected"]), ...(domains.reading.scope === "all" ? { allDomains: true } : {}) };
@@ -3141,6 +3160,7 @@ const COMMANDS: readonly Command[] = [
       const { values } = ctx;
       requireReason(ctx);
       const profile = selectInstance(ctx);
+      refuseMandate(ctx, profile, "run");
       if (values.scope && values.scope !== "global") refuseScoped(ctx, profile);
       ctx.frame = await runFrame(ctx);
       refuseOnProtected(ctx, profile.protected);
@@ -3461,7 +3481,8 @@ const COMMANDS: readonly Command[] = [
         ];
       }
       addClassWarnings(ctx, output);
-      const fromClass = classStateOf(ctx, profile).warnings;
+      const inForce = classStateOf(ctx, profile);
+      const fromClass = [...inForce.warnings, ...recordWarnings(inForce.policy)];
       if (fromClass.length) output.warnings = [...(output.warnings ?? []), ...fromClass];
       const fromKnowledge = knowledgeWarnings(profile, kb, known?.meta, result);
       if (fromKnowledge.length) output.warnings = [...(output.warnings ?? []), ...fromKnowledge];

@@ -390,9 +390,9 @@ export function syncClasses(env: Env, steps: ClassSteps): string[] {
       continue; // a profile that does not parse is the command's to refuse
     }
     try {
-      const { due, raisedByHand } = classState(declared, steps.dataDir);
+      const { due, raisedByHand } = classState(declared, steps.dataDir, steps.now);
       if (!due && !raisedByHand) continue;
-      const done = locked(name, steps, (renew) => raise(name, classState(declared, steps.dataDir), steps, renew));
+      const done = locked(name, steps, (renew) => raise(name, classState(declared, steps.dataDir, steps.now), steps, renew));
       if (!done) continue;
       const { receipt } = done;
       const files = receipt.stores.reduce((sum, store) => sum + store.files, 0);
@@ -429,23 +429,24 @@ export function confirmDeclared(name: string, env: Env, steps: Pick<ClassSteps, 
  * warnings of a class that went up by them, which the next asking command applies to the local stores.
  */
 export function observeRun(name: string, host: string, live: Observed, env: Env, steps: Pick<ClassSteps, "dataDir" | "now">): string[] {
-  const before = classState(declaredClass(name, env), steps.dataDir);
+  const before = classState(declaredClass(name, env), steps.dataDir, steps.now);
   const next = observeInstance(steps.dataDir, name, host, live, steps.now(), true);
   if (!next) return [];
   withClassLock(steps.dataDir, name, () => observeInstance(steps.dataDir, name, host, live, steps.now()));
-  const after = classState(declaredClass(name, env), steps.dataDir);
+  const after = classState(declaredClass(name, env), steps.dataDir, steps.now);
   return after.warnings.filter((warning) => !before.warnings.includes(warning));
 }
 
-/** The class, role and policy in force for a profile (its file and its confirmed record). */
-export function classOf(name: string, env: Env, dataDir: string): ClassState {
-  return classState(declaredClass(name, env), dataDir);
+/** The class, role and policy in force for a profile at `now` (its file and its confirmed record). */
+export function classOf(name: string, env: Env, dataDir: string, now: () => number): ClassState {
+  return classState(declaredClass(name, env), dataDir, now);
 }
 
-/** A profile's declared class, role and protection. */
+/** A profile's declared class, role, protection and authorisation record. */
 export function declaredClass(name: string, env: Env): DeclaredClass {
   const flags = loadProfileFlags(name, env);
-  return { name, dataClass: flags.dataClass, role: flags.role, protected: flags.protected };
+  const { dataClass, role, authorisation } = flags;
+  return { name, dataClass, role, protected: flags.protected, ...(authorisation ? { authorisation } : {}) };
 }
 
 /**
@@ -462,7 +463,7 @@ export async function classCommand(ctx: ClassContext, steps: ClassSteps): Promis
   const given = classFlag(ctx.values);
   const now = (): { state: ClassState; declared: DeclaredClass; host: string } => {
     const declared = declaredClass(name, env);
-    return { state: classState(declared, ctx.home), declared, host: profileHost(name, env) };
+    return { state: classState(declared, ctx.home, steps.now), declared, host: profileHost(name, env) };
   };
   const shown = now();
   const before = shown.state;
@@ -477,6 +478,10 @@ export async function classCommand(ctx: ClassContext, steps: ClassSteps): Promis
   let to: DataClass;
   try {
     for (const warning of [...before.warnings, ...before.signals]) ctx.io.stderr.write(`${warning}\n`);
+    if (before.record?.clone && shown.declared.authorisation)
+      ctx.io.stderr.write(
+        `${name}: the profile's authorisation record counts again once you confirm: check first that the approval covers this instance and that the cleanup was done again after the clone\n`,
+      );
     const proposal = before.record && classRank(before.record.dataClass) < classRank(before.dataClass) ? before.record.dataClass : undefined;
     to = given ?? (await askClass(reader.ask, offered, proposal, ", as confirmed before"));
     refuseUnprotected(to, role, shown.declared.protected, `set SN_PROTECTED=true in the profile (${instancesDir(env)}) first`);

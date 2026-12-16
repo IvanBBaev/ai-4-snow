@@ -34,6 +34,7 @@ import { INDEX_DB_FILE, sqliteStatus } from "../build/knowledge/index-db.js";
 import { MANIFEST_FILE, PAGES_DIR } from "../build/knowledge/pages/core.js";
 import { CHECKPOINT_FILE, STAGING_DIR } from "../build/knowledge/staging.js";
 import { BUILDS_DIR, CURRENT_FILE, currentBuild, DELETED_FILE, findBuild, knowledgeDir, lockFile, RAW_DIR, readMeta } from "../build/knowledge/store.js";
+import { ALLOW_TOKENS } from "../build/mandate.js";
 import { CELLS, cloneDecision, DATA_CLASSES, dataPolicy, ENVIRONMENT_ROLES, GATES, isPdiHost, proposeClass, RECORD_STATES } from "../build/policy.js";
 import { acquireLock, claimFile, markFile, takeOverFile } from "../build/lock.js";
 import { authFailFile } from "../build/session.js";
@@ -51,19 +52,21 @@ const PDI = "dev12345.service-now.com";
 // The class in force × protected × the record as it counts → each cell: on, or the refusal's kind
 // (`expired`: the mandate refusal of an expired record). `*`: only `confidential` needs a record.
 const TABLE = `
-  class        protected record  network discover keptValues code      scopedRuns allDomains domainNames
-  synthetic    no        *       on      on       on         on        on         on         on
-  synthetic    yes       *       on      on       on         protected protected  protected  on
-  internal     no        *       on      on       class      class     on         on         on
-  internal     yes       *       on      on       class      protected protected  protected  on
-  confidential no        valid   on      on       class      class     class      on         class
-  confidential no        missing on      mandate  class      class     class      mandate    class
-  confidential no        void    on      mandate  class      class     class      mandate    class
-  confidential no        expired expired expired  class      expired   expired    expired    class
-  confidential yes       valid   on      on       class      protected protected  protected  class
-  confidential yes       missing on      mandate  class      protected protected  protected  class
-  confidential yes       void    on      mandate  class      protected protected  protected  class
-  confidential yes       expired expired expired  class      expired   expired    expired    class
+  class        protected record  network discover keptValues code      outline   edges     scopedRuns allDomains domainNames
+  synthetic    no        *       on      on       on         on        on        on        on         on         on
+  synthetic    yes       *       on      on       on         protected protected protected protected  protected  on
+  internal     no        *       on      on       class      class     class     class     on         on         on
+  internal     yes       *       on      on       class      protected protected protected protected  protected  on
+  confidential no        valid   on      on       class      class     on        on        class      on         class
+  confidential no        missing on      mandate  class      class     mandate   mandate   class      mandate    class
+  confidential no        void    on      mandate  class      class     mandate   mandate   class      mandate    class
+  confidential no        invalid on      mandate  class      class     mandate   mandate   class      mandate    class
+  confidential no        expired expired expired  class      expired   expired   expired   expired    expired    class
+  confidential yes       valid   on      on       class      protected protected protected protected  protected  class
+  confidential yes       missing on      mandate  class      protected protected protected protected  protected  class
+  confidential yes       void    on      mandate  class      protected protected protected protected  protected  class
+  confidential yes       invalid on      mandate  class      protected protected protected protected  protected  class
+  confidential yes       expired expired expired  class      expired   expired   expired   expired    expired    class
 `;
 
 const [HEADER, ...ROWS] = TABLE.trim()
@@ -73,11 +76,16 @@ const EXPECTED = new Map(
   ROWS.map(([cls, prot, record, ...cells]) => [`${cls} ${prot} ${record}`, Object.fromEntries(HEADER.slice(3).map((cell, i) => [cell, cells[i]]))]),
 );
 
+/** A record that allows every opt-in and confirms the cleanup (its form is in test/mandate.test.js). */
+const ALLOWS_ALL = { cleanedUp: true, authorisation: { allows: [...ALLOW_TOKENS], domains: ["d".repeat(32)], expires: "2027-01-31" } };
+
 const WHAT = {
   network: "access to the instance",
   discover: "discover",
   keptValues: "keeping result values",
   code: "code (discover --code)",
+  outline: "the outline of code",
+  edges: "the edges of code",
   scopedRuns: "scoped runs (run --scope)",
   allDomains: "discover --all-domains",
   domainNames: "keeping domain names",
@@ -108,7 +116,7 @@ function assertCell(cell, expected, inForce, label) {
     assert.match(
       refusal.message,
       new RegExp(
-        `^${escape(what)} is off because the class is confidential and .*authorisation record; a person changes it with an authorisation record in the profile$`,
+        `^${escape(what)} is off because the class is confidential and .*authorisation record( is not valid \\(it is not\\))?; a person changes it with an authorisation record in the profile$`,
       ),
       label,
     );
@@ -118,7 +126,7 @@ function assertCell(cell, expected, inForce, label) {
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 test("the policy table: every combination of class, protection, role, record and live signals has a defined behaviour, and every off cell its refusal", () => {
-  assert.equal(EXPECTED.size, 12);
+  assert.equal(EXPECTED.size, 14);
   const signals = [true, false, "unknown"];
   let combinations = 0;
   for (const dataClass of DATA_CLASSES)
@@ -137,6 +145,8 @@ test("the policy table: every combination of class, protection, role, record and
                     role,
                     record,
                     recordExpired: "2027-01-31",
+                    ...(record === "invalid" ? { recordWhy: "it is not" } : {}),
+                    ...ALLOWS_ALL,
                     signals: { clone, production, domainSeparated, smtpActive },
                   };
                   const policy = dataPolicy(input);
@@ -156,12 +166,12 @@ test("the policy table: every combination of class, protection, role, record and
                   );
                   assert.equal(policy.writeWarnings.length, (role === "clone" || clone) && smtpActive === true ? 1 : 0, label);
                 }
-  assert.equal(combinations, 3 * 2 * 6 * 4 * 2 * 3 * 3 * 3);
+  assert.equal(combinations, 3 * 2 * 6 * 5 * 2 * 3 * 3 * 3);
 });
 
 test("the cells OD-31 enables later are in the table and switched off until their gate opens", () => {
   const cell = (dataClass, name, { gates, ...input } = {}) =>
-    dataPolicy({ profile: "dev", dataClass, protected: false, role: "dev", record: "valid", ...input }, gates)[name];
+    dataPolicy({ profile: "dev", dataClass, protected: false, role: "dev", record: "valid", ...ALLOWS_ALL, ...input }, gates)[name];
   const open = Object.fromEntries(Object.keys(GATES).map((gate) => [gate, true]));
   for (const [dataClass, name] of [
     ["internal", "keptValues"],
@@ -234,7 +244,7 @@ test("SN_DATA_CLASS: missing means confidential with a warning, a bad value is a
 
 test("every reader of a profile refuses a bad SN_DATA_CLASS before any request; a missing one loads as confidential", async () => {
   const env = testEnv();
-  const file = writeInstance(env, "dev");
+  const file = writeInstance(env, "dev", { dataClass: "none" });
   const loaded = loadInstance("dev", env);
   assert.deepEqual(
     [loaded.dataClass, loaded.dataClassWarning],
@@ -641,10 +651,10 @@ const RAISED = {
 async function raisedByHand(from, to) {
   const copy = await copyOfFlow();
   const file = path.join(copy.configDir, "instances", "dev.env");
-  const base = readFileSync(file, "utf8");
+  const declared = readFileSync(file, "utf8");
   const { record } = readClassRecord(copy.dataDir, "dev");
   writeClassRecord(copy.dataDir, "dev", { ...record, dataClass: from, applied: from });
-  writeFileSync(file, `${base}SN_DATA_CLASS=${to}\n`, { mode: 0o600 });
+  writeFileSync(file, declared.replace("=synthetic", `=${to}`), { mode: 0o600 });
   const held = () => {
     const stores = {};
     for (const line of filesOf(copy.dataDir, "dev")) stores[line.split(" ")[0]] = (stores[line.split(" ")[0]] ?? 0) + 1;

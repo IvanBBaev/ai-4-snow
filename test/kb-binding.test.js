@@ -48,7 +48,7 @@ function knowledge() {
 
 function setup() {
   const env = testEnv();
-  writeInstance(env, "dev", { host: "acme1.service-now.com" });
+  writeInstance(env, "dev", { host: "acme1.service-now.com", dataClass: "none" });
   writeKnowledge("dev", "acme1.service-now.com", knowledge(), 1, dataDir(env));
   return env;
 }

@@ -585,7 +585,7 @@ test("B-277: probe on an unprotected profile journals its sign-in, a failed one 
     ["a timeout", { "POST login.do": failsWith("UND_ERR_HEADERS_TIMEOUT"), ...logout }, { ok: false, failure: "timeout", ran: "no" }],
   ]) {
     const env = testEnv();
-    writeInstance(env, "dev", { user, password });
+    writeInstance(env, "dev", { user, password, dataClass: "none" });
     const instance = fakeFetch(answers);
     const { exit, json } = await runCli(["probe", "-i", "dev", "--reason", "check the sign-in", "--ticket", "CHG0000002"], {
       env,
@@ -603,7 +603,7 @@ test("B-277: probe on an unprotected profile journals its sign-in, a failed one 
       .split("\n")
       .map((line) => JSON.parse(line));
     assert.deepEqual([marker.kind, rest], ["scrubbed", []], label);
-    // The lines keep their shape: no other kind, no new field.
+    // The lines keep their shape: no other kind, and of the fields only B-230's authId.
     assert.deepEqual(
       started,
       {
@@ -618,6 +618,7 @@ test("B-277: probe on an unprotected profile journals its sign-in, a failed one 
         cliVersion: version,
         dataClass: "confidential",
         role: "undeclared",
+        authId: null,
         flags: { allowProtected: false },
         reason: "check the sign-in",
         ticket: "CHG0000002",
@@ -954,6 +955,8 @@ test("OD-30: after a cancelled page on a protected instance the discover keeps i
 
 test("a waived protected profile: instances, doctor, the run's target, its history line and its trailer show the waiver", async () => {
   const { env, files } = protectedEnv();
+  const waived = writeInstance(env, "waived", { host: "example-waived.service-now.com", protected: true, dataClass: "none" });
+  appendFileSync(waived, `SN_TICKET_WAIVER="${WAIVER}"\n`);
   const instances = await runCli(["instances"], { env });
   assert.deepEqual(
     instances.json.instances.map((i) => [i.name, i.ticketWaiver]),
@@ -966,7 +969,7 @@ test("a waived protected profile: instances, doctor, the run's target, its histo
   assert.match(
     doctor.json.checks.find((c) => c.check === "profile").detail,
     new RegExp(
-      `, protected, class confidential \\(SN_DATA_CLASS missing: confidential by default\\), role undeclared, ticket waived: ${WAIVER.replace(/[()]/g, "\\$&")},`,
+      `, protected, class confidential \\(SN_DATA_CLASS missing: confidential by default\\), role undeclared, no authorisation record: discover is refused, ticket waived: ${WAIVER.replace(/[()]/g, "\\$&")},`,
     ),
   );
   const instance = answering();

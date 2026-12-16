@@ -25,7 +25,7 @@ const WHOLE = ["--max-stdout", "1048576"];
 
 function setup() {
   const env = testEnv();
-  writeInstance(env, "dev");
+  writeInstance(env, "dev", { dataClass: "none" });
   writeInstance(env, "prod", { protected: true });
   const file = path.join(tempDir("ai4snow-dry-"), "q.js");
   writeFileSync(file, WRITE);

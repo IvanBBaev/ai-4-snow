@@ -2,19 +2,21 @@
 // no I/O, so every later item reads one table instead of testing the class itself.
 //
 //   dataPolicy()    class × protected × environment role × authorisation record × live signals →
-//                   the cells later items read (access, discover, kept values, spill objects,
-//                   code, scoped runs, --all-domains, domain names) and, for a cell that is off, its refusal
+//                   the cells later items read (access, discover, kept values, spill objects, code,
+//                   its outline and edges, scoped runs, --all-domains, domain names) and, for a cell
+//                   that is off, its refusal
+//   checkFrameRecord()  whether a profile's record covers a story frame off `synthetic` (B-230, for B-908)
 //   proposeClass()  the class `add` proposes from the signals (B-271)
 //   cloneDecision() whether a run's identity marks say the instance was cloned (B-312 markers)
 //
-// The profile key SN_DATA_CLASS is parsed in config.ts; the store registry is in stores.ts. The
-// CLI reads this table from B-271 on (B-230 for the record); `discover` already reads two cells
-// (B-340): `allDomains` for --all-domains and `domainNames`, from the declared class, protection and
-// a missing record, without live signals.
+// The profile key SN_DATA_CLASS is parsed in config.ts, the authorisation record in mandate.ts; the
+// store registry is in stores.ts. The CLI reads this table with the class in force (B-271) and the
+// record as it stands that day (B-230).
 // A cell that is on only says what the class, the protection and the record allow: it never lifts
 // another gate (R-03's scoped-run refusal until B-220, B-227's protected consent, the analyzer).
 
 import { EXIT } from "./errors.js";
+import type { AllowToken, AuthRecord, RecordInput } from "./mandate.js";
 
 /** Lowest to highest: a higher class keeps and allows less. */
 export const DATA_CLASSES = ["synthetic", "internal", "confidential"] as const;
@@ -37,10 +39,12 @@ export const ENVIRONMENT_ROLES = ["dev", "test", "uat", "staging", "clone"] as c
 export type EnvironmentRole = (typeof ENVIRONMENT_ROLES)[number] | "undeclared";
 
 /**
- * The authorisation record of a `confidential` profile (B-230 defines it): `valid` is complete,
- * not expired and not voided; `void` was voided by a suspected clone (OD-19 Q16).
+ * The authorisation record of a profile (src/mandate.ts): `valid` is complete, in force, not expired
+ * and not voided; `void` was voided by a suspected clone (OD-19 Q16); `invalid` is there and does not
+ * count yet: its first day is to come, or what `confidential` needs besides is not met (the cleanup
+ * after a clone, a class record that can be read).
  */
-export const RECORD_STATES = ["missing", "valid", "expired", "void"] as const;
+export const RECORD_STATES = ["missing", "valid", "expired", "void", "invalid"] as const;
 export type RecordState = (typeof RECORD_STATES)[number];
 
 /** A live signal as last read from the instance. `unknown` raises nothing (the profile decides) and is never a proven `false`. */
@@ -79,16 +83,18 @@ export const GATES: Readonly<Gates> = Object.freeze({
   scopedRunsOnConfidential: false,
 });
 
-export interface PolicyInput {
+/**
+ * `record`: its state that day; `recordExpired`: the day an `expired` one ran out (YYYY-MM-DD), for the
+ * mandate refusal; `recordWhy`: why it is `invalid`; `cleanedUp`: it confirms the cleanup after a clone;
+ * `authorisation`: the record itself, for what it allows.
+ */
+export interface PolicyInput extends RecordInput {
   /** The profile's name, for the remedies the refusals name. */
   profile: string;
   /** The class the profile declares (SN_DATA_CLASS; `confidential` when missing). */
   dataClass: DataClass;
   protected: boolean;
   role: EnvironmentRole;
-  record: RecordState;
-  /** The day an `expired` record ran out (YYYY-MM-DD), for the mandate refusal. */
-  recordExpired?: string;
   signals?: LiveSignals;
 }
 
@@ -109,7 +115,7 @@ export interface Refusal {
 export type Cell = { on: true } | { on: false; refusal: Refusal };
 
 /** The cells with an on/off answer, in a fixed order. */
-export const CELLS = ["network", "discover", "keptValues", "code", "scopedRuns", "allDomains", "domainNames"] as const;
+export const CELLS = ["network", "discover", "keptValues", "code", "outline", "edges", "scopedRuns", "allDomains", "domainNames"] as const;
 export type CellName = (typeof CELLS)[number];
 
 /** What raised the class in force above the declared one. */
@@ -132,6 +138,8 @@ export interface DataPolicy {
   role: EnvironmentRole;
   /** The record as it counts: only `confidential` needs one, and a suspected clone voids a valid one. */
   record: RecordState | "not-needed";
+  /** The record on any class, with its state as it counts there: what a frame off `synthetic` needs (checkFrameRecord). */
+  authorisation: { state: RecordState; why?: string; given?: AuthRecord };
   /** Every command that reaches the instance (run, probe, discover, `doctor --online`). */
   network: Cell;
   /** `discover`, every mode. */
@@ -141,6 +149,13 @@ export interface DataPolicy {
   spill: SpillRule;
   /** Code bodies fetched and kept, masked (`discover --code`); when off, at most hashes and pointers (OD-19 Q18). */
   code: Cell;
+  /**
+   * Names read from code in memory, with no body kept (OD-46 Q3; B-615): its outline (function names,
+   * parameters, line ranges) and its edges (the names it uses). On `confidential` each needs its own
+   * line in the record, never the code's.
+   */
+  outline: Cell;
+  edges: Cell;
   /** Runs in a non-global scope (`run --scope`). */
   scopedRuns: Cell;
   /** `discover --all-domains --reason` (OD-31 Q4). */
@@ -164,6 +179,8 @@ const WHAT: Readonly<Record<CellName, string>> = {
   discover: "discover",
   keptValues: "keeping result values",
   code: "code (discover --code)",
+  outline: "the outline of code",
+  edges: "the edges of code",
   scopedRuns: "scoped runs (run --scope)",
   allDomains: "discover --all-domains",
   domainNames: "keeping domain names",
@@ -188,11 +205,23 @@ function assertInput(input: PolicyInput): void {
   if (!(RECORD_STATES as readonly string[]).includes(input.record)) throw new TypeError(`unknown record state "${String(input.record)}"`);
 }
 
+/** The roles whose `confidential` profile needs the cleanup after a clone in its record (OD-31 C13). */
+const NEEDS_CLEANUP: ReadonlySet<EnvironmentRole> = new Set(["dev", "test", "clone"]);
+
+/** What a refusal says of a record that does not count, or does not allow `lacks`. */
+function recordText({ state, why, given }: DataPolicy["authorisation"], lacks?: string): string {
+  if (state === "valid") return `the authorisation record does not allow it (SN_AUTH_ALLOWS has no ${lacks})`;
+  if (state === "void") return "a suspected clone voided the authorisation record";
+  if (state === "invalid") return `the authorisation record is not valid (${why ?? "unknown"})`;
+  if (state === "expired") return `the authorisation record expired${given ? ` on ${given.expires}` : ""}`;
+  return "the profile has no authorisation record";
+}
+
 /**
  * The policy of one profile. Precedence for a cell that reaches the instance: an expired record
  * refuses every one (`mandate expired since <date>: ai-4-snow forget -i <name>`, OD-31 Q5), then
  * the protected instance, then the class (a cell no record turns on, or one switched off by its
- * gate), then a missing or void record (a cell a valid record would turn on).
+ * gate), then a record that does not count or does not allow it (a cell a valid record would turn on).
  */
 export function dataPolicy(input: PolicyInput, gates: Readonly<Gates> = GATES): DataPolicy {
   assertInput(input);
@@ -205,17 +234,22 @@ export function dataPolicy(input: PolicyInput, gates: Readonly<Gates> = GATES): 
   const dataClass: DataClass = floors.length ? "confidential" : declared;
   const raisedBy = dataClass === declared ? [] : floors;
   const confidential = dataClass === "confidential";
-  const record: DataPolicy["record"] = !confidential ? "not-needed" : signals.clone === true && input.record === "valid" ? "void" : input.record;
   const profile = input.profile;
+  const given = input.authorisation;
+  const authorisation: DataPolicy["authorisation"] = { state: input.record, ...(input.recordWhy ? { why: input.recordWhy } : {}), ...(given ? { given } : {}) };
+  if (input.record === "valid" && signals.clone === true) authorisation.state = "void";
+  else if (input.record === "valid" && confidential && NEEDS_CLEANUP.has(input.role) && !input.cleanedUp)
+    Object.assign(authorisation, { state: "invalid", why: `it does not confirm the cleanup after a clone, which the role ${input.role} needs` });
+  const record: DataPolicy["record"] = confidential ? authorisation.state : "not-needed";
 
   const raised = raisedBy.length ? ` (raised from ${declared}: ${raisedBy.map((floor) => FLOOR_TEXT[floor]).join(", ")})` : "";
   const byClass = (cell: CellName): Cell =>
     refusal("class", `${WHAT[cell]} is off because the class is ${dataClass}${raised}; a person changes it with ai-4-snow class -i ${profile} --lower`);
   const byProtection = (cell: CellName): Cell => refusal("protected", `${WHAT[cell]} is off because the instance is protected; no flag unlocks it`);
-  const byRecord = (cell: CellName): Cell =>
+  const byRecord = (cell: CellName, lacks?: string): Cell =>
     refusal(
       "mandate",
-      `${WHAT[cell]} is off because the class is ${dataClass} and ${record === "void" ? "a suspected clone voided the authorisation record" : "the profile has no authorisation record"}; a person changes it with an authorisation record in the profile`,
+      `${WHAT[cell]} is off because the class is ${dataClass} and ${recordText(authorisation, lacks)}; a person changes it with an authorisation record in the profile`,
     );
   const date = /^\d{4}-\d{2}-\d{2}$/.test(input.recordExpired ?? "") ? ` since ${input.recordExpired}` : "";
   const expired: Cell | undefined = record === "expired" ? refusal("mandate", `mandate expired${date}: ai-4-snow forget -i ${profile}`) : undefined;
@@ -224,17 +258,24 @@ export function dataPolicy(input: PolicyInput, gates: Readonly<Gates> = GATES): 
   /** A cell that reaches the instance: the expired record first, then protection, then `decide`. */
   const remote = (cell: CellName, protectedOff: boolean, decide: () => Cell): Cell =>
     expired ?? (protectedOff && input.protected ? byProtection(cell) : decide());
-  /** On `confidential`: on with a valid record once `gate` is open, else the class or the record refuses. */
-  const withRecord = (cell: CellName, gate: boolean): Cell => (!gate ? byClass(cell) : recordValid ? ON : byRecord(cell));
+  /** On `confidential`: on with a valid record that allows `token` once `gate` is open, else the class or the record refuses. */
+  const withRecord = (cell: CellName, gate: boolean, token: AllowToken | "domains="): Cell => {
+    if (!gate) return byClass(cell);
+    const allowed = token === "domains=" ? given?.domains.length : given?.allows.includes(token);
+    return recordValid && allowed ? ON : byRecord(cell, token);
+  };
 
   const network = expired ?? ON;
   const discover = remote("discover", false, () => (confidential && !recordValid ? byRecord("discover") : ON));
   const keptValues = dataClass === "synthetic" ? ON : dataClass === "internal" && gates.valuesOnInternal ? ON : byClass("keptValues"); // values never on confidential (OD-31 C6)
-  const code = remote("code", true, () =>
-    dataClass === "synthetic" ? ON : dataClass === "internal" ? (gates.codeOnInternal ? ON : byClass("code")) : withRecord("code", gates.codeOnConfidential),
-  );
-  const scopedRuns = remote("scopedRuns", true, () => (confidential ? withRecord("scopedRuns", gates.scopedRunsOnConfidential) : ON));
-  const allDomains = remote("allDomains", true, () => (confidential ? withRecord("allDomains", true) : ON));
+  const ofCode = (cell: "code" | "outline" | "edges", gate: boolean): Cell =>
+    remote(cell, true, () =>
+      dataClass === "synthetic" ? ON : dataClass === "internal" ? (gates.codeOnInternal ? ON : byClass(cell)) : withRecord(cell, gate, cell),
+    );
+  const code = ofCode("code", gates.codeOnConfidential);
+  const [outline, edges] = [ofCode("outline", true), ofCode("edges", true)];
+  const scopedRuns = remote("scopedRuns", true, () => (confidential ? withRecord("scopedRuns", gates.scopedRunsOnConfidential, "runs:scoped") : ON));
+  const allDomains = remote("allDomains", true, () => (confidential ? withRecord("allDomains", true, "domains=") : ON));
   const domainNames = confidential ? byClass("domainNames") : ON; // names only on synthetic and internal (OD-31 Q4)
 
   const warnings: string[] = raisedBy.map((floor) =>
@@ -242,10 +283,9 @@ export function dataPolicy(input: PolicyInput, gates: Readonly<Gates> = GATES): 
       ? `${profile}: a suspected clone makes the class confidential (declared ${declared}) until a person confirms the class and role again`
       : `${profile}: ${FLOOR_TEXT[floor]}, so the class is confidential (declared ${declared})`,
   );
-  if (confidential && (record === "missing" || record === "void")) {
-    warnings.push(
-      `${profile} is confidential and has no valid authorisation record (${record === "void" ? "voided by a suspected clone" : "none"}): discover and the opt-ins are refused`,
-    );
+  if (confidential && !recordValid && record !== "expired") {
+    const why = record === "void" ? "voided by a suspected clone" : record === "invalid" ? authorisation.why : "none";
+    warnings.push(`${profile} is confidential and has no valid authorisation record (${why}): discover and the opt-ins are refused`);
   }
   const writeWarnings: string[] = [];
   if ((input.role === "clone" || signals.clone === true) && signals.smtpActive === true) {
@@ -259,11 +299,14 @@ export function dataPolicy(input: PolicyInput, gates: Readonly<Gates> = GATES): 
     protected: input.protected,
     role: input.role,
     record,
+    authorisation,
     network,
     discover,
     keptValues,
     spill: confidential ? { maxAgeMs: CONFIDENTIAL_SPILL_MS, workingFolder: false } : { maxAgeMs: null, workingFolder: true },
     code,
+    outline,
+    edges,
     scopedRuns,
     allDomains,
     domainNames,
@@ -286,6 +329,44 @@ export function frameCell(policy: DataPolicy): Cell {
     return refusal("class", `a story frame is off because the class is ${policy.dataClass}${raised}; story v1 opens frames on synthetic instances only`);
   }
   return ON;
+}
+
+/** A profile as checkFrameRecord reads it: its name and its policy. */
+export interface FrameProfile {
+  name: string;
+  policy: Pick<DataPolicy, "dataClass" | "authorisation">;
+}
+
+/** A frame the record does not cover: `mandate: story` or `mandate: provider`. */
+export type FrameRecordCell = { on: true } | { on: false; refusal: Refusal & { kind: "story" | "provider" } };
+
+/**
+ * Level (b) of the record (OD-58 I4-Q28): a story frame on a profile whose class in force is not
+ * `synthetic`, whatever its role, needs a valid record whose `story=` holds every kind of the frame and
+ * whose `provider=` names the provider the frame declares, compared whole. The provider is the frame's
+ * word: nothing here sees which one an agent uses. For B-908, beside frameCell, which in story v1
+ * refuses every such profile first; no command calls it yet.
+ */
+export function checkFrameRecord(profile: FrameProfile, frame: { kinds: readonly string[]; provider?: string | null | undefined }): FrameRecordCell {
+  const { dataClass, authorisation } = profile.policy;
+  if (dataClass === "synthetic") return { on: true };
+  const off = (kind: "story" | "provider", why: string): FrameRecordCell => ({
+    on: false,
+    refusal: {
+      failure: "mandate",
+      kind,
+      exit: EXIT.notSent,
+      needsUserConfirmation: false,
+      message: `a story frame on ${profile.name} is off because the class is ${dataClass} and ${why}; a person changes it with an authorisation record in the profile`,
+    },
+  });
+  const { state, given } = authorisation;
+  if (state !== "valid" || !given) return off("story", recordText(authorisation));
+  if (!frame.kinds.length || !frame.kinds.every((kind) => given.story.includes(kind)))
+    return off("story", "the authorisation record does not allow every kind of the frame (story=)");
+  if (!frame.provider || !given.providers.includes(frame.provider.toLowerCase()))
+    return off("provider", "the authorisation record does not name the provider the frame declares (provider=)");
+  return { on: true };
 }
 
 /** A personal developer instance (PDI): exactly `dev` and 4 to 6 digits under service-now.com. */

@@ -8,7 +8,7 @@
 // forms. A file of its own, so that file's run stays within the per-file timeout under coverage.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { RULE_CATALOG, judgeScript } from "../../build/analyzer/verdict.js";
 import { approveBinding, approveHash } from "../../build/approve-hash.js";
@@ -55,7 +55,7 @@ const CONTROL_TABLES = {
   ],
 };
 
-/** The profiles: SN_DATA_CLASS names the class; a profile without one counts as confidential. */
+/** The profiles, by protection and class. */
 const PROFILES = {
   unprotected: { protected: false, dataClass: "synthetic" },
   protected: { protected: true, dataClass: "internal" },
@@ -65,7 +65,7 @@ const PROFILES = {
 /** `run` on a fresh profile; `inputHash` is the run's B-017 input hash, as B-931's gate sees it. */
 async function run(flags, script, profile) {
   const env = testEnv();
-  appendFileSync(writeInstance(env, "inst", { protected: profile.protected }), `SN_DATA_CLASS=${profile.dataClass}\n`);
+  writeInstance(env, "inst", { protected: profile.protected, dataClass: profile.dataClass });
   const file = path.join(tempDir("ai4snow-never-control-"), "q.js");
   writeFileSync(file, script);
   const instance = fakeFetch(scriptsBackground(scriptResult(1)));

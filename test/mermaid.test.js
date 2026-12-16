@@ -391,7 +391,7 @@ test("KNW-14 caps and parser validity on task, cmdb_ci and the largest custom sc
 
 test("kb erd, kb process and kb logic print tagged Markdown; unknown names and misplaced options exit 64", async () => {
   const env = testEnv();
-  writeInstance(env, "dev");
+  writeInstance(env, "dev", { dataClass: "none" });
   writeKnowledge(
     "dev",
     "dev1.service-now.com",

@@ -88,6 +88,7 @@ build/flags/add.js
 build/flags/all-domains.js
 build/flags/approve.js
 build/flags/build.js
+build/flags/mandate.js
 build/flags/not-built.js
 build/flags/out.js
 build/flags/timeout.js
@@ -150,6 +151,7 @@ build/knowledge/store.js
 build/knowledge/view.js
 build/local-file.js
 build/lock.js
+build/mandate.js
 build/mask/broken.js
 build/mask/code.js
 build/mask/connection.js

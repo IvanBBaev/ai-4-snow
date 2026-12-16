@@ -5,8 +5,8 @@
 // journal's started line, and `domains=all` in the trailer of every script it posts), which needs a
 // reason and passes the data policy's `allDomains` cell (src/policy.ts) before anything is read or
 // sent. The cell is refused on a protected profile, which no flag unlocks, and on a `confidential`
-// one without an authorisation record that names the domains: until B-230 builds the record,
-// every `confidential` profile, so the cell is read with the record `missing`. Domain names are kept
+// one without a valid authorisation record that names domains (`domains=`, B-230); the CLI does not
+// compare the domains it then reads with the named ones. Domain names are kept
 // only where the `domainNames` cell is on (`synthetic` and `internal`); elsewhere every view shows
 // the domain's sys_id. Both cells read the class in force (B-271); B-341 adds the domain-separation
 // property.
@@ -17,8 +17,9 @@ import type { DomainReading } from "../knowledge/extract.js";
 import type { DataPolicy } from "../policy.js";
 import { sanitiseReason } from "../protocol.js";
 import { classOf, policyRefusal } from "./add.js";
+import { mandateNext } from "./mandate.js";
 
-/** What the agent does after a refusal: no confirmation in chat unlocks it. */
+/** What the agent does after a refusal where a plain discover is allowed: no confirmation in chat unlocks it. */
 const NEXT = "drop --all-domains: a plain discover reads the session's domains; no flag unlocks every domain here";
 
 /** The discover's domain reading, and the opt-in's reason when it reads every domain. */
@@ -36,14 +37,14 @@ export interface DomainChoice {
 export function domainChoice(
   values: { "all-domains"?: boolean | undefined; reason?: string | undefined },
   name: string,
-  policy: Pick<DataPolicy, "domainNames" | "allDomains">,
+  policy: Pick<DataPolicy, "domainNames" | "allDomains" | "discover" | "authorisation">,
 ): DomainChoice {
   const names = policy.domainNames.on;
   if (!values["all-domains"]) return { reading: { scope: "session", names } };
   const reason = sanitiseReason(values.reason ?? "");
   if (!reason) throw new UsageError('discover --all-domains reads every domain and needs --reason "<why every domain is needed>"');
   const cell = policy.allDomains;
-  if (!cell.on) throw policyRefusal(cell.refusal, name, NEXT);
+  if (!cell.on) throw policyRefusal(cell.refusal, name, policy.discover.on ? NEXT : `drop --all-domains, and ${mandateNext(policy)}`);
   return { reading: { scope: "all", names }, reason };
 }
 
@@ -52,9 +53,9 @@ export function domainChoice(
  * `sessionDomain` and a run's `domain`: a class raised after a build shows sys_ids. False
  * when the profile cannot be read.
  */
-export function profileNamesDomains(name: string, env: Env, dataDir: string): boolean {
+export function profileNamesDomains(name: string, env: Env, dataDir: string, now: () => number): boolean {
   try {
-    return classOf(name, env, dataDir).policy.domainNames.on;
+    return classOf(name, env, dataDir, now).policy.domainNames.on;
   } catch {
     return false;
   }

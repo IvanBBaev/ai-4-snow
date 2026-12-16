@@ -35,6 +35,8 @@ function writeProfile(home, name, instance) {
     `SN_USER=${instance.user ?? "eval.user"}`,
     `SN_PASSWORD=${instance.password ?? "eval-password"}`,
     `SN_PROTECTED=${instance.protected === true}`,
+    // Invented data: a profile without a class is confidential, where discover needs an authorisation record (B-230).
+    "SN_DATA_CLASS=synthetic",
   ];
   writeFileSync(file, `${lines.join("\n")}\n`, { mode: 0o600 });
   chmodSync(file, 0o600);

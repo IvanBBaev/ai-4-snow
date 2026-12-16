@@ -46,8 +46,11 @@ src/keys.ts                                                            security
 src/input-hash.ts                                                      security
 # Parts of the command line that decide for these areas: the journal line before a POST, where a run
 # document is written, `add`'s protected or not and the data class with its record (B-271), and the data policy's check of --all-domains
-src/flags/{write-ahead,out,add,all-domains}.ts                         security
+# and of the network commands (B-230)
+src/flags/{write-ahead,out,add,all-domains,mandate}.ts                 security
 src/class-record.ts                                                    security
+# The authorisation record: its grammar, its days and its id (B-230)
+src/mandate.ts                                                         security
 # The refusal of node's own flags, which can print a password or load code (FIX-017)
 src/node-guard.ts                                                      security
 # What masks stored knowledge again when it is shown, so an older build shows no less masked value

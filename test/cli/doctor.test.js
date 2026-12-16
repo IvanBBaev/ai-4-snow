@@ -51,7 +51,7 @@ function setup(extra = {}) {
   const home = tempDir("ai4snow-home-");
   const cwd = tempDir("ai4snow-cwd-");
   const env = testEnv({ HOME: home, USERPROFILE: home, ...extra });
-  writeInstance(env, "dev", { password: PASSWORD });
+  writeInstance(env, "dev", { password: PASSWORD, dataClass: "none" });
   return { env, home, cwd };
 }
 
@@ -127,7 +127,7 @@ test("a clean setup passes every check offline, with zero requests and nothing w
   }
   assert.match(
     one((await doctor(ctx, ["-i", "dev"])).json, "profile", "dev").detail,
-    /^dev1\.service-now\.com, not protected, class confidential \(SN_DATA_CLASS missing: confidential by default\), role undeclared, credentials from the instance file$/,
+    /^dev1\.service-now\.com, not protected, class confidential \(SN_DATA_CLASS missing: confidential by default\), role undeclared, no authorisation record: discover is refused, credentials from the instance file$/,
   );
   assert.deepEqual(snapshot(ctx.env.AI4SNOW_HOME, ctx.home, ctx.cwd), before);
 });

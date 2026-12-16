@@ -68,10 +68,10 @@ function twoTenants(session = ACME) {
   return createRuntime({ seed });
 }
 
-/** A profile `dev` of class `dataClass` (`none`: the profile has no SN_DATA_CLASS) on a fake two-tenant instance. */
-function tenants({ dataClass = "synthetic", protected: isProtected = false } = {}) {
+/** A profile `dev` of class `dataClass` (`none`: the profile has no SN_DATA_CLASS) on a fake two-tenant instance; `auth`: its record. */
+function tenants({ dataClass = "synthetic", protected: isProtected = false, auth } = {}) {
   const env = testEnv();
-  writeInstance(env, "dev", { protected: isProtected, ...(dataClass === "none" ? {} : { dataClass }) });
+  writeInstance(env, "dev", { protected: isProtected, dataClass, auth });
   let fake = fakeFetch(scriptsBackground(scriptsPageAnswer(twoTenants())));
   const posted = () => fake.calls.filter((call) => call.key === "POST sys.scripts.do").map((call) => call.body.get("script"));
   // The page scripts' own text: a page travels as a string of the wrapper's literal (B-279).
@@ -151,7 +151,7 @@ test("discover --all-domains --reason stores both tenants and records the opt-in
 
 test("off synthetic and internal the knowledge keeps no domain name: domains.tsv, discover and kb show the sys_id", async () => {
   for (const dataClass of ["confidential", "none"]) {
-    const { env, cli, posted } = tenants({ dataClass });
+    const { env, cli, posted } = tenants({ dataClass, auth: {} });
     const { exit, json } = await cli(["discover", "-i", "dev"]);
     assert.equal(exit, 0, JSON.stringify(json));
     assert.deepEqual(json.sessionDomain, { sysId: ACME }, String(dataClass));
@@ -165,7 +165,7 @@ test("off synthetic and internal the knowledge keeps no domain name: domains.tsv
   }
 });
 
-test("--all-domains on protected, and on confidential (no record names the domains before B-230), exits 3 with zero requests, on every path", async () => {
+test("--all-domains on protected, and on confidential without a record that names domains, exits 3 with zero requests, on every path", async () => {
   const cases = [
     {
       profile: { protected: true, dataClass: "synthetic" },

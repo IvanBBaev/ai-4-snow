@@ -3,7 +3,7 @@
 // listed output shows both. The raise of every registered store is in test/policy.test.js.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { classFile, observeInstance, readClassRecord, writeClassRecord } from "../../build/class-record.js";
 import { addCommand, syncClasses } from "../../build/flags/add.js";
@@ -11,7 +11,7 @@ import { readHistory } from "../../build/history.js";
 import { lockFile, writeKnowledge } from "../../build/knowledge/store.js";
 import { acquireLock } from "../../build/lock.js";
 import { createRuntime, scriptsPageAnswer } from "../../eval/fake-glide/index.mjs";
-import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
+import { authLines, dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptOutput, scriptsBackground } from "../support/fake-fetch.mjs";
 import { knowledgeFixture } from "../support/knowledge.mjs";
 import { tempDir } from "../support/tmp.mjs";
@@ -158,7 +158,8 @@ test("a hand edit that lowers the class leaves the confirmed class in force, wit
     "dev: the profile says synthetic, lower than the confirmed class confidential, which counts: a person lowers it with ai-4-snow class -i dev --lower";
   assert.deepEqual(await shown(env, "dev"), { dataClass: "confidential", role: "undeclared", warnings: [warning] });
   const run = await runOn(env, "dev", {});
-  assert.deepEqual(run.json.warnings, [warning]);
+  const noRecord = "dev is confidential and has no valid authorisation record (none): discover and the opt-ins are refused";
+  assert.deepEqual(run.json.warnings, [warning, noRecord]);
   const dry = await runCli(["run", "-", "-i", "dev", "--dry-run"], { env, stdin: "return 1;" });
   assert.equal(dry.json.target.dataClass, "confidential");
   const { json } = await runCli(["doctor", "-i", "dev"], { env });
@@ -477,6 +478,23 @@ test("class shows a suspected clone and the production flag on a profile that is
   const { exit, stderr } = await lower(env, ["--data-class", "synthetic"]);
   assert.equal(exit, 0);
   assert.match(stderr, /a suspected clone: .*\n(.*\n)?.*dev: the instance says it is production\n.*Type the profile's name/);
+  assert.doesNotMatch(stderr, /authorisation record/);
+});
+
+test("class says that a voided authorisation record counts again, before the question; only after a suspected clone", async () => {
+  for (const [clone, told] of [
+    [CLONE, true],
+    [{}, false],
+  ]) {
+    const env = testEnv();
+    appendFileSync(stored(env, "confidential", clone), authLines());
+    const { exit, stderr } = await lower(env, ["--data-class", "confidential"]);
+    assert.equal(exit, 0);
+    assert.equal(
+      /authorisation record counts again once you confirm: .*the cleanup was done again after the clone\n.*Type the profile's name/.test(stderr),
+      told,
+    );
+  }
 });
 
 test("class changes nothing when the profile, its host or what a run saw changed while the question waited", async () => {

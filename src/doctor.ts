@@ -47,6 +47,7 @@ import {
 import { classState, type ClassState } from "./class-record.js";
 import { CliError } from "./errors.js";
 import { commandFlagNames, insecureTlsProblem, nodeEnvProxy, nodeOptionNames, proxyProblem, proxySetting, RISKY_NODE_FLAG } from "./http.js";
+import { authorisationText, authorisationView, parseAuthRecord, type AuthorisationView } from "./mandate.js";
 import { inventoryKeys, STATE_DIR, STORIES_DIR } from "./keys.js";
 import { historyResultsWarning } from "./history.js";
 import { assessStaleness, readLive, staleAdvice } from "./knowledge/identity.js";
@@ -75,6 +76,8 @@ export interface DoctorCheck {
   /** The class and role in force of the profile a profile check is about (B-271). */
   dataClass?: DataClass;
   role?: EnvironmentRole;
+  /** That profile's authorisation record (B-230); absent when it has none and its class needs none. */
+  authorisation?: AuthorisationView;
 }
 
 export interface DoctorOutput {
@@ -878,7 +881,7 @@ export function defaultCheck(env: Env): DoctorCheck {
 }
 
 /** One profile: parses, host, protection, credential source. The password is only tested for presence. */
-export function profileCheck(name: string, env: Env, home: string): { check: DoctorCheck; host?: string } {
+export function profileCheck(name: string, env: Env, home: string, now: () => number = Date.now): { check: DoctorCheck; host?: string } {
   const file = path.join(instancesDir(env), `${name}.env`);
   const at = { instance: name };
   const closed = unreadableInstances(env);
@@ -901,7 +904,9 @@ export function profileCheck(name: string, env: Env, home: string): { check: Doc
     values = readInstanceFile(file);
     isProtected = parseProtected(values.SN_PROTECTED, file);
     const { dataClass } = parseDataClass(values.SN_DATA_CLASS, file);
-    state = classState({ name, dataClass, role: parseRole(values.SN_ENVIRONMENT, file), protected: isProtected }, home);
+    const authorisation = parseAuthRecord(values, file);
+    const declared = { name, dataClass, role: parseRole(values.SN_ENVIRONMENT, file), protected: isProtected };
+    state = classState({ ...declared, ...(authorisation ? { authorisation } : {}) }, home, now);
   } catch (error) {
     if (!(error instanceof CliError)) return { check: fail("profile", unreadable(`the instance file ${file}`, error), ACCESS_HINT, at) };
     return { check: fail("profile", message(error), "the user fixes the instance file in their own editor", at) };
@@ -921,23 +926,29 @@ export function profileCheck(name: string, env: Env, home: string): { check: Doc
   const { dataClass, role } = state;
   const byDefault = values.SN_DATA_CLASS === undefined && dataClass === "confidential" ? " (SN_DATA_CLASS missing: confidential by default)" : "";
   const classed = `class ${dataClass}${byDefault}, role ${role}`;
-  const detail = `${host}, ${protection}, ${classed}${waiver ? `, ticket waived: ${waiver}` : ""}, credentials from the instance file`;
+  const authorisation = authorisationView(state.policy);
+  const inForce = { ...at, dataClass, role, ...(authorisation ? { authorisation } : {}) };
+  const record = authorisation ? `, ${authorisationText(authorisation)}` : "";
+  const detail = `${host}, ${protection}, ${classed}${record}${waiver ? `, ticket waived: ${waiver}` : ""}, credentials from the instance file`;
   if (missing.length) {
     return {
       check: fail(
         "profile",
         `${detail}; ${missing.join(" and ")} empty`,
         "the user fills it in, in their own editor or terminal; never paste a password into a chat",
-        { ...at, dataClass, role },
+        inForce,
       ),
       host,
     };
   }
   if (state.warnings.length) {
     const hint = `a person confirms the class and role: ai-4-snow class -i ${name} --lower`;
-    return { check: warn("profile", `${detail}; ${state.warnings.join("; ")}`, hint, { ...at, dataClass, role }), host };
+    return { check: warn("profile", `${detail}; ${state.warnings.join("; ")}`, hint, inForce), host };
   }
-  return { check: ok("profile", detail, { ...at, dataClass, role }), host };
+  // Only a record that is there and does not count is a warning; that `confidential` without one refuses discover is in the detail.
+  if (authorisation?.id !== undefined && authorisation.state !== "valid" && state.policy.record !== "not-needed")
+    return { check: warn("profile", detail, 'a person renews the authorisation record in the profile (README: "The authorisation record")', inForce), host };
+  return { check: ok("profile", detail, inForce), host };
 }
 
 function authCheck(name: string, home: string, now: () => number): DoctorCheck {
@@ -1091,7 +1102,7 @@ export async function runDoctor(inputs: DoctorInputs): Promise<DoctorOutput> {
     );
   let profileOk = false;
   for (const name of names) {
-    const profile = profileCheck(name, env, home);
+    const profile = profileCheck(name, env, home, now);
     checks.push(profile.check);
     // A name without a profile: its sign-in record and knowledge are not read (FIX-023).
     if (known.includes(name)) checks.push(authCheck(name, home, now), knowledgeCheck(name, profile.host, home, now));

@@ -127,6 +127,8 @@ export interface StartedEntry {
   /** B-271: the class and role in force when the command started; absent on a line written before them. */
   dataClass?: DataClass;
   role?: EnvironmentRole;
+  /** B-230: the id of the profile's valid authorisation record, null without one; only where the class in force is `confidential`. */
+  authId?: string | null;
   flags: Record<string, unknown>;
   /** Filled by B-215 (`--reason`, `--ticket`). */
   reason: string | null;

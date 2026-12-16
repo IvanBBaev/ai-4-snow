@@ -72,11 +72,11 @@ test("a protected instance refuses run before any request", async () => {
 });
 
 test("instances lists profiles without secrets", async () => {
-  // B-271: a profile that declares neither counts as confidential.
-  const CLASS = { dataClass: "confidential", role: "undeclared" };
+  // B-271: a profile that declares neither counts as confidential, where discover needs a record (B-230).
+  const CLASS = { dataClass: "confidential", role: "undeclared", authorisation: { state: "missing" } };
   const env = testEnv({ AI4SNOW_INSTANCE: "dev" });
-  writeInstance(env, "dev", { password: "s3cret-value" });
-  writeInstance(env, "prod", { protected: true, password: "" });
+  writeInstance(env, "dev", { password: "s3cret-value", dataClass: "none" });
+  writeInstance(env, "prod", { protected: true, password: "", dataClass: "none" });
   const { exit, json, stdout } = await runCli(["instances"], { env });
   assert.equal(exit, 0);
   assert.ok(!("dir" in json), "instances names no filesystem path");

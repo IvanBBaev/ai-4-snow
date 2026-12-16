@@ -39,7 +39,8 @@ const KNOWLEDGE = {
 /** A config folder with dev (ready), prod (protected), broken (bad host) and script files. */
 function fixture({ knowledge = false } = {}) {
   const env = testEnv();
-  writeInstance(env, "dev");
+  // No SN_DATA_CLASS, so confidential, with a valid authorisation record (B-230).
+  writeInstance(env, "dev", { dataClass: "none", auth: {} });
   writeInstance(env, "prod", { protected: true });
   writeInstance(env, "broken", { host: "https://exa mple.com" });
   if (knowledge) writeKnowledge("dev", "dev1.service-now.com", plausible(KNOWLEDGE), 1, dataDir(env));

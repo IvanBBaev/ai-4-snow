@@ -190,7 +190,7 @@ ai-4-snow run [file|-] -i <name> [--kb <build>] [--timeout <s>] [--dry-run]
               [--allow RULE[,RULE]] [--allow-heavy] [--force] [--file <name>=<path>] [--raw]
 ai-4-snow check [file|-] -i <name> [--write --reason "<why>"] [--allow RULE]  # offline
 ai-4-snow probe -i <name>        # sign-in check; runs nothing
-ai-4-snow instances              # name, host, protected, dataClass, role, ready, default
+ai-4-snow instances              # name, host, protected, dataClass, role, authorisation, ready, default
 ai-4-snow doctor [-i <name>]     # setup check (offline); show the user what fails
 ai-4-snow discover -i <name>     # (re)build the knowledge [--resume] [--incremental: changed rows]; ask first
 ai-4-snow kb status -i <name>    # knowledge folder, buildId, build tag, counts, stale
@@ -207,7 +207,7 @@ ai-4-snow guide [glide]          # this guide; glide: the Glide reference
 - Protected instances (production, customer; new profiles' default) are read-only: exit 3
   `protected` with `needsUserConfirmation: false` is a write no flag unlocks (tell the user,
   never retry with flags; likewise exit 3 `production`: the user sets the instance's property to `false`);
-  `--no-history`, `--raw`, `--allow-heavy` exit 64. Never use `add`, `use` or `class` yourself: exit 3 `class` is the data class, which only the user lowers, and the user sets instances up and types the password in their own editor or terminal.
+  `--no-history`, `--raw`, `--allow-heavy` exit 64. Never use `add`, `use` or `class` yourself: exit 3 `class` is the data class, which only the user lowers; exit 3 `mandate` is the profile's authorisation record (`SN_AUTH_*`), missing or expired, which only the user writes: never write or suggest its values; and the user sets instances up and types the password in their own editor or terminal.
 
 ## Output
 
@@ -235,7 +235,7 @@ ai-4-snow guide [glide]          # this guide; glide: the Glide reference
 | 1 | `script` / `precondition` | `yes` / `no` | `yes`: threw (`error`). `no` (`error.kind: "compile"`, or `precondition.kind: "schema"` with `precondition.missing`): nothing ran, even in write mode; fix it, run again. Max 3 runs in total |
 | 1 | `script`, `writesMayHaveCommitted: true` | `yes` | A write failed; earlier writes may have committed: never re-run it, do what `next` says (check the effects or have the user roll back, then run only on the remaining rows) |
 | 2 | `auth` / `instance` / `csrf` / `transport` / `timeout` / `interrupted` / `extract` / `io` / `busy` | `no` | Did not run: report `message`, do not loop; on `auth` / `instance` tell the user `reason` and `hint`; `busy`: the same script is still running (`inFlight.runId`): never start it again, wait for its output |
-| 3 | `protected` / `blocked` / `precondition` / `unresolved` | `no` | Not sent: `protected` → hard rule 2 (`needsUserConfirmation: false`: a write, never retried); `blocked` → follow `next` ("The analyzer gate"); `precondition.kind: "approval"` → the write needs the user's yes to its `approveHash` (hard rule 3), never a hash the user did not see; `unresolved`: a write of this script may still be running: never re-run it, do what `next` says |
+| 3 | `protected` / `blocked` / `precondition` / `unresolved` / `class` / `mandate` | `no` | Not sent: `class`, `mandate` → tell the user, never retry; `protected` → hard rule 2 (`needsUserConfirmation: false`: a write, never retried); `blocked` → follow `next` ("The analyzer gate"); `precondition.kind: "approval"` → the write needs the user's yes to its `approveHash` (hard rule 3), never a hash the user did not see; `unresolved`: a write of this script may still be running: never re-run it, do what `next` says |
 | 4 | `unknown` / `timeout` / `interrupted` | `unknown` | Sent, no result (a marker without the closing one is only a `logs` line); it may have run partially: never re-run a write, check its effects first; a read may be re-run only when `next` says so; `cancel: "requested"` does not mean it stopped |
 | 64 | `usage` / `input` / `config` / `knowledge` | `no` | Fix the command; `message` / `hint` say how |
 | 70 | `internal` | `no` / `unknown` | A bug in ai-4-snow: report it, do not retry |

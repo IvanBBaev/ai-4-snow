@@ -16,7 +16,7 @@ import { tempDir } from "../support/tmp.mjs";
 function setup() {
   const env = testEnv();
   writeInstance(env, "lab", { dataClass: "internal" });
-  writeInstance(env, "dev");
+  writeInstance(env, "dev", { dataClass: "none" });
   writeInstance(env, "prod", { protected: true });
   const script = path.join(tempDir("ai4snow-scope-"), "q.js");
   writeFileSync(script, "return 1;");

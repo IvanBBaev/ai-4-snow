@@ -116,6 +116,51 @@ test("lines written before the journal was masked, or under an older masking, pr
   assert.equal(readFileSync(file, "utf8"), before, "printing writes nothing to the journal");
 });
 
+test("FIX-157: a bare secret in the reason, ticket, waiver or suppression reason of a line written without the reading of a person's text prints masked in history show", async () => {
+  // Values of a secret's shape in text that names no secret: the journal kept them before FIX-157, as they were given.
+  const values = [
+    ["Zq7Kw9VQGfbU", "2xLmP4nR8sT1"],
+    ["kq8mz3vx0p2r", "t9w4y6b1n5c7"],
+    ["9f86d081884c7d659a2feaa0c55ad015", "a3bf4f1b2b0b822cd15d6c15b0f00a08"],
+  ].map((halves) => halves.join(""));
+  const [a, b, c] = values;
+  const lines = [
+    started("older", { v: 3, reason: `deploy fix ${a}`, ticket: `CHG0001,${b}`, ticketWaiver: `waived by the lead, ${c}` }),
+    finished("older", { ok: true, ran: "yes" }),
+    {
+      v: 3,
+      kind: "blocked",
+      id: "refused",
+      at: AT,
+      command: "run",
+      instance: "dev",
+      decision: "blocked",
+      failure: "blocked",
+      message: "Not sent",
+      flags: {},
+      analysis: { engine: "e", decision: "block", findings: [], suppressions: [{ rule: "PERF-LIMIT", line: 1, reason: `approved ${b}` }] },
+    },
+    { ...started("oversized", { reason: `see ${c}`, ticket: `INC0001:${a}` }), oversized: 70_000_000 },
+  ];
+  const { env, file } = journal(lines);
+  const before = readFileSync(file, "utf8");
+  assert.ok(
+    values.every((value) => before.includes(value)),
+    "every value is planted in the journal",
+  );
+  const shown = [];
+  for (const id of ["older", "refused", "oversized"]) shown.push(await runCli(["history", "show", id, "-i", "dev"], { env }));
+  for (const { exit, stdout } of shown) {
+    assert.equal(exit, 0, stdout);
+    for (const value of values) assert.ok(!stdout.includes(value), `${value} in ${stdout}`);
+  }
+  const [older, refused, oversized] = shown.map((out) => out.json.entry);
+  assert.deepEqual([older.started.reason, older.started.ticket, older.started.ticketWaiver], [`deploy fix ${M}`, `CHG0001,${M}`, `waived by the lead, ${M}`]);
+  assert.equal(refused.blocked.analysis.suppressions[0].reason, `approved ${M}`);
+  assert.deepEqual([oversized.started.reason, oversized.started.ticket], [`see ${M}`, `INC0001:${M}`]);
+  assert.equal(readFileSync(file, "utf8"), before, "printing writes nothing to the journal");
+});
+
 test("a line over the reader's limit shows its leading members masked", () => {
   secrets.length = 0;
   const { env } = journal([{ ...started("big", { reason: text("reason"), ticket: text("CHG1") }), script: `return "${"s".repeat(5000)}";` }]);

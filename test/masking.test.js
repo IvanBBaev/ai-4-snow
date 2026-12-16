@@ -1615,6 +1615,10 @@ const PINNED = {
     data: "c0bddffdddf4271510512ea81f996024ccde41e5c281001bf1debdba3fcfc709",
     engine: "b16dd1ce74bfdc511981dea8346200aed2b7ab5947b2964144172444317aa992",
   },
+  12: {
+    data: "a26abc02a9a78ad5c9ed0cc55748e40c6edd1fb6d342e41f4a12a6b104f21cea",
+    engine: "868b06c6a93ebb66da719707016e8c5bbb9039dca2dbcd89e4e63d60db4dff5d",
+  },
 };
 
 /** The tokens of a module, without comments and white space. */
@@ -1637,7 +1641,17 @@ test("the data and the code of the masking are pinned per masking version (B-240
   const modules = readdirSync(dir, { recursive: true })
     .map((name) => String(name).replaceAll("\\", "/"))
     .filter((name) => name.endsWith(".js"));
-  assert.deepEqual(modules.sort(), ["broken.js", "code.js", "connection.js", "index.js", "marker.js", "names.js", "query-operators.js", "text.js"]);
+  assert.deepEqual(modules.sort(), [
+    "broken.js",
+    "code.js",
+    "connection.js",
+    "index.js",
+    "marker.js",
+    "names.js",
+    "person.js",
+    "query-operators.js",
+    "text.js",
+  ]);
   const sha256 = (text) => createHash("sha256").update(text).digest("hex");
   const engine = sha256(modules.map((name) => `${name}\n${tokensOf(readFileSync(new URL(name, dir), "utf8"))}`).join("\n"));
   const message = "the masking changed: add a version to src/mask/masking.json, then pin its hashes here";

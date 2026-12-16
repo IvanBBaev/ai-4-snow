@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import ts from "typescript";
@@ -387,6 +387,109 @@ test("the journal masks the secrets of an outcome message, a blocked message and
   const journal = readFileSync(historyFile("dev", home), "utf8");
   assert.ok(!journal.includes(SECRET) && !journal.includes(TOKEN));
   assert.equal(journal.split("[REDACTED:secret]").length - 1, 3);
+});
+
+// --- FIX-157: a bare secret in a person's free text ---------------------------------------------
+
+// Planted values, each put together here so that no committed line looks like a credential: values of a secret's shape
+// with no name next to them, a vendor token and a name with its value.
+const BARE = ["Zq7Kw9VQGfbU", "2xLmP4nR8sT1"].join("");
+const BARE_HEX = ["9f86d081884c7d659a2feaa0c55ad015", "a3bf4f1b2b0b822cd15d6c15b0f00a08"].join("");
+const BARE_LOWER = ["kq8mz3vx0p2r", "t9w4y6b1n5c7"].join("");
+const VENDOR = [["gh", "p_"].join(""), "Zq7Kw9VQGfbU2xLmP4nR", "8sT1aB3cD5eF6gH7"].join("");
+const PAIR = ["hunt", "er2-pl4nted"].join("");
+const PLANTED = [BARE, BARE_HEX, BARE_LOWER, VENDOR, PAIR];
+/** Reasons and tickets that name no secret, so that only the shape of their values gives them away; and one of each other kind. */
+const PERSON_TEXT = [
+  [`deploy fix ${BARE}`, "CHG0001"],
+  [`rotate ${VENDOR} after the outage`, `CHG0001,${BARE_HEX}`],
+  [`retry with password=${PAIR} now`, `INC0001:${BARE_LOWER}`],
+];
+
+const trailerOf = (posted) => posted.split("\n").find((line) => line.startsWith("// ai-4-snow "));
+const showing = (text) => PLANTED.filter((value) => text.includes(value));
+
+test("FIX-157: a planted secret in --reason or --ticket shows neither in the trailer, nor in the journal, nor in history show", async () => {
+  for (const [reason, ticket] of PERSON_TEXT) {
+    const { env, script } = setup();
+    const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+    const { exit } = await runCli(["run", script, "-i", "dev", "--reason", reason, "--ticket", ticket], { env, fetchImpl: instance.fetchImpl });
+    assert.equal(exit, 0);
+    const trailer = trailerOf(postedScripts(instance)[0]);
+    const journal = readFileSync(historyFile("dev", dataDir(env)), "utf8");
+    const [{ started }] = readHistory("dev", dataDir(env));
+    const shown = await runCli(["history", "show", started.id, "-i", "dev"], { env });
+    assert.equal(shown.exit, 0);
+    for (const [where, text] of [
+      ["trailer", trailer],
+      ["journal", journal],
+      ["history show", shown.stdout],
+    ])
+      assert.deepEqual(showing(text), [], `${where}: ${reason} / ${ticket}`);
+    // The trailer keeps the words around a value, and its own fields after the free text.
+    assert.match(trailer, / reason: \S.* ticket: \S+ n=[0-9a-f]{16}$/);
+  }
+  const { env, script } = setup();
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  await runCli(["run", script, "-i", "dev", "--reason", `deploy fix ${BARE}`, "--ticket", `CHG0001,${BARE_HEX}`], { env, fetchImpl: instance.fetchImpl });
+  assert.match(trailerOf(postedScripts(instance)[0]), / reason: deploy fix \[REDACTED:secret\] ticket: CHG0001,\[REDACTED:secret\] n=/);
+  const [{ started }] = readHistory("dev", dataDir(env));
+  assert.deepEqual([started.reason, started.ticket], ["deploy fix [REDACTED:secret]", "CHG0001,[REDACTED:secret]"]);
+});
+
+test("FIX-157: the trailer of every script a command posts, a dry run's wrapped form and a profile's ticket waiver hide a planted secret", async () => {
+  const [reason, ticket] = [`map the model for ${BARE}`, `CHG0001,${BARE_HEX}`];
+  // A discover's info script, probe --capabilities' compile test and run --dry-run --show-wrapped.
+  for (const [argv, instance] of [
+    [["discover", "-i", "dev", "--reason", reason, "--ticket", ticket], pagingInstance()],
+    [["probe", "-i", "dev", "--capabilities", "--reason", reason, "--ticket", ticket], fakeFetch(scriptsBackground(scriptResult("1")))],
+  ]) {
+    const { env } = setup();
+    const { exit } = await runCli(argv, { env, fetchImpl: instance.fetchImpl });
+    assert.equal(exit, 0, argv[0]);
+    const trailers = postedScripts(instance).map(trailerOf);
+    assert.ok(
+      trailers.some((trailer) => trailer.includes(" reason: ")),
+      argv[0],
+    );
+    assert.deepEqual(showing(`${trailers.join("\n")}\n${readFileSync(historyFile("dev", dataDir(env)), "utf8")}`), [], argv[0]);
+  }
+  const { env, script } = setup();
+  const dry = await runCli(["run", script, "-i", "dev", "--dry-run", "--show-wrapped", "--reason", reason, "--ticket", ticket], { env });
+  assert.equal(dry.exit, 0);
+  assert.match(trailerOf(dry.json.wrapped), / reason: map the model for \[REDACTED:secret\] ticket: CHG0001,\[REDACTED:secret\] n=/);
+  assert.deepEqual(showing(dry.stdout), []);
+  // A protected profile's SN_TICKET_WAIVER, which a person writes: in `instances`, the trailer's `waived` and the journal.
+  const waived = testEnv();
+  appendFileSync(writeInstance(waived, "dev", { protected: true }), `SN_TICKET_WAIVER="ops lead waived it, see ${BARE_LOWER}"\n`);
+  const listed = await runCli(["instances"], { env: waived });
+  assert.deepEqual(showing(listed.stdout), []);
+  assert.equal(listed.json.instances.find((i) => i.name === "dev").ticketWaiver, "ops lead waived it, see [REDACTED:secret]");
+  writeFileSync(script, "var n = 1;\nreturn n;");
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  const run = await runCli(["run", script, "-i", "dev", "--allow-protected", "--reason", "count incidents"], { env: waived, fetchImpl: instance.fetchImpl });
+  assert.equal(run.exit, 0, run.stdout);
+  assert.match(trailerOf(postedScripts(instance)[0]), / ticket: waived n=/);
+  const [{ started }] = readHistory("dev", dataDir(waived));
+  assert.equal(started.ticketWaiver, "ops lead waived it, see [REDACTED:secret]");
+  assert.deepEqual(showing(`${run.stdout}\n${readFileSync(historyFile("dev", dataDir(waived)), "utf8")}`), []);
+});
+
+test("FIX-157: an ordinary reason and ticket are kept as written in the trailer, the journal and history show", async () => {
+  const reason = "Fix the login bug for INC0012345 in x_acme_ui_api_v2_ref, see https://example.com/docs/page?id=42";
+  const { env, script } = setup();
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  const { exit } = await runCli(["run", script, "-i", "dev", "--reason", reason, "--ticket", "CHG0031337,INC0012345"], { env, fetchImpl: instance.fetchImpl });
+  assert.equal(exit, 0);
+  // The trailer's free text holds no `key=` of its own (B-020): `id=42` reads `id:42` there.
+  assert.match(
+    trailerOf(postedScripts(instance)[0]),
+    / reason: Fix the login bug for INC0012345 in x_acme_ui_api_v2_ref, see https:\/\/example\.com\/docs\/page\?id:42 ticket: CHG0031337,INC0012345 n=[0-9a-f]{16}$/,
+  );
+  const [{ started }] = readHistory("dev", dataDir(env));
+  assert.deepEqual([started.reason, started.ticket], [reason, "CHG0031337,INC0012345"]);
+  const shown = await runCli(["history", "show", started.id, "-i", "dev"], { env });
+  assert.deepEqual([shown.json.entry.started.reason, shown.json.entry.started.ticket], [reason, "CHG0031337,INC0012345"]);
 });
 
 // --- B-020: the run's tag, and the look-alike refused -----------------------------------------

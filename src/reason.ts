@@ -3,7 +3,7 @@
  * module of its own, so that a ticket waiver is checked without loading the wire protocol.
  */
 
-import { maskLogLine } from "./mask/index.js";
+import { maskPersonText } from "./mask/index.js";
 import { stripHidden } from "./untrusted.js";
 
 const REASON_MAX = 120;
@@ -16,10 +16,11 @@ const REASON_MAX = 120;
  * soft hyphen, the BOM, bidi controls), so neither the trailer nor the history holds text that
  * reads otherwise than it compares, and a reason of such characters only is empty (B-227,
  * FIX-066, FIX-067). Its secrets are masked (B-250) before the cut, which keeps whole code points
- * (B-276).
+ * (B-276): by name and shape, and by the shape of every run whatever names stand around it, as a
+ * person's free text is read (FIX-157, src/mask/person.ts).
  */
 export function sanitiseReason(reason: string): string {
-  const flat = maskLogLine(
+  const flat = maskPersonText(
     stripHidden(reason.normalize("NFKC"))
       .replace(/\p{Cf}+/gu, "")
       .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")

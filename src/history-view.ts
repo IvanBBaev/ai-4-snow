@@ -7,7 +7,7 @@
 // current masking on its way out, as a page of the knowledge does. A line the CLI writes now prints as it
 // is stored. A value whose name an older masking took along has no name left in the file, and can show.
 
-import { isSecretName, MARKER, maskLogLine, maskScript } from "./mask/index.js";
+import { isSecretName, MARKER, maskLogLine, maskPersonText, maskScript } from "./mask/index.js";
 
 /** Deeper values are replaced whole (fail closed) rather than walked; nothing that deep is printed (src/output.ts HISTORY_CUTS). */
 const MAX_DEPTH = 64;
@@ -30,6 +30,9 @@ function shownScript(line: Record<string, unknown>, script: string): string {
 const FINGERPRINT = /^[0-9a-f]{8}:[0-9a-f]{64}$/;
 const FINGERPRINTS = new Set(["scriptHmac", "inputHmac", "hmac"]);
 
+/** The members that hold a person's free text, read as the journal writes them (src/history.ts maskLine, FIX-157), wherever they stand: a line an older version wrote can have them elsewhere. */
+const PERSON_TEXT = new Set(["reason", "ticket", "ticketWaiver"]);
+
 /** True for a value a secret-named member hides: null, booleans and empty values say nothing. */
 function holdsValue(value: unknown): boolean {
   if (value === null || value === undefined || typeof value === "boolean" || value === "") return false;
@@ -37,10 +40,10 @@ function holdsValue(value: unknown): boolean {
 }
 
 /**
- * A copy of an entry (or a list of them) with its secrets masked by the current rules: a `script` as code, every other
- * string and each member's name as a log line, and the whole value of a member whose name names a
- * secret. A fingerprint the journal wrote stays, as do the order of the members and, under any other name,
- * numbers, booleans and null.
+ * A copy of an entry (or a list of them) with its secrets masked by the current rules: a `script` as code, a
+ * reason, a ticket and a waiver as a person's free text (FIX-157), every other string and each member's name
+ * as a log line, and the whole value of a member whose name names a secret. A fingerprint the journal wrote
+ * stays, as do the order of the members and, under any other name, numbers, booleans and null.
  */
 export function maskShown(value: unknown, depth = 0): unknown {
   if (typeof value === "string") return maskLogLine(value).value;
@@ -53,6 +56,7 @@ export function maskShown(value: unknown, depth = 0): unknown {
     Object.entries(record).map(([name, item]) => {
       if (name === "script" && typeof item === "string") return [name, shownScript(record, item)];
       if (FINGERPRINTS.has(name) && typeof item === "string" && FINGERPRINT.test(item)) return [name, item];
+      if (PERSON_TEXT.has(name) && typeof item === "string") return [name, maskPersonText(item).value];
       return [maskLogLine(name).value, isSecretName(name) && holdsValue(item) ? MARKER : maskShown(item, depth + 1)];
     }),
   );

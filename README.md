@@ -1584,7 +1584,13 @@ discover's id, reason and ticket; `probe --capabilities` posts one compile test
 characters `META-HIDDEN-CHAR` refuses and every other format character removed: zero-width spaces,
 the soft hyphen, bidi controls, the Hangul fillers, the variation selectors, …) and flattened
 to one line of at most 120 characters with `*/` broken up, in the history too; the trailer never
-holds the machine user name or the host. Requests carry the User-Agent
+holds the machine user name or the host. Their secrets, and those of the profile's waiver, are
+masked in the trailer and the history by name and shape, as a log line's are, and then by the
+shape of every run, whatever names stand around it (FIX-157): a bare value with no name before it
+(`deploy fix <value>`, `--ticket CHG0001,<value>`) goes too, and so does a full 40-hex commit id; a
+value shaped like a GUID or a sys_id, or of letters that read as words or are of one case, stays
+([SECURITY.md](SECURITY.md#what-it-does-not-protect-against)).
+Requests carry the User-Agent
 `ai-4-snow/<version> (node/<version>; <platform>)`. `--allow-protected` without `--reason`, or
 without `--ticket` on a protected instance whose profile does not waive it, exits 64 on `run`,
 `probe`, `discover` and `doctor --online`, before any request.

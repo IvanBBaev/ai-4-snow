@@ -33,6 +33,11 @@
       "version": 11,
       "relaxes": false,
       "what": "FIX-145: a literal compound-assigned to a secret-named name (`+=` and every other compound assignment; in an encoded query not `^=`), and in a secret's value the argument of `new String(…)` and the literals of the branches of a ternary whose condition names no secret, in a call, an array or an object there too, are masked in every reading; where a text holds such a shape it is read by version 10 too, and what either hides stays hidden, so nothing version 10 hides shows; where that reading does not settle, the text is one marker."
+    },
+    {
+      "version": 12,
+      "relaxes": false,
+      "what": "FIX-157: a person's free text (a reason, a ticket, a ticket waiver, a suppression's reason) is read as a log line, and then every run shaped like a secret is masked whatever names stand around it: a run no program's names are like (FIX-118's random-run test), and a run of 20 or more base62, base64url or hex characters that url.highEntropy flags and that is no field's name."
     }
   ],
   "fieldNames": [

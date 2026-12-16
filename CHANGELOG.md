@@ -1183,6 +1183,19 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   and 30,000 targeted), log lines go from 13 and 53 whole markers to 32 and 80, scripts from 20 and
   68 to 47 and 99, conditions from 48 and 63 to 87 and 104; FIX-002's realistic scripts have none.
   The masking version is 11, so the next `discover` reads everything again.
+- A bare secret in a `--reason` or a `--ticket`, with no name before it, is masked in the
+  attribution trailer, in the journal and in what `history show` prints (FIX-157), and so is one in
+  a profile's `SN_TICKET_WAIVER` and in a suppression's reason. Such text is read as a log line, and
+  then every run shaped like a secret is masked whatever names stand around it: a run no program's
+  names are like (letters of both cases in pieces that are no words, as base62 and base64 have) and
+  a run of 20 or more base62, base64url or hex characters that the URL rule judges high-entropy and
+  that is no field's name. Before, `--reason "deploy fix <value>"` and `--ticket CHG0001,<value>`
+  kept the value in the trailer and the journal, and `history show` printed it; it now prints masked
+  in a line written before too, and the file keeps such a line as it was. Ordinary reasons stay as
+  written, but a full 40-hex commit id is masked too, and so are a name whose short pieces a digit
+  parts and one that holds a date; a value shaped like a GUID or a sys_id, or of letters that read
+  as words or are of one case, still shows. The masking version is 12, so the next `discover` reads
+  everything again.
 - A result value written before B-252 could stay on disk in a part of a history line that the
   scrub kept as it was: a finished line glued onto a `started` or `blocked` line in a file the
   scrub had already marked, an entry glued where a value starts, a line past the 1,024-piece cap

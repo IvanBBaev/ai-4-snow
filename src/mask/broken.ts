@@ -120,8 +120,8 @@ function maskRuns(text: string, keep: (run: string) => boolean, count: { n: numb
   });
 }
 
-/** Text with every run masked that no program's names are like (randomWord). */
-const maskRandom = (text: string, count: { n: number }): string => maskRuns(text, (run) => !randomRun(run), count);
+/** Text with every run masked that no program's names are like (randomWord); also every run of a person's free text (person.ts). */
+export const maskRandom = (text: string, count: { n: number }): string => maskRuns(text, (run) => !randomRun(run), count);
 
 /** Text with every run masked but the closed list's words. */
 const maskAllButKnown = (text: string, count: { n: number }): string => maskRuns(text, keptRun, count);
@@ -277,7 +277,7 @@ const plainWord = (value: string): boolean => /^[A-Za-z_.]+$/.test(value) && odd
 const knownWord = (value: string): boolean => keptRun(value) || /^(?:AND|NOT|LIKE|BETWEEN)$/.test(value);
 
 /** A field of a table, or a path to one (`u_string_1`, `caller_id.u_code2`), maybe after a term's `OR`: what an encoded query or a condition compares, never a value. */
-const fieldName = (word: string): boolean =>
+export const fieldName = (word: string): boolean =>
   word
     .replace(/^(?:OR|NQ)/, "")
     .split(".")

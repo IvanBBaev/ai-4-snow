@@ -162,6 +162,7 @@ build/mask/index.js
 build/mask/marker.js
 build/mask/masking.json
 build/mask/names.js
+build/mask/person.js
 build/mask/query-operators.js
 build/mask/text.js
 build/net-errors.js

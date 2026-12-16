@@ -75,7 +75,7 @@ import { dataHome } from "./config.js";
 import { ConfigError } from "./errors.js";
 import { cleanUpTo, readCleanNote, removeCleanNote, signatureOf, tailDigest, writeCleanNote, type CleanNote } from "./history-clean.js";
 import { INSTALL_KEY_FILE, keyedFingerprint, type DerivedKey } from "./keys.js";
-import { MASK_VERSION, maskLogLine, maskScript } from "./mask/index.js";
+import { MASK_VERSION, maskLogLine, maskPersonText, maskScript } from "./mask/index.js";
 import type { DataClass, EnvironmentRole } from "./policy.js";
 import type { CancelState, FailureKind, Ran } from "./runner.js";
 import { escapeHiddenInJson } from "./untrusted.js";
@@ -1556,23 +1556,27 @@ function openToAppend(fs: HistoryFs, file: string): { fd: number; created: boole
 }
 
 const masked = (text: string): string => maskLogLine(text).value;
-const maskedOr = <T extends string | null | undefined>(text: T): T => (typeof text === "string" ? (masked(text) as T) : text);
+/** A person's free text (FIX-157): a reason, a ticket, a waiver, a suppression's reason. */
+const personal = (text: string): string => maskPersonText(text).value;
+const personalOr = <T extends string | null | undefined>(text: T): T => (typeof text === "string" ? (personal(text) as T) : text);
 
 /**
  * The line with the secrets of its free text masked (B-276): the kept script (and `scriptMasked`
  * says so, with the masking's version), the reason, the ticket, the outcome's message, a blocked line's message and its
  * suppression reasons. The masker is B-250's, which reads the script as code (FIX-002) and the rest as
  * log lines, and text that does not parse the stricter way (FIX-118: of such a script that names a
- * secret only the outline stays); the line's other fields hold no free text.
+ * secret only the outline stays); a person's own text (the reason, the ticket, the waiver and a
+ * suppression's reason) also by the shape of its runs, whatever names stand around them (FIX-157). The
+ * line's other fields hold no free text.
  */
 export function maskLine(line: HistoryLine): HistoryLine {
   if (line.kind === "started") {
     const { script, reason, ticket, ticketWaiver, ...rest } = line;
     return {
       ...rest,
-      reason: maskedOr(reason),
-      ticket: maskedOr(ticket),
-      ...(ticketWaiver !== undefined ? { ticketWaiver: masked(ticketWaiver) } : {}),
+      reason: personalOr(reason),
+      ticket: personalOr(ticket),
+      ...(ticketWaiver !== undefined ? { ticketWaiver: personal(ticketWaiver) } : {}),
       ...(script !== undefined ? { script: maskScript(script, line.scriptMasked === true).value, scriptMasked: true as const } : {}),
       // The version that read the script as it was sent: a line masked before keeps its own (FIX-119).
       ...(script !== undefined && line.scriptMasked !== true ? { maskVersion: MASK_VERSION } : {}),
@@ -1594,7 +1598,7 @@ export function maskLine(line: HistoryLine): HistoryLine {
   return {
     ...line,
     message: masked(line.message),
-    ...(analysis?.suppressions ? { analysis: { ...analysis, suppressions: analysis.suppressions.map((s) => ({ ...s, reason: masked(s.reason) })) } } : {}),
+    ...(analysis?.suppressions ? { analysis: { ...analysis, suppressions: analysis.suppressions.map((s) => ({ ...s, reason: personal(s.reason) })) } } : {}),
   };
 }
 

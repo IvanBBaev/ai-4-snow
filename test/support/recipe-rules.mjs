@@ -35,6 +35,8 @@ const MODELS = {
       asks: (line) => tools.every((tool) => !hits(permissions.deny, tool, line) && hits(permissions.ask, tool, line)),
       /** The tools in which an ask rule matches the line (FIX-163: none for an allow-listed command). */
       askedIn: (line) => tools.filter((tool) => hits(permissions.ask, tool, line)),
+      /** The tools in which a deny rule matches the line (FIX-194: none for an allow- or ask-listed command). */
+      deniedIn: (line) => tools.filter((tool) => hits(permissions.deny, tool, line)),
       approves: (line) =>
         tools.some((tool) => !hits(permissions.deny, tool, line) && !hits(permissions.ask, tool, line) && hits(permissions.allow, tool, line)),
     };

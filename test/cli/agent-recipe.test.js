@@ -511,5 +511,59 @@ test("the Claude Code recipe asks for run, each write flag and every command tha
   ]) {
     assert.deepEqual(model.askedIn(line), [], `still a gap: ${line}`);
   }
-  assert.ok(json.limits.some((line) => /A form that hides the name \(a variable that holds it, text built inside sh -c/.test(line)));
+  assert.ok(json.limits.some((line) => /A form that hides the name or the command word \(a variable that holds either, text built inside sh -c/.test(line)));
+});
+
+// FIX-194 (OD-68 E8-Q7: human control and the refusal of protected profiles): the person's setup commands are denied in
+// every listed form with the command word right after the name, and nothing allow-listed or ask-listed is denied.
+
+/** The person's setup commands as an agent might write them. */
+const SETUP_LINES = [
+  "ai-4-snow add dev --host example.service-now.com --user admin --unprotected",
+  "ai-4-snow use dev",
+  "ai-4-snow class -i dev --lower --data-class synthetic",
+  "ai-4-snow use",
+];
+/** Allow-listed commands with the setup commands' words in an argument: none is one of the three commands. */
+const SETUP_WORDS_SAFE = [
+  "ai-4-snow kb find address -i dev",
+  "ai-4-snow kb find user -i dev",
+  "ai-4-snow kb table sys_user -i dev",
+  'ai-4-snow kb find "user classes" -i dev',
+  "ai-4-snow kb find class -i dev",
+  "ai-4-snow kb find use -i dev",
+  "ai-4-snow kb grep add -i dev",
+  "ai-4-snow kb field cmdb_ci.class -i dev",
+];
+
+test("the Claude Code recipe denies add, use and class in every listed form that names the CLI, asks for them after global flags, and denies nothing allow-listed or ask-listed (FIX-194)", async () => {
+  const { json } = await runCli(["agent", "recipe", "claude-code"]);
+  const model = recipeModel("claude-code", json.snippet);
+  for (const [form, write] of Object.entries(NAMED_FORMS)) {
+    for (const line of SETUP_LINES.map(write)) {
+      if (form === "global flags first") {
+        assert.deepEqual(model.deniedIn(line), [], `${form} is not denied: ${line}`);
+        assert.ok(model.asks(line), `${form} asks: ${line}`);
+      } else {
+        assert.deepEqual(model.deniedIn(line), ["Bash", "PowerShell"], `${form} denies: ${line}`);
+      }
+    }
+  }
+  // Global flags first and npm exec's `--` ask wherever the name stands, also with a quote right after a bare command word.
+  for (const line of ["/usr/local/bin/ai-4-snow --pretty use dev", "sh -c 'ai-4-snow --pretty probe'", "sh -c 'npm exec ai-4-snow -- probe'"]) {
+    assert.ok(model.asks(line), `asks: ${line}`);
+  }
+  for (const line of [...DOCUMENTED_SAFE, ...SETUP_WORDS_SAFE]) {
+    assert.deepEqual(model.deniedIn(line), [], `not denied: ${line}`);
+    assert.ok(model.approves(line), `claude-code approves: ${line}`);
+  }
+  const askListed = [
+    ...OTHER_FORMS,
+    ...CLAUDE_CODE_ASKS,
+    ...Object.values(NAMED_FORMS).flatMap((write) => [...WRITE_LINES, ...BARE_LINES].map(write)),
+    "ai-4-snow run .ai4snow/add-user.js -i dev",
+    "ai-4-snow history list --user admin",
+  ];
+  for (const line of askListed) assert.deepEqual(model.deniedIn(line), [], `not denied: ${line}`);
+  assert.ok(json.limits.some((line) => /^The deny rules for add, use and class /.test(line) && /Global flags before the command escape them/.test(line)));
 });

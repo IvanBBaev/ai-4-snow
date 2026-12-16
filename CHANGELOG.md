@@ -892,6 +892,13 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   schema table. In such a function a table that only the instance's knowledge makes a code table
   (one with a script field) still gets no `WRITE-CODE`, and SECURITY.md names the handed records
   the analyzer does not follow. A read through such a name is judged as before (FIX-140).
+- Claude Code's recipe denies `add`, `use` and `class` in the forms that name the CLI, also in
+  `auto` mode (FIX-194): with the command word right after the name, after a path to the binary,
+  `env`, `pnpm dlx`, `bunx` or `npx`, inside `sh -c`, after `npm exec`'s `--` and after
+  `ai-4-snow.cmd`. No `*` stands between the name and the command word, so `kb find class` and
+  the other allow-listed and ask-listed commands are never denied. Global flags before the command
+  ask, now also wherever the name stands and after `npm exec`'s `--`; a form that hides the name
+  or the command word escapes the rules, as the recipe's limit says.
 - Claude Code's recipe asks for a write in the forms that name the CLI, also in `auto` mode
   (FIX-163). Each `ask` rule for `run`, `probe`, `discover`, `history`, `migrate`, `agent`, a
   `check` path with `..` and the write flags has twins with a `*` before the name, so a path to

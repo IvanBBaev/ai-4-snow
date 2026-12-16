@@ -59,7 +59,7 @@ nothing, reads the knowledge without writing a cache, and quotes only that scrip
 | `history`, `migrate`, `agent` | ask | They read the local journal or change local files. |
 | `add`, `use`, `class` | deny | Instance profiles and their data class are set up by a person in their own terminal. |
 | `story frame`, `story approve`, `approval-key` | deny where the harness can (Claude Code, Codex, Gemini CLI; Copilot CLI's deny patterns are in its snippet but unverified); never auto-approved in VS Code, Cursor and Copilot CLI | The person's own commands (OD-52), run in their own terminal; not available yet. The CLI refuses anything before them (exit 64), so no order of the arguments slips past a prefix rule (but see below). |
-| any command with `--write`, `--force` or `--allow…` | ask, always | Write and override flags (R-09); the `--allow` prefix also covers the protected-instance override. |
+| any command with an unquoted `--write`, `--force` or `--allow…` | ask, always | Write and override flags (R-09); the `--allow` prefix also covers the protected-instance override. |
 | reads of the `instances/` and `history/` folders and of `history.key`, edits of the config folder | deny where the harness can | The profiles hold credentials (SEC-R-03); the history key keeps result fingerprints from confirming guessed values (B-252). |
 | `npx ai-4-snow …`, `ai-4-snow.cmd …`, global flags before the command, a path to the binary, `npm exec`, `pnpm dlx`, `bunx`, `env`, `sh -c '…'` | Claude Code's `ask` rules match the name `ai-4-snow` wherever it stands before `run`, `probe`, `discover`, `history`, `migrate`, `agent`, a `check` path with `..` or a write flag (its `npx`, `ai-4-snow.cmd` and global-flag rules match every command); elsewhere the harness's mode decides them, and Claude Code's `auto` mode sends an unmatched form to its classifier | Invoke exactly as `ai-4-snow <command>`. A form that hides the name (a variable that holds it, text built inside `sh -c`), shell quoting of the command word or of a flag, a tab and, in the Bash tool, another letter case escape every rule (see the Claude Code limits). |
 
@@ -207,6 +207,7 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
       "Bash(*ai-4-snow* agent *)",
       "Bash(*ai-4-snow* agent)",
       "Bash(*ai-4-snow agent*)",
+      "Bash(*ai-4-snow -*)",
       "PowerShell(ai-4-snow * --write*)",
       "PowerShell(ai-4-snow * --force*)",
       "PowerShell(ai-4-snow * --allow*)",
@@ -248,7 +249,8 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
       "PowerShell(*ai-4-snow migrate*)",
       "PowerShell(*ai-4-snow* agent *)",
       "PowerShell(*ai-4-snow* agent)",
-      "PowerShell(*ai-4-snow agent*)"
+      "PowerShell(*ai-4-snow agent*)",
+      "PowerShell(*ai-4-snow -*)"
     ],
     "deny": [
       "Bash(ai-4-snow add*)",
@@ -263,6 +265,24 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
       "PowerShell(ai-4-snow story frame*)",
       "PowerShell(ai-4-snow story approve*)",
       "PowerShell(ai-4-snow approval-key*)",
+      "Bash(*ai-4-snow add*)",
+      "Bash(*ai-4-snow -- add*)",
+      "Bash(*ai-4-snow.cmd add*)",
+      "Bash(*ai-4-snow use*)",
+      "Bash(*ai-4-snow -- use*)",
+      "Bash(*ai-4-snow.cmd use*)",
+      "Bash(*ai-4-snow class*)",
+      "Bash(*ai-4-snow -- class*)",
+      "Bash(*ai-4-snow.cmd class*)",
+      "PowerShell(*ai-4-snow add*)",
+      "PowerShell(*ai-4-snow -- add*)",
+      "PowerShell(*ai-4-snow.cmd add*)",
+      "PowerShell(*ai-4-snow use*)",
+      "PowerShell(*ai-4-snow -- use*)",
+      "PowerShell(*ai-4-snow.cmd use*)",
+      "PowerShell(*ai-4-snow class*)",
+      "PowerShell(*ai-4-snow -- class*)",
+      "PowerShell(*ai-4-snow.cmd class*)",
       "Read(~/.config/ai-4-snow/instances/**)",
       "Read(~/.config/ai-4-snow/history.key)",
       "Edit(~/.config/ai-4-snow/**)",
@@ -281,18 +301,27 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
     no rule matches and may run it without a prompt, while no mode runs a command that an `ask`
     rule matches without asking
     ([permission modes](https://code.claude.com/docs/en/permission-modes), checked at Claude Code
-    2.1.348). So the recipe has `ask` rules for global flags before the command, `ai-4-snow.cmd`
-    and `npx` too, and each `ask` rule for `run`, `probe`, `discover`, `history`, `migrate`,
-    `agent`, a `check` path with `..` and the write flags has twins with a `*` before the name,
+    2.1.348). So the recipe has `ask` rules for global flags before the command (also wherever the
+    name stands, and after `npm exec`'s `--`), `ai-4-snow.cmd` and `npx` too, and each `ask` rule
+    for `run`, `probe`, `discover`, `history`, `migrate`, `agent`, a `check` path with `..` and the
+    write flags has twins with a `*` before the name,
     which a pattern may have at its start ([wildcard patterns](https://code.claude.com/docs/en/permissions#wildcard-patterns),
     checked at Claude Code 2.1.348), so that they match wherever `ai-4-snow` stands in the command
     line: after a path to the binary, `npm exec`, `pnpm dlx`, `bunx` or `env`, or inside `sh -c`.
     A command word matches only whole or right after the name, so `kb table discovery_schedule`
     stays approved; a `kb` search word that is a command word asks unless it is quoted
-    (`kb find "history"`). A form that hides the name (a variable that holds it, text built inside
-    `sh -c`, an alias or a wrapper script under another name), shell quoting of the command word
-    or of a flag, a tab and, in the Bash tool on macOS or Windows, another letter case of the name
-    can still escape every rule, and in `auto` mode the classifier decides them.
+    (`kb find "history"`). A form that hides the name or the command word (a variable that holds
+    either, text built inside `sh -c`, an alias or a wrapper script under another name), shell
+    quoting of the command word or of a flag, a tab and, in the Bash tool on macOS or Windows,
+    another letter case of the name can still escape every rule, and in `auto` mode the
+    classifier decides them.
+  - The `deny` rules for `add`, `use` and `class` match the command word right after the name, in
+    the forms that name the CLI: after a path to the binary, `env`, `pnpm dlx`, `bunx` or `npx`,
+    inside `sh -c`, after `npm exec`'s `--` and after `ai-4-snow.cmd`. No `*` stands between the
+    name and the command word, so `kb find class` stays approved. Global flags before the command
+    escape them, and the `ask` rule for global flags prompts instead; a form that hides the name
+    or the command word, shell quoting of the command word, a tab and another letter case in the
+    Bash tool escape them as they escape every rule.
   - In any session that can write, set `permissions.disableBypassPermissionsMode` to
     `"disable"`: in `bypassPermissions` mode only the deny and ask rules hold, and every other
     command runs without a prompt ([permissions](https://code.claude.com/docs/en/permissions),

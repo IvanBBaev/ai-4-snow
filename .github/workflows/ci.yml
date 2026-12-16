@@ -178,7 +178,7 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.test) }}
     runs-on: ${{ matrix.os }}
     # Running time: 45 minutes for a macOS leg that runs `check`, as in the full tier and the nightly
-    # (OD-77, E17-Q3: on 2026-12-16 the nightly's macOS `npm run check` took 16 to 21 minutes), 25 for
+    # (OD-77, E17-Q3: a macOS leg that runs `check` takes 16 to 24 minutes), 25 for
     # a Windows leg (OD-75, E15-Q14: on 2026-12-16 two 22.13.0 legs ran out of time at 15 with every
     # test passing so far), 15 for the rest, a macOS `test:unit` leg included.
     timeout-minutes: ${{ matrix.os == 'macos-latest' && matrix.script == 'check' && 45 || matrix.os == 'windows-latest' && 25 || 15 }}

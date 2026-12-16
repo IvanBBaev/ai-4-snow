@@ -398,7 +398,11 @@ export function repositoryUrl(root, remote = "origin") {
   return match ? `https://github.com/${match[1]}` : undefined;
 }
 
-/** The rows of the table under the checklist's `## Lines` heading: each line's name, whether it is still `open`, and the link targets of its last cell. */
+/**
+ * The rows of the table under the checklist's `## Lines` heading: each line's name, whether it is
+ * still `open`, and the link targets of its last cell. A row that does not close with `|` or has
+ * another number of cells than the header is refused, so that no cell is misread as the last.
+ */
 export function checklistLines(text) {
   const section = text.replace(/\r\n/g, "\n").split(/^## Lines\n/m)[1];
   if (section === undefined) throw new BacklogError('the checklist has no "## Lines" section');
@@ -406,28 +410,57 @@ export function checklistLines(text) {
     .split(/^## /m)[0]
     .split("\n")
     .filter((line) => line.startsWith("|"));
-  return rows.slice(2).map((row) => {
-    const cells = row
-      .split(/(?<!\\)\|/)
-      .slice(1, -1)
-      .map((cell) => cell.trim());
-    const last = cells.at(-1) ?? "";
+  const cellsOf = (row) =>
+    /(?<!\\)\|\s*$/.test(row)
+      ? row
+          .trim()
+          .split(/(?<!\\)\|/)
+          .slice(1, -1)
+          .map((cell) => cell.trim())
+      : null;
+  const [header, separator, ...body] = rows.map(cellsOf);
+  const table = 'the checklist\'s "## Lines" table';
+  if (!header || header.length < 2) throw new BacklogError(`${table} has no header row`);
+  if (!separator || separator.length !== header.length || !separator.every((cell) => /^:?-{3,}:?$/.test(cell))) {
+    throw new BacklogError(`${table} has no separator row under its header`);
+  }
+  return body.map((cells, index) => {
+    if (!cells || cells.length !== header.length) {
+      throw new BacklogError(`${table}: row ${index + 1} ${cells ? `has ${cells.length} cells, the header ${header.length}` : "does not close with |"}`);
+    }
+    const last = cells.at(-1);
     return { name: cells[0], open: last === "open", artifacts: [...last.matchAll(/\]\(([^)\s]+)\)/g)].map((link) => link[1]) };
   });
 }
 
-/** Whether a commit's subject names the item: FIX-162 in "FIX-139: … (FIX-162)", but not in FIX-1620. */
-const namesItem = (subject, id) => new RegExp(`(?:^|[^\\w-])${id}(?!\\d)`).test(subject);
+/** Whether a text names the item: FIX-162 in "(FIX-162)", but not in FIX-1620. */
+const namesItem = (text, id) => new RegExp(`(?:^|[^\\w-])${id}(?!\\d)`).test(text);
+
+/** What follows `<ID>: ` in the subject of a commit that marks an item done or records its review or Outcome, not its work. */
+const NOT_WORK = /^(?:mark done|review record|outcome)\b/i;
+
+/**
+ * Whether a commit is the item's work commit: its own `<ID>: …` commit, or the work commit of one
+ * of its dependencies whose closing parenthesis names it, where its code landed (FIX-162's in
+ * FIX-139's 29bf0088, "FIX-139: … (FIX-162)"). Neither is a `mark done`, review record or Outcome
+ * commit.
+ */
+function isWorkCommit(subject, item) {
+  if (subject.startsWith(`${item.id}: `)) return !NOT_WORK.test(subject.slice(item.id.length + 2));
+  const carrier = item.depends.find((dep) => subject.startsWith(`${dep}: `));
+  if (!carrier || NOT_WORK.test(subject.slice(carrier.length + 2))) return false;
+  return namesItem(/\(([^()]*)\)$/.exec(subject)?.[1] ?? "", item.id);
+}
 
 /**
  * `cut <milestone> [--final]`, run by the item that closes the milestone, after its last rebase:
  * every other item of the milestone is done or parked, a parked one merged into other items only
  * once each of them is done, and every line of the checklist links at least one artifact, each
- * present. With `final`, every done SHA must also be its item's work commit inside
- * the cut SHA: a commit of the cut SHA's history whose subject names the item and is neither its
- * `mark done` nor its `review record`. A done SHA from before a later rebase names a commit that
- * never landed. The cut SHA is the commit of `main` that HEAD stands on. Returns the problems;
- * with none, the checklist records the SHA.
+ * present. With `final`, every done SHA must also be its item's work commit (`isWorkCommit`)
+ * inside the cut SHA's history; a done SHA from before a later rebase names a commit that never
+ * landed. It reads committed files only, so the working tree must be clean. The cut SHA is the
+ * commit of `main` that HEAD stands on. Returns the problems; with none, the checklist records
+ * the SHA.
  */
 export function cut(root, milestone, { remote = "origin", final = false, repository = repositoryUrl(root, remote) } = {}) {
   if (!MILESTONES.includes(milestone)) throw new BacklogError(`${milestone}: no such milestone`);
@@ -437,6 +470,8 @@ export function cut(root, milestone, { remote = "origin", final = false, reposit
   if (git(root, ["rev-parse", "--is-shallow-repository"]) === "true") {
     throw new BacklogError("a shallow clone holds only part of main's history: run `git fetch --unshallow` first");
   }
+  // What is present is what HEAD holds: a change in the index or the working tree could make it pass.
+  if (git(root, ["status", "--porcelain", "--untracked-files=no"])) throw new BacklogError("the working tree is not clean: cut reads committed files only");
   const items = loadItems(root);
   let sha;
   try {
@@ -473,9 +508,7 @@ export function cut(root, milestone, { remote = "origin", final = false, reposit
     const missing = absent(done[1]);
     if (missing) return `${item.id}: done ${missing}; ${sameSubject(done[1])}`;
     const { subject } = commits.get(onCut(done[1])[0]);
-    if (!namesItem(subject, item.id) || subject === `${item.id}: mark done` || subject === `${item.id}: review record`) {
-      return `${item.id}: done ${done[1]} is not the item's work commit: "${subject}"`;
-    }
+    if (!isWorkCommit(subject, item)) return `${item.id}: done ${done[1]} is not the item's work commit: "${subject}"`;
     return undefined;
   };
   // The closing items depend on the milestone itself, so `ready` offers them last: they run the cut.
@@ -504,7 +537,11 @@ export function cut(root, milestone, { remote = "origin", final = false, reposit
     }
   }
 
-  const tracked = new Set(git(root, ["ls-files", "-z"], large).split("\0"));
+  // HEAD's files with their modes: a symbolic link (120000) or a submodule (160000) is no artifact.
+  const tracked = new Map();
+  for (const entry of git(root, ["ls-tree", "-r", "-z", "HEAD"], large).split("\0").filter(Boolean)) {
+    tracked.set(entry.slice(entry.indexOf("\t") + 1), entry.slice(0, entry.indexOf(" ")));
+  }
   const escaped = repository?.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
   const web = escaped ? new RegExp(`^${escaped}/(?:commit/([0-9a-f]{7,40})|actions/runs/\\d+(?:/attempts/\\d+)?(?:/job/\\d+)?)$`) : null;
   const artifactProblem = (target) => {
@@ -514,15 +551,16 @@ export function cut(root, milestone, { remote = "origin", final = false, reposit
       return match[1] ? absent(match[1]) : undefined;
     }
     const relative = path.posix.normalize(path.posix.join(path.posix.dirname(file), target.split("#")[0]));
-    if (relative.startsWith("../") || !tracked.has(relative) || !existsSync(path.join(root, relative))) return `${target}: no such file in the repository`;
+    if (relative.startsWith("../") || !tracked.has(relative)) return `${target}: no such file in the repository`;
+    if (!/^100(?:644|755)$/.test(tracked.get(relative))) return `${target}: not a regular file (mode ${tracked.get(relative)})`;
     const status = /^docs\/backlog\/((?:B|FIX|CHORE)-\d{2,3})\.md$/.exec(relative);
     if (status) return items.has(status[1]) ? doneProblem(items.get(status[1])) : `${target}: no such item`;
     if (/^eval\/baselines\/[^/]+\.json$/.test(relative)) {
       let results;
       try {
         results = JSON.parse(readFileSync(path.join(root, relative), "utf8"));
-      } catch (error) {
-        return `${target}: not a results file (${error.message})`;
+      } catch {
+        return `${target}: not a results file (not valid JSON)`;
       }
       if (!Array.isArray(results) || results.length === 0) return `${target}: not a results file (an array of results)`;
       const failed = results.filter((result) => result?.pass !== true).length;

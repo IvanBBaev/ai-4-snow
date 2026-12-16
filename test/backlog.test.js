@@ -298,9 +298,9 @@ test("the one-time migration reads the hand-kept table, escaped pipes included",
   );
 });
 
-test("cut: every other item of the milestone is done and every line links a present artifact; with --final each done SHA is its item's work commit inside the cut SHA; it prints the cut SHA (FIX-215)", async () => {
+test("cut: every other item of the milestone is done or parked and every line links a present artifact; with --final each done SHA is its item's work commit inside the cut SHA; it prints the cut SHA (FIX-215)", async () => {
   const items = backlog(
-    item("B-001"),
+    item("B-001", { depends: ["B-002"] }),
     item("B-002"),
     item("B-513", { lane: "PLAN", depends: ["milestone:0.9-internal"] }),
     item("B-100", { milestone: "story-v1" }),
@@ -314,23 +314,25 @@ test("cut: every other item of the milestone is done and every line links a pres
       writeFileSync(path.join(dir, name), text);
     }
   };
-  const commit = (message, files = {}) => {
-    write(clone, files);
-    git(clone, "add", "-A");
-    git(clone, "commit", "--quiet", "--allow-empty", "-m", message);
-    return git(clone, "rev-parse", "--short", "HEAD");
-  };
   const setStatus = (id, status) => {
     writeItem(clone, { ...loadItems(clone).get(id), status });
     writeTable(clone);
   };
-  // B-002's work commit also carries a fix of B-001's and names it, as FIX-139's carried FIX-162's.
+  const commit = (message, files = {}, status = {}) => {
+    write(clone, files);
+    for (const [id, value] of Object.entries(status)) setStatus(id, value);
+    git(clone, "add", "-A");
+    git(clone, "commit", "--quiet", "--allow-empty", "-m", message);
+    return git(clone, "rev-parse", "--short", "HEAD");
+  };
+  // B-001 depends on B-002, whose work commit also carries B-001's code and names it, as FIX-139's carried FIX-162's.
   const feature = commit("B-001: the feature", { "test/feature.test.js": "// the feature's test\n" });
   const report = commit("B-002: the report, with B-001's link (B-001)", { "docs/report.md": "# Report\n" });
-  setStatus("B-001", `done ${feature}`);
-  const marked = commit("B-001: mark done");
-  setStatus("B-002", `done ${report}`);
-  commit("B-002: mark done");
+  const plan = commit("Plan: B-001 and B-002 filed");
+  const record = commit("B-001: outcome, review record");
+  const otherRecord = commit("B-002: review record, round 2 (B-001)");
+  const marked = commit("B-001: mark done", {}, { "B-001": `done ${feature}` });
+  commit("B-002: mark done", {}, { "B-002": `done ${report}` });
   git(clone, "push", "--quiet", "origin", "HEAD:main");
   const main = git(clone, "rev-parse", "HEAD");
   // The same work commit rebased onto another base: a SHA main does not hold, as FIX-144's and FIX-145's were.
@@ -355,13 +357,14 @@ test("cut: every other item of the milestone is done and every line links a pres
     assert.deepEqual([passed.sha, passed.items, passed.lines], [main, 2, 4], "B-513 closes the milestone and runs the cut; B-100 is not of it");
   }
 
-  const outcome = (files, { final = false, status = {} } = {}) => {
-    write(clone, files);
-    for (const [id, value] of Object.entries(status)) setStatus(id, value);
+  // cut reads committed files only: each case is a commit on the branch, undone after it; `untracked` files stay out of git.
+  const outcome = (files, { final = false, status = {}, untracked = {} } = {}) => {
+    commit("B-513: a case", files, status);
+    write(clone, untracked);
     try {
       return cut(clone, "0.9-internal", { repository, final });
     } finally {
-      git(clone, "checkout", "--quiet", "--", ".");
+      git(clone, "reset", "--quiet", "--hard", "HEAD~1");
       git(clone, "clean", "--quiet", "-fd");
     }
   };
@@ -375,16 +378,23 @@ test("cut: every other item of the milestone is done and every line links a pres
   assert.deepEqual(problems({}, { status: { "B-001": `done ${stale}` } }), []);
   const rebased = `B-001: done ${stale} is no commit of the cut SHA's history; the commit of its subject there is ${feature}`;
   assert.deepEqual(problems({}, { final: true, status: { "B-001": `done ${stale}` } }), [rebased, `line "U1–U19": ${rebased}`]);
-  assert.deepEqual(
-    problems({}, { final: true, status: { "B-001": `done ${own}` } }).at(0),
+  assert.equal(
+    problems({}, { final: true, status: { "B-001": `done ${own}` } })[0],
     `B-001: done ${own} is no commit of the cut SHA's history; no commit there has its subject`,
   );
-  assert.deepEqual(problems({}, { final: true, status: { "B-001": `done ${marked}`, "B-002": `done ${feature}` } }), [
-    `B-001: done ${marked} is not the item's work commit: "B-001: mark done"`,
+  // A Plan commit, the item's mark done or record and a dependency's review record are no work commits, even where they name the item.
+  for (const [sha, subject] of [
+    [plan, "Plan: B-001 and B-002 filed"],
+    [marked, "B-001: mark done"],
+    [record, "B-001: outcome, review record"],
+    [otherRecord, "B-002: review record, round 2 (B-001)"],
+  ]) {
+    assert.equal(problems({}, { final: true, status: { "B-001": `done ${sha}` } })[0], `B-001: done ${sha} is not the item's work commit: "${subject}"`);
+  }
+  assert.deepEqual(problems({}, { final: true, status: { "B-002": `done ${feature}` } }), [
     `B-002: done ${feature} is not the item's work commit: "B-001: the feature"`,
-    `line "U1–U19": B-001: done ${marked} is not the item's work commit: "B-001: mark done"`,
   ]);
-  assert.deepEqual(problems({}, { final: true, status: { "B-001": `done ${report}` } }), [], "another item's work commit that names the item counts");
+  assert.deepEqual(problems({}, { final: true, status: { "B-001": `done ${report}` } }), [], "a dependency's work commit that names the item counts");
   // A parked item holds nothing open and is listed with its reason (OD-75 E15-Q11); one merged into another passes only once that one is done.
   const merged = outcome({}, { final: true, status: { "B-002": "parked (merged into B-001)" } });
   assert.deepEqual([merged.problems, merged.parked, merged.items], [[], [{ id: "B-002", reason: "merged into B-001" }], 1]);
@@ -392,14 +402,17 @@ test("cut: every other item of the milestone is done and every line links a pres
   assert.deepEqual(problems({}, { status: { "B-002": "parked (merged into B-100)" } }), ["B-002: parked (merged into B-100), and B-100 is not done: todo"]);
   assert.deepEqual(problems({}, { status: { "B-002": "parked (merged into B-999)" } }), ["B-002: parked (merged into B-999), and B-999 is no such item"]);
   assert.deepEqual(
-    problems({
-      [file]: checklist(["| Missing | a test | [test](../../test/missing.test.js) |", "| Untracked | a file | [file](../../untracked.md) |"]),
-      "untracked.md": "x\n",
-    }),
+    problems(
+      { [file]: checklist(["| Missing | a test | [test](../../test/missing.test.js) |", "| Untracked | a file | [file](../../untracked.md) |"]) },
+      { untracked: { "untracked.md": "x\n" } },
+    ),
     ['line "Missing": ../../test/missing.test.js: no such file in the repository', 'line "Untracked": ../../untracked.md: no such file in the repository'],
   );
   assert.deepEqual(problems({ "eval/baselines/0.9-internal.json": results(true, false) }), [
     'line "Results": ../../eval/baselines/0.9-internal.json: 1 of 2 results did not pass',
+  ]);
+  assert.deepEqual(problems({ "eval/baselines/0.9-internal.json": "{ not json" }), [
+    'line "Results": ../../eval/baselines/0.9-internal.json: not a results file (not valid JSON)',
   ]);
   assert.deepEqual(
     problems({
@@ -413,6 +426,24 @@ test("cut: every other item of the milestone is done and every line links a pres
       `line "Hosts": ${own} is no commit of the cut SHA's history`,
     ],
   );
+  // A file HEAD holds as a link (mode 120000) is no artifact: its target could be any file.
+  writeFileSync(path.join(base, "target.txt"), "../../README.md");
+  const target = git(clone, "hash-object", "-w", path.join(base, "target.txt"));
+  git(clone, "update-index", "--add", "--cacheinfo", `120000,${target},docs/link.md`);
+  git(clone, "commit", "--quiet", "-m", "B-513: a link");
+  git(clone, "checkout", "--quiet", "--", "docs/link.md");
+  assert.deepEqual(problems({ [file]: checklist(["| Link | a link | [link](../link.md) |"]) }), ['line "Link": ../link.md: not a regular file (mode 120000)']);
+  git(clone, "reset", "--quiet", "--hard", "HEAD~1");
+  // A change in the working tree or in the index is refused: what is present is what HEAD holds.
+  write(clone, { "docs/report.md": "# Changed\n" });
+  assert.throws(() => cut(clone, "0.9-internal", { repository }), /the working tree is not clean/);
+  git(clone, "add", "docs/report.md");
+  assert.throws(() => cut(clone, "0.9-internal", { repository }), /the working tree is not clean/);
+  git(clone, "reset", "--quiet", "--hard");
+  // A row that does not close with | or has another number of cells is refused, so no other cell is read as its last.
+  assert.throws(() => checklistLines("## Lines\n\n| Line | Artifacts |\n| A | open |\n"), /no separator row/);
+  assert.throws(() => checklistLines("## Lines\n\n| Line | Artifacts |\n|---|---|\n| A | [t](../../README.md) | open\n"), /row 1 does not close with \|/);
+  assert.throws(() => checklistLines("## Lines\n\n| Line | Artifacts |\n|---|---|\n| A | B | open |\n"), /row 1 has 3 cells, the header 2/);
 
   // The repository's address comes from the remote's URL, without its user part; any other host gives none.
   for (const url of ["git@github.com:example/repo.git", "ssh://git@github.com/example/repo", "https://user@github.com/example/repo/"]) {
@@ -421,18 +452,18 @@ test("cut: every other item of the milestone is done and every line links a pres
   }
   git(clone, "remote", "set-url", "origin", "https://example.com/example/repo.git");
   assert.equal(repositoryUrl(clone), undefined);
-  // The command prints the problems and exits 1, or prints the SHA.
+  // The command lists the parked items, prints the problems and exits 1, or prints the SHA.
   git(clone, "remote", "set-url", "origin", `${repository}.git`);
   assert.deepEqual(await runScript(clone, ["cut", "0.9-internal", "--final"]), {
     code: 0,
     output: `cut 0.9-internal --final: 2 items done, 0 parked, 4 lines linked; the cut SHA is ${main}\n`,
   });
-  setStatus("B-002", "blocked-owner");
+  commit("B-513: B-002 waits", {}, { "B-002": "blocked-owner" });
   assert.deepEqual(await runScript(clone, ["cut", "0.9-internal"]), {
     code: 1,
     output: "B-002 is not done: blocked-owner\ncut 0.9-internal: 1 problem, no cut\n",
   });
-  setStatus("B-002", "parked (merged into B-001)");
+  commit("B-513: B-002 merged", {}, { "B-002": "parked (merged into B-001)" });
   assert.deepEqual(await runScript(clone, ["cut", "0.9-internal"]), {
     code: 0,
     output: `parked B-002: merged into B-001\ncut 0.9-internal: 1 item done, 1 parked, 4 lines linked; the cut SHA is ${main}\n`,

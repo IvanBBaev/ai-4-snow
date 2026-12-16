@@ -158,7 +158,7 @@ and a Windows leg 25, in the test job and in the nightly (OD-75, E15-Q14): on 20
 legs took up to 15.1 minutes, and two 22.13.0 legs ran out of time at 15 with every test passing so
 far. A macOS leg that runs `check`, in the full tier and in the nightly, may run 45 minutes, after the
 0.9-internal cut too, and a macOS `test:unit` leg 15; the check job may run 25 (OD-77, E17-Q3,
-amending OD-73 E13-Q1): on 2026-12-16 the nightly's macOS `npm run check` took 16 to 21 minutes, and
+amending OD-73 E13-Q1): a macOS leg that runs `check` takes 16 to 24 minutes, and
 a gate's coverage step up to 12.5.
 
 **On `main`**, one job runs: `audit` (`scripts/ci-audit.mjs`) checks that the pushed tip, the

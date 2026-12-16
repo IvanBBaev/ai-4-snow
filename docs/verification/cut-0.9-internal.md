@@ -17,12 +17,14 @@ files' markers and the owner's step after the cut (its steps 9 and 11).
   status file of a done item, a commit of the cut SHA's history, or a run of this repository's CI,
   which is checked by its address only. A results file under `eval/baselines/` must also have passed
   in full.
-- With `--final`, every done SHA is also its item's work commit inside the cut SHA: a commit of the
-  cut SHA's history whose subject names the item and is neither its `mark done` nor its `review
-  record`. A done SHA from before a later rebase fails, naming the commit of its subject that landed.
+- With `--final`, every done SHA is also its item's work commit inside the cut SHA's history: its
+  own `<ID>: …` commit, or a dependency's work commit whose closing parenthesis names it, where its
+  code landed; never a `mark done`, review record or Outcome commit. A done SHA from before a later
+  rebase fails, naming the commit of its subject that landed.
 
 It prints the cut SHA, the commit of `main` that the branch stands on, which the mark records. It
-reads the whole history, so it refuses a shallow clone.
+reads the committed files and the whole history, so it refuses a working tree that is not clean and
+a shallow clone. A symbolic link is no artifact.
 
 ## Lines
 

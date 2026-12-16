@@ -21191,6 +21191,133 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Acceptance criteria:** the test passes on macOS, Linux and Windows, and a FIFO at the journal path
   is refused at once on each.
 
+### FIX-144 — Journal text that parses as code is read as a log line too, so a value glued to code or in a call's argument never shows
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-118, FIX-119 ·
+  **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-118's cross-check (2026-12-15): FIX-118 reads text that does not parse the
+  stricter way, but text that parses keeps FIX-002's reading as code, and FIX-002's glued pieces
+  still show values there. On `main` (c419f353), with the test's glued pieces (gluedfrag and glued14,
+  seeds 11 to 13, 1,000 texts each), 19 values in the journal's script and 4 in conditions show that
+  the masking before FIX-002 (B-250's) hid: a value glued to a call's receiver or to the next name
+  (`password=<value>gr.query()`), or a term in a call's argument
+  (`token = gr.addEncodedQuery('u_token=<value>')`). With a log line's text in a call's argument after
+  a glued receiver (`<name>=<value>gs.info('<secret>: <value>')`, also JSON; 8,984 values), 116 values
+  that B-250 hid and 130 that `maskLogLine` hides show in the journal's script. Its security review
+  found that reading the text as a log line after the reading as code is no union: a marker of the
+  first acts as the end of a value for the second.
+- **Files:** `src/mask/text.ts` (`maskScript`, `maskText`, the merge), `src/mask/masking.json`,
+  `test/mask-merge.test.js`, `test/mask-merge-union.test.js`, `test/mask-broken.test.js`,
+  `test/mask-linear.test.js`, `test/support/mask-corpus.mjs`, SECURITY.md, `docs/threat-model.md`,
+  README.md, CHANGELOG.md.
+- **What to do:** Fail closed, as FIX-118 does for text that does not parse: a journal script that
+  names a secret, and a condition that parses and names a secret (a `javascript:` qualifier too), is
+  read as code and as a log line, as `main` read every script before FIX-002, each on the original
+  text, and what either reading hides stays hidden: the union of what each hides, read again until
+  each reading leaves the result as it is, else one marker. `main`'s readings stay as they are: the
+  first reading, `maskLogLine` (the run's log lines and the journal's other texts), a condition that
+  is no code, encoded queries and URLs. Over-masking such text is acceptable; a value that shows is
+  not. Masking stays linear in the text's length, and what it returns masks to itself.
+- **Acceptance criteria:** FIX-002's glued pieces, the same with a log line's text in a call's
+  argument, and encoded queries in a call's argument, read as the journal's script (written, and
+  masked again as `history show` reads it), as conditions and as log lines, show no value that
+  `main`, the masking before FIX-002 or the log-line reading of the original text hides; masking
+  twice changes nothing; well-formed text shows nothing that `main` hides.
+- **Tests to add:** The union over these generators, seeded; the review's examples; a condition
+  masked twice; the merge's linearity.
+
+### FIX-145 — A literal compound-assigned to a secret's name, given to `new String` or in a ternary's branch after `typeof` is masked in every reading
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-144 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-144's security review (round 1): `token += '<value>'`,
+  `current.u_password ||= '<value>'`, `password -= "<value>"`, `api_key ??= '<value>'`,
+  `gr.u_token &&= '<value>'`, `var token = new String('<value>')` and
+  `var token = typeof x === 'u' ? '<value>' : x` come out unchanged in every reading: the journal's
+  script, written and masked again on read, a condition and a log line. An unquoted value after `+=`
+  is masked. A first version (FIX-144's round 2) read the value of every compound assignment as a
+  chain in every reading and so showed values that `main` hides: a literal compared with a getter, a
+  query term in a call's argument (6,497 values in 20,000 texts of one family).
+- **Files:** `src/mask/text.ts` (the operators, the value chain), `src/mask/masking.json`,
+  `test/mask-merge.test.js`, `test/support/mask-corpus.mjs`, SECURITY.md, CHANGELOG.md.
+- **What to do:** After a secret's name, every compound assignment (`+=` to `??=`) is an assignment,
+  a literal given to `new String(…)` is the value, and so are a ternary's branches after `typeof` or a
+  comparison, in the journal's script, the run's log lines, conditions and encoded queries. Only
+  added: no value that FIX-144's masking hides may show, by a union with that reading or by reading
+  on from the value's start as before.
+- **Acceptance criteria:** The shapes above hide their value in every reading. FIX-144's generators,
+  with compound assignments and literals compared with a getter among their pieces, show nothing
+  that FIX-144's masking hides; masking twice changes nothing.
+- **Tests to add:** The shapes in every reading; a differential against FIX-144's masking version on
+  the generators.
+
+### FIX-146 — A log line's text in the first argument of a call that is a secret's value is masked in the journal's script
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-144 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-144's measurements and its review (round 2): in the journal's script,
+  `token = gs.info('pwd: <value>')` shows its value, 14 of the 8,984 values of the log-style
+  family, and so does its JSON form `<name>=gs.info('{"<name>":"<value>"}')`, 20 more. The
+  reading as code takes a call's first argument for a property's name, and the reading as a log line
+  ends the value at the call.
+- **Files:** `src/mask/text.ts` (the value chain), `src/mask/masking.json`, `test/mask-merge.test.js`,
+  SECURITY.md, CHANGELOG.md.
+- **What to do:** A literal that is the first argument of a call in a secret's value and reads as a
+  log line's text (a secret's name with `:` or `=`, a JSON object) is read as a log line, in the
+  journal's script and in conditions, only added to what FIX-144 hides.
+- **Acceptance criteria:** Both forms hide their value in the journal's script, written and masked
+  again on read, and in a condition; the log-style family shows none of this class; FIX-144's
+  generators show nothing that FIX-144's masking hides.
+- **Tests to add:** Both forms in each reading; the class pinned at 0 in the log-style family.
+
+### FIX-147 — A query term in the first argument of a call that is a secret's value is masked in a log line and in a condition that does not parse
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-144 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-144's measurements and its review (round 2): in a log line, and in a condition
+  that does not parse, a term of an encoded query in the first argument of a call that is a secret's
+  value shows (`token = gr.addEncodedQuery('u_token=<value>')`, `token ??= gs.getProperty('u_token=<value>')`).
+  FIX-144 masks it in the journal's script and in a condition that parses, by a third reading inside
+  its merge; its first round, which masked it in the value chain every reading shares, showed values
+  that `main` hides in log lines and conditions.
+- **Files:** `src/mask/text.ts` (`maskLogLine`, `maskText`), `src/mask/masking.json`,
+  `test/mask-merge.test.js`, SECURITY.md, CHANGELOG.md.
+- **What to do:** In a log line and in a condition that does not parse, such a literal is masked as
+  an encoded query, only added to what the reading before hides (a union with it).
+- **Acceptance criteria:** FIX-144's generator of encoded queries in a call's argument, read as log
+  lines and as conditions that do not parse, shows none of these values and nothing that FIX-144's
+  masking hides; masking twice changes nothing.
+- **Tests to add:** The shapes in each reading; a differential against FIX-144's masking version.
+
+### FIX-148 — A log line masks a secret's value that stands after a group or a call with a query in its argument
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-144 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-144's review (rounds 1 and 2): in a log line, a secret's value that stands after
+  a group or after a call whose argument holds a query shows:
+  `pwd=abc("activeNOT^NQu_tokenSTARTSWITH…"); token=("^")+'<value>'` and
+  `sessionToken = abc('activeNOTu_api_key>x')<value>`, for a value of digits or of lower-case letters;
+  a value of mixed letters and digits is masked by its shape.
+- **Files:** `src/mask/text.ts` (`maskLogLine`), `src/mask/masking.json`, `test/mask-merge.test.js`,
+  SECURITY.md, CHANGELOG.md.
+- **What to do:** In a log line, the value after a secret's name and its operator is read past a
+  group or a call to its end, and its literals and the bare value after it are masked, only added to
+  what the reading before hides.
+- **Acceptance criteria:** The shapes above hide their value in a log line for digits, lower-case
+  letters and mixed values; FIX-144's generators show nothing that FIX-144's masking hides.
+- **Tests to add:** The shapes with each kind of value; a differential against FIX-144's masking version.
+
+### FIX-149 — A literal compared with a getter in a secret's value is masked in every reading
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-144 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-144's measurements and its review (round 2):
+  `var token = gs.getProperty('x.api_key') == '<value>' ? a : b` shows its literal in the journal's
+  script, in a condition and in a log line, also without the ternary, with `===` or `!=`, and with
+  `current.getValue('u_token')`. FIX-145's first version showed it after every compound assignment
+  too.
+- **Files:** `src/mask/text.ts` (the value chain), `src/mask/masking.json`, `test/mask-merge.test.js`,
+  SECURITY.md, CHANGELOG.md.
+- **What to do:** In a secret's value, a literal compared with any operand, a getter's call too, is
+  masked, in every reading, only added to what the reading before hides.
+- **Acceptance criteria:** The shapes above hide their literal in every reading, after `=` and after
+  every compound assignment; FIX-144's generators show nothing that FIX-144's masking hides.
+- **Tests to add:** The shapes in every reading; a differential against FIX-144's masking version.
+
 ### FIX-150 — A property row is not over-refused through a doubted alias
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** FIX-089 · **Effort:** S · **Review:** security · **Stability:** stable ·

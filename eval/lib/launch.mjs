@@ -75,6 +75,17 @@ export function harnessEnv(name, env) {
   return Object.fromEntries(Object.entries(env).filter(([key, value]) => value !== undefined && passes(name, key, env)));
 }
 
+/**
+ * On Windows a variable has one value whatever the letter case of its name, so of two spellings (`Path` and `PATH`) only
+ * the later, an override, stays in `env`: the check then reads what the started program gets. Elsewhere nothing changes.
+ */
+export function dropShadowed(env, platform = process.platform) {
+  if (platform !== "win32") return env;
+  const last = new Map(Object.keys(env).map((key) => [key.toUpperCase(), key]));
+  for (const key of Object.keys(env)) if (last.get(key.toUpperCase()) !== key) delete env[key];
+  return env;
+}
+
 /** What the home of a harness may hold before and after a turn: the sessions that the next turn resumes. Rules are read one by one. */
 export const SESSION_FILES = {
   codex: /^(sessions|state_\d+\.sqlite(-wal|-shm)?)$/,

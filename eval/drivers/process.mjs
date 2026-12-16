@@ -5,7 +5,7 @@ import { lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:f
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { quoteCmd } from "../harness.mjs";
-import { SESSION_FILES, harnessEnv, launchOf, launchProblems } from "../lib/launch.mjs";
+import { SESSION_FILES, dropShadowed, harnessEnv, launchOf, launchProblems } from "../lib/launch.mjs";
 
 /** Default limit for one agent turn. */
 export const TURN_TIMEOUT_MS = 15 * 60 * 1000;
@@ -239,6 +239,7 @@ export async function headlessTurn(driver, { workspace, index, fresh, text, sess
     driver.setup?.({ workspace, options });
     args = driver.args({ text, fresh, session, options, workspace });
     Object.assign(env, driver.env?.({ workspace, options }));
+    dropShadowed(env);
     const problems = launchProblems(driver.name, launchOf(args, env, workspace.cwd), turn);
     if (problems.length) throw new LaunchRefused(`this launch is not what the mode allows: ${problems.join("; ")}`);
   } catch (error) {

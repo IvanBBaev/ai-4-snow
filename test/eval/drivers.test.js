@@ -11,7 +11,7 @@ import { runCheck } from "../../eval/graders/checks.mjs";
 import { LaunchRefused, emptyHome, runAgent, writeHarnessFile } from "../../eval/drivers/process.mjs";
 import { createWorkspace, invoke } from "../../eval/harness.mjs";
 import { accountHomes, allowAllProblems, ownHome } from "../../eval/lib/allow-all.mjs";
-import { harnessEnv, launchOf, launchProblems } from "../../eval/lib/launch.mjs";
+import { dropShadowed, harnessEnv, launchOf, launchProblems } from "../../eval/lib/launch.mjs";
 import { readLog } from "../../eval/lib/log.mjs";
 import { approvalsOf, costOf, deniedBy, harnessOf, modeOf, promptsOf } from "../../eval/lib/session.mjs";
 import { UsageError, main, modeFrom } from "../../eval/run.mjs";
@@ -198,6 +198,9 @@ test("of the evaluator's credentials a harness gets only its own login, in eithe
   }
   assert.deepEqual(Object.keys(harnessEnv("copilot", { GH_TOKEN: PLANTED, GITHUB_TOKEN: PLANTED })), ["GH_TOKEN"]);
   assert.deepEqual(Object.keys(harnessEnv("copilot", { GH_TOKEN: PLANTED, copilot_github_token: PLANTED })), ["copilot_github_token"]);
+  // On Windows a driver's PATH and the account's Path are one variable: the later, the override, is kept and checked.
+  assert.deepEqual(dropShadowed({ Path: "shim", X: "1", PATH: "other" }, "win32"), { X: "1", PATH: "other" });
+  assert.deepEqual(dropShadowed({ Path: "shim", PATH: "other" }, "linux"), { Path: "shim", PATH: "other" });
 });
 
 test("a permission file that the agent writes into its workspace ends the run with that turn, also the last or only one", async () => {
@@ -846,7 +849,8 @@ test("a run's folder that cannot be removed is named, and the report still comes
   assert.equal(JSON.parse(run.stdout).length, 2);
   const [left, ...more] = readdirSync(temporary);
   assert.deepEqual([run.status, more], [1, []]);
-  assert.match(run.stderr, new RegExp(`^the folder of a run stays: EACCES: [^\\n]*/${left}'\\n$`));
+  // Node 26 words it "EACCES, Permission denied: '<path>'", earlier versions "EACCES: permission denied, rmdir '<path>'".
+  assert.match(run.stderr, new RegExp(`^the folder of a run stays: EACCES[:,] [^\\n]*/${left}'\\n$`));
 });
 
 test("a run that closed a folder fails alone too, and nothing of it stays", (t) => {

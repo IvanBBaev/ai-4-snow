@@ -1324,6 +1324,15 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   version 14 hides shows (7,500 texts); over-masking against version 14 in 4,500 texts of the older
   families: 4 more markers in the script, 454 in conditions, 437 in log lines. The masking version is 15,
   so the next `discover` reads everything again.
+- A literal compared with any operand in a secret's value is masked, in the journal's script (written, and
+  when `history show` and `list` read it back), in conditions and in log lines, after `=` and after every
+  compound assignment: `var token = gs.getProperty('x.api_key') == '<value>' ? a : b`, also with `===`, `!=`
+  or `!==`, the literal first, and with `current.getValue('u_token')` (FIX-149); before, the literal showed.
+  It only adds to what version 15 hides. Measured with `test/support/mask-corpus.mjs`: the 1,712 values of this
+  class that version 15 shows (4 seeds of 750 texts, three readings) are 0 and nothing version 15 hides shows
+  (8,700 texts); over-masking against version 15 in 5,700 texts of the older families: 63 more markers in the
+  script, 74 in conditions, 67 in log lines; on 132,554 ordinary lines of the repository's text files one gains
+  a marker (0.001%). The masking version is 16, so the next `discover` reads everything again.
 - A result value written before B-252 could stay on disk in a part of a history line that the
   scrub kept as it was: a finished line glued onto a `started` or `blocked` line in a file the
   scrub had already marked, an entry glued where a value starts, a line past the 1,024-piece cap

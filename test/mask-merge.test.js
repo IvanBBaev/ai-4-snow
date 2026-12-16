@@ -8,8 +8,8 @@ import assert from "node:assert/strict";
 import { maskLine } from "../build/history.js";
 import { maskShown } from "../build/history-view.js";
 import { MARKER, maskLogLine, maskScript, maskText } from "../build/mask/index.js";
-import { maskAsVersion12, maskAsVersion13, maskAsVersion14 } from "../build/mask/text.js";
-import { afterGroup, gluedPieces, mulberry32, queryArguments, showing } from "./support/mask-corpus.mjs";
+import { maskAsVersion12, maskAsVersion13, maskAsVersion14, maskAsVersion15 } from "../build/mask/text.js";
+import { afterGroup, comparedLiteral, gluedPieces, mulberry32, queryArguments, showing } from "./support/mask-corpus.mjs";
 
 const M = MARKER;
 
@@ -313,6 +313,11 @@ const readV14 = {
   "a condition": (text) => maskAsVersion14(text, "text"),
   "a log line": (text) => maskAsVersion14(text, "log"),
 };
+const readV15 = {
+  "the journal's script": (text) => maskAsVersion15(text, "script"),
+  "a condition": (text) => maskAsVersion15(text, "text"),
+  "a log line": (text) => maskAsVersion15(text, "log"),
+};
 const readThen = {
   "the journal's script": (text) => maskAsVersion13(text, "script"),
   "a condition": (text) => maskAsVersion13(text, "text"),
@@ -488,7 +493,7 @@ test("the shapes after a group show in no reading over generated texts, nothing 
       const { text, values } = next();
       texts++;
       for (const reading of Object.keys(readNow)) {
-        const now = readNow[reading](text);
+        const now = readV15[reading](text);
         const before = readV14[reading](text);
         for (const value of values) {
           if (now.includes(value) && !before.includes(value)) lost++;
@@ -498,7 +503,8 @@ test("the shapes after a group show in no reading over generated texts, nothing 
           }
         }
         extraIn[family][reading] += Math.max(0, markers(now) - markers(before));
-        assert.equal(reading === "the journal's script" ? maskScript(now, true).value : readNow[reading](now), now, `${reading} twice: ${text}`);
+        const latest = readNow[reading](text);
+        assert.equal(reading === "the journal's script" ? maskScript(latest, true).value : readNow[reading](latest), latest, `${reading} twice: ${text}`);
       }
     }
   }
@@ -513,4 +519,90 @@ test("the shapes after a group show in no reading over generated texts, nothing 
 const EXTRA_MARKERS = {
   "FIX-002's and the query families": { "the journal's script": 4, "a condition": 454, "a log line": 437 },
   "the shapes' family": { "the journal's script": 717, "a condition": 1732, "a log line": 1447 },
+};
+
+test("a literal compared with any operand in a secret's value is masked in every place that prints it, after `=` and every compound assignment (FIX-149)", () => {
+  for (const [kind, v] of Object.entries(AFTER_KINDS)) {
+    const parses = [
+      `var token = gs.getProperty('x.api_key') == '${v}' ? a : b`,
+      `token = current.getValue('u_token') === "${v}"`,
+      `var pwd = x != '${v}' ? 1 : 2; gs.info('done')`,
+      `sessionToken = '${v}' !== current.getValue('u_token');`,
+    ];
+    const notParsing = [
+      `token = gs.getProperty('x.api_key') == '${v}' ? (a`,
+      `password ||= x === '${v}' &&`,
+      `apiKey = current.getValue('u_token') !== '${v}'] ? {`,
+    ];
+    const compound = ["+=", "-=", "*=", "/=", "%=", "||=", "&&=", "??=", "<<=", ">>=", ">>>=", "**=", "|=", "&=", "^="].map(
+      (operator) => `token ${operator} current.getValue('u_token') == '${v}' ? a : b`,
+    );
+    for (const place of Object.keys(STAND)) {
+      for (const text of place === "a condition that does not parse" ? notParsing : [...parses, ...notParsing, ...compound]) {
+        const masked = printed(text, place);
+        assert.ok(!masked.includes(v), `${kind}, ${place}: ${masked}`);
+        assert.equal(printed(masked, place), masked, `${kind}, ${place} twice: ${text}`);
+      }
+    }
+    const shapeShown = [...parses, ...compound].some((text) => ["script", "log", "text"].some((reading) => maskAsVersion15(text, reading).includes(v)));
+    assert.ok(shapeShown, `${kind}: version 15 showed it`);
+  }
+  // A comparison outside a secret's value, a literal that says nothing, and a statement after the value stay as they are.
+  for (const text of [
+    `if (state == 'closed') x = 1`,
+    `var token = abc; if (state == 'closed') x = 1`,
+    `token = a == '' ? 1 : 2`,
+    `token = a == null ? 1 : 2; if (b == 'hello world') c()`,
+    `var count = n == 'hello'\nif (status != 'ready') go()`,
+  ]) {
+    for (const reading of Object.keys(readNow)) assert.equal(readNow[reading](text), readV15[reading](text), `${reading}: ${text}`);
+  }
+  for (const text of [`if (state == 'closed') x = 1`, `var count = n == 'hello'\nif (status != 'ready') go()`])
+    for (const place of Object.keys(STAND)) assert.equal(printed(text, place), text, `${place}: ${text}`);
+});
+
+test("the comparisons in a secret's value show in no reading over generated texts, nothing that version 15 hides shows, and the changes are counted (FIX-149)", () => {
+  const markers = (text) => (text.match(/\[REDACTED:[a-z]+\]/g) ?? []).length;
+  const shown = { "version 15": 0, "version 16": 0 };
+  const extra = Object.fromEntries(Object.keys(readNow).map((reading) => [reading, 0]));
+  const extraIn = { "the comparisons' family": { ...extra }, "FIX-002's, the query and the group families": { ...extra } };
+  let lost = 0;
+  let texts = 0;
+  const families = [
+    ...[1, 2, 3, 4].map((seed) => ["the comparisons' family", comparedLiteral(seed)]),
+    ...[11, 12, 13].flatMap((seed) => ["gluedfrag", "glued14"].map((family) => ["FIX-002's, the query and the group families", gluedPieces(seed, family)])),
+    ...[11, 12, 13, 14, 15, 16].map((seed) => ["FIX-002's, the query and the group families", gluedPieces(seed, "gluedlog")]),
+    ...[101, 202, 303].map((seed) => ["FIX-002's, the query and the group families", queryArguments(seed, false)]),
+    ...[1, 2, 3, 4].map((seed) => ["FIX-002's, the query and the group families", afterGroup(seed)]),
+  ];
+  for (const [family, next] of families) {
+    for (let i = 0; i < (family === "the comparisons' family" ? 750 : 300); i++) {
+      const { text, values } = next();
+      texts++;
+      for (const reading of Object.keys(readNow)) {
+        const now = readNow[reading](text);
+        const before = readV15[reading](text);
+        for (const value of values) {
+          if (now.includes(value) && !before.includes(value)) lost++;
+          if (family === "the comparisons' family") {
+            if (before.includes(value)) shown["version 15"]++;
+            if (now.includes(value)) shown["version 16"]++;
+          }
+        }
+        extraIn[family][reading] += Math.max(0, markers(now) - markers(before));
+        assert.equal(reading === "the journal's script" ? maskScript(now, true).value : readNow[reading](now), now, `${reading} twice: ${text}`);
+      }
+    }
+  }
+  assert.equal(texts, 3000 + 4500 + 1200);
+  assert.equal(lost, 0);
+  assert.ok(shown["version 15"] > 0, "the class shows in version 15");
+  assert.equal(shown["version 16"], 0);
+  // Markers that version 16 puts in beyond version 15's: the first family plants the shapes on purpose, the others are over-masking.
+  assert.deepEqual(extraIn, COMPARED_MARKERS);
+});
+
+const COMPARED_MARKERS = {
+  "FIX-002's, the query and the group families": { "the journal's script": 63, "a condition": 74, "a log line": 67 },
+  "the comparisons' family": { "the journal's script": 367, "a condition": 709, "a log line": 636 },
 };

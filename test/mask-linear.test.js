@@ -244,3 +244,28 @@ test("a secret's value after a group, and a literal read by its shape, are maske
     ])
       assertLinear((text) => (mask("x"), mask(text)), input, sizes, 10, `${name} as ${what}`);
 });
+
+test("a literal compared in a secret's value is masked in time linear in the text, in every reading (FIX-149)", () => {
+  const fill = (unit) => (size) => unit.repeat(Math.ceil(size / unit.length));
+  const shapes = {
+    "comparisons in one value": (size) => `token = ${fill("x == 'a1b2c3' || ")(size)}`,
+    "names, each followed by a comparison": (size) => fill("token = a != 'ab12' ? b : c\n")(size),
+    "a long literal compared": (size) => `token = x === '${fill("hello world ")(size)}'`,
+    "unclosed quotes after a comparison": (size) => `token = x == ${fill("'a")(size)}`,
+    "unclosed double quotes after names": (size) => fill(`token = f(x) == "a `)(size),
+    "operators and spaces": (size) => `token${" ==".repeat(Math.ceil(size / 3))}`,
+    "getter keys of a secret's name": (size) => fill("current.getValue('u_token') == ")(size),
+    "escaped double quotes": (size) => `token = x == ${fill('\\"')(size)}`,
+    "escaped single quotes": (size) => `token = x == ${fill("\\'")(size)}`,
+    "escaped backticks": (size) => `token = x == ${fill("\\`")(size)}`,
+    "closers and openers": (size) => `token = ${fill(") == (")(size)}`,
+    "newlines in a value": (size) => `token = x\n${fill("\n  ? a == 'b1c2d3'")(size)}`,
+  };
+  for (const [name, input] of Object.entries(shapes))
+    for (const [what, mask, sizes] of [
+      ["the journal's script", (text) => maskScript(text).value, [1 << 12, 1 << 15]],
+      ["a condition", (text) => maskText(text), [1 << 10, 1 << 13]],
+      ["a log line", (text) => maskLogLine(text).value, [1 << 12, 1 << 15]],
+    ])
+      assertLinear((text) => (mask("x"), mask(text)), input, sizes, 10, `${name} as ${what}`);
+});

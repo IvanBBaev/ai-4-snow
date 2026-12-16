@@ -53,6 +53,11 @@
       "version": 15,
       "relaxes": false,
       "what": "FIX-148: a secret's value that stands after a group or a call to its end (the literals in the group, and the literals and bare values of digits or lower-case letters after it) is masked in every reading; in a condition and in a log line every literal is also read by FIX-157's shapes (a random run, a run url.highEntropy judges), whatever names stand around it, added to what version 14 hides."
+    },
+    {
+      "version": 16,
+      "relaxes": false,
+      "what": "FIX-149: in a secret's value (after its name and `=`, `:` or any compound assignment), a literal compared with any operand (`==`, `===`, `!=`, `!==`, a getter's call too: `current.getValue('u_token')`), the literal after the operator and the one before it, is masked in every reading, added to what version 15 hides."
     }
   ],
   "fieldNames": [

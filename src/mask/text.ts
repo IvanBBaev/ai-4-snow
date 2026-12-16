@@ -1686,6 +1686,111 @@ function secretShapes(text: string): string {
   return replaceRanges(text, spans);
 }
 
+/** False while maskAsVersion15 and earlier read: the reading of FIX-149 (comparedLiterals) is then left out. */
+let compareRead = true;
+const COMPARISON = /^(?:===|!==|==|!=)/;
+/** What may continue a value on the next line: an operator, a call or a member, not a new statement. */
+const CONTINUES = /[?:&|+.=!<>*/%^,]/;
+/** What `typeof` gives back: a literal that is one of these names a type, not a value (and `typeof` itself is masked as it is, so the text cannot say which). */
+const TYPEOF_RESULTS = new Set(["string", "number", "boolean", "object", "undefined", "function", "symbol", "bigint"]);
+
+/**
+ * A literal compared with any operand in a secret's value (FIX-149): after a secret's name and its operator (`=`, `:`, every
+ * compound assignment, or a comparison itself), up to the end of the statement, the literal that stands after `==`, `===`, `!=`
+ * or `!==` (`var token = gs.getProperty('x.api_key') == '<value>' ? a : b`, `current.getValue('u_token') !== '<value>'`) and the
+ * literal before it are masked, as markers in place of their contents. A call `f('<secret name>')` opens such a value too.
+ * One pass over the text: a quote that closes nothing is recorded per kind. Only the text's own ranges: a reading that merges.
+ */
+function comparedLiterals(text: string): string {
+  if (!namesSecret(text)) return text;
+  const spans: Array<[number, number]> = [];
+  const unclosed = new Set<string>();
+  let inValue = false;
+  let depth = 0;
+  let valueDepth = 0;
+  let before: [number, number] | undefined;
+  let compared = false;
+  const open = (): void => {
+    if (!inValue) valueDepth = depth;
+    inValue = true;
+  };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i] as string;
+    if (c === " " || c === "\t" || c === "\r") continue;
+    if (c === "\n") {
+      let next = i + 1;
+      while (next < text.length && /\s/.test(text[next] as string)) next++;
+      if (inValue && !CONTINUES.test(text[next] ?? "")) inValue = false;
+      i = next - 1;
+      continue;
+    }
+    if (c === '"' || c === "'" || c === "`") {
+      const end = unclosed.has(c) ? -1 : literalEnd(text, i, text.length);
+      if (end < 0) {
+        unclosed.add(c);
+        before = undefined;
+        compared = false;
+        continue;
+      }
+      const content = text.slice(i + 1, end);
+      if (compared && !keptLiteral(content) && !TYPEOF_RESULTS.has(content)) spans.push([i + 1, end]);
+      before = [i + 1, end];
+      compared = false;
+      let openAt = i - 1;
+      while (openAt >= 0 && (text[openAt] === " " || text[openAt] === "\t")) openAt--;
+      let close = end + 1;
+      while (close < text.length && (text[close] === " " || text[close] === "\t")) close++;
+      if (text[openAt] === "(" && text[close] === ")" && isSecretName(text.slice(i + 1, end))) open();
+      i = end;
+      continue;
+    }
+    if (c === ";") {
+      inValue = false;
+      before = undefined;
+      compared = false;
+      continue;
+    }
+    if (c === "(" || c === "[" || c === "{") {
+      depth++;
+      before = undefined;
+      continue;
+    }
+    if (c === ")" || c === "]" || c === "}") {
+      depth--;
+      before = undefined;
+      if (inValue && depth < valueDepth) inValue = false;
+      continue;
+    }
+    if (!OPERATOR_CHARS.includes(c)) {
+      before = undefined;
+      compared = false;
+      continue;
+    }
+    let stop = i + 1;
+    while (stop < text.length && stop - i < 4 && OPERATOR_CHARS.includes(text[stop] as string)) stop++;
+    const run = text.slice(i, stop);
+    if (run.endsWith("=") || run.endsWith(":")) {
+      let nameEnd = i;
+      while (nameEnd > 0 && /\s/.test(text[nameEnd - 1] as string)) nameEnd--;
+      if (/["'`]/.test(text[nameEnd - 1] ?? "")) nameEnd--;
+      let nameStart = nameEnd;
+      while (nameStart > 0 && nameEnd - nameStart < NAME_BACK && /[\w$.-]/.test(text[nameStart - 1] as string)) nameStart--;
+      // A quoted name that this operator follows is the name, not a literal compared.
+      if (nameStart < nameEnd && isSecretName(text.slice(nameStart, nameEnd))) {
+        open();
+        if (before !== undefined && before[1] === nameEnd) before = undefined;
+      }
+    }
+    if (COMPARISON.test(run) && inValue) {
+      if (before !== undefined && !keptLiteral(text.slice(before[0], before[1]))) spans.push(before);
+      compared = true;
+    } else compared = false;
+    before = undefined;
+    i = stop - 1;
+  }
+  return replaceRanges(text, spans);
+}
+
 /** `text` with each of the ranges, which may overlap, one marker. */
 function replaceRanges(text: string, ranges: Array<[number, number]>): string {
   if (ranges.length === 0) return text;
@@ -3458,10 +3563,9 @@ function compoundShapes(text: string): boolean {
  */
 function additive(text: string, read: (text: string, compound: boolean, first: boolean) => Masked, shapes = false): Masked {
   const before = read(text, false, true);
-  // FIX-148's readings, which only add: a secret's value after a group or a call; in a condition or a log line, a literal's shape too.
-  const extra = shapeRead
-    ? [secretShapes, ...(shapes ? [literalShapes] : [])].map((reading) => ({ reading, value: reading(text) })).filter((e) => e.value !== text)
-    : [];
+  // FIX-148's and FIX-149's readings, which only add: a secret's value after a group or a call; a literal compared in a secret's value; in a condition or a log line, a literal's shape too.
+  const readingsOf = [...(shapeRead ? [secretShapes, ...(shapes ? [literalShapes] : [])] : []), ...(compareRead ? [comparedLiterals] : [])];
+  const extra = readingsOf.map((reading) => ({ reading, value: reading(text) })).filter((e) => e.value !== text);
   const compound = compoundShapes(text);
   if (!compound && extra.length === 0) return before;
   const readings: Merged[] = [{ value: before.value, again: (current) => read(current, false, false).value, settled: true }];
@@ -3612,6 +3716,7 @@ export function maskCodeText(text: string, context: MaskContext = {}): string {
 export function maskAsVersion10(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
   wholeRead = false;
   shapeRead = false;
+  compareRead = false;
   try {
     if (kind === "script") return scriptReading(text, false, context, false).value;
     if (kind === "log") return logLineAs(text, context, false).value;
@@ -3619,6 +3724,7 @@ export function maskAsVersion10(text: string, kind: "script" | "text" | "query" 
   } finally {
     wholeRead = true;
     shapeRead = true;
+    compareRead = true;
   }
 }
 
@@ -3646,11 +3752,21 @@ export function maskAsVersion13(text: string, kind: "script" | "text" | "query" 
 export function maskAsVersion14(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
   shapeRead = false;
   try {
+    return maskAsVersion15(text, kind, context);
+  } finally {
+    shapeRead = true;
+  }
+}
+
+/** For the tests: what version 15 (FIX-148) makes of a text, which FIX-149's reading only adds to. */
+export function maskAsVersion15(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
+  compareRead = false;
+  try {
     if (kind === "script") return maskScript(text, false, context).value;
     if (kind === "log") return maskLogLine(text, context).value;
     return maskText(text, kind, context);
   } finally {
-    shapeRead = true;
+    compareRead = true;
   }
 }
 

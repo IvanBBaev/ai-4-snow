@@ -504,3 +504,55 @@ export function afterGroup(seed, kinds = ["digits", "lower", "mixed"]) {
     return { text: parts.join(pick(["; ", ";\n", " "])), values };
   };
 }
+
+/**
+ * A literal compared with an operand in a secret's value (FIX-149): `var token = gs.getProperty('x.api_key') == '<value>' ? a : b`,
+ * also `===`, `!=`, `!==`, the literal first, `current.getValue('u_token')` as the operand, after `=`, `:` and every compound
+ * assignment. The values are digits, lower-case letters or mixed, made at run time. `values` are all that a reading must hide.
+ */
+export function comparedLiteral(seed) {
+  const random = mulberry32(seed);
+  const int = (n) => Math.floor(random() * n);
+  const pick = (xs) => xs[int(xs.length)];
+  const LOW = "abcdefghijkmnpqrstuvwxyz";
+  let k = seed * 1000;
+  const value = () => {
+    const n = k++;
+    const kind = pick(["digits", "lower", "mixed"]);
+    if (kind === "digits") return `${918273645 + 7 * n}`;
+    if (kind === "lower") return `qzv${[...Array(5)].map((_, i) => LOW[Math.floor((n + 3 * i) / (i + 1)) % 24]).join("")}k${LOW[n % 24]}`;
+    return `Zq7${n.toString(36)}x${LOW[n % 24].toUpperCase()}w${int(90) + 10}`;
+  };
+  const NAMES = ["token", "pwd", "password", "sessionToken", "api_key", "client_secret", "u_token", "access_token"];
+  const OPS = ["=", " = ", ": ", "+=", " -= ", "*=", " ||= ", " &&= ", " ??= ", " <<= ", ">>>=", " **= ", "%=", " |= "];
+  const COMPARE = ["==", " === ", " != ", "!==", " == "];
+  const OPERANDS = [
+    "gs.getProperty('x.api_key')",
+    "current.getValue('u_token')",
+    "current.u_token",
+    "getToken()",
+    "x",
+    "(a + b)",
+    "gr.getValue('password').trim()",
+  ];
+  const TAILS = ["", " ? a : b", " ? 'ok' : 'no'", " || y", ";", ";\n", " && z", "\n  ? a\n  : b"];
+  return () => {
+    const values = [];
+    const q = pick(["'", '"']);
+    const V = () => {
+      const v = value();
+      values.push(v);
+      return `${q}${v}${q}`;
+    };
+    const one = () => {
+      const operand = pick(OPERANDS);
+      const compare = pick(COMPARE);
+      const comparison = int(3) === 0 ? `${V()}${compare}${operand}` : `${operand}${compare}${V()}`;
+      const more = int(3) === 0 ? ` || ${pick(OPERANDS)}${pick(COMPARE)}${V()}` : "";
+      return `${pick(["var ", "", "let "])}${pick(NAMES)}${pick(OPS)}${comparison}${more}${pick(TAILS)}`;
+    };
+    const parts = [one()];
+    if (int(2) === 0) parts.push(`gs.info(${q}done${q}); count = n == ${q}hello${q}`);
+    return { text: parts.join(pick(["; ", ";\n", "\n"])), values };
+  };
+}

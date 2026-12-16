@@ -155,7 +155,7 @@ import {
   type NameSource,
   type UnseenName,
 } from "./rules/never.js";
-import { aroundText, queryBodyJudge, type QueryBodyJudge } from "./query-body.js";
+import { aroundText, holdsLineContinuation, queryBodyJudge, type QueryBodyJudge } from "./query-body.js";
 import { QUERY_METHODS, QUERY_SCRIPT_RULE, QUERY_SCRIPT_WHY, reachesDefiner, RECORD_GETTERS, shownScript } from "./rules/query-script.js";
 import { UNRESOLVED_TABLE_RULE, unresolvedTableEffect } from "./rules/unresolved-table.js";
 import { A4S_MEMBERS } from "./params-trust.js";
@@ -4778,9 +4778,12 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       ...templates.filter((t) => t.quasis.some(hasKeyword)).map((t) => ({ start: t.start, end: t.end, texts: t.quasis })),
       ...regexes.filter((r) => hasKeyword(r.pattern)).map((r) => ({ start: r.start, end: r.end, texts: [r.pattern] })),
     ];
+    // FIX-208: the first string literal that holds a line continuation, which the engine may keep as a line break.
+    const continued = strings.find((s) => holdsLineContinuation(source.text.slice(s.start, s.end)));
     return (judge = queryBodyJudge({
       script: aroundText(source.text, keywordSpans),
       words: textWords(source.text),
+      ...(continued ? { continued: source.positionAt(continued.start).line } : {}),
       ...(options.files ? { files: options.files } : {}),
       ...(options.frame ? { frame: true } : {}),
       confidence: "medium",

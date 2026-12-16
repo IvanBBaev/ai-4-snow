@@ -832,6 +832,19 @@ do not stop the run; they come back in `analysis`.
   leaves is sent, so it is reported at line 1, column 1.
   A `--file` may hold them (right-to-left text carries such marks): it runs, with one warning per
   parameter that names it, the code points and their count.
+  In code and in comments (FIX-208), a character above U+FFFF whose low 16 bits are one of them or a
+  space separator is refused too, though it shows as a glyph of its own: the instance's script
+  engine tests such a code point there by those 16 bits, so it may drop it like a format character
+  (between a block comment's `*` and `/`, that ends the comment) or read it as white space between
+  tokens. A string's text and an untagged template's text keep it, so it passes there, but not
+  inside a string's escape, which the engine reads with that test too. In a tagged template's text
+  (`String.raw` too) every character above U+FFFF is refused, an emoji too, as the tag gets it cut
+  to its low 16 bits; a `javascript:` value's script gets the script's own rules with its string's
+  escapes decoded, so an escaped hidden character is refused there; and where the script does not
+  parse, the first kind is refused wherever it stands and any other character above U+FFFF after a
+  backtick. So is an HTML-like comment the engine reads otherwise (a `-->` after a comment on its
+  line, which it reads as `--` and `>`), and a `javascript:` value's script read in a script whose
+  string literal holds a line continuation, whose line break the engine may keep (SECURITY.md).
 - A line that imitates the attribution trailer (B-020) gives a `META-TRAILER-FORGED` block on
   every profile (past 100 such lines, one more finding covers the rest), and no `--force`,
   `--allow`, `--write` or suppression comment lowers it: a comment with a line whose text, past

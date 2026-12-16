@@ -882,6 +882,36 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Security
 
+- `META-HIDDEN-CHAR` refuses where the instance's script engine reads as code what the analyzer
+  reads as text or a comment. A character above U+FFFF where the engine reads it otherwise than it
+  shows: in code and in comments, one whose low 16 bits are one of its characters or a space
+  separator, as the engine tests such a code point there by those 16 bits, so a cuneiform sign or a
+  CJK ideograph can act as a zero-width space, which it drops, or as white space between tokens, and
+  the code that runs differs from the code the analyzer reads; between a block comment's `*` and `/`
+  it ends the comment for the engine, so code the analyzer reads as a comment runs. Code is all but a
+  string literal and a template's text, as the parse reads the script; a regular expression literal
+  and a template's substitutions are code, and inside a string's escape, whose every character the
+  engine reads with that test, such a character is refused too: between a backslash and a quote the
+  engine drops it and reads the quote as escaped, so its string runs on and what the analyzer reads
+  as the next string literal runs as code. In a tagged template's text, `String.raw`'s included,
+  every character above U+FFFF is refused, an emoji too: the tag gets the raw text with each such
+  character cut to its low 16 bits, so they can spell a table's name or code the analyzer reads as
+  other text. The script of a `javascript:` value, which the instance runs when the query runs, gets
+  the script's own rules with its string's escapes decoded: a hidden character is refused anywhere
+  in it though the string spells it as an escape, such a character above U+FFFF by where it stands,
+  and a script that holds one is no allow-listed call. Where the script does not parse, the text
+  scan cannot tell code from a string or a template as the engine does, so such an alias is refused
+  wherever it stands and every other character above U+FFFF after a backtick. A string's text and an
+  untagged template's text keep it, so it passes there, and the output, the `--file` warning and a
+  reason's cleaning keep it as it is; one in a comment and a tagged template with an emoji are
+  refused though nothing hides. An HTML-like comment the engine reads otherwise is refused too: a
+  `-->` after a comment on its line, which the analyzer reads as a comment to the line's end and the
+  engine as `--` and `>` before code that runs, and, where the script does not parse, a `<!--` and a
+  `-->` after only white space and comment text in the text scan's code, which reads neither as a
+  comment; `while (n-->0)` passes. And a `javascript:` value's script the never list reads is
+  refused in a script whose string literal holds a line continuation, whose line break the engine
+  may keep in the value where the analyzer drops it; not observed on an instance, it is refused
+  until it is (FIX-208).
 - A write on a table the run's parameters do not name is refused whatever the allow, on every
   profile (OD-75 E15-Q6). Before, `--write --allow WRITE-UNRESOLVED-TABLE` sent a write on a table the
   analyzer could not resolve to a literal name on a profile that is not protected: a name read from a

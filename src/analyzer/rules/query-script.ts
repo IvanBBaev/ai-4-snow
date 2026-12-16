@@ -64,7 +64,7 @@ import {
   type SequenceOptions,
 } from "../encoded-query.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
-import { aroundText, queryBodyJudge, type QueryBodyJudge, type QuerySite } from "../query-body.js";
+import { aroundText, holdsLineContinuation, queryBodyJudge, type QueryBodyJudge, type QuerySite } from "../query-body.js";
 import type { Binding, Definition } from "../scope.js";
 import type { AnalyzeOptions, Finding, Position } from "../types.js";
 import { aliasedGlobalName, globalName, likely, type ValueSet } from "../values.js";
@@ -702,6 +702,8 @@ export function queryScriptRule(config: QueryScriptOptions = {}): WalkRule {
   const returns = new Map<AnyNode, Array<AnyNode | null>>();
   /** A string of the script holds `javascript:`: only then are the other strings judged. */
   let scriptText = false;
+  /** FIX-208: the script's first string literal that holds a line continuation, which the engine may keep as a line break. */
+  let continued: AnyNode | undefined;
 
   const memberName = (member: AnyNode, ctx: WalkContext): string | undefined =>
     member.type === "MemberExpression" ? (staticPropertyName(member) ?? (member.computed ? ctx.values.stringOf(member.property) : undefined)) : undefined;
@@ -838,6 +840,7 @@ export function queryScriptRule(config: QueryScriptOptions = {}): WalkRule {
       const text = literalText(node);
       if (text === undefined) return;
       if (hasKeyword(text)) scriptText = true;
+      if (!continued && typeof node.raw === "string" && holdsLineContinuation(node.raw)) continued = node;
     } else if (node.type === "TemplateLiteral") {
       if (node.quasis.some((q) => hasKeyword(q.value.raw) || (typeof q.value.cooked === "string" && hasKeyword(q.value.cooked)))) scriptText = true;
       if (ctx.parent?.type === "TaggedTemplateExpression") return;
@@ -1412,6 +1415,8 @@ export function queryScriptRule(config: QueryScriptOptions = {}): WalkRule {
         return (judge = queryBodyJudge({
           ...(source ? { script: aroundText(source.text, spans) } : {}),
           words,
+          // Refused whatever its line: none known is line 1.
+          ...(continued ? { continued: source?.positionAt(continued.start).line ?? continued.loc?.start.line ?? 1 } : {}),
           ...(config.files ? { files: config.files } : {}),
           ...(config.frame ? { frame: true } : {}),
           ...(config.trust ? { trust: config.trust } : {}),

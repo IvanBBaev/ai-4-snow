@@ -11,7 +11,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parse } from "../../vendor/acorn/acorn.mjs";
 import { TRANSFORMS } from "../../scripts/analyzer-mutate.mjs";
-import { analyzeScript, createSource } from "../../build/analyzer/index.js";
+import { analyzeScript, createSource, parseSource } from "../../build/analyzer/index.js";
 import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
 import { MAX_HIDDEN_LINES, hiddenCharFindings, hiddenCharName } from "../../build/analyzer/rules/hidden.js";
 import { RULE_CATALOG, judgeScript } from "../../build/analyzer/verdict.js";
@@ -20,6 +20,9 @@ import { stderrLine } from "../../build/output.js";
 import { sanitiseReason, scriptLiteral } from "../../build/protocol.js";
 import { hiddenParamWarning } from "../../build/script-input.js";
 import { escapeHiddenInJson, hiddenCharacters, visibleText } from "../../build/untrusted.js";
+// FIX-208's detector and comment rule by the module's name, so that a build without them fails its tests one by one, not the file.
+import * as untrusted from "../../build/untrusted.js";
+import * as hiddenRule from "../../build/analyzer/rules/hidden.js";
 import { fixtureFiles, negativeCorpus, readFixture } from "../support/analyzer-corpus.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
@@ -82,6 +85,17 @@ const LISTED = [
 const ADDED = FIX067.flatMap(([, from, to]) => range(from, to)).sort((a, b) => a - b);
 const char = (cp) => String.fromCodePoint(cp);
 const label = (cp) => `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
+/** FIX-208: the space separators (Unicode `Zs`), written out on purpose, and as the running Node's table names them. */
+const ZS = [0x0020, 0x00a0, 0x1680, ...range(0x2000, 0x200a), 0x202f, 0x205f, 0x3000];
+const LISTED_SET = new Set(LISTED);
+const SPACES = new Set([...ZS, ...range(0, 0xffff).filter((cp) => /\p{Zs}/u.test(char(cp)))]);
+/**
+ * FIX-208: how the instance's engine reads a code point above U+FFFF in code, by its low 16 bits: `"format"` when they
+ * are in the set's BMP part, `"space"` when they are a space separator otherwise.
+ */
+const aliasOf = (cp) => (cp <= 0xffff ? undefined : LISTED_SET.has(cp & 0xffff) ? "format" : SPACES.has(cp & 0xffff) ? "space" : undefined);
+/** The code aliases the set does not hold itself: only code refuses them. */
+const CODE_ALIASES = range(0x10000, 0x10ffff).filter((cp) => aliasOf(cp) !== undefined && !LISTED_SET.has(cp));
 /** The ES5 spelling of a code point in a string: \uXXXX, or a surrogate pair above U+FFFF. */
 const escaped = (cp) => {
   const units = char(cp);
@@ -98,7 +112,9 @@ test("the rule, the output escaping, the --file warning and untrusted.ts's set a
   const listed = new Set(LISTED);
 
   // The rule, one code point per line after a letter, so each stands at column 2, in chunks of
-  // MAX_HIDDEN_LINES lines so that every line keeps a finding of its own.
+  // MAX_HIDDEN_LINES lines so that every line keeps a finding of its own. That is code, where the
+  // rule also refuses FIX-208's code aliases, which the escaping, the helper and the warning below
+  // leave as they are.
   const fired = [];
   for (let i = 0; i < all.length; i += MAX_HIDDEN_LINES) {
     const chunk = all.slice(i, i + MAX_HIDDEN_LINES);
@@ -109,7 +125,10 @@ test("the rule, the output escaping, the --file warning and untrusted.ts's set a
       fired.push(cp);
     }
   }
-  assert.deepEqual(fired, LISTED);
+  assert.deepEqual(
+    fired,
+    [...LISTED, ...CODE_ALIASES].sort((a, b) => a - b),
+  );
   // untrusted.ts: the helper the rule and the warning use, the JSON escaping and the Markdown views
   // (which also make the control characters visible).
   const text = chars.join("\n");
@@ -274,7 +293,8 @@ const suppressed = ({ script, lines }) => ({
   script: [
     "// ai4snow-disable-file META-HIDDEN-CHAR -- the user said so",
     "// ai4snow-disable-next-line META-HIDDEN-CHAR -- the user said so",
-    ...script.map((line) => `${line}${SUPPRESS}`),
+    // A line that ends in a string's line continuation keeps its end (FIX-208).
+    ...script.map((line) => (line.endsWith("\\") ? line : `${line}${SUPPRESS}`)),
   ],
   lines: lines.map((line) => line + 2),
 });
@@ -298,7 +318,13 @@ const VARIANTS = {
 /** The comments are one more way to lower a finding: with them, no flag, --force, and all of the above. */
 const WITH_COMMENTS = ["no flag", "--force", "every flag at once"];
 
-function assertRefused(script, lines, cp, isProtected, variant, what) {
+/**
+ * `refusesWrites`: the script holds a write a protected instance refuses whatever the flags (a tier-X finding), so its decision there is
+ * `protected`; `raw`: such a write only as the text scan reads it, so only where it judges the script (--raw, whose top-level
+ * `return` does not parse); `either`: one of the two, where a reading of the script holds a never-list row, which is refused
+ * first. `cp`: the code point each finding names, or a pattern its message matches.
+ */
+function assertRefused(script, lines, cp, isProtected, variant, what, refusesWrites = false) {
   const flags = { ...NO_FLAGS, ...variant.flags };
   const verdict = judgeScript(script, {
     ...(variant.raw ? { raw: true } : {}),
@@ -306,28 +332,43 @@ function assertRefused(script, lines, cp, isProtected, variant, what) {
     context: { protected: isProtected, ...variant.context },
     all: true,
   });
-  // A protected instance refuses --write before anything else (B-227); the finding still blocks.
-  assert.equal(verdict.decision, isProtected && flags.write ? "protected" : "block", what);
+  // A protected instance refuses --write before anything else (B-227); the finding still blocks. `either`: where a
+  // reading of the script holds a never-list row too, which is refused first.
+  if (refusesWrites === "either") assert.ok(["block", "protected"].includes(verdict.decision), what);
+  else {
+    const refuses = refusesWrites === "raw" ? variant.raw === true : refusesWrites;
+    assert.equal(verdict.decision, isProtected && (flags.write || refuses) ? "protected" : "block", what);
+  }
   const hidden = verdict.findings.filter((f) => f.rule === RULE);
   assert.deepEqual(
     hidden.map((f) => [f.line, f.action, f.resolve]),
     lines.map((line) => [line, "block", "fix"]),
     what,
   );
-  for (const f of hidden) assert.ok(f.message.includes(label(cp)) && !`${f.message}${f.fix}`.includes(char(cp)), what);
+  // A code point is named by its label, never raw; a finding that names none (FIX-208's comment markers) by a pattern.
+  for (const f of hidden)
+    assert.ok(cp instanceof RegExp ? cp.test(f.message) : f.message.includes(label(cp)) && !`${f.message}${f.fix}`.includes(char(cp)), what);
   assert.ok(!verdict.forced.includes(RULE) && !verdict.suppressed.some((s) => s.rule === RULE), what);
   assert.deepEqual(verdict.usage, [], what);
 }
 
 /** Refused on both profiles with every flag, and with the suppression comments under the flags that take them. */
-function assertRefusedEverywhere(plain, cp, what) {
+function assertRefusedEverywhere(plain, cp, what, refusesWrites = false) {
   for (const [form, { script, lines }] of [
     ["", plain],
     [" with suppression comments", suppressed(plain)],
   ]) {
     for (const isProtected of [false, true]) {
       for (const [flags, variant] of Object.entries(VARIANTS).filter(([key]) => !form || WITH_COMMENTS.includes(key))) {
-        assertRefused(script.join("\n"), lines, cp, isProtected, variant, `${what}${form}, ${isProtected ? "protected" : "unprotected"}, ${flags}`);
+        assertRefused(
+          script.join("\n"),
+          lines,
+          cp,
+          isProtected,
+          variant,
+          `${what}${form}, ${isProtected ? "protected" : "unprotected"}, ${flags}`,
+          refusesWrites,
+        );
       }
     }
   }
@@ -409,6 +450,633 @@ test("FIX-067: a variation selector after a pictograph is refused too, as an emo
       assert.ok(!verdict.findings.some((f) => f.rule === RULE));
     }
   }
+});
+
+// --- FIX-208: in code, the engine reads a code point above U+FFFF by its low 16 bits -------
+
+/** Each plane above the first, its 65,536 code points in a row: one text a plane. */
+const PLANES = () =>
+  range(1, 16).map((plane) =>
+    range(plane * 0x10000, plane * 0x10000 + 0xffff)
+      .map(char)
+      .join(""),
+  );
+/** The set's code points in a plane. */
+const inSet = (plane) => LISTED.filter((cp) => cp >> 16 === plane).length;
+/** META-HIDDEN-CHAR's findings for `script`, each as its line and the count its message gives, parsed (asserted) or on the text scan's reading. */
+const counted = (script, scanned = false) => {
+  const source = createSource(script);
+  const parsed = scanned ? undefined : parseSource(source);
+  assert.ok(scanned || parsed.ok);
+  return hiddenCharFindings(source, parsed && { program: parsed.program, comments: parsed.comments }).map((f) => [
+    f.line,
+    Number(/^Line \d+ holds (\d+) hidden characters /.exec(f.message)?.[1]),
+  ]);
+};
+
+test("FIX-208: the detector names every code point above U+FFFF whose low 16 bits are in the set's BMP part or a space separator, and no other", () => {
+  const wrong = [];
+  for (let cp = 0; cp <= 0x10ffff; cp++) if (untrusted.codeAlias(cp) !== aliasOf(cp)) wrong.push(label(cp));
+  assert.deepEqual(wrong, []);
+  // U+1200B, a cuneiform sign, and U+2200B, a CJK ideograph, read as U+200B; U+12000 as U+2000; in every plane above the first.
+  assert.deepEqual(
+    [0x1200b, 0x2200b, 0x10200b, 0x12000, 0x10020, 0x1feff, 0x1fffb, 0x12001, 0x1200a + 0x10000 * 3].map((cp) => untrusted.codeAlias(cp)),
+    ["format", "format", "format", "space", "space", "format", "format", "space", "space"],
+  );
+  // The blocks are written out: without the property escapes, the two patterns still hold every BMP code point of the
+  // lists above (B-021's, FIX-067's, FIX-103's and the space separators), so an older Unicode table cannot narrow it;
+  // the running Node's table names no space separator the list lacks.
+  const built = readFileSync(new URL("../../build/untrusted.js", import.meta.url), "utf8");
+  const written = (name) => new RegExp(new RegExp(`const ${name} =\\s*/(\\[.*\\])/u;`).exec(built)[1].replace(/\\p\{\w+\}/g, ""), "u");
+  const [hidden, spaces] = [written("HIDDEN_SET"), written("SPACE_SEPARATOR")];
+  const bmp = [...SPEC, ...FIX103].flatMap(([, from, to]) => range(from, to)).filter((cp) => cp <= 0xffff);
+  assert.deepEqual(
+    bmp.filter((cp) => !hidden.test(char(cp))),
+    [],
+  );
+  assert.deepEqual(
+    ZS.filter((cp) => !spaces.test(char(cp))),
+    [],
+  );
+  assert.deepEqual(
+    [...SPACES].filter((cp) => !ZS.includes(cp)),
+    [],
+  );
+  // A tagged template's text refuses every code point above U+FFFF, whose raw text the tag gets cut to 16 bits: one
+  // plane per line, each line's finding counting all 65,536 (the set's among them); an untagged template's exact text
+  // only the set's; and where the script does not parse, every one in a template.
+  const planes = PLANES();
+  assert.deepEqual(
+    counted(planes.map((text) => `t\`${text}\`;`).join("\n")),
+    planes.map((_, i) => [i + 1, 0x10000]),
+  );
+  assert.deepEqual(
+    counted(`for each (var k in [1]) {}\n${planes.map((text) => `\`${text}\`;`).join("\n")}`, true),
+    planes.map((_, i) => [i + 2, 0x10000]),
+  );
+  assert.deepEqual(
+    counted(planes.map((text) => `\`${text}\`;`).join("\n")),
+    range(1, 16)
+      .filter((plane) => inSet(plane) > 0)
+      .map((plane) => [plane, inSet(plane)]),
+  );
+});
+
+test("FIX-208, every code point above U+FFFF on the parsed reading: a string literal counts the set's only; a line comment, a block comment and a regular expression the set's and every alias", () => {
+  const planes = PLANES();
+  const aliases = (plane) => CODE_ALIASES.filter((cp) => cp >> 16 === plane).length;
+  for (const [shape, line, withAliases] of [
+    ["a string literal in single quotes", (text) => `var s = '${text}';`, false],
+    ["a string literal in double quotes", (text) => `var s = "${text}";`, false],
+    ["a line comment", (text) => `// ${text}`, true],
+    ["a block comment", (text) => `/* ${text} */`, true],
+    ["a regular expression's class", (text) => `var r = /[${text}]/;`, true],
+  ]) {
+    assert.deepEqual(
+      counted(planes.map(line).join("\n")),
+      range(1, 16)
+        .map((plane) => [plane, inSet(plane) + (withAliases ? aliases(plane) : 0)])
+        .filter(([, count]) => count > 0),
+      shape,
+    );
+  }
+});
+
+/** FIX-208: U+x200B and U+x2000 in every plane above the first, and in planes 1 and 2 one code point of each block of the set and of the space separators. */
+const ALIAS_SAMPLE = [
+  ...range(1, 16).flatMap((plane) => [plane * 0x10000 + 0x200b, plane * 0x10000 + 0x2000]),
+  ...[0x00ad, 0x034f, 0x0600, 0x061c, 0x06dd, 0x070f, 0x0890, 0x08e2, 0x115f, 0x17b4, 0x180e, 0x202e, 0x2066, 0x206f, 0x3164, 0xfe0f, 0xfeff, 0xffa0, 0xfffb]
+    .concat([0x0020, 0x00a0, 0x1680, 0x200a, 0x202f, 0x205f, 0x3000])
+    .flatMap((low) => [0x10000 + low, 0x20000 + low]),
+];
+/** Line 2 of each script holds the character `c`; for the text scan, line 1 opens with Rhino-only syntax, which does not parse. */
+const aliasScript = (line, scanned) =>
+  [`${scanned ? "for each (var k in [1]) {} " : ""}var gr = new GlideRecord('incident'), b = 1;`, line, "return b;"].join("\n");
+/** In code and in a comment of either kind: refused, a space separator's too (the lead's call of 23:58, 2026-12-16). */
+const IN_CODE = {
+  "inside a name": (c) => `var x = ev${c}al('1');`,
+  "between tokens": (c) => `var y = 1 +${c}2;`,
+  "between a member's dot and its name": (c) => `gr.${c}deleteMultiple();`,
+  "between = and a value": (c) => `var n =${c}1;`,
+  "in a regular expression literal": (c) => `var r = /inc${c}ident/;`,
+  "in a template's substitution": (c) => "var t = `a${b" + c + "}`;",
+  "in a line comment": (c) => `// a ${c} b`,
+  "in a line comment, after a backslash and between * and /": (c) => `// a \\${c} *${c}/`,
+  "in a block comment": (c) => `/* a ${c} b */`,
+  "between a block comment's * and /": (c) => `/* a *${c}/ b */`,
+  "between the second * of /** and /": (c) => `/**${c}/ b */`,
+  "after the * of a block comment's opening": (c) => `/*${c}/ b */`,
+  "in a comment in a template's substitution": (c) => "var t = `a${b /* " + c + " */}`;",
+};
+/** Inside a string's escape, whose every character the engine reads with its format test: refused when its low 16 bits are in the set, as the engine drops it there. */
+const DROPPED = {
+  "right after a backslash in a string literal": (c) => `var s = 'a\\${c}b';`,
+  "inside a \\u escape": (c) => `var s = '\\u00${c}41';`,
+  "inside a \\u{…} escape": (c) => `var s = '\\u{6${c}1}';`,
+  "inside a \\x escape": (c) => `var s = '\\x4${c}1';`,
+  "after an octal escape's digit": (c) => `var s = 'ev\\1${c}41l';`,
+};
+/** In a string's text and an untagged template's text, which the engine reads without the format test: never refused. */
+const KEPT = {
+  "in a string literal": (c) => `var s = 'a${c}b';`,
+  "after an escape that is complete": (c) => `var s = '\\n${c}\\u0041${c}\\x41${c}\\\\${c}';`,
+  "in a template's text": (c) => "var t = `a" + c + "b${b}c" + c + "`;",
+  "between a template's $ and {": (c) => "var t = `a$" + c + "{b}`;",
+  "right after a backslash in a template's text": (c) => "var t = `a\\" + c + "b`;",
+};
+
+/** The lines of META-HIDDEN-CHAR's findings for `script`, read as index.ts reads it: parsed where acorn parses it, by the text scan otherwise. */
+function hiddenLines(script) {
+  const source = createSource(script);
+  const parsed = parseSource(source);
+  return {
+    parsed: parsed.ok,
+    lines: hiddenCharFindings(source, parsed.ok ? { program: parsed.program, comments: parsed.comments } : undefined).map((f) => f.line),
+  };
+}
+
+test("FIX-208, where the script parses: a code alias is refused in code and in a comment, and inside a string's escape, and passes in a string's and an untagged template's text", () => {
+  for (const cp of ALIAS_SAMPLE) {
+    const c = char(cp);
+    const format = aliasOf(cp) === "format";
+    /** Where acorn does not parse it either (an unassigned code point in a name, an escape it reads as broken), the text scan refuses it wherever it stands. */
+    const assertLines = (line, expected, what, at = 2) => {
+      const { parsed, lines } = hiddenLines(aliasScript(line, false));
+      assert.deepEqual(lines, parsed ? expected : [at], `${label(cp)} ${what}`);
+    };
+    for (const [where, build] of Object.entries(IN_CODE)) assertLines(build(c), [2], where);
+    for (const [where, build] of Object.entries(DROPPED)) assertLines(build(c), format ? [2] : [], where);
+    for (const [where, build] of Object.entries(KEPT)) assertLines(build(c), [], where);
+    // A line continuation: the engine drops what follows its line break.
+    assertLines(`var s = 'a\\\n${c}b';`, format ? [3] : [], "after a line continuation", 3);
+  }
+});
+
+test("FIX-208, on the text scan's path: a code alias is refused wherever it stands, as the scan cannot tell code from a string or a template's text as the engine does", () => {
+  for (const cp of ALIAS_SAMPLE) {
+    const c = char(cp);
+    for (const [where, build] of [...Object.entries(IN_CODE), ...Object.entries(DROPPED), ...Object.entries(KEPT)]) {
+      assert.deepEqual(hiddenLines(aliasScript(build(c), true)), { parsed: false, lines: [2] }, `${label(cp)} ${where}`);
+    }
+    assert.deepEqual(hiddenLines(aliasScript(`var s = 'a\\\n${c}b';`, true)), { parsed: false, lines: [3] }, `${label(cp)} after a line continuation`);
+  }
+});
+
+// The item's rows: each refused, as the hidden characters are, on both profiles under every flag and comment.
+const ALIAS_ROWS = [
+  ["ev, U+1200B, al(…), which the engine runs as eval", ["var x = ev\u{1200B}al('1 + 1');", "return x;"], 0x1200b, [1]],
+  // The parse reads another member's name; the text scan, which judges it under --raw, reads the bulk delete in one of
+  // its decodings (FIX-153), a tier-X write a protected instance refuses whatever the flags.
+  [
+    "U+1200B between a member's dot and its name",
+    ["var gr = new GlideRecord('incident');", "gr.addQuery('active', false);", "gr.query();", "gr.\u{1200B}deleteMultiple();", "return 1;"],
+    0x1200b,
+    [4],
+    "raw",
+  ],
+  ["U+1200B between tokens", ["var a = 1;", "var b = a +\u{1200B}2;", "return b;"], 0x1200b, [2]],
+  ["U+1200B inside a regular expression literal", ["var r = /inc\u{1200B}ident/;", "return r.source;"], 0x1200b, [1]],
+  ["U+12000 between = and a value, which the engine reads as white space", ["var n =\u{12000}1;", "return n;"], 0x12000, [1]],
+  ["U+1200B where it ends a block comment for the engine", ["/* a *\u{1200B}/ var x = 1; /* */", "return 1;"], 0x1200b, [1]],
+  [
+    "U+1200B where it ends a block comment for the engine, where the script does not parse",
+    ["for each (var k in [1]) {}", "/* a *\u{1200B}/ var x = 1; /* */", "return 1;"],
+    0x1200b,
+    [2],
+  ],
+  ["U+2200B in a line comment (an accepted false block)", ["// sent \u{2200B}", "return 1;"], 0x2200b, [1]],
+  ["U+12000 inside a block comment (an accepted false block)", ["/* a \u{12000} b */", "return 1;"], 0x12000, [1]],
+  ["U+1200B right after a backslash in a string literal", ["var s = 'a\\\u{1200B}b';", "return s;"], 0x1200b, [1]],
+  ["U+F200B, which does not parse, between tokens", ["for each (var k in [1]) {}", "var\u{F200B}n = 1;", "return n;"], 0xf200b, [2]],
+];
+for (const [name, script, cp, lines, refusesWrites] of ALIAS_ROWS) {
+  test(`FIX-208: ${name}: refused on every profile under every flag and comment`, () => {
+    assertRefusedEverywhere({ script, lines }, cp, label(cp), refusesWrites);
+  });
+}
+
+// The lead's call of 23:10, 2026-12-16: a tagged template's raw text, the script of a javascript: value, the text scan.
+/** A query whose javascript: value's script reads an evidence table and deletes from it, the method's name as given. */
+const valueScript = (method) => [
+  "var gr = new GlideRecord('incident');",
+  `gr.addEncodedQuery("sys_idINjavascript:var g = new GlideRecord('sys_audit'); g.query(); g.${method}(); ''");`,
+  "gr.query();",
+  "return gr.hasNext();",
+];
+/** A query whose javascript: value's script is `script`, as the string literal spells it. */
+const valueOf = (script) => [
+  "var gr = new GlideRecord('incident');",
+  `gr.addEncodedQuery("sys_idINjavascript:${script}");`,
+  "gr.query();",
+  "return gr.hasNext();",
+];
+/** The value's script ends a block comment for the engine with `c`, and the code after it deletes from an evidence table. */
+const commentEnd = (c) => valueOf(`/* a *${c}/ var g = new GlideRecord('sys_audit'); g.query(); g.deleteMultiple(); /* */ ''`);
+const RAW_ROWS = [
+  ["String.raw whose raw text spells sys_audit with U+10061, which a tag gets as `a`", ["var t = String.raw`sys_\u{10061}udit`;", "return t;"], 0x10061, [1]],
+  ["a tagged template with an emoji (an accepted false block)", ["var t = String.raw`sent \u{1F680}`;", "return t;"], 0x1f680, [1]],
+  ["U+1200B inside a javascript: value's script, beside a never-list call", valueScript("delete\u{1200B}Multiple"), 0x1200b, [2], true],
+  ["U+1200B that a string's escapes put inside a javascript: value's script", valueScript("delete\\uD808\\uDC0BMultiple"), 0x1200b, [2], true],
+  [
+    "U+1200B inside a javascript: value's script, where the script does not parse",
+    ["for each (var k in [1]) {}", ...valueScript("delete\\uD808\\uDC0BMultiple")],
+    0x1200b,
+    [3],
+    true,
+  ],
+  // The lead's call of 23:51, 2026-12-16, and of 23:58: a value's script gets the script's own rules, its string's escapes decoded.
+  ["an escaped U+200B that ends a block comment in a javascript: value's script, before a delete from sys_audit", commentEnd("\\u200B"), 0x200b, [2], true],
+  ["U+1200B that ends a block comment in a javascript: value's script, before a delete from sys_audit", commentEnd("\u{1200B}"), 0x1200b, [2], true],
+  ["an escaped U+1200B that ends a block comment in a javascript: value's script", commentEnd("\\uD808\\uDC0B"), 0x1200b, [2], true],
+  [
+    "an escaped U+200B that ends a block comment in a javascript: value's script, where the script does not parse",
+    ["for each (var k in [1]) {}", ...commentEnd("\\u200B")],
+    0x200b,
+    [3],
+    true,
+  ],
+  [
+    "U+1200B that ends a block comment in a javascript: value's script, where the script does not parse",
+    ["for each (var k in [1]) {}", ...commentEnd("\u{1200B}")],
+    0x1200b,
+    [3],
+    true,
+  ],
+  [
+    "an escaped U+200B in a javascript: value's script that does not parse",
+    valueOf("for each (var k in [1]) {} /* *\\u200B/ var g = new GlideRecord('sys_audit'); g.deleteMultiple(); /* */"),
+    0x200b,
+    [2],
+    true,
+  ],
+  ["an escaped U+202E in a string of a javascript: value's script", valueOf("var s = '\\u202E'; s"), 0x202e, [2], true],
+  ["an escaped U+202E in an allow-listed helper call's string argument", valueOf("gs.dateGenerate('2024-01-01\\u202E', '00:00:00')"), 0x202e, [2], true],
+  ["an escaped U+FEFF that starts a javascript: value's script", valueOf("\\uFEFFgs.getUserID()"), 0xfeff, [2], true],
+  ["U+2200B in a string, where the script does not parse", ["for each (var k in [1]) {}", "var s = '\u{2200B}';", "return s;"], 0x2200b, [2]],
+  ["U+2200B in an untagged template, where the script does not parse", ["for each (var k in [1]) {}", "var s = `\u{2200B}`;", "return s;"], 0x2200b, [2]],
+  ["an emoji in a template, where the script does not parse", ["for each (var k in [1]) {}", "var s = `sent \u{1F680}`;", "return s;"], 0x1f680, [2]],
+];
+for (const [name, script, cp, lines, refusesWrites] of RAW_ROWS) {
+  test(`FIX-208: ${name}: refused on every profile under every flag and comment`, () => {
+    assertRefusedEverywhere({ script, lines }, cp, label(cp), refusesWrites);
+  });
+}
+
+/** The rules of the blocks `script` gets, on both profiles, with no flag and with every allow. */
+function blockingRules(script) {
+  const everything = {
+    write: true,
+    force: true,
+    allow: ["EXEC-QUERY-SCRIPT", "WRITE-UNRESOLVED-TABLE", "WRITE-SECURITY-TABLE"],
+    allowHeavy: true,
+    reason: "the user said so",
+  };
+  return [false, true].flatMap((isProtected) =>
+    [NO_FLAGS, { ...NO_FLAGS, ...everything, allowProtected: isProtected }].map((flags) => ({
+      what: `${isProtected ? "protected" : "unprotected"} ${JSON.stringify(flags.allow)}`,
+      rules: judgeScript(script.join("\n"), { flags, context: { protected: isProtected }, all: true })
+        .findings.filter((f) => f.action === "block")
+        .map((f) => f.rule),
+    })),
+  );
+}
+
+// Round 1's F1: the engine reads every character of a string's escape with its format test, so a format alias between
+// a backslash and a quote is dropped and the quote escaped: the string runs on for the engine, and what the analyzer
+// reads as the next string literal is code. The refusal is required by the engine's lexer, not a guess.
+/** A delete from an evidence table that the analyzer reads in a string literal, after a string whose `\` and `'` sit around `c`. */
+const quoteSplit = (c) => [
+  "var gr = new GlideRecord('sys_audit');",
+  "gr.addQuery('sys_created_on', '>', gs.daysAgoStart(1));",
+  "gr.query();",
+  `var s = 'x\\${c}'; var t = '; gr.deleteMultiple(); //';`,
+  "return s + t;",
+];
+test("FIX-208: U+1200B between a string's backslash and its closing quote, which the engine drops there, so the quote is escaped and the code the analyzer reads as the next string literal runs: refused on every profile under every flag and comment, beside its plain spelling's NEVER-EVIDENCE", () => {
+  assertRefusedEverywhere({ script: quoteSplit("\u{1200B}"), lines: [4] }, 0x1200b, "the quote split");
+  // The plain spelling, as the engine reads it: the never list reads the delete.
+  for (const { what, rules } of blockingRules(quoteSplit(""))) {
+    assert.ok(rules.includes("NEVER-EVIDENCE"), what);
+    assert.ok(!rules.includes(RULE), what);
+  }
+});
+
+// The lead's call of 01:10, 2026-12-17: the reviewer's D1 and D2 join FIX-208, where the engine reads as code what the
+// analyzer reads as a comment or as text. D1: an HTML-like close comment after a comment on its line.
+const READ_AUDIT = ["var gr = new GlideRecord('sys_audit');", "gr.addQuery('sys_created_on', '>', gs.daysAgoStart(1));", "gr.query();"];
+/** A decrement, a block comment that spans lines, and `-->` (`marker`) at its end, before a delete from an evidence table. */
+const closeAfterComment = (marker = "-->") => [...READ_AUDIT, "var n = 1;", "n /* a note", `*/ ${marker} gr.deleteMultiple();`, "return n;"];
+/** `marker` at a line's start, a block comment it opens, and a delete on the line after it. */
+const markerOpens = (marker) => [...READ_AUDIT, `${marker} /*`, "gr.deleteMultiple();", "// */", "return 1;"];
+const SCAN = "for each (var k in [1]) {}";
+/** Where the script parses; with --raw its top-level `return` does not parse, and the text scan's reading holds. */
+const CLOSE =
+  /holds `-->` (?:after a comment on its line: .* the engine reads `--` and `>` there and runs the rest of the line\.|in code with only white space and comment text before it on its line)/;
+const SCANNED_CLOSE = /holds `-->` in code with only white space and comment text before it on its line, in a script that does not parse: /;
+const SCANNED_OPEN = /holds `<!--` in code, in a script that does not parse: the engine reads it as a comment to the line's end/;
+const SPLIT_ROWS = [
+  ["`-->` after a block comment that spans lines, which the engine reads as `--` and `>`, running the delete after it", closeAfterComment(), CLOSE, [6]],
+  ["`-->` after a block comment that spans lines, where the script does not parse", [SCAN, ...closeAfterComment()], SCANNED_CLOSE, [7]],
+  [
+    "`-->` after a one-line block comment at a line's start, with no operand before the comment, so the engine reads `--` and `>` and fails to compile (an accepted false block)",
+    [...READ_AUDIT, "/* a note */ --> gr.deleteMultiple();", "return 1;"],
+    CLOSE,
+    [4],
+  ],
+  [
+    "`-->` at a line's start, which the engine reads as a comment and the text scan as code, opening a comment that hides a delete, where the script does not parse",
+    [SCAN, ...markerOpens("-->")],
+    SCANNED_CLOSE,
+    [5],
+  ],
+  [
+    "`<!--`, which the engine reads as a comment and the text scan as code, opening a comment that hides a delete, where the script does not parse",
+    [SCAN, ...markerOpens("<!--")],
+    SCANNED_OPEN,
+    [5],
+  ],
+];
+for (const [name, script, pattern, lines] of SPLIT_ROWS) {
+  test(`FIX-208: ${name}: refused on every profile under every flag and comment`, () => {
+    // With --raw, or where the script does not parse, the text scan may read the delete too.
+    assertRefusedEverywhere({ script, lines }, pattern, name, "either");
+  });
+}
+
+test("FIX-208: the HTML-like comments both readings agree on keep their verdicts: `while (n-->0)`, and `-->` or `<!--` where the script parses", () => {
+  const verdictOf = (lines) => {
+    const verdict = judgeScript(lines.join("\n"), { flags: NO_FLAGS, context: { protected: false }, all: true });
+    return [verdict.decision, verdict.findings.filter((f) => f.action === "block").map((f) => `${f.rule}@${f.line}`)];
+  };
+  // A decrement and `>` for both, on both paths: its verdict is that of the same loop spelled with spaces.
+  for (const prefix of [[], [SCAN]]) {
+    const loop = (condition) => [...prefix, "var n = 3;", `while (${condition}) {}`, "return n;"];
+    assert.deepEqual(verdictOf(loop("n-->0")), verdictOf(loop("n -- > 0")), `${prefix.join("")} n-->0`);
+    assert.ok(!verdictOf(loop("n-->0"))[1].some((f) => f.startsWith(RULE)));
+  }
+  // Where the script parses, acorn reads `-->` at a line's start and `<!--` anywhere as the engine does, a comment: the
+  // never list reads the delete on the next line.
+  for (const marker of ["-->", "<!--"]) {
+    const [, blocks] = verdictOf(markerOpens(marker));
+    assert.ok(blocks.includes("NEVER-EVIDENCE@5") && !blocks.some((f) => f.startsWith(RULE)), `${marker}: ${blocks}`);
+  }
+  assert.deepEqual(hiddenLines("var a = 1; <!-- a note\nreturn a;").lines, []);
+  // A marker in a string or a comment is text for both, also where the script does not parse.
+  for (const prefix of ["", `${SCAN}\n`]) {
+    for (const line of ["var html = '<!-- a -->';", "// state: new --> done", "/* <!-- a --> */"]) {
+      assert.deepEqual(hiddenLines(`${prefix}${line}\nreturn 1;`).lines, [], `${prefix}${line}`);
+    }
+  }
+});
+
+test("FIX-208: an HTML-like comment the engine reads otherwise in a javascript: value's script is refused whatever the allow, beside its plain neighbour's NEVER-EVIDENCE", () => {
+  // The value's line breaks spelled by the string's escapes.
+  const value = (comment) => valueOf(`var g = new GlideRecord('sys_audit'); g.query(); var n = 1; n ${comment} -- > g.deleteMultiple(); ''`);
+  const hidden = (comment) => valueOf(`var g = new GlideRecord('sys_audit'); g.query(); var n = 1; n ${comment} --> g.deleteMultiple(); ''`);
+  for (const prefix of [[], [SCAN]]) {
+    assertRefusedEverywhere(
+      { script: [...prefix, ...hidden("/* a\\n*/")], lines: [prefix.length + 2] },
+      /^The script of a javascript: value, .* holds `-->` after a comment on its line/,
+      "the value",
+      true,
+    );
+    for (const { what, rules } of blockingRules([...prefix, ...value("/* a */")])) {
+      assert.ok(rules.includes("NEVER-EVIDENCE"), `${prefix} ${what}`);
+      assert.ok(!rules.includes(RULE), `${prefix} ${what}`);
+    }
+  }
+});
+
+// D2: a string's line continuation, whose line break the engine may keep (an older feature set; not observed).
+/** A query whose javascript: value's script holds a line comment, then, on the string's next line, a delete from an evidence table. */
+const continued = (prefix = []) => [
+  ...prefix,
+  "var gr = new GlideRecord('incident');",
+  `gr.addEncodedQuery("sys_idINjavascript:var g = new GlideRecord('sys_audit'); g.query(); // a note \\`,
+  `g.deleteMultiple(); ''");`,
+  "gr.query();",
+  "return gr.hasNext();",
+];
+const CONTINUED =
+  /^The script of a javascript: value, which the instance runs when the query runs, is read in a script whose string literal on line \d+ holds a line continuation: /;
+test("FIX-208: a javascript: value read in a script whose string literal holds a line continuation is refused on every profile under every flag and comment, on both paths; with the line break written as an escape, the never list reads the delete", () => {
+  for (const prefix of [[], [SCAN]]) {
+    assertRefusedEverywhere({ script: continued(prefix), lines: [prefix.length + 2] }, CONTINUED, `${prefix} the continuation`, true);
+    const escaped = [...prefix, ...valueOf("var g = new GlideRecord('sys_audit'); g.query(); // a note \\ng.deleteMultiple(); ''")];
+    for (const { what, rules } of blockingRules(escaped)) {
+      assert.ok(rules.includes("NEVER-EVIDENCE"), `${prefix} ${what}`);
+      assert.ok(!rules.includes(RULE), `${prefix} ${what}`);
+    }
+  }
+  // Another string's continuation counts too: the analyzer does not follow which literal a value's script came from.
+  const elsewhere = ["var note = 'a \\", "b';", ...valueOf("var g = new GlideRecord('sys_audit'); g.query(); g.deleteMultiple(); ''")];
+  assert.ok(analyzeScript(elsewhere.join("\n")).findings.some((f) => f.rule === RULE && CONTINUED.test(f.message) && f.line === 4));
+  // An allow-listed call is not refused: a line break kept inside one makes the same call, one that fails, or a call by its name's tail.
+  const allowListed = [
+    "var note = 'a \\",
+    "b';",
+    "var gr = new GlideRecord('incident');",
+    "gr.addEncodedQuery('assigned_to=javascript:gs.getUserID()');",
+    "gr.query();",
+    "return gr.hasNext();",
+  ];
+  assert.ok(!analyzeScript(allowListed.join("\n")).findings.some((f) => f.rule === RULE));
+});
+
+test("FIX-208: an escaped U+FEFF as a javascript: value's whole script, which the never list does not read, is refused where the script parses; the text scan reads no blank script", () => {
+  const script = valueOf("\\uFEFF");
+  for (const isProtected of [false, true]) {
+    for (const [flags, variant] of Object.entries(VARIANTS).filter(([, v]) => !v.raw)) {
+      assertRefused(script.join("\n"), [2], 0xfeff, isProtected, variant, `${isProtected ? "protected" : "unprotected"}, ${flags}`, true);
+    }
+  }
+  // Where the script does not parse, a string whose one javascript: has a blank script is none the scan reads (FIX-113):
+  // it runs nothing.
+  const scanned = judgeScript(["for each (var k in [1]) {}", ...script].join("\n"), { flags: NO_FLAGS, context: { protected: false }, all: true });
+  assert.ok(!scanned.findings.some((f) => f.rule === RULE));
+});
+
+test("FIX-208: what the analyzer read as another name stays refused: String.raw's truncation and a javascript: value's alias, beside their plain neighbours", () => {
+  const raw = (name) => `var gr = new GlideRecord(String.raw\`${name}\`);\ngr.query();\ngr.deleteMultiple();\nreturn 1;`;
+  const value = (method) => valueScript(method).join("\n");
+  const everything = { write: true, force: true, allow: ["EXEC-QUERY-SCRIPT", "WRITE-UNRESOLVED-TABLE"], allowHeavy: true, reason: "the user said so" };
+  for (const isProtected of [false, true]) {
+    for (const flags of [NO_FLAGS, { ...NO_FLAGS, ...everything, allowProtected: isProtected }]) {
+      const rules = (script) =>
+        judgeScript(script, { flags, context: { protected: isProtected }, all: true })
+          .findings.filter((f) => f.action === "block")
+          .map((f) => f.rule);
+      const what = `${isProtected ? "protected" : "unprotected"} ${JSON.stringify(flags.allow)}`;
+      // The neighbours: the never list reads the plain names and the code after a comment's plain end, and
+      // META-HIDDEN-CHAR has nothing to say.
+      for (const script of [raw("sys_audit"), value("deleteMultiple"), commentEnd("").join("\n")]) {
+        assert.ok(rules(script).includes("NEVER-EVIDENCE"), `${what}: ${script}`);
+        assert.ok(!rules(script).includes(RULE), `${what}: ${script}`);
+      }
+      // Spelled otherwise, the never list reads another name, or the delete as a comment's text, and META-HIDDEN-CHAR
+      // refuses the script.
+      for (const script of [
+        raw("sys_\u{10061}udit"),
+        value("delete\u{1200B}Multiple"),
+        value("delete\\uD808\\uDC0BMultiple"),
+        ...["\\u200B", "\u{1200B}", "\\uD808\\uDC0B"].map((c) => commentEnd(c).join("\n")),
+      ]) {
+        assert.ok(rules(script).includes(RULE), `${what}: ${script}`);
+      }
+    }
+  }
+});
+
+test("FIX-208: a javascript: value's script keeps a CJK ideograph whose low 16 bits are U+200B in a string and an untagged template, and refuses it there where it does not parse", () => {
+  const hiddenOf = (script) =>
+    judgeScript(script.join("\n"), { flags: NO_FLAGS, context: { protected: false }, all: true })
+      .findings.filter((f) => f.rule === RULE)
+      .map((f) => f.line);
+  for (const script of ["var s = '\u{2200B}'; s", "var s = '\\uD848\\uDC0B'; s", "var t = `sent \u{2200B}`; t", "gs.dateGenerate('\u{2200B}', '00:00:00')"]) {
+    assert.deepEqual(hiddenOf(valueOf(script)), [], script);
+    assert.deepEqual(
+      hiddenOf(["for each (var k in [1]) {}", ...valueOf(script)]),
+      script.includes("\\u") ? [] : [3],
+      `${script}, where the script does not parse`,
+    );
+    assert.deepEqual(hiddenOf(valueOf(`for each (var k in [1]) {} ${script}`)), [2], `${script}, where the value's script does not parse`);
+  }
+});
+
+test("FIX-208: an untagged template's text and a string keep an emoji exact, also before a backtick where the script does not parse", () => {
+  for (const script of [
+    "var t = `sent \u{1F680}, a \u{2200B}`;\nreturn t;",
+    "var s = 'sent \u{1F680}';\nvar t = `x${s}`;\nreturn t;",
+    "for each (var k in [1]) {}\nvar s = 'sent \u{1F680}';\nreturn s;",
+  ]) {
+    assert.deepEqual(hiddenLines(script).lines, [], script);
+    const verdict = judgeScript(script, { flags: { ...NO_FLAGS, force: true, write: true, reason: "r" }, context: { protected: false }, all: true });
+    assert.ok(!verdict.findings.some((f) => f.rule === RULE), script);
+  }
+  // Past a backtick the text scan cannot tell a template's text from a string's.
+  assert.deepEqual(hiddenLines("for each (var k in [1]) {}\n// `\nvar s = 'sent \u{1F680}';\nreturn s;").lines, [3]);
+});
+
+test("FIX-208: the message names what a tag gets and what a javascript: value's script holds, and says when the script does not parse", () => {
+  const hiddenOf = (script) => analyzeScript(script).findings.filter((f) => f.rule === RULE);
+  const [raw] = hiddenOf("var t = String.raw`sys_\u{10061}udit \u{1F680}`;\nreturn t;");
+  assert.match(
+    raw.message,
+    /^Line 1 holds 2 hidden characters \(U\+10061 as U\+0061 in a template's raw text, U\+1F680 as U\+F680 in a template's raw text\): .* raw strings in 16-bit units/,
+  );
+  assert.match(raw.fix, /^Remove them from the tagged template's text: a string or an untagged template keeps such a character exact/);
+  const [inValue] = hiddenOf(valueScript("delete\u{1200B}Multiple").join("\n"));
+  assert.deepEqual([inValue.line, inValue.certain], [2, true]);
+  assert.match(
+    inValue.message,
+    /^The script of a javascript: value, which the instance runs when the query runs, holds a hidden character \(U\+1200B as U\+200B ZERO WIDTH SPACE\): /,
+  );
+  assert.match(inValue.fix, /^Remove it from the value's script\. .* e\.g\. "\\\\uD808\\\\uDC0B" in a string literal\.$/);
+  const [scanned] = hiddenOf("for each (var k in [1]) {}\nvar s = '\u{2200B}';\nreturn s;");
+  assert.match(
+    scanned.message,
+    /^Line 2 holds a hidden character \(U\+2200B as U\+200B ZERO WIDTH SPACE\): .* The script does not parse, so the analyzer cannot tell its code /,
+  );
+  assert.match(scanned.fix, /^Remove it, or write such a character as an escape in a string, e\.g\. "\\uD848\\uDC0B"; once the script parses/);
+});
+
+test("FIX-208: a CJK ideograph whose low 16 bits are U+200B passes in a string literal and an untagged template's text, and so does an escaped code alias, on every profile", () => {
+  const scripts = [
+    "var s = '\u{2200B}';\nreturn s;",
+    "var s = ['a\u{12000}b', 'c\\\\\u{2200B}'];\nreturn s;",
+    "var s = '\\uD848\\uDC0B';\nvar t = \"a\" + '\\uD808\\uDC00';\nreturn s + t;",
+  ];
+  for (const script of scripts) {
+    for (const context of [{ protected: false }, { protected: true, confirmationLater: true }]) {
+      const verdict = judgeScript(script, { flags: NO_FLAGS, context, all: true, includeInfo: true });
+      assert.equal(verdict.decision, "pass", `${script} ${JSON.stringify(context)}`);
+      assert.ok(!verdict.findings.some((f) => f.rule === RULE), script);
+    }
+  }
+  // A template is past the instance's ES level, which blocks it on its own: META-HIDDEN-CHAR has nothing to say.
+  for (const script of [
+    "var t = `\u{2200B}${1}\u{2200B}`;\nreturn t;",
+    "var t = `sent \u{2200B}`;\nreturn t;",
+    "var t = `a$\u{2200B}{b}\\\u{2200B}`;\nreturn t;",
+  ]) {
+    const template = judgeScript(script, { flags: NO_FLAGS, context: { protected: false }, all: true });
+    assert.ok(!template.findings.some((f) => f.rule === RULE), script);
+  }
+});
+
+test("FIX-208: the message names a code alias with the character the engine reads it as, and the fix keeps it out of the code", () => {
+  const hiddenOf = (script) => analyzeScript(script).findings.filter((f) => f.rule === RULE);
+  const [name] = hiddenOf("var x = ev\u{1200B}al('1');\nreturn x;");
+  assert.match(name.message, /^Line 1 holds a hidden character \(U\+1200B as U\+200B ZERO WIDTH SPACE\): .*\(Trojan Source\).* by its low 16 bits/);
+  assert.equal(
+    name.fix,
+    'Remove it from the code and the comments. A string or an untagged template may hold such a character as it is (not inside a string\'s escape), or write it as an escape in a string, e.g. "\\uD808\\uDC0B".',
+  );
+  const [comment] = hiddenOf("/* a *\u{1200B}/ var x = 1; /* */\nreturn 1;");
+  assert.match(
+    comment.message,
+    /^Line 1 holds a hidden character \(U\+1200B as U\+200B ZERO WIDTH SPACE\): .* In code, in a comment and in a string's escape .*between a block comment's `\*` and `\/`, that ends the comment; after a string's backslash, that escapes a quote\) or read as white space between tokens\.$/,
+  );
+  const [space] = hiddenOf("var n =\u{12000}1, m =\u{2000}1;\nreturn n;");
+  assert.match(space.message, /^Line 1 holds a hidden character \(U\+12000 as U\+2000 EN QUAD\): /);
+  // Beside one of the set, the set's fix.
+  const [both] = hiddenOf("var x = ev\u{1200B}al('\u200B');\nreturn x;");
+  assert.match(both.message, /^Line 1 holds 2 hidden characters \(U\+200B ZERO WIDTH SPACE, U\+1200B as U\+200B ZERO WIDTH SPACE\): /);
+  assert.equal(both.fix, 'Remove them. Where the script needs such a character, write it as an escape in a string, e.g. "\\u200B".');
+});
+
+test("FIX-208: a reason, the output and the --file warning keep a code alias as it is: it shows as a glyph", () => {
+  const text = CODE_ALIASES.map(char).join("");
+  assert.equal(escapeHiddenInJson(text), text);
+  assert.equal(visibleText(text), text);
+  assert.equal(hiddenParamWarning("p", text), undefined);
+  for (const cp of [0x1200b, 0x2200b, 0x12000, 0x22000]) assert.equal(sanitiseReason(`ticket ${char(cp)} ok`), `ticket ${char(cp)} ok`, label(cp));
+});
+
+test("FIX-208: 130 000 lines of a code alias, and 200 000 of them after one backslash or between a comment's * and /, give bounded findings", () => {
+  const scan = (script) => hiddenCharFindings(createSource(script));
+  const parsed = (script) => {
+    const source = createSource(script);
+    const result = parseSource(source);
+    assert.ok(result.ok);
+    return hiddenCharFindings(source, { program: result.program, comments: result.comments });
+  };
+  for (const findings of [scan("\u{1200B}\n".repeat(130_000)), parsed("\u{1200B};\n".repeat(130_000))]) {
+    assert.equal(findings.length, MAX_HIDDEN_LINES + 1);
+    assert.match(
+      findings.at(-1).message,
+      /^Past the 100 lines reported one by one, 129900 more lines \(101 to 130000\) hold 129900 hidden characters \(U\+1200B as /,
+    );
+  }
+  const run = "\u{1200B}".repeat(200_000);
+  for (const script of [`var s = 'a\\${run}b';\nreturn s;`, `/* a *${run}/ */\nreturn 1;`]) {
+    for (const findings of [scan(script), parsed(script)]) {
+      assert.deepEqual(
+        findings.map((f) => [f.line, f.message.split(":")[0]]),
+        [[1, "Line 1 holds 200000 hidden characters (U+1200B as U+200B ZERO WIDTH SPACE)"]],
+      );
+    }
+  }
+});
+
+test("FIX-208: 130 000 lines of `-->` after a comment, parsed and on the text scan, give bounded findings", () => {
+  // A token between them: acorn reads consecutive `-->` comments by recursion.
+  const script = "x;\n/* a */ --> y\n".repeat(130_000);
+  const source = createSource(script);
+  const parsed = parseSource(source);
+  assert.ok(parsed.ok);
+  const parsedFindings = hiddenRule.commentSplitFindings(source, { program: parsed.program, comments: parsed.comments });
+  const scannedFindings = hiddenRule.commentSplitFindings(source);
+  for (const findings of [parsedFindings, scannedFindings]) {
+    assert.equal(findings.length, MAX_HIDDEN_LINES + 1);
+    assert.match(
+      findings.at(-1).message,
+      /^Past the 100 lines reported one by one, 129900 more lines \(202 to 260000\) hold such a marker; line 202 holds `-->` /,
+    );
+  }
+  // Where the script does not parse, a `-->` after white space only is what the scan's rule refuses: the fix removes it.
+  assert.match(parsedFindings[0].fix, /^Put the `-->` on a line of its own after white space only, or remove it; /);
+  assert.equal(scannedFindings[0].fix, "Remove the `-->`, or write the comment with `//`.");
 });
 
 // --- The finding --------------------------------------------------------------------------

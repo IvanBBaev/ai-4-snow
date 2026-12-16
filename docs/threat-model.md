@@ -119,9 +119,13 @@ human ──TB1──▶ agent ──TB2──▶ ai-4-snow ──TB4──▶ i
    [SECURITY.md](../SECURITY.md#analyzer-limits).
 8. **Trojan Source.** A script holds bidi controls or invisible characters, so the code the user
    approves reads differently from the code that runs (CVE-2021-42574). Today: it is blocked on
-   every profile whatever the flags and comments (`META-HIDDEN-CHAR`, B-021); the escaped spelling
-   passes, and a `--file` holding them runs with a warning. Residual: characters outside the set,
-   look-alike letters, and hidden characters a script writes into a record as escapes (B-282).
+   every profile whatever the flags and comments (`META-HIDDEN-CHAR`, B-021), and so is a character
+   above U+FFFF that the instance's engine reads otherwise than it shows, by its low 16 bits in code,
+   in a comment and in a string's escape, or cut to them in a tagged template's raw text, though it
+   shows as a glyph (FIX-208); the escaped spelling passes, but not in a `javascript:` value's
+   script, whose string's escapes are decoded first, and a `--file` holding them runs with a
+   warning. Residual: characters outside the set, look-alike letters, and hidden characters a
+   script writes into a record as escapes (B-282).
 9. **Forged attribution trailer.** A script holds a line like the trailer (`// ai-4-snow …`), or
    a trailer copied from another run, so a reader of execution history takes it for the CLI's own
    line and ties the row to the wrong run (I3-SEC-05). Today: the trailer is the posted script's

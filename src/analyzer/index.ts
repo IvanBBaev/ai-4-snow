@@ -12,7 +12,7 @@ import { dangerousRule } from "./rules/dangerous.js";
 import { dataRule } from "./rules/data.js";
 import { esRule, unparsedFindings } from "./rules/es.js";
 import { frameRule, frameUnparsedFinding } from "./rules/frame.js";
-import { hiddenCharFindings } from "./rules/hidden.js";
+import { HIDDEN_CHAR_RULE, commentSplitFindings, hiddenCharFindings } from "./rules/hidden.js";
 import { kbRule, type KbSink } from "./rules/kb.js";
 import { NO_DATA_TRUST, neverRule } from "./rules/never.js";
 import { perfRule } from "./rules/perf.js";
@@ -105,8 +105,17 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
   // In a frame, a script the analyzer could not read through is refused whole (B-967).
   if (options.frame && !analysis.parsed) analysis.findings.push(frameUnparsedFinding());
   // Outside the fail-closed path: a parse error or an analyzer failure never skips them. A loop,
-  // not a spread: the arguments of one call are bounded.
-  for (const finding of hiddenCharFindings(source)) analysis.findings.push(finding);
-  for (const finding of trailerFindings(source, program ? { program, comments } : undefined)) analysis.findings.push(finding);
+  // not a spread: the arguments of one call are bounded. Both read the parsed literals and comments
+  // where the script parsed; otherwise the trailer rule reads the text scan's, and the
+  // hidden-character rule refuses what the scan cannot tell wherever it stands (FIX-208), and an
+  // HTML-like comment the engine reads otherwise than the parse or the scan (FIX-208, the lead's
+  // call of 01:10).
+  const parsed = program ? { program, comments } : undefined;
+  const hidden = [...hiddenCharFindings(source, parsed), ...commentSplitFindings(source, parsed)];
+  // One META-HIDDEN-CHAR finding per line: a javascript: value's (FIX-208, query-body.ts) gives way to its line's own.
+  const lines = new Set(hidden.map((f) => f.line));
+  if (lines.size) analysis.findings = analysis.findings.filter((f) => f.rule !== HIDDEN_CHAR_RULE || !lines.has(f.line));
+  for (const finding of hidden) analysis.findings.push(finding);
+  for (const finding of trailerFindings(source, parsed)) analysis.findings.push(finding);
   return { analysis, comments, source };
 }

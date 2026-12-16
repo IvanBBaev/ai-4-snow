@@ -384,6 +384,19 @@ for (const [script, expected] of SCRIPTS) {
   });
 }
 
+// FIX-208: META-HIDDEN-CHAR reads a script that does not pass, with the never list (query-body.ts); not in SCRIPTS, whose titles would show the raw characters.
+test("a script that holds a hidden character, or a code point above U+FFFF the engine may read as one, does not pass; an emoji is no such code point", () => {
+  const hidden = "the script holds a hidden character, or one above U+FFFF that the instance's engine may read as one";
+  for (const script of ["gs.dateGenerate('2026-01-01\u202E', '23:59:59')", "\uFEFFgs.getUserID()", "gs.dateGenerate('2026-01-01\u{2200B}', '23:59:59')"]) {
+    assert.deepEqual(
+      queryScriptVerdict(script),
+      { ok: false, reason: hidden },
+      JSON.stringify(script).replace(/[^\x20-\x7e]/gu, (c) => `U+${c.codePointAt(0).toString(16)}`),
+    );
+  }
+  assert.equal(queryScriptVerdict("gs.dateGenerate('2026-01-01 \u{1F680}', '23:59:59')").ok, true);
+});
+
 test("a script is judged up to MAX_QUERY_SCRIPT_LENGTH characters, and one longer does not pass", () => {
   const call = "gs.daysAgoStart(7)";
   const atBound = call + " ".repeat(MAX_QUERY_SCRIPT_LENGTH - call.length);

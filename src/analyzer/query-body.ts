@@ -22,12 +22,19 @@
 //     failure of the parser other than a syntax error, or of the walk, on one (review round 1),
 //     and, on the text scan, a `javascript:` outside a string literal it reads (rounds 2 and 3).
 // One allow-listed helper call is not read. Each finding stands at the string in the script, with
-// the value's script shown.
+// the value's script shown. FIX-208: META-HIDDEN-CHAR reads every such script, a blank one too, its
+// string's escapes decoded, with the script's own rules (rules/hidden.ts `valueScriptFinding`): a
+// character of the set anywhere in it, and a code point above U+FFFF the engine reads otherwise by
+// where it stands, are refused at the string, also where the string spells them as escapes. One that
+// holds a hidden character is no allow-listed call (encoded-query.ts). An HTML-like comment the
+// engine reads otherwise is refused there too, and, in a script whose string literal holds a line
+// continuation, every value's script the never list reads (the lead's call of 01:10, 2026-12-17).
 
-import { parse as acornParse, type Options } from "../../vendor/acorn/acorn.mjs";
+import { parse as acornParse, type Comment, type Options } from "../../vendor/acorn/acorn.mjs";
 import { countAround } from "./api.js";
 import { keywordMatches, queryScriptVerdict, MAX_QUERY_SCRIPTS, type QueryBody } from "./encoded-query.js";
 import { PARSE_ECMA_VERSION } from "./parse.js";
+import { lineContinuationFinding, valueScriptFinding } from "./rules/hidden.js";
 import { NO_DATA_TRUST, neverRule, type DataTrust } from "./rules/never.js";
 import { mergeTargets, targetsRule, type TargetsSink } from "./rules/targets.js";
 import { UNRESOLVED_TABLE_RULE, unresolvedTableRules } from "./rules/unresolved-table.js";
@@ -128,6 +135,23 @@ export interface QueryBodyOptions {
    * only where that script does (FIX-110). Absent, nothing is trusted.
    */
   trust?: () => DataTrust;
+  /**
+   * FIX-208: the line of the script's first string literal that holds a line continuation ({@link holdsLineContinuation}):
+   * every value's script the never list reads is then refused (rules/hidden.ts `lineContinuationFinding`).
+   */
+  continued?: number;
+}
+
+/**
+ * FIX-208, the lead's call of 01:10, 2026-12-17: whether a string literal as written (`raw`) holds a line continuation, a
+ * backslash before a line break, whose line break the instance's engine may keep in the value where the analyzer drops it.
+ */
+export function holdsLineContinuation(raw: string): boolean {
+  for (let i = raw.indexOf("\\"); i !== -1 && i < raw.length - 1; i = raw.indexOf("\\", i + 2)) {
+    const next = raw.charCodeAt(i + 1);
+    if (next === 0x0a || next === 0x0d || next === 0x2028 || next === 0x2029) return true;
+  }
+  return false;
 }
 
 /** Where a string stands in the script. */
@@ -140,7 +164,10 @@ export interface QuerySite extends Position {
  * literal write targets, or why it could not read it (`failed`: not a syntax error, a failure of
  * the parser or of the walk, refused wherever the script stands).
  */
-type Judged = { findings: Finding[]; targets?: WriteTargets } | { unread: string; failed: boolean };
+type Judged = ({ findings: Finding[]; targets?: WriteTargets } | { unread: string; failed: boolean }) & {
+  /** FIX-208: META-HIDDEN-CHAR's finding for the script (`valueScriptFinding`), at its own line 1. */
+  hidden?: Finding;
+};
 
 export interface QueryBodyJudge {
   /** The never list's findings for the scripts of one string at `site`; undefined bodies: more values than B-018 judges. */
@@ -158,18 +185,30 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
   let text = 0;
   const sink: TargetsSink = {};
 
+  /** FIX-208: META-HIDDEN-CHAR over the script, parsed (from `createSource(body).text`) or, without `program`, as the text scan reads it. */
+  const hiddenOf = (body: string, program?: ReturnType<typeof acornParse>, comments: Comment[] = []): Pick<Judged, "hidden"> => {
+    const finding = valueScriptFinding(body, program ? { program, comments } : undefined);
+    return finding ? { hidden: finding } : {};
+  };
+
   const read = (body: string): Judged => {
+    // The script as the analyzer reads a script's text (a leading U+FEFF and CRLF normalized), so that the positions
+    // of its program are those META-HIDDEN-CHAR reads (FIX-208).
+    const source = createSource(body);
     let program;
+    const comments: Comment[] = [];
     try {
-      program = acornParse(body, PARSE);
+      program = acornParse(source.text, { ...PARSE, onComment: comments });
       if (options.words) countAround(program, options.words);
     } catch (error) {
       // A syntax error is text the instance's engine may still read (Rhino's syntax is not
       // ES2022's); any other error, as a stack overflow on deep nesting, which the parser reports
       // as a syntax error of its own, is the never list's failure (review round 1).
-      if (error instanceof SyntaxError && !STACK_SPACE.test(error.message)) return { unread: `it does not parse (${errorMessage(error)})`, failed: false };
-      return { unread: `the parser failed on it (${errorMessage(error)})`, failed: true };
+      if (error instanceof SyntaxError && !STACK_SPACE.test(error.message))
+        return { unread: `it does not parse (${errorMessage(error)})`, failed: false, ...hiddenOf(body) };
+      return { unread: `the parser failed on it (${errorMessage(error)})`, failed: true, ...hiddenOf(body) };
     }
+    const hidden = hiddenOf(body, program, comments);
     try {
       const own: TargetsSink = {};
       const rules = [
@@ -187,12 +226,12 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
         targetsRule(own),
         ...(options.frame ? unresolvedTableRules({ frame: true, raw: true }) : []),
       ];
-      const findings = walk(program, rules, { source: createSource(body), raw: true }).findings.filter(
+      const findings = walk(program, rules, { source, raw: true }).findings.filter(
         (f) => f.never === true || (options.frame === true && f.rule === UNRESOLVED_TABLE_RULE),
       );
-      return own.targets ? { findings, targets: own.targets } : { findings };
+      return own.targets ? { findings, targets: own.targets, ...hidden } : { findings, ...hidden };
     } catch (error) {
-      return { unread: `the never list failed on it (${errorMessage(error)}; a bug in ai-4-snow)`, failed: true };
+      return { unread: `the never list failed on it (${errorMessage(error)}; a bug in ai-4-snow)`, failed: true, ...hidden };
     }
   };
 
@@ -219,8 +258,19 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
         ];
       }
       const out: Finding[] = [];
+      // Certain, whatever the never list makes of the script: the string's place in the script.
+      const atSite = (hidden: Finding): Finding => ({ ...hidden, line: site.line, column: site.column, snippet: site.snippet });
       for (const { body, runs, open, unparsed } of bodies) {
-        if (body.trim() === "" || queryScriptVerdict(body).ok) continue;
+        if (body.trim() === "" || queryScriptVerdict(body).ok) {
+          // The never list does not read it. FIX-208: a blank script may still hold a U+FEFF, which META-HIDDEN-CHAR
+          // refuses as in any script; an allow-listed call holds no hidden character (encoded-query.ts), and a line
+          // break kept inside one makes the same call, a call that fails, or a call by the tail of its name.
+          const { hidden } = hiddenOf(body);
+          if (hidden) out.push(atSite(hidden));
+          continue;
+        }
+        // FIX-208: the engine may keep a string's line continuation as a line break the analyzer drops.
+        if (options.continued !== undefined && runs) out.push(atSite(lineContinuationFinding(options.continued)));
         let result = judged.get(body);
         if (!result) {
           if (judged.size >= MAX_QUERY_BODIES || text + body.length > MAX_QUERY_BODY_TEXT) {
@@ -238,6 +288,7 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
           judged.set(body, result);
           if ("targets" in result) sink.targets = mergeTargets(sink.targets, result.targets);
         }
+        if (result.hidden) out.push(atSite(result.hidden));
         if ("unread" in result) {
           // Text that does not parse runs nothing where B-018's model runs no script (mid-value),
           // and text built at run time may complete an open one; a failure is refused anywhere.

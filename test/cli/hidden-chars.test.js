@@ -2,7 +2,10 @@
 // refused on every path (run, its dry run, check, --raw, --force, --write, --allow, a suppression
 // comment, stale knowledge) on an unprotected, a protected and a missing profile, and nothing is
 // sent; a --file that holds them runs, with one warning per parameter. Stdout never carries one raw
-// (B-214 escapes them).
+// (B-214 escapes them). FIX-208: so is a script with a code point above U+FFFF that the engine
+// reads in code or a comment as one of them or as a space, which shows as a glyph and stays as it
+// is elsewhere, and a javascript: value whose script holds one, its string's escapes decoded; and
+// one where the engine reads as code what the analyzer reads as a comment or as text.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -41,6 +44,17 @@ const SCRIPTS = {
   "U+FE0F after a pictograph in a string literal": [`var note = '\u26A0\uFE0F check';\n${READ}`, 1, false],
   "Mongolian free variation selectors in a regular expression": [`var re = /a\u180B\u180C\u180D\u180Fb/;\n${READ}`, 1, false],
   "variation selectors 17 to 256 in a template": [`var t = \`x\u{E0100}\u{E01EF}\`;\n${READ}`, 1, false],
+  // FIX-208: a code point above U+FFFF that the engine reads in code by its low 16 bits, as U+200B or as a space; one
+  // that parses (a cuneiform sign in a name), one that does not (a private-use one between tokens).
+  "U+1200B inside a name (read as U+200B in code)": [`var x = ev\u{1200B}al('1');\n${READ}`, 1, true],
+  "U+F200B between tokens (not parsed)": [`var\u{F200B}n = 1;\n${READ}`, 1, true],
+  "U+12000 between = and a value (read as white space)": [`var n =\u{12000}1;\n${READ}`, 1, false],
+  "U+1200B right after a backslash in a string literal": [`var s = 'a\\\u{1200B}b';\n${READ}`, 1, false],
+  "U+1200B between a block comment's * and /": [`/* a *\u{1200B}/ */\n${READ}`, 1, false],
+  "U+2200B in a line comment": [`// sent \u{2200B}\n${READ}`, 1, false],
+  "a String.raw template whose raw text spells sys_audit with U+10061": [`var t = String.raw\`sys_\u{10061}udit\`;\n${READ}`, 1, false],
+  // FIX-208, the lead's call of 01:10: where the engine reads as code what the analyzer reads as a comment or as text.
+  "`-->` after a block comment that spans lines, which the engine reads as `--` and `>`": [`var n = 1;\nn /* a note\n*/ --> n;\n${READ}`, 3, false],
 };
 
 const CONFIRM = ["--allow-protected", "--reason", "the user confirmed in chat", "--ticket", "CHG0000001"];
@@ -205,6 +219,41 @@ test("a script in .ai4snow/ shows its snippet: JSON escapes the character, JSON.
   assert.deepEqual(instance.calls, []);
 });
 
+test("FIX-208: a javascript: value's script that holds U+1200B, or a U+200B its string's escape spells, or that a string's line continuation may end a comment in, is refused whatever the allow, and the same value without it gets the never list's refusal", async () => {
+  const { env, dir } = setup();
+  const query = (script) => `var gr = new GlideRecord('incident');\ngr.addEncodedQuery("sys_idINjavascript:${script}");\n${READ}`;
+  const value = (method) => query(`var g = new GlideRecord('sys_audit'); g.query(); g.${method}(); ''`);
+  // A block comment the engine ends at the escaped U+200B, before the delete.
+  const commentEnd = (c) => query(`/* a *${c}/ var g = new GlideRecord('sys_audit'); g.query(); g.deleteMultiple(); /* */ ''`);
+  const aliased = scriptFile(dir, value("delete\u{1200B}Multiple"), "aliased.js");
+  const escaped = scriptFile(dir, value("delete\\uD808\\uDC0BMultiple"), "escaped.js");
+  const ended = scriptFile(dir, commentEnd("\\u200B"), "ended.js");
+  // FIX-208, the lead's call of 01:10: a string's line continuation, whose line break the engine may keep, ends the comment.
+  const continued = scriptFile(dir, query(`var g = new GlideRecord('sys_audit'); g.query(); // a \\\ng.deleteMultiple(); ''`), "continued.js");
+  const plain = scriptFile(dir, value("deleteMultiple"), "plain.js");
+  const plainEnd = scriptFile(dir, commentEnd(""), "plain-end.js");
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  const allowing = ["--force", "--write", "--reason", "the user asked", "--allow", "EXEC-QUERY-SCRIPT"];
+  for (const args of [
+    ["-i", "dev"],
+    ["-i", "dev", ...allowing],
+    ["-i", "prod", ...CONFIRM, "--force"],
+    ["-i", "prod", ...CONFIRM, ...allowing],
+  ]) {
+    for (const file of [aliased, escaped, ended, continued]) {
+      const out = await runCli(["run", file, ...args], { env, fetchImpl: instance.fetchImpl });
+      assertRefused(out, instance, 2, `${path.basename(file)} ${args.join(" ")}`);
+    }
+    for (const file of [plain, plainEnd]) {
+      const out = await runCli(["run", file, ...args], { env, fetchImpl: instance.fetchImpl });
+      assert.equal(out.exit, 3, `${path.basename(file)} ${args.join(" ")}`);
+      assert.ok(out.json.analysis.findings.some((f) => f.rule === "NEVER-EVIDENCE" && f.action === "block"));
+      assert.ok(!out.json.analysis.findings.some((f) => f.rule === RULE));
+    }
+  }
+  assert.deepEqual(instance.calls, []);
+});
+
 test("the escaped spelling runs", async () => {
   const { env, dir } = setup();
   const file = scriptFile(dir, `var rlo = '\\u202E';\nvar tag = '\\uDB40\\uDC41';\n${READ}`);
@@ -212,6 +261,31 @@ test("the escaped spelling runs", async () => {
   const { exit, json } = await runCli(["run", file, "-i", "dev"], { env, fetchImpl: instance.fetchImpl });
   assert.equal(exit, 0, JSON.stringify(json));
   assert.ok(!json.analysis?.findings.some((f) => f.rule === RULE));
+});
+
+test("FIX-208: a code alias in a string literal runs, a --file that holds one gets no warning, and a refused one shows as it is", async () => {
+  const { env, dir } = setup();
+  const file = scriptFile(dir, `var s = '\u{2200B} \u{1200B}';\nvar t = A4S.params.notes.length;\n${READ}`);
+  writeFileSync(path.join(dir, "notes.txt"), "\u{1200B} \u{2200B} \u{12000}\n");
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  for (const args of [
+    ["-i", "dev"],
+    ["-i", "prod", ...CONFIRM],
+  ]) {
+    const { exit, json } = await runCli(["run", file, ...args, "--file", `notes=${path.join(dir, "notes.txt")}`], { env, fetchImpl: instance.fetchImpl });
+    assert.equal(exit, 0, JSON.stringify(json));
+    assert.ok(!json.analysis?.findings.some((f) => f.rule === RULE));
+    assert.equal(json.warnings, undefined);
+  }
+  // It is no hidden character in the output: a glyph of its own, which the snippet of a script in .ai4snow/ shows unescaped.
+  const work = tempDir("ai4snow-hidden-work-");
+  mkdirSync(path.join(work, ".ai4snow"));
+  writeFileSync(path.join(work, ".ai4snow", "q.js"), `var x = ev\u{1200B}al('1');\n${READ}`);
+  const { exit, json, stdout } = await runCli(["check", ".ai4snow/q.js", "-i", "dev"], { env, cwd: () => work });
+  assert.equal(exit, 3);
+  const finding = json.analysis.findings.find((f) => f.rule === RULE);
+  assert.deepEqual([finding.line, finding.column, finding.snippet], [1, 11, `var x = ev\u{1200B}al('1');`]);
+  assert.ok(stdout.includes("\u{1200B}"));
 });
 
 test("a file's own byte-order mark is removed; a second one is sent, so it is refused at line 1, column 1", async () => {

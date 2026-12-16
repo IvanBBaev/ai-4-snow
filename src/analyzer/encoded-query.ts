@@ -5,6 +5,7 @@
 
 import { parse as acornParse, type AnyNode, type Program } from "../../vendor/acorn/acorn.mjs";
 import { ENCODED_QUERY_OPERATORS, FIELD_VALUE_OPERATORS } from "../mask/query-operators.js";
+import { codeAlias, hiddenCharacters, supplementaryCharacters } from "../untrusted.js";
 import queryScriptData from "./data/query-script.json" with { type: "json" };
 
 export { ENCODED_QUERY_OPERATORS, FIELD_VALUE_OPERATORS };
@@ -592,15 +593,27 @@ export type QueryScriptVerdict = { ok: true; helper: QueryHelper } | { ok: false
 const count = (n: number, what: string): string => `${n} ${what}${n === 1 ? "" : "s"}`;
 
 /**
+ * FIX-208: a character of META-HIDDEN-CHAR's set, or a code point above U+FFFF that the instance's engine may read by
+ * its low 16 bits as one or as white space (untrusted.ts).
+ */
+function holdsHidden(script: string): boolean {
+  if (!hiddenCharacters(script).next().done) return true;
+  for (const c of supplementaryCharacters(script)) if (codeAlias(c.codePoint) !== undefined) return true;
+  return false;
+}
+
+/**
  * Judges the script of one `javascript:` value, the text after the prefix: it passes only as exactly
  * one call of an allow-listed helper, by its exact name, with literal arguments of the helper's kinds,
- * and nothing after the call, not even `;`.
+ * and nothing after the call, not even `;`. Nor may it hold a hidden character (FIX-208): the never
+ * list reads a script that does not pass, and META-HIDDEN-CHAR with it (query-body.ts).
  */
 export function queryScriptVerdict(script: string, data: QueryScriptData = QUERY_SCRIPT_DATA): QueryScriptVerdict {
   const fail = (reason: string): QueryScriptVerdict => ({ ok: false, reason });
   if (script.trim() === "") return fail("the script is empty");
   if (script.length > MAX_QUERY_SCRIPT_LENGTH) return fail(`the script is longer than ${MAX_QUERY_SCRIPT_LENGTH} characters`);
   if (LINE_BREAK.test(script)) return fail("the script has a line break");
+  if (holdsHidden(script)) return fail("the script holds a hidden character, or one above U+FFFF that the instance's engine may read as one");
   let comments = 0;
   let program: Program;
   try {

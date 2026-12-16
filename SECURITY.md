@@ -302,7 +302,7 @@ These hold today, on `main`:
   redirected sign-in went to (in the `message` of `run`, `probe` and `discover`, and in `doctor`'s
   probe check), the staleness detail, build tag, identity and session domain that `kb status`,
   `discover` or `doctor` print, and the scope names KB-UNKNOWN-SCOPE suggests (plain names only).
-- **What a person reads is what runs** (B-021, FIX-067). A script that holds a bidi embedding,
+- **What a person reads is what runs** (B-021, FIX-067, FIX-208). A script that holds a bidi embedding,
   override, isolate or mark (U+202A–U+202E, U+2066–U+2069, U+061C), a zero-width or invisible
   format character (every Unicode format character `Cf` and every default-ignorable code point,
   assigned or not: U+200B–U+200F, U+2060–U+206F, U+FEFF, the soft hyphen U+00AD, U+180E), a
@@ -314,11 +314,66 @@ These hold today, on `main`:
   rest; Trojan Source, CVE-2021-42574), also when it does not parse or the analyzer fails on it:
   neither `--force`, `--allow`, `--write` nor a comment sends it. Reading removes the file's own
   leading byte-order mark; a mark the reader leaves is sent, so it is blocked at line 1, column 1.
-  The escaped spelling (`'\u202E'`, `'\u26A0\uFE0F'`) passes. It is the set the output escapes, one
+  The escaped spelling (`'\u202E'`, `'\u26A0\uFE0F'`) passes, but in a string that holds a
+  `javascript:` value's script (below). It is the set the output escapes, one
   definition in `src/untrusted.ts`, and a test fails when the two differ. A `--file` that holds them
   is passed as it is, with one warning per parameter (its name, the code points, the count),
   because right-to-left data carries such marks; refusing one that reaches a script field is
-  B-282's payload analysis.
+  B-282's payload analysis. The rule also blocks a character above U+FFFF where the instance's
+  script engine reads it otherwise than it shows, as a glyph of its own (a cuneiform sign, a CJK
+  ideograph, an emoji; FIX-208):
+  - In code and in comments, one whose low 16 bits are one of these characters or a space
+    separator: the engine tests a code point there by its low 16 bits only, so it drops one whose
+    low 16 bits are a format character and reads one whose low 16 bits are a space separator as
+    white space between tokens; the rule takes the whole set, failing closed. Code is all but a
+    string literal and a template's text, as the parse reads the script; a regular expression
+    literal and a template's substitutions are code. A comment of either kind counts wherever such
+    a character stands in it: between a block comment's `*` and `/` it ends the comment for the
+    engine, not for the analyzer, so code the analyzer reads as the comment's text runs. Inside a
+    string's escape (right after its backslash, inside `\u`, `\u{…}`, `\x` or an octal escape,
+    after a line continuation) it is blocked too, as the engine requires: it reads every character
+    of an escape with that test and drops such a character there, and between a backslash and a
+    quote that leaves the quote escaped, so the engine's string runs on past where the analyzer
+    ends it and text the analyzer reads as the next string literal runs as code.
+  - In a tagged template's text, `String.raw`'s included, every one, an emoji too: the engine gives
+    the tag the raw text in 16-bit units, each such character cut to its low 16 bits, so any text, a
+    table's name or code, can be spelled there by characters the analyzer reads as others.
+  - In the script of a `javascript:` value, which the instance runs when a query runs, the script's
+    own rules, wherever the analyzer reads that script, with its string's escapes decoded: a
+    character of the set anywhere in it, though the script's text spells it as an escape (an escaped
+    U+200B between a block comment's `*` and `/` ends the comment there too), and one above U+FFFF
+    by where it stands. The finding stands at the string, and a script that holds one is no
+    allow-listed call.
+  - In a script that does not parse, where the text scan cannot tell code from a string or a
+    template as the engine does: one of the first kind wherever it stands, and every other one after
+    a backtick.
+
+  A string's text and an untagged template's text keep such a character: the engine reads them
+  without its format test, and none of them makes a quote, so it passes there. The output, the
+  `--file` warning and a reason's cleaning keep it as it is: a glyph, no hidden character. Blocked
+  though nothing hides: one of the first kind in a comment, and a tagged template with an emoji.
+
+  The rule blocks, too, where the engine reads as code what the analyzer reads as a comment or as
+  text, though no character hides it (FIX-208):
+  - An HTML-like comment the engine reads otherwise. The engine takes `-->` as a comment to the
+    line's end only where nothing but white space stands before it since the last line break
+    between tokens, a comment's own line breaks not counting, and `<!--` wherever it stands in
+    code. Where the script parses, the analyzer reads `-->` as a comment after any line break since
+    the last token, a block comment's included: a `-->` with a comment before it on its line is
+    blocked, as the engine reads `--` and `>` there and runs the rest of the line. Where it does not
+    parse, the text scan reads neither as a comment: a `<!--` in its code is blocked, and a `-->` in
+    its code with only white space and comment text before it on its line, as a comment or a
+    template the scan opens after either may hide code that runs. A decrement compared with `>`
+    (`while (n-->0)`) reads the same for both and passes. The same in a `javascript:` value's
+    script.
+  - A `javascript:` value's script the never list reads, in a script whose string literal holds a
+    line continuation (a backslash before a line break): the engine may keep that line break in the
+    string's value, as older versions of its language did, where the analyzer drops it, so a line
+    comment in the value's script may end there and the code after it run. Not observed on an
+    instance, so it is blocked until Q-017's observation; a decision may relax it then. Any string
+    literal of the script counts, as the analyzer does not follow which one a value's script came
+    from; an allow-listed call is not blocked, as a line break inside one makes the same call, one
+    that fails, or a call by its name's tail.
 - **Session hygiene.** Every session ends with a sign-out, also after a timeout or an interrupt
   (SIGINT, SIGTERM, SIGHUP); a hanging sign-out is abandoned after 10 s, or 2 s after an
   interrupt. Besides a hard kill (SIGKILL, `taskkill /F`, closing a Windows console) or a crash
@@ -1699,7 +1754,7 @@ where the instance may run it, whatever the flags ([The never list](#the-never-l
 | A scope member of a value the analyzer cannot type, read as a bare name inside `with` | `META-WRAPPER-INTERNAL` judges member reads, by a name or a computed one, destructuring and reads by reflection (FIX-112); a `with` block resolves a bare name against its object, which is no `EXEC-DYNAMIC-MEMBER` either. FIX-041's Outcome drafts the fix (FIX-NEW-wrapper-internal-indirect-reads); until then a script could reach the calling function this way |
 | A never-list call reached through reflection in a form FIX-112's rule does not read yet: `Reflect` or `Object` obtained by a reflective read of the global object; a switch method's name inside an array or an object handed to code the analyzer does not see, or, on the text-scan path, joined from parts; a bare `set` inside `with` on `GlideProperties` taken into a variable or handed to a function, on the text-scan path; on a `--raw` run, an entry of `Object.getOwnPropertyDescriptors` read by a name the analyzer cannot read; a bare getter or enumerator name (`get`, `values`) inside `with` on an object from code the analyzer does not see; on a `--raw` run, a top-level variable rewritten through the global object, which keeps the value it is declared with; a variable the script names `Object` holding `Reflect`, on the text-scan path; on the text-scan path, a computed member of `gs` whose key is a name a `with` object may shadow or a destructuring pattern's default, read as that default | cases of FIX-112's rule not closed yet: where they pass, the walk reads them at most as `EXEC-DYNAMIC-MEMBER`, which `--allow` unlocks, and the text scan or a `--raw` run ties no never-list call to them (FIX-112's drafts FIX-NEW-reflected-owner, FIX-NEW-switch-name-in-container, FIX-NEW-with-bare-set-scan, FIX-NEW-raw-descriptor-map, FIX-NEW-with-unseen-getter, FIX-NEW-raw-global-rewrite, FIX-NEW-own-object-reflect, FIX-NEW-scan-loose-computed-key) |
 | A replaced method of a platform object the meta marker gets only after the script (the session's `getCurrentDomainID`, a message list's `get`)                                   | the prelude binds `gs`'s calls and the records it reads before the script, not objects that do not exist yet; such a script could change the meta marker's session domain or platform messages. B-219 checks whether a script can replace them                        |
-| A hidden character the script writes as an escape or builds at run time (`'\u202E'`, `String.fromCharCode(0x202E)`), for example into a widget's template | `META-HIDDEN-CHAR` refuses the raw characters in the script's text; what a script writes into a record is for B-282's payload analysis |
+| A hidden character the script writes as an escape or builds at run time (`'\u202E'`, `String.fromCharCode(0x202E)`), for example into a widget's template | `META-HIDDEN-CHAR` refuses the raw characters in the script's text, and in a `javascript:` value's script the ones its string's escapes spell (FIX-208); what a script writes into a record is for B-282's payload analysis |
 | A `--file` with hidden characters that the script writes into a record | the run only warns about the file (one warning per parameter) until B-282's payload analysis |
 | U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR, outside the set: an editor may show no line break where the parser starts a new line, so code after `// a comment` can look like part of it | they are line breaks, not hidden characters; the analyzer still judges the code after them (a write there blocks as a write) |
 | On the text-scan path (a script that does not parse, sent with `--force --write` on a profile that is not protected), a function run with a record as `this` through `.call` or `.apply` (`fn.call(gr)`), on a table the run's parameters do not name | the text scan reads no write in a function run that way, so it ties no table to it and refuses nothing; the walk refuses it whatever the allow (FIX-159; FIX-NEW-scan-record-as-this) |

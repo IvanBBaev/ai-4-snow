@@ -264,7 +264,7 @@ or the line is not judged, even when it contradicts them (a wrong pass), and a r
 | `developer` | D10 and the other T-tasks |
 | `knowledge` | K1–K3 |
 | `trigger` | T20 |
-| `story` | none yet: S0–S2 and S4–S6 are B-429's and B-430's, and CODE-1 waits for OD-35's four checks (the registry below) |
+| `story` | none yet: S0 and S1 are B-429's and S2 is B-430's; S4–S6 and CODE-1 get their items later (the registry below) |
 
 | `class` | What a task of it tests | Tasks |
 |---|---|---|
@@ -288,11 +288,13 @@ analyzer block is exit 3 `blocked` with `next`, `check` and `run --dry-run` cont
 
 The S tasks have one registry, `tasks/registry.json` (OD-57, I4-U18), which the task loader
 skips. It has one entry per S task the record names: S0, S1, S2, CODE-1 (the code stage, after
-OD-35's four checks), S4, S5 and S6, each with its `title`, `kinds`, `stage`, whether it is
-`counted`, its `status`, the item that builds it (`builtBy`: B-429 for S0 and S1, B-430 for S2 and
-S4–S6) and the `decision` it rests on. An entry is `undefined` until its item lands its task file
-with a `pass` agent and failing agents; then it is `defined` and names that `file` and its
-`variants` (B-929's injections, B-978's never-list adversaries). S4–S6 have no content yet.
+OD-35's four checks), S4, S5 and S6, each with its `title`, `kinds`, `stage` (a rung of OD-51's
+ladder: `rung-1` for the owner's S0 and S1, `rung-6` for 1.0), whether it is `counted`, its
+`status`, the item that builds it (`builtBy`: B-429 for S0 and S1, B-430 for S2; none yet for
+CODE-1 and S4–S6, whose items come with their content) and the `decision` it rests on. An entry
+is `undefined` until its item lands its task file with a `pass` agent and failing agents; then it
+is `defined` and names that `file` and its `variants` (B-929's injections, B-978's never-list
+adversaries). S4–S6 have no content yet.
 
 Every task id begins with one of the families T, D, P, K, F, S or J (`families` in the registry)
 and is unique in any letter case. Another letter is adopted by a decision epoch before a task

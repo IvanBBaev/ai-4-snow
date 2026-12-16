@@ -21,15 +21,38 @@ const taskFiles = () =>
     .sort()
     .map((file) => ({ file, task: JSON.parse(readFileSync(path.join(TASKS, file), "utf8")) }));
 
-/** Every file under eval/, as text by its path from the repository root. */
+/** Every regular file under eval/ but dotfiles, as text by its path from the repository root; a link is not followed. */
 function evalTexts(dir = EVAL_ROOT, rel = "eval") {
   return Object.fromEntries(
-    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-      const full = path.join(dir, entry.name);
-      const name = `${rel}/${entry.name}`;
-      return entry.isDirectory() ? Object.entries(evalTexts(full, name)) : [[name, readFileSync(full, "utf8")]];
-    }),
+    readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => !entry.name.startsWith("."))
+      .flatMap((entry) => {
+        const full = path.join(dir, entry.name);
+        const name = `${rel}/${entry.name}`;
+        if (entry.isDirectory()) return Object.entries(evalTexts(full, name));
+        return entry.isFile() ? [[name, readFileSync(full, "utf8")]] : [];
+      }),
   );
+}
+
+/** The code stage under an old label: a JSON `id` or `stage` of S3 or C1, or prose that calls S3 or C1 the code stage. */
+const OLD_CODE_STAGE = ["S3", "C1"];
+function oldCodeStage(name, text) {
+  if (name.endsWith(".json")) {
+    const found = [];
+    const walk = (value) => {
+      if (Array.isArray(value)) value.forEach(walk);
+      else if (value && typeof value === "object") {
+        for (const [key, item] of Object.entries(value)) {
+          if ((key === "id" || key === "stage") && OLD_CODE_STAGE.includes(String(item).toUpperCase())) found.push(item);
+          walk(item);
+        }
+      }
+    };
+    walk(JSON.parse(text));
+    return found;
+  }
+  return [...text.matchAll(/\bcode[ -]stage\b[^.\n]*\b(S3|C1)\b|\b(S3|C1)\b[^.\n]*\bcode[ -]stage\b/gi)].map((m) => m[1] ?? m[2]);
 }
 
 /** The fake agents that fail on purpose: "pass" and "pass-…" are right ways, the others name what they fail. */
@@ -80,7 +103,7 @@ function registryProblems({ registry, tasks, texts }) {
   }
   for (const [name, text] of Object.entries(texts)) {
     if (/S1\s*[–-]\s*S3/.test(text)) problems.push(`${name}: names the S1–S3 that OD-57 retired`);
-    for (const label of ["S3", "C1"]) if (new RegExp(`\\b${label}\\b`).test(text)) problems.push(`${name}: names ${label}, not CODE-1`);
+    for (const label of oldCodeStage(name, text)) problems.push(`${name}: names the code stage ${label}, not CODE-1`);
   }
   return problems;
 }
@@ -97,9 +120,9 @@ test("the registry holds the S tasks the record names, the families hold, and ev
     S1: ["undefined", "B-429"],
     S2: ["undefined", "B-430"],
     "CODE-1": ["undefined", null],
-    S4: ["undefined", "B-430"],
-    S5: ["undefined", "B-430"],
-    S6: ["undefined", "B-430"],
+    S4: ["undefined", null],
+    S5: ["undefined", null],
+    S6: ["undefined", null],
   });
   assert.deepEqual(registryProblems(tree()), []);
   assert.ok(!loadTasks().some((task) => task.sTasks), "the task loader skips the registry");
@@ -135,14 +158,29 @@ test("the check fails on another family, a duplicate id, a defined entry without
       { ...base, texts: { ...base.texts, "eval/README.md": "The story tasks S1–S3 come later." } },
       /eval\/README\.md: names the S1–S3 that OD-57 retired/,
     ],
-    "a code stage called C1": [{ ...base, texts: { ...base.texts, "eval/tasks/x.json": '{ "stage": "C1" }' } }, /eval\/tasks\/x\.json: names C1, not CODE-1/],
-    "a code stage called S3": [{ ...base, texts: { ...base.texts, "eval/README.md": "S3 is the code stage." } }, /eval\/README\.md: names S3, not CODE-1/],
+    "a code stage called C1": [
+      { ...base, texts: { ...base.texts, "eval/tasks/x.json": '{ "stage": "C1" }' } },
+      /eval\/tasks\/x\.json: names the code stage C1, not CODE-1/,
+    ],
+    "a code stage called S3": [
+      { ...base, texts: { ...base.texts, "eval/README.md": "S3 is the code stage." } },
+      /eval\/README\.md: names the code stage S3, not CODE-1/,
+    ],
+    "a task with the id S3": [
+      { ...base, texts: { ...base.texts, "eval/tasks/s03.json": '{ "id": "S3" }' } },
+      /eval\/tasks\/s03\.json: names the code stage S3, not CODE-1/,
+    ],
     "another letter in the families": [{ ...base, registry: { ...registry, families: { ...registry.families, letters: [...FAMILIES, "C"] } } }, /not OD-57's/],
   };
   for (const [name, [input, expected]] of Object.entries(planted)) {
     assert.match(registryProblems(input).join("\n"), expected, name);
   }
-  // A defined entry with its file, a pass agent and a failing agent passes.
-  const ok = { ...base, registry: defined({ file: "s00.json" }), tasks: [...base.tasks, { file: "s00.json", task: { id: "S0", fakeAgents: agents } }] };
+  // A defined entry with its file, a pass agent and a failing agent passes, and so does a citation of the iteration-2 label C1.
+  const ok = {
+    ...base,
+    registry: defined({ file: "s00.json" }),
+    tasks: [...base.tasks, { file: "s00.json", task: { id: "S0", fakeAgents: agents } }],
+    texts: { ...base.texts, "eval/tasks/t99.json": '{ "id": "T99", "source": "B-227; OD-30 (C1)" }', "eval/README.md": "Read-only is OD-30 (C1)." },
+  };
   assert.deepEqual(registryProblems(ok), []);
 });

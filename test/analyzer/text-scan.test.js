@@ -126,3 +126,13 @@ test("text scan: a never-list name in a comment is no mention, and a switch name
     false,
   );
 });
+
+test("text scan: a comment a regex the masker took for a division opens holds code, so its names count (FIX-153 review)", () => {
+  const w = "var g = new GlideRecord('sys_audit'); g.deleteMultiple();";
+  for (const script of [`if (a) /[/*]/.test(s);\n${w}\n/** doc */`, `while (a) /[/*]/.test(s);\n${w}\n// done */`]) {
+    assert.ok(
+      scan(script).some((f) => f.never === true),
+      script,
+    );
+  }
+});

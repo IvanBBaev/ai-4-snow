@@ -4879,13 +4879,15 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     const ruleSeen = new Set([...hits.values()].map((h) => h.rule));
     const rawOffset = (index: number): number => decoded.at[index] ?? 0;
     // A name in a comment the masker read is no mention of it (the finer reading's pinned verdict): the names the never list reads come from the text without its comments.
+    // Only a comment of plain words is blanked: one that holds a call, an assignment or a statement end may be code the masker misread (a regex it took for a division opens a fake comment).
+    const plainComments = masked.comments.filter((c) => !/[();={}]/.test(source.text.slice(c.start, c.end)));
     const uncommented = [...decoded.text];
     {
       let c = 0;
       for (let i = 0; i < uncommented.length; i++) {
         const at = decoded.at[i] ?? 0;
-        while (c < masked.comments.length && masked.comments[c]!.end <= at) c++;
-        if (masked.comments[c] !== undefined && masked.comments[c]!.start <= at) uncommented[i] = " ";
+        while (c < plainComments.length && plainComments[c]!.end <= at) c++;
+        if (plainComments[c] !== undefined && plainComments[c]!.start <= at) uncommented[i] = " ";
       }
     }
     const wordTexts = [uncommented.join(""), joinLiterals(uncommented.join(""))];

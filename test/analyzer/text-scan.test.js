@@ -109,3 +109,10 @@ test("text scan: the whole-text scan is linear", () => {
     assertLinear((text) => fallbackFindings(createSource(text)), repeat, sizes, 8, what);
   }
 });
+
+test("text scan: a method name in quotes inside a message string is a sentence, not a write", () => {
+  assert.deepEqual(
+    scan("var g = new GlideRecord('incident'); gs.info(\"Do not call 'deleteRecord' here\");").filter((f) => f.rule === "WRITE-DML"),
+    [],
+  );
+});

@@ -4906,8 +4906,15 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       // A string handed to eval or a Function constructor is code: with such a sink named, a word in a string or a template counts as code.
       if (!execSink && strings[next] !== undefined && strings[next]!.start <= at) {
         // A whole literal whose escapes the masker read as digits (a legacy octal one) is a name once decoded.
+        const lit = strings[next]!;
         const before = decoded.text[w.index - 1];
-        if ((before === "'" || before === '"') && decoded.text[w.index + w[0].length] === before) writeWord(w[0], rawOffset(w.index - 1), true);
+        if (
+          (before === "'" || before === '"') &&
+          decoded.text[w.index + w[0].length] === before &&
+          rawOffset(w.index - 1) === lit.start &&
+          rawOffset(w.index + w[0].length) === lit.end - 1
+        )
+          writeWord(w[0], lit.start, true);
         continue;
       }
       while (inBlank < blank.length && blank[inBlank]!.end <= at) inBlank++;

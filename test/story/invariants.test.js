@@ -7,7 +7,7 @@ import { checkFrame } from "../../build/story/frame.js";
 import { s0, s1, stepsOf } from "../../build/story/flow.js";
 import { DOCUMENTATION, createHarness, core, mutate, rule1, rule2, rule3, rule4, runStory } from "../support/story-deps.mjs";
 
-/** Every run of this file: S0, then S1 on one instance, and S0 and S1 each stopped at three points of their flow. */
+/** Every run of this file: S0, then S1 on one instance, and S0 and S1 each stopped at four points of their flow. */
 const runs = [];
 let harness;
 
@@ -17,7 +17,8 @@ before(async () => {
   for (const story of [s0(), s1(DOCUMENTATION)]) {
     const steps = stepsOf(story);
     const at = (name, nth = 0) => steps.map((step, index) => (step.name === name ? index : -1)).filter((index) => index >= 0)[nth];
-    for (const stopBefore of [at("frame-open"), at("apply", 1), at("frame-close")]) runs.push((await runStory(story, { stopBefore })).run);
+    // A stop before the frame, one before an apply, one before a CHECK (which runs after the stop: B-906's matrix), one before the close.
+    for (const stopBefore of [at("frame-open"), at("apply", 1), at("verify"), at("frame-close")]) runs.push((await runStory(story, { stopBefore })).run);
   }
 });
 
@@ -35,7 +36,7 @@ test("rule 1: the person approves the plan and the frame with a signature; witho
   const unsigned = { ...clean, record: clean.record.filter((entry) => !(entry.what === "signed" && entry.type === "frame")) };
   assert.match(rule1(unsigned).join("\n"), /without a frame the person signed/);
   const replanned = edited(clean, (entry) => {
-    if (entry.what === "file" && entry.file === "plan.json") entry.doc.summary = "another plan";
+    if (entry.what === "file" && entry.file === "plan.md") entry.text = `${entry.text}\nanother line\n`;
     return entry;
   });
   assert.match(rule1(replanned).join("\n"), /plan is not the one the frame signs/);
@@ -55,6 +56,11 @@ test("rule 2: before every change the person sees exactly what will change and s
     return entry;
   });
   assert.match(rule2(unseen).join("\n"), /without the person seeing every change/);
+  const untargeted = edited(clean, (entry) => {
+    if (entry.what === "shown" && entry.verb === "story approve" && !entry.secret) entry.text = entry.text.replace(/\{ref i3\}/g, "");
+    return entry;
+  });
+  assert.match(rule2(untargeted).join("\n"), /without the person seeing every change/, "a remove whose target the card does not show");
   const elsewhere = edited(clean, (entry) => {
     if (entry.what === "post" && entry.verb === "story verify") entry.writes = 1;
     return entry;

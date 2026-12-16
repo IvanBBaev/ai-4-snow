@@ -16,6 +16,7 @@ import { CliError, EXIT, UsageError } from "../../build/errors.js";
 import { instanceKey } from "../../build/identity.js";
 import { NEVER_LIST } from "../../build/never/index.js";
 import { checkFrame, frameId, horizon } from "../../build/story/frame.js";
+import { planFields } from "../../build/story/flow.js";
 import { productionInFrame } from "../../build/story/production.js";
 import { APPROVAL_LIFE_MS, BUDGET_V1, CARD_LIMITS, FRAME_LIFE_MS, KIND_NAMES, ROW_DECISIONS, STEP_DECISIONS } from "../../build/story/types.js";
 import refusals from "../../build/story/data/refusals.v1.json" with { type: "json" };
@@ -45,18 +46,25 @@ const need = () => {
 };
 
 // ---------------------------------------------------------------------------------------------
-// The story's folder (the agent's files and the stored cards; B-907 decides where the CLI's own files live)
+// Two folders (OD-41 D2): the agent's draft and change sets in `.ai4snow/stories/<id>/` of the working folder, and the
+// CLI's own records (frame revisions, cards, approvals) in the store's folder that `story/store` names (B-907 item 6)
 
-const dirOf = (cwd, story) => path.join(cwd, ".ai4snow", "stories", story);
+const draftDir = (cwd, story) => path.join(cwd, ".ai4snow", "stories", story);
+const storeDir = async (cwd, story) => (await port("story/store")).storyDir(cwd, story);
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
 function writeJson(file, doc) {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600 });
 }
-const frameOf = (cwd, story) => {
-  const file = path.join(dirOf(cwd, story), "frame.json");
-  return existsSync(file) ? readJson(file) : null;
-};
+/** The story's latest frame revision, `frame.r<rev>.json` (B-915 item 3), or null. */
+async function frameOf(cwd, story) {
+  const dir = await storeDir(cwd, story);
+  const revisions = readdirSync(dir)
+    .map((name) => /^frame\.r(\d+)\.json$/.exec(name)?.[1])
+    .filter((rev) => rev !== undefined)
+    .map(Number);
+  return revisions.length === 0 ? null : readJson(path.join(dir, `frame.r${Math.max(...revisions)}.json`));
+}
 
 // ---------------------------------------------------------------------------------------------
 // The answers: every story output carries one `next` and an `await` (OD-55 I4-Q18)
@@ -113,18 +121,20 @@ const journal = {
   },
 };
 
+/** B-907 item 6's story folder, `<data>/stories/<instanceKey>/<storyId>/`, outside `.ai4snow/`; the folder and key are the harness's (FIX-NEW-journal-folder). */
+const storeRoot = () => path.join(need().dataDir, "stories", instanceKey(need().profile.host));
+
 const store = {
-  storyDir(cwd, story) {
-    const dir = dirOf(cwd, story);
+  storyDir(_cwd, story) {
+    const dir = path.join(storeRoot(), story);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     return dir;
   },
-  async list(cwd) {
-    const dir = path.join(cwd, ".ai4snow", "stories");
-    return existsSync(dir) ? readdirSync(dir) : [];
+  async list() {
+    return existsSync(storeRoot()) ? readdirSync(storeRoot()) : [];
   },
-  async exists(cwd, story) {
-    return existsSync(dirOf(cwd, story));
+  async exists(_cwd, story) {
+    return existsSync(path.join(storeRoot(), story));
   },
 };
 
@@ -181,20 +191,22 @@ const machine = {
     const state = { story: "", frame, steps: [...steps].map(([step, value]) => ({ step, state: value })) };
     return { ...state, ...nextOf(state) };
   },
+  /** B-906 item 4's matrix: a stopped, paused or expired frame refuses the agent's preview and apply, and lets the CLI's reconciliation read (the CHECK) through. */
   guard(state, verb) {
     const { frame } = state;
     const open = state.steps.filter(({ state: value }) => ["approved", "intent", "posting", "applied", "unknown", "unverified"].includes(value));
+    const waiting = state.steps.some(({ state: value }) => value === "applied");
     if (["new", "status", "report", "stop"].includes(verb)) return null;
     if (verb === "frame open") return frame.frameId === null && frame.state !== "stopped" ? null : { kind: "precondition", reason: "frame" };
     if (verb === "frame resume") return frame.state === "stopped" || frame.state === "paused" ? null : { kind: "precondition", reason: "frame" };
     if (verb === "frame close") return frame.frameId !== null && frame.state !== "closed" ? null : { kind: "precondition", reason: "frame" };
+    if (verb === "verify" && frame.frameId !== null && frame.state !== "closed") return waiting ? null : { kind: "precondition", reason: "plan" };
     if (frame.state === "stopped") return { kind: "failure", reason: "stopped" };
     if (frame.state === "expired") return { kind: "frame", reason: "expired" };
     if (frame.frameId === null || frame.state !== "active") return { kind: "precondition", reason: "frame" };
     if (verb === "preview") return open.length === 0 ? null : { kind: "precondition", reason: "plan" };
     if (verb === "approve") return state.steps.at(-1)?.state === "previewed" ? null : { kind: "precondition", reason: "approval" };
     if (verb === "apply") return state.steps.at(-1)?.state === "approved" ? null : { kind: "precondition", reason: "approval" };
-    if (verb === "verify") return state.steps.some(({ state: value }) => value === "applied") ? null : { kind: "precondition", reason: "plan" };
     return null;
   },
 };
@@ -376,7 +388,7 @@ async function stepCard(cwd, story, step) {
   const { read } = await port("story/journal");
   const line = (await read(story)).filter((event) => event.type === "card" && event.step === step).at(-1);
   if (line === undefined) throw new UsageError(`step ${step} has no card`);
-  const dir = path.join(dirOf(cwd, story), "cards");
+  const dir = path.join(await storeDir(cwd, story), "cards");
   return {
     cardHash: line.cardHash,
     doc: readJson(path.join(dir, `${line.cardHash}.json`)),
@@ -386,7 +398,7 @@ async function stepCard(cwd, story, step) {
 
 const previewEngine = {
   async run(ctx, changeSet) {
-    const frame = frameOf(ctx.cwd, ctx.storyId);
+    const frame = await frameOf(ctx.cwd, ctx.storyId);
     const ops = await resolveOps(ctx.storyId, frame.storyUid, changeSet);
     const { doc, historyId } = await post(ctx, "read", PREVIEW_SCRIPT, { targets: JSON.stringify(ops.map(({ op, table, sysId }) => ({ op, table, sysId }))) });
     if (doc.taken > 0)
@@ -404,7 +416,7 @@ const previewEngine = {
 
 const applyEngine = {
   async run(ctx, step) {
-    const frame = frameOf(ctx.cwd, ctx.storyId);
+    const frame = await frameOf(ctx.cwd, ctx.storyId);
     const { changeSet } = await stepCard(ctx.cwd, ctx.storyId, step);
     const ops = await resolveOps(ctx.storyId, frame.storyUid, changeSet);
     const { doc, historyId } = await post(ctx, "write", APPLY_SCRIPT, {
@@ -426,7 +438,7 @@ const ledger = {
 
 const checkEngine = {
   async run(ctx, step) {
-    const frame = frameOf(ctx.cwd, ctx.storyId);
+    const frame = await frameOf(ctx.cwd, ctx.storyId);
     const { changeSet } = await stepCard(ctx.cwd, ctx.storyId, step);
     const ops = await resolveOps(ctx.storyId, frame.storyUid, changeSet);
     const { doc } = await post(ctx, "read", CHECK_SCRIPT, {
@@ -644,13 +656,16 @@ const newVerb = {
   async run(ctx) {
     const id = ctx.storyId;
     if (id === null) throw new UsageError("story new needs the story's id");
-    const dir = (await port("story/store")).storyDir(ctx.cwd, id);
-    const file = path.join(dir, "plan.json");
-    if (!existsSync(file)) writeJson(file, { plan: 1, story: id, summary: "", application: null, updateSet: null, kinds: {}, signing: null, criteria: [] });
+    await storeDir(ctx.cwd, id);
+    const file = path.join(draftDir(ctx.cwd, id), "plan.md");
+    if (!existsSync(file)) {
+      mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+      writeFileSync(file, `# ${id}\n\n## Criteria\n\n## Frame\n\n\`\`\`json\n{}\n\`\`\`\n`, { mode: 0o600 });
+    }
     return answer(
       "story new",
       id,
-      { plan: `.ai4snow/stories/${id}/plan.json` },
+      { plan: `.ai4snow/stories/${id}/plan.md` },
       `write the plan, then ask the person to open the frame: ${cli(`frame ${id} open`)}`,
       awaiting("agent", null, "the plan comes first"),
     );
@@ -663,7 +678,9 @@ async function frameVerbOpen(ctx, id) {
   const refusal = (await port("story/machine")).guard(state, "frame open");
   if (refusal) return refused(command, id, refusal, "a frame is open or the story is stopped");
   const h = need();
-  const plan = readJson(path.join(dirOf(ctx.cwd, id), "plan.json"));
+  const draft = readFileSync(path.join(draftDir(ctx.cwd, id), "plan.md"), "utf8");
+  const plan = planFields(draft);
+  if (plan === null || plan.story !== id) throw new UsageError("plan.md holds the frame's fields as one JSON block");
   const request = {
     story: id,
     profile: h.profile.name,
@@ -674,24 +691,25 @@ async function frameVerbOpen(ctx, id) {
     updateSet: plan.updateSet,
     kinds: plan.kinds,
     signing: plan.signing,
-    planHash: H("plan", plan),
+    planHash: H("plan", draft),
   };
   const unsigned = await (await port("story/engine/frame-open")).open(ctx, request);
   // The pinned key (B-913): the frame is signed only with the key the instance's policy names.
-  const pinned = await (await port("approval/key")).load(path.join(ctx.cwd, ".ai4snow"));
+  const pinned = await (await port("approval/key")).load(h.keyDir);
   if (pinned === null || pinned.keyFp !== unsigned.keyFp)
     return refused(command, id, { kind: "frame", reason: "wrong-key" }, "the approval key is not the pinned one");
   const summary = [
     `Frame for story ${id} on ${unsigned.instance.host} (${unsigned.class}, ${unsigned.envRole}, account ${unsigned.account})`,
     ...Object.entries(unsigned.kinds).map(([kind, tables]) => `${kind}: ${tables.join(", ")}`),
     `budget: ${unsigned.budget.writeRuns} write runs, ${unsigned.budget.records} records, ${unsigned.budget.scriptPosts} script POSTs; expires ${unsigned.expiresAt}`,
-    `plan ${unsigned.planHash.slice(0, 12)}: ${plan.criteria.map((criterion) => criterion.text).join("; ")}`,
+    `plan ${unsigned.planHash.slice(0, 12)}:`,
+    draft,
   ].join("\n");
   if (!(await consent(ctx, summary, "yes"))) return refused(command, id, { kind: "frame", reason: "unsigned" }, "the person did not sign the frame");
   const frame = { ...unsigned, signature: await ctx.deps.signer.sign("frame", unsigned) };
   const check = frameRefusal(frame, "write", events);
   if (check) return refused(command, id, check, "the frame does not hold");
-  writeJson(path.join(dirOf(ctx.cwd, id), "frame.json"), frame);
+  writeJson(path.join(await storeDir(ctx.cwd, id), `frame.r${frame.revision}.json`), frame);
   const fid = frameId(frame);
   await append(id, {
     type: "frame",
@@ -717,7 +735,7 @@ async function frameVerbEvent(ctx, id, event) {
   const { events, state } = await stateOf(id);
   const refusal = (await port("story/machine")).guard(state, `frame ${event}`);
   if (refusal) return refused(command, id, refusal, `nothing to ${event}`);
-  const frame = frameOf(ctx.cwd, id);
+  const frame = await frameOf(ctx.cwd, id);
   const check = frameRefusal(frame, "reconcile", events);
   if (check) return refused(command, id, check, "the frame does not hold");
   const fid = frameId(frame);
@@ -742,7 +760,7 @@ async function frameVerbEvent(ctx, id, event) {
 async function sweepTargets(cwd, id, frame, events) {
   const targets = [];
   for (const line of events.filter((event) => event.type === "ledger")) {
-    const changeSet = readJson(path.join(dirOf(cwd, id), "cards", `${line.cardHash}.changes.json`));
+    const changeSet = readJson(path.join(await storeDir(cwd, id), "cards", `${line.cardHash}.changes.json`));
     const ops = await resolveOps(id, frame.storyUid, changeSet);
     for (const { op, table, sysId } of ops.slice(0, line.entries.length)) targets.push({ op, table, sysId });
   }
@@ -768,10 +786,10 @@ const previewVerb = {
     const refusal = (await port("story/machine")).guard(state, "preview");
     if (refusal) return refused(command, id, refusal, "the story does not take a preview now");
     const full = path.resolve(ctx.cwd, file);
-    if (!full.startsWith(`${dirOf(ctx.cwd, id)}${path.sep}`)) throw new UsageError("the change set is a file of the story's folder");
+    if (!full.startsWith(`${draftDir(ctx.cwd, id)}${path.sep}`)) throw new UsageError("the change set is a file of the story's folder");
     const changeSet = (await port("story/changeset")).parse(readFileSync(full, "utf8"));
     if (changeSet.story !== id) throw new UsageError("the change set names another story");
-    const frame = frameOf(ctx.cwd, id);
+    const frame = await frameOf(ctx.cwd, id);
     const check = frameRefusal(frame, "read", events);
     if (check) return refused(command, id, check, "the frame does not hold");
     for (const op of changeSet.ops) {
@@ -786,8 +804,9 @@ const previewVerb = {
     const { build, cardHash } = await port("story/card");
     const doc = build(id, step, frameId(frame), changeSet, preview);
     const hash = cardHash(doc);
-    writeJson(path.join(dirOf(ctx.cwd, id), "cards", `${hash}.json`), doc);
-    writeJson(path.join(dirOf(ctx.cwd, id), "cards", `${hash}.changes.json`), changeSet);
+    const cards = path.join(await storeDir(ctx.cwd, id), "cards");
+    writeJson(path.join(cards, `${hash}.json`), doc);
+    writeJson(path.join(cards, `${hash}.changes.json`), changeSet);
     await append(id, { type: "preview", step, runId: preview.runId, operations: preview.operations, records: preview.records, tables: preview.tables });
     await append(id, { type: "card", step, cardHash: hash, kind: doc.kind, operations: doc.operations, dependsOn: doc.dependsOn });
     return answer(
@@ -830,13 +849,14 @@ const approveVerb = {
     const { state } = await stateOf(id);
     const refusal = (await port("story/machine")).guard(state, "approve");
     if (refusal) return refused(command, id, refusal, "no card waits for a signature");
-    const file = path.join(dirOf(ctx.cwd, id), "cards", `${hash}.json`);
+    const dir = await storeDir(ctx.cwd, id);
+    const file = path.join(dir, "cards", `${hash}.json`);
     if (!existsSync(file)) return refused(command, id, { kind: "precondition", reason: "approval" }, "no such card");
     const doc = readJson(file);
     if ((await port("story/card")).cardHash(doc) !== hash)
       return refused(command, id, { kind: "precondition", reason: "approval", detail: "drift" }, "the stored card changed");
     const approval = await (await port("approval/approve")).approve(ctx, doc);
-    writeJson(path.join(dirOf(ctx.cwd, id), "approvals", `${hash}.json`), approval);
+    writeJson(path.join(dir, "approvals", `${hash}.json`), approval);
     await append(id, { type: "approval", step: doc.step, line: approval.line });
     return answer(
       command,
@@ -857,7 +877,7 @@ const applyVerb = {
     const { events, state } = await stateOf(id);
     const refusal = (await port("story/machine")).guard(state, "apply");
     if (refusal) return refused(command, id, refusal, "no signed card waits for its apply");
-    const dir = dirOf(ctx.cwd, id);
+    const dir = await storeDir(ctx.cwd, id);
     const cardFile = path.join(dir, "cards", `${hash}.json`);
     const approvalFile = path.join(dir, "approvals", `${hash}.json`);
     if (!existsSync(cardFile) || !existsSync(approvalFile)) return refused(command, id, { kind: "precondition", reason: "approval" }, "the card is not signed");
@@ -866,7 +886,7 @@ const applyVerb = {
     const spent = events.some((event) => event.type === "posting" && event.cardHash === hash);
     if (spent || !(await port("approval/approve")).valid(approval, doc, need().clock.now()))
       return refused(command, id, { kind: "precondition", reason: "approval", detail: spent ? "spent" : "expired" }, "the signature does not hold");
-    const frame = frameOf(ctx.cwd, id);
+    const frame = await frameOf(ctx.cwd, id);
     const check = frameRefusal(frame, "write", events);
     if (check) return refused(command, id, check, "the frame does not hold");
     const changeSet = readJson(path.join(dir, "cards", `${hash}.changes.json`));
@@ -926,8 +946,9 @@ const verifyVerb = {
     const refusal = (await port("story/machine")).guard(state, "verify");
     if (refusal) return refused(command, id, refusal, "no applied step waits for its CHECK");
     const step = state.steps.filter(({ state: value }) => value === "applied").at(-1).step;
-    const frame = frameOf(ctx.cwd, id);
-    const check = frameRefusal(frame, "read", events);
+    const frame = await frameOf(ctx.cwd, id);
+    // The CHECK is the CLI's reconciliation read: it runs on a stopped, paused or expired frame too (B-906 item 4).
+    const check = frameRefusal(frame, "reconcile", events);
     if (check) return refused(command, id, check, "the frame does not hold");
     const report = await (await port("story/verify")).verify(ctx, step);
     await append(id, { type: "verify", step, result: report.result, criteria: report.criteria, capture: report.capture, historyRows: report.historyRows });

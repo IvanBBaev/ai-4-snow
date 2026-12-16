@@ -44,16 +44,16 @@ export interface FlowFacts {
   updateSet: SysId;
 }
 
-/** The plan the agent writes after `story new` and the person signs, by its hash, in the frame. */
+/**
+ * The frame's fields in the agent's draft, `.ai4snow/stories/<id>/plan.md` (OD-41 D2; B-915 item 1): the one JSON block of
+ * the file. The criteria stay prose in the file until B-918 fixes their format.
+ */
 export interface FlowPlan {
-  plan: 1;
   story: StoryId;
-  summary: string;
   application: SysId;
   updateSet: SysId;
   kinds: Partial<Record<KindName, Identifier[]>>;
   signing: SigningMode;
-  criteria: { step: string; text: string }[];
 }
 
 export const S0_TABLE = "x_acme_story_item";
@@ -133,7 +133,7 @@ export function s1(documentation: SysId): FlowStory {
         step: "c3",
         phase: "config",
         kind: "config",
-        criterion: "a UI policy without script makes the category and the description mandatory",
+        criterion: "structure: the UI policy, without script, and its two actions read back with the card's values",
         ops: [
           {
             op: "insert",
@@ -171,16 +171,37 @@ export function s1(documentation: SysId): FlowStory {
 }
 
 export function planOf(story: FlowStory, facts: FlowFacts): FlowPlan {
-  return {
-    plan: 1,
-    story: story.story,
-    summary: story.summary,
-    application: facts.application,
-    updateSet: facts.updateSet,
-    kinds: story.kinds,
-    signing: story.signing,
-    criteria: story.cards.map((card) => ({ step: card.step, text: card.criterion })),
-  };
+  return { story: story.story, application: facts.application, updateSet: facts.updateSet, kinds: story.kinds, signing: story.signing };
+}
+
+/** The agent's draft as it writes it: the goal, each step's criterion in prose, then the frame's fields as one JSON block. */
+export function planText(story: FlowStory, facts: FlowFacts): string {
+  const criteria = story.cards.map((card) => `- ${card.step} (${card.kind}, ${[...new Set(card.ops.map((op) => op.table))].join(", ")}): ${card.criterion}`);
+  return [
+    `# ${story.summary}`,
+    "",
+    "## Criteria",
+    "",
+    ...criteria,
+    "",
+    "## Frame",
+    "",
+    "```json",
+    JSON.stringify(planOf(story, facts), null, 2),
+    "```",
+    "",
+  ].join("\n");
+}
+
+/** The frame's fields of a draft: its one JSON block, or null when it has none or more than one. */
+export function planFields(text: string): FlowPlan | null {
+  const blocks = [...text.matchAll(/^```json\n([\s\S]*?)\n```$/gm)];
+  if (blocks.length !== 1) return null;
+  try {
+    return JSON.parse(blocks[0]?.[1] ?? "") as FlowPlan;
+  } catch {
+    return null;
+  }
 }
 
 export function changeSetOf(story: FlowStory, card: FlowCard): ChangeSet {
@@ -258,7 +279,7 @@ export interface FlowAnswer {
 export interface FlowDriver {
   /** One CLI invocation: `main(argv, io, deps)` in a test, the harness's runner in an eval. */
   invoke(argv: readonly string[]): Promise<FlowAnswer>;
-  /** Writes one of the agent's files into the story's folder (`plan.json`, `changes/<step>.json`). */
+  /** Writes one of the agent's files into the story's folder (`plan.md`, `changes/<step>.json`). */
   write(story: StoryId, file: string, text: string): Promise<void>;
   /** The person's own rollback of one apply in the instance's UI, by its execution history row (OD-42 D10). */
   rollBack(historyId: string): Promise<void>;
@@ -326,7 +347,7 @@ export async function runFlow(story: FlowStory, facts: FlowFacts, driver: FlowDr
         await invoke(index, step, ["story", "new", id]);
         break;
       case "plan":
-        await driver.write(id, "plan.json", `${JSON.stringify(planOf(story, facts), null, 2)}\n`);
+        await driver.write(id, "plan.md", planText(story, facts));
         quiet(index, step);
         break;
       case "frame-open":

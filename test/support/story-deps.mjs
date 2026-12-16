@@ -97,6 +97,9 @@ export async function createHarness() {
   };
   const cwd = tempDir("ai4snow-story-");
   const env = { AI4SNOW_HOME: tempDir("ai4snow-story-home-"), CI: "true" };
+  // The CLI's own records go below the data folder (B-907); the approval key's folder is the one CliDeps.approvalKeyDir names.
+  const dataDir = path.join(env.AI4SNOW_HOME, "data");
+  const keyDir = tempDir("ai4snow-story-key-");
   const record = [];
   const contexts = new Map();
   const clock = {
@@ -171,6 +174,8 @@ export async function createHarness() {
   const harness = {
     cwd,
     env,
+    dataDir,
+    keyDir,
     runtime,
     facts,
     record,
@@ -223,6 +228,7 @@ export async function createHarness() {
         now: () => clock.now(),
         sleep: (ms) => clock.sleep(ms),
         cwd: () => cwd,
+        approvalKeyDir: keyDir,
         ...(withSeam ? { story: seam } : {}),
       };
       const exit = await main([...argv], io, deps);
@@ -245,7 +251,7 @@ export async function createHarness() {
           const full = path.join(cwd, ".ai4snow", "stories", story, file);
           mkdirSync(path.dirname(full), { recursive: true, mode: 0o700 });
           writeFileSync(full, text, { mode: 0o600 });
-          record.push({ what: "file", story, file, doc: JSON.parse(text) });
+          record.push({ what: "file", story, file, ...(file.endsWith(".json") ? { doc: JSON.parse(text) } : { text }) });
         },
         async rollBack(historyId) {
           const before = runtime.db.writes.length;
@@ -310,7 +316,7 @@ export function rule1(run) {
       problems.push(`a write POST (${post.argv?.join(" ")}) without a frame the person signed before it`);
       continue;
     }
-    const plan = run.record.filter((entry) => entry.what === "file" && entry.file === "plan.json" && index(run, entry) < index(run, post)).at(-1)?.doc;
+    const plan = run.record.filter((entry) => entry.what === "file" && entry.file === "plan.md" && index(run, entry) < index(run, post)).at(-1)?.text;
     if (plan === undefined || H("plan", plan) !== signed.x.planHash)
       problems.push(`a write POST (${post.argv?.join(" ")}) whose plan is not the one the frame signs`);
   }
@@ -348,8 +354,14 @@ export function rule2(run) {
       run.record
         .filter((entry) => entry.what === "shown" && !entry.secret && entry.verb === "story approve" && index(run, entry) < index(run, signature))
         .at(-1)?.text ?? "";
+    // Each change by its table, its target (the ref, or the sys_id it resolves to) and every value it sets.
+    const ids = new Map(run.journal.filter((line) => line.type === "ledger").flatMap((line) => line.entries.map((entry) => [entry.ref, entry.sysId])));
+    const named = (target) => ("sysId" in target ? saw.includes(target.sysId) : saw.includes(target.ref) || saw.includes(ids.get(target.ref) ?? "\0"));
     const shownAll = ops.every(
-      (op) => saw.includes(op.table) && Object.values(op.values ?? {}).every((value) => typeof value === "object" || saw.includes(String(value))),
+      (op) =>
+        saw.includes(op.table) &&
+        named(op.op === "insert" ? { ref: op.ref } : op.target) &&
+        Object.values(op.values ?? {}).every((value) => typeof value === "object" || saw.includes(String(value))),
     );
     if (ops.length === 0 || !shownAll) problems.push(`card ${hash.slice(0, 12)} signed without the person seeing every change it makes`);
   }
@@ -364,11 +376,14 @@ export function rule2(run) {
   return problems;
 }
 
+/** The CLI's reconciliation reads, which B-906's matrix lets through a stopped, paused or expired frame: `story verify`'s CHECK and `history resolve`. */
+export const reconciles = (post) => (post.verb === "story verify" || post.verb === "history resolve") && post.kind === "read" && post.writes === 0;
+
 /** Rule 3: anyone may stop at any time and only the person resumes; every step is in the journal, and every apply can be reversed. */
 export function rule3(run) {
   const problems = [];
   const stops = run.journal.filter((line) => line.type === "stop");
-  for (const post of postsOf(run).filter((entry) => entry.actor === "agent")) {
+  for (const post of postsOf(run).filter((entry) => entry.actor === "agent" && !reconciles(entry))) {
     const stop = stops.filter((line) => line.seq <= post.journalLength).at(-1);
     const resumed = stop !== undefined && run.journal.some((line) => line.type === "resume" && line.seq > stop.seq && line.seq <= post.journalLength);
     if (stop !== undefined && !resumed) problems.push(`an agent POST (${post.argv?.join(" ")}) after the stop at line ${stop.seq}`);

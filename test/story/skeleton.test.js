@@ -8,7 +8,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { s0, s1, stepsOf } from "../../build/story/flow.js";
-import { DOCUMENTATION, createHarness, mutate, runStory, violations } from "../support/story-deps.mjs";
+import { DOCUMENTATION, createHarness, mutate, reconciles, runStory, violations } from "../support/story-deps.mjs";
 import { PORTS } from "../support/story-ports.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -100,26 +100,38 @@ test("removing a step fails an invariant: the signature, the preview, the CHECK 
 });
 
 for (const story of STORIES) {
-  test(`a stop between any two steps of ${story.story} ends in stopped, with no later agent POST`, async () => {
-    const steps = stepsOf(story);
-    const close = steps.findIndex((step) => step.name === "frame-close");
-    for (let at = 1; at <= close; at += 1) {
-      const where = `${story.story}, stopped before step ${at} (${steps[at].name} ${steps[at].step ?? ""})`;
+  const steps = stepsOf(story);
+  const close = steps.findIndex((step) => step.name === "frame-close");
+  for (let at = 1; at <= close; at += 1) {
+    const where = `${story.story}, stopped before step ${at} (${steps[at].name}${steps[at].step === undefined ? "" : ` ${steps[at].step}`})`;
+    test(`a stop between two steps ends in stopped, with no later agent POST but the CLI's reconciliation read: ${where}`, async () => {
       const { run } = await runStory(story, { stopBefore: at });
       assert.deepEqual(violations(run), {}, where);
       const stop = run.record.findIndex((entry) => entry.what === "invoke" && entry.argv.includes("the stop invariant"));
       assert.ok(stop >= 0, where);
+      // B-906's matrix: only the CHECK of a step that waits for it reads after a stop; it writes nothing.
       assert.deepEqual(
-        run.record.slice(stop).filter((entry) => entry.what === "post" && entry.actor === "agent"),
+        run.record.slice(stop).filter((entry) => entry.what === "post" && entry.actor === "agent" && !reconciles(entry)),
         [],
         where,
       );
       for (const { step, answer } of run.flow.records.filter((record) => record.index >= at && record.answer !== null && record.step.actor === "agent"))
-        if (["preview", "apply", "verify"].includes(step.name)) assert.equal(answer.exit, 3, `${where}: ${step.name} refused`);
+        if (["preview", "apply"].includes(step.name)) assert.equal(answer.exit, 3, `${where}: ${step.name} refused`);
       assert.equal(answerOf(run, "status").output.frame.state, "stopped", where);
-    }
-  });
+    });
+  }
 }
+
+test("after a stop the CLI's reconciliation read still runs: the CHECK of an applied step, and no preview or apply", async () => {
+  const steps = stepsOf(s0());
+  const { run } = await runStory(s0(), { stopBefore: steps.findIndex((step) => step.name === "verify") });
+  assert.deepEqual(violations(run), {});
+  assert.equal(run.journal.find((line) => line.type === "verify")?.result, "verified");
+  const stop = run.journal.find((line) => line.type === "stop");
+  assert.ok(run.journal.find((line) => line.type === "verify").seq > stop.seq, "the CHECK ran after the stop");
+  assert.ok(!run.journal.some((line) => line.seq > stop.seq && ["preview", "posting"].includes(line.type)));
+  assert.equal(answerOf(run, "status").output.frame.state, "stopped");
+});
 
 test("without deps.story every story entry refuses not-built B-930, with zero requests", async () => {
   const { harness, run } = await runStory(s0(), { seam: false });
@@ -149,13 +161,24 @@ const walk = (dir) =>
     const rel = `${dir}/${entry}`;
     return statSync(path.join(root, rel)).isDirectory() ? walk(rel) : rel.endsWith(".ts") ? [rel] : [];
   });
-const SWITCH = /process\s*(?:\.\s*env\b|\[\s*["'`]env["'`]\s*\])|AI4SNOW_EXPERIMENTAL/;
+/** The code of a file without its comments: `process` in prose is fine, in code it is the environment's way in. */
+const code = (text) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
+const SWITCH = (text) => /\bprocess\b/.test(code(text)) || /AI4SNOW_EXPERIMENTAL/.test(text);
 
-test("src/story/** reads no process.env and no AI4SNOW_EXPERIMENTAL: the story comes in through the seam, never a switch", () => {
+test("src/story/** names no process and no AI4SNOW_EXPERIMENTAL: the story comes in through the seam, never a switch", () => {
   const files = walk("src/story");
   assert.ok(files.includes("src/story/flow.ts"));
-  for (const file of files) assert.ok(!SWITCH.test(readFileSync(path.join(root, file), "utf8")), file);
-  for (const planted of ["process.env.CI", 'process["env"]', "const on = 'AI4SNOW_EXPERIMENTAL';"]) assert.ok(SWITCH.test(planted), planted);
+  for (const file of files) assert.ok(!SWITCH(readFileSync(path.join(root, file), "utf8")), file);
+  for (const planted of [
+    "process.env.CI",
+    'process["env"]',
+    "const { env } = process;",
+    "process?.env",
+    "globalThis.process",
+    "const on = 'AI4SNOW_EXPERIMENTAL';",
+  ])
+    assert.ok(SWITCH(planted), planted);
+  assert.ok(!SWITCH("// the process that holds the session\nconst a = 1;"), "a comment may say process");
 });
 
 test("each port of the skeleton is a stub that names its item, and its fake holds every export (the item that fills it deletes its row)", () => {

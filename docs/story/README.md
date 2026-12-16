@@ -25,12 +25,12 @@ B-903, the offline Story v0 (OD-51 I4-Q4): S0, then S1, end to end on the fake r
 `main(argv, io, deps)`, never through an environment switch.
 
 - **The flow.** [`src/story/flow.ts`](../../src/story/flow.ts) holds both stories and their steps in order. Each
-  step is one CLI invocation, one file the agent writes into the story's folder, or the person's own action in the
-  instance's UI. S0 is five operations in three cards on `x_acme_story_item`: three inserts, then an update, then a
-  remove. It runs per step with "observe, then sign", a stop rehearsal (a stop, the agent's refused preview, the
-  person's signed resume) and a rollback rehearsal (OD-66 E6-Q2). S1 is `config` (three choice values, the field's
-  label and hint, a UI policy without script and its two actions, an application property), then `data` (three
-  rows).
+  step is one CLI invocation, one file the agent writes into the story's folder (the draft `plan.md`, OD-41 D2, and
+  the change sets), or the person's own action in the instance's UI. S0 is five operations in three cards on
+  `x_acme_story_item`: three inserts, then an update, then a remove. It runs per step with "observe, then sign", a
+  stop rehearsal (a stop, the agent's refused preview, the person's signed resume) and a rollback rehearsal
+  (OD-66 E6-Q2). S1 is `config` (three choice values, the field's label and hint, a UI policy without script and
+  its two actions, an application property), then `data` (three rows).
 - **The seam.** B-919's `CliDeps.story` (`transport`, `signer`, `person`, `clock`) is set only by tests and the eval
   harness. Without it, every `story` entry refuses `not-built` with zero requests. The harness,
   [`test/support/story-deps.mjs`](../../test/support/story-deps.mjs), gives it a transport over the fake runtime, a
@@ -39,7 +39,13 @@ B-903, the offline Story v0 (OD-51 I4-Q4): S0, then S1, end to end on the fake r
   ([`test/support/story-ports.mjs`](../../test/support/story-ports.mjs), loaded by
   [`story-hooks.mjs`](../../test/support/story-hooks.mjs)), for every importer. The CLI outside that process keeps
   refusing the module's stub. Each fake names the item that fills its module and writes the spine's journal
-  events.
+  events. The CLI's own records (frame revisions, cards, approvals) go through `story/store` into the data folder
+  (B-907), outside `.ai4snow/`.
+- **The stop.** After a stop, the agent's preview and apply refuse with zero requests. The CLI's reconciliation
+  read (the CHECK of an applied step) and the person's resume and close still run (B-906's matrix).
 - **The rule for every story item.** The item that fills a module deletes that module's row in the port table and
   keeps [skeleton.test.js](../../test/story/skeleton.test.js) and the invariant tests green. A row whose module is
-  built fails the skeleton test, and so does a stub the skeleton reaches without a row.
+  built fails the skeleton test, and so does a stub the skeleton reaches without a row. In the same change, the
+  item adds a row for each unbuilt module its real module now reaches (B-915 needs `kinds` and `environments`).
+  It also gives the harness what its module reads: B-913 its test key's record in the harness's key folder, which
+  is the `approvalKeyDir` the harness passes to `main`.

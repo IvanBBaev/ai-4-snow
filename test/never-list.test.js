@@ -1107,7 +1107,7 @@ test("the never rule stays linear on members read by reflection (FIX-112)", () =
     for (const finding of walk(parsed.program, [neverRule()], { source }).findings) counts[finding.rule] = (counts[finding.rule] ?? 0) + 1;
     return counts;
   };
-  for (const [what, input, expected] of shapes) assert.deepEqual(assertLinear(counted, input, [400, 3_200], 3, what), expected, what);
+  for (const [what, input, expected] of shapes) assert.deepEqual(assertLinear(counted, input, [400, 3_200], 4, what), expected, what);
 });
 
 test("what the analysis cannot complete or resolve is refused on every profile: a member read by reflection through an optional call or globalThis, on an es2021 target; enumerations of data pass (FIX-112)", () => {

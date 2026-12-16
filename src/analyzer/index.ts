@@ -69,7 +69,7 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
               esRule({ es, source, global: options.scope === "global" }),
               writeRule({ rollback: options.rollback, ...hooks }),
               dangerousRule(hooks.hasScriptField ? { hasScriptField: hooks.hasScriptField } : {}),
-              neverRule({ files: options.files, raw: options.raw }, sink),
+              neverRule({ files: options.files, raw: options.raw, knowledge: options.knowledge }, sink),
               ...unresolvedTableRules({ raw: options.raw, frame: options.frame, ...(options.files ? { files: options.files } : {}) }),
               // After the never rule too: its `finish` leaves in the sink what the script lets it trust.
               queryScriptRule({

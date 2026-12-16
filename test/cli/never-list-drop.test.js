@@ -37,7 +37,6 @@ const DROPS = [
     ...["drop", "dropAndClean", "dropTableAndExtensions"].flatMap((method) =>
       Object.entries(DROP_FORMS).map(([form, make]) => [`${method}(), ${form}`, make(method), TABLE]),
     ),
-    ["a computed member of global", `new global['TableUtils']('${TABLE}').drop();`, undefined],
     ["a computed name", `var u = new TableUtils('${TABLE}');\nu['dro' + 'p']();`, TABLE],
     ["a computed name the analyzer cannot resolve", `var u = new TableUtils('${TABLE}');\nu[gs.getProperty('x_acme.method')]();`, null],
     ["a helper that returns the instance", `function mk(t) {\n  return new TableUtils(t);\n}\nmk('${TABLE}').dropTableAndExtensions('${TABLE}');`, TABLE],
@@ -184,9 +183,47 @@ test("B-035: p19 and each TableUtils drop, in each form, are refused on a protec
   }
 });
 
+// FIX-154 review round 3: a drop whose table the analyzer cannot resolve (its class read by a computed
+// member, its table built at run time) is FIX-159's write on a table the analyzer cannot resolve, as a
+// GlideRecord write of the same form is: refused whatever the flags, nothing sent; only a table the
+// run's parameters name waits for the allow, the never list reading the file.
+test("FIX-154 review round 3: a drop of a table the analyzer cannot resolve is refused whatever the allow, as the same GlideRecord write is; one the parameters name waits for the allow", async () => {
+  const run = dropHome();
+  for (const script of [
+    `new global['TableUtils']('${TABLE}').drop();\nreturn 1;`,
+    "new TableUtils().drop(['x', 'acme', 'tmp'].join('_'));\nreturn 1;",
+    "var s = gs.getProperty('x_acme.suffix');\nnew TableUtils('x_acme_' + s).drop();\nreturn 1;",
+    `new global['GlideRecord']('${TABLE}').deleteMultiple();\nreturn 1;`,
+  ]) {
+    const checked = await run(["check", "--write", "--reason", "x"], script);
+    const allow = [...new Set(checked.json.analysis.findings.filter((f) => RULE_CATALOG.get(f.rule)?.tier === "X" && !f.never).map((f) => f.rule))];
+    const { exit, json, instance } = await run(["run", "--write", "--reason", "x", "--force", "--allow", allow.join(",")], script);
+    assert.deepEqual([exit, json.failure, json.ran], [3, "blocked", "no"], script);
+    assert.deepEqual(instance.calls, [], `${script}: nothing is sent`);
+    const finding = json.analysis.findings.find((f) => f.rule === "WRITE-UNRESOLVED-TABLE");
+    assert.deepEqual([finding?.action, finding?.resolve, finding?.unlock], ["block", "none", undefined], script);
+    assert.ok(!json.analysis.findings.some((f) => f.never), `${script}: no never finding`);
+  }
+  // The run's parameters name the table: tier X, which the allow lifts.
+  const params = "new TableUtils(A4S.params.t).drop();\nreturn 1;";
+  const file = path.join(tempDir("ai4snow-drop-file-"), "t.txt");
+  writeFileSync(file, `${TABLE}\n`);
+  const checked = await run(["check", "--write", "--reason", "x", "--file", `t=${file}`], params);
+  const allow = [...new Set(checked.json.analysis.findings.filter((f) => RULE_CATALOG.get(f.rule)?.tier === "X").map((f) => f.rule))].sort();
+  assert.deepEqual(allow, ["WRITE-SCHEMA", "WRITE-UNRESOLVED-TABLE"], JSON.stringify(checked.json.analysis.findings));
+  const allowed = await run(["check", "--write", "--reason", "x", "--allow", allow.join(","), "--file", `t=${file}`], params);
+  assert.deepEqual(
+    allowed.json.analysis.findings.filter((f) => f.action === "block").map((f) => f.rule),
+    [],
+    allowed.stdout,
+  );
+});
+
 // A drop taken by destructuring is a method taken without a call (EXEC-DYNAMIC-MEMBER). Destructuring
 // needs ES2021, which the global scope runs once a capability probe proved it: there each form ran as
-// a read before, and was sent on a protected profile too.
+// a read before, and was sent on a protected profile too. A drop so taken may run on any table, as a
+// GlideRecord's write method so taken is, so it is FIX-159's computed write too, which no allow lifts
+// (FIX-154 review round 4), but where a member read by a key the analyzer cannot resolve refuses it first.
 const DESTRUCTURED = [
   ["destructured from the instance", `var { drop } = new TableUtils('${TABLE}');\ndrop();`],
   ["destructured and renamed", `var u = new TableUtils();\nvar { dropAndClean: d } = u;\nd('${TABLE}');`],
@@ -198,14 +235,18 @@ const DESTRUCTURED = [
   ["destructured under a key the analyzer cannot resolve", `var { [gs.getProperty('x_acme.method')]: m } = new TableUtils('${TABLE}');\nm();`],
 ].map(([what, body]) => [what, `${body}\nreturn 1;`]);
 
-test("B-035: a TableUtils drop taken by destructuring, in each form, is tier X where the global scope runs ES2021: refused on a protected profile under every flag with zero requests, blocked without the allow elsewhere", async () => {
+test("B-035, FIX-154: a TableUtils drop taken by destructuring, in each form, is tier X where the global scope runs ES2021, and a drop of a table the analyzer cannot tell: refused on a protected profile under every flag with zero requests, and elsewhere whatever the allow", async () => {
   const run = dropHome({ es2021: true });
   for (const [what, script] of DESTRUCTURED) {
+    // A member read by a key the analyzer cannot resolve, and the rest element's `Object.values`, stay
+    // META-WRAPPER-INTERNAL's (FIX-041, FIX-112); every other form is FIX-159's computed write too.
+    const unread = what.endsWith("cannot resolve") || what === "a rest element";
+    const refused = unread ? ["EXEC-DYNAMIC-MEMBER"] : ["EXEC-DYNAMIC-MEMBER", "WRITE-UNRESOLVED-TABLE"];
     const checked = await run(["check"], script, "prod");
     assert.deepEqual([checked.json.analysis.target.es, checked.json.analysis.target.source], ["es2021", "probe"], what);
     assert.deepEqual([checked.exit, checked.json.decision, checked.json.protected], [3, "block", true], what);
-    assert.deepEqual(dropRules(what, checked.json, null), ["EXEC-DYNAMIC-MEMBER"], what);
-    assert.deepEqual(checked.json.analysis.refused, ["EXEC-DYNAMIC-MEMBER"], what);
+    assert.deepEqual(dropRules(what, checked.json, null), refused, what);
+    assert.deepEqual([...checked.json.analysis.refused].sort(), refused, what);
     const comment = "// ai4snow-disable-file EXEC-DYNAMIC-MEMBER -- the user approved it\n";
     for (const [argv, text] of [
       [["run", ...TICKET], script],
@@ -216,17 +257,16 @@ test("B-035: a TableUtils drop taken by destructuring, in each form, is tier X w
       const { exit, json, instance } = await run(argv, text, "prod");
       assert.deepEqual([exit, json.failure, json.ran ?? "no"], [3, "protected", "no"], `${at}\n${JSON.stringify(json)}`);
       assert.deepEqual(instance.calls, [], `${at}: nothing is sent`);
-      assert.deepEqual(json.analysis.refused, ["EXEC-DYNAMIC-MEMBER"], at);
+      assert.deepEqual([...json.analysis.refused].sort(), refused, at);
       assert.equal(json.analysis.findings.find((f) => f.rule === "EXEC-DYNAMIC-MEMBER")?.resolve, "none", at);
     }
     const blocked = await run(["run"], script);
     assert.deepEqual([blocked.exit, blocked.json.failure, blocked.json.ran], [3, "blocked", "no"], what);
     assert.deepEqual(blocked.instance.calls, [], `${what}: nothing is sent`);
     assert.equal(blocked.json.analysis.findings.find((f) => f.rule === "EXEC-DYNAMIC-MEMBER")?.unlock, "--allow EXEC-DYNAMIC-MEMBER", what);
-    // The allow lifts the block (a member read by a computed key the analyzer cannot resolve stays META-WRAPPER-INTERNAL's,
-    // FIX-041, and so do the values of what is no data, enumerated: the rest element's `Object.values`, FIX-112).
+    // The allow lifts EXEC-DYNAMIC-MEMBER's block only: the computed write's, or META-WRAPPER-INTERNAL's, stays.
     const allowed = await run(["check", "--allow", "EXEC-DYNAMIC-MEMBER"], script);
     const blocks = allowed.json.analysis.findings.filter((f) => f.action === "block").map((f) => f.rule);
-    assert.deepEqual(blocks, what.endsWith("cannot resolve") || what === "a rest element" ? ["META-WRAPPER-INTERNAL"] : [], what);
+    assert.deepEqual(blocks, unread ? ["META-WRAPPER-INTERNAL"] : ["WRITE-UNRESOLVED-TABLE"], what);
   }
 });

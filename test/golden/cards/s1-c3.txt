@@ -1,6 +1,6 @@
-CARD M3UM4Q · card 66e8ce4042e8
+CARD PHYQIB · card 79f104077202
 story "s1" · step "c3" · phase "config" · config · 3 of 10 operations
-frame 8da4022340c7 r1 · "demo-instance.example.test" synthetic · never v6 · key "SHA256:abcdefghijklmnop"
+frame fb421cc6e398 r1 · "demo-instance.example.test" synthetic · never v7 · key "SHA256:abcdefghijklmnop"
 NEW KEY: this approval key was made in the last 24 hours; check that you made it
 1 insert sys_ui_policy ref "policy" "A case needs its category" "77179444" · app "Acme Story" · new · R1 · capture "sys_ui_policy"
   | table = "x_acme_case"

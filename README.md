@@ -713,10 +713,17 @@ do not stop the run; they come back in `analysis`.
 - The never list ([SECURITY.md](SECURITY.md#the-never-list), B-019, B-259): a script that changes or
   deletes the instance's evidence (execution history, rollback, update, audit, history and log
   records), writes one of its controls (`ai4snow.*`, `glide.rollback.*`, Scripting Governance,
-  audit, MFA, IP restrictions, …), any record of the platform's application tables or the access
-  fields of `sys_db_object`, switches the update set or the application (`GlideUpdateSet.set`, a
+  audit, MFA and its exemptions, IP restrictions, …: their properties, their configuration tables
+  and every table of those tables' name families but the documented tables of other data, and
+  their named records in tables that also hold ordinary data, such as a membership of the
+  Conditional Script Writer group or the MFA Exempted User Group, or a run of the Disable
+  Scripting Governance job, in a script that names them; FIX-154), any record of the platform's
+  application tables or the access fields of `sys_db_object`, drops a listed table through
+  `TableUtils` (with its extensions, where the knowledge does not show that no listed table
+  extends it), switches the update set or the application (`GlideUpdateSet.set`, a
   `setCurrentApplication*` call, the preferences `sys_update_set`, `updateSetForScope*` and
-  `apps.current_app` or a preference it cannot name, by method or `sys_user_preference` record)
+  `apps.current_app` or a preference it cannot name, by method or `sys_user_preference` record,
+  also one whose table only a `--file` names)
   or touches an update set's lifecycle (any write of `sys_update_set*`, `sys_remote_update_set*`
   or `sys_update_preview_*`, an insert into `sys_update_xml`, `GlideUpdateSet`'s other methods
   but `get`, `GlideUpdateManager2`'s but `saveRecord`, a class whose name holds `UpdateSet`, `Upgrade`, `Backout` or `Commit` that
@@ -738,7 +745,8 @@ do not stop the run; they come back in `analysis`.
   `failure: "precondition"`,
   `precondition.kind: "never"`, `ran: "no"`. Two rows have scope `frame`, so they apply inside a
   story frame only: `WRITE-UNRESOLVED-TABLE` (the next item) and `NEVER-TABLEUTILS-DROP` (B-035),
-  which no place applies before B-947.
+  which no place applies before B-947; outside a frame a `TableUtils` drop of a table no row lists
+  keeps its tier X (`WRITE-SCHEMA`).
 - A write on a table the analyzer cannot resolve to a literal name is `WRITE-UNRESOLVED-TABLE`
   ([SECURITY.md](SECURITY.md#writes-on-a-table-the-analyzer-cannot-resolve), B-036), one finding
   per write beside the write's own: a `deleteRecord()` loop on
@@ -753,7 +761,13 @@ do not stop the run; they come back in `analysis`.
   function's parameter or value, `getRefRecord()`, a write method taken without a call unless it is
   run at once on a record created on such a table, a parameter no `--file` gives, a write the text
   scan cannot tie in a script that does not parse) is refused whatever the flags, on every profile: `next` names no flag, only the fixes, a table
-  named as a literal where the record is created or the table passed as a `--file`. Naming the
+  named as a literal where the record is created or the table passed as a `--file`. So is a
+  `TableUtils` drop of a table the analyzer cannot resolve (FIX-154: its table argument, else its
+  `TableUtils`'s constructor's) or may misread as it may a record's (a name the global object or a
+  `with` may change, a parameter, a pattern, a drop destructured or named at run time), which
+  deletes every record of it (one the parameters name waits for `--allow WRITE-UNRESOLVED-TABLE`
+  beside `--allow WRITE-SCHEMA`), and a write or a drop on a table it computes in the script of a
+  query's `javascript:` value, whatever `--allow EXEC-QUERY-SCRIPT` (FIX-154). Naming the
   table as a literal where the record is created removes the finding. A protected instance refuses
   it whatever the flags; in a story frame it is a row of the never list. Reads are not concerned, but
   `update()` called on an object of the script's own class, whose type the analyzer cannot tell
@@ -899,7 +913,8 @@ do not stop the run; they come back in `analysis`.
   `EXEC-QUERY-SCRIPT` (X, with the query's `table`): `--allow EXEC-QUERY-SCRIPT` sends it, never
   on a protected instance. The never list judges such a value's script as code of the script, up
   to the first text built at run time (FIX-113): in a script that parses, a never-list write in it
-  is refused on every profile whatever the flags, and so is a script there that does not parse
+  is refused on every profile whatever the flags, and so is a write or a drop on a table it
+  computes (FIX-159's `WRITE-UNRESOLVED-TABLE`, FIX-154), and a script there that does not parse
   where the instance may run it (at a value's start, after a `,` or an `@` of an operator that has
   such parts or that the analyzer cannot tell, in no value B-018's parser reads, prose and markup
   too; an `ANALYZER-INTERNAL` that names no flag). In a script that does not parse, the text scan

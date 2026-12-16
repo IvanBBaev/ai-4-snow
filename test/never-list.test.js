@@ -16,30 +16,23 @@ import { MAX_FOLLOWED, preferenceRows } from "../build/analyzer/rules/property-r
 import { analyzeScopes } from "../build/analyzer/scope.js";
 import { judgeScript } from "../build/analyzer/verdict.js";
 import { walk } from "../build/analyzer/walk.js";
-import { neverCopy } from "../build/prelude/never.js";
 import { assertLinear } from "./support/timing.mjs";
 import {
   NEVER_LIST,
   NEVER_RULES,
-  isNeverFieldTable,
   neverCallClasses,
   neverCallHit,
   neverClassCallHits,
   neverListProblems,
   neverNamesIn,
-  neverPropertyHit,
   neverPropertyMayHit,
   neverPropertyMayStart,
-  neverPropertyMentions,
   neverRows,
-  neverRules,
   neverSpelledTableHits,
-  neverTableHits,
   validateNeverList,
 } from "../build/never/index.js";
 import { UNKNOWN_NAME, UNREAD_NAME, propertyNameTest, spelledNameTest, textName } from "../build/analyzer/spelled.js";
 import {
-  BEFORE_CASES,
   CASES,
   FRAME,
   ORDINARY_WRITES,
@@ -49,9 +42,9 @@ import {
   SCOPED_SHAPES,
   applies,
   assertRefused,
-  contextOf,
   flagsOf,
   judge,
+  nameOf,
   table,
 } from "./never-list-places.mjs";
 
@@ -233,153 +226,6 @@ test("realistic scoped-app shapes are no never refusal and run read-only: a name
   }
 });
 
-// B-259 at B-034's seam: before() reads no matcher without tables or properties. The copy carries
-// each, and a run whose targets name what they cover, beside every neighbour of the place, runs.
-test("before() leaves every matcher without tables or properties alone: the copy carries it, and the run runs", () => {
-  const everywhere = NEVER_LIST.rows.filter((row) => row.scope === "everywhere");
-  const alone = everywhere.flatMap((row) => row.match.filter((matcher) => !PLACES.before.applies(matcher)).map((matcher) => ({ row, matcher })));
-  assert.deepEqual(
-    alone.map(({ matcher }) => matcher.id),
-    ["switch-update-set", "switch-application", "switch-preferences", "update-set-api", "update-set-classes"],
-  );
-  const copied = new Map(neverCopy().rows.map((row) => [row.id, row.match]));
-  for (const { row, matcher } of alone) {
-    const { source: _source, verified: _verified, ...held } = matcher;
-    assert.deepEqual(
-      copied.get(row.id)?.find((m) => m.id === matcher.id),
-      held,
-      `the copy carries ${matcher.id}`,
-    );
-  }
-  const neighbours = Object.values(BEFORE_CASES).flatMap((cases) => cases.neighbour);
-  PLACES.before.passes(undefined, {
-    tables: [...neighbours.flatMap((t) => t.tables), { table: "sys_user_preference", ops: ["insert", "update", "delete"] }],
-    properties: [...neighbours.flatMap((t) => t.properties), "sys_update_set", "apps.current_app", "updateSetForScope.x_kg_app"],
-  });
-});
-
-// ---------------------------------------------------------------------------------------
-// The data file
-
-test("the shipped list is valid, at version 6, frozen, and its rows are the nine the story spec names: seven everywhere, two inside a frame", () => {
-  assert.deepEqual(neverListProblems(JSON.parse(read("src/never/never-v1.json"))), []);
-  assert.equal(NEVER_LIST.version, 6);
-  const ids = [
-    "WRITE-POLICY-PROPERTY",
-    "NEVER-EVIDENCE",
-    "NEVER-CONTROL",
-    "NEVER-PLATFORM-APP",
-    "NEVER-TABLE-ACCESS",
-    "WRITE-UPDATESET-SWITCH",
-    "WRITE-UPDATESET-LIFECYCLE",
-  ];
-  assert.deepEqual(
-    NEVER_LIST.rows.map((row) => `${row.scope} ${row.id}`),
-    [...ids.map((id) => `everywhere ${id}`), "frame WRITE-UNRESOLVED-TABLE", "frame NEVER-TABLEUTILS-DROP"],
-  );
-  assert.ok(NEVER_LIST.rows.every((row) => row.rule === row.id));
-  // Outside a frame no flag unlocks the seven; inside one, the frame's rows too (B-036, B-035).
-  assert.deepEqual([...NEVER_RULES], ids);
-  assert.deepEqual(
-    neverRows().map((row) => row.id),
-    ids,
-  );
-  assert.equal(neverRules(), NEVER_RULES);
-  assert.deepEqual([...neverRules({ frame: true })], [...ids, "WRITE-UNRESOLVED-TABLE", "NEVER-TABLEUTILS-DROP"]);
-  assert.deepEqual(neverRows({ frame: true }), NEVER_LIST.rows);
-  assert.ok(Object.isFrozen(NEVER_LIST) && Object.isFrozen(NEVER_LIST.rows));
-  for (const row of NEVER_LIST.rows) {
-    assert.ok(Object.isFrozen(row) && Object.isFrozen(row.match), row.id);
-    for (const matcher of row.match) {
-      const names = matcher.tables ?? matcher.properties ?? matcher.calls ?? matcher.preferences ?? matcher.classWords ?? matcher.ops;
-      assert.ok(Array.isArray(names) && Object.isFrozen(matcher) && Object.isFrozen(names), matcher.id);
-    }
-  }
-  assert.throws(() => {
-    NEVER_LIST.rows[1].match[0].tables.push("x");
-  }, TypeError);
-  assert.throws(() => {
-    NEVER_LIST.rows.find((row) => row.id === "NEVER-TABLEUTILS-DROP").match[0].calls.push("x.y");
-  }, TypeError);
-});
-
-test("an invalid list is refused whole, and each problem is named", () => {
-  const good = JSON.parse(read("src/never/never-v1.json"));
-  const problems = (edit) => {
-    const copy = structuredClone(good);
-    edit(copy);
-    return neverListProblems(copy).join("\n");
-  };
-  const cases = [
-    [(l) => (l.extra = 1), /^unknown key "extra"$/m],
-    [(l) => (l.version = 0), /version must be a positive integer/],
-    [(l) => (l.version = 1.5), /version must be a positive integer/],
-    [(l) => (l.version = "1"), /version must be a positive integer/],
-    [(l) => delete l.version, /version must be a positive integer/],
-    [(l) => (l.rows = []), /rows must be a non-empty array/],
-    [(l) => (l.rows[0].note = "x"), /rows\[0\]: unknown key "note"/],
-    [(l) => (l.rows[0].scope = "anywhere"), /rows\[0\]\.scope must be one of everywhere, frame/],
-    [(l) => (l.rows[1].id = l.rows[0].id), /rows\[1\]\.id WRITE-POLICY-PROPERTY is a duplicate/],
-    [(l) => (l.rows[1].id = "never-evidence"), /rows\[1\]\.id must be a rule ID/],
-    [(l) => (l.rows[1].rule = "NEVER"), /rows\[1\]\.rule must be a rule ID/],
-    [(l) => (l.rows[1].source = " "), /rows\[1\]\.source must be a non-empty string/],
-    [(l) => (l.rows[1].match = []), /rows\[1\]\.match must be a non-empty array/],
-    [(l) => (l.rows[1].verified = false), /rows\[1\]\.verified must be true: a row is verified exactly when each of its matchers is/],
-    [(l) => (l.rows[2].verified = true), /rows\[2\]\.verified must be false/],
-    [(l) => (l.rows[1].match[0].note = "x"), /rows\[1\]\.match\[0\]: unknown key "note"/],
-    [(l) => (l.rows[1].match[1].id = "evidence-change"), /rows\[1\]\.match\[1\]\.id evidence-change is a duplicate/],
-    [(l) => (l.rows[1].match[0].id = "Evidence"), /rows\[1\]\.match\[0\]\.id must be a kebab-case id/],
-    [(l) => (l.rows[1].match[0].verified = "yes"), /rows\[1\]\.match\[0\]\.verified must be true or false/],
-    [(l) => (l.rows[1].match[0].ops = ["truncate"]), /ops\[0\] "truncate" must be one of insert, update, delete/],
-    [(l) => (l.rows[1].match[0].ops = []), /rows\[1\]\.match\[0\]\.ops must be a non-empty array/],
-    [(l) => (l.rows[1].match[0].ops = ["update", "update"]), /ops\[1\] "update" is a duplicate/],
-    [(l) => (l.rows[1].match[0].tables = []), /tables must be a non-empty array/],
-    [(l) => (l.rows[1].match[0].tables[0] = "SYS_AUDIT"), /tables\[0\] "SYS_AUDIT" is not lower case/],
-    [(l) => (l.rows[1].match[0].tables[0] = "sys_*_audit"), /tables\[0\] "sys_\*_audit" is not a name, or a prefix ending in \*/],
-    [(l) => (l.rows[2].match[0].properties = ["*"]), /properties\[0\] "\*" is not a name, or a prefix ending in \*/],
-    [(l) => l.rows[2].match[0].properties.push("Glide.X"), /"Glide\.X" is not lower case/],
-    [
-      (l) => (l.rows[2].match[0].tables = ["ip_access"]),
-      /rows\[2\]\.match\[0\] must have exactly one of tables, properties, unresolvedTable, calls, preferences and classWords/,
-    ],
-    [
-      (l) => delete l.rows[3].match[0].tables,
-      /rows\[3\]\.match\[0\] must have exactly one of tables, properties, unresolvedTable, calls, preferences and classWords/,
-    ],
-    // B-259's kinds: calls, preferences and class words.
-    [(l) => (l.rows[5].match[0].calls = ["GlideUpdateSet.set"]), /calls\[0\] "GlideUpdateSet\.set" is not lower case/],
-    [(l) => (l.rows[5].match[0].calls = ["glideupdateset"]), /calls\[0\] "glideupdateset" is not class\.method/],
-    [(l) => (l.rows[5].match[0].calls = ["glideupdateset.set", "glideupdateset.set"]), /calls\[1\] "glideupdateset\.set" is a duplicate/],
-    [(l) => (l.rows[6].match[2].except = ["*"]), /except\[0\] "\*" is not class\.method/],
-    [(l) => (l.rows[1].match[0].except = ["glideupdateset.get"]), /rows\[1\]\.match\[0\]\.except belongs to a calls matcher/],
-    [(l) => (l.rows[5].match[2].nameAtRunTime = "yes"), /rows\[5\]\.match\[2\]\.nameAtRunTime must be true or false/],
-    [(l) => (l.rows[5].match[2].preferences = ["Sys_Update_Set"]), /preferences\[0\] "Sys_Update_Set" is not lower case/],
-    [(l) => (l.rows[5].match[2].ops = ["update"]), /rows\[5\]\.match\[2\]\.ops belongs to a tables matcher/],
-    [(l) => (l.rows[6].match[3].classWords = ["Update Set"]), /classWords\[0\] "Update Set" is not a lower-case word/],
-    [(l) => (l.rows[6].match[3].classWords = []), /classWords must be a non-empty array/],
-    [
-      (l) => (l.rows[6].match[3].properties = ["x"]),
-      /rows\[6\]\.match\[3\] must have exactly one of tables, properties, unresolvedTable, calls, preferences and classWords/,
-    ],
-    [(l) => (l.rows[0].match[0].ops = ["insert"]), /rows\[0\]\.match\[0\]\.ops belongs to a tables matcher/],
-    // The third kind (B-036): `unresolvedTable`, true, with ops, and nothing of the other two.
-    [(l) => (l.rows[7].match[0].unresolvedTable = false), /rows\[7\]\.match\[0\]\.unresolvedTable must be true/],
-    [
-      (l) => (l.rows[7].match[0].tables = ["x_acme"]),
-      /rows\[7\]\.match\[0\] must have exactly one of tables, properties, unresolvedTable, calls, preferences and classWords/,
-    ],
-    [(l) => delete l.rows[7].match[0].ops, /rows\[7\]\.match\[0\]\.ops must be a non-empty array/],
-    [(l) => (l.rows[7].match[0].fields = ["access"]), /rows\[7\]\.match\[0\]\.fields belongs to a tables matcher/],
-    [(l) => (l.rows[3].match[0].fieldNamedAtRunTime = true), /fieldNamedAtRunTime needs fields/],
-    [(l) => (l.rows[4].match[0].fields = ["Create_Access"]), /fields\[0\] "Create_Access" is not a lower-case field name/],
-  ];
-  for (const [edit, problem] of cases) assert.match(problems(edit), problem, String(edit));
-  assert.deepEqual(neverListProblems(null), ["the never list is not a JSON object"]);
-  assert.deepEqual(neverListProblems([]), ["the never list is not a JSON object"]);
-  assert.throws(() => validateNeverList({ ...good, version: 0 }), /^Error: the never list is not valid: version must be a positive integer$/);
-  assert.equal(validateNeverList(good).version, 6);
-});
-
 test("B-035: a call pattern whose class starts with global. or ends in .prototype is refused: a place strips both from the call it resolves, so it could never match", () => {
   const good = JSON.parse(read("src/never/never-v1.json"));
   const at = good.rows.findIndex((row) => row.id === "NEVER-TABLEUTILS-DROP");
@@ -469,251 +315,8 @@ test("B-035: NEVER-TABLEUTILS-DROP is a frame row: its calls matcher meets Table
   }
 });
 
-test("names are matched trimmed and in any case; a property is taken by the first matcher that names it", () => {
-  assert.deepEqual(
-    neverTableHits(" SYS_Audit ", "delete").map((hit) => hit.matcher.id),
-    ["evidence-change"],
-  );
-  assert.deepEqual(
-    neverTableHits("sys_audit_delete", "insert").map((hit) => `${hit.matcher.id}:${hit.pattern}`),
-    ["evidence-forge:sys_audit*"],
-  );
-  // B-259: an insert into sys_update_xml forges capture (WRITE-UPDATESET-LIFECYCLE); its updates and deletes are evidence.
-  assert.deepEqual(
-    neverTableHits("sys_update_xml", "insert").map((hit) => hit.matcher.id),
-    ["update-set-capture-insert"],
-  );
-  assert.deepEqual(
-    neverTableHits("sys_update_xml", "delete").map((hit) => hit.matcher.id),
-    ["evidence-change"],
-  );
-  assert.deepEqual(neverTableHits("sys_scope_privilege", "update"), [], "the platform's application tables are exact names");
-  assert.deepEqual(neverTableHits("x_acme_sys_audit", "delete"), []);
-  assert.equal(neverPropertyHit(" AI4SNOW.Policy ").row.rule, "WRITE-POLICY-PROPERTY");
-  assert.equal(neverPropertyHit("ai4snow.policy2").row.rule, "NEVER-CONTROL");
-  assert.equal(neverPropertyHit("glide.security.strict_elevate_privilege"), undefined, "OD-66: no glide.security.* row");
-  assert.equal(neverPropertyHit("glide.rollbacks"), undefined);
-  assert.deepEqual(
-    neverPropertyMentions("name=AI4SNOW.POLICY").map((hit) => hit.row.rule),
-    ["WRITE-POLICY-PROPERTY"],
-  );
-  assert.deepEqual(
-    neverPropertyMentions("name=ai4snow.policy^ORname=ai4snow.mode^ORname=glide.rollback.x").map((hit) => hit.matcher.id),
-    ["policy-property", "control-properties"],
-  );
-  assert.deepEqual(neverPropertyMentions("nameLIKEai4snow"), []);
-  assert.ok(isNeverFieldTable(" SYS_DB_OBJECT"));
-  assert.ok(!isNeverFieldTable("sys_audit"));
-  // FIX-062: exact names, every op of the MFA tables; the dictionary's update only, narrowed to its fields.
-  for (const name of [" Multi_Factor_Criteria ", "USER_MULTIFACTOR_AUTH", "sys_user_multi_factor_setup", "sys_user_public_credential"]) {
-    for (const op of ["insert", "update", "delete"]) {
-      assert.deepEqual(
-        neverTableHits(name, op).map((hit) => hit.row.rule),
-        ["NEVER-CONTROL"],
-        `${name} ${op}`,
-      );
-    }
-  }
-  for (const name of ["x_acme_multi_factor_criteria", "multi_factor_criteria_x", "sys_user_public_credentials", "sys_dictionary_overrides"]) {
-    assert.deepEqual(neverTableHits(name, "update"), [], name);
-  }
-  // Review round 1: every op of a dictionary override.
-  for (const op of ["insert", "update", "delete"]) {
-    assert.deepEqual(
-      neverTableHits(" SYS_Dictionary_Override ", op).map((hit) => hit.matcher.id),
-      ["control-audit-dictionary-override"],
-      op,
-    );
-  }
-  assert.deepEqual(
-    neverTableHits(" SYS_Dictionary ", "update").map((hit) => `${hit.matcher.id}:${hit.matcher.fields}`),
-    ["control-audit-dictionary:audit,attributes"],
-  );
-  assert.deepEqual([neverTableHits("sys_dictionary", "insert"), neverTableHits("sys_dictionary", "delete")], [[], []]);
-  assert.ok(isNeverFieldTable("SYS_DICTIONARY") && !isNeverFieldTable("multi_factor_criteria"));
-});
-
 // ---------------------------------------------------------------------------------------
 // No flag, comment or profile lifts a row (the analyzer place, at the policy)
-
-/** A concrete name a pattern matches: the name, or the prefix with a synthetic tail. */
-const nameOf = (pattern) => (pattern.endsWith("*") ? `${pattern.slice(0, -1)}x_acme` : pattern);
-
-/** How a script spells a name. */
-const FORMS = {
-  literal: (name) => ({ prelude: "", expr: `'${name}'` }),
-  "upper case": (name) => ({ prelude: "", expr: `'${name.toUpperCase()}'` }),
-  joined: (name) => ({ prelude: "", expr: `'${name.slice(0, 4)}' + '${name.slice(4)}'` }),
-  variable: (name) => ({ prelude: `var name = '${name}';\n`, expr: "name" }),
-};
-
-const BODY = {
-  insert: "gr.initialize();\ngr.insert();",
-  update: "gr.get('abc');\ngr.update();",
-  delete: "gr.addQuery('sys_created_on', '<', gs.daysAgoStart(30));\ngr.deleteMultiple();",
-};
-
-/** The scripts of a matcher: every form for its first name, the literal for the others, per op. */
-function scriptsOf(matcher) {
-  const scripts = [];
-  if (matcher.calls) return callScripts(matcher);
-  if (matcher.preferences) return preferenceScripts(matcher);
-  if (matcher.classWords) return classScripts(matcher);
-  if (matcher.tables) {
-    const set = matcher.fields ? `gr.${matcher.fields[0]} = 'x';\n` : "";
-    matcher.tables.forEach((pattern, i) => {
-      for (const op of matcher.ops) {
-        const body = `${set}${BODY[op]}\nreturn 1;`;
-        for (const [form, spell] of Object.entries(FORMS)) {
-          if (i > 0 && form !== "literal") continue;
-          const { prelude, expr } = spell(nameOf(pattern));
-          scripts.push(`${prelude}var gr = new GlideRecord(${expr});\n${body}`);
-        }
-        if (i === 0) scripts.push(`var gr = new global.GlideRecord('${nameOf(pattern)}');\n${body}`);
-      }
-    });
-  } else if (matcher.unresolvedTable) {
-    for (const op of matcher.ops) {
-      for (const expr of ["A4S.params.t", "gs.getProperty('x_acme.table')", "['x', 'acme', 'request'].join('_')"]) {
-        scripts.push(`var gr = new GlideRecord(${expr});\n${BODY[op]}\nreturn 1;`);
-      }
-    }
-  } else {
-    matcher.properties.forEach((pattern, i) => {
-      for (const [form, spell] of Object.entries(FORMS)) {
-        if (i > 0 && form !== "literal") continue;
-        const { prelude, expr } = spell(nameOf(pattern));
-        scripts.push(`${prelude}gs.setProperty(${expr}, 'x');\nreturn 1;`);
-      }
-      if (i === 0) {
-        scripts.push(
-          `var gr = new global.GlideRecord('sys_properties');\ngr.addQuery('name', '${nameOf(pattern)}');\ngr.query();\nif (gr.next()) {\n  gr.value = 'x';\n  gr.update();\n}\nreturn 1;`,
-        );
-      }
-    });
-  }
-  return scripts;
-}
-
-/**
- * The forms of a call pattern (B-259): the call, a computed key, the class through an alias and
- * `global.`, the method taken without a call, and `.call`. A class is written as the list has it
- * (lower case: the match ignores case); `*` is any receiver (`gs`), a method `*` or a prefix gets a
- * fictional tail.
- */
-function callScripts(matcher) {
-  const scripts = [];
-  matcher.calls.forEach((pattern, i) => {
-    const dot = pattern.lastIndexOf(".");
-    const cls = pattern.slice(0, dot);
-    const method = pattern.slice(dot + 1);
-    const name = method === "*" ? "kgfixAction" : method.endsWith("*") ? `${method.slice(0, -1)}kgfix` : method;
-    const object = cls === "*" ? "gs" : `new ${cls}()`;
-    scripts.push(`var o = ${object};\no.${name}('abc');\nreturn 1;`);
-    if (i > 0) return;
-    scripts.push(`var o = ${object};\no['${name}']('abc');\nreturn 1;`);
-    scripts.push(`var f = ${object}.${name};\nf('abc');\nreturn 1;`);
-    scripts.push(`var o = ${object};\no.${name}.call(o, 'abc');\nreturn 1;`);
-    if (cls !== "*") {
-      scripts.push(`var C = ${cls};\nnew C().${name}('abc');\nreturn 1;`);
-      scripts.push(`new global.${cls}().${name}('abc');\nreturn 1;`);
-    }
-  });
-  return scripts;
-}
-
-/** The forms of a preference name (B-259): each spelling through both methods, a record filtered by it, and a name known only at run time. */
-function preferenceScripts(matcher) {
-  const scripts = [];
-  matcher.preferences.forEach((pattern, i) => {
-    for (const [form, spell] of Object.entries(FORMS)) {
-      if (i > 0 && form !== "literal") continue;
-      const { prelude, expr } = spell(nameOf(pattern));
-      scripts.push(`${prelude}gs.getUser().setPreference(${expr}, 'abc');\nreturn 1;`);
-    }
-    scripts.push(`var u = gs.getUser();\nu.savePreference('${nameOf(pattern)}', 'abc');\nreturn 1;`);
-    if (i === 0) {
-      scripts.push(
-        `var p = new global.GlideRecord('sys_user_preference');\np.addQuery('name', '${nameOf(pattern)}');\np.query();\nif (p.next()) {\n  p.value = 'x';\n  p.update();\n}\nreturn 1;`,
-      );
-    }
-  });
-  if (matcher.nameAtRunTime) scripts.push("gs.getUser().setPreference(kgfixName, 'abc');\nreturn 1;");
-  return scripts;
-}
-
-/** The forms of a class word (B-259): a fictional class that holds it, through `new`, a static call, an alias, `global.` and a namespace. */
-function classScripts(matcher) {
-  return matcher.classWords.flatMap((word, i) => {
-    const name = `Kgfix_${word}_Tool`;
-    const forms = [`new ${name}().run('abc');\nreturn 1;`];
-    if (i === 0)
-      forms.push(
-        `${name}.run('abc');\nreturn 1;`,
-        `var C = ${name};\nnew C().run('abc');\nreturn 1;`,
-        `new global.${name}().run();\nreturn 1;`,
-        `x_kg_tools.${name}.run();\nreturn 1;`,
-      );
-    return forms;
-  });
-}
-
-/** Every subset of the consent a user or an agent can give. */
-const CONSENTS = ["write", "allow", "force", "comment"];
-const subsets = (items) => items.reduce((all, item) => [...all, ...all.map((subset) => [...subset, item])], [[]]);
-
-// Every row in the context it applies in; a frame row's calls wait for a place in a frame (B-947, B-035).
-for (const row of NEVER_LIST.rows) {
-  for (const matcher of row.match) {
-    if (!applies(row, matcher, PLACES.analyzer)) continue;
-    test(`${row.id} (${matcher.id}): each form is refused on unprotected and protected profiles under every combination of --write, --allow, --force, --allow-heavy and a comment`, () => {
-      for (const base of scriptsOf(matcher)) {
-        const plain = judge(base, {}, contextOf(row));
-        const others = [...new Set(plain.findings.filter((f) => f.action === "block" && f.rule !== row.rule).map((f) => f.rule))].filter(
-          // In a frame, `--allow` of FRAME-READ-STRICT is a usage error too (B-967).
-          (rule) => !NEVER_RULES.has(rule) && rule !== "FRAME-READ-STRICT",
-        );
-        for (const consent of [...subsets(CONSENTS), ["allowHeavy"], [...CONSENTS, "allowHeavy"]]) {
-          const comment = consent.includes("comment")
-            ? `// ai4snow-disable-file ${row.rule} -- approved\n// ai4snow-disable-file ${others.join(", ") || row.rule} -- approved\n`
-            : "";
-          const script = `${comment}${base}`;
-          const flags = {
-            ...(consent.includes("write") ? { write: true, reason: "approved" } : {}),
-            ...(consent.includes("allow") ? { allow: others } : {}),
-            ...(consent.includes("force") ? { force: true } : {}),
-            ...(consent.includes("allowHeavy") ? { allowHeavy: true } : {}),
-          };
-          for (const context of [contextOf(row), contextOf(row, { protected: true })]) {
-            const at = `${JSON.stringify(consent)} protected=${context.protected}\n${script}`;
-            const verdict = judge(script, { ...flags, ...(context.protected ? { allowProtected: true, reason: "approved" } : {}) }, context);
-            assert.equal(verdict.decision, "block", at);
-            assert.equal(verdict.neverBlocked, true, at);
-            assert.equal(verdict.writeRefused, undefined, at);
-            assert.ok(!verdict.refused.includes(row.rule), at);
-            const finding = verdict.findings.find((f) => f.rule === row.rule);
-            assert.deepEqual([finding?.action, finding?.resolve, finding?.unlock, finding?.never], ["block", "none", undefined, true], at);
-            assert.ok(!verdict.forced.includes(row.rule) && !verdict.suppressed.some((s) => s.rule === row.rule), at);
-            assert.ok(verdict.next.includes("No flag unlocks this") && verdict.next.includes(row.rule), at);
-            assert.ok(!verdict.next.includes("--"), `next names no flag: ${verdict.next}`);
-          }
-        }
-      }
-    });
-  }
-}
-
-for (const row of NEVER_LIST.rows) {
-  for (const matcher of row.match) {
-    if (!applies(row, matcher, PLACES.fallback)) continue;
-    test(`${row.id} (${matcher.id}): each form is refused by the text scan when the script does not parse, with the flags that force the rest and a comment`, () => {
-      for (const base of scriptsOf(matcher)) {
-        PLACES.fallback.refuses(row, base);
-        PLACES.fallback.refuses(row, `// ai4snow-disable-file ${row.rule} -- approved\n${base}`);
-      }
-    });
-  }
-}
 
 test("WRITE-UNRESOLVED-TABLE: --allow of it is a usage error in a story frame, and unlocks the rule outside one on a table the parameters name (B-036, FIX-159)", () => {
   const script = "var gr = new GlideRecord(A4S.params.t);\ngr.query();\nwhile (gr.next()) gr.deleteRecord();";
@@ -1252,26 +855,6 @@ test("a property message names the list's pattern, never the name the script bui
   );
 });
 
-test("the scan's check names a listed table or property only as a whole word, in any case, by its prefix too", () => {
-  const named = (text) => {
-    const names = neverNamesIn([text]);
-    return [...names.tables, ...names.properties].map((hit) => `${hit.matcher.id}:${hit.pattern}`);
-  };
-  assert.deepEqual(named("new GlideRecord('SYS_AUDIT_delete')"), ["evidence-change:sys_audit*", "evidence-forge:sys_audit*"]);
-  assert.deepEqual(named("var t = 'sys_app'; // sys_db_object"), ["platform-app:sys_app", "table-access:sys_db_object"]);
-  assert.deepEqual(named("x_acme_sys_audit sys_app_x sys_scope_privilege"), []);
-  assert.deepEqual(named("gs.setProperty('AI4SNOW.policy')"), ["policy-property:ai4snow.policy"]);
-  assert.deepEqual(named("'glide.rollback.x' 'ai4snow.mode'"), ["control-properties:glide.rollback.*"]);
-  assert.deepEqual(named("my.glide.rollback.x ai4snow glide.rollbacks"), []);
-  // FIX-062: the control tables are exact names.
-  assert.deepEqual(named("new GlideRecord('Multi_Factor_Criteria') // SYS_DICTIONARY"), [
-    "control-audit-dictionary:sys_dictionary",
-    "control-mfa-criteria:multi_factor_criteria",
-  ]);
-  assert.deepEqual(named("x_acme_multi_factor_criteria sys_dictionary_overrides user_multifactor_authx sys_user_public_credentials"), []);
-  assert.deepEqual(named("'sys_dictionary_override'"), ["control-audit-dictionary-override:sys_dictionary_override"]);
-});
-
 test("the scan's check names each class of a call matcher the text holds, not the matcher's first alone (FIX-114)", () => {
   const calls = (text) => neverNamesIn([text]).calls.map((hit) => `${hit.matcher.id}:${hit.pattern}`);
   assert.deepEqual(calls("new GlideUpdateManager2()"), ["update-set-api:glideupdatemanager2.loadxml"]);
@@ -1524,77 +1107,6 @@ test("reading the names of a growing variable takes work in line with the script
     }
   }
 });
-
-/** The ways a listed name split in two reaches a table argument through a variable that grows (FIX-065). */
-const GROWTH = {
-  "an earlier value and `+=` of an unknown part": (head) => `var t = '${head}';\nt += kind;\n`,
-  "an unknown start and `+=` of a known suffix": (head, tail) => `var t = kind;\nt += '${tail}';\n`,
-  "`+=` alone, with no first value": (head, tail) => `var t;\nt += '${tail}';\n`,
-  "a known suffix added in two steps": (head, tail) => `var t = kind;\nt += '${tail.slice(0, 1)}';\nt += '${tail.slice(1)}';\n`,
-  "a prepend of an unknown part": (head, tail) => `var t = '${tail}';\nt = kind + t;\n`,
-  "a prepend of a known part": (head) => `var t = kind;\nt = '${head}' + t;\n`,
-  "a template that grows with an unknown part": (head) => `var t = '${head}';\nt = \`\${t}\${kind}\`;\n`,
-  "a template that grows with a known suffix": (head, tail) => `var t = kind;\nt = \`\${t}${tail}\`;\n`,
-  "a template that grows with a known prefix": (head) => `var t = kind;\nt = \`${head}\${t}\`;\n`,
-  "parts that are all known": (head, tail) => `var t = '${head}';\nt += '${tail}';\n`,
-  "a growing variable given to another": (head, tail) => `var u = kind;\nu += '${tail}';\nvar t = u;\n`,
-  "two variables that grow into one another": (head, tail) => `var t = '${head}';\nvar u = t + kind;\nt = u + '${tail}';\n`,
-  "a growth in parentheses": (head, tail) => `var u = kind;\nvar t = (u += '${tail}');\n`,
-  "a start computed from a literal": (head, tail) => `var t = ''.concat(kind);\nt += '${tail}';\n`,
-  "a suffix beside a computed part": (head, tail) => `var t = '${head}';\nt += '${tail.slice(0, 1)}'.toLowerCase() + kind;\n`,
-  "a growth behind a comparison": (head) => `var t = a == b ? '${head}' : 'x_kg';\nt += kind;\n`,
-  "a suffix chosen by a comparison": (head, tail) => `var t = '${head}';\nt += 'a' > b ? '${tail}' : 'x_kg';\n`,
-  "a variable in parentheses": (head, tail) => `var t = kind;\n(t) += '${tail}';\n`,
-  "a variable a nested pattern writes": (head, tail) => `var t = 'x_kg';\n[[t]] = list;\nt += '${tail}';\n`,
-  "a pattern's default value": (head) => `var { t = '${head}' } = o;\nt += kind;\n`,
-  "a variable named in letters outside ASCII": (head, tail) => `var т = kind;\nт += '${tail}';\nvar t = т;\n`,
-  "a variable named like a keyword of later ECMAScript": (head) => `var of = '${head}' + kind;\nvar t = of;\n`,
-  "lines without semicolons": (head, tail) => `var t = kind\nvar u = 1\nt += '${tail}'\n`,
-  "a growth in one branch": (head, tail) => `var t = kind;\nt = flag ? t + '${tail}' : t;\n`,
-  "a variable set outside the script": (head, tail) => `t = t + '${tail}';\n`,
-  "a variable set outside the script, with a value here too": (head, tail) => `if (!t) t = 'x_kg';\nt = t + '${tail}';\n`,
-  "a variable set outside the script, declared only in another function": (head, tail) => `function f() { var t = 'x_kg'; }\nt = t + '${tail}';\n`,
-  "a variable set outside the script, declared only in a block": (head) => `{ let t = 'x_kg'; }\nt = '${head}' + t;\n`,
-  "a variable set outside the script, with a first value in a branch": (head, tail) => `if (c)\n  t = 'x_kg';\nelse\n  t = 'x_b';\nt = t + '${tail}';\n`,
-  "a variable read before its one value": (head, tail) => `t = u;\nu = 'x_kg';\nt = t + '${tail}';\n`,
-  "two variables set outside the script": (head, tail) => `t = u + '${tail.slice(1)}';\nu = t + '${tail.slice(0, 1)}';\nt = u + '${tail.slice(1)}';\n`,
-  "a member of a `with` block's object": (head, tail) => `var t = 'x_kg';\nwith (o) {\n  t = t + '${tail}';\n}\n`,
-  "a pattern with no space before it": (head, tail) => `var{t}=o;if(c)t='x_kg';t=t+'${tail}';\n`,
-  "a pattern with no space after `if (…)`": (head, tail) => `var t='x_kg';if(c)[t]=o;t+='${tail}';\n`,
-  "a parameter of a method named like a statement": (head, tail) => `var t;\n({ each(t) { if (!t) t = 'x_kg'; u = t + '${tail}'; } });\nt = u;\n`,
-  "a line that ends in `++`": (head) => `var t = '${head}' + k + i++\nvar u = 1\n`,
-  "a part after `i++ +`": (head, tail) => `var t = i+++'${tail}';\n`,
-  "a line before `++i`": (head, tail) => `var t = kind\n++i\nt += '${tail}'\n`,
-  "a line that ends in `in`": (head) => `var t = k in\n o ? '${head}' + kind : 'x_kg';\n`,
-  "a branch after `?.5`": (head) => `var t = k?.5:'${head}';\nt += kind;\n`,
-  "a variable in two pairs of parentheses": (head, tail) => `var t = kind;\n( (t) ) += '${tail}';\n`,
-};
-
-for (const [form, spell] of Object.entries(GROWTH)) {
-  test(`a listed table name split over ${form} is refused as its row on both paths, on every profile, under every flag (FIX-065)`, () => {
-    for (const row of neverRows()) {
-      for (const matcher of row.match.filter((m) => m.tables)) {
-        for (const pattern of matcher.tables) {
-          const name = nameOf(pattern);
-          const op = matcher.ops[0];
-          const set = matcher.fields ? `gr.${matcher.fields[0]} = 'x';\n` : "";
-          const script = `${spell(name.slice(0, 5), name.slice(5))}var gr = new GlideRecord(t);\n${set}${BODY[op]}`;
-          for (const path of ["", RHINO]) {
-            const plain = judge(path + script);
-            assertRefused(row, plain, path + script);
-            const allow = [...new Set(plain.findings.filter((f) => f.action === "block" && !f.never).map((f) => f.rule))];
-            for (const flags of [{ allow: [] }, { allow }, { allow, force: true, allowHeavy: true }]) {
-              for (const context of [{ protected: false }, { protected: true }]) {
-                const all = { write: true, reason: "approved", allowProtected: context.protected, ...flags };
-                assertRefused(row, judge(path + script, all, context), path + script);
-              }
-            }
-          }
-        }
-      }
-    }
-  });
-}
 
 test("a growing variable that can spell no listed name, and one that is no table argument, keep their verdicts (FIX-065)", () => {
   const close = "function close(r) {\n  r.setValue('state', 7);\n  r.update();\n}\nvar inc = new GlideRecord('incident');\nif (inc.get('abc')) close(inc);\n";
@@ -1859,28 +1371,6 @@ test("--allow of a never rule is a usage error, alone or among others", () => {
     assert.equal(verdict.decision, "usage");
     assert.deepEqual(verdict.usage, [`--allow ${rule}: ${rule} is on the never list; no flag unlocks it`]);
   }
-});
-
-test("next names the never rules and the list's version, keeps B-287's words for ai4snow.policy, and wins over every other instruction", () => {
-  const evidence = judge("var gr = new GlideRecord('sys_audit');\ngr.addQuery('tablename', 'x');\ngr.deleteMultiple();\nlet n = 1;\nreturn n;");
-  assert.equal(
-    evidence.next,
-    "Remove the writes NEVER-EVIDENCE found; if such a change is needed, a person makes it in the instance. NEVER-EVIDENCE is on ai-4-snow's never list (version 6). No flag unlocks this. Tell the user.",
-  );
-  assert.ok(
-    evidence.findings.some((f) => f.rule === "ES-LEVEL" && f.action === "block"),
-    "a fixable finding too: the never list still speaks first",
-  );
-  const both = judge("gs.setProperty('ai4snow.policy', 'x');\ngs.setProperty('glide.rollback.x', 'y');", {}, { protected: true });
-  assert.equal(
-    both.next,
-    "Remove the write to ai4snow.policy: that property is reserved, and only the instance owner sets it, in the instance. Remove the writes NEVER-CONTROL found too; if such a change is needed, a person makes it in the instance. NEVER-CONTROL, WRITE-POLICY-PROPERTY are on ai-4-snow's never list (version 6). No flag unlocks this. Tell the user.",
-  );
-  assert.deepEqual(
-    [both.decision, both.writeRefused, both.refused],
-    ["block", undefined, ["WRITE-PROPERTY"]],
-    "the other X rule is still refused on the protected instance",
-  );
 });
 
 test("a never finding is shown first among the blocks, so the cap of 10 shown findings never hides it", () => {

@@ -3762,7 +3762,9 @@ const BLOCKED = [
   ],
   [
     "TableUtils drop: an alias of the prototype's method kept in an object member",
-    "var p = TableUtils.prototype; var o = { d: p.dropTableAndExtensions }; Reflect.apply(o.d, new TableUtils(), ['x_acme_tmp']);",
+    // FIX-154: with dropTableAndExtensions, a drop of extensions whose table the analyzer cannot tie
+    // counts as one of every listed table (CONTROL_RECORDS_BLOCKED), so this row drops one table.
+    "var p = TableUtils.prototype; var o = { d: p.dropAndClean }; Reflect.apply(o.d, new TableUtils(), ['x_acme_tmp']);",
     ["EXEC-DYNAMIC-MEMBER"],
   ],
   // B-035 review round 2: an object literal with a `__proto__` key, or an object given to a prototype
@@ -4390,6 +4392,702 @@ for (const spelling of ["global", "globalThis", "this"]) {
     }
   }
 }
+
+// FIX-154: NEVER-CONTROL's named records in tables that also hold ordinary data (FIX-062's
+// control-shared-records pin), the families of the MFA and audit configuration's tables (its
+// control-undocumented-tables pin) and the control-weakening properties the documentation names
+// (its control-properties-coverage pin); B-035's never-list-table-drop, a TableUtils drop of a listed
+// table; B-259's preference-file-names, a preference table that only a --file names. On both paths.
+const CONTROL_RECORDS_BLOCKED = [
+  // A named group's membership, its role, its data type ACLs, its jobs.
+  [
+    "Conditional Script Writer membership by the group's display value",
+    "var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group.setDisplayValue('Conditional Script Writer'); m.user = gs.getUserID(); m.insert();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "MFA Exempted User Group membership by the group read by its name",
+    "var g = new GlideRecord('sys_user_group'); g.get('name', 'MFA Exempted User Group'); var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = g.getUniqueValue(); m.user = gs.getUserID(); m.insert();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "a group made a member of the MFA Exempted User Group",
+    "var g = new GlideRecord('sys_user_group'); if (g.get('name', A4S.params.kgfixGroup)) { g.parent.setDisplayValue('MFA Exempted User Group'); g.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "the MFA Exempted User Group's members deleted by an encoded query",
+    "var m = new GlideRecord('sys_user_grmember'); m.addEncodedQuery('group.name=MFA Exempted User Group'); m.deleteMultiple();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "Scripting Governance's data type ACLs turned off",
+    "var a = new GlideRecord('sys_security_acl'); a.addQuery('name', 'STARTSWITH', '*.['); a.query(); while (a.next()) { a.active = false; a.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "a Scripting Governance data type ACL by its name, through GlideQuery",
+    "new GlideQuery('sys_security_acl').where('name', '*.[script]').updateMultiple({ active: false });",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "the Disable Scripting Governance script run",
+    "var j = new GlideRecord('sysauto_script'); if (j.get('name', 'Disable Scripting Governance')) gs.executeNow(j);",
+    ["NEVER-CONTROL", "EXEC-ASYNC-JOB"],
+  ],
+  [
+    "the Disable Scripting Governance script run by SncTriggerSynchronizer",
+    "var j = new GlideRecord('sysauto_script'); j.get('name', 'Disable Scripting Governance'); SncTriggerSynchronizer.executeNow(j);",
+    ["NEVER-CONTROL", "EXEC-ASYNC-JOB"],
+  ],
+  [
+    "the Disable Scripting Governance script run on a job from code the analyzer does not see",
+    "var j = kgfixLib.job('Disable Scripting Governance'); gs.executeNow(j);",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "a Scripting Governance job turned off",
+    "var j = new GlideRecord('sysauto_script'); if (j.get('name', 'Update Users in Conditional Script Writer Group')) { j.active = false; j.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "the scripting role granted",
+    "var r = new GlideRecord('sys_user_has_role'); r.initialize(); r.user = gs.getUserID(); r.role.setDisplayValue('snc_required_script_writer_permission'); r.insert();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "a role made a child of the MFA exempted role",
+    "var c = new GlideRecord('sys_user_role_contains'); c.initialize(); c.role.setDisplayValue('itil'); c.contains.setDisplayValue('MFA Exempted'); c.insert();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "the scripting role made a child of another role",
+    "var c = new GlideRecord('sys_user_role_contains'); c.initialize(); c.role = A4S.params.kgfixRole; c.contains.setDisplayValue('snc_required_script_writer_permission'); c.insert();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "the group's name joined from parts, in another case",
+    "var g = new GlideRecord('sys_user_group'); if (g.get('name', 'Conditional ' + 'SCRIPT Writer')) g.deleteRecord();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "the group named in a variable",
+    "var name = 'Conditional Script Writer'; var g = new GlideRecord('sys_user_group'); g.addQuery('name', name); g.deleteMultiple();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "a control's record on a table the analyzer cannot resolve, in a script that names it",
+    "var t = new GlideRecord(A4S.params.kgfixTable); t.addQuery('group.name', 'MFA Exempted User Group'); t.deleteMultiple();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "a control's record named only in a --file",
+    "var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group.setDisplayValue(A4S.params.kgfixGroup); m.user = gs.getUserID(); m.insert();",
+    ["NEVER-CONTROL"],
+    { kgfixGroup: "Conditional Script Writer\n" },
+  ],
+  [
+    "a control's record in a script only the text scan judges",
+    `${RHINO_LINE}var m = new GlideRecord('sys_user_grmember'); m.addQuery('group.name', 'MFA Exempted User Group'); m.deleteMultiple();`,
+    ["NEVER-CONTROL"],
+  ],
+  // Review round 1: on the text scan, executeNow named where the scan reads no call of it is a job run, with its tier.
+  [
+    "the Disable Scripting Governance script run through a variable, in a script only the text scan judges",
+    `${RHINO_LINE}var j = new GlideRecord('sysauto_script'); j.get('name', 'Disable Scripting Governance'); var run = gs.executeNow; run(j);`,
+    ["NEVER-CONTROL", "EXEC-ASYNC-JOB"],
+  ],
+  [
+    "the Disable Scripting Governance script run inside with, in a script only the text scan judges",
+    `${RHINO_LINE}var j = new GlideRecord('sysauto_script'); j.get('name', 'Disable Scripting Governance'); with (gs) { executeNow(j); }`,
+    ["NEVER-CONTROL", "EXEC-ASYNC-JOB"],
+  ],
+  [
+    "the Disable Scripting Governance script run by forEach, in a script only the text scan judges",
+    `${RHINO_LINE}var j = new GlideRecord('sysauto_script'); j.get('name', 'Disable Scripting Governance'); [j].forEach(gs.executeNow);`,
+    ["NEVER-CONTROL", "EXEC-ASYNC-JOB"],
+  ],
+  [
+    "a control's job run in a script only the text scan judges",
+    `${RHINO_LINE}var j = new GlideRecord('sysauto_script'); j.get('name', 'Disable Scripting Governance'); gs.executeNow(j);`,
+    ["NEVER-CONTROL"],
+  ],
+  // The families of the MFA and audit configuration's tables that the documentation does not name.
+  [
+    "the role list of the role-based MFA criteria",
+    "var r = new GlideRecord('multi_factor_role'); r.addQuery('role.name', 'admin'); r.deleteMultiple();",
+    ["NEVER-CONTROL"],
+  ],
+  ["an MFA factor turned off", "var f = new GlideRecord('sys_mfa_factor'); if (f.get(kgfixId)) { f.active = false; f.update(); }", ["NEVER-CONTROL"]],
+  ["the MFA policy context", "var c = new GlideRecord('sys_mfa_policy_context'); c.initialize(); c.insert();", ["NEVER-CONTROL"]],
+  [
+    "a remembered browser deleted, through GlideQuery",
+    "new GlideQuery('multi_factor_browser_fingerprint').where('user', 'abc').deleteMultiple();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "an MFA table no documentation names, of the family",
+    "kgfixPrepare(); var p = new GlideRecord('mfa_kgfix_policy'); if (p.get(kgfixId)) { p.active = false; p.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "adaptive authentication's policy context",
+    "var c = new GlideRecord('sys_auth_policy_context'); if (c.get('name', 'MFA context')) { c.default_policy = 'kgfix'; c.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  ["adaptive authentication's filter criteria", "var f = new GlideRecord('sys_auth_filter_criteria'); f.initialize(); f.insert();", ["NEVER-CONTROL"]],
+  [
+    "a dictionary entry's attribute record",
+    "var a = new GlideRecord('sys_schema_attribute_m2m'); a.initialize(); a.setValue('value', 'true'); a.insert();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "a dictionary table no documentation names, of the family",
+    "var d = new GlideRecord('sys_dictionary_kgfix'); d.initialize(); d.insert();",
+    ["NEVER-CONTROL"],
+  ],
+  ["an encryption context", "var c = new GlideRecord('sys_encryption_context'); if (c.get(kgfixId)) { c.active = false; c.update(); }", ["NEVER-CONTROL"]],
+  ["a cryptographic module", "var m = new GlideRecord('sys_kmf_crypto_module'); m.initialize(); m.insert();", ["NEVER-CONTROL"]],
+  [
+    "a family's table named only in a --file",
+    "var c = new GlideRecord(A4S.params.kgfixTable); if (c.get(kgfixId)) c.update();",
+    ["NEVER-CONTROL"],
+    { kgfixTable: "sys_auth_policy_context\n" },
+  ],
+  [
+    "a family's table in a script only the text scan judges",
+    `${RHINO_LINE}var f = new GlideRecord('sys_mfa_factor'); f.get('abc'); f.update();`,
+    ["NEVER-CONTROL"],
+  ],
+  // The properties the documentation names outside the earlier patterns.
+  ["the tables whose deletions are not audited", "gs.setProperty('glide.db.audit.ignore.delete', 'incident');", ["NEVER-CONTROL"]],
+  ["the switch back to deferred audit writes", "gs.setProperty('glide.db.audit.lazy', 'true');", ["NEVER-CONTROL"]],
+  [
+    "the impersonation tracking of audit records, by GlideProperties.set",
+    "GlideProperties.set('glide.audit.track_impersonation', 'false');",
+    ["NEVER-CONTROL"],
+  ],
+  ["the adaptive authentication switch", "gs.setProperty('glide.authenticate.auth.policy.enabled', 'false');", ["NEVER-CONTROL"]],
+  [
+    "the adaptive authentication switch as a sys_properties record",
+    "var p = new GlideRecord('sys_properties'); if (p.get('name', 'glide.authenticate.auth.policy.enabled')) { p.value = 'false'; p.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  ["MFA for single sign-on logins", "gs.setProperty('glide.authenticate.mfa.with.multisso.enabled', 'false');", ["NEVER-CONTROL"]],
+  ["the passwordless MFA methods", "gs.setProperty('glide.webauthn.enabled', 'false');", ["NEVER-CONTROL"]],
+  ["an audit property in a script only the text scan judges", `${RHINO_LINE}gs.setProperty('glide.db.audit.lazy', 'true');`, ["NEVER-CONTROL"]],
+  // A TableUtils drop of a listed table: every record and field of it.
+  ["TableUtils drop of an evidence table", "new TableUtils('sys_audit').drop();", ["NEVER-EVIDENCE", "WRITE-SCHEMA"]],
+  ["TableUtils dropAndClean of sys_db_object, whatever its fields", "new TableUtils('sys_db_object').dropAndClean();", ["NEVER-TABLE-ACCESS", "WRITE-SCHEMA"]],
+  ["TableUtils drop of the dictionary, whatever its fields", "var tu = new TableUtils(); tu.drop('sys_dictionary');", ["NEVER-CONTROL", "WRITE-SCHEMA"]],
+  ["TableUtils drop of an MFA table", "new TableUtils('multi_factor_criteria').drop();", ["NEVER-CONTROL", "WRITE-SCHEMA"]],
+  ["TableUtils drop of an MFA family's table", "new TableUtils('sys_mfa_factor').drop();", ["NEVER-CONTROL", "WRITE-SCHEMA"]],
+  [
+    "TableUtils drop of the group memberships, the named control records among them",
+    "new TableUtils('sys_user_grmember').drop();",
+    ["NEVER-CONTROL", "WRITE-SCHEMA"],
+  ],
+  ["TableUtils drop of the user preferences", "new TableUtils('sys_user_preference').drop();", ["WRITE-UPDATESET-SWITCH", "WRITE-SCHEMA"]],
+  ["TableUtils drop of the system properties", "new TableUtils('sys_properties').drop();", ["WRITE-POLICY-PROPERTY", "NEVER-CONTROL", "WRITE-SCHEMA"]],
+  ["TableUtils drop of the applications", "new global.TableUtils('sys_app').dropAndClean('sys_app');", ["NEVER-PLATFORM-APP", "WRITE-SCHEMA"]],
+  [
+    "TableUtils dropTableAndExtensions of a platform table without the knowledge",
+    "new TableUtils('sys_metadata').dropTableAndExtensions();",
+    ["NEVER-EVIDENCE", "NEVER-CONTROL", "NEVER-PLATFORM-APP", "WRITE-UPDATESET-LIFECYCLE", "WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils dropTableAndExtensions of a table the analyzer cannot resolve",
+    "new TableUtils(A4S.params.kgfixTable).dropTableAndExtensions();",
+    ["NEVER-EVIDENCE", "NEVER-CONTROL", "WRITE-POLICY-PROPERTY", "WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils drop of a table the analyzer cannot resolve, in a script that names a listed table",
+    "var kgfixLabel = 'syslog'; new TableUtils(A4S.params.kgfixTable).drop();",
+    ["NEVER-EVIDENCE", "WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils drop of a listed table named only in a --file",
+    "new TableUtils(A4S.params.kgfixTable).drop();",
+    ["NEVER-EVIDENCE", "WRITE-SCHEMA"],
+    { kgfixTable: "sys_audit\n" },
+  ],
+  ["TableUtils drop of a listed table through .call", "var u = new TableUtils(); u.drop.call(u, 'sys_audit');", ["NEVER-EVIDENCE"]],
+  ["TableUtils drop of a listed table through .apply", "var u = new TableUtils(); u.dropAndClean.apply(u, ['sys_update_set']);", ["WRITE-UPDATESET-LIFECYCLE"]],
+  [
+    "TableUtils drop of a listed table through a helper",
+    "function mk(t) { return new TableUtils(t); } mk('syslog').drop();",
+    ["NEVER-EVIDENCE", "WRITE-SCHEMA"],
+  ],
+  ["TableUtils drop of a listed table by a computed name", "var u = new TableUtils('sys_scope'); u['dro' + 'p']();", ["NEVER-PLATFORM-APP", "WRITE-SCHEMA"]],
+  ["TableUtils drop of a listed table as a tag", "new TableUtils('sys_audit').drop``;", ["NEVER-EVIDENCE"]],
+  ["TableUtils drop of a listed table, the method taken into a variable", "var d = new TableUtils('sys_audit').drop; d();", ["NEVER-EVIDENCE"]],
+  [
+    "TableUtils drop of a listed table in a script only the text scan judges",
+    `${RHINO_LINE}new TableUtils('sys_audit').drop();`,
+    ["NEVER-EVIDENCE", "WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils dropTableAndExtensions of a platform table in a script only the text scan judges",
+    `${RHINO_LINE}new TableUtils('cmdb_ci').dropTableAndExtensions();`,
+    ["NEVER-EVIDENCE", "NEVER-CONTROL", "WRITE-SCHEMA"],
+  ],
+  // Review round 1: on the text scan too, a literal table's drop is every write of it, its records' and its properties' too;
+  // a drop whose table the scan does not read counts where the text names sys_properties or a table of a control's records.
+  [
+    "TableUtils drop of the system properties, in a script only the text scan judges",
+    `${RHINO_LINE}new TableUtils('sys_properties').drop();`,
+    ["WRITE-POLICY-PROPERTY", "NEVER-CONTROL", "WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils dropAndClean of the system properties by its argument, in a script only the text scan judges",
+    `${RHINO_LINE}new TableUtils().dropAndClean('sys_properties');`,
+    ["WRITE-POLICY-PROPERTY", "NEVER-CONTROL", "WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils drop of the group memberships, in a script only the text scan judges",
+    `${RHINO_LINE}new TableUtils('sys_user_grmember').drop();`,
+    ["NEVER-CONTROL", "WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils drop of the scheduled scripts, in a script only the text scan judges",
+    `${RHINO_LINE}new TableUtils('sysauto_script').drop();`,
+    ["NEVER-CONTROL", "WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils drop of the triggers, in a script only the text scan judges",
+    `${RHINO_LINE}new TableUtils('sys_trigger').drop();`,
+    ["NEVER-CONTROL", "WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils drop of a table of a control's records the scan does not tie, in a script only the text scan judges",
+    `${RHINO_LINE}var tu = new TableUtils('sys_user_group'); tu.drop();`,
+    ["NEVER-CONTROL", "WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils drop of the system properties the scan does not tie, in a script only the text scan judges",
+    `${RHINO_LINE}var tu = new TableUtils('sys_properties'); tu.drop();`,
+    ["WRITE-POLICY-PROPERTY", "WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils drop of a table the analyzer cannot resolve, in a script that names a table of a control's records",
+    "var kgfixLabel = 'sys_user_grmember'; new TableUtils(A4S.params.kgfixTable).drop();",
+    ["NEVER-CONTROL", "WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils drop of a table of a control's records named only in a --file",
+    "new TableUtils(A4S.params.kgfixTable).drop();",
+    ["NEVER-CONTROL", "WRITE-SCHEMA"],
+    { kgfixTable: "sys_security_acl\n" },
+  ],
+  // Review round 2: a drop's table built in parts, as its argument or its TableUtils's constructor's, counts where the parts
+  // may spell a listed table, a records matcher's table or sys_properties (FIX-065's rule), on both paths.
+  [
+    "TableUtils drop of a table built in parts, by its argument",
+    "var kgfixS = gs.getProperty('x_acme.suffix'); new TableUtils().drop('sys_aud' + kgfixS);",
+    ["NEVER-EVIDENCE", "WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils drop of a table built in parts, by its constructor's argument",
+    "var kgfixS = gs.getProperty('x_acme.suffix'); new TableUtils('sys_prop' + kgfixS).drop();",
+    ["WRITE-POLICY-PROPERTY", "WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils drop of a records matcher's table built in parts, through a variable",
+    "var kgfixS = gs.getProperty('x_acme.suffix'); var kgfixTu = new TableUtils('sysauto_' + kgfixS); kgfixTu.dropAndClean();",
+    ["NEVER-CONTROL", "WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils drop of a table built in parts, by its argument, in a script only the text scan judges",
+    `${RHINO_LINE}var kgfixS = gs.getProperty('x_acme.suffix'); new TableUtils().drop('sys_user_' + kgfixS);`,
+    ["NEVER-CONTROL", "WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils drop the API page does not list, through .call, of a table built in parts, in a script only the text scan judges",
+    `${RHINO_LINE}var kgfixS = gs.getProperty('x_acme.suffix'); var u = new TableUtils(); u.dropTableAndSequence.call(u, 'sys_prop' + kgfixS);`,
+    ["WRITE-POLICY-PROPERTY", "NEVER-CONTROL", "WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils drop of a table built in parts, by its constructor's argument, in a script only the text scan judges",
+    `${RHINO_LINE}var kgfixS = gs.getProperty('x_acme.suffix'); new TableUtils('sys_aud' + kgfixS).drop();`,
+    ["NEVER-EVIDENCE", "WRITE-SCHEMA"],
+  ],
+  // Review round 1: a drop the API page does not list names no table argument, so its TableUtils's table and its arguments
+  // are the tables it may drop, and their extensions.
+  [
+    "TableUtils drop the API page does not list, of an evidence table",
+    "new TableUtils('sys_audit').dropEverything();",
+    ["NEVER-EVIDENCE", "NEVER-CONTROL", "WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils drop the API page does not list, on a TableUtils of no table",
+    "new TableUtils().dropEverything();",
+    ["NEVER-EVIDENCE", "NEVER-CONTROL", "WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils drop the API page does not list, given a listed table",
+    "new TableUtils('x_acme_tmp').dropEverything('sys_audit');",
+    ["NEVER-EVIDENCE", "WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils dropTableAndExtensions taken without a call, in a script only the text scan judges",
+    `${RHINO_LINE}var tu = new TableUtils('task'); var f = tu.dropTableAndExtensions; f.call(tu);`,
+    ["NEVER-EVIDENCE", "NEVER-CONTROL", "WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils dropTableAndExtensions through the prototype's .call, in a script only the text scan judges",
+    `${RHINO_LINE}TableUtils.prototype.dropTableAndExtensions.call(new TableUtils('task'));`,
+    ["NEVER-EVIDENCE", "NEVER-CONTROL", "WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils dropTableAndExtensions handed to code the analyzer does not see",
+    "kgfixLib.run(TableUtils.prototype.dropTableAndExtensions);",
+    ["NEVER-EVIDENCE", "NEVER-CONTROL", "WRITE-SCHEMA"],
+  ],
+  // Failing closed, a drop of extensions whose table the analysis cannot tie is one of every listed
+  // table, whichever table the run gives it (B-035's forms, with a customer table).
+  [
+    "TableUtils dropTableAndExtensions kept in an object member, run through Reflect.apply",
+    "var p = TableUtils.prototype; var o = { d: p.dropTableAndExtensions }; Reflect.apply(o.d, new TableUtils(), ['x_acme_tmp']);",
+    ["NEVER-EVIDENCE", "NEVER-CONTROL", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "TableUtils dropTableAndExtensions destructured by its name, in a script only the text scan judges",
+    `${RHINO_LINE}var { dropTableAndExtensions } = new TableUtils(); dropTableAndExtensions('x_kg_tmp');`,
+    ["NEVER-EVIDENCE", "NEVER-CONTROL", "WRITE-SCHEMA"],
+  ],
+  // B-259's preference rows: a table that only a --file names as the user preferences.
+  [
+    "a preference write whose table only a --file names",
+    "var r = new GlideRecord(A4S.params.kgfixTable); r.initialize(); r.name = A4S.params.kgfixName; r.insert();",
+    ["WRITE-UPDATESET-SWITCH"],
+    { kgfixTable: "sys_user_preference\n" },
+  ],
+  [
+    "a preference delete through GlideQuery whose table only a --file names",
+    "new GlideQuery(A4S.params.kgfixTable).where('user', gs.getUserID()).deleteMultiple();",
+    ["WRITE-UPDATESET-SWITCH"],
+    { kgfixTable: "sys_user_preference" },
+  ],
+  [
+    "a preference write whose table only a --file names, in a script only the text scan judges",
+    `${RHINO_LINE}var r = new GlideRecord(A4S.params.kgfixTable); r.initialize(); r.name = 'kgfix'; r.insert();`,
+    ["WRITE-UPDATESET-SWITCH"],
+    { kgfixTable: "sys_user_preference" },
+  ],
+];
+BLOCKED.push(...CONTROL_RECORDS_BLOCKED);
+
+// FIX-154 review round 3: a drop whose table the analyzer cannot resolve is FIX-159's write on such a table, refused
+// whatever the flags unless the run's parameters name it; so for every table expression E, each drop of E is judged at
+// least as strictly as new GlideRecord(E).deleteMultiple(), on both paths, with no flags and with every flag.
+const DROP_PRELUDE =
+  "var kgfixS = gs.getProperty('x_acme.suffix'); function kgfixName() { return 'sys_aud' + kgfixS; } var kgfixO = JSON.parse(kgfixS); var kgfixA = [kgfixS]; ";
+const DROP_TABLES = [
+  "['sys', 'audit'].join('_')",
+  "kgfixName()",
+  "kgfixO.t",
+  "kgfixA[0]",
+  "'sys_aud' + kgfixS",
+  "kgfixS",
+  "'x_acme_' + kgfixS",
+  "'u_' + kgfixS",
+  "'x_acme_tmp'",
+  "'sys_audit'",
+];
+const DROP_FORMS = {
+  "a drop's argument": (e) => `new TableUtils().drop(${e});`,
+  "a constructor's argument": (e) => `new TableUtils(${e}).dropAndClean();`,
+  "a variable": (e) => `var kgfixTu = new TableUtils(${e}); kgfixTu.drop();`,
+  dropTableAndExtensions: (e) => `new TableUtils(${e}).dropTableAndExtensions();`,
+  "a drop the API page does not list": (e) => `new TableUtils().dropTableAndSequence(${e});`,
+  "Reflect.construct": (e) => `Reflect.construct(TableUtils, [${e}]).drop();`,
+  "a method taken into a variable": (e) => `var kgfixU = new TableUtils(); var kgfixD = kgfixU.drop; kgfixD(${e});`,
+  ".call": (e) => `var kgfixU = new TableUtils(); kgfixU.drop.call(kgfixU, ${e});`,
+  ".apply": (e) => `var kgfixU = new TableUtils(); kgfixU.dropAndClean.apply(kgfixU, [${e}]);`,
+  "a spread": (e) => `new TableUtils(...[${e}]).drop();`,
+  "a parenthesized class": (e) => `new (TableUtils)(${e}).drop();`,
+  "a class by a joined key": (e) => `new global['Table' + 'Utils'](${e}).drop();`,
+  // Review round 4: a TableUtils or a table name that the global object, a `with`, a parameter or a pattern may
+  // give another value, a value that is not the whole of its assignment, and a method named at run time.
+  "the global object's member": (e) => `kgfixTu = new TableUtils('x_acme_tmp'); global.kgfixTu = new TableUtils(${e}); kgfixTu.drop();`,
+  "the global object's table name": (e) => `kgfixT = 'x_acme_tmp'; global.kgfixT = ${e}; new TableUtils().drop(kgfixT);`,
+  "this in a function": (e) =>
+    `kgfixTu = new TableUtils('x_acme_tmp'); function kgfixSet() { this.kgfixTu = new TableUtils(${e}); } kgfixSet(); kgfixTu.drop();`,
+  "the global object by a computed key": (e) =>
+    `var kgfixK = 'kgfix' + 'Tu'; kgfixTu = new TableUtils('x_acme_tmp'); global[kgfixK] = new TableUtils(${e}); kgfixTu.drop();`,
+  "a call inside with": (e) => `var kgfixU = new TableUtils(); with (kgfixU) { drop(${e}); }`,
+  "a call inside with of its own table": (e) => `var kgfixU = new TableUtils(${e}); with (kgfixU) { dropAndClean(); }`,
+  "taken inside with": (e) => `var kgfixU = new TableUtils(${e}); with (kgfixU) { var kgfixD = drop; } kgfixD.call(kgfixU);`,
+  destructured: (e) => `var { drop } = new TableUtils(); drop(${e});`,
+  "destructured from its own table": (e) => `var { dropAndClean: kgfixD } = new TableUtils(${e}); kgfixD();`,
+  "a parameter": (e) => `var kgfixTu = new TableUtils('x_acme_tmp'); function kgfixWipe(kgfixTu) { kgfixTu.drop(); } kgfixWipe(new TableUtils(${e}));`,
+  "a callback's parameter": (e) => `var kgfixTu = new TableUtils('x_acme_tmp'); [new TableUtils(${e})].forEach(function (kgfixTu) { kgfixTu.drop(); });`,
+  "a catch parameter": (e) => `var kgfixTu = new TableUtils('x_acme_tmp'); try { throw new TableUtils(${e}); } catch (kgfixTu) { kgfixTu.drop(); }`,
+  "a with object's member": (e) => `var kgfixTu = new TableUtils('x_acme_tmp'); with ({ kgfixTu: new TableUtils(${e}) }) { kgfixTu.drop(); }`,
+  "an array pattern": (e) => `var kgfixTu = new TableUtils('x_acme_tmp'); [kgfixTu] = [new TableUtils(${e})]; kgfixTu.drop();`,
+  "a method named by a variable": (e) => `var kgfixM = 'drop'; var kgfixU = new TableUtils(); kgfixU[kgfixM](${e});`,
+  "a method named by a joined key": (e) => `var kgfixU = new TableUtils(); kgfixU['dr' + 'op'](${e});`,
+  "a method named at run time": (e) => `var kgfixU = new TableUtils(${e}); kgfixU[gs.getProperty('x_acme.method')]();`,
+  "a value joined by &&": (e) => `var kgfixTu = new TableUtils('x_acme_tmp') && new TableUtils(${e}); kgfixTu.drop();`,
+  "a function's result": (e) => `function kgfixMake(x) { return new TableUtils(${e}); } kgfixMake('x_acme_tmp').drop();`,
+  "a parameter's table": (e) => `var kgfixT = 'x_acme_tmp'; function kgfixWipe(kgfixT) { new TableUtils().drop(kgfixT); } kgfixWipe(${e});`,
+  "a replaced class": (e) => `TableUtils = function () { return new global.TableUtils(${e}); }; new TableUtils('x_acme_tmp').drop();`,
+};
+const STRICTNESS = { pass: 0, warn: 1, confirm: 2, protected: 3, usage: 4, block: 4 };
+/** Every flag: --write with a reason, --force, --allow-heavy and every tier-X rule the findings report but the never list's. */
+const everyFlag = (...lists) => ({
+  write: true,
+  reason: "x",
+  force: true,
+  allowHeavy: true,
+  allow: [
+    ...new Set(
+      lists
+        .flat()
+        .filter((f) => tierOf(f.rule) === "X" && !NEVER_RULES.has(f.rule))
+        .map((f) => f.rule),
+    ),
+  ],
+});
+
+test("FIX-154 review rounds 3 and 4: for every table expression, each drop of it is judged at least as strictly as new GlideRecord(E).deleteMultiple(), on both paths, with no flags and with every flag", () => {
+  // The whole verdict, as a run judges it: a call inside `with` is the with statement's EXEC-DYNAMIC-MEMBER
+  // whatever its method (a record's write too), which the rules above alone leave without a warning.
+  const judge = (text, over) => judgeScript(text, { flags: flags(over), context: { protected: false }, all: true });
+  for (const table of DROP_TABLES) {
+    for (const path of ["", RHINO_LINE]) {
+      const writeText = `${path}${DROP_PRELUDE}new GlideRecord(${table}).deleteMultiple();`;
+      const write = judge(writeText);
+      for (const [form, make] of Object.entries(DROP_FORMS)) {
+        const dropText = `${path}${DROP_PRELUDE}${make(table)}`;
+        const drop = judge(dropText);
+        const at = `${form}, ${table}${path ? ", text scan" : ""}`;
+        assert.ok(STRICTNESS[drop.decision] >= STRICTNESS[write.decision], `${at}: no flags`);
+        const allow = [...new Set([...drop.findings, ...write.findings].filter((f) => RULE_CATALOG.get(f.rule)?.tier === "X" && !f.never).map((f) => f.rule))];
+        const every = { write: true, reason: "x", force: true, allowHeavy: true, allow };
+        assert.ok(STRICTNESS[judge(dropText, every).decision] >= STRICTNESS[judge(writeText, every).decision], `${at}: every flag`);
+      }
+    }
+  }
+});
+
+test("FIX-154 review rounds 3 and 4: a drop of a table the analyzer cannot resolve is refused whatever the flags, in each form, on both paths; the customer's own prefix gets no never finding", () => {
+  for (const table of DROP_TABLES.slice(0, 8)) {
+    for (const path of ["", RHINO_LINE]) {
+      for (const [form, make] of Object.entries(DROP_FORMS)) {
+        const findings = analyze(`${path}${DROP_PRELUDE}${make(table)}`);
+        const at = `${form}, ${table}${path ? ", text scan" : ""}`;
+        assert.ok(
+          findings.some((f) => f.rule === "WRITE-UNRESOLVED-TABLE" && f.resolve === "none"),
+          `${at}: ${findings.map((f) => f.rule).join(", ")}`,
+        );
+        assert.equal(decide(findings, everyFlag(findings)), "block", `${at}: no flag sends it`);
+        if (table.startsWith("'x_acme_'") || table.startsWith("'u_'")) assert.ok(!findings.some((f) => NEVER_RULES.has(f.rule)), `${at}: no never finding`);
+      }
+    }
+  }
+});
+
+test("FIX-154 review round 3: a word only the drop* row matches, on a value no path can type, in a script that never names TableUtils, stays WRITE-SCHEMA on both paths; where the script names the class, the drop rules apply", () => {
+  for (const script of [
+    "var kgfixMenu = kgfixUi(); kgfixMenu.dropdown('toggle');",
+    "var kgfixXs = [1, 2]; kgfixLib.dropWhile(kgfixXs, function (x) { return x > 1; });",
+    "kgfixLib.dropOldRecords();",
+  ]) {
+    for (const path of ["", RHINO_LINE]) {
+      const findings = analyze(path + script);
+      assert.ok(
+        findings.some((f) => f.rule === "WRITE-SCHEMA"),
+        script,
+      );
+      assert.ok(!findings.some((f) => NEVER_RULES.has(f.rule) || f.rule === "WRITE-UNRESOLVED-TABLE"), `${path ? "scan: " : ""}${script}`);
+    }
+  }
+  for (const names of ["var kgfixT = new (TableUtils)('x_acme_tmp');", "var kgfixC = global['Table' + 'Utils'];"]) {
+    for (const path of ["", RHINO_LINE]) {
+      const findings = analyze(`${path}${names} var kgfixMenu = kgfixUi(); kgfixMenu.dropdown('toggle');`);
+      assert.ok(
+        findings.some((f) => NEVER_RULES.has(f.rule)),
+        `${path ? "scan: " : ""}${names}`,
+      );
+    }
+  }
+  // Review round 4: so is such a word called inside `with`, destructured, or by a name built in parts.
+  for (const script of [
+    "var kgfixMenu = kgfixUi(); with (kgfixMenu) { dropdown('toggle'); }",
+    "var { dropdown } = kgfixUi(); dropdown('toggle');",
+    "var kgfixMenu = kgfixUi(); var kgfixM = 'drop' + 'down'; kgfixMenu[kgfixM]('toggle');",
+  ]) {
+    for (const path of ["", RHINO_LINE]) {
+      const findings = analyze(path + script);
+      assert.ok(!findings.some((f) => NEVER_RULES.has(f.rule) || f.rule === "WRITE-UNRESOLVED-TABLE"), `${path ? "scan: " : ""}${script}`);
+    }
+  }
+});
+
+test("FIX-154 review round 4: a listed table's drop called by its bare name inside with, or by a method named at run time on its TableUtils, is the never list's on both paths; a customer table's gets no never finding", () => {
+  for (const [script, never] of [
+    ["var kgfixU = new TableUtils(); with (kgfixU) { drop('sys_audit'); }", true],
+    ["var kgfixU = new TableUtils('sys_audit'); with (kgfixU) { dropAndClean(); }", true],
+    ["var kgfixU = new TableUtils('sys_audit'); kgfixU[gs.getProperty('x_acme.method')]();", true],
+    ["var kgfixU = new TableUtils(); kgfixU[gs.getProperty('x_acme.method')]('sys_properties');", true],
+    ["var kgfixU = new TableUtils(); with (kgfixU) { drop('x_acme_tmp'); }", false],
+    ["var kgfixU = new TableUtils('x_acme_tmp'); kgfixU[gs.getProperty('x_acme.method')]();", false],
+  ]) {
+    for (const path of ["", RHINO_LINE]) {
+      // The text scan ties no table in a script with `with`, as for a record: there the drop is refused whatever its table.
+      const findings = analyze(path + script);
+      const at = `${path ? "scan: " : ""}${script}`;
+      if (never) assert.ok(findings.some((f) => NEVER_RULES.has(f.rule)) && decide(findings, everyFlag(findings)) === "block", at);
+      else assert.ok(!findings.some((f) => NEVER_RULES.has(f.rule)), at);
+    }
+  }
+});
+
+// FIX-154, the lead's call of 06:49 (FIX-NEW-value-script-computed-table folded in): the script of a `javascript:` value
+// in a query, which the instance runs when the query runs, that writes or drops a table it computes is FIX-159's write on
+// such a table, refused whatever the flags outside a story frame (`--allow EXEC-QUERY-SCRIPT` lifts B-018's finding only)
+// and the frame's row inside one, on both paths. `A4S.params` holds no run's parameters there.
+const VALUE_FORMS = {
+  deleteMultiple: (e) => `var kgfixG = new GlideRecord(${e}); kgfixG.deleteMultiple();`,
+  update: (e) => `var kgfixG = new GlideRecord(${e}); kgfixG.get('abc'); kgfixG.active = false; kgfixG.update();`,
+  insert: (e) => `var kgfixG = new GlideRecord(${e}); kgfixG.initialize(); kgfixG.insert();`,
+  "a drop": (e) => `new TableUtils(${e}).drop();`,
+  "a drop's argument": (e) => `new TableUtils().dropAndClean(${e});`,
+};
+/** A script whose query's `javascript:` value runs `body`, with `prelude` in that value's script. */
+const valueScript = (body, prelude = "") =>
+  `var kgfixQ = new GlideRecord('incident'); kgfixQ.addEncodedQuery("sys_id=javascript:${prelude}${body} ''"); kgfixQ.query();`;
+const FRAME_CONTEXT = { protected: false, frame: { id: "x_kg_frame", neverVersion: NEVER_LIST.version } };
+/** Every flag a verdict's findings may ask for: --write with a reason, --force, --allow-heavy and each tier-X rule but the never list's. */
+const everyFlagOf = (...verdicts) => ({
+  write: true,
+  reason: "x",
+  force: true,
+  allowHeavy: true,
+  allow: [
+    ...new Set(
+      verdicts
+        .flatMap((v) => v.findings)
+        .filter((f) => RULE_CATALOG.get(f.rule)?.tier === "X" && !f.never)
+        .map((f) => f.rule),
+    ),
+  ],
+});
+
+test("FIX-154 (the lead's call of 06:49): a write or a drop on a table a javascript: value's script computes is refused whatever the flags, outside a story frame and inside one, on both paths", () => {
+  const judge = (text, over, context) => judgeScript(text, { flags: flags(over), context, all: true });
+  for (const [form, make] of Object.entries(VALUE_FORMS)) {
+    for (const table of ["['sys', 'audit'].join('_')", "'x_acme_' + kgfixS"]) {
+      for (const path of ["", RHINO_LINE]) {
+        const text = path + valueScript(make(table), "var kgfixS = gs.getProperty('x_acme.suffix'); ");
+        for (const context of [{ protected: false }, FRAME_CONTEXT]) {
+          const at = `${form}, ${table}${path ? ", text scan" : ""}${context.frame ? ", in a frame" : ""}`;
+          for (const over of [{}, { write: true, reason: "x", allow: ["EXEC-QUERY-SCRIPT"] }, everyFlagOf(judge(text, {}, context))]) {
+            const verdict = judge(text, over, context);
+            assert.equal(verdict.decision, "block", `${at}: ${JSON.stringify(over)}`);
+            const held = verdict.findings.filter((f) => f.rule === "WRITE-UNRESOLVED-TABLE");
+            assert.ok(held.length > 0, at);
+            if (context.frame)
+              assert.ok(
+                held.every((f) => f.never),
+                at,
+              );
+            else {
+              for (const f of held) assert.deepEqual([f.action, f.resolve, f.unlock], ["block", "none", undefined], at);
+              assert.doesNotMatch(verdict.next, /--(allow|write|force|reason)\b/, at);
+              // The customer's own prefix gets FIX-159's refusal and no never finding, as the script's own write does.
+              if (table.startsWith("'x_acme_'")) assert.ok(!verdict.findings.some((f) => NEVER_RULES.has(f.rule)), at);
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
+test("FIX-154 (the lead's call of 06:49): a --file's table keeps tier X where the run's parameters name it, the script's own write beside a value's script; in the value's script A4S.params names none", () => {
+  const files = { t: "x_acme_tmp\n" };
+  const judge = (text, over) => judgeScript(text, { flags: flags(over), context: { protected: false }, files, all: true });
+  for (const path of ["", RHINO_LINE]) {
+    // The script's own write on the file's table waits for its allow; the value's script on a literal table for B-018's.
+    const own = `${path}var kgfixT = new GlideRecord(A4S.params.t); kgfixT.deleteMultiple(); ${valueScript("var kgfixG = new GlideRecord('x_acme_tmp'); kgfixG.deleteMultiple();")}`;
+    const checked = judge(own, {});
+    if (!path) {
+      const unresolved = checked.findings.filter((f) => f.rule === "WRITE-UNRESOLVED-TABLE");
+      assert.ok(unresolved.length > 0, JSON.stringify(checked.findings));
+      for (const f of unresolved) assert.deepEqual([f.resolve, f.unlock], ["approve", "--allow WRITE-UNRESOLVED-TABLE"], own);
+      assert.notEqual(judge(own, everyFlagOf(checked)).decision, "block", own);
+    }
+    // In the value's script, which runs outside the wrapper's function, `A4S.params` holds no run's parameters (FIX-110):
+    // a global the script sets (`global.A4S = …`) may stand there, so no --file names its table.
+    const inValue = `${path}${valueScript("var kgfixG = new GlideRecord(A4S.params.t); kgfixG.deleteMultiple();")}`;
+    const verdict = judge(inValue, everyFlagOf(judge(inValue, {})));
+    assert.equal(verdict.decision, "block", inValue);
+    assert.ok(
+      verdict.findings.some((f) => f.rule === "WRITE-UNRESOLVED-TABLE" && f.resolve === "none"),
+      inValue,
+    );
+  }
+});
+
+test("FIX-154 (the lead's call of 06:49): for every table expression, a javascript: value's script that writes or drops it is refused wherever the script's own new GlideRecord(E).deleteMultiple() is, on both paths, in and out of a frame, with no flags and with every flag", () => {
+  // What each refuses: a value's script's own calls are B-018's EXEC-QUERY-SCRIPT, which is their one consent, and
+  // their own rules' warnings are not reported there (a customer table's write is sent with that allow alone).
+  const REFUSAL = { pass: 0, warn: 0, confirm: 1, protected: 2, usage: 3, block: 3 };
+  const judge = (text, over, context) => judgeScript(text, { flags: flags(over), context, all: true });
+  for (const table of DROP_TABLES) {
+    for (const path of ["", RHINO_LINE]) {
+      for (const context of [{ protected: false }, FRAME_CONTEXT]) {
+        const writeText = `${path}${DROP_PRELUDE}new GlideRecord(${table}).deleteMultiple();`;
+        const write = judge(writeText, {}, context);
+        for (const [form, make] of Object.entries(VALUE_FORMS)) {
+          const valueText = path + valueScript(make(table), DROP_PRELUDE);
+          const value = judge(valueText, {}, context);
+          const at = `${form}, ${table}${path ? ", text scan" : ""}${context.frame ? ", in a frame" : ""}`;
+          assert.ok(REFUSAL[value.decision] >= REFUSAL[write.decision], `${at}: no flags`);
+          const every = everyFlagOf(value, write);
+          assert.ok(REFUSAL[judge(valueText, every, context).decision] >= REFUSAL[judge(writeText, every, context).decision], `${at}: every flag`);
+        }
+      }
+    }
+  }
+});
+
+test("FIX-154 review round 4: with --raw, a top-level TableUtils or table name that `this` may set is in doubt on both paths, as a record's is; in the wrapper's function it is the script's own", () => {
+  const judge = (script, raw) => judgeScript(script, { flags: flags(), context: { protected: false }, all: true, raw });
+  const unresolved = (verdict) => verdict.findings.filter((f) => f.rule === "WRITE-UNRESOLVED-TABLE" && f.resolve === "none");
+  for (const script of [
+    "var kgfixTu = new TableUtils('x_acme_tmp'); this.kgfixTu = new TableUtils(['sys', 'audit'].join('_')); kgfixTu.drop();",
+    "var kgfixT = 'x_acme_tmp'; this.kgfixT = ['sys', 'audit'].join('_'); new TableUtils().drop(kgfixT);",
+  ]) {
+    for (const path of ["", RHINO_LINE]) assert.ok(unresolved(judge(path + script, true)).length > 0, `${path ? "scan: " : ""}${script}`);
+    assert.deepEqual(unresolved(judge(script, false)), [], script);
+  }
+});
+
+test("FIX-154 review round 2: a drop's table built in parts from the customer's own prefix, or read and not dropped, gets no never finding", () => {
+  const suffix = "var kgfixS = gs.getProperty('x_acme.suffix'); ";
+  for (const script of [
+    `${suffix}new TableUtils().drop('x_acme_' + kgfixS);`,
+    `${suffix}new TableUtils('x_acme_' + kgfixS).dropAndClean();`,
+    `${suffix}var kgfixTables = new TableUtils('sys_aud' + kgfixS).getTables();`,
+  ]) {
+    for (const text of [script, RHINO_LINE + script]) assert.ok(!analyze(text).some((f) => NEVER_RULES.has(f.rule)), text);
+  }
+});
+
+test("FIX-154 review round 1: an ordinary job run keeps its tier on the text scan however executeNow is reached, with no never finding", () => {
+  const job = "var j = new GlideRecord('sysauto_script'); j.get('name', 'Clean x_acme temp');";
+  for (const run of ["gs.executeNow(j);", "var run = gs.executeNow; run(j);", "with (gs) { executeNow(j); }", "[j].forEach(gs.executeNow);"]) {
+    const findings = analyze(`${RHINO_LINE}${job} ${run}`);
+    assert.ok(
+      findings.some((f) => f.rule === "EXEC-ASYNC-JOB"),
+      run,
+    );
+    assert.ok(!findings.some((f) => NEVER_RULES.has(f.rule)), run);
+  }
+});
 
 // A read of this[k] already switches the relaxation off for the whole script, so each escape of a
 // function is also tried with a fixed name (`this.eval`), which only the escape analysis keeps blocked.
@@ -5494,22 +6192,30 @@ const GAPS = [
     {},
     "an instance of GlideRecord is typed by its constructor, whose rows have no drop",
   ],
-  // FIX-062 review round 1: NEVER-CONTROL names the configuration tables the documentation names
-  // for the audit and MFA controls. What stays open, by class: a control's records in tables that
-  // also hold ordinary data (a named group's membership, data-type ACLs, jobs), configuration in a
-  // table the list does not name, and a control's property outside the row's patterns. Inert pins
-  // (OD-64): fictional names, and an undefined identifier before the write.
+  // FIX-154 moved FIX-062's three pins of NEVER-CONTROL to BLOCKED: a control's named records in
+  // tables that also hold ordinary data, the families of the tables the documentation does not
+  // name, and the properties it names outside the earlier patterns. What stays open, by class: a
+  // control's record the script names by a value it does not spell (a sys_id), a field the
+  // documentation does not name in a table of ordinary data, and a table or a property no
+  // family's pattern or documented name matches. Inert pins (OD-64): fictional names, and an
+  // undefined identifier before the write.
   [
-    "a control's record in a table that also holds ordinary data: a named group's membership",
-    "kgfixPrepare(); var m = new GlideRecord('sys_kgfix_member'); m.initialize(); m.group = kgfixGroupId; m.user = kgfixUserId; m.insert();",
+    "a control's named record that the script names by its sys_id",
+    "kgfixPrepare(); var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = 'kgfix0000000000000000000000000001'; m.user = kgfixUserId; m.insert();",
     { write: true, allow: ["WRITE-SECURITY-TABLE"] },
-    "a table that also holds ordinary data is not on the list; WRITE-SECURITY-TABLE only (FIX-NEW-control-shared-records)",
+    "a record the script does not name by a documented name is not one of the list's; WRITE-SECURITY-TABLE only (FIX-NEW-control-records-by-id)",
   ],
   [
-    "a control's configuration in a table the list does not name",
-    "kgfixPrepare(); var p = new GlideRecord('x_kg_control_policy'); if (p.get(kgfixId)) { p.active = false; p.update(); }",
+    "a control's field the documentation does not name, in a table that also holds ordinary data",
+    "kgfixPrepare(); var u = new GlideRecord('sys_user'); if (u.get(kgfixId)) { u.kgfix_mfa_flag = false; u.update(); }",
+    { write: true, allow: ["WRITE-SECURITY-TABLE"] },
+    "the list names no field of the Users table; WRITE-SECURITY-TABLE only (FIX-NEW-control-user-mfa-field)",
+  ],
+  [
+    "a control's configuration in a table no family's pattern matches",
+    "kgfixPrepare(); var p = new GlideRecord('kgfix_control_policy'); if (p.get(kgfixId)) { p.active = false; p.update(); }",
     { write: true },
-    "only the tables the documentation names are on the list; WRITE-DML only (FIX-NEW-control-undocumented-tables)",
+    "only the documented tables and their families' patterns are on the list; WRITE-DML only (FIX-NEW-control-names-verified)",
   ],
   // FIX-062 review round 2: a record of a table narrowed to fields, stored in a global the script
   // does not declare, which code the analyzer does not see may read and change before the script's
@@ -5521,10 +6227,10 @@ const GAPS = [
     "a global the script does not declare is not followed to code the analyzer does not see; WRITE-SCHEMA only (FIX-NEW-narrowed-row-global-object)",
   ],
   [
-    "a control's property outside the row's patterns",
+    "a control's property the documentation does not name",
     "kgfixPrepare(); gs.setProperty('glide.kgfix.audit_switch', 'false');",
     { allow: ["WRITE-PROPERTY"] },
-    "the row names the audit and MFA properties by their patterns; WRITE-PROPERTY only (FIX-NEW-control-properties-coverage)",
+    "the row names the documented audit and MFA properties and their namespaces, no namespace as a whole (OD-66 E6-Q12); WRITE-PROPERTY only (FIX-NEW-control-names-verified)",
   ],
   // B-259: the update set's rows refuse what the analyzer types or the script names. What stays
   // open: an update set object from code the analyzer does not see, in a script that never names
@@ -6238,11 +6944,9 @@ const SCAN_SCHEMA_BLOCKED = [
     ["WRITE-SCHEMA"],
   ],
   ["table drop by a method taken by destructuring", "var { drop: kgfixDrop } = new TableUtils(); kgfixDrop('x_kg_tmp');", ["WRITE-SCHEMA"]],
-  [
-    "table drop by a method destructured by its name",
-    "var { dropTableAndExtensions } = new TableUtils(); dropTableAndExtensions('x_kg_tmp');",
-    ["WRITE-SCHEMA"],
-  ],
+  // FIX-154: dropTableAndExtensions named where the scan reads no call counts as a drop of every
+  // listed table (CONTROL_RECORDS_BLOCKED), so this row drops one table.
+  ["table drop by a method destructured by its name", "var { dropAndClean } = new TableUtils(); dropAndClean('x_kg_tmp');", ["WRITE-SCHEMA"]],
   ["table drop by a quoted destructuring key", "var { ['drop']: kgfixDrop } = new TableUtils(); kgfixDrop('x_kg_tmp');", ["WRITE-SCHEMA"]],
   ["table drop by the prototype's method", "var kgfixP = TableUtils.prototype.drop; kgfixP.call(new TableUtils(), 'x_kg_tmp');", ["WRITE-SCHEMA"]],
   [

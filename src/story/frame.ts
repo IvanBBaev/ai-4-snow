@@ -22,7 +22,7 @@
 
 import { createPublicKey, verify as verifySignature, type KeyObject } from "node:crypto";
 import { H, signedText } from "../canon.js";
-import { neverRows, isTableMatcher, matchesNeverPattern } from "../never/index.js";
+import { neverRows, isTableMatcher, neverTableTakes } from "../never/index.js";
 import { frameCell, isPdiHost, type DataPolicy } from "../policy.js";
 import { BUDGET_V1, CADENCE, CHANNEL, FRAME_LIFE_MS, KIND_NAMES, SIGNING_MODES, STORY_LIFE_MS, ENV_ROLES } from "./types.js";
 import type {
@@ -373,10 +373,14 @@ function field(out: FrameProblem[], record: Record<string, unknown>, key: string
   else if (!ok(record[key])) problem(out, "invalid", `${where}${key} is not valid`);
 }
 
-/** The never list's table patterns that apply in a frame (B-019 v1; every op, with or without fields: fail closed). */
+/**
+ * The never list's table patterns that apply in a frame (B-019 v1; every op, with or without fields: fail closed), but a
+ * family's documented tables of other data (`except`, FIX-154). A frame names tables, not records: a record matcher's
+ * named records are judged where a frame's script is, by the analyzer.
+ */
 function neverTable(table: string): string | undefined {
   for (const row of neverRows({ frame: true }))
-    for (const matcher of row.match) if (isTableMatcher(matcher) && matcher.tables.some((pattern) => matchesNeverPattern(pattern, table))) return row.id;
+    for (const matcher of row.match) if (isTableMatcher(matcher) && neverTableTakes(matcher, table) !== undefined) return row.id;
   return undefined;
 }
 

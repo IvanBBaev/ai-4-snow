@@ -82,7 +82,7 @@ function assertRefused({ exit, json, instance }, at) {
   assert.deepEqual([finding?.action, finding?.resolve, finding?.unlock, finding?.never], ["block", "none", undefined, true], at);
   assert.match(json.next, /NEVER-CONTROL.*No flag unlocks this\./, at);
   assert.ok(!json.next.includes("--"), `${at}: ${json.next}`);
-  assert.equal(json.analysis.neverList.version, 6, at);
+  assert.equal(json.analysis.neverList.version, 7, at);
 }
 
 test("FIX-062: a write of each control table is refused on every profile with every consent flag and a comment, also with --approve and its own hash, nothing sent; a read of it is sent", async () => {

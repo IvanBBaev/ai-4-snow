@@ -8,7 +8,7 @@
       "decision": "pass",
       "engine": "0.1.0",
       "neverList": {
-        "version": 6
+        "version": 7
       },
       "target": {
         "scope": "global",

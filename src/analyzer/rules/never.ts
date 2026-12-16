@@ -66,10 +66,12 @@ import type {
 } from "../../../vendor/acorn/acorn.mjs";
 import {
   CATALOGUE,
+  dropWord,
   effectsAt,
   globalsNamed,
   hasMethods,
   knownClass,
+  lookupBareMethod,
   lookupGlobal,
   lookupMethod,
   memberEffects,
@@ -79,6 +81,7 @@ import {
   serverGlobal,
   stripGlobal,
   untypedEffects,
+  type ApiEntry,
   type EffectMatch,
 } from "../api.js";
 import { calledMember, childrenOf, isAssignTarget, isFunction, isVariableName, staticPropertyName, type CallNode } from "../ast.js";
@@ -99,18 +102,25 @@ import {
   NEVER_OPS,
   NEVER_PREFERENCE_TABLE,
   NEVER_RULES,
+  isCustomerTable,
   isNeverFieldTable,
   neverCallClasses,
   neverCallHit,
   neverClassCallHits,
   neverClassWordHit,
+  neverDropHits,
   neverEveryReceiverCallHits,
+  neverEveryTableHits,
   neverNamesIn,
   neverPreferenceHit,
   neverPreferenceRunTimeHits,
   neverPropertyHit,
   neverPropertyMayHit,
   neverPropertyMentions,
+  neverRecordMentions,
+  neverRecordTablesNamedIn,
+  neverRecordTableHits,
+  neverSpelledRecordTableHits,
   neverSpelledTableHits,
   neverTableHits,
   normalizeNeverClass,
@@ -121,9 +131,11 @@ import {
   type NeverOp,
   type NeverPreferenceMatcher,
   type NeverPropertyMatcher,
+  type NeverRecordMatcher,
   type NeverTableMatcher,
+  type SpelledSplit,
 } from "../../never/index.js";
-import { UNKNOWN_NAME, propertyNameTest, spelledNameTest, textName, type SpelledName } from "../spelled.js";
+import { UNKNOWN_NAME, propertyNameTest, spelledNameTest, spellsCustomerOnly, textName, type SpelledName } from "../spelled.js";
 import { PASSES_VALUE, valueParts } from "./global-names.js";
 import { handedValues } from "./handed-values.js";
 import { ELEMENT_CALLBACKS } from "./points-to.js";
@@ -275,9 +287,121 @@ export function neverMentionMessage(what: string, hit: NeverHit<NeverPropertyMat
   return `${what} writes a sys_properties record in a script ${namedBy(hit, from)}, ${why}`;
 }
 
-/** A write to a table the analyzer cannot resolve, in a script that comes to a listed table's name. */
-export function neverUnresolvedMessage(what: string, ops: readonly NeverOp[], hit: NeverHit<NeverTableMatcher>, from: NameSource = "script"): string {
-  return `${what} ${verbOf(ops)} a table the analyzer cannot determine, in a script ${namedBy(hit, from)}, ${rowWhat(hit.row.rule)}: ${LISTED}.`;
+/** A write to a table the analyzer cannot resolve, in a script that comes to a listed table's name; `dropped`: a TableUtils drop of it (FIX-154). */
+export function neverUnresolvedMessage(
+  what: string,
+  ops: readonly NeverOp[],
+  hit: NeverHit<NeverTableMatcher>,
+  from: NameSource = "script",
+  dropped = false,
+): string {
+  return `${what} ${dropped ? "drops" : verbOf(ops)} a table the analyzer cannot determine, in a script ${namedBy(hit, from)}, ${rowWhat(hit.row.rule)}: ${LISTED}.`;
+}
+
+// Named control records and drops (FIX-154).
+
+/** `that names the record "conditional script writer"`: how a script comes to a control's record. */
+const recordNamedBy = (hit: NeverHit<NeverRecordMatcher>, from: NameSource): string =>
+  `${from === "file" ? "given a --file that names" : "that names"} the record "${hit.pattern}"`;
+
+/**
+ * A write of a record of a table that also holds ordinary data, in a script that names a control's
+ * record: `m.insert() inserts a record into sys_user_grmember, in a script that names the record
+ * "conditional script writer", a record of one of the instance's own controls: …`. `table` null:
+ * a table the analyzer cannot resolve; `run`: a run of a scheduled job.
+ */
+export function neverRecordMessage(
+  what: string,
+  ops: readonly NeverOp[],
+  table: string | null,
+  hit: NeverHit<NeverRecordMatcher>,
+  from: NameSource = "script",
+  run = false,
+): string {
+  const where = table ?? "a table the analyzer cannot determine";
+  const does = run ? `runs a scheduled job of ${where}` : `${verbOf(ops)} ${where}`;
+  return `${what} ${does}, in a script ${recordNamedBy(hit, from)}, a record of ${rowWhat(hit.row.rule)}: ${LISTED}.`;
+}
+
+/** The text scan's effect phrase for a write in a script whose text names a control's record. */
+export function neverRecordEffect(hit: NeverHit<NeverRecordMatcher>, from: NameSource = "script"): string {
+  return `writes or runs a record in a script ${from === "file" ? "given a --file that names" : "whose text names"} the record "${hit.pattern}", a record of ${rowWhat(hit.row.rule)}, and the scan cannot tell which record it writes; ${LISTED}`;
+}
+
+/** What a drop of a table deletes that a row lists, by the kind of the matcher that names it. */
+function dropHolds(hit: NeverHit): string {
+  const rule = hit.row.rule;
+  if ("records" in hit.matcher) return `with the records of ${rowWhat(rule)}`;
+  if ("preferences" in hit.matcher) return `with the user preferences of ${rowWhat(rule)}`;
+  if ("properties" in hit.matcher)
+    return rule === POLICY_PROPERTY_RULE
+      ? "with the property ai4snow.policy, which is reserved for the instance owner"
+      : `with the properties of ${rowWhat(rule)}`;
+  return rowWhat(rule);
+}
+
+/**
+ * A TableUtils drop of a listed table (FIX-154): `drop() drops sys_audit with every record and
+ * field, the instance's evidence …`; `root`: the table the drop names, when the listed one extends it.
+ */
+export function neverDropMessage(what: string, table: string, hit: NeverHit, root?: string): string {
+  const through = root !== undefined && root !== table ? `, which extends ${root},` : "";
+  return `${what} drops ${table}${through} with every record and field, ${dropHolds(hit)}: ${LISTED}.`;
+}
+
+/** A drop of a table and its extensions, which nothing shows to be none of the listed tables (FIX-154). */
+export function neverDropUnknownMessage(what: string, root: string | null, hit: NeverHit): string {
+  const where = root === null ? "a table the analyzer cannot determine" : root;
+  return `${what} drops ${where} and every table that extends it, which the knowledge does not list, so it may drop ${rowWhat(hit.row.rule)}: ${LISTED}.`;
+}
+
+/** The text scan's effect phrases for drops. */
+export function neverDropEffect(table: string, hit: NeverHit): string {
+  return `drops ${table} with every record and field, ${dropHolds(hit)}; ${LISTED}`;
+}
+
+/**
+ * A drop of a table the analyzer cannot resolve, in a script that names a table of a control's named
+ * records: it may delete them all (FIX-154 review round 1).
+ */
+export function neverDropRecordsMessage(what: string, hit: NeverHit<NeverRecordMatcher>, from: NameSource = "script"): string {
+  const named = from === "argument" ? "whose table argument may spell" : from === "file" ? "given a --file that names" : "that names";
+  const table = hit.pattern.endsWith("*") ? `a table matching ${hit.pattern}` : `the table ${hit.pattern}`;
+  return `${what} drops a table the analyzer cannot determine, in a script ${named} ${table}, which holds the records of ${rowWhat(hit.row.rule)}: ${LISTED}.`;
+}
+
+export function neverDropRecordsEffect(hit: NeverHit<NeverRecordMatcher>, from: NameSource = "script"): string {
+  const named = from === "argument" ? "whose table argument may spell" : from === "file" ? "given a --file that names" : "whose text names";
+  const table = hit.pattern.endsWith("*") ? `a table matching ${hit.pattern}` : `the table ${hit.pattern}`;
+  return `drops a table the scan cannot tell, in a script ${named} ${table}, which holds the records of ${rowWhat(hit.row.rule)}; ${LISTED}`;
+}
+
+export function neverDropUnknownEffect(hit: NeverHit): string {
+  return `drops a table and every table that extends it, which the scan cannot tell are none of the listed ones, so it may drop ${rowWhat(hit.row.rule)}; ${LISTED}`;
+}
+
+/** True for a catalogue row of a TableUtils drop (B-035's `WRITE-SCHEMA`): it deletes its table, every record and field (FIX-154). */
+export const isTableDrop = (entry: ApiEntry): boolean => entry.kind === "method" && entry.class === "TableUtils" && entry.rule === "WRITE-SCHEMA";
+
+/** True for a drop that also drops the tables that extend its own: `dropTableAndExtensions()`, and a drop the API page does not list (fail closed). */
+export const dropsExtensions = (entry: ApiEntry): boolean => entry.kind === "method" && entry.method !== "drop" && entry.method !== "dropAndClean";
+
+/**
+ * The tables a drop the API page does not list may drop (the `drop*` row, which names no table
+ * argument; FIX-154 review round 1): the table its TableUtils was made for, and each string any
+ * argument may be, as one may name a table; null for a receiver or an argument the analyzer cannot
+ * read, and for arguments it does not see (fail closed).
+ */
+export function unlistedDropTables(
+  receiver: readonly AbstractValue[] | undefined,
+  args: ReadonlyArray<readonly AbstractValue[] | undefined> | undefined,
+): Array<string | null> {
+  const tables = new Set<string | null>();
+  if (!receiver || receiver.length === 0) tables.add(null);
+  else for (const value of receiver) tables.add(value.kind === "Class" && typeof value.table === "string" ? value.table : null);
+  if (!args) tables.add(null);
+  else for (const values of args) for (const value of values ?? [UNKNOWN]) tables.add(value.kind === "Str" ? value.value : null);
+  return [...tables];
 }
 
 /** A write to a table the analyzer cannot resolve, in a script that names sys_properties and a listed property; `inFiles`: one of the two only in a `--file`. */
@@ -376,6 +500,9 @@ export function neverPreferenceRunTimeEffect(hit: NeverHit<NeverPreferenceMatche
 
 /** The write methods the catalogue knows (record, property and preference writes): the calls worth a lookup. */
 const isWriteMethodName = (name: string): boolean => methodsNamed(name).some((e) => e.dml || e.rule === "WRITE-PROPERTY" || e.rule === "WRITE-PREFERENCE");
+/** The calls the never rule judges: the write methods, a TableUtils drop and a run of a scheduled job (FIX-154). */
+const isNeverCallName = (name: string): boolean =>
+  isWriteMethodName(name) || methodsNamed(name).some((e) => isTableDrop(e) || (e.rule === "EXEC-ASYNC-JOB" && e.method === "executeNow"));
 
 /** Calls that set fields of the record (or element) they are called on. */
 const FIELD_SETTERS: ReadonlySet<string> = new Set(["setValue", "setDisplayValue"]);
@@ -1153,6 +1280,19 @@ interface WriteSite extends Site {
   reaching?: Reaching;
   /** The receiver variable may be a `with` object's member at run time (review round 3): its record names nothing. */
   shadowed?: boolean;
+  /** A TableUtils drop of the table, which deletes every record and field (FIX-154). */
+  dropped?: boolean;
+}
+
+/** A write of a record of a table that also holds a control's named records (FIX-154), judged once the script's strings are known. */
+interface RecordSite extends WriteSite {
+  table: string;
+  hit: NeverHit<NeverRecordMatcher>;
+}
+
+/** A run of a scheduled job (`gs.executeNow(job)`, FIX-154): the tables its record may be, null for one the analyzer cannot resolve. */
+interface JobRunSite extends Site {
+  tables: ReadonlyArray<string | null>;
 }
 
 interface FieldSite extends WriteSite {
@@ -1269,10 +1409,11 @@ export interface NeverFieldsSink {
  * `javascript:` value of the script (FIX-113), which runs with no wrapper around it either.
  * `trust`: for such code, what the script around it lets the analyzer trust, as the value's script
  * runs after what that script may have replaced: the code's own trust holds only where that one
- * does, and `A4S` there is no wrapper's, so no run's parameters (FIX-110).
+ * does, and `A4S` there is no wrapper's, so no run's parameters (FIX-110). `knowledge`: the tables
+ * that extend a table `dropTableAndExtensions()` drops (FIX-154).
  */
 export function neverRule(
-  options: Pick<AnalyzeOptions, "files" | "raw"> & { around?: string; trust?: () => DataTrust } = {},
+  options: Pick<AnalyzeOptions, "files" | "raw" | "knowledge"> & { around?: string; trust?: () => DataTrust } = {},
   sink: NeverFieldsSink = {},
 ): WalkRule {
   /** The `--file` texts, read as strings of the script for a write it cannot tie to a name (FIX-064). */
@@ -1295,6 +1436,11 @@ export function neverRule(
   const fieldSites: FieldSite[] = [];
   /** Writes of a record whose table the analyzer cannot resolve. */
   const unresolvedSites: WriteSite[] = [];
+  /** Drops of a table built in parts and its extensions, and the expressions the table is spelled by (review round 3). */
+  const extensionDropsOpen: Array<{ site: Site; nodes: readonly AnyNode[] }> = [];
+  /** Writes of a table that also holds a control's named records, and runs of scheduled jobs (FIX-154). */
+  const recordSites: RecordSite[] = [];
+  const jobRuns: JobRunSite[] = [];
   /**
    * Values that go where the analyzer cannot follow them: array elements, object values, values
    * stored in a member, returned values, thrown values (FIX-062 review round 2).
@@ -1439,6 +1585,15 @@ export function neverRule(
           else report(ctx, hit.row.rule, neverTableMessage(site.what, ops, table, hit.row.rule), site.position, undefined, table);
         }
       }
+      // A table that also holds a control's named records: the script's names decide (FIX-154).
+      const seen = new Set<NeverRecordMatcher>();
+      for (const op of ops) {
+        for (const hit of neverRecordTableHits(table, op)) {
+          if (seen.has(hit.matcher)) continue;
+          seen.add(hit.matcher);
+          recordSites.push({ ...site, ops, table, hit });
+        }
+      }
       if (normalizeNeverName(table) === "sys_properties") propertySites.push(call ? { ...site, call } : site);
       if (normalizeNeverName(table) === NEVER_PREFERENCE_TABLE) {
         const reaching = reachingDefinitions(site.receiver, ctx);
@@ -1454,6 +1609,76 @@ export function neverRule(
     while (root.type === "MemberExpression") root = unwrap(root.object);
     if (root.type !== "Identifier" || !ctx.scopes.resolve(root)) return false;
     return withObjects.some((object) => ctx.values.valueOf(object).some((v) => isUntyped(v) || v.kind === "Plain"));
+  };
+
+  /**
+   * A TableUtils drop (FIX-154): each table it drops loses every record and field, so every row
+   * that names the table counts, whatever its ops and fields. `dropTableAndExtensions()` drops the
+   * tables that extend its own too: the knowledge's, or every listed table where neither the
+   * knowledge nor the customer's namespace (`x_`, `u_`) shows that none extends it. A table the
+   * analyzer cannot resolve is a write of every op of one, judged as such at the end of the walk.
+   */
+  const tableDrop = (
+    ctx: WalkContext,
+    site: Site,
+    tables: readonly (string | null)[],
+    extensions: boolean,
+    taken?: "seen" | "unseen",
+    tableNodes?: readonly AnyNode[],
+  ): void => {
+    const schema = options.knowledge?.schema;
+    for (const table of new Set(tables)) {
+      // A drop taken without a call, whose receiver names no table, drops the table its runs give it:
+      // `detachedRuns` judges each run the analyzer reads (`seen`); one it may not see is a drop of a
+      // table it cannot resolve (`unseen`), as a write method handed on writes its receiver's table.
+      if (table === null && taken === "seen") continue;
+      if (table === null || (extensions && !isCustomerTable(table) && !schema?.hasTable(table))) {
+        // A table built in parts whose every name starts with the customer's prefix (`'x_acme_' + s`)
+        // is the customer's own, which no listed table is or extends: judged after the walk (review round 3).
+        if (extensions && table === null && tableNodes) extensionDropsOpen.push({ site, nodes: tableNodes });
+        else if (extensions) {
+          for (const hit of neverEveryTableHits()) report(ctx, hit.row.rule, neverDropUnknownMessage(site.what, table, hit), site.position, "medium");
+        } else {
+          unresolvedSites.push({ ...site, ops: NEVER_OPS, dropped: true });
+        }
+        continue;
+      }
+      const dropped = [table, ...(extensions && schema?.hasTable(table) ? schema.descendants(table) : [])];
+      for (const name of dropped) {
+        for (const hit of neverDropHits(name)) report(ctx, hit.row.rule, neverDropMessage(site.what, name, hit, table), site.position, undefined, name);
+      }
+    }
+  };
+
+  /**
+   * The expressions a TableUtils's table is given by (`new TableUtils(t)`, through variables whose
+   * every write is one, at most MAX_LINKS): undefined where the analyzer reads none (review round 3).
+   */
+  const constructorTables = (node: AnyNode | undefined, ctx: WalkContext, steps = 0): AnyNode[] | undefined => {
+    if (!node || steps > 16) return undefined;
+    const at = unwrap(node);
+    if (at.type === "NewExpression") {
+      const arg = at.arguments[0];
+      // `new TableUtils()` is made with no table.
+      return arg === undefined ? [] : arg.type !== "SpreadElement" ? [arg] : undefined;
+    }
+    if (at.type !== "Identifier") return undefined;
+    const binding = ctx.scopes.resolve(at);
+    if (!binding || binding.definitions.length === 0) return undefined;
+    const out: AnyNode[] = [];
+    for (const definition of binding.definitions) {
+      if (definition.value === undefined) return undefined;
+      const found = constructorTables(definition.value, ctx, steps + 1);
+      if (!found) return undefined;
+      out.push(...found);
+    }
+    return out;
+  };
+
+  /** A run of a scheduled job (`gs.executeNow(job)`): its record, for the named control records (FIX-154). */
+  const jobRun = (ctx: WalkContext, site: Site, first: FirstName): void => {
+    const tables = "node" in first ? argumentTables(first.node, ctx.values) : [];
+    jobRuns.push({ ...site, tables: tables.length > 0 ? tables : [null] });
   };
 
   /**
@@ -2319,6 +2544,8 @@ export function neverRule(
     /** The call of the method by its name, on the record it names. */
     call?: { readonly record: AnyNode | undefined; readonly args: readonly AnyNode[] },
     judged = true,
+    /** A method taken without a call: whether the analyzer reads its every run (FIX-154: a drop's table is the run's). */
+    taken?: "seen" | "unseen",
   ): void => {
     // The method of a value that may be another one is any method of its name too (FIX-108).
     const names = new Set(matches.flatMap(({ entry, via, other }) => (other && via === "class" && entry.kind === "method" ? [entry.method] : [])));
@@ -2332,6 +2559,32 @@ export function neverRule(
       // A call without arguments names no property.
       if (entry.rule === "WRITE-PROPERTY") propertyWrite(ctx, site, first, judged && call?.args.length !== 0 && !isMapMethod(match));
       if (entry.rule === "WRITE-PREFERENCE") preferenceWrite(ctx, site, first);
+      // A TableUtils drop deletes its table with every record and field (FIX-154); a word only the
+      // `drop*` row matches, on a value the analyzer cannot type in a script that never names
+      // TableUtils (`dropdown`), stays B-035's WRITE-SCHEMA. That row names no table argument: its
+      // drop may be of its TableUtils's table or of one its arguments name (review round 1).
+      if (isTableDrop(entry) && !dropWord([match], ctx)) {
+        const receiver = site.receiver ?? (entry.class === "A4S" ? undefined : call?.record);
+        const args = call ? call.args : "text" in first ? undefined : records;
+        // Its table argument, which a name built in parts may spell (review round 2): the first, or
+        // for a drop the API page does not list, any.
+        const named = match.tables.length > 0 ? (args ?? []).slice(0, 1) : (args ?? []);
+        for (const arg of named) if (arg) noteTableArgument(arg);
+        const tables =
+          match.tables.length > 0
+            ? match.tables
+            : unlistedDropTables(
+                receiver ? ctx.values.valueOf(receiver) : undefined,
+                args?.map((arg) => (arg && arg.type !== "SpreadElement" ? ctx.values.valueOf(arg) : undefined)),
+              );
+        // The expressions its table is spelled by: its table argument, else its TableUtils's constructor's (review round 3).
+        const own = named.length === 0 || match.tables.length === 0 ? constructorTables(receiver, ctx) : [];
+        const nodes =
+          args === undefined || own === undefined || named.some((arg) => !arg || arg.type === "SpreadElement") ? undefined : [...(named as AnyNode[]), ...own];
+        tableDrop(ctx, site, tables, dropsExtensions(entry), taken, nodes && nodes.length > 0 ? nodes : undefined);
+      }
+      // A run of a scheduled job runs its record, which may be a control's named job (FIX-154).
+      if (entry.rule === "EXEC-ASYNC-JOB" && entry.method === "executeNow") jobRun(ctx, site, first);
       if (!entry.dml) continue;
       const tables: Array<string | null> = [...match.tables];
       // The wrapper's helpers on an untyped receiver (`api.mustInsert(gr)`): the record is an argument.
@@ -4255,11 +4508,65 @@ export function neverRule(
     });
   };
 
+  /**
+   * A drop's name called inside `with (u) { … }` where `u` may be a TableUtils (review round 4): a
+   * drop of its argument's table, else of u's own, as `u.drop(…)` is. A word only the `drop*` row
+   * matches, in a script that never names TableUtils, is no drop (B-035). Without the arguments (a
+   * tag), its table is one the analyzer cannot resolve.
+   */
+  const withDrop = (ctx: WalkContext, object: AnyNode, name: string, site: Site, args: readonly AnyNode[] | undefined): void => {
+    const values = ctx.values.valueOf(object);
+    if (!values.some((v) => (v.kind === "Class" && stripGlobal(v.name) === "TableUtils") || isUntyped(v))) return;
+    for (const entry of lookupBareMethod(name, (cls) => namesClass(ctx, cls))) {
+      if (!isTableDrop(entry) || (entry.method.endsWith("*") && !namesClass(ctx, "TableUtils"))) continue;
+      const first = args?.[0];
+      const argValues = args?.map((arg) => (arg.type !== "SpreadElement" ? ctx.values.valueOf(arg) : undefined));
+      for (const arg of entry.method.endsWith("*") ? (args ?? []) : (args?.slice(0, 1) ?? [])) noteTableArgument(arg);
+      const tables = entry.method.endsWith("*")
+        ? unlistedDropTables(values, argValues)
+        : !args
+          ? [null]
+          : first
+            ? (argValues![0] ?? [UNKNOWN]).map((v) => (v.kind === "Str" ? v.value : null))
+            : values.map((v) => (v.kind === "Class" && typeof v.table === "string" ? v.table : null));
+      const own = first ? [] : constructorTables(object, ctx);
+      const nodes = !args || own === undefined || first?.type === "SpreadElement" ? undefined : [...(first ? [first] : []), ...own];
+      tableDrop(ctx, { ...site, receiver: object }, tables, dropsExtensions(entry), undefined, nodes && nodes.length > 0 ? nodes : undefined);
+    }
+  };
+
+  /**
+   * `u[m](t)`: a method the analyzer cannot name, of a TableUtils, may be one of its drops (review
+   * round 4), as on the text scan: of its argument's table, else of the TableUtils's, and of their
+   * extensions unless every name the key may be is a drop that keeps to its table.
+   */
+  const computedDrop = (ctx: WalkContext, site: Site, object: AnyNode, property: AnyNode, args: readonly AnyNode[]): void => {
+    // A member an enumeration hands out (FIX-112's `o[…]()`, whose key the walk makes a spread) is a method taken
+    // without a call, whose arguments no call shows (FIX-NEW-detached-effect-method).
+    if (property.type === "SpreadElement") return;
+    const values = ctx.values.valueOf(object);
+    if (!values.some((v) => v.kind === "Class" && stripGlobal(v.name) === "TableUtils")) return;
+    const keys = ctx.values.valueOf(property).map((v) => (v.kind === "Str" ? v.value : null));
+    const drops = keys.includes(null) ? undefined : keys.flatMap((key) => lookupMethod("TableUtils", key!).filter(isTableDrop));
+    if (drops?.length === 0) return;
+    const first = args[0];
+    if (first) noteTableArgument(first);
+    const tables = first
+      ? first.type === "SpreadElement"
+        ? [null]
+        : ctx.values.valueOf(first).map((v) => (v.kind === "Str" ? v.value : null))
+      : values.map((v) => (v.kind === "Class" && typeof v.table === "string" ? v.table : null));
+    const own = first ? [] : constructorTables(object, ctx);
+    const nodes = own === undefined || first?.type === "SpreadElement" ? undefined : [...(first ? [first] : []), ...own];
+    tableDrop(ctx, site, tables, drops === undefined || drops.some(dropsExtensions), undefined, nodes && nodes.length > 0 ? nodes : undefined);
+  };
+
   /** A call (or tag) inside `with (record) { … }` of a name the script does not bind: a method of the record. */
   const withCall = (ctx: WalkContext, name: string, site: Site, first: FirstName, args?: readonly AnyNode[]): void => {
     for (const object of withObjects) {
       const values = ctx.values.valueOf(object);
       if (Object.hasOwn(METHOD_OPS, name)) recordWrite(ctx, { ...site, receiver: object }, METHOD_OPS[name]!, recordTables(values));
+      if (name.startsWith("drop")) withDrop(ctx, object, name, site, args);
       if (mayHoldProperties(object, name, ctx)) propertyWrite(ctx, site, first, true);
       // A bare `set(…)` inside `with` on a value the analyzer cannot type may be GlideProperties.set,
       // in any script: a listed property given to it counts (FIX-112, FIX-063's glideproperties-with).
@@ -4575,7 +4882,7 @@ export function neverRule(
     const matches = effectsAt(node, ctx).filter((match) => match.run !== undefined);
     for (const run of new Set(matches.map((match) => match.run!))) {
       const name = memberName(run.member, ctx);
-      if (name === undefined || !isWriteMethodName(name)) continue;
+      if (name === undefined || !isNeverCallName(name)) continue;
       const site = { position: positionOf(run.at), what: `${sourceName(run.member) || name} (run without calling it by its name)` };
       writeMatches(
         ctx,
@@ -4616,6 +4923,7 @@ export function neverRule(
     if (name === undefined) {
       // `gr[m]()`: a method the analyzer cannot name, of a record typed to a listed table.
       recordWrite(ctx, site, opsOfNames(ctx.values.valueOf(callee.property)), typedTables(ctx.values.valueOf(callee.object)));
+      computedDrop(ctx, site, callee.object, callee.property, node.arguments);
       if (mayPickProperty(callee.object, callee.property, ctx)) propertyWrite(ctx, site, first, node.arguments.length > 0);
       // A method the analyzer cannot name at all: a name it sees to be listed counts (`gs[level](text)` is an idiom).
       else if (ownsPropertyMethod(callee.object, ctx)) propertyWrite(ctx, site, first, false);
@@ -4653,7 +4961,7 @@ export function neverRule(
     if (name === "set" && isGlideProperties(callee.object, ctx)) propertyWrite(ctx, site, first, node.arguments.length > 0);
     if (FIELD_SETTERS.has(name) || QUERY_SETTERS.has(name)) fieldSetterCall(ctx, callee, name, first, node.arguments.length);
     preferenceCall(node, callee, name, ctx);
-    if (!isWriteMethodName(name)) return;
+    if (!isNeverCallName(name)) return;
     const matches = effectsAt(node, ctx);
     if (matches.length === 0) return;
     const owner = globalName(callee.object, ctx.scopes) ?? aliasedGlobalName(callee.object, ctx.scopes);
@@ -4698,7 +5006,7 @@ export function neverRule(
     }
     if (name === "set" && isGlideProperties(tag.object, ctx)) propertyWrite(ctx, site, first, true);
     if (FIELD_SETTERS.has(name) || QUERY_SETTERS.has(name)) fieldSetterCall(ctx, tag, name, first, 1);
-    if (!isWriteMethodName(name)) return;
+    if (!isNeverCallName(name)) return;
     writeMatches(ctx, memberEffects(tag, undefined, ctx), site, first, node.quasi.expressions);
   };
 
@@ -4725,7 +5033,7 @@ export function neverRule(
       const what = `${sourceName(node.object) || "a value"}[…] (taken without a call)`;
       nameSites.push({ position: positionOf(node.property), what, unseen: "taken", name: undefined });
     }
-    if (name !== undefined && !isWriteMethodName(name)) return;
+    if (name !== undefined && !isNeverCallName(name)) return;
     const flow = takenFlow(node, ctx);
     // A method by a name the analyzer cannot read counts where its value flows on (review round 1),
     // not where it only escapes (FIX-106 counts a known object's method there).
@@ -4747,8 +5055,18 @@ export function neverRule(
     if (name === undefined) return dynamicUserCall(ctx, node.object, node.property, site, { node: args[0] ?? undefined });
     const matches = memberEffects(node, undefined, ctx).filter((match) => flow !== "escaped" || match.via === "class");
     // A name the analyzer cannot tell is judged at each call it reads (`detachedRuns`), and here
-    // when the method goes where it reads none.
-    writeMatches(ctx, matches, site, { node: args[0] }, [args[0]], undefined, false);
+    // when the method goes where it reads none; so is a drop's table its receiver does not name (FIX-154).
+    const drops = matches.some((match) => isTableDrop(match.entry));
+    const taken = drops
+      ? takenMethod(
+          node,
+          matches.some((match) => match.via === "class"),
+          ctx,
+        )
+        ? "unseen"
+        : "seen"
+      : undefined;
+    writeMatches(ctx, matches, site, { node: args[0] }, [args[0]], undefined, false, taken);
     const property = matches.filter((match) => match.entry.rule === "WRITE-PROPERTY");
     const typed = property.some((match) => match.via === "class");
     if (property.length > 0 && takenMethod(node, typed, ctx)) nameSites.push({ ...site, unseen: "taken", name: undefined });
@@ -5130,9 +5448,20 @@ export function neverRule(
     ctx: FinishContext,
     stringNodes: readonly AnyNode[] = tableStrings,
     argumentNodes: readonly AnyNode[] = tableArgs,
-  ): { named: Array<{ hit: NeverHit<NeverTableMatcher>; from: NameSource }>; sysProperties?: NameSource; userPreferences: boolean } => {
+  ): {
+    named: Array<{ hit: NeverHit<NeverTableMatcher>; from: NameSource }>;
+    records: Array<{ hit: NeverHit<NeverRecordMatcher>; from: NameSource }>;
+    sysProperties?: NameSource;
+    userPreferences?: NameSource;
+  } => {
     const texts = [...stringNodes.flatMap((node) => runsOf(partsOf(node, ctx))), ...surrounding];
-    const maySpell = spelledNameTest(spelledArguments(argumentNodes, ctx));
+    const roots = spelledArguments(argumentNodes, ctx);
+    const maySpell = spelledNameTest(roots);
+    // A name known whole is no family's when its `except` takes it (FIX-154).
+    const split: SpelledSplit = {
+      partly: () => spelledNameTest(roots.filter((root) => root.kind !== "text")),
+      whole: roots.flatMap((root) => (root.kind === "text" ? [root.text] : [])),
+    };
     for (const root of queryRoots) {
       for (const query of runsOf(partsOf(root, ctx))) {
         for (const group of parseEncodedQuery(query).groups) for (const term of group.terms) if (term.value !== undefined) texts.push(term.value);
@@ -5143,8 +5472,16 @@ export function neverRule(
       for (const hit of hits) if (!named.some((known) => known.hit.matcher === hit.matcher)) named.push({ hit, from });
     };
     add(neverNamesIn(texts).tables, "script");
-    add(neverSpelledTableHits(maySpell), "argument");
+    add(neverSpelledTableHits(maySpell, {}, split), "argument");
     add(neverNamesIn(files).tables, "file");
+    // The tables of a control's named records, for a drop's (FIX-154 review round 1).
+    const records: Array<{ hit: NeverHit<NeverRecordMatcher>; from: NameSource }> = [];
+    const addRecords = (hits: Iterable<NeverHit<NeverRecordMatcher>>, from: NameSource): void => {
+      for (const hit of hits) if (!records.some((known) => known.hit.matcher === hit.matcher)) records.push({ hit, from });
+    };
+    addRecords(neverRecordTablesNamedIn(texts), "script");
+    addRecords(neverSpelledRecordTableHits(maySpell), "argument");
+    addRecords(neverRecordTablesNamedIn(files), "file");
     const namesTable = (text: string, table: string): boolean =>
       text
         .toLowerCase()
@@ -5152,8 +5489,16 @@ export function neverRule(
         ?.includes(table) === true;
     const namesIt = (text: string): boolean => namesTable(text, "sys_properties");
     const sysProperties = texts.some(namesIt) ? "script" : maySpell("sys_properties") ? "argument" : files.some(namesIt) ? "file" : undefined;
-    const userPreferences = texts.some((text) => namesTable(text, NEVER_PREFERENCE_TABLE)) || maySpell(NEVER_PREFERENCE_TABLE);
-    return { named, ...(sysProperties ? { sysProperties } : {}), userPreferences };
+    // A --file that names the table counts as a string of the script does (FIX-154, as FIX-064 for the listed tables).
+    const namesPreferences = (text: string): boolean => namesTable(text, NEVER_PREFERENCE_TABLE);
+    const userPreferences: NameSource | undefined = texts.some(namesPreferences)
+      ? "script"
+      : maySpell(NEVER_PREFERENCE_TABLE)
+        ? "argument"
+        : files.some(namesPreferences)
+          ? "file"
+          : undefined;
+    return { named, records, ...(sysProperties ? { sysProperties } : {}), ...(userPreferences ? { userPreferences } : {}) };
   };
 
   /** True when `node` is an operand of a `+` around it: only the outermost `+` of a tree is kept. */
@@ -5180,6 +5525,8 @@ export function neverRule(
         noteArgumentPositions(node, ctx);
         handedByName(node, ctx);
         if (mayCreateRecord(unwrap(node.callee), ctx)) noteTableArgument(node.arguments[0]);
+        // A TableUtils's table, which its drops drop, is a table argument too (FIX-154 review round 2).
+        else if (ctx.values.valueOf(node).some((v) => v.kind === "Class" && stripGlobal(v.name) === "TableUtils")) noteTableArgument(node.arguments[0]);
       },
       TaggedTemplateExpression: visitTagged,
       Identifier(node, ctx) {
@@ -5313,6 +5660,9 @@ export function neverRule(
           report(ctx, read.hit.row.rule, neverClassMessage(what, read.hit), read.position);
         }
       }
+      // The script's strings, read once, when a check needs them.
+      let strings_: string[] | undefined;
+      const scriptStrings = (): string[] => (strings_ ??= stringValues(ctx));
       // The listed properties the script's strings spell (B-287's check): read once, when needed.
       let mentioned: Array<{ hit: NeverHit<NeverPropertyMatcher>; from: NameSource }> | undefined;
       const mentions = (): Array<{ hit: NeverHit<NeverPropertyMatcher>; from: NameSource }> => {
@@ -5323,7 +5673,7 @@ export function neverRule(
             for (const hit of neverPropertyMentions(text)) if (!byMatcher.has(hit.matcher.id)) byMatcher.set(hit.matcher.id, { hit, from });
           }
         };
-        add(stringValues(ctx), "script");
+        add(scriptStrings(), "script");
         add(files, "file");
         return (mentioned = [...byMatcher.values()]);
       };
@@ -5340,13 +5690,58 @@ export function neverRule(
         for (const site of unresolvedSites) {
           for (const { hit, from } of named) {
             if (!hit.matcher.ops.some((op) => site.ops.includes(op))) continue;
-            if (hit.matcher.fields) fieldSites.push({ ...site, table: null, hit, from });
-            else report(ctx, hit.row.rule, neverUnresolvedMessage(site.what, site.ops, hit, from), site.position, "medium");
+            // A drop deletes every field (FIX-154): no field decides it.
+            if (hit.matcher.fields && site.dropped !== true) fieldSites.push({ ...site, table: null, hit, from });
+            else report(ctx, hit.row.rule, neverUnresolvedMessage(site.what, site.ops, hit, from, site.dropped === true), site.position, "medium");
           }
+          // A drop deletes every record of a table of a control's named records the script names, the
+          // named ones too (FIX-154 review round 1).
+          if (site.dropped === true)
+            for (const { hit, from } of names.records) report(ctx, hit.row.rule, neverDropRecordsMessage(site.what, hit, from), site.position, "medium");
           if (!sysProperties) continue;
           for (const { hit, from } of mentions()) {
             const inFiles = sysProperties === "file" || from === "file";
             report(ctx, hit.row.rule, neverUnresolvedPropertyMessage(site.what, hit, inFiles), site.position, "medium");
+          }
+        }
+      }
+      // A drop of a table built in parts and its extensions (review round 3): of every listed table,
+      // unless every name its parts may spell starts with the customer's prefix (`'x_acme_' + s`).
+      for (const { site, nodes } of extensionDropsOpen) {
+        if (spellsCustomerOnly(spelledArguments(nodes, ctx))) continue;
+        for (const hit of neverEveryTableHits()) report(ctx, hit.row.rule, neverDropUnknownMessage(site.what, null, hit), site.position, "medium");
+      }
+      // The named control records (FIX-154): a write of a table that also holds them, a write the
+      // analyzer cannot tie to a table and a run of a scheduled job, in a script whose strings or
+      // `--file` texts name one of a control's records. Their other records keep their own rules.
+      if (recordSites.length + unresolvedSites.length + jobRuns.length > 0) {
+        const fromScript = neverRecordMentions(scriptStrings()).map((hit) => ({ hit, from: "script" as NameSource }));
+        const fromFiles = neverRecordMentions(files)
+          .filter((hit) => !fromScript.some((known) => known.hit.matcher === hit.matcher))
+          .map((hit) => ({ hit, from: "file" as NameSource }));
+        const mentioned = [...fromScript, ...fromFiles];
+        for (const site of mentioned.length > 0 ? recordSites : []) {
+          const found = mentioned.find(({ hit }) => hit.matcher === site.hit.matcher);
+          if (found)
+            report(ctx, found.hit.row.rule, neverRecordMessage(site.what, site.ops, site.table, found.hit, found.from), site.position, undefined, site.table);
+        }
+        for (const site of mentioned.length > 0 ? unresolvedSites : []) {
+          for (const { hit, from } of mentioned) {
+            if (hit.matcher.ops.some((op) => site.ops.includes(op)))
+              report(ctx, hit.row.rule, neverRecordMessage(site.what, site.ops, null, hit, from), site.position, "medium");
+          }
+        }
+        for (const site of mentioned.length > 0 ? jobRuns : []) {
+          for (const { hit, from } of mentioned) {
+            const table = site.tables.find((t) => t !== null && neverRecordTableHits(t, "update").some((h) => h.matcher === hit.matcher));
+            if (table === undefined && !site.tables.includes(null)) continue;
+            report(
+              ctx,
+              hit.row.rule,
+              neverRecordMessage(site.what, ["update"], table ?? null, hit, from, true),
+              site.position,
+              table === undefined ? "medium" : undefined,
+            );
           }
         }
       }
@@ -5459,14 +5854,18 @@ export function neverRule(
           if (hit && !hits.has(hit.pattern)) hits.set(hit.pattern, hit);
         }
         for (const site of preferences) {
-          const what = site.unresolved ? `${site.what}, on a table the analyzer cannot determine in a script that names ${NEVER_PREFERENCE_TABLE},` : site.what;
+          // A --file that names the table counts as the script's strings do (FIX-154, as FIX-064 for tables).
+          const how = names?.userPreferences === "file" ? "given a --file that names" : "that names";
+          const what = site.unresolved ? `${site.what}, on a table the analyzer cannot determine in a script ${how} ${NEVER_PREFERENCE_TABLE},` : site.what;
           const table = site.unresolved ? undefined : NEVER_PREFERENCE_TABLE;
           for (const hit of hits.values())
             report(ctx, hit.row.rule, neverPreferenceMessage(what, hit), site.position, site.unresolved ? "medium" : undefined, table);
           if (hits.size > 0) continue;
           // A filter does not decide the name of a record the script names by a literal and inserts (review round 2).
           const select = site.ops.every((op) => op === "insert") && insertNamedBySet(site, ctx) ? undefined : preferenceSelectRunTime;
-          const why = preferenceRunTime ?? select ?? (isTied(site, ctx, readRows) ? undefined : unnamedReason(site.receiver, ctx));
+          // A drop of the table deletes every preference (FIX-154).
+          const dropped = site.dropped === true ? "in a drop of the table, which deletes every preference" : undefined;
+          const why = dropped ?? preferenceRunTime ?? select ?? (isTied(site, ctx, readRows) ? undefined : unnamedReason(site.receiver, ctx));
           if (why === undefined) continue;
           for (const hit of neverPreferenceRunTimeHits())
             report(ctx, hit.row.rule, neverPreferenceRunTimeMessage(what, hit, why), site.position, "medium", table);

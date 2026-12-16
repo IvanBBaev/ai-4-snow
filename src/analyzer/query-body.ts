@@ -9,8 +9,10 @@
 //   - parsed as the analyzer parses a script (ES2022, a top-level `return` allowed), the never rule
 //     judges it as a script with no wrapper around it (its top-level names the global object's, as
 //     with `--raw`), with the rest of the script's text (`aroundText`) and the `--file` texts as its
-//     own strings for the names it checks script-wide, and, in a story frame, WRITE-UNRESOLVED-TABLE
-//     (the frame's row); its literal write targets join the script's, which `before()` checks (B-034);
+//     own strings for the names it checks script-wide, and by WRITE-UNRESOLVED-TABLE (FIX-159): a
+//     write or a drop on a table the script computes, refused whatever the flags outside a story frame
+//     (`A4S.params` holds no run's parameters there), the frame's row inside one (FIX-154, the lead's
+//     call of 06:49, 2026-12-17); its literal write targets join the script's, which `before()` checks (B-034);
 //   - a script that does not parse, where the instance may run it (encoded-query.ts `runs`: a
 //     value's start, a part after `@` or `,` where the operator has such parts or is not known, a
 //     place in no value B-018's parser reads) and no text built at run time goes on with it, is
@@ -125,7 +127,7 @@ export interface QueryBodyOptions {
   words?: ReadonlySet<string>;
   /** The `--file` texts by parameter (FIX-064). */
   files?: Readonly<Record<string, string>>;
-  /** The script runs in a story frame: WRITE-UNRESOLVED-TABLE is a row of the never list there (B-036). */
+  /** The script runs in a story frame: WRITE-UNRESOLVED-TABLE is a row of the never list there (B-036); outside one it holds. */
   frame?: boolean;
   /** The confidence of every finding: `medium` on the text scan, which cannot see the text around a string. */
   confidence?: Confidence;
@@ -224,11 +226,11 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
           own,
         ),
         targetsRule(own),
-        ...(options.frame ? unresolvedTableRules({ frame: true, raw: true }) : []),
+        // A write or a drop on a table the value's script computes is FIX-159's, refused whatever the flags: `--allow
+        // EXEC-QUERY-SCRIPT` lifts B-018's finding only (FIX-154). With no wrapper around it, no `A4S.params` names one.
+        ...unresolvedTableRules({ raw: true, ...(options.frame ? { frame: true } : {}) }),
       ];
-      const findings = walk(program, rules, { source, raw: true }).findings.filter(
-        (f) => f.never === true || (options.frame === true && f.rule === UNRESOLVED_TABLE_RULE),
-      );
+      const findings = walk(program, rules, { source, raw: true }).findings.filter((f) => f.never === true || f.rule === UNRESOLVED_TABLE_RULE);
       return own.targets ? { findings, targets: own.targets, ...hidden } : { findings, ...hidden };
     } catch (error) {
       return { unread: `the never list failed on it (${errorMessage(error)}; a bug in ai-4-snow)`, failed: true, ...hidden };

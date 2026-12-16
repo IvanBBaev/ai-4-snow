@@ -230,7 +230,8 @@ const BEFORE_CASES = {
       table(" sys_dictionary_override ", ["delete"]),
       table("sys_dictionary_override", []),
     ],
-    neighbour: [table("sys_dictionary_overrid", ["insert"]), table("sys_dictionary_overrides", ["update"]), table("x_acme_dictionary_override", ["delete"])],
+    // FIX-154: a name that starts sys_dictionary is the audit family's, so the neighbours are names outside it.
+    neighbour: [table("sys_dictionar", ["insert"]), table("sys_dict_override", ["update"]), table("x_acme_dictionary_override", ["delete"])],
   },
   "control-mfa": { refused: [property("glide.authenticate.multifactor.enabled")], neighbour: [property("glide.authenticate.sso")] },
   "control-mfa-criteria": {
@@ -240,7 +241,8 @@ const BEFORE_CASES = {
       table(" multi_factor_criteria ", ["delete"]),
       table("multi_factor_criteria", []),
     ],
-    neighbour: [table("multi_factor_criteri", ["update"]), table("multi_factor_criteriax", ["delete"]), table("x_acme_multi_factor_criteria", ["insert"])],
+    // FIX-154: a name that starts multi_factor is the MFA family's, so the neighbours are names outside it.
+    neighbour: [table("multi_facto", ["update"]), table("u_multi_factor_criteria", ["delete"]), table("x_acme_multi_factor_criteria", ["insert"])],
   },
   "control-mfa-user-factors": {
     refused: [
@@ -251,9 +253,67 @@ const BEFORE_CASES = {
       table("sys_user_multi_factor_setup", ["insert"]),
       table("sys_user_public_credential", []),
     ],
-    neighbour: [table("user_multifactor", ["update"]), table("sys_user_multi_factor", ["delete"]), table("sys_user_public_credentials", ["insert"])],
+    // FIX-154: the stems of these names are the MFA family's, so the neighbours are names outside it.
+    neighbour: [table("user_multi", ["update"]), table("sys_user_multi", ["delete"]), table("sys_user_public_cred", ["insert"])],
   },
   "control-ip-restriction": { refused: [table("ip_access", ["insert"]), table("ip_access", ["delete"])], neighbour: [table("ip_accessx", ["update"])] },
+  // FIX-154: the audit and MFA properties outside the earlier patterns, and the families of their configuration tables.
+  "control-audit-engine": {
+    refused: [property("glide.db.audit.ignore.delete"), property(" GLIDE.DB.AUDIT.lazy "), property("glide.audit.track_impersonation")],
+    neighbour: [property("glide.db.aud"), property("glide.aud"), property("x_acme.audit.lazy")],
+  },
+  "control-mfa-more-properties": {
+    refused: [
+      property("glide.authenticate.mfa.with.multisso.enabled"),
+      property("glide.multifactor.onetime.code.validity"),
+      property("glide.webauthn.enabled"),
+      property("glide.auth.mfa.ui.v2.enabled"),
+    ],
+    neighbour: [property("glide.authenticate.sso"), property("glide.auth.ldap"), property("glide.web")],
+  },
+  "control-adaptive-auth": {
+    refused: [property("glide.authenticate.auth.policy.enabled"), property("GLIDE.Authenticate.Auth.Policy.Enabled")],
+    neighbour: [property("glide.authenticate.policy.debug"), property("glide.authenticate.auth")],
+  },
+  "control-audit-family": {
+    refused: [
+      table("sys_schema_attribute_m2m", ["insert"]),
+      table(" SYS_Schema_Attribute_M2M ", []),
+      table("sys_dictionary_kgfix", ["update"]),
+      table("sys_dictionary_override", ["delete"]),
+    ],
+    // Its documented tables of other data, the attribute definitions and the dictionary, whose own matcher takes only the audit fields.
+    neighbour: [
+      table("sys_schema_attribute", ["insert"]),
+      table("sys_dictionary", ["update"], { fields: ["column_label"] }),
+      table("sys_schema_attr", ["delete"]),
+    ],
+  },
+  "control-audit-encryption-family": {
+    refused: [
+      table("sys_encryption_context", ["update"]),
+      table("SYS_KMF_Crypto_Module", ["delete"]),
+      table("sn_kmf_kgfix", ["insert"]),
+      table("sys_platform_encryption_configuration", []),
+    ],
+    neighbour: [table("sys_encrypt", ["update"]), table("sys_km", ["insert"]), table("x_acme_encryption_note", ["insert"])],
+  },
+  "control-mfa-family": {
+    refused: [
+      table("multi_factor_role", ["delete"]),
+      table("SYS_MFA_Factor", ["update"]),
+      table("sys_mfa_policy_context", ["insert"]),
+      table("multi_factor_browser_fingerprint", []),
+      table("mfa_kgfix", ["insert"]),
+      table("user_multi_factor_kgfix", ["update"]),
+    ],
+    neighbour: [table("x_acme_mfa", ["insert"]), table("multifacto", ["update"]), table("sys_mf", ["delete"]), table("mfa", ["insert"])],
+  },
+  "control-adaptive-auth-family": {
+    refused: [table("sys_auth_policy_context", ["update"]), table("SYS_AUTH_Filter_Criteria", ["insert"]), table("sys_auth_mfa_context_mfa_factor_m2m", [])],
+    // Its documented tables of other data: the authentication profiles of outbound calls and OAuth's scopes.
+    neighbour: [table("sys_auth_profile_basic", ["update"]), table("sys_auth_scope", ["insert"]), table("sys_aut", ["delete"])],
+  },
   "platform-app": {
     refused: [table("sys_scope", ["update"]), table("sys_store_app", ["delete"]), table("sys_app", ["insert"]), table("sys_repo_config", ["update"])],
     neighbour: [table("sys_scope_privilege", ["insert"]), table("sys_app_module", ["update"])],
@@ -717,6 +777,193 @@ const CASES = {
         "new GlideQuery('ip_access').where('active', true).deleteMultiple();",
       ],
       neighbour: ["var ip = new GlideRecord('ip_access');\nip.addQuery('active', true);\nip.query();\nreturn ip.hasNext();"],
+    },
+  },
+  // FIX-154: Scripting Governance's named records (the Conditional Script Writer group, its role, its
+  // data type ACLs and its jobs) in tables that also hold ordinary data, which keep their own rules.
+  "control-scripting-governance-records": {
+    analyzer: {
+      refused: [
+        "var m = new GlideRecord('sys_user_grmember');\nm.initialize();\nm.group.setDisplayValue('Conditional Script Writer');\nm.user = gs.getUserID();\nm.insert();",
+        "var g = new GlideRecord('sys_user_group');\nif (g.get('name', 'Conditional Script Writer')) {\n  g.active = false;\n  g.update();\n}",
+        "var a = new GlideRecord('sys_security_acl');\na.addQuery('name', 'STARTSWITH', '*.[');\na.query();\nwhile (a.next()) {\n  a.active = false;\n  a.update();\n}",
+        "var j = new GlideRecord('sysauto_script');\nif (j.get('name', 'Disable Scripting Governance')) gs.executeNow(j);",
+        "var j = new GlideRecord('sysauto_script');\nif (j.get('name', 'Update Users in Conditional Script Writer Group')) {\n  j.active = false;\n  j.update();\n}",
+        "var r = new GlideRecord('sys_user_has_role');\nr.initialize();\nr.user = gs.getUserID();\nr.role.setDisplayValue('snc_required_script_writer_permission');\nr.insert();",
+        "var c = new GlideRecord('sys_user_role_contains');\nc.initialize();\nc.role = A4S.params.role;\nc.contains.setDisplayValue('SNC_Required_Script_Writer_Permission');\nc.insert();",
+        "var t = new GlideRecord(A4S.params.table);\nt.addQuery('name', 'conditional  script WRITER');\nt.deleteMultiple();",
+      ],
+      neighbour: [
+        "var m = new GlideRecord('sys_user_grmember');\nm.initialize();\nm.group = A4S.params.group;\nm.user = A4S.params.user;\nm.insert();",
+        "var m = new GlideRecord('sys_user_grmember');\nm.addQuery('group.name', 'Conditional Script Writer');\nm.query();\nvar n = 0;\nwhile (m.next()) n++;\nreturn n;",
+        "var a = new GlideRecord('sys_security_acl');\nif (a.get('name', 'x_acme_request.u_note')) {\n  a.active = false;\n  a.update();\n}",
+        "var j = new GlideRecord('sysauto_script');\nif (j.get('name', 'x_acme nightly cleanup')) gs.executeNow(j);",
+        "var g = new GlideRecord('sys_user_group');\ng.get('name', 'Conditional Script Writer');\nvar i = new GlideRecord('incident');\nif (i.get('abc')) {\n  i.assignment_group = g.getUniqueValue();\n  i.update();\n}",
+      ],
+    },
+    fallback: {
+      refused: [
+        "var m = new GlideRecord('sys_user_grmember');\nm.addQuery('group.name', 'Conditional Script Writer');\nm.deleteMultiple();",
+        "var j = new GlideRecord('sysauto_script');\nj.get('name', 'Disable Scripting Governance');\ngs.executeNow(j);",
+      ],
+      neighbour: [
+        "var m = new GlideRecord('sys_user_grmember');\nm.addQuery('group', A4S.params.group);\nm.deleteMultiple();",
+        "var m = new GlideRecord('sys_user_grmember');\nm.addQuery('group.name', 'Conditional Script Writer');\nm.query();\nreturn m.hasNext();",
+      ],
+    },
+  },
+  "control-mfa-exemption-records": {
+    analyzer: {
+      refused: [
+        "var g = new GlideRecord('sys_user_group');\ng.get('name', 'MFA Exempted User Group');\nvar m = new GlideRecord('sys_user_grmember');\nm.initialize();\nm.group = g.getUniqueValue();\nm.user = gs.getUserID();\nm.insert();",
+        "var g = new GlideRecord('sys_user_group');\nif (g.get('name', A4S.params.group)) {\n  g.parent.setDisplayValue('MFA Exempted User Group');\n  g.update();\n}",
+        "var m = new GlideRecord('sys_user_grmember');\nm.addEncodedQuery('group.name=MFA Exempted User Group');\nm.deleteMultiple();",
+        // Review round 1: a role and its containment hold the exemption's roles too.
+        "var c = new GlideRecord('sys_user_role_contains');\nc.initialize();\nc.role.setDisplayValue('itil');\nc.contains.setDisplayValue('MFA Exempted');\nc.insert();",
+      ],
+      neighbour: [
+        "var m = new GlideRecord('sys_user_grmember');\nm.addQuery('group.name', 'MFA Exempted User Group');\nm.query();\nvar users = [];\nwhile (m.next()) users.push(m.getValue('user'));\nreturn users;",
+        "var m = new GlideRecord('sys_user_grmember');\nm.initialize();\nm.group = A4S.params.group;\nm.user = A4S.params.user;\nm.insert();",
+      ],
+    },
+    fallback: {
+      refused: ["var m = new GlideRecord('sys_user_grmember');\nm.initialize();\nm.group.setDisplayValue('MFA Exempted User Group');\nm.insert();"],
+      neighbour: ["var m = new GlideRecord('sys_user_grmember');\nm.initialize();\nm.group = A4S.params.group;\nm.insert();"],
+    },
+  },
+  // FIX-154: the audit and MFA properties outside the earlier patterns.
+  "control-audit-engine": {
+    analyzer: {
+      refused: [
+        "gs.setProperty('glide.db.audit.ignore.delete', 'incident');\nreturn 1;",
+        "GlideProperties.set('glide.audit.track_impersonation', 'false');\nreturn 1;",
+        "var p = new GlideRecord('sys_properties');\nif (p.get('name', 'glide.db.audit.lazy')) {\n  p.value = 'true';\n  p.update();\n}",
+      ],
+      neighbour: [
+        "return gs.getProperty('glide.db.audit.ignore.delete', '');",
+        "gs.setProperty('glide.db.aud', 'x');\nreturn 1;",
+        "gs.setProperty('x_acme.audit.lazy', 'true');\nreturn 1;",
+      ],
+    },
+    fallback: {
+      refused: ["gs.setProperty('glide.db.audit.lazy', 'true');", "gs.setProperty('GLIDE.AUDIT.track_impersonation', 'false');"],
+      neighbour: ["return gs.getProperty('glide.audit.track_impersonation', '');", "gs.setProperty('glide.db.aud', 'x');"],
+    },
+  },
+  "control-mfa-more-properties": {
+    analyzer: {
+      refused: [
+        "gs.setProperty('glide.authenticate.mfa.with.multisso.enabled', 'false');\nreturn 1;",
+        "gs.setProperty('glide.multifactor.onetime.code.validity', '60');\nreturn 1;",
+        "gs.setProperty('glide.webauthn.enabled', 'false');\nreturn 1;",
+        "GlideProperties.set('glide.auth.mfa.ui.v2.enabled', 'false');\nreturn 1;",
+      ],
+      neighbour: ["return gs.getProperty('glide.webauthn.enabled', '');", "gs.setProperty('glide.authenticate.sso.redirect', 'x');\nreturn 1;"],
+    },
+    fallback: {
+      refused: ["gs.setProperty('glide.authenticate.mfa.with.multisso.enabled', 'false');", "gs.setProperty('glide.webauthn.enabled', 'false');"],
+      neighbour: ["return gs.getProperty('glide.multifactor.onetime.code.validity', '');", "gs.setProperty('glide.authenticate.sso.redirect', 'x');"],
+    },
+  },
+  "control-adaptive-auth": {
+    analyzer: {
+      refused: [
+        "gs.setProperty('glide.authenticate.auth.policy.enabled', 'false');\nreturn 1;",
+        "var p = new GlideRecord('sys_properties');\np.initialize();\np.name = 'glide.authenticate.auth.policy.enabled';\np.value = 'false';\np.insert();",
+      ],
+      neighbour: [
+        "gs.setProperty('glide.authenticate.policy.debug', 'true');\nreturn 1;",
+        "return gs.getProperty('glide.authenticate.auth.policy.enabled', '');",
+      ],
+    },
+    fallback: {
+      refused: ["gs.setProperty('glide.authenticate.auth.policy.enabled', 'false');"],
+      neighbour: ["gs.setProperty('glide.authenticate.policy.debug', 'true');"],
+    },
+  },
+  // FIX-154: the families of the MFA and audit configuration's tables, which the documentation does not name.
+  "control-mfa-family": {
+    analyzer: {
+      refused: [
+        "var r = new GlideRecord('multi_factor_role');\nr.addQuery('role.name', 'admin');\nr.deleteMultiple();",
+        "var f = new GlideRecord('sys_mfa_factor');\nif (f.get('abc')) {\n  f.active = false;\n  f.update();\n}",
+        "var c = new GlideRecord('sys_mfa_policy_context');\nc.initialize();\nc.insert();",
+        "new GlideQuery('multi_factor_browser_fingerprint').where('user', 'abc').deleteMultiple();",
+        "var k = new GlideRecord('mfa_kgfix_settings');\nk.initialize();\nk.insert();",
+      ],
+      neighbour: [
+        "var f = new GlideRecord('sys_mfa_factor');\nf.setLimit(5);\nf.query();\nreturn f.hasNext();",
+        "var k = new GlideRecord('x_acme_mfa_settings');\nk.initialize();\nk.insert();",
+      ],
+    },
+    fallback: {
+      refused: [
+        "var f = new GlideRecord('sys_mfa_factor');\nf.get('abc');\nf.active = false;\nf.update();",
+        "new GlideQuery('multi_factor_role').where('role', 'abc').deleteMultiple();",
+      ],
+      neighbour: [
+        "var f = new GlideRecord('sys_mfa_factor');\nf.query();\nreturn f.hasNext();",
+        "var k = new GlideRecord('x_acme_mfa_settings');\nk.initialize();\nk.insert();",
+      ],
+    },
+  },
+  "control-adaptive-auth-family": {
+    analyzer: {
+      refused: [
+        "var c = new GlideRecord('sys_auth_policy_context');\nif (c.get('name', 'MFA context')) {\n  c.default_policy = 'kgfix';\n  c.update();\n}",
+        "var f = new GlideRecord('sys_auth_filter_criteria');\nf.initialize();\nf.insert();",
+        "new GlideQuery('sys_auth_policy_input_role_filter_criteria').where('active', true).updateMultiple({ active: false });",
+      ],
+      neighbour: [
+        "var p = new GlideRecord('sys_auth_profile_basic');\nif (p.get('abc')) {\n  p.username = 'x';\n  p.update();\n}",
+        "var s = new GlideRecord('sys_auth_scope');\ns.initialize();\ns.insert();",
+        "var c = new GlideRecord('sys_auth_policy_context');\nc.setLimit(5);\nc.query();\nreturn c.hasNext();",
+      ],
+    },
+    fallback: {
+      refused: ["var c = new GlideRecord('sys_auth_policy_context');\nc.get('abc');\nc.update();"],
+      neighbour: [
+        "var p = new GlideRecord('sys_auth_profile_basic');\np.get('abc');\np.update();",
+        "var c = new GlideRecord('sys_auth_policy_context');\nc.query();\nreturn c.hasNext();",
+      ],
+    },
+  },
+  "control-audit-family": {
+    analyzer: {
+      refused: [
+        "var a = new GlideRecord('sys_schema_attribute_m2m');\na.initialize();\na.setValue('value', 'true');\na.insert();",
+        "new GlideQuery('sys_schema_attribute_m2m').where('schema', 'abc').deleteMultiple();",
+        "var d = new GlideRecord('sys_dictionary_kgfix');\nd.initialize();\nd.insert();",
+      ],
+      neighbour: [
+        "var a = new GlideRecord('sys_schema_attribute');\na.initialize();\na.name = 'x_acme_attr';\na.insert();",
+        "var d = new GlideRecord('sys_dictionary');\nif (d.get('abc')) {\n  d.column_label = 'x';\n  d.update();\n}",
+        "var a = new GlideRecord('sys_schema_attribute_m2m');\na.setLimit(5);\na.query();\nreturn a.hasNext();",
+      ],
+    },
+    fallback: {
+      refused: ["var a = new GlideRecord('sys_schema_attribute_m2m');\na.initialize();\na.insert();"],
+      neighbour: [
+        "var a = new GlideRecord('sys_schema_attribute');\na.initialize();\na.insert();",
+        "var a = new GlideRecord('sys_schema_attribute_m2m');\na.query();\nreturn a.hasNext();",
+      ],
+    },
+  },
+  "control-audit-encryption-family": {
+    analyzer: {
+      refused: [
+        "var c = new GlideRecord('sys_encryption_context');\nif (c.get('abc')) {\n  c.active = false;\n  c.update();\n}",
+        "var m = new GlideRecord('sys_kmf_crypto_module');\nm.initialize();\nm.insert();",
+        "new GlideQuery('sys_platform_encryption_configuration').where('active', true).updateMultiple({ active: false });",
+      ],
+      neighbour: [
+        "var c = new GlideRecord('sys_encryption_context');\nc.setLimit(5);\nc.query();\nreturn c.hasNext();",
+        "var k = new GlideRecord('x_acme_encryption_note');\nk.initialize();\nk.insert();",
+      ],
+    },
+    fallback: {
+      refused: ["var m = new GlideRecord('sys_kmf_crypto_module');\nm.initialize();\nm.insert();"],
+      neighbour: ["var c = new GlideRecord('sys_encryption_context');\nc.query();\nreturn c.hasNext();"],
     },
   },
   "platform-app": {
@@ -1236,4 +1483,30 @@ for (const [id, cases] of Object.entries(BEFORE_CASES)) CASES[id].before = cases
 const applies = (row, matcher, place) =>
   !(place.everywhereOnly && row.scope === "frame") && !(row.scope === "frame" && matcher.calls !== undefined && place.frameCalls !== true);
 
-export { BEFORE_CASES, CASES, FRAME, ORDINARY_WRITES, PLACES, READ_IDIOMS, RHINO, SCOPED_SHAPES, applies, assertRefused, contextOf, flagsOf, judge, table };
+/** A concrete name a pattern matches: the name, or the prefix with a synthetic tail. */
+const nameOf = (pattern) => (pattern.endsWith("*") ? `${pattern.slice(0, -1)}x_acme` : pattern);
+
+const BODY = {
+  insert: "gr.initialize();\ngr.insert();",
+  update: "gr.get('abc');\ngr.update();",
+  delete: "gr.addQuery('sys_created_on', '<', gs.daysAgoStart(30));\ngr.deleteMultiple();",
+};
+
+export {
+  BEFORE_CASES,
+  BODY,
+  CASES,
+  FRAME,
+  ORDINARY_WRITES,
+  PLACES,
+  READ_IDIOMS,
+  RHINO,
+  SCOPED_SHAPES,
+  applies,
+  assertRefused,
+  contextOf,
+  flagsOf,
+  judge,
+  nameOf,
+  table,
+};

@@ -356,6 +356,49 @@ test("FIX-062 review round 1: a table narrowed to fields carries the fields the 
   assert.equal(runIn(createRuntime(), INSERT, { write: true, targets: label.writeTargets }).refusal, undefined);
 });
 
+test("FIX-154: a TableUtils drop's target is every op of its table with a field the analysis cannot name, so before() refuses a listed table's drop; a family's documented table of other data runs", () => {
+  const judged = (script) => judgeScript(script, { flags: { ...flags, reason: "r", force: true, allow: ["WRITE-SCHEMA"] }, context: { protected: false } });
+  const drops = {
+    "an evidence table's drop": ["new TableUtils('sys_audit').drop();", "sys_audit", "NEVER-EVIDENCE"],
+    "the dictionary's drop, whatever its fields": ["var tu = new TableUtils();\ntu.dropAndClean('sys_dictionary');", "sys_dictionary", "NEVER-CONTROL"],
+    "sys_db_object's drop, whatever its fields": ["new global.TableUtils('sys_db_object').drop();", "sys_db_object", "NEVER-TABLE-ACCESS"],
+    "an MFA family's table's drop": ["var u = new TableUtils('sys_mfa_factor');\nu.drop();", "sys_mfa_factor", "NEVER-CONTROL"],
+    "a drop through .call": ["var u = new TableUtils();\nu.drop.call(u, 'sys_update_set');", "sys_update_set", "WRITE-UPDATESET-LIFECYCLE"],
+    // Review round 1: a drop the API page does not list targets the table its TableUtils was made for.
+    "a drop the API page does not list": ["new TableUtils('sys_audit').dropEverything();", "sys_audit", "NEVER-EVIDENCE"],
+  };
+  for (const [name, [script, table, row]] of Object.entries(drops)) {
+    const verdict = judged(script);
+    assert.ok(
+      verdict.findings.some((f) => f.never && f.rule === row),
+      `${name}: the analyzer refuses it`,
+    );
+    const target = verdict.writeTargets?.tables.find((t) => t.table === table);
+    assert.deepEqual([target?.ops, target?.fieldsUnknown], [["insert", "update", "delete"], true], `${name}: ${JSON.stringify(verdict.writeTargets)}`);
+    const out = runIn(createRuntime(), INSERT, { write: true, targets: verdict.writeTargets });
+    assert.deepEqual([out.refusal?.kind, out.refusal?.detail.row], ["never", row], name);
+  }
+  // The drop of a customer table runs where its tier allows (WRITE-SCHEMA, X); so does a write of a family's documented table of other data.
+  for (const script of [
+    "var t = 'x_acme_tmp';\nnew TableUtils(t).dropTableAndExtensions(t);",
+    "new TableUtils('x_acme_tmp').drop();",
+    "new TableUtils('x_acme_tmp').dropTableAndSequence();",
+  ]) {
+    const verdict = judged(script);
+    assert.ok(!verdict.findings.some((f) => f.never), script);
+    assert.deepEqual(verdict.writeTargets?.tables, [{ table: "x_acme_tmp", ops: ["insert", "update", "delete"], fieldsUnknown: true }], script);
+    assert.equal(runIn(createRuntime(), INSERT, { write: true, targets: verdict.writeTargets }).refusal, undefined, script);
+  }
+  for (const table of ["sys_schema_attribute", "sys_auth_profile_basic", "sys_auth_scope"]) {
+    const targets = { tables: [{ table, ops: ["insert", "update", "delete"], fieldsUnknown: true }], properties: [] };
+    assert.equal(runIn(createRuntime(), INSERT, { write: true, targets }).refusal, undefined, table);
+  }
+  for (const table of ["sys_schema_attribute_m2m", "sys_auth_policy_context"]) {
+    const targets = { tables: [{ table, ops: ["update"] }], properties: [] };
+    assert.equal(runIn(createRuntime(), INSERT, { write: true, targets }).refusal?.detail.row, "NEVER-CONTROL", table);
+  }
+});
+
 test("FIX-062 review round 2: what a helper or a built-in hands on sets a field in before()'s targets too, on either table narrowed to fields", () => {
   const judged = (script) => judgeScript(script, { flags: { ...flags, reason: "r", force: true }, context: { protected: false } });
   const dictionary = (body, helper = "") => `${helper}var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  ${body}\n  d.update();\n}`;

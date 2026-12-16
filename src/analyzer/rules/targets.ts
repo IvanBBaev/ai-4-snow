@@ -10,7 +10,8 @@
 // analyzer lets through on its own. For a table the list narrows to fields, the target carries the
 // fields the never rule counts as set anywhere in the script, and a field it cannot name, as the
 // rule judged them (FIX-062 review round 1): a method chosen at run time, a setter taken without a
-// call, a record handed over.
+// call, a record handed over. A TableUtils drop is every op on its table, with a field the analysis
+// cannot name (FIX-154).
 
 import type { AnyNode, AssignmentExpression, CallExpression, MemberExpression } from "../../../vendor/acorn/acorn.mjs";
 import { effectsAt, stripGlobal } from "../api.js";
@@ -19,8 +20,8 @@ import { parseEncodedQuery } from "../encoded-query.js";
 import type { WriteOp, WriteTargets } from "../types.js";
 import { aliasedGlobalName, globalName, type AbstractValue } from "../values.js";
 import type { WalkContext, WalkRule } from "../walk.js";
-import { isNeverFieldTable, normalizeNeverName } from "../../never/index.js";
-import { isNeverMethod, neverGlobalOps, neverMethodOps, type NeverFieldsSink } from "./never.js";
+import { isNeverFieldTable, neverDropHits, normalizeNeverName } from "../../never/index.js";
+import { isNeverMethod, isTableDrop, neverGlobalOps, neverMethodOps, unlistedDropTables, type NeverFieldsSink } from "./never.js";
 
 /** Where the rule leaves its result: set in `finish`, when the walk ran to its end; the never rule leaves its fields beside it. */
 export interface TargetsSink extends NeverFieldsSink {
@@ -142,6 +143,26 @@ export function targetsRule(sink: TargetsSink): WalkRule {
     for (const match of effectsAt(node, ctx)) {
       const entry = match.entry;
       if (entry.kind !== "method") continue;
+      // A TableUtils drop deletes its table with every record and field (FIX-154): every op, a field the analysis cannot name.
+      if (isTableDrop(entry)) {
+        let tables = match.tables;
+        // A drop the API page does not list names no table argument (review round 1): the table its
+        // TableUtils was made for, and an argument that names a listed table.
+        if (tables.length === 0) {
+          const callee = unwrap(node.callee);
+          const own = (callee.type === "MemberExpression" ? ctx.values.valueOf(callee.object) : []).flatMap((v) =>
+            v.kind === "Class" && typeof v.table === "string" ? [v.table] : [],
+          );
+          const args = node.arguments.map((arg) => (arg.type === "SpreadElement" ? undefined : ctx.values.valueOf(arg)));
+          const named = unlistedDropTables([], args).filter((table): table is string => table !== null && neverDropHits(table).length > 0);
+          tables = [...own, ...named];
+        }
+        for (const table of tables) {
+          if (table === null) continue;
+          addOps([table], OP_ORDER);
+          tableOf(table).fieldsUnknown = true;
+        }
+      }
       if (entry.dml) {
         addOps(match.tables, neverMethodOps(entry.method));
         // A GlideQuery write run without its call (FIX-106): the fields of its own first argument, as below.

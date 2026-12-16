@@ -300,6 +300,11 @@ test("the never list: the frame's validator refuses every table a matcher names,
   }
   for (const neighbour of ["sys_aud", "sys_history", "ip_accessx", "sys_scope_privilege", "x_acme_story_item"])
     assert.deepEqual(problemsOf(signFrame({ ...FRAME, kinds: { data: [neighbour] }, channels: { data: "signature" } })), [], neighbour);
+  // FIX-154: a family's pattern takes every table it matches but its documented tables of other data (`except`).
+  for (const family of ["sys_auth_policy_context", "sys_mfa_factor", "sys_schema_attribute_m2m", "sys_kmf_crypto_module"])
+    assert.deepEqual(problemsOf(signFrame({ ...FRAME, kinds: { data: [family] }, channels: { data: "signature" } })), ["never"], family);
+  for (const excepted of ["sys_auth_profile_basic", "sys_auth_scope", "sys_schema_attribute"])
+    assert.deepEqual(problemsOf(signFrame({ ...FRAME, kinds: { data: [excepted] }, channels: { data: "signature" } })), [], excepted);
 });
 
 // ---------------------------------------------------------------------------------------------

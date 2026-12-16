@@ -98,7 +98,13 @@ import {
   neverClassCallHits,
   neverClassWordHit,
   neverEveryReceiverCallHits,
+  neverDropHits,
+  neverEveryTableHits,
   neverNamesIn,
+  neverRecordMentions,
+  neverRecordTablesNamedIn,
+  neverSpelledRecordTableHits,
+  isCustomerTable,
   normalizeNeverClass,
   neverPreferenceHit,
   neverPreferenceRunTimeHits,
@@ -107,8 +113,10 @@ import {
   neverSpelledTableHits,
   neverTableHits,
   normalizeNeverName,
+  type NeverHit,
   type NeverOp,
   type NeverMatcher,
+  type NeverRecordMatcher,
 } from "../never/index.js";
 import { HEAVY_RULE, POLICY_PROPERTY_RULE, type PolicyFinding, type RuleDef } from "./policy/prerun.js";
 import { hugeTableTextFinding } from "./rules/perf.js";
@@ -150,8 +158,14 @@ import {
   neverPreferenceEffect,
   neverPreferenceRunTimeEffect,
   neverPropertyEffect,
+  neverRecordEffect,
+  neverDropEffect,
+  neverDropRecordsEffect,
+  neverDropUnknownEffect,
   neverTableEffect,
   neverUnseenPropertyEffect,
+  isTableDrop,
+  dropsExtensions,
   type NameSource,
   type UnseenName,
 } from "./rules/never.js";
@@ -167,7 +181,7 @@ import { scanText } from "./scan-text.js";
 import { windowedTables } from "./scan-windows.js";
 import { onlyCalledIn } from "./scope.js";
 import type { Source } from "./source.js";
-import { spelledNameTest, UNREAD_NAME } from "./spelled.js";
+import { spelledNameTest, spellsCustomerOnly, UNREAD_NAME } from "./spelled.js";
 import { DEFAULT_ES_LEVEL, ENGINE_VERSION, type Analysis, type AnalyzeOptions, type Finding } from "./types.js";
 
 export const ANALYZER_INTERNAL = "ANALYZER-INTERNAL";
@@ -1016,14 +1030,17 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
         if (m[at] === ".") at = skip(at + 1);
         else if (m[at] !== "[") break;
       }
-      if (computed || mayCreateRecord(names.join("."))) argumentAt(at);
+      // A TableUtils's table, which its drops drop (FIX-154 review round 2).
+      if (computed || mayCreateRecord(names.join(".")) || stripGlobal(names.join(".")) === "TableUtils") argumentAt(at);
     }
     const helper = helperUses();
     out.push(...helper.tables);
     // A call of a member named `table` or `count`, on any receiver or none, by a key the scan reads
     // too: its table, whatever the scan missed before it (text it misreads may hide a use of `A4S`).
+    // So is a TableUtils drop's first argument, the table it drops (FIX-154 review round 2).
     for (const match of m.matchAll(WORD)) {
-      if (!TABLE_CALLS.has(decodeEscapes(match[0]))) continue;
+      const word = decodeEscapes(match[0]);
+      if (!TABLE_CALLS.has(word) && !(word.startsWith("drop") && isDropName(word))) continue;
       // `function table(n)` declares it.
       if (!/(?<![\p{ID_Continue}$.])function\s*\*?\s*$/u.test(m.slice(Math.max(0, match.index - 16), match.index)))
         callArguments(match.index + match[0].length, out);
@@ -1293,6 +1310,43 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     else if (!found.effects.includes(effect)) found.effects.push(effect);
   };
 
+  interface UtilsCreation {
+    /** Its tables, `[null]` for one made without a table; undefined where the scan cannot spell them. */
+    tables: Array<string | null> | undefined;
+    /** Where its table argument starts. */
+    at: number | undefined;
+    end: number;
+  }
+  /**
+   * The TableUtils created at `k` (`new TableUtils('x_acme_tmp')`), as `creationAt` a record (review
+   * round 4); undefined where the class may be another function.
+   */
+  function utilsCreationAt(k: number): UtilsCreation | undefined {
+    if (wordAt(k) !== "new") return undefined;
+    const chain = chainAt(k + "new".length);
+    if (!chain || m[chain.end] !== "(" || stripGlobal(chain.name) !== "TableUtils") return undefined;
+    const [root, ...members] = chain.name.split(".");
+    if (isReplaced(root!) || isReplaced("TableUtils") || members.some((member) => rewrittenMembers.has(member))) return undefined;
+    const close = brackets.get(chain.end);
+    if (close === undefined) return undefined;
+    const at = skip(chain.end + 1);
+    return m[at] === ")" ? { tables: [null], at: undefined, end: close + 1 } : { tables: spelledTables(chain.end), at, end: close + 1 };
+  }
+
+  /** The TableUtils a plain variable holds, outside any `with`, when its every assignment creates one (as `variableRecord` a record). */
+  function variableUtils(name: string): UtilsCreation[] | undefined {
+    if (hasWith || name.includes(".")) return undefined;
+    const sites = isPlain(name) ? (assignedAt.get(name) ?? []) : [];
+    if (sites.length === 0 || sites.length > MAX_SPELLINGS) return undefined;
+    const created = sites.map(utilsCreationAt);
+    return created.every((c) => c !== undefined && isValueEnd(c.end)) ? (created as UtilsCreation[]) : undefined;
+  }
+
+  /** True for a TableUtils drop's name: a listed one, or one only the prefix row matches in a script that names the class. */
+  function isDropName(name: string): boolean {
+    return lookupBareMethod(name, namesClass).some((entry) => isTableDrop(entry) && (!entry.method.endsWith("*") || namesClass(entry.class)));
+  }
+
   /**
    * A schema-changing method (`WRITE-SCHEMA`: `TableUtils`'s drops) named as a member, a key or a
    * bare word but not where the scan reads a call of it: through an optional call, parentheses,
@@ -1302,11 +1356,26 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
    * script that names the row's class. A name in a plain string, such as a reflective read's key,
    * is not read.
    */
-  function schemaNamed(offset: number, name: string): void {
+  function schemaNamed(offset: number, name: string, paren?: number): void {
     for (const entry of lookupBareMethod(name, namesClass)) {
       if (entry.rule !== "WRITE-SCHEMA" || (entry.method.endsWith("*") && !namesClass(entry.class))) continue;
       hit(offset, entry.rule, `${name} (named, not called)`, entry.effect);
+      // A drop of a listed table is every write of it (FIX-154).
+      if (isTableDrop(entry)) tableDropAt(offset, `${name} (named, not called)`, dropsExtensions(entry), paren, undefined, entry.method.endsWith("*"));
     }
+  }
+
+  /**
+   * `executeNow` named where the scan reads no call of it on a receiver (taken into a variable,
+   * handed to a function, a key, a bare name inside `with`): a run of a scheduled job, with its
+   * tier, which may run a control's named job (FIX-154 review round 1), as a write method's name is
+   * a write wherever it stands.
+   */
+  function jobNamed(offset: number, name: string): void {
+    const entry = lookupBareMethod(name, namesClass).find((e) => e.rule === "EXEC-ASYNC-JOB" && e.method === "executeNow");
+    if (!entry || entry.rule === null) return;
+    hit(offset, entry.rule, `${name} (named, not called)`, entry.effect);
+    jobRuns.push({ offset, what: `${name} (named, not called)` });
   }
 
   /** Writes of `sys_properties`, for the never list's property rows (B-019). */
@@ -1317,6 +1386,85 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
   const untiedWrites: Array<{ offset: number; what: string }> = [];
   /** Every write the scan saw, for the never list's check of a script only the scan judges: `ops` absent for a property write. */
   const writes: Array<{ offset: number; what: string; ops?: readonly NeverOp[] }> = [];
+  /** Runs of a scheduled job (`gs.executeNow(job)`), for a control's named records (FIX-154). */
+  const jobRuns: Array<{ offset: number; what: string }> = [];
+  /** Drops of a table and its extensions whose table the scan cannot show to be the customer's own (FIX-154). */
+  const extensionDrops: Array<{ offset: number; what: string }> = [];
+  /** Drops whose table the scan does not read (FIX-154 review round 1). */
+  const untiedDrops: Array<{ offset: number; what: string }> = [];
+
+  /**
+   * A TableUtils drop (FIX-154): a write of every op of a table the scan cannot tell, refused where
+   * the text names a listed one. Its table is read from the call's first argument, else from the
+   * constructor's (`new TableUtils('x')`): a literal table's drop is every write of it, each row
+   * that names it, its records', preferences' and properties' too (review round 1). A drop whose
+   * table the scan does not read is judged where the text names `sys_properties` or a table of a
+   * control's named records. A drop of a table and its extensions whose tables the scan does not
+   * read as the customer's own (`x_`, `u_`) is also one of every listed table. `paren`: the call's
+   * `(`, `dot` the `.` before the method; no `paren` where the scan reads no argument (through
+   * `.call` or `.apply`, or a name taken without a call), whose drop of extensions counts as one
+   * of every listed table, but for a word only the prefix row matches named where the scan reads
+   * no call of it (`prefix`, such as a key `dropdown`). `own`: the receiver's name and the table it
+   * is made with, where the scan reads it (`tu = new TableUtils('x')`), for a drop without a table
+   * argument. A drop whose table the scan does not tie as it ties a record's (B-036: an argument
+   * or a TableUtils made right there, or a plain variable's every one, outside any `with`) is
+   * FIX-159's untied write (review rounds 3 and 4), refused whatever the flags: it deletes every
+   * record of a table the scan cannot tell.
+   */
+  function tableDropAt(
+    offset: number,
+    what: string,
+    extensions: boolean,
+    paren: number | undefined,
+    dot: number | undefined,
+    prefix: boolean,
+    own?: { name: string | undefined; table: string | null },
+  ): void {
+    writes.push({ offset, what, ops: NEVER_OPS });
+    /** The names the never list reads for the table: a spelling too many is the strict side. */
+    let tables: string[] | undefined;
+    /** The tables the scan ties the drop to, as a record's (review round 4). */
+    let tied: Array<string | null> | undefined;
+    /** Where the table is spelled, when the scan reads that: the call's first argument, else the constructor's (or each of a variable's). */
+    let spelledAt: number[] = [];
+    if (paren !== undefined) {
+      const literals = (at: number): string[] | undefined => {
+        spelledAt = [at];
+        const { spellings } = spellExpression(at, 0);
+        return spellings.length > 0 && spellings.every((sp) => sp.every((part) => part !== null)) ? spellings.map((sp) => sp.join("")) : undefined;
+      };
+      const argument = skip(paren + 1);
+      if (m[argument] !== ")") {
+        tables = literals(argument);
+        tied = spelledTables(paren);
+      } else if (dot !== undefined) {
+        const close = back(dot - 1);
+        const open = m[close] === ")" ? (parenOpenOf[close] ?? -1) : -1;
+        if (open >= 0 && m[skip(open + 1)] !== ")") tables = literals(skip(open + 1));
+        else if (typeof own?.table === "string") tables = [own.table];
+        // The TableUtils' own table: one made right before the dot, else the plain variable's every one.
+        const start = chainStart(dot);
+        const created = start === undefined ? undefined : utilsCreationAt(start);
+        const held = created ? (skip(created.end) === dot ? [created] : undefined) : own?.name !== undefined ? variableUtils(own.name) : undefined;
+        if (held && !created) spelledAt = held.flatMap((c) => (c.at === undefined ? [] : [c.at]));
+        tied = held?.every((c) => c.tables !== undefined) ? [...new Set(held.flatMap((c) => c.tables!))] : undefined;
+      }
+    }
+    if (tied?.includes(null)) tied = undefined;
+    if (tied && !tables) tables = tied as string[];
+    else if (tied) tables = [...new Set([...tables!, ...(tied as string[])])];
+    if (tables) for (const table of tables) for (const h of neverDropHits(table)) hit(offset, h.row.rule, `${what} on ${table}`, neverDropEffect(table, h));
+    if (!tied && !prefix) {
+      hit(offset, UNRESOLVED_TABLE_RULE, what, unresolvedTableEffect(NEVER_OPS));
+      untiedDrops.push({ offset, what });
+      // In a script that names sys_properties, it may drop every property (FIX-048's check of a write it ties to no table).
+      untiedWrites.push({ offset, what });
+    }
+    if (!extensions || (paren === undefined && prefix)) return;
+    // A table built in parts whose every spelling starts with the customer's prefix is the customer's own (review round 3).
+    if (!tables && spelledAt.length > 0 && spellsCustomerOnly(scannedNames(masked, spelledAt))) return;
+    if (!tables || !tables.every(isCustomerTable)) extensionDrops.push({ offset, what });
+  }
 
   /**
    * A property write: each name the scan can spell for it, against the property rows. The scan knows
@@ -1370,7 +1518,10 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
   for (const s of strings) {
     const before = back(s.start - 1);
     const after = m[skip(s.end)];
-    if ((m[before] === "[" && after === "]") || (keyBefore(before) && after === ":")) schemaNamed(s.start, s.value);
+    if ((m[before] === "[" && after === "]") || (keyBefore(before) && after === ":")) {
+      schemaNamed(s.start, s.value);
+      jobNamed(s.start, s.value);
+    }
   }
 
   /** The never list's rows for a record write the scan found (B-019). */
@@ -3370,6 +3521,23 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       for (const entry of entries) {
         if (!holds(entry.when, paren)) continue;
         if (entry.rule) hit(offset, entry.rule, `${method}()`, entry.effect);
+        // A TableUtils drop deletes its table with every record and field (FIX-154).
+        // A call is a drop's, even of a name only the prefix row matches and through `.call` (review round 2),
+        // but for a word only that row matches, on a receiver the scan cannot type, in a script that never
+        // names TableUtils (B-035, as the walk's dropWord; review round 3): `menu.dropdown()` stays WRITE-SCHEMA.
+        const dropWord = untyped && entry.method.endsWith("*") && !namesClass("TableUtils");
+        if (isTableDrop(entry) && !dropWord)
+          tableDropAt(
+            offset,
+            `${method}()`,
+            dropsExtensions(entry),
+            paren,
+            dot,
+            false,
+            r.name === "TableUtils" ? { name: receiver, table: r.table } : undefined,
+          );
+        // A run of a scheduled job may run a control's named job (FIX-154).
+        if (entry.rule === "EXEC-ASYNC-JOB" && entry.method === "executeNow") jobRuns.push({ offset, what: `${method}()` });
         // `new Map().set(k, v)` sets no property.
         if (entry.rule === "WRITE-PROPERTY") propertyWrite(offset, `${method}()`, paren, r.name !== "Map" && r.name !== "WeakMap");
         if (entry.rule === "WRITE-PREFERENCE") preferenceWrite(offset, `${method}()`, paren);
@@ -3567,6 +3735,7 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
         // A preference method taken without a call: the name it writes is not seen (B-259).
         if (name === "setPreference" || name === "savePreference") preferenceWrite(start, name, undefined);
         schemaNamed(start, name);
+        jobNamed(start, name);
         continue;
       }
       methodCall(start, name, receiver, call.paren, dot);
@@ -3596,7 +3765,8 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       const call = callAfter(start + raw.length);
       if (call) propertyWrite(start, `${name}() inside with (which may be GlideProperties.set)`, call.paren ?? runNameAt(start + raw.length));
     }
-    schemaNamed(start, name);
+    schemaNamed(start, name, callAfter(start + raw.length)?.paren);
+    jobNamed(start, name);
     // A preference method called by its bare name (inside `with`, B-259).
     if ((name === "setPreference" || name === "savePreference") && !declared.has(name)) {
       const call = callAfter(start + raw.length);
@@ -3780,6 +3950,20 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     const tables = isRecord ? receiverTables(open) : undefined;
     if (isRecord && !tables) tableWrite(close, "A computed call", NEVER_OPS, undefined);
     rowWrite(close, "A computed call", tables);
+    // On a TableUtils, it may be one of its drops, of its argument's table or else the TableUtils' own (review round 4):
+    // where the scan spells the key, the method of each name it may be.
+    const receiver = receiverBefore(open) ?? newBefore(open);
+    const utils = receiversOf(receiver).filter((r) => r.name === "TableUtils");
+    if (utils.length === 0) continue;
+    const key = spellExpression(skip(open + 1), 0);
+    const names =
+      skip(key.end) === close && key.spellings.length > 0 && key.spellings.every((sp) => !sp.includes(null))
+        ? key.spellings.map((sp) => sp.join(""))
+        : undefined;
+    const drops = names?.flatMap((name) => lookupMethod("TableUtils", name).filter(isTableDrop));
+    if (drops?.length === 0) continue;
+    const extensions = drops === undefined || drops.some(dropsExtensions);
+    for (const r of utils) tableDropAt(close, "A computed call", extensions, callAfter(close + 1)?.paren, open, false, { name: receiver, table: r.table });
   }
   chosenPreferenceCalls();
   /** Members by a computed name the scan cannot spell, where it stands (B-259 review round 8). */
@@ -4504,7 +4688,14 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
   // spell a listed name in parts, some of them known (`p + 'audit'` with `p` not known), also through
   // a variable that grows (FIX-065). A property row counts for every write: a record write the scan
   // cannot type may be one of `sys_properties`.
-  if (writes.length > 0) {
+  // `executeNow` named anywhere else, in a string or built of literals (`gs['execute' + 'Now']`): a
+  // run of a scheduled job, for a control's named records (FIX-154 review round 1).
+  if (jobRuns.length === 0) {
+    const JOB_RUN = /(?<![\w$])executeNow(?![\w$])/;
+    const at = [...strings, ...joinedLiterals()].find((lit) => JOB_RUN.test(lit.value))?.start ?? (JOB_RUN.test(m) ? m.search(JOB_RUN) : undefined);
+    if (at !== undefined) jobRuns.push({ offset: at, what: "executeNow (named)" });
+  }
+  if (writes.length > 0 || jobRuns.length > 0) {
     const tableArgs = tableArguments();
     // Only a spelling whose parts are table-name characters may be a table's name.
     const spelledTables = (everyTable ? [] : tableArgs)
@@ -4513,8 +4704,14 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     const texts = [m, ...strings.map((s) => s.value), ...templates.flatMap((t) => t.quasis), ...joinedStrings(), ...spelledTables.map((sp) => sp.join(""))];
     const named = neverNamesIn(texts);
     const sources = new Map<NeverMatcher, NameSource>();
-    const maySpell = spelledNameTest(everyTable ? [UNREAD_NAME] : scannedNames(masked, tableArgs));
-    for (const h of neverSpelledTableHits(maySpell)) {
+    const roots = everyTable ? [UNREAD_NAME] : scannedNames(masked, tableArgs);
+    const maySpell = spelledNameTest(roots);
+    // A name known whole is no family's when its `except` takes it (FIX-154).
+    const split = {
+      partly: () => spelledNameTest(roots.filter((root) => root.kind !== "text")),
+      whole: roots.flatMap((root) => (root.kind === "text" ? [root.text] : [])),
+    };
+    for (const h of neverSpelledTableHits(maySpell, {}, split)) {
       if (named.tables.some((known) => known.matcher === h.matcher)) continue;
       named.tables.push(h);
       sources.set(h.matcher, "argument");
@@ -4530,6 +4727,12 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       named.properties.push(h);
       sources.set(h.matcher, "file");
     }
+    // A listed preference a --file names counts as one the text names (FIX-154, as FIX-064 for tables).
+    for (const h of inFiles.preferences) {
+      if (named.preferences.some((known) => known.matcher === h.matcher)) continue;
+      named.preferences.push(h);
+      sources.set(h.matcher, "file");
+    }
     // One finding per rule and line.
     const lines = new Set([...hits.values()].map((h) => `${source.positionAt(h.offset).line}|${h.rule}`));
     const coarse = (offset: number, rule: string, what: string, effect: string): void => {
@@ -4539,30 +4742,55 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       hit(offset, rule, what, effect);
     };
     // A preference row (B-259): a listed preference the text names, and a write the scan cannot tie
-    // to a table in a script that names sys_user_preference, whose preference it cannot tell.
-    const preferenceTable = [m, ...strings.map((s) => s.value), ...templates.flatMap((t) => t.quasis), ...joinedStrings()].some(
-      (text) =>
-        text
-          .toLowerCase()
-          .match(/[a-z0-9_]+/g)
-          ?.includes(NEVER_PREFERENCE_TABLE) === true,
-    );
+    // to a table in a script that names sys_user_preference, whose preference it cannot tell; a
+    // --file that names the table counts as the text does (FIX-154, as FIX-064 for tables).
+    const namesPreferences = (text: string): boolean =>
+      text
+        .toLowerCase()
+        .match(/[a-z0-9_]+/g)
+        ?.includes(NEVER_PREFERENCE_TABLE) === true;
+    const preferenceTable = [m, ...strings.map((s) => s.value), ...templates.flatMap((t) => t.quasis), ...joinedStrings()].some(namesPreferences)
+      ? "script"
+      : Object.values(options.files ?? {}).some(namesPreferences)
+        ? "file"
+        : undefined;
+    const preferenceWhy =
+      preferenceTable === "file"
+        ? "in a script given a --file that names sys_user_preference, and the scan cannot tell which preference"
+        : "in a script whose text names sys_user_preference, and the scan cannot tell which preference";
     for (const write of writes) {
       for (const h of named.tables) {
         if (write.ops?.some((op) => h.matcher.ops.includes(op))) coarse(write.offset, h.row.rule, write.what, neverNamedEffect(h, sources.get(h.matcher)));
       }
       for (const h of named.properties) coarse(write.offset, h.row.rule, write.what, neverNamedEffect(h, sources.get(h.matcher)));
-      for (const h of named.preferences) coarse(write.offset, h.row.rule, write.what, neverNamedEffect(h));
+      for (const h of named.preferences) coarse(write.offset, h.row.rule, write.what, neverNamedEffect(h, sources.get(h.matcher)));
       if (preferenceTable && write.ops) {
-        for (const h of neverPreferenceRunTimeHits()) {
-          coarse(
-            write.offset,
-            h.row.rule,
-            write.what,
-            neverPreferenceRunTimeEffect(h, "in a script whose text names sys_user_preference, and the scan cannot tell which preference"),
-          );
-        }
+        for (const h of neverPreferenceRunTimeHits()) coarse(write.offset, h.row.rule, write.what, neverPreferenceRunTimeEffect(h, preferenceWhy));
       }
+    }
+    // The named control records (FIX-154): a record write or a run of a scheduled job in a script
+    // whose text, or a --file it is given, names one of a control's records. The scan cannot tell
+    // which record a write is of, so each counts.
+    const recordTexts = [m, ...strings.map((s) => s.value), ...templates.flatMap((t) => t.quasis), ...joinedStrings()];
+    const recordsNamed = neverRecordMentions(recordTexts).map((h) => ({ h, from: "script" as NameSource }));
+    for (const h of neverRecordMentions(Object.values(options.files ?? {}))) {
+      if (!recordsNamed.some((known) => known.h.matcher === h.matcher)) recordsNamed.push({ h, from: "file" });
+    }
+    for (const { h, from } of recordsNamed) {
+      for (const write of writes)
+        if (write.ops?.some((op) => h.matcher.ops.includes(op))) coarse(write.offset, h.row.rule, write.what, neverRecordEffect(h, from));
+      for (const run of jobRuns) coarse(run.offset, h.row.rule, run.what, neverRecordEffect(h, from));
+    }
+    // A drop whose table the scan does not read, in a script whose text, a table argument it may
+    // spell or a --file names a table of a control's named records: it deletes them all (review round 1).
+    if (untiedDrops.length > 0) {
+      const recordTables = neverRecordTablesNamedIn(texts).map((h) => ({ h, from: "script" as NameSource }));
+      const add = (hits: readonly NeverHit<NeverRecordMatcher>[], from: NameSource): void => {
+        for (const h of hits) if (!recordTables.some((known) => known.h.matcher === h.matcher)) recordTables.push({ h, from });
+      };
+      add(neverSpelledRecordTableHits(maySpell), "argument");
+      add(neverRecordTablesNamedIn(Object.values(options.files ?? {})), "file");
+      for (const { h, from } of recordTables) for (const drop of untiedDrops) coarse(drop.offset, h.row.rule, drop.what, neverDropRecordsEffect(h, from));
     }
     // A property write the scan cannot tell from one of `ai4snow.policy` (FIX-048): a name that is no
     // literal, the method taken without a call it reads, a row of `sys_properties`, and in a script
@@ -4583,6 +4811,9 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       if (found) found.fix = unseen === "row" || unseen === "table" ? PROPERTY_ROW_FIX : PROPERTY_NAME_FIX;
     }
   }
+  // A drop of a table and its extensions that the scan cannot show to be the customer's own: every
+  // listed table may extend it (FIX-154).
+  for (const drop of extensionDrops) for (const h of neverEveryTableHits()) hit(drop.offset, h.row.rule, drop.what, neverDropUnknownEffect(h));
 
   /** String literals joined by `+` (`'sys' + 'log'`), as one literal from the first one's start to the last one's end. */
   function joinedLiterals(): StringLiteral[] {

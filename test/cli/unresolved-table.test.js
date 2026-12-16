@@ -157,3 +157,34 @@ test("the same loop over a literal table keeps its verdict: --write and the appr
   assert.equal(sent.exit, 0, sent.stdout);
   assert.ok(sent.instance.calls.length > 0);
 });
+
+// FIX-154, the lead's call of 06:49: the script of a `javascript:` value in a query, which the instance runs when the
+// query runs, is held as the script's own write where it writes or drops a table it computes: `--allow
+// EXEC-QUERY-SCRIPT` lifts B-018's finding only. On a literal table that allow sends it, as before.
+const valueQuery = (body) => `var gr = new GlideRecord('incident');\ngr.addEncodedQuery("sys_id=javascript:${body} ''");\ngr.query();\nreturn 1;`;
+
+test("FIX-154: a javascript: value's script that writes or drops a table it computes is refused whatever the flags, --allow EXEC-QUERY-SCRIPT and its own allow too, on both profiles; nothing is sent", async () => {
+  for (const body of [
+    "var g = new GlideRecord(['sys', 'audit'].join('_')); g.deleteMultiple();",
+    "var s = gs.getProperty('x_acme.suffix'); new TableUtils('x_acme_' + s).drop();",
+  ]) {
+    const script = valueQuery(body);
+    for (const flags of [
+      [...WRITE, "--force", "--allow", "EXEC-QUERY-SCRIPT"],
+      [...WRITE, "--force", "--allow", `EXEC-QUERY-SCRIPT,${RULE},WRITE-SCHEMA`],
+    ]) {
+      const at = `${flags.join(" ")}\n${script}`;
+      const out = await cli(["run", ...flags], script, { files: false });
+      assert.deepEqual([out.exit, out.json.failure], [3, "blocked"], at);
+      assert.deepEqual(out.instance.calls, [], at);
+      assert.deepEqual([ruleOf(out)?.resolve, ruleOf(out)?.unlock], ["none", undefined], at);
+      const guarded = await cli(["run", ...flags, ...TICKET], script, { isProtected: true, files: false });
+      assert.deepEqual([guarded.exit, guarded.json.failure], [3, "protected"], at);
+      assert.deepEqual(guarded.instance.calls, [], at);
+    }
+  }
+  const literal = valueQuery("var g = new GlideRecord('x_acme_request'); g.deleteMultiple();");
+  const sent = await cli(["run", ...WRITE, "--allow", "EXEC-QUERY-SCRIPT"], literal, { approve: true, files: false });
+  assert.equal(sent.exit, 0, sent.stdout);
+  assert.ok(sent.instance.calls.length > 0);
+});

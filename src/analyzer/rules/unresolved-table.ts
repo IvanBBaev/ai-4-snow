@@ -20,6 +20,11 @@
 //   - a method named at run time (`gr[m]()`) and a function run with the record as `this`
 //     (`f.call(gr)`), on a record whose table is not known. On a value the analyzer cannot type
 //     both stay EXEC-DYNAMIC-MEMBER's, as callback idioms look the same;
+//   - a TableUtils drop (FIX-154 review round 3), which deletes every record of its table: called,
+//     as a tag, through `.call`, `.apply` or `Reflect.apply` with its arguments given there, or taken
+//     as a value, whose table is not known; its table is the drop's table argument, else the one
+//     its TableUtils is made with. A word only the `drop*` row matches, on a value the analyzer
+//     cannot type in a script that never names TableUtils (`menu.dropdown()`), is no drop (B-035);
 //   - a write method taken as a value (`var f = gr.deleteRecord`, a destructured one, one passed
 //     on): it may run on any record, so its table is not known even where `gr`'s is. With
 //     `.call`, `.apply`, `.bind` or `Reflect.apply` in place, the record is the one given there. On
@@ -66,18 +71,29 @@ import type {
   ObjectPattern,
   TaggedTemplateExpression,
 } from "../../../vendor/acorn/acorn.mjs";
-import { effectsAt, memberEffects, serverGlobal, stripGlobal, tableEffects, type EffectMatch, type TableEntry } from "../api.js";
+import {
+  dropWord,
+  effectsAt,
+  lookupBareMethod,
+  memberEffects,
+  namesClass,
+  serverGlobal,
+  stripGlobal,
+  tableEffects,
+  type EffectMatch,
+  type TableEntry,
+} from "../api.js";
 import { isFunction, staticPropertyName, valueFlow } from "../ast.js";
 import { isReflectApply } from "../invocations.js";
 import { CODE_FROM_STRING, holdsQueryScript, paramsTrust } from "../params-trust.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import { isScriptFunction, type Binding } from "../scope.js";
 import type { Finding, Position } from "../types.js";
-import { aliasedGlobalName, globalName, isTaken, mayBeOther } from "../values.js";
+import { aliasedGlobalName, globalName, isTaken, isUntyped, mayBeOther, UNKNOWN, type AbstractValue } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import { NEVER_OPS, type NeverOp } from "../../never/index.js";
 import { CALLED_FACT, TIER_X, tableMessage } from "./dangerous.js";
-import { NEVER_DML_METHODS, NEVER_FIX, neverGlobalOps, neverMethodOps, opsOfNames, opsOfThisCall, verbOf } from "./never.js";
+import { isTableDrop, NEVER_DML_METHODS, NEVER_FIX, neverGlobalOps, neverMethodOps, opsOfNames, opsOfThisCall, unlistedDropTables, verbOf } from "./never.js";
 import { globalNames, valueParts } from "./global-names.js";
 import { unwrap } from "./records.js";
 import { runs } from "./runs.js";
@@ -192,7 +208,7 @@ interface Site {
    * What tells whether the run's parameters name the table (FIX-159), where `record` does not: the
    * record a write runs on (`gr[m]()`, `f.call(gr)`), or a GlideMultiple* global's table argument.
    */
-  origin?: { readonly node: AnyNode; readonly kind: "record" | "table" };
+  origin?: { readonly node: AnyNode; readonly kind: "record" | "table" | "tableutils" };
 }
 
 /** The tier-X rules of some tables: the first table each comes from, and how many more have it. */
@@ -289,6 +305,35 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
     });
   };
 
+  /**
+   * `u[m](t)`: a method the analyzer cannot name, on a TableUtils, which may be one of its drops
+   * (review round 4): of its table argument, else of the table the TableUtils is made with.
+   */
+  const computedDrop = (member: MemberExpression, args: readonly AnyNode[], ctx: WalkContext): void => {
+    // Not a member an enumeration hands out (FIX-112's `o[…]()`), whose arguments no call shows.
+    if ((member.property as AnyNode).type === "SpreadElement") return;
+    const self = ctx.valueOf(member.object);
+    if (!self.some((v) => v.kind === "Class" && stripGlobal(v.name) === "TableUtils")) return;
+    const argValues = argumentValues(args, ctx);
+    const tables =
+      args.length > 0
+        ? (argValues[0] ?? [UNKNOWN]).map((v) => (v.kind === "Str" ? v.value : null))
+        : self.map((v) => (v.kind === "Class" && typeof v.table === "string" ? v.table : null));
+    const first = args[0];
+    const site = { position: positionOf(member.property), what: "A method named at run time on a TableUtils", ops: NEVER_OPS, untyped: false };
+    if (!tables.includes(null)) {
+      add(member, { ...site, reads: [member.object, ...(first && first.type !== "SpreadElement" ? [first] : [])] });
+      return;
+    }
+    const origin =
+      args.length === 0
+        ? { node: member.object, kind: "tableutils" as const }
+        : first && first.type !== "SpreadElement"
+          ? { node: first, kind: "table" as const }
+          : undefined;
+    add(member, { ...site, ...(origin ? { origin } : {}) });
+  };
+
   /** `gr[m]()`: a method the analyzer cannot name, on a record whose table it does not know. */
   const computedWrite = (member: MemberExpression, ctx: WalkContext): void => {
     const isOpen = mayBeUnresolvedRecord(member.object, ctx);
@@ -302,8 +347,160 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
     });
   };
 
+  /**
+   * The tables a drop run with `self` as its TableUtils and `args` (each argument's values, undefined
+   * for one the analyzer does not see) may drop: a listed drop's table argument, else the table its
+   * TableUtils is made with; a drop the API page does not list may drop either (never.ts). Null for
+   * one the analyzer cannot resolve.
+   */
+  const runTables = (
+    match: EffectMatch,
+    self: readonly AbstractValue[] | undefined,
+    args: ReadonlyArray<readonly AbstractValue[] | undefined> | undefined,
+  ): Array<string | null> => {
+    const entry = match.entry;
+    if (entry.kind !== "method" || entry.tableArg === undefined) return unlistedDropTables(self, args);
+    if (!args) return [null];
+    if (args.length > entry.tableArg) return (args[entry.tableArg] ?? [UNKNOWN]).map((v) => (v.kind === "Str" ? v.value : null));
+    return (self && self.length > 0 ? self : [UNKNOWN]).map((v) => (v.kind === "Class" && typeof v.table === "string" ? v.table : null));
+  };
+
+  const argumentValues = (args: ReadonlyArray<AnyNode | null | undefined>, ctx: WalkContext): Array<readonly AbstractValue[] | undefined> =>
+    args.map((arg) => (arg && arg.type !== "SpreadElement" ? ctx.valueOf(arg) : undefined));
+
+  /**
+   * A TableUtils drop (FIX-154 review round 3): it deletes every record of its table, so where the
+   * analyzer cannot resolve that table it is FIX-159's write on a table it cannot resolve, refused
+   * whatever the flags unless the run's parameters name the table: the drop's table argument, or
+   * the one its TableUtils is made with (`new TableUtils(A4S.params.t).drop()`). `args` undefined: a
+   * tag's, which the analyzer does not read. A word only the `drop*` row matches, on a value the
+   * analyzer cannot type in a script that never names TableUtils, is no drop (B-035, `dropWord`).
+   */
+  const dropWrite = (
+    member: MemberExpression,
+    matches: readonly EffectMatch[],
+    self: AnyNode | undefined,
+    args: readonly AnyNode[] | undefined,
+    ctx: WalkContext,
+    how?: string,
+  ): void => {
+    const drops = matches.filter((match) => isTableDrop(match.entry));
+    if (drops.length === 0 || dropWord(drops, ctx)) return;
+    const selfValues = self ? ctx.valueOf(self) : undefined;
+    const argValues = args ? argumentValues(args, ctx) : undefined;
+    const open = drops.filter((match) => {
+      // A call in place: the effect's own tables, which the table rules judge too.
+      const tables = how === undefined && match.tables.length > 0 ? match.tables : runTables(match, selfValues, argValues);
+      return tables.includes(null);
+    });
+    const name = memberName(member, ctx) ?? "drop";
+    if (open.length === 0) {
+      // Its table is the one the value model gives the TableUtils or the argument: where a name that
+      // value was read from may stand for another (the global object, a `with`), the drop is in
+      // doubt, as a write on such a record is (B-036; review round 4).
+      const typed = drops.find((match) => match.via === "class");
+      const first = args?.[0];
+      add(member, {
+        position: positionOf(member.property),
+        what: how ?? (typed?.receiver ? `${typed.receiver}.${name}()` : `${name}()`),
+        ops: NEVER_OPS,
+        untyped: !typed,
+        reads: [...(self ? [self] : []), ...(first && first.type !== "SpreadElement" ? [first] : [])],
+      });
+      return;
+    }
+    const typed = open.find((match) => match.via === "class");
+    const listed = open.every((match) => match.entry.kind === "method" && match.entry.tableArg !== undefined);
+    const first = args?.[0];
+    const origin =
+      args === undefined
+        ? undefined
+        : args.length === 0 && self
+          ? { node: self, kind: "tableutils" as const }
+          : listed && first && first.type !== "SpreadElement"
+            ? { node: first, kind: "table" as const }
+            : undefined;
+    add(member, {
+      position: positionOf(member.property),
+      what: how ?? (typed?.receiver ? `${typed.receiver}.${name}()` : `${name}()`),
+      ops: NEVER_OPS,
+      untyped: !typed,
+      ...(origin ? { origin } : {}),
+    });
+  };
+
+  /**
+   * A drop read without a call (FIX-154 review round 3): run in place through `.call`, `.apply` or
+   * `Reflect.apply`, on the TableUtils and with the arguments given there; taken as a value
+   * otherwise (stored, handed on, bound), when it may run on any table, as a taken write method may
+   * on any record.
+   */
+  const dropTaken = (node: MemberExpression, ctx: WalkContext): void => {
+    const matches = memberEffects(node, undefined, ctx).filter((match) => isTableDrop(match.entry));
+    if (matches.length === 0 || dropWord(matches, ctx)) return;
+    const name = memberName(node, ctx) ?? "drop";
+    const parent = ctx.parent;
+    const call = ctx.ancestors[ctx.ancestors.length - 2];
+    const through = parent?.type === "MemberExpression" && parent.object === node ? staticPropertyName(parent) : undefined;
+    const isThrough = (through === "call" || through === "apply") && call?.type === "CallExpression" && call.callee === parent;
+    const isApplied = parent?.type === "CallExpression" && parent.arguments[0] === node && isReflectApply(unwrap(parent.callee), ctx);
+    if (isThrough || isApplied) {
+      const host = (isApplied ? parent : call) as CallExpression;
+      const self = isApplied ? host.arguments[1] : host.arguments[0];
+      const list = isApplied ? host.arguments[2] : through === "apply" ? host.arguments[1] : undefined;
+      const array = list && list.type !== "SpreadElement" ? unwrap(list) : undefined;
+      const args =
+        !isApplied && through === "call"
+          ? host.arguments.slice(1)
+          : array?.type === "ArrayExpression" && !array.elements.some((e) => !e || e.type === "SpreadElement")
+            ? (array.elements as AnyNode[])
+            : list === undefined
+              ? []
+              : undefined;
+      dropWrite(
+        node,
+        matches,
+        self && self.type !== "SpreadElement" ? self : undefined,
+        args,
+        ctx,
+        `${name}, run through ${isApplied ? "Reflect.apply" : `.${through}`},`,
+      );
+      return;
+    }
+    if (parent?.type === "NewExpression" && parent.callee === node) return;
+    const typed = matches.some((match) => match.via === "class");
+    add(node, { position: positionOf(node.property), what: `${name}, taken without a call,`, ops: NEVER_OPS, fix: CALL_FIX, untyped: !typed });
+  };
+
+  /**
+   * A drop's name called or taken inside `with (object) { … }` (review round 4): a drop of the
+   * object's, where one may be a TableUtils or a value the analyzer cannot type. Its table is the
+   * call's argument, else the object's; a `with` around the one whose object it is may give another,
+   * as for a record (`inWith`), and a drop taken there may run on any table.
+   */
+  const withDrop = (id: Extract<AnyNode, { type: "Identifier" }>, ctx: WalkContext, how: string, args: readonly AnyNode[] | undefined): void => {
+    const entries = lookupBareMethod(id.name, (cls) => namesClass(ctx, cls)).filter(isTableDrop);
+    if (entries.length === 0) return;
+    // A word only the `drop*` row matches, in a script that never names TableUtils, is no drop (B-035).
+    if (entries.every((entry) => entry.kind === "method" && entry.method.endsWith("*")) && !namesClass(ctx, "TableUtils")) return;
+    const objects = withObjects.filter((object) =>
+      ctx.valueOf(object).some((v) => (v.kind === "Class" && stripGlobal(v.name) === "TableUtils") || isUntyped(v)),
+    );
+    if (objects.length === 0) return;
+    const site = { position: positionOf(id), what: how, ops: NEVER_OPS };
+    const argValues = args ? argumentValues(args, ctx) : undefined;
+    const open =
+      !args ||
+      objects.some((object) =>
+        entries.some((entry) => runTables({ entry, via: "class", tables: [] } as EffectMatch, ctx.valueOf(object), argValues).includes(null)),
+      );
+    if (open) add(id, { ...site, untyped: true });
+    else add(id, { ...site, untyped: false, reads: [], inWith: { object: objects[0]!, nested: withObjects.length > 1 } });
+  };
+
   /** A name called inside `with (object) { … }`: a write method of the object. */
-  const withWrite = (id: Extract<AnyNode, { type: "Identifier" }>, ctx: WalkContext, how = `${id.name}() inside with`): void => {
+  const withWrite = (id: Extract<AnyNode, { type: "Identifier" }>, ctx: WalkContext, how = `${id.name}() inside with`, args?: readonly AnyNode[]): void => {
+    if (id.name.startsWith("drop")) withDrop(id, ctx, how, args);
     if (!NEVER_DML_METHODS.has(id.name)) return;
     const typed = withObjects.some((object) => mayBeUnresolvedRecord(object, ctx));
     const untyped = withObjects.some((object) => ctx.valueOf(object).some((v) => v.kind === "Unknown"));
@@ -317,16 +514,19 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
     const callee = unwrap(node.callee);
     if (callee.type === "Identifier") {
       callees.add(callee);
-      withWrite(callee, ctx);
+      withWrite(callee, ctx, undefined, node.arguments);
       return;
     }
     if (callee.type !== "MemberExpression") return;
     const name = memberName(callee, ctx);
     if (name === undefined) {
       computedWrite(callee, ctx);
+      computedDrop(callee, node.arguments, ctx);
       return;
     }
     if (THIS_METHODS.has(name)) thisWrite(node, callee, ctx);
+    // A TableUtils drop: a write of every record of its table (FIX-154 review round 3).
+    if (name.startsWith("drop")) dropWrite(callee, effectsAt(node, ctx), callee.object, node.arguments, ctx);
     if (!NEVER_DML_METHODS.has(name)) return;
     const matches = effectsAt(node, ctx);
     // The wrapper's helpers get the record as an argument. On another receiver which may be
@@ -363,6 +563,9 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
     if (parent?.type === "CallExpression" && parent.callee === node) return;
     if (parent?.type === "TaggedTemplateExpression" && parent.tag === node) return;
     const name = memberName(node, ctx);
+    if (name !== undefined && name.startsWith("drop")) {
+      if (valueFlow(node, ctx.ancestors) !== undefined) dropTaken(node, ctx);
+    }
     if (name === undefined || !NEVER_DML_METHODS.has(name)) return;
     const matches = memberEffects(node, undefined, ctx).filter((match) => match.entry.kind === "method" && match.entry.dml);
     if (matches.length === 0) {
@@ -467,6 +670,15 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
           untyped: false,
         });
       }
+      // A drop taken by destructuring may run on any table, as one taken without a call (review round 4);
+      // a word only the `drop*` row matches, in a script that never names TableUtils, is no drop (B-035).
+      if (key !== undefined && key.startsWith("drop")) {
+        const entries = lookupBareMethod(key, (cls) => namesClass(ctx, cls)).filter(isTableDrop);
+        const utils = values?.some((v) => v.kind === "Class" && stripGlobal(v.name) === "TableUtils") === true;
+        const exempt = entries.every((entry) => entry.kind === "method" && entry.method.endsWith("*")) && !namesClass(ctx, "TableUtils");
+        if (entries.length > 0 && (utils || !exempt))
+          add(property, { position: positionOf(property), what: `${key}, taken by destructuring,`, ops: NEVER_OPS, fix: CALL_FIX, untyped: !utils });
+      }
       if (key === undefined || !NEVER_DML_METHODS.has(key)) continue;
       const site = { position: positionOf(property), what: `${key}, taken by destructuring,`, ops: neverMethodOps(key), fix: CALL_FIX, untyped: !typed };
       const target = property.value.type === "AssignmentPattern" ? property.value.left : property.value;
@@ -505,6 +717,8 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
       if (memberName(tag, ctx) === undefined) computedWrite(tag, ctx);
       else {
         const matches = memberEffects(tag, undefined, ctx);
+        // A drop as a tag gets the template's strings as its table, which the analyzer does not read (FIX-154 review round 3).
+        if (memberName(tag, ctx)!.startsWith("drop")) dropWrite(tag, matches, tag.object, undefined, ctx);
         const helper = matches.some((match) => match.entry.kind === "method" && match.entry.class === "A4S");
         memberWrite(tag, matches, helper ? undefined : tag.object, ctx, true);
       }
@@ -520,7 +734,13 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
       if (owner) readsArguments.add(owner);
     }
     // `with (gr) { var f = deleteRecord; }`: the name of a write method, taken.
-    if (withObjects.length > 0 && ctx.key !== "callee" && ctx.key !== "tag" && NEVER_DML_METHODS.has(node.name) && ctx.parent?.type !== "MemberExpression") {
+    if (
+      withObjects.length > 0 &&
+      ctx.key !== "callee" &&
+      ctx.key !== "tag" &&
+      (NEVER_DML_METHODS.has(node.name) || node.name.startsWith("drop")) &&
+      ctx.parent?.type !== "MemberExpression"
+    ) {
       if (valueFlow(node, ctx.ancestors) !== undefined) withWrite(node, ctx, `${node.name}, taken inside with,`);
     }
   };
@@ -767,7 +987,37 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
     const origin = site.record ? { node: site.record, kind: "record" as const } : site.origin;
     // `A4S.params.<name>` must be the file's text wherever the script reads it (params-trust.ts).
     if (!origin || !paramsTrust(ctx).params) return false;
-    return origin.kind === "record" ? parameterRecord(origin.node, ctx, 0) : parameterTable(origin.node, ctx, true);
+    return origin.kind === "record"
+      ? parameterRecord(origin.node, ctx, 0)
+      : origin.kind === "tableutils"
+        ? parameterTableUtils(origin.node, ctx, 0)
+        : parameterTable(origin.node, ctx, true);
+  };
+
+  const parameterUtils = new Map<Binding, Naming>();
+  /**
+   * True when a TableUtils is made on a table the run's parameters name (`new TableUtils(t)`),
+   * directly or through plain variables whose every assignment is one (at most MAX_RECORD_STEPS):
+   * the table a drop without a table argument drops (FIX-154 review round 3).
+   */
+  const parameterTableUtils = (expr: AnyNode, ctx: FinishContext, steps: number): Naming => {
+    const node = unwrap(expr);
+    if (globals.mayChange(node, ctx)) return false;
+    if (!ctx.valueOf(node).every((v) => v.kind === "Class" && stripGlobal(v.name) === "TableUtils" && !mayBeOther(v))) return false;
+    if (node.type === "NewExpression") {
+      const table = node.arguments[0];
+      return table !== undefined && table.type !== "SpreadElement" ? parameterTable(table, ctx, true) : false;
+    }
+    if (node.type !== "Identifier" || steps >= MAX_RECORD_STEPS) return false;
+    const binding = plainBinding(node, ctx);
+    if (!binding) return false;
+    const known = parameterUtils.get(binding);
+    if (known !== undefined) return known;
+    parameterUtils.set(binding, false);
+    let answer: Naming = "plain";
+    for (const d of binding.definitions) if (!(answer = joined(answer, parameterTableUtils(d.value!, ctx, steps + 1)))) break;
+    parameterUtils.set(binding, answer);
+    return answer;
   };
 
   const rulesOfTable = new Map<string, ReadonlyMap<string, TableEntry>>();

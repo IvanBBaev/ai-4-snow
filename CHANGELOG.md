@@ -907,6 +907,50 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
 
 ### Security
 
+- The never list (version 7) refuses more of what turns its controls off, on every profile under
+  every flag (FIX-154). `NEVER-CONTROL` now refuses a write of a control's named records in tables
+  that also hold ordinary data: a group, a membership, a role grant or containment, an ACL or its
+  role, a scheduled job or its trigger, and a run of a scheduled job (`gs.executeNow`; in a script
+  only the text scan judges, `executeNow` named anywhere), in a script whose strings or `--file`
+  texts name a documented record of Scripting Governance (the Conditional Script Writer group and
+  its jobs, `snc_required_script_writer_permission`, the Disable and Enable Scripting Governance
+  scripts, the data type ACLs `*.[…]`) or of MFA's exemptions (the MFA Exempted User Group, its
+  roles and their containment); the tables' other records keep their own rules. It refuses any write of the tables of the MFA, adaptive
+  authentication, dictionary attribute and field encryption families the documentation does not name
+  (`multi_factor*`, `sys_mfa*`, `sys_auth_*`, `sys_schema_attribute*`, `sys_dictionary*`,
+  `sys_encryption*`, `sys_kmf*`, …), failing closed, but their documented tables of other data
+  (`sys_dictionary`, `sys_schema_attribute`, `sys_auth_profile*`, `sys_auth_scope*`), and the
+  properties of audit's engine (`glide.db.audit*`, `glide.audit*`), of MFA (`glide.multifactor*`,
+  `glide.authenticate.mfa*`, `glide.auth.mfa*`, `glide.webauthn*`) and adaptive authentication's
+  switch (`glide.authenticate.auth.policy*`). A `TableUtils` drop of a listed table is refused as
+  every write of it, `sys_properties`, `sys_user_preference` and the named records' tables
+  included, also in a script only the text scan judges; `dropTableAndExtensions()` also as a drop
+  of each listed table that extends its table (the knowledge's hierarchy; without it, every listed
+  table but under a customer's own table); a drop method the API page does not list as a drop of
+  its `TableUtils`'s table and of each table an argument names, with their extensions; and a drop
+  whose table the analyzer cannot resolve, or may misread as it may a record's (a `TableUtils` or a
+  table name the global object, a `with`, a parameter or a pattern may change, a drop destructured
+  or by a method named at run time), is FIX-159's write on such a table, `WRITE-UNRESOLVED-TABLE`
+  refused whatever the flags unless the run's parameters name it (`new TableUtils(A4S.params.t)`
+  with a `--file`, which waits for `--allow WRITE-UNRESOLVED-TABLE` beside `--allow WRITE-SCHEMA`),
+  as a GlideRecord write of the same table is; before, every drop was
+  `WRITE-SCHEMA`, which `--allow WRITE-SCHEMA` sent on a profile that is not protected. A write or
+  a drop on a table it computes, in the script of a `javascript:` value in a query, which the
+  instance runs when the query runs, is FIX-159's refusal too, outside a story frame as well as
+  inside: `--allow EXEC-QUERY-SCRIPT` lifts B-018's finding only, and no `--file` names the table
+  there; before, that allow sent it outside a frame. A
+  preference record write whose table only a `--file` names as `sys_user_preference` is now
+  `WRITE-UPDATESET-SWITCH`, as a listed table named in a file is a row's (FIX-064). A drop's table
+  built in parts (its argument or its `TableUtils`'s constructor's, `'sys_aud' + s`) counts where
+  the parts may spell a listed table, as a record's does (FIX-065). In a script only the text scan
+  judges, `executeNow` named where the scan reads no call of it (taken into a variable, handed to
+  `forEach`, a bare name inside `with`, a key) is a run of a scheduled job with `EXEC-ASYNC-JOB`:
+  an ordinary run reached so now needs `--allow EXEC-ASYNC-JOB`, as a direct call does, where
+  `--write --force` sent it, and a protected profile refuses it (`failure: "protected"`). A word
+  only TableUtils's `drop*` row matches (`menu.dropdown('toggle')`), on a value the analyzer cannot
+  type in a script that never names `TableUtils`, stays `WRITE-SCHEMA` on both paths.
+  `before()` refuses a drop of a listed table and a family's table; the frame's validator refuses
+  a family's table.
 - With knowledge, a write over a condition the KB rules cannot check is refused (exit 3, nothing
   sent) wherever the run is in write mode, not only with `--write`. A write that `--allow` runs
   without `--write` (`gr[m]()` under `EXEC-DYNAMIC-MEMBER`, `eval()` under `EXEC-DYNAMIC`) over a

@@ -237,3 +237,52 @@ function compileNames(roots: readonly SpelledName[], property: boolean, maxWork:
     return property ? rootCodes.map((root) => ((plainEnds[root * states]! | knownEnds[root * states]!) & (1 << end)) !== 0) : all(false);
   };
 }
+
+/** The customer's own tables' prefixes: `u_` in global, `x_` in a scope (never/index.ts `isCustomerTable`). */
+const CUSTOMER_PREFIX = /^(?:u|x)_/i;
+
+/**
+ * True when every name `roots` may spell starts with the customer's prefix (FIX-154 review round 3):
+ * a known text of two characters or more begins each, through joins and choices. A name that may
+ * start with a part no check can read, or that spells nothing known, is no such name.
+ */
+export function spellsCustomerOnly(roots: readonly SpelledName[]): boolean {
+  /** The texts each name may start with, joined until two characters are known; undefined where a name may start otherwise. */
+  const starts = (name: SpelledName, seen: ReadonlySet<SpelledName>): string[] | undefined => {
+    switch (name.kind) {
+      case "text":
+        return [name.text];
+      case "unknown":
+      case "unread":
+        return undefined;
+      case "choice": {
+        // A variable that holds itself adds no start of its own.
+        if (seen.has(name)) return [];
+        const inner = new Set(seen).add(name);
+        const out: string[] = [];
+        for (const branch of name.of) {
+          const found = starts(branch, inner);
+          if (!found) return undefined;
+          out.push(...found);
+        }
+        return out;
+      }
+      case "join": {
+        let heads = [""];
+        for (const part of name.parts) {
+          if (heads.every((head) => head.length >= 2)) break;
+          const found = starts(part, seen);
+          if (!found) return heads.every((head) => head.length >= 2) ? heads : undefined;
+          heads = heads.flatMap((head) => (head.length >= 2 ? [head] : found.map((text) => head + text)));
+        }
+        return heads;
+      }
+    }
+  };
+  if (roots.length === 0) return false;
+  for (const root of roots) {
+    const found = starts(root, new Set());
+    if (!found || found.length === 0 || !found.every((text) => CUSTOMER_PREFIX.test(text))) return false;
+  }
+  return true;
+}

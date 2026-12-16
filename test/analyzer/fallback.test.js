@@ -188,7 +188,7 @@ test("the never list in an unparseable script: literal or joined names, any case
   assert.deepEqual([never.action, never.resolve, never.never, never.unlock, never.confidence], ["block", "none", true, undefined, "medium"]);
   assert.match(
     never.message,
-    /^update\(\) on sys_history_line: updates records of sys_history_line, .*never list \(version 6\), and no flag unlocks it\. The script does not parse/,
+    /^update\(\) on sys_history_line: updates records of sys_history_line, .*never list \(version 7\), and no flag unlocks it\. The script does not parse/,
   );
 });
 
@@ -217,7 +217,7 @@ test("a script only the scan judges fails closed on the never list: a write in a
   const [coarse] = never("var t = 'sys_audit';\nvar gr = new GlideRecord(t);\ngr.deleteMultiple();");
   assert.match(
     coarse.message,
-    /^deleteMultiple\(\): writes in a script whose text names a table matching sys_audit\*, .*the scan cannot tell what it writes; it is on ai-4-snow's never list \(version 6\)/,
+    /^deleteMultiple\(\): writes in a script whose text names a table matching sys_audit\*, .*the scan cannot tell what it writes; it is on ai-4-snow's never list \(version 7\)/,
   );
   // The ops of the write count: syslog's rows refuse an update or a delete, not an insert; a read is no write.
   assert.deepEqual(never("var t = 'syslog';\nvar gr = new GlideRecord(t);\ngr.insert();"), []);
@@ -233,7 +233,8 @@ test("a script only the scan judges fails closed on the never list: a write in a
 
 test("a table argument spelled in parts is read past any operand, any number of values and any depth (FIX-065)", () => {
   const never = (text) => rulesAt(`${text}\ngr.update();`).filter((r) => r.startsWith("NEVER"));
-  const both = ["NEVER-EVIDENCE@2:4", "NEVER-PLATFORM-APP@2:4"];
+  // A name that ends in '_scope' may be sys_scope's, an evidence table's and, by its families' prefixes, a control table's (FIX-154).
+  const both = ["NEVER-EVIDENCE@2:4", "NEVER-CONTROL@2:4", "NEVER-PLATFORM-APP@2:4"];
   for (const arg of [
     `f(${"x, ".repeat(400)}y) + '_scope'`,
     "new String(kind) + '_scope'",
@@ -264,7 +265,7 @@ test("a table argument spelled in parts is read past any operand, any number of 
     "var f = (a, t) => 1;",
     "try {} catch (t) {}",
   ])
-    assert.equal(never(`var t = 'x_kg';\n${write}\nt += '_scope';\nvar gr = new GlideRecord(t);`).length, 2, write);
+    assert.equal(never(`var t = 'x_kg';\n${write}\nt += '_scope';\nvar gr = new GlideRecord(t);`).length, both.length, write);
   for (const read of [
     "",
     "if (t) {}",
@@ -294,33 +295,34 @@ test("a table argument the scan cannot place counts as listed: past its nesting,
   assert.equal(rules("t", "var t = 'x_kg';\nt += kind;\n").size, 0);
   // A name no parser starts this way is any text, and no crash.
   assert.deepEqual([...rules("'sys_scop' + \u203fx", "(\u203fx) = 'a';\n")], ["NEVER-PLATFORM-APP@3:4"]);
-  // A variable the script declares, also after a comma, holds what the script gives it; another may hold more.
+  // A variable the script declares, also after a comma, holds what the script gives it; another may hold more: then
+  // its name, which ends in '_scope', may be sys_scope's, an evidence table's and, by a family's prefix, a control table's (FIX-154).
   for (const [declare, count] of [
     ["var a = f(1, 2), t = 'x_kg';", 0],
     ["var a, b = c ? 1 : 2, t = 'x_kg';", 0],
     ["var { a } = o, [b] = l, t = 'x_kg';", 0],
     ["for (var i = 0, t = 'x_kg'; i < 1; i++) {}", 0],
     ["var t; try { t = 'x_kg'; } catch (e) { var u; }", 0],
-    ["f(a, t = 'x_kg');", 2],
-    ["for (var a in o, t = 'x_kg') {}", 2],
-    ["for (let t = 'x_kg'; ;) {}", 2],
-    ["function f() { var t = 'x_kg'; }", 2],
-    ["function f() { var t; }\nif (c) t = 'x_kg';", 2],
+    ["f(a, t = 'x_kg');", 3],
+    ["for (var a in o, t = 'x_kg') {}", 3],
+    ["for (let t = 'x_kg'; ;) {}", 3],
+    ["function f() { var t = 'x_kg'; }", 3],
+    ["function f() { var t; }\nif (c) t = 'x_kg';", 3],
     // One a statement gives a value before any use holds that value, declared or not.
     ["var a = 1; t = 'x_kg';", 0],
     ["f(a)\nt = 'x_kg'", 0],
     ["i++\nt = 'x_kg'", 0],
-    ["if (a)\nt = 'x_kg';", 2],
-    ["function f() t = 'x_kg';", 2],
-    ["function f()\nt = 'x_kg';", 2],
-    ["var g = function ()\nt = 'x_kg';", 2],
-    ["class A { static { var t = 'x_kg'; } }", 2],
-    ["if (a) {} else\nt = 'x_kg';", 2],
-    ["a = t; t = 'x_kg';", 2],
-    ["t = t ? t : 'x_kg';", 2],
-    ["with (o) t = 'x_kg';", 2],
+    ["if (a)\nt = 'x_kg';", 3],
+    ["function f() t = 'x_kg';", 3],
+    ["function f()\nt = 'x_kg';", 3],
+    ["var g = function ()\nt = 'x_kg';", 3],
+    ["class A { static { var t = 'x_kg'; } }", 3],
+    ["if (a) {} else\nt = 'x_kg';", 3],
+    ["a = t; t = 'x_kg';", 3],
+    ["t = t ? t : 'x_kg';", 3],
+    ["with (o) t = 'x_kg';", 3],
     ["var t = 'x_kg'; with (o) { a = 1; }", 0],
-    ["var t = 'x_kg'; with (o) { f(t); }", 2],
+    ["var t = 'x_kg'; with (o) { f(t); }", 3],
   ])
     assert.equal(rules("t", `${declare}\nt += '_scope';\n`).size, count, declare);
 });

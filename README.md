@@ -491,7 +491,10 @@ stale knowledge, a suppression comment nor `--force` lowers it.
 The analyzer treats `A4S.mustInsert(gr)` / `A4S.mustUpdate(gr)` as writes on `gr`'s table (the
 helpers reached through an alias or a parameter too; taken without a call, through
 `.call`/`.apply`/`.bind` or destructured, as a write of an unknown table
-(`WRITE-UNRESOLVED-TABLE`), plus `EXEC-DYNAMIC-MEMBER` when taken), and `A4S.count(table, query)` as
+(`WRITE-UNRESOLVED-TABLE`), plus `EXEC-DYNAMIC-MEMBER` when taken; where the script may replace a
+helper, hands `A4S` to code the analyzer does not see or re-points `GlideRecord`, and with `--raw`,
+also as a write of an unknown table, beside `A4S.table(…)` giving its record or anything,
+FIX-141), and `A4S.count(table, query)` as
 `new GlideAggregate(table)` with `addEncodedQuery(query)`: the `KB-*` checks, the encoded-query
 checks and the table rules (`PERF-HUGE-TABLE`, `PERF-HOT-TABLE-SCAN`) apply to it as to that
 GlideAggregate. The wrapper of a protected instance has neither write helper: it is read-only.

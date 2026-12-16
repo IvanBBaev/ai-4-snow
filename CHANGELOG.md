@@ -872,6 +872,38 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Security
 
+- The wrapper's table helper is no longer trusted where the script may not be calling the wrapper's
+  own: where it shows a way to replace a helper, hands `A4S` or its value to code the analyzer does
+  not see, or re-points the `GlideRecord` the helper makes its record with, `A4S.table(…)` and
+  `new A4S.table(…)` on `A4S` itself give their record or anything, as through an alias, and so
+  does every helper call with `--raw`, where no wrapper runs. The never list and the write rules
+  refuse what such a value may do: a listed property set through it, a listed table's records
+  deleted, an access field written or evidence purged through a record of another table, an
+  impersonation, a member read under a name at run time where the wrapper runs; before, they judged only the table the
+  call names, so these passed. A property row written through such a record is refused as one the
+  analyzer cannot tell from a listed property's. The rules that only add findings (the performance,
+  knowledge and correctness rules) still judge the record, as the record or anything FIX-142 gives
+  a doubted form: no check of it vouches for anything (`isValid()` exempts no table from
+  `KB-UNKNOWN-TABLE`, a limit makes no loop's reads few), and `A4S.count` there reads no
+  `sys_properties` in place. There, a record of a field-narrowed
+  table handed to `A4S.mustUpdate` or `A4S.mustInsert` counts as handed to code the analyzer does
+  not see, and those helpers' writes may be on any table. In a script that does not parse, the
+  text scan reads the call of a member named `table` or `count` on any receiver, and `A4S` by how
+  the script uses it: `A4S.table(…)` called where it is named (by `?.` too, as a tag, or under a
+  name written with escapes) names its record's table, and a read or call of another member the
+  wrapper defines hands nothing out. Any other use of `A4S` (as a value or by a bracket key, a
+  member written or one the wrapper does not define, which gets `A4S` as its `this` from the script
+  or the object prototype, `table` or `count` not called where it is named, the word in a string,
+  the script's own `arguments`, a built-in prototype written, text the scan may misread around a
+  slash or in an XML literal, and with `--raw` the global object) makes every value the script
+  spells count as the helper's table, and past a bound every listed table; before, the helper
+  through an alias, a destructuring or a string key got only `WRITE-UNRESOLVED-TABLE`. There, and
+  where the script replaces the helper or `GlideRecord` or goes with `--raw`, a write of a record
+  `A4S.table` makes is refused as one on its table and on a table the scan cannot resolve, and so
+  is that of `A4S.mustUpdate` or `A4S.mustInsert`, also where the script replaces either helper or
+  `A4S`; before, each was judged on its table alone, or, where the script replaced `A4S` or its
+  `table`, on a table the scan cannot resolve alone. The scan decodes a string's legacy octal
+  escapes too (FIX-141).
 - A write through a name the script assigns `A4S` without declaring it (`api = A4S`) is one on a
   table the analyzer cannot resolve again, as before FIX-089: it needs
   `--allow WRITE-UNRESOLVED-TABLE` beside `--write`, which `--force` does not lift. Such a name is a

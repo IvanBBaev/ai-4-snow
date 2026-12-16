@@ -67,7 +67,7 @@ import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import { aroundText, queryBodyJudge, type QueryBodyJudge, type QuerySite } from "../query-body.js";
 import type { Binding, Definition } from "../scope.js";
 import type { AnalyzeOptions, Finding, Position } from "../types.js";
-import { aliasedGlobalName, globalName, type ValueSet } from "../values.js";
+import { aliasedGlobalName, globalName, likely, type ValueSet } from "../values.js";
 import type { WalkContext, WalkRule } from "../walk.js";
 import { QUERY_BUILDING, unwrap } from "./records.js";
 import type { DataTrust } from "./never.js";
@@ -229,7 +229,8 @@ function withAppends(base: Strings, appends: Strings): Strings {
 
 /** The one table of the GlideRecord or GlideQuery values, when they name one. */
 function tableOf(values: ValueSet): string | undefined {
-  const tables = new Set(values.map((v) => (v.kind === "GR" || v.kind === "GQ" ? v.table : null)));
+  // A helper's record in doubt names its record's table (values.ts `likely`, FIX-141).
+  const tables = new Set(likely(values).map((v) => (v.kind === "GR" || v.kind === "GQ" ? v.table : null)));
   const [table] = tables;
   return tables.size === 1 && table ? table : undefined;
 }

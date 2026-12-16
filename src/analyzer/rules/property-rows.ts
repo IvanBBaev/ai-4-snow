@@ -369,7 +369,7 @@ function readRows(program: Program, scopes: ScopeAnalysis, table: RowTable, opti
       done = ctx;
     },
   };
-  walk(program, [tracker.rule, globals.rule, uses, ...(table.followed ? [flow.rule, entered.rule] : [])], { scopes });
+  walk(program, [tracker.rule, globals.rule, uses, ...(table.followed ? [flow.rule, entered.rule] : [])], { scopes, raw: options.raw === true });
   const ctx = done!;
   const functionStarts = functions.map((fn) => fn.start);
   // A helper the script replaces may keep the record.
@@ -389,8 +389,11 @@ function readRows(program: Program, scopes: ScopeAnalysis, table: RowTable, opti
     return globals.mayBeReached(binding, ctx) || globals.mayChange(definition.target, ctx) ? undefined : definition;
   };
 
+  // The tracker counts the call of a helper that may not be the wrapper's as its record (values.ts
+  // `likely`): such a record is not followed, as a value the analyzer cannot type is not (FIX-141).
   const records = new Map<Binding, RecordUse>();
-  for (const record of tracker.records(ctx)) records.set(record.binding, record);
+  for (const record of tracker.records(ctx))
+    if (!ctx.values.bindingValue(record.binding).some((v) => v.kind === "Unknown")) records.set(record.binding, record);
 
   const stringsOf = (expr: AnyNode): string[] | undefined => {
     if (expr.type === "SpreadElement") return undefined;

@@ -37,7 +37,7 @@ import { memberNameOf, methodRuns, runsOthers } from "../invocations.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import type { Binding, Definition, Scope, ScopeAnalysis } from "../scope.js";
 import type { Position } from "../types.js";
-import { aliasedGlobalName, globalName, isUntyped, mayBeOther, type AbstractValue, type Values, type ValueSet } from "../values.js";
+import { aliasedGlobalName, globalName, isUntyped, likely, mayBeOther, type Values, type ValueSet } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import { composeRules, QUERY_BUILDING, recordTracker, unwrap, type KnowledgeHooks, type MemberUse, type RecordTracker, type RecordUse } from "./records.js";
 
@@ -349,7 +349,11 @@ function rootBinding(expr: AnyNode, ctx: WalkContext): Binding | undefined {
   return n.type === "Identifier" ? ctx.binding(n) : undefined;
 }
 
-const isElement = (values: readonly AbstractValue[]): boolean => values.length > 0 && values.every((v) => v.kind === "Element");
+/** Every value is a GlideElement; a helper's record in doubt counts as its record (values.ts `likely`): these rules only add findings (FIX-141). */
+const isElement = (values: ValueSet): boolean => {
+  const kept = likely(values);
+  return kept.length > 0 && kept.every((v) => v.kind === "Element");
+};
 
 /** How many object or array literals and variables CORR-PUSH-ELEMENT follows into one stored value. */
 const MAX_VALUE_DEPTH = 32;
@@ -399,7 +403,7 @@ const PRINT_PATH_OWNERS: string[] = [
  * field is not one known name.
  */
 function valueRead(element: AnyNode, ctx: WalkContext): string | undefined {
-  const fields = new Set(ctx.valueOf(element).map((v) => (v.kind === "Element" ? v.field : "")));
+  const fields = new Set(likely(ctx.valueOf(element)).map((v) => (v.kind === "Element" ? v.field : "")));
   const [field] = fields;
   if (fields.size !== 1 || !field) return undefined;
   let n = unwrap(element);
@@ -1133,7 +1137,7 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
         }
       return undefined;
     }
-    const values = ctx.valueOf(e);
+    const values = likely(ctx.valueOf(e));
     const java =
       values.length > 0 &&
       values.every((v) => v.kind === "GR" || v.kind === "Element" || v.kind === "User" || v.kind === "Session" || (v.kind === "Class" && isJavaClass(v.name)));

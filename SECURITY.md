@@ -549,7 +549,9 @@ cannot type (`gr[m](…)`, also as a tag, but not on `gs` or another platform or
 sets a field it cannot name unless every name it may have sets none (FIX-062 review round 1), and
 a `sys_db_object` or `sys_dictionary` record handed to code the analyzer does not follow, or put
 into an array, an object, a member or a return value, or thrown, counts as setting a field it
-cannot name. So does an element's `setValue` or `setDisplayValue` on a value the analyzer cannot
+cannot name; the wrapper's helpers are such code where they may not be its own: the script may
+replace one, hand `A4S` to code the analyzer does not see or re-point `GlideRecord`, or goes with
+`--raw` (FIX-141). So does an element's `setValue` or `setDisplayValue` on a value the analyzer cannot
 trace to its field (a helper's parameter or return value, `gr[m](…)` where `m` may be
 `getElement`); an element of such a table handed over or put there sets its field
 (`lib.off(d.audit)`, also as a tag's substitution); such a record or element given to the
@@ -633,7 +635,8 @@ A property write whose name the analyzer cannot tell from a listed one is refuse
 - a record write on a table the analyzer cannot resolve, in a script that names `sys_properties`
   other than for a record it keeps to itself as above, or for a read in place. `A4S.count` reads it
   in place only where it is surely the wrapper's: called on `A4S` or an alias of it, in a script
-  that cannot have replaced the helper (FIX-142).
+  that cannot have replaced the helper (FIX-142), nor hand `A4S` to code the analyzer does not see,
+  and not with `--raw` (FIX-141).
 
 Reads of any property, `gs.getProperty` and `GlideProperties.get` are not touched. `set` of a
 value the analyzer cannot type counts only in a script that names `GlideProperties`: a `Map` has
@@ -649,7 +652,24 @@ call whose method it cannot name, `.call`, `.apply` or `.bind`) in a script whos
 or strings (not its comments), or a `--file` it is given, name a listed table or property as a
 whole word, in any case, is refused for the ops of that write. The scan also spells the first argument of a class that may
 create a record (a GlideRecord-like, GlideQuery, GlideMultipleUpdate or GlideMultipleDelete,
-`A4S.table`, or a class it does not know), split between variables, literals and templates
+`A4S.table`, or a class it does not know), and of every call of a member named `table` or
+`count`, on any receiver or none (by a key it reads too, `?.`, a tag, `.call`, `.apply`, `.bind`
+or `Reflect.apply`). It reads the wrapper's `A4S` by how the script uses it (FIX-141): a read or
+call of a member the wrapper defines (`table`, `count`, `params`, `mustInsert`, `mustUpdate`,
+`assertSchema`, `version`) where it is named hands nothing out, `table` and `count` only where
+they are called there. Any other use of `A4S` may give the helper any name: `A4S` as a value or by
+a bracket key, a member written (assigned, updated, deleted or bound), a member the wrapper does
+not define, which gets `A4S` as its `this` from the script or the object prototype, a member named
+`A4S`, the word in a string, the script's `arguments` outside its functions or a function's read
+as a member, a prototype other than the script's own class's used otherwise than by a read in
+place, which every object inherits from, with `--raw` the global object as a value or by a
+bracket key, and text the scan may misread: a slash after a statement head's `)`, a `}`, `++` or
+`--`, a member named like a keyword, a word that is a keyword only in some places or a number that
+ends in a dot, which it may read otherwise than the engine, and an XML literal. Names and strings
+are read with their escapes decoded; a type test (`typeof`) hands nothing out. There every value
+the script spells counts as such a first argument (each argument, list item, member value, value
+assigned, returned or chosen, and each tagged template), and past 4,096 of them every listed table
+does. Each is split between variables, literals and templates
 (`var p = 'sys_'; new GlideRecord(p + 'audit')`), and refuses one whose known parts, all
 table-name characters, a listed table may have, in every branch and through a variable that
 grows, as in a script that parses (FIX-065). It knows no scopes, so variables of one name count
@@ -965,8 +985,12 @@ to a parameter with a default value, a pattern or a rest element, passed through
 a spread or an array's callback (`forEach` and the like), or given to a function that only a copy
 of its name, or a name given other values too, calls. In a
 script only the text scan judges, the scan ties a write to a table only where the record is
-created on a name it spells, or held in a variable whose every assignment creates one. It follows
-a variable, of a record or of a table's name, only when nothing else in the script may bind or
+created on a name it spells, or held in a variable whose every assignment creates one. A record
+`A4S.table` makes where the helper may not be the wrapper's (the script uses `A4S` otherwise than
+by a member read or called where it is named, replaces the helper or `GlideRecord`, or goes with
+`--raw`) is tied to its table and unresolved at once, and so is the record of an `A4S.mustUpdate`
+or `A4S.mustInsert` call there, or where the script replaces either helper or `A4S` (FIX-141). It
+follows a variable, of a record or of a table's name, only when nothing else in the script may bind or
 write it and when it can read each value assigned to it whole: a literal with a method called on it
 (`'x_acme_{0}'.replace(…)`) is not resolved. Short of a parser it leaves more writes unresolved
 than the analyzer does: the one on `gr` in a script that tests `if (gr) {`, which reads as a
@@ -1549,7 +1573,9 @@ where the instance may run it, whatever the flags ([The never list](#the-never-l
 | A table of the never list named at run time with a part the analyzer cannot read, whose known part reaches the table argument other than directly or through a plain variable's values, the ways it grows (`+=`, a `+` or a template that holds it) with them: a function's return value, an object member, `this.<prop>`, a parameter of the script's own helper, an array element, `toLowerCase()`, `String()`, `concat`, a `gs.getProperty` default, in a write sent with `--allow WRITE-UNRESOLVED-TABLE` | such a name is refused as a row of the list only when its known part reaches the table argument directly or through a plain variable's values, the ways it grows (`+=`, a `+` or a template that holds it) with them; otherwise the write is `WRITE-UNRESOLVED-TABLE` |
 | A table of the never list whose name a `--file` gives the script other than as a whole word: split over two files or between a file and text the script puts beside it outside the table argument, encoded, or cut out of a longer word, in a write sent with `--allow WRITE-UNRESOLVED-TABLE` | the files' texts count as strings of the script (FIX-064), so only a whole word of them names a table; the write is `WRITE-UNRESOLVED-TABLE`, not a row of the list |
 | A record of a never-list table given to a function as a value the analyzer cannot type, then written by a method chosen at run time (`r[m]()`) or by code run with it as `this` (`fn.call(r)`) | on an untyped value these count as no write (a callback idiom such as `fn.apply(null, a)` must stay a read); only `EXEC-DYNAMIC-MEMBER` applies where the analyzer sees one |
-| An undeclared variable, a platform class (also through a variable that holds it), or a member of a platform global such as `A4S.table` called on that global itself (`GlideQuery.parse` also through a variable that holds the class), whose value is replaced by a platform function that takes the name or an object with it (`Object.assign`, `Object.defineProperty`, `Reflect.set` and the like on the global object or on that global) or by code outside the script (a script include), and an undeclared function reached through a platform function that lists the global object's values, in a write sent with `--write`; for such a member, in a read and on a protected profile too. Called on a variable that holds `A4S` (a declared one, or an undeclared one whose one assignment is the program's first statement that may run code and comes right before its only read, FIX-140), a `table` that such code replaced no longer gets `WRITE-UNRESOLVED-TABLE`, so the write is judged on the literal table; so is one through such an undeclared name that code outside the script made, before the assignment, a member of the global object with a getter, a setter or no way to write it; the never list and a property or preference write there are judged as on a value of no known type (FIX-089) | the analyzer reads the variable's own assignments and the members the script's text writes or reads, in the script's own functions too; what a platform function or a script include does with the global object is not followed, so the write is judged on the literal the script assigned. A variable declared with `var` is out of reach of such a call, unless the script goes with `--raw`. An undeclared one that holds `A4S` is taken for it only where no code of the script may run before its assignment or between it and its read, and it is taken there for an ordinary member of the global object; elsewhere a write through it is `WRITE-UNRESOLVED-TABLE` beside its table's own rules where the record is written or followed into a function (FIX-140); the rows on a record handed in a way the analyzer does not follow and on a table that only the knowledge makes a code table say where it is not |
+| An undeclared variable, a platform class (also through a variable that holds it), or a member of a platform global such as `GlideQuery.parse` called on that global itself (also through a variable that holds the class), whose value is replaced by a platform function that takes the name or an object with it (`Object.assign`, `Object.defineProperty`, `Reflect.set` and the like on the global object or on that global) or by code outside the script (a script include), and an undeclared function reached through a platform function that lists the global object's values, in a write sent with `--write`; for such a member, in a read and on a protected profile too. Called on a variable that holds `A4S` (a declared one, or an undeclared one whose one assignment is the program's first statement that may run code and comes right before its only read, FIX-140), a `table` that such code replaced no longer gets `WRITE-UNRESOLVED-TABLE`, so the write is judged on the literal table; so is one through such an undeclared name that code outside the script made, before the assignment, a member of the global object with a getter, a setter or no way to write it; the never list and a property or preference write there are judged as on a value of no known type (FIX-089). `A4S.table` and `new A4S.table` on `A4S` itself give a record or anything, and the wrapper's write helpers count as code the analyzer does not see, wherever the script shows a way to replace a helper, hands `A4S` or its value to code the analyzer does not see (also by giving it to a name it does not declare, a member of the global object, where it calls such code) or re-points `GlideRecord`, and with `--raw` (FIX-141); code outside the script reaches `A4S` only where the script hands it over | the analyzer reads the variable's own assignments and the members the script's text writes or reads, in the script's own functions too; what a platform function or a script include does with the global object is not followed, so the write is judged on the literal the script assigned. A variable declared with `var` is out of reach of such a call, unless the script goes with `--raw`. An undeclared one that holds `A4S` is taken for it only where no code of the script may run before its assignment or between it and its read, and it is taken there for an ordinary member of the global object; elsewhere a write through it is `WRITE-UNRESOLVED-TABLE` beside its table's own rules where the record is written or followed into a function (FIX-140); the rows on a record handed in a way the analyzer does not follow and on a table that only the knowledge makes a code table say where it is not |
+| In a script that does not parse, the wrapper's `table` helper reached through a use of `A4S` that only code the script builds at run time holds (`eval`, `Function`, a string another call runs, built from parts), or that text the scan misreads in a way it does not know hides, then called under a name other than `table` or `count`, on a listed table named in part, in a write sent with `--allow WRITE-UNRESOLVED-TABLE` | the text scan reads the uses of `A4S` its text shows, with escapes decoded, and the word in its strings, also in literals joined by `+`; where it knows its reading of a slash may differ from the engine's, it counts every value, and it reads every call of a member named `table` or `count` whatever came before it. A use held in code built from other parts, or in text misread otherwise, is none it sees, so the write is `WRITE-UNRESOLVED-TABLE`, not a row of the list (FIX-NEW-scan-helper-spellings, FIX-NEW-scan-lexer-desync) |
+| In a script that does not parse, a write, a table's name or another call held in text the scan misreads: a regular expression it takes for a division or the reverse, or an XML literal's text | the scan chooses between a regular expression and a division by the token before the slash, so such text may be blanked where the engine runs it; it counts every value as the helper's where it knows the two may differ, but does not read what the blanked text holds (FIX-NEW-scan-lexer-desync) |
 | A record a `GlideQuery` chain creates from another value (a method of the chain that gives back what it was given, not the query) | every method chained on a `GlideQuery` is read as giving back the same query, so the write is judged on that query's table |
 | A table changed after the record is created (`gr.setTableName(…)`, if the platform allows it) | the record keeps the table it was created with; the API is not in the catalogue |
 | A table of the never list put in a position that names no table and read back: an error's `.message` (`new Error('…')`), an element's name (`gr.getElement('…').getName()`), in a write sent with `--allow WRITE-UNRESOLVED-TABLE` | those positions are not counted, and the analyzer does not resolve the name read back: the write is `WRITE-UNRESOLVED-TABLE`, not a row of the list |

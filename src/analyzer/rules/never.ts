@@ -2586,7 +2586,8 @@ export function neverRule(
 
   /**
    * A call of code the walk does not see, which may change what it is handed: not the script's own
-   * function, the wrapper's helpers, gs, or an ECMAScript built-in that only reads its arguments.
+   * function, the wrapper's helpers (where they are surely its own, FIX-141), gs, or an ECMAScript
+   * built-in that only reads its arguments.
    * `Object.assign(gr, …)` sets fields; `Function.prototype.call.call(gr.setValue, gr, …)` and an
    * array method's `thisArg` run a function with the record as `this`, and `Array.prototype.push`
    * is a container's method (FIX-062 review round 2). One check for the field-narrowed rows and the
@@ -2601,7 +2602,9 @@ export function neverRule(
         : globalName(callee, ctx.scopes);
     if (owner !== undefined) {
       const root = stripGlobal(owner).split(".")[0]!;
-      if (root === "A4S" || root === "gs") return false;
+      // The wrapper's helpers change no field of what they are handed, unless they may not be its
+      // own: also where no wrapper runs (`--raw`, a `javascript:` value's script).
+      if (root === "gs" || (root === "A4S" && options.raw !== true && !ctx.values.helperInDoubt())) return false;
       // `JSON.stringify(gr, replacer)` runs the replacer with the record as `this`: one the walk
       // does not see may set its fields (review round 3). So may it by a computed key, a key the
       // analyzer cannot read, or through `call`, `apply` or `bind` (review round 4).

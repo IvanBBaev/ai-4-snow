@@ -5,11 +5,11 @@ import { analyzeScopes } from "../../build/analyzer/scope.js";
 import { createValues, describeValue, globalName, MAX_UNION, mayBeOther, UNKNOWN } from "../../build/analyzer/values.js";
 
 // The abstract value of the last statement's expression, rendered with describeValue.
-const valueOfLast = (script) => {
+const valueOfLast = (script, options) => {
   const parsed = parseSource(createSource(script));
   assert.ok(parsed.ok, "the script must parse");
   const scopes = analyzeScopes(parsed.program);
-  const values = createValues(scopes);
+  const values = createValues(scopes, options);
   const last = parsed.program.body[parsed.program.body.length - 1];
   return values.valueOf(last.expression).map(describeValue);
 };
@@ -275,6 +275,39 @@ test("table(table) on an alias of A4S is a GlideRecord on that table, marked as 
     "var api = A4S; api.tables('incident')",
   ])
     assert.deepEqual(valueOfLast(script), ["?"], script);
+});
+
+test("A4S.table itself gives its record beside the helper's doubt where the helper may not be the wrapper's, and with --raw (FIX-141)", () => {
+  const either = ["GR{GlideRecord,incident}", "?helper"];
+  for (const script of [
+    "A4S.table = f; A4S.table('incident')",
+    "A4S[k] = f; A4S.table('incident')",
+    "Object.assign(A4S, x); A4S.table('incident')",
+    "f(A4S); A4S.table('incident')",
+    "f(A4S.valueOf()); A4S.table('incident')",
+    "GlideRecord = f; A4S.table('incident')",
+    "global.GlideRecord = f; A4S.table('incident')",
+    "with (x) f(); A4S.table('incident')",
+    "arguments[0] = x; A4S.table('incident')",
+    "f(A4S); A4S['table']('incident')",
+  ])
+    assert.deepEqual(valueOfLast(script), either, script);
+  assert.deepEqual(valueOfLast("A4S.table('incident')", { raw: true }), either);
+  // What is read from it stays in doubt; `new A4S.table` gives the helper's record or anything (FIX-142).
+  assert.deepEqual(valueOfLast("f(A4S); var gr = A4S.table('incident'); gr.caller_id"), ["Element{incident,caller_id}", "?helper"]);
+  assert.deepEqual(valueOfLast("f(A4S); var gr = A4S.table('incident'); gr.getElement('caller_id')"), ["Element{incident,caller_id}", "?helper"]);
+  assert.deepEqual(valueOfLast("f(A4S); new A4S.table('incident')"), ["GR{``taken:GlideRecord,incident}", "?"]);
+  // With no such channel the record alone (a primitive written to another member is none), and an alias keeps FIX-089's own doubt.
+  assert.deepEqual(valueOfLast("A4S.table('incident')"), ["GR{GlideRecord,incident}"]);
+  assert.deepEqual(valueOfLast("A4S.kg = 1; A4S.table('incident')"), ["GR{GlideRecord,incident}"]);
+  assert.deepEqual(valueOfLast("A4S.kg = f; A4S.table('incident')"), either);
+  assert.deepEqual(valueOfLast("var api = A4S; api.kg = 1; api.table('incident')"), ["GR{``GlideRecord,incident}", "?"]);
+  assert.deepEqual(valueOfLast("new A4S.table('incident')"), ["GR{``taken:GlideRecord,incident}", "?"]);
+  assert.deepEqual(valueOfLast("var api = A4S; f(api); api.table('incident')"), ["GR{``GlideRecord,incident}", "?"]);
+  assert.deepEqual(valueOfLast("var api = A4S; api.table('incident')", { raw: true }), ["GR{``GlideRecord,incident}", "?helper"]);
+  // The doubt takes no record's place in a union.
+  const tables = Array.from({ length: MAX_UNION }, (_, i) => `'t${i}'`).reduceRight((rest, table) => `x ? ${table} : ${rest}`);
+  assert.equal(valueOfLast(`f(A4S); A4S.table(${tables})`).length, MAX_UNION + 1);
 });
 
 test("a tag on an alias of A4S gives what it gives on A4S (FIX-089, FIX-108)", () => {

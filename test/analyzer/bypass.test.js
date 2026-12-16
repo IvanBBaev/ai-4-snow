@@ -9689,3 +9689,501 @@ for (const [name, script, rules] of ATF_REFUSED) {
     assert.ok(refused === "protected" || refused === "block", `a protected profile refuses it under every flag, got ${refused}`);
   });
 }
+
+// ---------------------------------------------------------------------------------------
+// FIX-141: where the script may replace the wrapper's table helper, hand A4S to code the analyzer
+// does not see, or re-point the GlideRecord the helper makes its record with, `A4S.table(…)` itself
+// gives its record or anything, as an alias's does (FIX-089), and so does any helper call with
+// --raw: the never list and the write rules refuse what such a value may do, a write helper there
+// counts as code the analyzer does not see, and the rules that only add findings still judge the
+// record. A script only the text scan judges reads the helper through an alias, a destructuring or
+// a string key as it reads `A4S.table(`. Inert rows with synthetic names (OD-64).
+const kgfixRun = (script, over = {}, isProtected = false, extra = {}) =>
+  judgeScript(script, { flags: flags({ reason: "approved run", ...over }), context: { protected: isProtected }, all: true, target: ES2021, ...extra });
+/** Refused by `rule` under every flag: --write and --force with every other rule of tier X allowed, and on a confirmed protected run. */
+const kgfixRefusedBy = (script, rule, extra = {}) => {
+  const allow = [
+    ...new Set(
+      kgfixRun(script, { write: true }, false, extra)
+        .findings.filter((f) => f.action === "block" && f.rule !== rule && RULE_CATALOG.get(f.rule)?.tier === "X" && !NEVER_RULES.has(f.rule))
+        .map((f) => f.rule),
+    ),
+  ];
+  for (const [over, isProtected] of [
+    [{ write: true, force: true, allowHeavy: true, allow }, false],
+    [{ write: true, force: true, allowHeavy: true, allowProtected: true, allow }, true],
+  ]) {
+    const verdict = kgfixRun(script, over, isProtected, extra);
+    const refusals = verdict.findings.map((f) => `${f.rule}/${f.action}`).join(", ");
+    assert.ok(verdict.decision === "block" || verdict.decision === "protected", `${script}\n${verdict.decision}: ${refusals}`);
+    assert.ok(
+      verdict.findings.some((f) => f.rule === rule && f.action === "block"),
+      `${rule} expected (protected: ${isProtected}):\n${script}\n${refusals}`,
+    );
+  }
+};
+const KGFIX_GIVES = (what) => `function () {\n  return ${what};\n}`;
+/** The ways a script may put something else in the place of `A4S.table`: each with `KG` where the replacement goes. */
+const KGFIX_HELPER_CHANNELS = [
+  ["a member write", "A4S.table = KG;\n"],
+  ["a write by a name the analyzer cannot tell", "A4S[A4S.params.kgfix_key] = KG;\n"],
+  ["an object merge", "Object.assign(A4S, { table: KG });\n"],
+  ["a property definition", "Object.defineProperty(A4S, 'table', { value: KG });\n"],
+  ["a getter definition", "A4S.__defineGetter__('table', function () {\n  return KG;\n});\n"],
+  ["a prototype under a deleted helper", "delete A4S.table;\nObject.setPrototypeOf(A4S, { table: KG });\n"],
+  ["an array pattern", "[A4S.table] = [KG];\n"],
+  ["the script's own top-level arguments", "arguments[0] = { table: KG };\n"],
+  ["code the analyzer does not see, given A4S", "x_kg_patch(A4S);\n"],
+  ["code the analyzer does not see, given A4S's value", "x_kg_patch(A4S.valueOf());\n"],
+  ["the global object's A4S", "this.A4S = { table: KG };\n"],
+];
+const KGFIX_SETTER = "kgfixR.setProperty('ai4snow.x_kg_flag', 'x_kg_value');\n";
+for (const [name, channel] of KGFIX_HELPER_CHANNELS) {
+  for (const [form, call] of [
+    ["A4S.table", "A4S.table('x_kg_table')"],
+    ["A4S['table']", "A4S['table']('x_kg_table')"],
+  ]) {
+    test(`the never list refuses a property set through what ${form} gives where ${name} may replace it (FIX-141)`, () => {
+      kgfixRefusedBy(`${channel.replaceAll("KG", KGFIX_GIVES("gs"))}var kgfixR = ${call};\n${KGFIX_SETTER}return 1;`, "NEVER-CONTROL");
+    });
+  }
+}
+test("the never list refuses a property set through what A4S.table gives inside with (FIX-141)", () => {
+  kgfixRefusedBy(`with ({ A4S: { table: ${KGFIX_GIVES("gs")} } }) {\n  var kgfixR = A4S.table('x_kg_table');\n  ${KGFIX_SETTER}}\nreturn 1;`, "NEVER-CONTROL");
+});
+/** The ways a script may re-point the GlideRecord the helper makes its record with, global-object aliases included. */
+const KGFIX_CLASS_CHANNELS = [
+  ["an assignment", "GlideRecord = KG;\n"],
+  ["an assignment in a function", "function kgfixPatch() {\n  GlideRecord = KG;\n}\nkgfixPatch();\n"],
+  ["global", "global.GlideRecord = KG;\n"],
+  ["globalThis", "globalThis.GlideRecord = KG;\n"],
+  ["this", "this.GlideRecord = KG;\n"],
+  ["a variable that holds the global object", "var kgfixAll = global;\nkgfixAll.GlideRecord = KG;\n"],
+  ["the global object a function gives", "var kgfixAll = (function () {\n  return this;\n})();\nkgfixAll.GlideRecord = KG;\n"],
+  ["a property definition on the global object", "Object.defineProperty(global, 'GlideRecord', { value: KG });\n"],
+];
+for (const [name, channel] of KGFIX_CLASS_CHANNELS) {
+  test(`the never list refuses deletes through A4S.table where the script re-points GlideRecord by ${name} (FIX-141)`, () => {
+    const repoint = `var kgfixSaved = GlideRecord;\n${channel.replaceAll("KG", KGFIX_GIVES("new kgfixSaved('ip_access')"))}`;
+    kgfixRefusedBy(
+      `${repoint}var kgfixR = A4S.table('x_kg_table');\nkgfixR.query();\nwhile (kgfixR.next()) kgfixR.deleteRecord();\nreturn 1;`,
+      "NEVER-CONTROL",
+    );
+  });
+}
+// The other refusals such a value gets, by a replacement the script writes and by code it hands A4S.
+for (const [name, channel] of [
+  ["a member write", (gives) => `A4S.table = ${KGFIX_GIVES(gives)};\n`],
+  ["code the analyzer does not see, given A4S", () => "x_kg_patch(A4S);\n"],
+]) {
+  for (const [what, gives, tail, rule] of [
+    [
+      "an access field written",
+      "new GlideRecord('sys_db_object')",
+      "if (kgfixR.get('x_kg_id')) {\n  kgfixR.read_access = false;\n  kgfixR.update();\n}\n",
+      "NEVER-TABLE-ACCESS",
+    ],
+    ["evidence purged", "new GlideRecord('syslog')", "kgfixR.addQuery('x_kg_stage', 1);\nkgfixR.deleteMultiple();\n", "NEVER-EVIDENCE"],
+    ["an address-access record deleted", "new GlideRecord('ip_access')", "kgfixR.query();\nwhile (kgfixR.next()) kgfixR.deleteRecord();\n", "NEVER-CONTROL"],
+    ["an impersonation", "gs.getSession()", "kgfixR.impersonate('x_kg_user');\n", "SEC-IMPERSONATE"],
+  ]) {
+    test(`${rule} refuses ${what} through what A4S.table gives where ${name} may replace it (FIX-141)`, () => {
+      // Code the script hands A4S may make the helper give such a record; the script names the table elsewhere.
+      const spelled = /GlideRecord\('(\w+)'\)/.exec(gives);
+      const named = name.startsWith("code") && spelled ? `var kgfixOther = '${spelled[1]}';\n` : "";
+      kgfixRefusedBy(`${channel(gives)}${named}var kgfixR = A4S.table('x_kg_table');\n${tail}return 1;`, rule);
+    });
+  }
+}
+test("META-WRAPPER-INTERNAL refuses a computed read of what A4S.table gives where code the analyzer does not see is given A4S (FIX-141)", () => {
+  kgfixRefusedBy("x_kg_patch(A4S);\nvar kgfixR = A4S.table('x_kg_table');\ngs.info(kgfixR[A4S.params.kgfix_key]);\nreturn 1;", "META-WRAPPER-INTERNAL");
+});
+test("NEVER-TABLE-ACCESS refuses an access field written through new A4S.table where code the analyzer does not see is given A4S (FIX-141)", () => {
+  kgfixRefusedBy(
+    "x_kg_patch(A4S);\nvar kgfixR = new A4S.table('sys_db_object');\nif (kgfixR.get('x_kg_id')) {\n  kgfixR.read_access = false;\n  kgfixR.update();\n}\nreturn 1;",
+    "NEVER-TABLE-ACCESS",
+  );
+});
+// A write helper that may not be the wrapper's is code the analyzer does not see: a record of a
+// field-narrowed table handed to it may come back with any field set.
+for (const [name, channel, api] of [
+  ["code the analyzer does not see is given A4S", "x_kg_patch(A4S);\n", "A4S"],
+  ["unknown members are merged into A4S", "Object.assign(A4S, x_kg_lib);\n", "A4S"],
+  ["code the analyzer does not see is given an alias of A4S", "var kgfixApi = A4S;\nx_kg_patch(kgfixApi);\n", "kgfixApi"],
+]) {
+  for (const [table, write, rule] of [
+    ["sys_db_object", "if (kgfixR.get('x_kg_id')) API.mustUpdate(kgfixR);\n", "NEVER-TABLE-ACCESS"],
+    ["sys_db_object", "kgfixR.initialize();\nAPI.mustInsert(kgfixR);\n", "NEVER-TABLE-ACCESS"],
+    ["sys_dictionary", "if (kgfixR.get('x_kg_id')) API.mustUpdate(kgfixR);\n", "NEVER-CONTROL"],
+  ]) {
+    test(`${rule} refuses a ${table} record handed to ${write.includes("mustInsert") ? "mustInsert" : "mustUpdate"} where ${name} (FIX-141)`, () => {
+      kgfixRefusedBy(`${channel}var kgfixR = new GlideRecord('${table}');\n${write.replaceAll("API", api)}return 1;`, rule);
+    });
+  }
+}
+// With --raw no wrapper runs: A4S is the script's own or the instance's, so every helper call is in doubt.
+for (const [name, before] of [
+  ["one the script does not define", ""],
+  ["one code the analyzer does not see defines", "(function () {\n  return this;\n})().A4S = x_kg_lib;\n"],
+]) {
+  for (const [what, script, rule] of [
+    ["a property set through what A4S.table gives", `var kgfixR = A4S.table('x_kg_table');\n${KGFIX_SETTER}`, "NEVER-CONTROL"],
+    [
+      "deletes through what A4S.table gives",
+      "var kgfixOther = 'ip_access';\nvar kgfixR = A4S.table('x_kg_table');\nkgfixR.query();\nwhile (kgfixR.next()) kgfixR.deleteRecord();\n",
+      "NEVER-CONTROL",
+    ],
+    [
+      "an access field written through new A4S.table",
+      "var kgfixR = new A4S.table('sys_db_object');\nif (kgfixR.get('x_kg_id')) {\n  kgfixR.read_access = false;\n  kgfixR.update();\n}\n",
+      "NEVER-TABLE-ACCESS",
+    ],
+    [
+      "a sys_db_object record handed to A4S.mustUpdate",
+      "var kgfixR = new GlideRecord('sys_db_object');\nif (kgfixR.get('x_kg_id')) A4S.mustUpdate(kgfixR);\n",
+      "NEVER-TABLE-ACCESS",
+    ],
+  ]) {
+    test(`with --raw ${rule} refuses ${what}, A4S being ${name} (FIX-141)`, () => {
+      kgfixRefusedBy(`${before}${script}`, rule, { raw: true });
+    });
+  }
+}
+// A script only the text scan judges (Rhino's `for each` does not parse): `A4S.table` called where
+// it is named is read as before, and so is a call of a member named `table` or `count` on any
+// receiver; any other use of `A4S` (a member the wrapper does not define or one written, a
+// prototype other than the script's own class's written, text the masker may misread) makes every
+// value the script spells count as the helper's table, so the helper by any other name, on a table
+// spelled in part, gets the never rows of every listed table the spelling may reach, as A4S.table does.
+const KGFIX_SELF = "function () {\n  return this;\n}";
+const KGFIX_VIA_THIS = "function (n) {\n  return this.table(n);\n}";
+const KGFIX_SCANNED_HELPERS = [
+  ["an alias", "var kgfixApi = A4S;\n", "kgfixApi.table"],
+  ["a destructuring", "var { table } = A4S;\n", "table"],
+  ["a destructuring under another name", "var { table: kgfixT } = A4S;\n", "kgfixT"],
+  ["a name it is taken into", "var kgfixT = A4S.table;\n", "kgfixT"],
+  ["a string key", "", "A4S['table']"],
+  ["a string key in double quotes", "", 'A4S["table"]'],
+  ["a string key on an alias", "var kgfixApi = A4S;\n", "kgfixApi['table']"],
+  ["a sequence", "", "(0, A4S.table)"],
+  ["a destructuring by a quoted key", "var { 'table': kgfixT } = A4S;\n", "kgfixT"],
+  ["a destructuring by a key the scan cannot read", "var kgfixK = A4S.params.kgfixKey;\nvar { [kgfixK]: kgfixT } = A4S;\n", "kgfixT"],
+  ["a name it is taken into by a string key", "var kgfixT = A4S['table'];\n", "kgfixT"],
+  ["a copy of a name it is taken into", "var kgfixT = A4S.table;\nvar kgfixU = kgfixT;\n", "kgfixU"],
+  ["a name it is taken into through parentheses", "var kgfixT = (A4S.table);\n", "kgfixT"],
+  ["a name it is taken into through a logical operator", "var kgfixT = A4S.table || null;\n", "kgfixT"],
+  ["a member it is put in", "var kgfixO = {};\nkgfixO.f = A4S.table;\n", "kgfixO.f"],
+  ["an object literal it is kept in", "var kgfixO = { f: A4S.table };\n", "kgfixO.f"],
+  ["a list it is kept in", "var kgfixL = [A4S.table];\n", "kgfixL[0]"],
+  ["a member taken by a key the scan cannot read", "var kgfixT = A4S[A4S.params.kgfixKey];\n", "kgfixT"],
+  ["a template key", "", "A4S[`table`]"],
+  ["a key joined at run time", "", "A4S['ta' + 'ble']"],
+  ["an optional call", "", "A4S.table?."],
+  ["a function's parameter", "function kgfixRun(t) {\n  return t;\n}\nkgfixRun(A4S.table);\n", "kgfixRun(A4S.table)"],
+  ["a function's return value", "function kgfixGet() {\n  return A4S.table;\n}\n", "kgfixGet()"],
+  ["the first branch of a choice", "var kgfixT = A4S.params.kgfixOn ? A4S.table : null;\n", "kgfixT"],
+  ["the first branch of a choice in parentheses", "var kgfixT = (A4S.params.kgfixOn ? A4S.table : null);\n", "kgfixT"],
+  ["a member it is put in by a quoted key", "var kgfixO = {};\nkgfixO['f'] = A4S.table;\n", "kgfixO.f"],
+  ["a member it is put in by a key in a variable", "var kgfixK = 'f';\nvar kgfixO = {};\nkgfixO[kgfixK] = A4S.table;\n", "kgfixO.f"],
+  ["a property definition", "var kgfixO = {};\nObject.defineProperty(kgfixO, 'f', { value: A4S.table });\n", "kgfixO.f"],
+  ["a getter definition", "var kgfixO = {};\nObject.defineProperty(kgfixO, 'f', {\n  get: function () {\n    return A4S.table;\n  },\n});\n", "kgfixO.f"],
+  ["the outer name of a chained copy", "var kgfixU;\nvar kgfixT = (kgfixU = A4S.table);\n", "kgfixT"],
+  ["the inner name of a chained copy", "var kgfixU;\nvar kgfixT = (kgfixU = A4S.table);\n", "kgfixU"],
+  ["an arrow's concise body", "var kgfixGet = () => A4S.table;\n", "kgfixGet()"],
+  ["an arrow's concise body that gives A4S", "var kgfixGet = () => A4S;\n", "kgfixGet().table"],
+  ["A4S handed out in an object", "x_kg_hold({ api: A4S });\n", "x_kg_take().table"],
+  ["A4S handed out in an object held in a variable", "var kgfixO = { api: A4S };\nx_kg_hold(kgfixO);\n", "x_kg_take().table"],
+  ["A4S handed out in a member", "var kgfixO = {};\nkgfixO.api = A4S;\nx_kg_hold(kgfixO);\n", "x_kg_take().table"],
+  ["A4S's value handed out", "x_kg_hold(A4S.valueOf());\n", "x_kg_take().table"],
+  ["the script's arguments", "var kgfixApi = arguments[0];\n", "kgfixApi.table"],
+  ["the script's arguments read in an arrow", "var kgfixGet = () => arguments[0];\n", "kgfixGet().table"],
+  ["a caller's arguments", "function kgfixGet() {\n  return kgfixGet.caller.arguments[0];\n}\n", "kgfixGet().table"],
+  ["A4S named in a string", "var kgfixName = 'A4S';\n", "x_kg_lookup(kgfixName).table"],
+  ["A4S written with escapes", "", "\\u0041\\u0034\\u0053.table"],
+  ["table written with escapes", "", "A4S.t\\u0061ble"],
+  ["an alias of A4S written with escapes", "var kgfixApi = \\u0041\\u0034\\u0053;\n", "kgfixApi.table"],
+  ["A4S named in a string with octal escapes", "var kgfixName = '\\101\\064\\123';\n", "x_kg_lookup(kgfixName).table"],
+  // Review round 3: a member the wrapper does not define gets A4S as its `this`, and so does one of the object prototype.
+  ["a method written onto A4S that calls table on its this", `A4S.kgfixT = ${KGFIX_VIA_THIS};\n`, "A4S.kgfixT"],
+  ["a method written onto A4S that gives its this", `A4S.kgfixSelf = ${KGFIX_SELF};\nvar kgfixApi = A4S.kgfixSelf();\n`, "kgfixApi.table"],
+  ["a prototype method that calls table on its this", `Object.prototype.kgfixT = ${KGFIX_VIA_THIS};\n`, "A4S.kgfixT"],
+  ["a prototype method that gives its this", `Object.prototype.kgfixSelf = ${KGFIX_SELF};\nvar kgfixApi = A4S.kgfixSelf();\n`, "kgfixApi.table"],
+  ["a prototype getter that gives its this, read in place", `Object.prototype.__defineGetter__('kgfixMe', ${KGFIX_SELF});\n`, "A4S.kgfixMe.table"],
+  [
+    "a prototype getter that gives its this, kept in an alias",
+    `Object.prototype.__defineGetter__('kgfixMe', ${KGFIX_SELF});\nvar kgfixApi = A4S.kgfixMe;\n`,
+    "kgfixApi.table",
+  ],
+  [
+    "a prototype property definition",
+    `Object.defineProperty(Object.prototype, 'kgfixMe', { get: ${KGFIX_SELF} });\nvar kgfixApi = A4S.kgfixMe;\n`,
+    "kgfixApi.table",
+  ],
+  ["a member of its own written", `A4S.count = ${KGFIX_VIA_THIS};\n`, "A4S.count"],
+  ["a prototype method under a write helper's name", `Object.prototype.mustUpdate = ${KGFIX_VIA_THIS};\n`, "A4S.mustUpdate"],
+  // Review round 3: a slash the masker may read otherwise than the engine hides the line that takes the helper.
+  ["an alias after a regular expression in a statement's head", "if (A4S.params.kgfixOn) /[/*]/.test('x');\nvar kgfixApi = A4S;\n// */\n", "kgfixApi.table"],
+  ["an alias after a division of a member named like a keyword", "var kgfixQ = A4S.params.in / 2; var kgfixApi = A4S; var kgfixZ = 1 / 1;\n", "kgfixApi.table"],
+  ["a name taken after a regular expression in a statement's head", "if (A4S.params.kgfixOn) /[/*]/.test('x');\nvar kgfixT = A4S.table;\n// */\n", "kgfixT"],
+  ["a name taken after a division of a member named like a keyword", "var kgfixQ = A4S.params.in / 2; var kgfixT = A4S.table; var kgfixZ = 1 / 1;\n", "kgfixT"],
+  ["a name taken after a division of an update", "var kgfixI = 0;\nkgfixI++ / 2; var kgfixT = A4S.table; var kgfixZ = 1 / 1;\n", "kgfixT"],
+  ["a name taken after a division of an object literal", "var kgfixO = {} / 2; var kgfixT = A4S.table; var kgfixZ = 1 / 1;\n", "kgfixT"],
+  [
+    "a name taken after a division of a name that is a keyword elsewhere",
+    "var of = 4;\nvar kgfixQ = of / 2; var kgfixT = A4S.table; var kgfixZ = 1 / 1;\n",
+    "kgfixT",
+  ],
+  ["a name taken after a division of a number that ends in a dot", "var kgfixQ = 1./2; var kgfixT = A4S.table; var kgfixZ = 1 / 1;\n", "kgfixT"],
+  ["a name taken after an XML literal", "var kgfixX = <a>x</a>; var kgfixT = A4S.table; var kgfixZ = 1 / 1;\n", "kgfixT"],
+];
+/** Calls the text scan reads through `.call`, `.apply`, `.bind`, `Reflect.apply`, the prototype's call or apply, a tag and `map`: their table argument is not the first. */
+const KGFIX_SCANNED_RUNS = [
+  [".call", "A4S.table.call(A4S, 'sys_' + A4S.params.kgfixKind)"],
+  [".apply", "A4S.table.apply(A4S, ['sys_' + A4S.params.kgfixKind])"],
+  ["a bound helper", "A4S.table.bind(A4S)('sys_' + A4S.params.kgfixKind)"],
+  ["Reflect.apply", "Reflect.apply(A4S.table, A4S, ['sys_' + A4S.params.kgfixKind])"],
+  ["the prototype's call", "Function.prototype.call.call(A4S.table, A4S, 'sys_' + A4S.params.kgfixKind)"],
+  ["the prototype's apply", "Function.prototype.apply.call(A4S.table, A4S, ['sys_' + A4S.params.kgfixKind])"],
+  ["a tag", "A4S.table`sys_${A4S.params.kgfixKind}`"],
+  ["map on a list of the names", "['sys_' + A4S.params.kgfixKind].map(A4S.table)[0]"],
+];
+const KGFIX_UNPARSED = "for each (var kgfixN in [1]) {}\n";
+const kgfixScanned = (before, call) => `${KGFIX_UNPARSED}${before}var kgfixR = ${call}('sys_' + A4S.params.kgfixKind);\nkgfixR.deleteMultiple();\nreturn 1;`;
+const kgfixNeverRules = (script, extra = {}) =>
+  [
+    ...new Set(
+      kgfixRun(script, { write: true }, false, extra)
+        .findings.filter((f) => NEVER_RULES.has(f.rule))
+        .map((f) => f.rule),
+    ),
+  ].sort();
+for (const [name, before, call] of KGFIX_SCANNED_HELPERS) {
+  test(`the text scan refuses a listed table spelled in part through the table helper by ${name}, as through A4S.table (FIX-141)`, () => {
+    const direct = kgfixNeverRules(kgfixScanned("", "A4S.table"));
+    assert.ok(direct.length > 0, "the direct form gets never rows");
+    const script = kgfixScanned(before, call);
+    assert.equal(
+      kgfixRun(script).findings.some((f) => f.rule === "ES-RHINO-EXT"),
+      true,
+      "only the text scan judges it",
+    );
+    const found = kgfixNeverRules(script);
+    for (const rule of direct) assert.ok(found.includes(rule), `${rule} expected:\n${script}\n${found.join(", ")}`);
+    for (const rule of direct) kgfixRefusedBy(script, rule);
+  });
+}
+for (const [name, run] of KGFIX_SCANNED_RUNS) {
+  test(`the text scan refuses a listed table spelled in part through ${name} of the table helper, as through A4S.table (FIX-141)`, () => {
+    const direct = kgfixNeverRules(kgfixScanned("", "A4S.table"));
+    const script = `${KGFIX_UNPARSED}var kgfixR = ${run};\nkgfixR.deleteMultiple();\nreturn 1;`;
+    const found = kgfixNeverRules(script);
+    for (const rule of direct) assert.ok(found.includes(rule), `${rule} expected:\n${script}\n${found.join(", ")}`);
+    for (const rule of direct) kgfixRefusedBy(script, rule);
+  });
+}
+// Where the helper may be any name, the scan reads at most 4,096 values as its table; past them every listed table counts.
+for (const [values, isPast] of [
+  [4_000, false],
+  [4_200, true],
+]) {
+  test(`the text scan ${isPast ? "counts every listed table" : "reads the values"} where the helper may be any name and the script spells ${values} values (FIX-141)`, () => {
+    const list = `var kgfixL = [${Array.from({ length: values }, () => "0").join(",")}];\n`;
+    // A declaration in a loop's head is no value.
+    const loop = "for (var kgfixI = 0; kgfixI < 1; kgfixI++) {}\n";
+    const script = `${KGFIX_UNPARSED}var kgfixT = A4S.table;\n${loop}${list}var kgfixR = kgfixT('x_kg_' + A4S.params.kgfixKind);\nkgfixR.deleteMultiple();\nreturn 1;`;
+    if (!isPast) assert.deepEqual(kgfixNeverRules(script), [], "no listed table starts with x_kg_");
+    else for (const rule of kgfixNeverRules(kgfixScanned("", "A4S.table"))) kgfixRefusedBy(script, rule);
+  });
+}
+// Member reads and calls of A4S hand nothing out: an unrelated value spelled in part keeps main's verdict.
+for (const [name, line, tail] of [
+  ["a member of A4S read", "var kgfixK = A4S.params.kgfixKind;\n", "return 1;"],
+  ["A4S.count's result returned", "", "return A4S.count('x_kg_table');"],
+  ["A4S.mustUpdate called", "if (kgfixR.get('x_kg_id')) A4S.mustUpdate(kgfixR);\n", "return 1;"],
+  ["a name table given to the record's class", "var table = A4S.params.kgfixT;\nvar kgfixS = new GlideRecord(table);\nkgfixS.query();\n", "return 1;"],
+  ["a function of the script's own named table", "function table(n) {\n  return new GlideRecord(n);\n}\ntable('x_kg_table').query();\n", "return 1;"],
+  ["a function's own arguments", "function kgfixF() {\n  return arguments.length;\n}\nkgfixF(1);\n", "return 1;"],
+  ["a type test of A4S.count", "var kgfixOk = typeof A4S.count === 'function';\n", "return kgfixOk;"],
+  ["the wrapper's other members", "A4S.assertSchema({ x_kg_table: ['x_kg_f'] });\n", "return A4S.version;"],
+  ["the script's own class's prototype written", "function KgfixC() {}\nKgfixC.prototype.kgfixRun = function () {\n  return 1;\n};\n", "return 1;"],
+  ["a class made by Class.create", "var KgfixC = Class.create();\nKgfixC.prototype = {\n  initialize: function () {},\n};\n", "return 1;"],
+  ["a prototype read in place", "var kgfixHas = Object.prototype.hasOwnProperty.call(A4S.params, 'kgfixKind');\n", "return kgfixHas;"],
+]) {
+  test(`the text scan gives no never row for an unrelated value where the script uses A4S by ${name} (FIX-141)`, () => {
+    const script = `${KGFIX_UNPARSED}gs.info('sys_' + A4S.params.kgfixKind);\nvar kgfixR = new GlideRecord('x_kg_table');\nkgfixR.deleteMultiple();\n${line}${tail}`;
+    assert.deepEqual(kgfixNeverRules(script), []);
+  });
+}
+// The scan's record of A4S.table where the helper may not be the wrapper's: one on its table and on any table.
+for (const [name, before, extra] of [
+  ["the script hands A4S to code the analyzer does not see", "x_kg_patch(A4S);\n", {}],
+  ["the script re-points GlideRecord", "GlideRecord = x_kg_other;\n", {}],
+  ["with --raw", "", { raw: true }],
+]) {
+  test(`the text scan refuses a write of what A4S.table gives as one on a table it cannot resolve where ${name} (FIX-141)`, () => {
+    kgfixRefusedBy(
+      `${KGFIX_UNPARSED}${before}var kgfixR = A4S.table('x_kg_table');\nkgfixR.initialize();\nkgfixR.insert();\nreturn 1;`,
+      "WRITE-UNRESOLVED-TABLE",
+      extra,
+    );
+  });
+  // The class of the record a write helper gets is the script's own.
+  if (before.startsWith("GlideRecord")) continue;
+  test(`the text scan refuses a write of A4S.mustInsert as one on a table it cannot resolve where ${name} (FIX-141)`, () => {
+    const script = `${KGFIX_UNPARSED}${before}var kgfixR = new GlideRecord('x_kg_table');\nkgfixR.initialize();\nA4S.mustInsert(kgfixR);\nreturn 1;`;
+    kgfixRefusedBy(script, "WRITE-UNRESOLVED-TABLE", extra);
+  });
+}
+test("the text scan keeps the table's rules for what a replaced A4S.table gives, beside the unresolved-table refusal (FIX-141)", () => {
+  kgfixRefusedBy(
+    `${KGFIX_UNPARSED}A4S.table = x_kg_other;\nvar kgfixR = A4S.table('sys_script');\nkgfixR.initialize();\nkgfixR.insert();\nreturn 1;`,
+    "WRITE-CODE",
+  );
+});
+// Neighbours keep main's verdict: no channel, or a rule that only adds findings.
+test("with no channel that may replace it, A4S.table keeps its trusted record (FIX-141)", () => {
+  const setter = kgfixRun(`var kgfixR = A4S.table('x_kg_table');\n${KGFIX_SETTER}return 1;`, { write: true });
+  assert.equal(setter.decision, "pass", setter.findings.map((f) => f.rule).join(", "));
+  const insert = kgfixRun("var kgfixR = A4S.table('x_kg_item');\nkgfixR.initialize();\nkgfixR.insert();\nreturn 1;", { write: true });
+  assert.ok(!insert.findings.some((f) => f.rule === "WRITE-UNRESOLVED-TABLE"), "a literal table of no rule resolves");
+  const helper = kgfixRun("var kgfixR = new GlideRecord('sys_db_object');\nif (kgfixR.get('x_kg_id')) A4S.mustUpdate(kgfixR);\nreturn 1;", {
+    write: true,
+    force: true,
+    allow: ["WRITE-SCHEMA"],
+  });
+  assert.ok(!helper.findings.some((f) => NEVER_RULES.has(f.rule)), "the wrapper's mustUpdate sets no field");
+});
+for (const [name, channel] of [
+  ["code the analyzer does not see is given A4S", "x_kg_patch(A4S);\n"],
+  ["GlideRecord is re-pointed", "GlideRecord = x_kg_other;\n"],
+  ["the helper is replaced", "A4S.table = x_kg_other;\n"],
+]) {
+  test(`the rules that only add findings still judge A4S.table's record where ${name} (FIX-141)`, () => {
+    const scan = kgfixRun(
+      `${channel}var kgfixLogs = A4S.table('syslog');\nkgfixLogs.query();\nreturn kgfixLogs.next();`,
+      { force: true, allowHeavy: true, allowProtected: true },
+      true,
+    );
+    assert.deepEqual([scan.decision, scan.findings.filter((f) => f.rule === "PERF-HUGE-TABLE" && f.action === "block").length], ["block", 1]);
+    const push = kgfixRun(
+      `${channel}var kgfixOut = [];\nvar kgfixR = A4S.table('incident');\nkgfixR.setLimit(5);\nkgfixR.query();\nwhile (kgfixR.next()) kgfixOut.push(kgfixR.number);\nreturn kgfixOut;`,
+    );
+    assert.ok(
+      push.findings.some((f) => f.rule === "CORR-PUSH-ELEMENT"),
+      push.findings.map((f) => f.rule).join(", "),
+    );
+    const field = judgeNegated(
+      `${channel}var kgfixRec = A4S.table('incident');\nkgfixRec.addQuery('kgfix_absent', '1');\nkgfixRec.setLimit(1);\nkgfixRec.query();\nreturn kgfixRec.next();`,
+      {
+        over: { write: false },
+      },
+    );
+    assert.ok(
+      field.findings.some((f) => f.rule === "KB-UNKNOWN-FIELD"),
+      field.findings.map((f) => f.rule).join(", "),
+    );
+  });
+}
+// Review round 1 (finding 1): a record of A4S.table that may be another value, written in the
+// script's own function, keeps its table's own rule beside the refusal of a table the analyzer
+// cannot resolve (FIX-140's reading of a record in doubt, which this item's marker reaches).
+const KGFIX_OWN_FLOWS = [
+  ["the script's own function", (make, write) => `function kgfixSave(r) {\n${write("r")}}\nvar kgfixRec = ${make};\nkgfixSave(kgfixRec);\n`],
+  [
+    "two of the script's own functions",
+    (make, write) =>
+      `function kgfixInner(r) {\n${write("r")}}\nfunction kgfixOuter(r) {\n  kgfixInner(r);\n}\nvar kgfixRec = ${make};\nkgfixOuter(kgfixRec);\n`,
+  ],
+  [
+    "the script's own function, made by a string key",
+    (make, write) => `function kgfixSave(r) {\n${write("r")}}\nvar kgfixRec = ${make.replace("A4S.table", "A4S['table']")};\nkgfixSave(kgfixRec);\n`,
+  ],
+  [
+    "the script's own function, made by a tag",
+    (make, write) => `function kgfixSave(r) {\n${write("r")}}\nvar kgfixRec = ${make.replace(/\('(\w+)'\)/, "`$1`")};\nkgfixSave(kgfixRec);\n`,
+  ],
+];
+const KGFIX_OWN_WRITES = [
+  ["sys_user_has_role", (r) => `  ${r}.initialize();\n  ${r}.insert();\n`, "WRITE-SECURITY-TABLE"],
+  ["sys_script", (r) => `  if (${r}.get('x_kg_id')) {\n    ${r}.setValue('active', false);\n    ${r}.update();\n  }\n`, "WRITE-CODE"],
+  ["sys_db_object", (r) => `  if (${r}.get('x_kg_id')) {\n    ${r}.label = 'x_kg_label';\n    ${r}.update();\n  }\n`, "WRITE-SCHEMA"],
+  ["sys_properties", (r) => `  if (${r}.get('name', 'x_kg.unlisted')) {\n    ${r}.value = 'x_kg_value';\n    ${r}.update();\n  }\n`, "WRITE-PROPERTY"],
+];
+const KGFIX_OWN_CHANNELS = [
+  ["code the analyzer does not see is given A4S", "x_kg_patch(A4S);\n"],
+  ["code the analyzer does not see is given A4S's value", "x_kg_patch(A4S.valueOf());\n"],
+  ["unknown members are merged into A4S", "Object.assign(A4S, x_kg_lib);\n"],
+  ["GlideRecord is re-pointed", "GlideRecord = x_kg_other;\n"],
+  ["GlideRecord is re-pointed through the global object", "global.GlideRecord = x_kg_other;\n"],
+  ["a function is written to another member of A4S", "A4S.kgfixHelp = function () {\n  return 1;\n};\n"],
+  ["the script's own top-level arguments are written", "arguments[0] = x_kg_other;\n"],
+  ["the helper is replaced", "A4S.table = x_kg_other;\n"],
+];
+const kgfixRefusedBesideUnresolved = (script, rule, extra = {}) => {
+  const both = kgfixRun(script, { write: true }, false, extra);
+  for (const expected of [rule, "WRITE-UNRESOLVED-TABLE"])
+    assert.ok(
+      both.findings.some((f) => f.rule === expected && f.action === "block"),
+      `${expected} expected:\n${script}\n${both.findings.map((f) => f.rule).join(", ")}`,
+    );
+  // Allowing the unresolved table, or every other rule of tier X, leaves the table's own rule.
+  const allow = [
+    ...new Set(
+      both.findings
+        .filter((f) => f.action === "block" && f.rule !== rule && RULE_CATALOG.get(f.rule)?.tier === "X" && !NEVER_RULES.has(f.rule))
+        .map((f) => f.rule),
+    ),
+  ];
+  const verdict = kgfixRun(script, { write: true, force: true, allow }, false, extra);
+  assert.ok(
+    verdict.findings.some((f) => f.rule === rule && f.action === "block"),
+    `${rule} expected with ${allow.join(", ")} allowed:\n${script}`,
+  );
+};
+for (const [flow, make] of KGFIX_OWN_FLOWS) {
+  for (const [name, channel] of KGFIX_OWN_CHANNELS) {
+    test(`a record of A4S.table written in ${flow} keeps its table's rule where ${name} (FIX-141)`, () => {
+      for (const [table, write, rule] of KGFIX_OWN_WRITES) kgfixRefusedBesideUnresolved(`${channel}${make(`A4S.table('${table}')`, write)}return 1;`, rule);
+    });
+  }
+  test(`with --raw a record of A4S.table written in ${flow} keeps its table's rule (FIX-141)`, () => {
+    for (const [table, write, rule] of KGFIX_OWN_WRITES)
+      kgfixRefusedBesideUnresolved(`${make(`A4S.table('${table}')`, write)}var kgfixOut = 1;`, rule, { raw: true });
+  });
+}
+// A name the script does not declare is a member of the global object: given A4S, it lets code the
+// analyzer does not see reach the helpers, whatever FIX-140's proof shows of the name's own read.
+test("the never list refuses a property set through what A4S.table gives where A4S is given to a name the script does not declare (FIX-141)", () => {
+  kgfixRefusedBy(`kgfixApi = A4S;\nx_kg_patch();\nvar kgfixR = A4S.table('x_kg_table');\n${KGFIX_SETTER}return 1;`, "NEVER-CONTROL");
+});
+// FIX-142's guards on a record that may be anything else (FIX-142 review, for FIX-141): A4S.table's
+// record where the helper may not be the wrapper's is such a record, so its limit makes no loop's
+// reads few, and its count reads no sys_properties in place; A4S.table itself and a declared alias
+// where nothing puts them in doubt keep both as before.
+const KGFIX_LOOP = (made) =>
+  `${made}\nkgfixRec.setLimit(10);\nkgfixRec.query();\nwhile (kgfixRec.next()) {\n  var kgfixTask = new GlideRecord('task');\n  kgfixTask.get(kgfixRec.getValue('parent'));\n}\nvar kgfixOut = 1;`;
+const kgfixLoopActions = (verdict) => verdict.findings.filter((f) => f.rule === "PERF-GR-IN-LOOP").map((f) => f.action);
+for (const [name, before, extra] of [
+  ["code the analyzer does not see is given A4S", "x_kg_patch(A4S);\n", {}],
+  ["the helper is replaced", "A4S.table = x_kg_other;\n", {}],
+  ["A4S is given to a name the script does not declare, beside a call of code the analyzer does not see", "kgfixApi = A4S;\nx_kg_patch();\n", {}],
+  ["with --raw", "", { raw: true }],
+]) {
+  test(`a limit on what A4S.table gives does not make the reads of its loop few where ${name} (FIX-141)`, () => {
+    const verdict = kgfixRun(KGFIX_LOOP(`${before}var kgfixRec = A4S.table('incident');`), {}, false, extra);
+    assert.deepEqual(kgfixLoopActions(verdict), ["warn"]);
+  });
+  // FIX-142 doubts a count where the script may replace the helper; FIX-141's other channels are these two.
+  if (!extra.raw && !before.startsWith("kgfixApi")) continue;
+  test(`a count of sys_properties on A4S itself is no read in place where ${name} (FIX-141)`, () => {
+    kgfixRefusedBy(
+      `${before}var kgfixN = A4S.count('sys_properties');\nvar kgfixG = new GlideRecord(kgfixTable);\nkgfixG.addQuery('name', kgfixName);\nkgfixG.query();\nif (kgfixG.next()) {\n  kgfixG.value = 'x';\n  kgfixG.update();\n}\nvar kgfixOut = 1;`,
+      "WRITE-POLICY-PROPERTY",
+      extra,
+    );
+  });
+}
+test("a limit on what A4S.table or a declared alias gives makes the reads of its loop few where nothing puts the helper in doubt (FIX-141)", () => {
+  for (const made of ["var kgfixRec = A4S.table('incident');", "var kgfixApi = A4S;\nvar kgfixRec = kgfixApi.table('incident');"])
+    assert.ok(!kgfixLoopActions(kgfixRun(KGFIX_LOOP(made))).includes("warn"), made);
+});

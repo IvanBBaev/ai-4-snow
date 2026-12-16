@@ -13,7 +13,8 @@ A4S.mustUpdate.apply(A4S, [gr]);
 // expect: WRITE-DML@+1 WRITE-UPDATESET@+1
 var bound = h.mustUpdate.bind(h);
 bound(gr);
-// expect: WRITE-DML@+1
+// A4S given to bind: the helper may not be the wrapper's, so its write may be on any table (FIX-141).
+// expect: WRITE-DML@+1 WRITE-UPDATESET@+1
 h.mustInsert(gr);
 if (A4S.mustInsert) gs.info('only tested: no write');
 return 1;

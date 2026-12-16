@@ -8,7 +8,7 @@
 import type { AnyNode, NewExpression, TemplateLiteral } from "../../vendor/acorn/acorn.mjs";
 import { calledMember, childrenOf, staticPropertyName, unwrap, type CallNode } from "./ast.js";
 import glideApiData from "./data/glide-api.json" with { type: "json" };
-import { isHelper, mayHoldOther, mayReplaceTable } from "./helper-alias.js";
+import { isHelper, mayHoldOther, mayReplaceHelper, mayReplaceTable } from "./helper-alias.js";
 import { COUNT_HELPER, helperRun, TABLE_HELPER, type HelperRun } from "./helper-runs.js";
 import { createResolver } from "./resolve.js";
 import type { Binding, ScopeAnalysis } from "./scope.js";
@@ -41,12 +41,54 @@ export type AbstractValue =
   | { kind: "Str"; value: string }
   /** An array or object literal. */
   | { kind: "Plain" }
-  | { kind: "Unknown" };
+  /** Anything; `doubt`: what the wrapper's `A4S.table` may give besides its record ({@link DOUBT}). */
+  | { kind: "Unknown"; doubt?: true };
 
 /** A union of abstract values; never empty. */
 export type ValueSet = readonly AbstractValue[];
 
 export const UNKNOWN: AbstractValue = Object.freeze({ kind: "Unknown" });
+
+/**
+ * What a call of `A4S.table` itself gives besides its record where the helper may not be the
+ * wrapper's: the script may replace it, hand `A4S` to code the analyzer does not see or re-point the
+ * class it makes the record with, or `--raw` sends no wrapper (FIX-141). Anything: every rule that
+ * trusts a type reads it as `Unknown`. A rule that only adds findings on a record reads past it
+ * ({@link likely}), so it judges the record as where the helper is the wrapper's.
+ */
+export const DOUBT: AbstractValue = Object.freeze({ kind: "Unknown", doubt: true });
+
+/** True for {@link DOUBT}. */
+const isDoubt = (value: AbstractValue): boolean => value.kind === "Unknown" && value.doubt === true;
+
+/**
+ * `values` without {@link DOUBT}: what the wrapper's helper gives when it is the wrapper's. Only for
+ * a rule that only adds findings on a record or a field it reads and lets nothing rely on it (a
+ * value's kind for a correctness finding, the table a finding names); a rule that trusts a type
+ * reads the values whole, and one that exempts on a record reads {@link orAnything}.
+ */
+export function likely(values: ValueSet): ValueSet {
+  if (!values.some(isDoubt)) return values;
+  const kept = values.filter((v) => !isDoubt(v));
+  return kept.length > 0 ? kept : [UNKNOWN];
+}
+
+/**
+ * `values` with {@link DOUBT} read as FIX-142's "a record or anything": each value beside it marked
+ * as one the analyzer does not rely on ({@link mayBeOther}), with the unknown value in its place. For
+ * the rules that judge such a record but let no check of it vouch for anything (FIX-142's guards):
+ * the KB and PERF rules and the record tracker (FIX-141).
+ */
+export function orAnything(values: ValueSet): ValueSet {
+  if (!values.some(isDoubt)) return values;
+  const marked = values
+    .filter((v) => v.kind !== "Unknown")
+    .map((v): AbstractValue => (MARKABLE.has(v.kind) && !mayBeOther(v) ? ({ ...v, tagged: true } as AbstractValue) : v));
+  return [...marked, UNKNOWN];
+}
+
+/** The kinds of value that carry the mark of one the analyzer does not rely on. */
+const MARKABLE: ReadonlySet<AbstractValue["kind"]> = new Set(["GR", "GQ", "Element", "User", "Session"]);
 
 /** Unions larger than this collapse to `Unknown`. */
 export const MAX_UNION = 16;
@@ -101,7 +143,7 @@ export function describeValue(value: AbstractValue): string {
     case "Plain":
       return value.kind;
     case "Unknown":
-      return "?";
+      return value.doubt ? "?helper" : "?";
   }
 }
 
@@ -163,8 +205,18 @@ export function union(...sets: ValueSet[]): ValueSet {
       const key = describeValue(value);
       if (!seen.has(key)) seen.set(key, value);
     }
+  // The doubt beside a record takes no record's place, and the unknown value holds it (FIX-141).
+  if (seen.has("?") && seen.has("?helper")) seen.delete("?helper");
   if (seen.size === 0) return [UNKNOWN];
-  if (seen.size > MAX_UNION) return shed([...seen.values()], MAX_UNION) ?? [UNKNOWN];
+  const doubt = seen.has("?helper") ? 1 : 0;
+  // Past the bound the unknown value `shed` keeps stands for the doubt too.
+  if (seen.size - doubt > MAX_UNION)
+    return (
+      shed(
+        [...seen.values()].filter((value) => describeValue(value) !== "?helper"),
+        MAX_UNION,
+      ) ?? [UNKNOWN]
+    );
   return [...seen.values()];
 }
 
@@ -258,6 +310,17 @@ export interface Values {
    * `Reflect`, or after `new` (helper-runs.ts). Undefined where none may run.
    */
   helperRun(node: AnyNode): HelperRun | undefined;
+  /**
+   * True where the wrapper's helpers may not be its own: the script may replace one, hand `A4S` to
+   * code the analyzer does not see or re-point the class `table` makes its record with
+   * (helper-alias.ts `mayReplaceHelper`), or `--raw` sends no wrapper (FIX-141).
+   */
+  helperInDoubt(): boolean;
+}
+
+export interface ValuesOptions {
+  /** The script is sent without the wrapper (`--raw`): `A4S` is the script's own or the instance's (FIX-141). */
+  raw?: boolean;
 }
 
 type Primitive = string | number | boolean | null;
@@ -274,11 +337,13 @@ const OTHER = 8;
 const definedBy = (binding: Binding): Array<AnyNode | undefined> =>
   binding.definitions.map((d) => (d.kind === "init" || d.kind === "assign" ? d.value : undefined));
 
-export function createValues(scopes: ScopeAnalysis): Values {
+export function createValues(scopes: ScopeAnalysis, options: ValuesOptions = {}): Values {
   /** The expressions read: what resolving a variable costs. */
   let work = 0;
   /** The definitions of variables being read: a variable's value may not be final then (resolve.ts). */
   let reading = 0;
+  let inDoubt: boolean | undefined;
+  const helperInDoubt = (): boolean => (inDoubt ??= options.raw === true || mayReplaceHelper(scopes));
   const callValues = new Map<CallNode, ValueSet>();
   const bindingValue = createResolver<ValueSet>({
     // A call that may give the variable's object another prototype or members makes it any object (B-035).
@@ -389,11 +454,14 @@ export function createValues(scopes: ScopeAnalysis): Values {
     const receiver = globalName(callee.object, scopes);
     // The wrapper's helper A4S.table(name) returns a GlideRecord on that table (B-614). Through a
     // variable that holds A4S it does too, marked as a value that may be another one, and beside the
-    // unknown value where the script may have replaced the helper (FIX-089).
+    // unknown value where the script may have replaced the helper (FIX-089). On A4S itself it gives
+    // its record beside DOUBT where the helper may not be the wrapper's, and so does an alias with
+    // `--raw` (FIX-141).
     if (method === "table" && (receiver === "A4S" || isHelper(callee.object, scopes))) {
       const ofAlias = receiver !== "A4S";
       const records = tablesIn(argument).map((table): AbstractValue => ({ kind: "GR", class: "GlideRecord", table, ...(ofAlias ? TAGGED : mark) }));
-      return union(records, ofAlias && mayReplaceTable(scopes) ? [UNKNOWN] : []);
+      if (ofAlias) return union(records, mayReplaceTable(scopes) ? [UNKNOWN] : options.raw ? [DOUBT] : []);
+      return union(records, helperInDoubt() ? [DOUBT] : []);
     }
     // GlideQuery.parse(table, encodedQuery) is a GlideQuery on that table (FIX-006).
     const receiverClass = receiver ?? aliasedGlobalName(callee.object, scopes);
@@ -418,6 +486,8 @@ export function createValues(scopes: ScopeAnalysis): Values {
         if (value.kind === "Element" && method === "getRefRecord") {
           return [{ kind: "GR", class: "GlideRecord", table: null, ...marked }];
         }
+        // What the helper may give besides its record stays in doubt through the record's methods (FIX-141).
+        if (value.kind === "Unknown" && value.doubt && (method === "getElement" || method === "getRefRecord")) return [DOUBT];
         return [UNKNOWN];
       }),
     );
@@ -494,7 +564,7 @@ export function createValues(scopes: ScopeAnalysis): Values {
       ...object.map((value): ValueSet => {
         if (value.kind === "GR") return [element(value.table, [name], markOf(value))];
         if (value.kind === "Element") return [element(value.table, [...value.path, name], markOf(value))];
-        return [UNKNOWN];
+        return value.kind === "Unknown" && value.doubt ? [DOUBT] : [UNKNOWN];
       }),
     );
   };
@@ -679,8 +749,9 @@ export function createValues(scopes: ScopeAnalysis): Values {
       query: query && query.type !== "SpreadElement" ? query : undefined,
       ...(table && table.type !== "SpreadElement" ? { table } : {}),
       // Where the script may have replaced the helper, or a name on the way to it may hold another
-      // value (FIX-140), the count may run something else too (FIX-142).
-      ...(mayReplaceTable(scopes) || throughDoubt(callee.object) ? { doubted: true as const } : {}),
+      // value (FIX-140), the count may run something else too (FIX-142), and so where the helpers may
+      // not be the wrapper's at all (FIX-141).
+      ...(mayReplaceTable(scopes) || throughDoubt(callee.object) || helperInDoubt() ? { doubted: true as const } : {}),
     };
   };
 
@@ -752,5 +823,5 @@ export function createValues(scopes: ScopeAnalysis): Values {
     return value;
   };
 
-  return { valueOf: known, bindingValue, stringOf: (expr) => single(known(expr)), isNone, implicitAggregate, helperRun: helperRunAt };
+  return { valueOf: known, bindingValue, stringOf: (expr) => single(known(expr)), isNone, implicitAggregate, helperRun: helperRunAt, helperInDoubt };
 }

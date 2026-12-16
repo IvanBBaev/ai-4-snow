@@ -16,6 +16,7 @@
 
 import type { AnyNode } from "../../vendor/acorn/acorn.mjs";
 import { childrenOf, staticPropertyName, unwrap } from "./ast.js";
+import { serverGlobal } from "./api.js";
 import { createResolver } from "./resolve.js";
 import type { Binding, ScopeAnalysis } from "./scope.js";
 import { globalName } from "./values.js";
@@ -179,6 +180,30 @@ export function mayReplaceTable(scopes: ScopeAnalysis): boolean {
   return may;
 }
 
+const replacedItself = new WeakMap<ScopeAnalysis, boolean>();
+
+/**
+ * True when the script may have put something else in the place of `A4S.table` on `A4S` itself, of
+ * its other helpers, or of the class of its record: as {@link mayReplaceTable}, but a primitive
+ * written to a member of `A4S` other than those names, which no function can be, does not count,
+ * and `A4S` given to a name the script does not declare does where the script calls code the
+ * analyzer does not see: that name is a member of the global object, which such code may read,
+ * whatever FIX-140's proof shows of the name's own read (FIX-141). Read once.
+ */
+export function mayReplaceHelper(scopes: ScopeAnalysis): boolean {
+  let may = replacedItself.get(scopes);
+  if (may === undefined) replacedItself.set(scopes, (may = findReplaced(scopes, true)));
+  return may;
+}
+
+/** A value no function can be: a literal that is not a regular expression, a template, a number's sign. */
+const isPrimitive = (node: AnyNode): boolean => {
+  const value = unwrap(node);
+  if (value.type === "Literal") return !("regex" in value && value.regex);
+  if (value.type === "TemplateLiteral") return true;
+  return value.type === "UnaryExpression" && value.operator !== "delete" && isPrimitive(value.argument);
+};
+
 const keyName = (key: AnyNode): string => (key.type === "Identifier" ? key.name : key.type === "Literal" ? String(key.value) : "");
 
 /** True where the value of the child `key` of `parent` stays in sight: read for a member the text names, called, tested or given to a variable that `holds` it. */
@@ -219,7 +244,7 @@ function staysInSight(parent: AnyNode, key: string, above: AnyNode | undefined, 
  * which no value shows. So `A4S`, the global object, the record's class or a variable that holds one
  * counts as replaced where it goes anywhere but in sight.
  */
-function findReplaced(scopes: ScopeAnalysis): boolean {
+function findReplaced(scopes: ScopeAnalysis, itself = false): boolean {
   /** The names whose values may not leave the text's sight: as a variable, and as a member of anything. */
   const helpers = new Set([HELPER, "GlideRecord"]);
   const objects = new Set(GLOBAL_OBJECTS);
@@ -238,6 +263,23 @@ function findReplaced(scopes: ScopeAnalysis): boolean {
   };
   const isKept = (node: AnyNode): boolean => node.type === "ThisExpression" || isNamed(node, objects) || isNamed(node, helpers);
   const holds = (target: AnyNode): boolean => named(target, scopes) !== null;
+  // For `A4S` itself (FIX-141): `A4S` given to a name the script does not declare is a member of the
+  // global object, where code the analyzer does not see may read it; so it counts where the script
+  // calls such code, whatever FIX-140's proof shows of the name's own read.
+  const heldGlobally = itself && scopes.bindings.some((binding) => binding.kind === "implicit" && heldBy(binding, scopes) === HELPER);
+  /** A call, `new` or tag of code the analyzer does not see: rooted at `this`, at the global object, or at a global the catalogue does not know. */
+  const callsUnseen = (node: AnyNode): boolean => {
+    const called =
+      node.type === "CallExpression" || node.type === "NewExpression" ? node.callee : node.type === "TaggedTemplateExpression" ? node.tag : undefined;
+    let callee: AnyNode | undefined = called && unwrap(called);
+    while (callee?.type === "MemberExpression") callee = unwrap(callee.object);
+    if (callee?.type === "ThisExpression") return true;
+    if (callee?.type !== "Identifier") return false;
+    const binding = scopes.resolve(callee);
+    if (binding && binding.kind !== "implicit") return false;
+    if (GLOBAL_OBJECTS.has(callee.name)) return true;
+    return callee.name !== HELPER && (!binding || heldBy(binding, scopes) !== HELPER) && serverGlobal(callee.name) === undefined;
+  };
   /** A variable only ever given an object or array literal holds no platform object, unless it is a member of the global object too. */
   const own = new Map<Binding, boolean>();
   const isOwn = (object: AnyNode): boolean => {
@@ -252,21 +294,26 @@ function findReplaced(scopes: ScopeAnalysis): boolean {
     }
     return is;
   };
-  /** True when a write to `target` may replace the helper, or a variable that holds it through the global object. */
-  const replaces = (target: AnyNode | null): boolean => {
+  /** True when a write to `target` (of `value`, where it is known) may replace the helper, or a variable that holds it through the global object. */
+  const replaces = (target: AnyNode | null, value?: AnyNode): boolean => {
     if (!target) return false;
     const node = unwrap(target);
     if (node.type === "AssignmentPattern") return replaces(node.left);
     if (node.type !== "MemberExpression" || node.property.type === "PrivateIdentifier") return false;
     const object = unwrap(node.object);
     if (isOwn(object)) return false;
+    // For `A4S` itself, a primitive is no function, under any name: in the helper's or its class's
+    // place it makes the call fail, and gives no other record (FIX-141).
+    if (itself && value !== undefined && isPrimitive(value)) return false;
     const name = staticPropertyName(node);
+    if (name === undefined || REPLACES_TABLE.has(name) || helpers.has(name) || objects.has(name)) return true;
     // A function written on the helper gets it as its `this`.
-    return isNamed(object, helpers) || name === undefined || REPLACES_TABLE.has(name) || helpers.has(name) || objects.has(name);
+    return isNamed(object, helpers);
   };
   const mayReplace = (node: AnyNode, parent: AnyNode | undefined, inFunction: boolean): boolean => {
     switch (node.type) {
       case "AssignmentExpression":
+        return replaces(node.left, node.operator === "=" ? node.right : undefined);
       case "ForInStatement":
       case "ForOfStatement":
         return replaces(node.left);
@@ -276,7 +323,7 @@ function findReplaced(scopes: ScopeAnalysis): boolean {
       case "UnaryExpression":
         return node.operator === "delete" && replaces(node.argument);
       case "ArrayPattern":
-        return node.elements.some(replaces);
+        return node.elements.some((element) => replaces(element));
       case "ObjectPattern":
         return node.properties.some((property) => {
           if (property.type !== "Property") return false;
@@ -303,6 +350,7 @@ function findReplaced(scopes: ScopeAnalysis): boolean {
   for (let top = stack.pop(); top; top = stack.pop()) {
     const { node, parent } = top;
     const inFunction = top.inFunction || node.type === "FunctionDeclaration" || node.type === "FunctionExpression";
+    if (heldGlobally && callsUnseen(node)) return true;
     if (mayReplace(node, parent, inFunction)) {
       // A copy into a new object writes nothing else: `Object.assign({}, a)`.
       if (!isCopyCallee(node, parent, scopes)) return true;

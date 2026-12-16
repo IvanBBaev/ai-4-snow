@@ -187,7 +187,7 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
         targetsRule(own),
         ...(options.frame ? unresolvedTableRules({ frame: true, raw: true }) : []),
       ];
-      const findings = walk(program, rules, { source: createSource(body) }).findings.filter(
+      const findings = walk(program, rules, { source: createSource(body), raw: true }).findings.filter(
         (f) => f.never === true || (options.frame === true && f.rule === UNRESOLVED_TABLE_RULE),
       );
       return own.targets ? { findings, targets: own.targets } : { findings };

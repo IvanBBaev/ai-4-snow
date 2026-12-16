@@ -10,7 +10,7 @@ import { childrenOf, isFunction, isLoop, isVariableName, staticPropertyName, typ
 import { analyzeScopes, isScriptFunction, type Binding, type Definition, type Scope, type ScopeAnalysis } from "./scope.js";
 import type { Source } from "./source.js";
 import type { Finding } from "./types.js";
-import { createValues, type ValueSet, type Values } from "./values.js";
+import { createValues, orAnything, type ValueSet, type Values } from "./values.js";
 
 export type LoopKind = "for" | "for-in" | "for-of" | "while" | "do-while";
 
@@ -449,6 +449,8 @@ export interface WalkOptions {
   source?: Source;
   /** A scope analysis already computed for `program`. */
   scopes?: ScopeAnalysis;
+  /** The script is sent without the wrapper (`--raw`), or runs where none is: the values put every call of its helpers in doubt (FIX-141). */
+  raw?: boolean;
 }
 
 export interface WalkResult {
@@ -464,7 +466,7 @@ const partsOf = (rule: WalkRule): readonly WalkRule[] => rule.parts?.flatMap(par
 export function walk(program: Program, given: readonly WalkRule[], options: WalkOptions = {}): WalkResult {
   const rules = given.flatMap(partsOf);
   const scopes = options.scopes ?? analyzeScopes(program);
-  const values = createValues(scopes);
+  const values = createValues(scopes, { raw: options.raw === true });
   const findings: Finding[] = [];
   const factTable = new Map<Binding, Map<string, unknown[]>>();
 
@@ -807,6 +809,45 @@ export function walk(program: Program, given: readonly WalkRule[], options: Walk
   for (const rule of rules) rule.finish?.(finishContext);
 
   return { scopes, values, findings };
+}
+
+/** The views of a walk's contexts that read the values past a helper's doubt, one for each context. */
+const likelyViews = new WeakMap<object, object>();
+
+/** `ctx` with the doubt of a helper's call read as FIX-142's record or anything (values.ts `orAnything`). */
+function likelyView<C extends WalkContext | FinishContext>(ctx: C): C {
+  let view = likelyViews.get(ctx) as C | undefined;
+  if (!view) {
+    const values: Values = {
+      ...ctx.values,
+      valueOf: (expr) => orAnything(ctx.values.valueOf(expr)),
+      bindingValue: (binding) => orAnything(ctx.values.bindingValue(binding)),
+    };
+    view = Object.create(ctx, { values: { value: values }, valueOf: { value: values.valueOf } }) as C;
+    likelyViews.set(ctx, view);
+  }
+  return view;
+}
+
+/**
+ * `rule`, and the rules it is made of, reading the doubt of a helper's call as FIX-142's "a record or
+ * anything": for a rule that judges such a record, its findings as where the helper is the
+ * wrapper's, and lets no check of it vouch for anything (FIX-141).
+ */
+export function readsLikely(rule: WalkRule): WalkRule {
+  const wrap = (handlers: Handlers): Handlers =>
+    Object.fromEntries(
+      Object.entries(handlers).map(([type, handler]) => [type, handler && ((node: never, ctx: WalkContext) => (handler as AnyHandler)(node, likelyView(ctx)))]),
+    ) as Handlers;
+  const { enter, leave, finish, parts, reflected } = rule;
+  return {
+    ...rule,
+    ...(enter ? { enter: wrap(enter) } : {}),
+    ...(leave ? { leave: wrap(leave) } : {}),
+    ...(reflected && reflected !== true ? { reflected: wrap(reflected) } : {}),
+    ...(finish ? { finish: (ctx: FinishContext) => finish(likelyView(ctx)) } : {}),
+    ...(parts ? { parts: parts.map(readsLikely) } : {}),
+  };
 }
 
 // Index of the first child that runs on every iteration; -1 when none does.

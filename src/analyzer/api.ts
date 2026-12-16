@@ -702,7 +702,9 @@ function calledEffects(node: CallNode, callee: MemberExpression, ctx: EffectCont
   ) {
     const record = node.arguments[0];
     const receivers: Receiver[] = !record || record.type === "SpreadElement" ? [{ table: null }] : receiversOf(record, A4S_WRITE_HELPERS[helper]!, ctx);
-    return effectsOn(receivers.length ? receivers : [{ table: null }], A4S_WRITE_HELPERS[helper]!, undefined, ctx);
+    const written = effectsOn(receivers.length ? receivers : [{ table: null }], A4S_WRITE_HELPERS[helper]!, undefined, ctx);
+    // A helper that may not be the wrapper's may write anything, as one of that name on a value of no known type does (FIX-141).
+    return ctx.values.helperInDoubt() ? [...written, ...memberEffects(callee, node, ctx)] : written;
   }
   return memberEffects(callee, node, ctx);
 }

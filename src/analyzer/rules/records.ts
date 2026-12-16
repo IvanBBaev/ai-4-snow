@@ -18,7 +18,7 @@ import { parseEncodedQuery } from "../encoded-query.js";
 import { isHelper } from "../helper-alias.js";
 import { TABLE_HELPER } from "../helper-runs.js";
 import type { Binding } from "../scope.js";
-import { mayBeOther, type GlideRecordClass, type Values } from "../values.js";
+import { mayBeOther, orAnything, type GlideRecordClass, type Values } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import type { AnalyzerKnowledge, KnowledgeSchema } from "./kb.js";
 
@@ -334,7 +334,9 @@ export function recordTracker(options: { doubted?: boolean } = {}): RecordTracke
     for (const binding of ctx.scopes.bindings) {
       const uses = members.get(binding);
       if (!uses || binding.definitions.length === 0) continue;
-      const value = ctx.values.bindingValue(binding);
+      // A helper's record in doubt (FIX-141) is "a record or anything" (values.ts `orAnything`): kept
+      // where the rules only report, and doubted, so that nothing relies on it.
+      const value = orAnything(ctx.values.bindingValue(binding));
       const records = value.filter((v) => v.kind === "GR");
       const doubted = records.length < value.length;
       if (records.length === 0 || (doubted && !(options.doubted === true && records.some(mayBeOther)))) continue;

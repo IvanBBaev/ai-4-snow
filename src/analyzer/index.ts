@@ -24,7 +24,7 @@ import { unresolvedTableRules } from "./rules/unresolved-table.js";
 import { writeRule } from "./rules/write.js";
 import type { Comment, Program } from "../../vendor/acorn/acorn.mjs";
 import { createSource, type Source } from "./source.js";
-import { walk } from "./walk.js";
+import { readsLikely, walk } from "./walk.js";
 import { DEFAULT_ES_LEVEL, ENGINE_VERSION, type Analysis, type AnalyzeOptions } from "./types.js";
 
 export { createSource, normalizeText, type Source } from "./source.js";
@@ -77,14 +77,15 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
               trust: () => sink.dataTrust?.() ?? NO_DATA_TRUST,
             }),
             dataRule(),
-            kbRule(options.knowledge, { raw: options.raw, write: options.write, sink: kb }),
+            // The KB and PERF rules only add findings: they judge the record of a helper that may not be the wrapper's (FIX-141).
+            readsLikely(kbRule(options.knowledge, { raw: options.raw, write: options.write, sink: kb })),
             correctnessRule({ raw: options.raw, scoped: options.scoped ?? (options.scope !== undefined && options.scope !== "global"), tracker, ...hooks }),
-            perfRule({ ...hooks, raw: options.raw, tracker }),
+            readsLikely(perfRule({ ...hooks, raw: options.raw, tracker })),
             ...(options.frame ? [frameRule()] : []),
             // After the never rule: its `finish` leaves in the sink the fields this one reads.
             targetsRule(sink),
           ],
-          { source },
+          { source, raw: options.raw === true },
         ).findings
       : [...unparsedFindings(source, parsed.error, { raw: options.raw }), ...scan!.findings];
     const targets = mergeTargets(sink.targets, bodySink.targets);

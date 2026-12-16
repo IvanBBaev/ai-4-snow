@@ -163,7 +163,7 @@ import { scanText } from "./scan-text.js";
 import { windowedTables } from "./scan-windows.js";
 import { onlyCalledIn } from "./scope.js";
 import type { Source } from "./source.js";
-import { spelledNameTest } from "./spelled.js";
+import { spelledNameTest, UNREAD_NAME } from "./spelled.js";
 import { DEFAULT_ES_LEVEL, ENGINE_VERSION, type Analysis, type AnalyzeOptions, type Finding } from "./types.js";
 
 export const ANALYZER_INTERNAL = "ANALYZER-INTERNAL";
@@ -258,12 +258,24 @@ export interface MaskedSource {
   comments: CommentSpan[];
   /** The regular expression literals, in source order: from the opening `/` to just past the closing one, and the pattern as written (FIX-113). */
   regexes: Array<{ start: number; end: number; pattern: string }>;
+  /**
+   * A slash the masker may read otherwise than the engine, either reading closing on its line
+   * (FIX-141): after the `)` of a statement head, where it reads a division and the engine starts a
+   * regular expression; after `}`, `++` or `--`, a member named like a keyword, a word that is a
+   * keyword only in some places, or a number that ends in a dot, where it starts one and the
+   * engine may read a division.
+   */
+  ambiguousSlash?: boolean;
 }
 
 // ---------------------------------------------------------------------------------------
 // Masking
 
 const REGEX_KEYWORDS = new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"]);
+/** Of those, the words that are keywords only in some places: elsewhere a name, which a division may follow. */
+const CONTEXTUAL_KEYWORDS: ReadonlySet<string> = new Set(["of", "yield", "await"]);
+/** The statements whose head a `(` opens, after which a slash starts a regular expression. */
+const HEAD_WORDS: ReadonlySet<string> = new Set(["if", "while", "for", "with"]);
 /** Words after which `[` opens an array literal or a pattern, not a member (FIX-041). */
 const ARRAY_AFTER: ReadonlySet<string> = new Set([...REGEX_KEYWORDS, "var", "let", "const"]);
 /** A computed key that is a number literal (`[0]`, `[-1]`, `[1e3]`): no member's name (FIX-041). */
@@ -311,6 +323,17 @@ function mask(text: string, lineBoundFrom: number): MaskedSource & { unterminate
   // The last significant token, for the regex-or-division choice: "" at the start, "w:<word>",
   // or a punctuator; a literal counts as ")".
   let prev = "";
+  // Where that choice may differ from the engine's (FIX-141): the open parentheses, each marked
+  // when it opens a statement head; whether the last token closes one, is a word read as a
+  // member's name, is the second sign of `++` or `--`, or is a dot after a number; the word before
+  // the last one (`for each (`).
+  const heads: boolean[] = [];
+  let closesHead = false;
+  let isMemberWord = false;
+  let isUpdate = false;
+  let isNumberDot = false;
+  let wordBefore = "";
+  let ambiguousSlash = false;
   // The next "*/" at or after some earlier search start; -1 when there is none.
   let commentClose = -2;
   let i = 0;
@@ -357,8 +380,17 @@ function mask(text: string, lineBoundFrom: number): MaskedSource & { unterminate
       if (end !== undefined) {
         blank(i + 1, end - 1);
         regexes.push({ start: i, end, pattern: text.slice(i + 1, end - 1) });
+        const word = prev.startsWith("w:") ? prev.slice(2) : undefined;
+        if (
+          prev === "}" ||
+          (word !== undefined && (isMemberWord || CONTEXTUAL_KEYWORDS.has(word))) ||
+          ((prev === "+" || prev === "-") && isUpdate) ||
+          (prev === "." && isNumberDot)
+        )
+          ambiguousSlash = true;
       }
       prev = end === undefined ? "/" : ")";
+      closesHead = false;
       i = end ?? i + 1;
     } else if (c === "'" || c === '"') {
       let k = i + 1;
@@ -367,10 +399,12 @@ function mask(text: string, lineBoundFrom: number): MaskedSource & { unterminate
       blank(i + 1, k);
       if (closed) strings.push({ start: i, end: k + 1, value: decodeEscapes(text.slice(i + 1, k)) });
       prev = ")";
+      closesHead = false;
       i = closed ? k + 1 : Math.min(k, n);
     } else if (c === "`") {
       templates.push({ start: i, depth: 0, from: i + 1, quasis: [], holes: [] });
       inTemplate = true;
+      closesHead = false;
       i++;
     } else if (c === "{" || c === "}") {
       const top = templates[templates.length - 1];
@@ -380,13 +414,26 @@ function mask(text: string, lineBoundFrom: number): MaskedSource & { unterminate
         inTemplate = true;
       } else if (top) top.depth += c === "{" ? 1 : -1;
       prev = c;
+      closesHead = false;
       i++;
     } else if (isWordChar(c)) {
       let k = i + 1;
       while (k < n && isWordChar(text[k]!)) k++;
+      // `x.in`, not `...in`.
+      isMemberWord = prev === "." && !isNumberDot && !spreadEndsAt(text, i);
+      wordBefore = prev.startsWith("w:") ? prev.slice(2) : "";
       prev = `w:${text.slice(i, k)}`;
+      closesHead = false;
       i = k;
     } else {
+      if (c === "/" && prev === ")" && closesHead && regexEnd(text, i) !== undefined) ambiguousSlash = true;
+      if (c === "(") {
+        const word = prev.startsWith("w:") ? prev.slice(2) : "";
+        heads.push(!isMemberWord && (HEAD_WORDS.has(word) || ((word === "each" || word === "await") && wordBefore === "for")));
+      }
+      closesHead = c === ")" && heads.pop() === true;
+      isUpdate = (c === "+" || c === "-") && prev === c && text[i - 1] === c && !isUpdate;
+      isNumberDot = c === "." && /^w:\d/.test(prev) && /\d/.test(text[i - 1] ?? "");
       prev = c;
       i++;
     }
@@ -397,8 +444,16 @@ function mask(text: string, lineBoundFrom: number): MaskedSource & { unterminate
     templates: parts,
     comments,
     regexes,
+    ...(ambiguousSlash ? { ambiguousSlash } : {}),
     ...(templates.length > 0 ? { unterminatedTemplate: templates[0]!.start } : {}),
   };
+}
+
+/** Whether the last significant character before `k` ends a spread's `...`. */
+function spreadEndsAt(text: string, k: number): boolean {
+  let at = k - 1;
+  while (at > 0 && isSpace(text[at])) at--;
+  return text[at] === "." && text[at - 1] === "." && text[at - 2] === ".";
 }
 
 function regexAllowed(prev: string): boolean {
@@ -422,7 +477,7 @@ function regexEnd(text: string, start: number): number | undefined {
   return undefined;
 }
 
-const ESCAPE = /\\(u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[^])/g;
+const ESCAPE = /\\(u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[0-3][0-7]{0,2}|[4-7][0-7]?|[^])/g;
 const SIMPLE_ESCAPES: Record<string, string> = { n: "\n", r: "\r", t: "\t", b: "\b", f: "\f", v: "\v", 0: "\0" };
 
 /** Decodes the escapes of a string literal or an identifier (`\u0065val` is `eval`). */
@@ -431,6 +486,8 @@ function decodeEscapes(raw: string): string {
   return raw.replace(ESCAPE, (_, e: string) => {
     if (e.startsWith("u{")) return String.fromCodePoint(Math.min(parseInt(e.slice(2, -1), 16), 0x10ffff));
     if ((e.startsWith("u") || e.startsWith("x")) && e.length > 1) return String.fromCharCode(parseInt(e.slice(1), 16));
+    // A legacy octal escape (`\101` is `A`), which a script that does not parse may hold.
+    if (/^[0-7]+$/.test(e)) return String.fromCharCode(parseInt(e, 8));
     return SIMPLE_ESCAPES[e] ?? (isLineBreak(e) ? "" : e);
   });
 }
@@ -531,9 +588,46 @@ const OPERAND_KEYWORDS: ReadonlySet<string> = new Set([
 const STATEMENT_HEADS: ReadonlySet<string> = new Set(["if", "while", "for", "switch", "catch", "with"]);
 /** Characters that continue an expression across a line break. */
 const CONTINUES = /[.?:|&+\-*/%^=<>!,(]/;
-/** `new` and the wrapper's `A4S.table(`: what may name the table of a record. */
+/** `new`: what may name the table of a record, as the wrapper's `A4S.table(` may (`helperUses`). */
 const NEW_AT = /(?<![\w$.])new\s+/g;
-const TABLE_HELPER = /(?<![\w$.])A4S\s*\.\s*table\s*\(/g;
+/**
+ * The members the wrapper defines on `A4S` (protocol.ts, `prelude`; a protected instance's lacks
+ * the write helpers): only these, read or called where they are named, hand nothing out (FIX-141).
+ */
+const A4S_OWN_MEMBERS: ReadonlySet<string> = new Set(["version", "params", "mustInsert", "mustUpdate", "table", "count", "assertSchema"]);
+/**
+ * The wrapper's helpers that make a record, or a count, on the table their first argument names:
+ * on `A4S`, read only where called in place; on any receiver or none, their call is read (FIX-141).
+ */
+const TABLE_CALLS: ReadonlySet<string> = new Set(["table", "count"]);
+/** The members that give their object, its class or its prototype, or define or look up its members: on a prototype, no read in place (FIX-141). */
+const GIVES_OR_DEFINES: ReadonlySet<string> = new Set([
+  "valueOf",
+  "constructor",
+  "__proto__",
+  "__defineGetter__",
+  "__defineSetter__",
+  "__lookupGetter__",
+  "__lookupSetter__",
+]);
+/** The names that reach an object's prototype, from which every object, `A4S` too, may inherit (FIX-141). */
+const PROTOTYPE_NAMES: ReadonlySet<string> = new Set(["__proto__", "getPrototypeOf", "setPrototypeOf"]);
+/** A prototype named in a string (`o['prototype']`). */
+const PROTOTYPE_TEXT = /\b(?:prototype|__proto__|getPrototypeOf|setPrototypeOf)\b/;
+/** An XML literal's start (E4X), whose text the masker reads as code, slashes too: MISREAD's first form. */
+const XML_START = /(?:[=(,[:?&|;{}]|(?<![\w$.])return)\s*<(?=[\p{L}>!?_@{])/u;
+/** `Reflect.apply(f, this, [t])`: `f` may be the helper. */
+const REFLECT_APPLY = /(?<![\w$.])Reflect\s*\.\s*apply\s*\(/g;
+/** The arguments of a helper's `.call`, `.apply` or `.bind` read at most, to find its table's. */
+const MAX_HELPER_ARGUMENTS = 64;
+/** The names of the global object, which with `--raw` may hold the instance's own `A4S`. */
+const GLOBAL_OBJECT_NAMES: ReadonlySet<string> = new Set(["this", "global", "globalThis"]);
+/** The words that take an operand after them: what follows may be a value the script gives the helper. */
+const OPERAND_WORDS = /(?<![\p{ID_Continue}$.])(?:return|yield|await|throw|case|in|of|typeof|void|delete|instanceof)(?![\p{ID_Continue}$])/gu;
+/** The words that start a declaration. */
+const DECLARES: ReadonlySet<string> = new Set(["var", "let", "const"]);
+/** The values the scan reads as the helper's where it may be any name; past them, every listed table counts. */
+const MAX_HELPER_VALUES = 1 << 12;
 /** Ways one expression may spell kept at most; past it, the expression is unknown. */
 const MAX_SPELLINGS = 16;
 /** Variables followed inside one another at most. */
@@ -832,7 +926,7 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     }
   }
 
-  /** Where the first argument of each `new …(` and `A4S.table(` starts: the names a record's table may have. */
+  /** Where the first argument of each `new …(` and table helper's call starts: the names a record's table may have. */
   function tableArguments(): number[] {
     const out: number[] = [];
     const argumentAt = (paren: number): void => {
@@ -857,8 +951,209 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       }
       if (computed || mayCreateRecord(names.join("."))) argumentAt(at);
     }
-    for (const match of m.matchAll(TABLE_HELPER)) argumentAt(match.index + match[0].length - 1);
+    const helper = helperUses();
+    out.push(...helper.tables);
+    // A call of a member named `table` or `count`, on any receiver or none, by a key the scan reads
+    // too: its table, whatever the scan missed before it (text it misreads may hide a use of `A4S`).
+    for (const match of m.matchAll(WORD)) {
+      if (!TABLE_CALLS.has(decodeEscapes(match[0]))) continue;
+      // `function table(n)` declares it.
+      if (!/(?<![\p{ID_Continue}$.])function\s*\*?\s*$/u.test(m.slice(Math.max(0, match.index - 16), match.index)))
+        callArguments(match.index + match[0].length, out);
+    }
+    for (const key of [
+      ...strings.filter((s) => TABLE_CALLS.has(s.value)),
+      ...templates.filter((t) => t.holes.length === 0 && TABLE_CALLS.has(t.quasis[0] ?? "")),
+    ]) {
+      const close = skip(key.end);
+      if (m[close] === "]") callArguments(close + 1, out);
+    }
+    // `Reflect.apply(f, this, [t])`: the first item of its third argument.
+    for (const match of m.matchAll(REFLECT_APPLY)) {
+      let k = skip(match.index + match[0].length);
+      for (let i = 0; i < 2 && k < m.length; i++) {
+        const close = argumentEnd(k);
+        if (m[close] !== ",") break;
+        k = skip(close + 1);
+        if (i === 1 && m[k] === "[") out.push(skip(k + 1));
+      }
+    }
+    if (helper.handedOut) everyExpression(out);
     return out;
+  }
+
+  /**
+   * The table argument of a call of the value that ends at `end` (FIX-141): through parentheses
+   * that close around it and `?.`, the call's first argument or the template it tags, the argument
+   * after `this` of `.call`, `.apply` (its list's first item) or `.bind`, and the bound one's call.
+   */
+  function callArguments(end: number, out: number[]): void {
+    let at = skip(end);
+    while (m[at] === ")") at = skip(at + 1);
+    if (m[at] === "?" && m[at + 1] === ".") at = skip(at + 2);
+    if (m[at] === "(") out.push(skip(at + 1));
+    else if (m[at] === "`") out.push(at);
+    else if (m[at] === ".") {
+      const method = wordAt(skip(at + 1));
+      const paren = method === undefined ? -1 : skip(skip(at + 1) + method.length);
+      if ((method !== "call" && method !== "apply" && method !== "bind") || m[paren] !== "(") return;
+      let k = skip(paren + 1);
+      for (let i = 0; k < m.length && m[k] !== ")"; i++) {
+        if (i === 1) out.push(method === "apply" && m[k] === "[" ? skip(k + 1) : k);
+        const close = argumentEnd(k);
+        if (m[close] !== "," || i >= MAX_HELPER_ARGUMENTS) {
+          k = close;
+          break;
+        }
+        k = skip(close + 1);
+      }
+      if (method === "bind" && m[k] === ")" && m[skip(k + 1)] === "(") out.push(skip(skip(k + 1) + 1));
+    }
+  }
+
+  /** The end of an argument that starts at `k`: the next `,` or closing bracket outside brackets. */
+  function argumentEnd(k: number): number {
+    let depth = 0;
+    for (let at = k; at < m.length && at < k + MAX_OPERAND; at++) {
+      const literal = stringAt.get(at) ?? templateAt.get(at);
+      if (literal) {
+        at = literal.end - 1;
+        continue;
+      }
+      const c = m[at]!;
+      if ("([{".includes(c)) depth++;
+      else if (")]}".includes(c)) {
+        if (depth === 0) return at;
+        depth--;
+      } else if (depth === 0 && (c === "," || c === ";")) return at;
+    }
+    return Math.min(m.length, k + MAX_OPERAND);
+  }
+  /** More values than the scan reads may be the helper's (see `everyExpression`): every listed table counts. */
+  let everyTable = false;
+
+  let helperRead: { tables: number[]; handedOut: boolean } | undefined;
+  /**
+   * The wrapper's `A4S` (FIX-141), read once. `A4S.table(…)` called in place (by `?.` too, or as a
+   * tag) names its record's table, and a read or call of another member the wrapper defines hands
+   * nothing out. Any other use may hand the helper to any name: `A4S` as a value or by a bracket
+   * key, a member written (assigned, updated, deleted, bound), one the wrapper does not define
+   * (the script's own, or its prototype's, gets `A4S` as `this`), `table` or `count` not called in
+   * place, a member named `A4S` (of the global object, say), the word in a string, a template's
+   * text or literals joined by `+`, the script's `arguments` outside its functions (the wrapper's
+   * are `A4S`) or any function's read as a member, with `--raw` the global object as a value or by
+   * a bracket key, and a prototype other than the script's own class's used otherwise than by a
+   * read in place, as every object inherits from it. So may text the masker may misread hide one:
+   * a slash it may read otherwise than the engine, or an XML literal. Names are read with their
+   * escapes decoded; a value `typeof` reads alone is read for its type.
+   */
+  function helperUses(): { tables: number[]; handedOut: boolean } {
+    if (helperRead) return helperRead;
+    const tables: number[] = [];
+    let handedOut =
+      masked.ambiguousSlash === true ||
+      XML_START.test(m) ||
+      [...strings.map((s) => s.value), ...templates.flatMap((t) => t.quasis), ...joinedStrings()].some(
+        (text) => /\bA4S\b/.test(text) || PROTOTYPE_TEXT.test(text),
+      );
+    /** Whether the value from `start` to `end` is read by `typeof` alone: nothing goes on with it. */
+    const typeOnly = (start: number, end: number): boolean => {
+      const last = back(start - 1);
+      return (
+        last >= 5 && m.slice(last - 5, last + 1) === "typeof" && !/[\p{ID_Continue}$.]/u.test(m[last - 6] ?? " ") && !".[(?`".includes(m[skip(end)] ?? " ")
+      );
+    };
+    for (const match of m.matchAll(WORD)) {
+      if (handedOut) break;
+      const name = decodeEscapes(match[0]);
+      const start = match.index;
+      const end = start + match[0].length;
+      const before = back(start - 1);
+      const isMember = m[before] === "." && m[before - 1] !== ".";
+      // A function's own `arguments` hold what its call gives; the script's, or one read as a member, may be the wrapper's.
+      if (name === "arguments") handedOut = isMember || !insideFunction(start);
+      else if (PROTOTYPE_NAMES.has(name) || (name === "prototype" && !prototypeRead(start, end, isMember ? before : undefined))) handedOut = true;
+      if (handedOut || (name !== "A4S" && !(options.raw && GLOBAL_OBJECT_NAMES.has(name)))) continue;
+      if (isMember) {
+        handedOut = name === "A4S";
+        continue;
+      }
+      let dot = skip(end);
+      if (m[dot] === "?" && m[dot + 1] === ".") dot++;
+      const word = m[dot] === "." && m[dot + 1] !== "." ? wordAt(skip(dot + 1)) : undefined;
+      if (word === undefined) {
+        handedOut = !typeOnly(start, end);
+        continue;
+      }
+      if (name !== "A4S") continue;
+      const member = decodeEscapes(word);
+      const memberEnd = skip(dot + 1) + word.length;
+      if (!A4S_OWN_MEMBERS.has(member) || memberWritten(start, memberEnd)) {
+        handedOut = true;
+        continue;
+      }
+      if (!TABLE_CALLS.has(member)) continue;
+      let call = skip(memberEnd);
+      if (m[call] === "?" && m[call + 1] === ".") call = skip(call + 2);
+      if (m[call] !== "(" && m[call] !== "`") handedOut = !typeOnly(start, memberEnd);
+      else if (member === "table") tables.push(m[call] === "(" ? skip(call + 1) : call);
+    }
+    return (helperRead = { tables, handedOut });
+  }
+
+  /** Whether the member that stands from `start` to `end` is written there: assigned, updated, deleted, or bound by a pattern or a loop's head. */
+  function memberWritten(start: number, end: number): boolean {
+    WRITES_NAME.lastIndex = end;
+    PLAIN_ASSIGN.lastIndex = end;
+    if (WRITES_NAME.test(m) || PLAIN_ASSIGN.test(m)) return true;
+    const before = back(start - 1);
+    if ((m[before] === "+" || m[before] === "-") && m[before - 1] === m[before]) return true;
+    return /(?<![\p{ID_Continue}$.])delete$/u.test(m.slice(Math.max(0, before - 6), before + 1)) || isBound(start, end) || isGroupWritten(start, end);
+  }
+
+  /**
+   * Whether the `prototype` from `start` to `end` (a member after the `.` at `dot`) is the script's
+   * own class's, or one read in place: a member that gives or defines nothing, and is not written.
+   */
+  function prototypeRead(start: number, end: number, dot: number | undefined): boolean {
+    const owner = dot === undefined ? undefined : receiverBefore(dot);
+    if (owner !== undefined && !owner.includes(".") && ownClass(owner)) return true;
+    const next = skip(end);
+    const word = m[next] === "." && m[next + 1] !== "." ? wordAt(skip(next + 1)) : undefined;
+    return word !== undefined && !GIVES_OR_DEFINES.has(decodeEscapes(word)) && !memberWritten(start, skip(next + 1) + word.length);
+  }
+
+  /** Whether `name` is a class of the script's own: a function it declares, or a name it assigns only functions or `Class.create()` to. */
+  function ownClass(name: string): boolean {
+    if (ownFunctions.has(name)) return true;
+    const sites = assignedAt.get(name);
+    return sites !== undefined && !writtenOtherwise.has(name) && sites.every((at) => /^(?:function\b|Class\s*\.\s*create\s*\()/.test(m.slice(at, at + 24)));
+  }
+
+  /**
+   * Where the helper may be any name (FIX-141): every value the script may give it, so every
+   * expression the scan can tell the start of. After an opening bracket, a comma, a colon, a
+   * choice's `?`, an assignment's `=`, an arrow's `=>` and the words that take an operand, and
+   * each template a name or a call tags. Past MAX_HELPER_VALUES of them, every listed table
+   * counts (see the caller).
+   */
+  function everyExpression(out: number[]): void {
+    let count = 0;
+    const add = (k: number): void => {
+      // A declaration (`for (var i = 0; …)`) is no value; the values it assigns are read after their `=`.
+      if (k >= m.length || DECLARES.has(wordAt(k) ?? "")) return;
+      if (++count > MAX_HELPER_VALUES) everyTable = true;
+      else out.push(k);
+    };
+    for (let k = 0; k < m.length && !everyTable; k++) {
+      const c = m[k]!;
+      if (c === "(" || c === "[" || c === ",") add(skip(k + 1));
+      else if (c === ":" && m[k + 1] !== ":") add(skip(k + 1));
+      else if (c === "?" && m[k + 1] !== "." && m[k + 1] !== "?" && m[k - 1] !== "?") add(skip(k + 1));
+      else if (c === "=" && m[k + 1] !== "=" && !"=!<>".includes(m[k - 1] ?? " ")) add(skip(k + (m[k + 1] === ">" ? 2 : 1)));
+      else if (c === "`" && templateAt.has(k) && /[\p{ID_Continue}$)\]]/u.test(m[back(k - 1)] ?? " ")) add(k);
+    }
+    for (const match of m.matchAll(OPERAND_WORDS)) add(skip(match.index + match[0].length));
   }
 
   /** The dotted name that ends just before offset `dot` (`sn_fd.FlowAPI` in `sn_fd.FlowAPI.startFlow`). */
@@ -2779,10 +3074,22 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     if (!(isNew ? WRITABLE_CLASSES : WRITABLE_CALLS).has(name)) return undefined;
     // `GlideRecord = …`, `global.GlideRecord = …` and `A4S.table = …` give another function.
     const [root, ...members] = chain.name.split(".");
-    if (isReplaced(root!) || isReplaced(name.split(".")[0]!) || members.some((member) => rewrittenMembers.has(member))) return undefined;
+    const replaced = isReplaced(root!) || isReplaced(name.split(".")[0]!) || members.some((member) => rewrittenMembers.has(member));
+    const isHelper = !isNew && name === "A4S.table";
+    if (replaced && !isHelper) return undefined;
     const tables = spelledTables(chain.end);
     const close = brackets.get(chain.end);
-    return tables && close !== undefined ? { tables, query: name.startsWith("GlideQuery"), end: close + 1 } : undefined;
+    if (!tables || close === undefined) return undefined;
+    // The wrapper's helper where it may not be the wrapper's, or makes its record with another
+    // class: its record or anything (FIX-141).
+    if (isHelper && (replaced || helperInDoubt() || isReplaced("GlideRecord") || rewrittenMembers.has("GlideRecord"))) inDoubt.add(tables);
+    return { tables, query: name.startsWith("GlideQuery"), end: close + 1 };
+  }
+  /** The tables of a record that may also be any other value (FIX-141): a write of it is one on a table the scan cannot resolve too. */
+  const inDoubt = new WeakSet<readonly string[]>();
+  /** Where the wrapper's helpers may not be the wrapper's: with `--raw`, or where the script hands `A4S` out (FIX-141). */
+  function helperInDoubt(): boolean {
+    return options.raw === true || helperUses().handedOut;
   }
 
   /** The offset past the calls chained from `end` (`.where(…).limit(1)`). */
@@ -2807,6 +3114,7 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     const whole = created.every((c) => c !== undefined && isValueEnd(c.query ? chainEnd(c.end) : c.end));
     const known = whole && created.length > 0 ? (created as Creation[]) : undefined;
     const record = known && { tables: [...new Set(known.flatMap((c) => c.tables))], query: known.every((c) => c.query) };
+    if (record && known.some((c) => inDoubt.has(c.tables))) inDoubt.add(record.tables);
     variableRecords.set(name, record);
     return record;
   }
@@ -2936,13 +3244,24 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
 
   /** The tables of the record a wrapper helper gets (`A4S.mustUpdate(gr)`). */
   function argumentTables(paren: number | undefined): string[] | undefined {
-    if (paren === undefined || hasWith || isReplaced("A4S")) return undefined;
+    if (paren === undefined || hasWith) return undefined;
     const at = skip(paren + 1);
     const isWhole = (end: number): boolean => m[skip(end)] === "," || m[skip(end)] === ")";
     const created = creationAt(at);
-    if (created) return isWhole(created.end) ? created.tables : undefined;
-    const name = wordAt(at);
-    return name !== undefined && isWhole(at + name.length) ? variableRecord(decodeEscapes(name))?.tables : undefined;
+    const name = created ? undefined : wordAt(at);
+    const tables = created
+      ? isWhole(created.end)
+        ? created.tables
+        : undefined
+      : name !== undefined && isWhole(at + name.length)
+        ? variableRecord(decodeEscapes(name))?.tables
+        : undefined;
+    // A helper that may not be the wrapper's writes its record or anything (FIX-141).
+    const mayNotBe = isReplaced("A4S") || helperInDoubt() || rewrittenMembers.has("mustInsert") || rewrittenMembers.has("mustUpdate");
+    if (!tables || !mayNotBe) return tables;
+    const copy = [...tables];
+    inDoubt.add(copy);
+    return copy;
   }
 
   /** A write of a record of `sys_properties`: the scan cannot tell which row it is (FIX-048). */
@@ -2952,10 +3271,10 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
 
   /** A record write on `tables`: the rules of each, or WRITE-UNRESOLVED-TABLE when the scan cannot tie the record. */
   function tableWrite(offset: number, what: string, ops: readonly NeverOp[], tables: readonly string[] | undefined): void {
-    if (!tables) {
+    if (!tables || inDoubt.has(tables)) {
       hit(offset, UNRESOLVED_TABLE_RULE, what, unresolvedTableEffect(ops));
       untiedWrites.push({ offset, what });
-      return;
+      if (!tables) return;
     }
     rowWrite(offset, what, tables);
     // The never list's rows come from the text's names (below), whatever the write is tied to.
@@ -4108,13 +4427,13 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
   if (writes.length > 0) {
     const tableArgs = tableArguments();
     // Only a spelling whose parts are table-name characters may be a table's name.
-    const spelledTables = tableArgs
+    const spelledTables = (everyTable ? [] : tableArgs)
       .flatMap((at) => spellExpression(at, 0).spellings)
       .filter((sp) => sp.every((part) => part !== null && TABLE_NAME_PART.test(part)));
     const texts = [m, ...strings.map((s) => s.value), ...templates.flatMap((t) => t.quasis), ...joinedStrings(), ...spelledTables.map((sp) => sp.join(""))];
     const named = neverNamesIn(texts);
     const sources = new Map<NeverMatcher, NameSource>();
-    const maySpell = spelledNameTest(scannedNames(masked, tableArgs));
+    const maySpell = spelledNameTest(everyTable ? [UNREAD_NAME] : scannedNames(masked, tableArgs));
     for (const h of neverSpelledTableHits(maySpell)) {
       if (named.tables.some((known) => known.matcher === h.matcher)) continue;
       named.tables.push(h);

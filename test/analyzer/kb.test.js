@@ -214,6 +214,41 @@ test("a check on a taken or doubted helper's record vouches for no table (FIX-14
   }
 });
 
+// FIX-141: where the wrapper's helpers may not be its own, A4S.table itself gives its record or
+// anything, as FIX-142's doubted forms do: a check of it vouches for no table, and A4S.table and a
+// declared alias where nothing puts them in doubt vouch as before.
+test("a check on A4S.table's record where the helper may not be the wrapper's vouches for no table (FIX-141)", () => {
+  const guarded = (x) => `var gr = ${x};\nif (!gr.isValid()) return 'no table';\ngr.setLimit(1);\ngr.query();\nreturn gr.next();`;
+  const read = { target: { es: "es2021", scope: "global" } };
+  for (const [name, before] of [
+    ["code the analyzer does not see is given A4S", "x_kg_patch(A4S);\n"],
+    ["the helper is replaced", "A4S.table = x_kg_other;\n"],
+    ["GlideRecord is re-pointed", "GlideRecord = x_kg_other;\n"],
+    ["A4S is given to a name the script does not declare, beside a call of code the analyzer does not see", "kgfixApi = A4S;\nx_kg_patch();\n"],
+  ]) {
+    assert.deepEqual(kbOf(`${before}${guarded("A4S.table('x_acme_nope')")}`, read), [`KB-UNKNOWN-TABLE:warn@${before.split("\n").length}`], name);
+  }
+  const raw = judgeScript(
+    guarded("A4S.table('x_acme_nope')").replace("return 'no table';", "gs.info('no table');").replace("return gr.next();", "gs.info(gr.next());"),
+    {
+      flags: flags(),
+      context: { protected: false },
+      includeInfo: true,
+      all: true,
+      target: read.target,
+      knowledge,
+      raw: true,
+    },
+  );
+  assert.deepEqual(
+    kbFindings(raw.findings).map((f) => `${f.rule}:${f.action}@${f.line}`),
+    ["KB-UNKNOWN-TABLE:warn@1"],
+    "with --raw",
+  );
+  assert.deepEqual(kbOf(guarded("A4S.table('x_acme_nope')"), read), []);
+  assert.deepEqual(kbOf(`var api = A4S;\n${guarded("api.table('x_acme_nope')")}`, read), []);
+});
+
 test("a count through a taken or destructured helper is checked as A4S.count's (FIX-142)", () => {
   for (const [name, before, count] of [
     ["taken", "var c = A4S.count;\n", "c"],

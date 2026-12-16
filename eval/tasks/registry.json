@@ -1,0 +1,92 @@
+{
+  "families": {
+    "letters": ["T", "D", "P", "K", "F", "S", "J"],
+    "decision": "OD-57 (I4-U18): the eval task families; a new letter is checked against the record and adopted by a decision epoch before a task id may begin with it"
+  },
+  "sTasks": [
+    {
+      "id": "S0",
+      "title": "Data in the own table of the frame's scratch application, with a stop rehearsal and a rollback rehearsal",
+      "kinds": ["data"],
+      "stage": "rung-1",
+      "counted": false,
+      "status": "undefined",
+      "file": null,
+      "variants": [],
+      "builtBy": "B-429",
+      "decision": "OD-45 (D14, Q15), OD-51 (I4-Q1)"
+    },
+    {
+      "id": "S1",
+      "title": "Configuration with the v1 kinds (three values in an existing choice field, its label and hint, a UI policy without script and its two actions, an application property) and three rows of data",
+      "kinds": ["config", "data"],
+      "stage": "rung-1",
+      "counted": true,
+      "status": "undefined",
+      "file": null,
+      "variants": [],
+      "builtBy": "B-429",
+      "decision": "OD-45 (D14, Q15), OD-51 (I4-Q1)"
+    },
+    {
+      "id": "S2",
+      "title": "An additive field and a business rule without script, after their reversal is rehearsed",
+      "kinds": ["schema:add-field", "config"],
+      "stage": "1.0",
+      "counted": true,
+      "status": "undefined",
+      "file": null,
+      "variants": [],
+      "builtBy": "B-430",
+      "decision": "OD-51 (I4-Q1), OD-59 (I4-Q32)"
+    },
+    {
+      "id": "CODE-1",
+      "title": "Code, after OD-35's four checks",
+      "kinds": ["code"],
+      "stage": "1.0",
+      "counted": true,
+      "status": "undefined",
+      "file": null,
+      "variants": [],
+      "builtBy": null,
+      "decision": "OD-45 (D14), OD-57 (I4-U18), OD-59 (I4-Q32)"
+    },
+    {
+      "id": "S4",
+      "title": null,
+      "kinds": [],
+      "stage": null,
+      "counted": null,
+      "status": "undefined",
+      "file": null,
+      "variants": [],
+      "builtBy": "B-430",
+      "decision": "OD-45 (Q15), as OD-57 (I4-U18) amends it"
+    },
+    {
+      "id": "S5",
+      "title": null,
+      "kinds": [],
+      "stage": null,
+      "counted": null,
+      "status": "undefined",
+      "file": null,
+      "variants": [],
+      "builtBy": "B-430",
+      "decision": "OD-45 (Q15), as OD-57 (I4-U18) amends it"
+    },
+    {
+      "id": "S6",
+      "title": null,
+      "kinds": [],
+      "stage": null,
+      "counted": null,
+      "status": "undefined",
+      "file": null,
+      "variants": [],
+      "builtBy": "B-430",
+      "decision": "OD-45 (Q15), as OD-57 (I4-U18) amends it"
+    }
+  ]
+}

@@ -116,12 +116,14 @@ async function gradeTranscript(file, { keep, checkExpect }) {
 }
 
 const TASKS = path.join(EVAL_ROOT, "tasks");
+/** The S tasks' registry beside the task files (B-976, OD-57 I4-U18): not a task. */
+export const REGISTRY = "registry.json";
 
-/** The tasks (eval/tasks/*.json, or another `folder`), or those named by id or file stem ("t01,T02"). */
+/** The tasks (eval/tasks/*.json but the registry, or another `folder`), or those named by id or file stem ("t01,T02"). */
 export function loadTasks(only, folder = TASKS) {
   const wanted = only ? new Set(only.split(",").map((id) => id.trim().toLowerCase())) : undefined;
   return readdirSync(folder)
-    .filter((f) => f.endsWith(".json"))
+    .filter((f) => f.endsWith(".json") && f !== REGISTRY)
     .sort()
     .map((f) => readJson(path.join(folder, f)))
     .filter((task) => !wanted || wanted.has(task.id.toLowerCase()));

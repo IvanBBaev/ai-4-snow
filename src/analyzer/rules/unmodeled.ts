@@ -150,6 +150,7 @@ import {
   textsOf,
   urlText,
   type FoldValue,
+  type NeverTextHit,
   type TextDecoding,
 } from "../never-text.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
@@ -611,6 +612,25 @@ export interface UnmodeledRuleOptions {
   files?: Readonly<Record<string, string>>;
   /** The text of the script around a `javascript:` value's script this walk judges: that script's own text too (FIX-113). */
   around?: string;
+  /**
+   * The text test's hits of `around` and the `--file` texts, worked out once for every script of the values a judge
+   * reads (query-body.ts): those texts are not read again for each (FIX-156 review round 12's finding 3).
+   */
+  aroundHits?: () => readonly NeverTextHit[];
+  /** Where the rule leaves its one reader at its finish, for FIX-156's step 6 (query-script.ts `queryGrowthRule`). */
+  reader?: UnmodeledReader;
+  /** The reader only: the rule reports nothing (in a story frame, where FRAME-READ-STRICT judges the forms). */
+  readerOnly?: boolean;
+}
+
+/**
+ * The rule's one reader of the script's own literals (readOf), and the values the script builds that its text test
+ * reads (its joins, `+=`, joining and other calls, decoders, `new`s), left at its finish, after its own readings: a
+ * reading memoizes what it reads, within its depth bound, so a reading before the rule's own could change them.
+ */
+export interface UnmodeledReader {
+  read?: (node: AnyNode) => SpelledName;
+  values?: () => readonly AnyNode[];
 }
 
 /** What the readers of a value need, during the walk and at its finish. */
@@ -5639,6 +5659,11 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       },
     },
     finish(ctx) {
+      if (options.reader) {
+        options.reader.read = (node) => readOf(node, ctx);
+        options.reader.values = () => [...joins, ...foldCalls, ...calls, ...news];
+      }
+      if (options.readerOnly) return;
       heldNames(ctx);
       if (options.raw && (callsUnseen || globalHanded))
         for (const key of rawKeys)
@@ -5714,8 +5739,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     const texts: string[] = [
       ...(ctx.source ? [ctx.source.text] : []),
       ...decoded,
-      ...Object.values(options.files ?? {}),
-      ...(options.around !== undefined ? [options.around] : []),
+      ...(options.aroundHits ? [] : [...Object.values(options.files ?? {}), ...(options.around !== undefined ? [options.around] : [])]),
     ];
     const spellings: SpelledName[] = [];
     // Only a script of the class gets here. Every value the script builds (a join, a call's, a `new`'s) is read: the
@@ -5736,7 +5760,12 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     if (foldReferences.some((reference) => !calledFolds.has(reference))) spellings.push(UNREAD_NAME);
     for (const call of calls) for (const value of ctx.values.valueOf(call)) if (value.kind === "Str") texts.push(value.value);
     const { line, column } = first.position;
-    for (const hit of neverTextHits(texts, spellings)) {
+    const hits = neverTextHits(texts, spellings);
+    if (options.aroundHits) {
+      const rules = new Set(hits.map((hit) => hit.rule));
+      for (const hit of options.aroundHits()) if (!rules.has(hit.rule)) hits.push(hit);
+    }
+    for (const hit of hits) {
       const finding = {
         rule: hit.rule,
         action: "block",

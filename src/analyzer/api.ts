@@ -86,6 +86,8 @@ export interface ClassEntry {
   readonly open?: boolean;
   /** The constructor's argument that holds the table an instance acts on (`new TableUtils('x')`, B-035). */
   readonly tableArg?: number;
+  /** The constructor's argument that holds a condition the instance evaluates as an encoded query (`new GlideFilter(query)`, FIX-156). */
+  readonly queryArg?: number;
   /** The API page the class's rows come from. */
   readonly source?: string;
   readonly verified: boolean;
@@ -112,6 +114,8 @@ export interface MethodEntry extends EntryBase {
    * B-035); a call without it acts on the table its receiver's constructor names.
    */
   readonly tableArg?: number;
+  /** The argument that holds a condition the instance evaluates as an encoded query (`GlideFilter.checkRecord(gr, query)`, FIX-156). */
+  readonly queryArg?: number;
 }
 
 export interface GlobalEntry extends EntryBase {
@@ -142,7 +146,7 @@ export type ApiEntry = MethodEntry | GlobalEntry;
 export type CatalogueEntry = MethodEntry | GlobalEntry | TableEntry;
 
 interface RawCatalogue {
-  classes: Array<{ name: string; extends?: string; open?: boolean; tableArg?: number; source?: string; verified: boolean }>;
+  classes: Array<{ name: string; extends?: string; open?: boolean; tableArg?: number; queryArg?: number; source?: string; verified: boolean }>;
   methods: Array<{
     class: string;
     method: string;
@@ -151,6 +155,7 @@ interface RawCatalogue {
     when?: ArgCondition;
     bare?: boolean;
     tableArg?: number;
+    queryArg?: number;
     effect: string;
     verified: boolean;
   }>;
@@ -180,6 +185,7 @@ export const CATALOGUE: Catalogue = Object.freeze({
       ...(m.when ? { when: Object.freeze({ ...m.when }) } : {}),
       bare: m.bare ?? true,
       ...(m.tableArg !== undefined ? { tableArg: m.tableArg } : {}),
+      ...(m.queryArg !== undefined ? { queryArg: m.queryArg } : {}),
       effect: m.effect,
       verified: m.verified,
     }),

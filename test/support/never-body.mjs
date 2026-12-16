@@ -49,7 +49,10 @@ const bodyTargets = (row, targets, form) =>
  * run's script (a member by a name the analyzer cannot read, of a value that may hold a switch
  * method, which a wrapped run refuses as META-WRAPPER-INTERNAL, counts as each switch: FIX-112),
  * where `A4S` is no wrapper's, so no run's parameters (FIX-110). A neighbour that its walk refuses
- * only so is refused there too; the script around these forms replaces nothing it trusts.
+ * only so is refused there too. In each form the value's script runs to its string's end and is no
+ * allow-listed helper call, so text built at run time may continue it, and the never list trusts
+ * none of the script's code (FIX-156 review round 2): a neighbour its walk refuses trusting no data
+ * is refused there too.
  */
 function refusedAsValueScript(row, body) {
   const source = createSource(body);
@@ -57,7 +60,10 @@ function refusedAsValueScript(row, body) {
   if (!parsed.ok) return false;
   const refuses = (options) => walk(parsed.program, [neverRule(options)], { source }).findings.some((f) => f.rule === row.rule);
   // It runs inside a wrapped run, after before(), which reads its sys_ids (FIX-273).
-  return refuses({ raw: true, before: true, trust: () => ({ calls: true, json: true, params: true, records: true }) }) && !refuses({});
+  return (
+    (refuses({ raw: true, before: true, trust: () => ({ calls: true, json: true, params: true, records: true }) }) && !refuses({})) ||
+    refuses({ raw: true, before: true, distrust: true })
+  );
 }
 
 /**

@@ -751,9 +751,11 @@ const FRAME_GAPS = [
     "var gr = new GlideRecordSecure('x_kg_hooked');\ngr.setLimit(1);\ngr.query();\nreturn gr.next() ? gr.getDisplayValue('u_kgfix_calculated') : null;",
     "the instance runs its own read-time scripts on a listed read",
   ],
+  // FIX-156 review round 10's finding 3 (folded by OD-77 E17-Q1): a javascript: the script joins from its own literals,
+  // in a list too, is EXEC-QUERY-SCRIPT's wherever it goes, so this pin builds it from a part read at run time.
   [
     "javascript: built at run time and given to a listed read that takes no query term",
-    "var gr = new GlideRecord('x_kg_task');\ngr.setLimit(1);\ngr.query();\nvar name = ['java', 'script:kgfix'].join('');\nreturn gr.next() ? gr.getDisplayValue(name) : null;",
+    "var gr = new GlideRecord('x_kg_task');\ngr.setLimit(1);\ngr.query();\nvar name = ['java', A4S.params.kgfix_part].join('');\nreturn gr.next() ? gr.getDisplayValue(name) : null;",
     "only query terms must be literals the analyzer reads; a field's name is not known to be evaluated (B-219 checks it)",
   ],
 ];

@@ -86,7 +86,7 @@ import {
   type EffectMatch,
 } from "../api.js";
 import { calledMember, childrenOf, isAssignTarget, isFunction, isVariableName, staticPropertyName, type CallNode } from "../ast.js";
-import { parseEncodedQuery, type EncodedQuery, type QueryTerm } from "../encoded-query.js";
+import { hasKeyword, parseEncodedQuery, queryBodies, type EncodedQuery, type QueryTerm } from "../encoded-query.js";
 import { UNTYPED_METHODS, frameRow } from "../frame-list.js";
 import { argumentsFrom, memberNameOf, methodRuns, takenFlow, takenMethod, type Argument } from "../invocations.js";
 import { JAVA_ROOTS } from "../java-roots.js";
@@ -1713,6 +1713,14 @@ export interface NeverFieldsSink {
   recordKeys?: string[];
   /** What the script lets the never rule trust (FIX-110), for the scripts of its `javascript:` values (FIX-113): set in `finish`. */
   dataTrust?: () => DataTrust;
+  /** The same, of the script alone, with what the scripts of its own `javascript:` values replace, not what the script around it does (FIX-156): set in `finish`. */
+  ownTrust?: () => DataTrust;
+}
+
+/** What the scripts of a script's `javascript:` values may replace (FIX-156): a data function or root, a data owner's member, a record class. */
+export interface ValueScriptWrites {
+  replaced: boolean;
+  recordClassWritten: boolean;
 }
 
 /**
@@ -1728,7 +1736,24 @@ export interface NeverFieldsSink {
  * `raw`; for a value's script, which runs inside the run, unless the run is `--raw`'s.
  */
 export function neverRule(
-  options: Pick<AnalyzeOptions, "files" | "raw" | "knowledge"> & { around?: string; trust?: () => DataTrust; tracker?: RecordTracker; before?: boolean } = {},
+  options: Pick<AnalyzeOptions, "files" | "raw" | "knowledge"> & {
+    around?: string;
+    trust?: () => DataTrust;
+    tracker?: RecordTracker;
+    before?: boolean;
+    /**
+     * What the scripts of `javascript:` values (the texts after the keyword) may replace
+     * (query-body.ts `valueScriptsReplace`, FIX-156): such a script runs when its query runs,
+     * before the rest of the script, so what it replaces the whole script trusts no longer.
+     */
+    valueScripts?: (bodies: readonly string[]) => ValueScriptWrites;
+    /**
+     * The script holds a `javascript:` value whose script text built at run time continues or may
+     * start (FIX-156 review round 1): that text may replace any of the script's code, so the rule
+     * trusts none of it.
+     */
+    distrust?: boolean;
+  } = {},
   sink: NeverFieldsSink = {},
 ): WalkRule {
   /** The `--file` texts, read as strings of the script for a write it cannot tie to a name (FIX-064). */
@@ -3855,13 +3880,37 @@ export function neverRule(
    * goes to one as data, and `JSON.parse` gives no data the analyzer trusts. What may be the global
    * object is `this`, `global` or what the namespace question says may be one (a local that holds
    * `this`). `A4S.params` holds the run's parameters where the script cannot change what it gives
-   * (params-trust.ts, shared with FIX-159's table the parameters name).
+   * (params-trust.ts, shared with FIX-159's table the parameters name). The script of a
+   * `javascript:` value that writes one of these, or a record class, does so for the whole script
+   * (FIX-156): it runs when its query runs, before the rest of the script, and the scripts of the
+   * other values trust no more. Nor are the parameters trusted then, by the never list or by
+   * FIX-159's table the parameters name: their own members are out of that script's reach, but a
+   * name the run does not pass is read through a prototype it may write (the stricter reading).
    */
   let dataTrust: DataTrust | undefined;
+  let ownTrust: DataTrust | undefined;
   /** A context of the walk, for what the script's `javascript:` values' scripts trust (FIX-113): what `trustOf` asks, it asks of the nodes themselves. */
   let walked: WalkContext | undefined;
   const trustOf = (ctx: WalkContext): DataTrust => {
     if (dataTrust) return dataTrust;
+    const own = ownTrustOf(ctx);
+    const outer = options.trust?.();
+    // The script of a `javascript:` value: what the script around it may have replaced runs first (FIX-113).
+    const globalsAt = outer && !outer.globals ? outer.globalsAt : own.globalsAt;
+    return (dataTrust = outer
+      ? {
+          calls: own.calls && outer.calls,
+          json: own.json && outer.json,
+          params: false,
+          records: own.records && outer.records,
+          globals: own.globals && outer.globals,
+          ...(globalsAt ? { globalsAt } : {}),
+        }
+      : own);
+  };
+  const ownTrustOf = (ctx: WalkContext): DataTrust => {
+    if (ownTrust) return ownTrust;
+    if (options.distrust) return (ownTrust = NO_DATA_TRUST);
     let replaced = false;
     let recordClassWritten = false;
     /** The global object or a platform global may have changed (FIX-265): {@link DataTrust.globals}. */
@@ -3899,10 +3948,17 @@ export function neverRule(
       }
       return ids;
     };
+    /** A `javascript:` value's script writes one of them, or a record class: the parameters are not trusted then either. */
+    let valueWrites = false;
     const global = (node: AnyNode): string | undefined => {
       const at = unwrap(node);
       const name = globalName(at, ctx.scopes) ?? aliasedGlobalName(at, ctx.scopes);
       return name === undefined ? undefined : stripGlobal(name);
+    };
+    /** The texts of the script that hold `javascript:`: a string, a template's parts, joined strings, a pattern (FIX-156). */
+    const scriptTexts = new Set<string>();
+    const keywordText = (text: unknown): void => {
+      if (typeof text === "string" && hasKeyword(text)) scriptTexts.add(text);
     };
     const target = (node: AnyNode | null | undefined): void => {
       if (!node) return;
@@ -3978,6 +4034,7 @@ export function neverRule(
         case "Literal":
           // FIX-265: a member named by a string that runs code from a string (`gs['include'](n)`).
           if (typeof node.value === "string" && parent?.type === "MemberExpression" && key === "property" && runsCode(node.value)) globalsChanged = noted(node);
+          keywordText(typeof node.value === "string" ? node.value : "regex" in node && node.regex ? node.regex.pattern : undefined);
           break;
         case "CallExpression": {
           const callee = unwrap(node.callee);
@@ -4002,31 +4059,46 @@ export function neverRule(
           }
           if (runsCode(node.name)) globalsChanged = noted(node);
           break;
+        case "TemplateLiteral":
+          for (const quasi of node.quasis) {
+            keywordText(quasi.value.raw);
+            keywordText(quasi.value.cooked);
+          }
+          break;
+      }
+      // Joined strings, read once at the outermost `+`: their parts may spell the keyword between them.
+      const joined = node.type === "BinaryExpression" && node.operator === "+" && !(parent?.type === "BinaryExpression" && parent.operator === "+");
+      if (options.valueScripts && (joined || node.type === "TemplateLiteral" || node.type === "TaggedTemplateExpression")) {
+        for (const value of ctx.values.valueOf(node)) if (value.kind === "Str") keywordText(value.value);
       }
       for (const child of childrenOf(node)) stack.push({ node: child.node, parent: node, key: child.key });
     }
+    // FIX-265's globals: what the script's own code may change. A value's script's own changes are
+    // read by query-body.ts (`changing`), as on main; what such scripts replace drops the rest below.
+    const globals = !replaced && !recordClassWritten && !globalsChanged;
+    // FIX-156: what the scripts of the script's own `javascript:` values write.
+    if (options.valueScripts && scriptTexts.size > 0) {
+      const bodies = new Set<string>();
+      let unread = false;
+      for (const text of scriptTexts) {
+        const found = queryBodies(text, "either");
+        if (found === undefined) unread = true;
+        else for (const { body } of found) bodies.add(body);
+      }
+      const writes = unread ? { replaced: true, recordClassWritten: true } : options.valueScripts([...bodies]);
+      replaced ||= writes.replaced;
+      recordClassWritten ||= writes.recordClassWritten;
+      valueWrites = writes.replaced || writes.recordClassWritten;
+    }
     const first = firstChange === undefined ? undefined : positionOf(firstChange);
-    const own: DataTrust = {
+    return (ownTrust = {
       calls: !replaced,
       json: !replaced,
-      params: paramsTrust(ctx).params,
+      params: paramsTrust(ctx).params && !valueWrites,
       records: !replaced && !recordClassWritten,
-      globals: !replaced && !recordClassWritten && !globalsChanged,
+      globals,
       ...(first ? { globalsAt: { ...first, snippet: ctx.source?.snippet(first.line, first.column) ?? "" } } : {}),
-    };
-    const outer = options.trust?.();
-    // The script of a `javascript:` value: what the script around it may have replaced runs first (FIX-113).
-    const globalsAt = outer && !outer.globals ? outer.globalsAt : own.globalsAt;
-    return (dataTrust = outer
-      ? {
-          calls: own.calls && outer.calls,
-          json: own.json && outer.json,
-          params: false,
-          records: own.records && outer.records,
-          globals: own.globals && outer.globals,
-          ...(globalsAt ? { globalsAt } : {}),
-        }
-      : own);
+    });
   };
 
   /**
@@ -6169,7 +6241,11 @@ export function neverRule(
   const pinDoubt = (ctx: FinishContext): string | undefined => {
     if (withSeen) return "a with block, inside which any name may be the record's";
     if (pinMethodsInDoubt !== undefined) return pinMethodsInDoubt;
-    return calls.some((call) => isDirectEval(call, ctx.scopes)) ? "a direct eval, whose code may reach the record" : undefined;
+    if (calls.some((call) => isDirectEval(call, ctx.scopes))) return "a direct eval, whose code may reach the record";
+    // A record class or the global object's data the script may replace (FIX-110's records), by its own code or by the
+    // script of one of its javascript: values, which runs when its query runs, or by text built at run time continuing one
+    // (FIX-156): no record's class or method is then the platform's for certain (the merge of FIX-156 onto FIX-273).
+    return walked !== undefined && !trustOf(walked).records ? "a record class the script or its values' scripts may replace" : undefined;
   };
 
   interface ListedForm {
@@ -7485,6 +7561,8 @@ export function neverRule(
       };
       if (fieldSites.length + hierarchySites.length > 0) countFields();
       sink.dataTrust = () => (walked ? trustOf(walked) : NO_DATA_TRUST);
+      // A script without one identifier replaces nothing.
+      sink.ownTrust = () => (walked ? ownTrustOf(walked) : { calls: true, json: true, params: true, records: true, globals: true });
       sink.neverFields = {
         names: () => {
           countFields();

@@ -3279,8 +3279,8 @@ const KEYWORD_TEXTS: Readonly<Record<string, SpelledName>> = {
 
 /** Parentheses around a chain followed out to the chain or template that reads it, at most. */
 const MAX_GROUPS = 64;
-/** A name grown by `+=` (its first letter tested first: the look back runs once a name). */
-const GROWN = /(?=[A-Za-z_$])(?<![\w$.])(?<!\.\s*)[A-Za-z_$][\w$]*(?=\s*\+=(?!=))/g;
+/** A name grown by `+=` (its first letter tested first: the look back runs once a name); FIX-156's step 6 reads it too. */
+export const GROWN = /(?=[A-Za-z_$])(?<![\w$.])(?<!\.\s*)[A-Za-z_$][\w$]*(?=\s*\+=(?!=))/g;
 /** A call of a name (its first letter tested first), and a `new`. */
 const CALLED_NAME = /(?=[A-Za-z_$])(?<![\w$.])(?<!\.\s*)([A-Za-z_$][\w$]*)(?=\s*\()/g;
 const NEW_WORD = /(?<![\w$.])new(?=\s)/g;

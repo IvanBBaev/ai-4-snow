@@ -76,6 +76,8 @@ export interface PolicyFlags {
 export interface PolicyContext {
   /** The target profile is marked protected. */
   protected: boolean;
+  /** The target profile's data class is `confidential` (OD-47 Q5: a read's query with a part built at run time warns there). */
+  confidential?: boolean;
   /** The knowledge is stale (KB-STALE fired). */
   knowledgeStale?: boolean;
   /** `--kb-unverified` was passed. */
@@ -250,6 +252,9 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
 
   // 2. Escalations. The KB refusals hold in write mode, not only with --write (FIX-155).
   findings.push(...unverifiedFilterFindings(findings));
+  // OD-47 (Q5, B-259): a read's query with a part built at run time, which may be a javascript:
+  // value, warns on a protected or confidential profile; elsewhere it is info (FIX-156, ruling A).
+  if (context.protected || context.confidential) for (const f of findings) if (f.rule === RUNTIME_PART_RULE && f.action === "info") f.action = "warn";
   const writeMode = flags.write || context.writeMode === true;
   for (const f of findings) {
     if (f.action !== "warn") continue;
@@ -400,6 +405,9 @@ function escalate(f: PolicyFinding, resolve: Resolve): void {
 
 /** Rhino-only syntax: the instance may run the script, but the analyzer cannot parse it. */
 const RHINO_RULE = "ES-RHINO-EXT";
+
+/** rules/query-script.ts `QUERY_RUNTIME_RULE`: a read's query with a part built at run time (FIX-156). */
+const RUNTIME_PART_RULE = "QUERY-RUNTIME-PART";
 
 /** Findings that mean the script did not parse, so only the text scan judged it. */
 const UNPARSED_RULES: ReadonlySet<string> = new Set(["ES-SYNTAX", RHINO_RULE, "ANALYZER-INTERNAL"]);

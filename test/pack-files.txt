@@ -75,7 +75,9 @@ build/analyzer/suggest.js
 build/analyzer/suppress.js
 build/analyzer/tag-results.js
 build/analyzer/target.js
+build/analyzer/text-fold.js
 build/analyzer/types.js
+build/analyzer/value-growth.js
 build/analyzer/values.js
 build/analyzer/verdict.js
 build/analyzer/walk.js

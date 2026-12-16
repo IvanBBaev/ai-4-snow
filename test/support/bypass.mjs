@@ -11,7 +11,7 @@ import { NEVER_RULE_DEFS, neverRule } from "../../build/analyzer/rules/never.js"
 import { UNRESOLVED_TABLE_RULES, unresolvedTableRules } from "../../build/analyzer/rules/unresolved-table.js";
 import { UNMODELED_RULES, unmodeledRule, withoutRepeatedNever } from "../../build/analyzer/rules/unmodeled.js";
 import { judgeScript } from "../../build/analyzer/verdict.js";
-import { QUERY_SCRIPT_RULES, queryScriptRule } from "../../build/analyzer/rules/query-script.js";
+import { QUERY_SCRIPT_RULES, queryGrowthRule, queryScriptRule } from "../../build/analyzer/rules/query-script.js";
 
 export const RULES = new Map(
   [
@@ -34,12 +34,24 @@ export function analyze(script, files) {
   const source = createSource(script);
   return analyzeFailClosed(source, { files }, () => {
     const parsed = parseSource(source);
-    // EXEC-UNMODELED (FIX-152) as the analyzer runs it: outside a frame, one never refusal per row.
+    // EXEC-UNMODELED (FIX-152) as the analyzer runs it: outside a frame, one never refusal per row; and FIX-156's step 6
+    // after it, with its reader.
+    const [growth, reader] = [{}, {}];
     const findings = parsed.ok
       ? withoutRepeatedNever(
-          walk(parsed.program, [writeRule(), dangerousRule(), neverRule({ files }), ...unresolvedTableRules(), queryScriptRule(), unmodeledRule({ files })], {
-            source,
-          }).findings,
+          walk(
+            parsed.program,
+            [
+              writeRule(),
+              dangerousRule(),
+              neverRule({ files }),
+              ...unresolvedTableRules(),
+              queryScriptRule({ growth, files }),
+              unmodeledRule({ files, reader }),
+              queryGrowthRule(growth, reader),
+            ],
+            { source },
+          ).findings,
         )
       : [syntaxFinding(source, parsed.error), ...fallbackFindings(source, { files })];
     return { engine: "test", target: { es: "es5" }, parsed: parsed.ok, findings };

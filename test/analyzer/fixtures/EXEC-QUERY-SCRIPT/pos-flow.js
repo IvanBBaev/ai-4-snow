@@ -24,9 +24,10 @@ function find(q) {
 }
 find('active=true');
 find('sys_id=javascript:x_acme_purge()');
-// expect: EXEC-QUERY-SCRIPT@+1
 var saved = { q: 'sys_id=javascript:x_acme_purge()' };
 var other = new GlideRecord('x_acme_ticket');
+// An unchanged object's member is its literal's, read at the query (FIX-156).
+// expect: EXEC-QUERY-SCRIPT@+1
 other.addEncodedQuery(saved.q);
 other.query();
 return other.getRowCount();

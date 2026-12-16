@@ -33,7 +33,7 @@ import { TRAILER_RULES } from "./rules/trailer.js";
 import { UNRESOLVED_TABLE_RULE, UNRESOLVED_TABLE_RULES } from "./rules/unresolved-table.js";
 import { UNMODELED_RULES } from "./rules/unmodeled.js";
 import { WRITE_TIER_RULES } from "./rules/write.js";
-import { QUERY_BODY_FIX, QUERY_SCAN_FIX, QUERY_TEXT_FIX, QUERY_UNFOLLOWED_FIX, isValueGlobalsFix } from "./query-body.js";
+import { QUERY_BODY_FIX, QUERY_RUNTIME_FIX, QUERY_SCAN_FIX, QUERY_TEXT_FIX, QUERY_UNFOLLOWED_FIX, isValueGlobalsFix } from "./query-body.js";
 import { parseSuppressions, SUPPRESS_RULES, unusedSuppressions } from "./suppress.js";
 import type { Analysis, EsLevel, Finding, WriteTargets } from "./types.js";
 import { quoteInstance } from "../untrusted.js";
@@ -233,6 +233,8 @@ export interface NeverNextHints {
   unparsed?: boolean;
   /** The analyzer failed on the script (ANALYZER-INTERNAL): only the text scan judged it. */
   failed?: boolean;
+  /** A `javascript:` value's script with text built at run time names a target of the list (FIX-156). */
+  runtime?: boolean;
 }
 
 /** The never list's rows about the update set and the application (B-259). */
@@ -266,6 +268,11 @@ export function neverNext(rules: readonly string[], hints: NeverNextHints = {}):
   if (sorted.some((rule) => UPDATE_SET_RULES.has(rule))) {
     parts.push(
       "A person selects the update set and the application in the instance's UI, and completes the set there; for a separate AI account, only a person's signed selection when a story frame opens may select it (B-945, which ai-4-snow does not offer yet). No script switches them or changes a set.",
+    );
+  }
+  if (hints.runtime) {
+    parts.push(
+      "Where a javascript: value's script holds text built at run time and names a target of the list, build the value from literals alone, or compute it in the script.",
     );
   }
   if (hints.failed) {
@@ -308,13 +315,16 @@ export function nextStep(
   const never = findings.filter((f) => f.never && f.action === "block");
   const policy = never.filter((f) => f.rule === POLICY_PROPERTY_RULE);
   const unnamed = policy.filter(isUnnamedProperty);
-  const medium = never.filter((f) => f.confidence === "medium" && !isUnnamedProperty(f));
+  // FIX-156: a value's script that names a target beside text built at run time has its own words.
+  const runtime = never.some((f) => f.fix === QUERY_RUNTIME_FIX);
+  const medium = never.filter((f) => f.confidence === "medium" && !isUnnamedProperty(f) && f.fix !== QUERY_RUNTIME_FIX);
   const neverWords = (framed = false): string =>
     neverNext(
       never.map((f) => f.rule),
       {
         ...(unnamed.length > 0 ? { unnamed: unnamed.length === policy.length ? "only" : "some" } : {}),
         failed: findings.some(analyzerFailed),
+        ...(runtime ? { runtime } : {}),
         ...(framed
           ? { framed }
           : {

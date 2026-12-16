@@ -160,6 +160,17 @@ test("p18 without its --file: refused under every flag and comment on an unprote
   }
 });
 
+test("a javascript: value's script that writes trusted code drops the parameters' trust, so no allow sends a write on the table they name; one that writes nothing leaves it (FIX-156 beside FIX-159)", () => {
+  const write = "var gr = new GlideRecord(A4S.params.t);\nif (gr.get('abc')) gr.update();\nreturn 1;";
+  const query = (body) => `var q = new GlideRecord('x_acme_log');\nq.addQuery('x_acme_a', ${JSON.stringify(`javascript:${body}`)});\nq.query();\n`;
+  const flags = { write: true, allow: [RULE, "EXEC-QUERY-SCRIPT"], reason: "approved" };
+  const kept = judge(query("kgfixRun()") + write, flags);
+  assert.equal(kept.decision, "warn", blocks(kept).join());
+  assert.deepEqual([of(kept)[0].action, of(kept)[0].resolve], ["info", "approve"]);
+  const held = judge(query("gs.info = function () {}") + write, flags);
+  assert.deepEqual([held.decision, of(held)[0].resolve], ["block", "none"]);
+});
+
 test("a table the parameters name: A4S.params.<name> of a --file, directly or through a plain variable, optionally trimmed; its allow sends the write", () => {
   for (const table of ["A4S.params.t", "A4S.params.t.trim()", "A4S.params['t']"]) {
     for (const opening of ["", "var t = TABLE;\n", "var t;\nt = TABLE;\n", "var t = TABLE;\nif (A4S.params.c) t = TABLE;\n"]) {

@@ -1,7 +1,8 @@
 // Incremental refresh (B-802; DESIGN-REVIEW P8, reviews/01 ARCH-12): `discover --incremental`
-// reads only the rows updated since the current build and merges them into that build's raw
-// rows (builds/<id>/raw/), so the result is a new complete build, the same as a full discover
-// of the instance would give. Every build records each dataset's watermark: its row count and
+// reads the rows updated since the current build and merges them into that build's raw rows
+// (builds/<id>/raw/), and the code metadata in full (CODE_METADATA, below). The result is a new
+// complete build, the one a full discover of the instance would give but for changes that no
+// time and no row count shows. Every build records each dataset's watermark: its row count and
 // latest sys_updated_on when it was read.
 //
 // sys_updated_on misses what plugin and store-app loads and most deletions do (ARCH-12), so
@@ -12,9 +13,11 @@
 //   (FIX-021): nothing then shows that the build is of this instance;
 // - the applications (sys_scope) or the active plugins changed: both are read in full every
 //   time, and loads bring records with package timestamps;
-// - a dataset has fewer rows on the instance than after the merge: rows were deleted;
-// - the last full discover is older than the knowledge age limit, which bounds silent drift.
-// Datasets without a sys_id column or read in every domain are read in full every time. The
+// - a merged dataset has another row count on the instance than after the merge: rows were deleted
+//   or came with older timestamps;
+// - the last full discover is older than the full re-read interval, which bounds silent drift.
+// The CODE_METADATA datasets (B-328), and datasets without a sys_id column or read in every
+// domain, are read in full every time, and their rows replace the build's. The
 // domain scope (B-340) is part of a dataset's spec hash, so a switch between the session's
 // domains and every domain re-reads the domain-scoped datasets in full,
 // and so does a session whose domain is unknown.
@@ -23,6 +26,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { MASK_VERSION } from "../mask/index.js";
+import { lastFullAt } from "./identity.js";
 import { GLIDE_DATE_TIME, type DatasetSpec, type InstanceInfo } from "./extract.js";
 import { readLines, type Staging } from "./staging.js";
 import { RAW_DIR, type KnowledgeMeta, type RefreshMeta, type Snapshot, type Watermark } from "./store.js";
@@ -32,6 +36,12 @@ export const GUARD_DATASETS: Readonly<Record<string, string>> = {
   scopes: "the applications (sys_scope) changed",
   plugins: "the active plugins changed",
 };
+/**
+ * Read in full by every refresh (OD-33 Q1-C), since a commit, an import or a load may keep older update times: the interim
+ * net until the commit guard (B-333) and the fingerprints (B-319) ship. A deleted row is gone without a full discover.
+ */
+export const CODE_METADATA: readonly string[] = ["business_rules", "script_includes", "client_scripts", "ui_actions", "flows", "flow_triggers"];
+const CODE_METADATA_REASON = "code metadata is read in full until the commit guard and the fingerprints ship";
 /** Rows updated up to this long before the previous watermark are read again (clock skew between nodes). */
 export const OVERLAP_SECONDS = 300;
 const DAY_MS = 24 * 60 * 60_000;
@@ -73,14 +83,14 @@ export interface PlanInput {
   info: InstanceInfo;
   specs: DatasetSpec[];
   now: number;
-  /** The knowledge age limit (AI4SNOW_KB_MAX_AGE_DAYS): an older full discover is not built on. */
-  maxAgeDays: number;
+  /** The full re-read interval (AI4SNOW_KB_FULL_EVERY_DAYS): an older full discover is not built on. */
+  fullEveryDays: number;
 }
 
 const differs = (now: string, before: string | undefined): boolean => Boolean(now && before && now.trim().toLowerCase() !== before.trim().toLowerCase());
 
 /** The incremental refresh of the current build, or why a full discover is needed. */
-export function planIncremental({ base, meta, host, info, specs, now, maxAgeDays }: PlanInput): IncrementalPlan | { reason: string } {
+export function planIncremental({ base, meta, host, info, specs, now, fullEveryDays }: PlanInput): IncrementalPlan | { reason: string } {
   if (!base || !meta) return { reason: "there is no knowledge to refresh yet" };
   const refresh = meta.refresh;
   if (base.id === "legacy" || !refresh) return { reason: "the current build keeps no rows to merge into (built by an older version)" };
@@ -104,13 +114,14 @@ export function planIncremental({ base, meta, host, info, specs, now, maxAgeDays
     if (!live !== !built[name]) return { reason: `the current build cannot be matched with the instance: only one of them reports an ${name}` };
   }
   if ((meta.domainSeparated ?? null) !== info.domainSeparated) return { reason: "domain separation changed since the current build" };
-  const fullAt = Date.parse(refresh.fullAt ?? meta.discoveredAt);
-  if (!Number.isNaN(fullAt) && now - fullAt > maxAgeDays * DAY_MS) {
-    return { reason: `the last full discover was ${Math.floor((now - fullAt) / DAY_MS)} days ago (limit ${maxAgeDays}, AI4SNOW_KB_MAX_AGE_DAYS)` };
+  const fullAt = lastFullAt(meta);
+  if (!Number.isNaN(fullAt) && now - fullAt > fullEveryDays * DAY_MS) {
+    return { reason: `the last full discover was ${Math.floor((now - fullAt) / DAY_MS)} days ago (limit ${fullEveryDays}, AI4SNOW_KB_FULL_EVERY_DAYS)` };
   }
   const since: Record<string, string> = {};
   for (const spec of specs) {
     if (Object.hasOwn(GUARD_DATASETS, spec.file) || spec.domains === "all" || !spec.fields.includes("sys_id")) continue;
+    if (CODE_METADATA.includes(spec.file)) continue;
     // The session's domain could not be read: nothing shows that the base's rows are of the same one.
     if (spec.sessionDomain === "") continue;
     const mark = Object.hasOwn(refresh.datasets, spec.file) ? refresh.datasets[spec.file] : undefined;
@@ -124,6 +135,19 @@ export function planIncremental({ base, meta, host, info, specs, now, maxAgeDays
 /** The specs to read for `plan`: the datasets it reads from a point in time carry `since`. */
 export function incrementalSpecs(specs: DatasetSpec[], plan: IncrementalPlan): DatasetSpec[] {
   return specs.map((spec) => (Object.hasOwn(plan.since, spec.file) ? { ...spec, since: plan.since[spec.file] as string } : spec));
+}
+
+/** A dataset that an incremental refresh read in full by design, and why. */
+export interface FullRead {
+  dataset: string;
+  reason: string;
+}
+
+/** The CODE_METADATA datasets that a refresh read; one that the instance does not have is not listed. */
+export function codeMetadataRead(staging: Staging, specs: DatasetSpec[]): FullRead[] {
+  return specs
+    .filter(({ file }) => CODE_METADATA.includes(file) && !staging.state(file)?.skipped)
+    .map(({ file }) => ({ dataset: file, reason: CODE_METADATA_REASON }));
 }
 
 /** sha256 of a raw rows file's lines in code-point order ("" for no file): row order does not matter. */
@@ -158,6 +182,24 @@ export function mergeIncremental(staging: Staging, specs: DatasetSpec[], plan: I
     }
   }
   return { changed };
+}
+
+/**
+ * A warning for each dataset read in full with fewer rows than its first page counted (B-328). A merged one has the count
+ * check of mergeIncremental instead, which does not see a changed row that the read missed: the total stays the same. The
+ * count cannot tell a row deleted during the read from one that was not read.
+ */
+export function shortReads(staging: Staging, specs: DatasetSpec[]): string[] {
+  const warnings: string[] = [];
+  for (const spec of specs) {
+    const state = staging.state(spec.file);
+    if (spec.since !== undefined || state?.count === undefined || state.rows >= state.count) continue;
+    const next = CODE_METADATA.includes(spec.file) ? "the next refresh reads it again" : "a plain discover reads it again";
+    warnings.push(
+      `${spec.file}: ${state.rows} rows were read, but the instance counted ${state.count} at the first page: rows were deleted during the read, or the read is incomplete; ${next}`,
+    );
+  }
+  return warnings;
 }
 
 /** The watermark of every dataset staged with a row count and, unless it is empty, a latest update. */

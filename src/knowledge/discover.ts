@@ -12,8 +12,9 @@
 // sent, its progress line (a terminal only, never with --quiet) says so once, with the early
 // line's advice not to start it again (B-023).
 // With `incremental`, only the rows changed since the current build are read and merged into
-// it (incremental.ts); anything that a timestamp cannot show makes it a full discover. Every
-// new build starts its page cache from the previous build's pages (carryPages, KNW-13).
+// it, and the code metadata is read in full (incremental.ts); anything else that a timestamp
+// cannot show makes it a full discover. Every new build starts its page cache from the previous
+// build's pages (carryPages, KNW-13).
 
 import path from "node:path";
 import type { InstanceProfile } from "../config.js";
@@ -50,8 +51,18 @@ import {
 } from "./extract.js";
 import { voidCapability } from "./capabilities.js";
 import type { InstanceIdentity } from "./identity.js";
-import { assessStaleness, DEFAULT_KB_MAX_AGE_DAYS, instanceKey, liveRecord, recordLive, staleMarkdown } from "./identity.js";
-import { incrementalSpecs, mergeIncremental, planIncremental, rawFiles, refreshMeta, type IncrementalPlan } from "./incremental.js";
+import { assessStaleness, DEFAULT_KB_FULL_EVERY_DAYS, instanceKey, liveRecord, recordLive, staleMarkdown } from "./identity.js";
+import {
+  codeMetadataRead,
+  incrementalSpecs,
+  mergeIncremental,
+  planIncremental,
+  rawFiles,
+  refreshMeta,
+  shortReads,
+  type FullRead,
+  type IncrementalPlan,
+} from "./incremental.js";
 import { carryPages } from "./pages/cache.js";
 import { pageContext } from "./pages/core.js";
 import { discardStaging, hasCheckpoint, maskingReason, purgeStaleStaging, Staging, stagedByAnother, stagedMasking, type ResumePoint } from "./staging.js";
@@ -73,8 +84,10 @@ export interface RefreshResult {
   mode: "full" | "incremental";
   /** incremental: the build the changed rows were merged into. */
   base?: string;
-  /** incremental: the changed rows read. */
+  /** incremental: the changed rows read, without the rows of `readInFull`. */
   changed?: number;
+  /** incremental: the datasets read in full all the same, their rows replaced (B-328). */
+  readInFull?: FullRead[];
   /** full after --incremental: why the refresh read everything. */
   reason?: string;
 }
@@ -139,10 +152,10 @@ export interface DiscoverOptions {
   now?: () => number;
   /** Continue an interrupted discover from its checkpoint (same host, instance, build and specs). */
   resume?: boolean;
-  /** Read only the rows changed since the current build, when that is safe (B-802). */
+  /** Read only the rows changed since the current build, and code metadata in full, when that is safe (B-802, B-328). */
   incremental?: boolean;
-  /** The knowledge age limit in days (default 30): an incremental refresh never builds on an older full discover. */
-  maxAgeDays?: number;
+  /** The full re-read interval in days (default 30): an incremental refresh never builds on an older full discover. */
+  fullEveryDays?: number;
   /**
    * Hooks around every script POST of the session, the info script's and each page's (FIX-079). The
    * early line (B-023) stays beside an `onPostSent` given here. A `session` of its own gets none.
@@ -312,7 +325,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
           info,
           specs,
           now: (now ?? Date.now)(),
-          maxAgeDays: options.maxAgeDays ?? DEFAULT_KB_MAX_AGE_DAYS,
+          fullEveryDays: options.fullEveryDays ?? DEFAULT_KB_FULL_EVERY_DAYS,
         });
         if ("reason" in planned) {
           refresh = { mode: "full", reason: planned.reason };
@@ -338,9 +351,12 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
           lock.renew();
           staging = Staging.open(root, { host, info, datasets: read }).staging;
           warnings = await extractInto(executor, fencedPages(staging, lock), attribution, progress, read, { host });
-        } else refresh = { mode: "incremental", base: plan.base.id, changed: merged.changed };
+        } else {
+          const readInFull = codeMetadataRead(staging, read);
+          refresh = { mode: "incremental", base: plan.base.id, changed: merged.changed, ...(readInFull.length ? { readInFull } : {}) };
+        }
       }
-      return { info, staging, read, plan, refresh, resumedAt, warnings };
+      return { info, staging, read, plan, refresh, resumedAt, warnings: [...warnings, ...shortReads(staging, read)] };
     } catch (error) {
       if (error instanceof ProductionRefused) return { production: error.message };
       if (error instanceof ExtractError) return { error: error.message };

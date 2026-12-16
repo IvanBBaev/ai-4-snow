@@ -17,7 +17,9 @@ import {
   buildIdentity,
   identityHint,
   instanceKey,
-  kbMaxAgeDays,
+  kbFullEveryDays,
+  kbMaxAgeWarning,
+  nextFullReadAt,
   liveRecord,
   parseIdentity,
   readLive,
@@ -307,10 +309,37 @@ test("staleness ignores a marker older than the build, from another host, or a v
   assert.equal(judge(seen({ instanceId: "id1" }), { meta: { ...snapshot, host: "acme1" } }), false, "a bare stored host is the same instance");
 });
 
-test("kbMaxAgeDays: a positive number, else 30", () => {
-  assert.equal(kbMaxAgeDays({}), 30);
-  assert.equal(kbMaxAgeDays({ AI4SNOW_KB_MAX_AGE_DAYS: "7" }), 7);
-  for (const bad of ["", "0", "-1", "soon"]) assert.equal(kbMaxAgeDays({ AI4SNOW_KB_MAX_AGE_DAYS: bad }), 30, bad);
+test("kbFullEveryDays: a positive number under either name, else 30; the new name counts when both are set", () => {
+  assert.equal(kbFullEveryDays({}), 30);
+  for (const name of ["AI4SNOW_KB_FULL_EVERY_DAYS", "AI4SNOW_KB_MAX_AGE_DAYS"]) {
+    assert.equal(kbFullEveryDays({ [name]: "7" }), 7, name);
+    assert.equal(kbFullEveryDays({ [name]: " 0.5 " }), 0.5, name);
+    for (const bad of ["", " ", "0", "-1", "soon", "Infinity"]) assert.equal(kbFullEveryDays({ [name]: bad }), 30, `${name}=${bad}`);
+  }
+  const both = (days) => kbFullEveryDays({ AI4SNOW_KB_FULL_EVERY_DAYS: days, AI4SNOW_KB_MAX_AGE_DAYS: "7" });
+  assert.equal(both("14"), 14);
+  for (const bad of ["0", "-1", "soon"]) assert.equal(both(bad), 30, `${bad}: never the old name's value`);
+  for (const empty of ["", " "]) assert.equal(both(empty), 7, "an empty variable is not set");
+});
+
+test("kbMaxAgeWarning: only for a set old name, and it says whether the old name counts", () => {
+  for (const env of [{}, { AI4SNOW_KB_FULL_EVERY_DAYS: "7" }, { AI4SNOW_KB_MAX_AGE_DAYS: " " }]) assert.equal(kbMaxAgeWarning(env), undefined);
+  for (const value of ["7", "soon"])
+    assert.match(kbMaxAgeWarning({ AI4SNOW_KB_MAX_AGE_DAYS: value }), /is now AI4SNOW_KB_FULL_EVERY_DAYS: the old name still works/);
+  assert.match(kbMaxAgeWarning({ AI4SNOW_KB_MAX_AGE_DAYS: "7", AI4SNOW_KB_FULL_EVERY_DAYS: "soon" }), /^AI4SNOW_KB_MAX_AGE_DAYS is ignored/);
+  assert.match(kbMaxAgeWarning({ AI4SNOW_KB_MAX_AGE_DAYS: "7", AI4SNOW_KB_FULL_EVERY_DAYS: "" }), /the old name still works/);
+});
+
+test("nextFullReadAt counts from the last full discover, not from a refresh; undefined for a date that cannot be written", () => {
+  const discoveredAt = "2026-12-10T10:00:00.000Z";
+  assert.equal(nextFullReadAt({ discoveredAt }, 30), "2027-01-09T10:00:00.000Z");
+  assert.equal(nextFullReadAt({ discoveredAt, refresh: { mode: "full", datasets: {} } }, 0.5), "2026-12-10T22:00:00.000Z");
+  const refreshed = { discoveredAt, refresh: { mode: "incremental", fullAt: "2026-12-01T10:00:00.000Z", datasets: {} } };
+  assert.equal(nextFullReadAt(refreshed, 30), "2026-12-31T10:00:00.000Z");
+  assert.equal(nextFullReadAt({ discoveredAt }, 1e9), undefined);
+  assert.equal(nextFullReadAt({ discoveredAt: "9999-12-30T10:00:00.000Z" }, 1), "9999-12-31T10:00:00.000Z");
+  assert.equal(nextFullReadAt({ discoveredAt: "9999-12-30T10:00:00.000Z" }, 2), undefined, "a year of five digits");
+  assert.equal(nextFullReadAt({ discoveredAt: "unknown" }, 30), undefined);
 });
 
 test("liveRecord needs an identity in the marker; recordLive keeps the build untouched and STALE.md in step", () => {

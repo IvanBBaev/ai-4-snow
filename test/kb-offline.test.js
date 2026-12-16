@@ -783,7 +783,7 @@ test("discover --refresh is a usage error that names --incremental; no alias, no
     assert.deepEqual([json.command, json.failure], ["discover", "usage"]);
     assert.equal(
       json.message,
-      "discover has no --refresh: --incremental reads only the rows changed since the current build (a plain discover reads everything)",
+      "discover has no --refresh: --incremental reads only the rows changed since the current build, and code metadata in full (a plain discover reads everything)",
     );
     assert.equal(json.hint, "ai-4-snow discover -i <name> --incremental");
     assert.deepEqual(instance.calls, []);

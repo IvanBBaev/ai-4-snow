@@ -127,10 +127,12 @@ import {
   assessStaleness,
   identityHint,
   instanceKey,
-  kbMaxAgeDays,
+  kbFullEveryDays,
+  kbMaxAgeWarning,
   knowledgeAgeDays,
   liveFor,
   liveRecord,
+  nextFullReadAt,
   readLive,
   recordLive,
   staleAdvice,
@@ -358,7 +360,10 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   "retry-auth": ["--retry-auth", "Sign in even within 15 minutes of a failed sign-in"],
   "no-history": ["--no-history", "Do not append the run to the local history; refused with --write, or when the analyzer finds a write or tier-X operation"],
   resume: ["--resume", "Continue an interrupted discover from its last stored page"],
-  incremental: ["--incremental", "Read only the rows changed since the current build (a full discover when that is not safe)"],
+  incremental: [
+    "--incremental",
+    "Read only the rows changed since the current build, and code metadata in full (everything when that is not safe, or the last full discover was over 30 days ago; AI4SNOW_KB_FULL_EVERY_DAYS)",
+  ],
   "all-domains": [
     "--all-domains",
     'Read every domain of a domain-separated instance (needs --reason "<why>"; recorded; refused on protected profiles, and on confidential ones without domains= in the authorisation record)',
@@ -485,7 +490,8 @@ Instance knowledge (metadata; built only by "discover", after the user agrees):
   ai-4-snow discover [-i name] [--resume] [--incremental] [--all-domains --reason <why>]
                                      (Re)build the knowledge base of the instance;
                                      --resume continues an interrupted discover,
-                                     --incremental reads only the changed rows,
+                                     --incremental reads only the changed rows and, in full,
+                                     the code metadata,
                                      --all-domains every domain, not only the session's
   ai-4-snow kb status [-i name]      Where it is, when it was built, row counts
   ai-4-snow kb path [-i name]        The knowledge folders (JSON): root, current build, pages
@@ -826,9 +832,11 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile, attributio
     ...(postHooks ? { postHooks } : {}),
     ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}),
     ...(ctx.values.resume ? { resume: true } : {}),
-    ...(ctx.values.incremental ? { incremental: true, maxAgeDays: kbMaxAgeDays(ctx.deps.env) } : {}),
+    ...(ctx.values.incremental ? { incremental: true, fullEveryDays: kbFullEveryDays(ctx.deps.env) } : {}),
     ...authBackoff(ctx),
   });
+  const renamed = ctx.values.incremental ? kbMaxAgeWarning(ctx.deps.env) : undefined;
+  if (renamed) result.warnings = [renamed, ...(result.warnings ?? [])];
   for (const warning of result.warnings ?? []) write(stderr, `ai-4-snow: warning: ${warning}\n`);
   if (!result.ok) {
     return {
@@ -1265,6 +1273,12 @@ function instanceSource(ctx: Context): "flag" | "env" | "default" {
 function ageField(discoveredAt: string, now: number): { ageDays?: number } {
   const days = knowledgeAgeDays(discoveredAt, now);
   return days === undefined ? {} : { ageDays: days };
+}
+
+/** B-328: the full re-read interval, and when it ends for the current build. */
+function fullReadFields(ctx: Context, meta: KnowledgeMeta): { fullEveryDays: number; nextFullReadAt?: string } {
+  const fullEveryDays = kbFullEveryDays(ctx.deps.env);
+  return { fullEveryDays, nextFullReadAt: nextFullReadAt(meta, fullEveryDays) };
 }
 
 /**
@@ -2324,7 +2338,7 @@ const GUESSED_FLAGS = new Map<string, [message: string, hint: string]>([
   [
     "discover --refresh",
     [
-      "discover has no --refresh: --incremental reads only the rows changed since the current build (a plain discover reads everything)",
+      "discover has no --refresh: --incremental reads only the rows changed since the current build, and code metadata in full (a plain discover reads everything)",
       "ai-4-snow discover -i <name> --incremental",
     ],
   ],
@@ -2874,6 +2888,7 @@ const COMMANDS: readonly Command[] = [
         }
         // Knowledge of an older version (meta v1, no instance.json) stays usable, with rebuild hints.
         const identity = readIdentity(name, ctx.home, build);
+        const renamed = kbMaxAgeWarning(ctx.deps.env);
         const hints = [
           ...(stale ? [staleAdvice(stale.reason, name)] : []),
           ...(meta.format < 2 ? [metaHint(name)] : []),
@@ -2890,12 +2905,13 @@ const COMMANDS: readonly Command[] = [
           dir: build.dir,
           discoveredAt: meta.discoveredAt,
           ...ageField(meta.discoveredAt, ctx.deps.now()),
+          ...fullReadFields(ctx, meta),
           build: meta.info.build,
           ...metaFields(meta),
           ...sessionDomainField(ctx, name, build, meta),
           counts: meta.counts,
           ...(identity ? { identity: identityOutput(identity) } : {}),
-          warnings: [...sourceWarnings, ...inForce.warnings, ...maskingWarnings(name, meta), ...meta.warnings],
+          warnings: [...sourceWarnings, ...(renamed ? [renamed] : []), ...inForce.warnings, ...maskingWarnings(name, meta), ...meta.warnings],
           ...(hints.length ? { hints } : {}),
         });
         return EXIT.ok;

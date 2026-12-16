@@ -192,7 +192,7 @@ ai-4-snow check [file|-] -i <name> [--write --reason "<why>"] [--allow RULE]  # 
 ai-4-snow probe -i <name>        # sign-in check; runs nothing
 ai-4-snow instances              # name, host, protected, dataClass, role, authorisation, ready, default
 ai-4-snow doctor [-i <name>]     # setup check (offline); show the user what fails
-ai-4-snow discover -i <name>     # (re)build the knowledge [--resume] [--incremental: changed rows]; ask first
+ai-4-snow discover -i <name>     # (re)build the knowledge [--resume] [--incremental: changed rows, all code records]; ask first
 ai-4-snow kb status -i <name>    # knowledge folder, buildId, build tag, counts, stale
 ai-4-snow kb find "<words>" -i <name> [--kind table|field] [--limit 10]
 ai-4-snow kb table <table> -i <name> [--part <part>[-<n>] | --all]  # = kb page tables/<t>.<part>

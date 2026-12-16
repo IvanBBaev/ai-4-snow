@@ -107,7 +107,7 @@
     },
     "refresh": {
       "type": "object",
-      "description": "Success only (B-802): how the rows were read. incremental: only the rows changed since build `base` were read (`changed` of them) and merged into its rows. full after --incremental: `reason` says why everything was read (no knowledge yet, a build, identity or domain separation change, an application or plugin change, deleted rows, or a full discover older than the knowledge age limit).",
+      "description": "Success only (B-802): how the rows were read. incremental: the rows changed since build `base` were read (`changed` of them) and merged into its rows; the datasets in `readInFull`, the applications and the active plugins were read in full, and `changed` does not count their rows. full after --incremental: `reason` says why everything was read (no knowledge yet, a build, identity or domain separation change, an application or plugin change, deleted rows in a merged dataset, or a last full discover longer ago than AI4SNOW_KB_FULL_EVERY_DAYS).",
       "properties": {
         "mode": {
           "enum": [
@@ -122,6 +122,26 @@
         "changed": {
           "type": "integer",
           "minimum": 0
+        },
+        "readInFull": {
+          "type": "array",
+          "description": "B-328, mode incremental only: the code metadata datasets (business_rules, script_includes, client_scripts, ui_actions, flows, flow_triggers) that were read in full, their rows replaced, since a commit or an import may keep older update times; absent when none was read. A dataset that the instance does not have, or that was skipped because its read failed, is not listed.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "dataset": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "dataset",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
         },
         "reason": {
           "type": "string"

@@ -12,6 +12,17 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Changed
 
+- `discover --incremental` reads the code metadata (business rules, script includes, client scripts,
+  UI actions, flows and flow triggers) in full every time, so a change that keeps an older
+  `sys_updated_on` is seen there, and a deleted record there no longer makes it read everything.
+  `refresh.readInFull` lists these datasets with the reason, and `refresh.changed` does not count
+  their rows. The full re-read interval is `AI4SNOW_KB_FULL_EVERY_DAYS` (default 30);
+  `AI4SNOW_KB_MAX_AGE_DAYS`, its old name, still works with a warning and is ignored when both are
+  set. `kb status` shows `fullEveryDays` and `nextFullReadAt` (B-328).
+- Every `discover` warns when a dataset read in full brought fewer rows than the instance counted at
+  its first page, with both numbers: rows were deleted during the read, or the read is incomplete.
+  A dataset without a count gets no warning: one read in every domain, or one that could not be
+  counted (B-328).
 - **On a `confidential` profile, which one without `SN_DATA_CLASS` is too, `discover` now needs an
   authorisation record** (B-230): the `SN_AUTH_*` lines a person writes into the instance file from
   README's template, with the owner, the approval, the purpose, an expiry at most 12 months after the
@@ -349,10 +360,11 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   (tampered, outdated or foreign), the default instance, each profile, the auth backoff and the
   knowledge's staleness; exit 64 when a check fails. Offline by default; `--online -i <name>`
   adds a probe through the usual protected confirmation (B-405).
-- `discover --incremental`: reads only the rows updated since the current build and merges them
-  into the rows that build kept (`raw/`), so the new build equals a full discover; it reads
-  everything instead when a build tag, identity, domain separation, application or plugin
-  change, a deleted row (count check) or an old full discover makes that unsafe, and says why in
+- `discover --incremental`: reads the rows updated since the current build and merges them into the
+  rows that build kept (`raw/`), and the code metadata in full (B-328); the new build is the one a
+  full discover would write, but for the changes README names. It reads everything instead when a
+  build tag, identity, domain separation, application or plugin change, another row count than after
+  the merge (deleted rows) or an old full discover makes that unsafe, and says why in
   `refresh.reason`. Every build records each dataset's row count and latest `sys_updated_on`;
   the dictionary, override and choice datasets now read `sys_id` (B-802).
 - A new build starts its page cache from the previous build's table pages: a page whose `source_hash`
@@ -583,8 +595,8 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   matches the skill name; the package ships `skills/ai-4-snow/` instead of `agent/` (B-403).
 - Age alone no longer makes knowledge stale: the `age` stale reason is gone, knowledge stays in
   use until it contradicts the instance, and `kb status` reports `ageDays` as information
-  (OD-16). `AI4SNOW_KB_MAX_AGE_DAYS` now only sets when `discover --incremental` re-reads
-  everything.
+  (OD-16). `AI4SNOW_KB_MAX_AGE_DAYS`, now `AI4SNOW_KB_FULL_EVERY_DAYS` (B-328), only sets when
+  `discover --incremental` re-reads everything.
 - The history keeps every entry until a person changes or purges it: the automatic 90-day /
   50 MB pruning is gone (OD-15).
 - Instance knowledge keeps conditions, qualifiers, join clauses and outbound REST endpoints

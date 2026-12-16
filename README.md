@@ -593,7 +593,7 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 | `--no-history` | Skip the local history file; refused on a protected instance, and for a write-mode run as `--raw` is (exit 64, B-024); a write the analyzer misses runs as a read and is sent with no journal line |
 | `--kb <build_id>` | The knowledge build the script was written from (`buildId` of `kb status`); a build of another instance exits 64 before any request, a match is echoed as `kb: {checked, current}` (the dry run too) and is the build the analyzer's KB rules check the script against; a write whose `--kb` build is not the current one is refused (exit 3) |
 | `--resume` | `discover` only: continue an interrupted discover from its last stored page |
-| `--incremental` | `discover` only: read only the rows changed since the current build (a full discover when that is not safe) |
+| `--incremental` | `discover` only: read only the rows changed since the current build, and code metadata in full (everything when that is not safe) |
 | `--no-discover` | Deprecated, no effect (`run` and `probe` never build the knowledge) |
 | `--pretty` | Indent the JSON (any JSON command) |
 | `--verbose` | Add `host`, `scope`, `historyId`, `historyFile`, and the dry run's `wrapped` |
@@ -1696,7 +1696,8 @@ reason, and the tag shows `stale=<reason>` plus a second line saying what to do:
 | `schema` | reserved: the dictionary fingerprint is read once per `discover`, never per run | — |
 
 Age alone never makes knowledge stale: it stays in use until it contradicts the instance
-(OD-16). `kb status` reports `ageDays` as information.
+(OD-16). `kb status` reports `ageDays` as information, with `fullEveryDays` and `nextFullReadAt`: the
+full re-read interval and the time after which the next `discover --incremental` reads everything.
 
 While the knowledge is stale, `STALE.md` sits next to `current.txt` (so readers that bypass the
 CLI see it too); the next run against its instance that finds it current again, or a `discover`,
@@ -1708,7 +1709,7 @@ that finds the current build current (FIX-020).
 ```sh
 ai-4-snow discover -i dev                 # (re)build, e.g. after an upgrade
 ai-4-snow discover -i dev --resume        # continue one that failed or was interrupted
-ai-4-snow discover -i dev --incremental   # read only the rows changed since the last build
+ai-4-snow discover -i dev --incremental   # read the rows changed since the last build, code metadata in full
 ai-4-snow kb status -i dev
 ai-4-snow kb find "work order" -i dev     # ranked tables and fields, word order free
 ai-4-snow kb table x_app_ticket -i dev    # the table card (≤ 4k tokens): every field, choices, refs, code
@@ -1862,20 +1863,49 @@ of the other instance stale at once (FIX-021). A plain
 to stderr only when it is a terminal; the JSON summary comes at the end. The keyset relies on
 platform behaviour that is still provisional until it is checked on live instances (B-219).
 
-`discover --incremental` reads only the rows updated since the current build (by
+`discover --incremental` reads the rows updated since the current build (by
 `sys_updated_on`, five minutes back for clock skew) and merges them by `sys_id` into the rows
 that build kept (`raw/` in the build folder), so the new build is the one a full discover would
-write. The applications (`sys_scope`) and the active plugins are read in full each time. It
+write, but for the changes it can miss (below). The applications (`sys_scope`), the active plugins
+and the code metadata are read in full each time. It
 reads everything instead, and says why in `refresh.reason`, when there is no knowledge yet or
 it is from an older version or was masked by one, the build tag,
 `instance_name`/`instance_id` (a clone or reset) or
 domain separation changed, only one of the instance and the current build reports an
 `instance_name` or `instance_id` (FIX-021), an application or plugin changed (loads bring records with old
-timestamps), a dataset has fewer rows on the instance than after the merge (rows were deleted),
-or the last full discover is older than `AI4SNOW_KB_MAX_AGE_DAYS` (default 30). The output
-says `refresh: {mode: "incremental", base, changed}` or `{mode: "full", reason}`. Each build
+timestamps), a merged dataset has another row count on the instance than after the merge (rows were deleted
+or came with older timestamps),
+or the last full discover was more than `AI4SNOW_KB_FULL_EVERY_DAYS` days ago (default 30). The output
+says `refresh: {mode: "incremental", base, changed, readInFull}` (`readInFull` lists the code
+metadata datasets read, with the reason; `changed` does not count their rows) or
+`{mode: "full", reason}`. Each build
 records every dataset's row count and latest `sys_updated_on` (`meta.json` `refresh`); reading
 them is provisional until B-219 checks the platform's aggregates on a live instance.
+
+What a refresh reads on the instance, its footprint there, and what only the full re-read covers:
+
+| Records | What `discover --incremental` reads | What it can miss |
+|---|---|---|
+| Applications, active plugins | every row; any change makes it read everything | — |
+| Code metadata: business rules, script includes, client scripts, UI actions, flows, flow triggers | every row, also when nothing changed: a request per 10,000 rows, at least one per dataset; the rows replace the build's, so a deleted record goes | — |
+| Every other dataset | the rows updated since the build, at least one request per dataset; every row of one that is read in every domain or in a session domain that could not be read, whose query, columns or domain scope changed, or for which the build has no row count or latest update | a change with an older `sys_updated_on` that leaves the row count as it was, as an XML import, a direct load, a rollback or an update set commit may bring; edits hidden by a row dated in the future |
+
+On a domain-separated instance a refresh can also miss that the session's domain moved under
+another parent: outside the code metadata, the records of the former parent may stay. What a refresh
+missed stays missed until a later one sees that record, as it was updated again, or until everything
+is read again: by a plain `discover`, by a `discover --incremental` that has another reason to
+(`refresh.reason`), or by the first one more than `AI4SNOW_KB_FULL_EVERY_DAYS` days after the last
+full discover, the safety net for exactly these changes. Nothing reads the instance by itself when
+that time comes; `kb status` shows it as `nextFullReadAt` (not after the year 9999). The value is a
+number of days above 0 (a fraction works); empty counts as not set, and anything else as 30. The old name, `AI4SNOW_KB_MAX_AGE_DAYS`, still
+works: `discover --incremental` and `kb status` then warn once, and ignore it when the new one is
+set, whatever its value.
+
+Every `discover`, `--incremental` or not, warns when a dataset read in full brought fewer rows than
+the instance counted at its first page: rows were deleted during the read, or the read is incomplete.
+The warning gives both numbers, and the build is published all the same. If it comes back at every
+`discover`, the instance counts rows that it does not return. Without a count there is no warning: for
+a dataset read in every domain, or one that the instance could not count.
 
 Each `discover` writes a new build and publishes it only when it is complete, by replacing
 `current.txt` (the `build_id` of the current build). Until then, and after a failed or

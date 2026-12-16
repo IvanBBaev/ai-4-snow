@@ -130,9 +130,9 @@ export const LIVE_FORMAT = 1;
 const LIVE_INSTANCES_MAX = 8;
 /**
  * After this many days since the last full discover, `discover --incremental` reads everything
- * again (AI4SNOW_KB_MAX_AGE_DAYS overrides it). Age never makes knowledge stale (OD-16).
+ * again (AI4SNOW_KB_FULL_EVERY_DAYS overrides it). Age never makes knowledge stale (OD-16).
  */
-export const DEFAULT_KB_MAX_AGE_DAYS = 30;
+export const DEFAULT_KB_FULL_EVERY_DAYS = 30;
 const DAY_MS = 86_400_000;
 
 /**
@@ -187,10 +187,36 @@ export function liveRecord(host: string, at: number, build: string | undefined, 
   };
 }
 
-/** The full re-read interval of `discover --incremental` in days: AI4SNOW_KB_MAX_AGE_DAYS when positive, else 30. */
-export function kbMaxAgeDays(env: Record<string, string | undefined>): number {
-  const days = Number(env.AI4SNOW_KB_MAX_AGE_DAYS);
-  return env.AI4SNOW_KB_MAX_AGE_DAYS?.trim() && Number.isFinite(days) && days > 0 ? days : DEFAULT_KB_MAX_AGE_DAYS;
+type Env = Record<string, string | undefined>;
+
+/**
+ * The full re-read interval of `discover --incremental` in days (OD-33 C5): AI4SNOW_KB_FULL_EVERY_DAYS, else its older
+ * name AI4SNOW_KB_MAX_AGE_DAYS. An empty variable is not set; a value that is no positive number gives the default,
+ * never the other variable's value.
+ */
+export function kbFullEveryDays(env: Env): number {
+  const days = Number(env.AI4SNOW_KB_FULL_EVERY_DAYS?.trim() || env.AI4SNOW_KB_MAX_AGE_DAYS?.trim());
+  return Number.isFinite(days) && days > 0 ? days : DEFAULT_KB_FULL_EVERY_DAYS;
+}
+
+/** The warning for a set AI4SNOW_KB_MAX_AGE_DAYS, given once by each command that reads the interval (B-328). */
+export function kbMaxAgeWarning(env: Env): string | undefined {
+  if (!env.AI4SNOW_KB_MAX_AGE_DAYS?.trim()) return undefined;
+  return env.AI4SNOW_KB_FULL_EVERY_DAYS?.trim()
+    ? "AI4SNOW_KB_MAX_AGE_DAYS is ignored, because AI4SNOW_KB_FULL_EVERY_DAYS, its new name, is set: unset it"
+    : "AI4SNOW_KB_MAX_AGE_DAYS is now AI4SNOW_KB_FULL_EVERY_DAYS: the old name still works; rename it";
+}
+
+/** When everything was last read: a build's own discover, or the full one its refreshes started from. NaN when unreadable. */
+export const lastFullAt = (meta: Pick<KnowledgeMeta, "discoveredAt" | "refresh">): number => Date.parse(meta.refresh?.fullAt ?? meta.discoveredAt);
+
+/**
+ * When the interval ends: a `discover --incremental` after it reads everything. Undefined after the year 9999, which many
+ * parsers refuse, and for a date that cannot be read.
+ */
+export function nextFullReadAt(meta: Pick<KnowledgeMeta, "discoveredAt" | "refresh">, fullEveryDays: number): string | undefined {
+  const next = new Date(lastFullAt(meta) + fullEveryDays * DAY_MS);
+  return next.getUTCFullYear() <= 9999 ? next.toISOString() : undefined;
 }
 
 const sameInstanceHost = (a: string, b: string): boolean => {

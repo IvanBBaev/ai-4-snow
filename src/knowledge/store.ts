@@ -1325,7 +1325,7 @@ function indexMarkdown(meta: KnowledgeMeta): string {
 Build \`${meta.buildId}\` · discovered ${meta.discoveredAt} · platform build \`${meta.platformBuild}\`${meta.release ? ` (${meta.release})` : ""}
 Time zone ${meta.info.timeZone || "?"} · date format ${meta.info.dateFormat || "?"} · domain separated: ${ds}
 
-Metadata only (no business records). Refresh with \`ai-4-snow discover -i ${meta.instance}\` (\`--incremental\`: changed rows only).
+Metadata only (no business records). Refresh with \`ai-4-snow discover -i ${meta.instance}\` (\`--incremental\`: changed rows, and code metadata in full).
 If \`${STALE_FILE}\` exists in the instance folder (next to \`current.txt\`, two levels up), this build no
 longer matches the live instance: read it first.
 

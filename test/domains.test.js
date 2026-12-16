@@ -246,15 +246,17 @@ test("an incremental refresh reads every domain-dependent dataset in full when t
       discoveredAt: "2026-12-01T10:00:00Z",
       refresh: { mode: "full", datasets },
     };
-    const plan = planIncremental({ base: { id: "b1", dir }, meta, host: meta.host, info, specs, now: Date.parse("2026-12-02T10:00:00Z"), maxAgeDays: 30 });
+    const plan = planIncremental({ base: { id: "b1", dir }, meta, host: meta.host, info, specs, now: Date.parse("2026-12-02T10:00:00Z"), fullEveryDays: 30 });
     assert.ok(plan.since, JSON.stringify(plan));
     return plan.since;
   };
   const known = planned(ACME);
   const unknown = planned("");
   assert.ok(unknown.fields, "the dictionary does not depend on the domain");
-  for (const file of [...SESSION_ONLY, ...DOMAIN_SCOPED]) {
+  for (const file of [...SESSION_ONLY, DOMAINS_DATASET.file]) {
     assert.ok(known[file], file);
     assert.equal(unknown[file], undefined, file);
   }
+  // Code metadata is read in full by every session (B-328).
+  for (const file of DOMAIN_SCOPED) assert.deepEqual([known[file], unknown[file]], [undefined, undefined], file);
 });

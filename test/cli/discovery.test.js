@@ -238,9 +238,80 @@ test("discover --incremental reports how the rows were read and what became of t
   assert.equal(next.exit, 0, next.stdout);
   assert.equal(next.json.refresh.mode, "incremental");
   assert.equal(next.json.refresh.base, first.json.buildId);
+  assert.ok(
+    next.json.refresh.readInFull.some(({ dataset }) => dataset === "business_rules"),
+    "code metadata is read in full (B-328)",
+  );
   assert.deepEqual(next.json.pages, { copied: 2, rendered: 0, dropped: 0 });
   assert.deepEqual(next.json.counts, first.json.counts);
 
   const help = await runCli(["discover", "--help"], { env });
-  assert.match(help.stdout, /--incremental\s+Read only the rows changed since the current build/);
+  assert.match(help.stdout, /--incremental\s+Read only the rows changed since the current build, and code metadata in full .*AI4SNOW_KB_FULL_EVERY_DAYS/);
+});
+
+test("AI4SNOW_KB_FULL_EVERY_DAYS and its old name set the full re-read interval; the old one warns once; kb status shows the interval and its end (B-328)", async (t) => {
+  const { env } = setup();
+  const live = () => pagingInstance(undefined, { updated: "2026-11-01 10:00:00" }).fetchImpl;
+  const built = await runCli(["discover", "-i", "dev"], { env: { ...env, AI4SNOW_KB_MAX_AGE_DAYS: "7" }, fetchImpl: live() });
+  assert.equal(built.exit, 0, built.stdout);
+  const told = ({ json }) => (json.warnings ?? []).filter((warning) => warning.includes("AI4SNOW_KB_MAX_AGE_DAYS"));
+  assert.deepEqual(told(built), [], "a plain discover reads everything, whatever the interval");
+  // The build is two days old.
+  const file = path.join(built.json.dir, "meta.json");
+  const meta = JSON.parse(readFileSync(file, "utf8"));
+  const fullAt = new Date(FIXED_NOW - 2 * 86_400_000);
+  writeFileSync(file, JSON.stringify({ ...meta, discoveredAt: fullAt.toISOString() }));
+  const until = (days) => new Date(fullAt.getTime() + days * 86_400_000).toISOString();
+
+  const renamed = /^AI4SNOW_KB_MAX_AGE_DAYS is now AI4SNOW_KB_FULL_EVERY_DAYS/;
+  const ignored = /^AI4SNOW_KB_MAX_AGE_DAYS is ignored/;
+  for (const [vars, days, warning] of [
+    [{}, 30],
+    [{ AI4SNOW_KB_FULL_EVERY_DAYS: "7" }, 7],
+    [{ AI4SNOW_KB_MAX_AGE_DAYS: "7" }, 7, renamed],
+    [{ AI4SNOW_KB_MAX_AGE_DAYS: "1", AI4SNOW_KB_FULL_EVERY_DAYS: "7" }, 7, ignored],
+    [{ AI4SNOW_KB_FULL_EVERY_DAYS: "0" }, 30],
+  ]) {
+    const status = await runCli(["kb", "status", "-i", "dev"], { env: { ...env, ...vars } });
+    const label = JSON.stringify(vars);
+    assert.equal(status.exit, 0, status.stdout);
+    assert.deepEqual([status.json.fullEveryDays, status.json.nextFullReadAt], [days, until(days)], label);
+    assert.equal(told(status).length, warning ? 1 : 0, label);
+    if (warning) assert.match(told(status)[0], warning);
+  }
+  const far = await runCli(["kb", "status", "-i", "dev"], { env: { ...env, AI4SNOW_KB_FULL_EVERY_DAYS: "1e9" } });
+  assert.deepEqual([far.exit, far.json.fullEveryDays, far.json.nextFullReadAt], [0, 1e9, undefined]);
+
+  // The refreshes: each starts from the same build, two days after its full discover, and has a warning of its own.
+  setSqliteStatus({ reason: "not in this Node" });
+  t.after(() => setSqliteStatus(undefined));
+  for (const [vars, reason, warning] of [
+    [{ AI4SNOW_KB_FULL_EVERY_DAYS: "1" }, /\(limit 1, AI4SNOW_KB_FULL_EVERY_DAYS\)$/],
+    [{ AI4SNOW_KB_MAX_AGE_DAYS: "1" }, /\(limit 1, AI4SNOW_KB_FULL_EVERY_DAYS\)$/, renamed],
+    [{ AI4SNOW_KB_MAX_AGE_DAYS: "1", AI4SNOW_KB_FULL_EVERY_DAYS: "7" }, undefined, ignored],
+  ]) {
+    writeFileSync(path.join(path.dirname(path.dirname(built.json.dir)), "current.txt"), `${built.json.buildId}\n`);
+    const label = JSON.stringify(vars);
+    const refreshed = await runCli(["discover", "-i", "dev", "--incremental"], { env: { ...env, ...vars }, fetchImpl: live() });
+    assert.equal(refreshed.exit, 0, refreshed.stdout);
+    assert.equal(refreshed.json.refresh.mode, reason ? "full" : "incremental", label);
+    if (reason) assert.match(refreshed.json.refresh.reason, reason);
+    assert.equal(told(refreshed).length, warning ? 1 : 0, label);
+    assert.ok(
+      refreshed.json.warnings.some((text) => text.startsWith("index.db was not built")),
+      "the other warnings stay",
+    );
+    if (warning) {
+      assert.match(told(refreshed)[0], warning);
+      assert.equal(refreshed.stderr.split("AI4SNOW_KB_MAX_AGE_DAYS").length - 1, 1, "once on stderr too");
+    }
+  }
+  // A refresh keeps the date of the full discover it started from.
+  const status = await runCli(["kb", "status", "-i", "dev"], { env });
+  assert.equal(status.json.nextFullReadAt, until(30));
+  // A refresh that fails gives the warning too.
+  const malformed = pagingInstance((file) => file === "business_rules", { updated: "2026-11-01 10:00:00" }).fetchImpl;
+  const failed = await runCli(["discover", "-i", "dev", "--incremental"], { env: { ...env, AI4SNOW_KB_MAX_AGE_DAYS: "7" }, fetchImpl: malformed });
+  assert.equal(failed.exit, 2, failed.stdout);
+  assert.equal(told(failed).length, 1);
 });

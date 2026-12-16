@@ -115,6 +115,15 @@
       "minimum": 0,
       "description": "Days since discoveredAt: information only; age never makes knowledge stale (OD-16)."
     },
+    "fullEveryDays": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "B-328, status ready: the full re-read interval in force, in days (AI4SNOW_KB_FULL_EVERY_DAYS, default 30)."
+    },
+    "nextFullReadAt": {
+      "type": "string",
+      "description": "B-328, status ready: an ISO 8601 date and time, the last full discover plus fullEveryDays. The first discover --incremental after it reads everything; one before it does so for the other reasons in its refresh.reason. Nothing is read by itself, and the date never makes knowledge stale. Absent when it cannot be computed or is after the year 9999."
+    },
     "build": {
       "type": "string"
     },

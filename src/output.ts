@@ -359,7 +359,7 @@ export interface DiscoverOutput extends VerboseFields, FailureDetail {
   /** Success with --resume: where the run picked up the interrupted discover. */
   resumedAt?: { dataset: string; page: number };
   /** Success: how the rows were read (B-802); with --incremental, why a full discover was needed. */
-  refresh?: { mode: "full" | "incremental"; base?: string; changed?: number; reason?: string };
+  refresh?: { mode: "full" | "incremental"; base?: string; changed?: number; readInFull?: { dataset: string; reason: string }[]; reason?: string };
   /** Success: what became of the previous build's cached pages (KNW-13). */
   pages?: { copied: number; rendered: number; dropped: number };
   dir?: string;
@@ -587,6 +587,10 @@ export interface KbStatusOutput {
   discoveredAt?: string;
   /** Days since `discoveredAt`: information only, never a reason to call the knowledge stale (OD-16). */
   ageDays?: number;
+  /** The full re-read interval in force (AI4SNOW_KB_FULL_EVERY_DAYS, default 30). */
+  fullEveryDays?: number;
+  /** When it ends: a `discover --incremental` after it reads everything (B-328). Nothing runs by itself. Absent after the year 9999. */
+  nextFullReadAt?: string;
   build?: string;
   /** The knowledge build's id; `run --kb` takes it. */
   buildId?: string;

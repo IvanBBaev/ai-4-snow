@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import path from "node:path";
 import { discover } from "../build/knowledge/discover.js";
 import { DATASETS, datasetsFor, DOMAIN_SCOPED, extract, SESSION_ONLY } from "../build/knowledge/extract.js";
-import { GUARD_DATASETS, OVERLAP_SECONDS, planIncremental, rawRows, specHash } from "../build/knowledge/incremental.js";
+import { CODE_METADATA, GUARD_DATASETS, OVERLAP_SECONDS, planIncremental, rawRows, specHash } from "../build/knowledge/incremental.js";
 import { readLines, tsvLine } from "../build/knowledge/staging.js";
 import { MIN_TABLES, RAW_DIR, readTsv, REQUIRED_TABLES } from "../build/knowledge/store.js";
 import { MASK_VERSION } from "../build/mask/index.js";
@@ -54,6 +54,9 @@ function differences(dir, read) {
 
 /** Datasets that each have a path of their own in a refresh: read in full every time, required, filtered by a query. */
 const ALWAYS = ["scopes", "plugins", "tables", "fields", "choices"];
+
+/** Code metadata, by name: read in full by every refresh (CODE_METADATA, B-328). */
+const CODE = ["business_rules", "script_includes", "client_scripts", "ui_actions", "flows", "flow_triggers"];
 
 /** The datasets whose records a session sees by its domain. */
 const PER_DOMAIN = [...DOMAIN_SCOPED, ...SESSION_ONLY];
@@ -103,14 +106,21 @@ function instance(datasets = [...ALWAYS, "business_rules", "ui_policies"].map(sp
       return at;
     },
     /**
-     * Refreshes the knowledge: in part, or in full for `reason` when there is one. Either way the new build holds the raw
-     * rows, from which every other file of a build is made, that a full read of the instance gives.
+     * Refreshes the knowledge: in part, or in full for `reason` when there is one. A refresh in part names the code
+     * metadata it read in full (B-328). Either way the new build holds the raw rows, from which every other file of a
+     * build is made, that a full read of the instance gives.
      */
     async refresh(reason) {
       at.last = await at.discover({ incremental: true });
-      const { mode, reason: given = "" } = at.last.refresh;
+      const { mode, reason: given = "", readInFull = [] } = at.last.refresh;
       assert.equal(mode, reason ? "full" : "incremental", reason ? `expected ${reason}` : given);
       if (reason) assert.match(given, reason);
+      assert.ok(!at.last.meta.warnings.some((warning) => warning.includes("rows were read")), "no dataset was read short");
+      const code = reason ? [] : at.datasets.filter(({ file, table }) => CODE_METADATA.includes(file) && at.db.hasTable(table));
+      assert.deepEqual(
+        readInFull.map(({ dataset }) => dataset),
+        code.map(({ file }) => file),
+      );
       at.full = await at.read();
       assert.deepEqual(differences(path.join(at.last.dir, RAW_DIR), at.full), {});
       return at.last;
@@ -125,6 +135,8 @@ function instance(datasets = [...ALWAYS, "business_rules", "ui_policies"].map(sp
 }
 
 const DELETED = (file) => new RegExp(`^${file} has \\d+ rows on the instance and \\d+ after merging the changed ones: rows were deleted`);
+/** What a deletion asks for: everything is read, but code metadata is read in full every time, so its row just goes (B-328). */
+const deletedFrom = (file) => (CODE_METADATA.includes(file) ? undefined : DELETED(file));
 const SCOPES = /^the applications \(sys_scope\) changed$/;
 const PLUGINS = /^the active plugins changed$/;
 const IDENTITY = /^the instance name or id changed since the current build \(a clone or reset is suspected\)$/;
@@ -197,7 +209,7 @@ const MUTATIONS = {
     const spec = anySpec(at, rand);
     const row = someRow(at.db, rand, spec);
     at.db.delete(row);
-    return isRead(at, spec.file, row) ? DELETED(spec.file) : undefined;
+    return isRead(at, spec.file, row) ? deletedFrom(spec.file) : undefined;
   },
   "delete one row and insert another"(at, rand) {
     const spec = specOf("fields");
@@ -220,7 +232,7 @@ const MUTATIONS = {
     if (!spec) return undefined;
     const row = someRow(at.db, rand, spec);
     edit(at.db, row, { sys_domain: rand.pick(["global", TOP, ACME, BETA].filter((id) => id !== row.sys_domain)) });
-    return isRead(at, spec.file, row) && !at.db.visibleDomains().has(row.sys_domain) ? DELETED(spec.file) : undefined;
+    return isRead(at, spec.file, row) && !at.db.visibleDomains().has(row.sys_domain) ? deletedFrom(spec.file) : undefined;
   },
   "domain separation is switched on"({ db }) {
     if (db.sessionDomain) return undefined;
@@ -384,17 +396,17 @@ function plan(change = () => undefined) {
     discoveredAt: "2026-01-01T10:00:00Z",
     refresh,
   };
-  const input = { base: { id: "b1", dir }, meta, host: HOSTS[0], info, specs, now: PLANNED_AT, maxAgeDays: 30 };
+  const input = { base: { id: "b1", dir }, meta, host: HOSTS[0], info, specs, now: PLANNED_AT, fullEveryDays: 30 };
   change(input);
   return planIncremental(input);
 }
 
-test("guard: a build that can be refreshed is read from five minutes before its last update, except the guards and a dataset without a sys_id", () => {
+test("guard: a build that can be refreshed is read from five minutes before its last update, except the guards, the code metadata and a dataset without a sys_id", () => {
   const { since } = plan();
   const files = datasetsFor({ domainSeparated: true, sessionDomain: ACME }).map((spec) => spec.file);
   assert.deepEqual(
     Object.keys(since),
-    files.filter((file) => file !== "scopes" && file !== "plugins"),
+    files.filter((file) => !["scopes", "plugins", ...CODE].includes(file)),
   );
   assert.deepEqual([...new Set(Object.values(since))], ["2026-01-01 09:55:00"]);
 });
@@ -416,7 +428,11 @@ const REFUSALS = [
   ["an instance_id on one side only", (input) => delete input.meta.identity.instanceId, ONE_SIDED("instance_id")],
   ["domain separation switched off", (input) => (input.info.domainSeparated = false), SEPARATION],
   ["domain separation that could not be read", (input) => (input.info.domainSeparated = null), SEPARATION],
-  ["a full discover over the age limit", (input) => (input.now += 31 * DAY), /^the last full discover was 31 days ago \(limit 30, AI4SNOW_KB_MAX_AGE_DAYS\)$/],
+  [
+    "a full discover over the age limit",
+    (input) => (input.now += 31 * DAY),
+    /^the last full discover was 31 days ago \(limit 30, AI4SNOW_KB_FULL_EVERY_DAYS\)$/,
+  ],
   [
     "a refresh of yesterday on a full discover over the age limit",
     (input) => (input.meta.refresh = { ...input.meta.refresh, mode: "incremental", fullAt: "2025-12-01T10:00:00Z" }),
@@ -451,8 +467,8 @@ const withoutColumn = (spec, field) => {
 
 /** [guard, dataset, what breaks it]: why one dataset is read in full while the others are read from their watermark. */
 const IN_FULL = [
-  ["read in an unknown domain", "business_rules", (input) => respec(input, "business_rules", { sessionDomain: "" })],
-  ["read in every domain", "business_rules", (input) => respec(input, "business_rules", { domains: "all" })],
+  ["read in an unknown domain", "ui_policies", (input) => respec(input, "ui_policies", { sessionDomain: "" })],
+  ["read in every domain", "domains", (input) => respec(input, "domains", { domains: "all" })],
   ["without a watermark", "choices", (input) => delete input.meta.refresh.datasets.choices],
   ["whose spec changed", "choices", (input) => (input.meta.refresh.datasets.choices.spec = specHash({ ...specOf("choices"), query: "" }))],
   ["read without a column", "choices", (input) => (input.meta.refresh.datasets.choices.spec = specHash(withoutColumn(specOf("choices"), "sequence")))],
@@ -589,11 +605,9 @@ test("an incremental refresh reads every page of the changed rows", async () => 
   await at.refresh();
 });
 
-// --- changes that diverge today, and what a later item adds ------------------------------------------------------
-
 /** A commit that brings a newer version of a row of each of `files`, with the times of the instance it was made on (B-139 observes whether a commit keeps them). */
 async function commit(files) {
-  const at = await built();
+  const at = await built([...ALWAYS, "ui_policies", ...CODE].map(specOf));
   at.db.commitUpdateSet(
     "Acme release 2",
     files.map((file) => {
@@ -604,7 +618,37 @@ async function commit(files) {
   await at.refresh();
 }
 
-test("a commit with old times: code metadata", { todo: "B-328" }, () => commit(["business_rules"]));
+test("guard: a commit with old times to code metadata is in the next refresh (B-328)", () => commit(CODE));
+
+test("guard: a deleted row of code metadata goes without a full discover, also when a new one with old times keeps the count (B-328)", async () => {
+  const at = await built([...ALWAYS, ...CODE].map(specOf));
+  for (const file of CODE) {
+    at.db.delete(at.db.rows(specOf(file).table)[0]);
+    await at.refresh();
+    assert.equal(at.rows(file).length, 3, file);
+    at.db.delete(at.db.rows(specOf(file).table)[0]);
+    insert(at.db, specOf(file), LONG_AGO);
+    await at.refresh();
+    assert.equal(at.rows(file).length, 3, file);
+  }
+});
+
+test("guard: refresh.readInFull names no code metadata whose table the instance lacks, and is left out when none is read (B-328)", async () => {
+  const at = instance([...ALWAYS, "business_rules", "flows"].map(specOf));
+  at.db.dropTable(specOf("flows").table);
+  await at.build();
+  await at.refresh();
+  assert.deepEqual(
+    at.last.refresh.readInFull.map(({ dataset }) => dataset),
+    ["business_rules"],
+  );
+  at.db.dropTable(specOf("business_rules").table);
+  at.datasets = [...ALWAYS, "flows"].map(specOf);
+  await at.refresh();
+  assert.ok(!Object.hasOwn(at.last.refresh, "readInFull"));
+});
+
+// --- changes that diverge today, and what a later item adds ------------------------------------------------------
 
 test("a commit with old times: every other dataset", { todo: "B-333" }, () => commit(["fields", "choices", "ui_policies"]));
 

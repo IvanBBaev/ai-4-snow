@@ -1168,7 +1168,8 @@ test("a clone stop whose instance lock was taken over deletes and records nothin
 /**
  * A live fake instance over `kb` whose rows carry a sys_id (their own sys_id column, else a
  * generated one written into it) and a sys_updated_on an hour apart; it honours a page
- * script's `since`, answers the watermark of the whole query, and can change its rows.
+ * script's `since`, answers the watermark of the whole query, and can change its rows. `since`
+ * holds what the last first page of each dataset asked for ("" for every row).
  */
 function liveInstance(kb) {
   let clock = Date.parse("2026-11-01T00:00:00Z");
@@ -1185,15 +1186,17 @@ function liveInstance(kb) {
     });
   }
   const changed = [];
+  const asked = {};
   const executor = {
     formFields: [],
     async exec(script) {
       if (script.includes("glide.sys.default.tz")) return { ok: true, result: instance.info, logs: [] };
       const { table, after, size } = pageRequest(script);
       const spec = DATASETS.find((d) => d.table === table);
+      const since = /^var S = "([^"]+)";$/m.exec(script)?.[1] ?? "";
+      if (!after) asked[spec.file] = since;
       const all = data[spec.file];
       if (!all) return { ok: true, result: { missing: true, rows: [] }, logs: [] };
-      const since = /^var S = "([^"]+)";$/m.exec(script)?.[1] ?? "";
       const sorted = [...all].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
       const page = sorted.filter((r) => r.at >= since && (!after || r.id > after)).slice(0, size);
       if (since) changed.push(...page.map((r) => `${spec.file}:${r.id}`));
@@ -1205,12 +1208,13 @@ function liveInstance(kb) {
   const instance = {
     info: kb.info,
     changed,
+    since: asked,
     executor,
     session: async (work) => ({ ok: true, value: await work(executor) }),
-    update(file, find, change) {
+    update(file, find, change, at = tick()) {
       const row = data[file].find((r) => find(r.row));
       change(row.row);
-      row.at = tick();
+      row.at = at;
     },
     insert(file, row, id) {
       const spec = DATASETS.find((d) => d.file === file);
@@ -1246,9 +1250,11 @@ test("discover --incremental reads only the changed rows and builds what a full 
   );
   const refreshed = await discover(PROFILE, { session: live.session, datasets: small(25), incremental: true });
   assert.equal(refreshed.ok, true, refreshed.message);
-  assert.deepEqual(refreshed.refresh, { mode: "incremental", base: first.meta.buildId, changed: live.changed.length });
-  // The changed rows, and the newest row of each dataset again (the overlap); scopes are read in full.
-  assert.ok(live.changed.includes(`fields:${fakeSysId(1)}`) && live.changed.includes("business_rules:b1"));
+  const { readInFull, ...refresh } = refreshed.refresh;
+  assert.deepEqual(refresh, { mode: "incremental", base: first.meta.buildId, changed: live.changed.length });
+  // The changed rows, and the newest row of each dataset again (the overlap); scopes and code metadata are read in full.
+  assert.ok(live.changed.includes(`fields:${fakeSysId(1)}`));
+  assert.ok(readInFull.some(({ dataset }) => dataset === "business_rules") && !live.changed.some((id) => id.startsWith("business_rules:")));
   assert.ok(live.changed.length < 15, live.changed.join(" "));
   assert.ok(!live.changed.some((id) => id.startsWith("scopes:")));
   assert.equal(refreshed.meta.refresh.base, first.meta.buildId);
@@ -1259,6 +1265,93 @@ test("discover --incremental reads only the changed rows and builds what a full 
 
   const full = await discover({ ...PROFILE, name: "full" }, { session: live.session, datasets: small(25) });
   sameKnowledge(refreshed, full);
+});
+
+/** The code metadata that every refresh reads in full until B-333 and B-319 ship (B-328). */
+const CODE = ["business_rules", "script_includes", "client_scripts", "ui_actions", "flows", "flow_triggers"];
+
+test("discover --incremental reads the six code metadata datasets without `since` and the others with it, and takes in a rule edited with an old update time (B-328)", async () => {
+  // A row in every dataset, so that each has a watermark.
+  const datasets = Object.fromEntries(
+    DATASETS.map(({ file, fields }) => [
+      file,
+      extracted.datasets[file]?.length ? extracted.datasets[file] : [fields.map((name) => (name === "sys_id" ? "" : "x"))],
+    ]),
+  );
+  const live = liveInstance({ ...extracted, datasets });
+  const first = await discover(PROFILE, { session: live.session, datasets: small(25) });
+  assert.equal(first.ok, true, first.message);
+  assert.deepEqual([...new Set(Object.values(live.since))], [""], "a full discover asks for every row");
+  live.update(
+    "business_rules",
+    (r) => r[0] === "b1",
+    (r) => (r[2] = "Committed with its old time"),
+    "2020-01-01 00:00:00",
+  );
+  const refreshed = await discover(PROFILE, { session: live.session, datasets: small(25), incremental: true });
+  assert.equal(refreshed.refresh.mode, "incremental", refreshed.refresh.reason);
+  assert.deepEqual(
+    Object.keys(live.since).filter((file) => !live.since[file]),
+    DATASETS.map(({ file }) => file).filter((file) => ["scopes", "plugins", ...CODE].includes(file)),
+  );
+  assert.deepEqual(
+    refreshed.refresh.readInFull.toSorted((a, b) => CODE.indexOf(a.dataset) - CODE.indexOf(b.dataset)),
+    CODE.map((dataset) => ({ dataset, reason: "code metadata is read in full until the commit guard and the fingerprints ship" })),
+  );
+  assert.equal(refreshed.refresh.changed, live.changed.length, "the rows read in full are not counted as changed");
+  assert.ok(readTsv("dev", "business_rules").some((rule) => rule.name === "Committed with its old time"));
+  assert.deepEqual(
+    CODE.filter((file) => !refreshed.meta.refresh.datasets[file]),
+    [],
+    "the build records their count and latest update all the same",
+  );
+  assert.match(readFileSync(path.join(refreshed.dir, "INDEX.md"), "utf8"), /`--incremental`: changed rows, and code metadata in full/);
+  sameKnowledge(refreshed, await discover({ ...PROFILE, name: "full" }, { session: live.session, datasets: small(25) }));
+});
+
+test("a dataset read in full with fewer rows than the instance counted is published with a warning that gives both numbers (B-328)", async () => {
+  const live = liveInstance(extracted);
+  const counted = extracted.datasets.business_rules.length;
+  /** A session in which `change` alters the first page of `file`. */
+  const altered = (file, change) => async (work) =>
+    live.session(() =>
+      work({
+        ...live.executor,
+        async exec(script) {
+          const answer = await live.executor.exec(script);
+          if (script.includes(`var T = "${DATASETS.find((spec) => spec.file === file).table}"`) && !pageRequest(script).after) change(answer.result);
+          return answer;
+        },
+      }),
+    );
+  // The first page counts every rule and brings all but one of them.
+  const short = altered("business_rules", ({ rows }) => rows.pop());
+  const read = (options) => discover(PROFILE, { session: live.session, datasets: small(25), ...options });
+  const told = ({ meta }) => meta.warnings.filter((warning) => warning.includes("rows were read"));
+  assert.deepEqual(told(await read()), []);
+
+  const refreshed = await read({ session: short, incremental: true });
+  assert.equal(refreshed.refresh.mode, "incremental", refreshed.refresh.reason);
+  assert.equal(readTsv("dev", "business_rules").length, counted - 1);
+  const warning = `business_rules: ${counted - 1} rows were read, but the instance counted ${counted} at the first page: rows were deleted during the read, or the read is incomplete; `;
+  assert.deepEqual(told(refreshed), [`${warning}the next refresh reads it again`]);
+  assert.deepEqual(told(await read({ session: short })), [`${warning}the next refresh reads it again`], "a full discover says it too");
+  const choices = extracted.datasets.choices.length;
+  const full = await read({ session: altered("choices", (page) => (page.count += 1)) });
+  assert.deepEqual(told(full), [
+    `choices: ${choices} rows were read, but the instance counted ${choices + 1} at the first page: rows were deleted during the read, or the read is incomplete; a plain discover reads it again`,
+  ]);
+  assert.deepEqual(told(await read({ session: altered("choices", (page) => (page.count -= 1)) })), [], "a row that came during the read");
+
+  const next = await read({ incremental: true });
+  assert.equal(next.refresh.mode, "incremental", next.refresh.reason);
+  assert.equal(readTsv("dev", "business_rules").length, counted);
+  assert.deepEqual(told(next), [], "the merged datasets have the count check of the refresh instead");
+
+  live.remove("fields", (r) => r[0] === "incident" && r[1] === "caller_id");
+  const fellBack = await read({ session: short, incremental: true });
+  assert.equal(fellBack.refresh.mode, "full");
+  assert.deepEqual(told(fellBack), [`${warning}the next refresh reads it again`], "a refresh that reads everything says it once");
 });
 
 test("a deleted row fails the count check and the refresh reads everything", async () => {
@@ -1288,7 +1381,7 @@ test("an incremental refresh reads everything when a timestamp cannot show the c
   };
   assert.match(
     await reasonOf(() => undefined, { now: () => Date.now() + 31 * 86_400_000 }),
-    /^the last full discover was 31 days ago \(limit 30, AI4SNOW_KB_MAX_AGE_DAYS\)$/,
+    /^the last full discover was 31 days ago \(limit 30, AI4SNOW_KB_FULL_EVERY_DAYS\)$/,
   );
   assert.match(await reasonOf((live) => (live.info = { ...live.info, build: "glide-next" })), /^the instance build changed \(glide-test → glide-next\)$/);
   assert.match(await reasonOf((live) => (live.info = { ...live.info, instanceName: "other1" })), /clone or reset is suspected/);

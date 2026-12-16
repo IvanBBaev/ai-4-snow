@@ -12,8 +12,9 @@
 // reads as whole; run it again to finish. What it cannot cover (a link, a folder it cannot read,
 // a file no store owns in the instance's folders) is listed in the receipt's `skipped`, and the
 // receipt is `complete` only without any. Lock files are never swept: the caller holds the
-// instance's lock (B-271, FORGET) and releases it. Not covered: a file named with `--out` (the
-// user's own file) and the old single-folder layout (`migrate` moves it into these folders).
+// instance's lock (B-271, FORGET) and releases it. Not covered: a file named with `--out` outside
+// the data folder (the user's own file; on `confidential` there is none, B-959) and the old
+// single-folder layout (`migrate` moves it into these folders).
 
 import { lstatSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
 import path from "node:path";

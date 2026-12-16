@@ -133,10 +133,15 @@ SN_PROTECTED=false
   it, or is a dry run. A raise that was interrupted goes on at the next such
   command; a file in the instance's own folders that ai-4-snow did not write is never deleted, and
   the raise is reported as unfinished until you remove it. `kb`, `check` and `doctor` only warn. A
-  file you wrote with `--out`, or a spill file in another working folder, is yours to delete.
-- What each class allows is decided in `src/policy.ts`. Today the class turns off scoped runs (not
-  built yet, B-220) and domain names; a refusal has `failure: "class"` (or `"protected"`), exit 3
-  and `needsUserConfirmation: false`: no flag unlocks it. On a `confidential` profile, which one
+  file you wrote with `--out` outside the data folder, or a spill file in another working folder, is
+  yours to delete.
+- What each class allows is decided in `src/policy.ts`; its table of class, protection and masking
+  gate against every place instance data can go to is in
+  [SECURITY.md](SECURITY.md#where-instance-data-may-go-by-class). Today the class turns off scoped
+  runs (not built yet, B-220) and domain names, and on `confidential` it keeps a run's document out
+  of the working folder (exit 64, [Large results](#large-results-and-compile-errors)). A refusal of
+  the first two has `failure: "class"` (or `"protected"`), exit 3 and
+  `needsUserConfirmation: false`: no flag unlocks it. On a `confidential` profile, which one
   without `SN_DATA_CLASS` is too, `discover` and its `--all-domains` need an
   [authorisation record](#the-authorisation-record) (`failure: "mandate"`).
   The class and role in force show as `dataClass` and `role` in `instances`, `doctor`,
@@ -1315,7 +1320,7 @@ A `run` document larger than 16 KB (`--max-stdout <bytes>` or `AI4SNOW_MAX_STDOU
 it), or any run with `--out <file>` but one refused with `busy`, `unresolved` or `io` (printed
 whole: nothing of its script was sent), is written in full to a file (mode 0600): `--out`, else
 `<data>/out/<instance>-<UTC>.json`, else `./.ai4snow/out/` with a warning when the
-config folder is not writable (sandboxed agents). Stdout then carries a summary: `truncated:
+data folder is not writable (sandboxed agents; not on `confidential`, below). Stdout then carries a summary: `truncated:
 true`, `out`, `bytes`, `resultShape` (e.g. `{"rows":"array(500) of {number,state}"}`),
 `preview` (the first 5 items) and `spillHint`, "Narrow the query, aggregate, or read the file in
 parts." The document of `run --dry-run` goes the same way, its `wrapped` (with every
@@ -1335,8 +1340,29 @@ them whole); when the summary is still above the budget after that cut, stdout c
 it is, and the file has the full document. Its `untrusted` lists every field it keeps that
 the full document lists, and `preview`.
 `--out` never overwrites: a target that exists (a file, a folder or a link) or a linked
-parent is refused with exit 64 before any request. If a file appears in between, it is kept and
-the document goes to `./.ai4snow/out/` with a warning naming both paths. The CLI creates
+parent is refused with exit 64 before any request, as is a path that cannot be looked up (a name
+that is too long, a folder you may not enter). If a file appears in between, it is kept and
+the document goes to `./.ai4snow/out/` with a warning naming both paths.
+
+Where the class in force is `confidential` (also for a profile without `SN_DATA_CLASS`, and after a
+suspected clone or an instance that says it is production, until a person confirms the class), a run's
+document goes only into the store, which today is `<data>/out/` (B-959). `--out` with any other path
+exits 64 before any request, a dry run's too, and
+the hint names the alternative: leave `--out` out, so that a document above the stdout budget goes
+there by itself, or name a new file there in the store's own form,
+`<data>/out/<instance>-<UTC>.json`, by which raising the class finds it (the hint gives that half only
+where such a path would be taken and can be quoted for your shell). A run that itself raises the class
+writes its document there, with a warning, and not to the `--out` path it was given. So does one whose
+profile no longer reads when it ends, or whose class record could not take what it reported. **Read such
+a document first:** where the run raised the class, a later command that applies the raise (`run`,
+`probe`, `discover`, `add`, `use` or `history purge`) may remove it with the other files kept under the
+lower class, as the run's `warnings` say. When the data folder is not writable, nothing is written: the
+whole document is printed, with a warning. Protection changes none of this: a protected `synthetic` or
+`internal` profile writes `--out` where you say. The
+store is in the data folder wherever that is, so do not put the data folder of a `confidential`
+instance into a project. Nothing deletes a run's document by its age yet (B-242).
+
+The CLI creates
 `./.ai4snow/` (0700) with a `.gitignore` of `*` before it writes there; so does `ai-4-snow scratch`
 (no request; an existing `.gitignore` stays as it is; a link on the path exits 64, nothing written),
 which prints a `scratch.v1` document with the folder's path. A script that does not compile comes back as `error: {kind: "compile", message,

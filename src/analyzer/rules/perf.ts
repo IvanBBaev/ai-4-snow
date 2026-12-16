@@ -565,7 +565,7 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
               action: "info",
               message: `setLimit(${n}) reads up to ${n} rows in one run.`,
               position: positionOf(use.member.property),
-              fix: "Page with chooseWindow(start, end) and write big results with --out, or aggregate.",
+              fix: "Page with chooseWindow(start, end), or aggregate; a run writes a big result to a file by itself.",
             });
           }
         }

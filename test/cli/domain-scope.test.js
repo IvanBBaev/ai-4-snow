@@ -5,12 +5,12 @@
 // `sessionDomain`).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createRuntime, loadSeed, scriptsPageAnswer } from "../../eval/fake-glide/index.mjs";
 import { historyFile } from "../../build/history.js";
 import { currentBuild, readTsv } from "../../build/knowledge/store.js";
-import { dataDir, runCli, testEnv, writeInstance } from "../support/cli.mjs";
+import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptsBackground } from "../support/fake-fetch.mjs";
 import { bodyOfPage } from "../support/server-scripts.mjs";
 
@@ -123,6 +123,26 @@ test("a default discover stores the session's tenant, the domains above it and g
   const table = await cli(["kb", "table", "incident", "-i", "dev"]);
   assert.match(table.stdout.split("\n")[0], / domains=session class=synthetic role=undeclared$/);
 });
+
+test(
+  "B-959: a published discover stays one when its domains no longer read: a warning, and no session domain",
+  {
+    skip: process.platform === "win32" || process.getuid?.() === 0,
+  },
+  async () => {
+    const { env, fake } = tenants();
+    // The clock is asked once more after the publish, before the session's domain is named.
+    const now = () => {
+      const build = currentBuild("dev", dataDir(env));
+      const domains = build && path.join(build.dir, "domains.tsv");
+      if (domains && existsSync(domains)) chmodSync(domains, 0o000);
+      return FIXED_NOW;
+    };
+    const { exit, json } = await runCli(["discover", "-i", "dev"], { env, fetchImpl: fake.fetchImpl, now });
+    assert.deepEqual([exit, json.ok, json.domainSeparated, json.sessionDomain], [0, true, true, undefined], JSON.stringify(json));
+    assert.ok(json.warnings.includes("session domain not named: EACCES"), JSON.stringify(json.warnings));
+  },
+);
 
 test("discover --all-domains --reason stores both tenants and records the opt-in: meta.json, the journal, every trailer, kb", async () => {
   const { env, cli, posted, bodies } = tenants({ dataClass: "internal" });

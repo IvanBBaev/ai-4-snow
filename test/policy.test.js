@@ -35,7 +35,19 @@ import { MANIFEST_FILE, PAGES_DIR } from "../build/knowledge/pages/core.js";
 import { CHECKPOINT_FILE, STAGING_DIR } from "../build/knowledge/staging.js";
 import { BUILDS_DIR, CURRENT_FILE, currentBuild, DELETED_FILE, findBuild, knowledgeDir, lockFile, RAW_DIR, readMeta } from "../build/knowledge/store.js";
 import { ALLOW_TOKENS } from "../build/mandate.js";
-import { CELLS, cloneDecision, DATA_CLASSES, dataPolicy, ENVIRONMENT_ROLES, GATES, isPdiHost, proposeClass, RECORD_STATES } from "../build/policy.js";
+import {
+  CELLS,
+  cloneDecision,
+  DATA_CLASSES,
+  dataPolicy,
+  ENVIRONMENT_ROLES,
+  GATES,
+  isPdiHost,
+  proposeClass,
+  RECORD_STATES,
+  sinkPolicy,
+  SINKS,
+} from "../build/policy.js";
 import { acquireLock, claimFile, markFile, takeOverFile } from "../build/lock.js";
 import { authFailFile } from "../build/session.js";
 import { BINDING_FILE, SALT_FILE, saltFile, bindingFile, storyKey, storyKeyFile } from "../build/keys.js";
@@ -75,6 +87,135 @@ const [HEADER, ...ROWS] = TABLE.trim()
 const EXPECTED = new Map(
   ROWS.map(([cls, prot, record, ...cells]) => [`${cls} ${prot} ${record}`, Object.fromEntries(HEADER.slice(3).map((cell, i) => [cell, cells[i]]))]),
 );
+
+// --- The sink table (B-959) ---
+
+// The class in force × protected × whether the masking gate has passed → the cell of each sink, as OD-46 (Q1) and the
+// decisions it builds on say it. `spill`: how long, and whether the working folder may have one. `artefacts`,
+// `storyJournal`, `images` and `changes`: the values held, and the workspace where it is allowed.
+const SINK_TABLE = `
+  class        protected gate output        spill             out      history artefacts        storyJournal images changes
+  synthetic    no        no   none/shown    purge/workspace   anywhere masked  masked/workspace none         exact  none
+  synthetic    no        yes  none/shown    purge/workspace   anywhere masked  masked/workspace none         exact  none
+  synthetic    yes       no   pii/by-record purge/workspace   anywhere masked  masked/workspace none         exact  none
+  synthetic    yes       yes  pii/by-record purge/workspace   anywhere masked  masked/workspace none         exact  none
+  internal     no        no   contacts/shown 7d/workspace     anywhere types   none/workspace   none         none   none
+  internal     no        yes  contacts/shown purge/workspace  anywhere masked  masked/workspace none         none   none
+  internal     yes       no   pii/by-record 7d/workspace      anywhere types   none/workspace   none         none   none
+  internal     yes       yes  pii/by-record purge/workspace   anywhere masked  masked/workspace none         none   none
+  confidential no        no   pii/by-record 24h               store    types   none             none         none   none
+  confidential no        yes  pii/by-record 24h               store    types   none             none         none   none
+  confidential yes       no   pii/by-record 24h               store    types   none             none         none   none
+  confidential yes       yes  pii/by-record 24h               store    types   none             none         none   none
+`;
+const DAY = 24 * 60 * 60_000;
+const AGES = { purge: null, "7d": 7 * DAY, "24h": DAY };
+const SINK_ROWS = new Map(
+  SINK_TABLE.trim()
+    .split("\n")
+    .slice(1)
+    .map((line) => {
+      const [cls, prot, gate, output, spill, out, historyValues, ...held] = line.trim().split(/\s+/);
+      const [redact, values] = output.split("/");
+      const [age, place] = spill.split("/");
+      const [storyArtefacts, storyJournal, beforeImages, changeJournal] = held.map((cell) => {
+        const [kept, where] = cell.split("/");
+        return { values: kept, workingFolder: where === "workspace" };
+      });
+      const cells = { output: { redact, values }, spill: { maxAgeMs: AGES[age], workingFolder: place === "workspace" }, out, historyValues };
+      return [`${cls} ${prot} ${gate}`, { ...cells, storyArtefacts, storyJournal, beforeImages, changeJournal }];
+    }),
+);
+
+test("B-959 (AC 1): every class × protected × masking gate × sink has exactly one defined cell, and it is the table's", () => {
+  assert.equal(SINK_ROWS.size, 12);
+  let cells = 0;
+  for (const dataClass of DATA_CLASSES)
+    for (const prot of [false, true])
+      for (const gate of [false, true]) {
+        const row = sinkPolicy(dataClass, prot, gate);
+        const label = `${dataClass} ${prot ? "yes" : "no"} ${gate ? "yes" : "no"}`;
+        assert.deepEqual(Object.keys(row).sort(), [...SINKS].sort(), label);
+        for (const sink of SINKS) {
+          cells++;
+          assert.notEqual(row[sink], undefined, `${label} ${sink}`);
+          assert.deepEqual(row[sink], SINK_ROWS.get(label)[sink], `${label} ${sink}`);
+        }
+      }
+  assert.equal(cells, 3 * 2 * 2 * 8);
+  for (const unknown of ["public", "", undefined, "constructor", "__proto__"]) assert.throws(() => sinkPolicy(unknown, false, false), TypeError);
+});
+
+test("B-959 (AC 1, AC 3): a higher class never gives a looser cell, protection changes the output only, and the gate changes `internal` only", () => {
+  const looser = {
+    output: ({ redact, values }) => [["pii", "contacts", "none"].indexOf(redact), Number(values === "shown")],
+    spill: ({ maxAgeMs, workingFolder }) => [maxAgeMs ?? Infinity, Number(workingFolder)],
+    out: (cell) => [Number(cell === "anywhere")],
+    historyValues: (cell) => [Number(cell === "masked")],
+  };
+  const held = ({ values, workingFolder }) => [["none", "masked", "exact"].indexOf(values), Number(workingFolder)];
+  for (const gate of [false, true])
+    for (const prot of [false, true]) {
+      const rows = DATA_CLASSES.map((dataClass) => sinkPolicy(dataClass, prot, gate));
+      for (const sink of SINKS) {
+        const [low, middle, high] = rows.map((row) => (looser[sink] ?? held)(row[sink]));
+        low.forEach((_rank, i) => assert.ok(low[i] >= middle[i] && middle[i] >= high[i], `${sink}: ${JSON.stringify([low, middle, high])}`));
+      }
+    }
+  for (const dataClass of DATA_CLASSES) {
+    for (const gate of [false, true]) {
+      const { output, ...rest } = sinkPolicy(dataClass, true, gate);
+      const { output: _unprotected, ...same } = sinkPolicy(dataClass, false, gate);
+      assert.deepEqual(rest, same, `${dataClass}: protection governs writes, not values`);
+      assert.deepEqual(output, { redact: "pii", values: "by-record" }, dataClass);
+    }
+    if (dataClass !== "internal") assert.deepEqual(sinkPolicy(dataClass, false, true), sinkPolicy(dataClass, false, false), dataClass);
+  }
+  // A caller that changes its copy changes no other's.
+  const mine = sinkPolicy("confidential", false, false);
+  mine.spill.workingFolder = true;
+  mine.storyJournal.values = "masked";
+  assert.deepEqual(sinkPolicy("confidential", false, false), SINK_ROWS.get("confidential no no"));
+  assert.deepEqual(sinkPolicy("synthetic", false, false), SINK_ROWS.get("synthetic no no"));
+});
+
+test("B-959 (AC 2, AC 3): the spill, history and production cells through dataPolicy, with and without an injected gate", () => {
+  const sinks = (dataClass, { gate = false, ...input } = {}) =>
+    dataPolicy({ profile: "dev", dataClass, protected: false, role: "dev", record: "missing", ...input }, { ...GATES, maskingGate: gate }).sinks;
+  assert.deepEqual(sinks("internal").spill, { maxAgeMs: 7 * DAY, workingFolder: true });
+  assert.deepEqual(sinks("internal", { gate: true }).spill, { maxAgeMs: null, workingFolder: true }, "OD-15: until a person purges it");
+  for (const gate of [false, true]) assert.deepEqual(sinks("confidential", { gate }).spill, { maxAgeMs: DAY, workingFolder: false });
+  assert.equal(sinks("synthetic", { protected: true }).historyValues, "masked");
+  // A production signal, a suspected clone and domain separation give the confidential cells, also behind a passed gate.
+  for (const signals of [{ production: true }, { clone: true }, { domainSeparated: true }])
+    for (const dataClass of DATA_CLASSES)
+      for (const gate of [false, true]) assert.deepEqual(sinks(dataClass, { gate, signals }), SINK_ROWS.get("confidential no no"), JSON.stringify(signals));
+  for (const production of [false, "unknown"])
+    assert.deepEqual(sinks("synthetic", { signals: { production } }), SINK_ROWS.get("synthetic no no"), "the profile decides");
+});
+
+test("B-959: the masking gate counts as not passed in the product: only `true` itself opens it, and no source but the table names it", () => {
+  assert.equal(GATES.maskingGate, false);
+  assert.ok(Object.isFrozen(GATES));
+  for (const value of [undefined, null, "true", "false", 1, {}, "passed"])
+    assert.deepEqual(sinkPolicy("internal", false, value), SINK_ROWS.get("internal no no"), String(value));
+  const sources = readdirSync(path.join(root, "src"), { recursive: true })
+    .map(String)
+    .filter((name) => name.endsWith(".ts"))
+    .map((name) => [name.split(path.sep).join("/"), readFileSync(path.join(root, "src", name), "utf8")]);
+  const naming = (text) =>
+    sources
+      .filter(([, source]) => source.includes(text))
+      .map(([name]) => name)
+      .sort();
+  assert.deepEqual(naming("maskingGate"), ["policy.ts"]);
+  // The only caller gives the policy no gates, so GATES counts; the one direct read of the table is out.ts's fallback.
+  assert.deepEqual(naming("dataPolicy("), ["class-record.ts", "policy.ts"]);
+  const classRecord = sources.find(([name]) => name === "class-record.ts")[1];
+  assert.deepEqual(classRecord.match(/dataPolicy\(\{[\s\S]*?\n {2}\}(.*)\n/)?.[1], ");", "no second argument");
+  assert.deepEqual(naming("sinkPolicy("), ["flags/out.ts", "policy.ts"]);
+  assert.match(sources.find(([name]) => name === "flags/out.ts")[1], /sinkPolicy\("confidential", true, false\)/);
+});
 
 /** A record that allows every opt-in and confirms the cleanup (its form is in test/mandate.test.js). */
 const ALLOWS_ALL = { cleanedUp: true, authorisation: { allows: [...ALLOW_TOKENS], domains: ["d".repeat(32)], expires: "2027-01-31" } };
@@ -159,11 +300,8 @@ test("the policy table: every combination of class, protection, role, record and
                   assert.equal(policy.record, counts === "*" ? "not-needed" : counts, label);
                   const row = EXPECTED.get(`${inForce} ${prot ? "yes" : "no"} ${counts}`);
                   for (const cell of CELLS) assertCell(policy[cell], row[cell], inForce, `${cell} ${label}`);
-                  assert.deepEqual(
-                    policy.spill,
-                    inForce === "confidential" ? { maxAgeMs: 24 * 60 * 60_000, workingFolder: false } : { maxAgeMs: null, workingFolder: true },
-                    label,
-                  );
+                  // No masking gate has a record (B-245), so the product reads the rows of one that has not passed (B-959).
+                  assert.deepEqual(policy.sinks, SINK_ROWS.get(`${inForce} ${prot ? "yes" : "no"} no`), label);
                   assert.equal(policy.writeWarnings.length, (role === "clone" || clone) && smtpActive === true ? 1 : 0, label);
                 }
   assert.equal(combinations, 3 * 2 * 6 * 5 * 2 * 3 * 3 * 3);

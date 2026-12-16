@@ -190,7 +190,7 @@ const policyOf = (fields, { now = FIXED_NOW, gates, ...input } = {}) =>
   dataPolicy({ profile: "dev", dataClass: "confidential", protected: false, role: "undeclared", ...recordOn(parse(fields), () => now), ...input }, gates);
 
 test("level (a): each opt-in needs its own line; edges without code opens the names and keeps the bodies off (AC 2, AC 4)", () => {
-  const gates = { valuesOnInternal: true, codeOnInternal: true, codeOnConfidential: true, scopedRunsOnConfidential: true };
+  const gates = { maskingGate: true, codeOnInternal: true, codeOnConfidential: true, scopedRunsOnConfidential: true };
   const cells = { code: "code", outline: "outline", edges: "edges", scopedRuns: "runs:scoped", allDomains: `domains=${DOMAIN}` };
   for (const [cell, token] of Object.entries(cells)) {
     const policy = policyOf({ SN_AUTH_ALLOWS: token }, { gates });

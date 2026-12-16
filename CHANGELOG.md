@@ -60,6 +60,19 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `GlideCertificateEncryption`'s `generateMac()` and `sign()` (`SEC-DECRYPT`),
   `GlideEmailOutbound.save()` (`SIDE-EMAIL`) and `GlideScopedEvaluator.evaluateScript()`
   (`EXEC-DYNAMIC`).
+- **On a `confidential` profile, which one without `SN_DATA_CLASS` is too, `run --out` writes only
+  into the store**, the data folder's `out/` (B-959): any other path exits 64 with nothing sent, a dry
+  run's too, and the hint names the path to use instead. Leave `--out` out and a document above the
+  stdout budget goes there by itself. When the data folder is not writable, such a profile's document
+  is printed whole with a warning and no longer goes to `./.ai4snow/out/`, and a run that itself raises the
+  class to `confidential` writes its `--out` document to the store instead, also when the raise could
+  not be recorded; a later command may remove that file, so read it first. `synthetic` and
+  `internal` profiles, protected or not, write `--out` where they did. An `--out` path below a file,
+  with a name that is too long or in a folder you may not enter exits 64, no longer 70.
+- **A profile that is deleted, damaged or unreadable when its run ends no longer costs the result**
+  (B-959): such a run exited 64 or 70 without its result and without the journal's `finished` line,
+  although the script had run, a write's too. It now exits as the run did, with the result and a warning.
+  Knowledge or a working folder that can no longer be read after a run costs a warning too.
 - A system property write whose script does not show that its property is none of the never list is
   refused whatever the flags (exit 3, nothing sent), as `WRITE-POLICY-PROPERTY`, or as the row a
   known start of the name belongs to; before, `--allow WRITE-PROPERTY` sent it. Refused now:

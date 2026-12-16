@@ -426,15 +426,22 @@ export function confirmDeclared(name: string, env: Env, steps: Pick<ClassSteps, 
 
 /**
  * After a run or a discover that reached the instance: keeps the identity and the production flag it reported. Returns the
- * warnings of a class that went up by them, which the next asking command applies to the local stores.
+ * warnings of a class that went up by them, which the next asking command applies to the local stores. A profile that
+ * no longer reads has none to give, and its record is kept all the same (B-959).
  */
 export function observeRun(name: string, host: string, live: Observed, env: Env, steps: Pick<ClassSteps, "dataDir" | "now">): string[] {
-  const before = classState(declaredClass(name, env), steps.dataDir, steps.now);
+  const warnings = (): string[] => {
+    try {
+      return classOf(name, env, steps.dataDir, steps.now).warnings;
+    } catch {
+      return [];
+    }
+  };
+  const before = warnings();
   const next = observeInstance(steps.dataDir, name, host, live, steps.now(), true);
   if (!next) return [];
   withClassLock(steps.dataDir, name, () => observeInstance(steps.dataDir, name, host, live, steps.now()));
-  const after = classState(declaredClass(name, env), steps.dataDir, steps.now);
-  return after.warnings.filter((warning) => !before.warnings.includes(warning));
+  return warnings().filter((warning) => !before.includes(warning));
 }
 
 /** The class, role and policy in force for a profile at `now` (its file and its confirmed record). */

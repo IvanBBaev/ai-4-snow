@@ -317,7 +317,8 @@ test("knowledge that no longer fits the instance: kb is listed and scanned, and 
   assert.ok(!/glide-|Ignore previous/.test(tagged.warnings.join("\n")), tagged.warnings.join("\n"));
 
   // A spilled summary lists what it keeps, and a run that its flight refused carries the recorded staleness.
-  const out = path.join(tempDir("ai4snow-untrusted-"), "run.json");
+  // The profile has no class, so it is confidential: --out writes into the store only (B-959).
+  const out = path.join(dataDir(env), "out", "dev-2026-01-01T00-00-00-000Z.json");
   const spilled = await run({ build: `glide-next ${INJECTION}`, instanceName: MINI.info.instanceName }, ["--kb", id, "--out", out]);
   assert.ok(spilled.truncated && spilled.kb.stale && spilled.untrusted.includes("kb"), JSON.stringify(spilled.untrusted));
   let release;

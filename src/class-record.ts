@@ -35,6 +35,7 @@ import {
   dataPolicy,
   ENVIRONMENT_ROLES,
   isDataClass,
+  type ClassFloor,
   type CloneSignal,
   type DataClass,
   type DataPolicy,
@@ -343,6 +344,32 @@ export interface Observed {
   production?: "true" | "false" | undefined;
 }
 
+const marksReported = (live: Observed): IdentityMarks => ({
+  ...(live.instanceName ? { instanceName: live.instanceName.slice(0, 300) } : {}),
+  ...(live.instanceId ? { instanceId: live.instanceId.slice(0, 300) } : {}),
+});
+
+/**
+ * What raises the class by a run's own report and stands in no usable record: one that could not be written, that is not
+ * there, or that went during the run (B-959). `known` are the marks confirmed before the run. They count unless a person
+ * confirmed the class: a record that went and was made again took the marks of whatever answered.
+ */
+export function unheldFloors(dataDir: string, profile: string, host: string, live: Observed, known?: IdentityMarks): ClassFloor[] {
+  const read = readClassRecord(dataDir, profile);
+  const record = read.state === "ok" ? read.record : undefined;
+  return reportedFloors(record, record?.confirmedBy === "class" ? record.marks : (known ?? record?.marks), host, live);
+}
+
+/** What raises the class by a run's own report, beside `record` and the `confirmed` marks. */
+export function reportedFloors(record: ClassRecord | undefined, confirmed: IdentityMarks | undefined, host: string, live: Observed): ClassFloor[] {
+  const production = live.production === "true";
+  const clone = cloneDecision({ host, ...(confirmed ? { confirmed } : {}), live: { ...marksReported(live), production } }).suspected;
+  return [
+    ...(clone && !record?.clone ? (["clone"] as const) : []),
+    ...(production && record?.production === undefined && !record?.confirmedProduction ? (["production"] as const) : []),
+  ];
+}
+
 /**
  * Keeps what a run reported: the first marks after a confirmation are the confirmed instance's; later ones
  * that differ are a suspected clone, which stays until a person confirms again, as a production flag does.
@@ -352,10 +379,7 @@ export function observeInstance(dataDir: string, profile: string, host: string, 
   const read = readClassRecord(dataDir, profile);
   if (read.state !== "ok") return undefined;
   const { record } = read;
-  const marks: IdentityMarks = {
-    ...(live.instanceName ? { instanceName: live.instanceName.slice(0, 300) } : {}),
-    ...(live.instanceId ? { instanceId: live.instanceId.slice(0, 300) } : {}),
-  };
+  const marks = marksReported(live);
   const next: ClassRecord = { ...record };
   const at = new Date(now).toISOString();
   const decision = cloneDecision({ host, ...(record.marks ? { confirmed: record.marks } : {}), live: { ...marks, production: live.production === "true" } });

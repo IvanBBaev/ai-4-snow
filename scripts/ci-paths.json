@@ -21,6 +21,7 @@
     "src/acl.ts",
     "src/config.ts",
     "src/doctor.ts",
+    "src/flags/out.ts",
     "src/history.ts",
     "src/http.ts",
     "src/keys.ts",

@@ -5,6 +5,8 @@
 //                   the cells later items read (access, discover, kept values, spill objects, code,
 //                   its outline and edges, scoped runs, --all-domains, domain names) and, for a cell
 //                   that is off, its refusal
+//   sinkPolicy()    class × protected × masking gate → the cell of every sink (B-959): what the agent's
+//                   output shows, and what each local copy holds, where and for how long
 //   checkFrameRecord()  whether a profile's record covers a story frame off `synthetic` (B-230, for B-908)
 //   proposeClass()  the class `add` proposes from the signals (B-271)
 //   cloneDecision() whether a run's identity marks say the instance was cloned (B-312 markers)
@@ -66,8 +68,8 @@ export interface LiveSignals {
  * enables one switches it on (no flag, profile key or environment variable does).
  */
 export interface Gates {
-  /** Masked result values on `internal`: the masking gate (OD-19 P2; B-245, B-247). */
-  valuesOnInternal: boolean;
+  /** The masking gate (OD-36; B-245): no record of it exists yet, so it counts as not passed. The sink table reads it. */
+  maskingGate: boolean;
   /** Masked code on `internal`: code masking passes its corpus (OD-36 C9). */
   codeOnInternal: boolean;
   /** Masked code on `confidential` with a valid record: the code-masking gate (OD-31 C6, OD-36). */
@@ -77,7 +79,7 @@ export interface Gates {
 }
 
 export const GATES: Readonly<Gates> = Object.freeze({
-  valuesOnInternal: false,
+  maskingGate: false,
   codeOnInternal: false,
   codeOnConfidential: false,
   scopedRunsOnConfidential: false,
@@ -121,11 +123,113 @@ export type CellName = (typeof CELLS)[number];
 /** What raised the class in force above the declared one. */
 export type ClassFloor = "clone" | "production" | "domain-separation";
 
-/** Spill objects (OD-19 P3): how long they are kept, and whether the working folder may hold them. */
-export interface SpillRule {
-  /** null: until a person purges them (OD-15). */
-  maxAgeMs: number | null;
-  workingFolder: boolean;
+// --- The sink table (B-959; OD-46 Q1) ---
+//
+// The class governs values and protection governs writes: protection changes the output cell and no
+// other, so a protected `synthetic` profile keeps masked values as an unprotected one does. The gate
+// changes cells of `internal` only.
+//
+// In effect today: `out`, and `workingFolder` of `spill` (src/flags/out.ts). Every other cell is data
+// for the item its comment names: no code redacts contacts or personal data, deletes a spill file when
+// `maxAgeMs` is over, or writes a history value, a story artefact, a before-image or a change journal.
+
+/** Every place instance data can go to, in a fixed order. */
+export const SINKS = ["output", "spill", "out", "historyValues", "storyArtefacts", "storyJournal", "beforeImages", "changeJournal"] as const;
+export type SinkName = (typeof SINKS)[number];
+
+export interface SinkCells {
+  /**
+   * What the agent sees (B-231; at the source, B-960). Secrets are masked on every class. `redact`: nothing
+   * more, e-mail addresses and phone numbers, or all personal data. `values`: shown, or only where the
+   * authorisation record allows them.
+   */
+  output: { redact: "none" | "contacts" | "pii"; values: "shown" | "by-record" };
+  /**
+   * Run documents above the stdout budget, as the output cell lets them be seen (B-242). `maxAgeMs`: null is
+   * until a person purges them (OD-15). `workingFolder`: whether `./.ai4snow/out/` may take one that the data folder cannot.
+   */
+  spill: { maxAgeMs: number | null; workingFolder: boolean };
+  /** `--out`, for the same document: a path of the caller's choice, or only the store. A new file and no links, on every class (B-238). */
+  out: "anywhere" | "store";
+  /** Result values of a run in the history: masked, or only their shape, size and HMAC (B-246). */
+  historyValues: "masked" | "types";
+  /** Plans, cards, reports and ledgers of a story: masked values, or ids, field names, counts and HMACs only. */
+  storyArtefacts: { values: "masked" | "none"; workingFolder: boolean };
+  /** The story journal: no value on any class (OD-44 D13), in the data folder, kept until a person purges it. */
+  storyJournal: { values: "none"; workingFolder: false };
+  /**
+   * The before-image store (B-940): the write set's exact values, as a masked one restores nothing (OD-42 D10), on
+   * `synthetic` only. `none`: nothing is stored, on `internal` behind the masking gate too, until Gate B (OD-52 I4-Q6).
+   */
+  beforeImages: { values: "exact" | "none"; workingFolder: false };
+  /** The change journal (B-326): names, sys_ids and HMACs on every class (OD-44 Q8), kept until a person purges it. */
+  changeJournal: { values: "none"; workingFolder: false };
+}
+
+const HOUR_MS = 60 * 60_000;
+/** Spill objects on `internal` until the masking gate passes (OD-46 Q1). */
+export const INTERNAL_SPILL_MS = 7 * 24 * HOUR_MS;
+/** Spill objects on `confidential` (OD-19 P3, OD-46 Q1). */
+export const CONFIDENTIAL_SPILL_MS = 24 * HOUR_MS;
+
+/** The two sinks that hold no value on any class. */
+const VALUE_FREE = { values: "none", workingFolder: false } as const;
+
+const INTERNAL: SinkCells = {
+  output: { redact: "contacts", values: "shown" },
+  spill: { maxAgeMs: INTERNAL_SPILL_MS, workingFolder: true },
+  out: "anywhere",
+  historyValues: "types",
+  storyArtefacts: { values: "none", workingFolder: true },
+  storyJournal: VALUE_FREE,
+  beforeImages: { values: "none", workingFolder: false },
+  changeJournal: VALUE_FREE,
+};
+
+/** The cells of an unprotected profile, by the class in force. */
+const SINKS_BY_CLASS: Readonly<Record<DataClass, SinkCells>> = {
+  synthetic: {
+    output: { redact: "none", values: "shown" },
+    spill: { maxAgeMs: null, workingFolder: true },
+    out: "anywhere",
+    historyValues: "masked",
+    storyArtefacts: { values: "masked", workingFolder: true },
+    storyJournal: VALUE_FREE,
+    beforeImages: { values: "exact", workingFolder: false },
+    changeJournal: VALUE_FREE,
+  },
+  internal: INTERNAL,
+  confidential: {
+    output: { redact: "pii", values: "by-record" },
+    spill: { maxAgeMs: CONFIDENTIAL_SPILL_MS, workingFolder: false },
+    out: "store",
+    historyValues: "types",
+    storyArtefacts: { values: "none", workingFolder: false },
+    storyJournal: VALUE_FREE,
+    beforeImages: { values: "none", workingFolder: false },
+    changeJournal: VALUE_FREE,
+  },
+};
+
+/** `internal` once the masking gate has passed. */
+const INTERNAL_PAST_GATE: SinkCells = {
+  ...INTERNAL,
+  spill: { maxAgeMs: null, workingFolder: true },
+  historyValues: "masked",
+  storyArtefacts: { values: "masked", workingFolder: true },
+};
+
+/** The output of a protected profile, whatever its class (OD-46 Q1). */
+const PROTECTED_OUTPUT: SinkCells["output"] = { redact: "pii", values: "by-record" };
+
+/**
+ * The sink table: the cell of every sink for a class in force (a raised one is the caller's, dataPolicy) × protected ×
+ * the masking gate, which counts as passed only when it is `true` itself. Each call gives its own copy.
+ */
+export function sinkPolicy(dataClass: DataClass, isProtected: boolean, maskingGate: boolean): SinkCells {
+  if (!isDataClass(dataClass)) throw new TypeError(`unknown data class "${String(dataClass)}"`);
+  const cells = dataClass === "internal" && maskingGate === true ? INTERNAL_PAST_GATE : SINKS_BY_CLASS[dataClass];
+  return structuredClone(isProtected ? { ...cells, output: PROTECTED_OUTPUT } : cells);
 }
 
 export interface DataPolicy {
@@ -144,9 +248,10 @@ export interface DataPolicy {
   network: Cell;
   /** `discover`, every mode. */
   discover: Cell;
-  /** Result values kept in the journal, masked; when off, only types, size and HMAC (OD-19 P2). */
+  /** Result values kept in the journal, masked; when off, only types, size and HMAC (OD-19 P2). On when `sinks.historyValues` is `masked`. */
   keptValues: Cell;
-  spill: SpillRule;
+  /** The cell of every sink for the class in force (B-959). */
+  sinks: SinkCells;
   /** Code bodies fetched and kept, masked (`discover --code`); when off, at most hashes and pointers (OD-19 Q18). */
   code: Cell;
   /**
@@ -171,9 +276,6 @@ export interface DataPolicy {
   writeWarnings: string[];
 }
 
-/** 24 hours: spill objects of a `confidential` instance (OD-19 P3). */
-export const CONFIDENTIAL_SPILL_MS = 24 * 60 * 60_000;
-
 const WHAT: Readonly<Record<CellName, string>> = {
   network: "access to the instance",
   discover: "discover",
@@ -193,6 +295,14 @@ const FLOOR_TEXT: Readonly<Record<ClassFloor, string>> = {
 };
 
 const ON: Cell = Object.freeze({ on: true });
+
+/** The class in force, with what raised it, for a refusal's text. */
+export function classInForce({ dataClass, declared, raisedBy }: Pick<DataPolicy, "dataClass" | "declared" | "raisedBy">): string {
+  return raisedBy.length ? `${dataClass} (raised from ${declared}: ${floorText(raisedBy)})` : dataClass;
+}
+
+/** What raises a class, in words. */
+export const floorText = (floors: readonly ClassFloor[]): string => floors.map((floor) => FLOOR_TEXT[floor]).join(", ");
 
 function refusal(failure: RefusalKind, message: string): Cell {
   return { on: false, refusal: { failure, exit: EXIT.notSent, needsUserConfirmation: false, message } };
@@ -242,9 +352,9 @@ export function dataPolicy(input: PolicyInput, gates: Readonly<Gates> = GATES): 
     Object.assign(authorisation, { state: "invalid", why: `it does not confirm the cleanup after a clone, which the role ${input.role} needs` });
   const record: DataPolicy["record"] = confidential ? authorisation.state : "not-needed";
 
-  const raised = raisedBy.length ? ` (raised from ${declared}: ${raisedBy.map((floor) => FLOOR_TEXT[floor]).join(", ")})` : "";
+  const inForce = classInForce({ dataClass, declared, raisedBy });
   const byClass = (cell: CellName): Cell =>
-    refusal("class", `${WHAT[cell]} is off because the class is ${dataClass}${raised}; a person changes it with ai-4-snow class -i ${profile} --lower`);
+    refusal("class", `${WHAT[cell]} is off because the class is ${inForce}; a person changes it with ai-4-snow class -i ${profile} --lower`);
   const byProtection = (cell: CellName): Cell => refusal("protected", `${WHAT[cell]} is off because the instance is protected; no flag unlocks it`);
   const byRecord = (cell: CellName, lacks?: string): Cell =>
     refusal(
@@ -267,7 +377,8 @@ export function dataPolicy(input: PolicyInput, gates: Readonly<Gates> = GATES): 
 
   const network = expired ?? ON;
   const discover = remote("discover", false, () => (confidential && !recordValid ? byRecord("discover") : ON));
-  const keptValues = dataClass === "synthetic" ? ON : dataClass === "internal" && gates.valuesOnInternal ? ON : byClass("keptValues"); // values never on confidential (OD-31 C6)
+  const sinks = sinkPolicy(dataClass, input.protected, gates.maskingGate);
+  const keptValues = sinks.historyValues === "masked" ? ON : byClass("keptValues"); // never on confidential (OD-31 C6)
   const ofCode = (cell: "code" | "outline" | "edges", gate: boolean): Cell =>
     remote(cell, true, () =>
       dataClass === "synthetic" ? ON : dataClass === "internal" ? (gates.codeOnInternal ? ON : byClass(cell)) : withRecord(cell, gate, cell),
@@ -303,7 +414,7 @@ export function dataPolicy(input: PolicyInput, gates: Readonly<Gates> = GATES): 
     network,
     discover,
     keptValues,
-    spill: confidential ? { maxAgeMs: CONFIDENTIAL_SPILL_MS, workingFolder: false } : { maxAgeMs: null, workingFolder: true },
+    sinks,
     code,
     outline,
     edges,
@@ -325,8 +436,7 @@ export function dataPolicy(input: PolicyInput, gates: Readonly<Gates> = GATES): 
 export function frameCell(policy: DataPolicy): Cell {
   if (policy.protected) return refusal("protected", "a story frame is off because the instance is protected; no flag unlocks it");
   if (policy.dataClass !== "synthetic") {
-    const raised = policy.raisedBy.length ? ` (raised from ${policy.declared}: ${policy.raisedBy.map((floor) => FLOOR_TEXT[floor]).join(", ")})` : "";
-    return refusal("class", `a story frame is off because the class is ${policy.dataClass}${raised}; story v1 opens frames on synthetic instances only`);
+    return refusal("class", `a story frame is off because the class is ${classInForce(policy)}; story v1 opens frames on synthetic instances only`);
   }
   return ON;
 }

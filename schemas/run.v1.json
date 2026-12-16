@@ -149,7 +149,7 @@
     },
     "out": {
       "type": "string",
-      "description": "File with the full run document (mode 0600)."
+      "description": "File with the full run document (mode 0600). Where the class in force is confidential it is always in the data folder's out/, with --out too (B-959)."
     },
     "bytes": {
       "type": "integer",

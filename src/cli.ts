@@ -64,7 +64,8 @@ import {
   resolveOnce,
   type ResolvedBuild,
 } from "./flags/build.js";
-import { maxStdout, outTarget, writeRunFile } from "./flags/out.js";
+import { reportedFloors, unheldFloors } from "./class-record.js";
+import { maxStdout, outProfile, outTarget, ranProfile, writeRunFile, type OutProfile } from "./flags/out.js";
 import { discoverHooks, sendProbe, sendRun, TIMEOUT_HELP, timeoutSeconds, UNRESOLVED_HELP } from "./flags/timeout.js";
 import { historyOptions, historyWrite, journalAhead, refuseWriteModeFlags, writeAhead, type WriteAheadFailure } from "./flags/write-ahead.js";
 import {
@@ -389,7 +390,7 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   ],
   approve: ["--approve <hash>", APPROVE_HELP],
   "no-rollback": ["--no-rollback", "Refused with --write, which always records rollback; no effect without it"],
-  out: ["--out <file>", "Write the full JSON to <file>; stdout gets a short summary"],
+  out: ["--out <file>", "Write the full JSON to <file>, on a confidential profile only in the data folder's out/; stdout gets a short summary"],
   "max-stdout": ["--max-stdout <bytes>", "Spill larger output to a file (default 16384, AI4SNOW_MAX_STDOUT)"],
   "max-result": ["--max-result <KB>", `A result whose JSON is longer stays on the instance; only its shape comes back (default ${DEFAULT_MAX_RESULT_KB})`],
   es: ["--es <es5|es2021>", "Target ES level of the analysis; es2021 in global needs probe --capabilities (default: resolved, es5)"],
@@ -853,13 +854,17 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile, attributio
     const raised = observeRun(profile.name, meta.host, { instanceName, instanceId }, ctx.deps.env, { dataDir: ctx.home, now: ctx.deps.now });
     if (raised.length) bound.warnings = [...(bound.warnings ?? []), ...raised];
   });
+  let sessionDomain: ReturnType<typeof sessionDomainField> = {};
+  afterRun(ctx, bound, "session domain not named", () => {
+    sessionDomain = sessionDomainField(ctx, profile.name, { id: meta.buildId, dir: result.dir }, meta);
+  });
   return {
     ok: true,
     dir: result.dir,
     discoveredAt: meta.discoveredAt,
     build: meta.info.build,
     ...metaFields(meta),
-    ...sessionDomainField(ctx, profile.name, { id: meta.buildId, dir: result.dir }, meta),
+    ...sessionDomain,
     durationMs: meta.durationMs,
     counts: meta.counts,
     ...(identity ? { identity: identityOutput(identity) } : {}),
@@ -1346,13 +1351,14 @@ function notStartedNext(result: { precondition?: Precondition }): string {
  * document goes to a file and stdout gets a summary (shape, first items, path) that keeps what
  * decides the next step (B-275). A dry run's document goes the same way. The script already ran,
  * or a dry run's exit is its verdict's, so a failing spill is a warning, never the exit code.
+ * `profile` says where the document may go: for a run that was sent, by what it reported too (B-959).
  */
-function printRun(ctx: Context, output: RunOutput, limit: number): void {
+function printRun(ctx: Context, output: RunOutput, limit: number, profile = outProfileOf(ctx, output.instance)): void {
   const verbose = Boolean(ctx.values.verbose);
   const bytes = Buffer.byteLength(render(output, { verbose }));
   if (!ctx.values.out && bytes <= limit) return print(ctx, output);
   const full = render(output, { verbose: true });
-  const { file, warnings } = writeRunFile(ctx, output.instance, full);
+  const { file, warnings } = writeRunFile(ctx, profile, full);
   if (!file) {
     output.warnings = [...(output.warnings ?? []), ...warnings];
     return print(ctx, output);
@@ -1633,6 +1639,11 @@ function waivedTarget(ctx: Context, profile: InstanceProfile, waiver: string | u
 /** B-271: the class, role and policy in force for the profile (src/flags/add.ts). */
 function classStateOf(ctx: Context, profile: Pick<InstanceProfile, "name">): ReturnType<typeof classOf> {
   return classOf(profile.name, ctx.deps.env, ctx.home, ctx.deps.now);
+}
+
+/** Where a run document of this profile may go now (B-959). */
+function outProfileOf(ctx: Context, name: string): OutProfile {
+  return outProfile(name, () => classStateOf(ctx, { name }));
 }
 
 /** What bringing the data classes up to date removed, in the output too: stderr alone is easily missed. */
@@ -3189,7 +3200,7 @@ const COMMANDS: readonly Command[] = [
       const timeoutSec = timeoutSeconds(values);
       const kb = values.kb === undefined ? undefined : checkKb(ctx, profile, values.kb);
       const stdoutLimit = maxStdout(ctx);
-      outTarget(ctx);
+      outTarget(ctx, outProfileOf(ctx, profile.name));
       const resultLimit = maxResult(ctx);
       const input = await readScript(ctx.args[0], ctx.io, fileGuard(ctx));
       const script = input.text;
@@ -3339,6 +3350,8 @@ const COMMANDS: readonly Command[] = [
       let ahead: ReturnType<typeof journalAhead> | undefined;
       const shownTarget = waiver ? { target: runTarget(ctx, profile, target, verdict, rollback, waiver) } : {};
       const trailer = attributionTrailer(attributionOf(ctx, profile, "run", runId));
+      // B-959: what a record that goes during the run held; the run's document never follows a lower class than this one.
+      const atStart = classStateOf(ctx, profile);
       const result = await sendRun(
         profile,
         script,
@@ -3412,7 +3425,12 @@ const COMMANDS: readonly Command[] = [
         { host: new URL(profile.baseUrl).host },
       );
       const showSecrets = secretsAllowed(policyFlags.allow, profile.protected);
-      const domain = runDomain(ctx, profile.name, known, result);
+      // B-959: the script ran (or may have), so from here on what fails on this machine is a warning, never the outcome.
+      const local: { warnings?: string[] } = {};
+      let domain: DomainRef | undefined;
+      afterRun(ctx, local, "session domain not named", () => {
+        domain = runDomain(ctx, profile.name, known, result);
+      });
       const { capped, rollbackLink, followUp, unconfirmed, production: observedProduction, ...answer } = result;
       const handles =
         writeMode && result.historyId && result.ran !== "no"
@@ -3484,16 +3502,20 @@ const COMMANDS: readonly Command[] = [
         ];
       }
       addClassWarnings(ctx, output);
-      const inForce = classStateOf(ctx, profile);
-      const fromClass = [...inForce.warnings, ...recordWarnings(inForce.policy)];
-      if (fromClass.length) output.warnings = [...(output.warnings ?? []), ...fromClass];
+      if (local.warnings) output.warnings = [...(output.warnings ?? []), ...local.warnings];
+      afterRun(ctx, output, `the profile "${profile.name}" could not be read after the run, so its class counts as confidential`, () => {
+        const inForce = classStateOf(ctx, profile);
+        const fromClass = [...inForce.warnings, ...recordWarnings(inForce.policy)];
+        if (fromClass.length) output.warnings = [...(output.warnings ?? []), ...fromClass];
+      });
       const fromKnowledge = knowledgeWarnings(profile, kb, known?.meta, result);
       if (fromKnowledge.length) output.warnings = [...(output.warnings ?? []), ...fromKnowledge];
-      const exposed = permissionWarnings([profile.name], ctx.deps.env, ctx.deps.platform);
-      if (exposed.length) output.warnings = [...exposed, ...(output.warnings ?? [])];
+      afterRun(ctx, output, "the access to the profiles was not checked", () => {
+        const exposed = permissionWarnings([profile.name], ctx.deps.env, ctx.deps.platform);
+        if (exposed.length) output.warnings = [...exposed, ...(output.warnings ?? [])];
+      });
       const ignoredResults = historyResultsWarning(ctx.deps.env);
       if (ignoredResults) output.warnings = [...(output.warnings ?? []), ignoredResults];
-      // The script ran (or may have): from here on, local failures are warnings, never the exit code.
       if (historyWarnings.length) output.warnings = [...(output.warnings ?? []), ...historyWarnings];
       if (!knowledge) afterRun(ctx, output, "knowledge marker not written", () => markLive(ctx, profile, kb, known, result, output));
       afterRun(ctx, output, "capability record not voided", () => voidStaleCapability(ctx, profile, result));
@@ -3505,12 +3527,22 @@ const COMMANDS: readonly Command[] = [
           ownStores = checkStoreIdentity(ctx, profile, result.live?.instanceId, output);
         });
       // B-271: an identity or a production flag other than the confirmed one raises the class, until a person confirms it again.
-      if (result.ran !== "no")
+      const reported = { ...result.live, production: observedProduction };
+      let observed = result.ran === "no";
+      if (!observed)
         afterRun(ctx, output, "class record not written", () => {
-          const live = { ...result.live, production: observedProduction };
-          const raised = observeRun(profile.name, new URL(profile.baseUrl).host, live, ctx.deps.env, { dataDir: ctx.home, now: ctx.deps.now });
+          const raised = observeRun(profile.name, host, reported, ctx.deps.env, { dataDir: ctx.home, now: ctx.deps.now });
           if (raised.length) output.warnings = [...(output.warnings ?? []), ...raised];
+          observed = true;
         });
+      // B-959: the document follows what the run reported too, also when no record took it.
+      const { profile: documentProfile, warning: unrecorded } = ranProfile(outProfileOf(ctx, profile.name), {
+        before: atStart.policy,
+        unheld: unheldFloors(ctx.home, profile.name, host, reported, atStart.record?.marks),
+        observed,
+        raised: atStart.policy.dataClass !== "confidential" && reportedFloors(atStart.record, atStart.record?.marks, host, reported).length > 0,
+      });
+      if (unrecorded) output.warnings = [...(output.warnings ?? []), unrecorded];
       if (!values["no-history"] && historyFile) {
         afterRun(ctx, output, "history not written", () => {
           const sweepWarnings: string[] = [];
@@ -3557,7 +3589,7 @@ const COMMANDS: readonly Command[] = [
       // B-023: a run its flight refused (busy, unresolved, or io: nothing of its script went out) has no
       // result to spill, so it is printed whole, as B-227's io refusal is, and --out drops none of its fields.
       if (result.failure === "busy" || result.failure === "unresolved" || result.failure === "io") print(ctx, markRun(output));
-      else printRun(ctx, markRun(output), stdoutLimit);
+      else printRun(ctx, markRun(output), stdoutLimit, documentProfile);
       return outcome(ctx, result);
     },
   },

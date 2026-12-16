@@ -1,9 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { writeKnowledge } from "../../build/knowledge/store.js";
 import { resultShape, SPILL_HINT } from "../../build/output.js";
+import { outProfile, outTarget, quoted, writeRunFile } from "../../build/flags/out.js";
+import { dataPolicy } from "../../build/policy.js";
+import { ownerOf } from "../../build/stores.js";
 import { runCli, testEnv, writeInstance, dataDir } from "../support/cli.mjs";
 import { fakeFetch, scriptError, scriptOutput, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { plausible } from "../support/knowledge.mjs";
@@ -11,9 +14,15 @@ import { tempDir } from "../support/tmp.mjs";
 
 const BIG = { rows: Array.from({ length: 2000 }, (_, i) => ({ number: `INC${String(i).padStart(7, "0")}`, state: i % 7, short_description: "x".repeat(60) })) };
 
-function setup() {
+/** The profile `dev` on a class, as writeRunFile takes it. */
+const profileOf = (dataClass, input = {}) => ({
+  name: "dev",
+  policy: dataPolicy({ profile: "dev", dataClass, protected: false, role: "dev", record: "missing", ...input }),
+});
+
+function setup(profile) {
   const env = testEnv();
-  writeInstance(env, "dev");
+  writeInstance(env, "dev", profile);
   const dir = tempDir("ai4snow-spill-");
   const script = path.join(dir, "q.js");
   writeFileSync(script, "return 1;");
@@ -164,28 +173,306 @@ test("B-238: a new --out file is written with wx; a fallback spill leaves .ai4sn
   const kept = setup();
   mkdirSync(path.join(kept.cwd, ".ai4snow"));
   writeFileSync(path.join(kept.cwd, ".ai4snow", ".gitignore"), "mine\n");
-  const { writeRunFile } = await import("../../build/flags/out.js");
   const home = path.join(kept.cwd, "no-such", "file");
   writeFileSync(path.join(kept.cwd, "no-such"), "x");
-  const { file } = writeRunFile({ values: {}, deps: { env: kept.env, now: () => 0, cwd: () => kept.cwd }, home }, "dev", "{}");
+  const { file } = writeRunFile({ values: {}, deps: { env: kept.env, now: () => 0, cwd: () => kept.cwd }, home }, profileOf("synthetic"), "{}");
   assert.equal(path.dirname(file), path.join(kept.cwd, ".ai4snow", "out"));
   assert.equal(readFileSync(path.join(kept.cwd, ".ai4snow", ".gitignore"), "utf8"), "mine\n");
 });
 
 test("B-238: a file that appears between the check and the write is kept; the document goes to .ai4snow/out/ with a warning naming both", async () => {
   const ctx = setup();
-  const { writeRunFile } = await import("../../build/flags/out.js");
   const target = path.join(ctx.cwd, "late.json");
   writeFileSync(target, "theirs");
   const { file, warnings } = writeRunFile(
     { values: { out: "late.json" }, deps: { env: ctx.env, now: () => 0, cwd: () => ctx.cwd }, home: ctx.cwd },
-    "dev",
+    profileOf("synthetic"),
     "{}",
   );
   assert.equal(readFileSync(target, "utf8"), "theirs");
   assert.equal(path.dirname(file), path.join(ctx.cwd, ".ai4snow", "out"));
   assert.ok(warnings.some((w) => w.includes("late.json") && w.includes(file)));
   assert.equal(readFileSync(path.join(ctx.cwd, ".ai4snow", ".gitignore"), "utf8"), "*\n");
+});
+
+// B-959: where a document may go is the sink table's cell for the class in force (OD-46 Q1).
+
+const STORED = /^dev-2026-01-02T03-04-05-000Z(-\d+)?\.json$/;
+/** What a working folder holds besides the script. */
+const left = (cwd) =>
+  readdirSync(cwd, { recursive: true })
+    .map(String)
+    .filter((name) => name !== "q.js");
+/** A run whose meta marker reports `live`. */
+const reporting = (live) => scriptsBackground(scriptOutput((m) => [`${m.result}1`, `${m.meta}${JSON.stringify({ capture: {}, ...live })}`]));
+const runOn = async (ctx, live, extra = []) =>
+  runCli(["run", ctx.script, "-i", "dev", ...extra], { env: ctx.env, fetchImpl: fakeFetch(reporting(live)).fetchImpl, cwd: () => ctx.cwd });
+
+test("B-959 (AC 2, AC 3): where the class in force is confidential, --out outside the store exits 64 with no request, and names the store", async () => {
+  const damaged = (ctx) => {
+    mkdirSync(path.join(dataDir(ctx.env), "state", "dev"), { recursive: true });
+    writeFileSync(path.join(dataDir(ctx.env), "state", "dev", "class.json"), "{");
+  };
+  const met = (live) => async (ctx) => {
+    assert.equal((await runOn(ctx, { instanceName: "dev1" })).exit, 0);
+    assert.equal((await runOn(ctx, live)).exit, 0);
+  };
+  const confirmed = ["--allow-protected", "--reason", "read the queue", "--ticket", "CHG0012345"];
+  const cases = {
+    declared: [{ dataClass: "confidential" }],
+    "no class": [{ dataClass: "none" }],
+    protected: [{ dataClass: "confidential", protected: true }, undefined, confirmed],
+    "a damaged class record": [{}, damaged],
+    "a production signal": [{}, met({ instanceName: "dev1", production: "true" })],
+    "a suspected clone": [{ dataClass: "internal" }, met({ instanceName: "acmeprod" })],
+  };
+  for (const [label, [profile, before, flags = []]] of Object.entries(cases)) {
+    const ctx = setup(profile);
+    await before?.(ctx);
+    const data = dataDir(ctx.env);
+    const store = path.join(data, "out");
+    const targets = [
+      "x.json",
+      "./x.json",
+      ".ai4snow/x.json",
+      ".ai4snow/out/dev-2026-01-02T03-04-05-000Z.json",
+      path.join(tempDir("ai4snow-elsewhere-"), "x.json"),
+      `${store}${path.sep}..${path.sep}x.json`,
+      path.join(data, "history", "x.json"),
+      path.join(data, "history", "dev.jsonl"),
+      path.join(data, "knowledge", "dev", "STALE.md"),
+      store,
+      // In the store, under a name that tells the registry nothing, or another instance's: no sweep of this one finds it.
+      path.join(store, "x.json"),
+      path.join(store, "dev-x.json"),
+      path.join(store, "other-2026-01-02T03-04-05-000Z.json"),
+      path.join(store, "sub", "dev-2026-01-02T03-04-05-000Z.json"),
+    ];
+    const modes = [[], ["--dry-run"], ...(flags.length ? [] : [["--raw"], ["--force"], ["--no-history"], ["--write", "--reason", "fix"]])];
+    const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+    const cli = (...extra) => runCli(["run", ctx.script, "-i", "dev", ...flags, ...extra], { env: ctx.env, fetchImpl: instance.fetchImpl, cwd: () => ctx.cwd });
+    for (const target of targets)
+      for (const mode of target === "./x.json" ? modes : [[]]) {
+        const { exit, json } = await cli(...mode, "--out", target);
+        const where = `${label}: ${mode.join(" ")} --out ${target}`;
+        assert.deepEqual([exit, json.failure], [64, "usage"], where);
+        assert.match(json.message, /^the class of "dev" is confidential( \(raised from [^)]+\))?, so --out writes only into the store /, where);
+        assert.ok(json.message.includes(store) && json.hint.startsWith("run it without --out: "), where);
+      }
+    assert.deepEqual(instance.calls, [], label);
+    assert.deepEqual(left(ctx.cwd), [], label);
+    // The alternative the hint names is taken as it stands; the registry knows the file as the instance's.
+    const named = (await cli("--out", "x.json")).json.hint.match(/: --out (.+)$/)[1];
+    assert.equal(named, path.join(store, "dev-2026-01-02T03-04-05-000Z.json"));
+    const { exit, json } = await cli("--out", named);
+    assert.deepEqual([exit, json.out, json.result], [0, named, undefined], label);
+    assert.equal(JSON.parse(readFileSync(named, "utf8")).result, 1);
+    assert.deepEqual(ownerOf("data", `out/${path.basename(named)}`), { store: "spill", instance: "dev" });
+    if (process.platform !== "win32") assert.equal(statSync(named).mode & 0o777, 0o600);
+    // A new file there too (B-238), and without --out the store takes what is above the budget.
+    assert.match((await cli("--out", named)).json.message, /already exists/);
+    const above = await cli("--max-stdout", "1024", "--show-wrapped", "--dry-run");
+    assert.deepEqual([above.exit, path.dirname(above.json.out)], [0, store], label);
+    assert.match(path.basename(above.json.out), STORED);
+    assert.deepEqual(left(ctx.cwd), [], label);
+  }
+});
+
+test("B-959 (AC 3): the class governs where --out writes, protection does not: synthetic and internal profiles choose the path", async () => {
+  for (const dataClass of ["synthetic", "internal"])
+    for (const isProtected of [false, true]) {
+      const ctx = setup({ dataClass, protected: isProtected });
+      const flags = isProtected ? ["--allow-protected", "--reason", "read the queue", "--ticket", "CHG0012345"] : [];
+      const { exit, json } = await runOn(ctx, {}, [...flags, "--out", "x.json"]);
+      assert.deepEqual([exit, json.out], [0, path.join(ctx.cwd, "x.json")], `${dataClass} ${isProtected}`);
+    }
+});
+
+test("B-959: a run that raises the class writes its document to the store, not to the --out path that was free before it", async () => {
+  for (const [live, why] of [
+    [{ instanceName: "dev1", production: "true" }, "the instance says it is production"],
+    [{ instanceName: "acmeprod" }, "a suspected clone"],
+  ]) {
+    const ctx = setup();
+    assert.equal((await runOn(ctx, { instanceName: "dev1" }, ["--out", "before.json"])).exit, 0);
+    const { exit, json } = await runOn(ctx, live, ["--out", "x.json"]);
+    assert.equal(exit, 0);
+    assert.equal(path.dirname(json.out), path.join(dataDir(ctx.env), "out"));
+    assert.equal(JSON.parse(readFileSync(json.out, "utf8")).result, 1);
+    const warning = json.warnings.find((one) => one.startsWith("--out not written: "));
+    assert.ok(warning?.includes(`the class of "dev" is confidential (raised from synthetic: ${why})`), JSON.stringify(json.warnings));
+    assert.deepEqual(left(ctx.cwd), ["before.json"]);
+  }
+});
+
+test("B-959: on confidential a document that the data folder cannot take goes nowhere else: printed whole, with a warning", async () => {
+  const ctx = setup({ dataClass: "confidential" });
+  const store = path.join(dataDir(ctx.env), "out");
+  mkdirSync(dataDir(ctx.env), { recursive: true });
+  writeFileSync(store, "a file where the folder should be");
+  const { exit, json } = await run(BIG, [], ctx);
+  assert.deepEqual([exit, json.out, json.truncated, json.result.rows.length], [0, undefined, undefined, 2000]);
+  const warning = json.warnings.find((one) => one.startsWith(store));
+  assert.match(warning, /not writable .*nothing was written: the class is confidential, so the working folder gets no copy$/);
+  assert.deepEqual(left(ctx.cwd), []);
+  // An --out below a file is the caller's to change, on every class (before B-959 it was exit 70).
+  const named = await run(BIG, ["--out", path.join(store, "dev-2026-01-02T03-04-05-000Z.json")], ctx);
+  assert.deepEqual([named.exit, named.json.failure], [64, "usage"]);
+  assert.match(named.json.message, /lies below a file, not a folder$/);
+  assert.equal((await run(1, ["--out", "q.js/x.json"], setup())).json.failure, "usage");
+});
+
+test("B-959: on confidential a linked out/ takes neither --out nor a spill, and a file that appeared is kept, the document beside it", async (t) => {
+  const ctx = { ...setup({ dataClass: "confidential" }), home: tempDir("ai4snow-home-") };
+  const store = path.join(ctx.home, "out");
+  const named = path.join(store, "dev-1970-01-01T00-00-00-000Z.json");
+  const write = (out) =>
+    writeRunFile({ values: { out }, deps: { env: ctx.env, now: () => 0, cwd: () => ctx.cwd }, home: ctx.home }, profileOf("confidential"), "{}");
+  mkdirSync(store);
+  writeFileSync(named, "theirs");
+  const beside = write(named);
+  assert.equal(readFileSync(named, "utf8"), "theirs");
+  assert.equal(beside.file, path.join(store, "dev-1970-01-01T00-00-00-000Z-1.json"));
+  assert.ok(beside.warnings[0].includes("appeared meanwhile and was kept"));
+  assert.deepEqual(left(ctx.cwd), []);
+  ctx.home = tempDir("ai4snow-home-");
+  try {
+    symlinkSync(ctx.cwd, path.join(ctx.home, "out"), "junction");
+  } catch {
+    t.diagnostic("links cannot be created here");
+    return;
+  }
+  for (const out of [undefined, path.join(ctx.home, "out", path.basename(named))]) {
+    const { file, warnings } = write(out);
+    assert.equal(file, undefined);
+    assert.match(warnings.at(-1), /is a link; the CLI writes nothing through a link\); nothing was written/);
+  }
+  assert.deepEqual(left(ctx.cwd), []);
+});
+
+/** Makes `file` a link to the folder `to`; false where links cannot be created. */
+const linked = (t, to, file) => {
+  try {
+    symlinkSync(to, file, "junction");
+    return true;
+  } catch {
+    t.diagnostic("links cannot be created here");
+    return false;
+  }
+};
+
+test("B-959: on synthetic and internal a spill still follows a linked out/ (B-238's limit)", (t) => {
+  for (const dataClass of ["synthetic", "internal"]) {
+    const ctx = { ...setup({ dataClass }), home: tempDir("ai4snow-home-") };
+    const elsewhere = tempDir("ai4snow-elsewhere-");
+    if (!linked(t, elsewhere, path.join(ctx.home, "out"))) return;
+    const deps = { env: ctx.env, now: () => 0, cwd: () => ctx.cwd };
+    const { file, warnings } = writeRunFile({ values: {}, deps, home: ctx.home }, profileOf(dataClass), "{}");
+    assert.deepEqual([file, warnings], [path.join(ctx.home, "out", "dev-1970-01-01T00-00-00-000Z.json"), []], dataClass);
+    assert.deepEqual(readdirSync(elsewhere), ["dev-1970-01-01T00-00-00-000Z.json"], dataClass);
+  }
+});
+
+test("B-959: a folder that becomes a link as soon as it is made takes neither the --out file nor a confidential spill", (t) => {
+  const ctx = setup();
+  const elsewhere = tempDir("ai4snow-elsewhere-");
+  /** Puts a link in the place of `dir` once it is there. */
+  const swap = (dir) => {
+    if (!existsSync(dir) || existsSync(`${dir}.was`)) return;
+    renameSync(dir, `${dir}.was`);
+    symlinkSync(elsewhere, dir, "junction");
+  };
+  if (!linked(t, elsewhere, path.join(ctx.cwd, "probe"))) return;
+  const home = tempDir("ai4snow-home-");
+  const sub = path.join(ctx.cwd, "sub");
+  const cwd = () => {
+    swap(sub);
+    return ctx.cwd;
+  };
+  const named = writeRunFile({ values: { out: "sub/x.json" }, deps: { env: ctx.env, now: () => 0, cwd }, home }, profileOf("synthetic"), "{}");
+  assert.match(named.warnings[0], /^--out not written: .*sub is a link/);
+  assert.deepEqual([path.dirname(named.file), readdirSync(elsewhere)], [path.join(home, "out"), []]);
+  // A link that was there when the document is written: not even a folder is made through it.
+  const through = { values: { out: "probe/sub/x.json" }, deps: { env: ctx.env, now: () => 1000, cwd: () => ctx.cwd }, home };
+  assert.match(writeRunFile(through, profileOf("synthetic"), "{}").warnings[0], /^--out not written: .*probe is a link/);
+  assert.deepEqual(readdirSync(elsewhere), []);
+  const own = tempDir("ai4snow-home-");
+  const spill = {
+    values: {},
+    deps: { env: ctx.env, now: () => 0, cwd: () => ctx.cwd },
+    get home() {
+      swap(path.join(own, "out"));
+      return own;
+    },
+  };
+  const { file, warnings } = writeRunFile(spill, profileOf("confidential"), "{}");
+  assert.equal(file, undefined);
+  assert.match(warnings[0], /out is a link; the CLI writes nothing through a link\); nothing was written/);
+  assert.deepEqual(readdirSync(elsewhere), []);
+});
+
+test("B-959: the store takes the instance's name in any case, and the hint names a path only where it is taken, quoted for the shell", async (t) => {
+  const ctx = setup({ dataClass: "confidential" });
+  const store = path.join(dataDir(ctx.env), "out");
+  const upper = await run(1, ["--out", path.join(store, "DEV-2026-01-02T03-04-05-000Z.json")], ctx);
+  assert.deepEqual([upper.exit, path.basename(upper.json.out)], [0, "DEV-2026-01-02T03-04-05-000Z.json"]);
+
+  assert.equal(quoted("/data/out/dev-1.json", "linux"), "/data/out/dev-1.json");
+  assert.equal(quoted("/my data/it's/$x.json", "darwin"), "'/my data/it'\\''s/$x.json'");
+  assert.equal(quoted("C:\\my data\\x.json", "win32"), '"C:\\my data\\x.json"');
+  const hint = (home, platform = "linux") => {
+    try {
+      outTarget({ values: { out: "x.json" }, deps: { env: ctx.env, now: () => 0, cwd: () => ctx.cwd, platform }, home }, profileOf("confidential"));
+    } catch (error) {
+      return error.hint;
+    }
+    throw new Error("not refused");
+  };
+  const alone = "run it without --out: a document above the stdout budget (--max-stdout) goes into the store by itself";
+  const spaced = path.join(tempDir("ai4snow-home-"), "my data");
+  assert.equal(hint(spaced), `${alone}. Or name a new file there: --out '${path.join(spaced, "out", "dev-1970-01-01T00-00-00-000Z.json")}'`);
+  assert.ok(hint(spaced, "win32").endsWith('.json"'));
+  // PowerShell expands `$` and the backtick in double quotes and cmd expands %NAME%: there the path is not named at all.
+  for (const char of ["$", "`", "%", '"']) {
+    assert.equal(quoted(`C:\\my ${char}data\\x.json`, "win32"), undefined, char);
+    assert.equal(hint(path.join(tempDir("ai4snow-home-"), `my ${char}data`), "win32"), alone, char);
+  }
+  // Taken by a file, or below a link in the working folder: --out would refuse it, so it is not named.
+  mkdirSync(path.join(spaced, "out"), { recursive: true });
+  writeFileSync(path.join(spaced, "out", "dev-1970-01-01T00-00-00-000Z.json"), "");
+  assert.equal(hint(spaced), alone);
+  const real = tempDir("ai4snow-home-");
+  if (linked(t, real, path.join(ctx.cwd, "data"))) assert.equal(hint(path.join(ctx.cwd, "data")), alone);
+});
+
+test("B-959: an --out path that the system cannot look up exits 64 with no request", async () => {
+  const ctx = setup();
+  const closed = path.join(ctx.cwd, "closed");
+  mkdirSync(closed);
+  const modes = process.platform !== "win32" && process.getuid?.() !== 0;
+  if (modes) chmodSync(closed, 0o000);
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  try {
+    for (const out of [...(process.platform === "win32" ? [] : ["x".repeat(5000)]), "a\0b.json", ...(modes ? [path.join("closed", "x.json")] : [])]) {
+      const { exit, json } = await runCli(["run", ctx.script, "-i", "dev", "--out", out], { env: ctx.env, fetchImpl: instance.fetchImpl, cwd: () => ctx.cwd });
+      assert.deepEqual([exit, json.failure], [64, "usage"], out.slice(0, 20));
+      assert.match(json.message, /cannot be looked up \((ENAMETOOLONG|EACCES|ERR_INVALID_ARG_VALUE)\)\. Choose another file$/);
+    }
+  } finally {
+    if (modes) chmodSync(closed, 0o700);
+  }
+  assert.deepEqual(instance.calls, []);
+});
+
+test("B-959: a profile that no longer reads after the run counts as confidential", () => {
+  const gone = outProfile("dev", () => {
+    throw new Error("no such profile");
+  });
+  assert.deepEqual([gone.name, gone.policy.dataClass, gone.policy.sinks.out, gone.policy.sinks.spill.workingFolder], ["dev", "confidential", "store", false]);
+  assert.deepEqual(
+    outProfile("dev", () => ({ ...profileOf("internal"), due: false })),
+    profileOf("internal"),
+  );
 });
 
 // B-275: the summary keeps what decides the next step, and a dry run goes through the same budget and --out.

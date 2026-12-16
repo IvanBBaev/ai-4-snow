@@ -1,7 +1,11 @@
 // Knowledge fixtures. writeKnowledge() refuses implausible extractions (B-015), so a
 // small hand-written fixture is topped up with sys_user, task and filler tables.
-import { readFileSync } from "node:fs";
-import { MIN_TABLES } from "../../build/knowledge/store.js";
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { sqliteStatus } from "../../build/knowledge/index-db.js";
+import { MIN_TABLES, RAW_DIR } from "../../build/knowledge/store.js";
+import { PRINT_PREFIX } from "../../eval/fake-glide/index.mjs";
 
 const table = (name, label) => [`id_${name}`, name, label, "", "global", "0"];
 const field = (name) => [name, "u_value", "Value", "string", "", "40", "0", "0", "1", "0", "global"];
@@ -64,4 +68,38 @@ export function keysetPage(rows, posted, { updated } = {}) {
 export function knowledgeFixture(name) {
   const file = new URL(`../fixtures/kb-${name}/extracted.json`, import.meta.url);
   return plausible(JSON.parse(readFileSync(file, "utf8")));
+}
+
+/** discover's `session` over a fake Glide runtime: it runs each script there, without the wrapper, the sign-in and the page. */
+export function glideSession(runtime) {
+  const executor = {
+    formFields: [],
+    async exec(body) {
+      const run = runtime.run(`gs.print(JSON.stringify((function () {${body}\n})()));`);
+      assert.ok(
+        !run.timedOut,
+        "the fake Glide runtime stopped the script at its time limit (timeoutMs, wall time): the machine is loaded, or the script never ends",
+      );
+      assert.ok(!run.compileError && !run.error, JSON.stringify(run.compileError ?? run.error));
+      return { ok: true, result: JSON.parse(run.lines[0].slice(PRINT_PREFIX.length)), logs: [] };
+    },
+  };
+  return async (work) => ({ ok: true, value: await work(executor) });
+}
+
+/**
+ * Two builds hold the same knowledge, and a later incremental refresh starts from the same point in both: the TSVs, their
+ * row indexes and index.db (B-602, when this Node.js has node:sqlite), the raw rows and each dataset's watermark. Not
+ * compared: INDEX.md, instance.json and the rest of meta.json.
+ */
+export function sameKnowledge(a, b) {
+  assert.deepEqual(a.meta.datasetHashes, b.meta.datasetHashes, "the same files a full discover writes");
+  assert.deepEqual(a.meta.refresh.datasets, b.meta.refresh.datasets, "the same watermarks");
+  const raw = readdirSync(path.join(b.dir, RAW_DIR)).map((name) => path.join(RAW_DIR, name));
+  assert.deepEqual(readdirSync(path.join(a.dir, RAW_DIR)).sort(), raw.map((file) => path.basename(file)).sort());
+  for (const file of ["fields.idx.json", "choices.idx.json", "index.db", ...raw]) {
+    const [x, y] = [a.dir, b.dir].map((dir) => (existsSync(path.join(dir, file)) ? readFileSync(path.join(dir, file)) : undefined));
+    assert.ok(x || (file === "index.db" && !sqliteStatus().sqlite), file);
+    assert.ok(x === y || x.equals(y), `${file} differs`);
+  }
 }

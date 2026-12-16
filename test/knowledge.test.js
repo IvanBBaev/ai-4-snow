@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { FIXED_NOW, runCli, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptOutput, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
-import { fakeSysId, keysetPage, pageRequest, plausible } from "./support/knowledge.mjs";
+import { fakeSysId, keysetPage, pageRequest, plausible, sameKnowledge } from "./support/knowledge.mjs";
 import { tempDir } from "./support/tmp.mjs";
 import { DATASETS, extract, pageScript, redactRows } from "../build/knowledge/extract.js";
 import { discover, DISCOVER_LOCK_TTL_MS } from "../build/knowledge/discover.js";
@@ -1223,16 +1223,6 @@ function liveInstance(kb) {
     },
   };
   return instance;
-}
-
-/** Two builds hold the same files: the TSVs, their row indexes and index.db (B-602, when this Node.js has node:sqlite). */
-function sameKnowledge(a, b) {
-  assert.deepEqual(a.meta.datasetHashes, b.meta.datasetHashes, "the same files a full discover writes");
-  for (const file of ["fields.idx.json", "choices.idx.json", "index.db"]) {
-    const [x, y] = [a.dir, b.dir].map((dir) => (existsSync(path.join(dir, file)) ? readFileSync(path.join(dir, file)) : undefined));
-    assert.ok(x || (file === "index.db" && !sqliteStatus().sqlite), file);
-    assert.ok(x === y || x.equals(y), `${file} differs`);
-  }
 }
 
 test("discover --incremental reads only the changed rows and builds what a full discover builds", async () => {

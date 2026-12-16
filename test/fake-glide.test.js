@@ -679,6 +679,49 @@ test("asUser runs as another user; editAsOtherUser and editInUi move sys_mod_cou
   assert.equal(result("var gr = new GlideRecord('incident'); gr.get('number', 'INC0010001'); return gr.getValue('priority');", runtime), "1");
 });
 
+test("importRow, commitUpdateSet and rollBack keep the times the rows carry, and log their writes with no run", () => {
+  const { db } = createRuntime();
+  const old = { sys_updated_on: "2025-06-01 00:00:00", sys_mod_count: "7" };
+  const [first, second] = db.rows("incident").map((row) => ({ ...row }));
+  const timesOf = (id) => [db.findById("incident", id).sys_updated_on, db.findById("incident", id).sys_mod_count];
+
+  db.importRow("incident", { ...first, ...old });
+  db.commitUpdateSet("Acme release", [{ table: "incident", values: { ...second, ...old } }]);
+  for (const { sys_id } of [first, second]) assert.deepEqual(timesOf(sys_id), Object.values(old));
+  const [set] = db.rows("sys_remote_update_set");
+  const [update] = db.rows("sys_update_xml");
+  assert.deepEqual([set.name, set.state, update.name, update.remote_update_set], ["Acme release", "committed", `incident_${second.sys_id}`, set.sys_id]);
+  assert.ok(update.sys_updated_on > old.sys_updated_on);
+
+  const before = db.rows("incident").map((row) => ({ ...row }));
+  const context = db.recorded(() => {
+    db.edit(db.findById("incident", first.sys_id), { priority: "5" }, { user: "beth.anglin" });
+    db.delete(db.findById("incident", second.sys_id));
+    db.importRow("incident", { sys_id: "0".repeat(32), number: "INC0099999" });
+  });
+  assert.notDeepEqual(timesOf(first.sys_id), Object.values(old));
+  db.rollBack(context);
+  // The deleted row is back, at the end of its table.
+  assert.deepEqual(db.rows("incident"), [...before.filter((row) => row.sys_id !== second.sys_id), before.find((row) => row.sys_id === second.sys_id)]);
+  assert.ok(db.writes.filter((write) => write.op !== "delete").every((write) => write.run === null));
+});
+
+test("the seed option sysIdOrder orders and compares sys_ids without regard to case", () => {
+  const [small, capital] = ["a".repeat(32), "B".repeat(32)];
+  const idsFrom = (options, from) => {
+    const runtime = createRuntime({ seed: { tables: { u_item: { fields: {}, rows: [{ sys_id: small }, { sys_id: capital }] } }, ...options } });
+    const query = from ? `gr.addQuery('sys_id', '>', '${from}'); ` : "";
+    return result(
+      `var ids = []; var gr = new GlideRecord('u_item'); ${query}gr.orderBy('sys_id'); gr.query(); while (gr.next()) ids.push(gr.getUniqueValue()); return ids;`,
+      runtime,
+    );
+  };
+  assert.deepEqual(idsFrom({}), [capital, small]);
+  assert.deepEqual(idsFrom({}, small), []);
+  assert.deepEqual(idsFrom({ sysIdOrder: "caseless" }), [small, capital]);
+  assert.deepEqual(idsFrom({ sysIdOrder: "caseless" }, small), [capital]);
+});
+
 test("ai4snow.policy and glide.installation.production are seedable, each absent, set, or unreadable", () => {
   const read = (seedPatch, name) => {
     const seed = loadSeed();

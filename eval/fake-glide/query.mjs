@@ -142,10 +142,13 @@ function boolValue(value) {
   return value === "1" ? "true" : value === "0" ? "false" : value;
 }
 
+/** B-323: how a sys_id sorts and compares; without regard to case on an instance whose database does so. */
+const sortKey = (db, field, value) => (db.caselessIds && field === "sys_id" ? value.toLowerCase() : value);
+
 export function matches(db, table, row, term) {
   const at = db.walk(table, row, term.field);
-  const value = at?.row?.[at.field] ?? "";
-  let wanted = String(term.value);
+  const value = sortKey(db, term.field, at?.row?.[at.field] ?? "");
+  let wanted = sortKey(db, term.field, String(term.value));
   if (at?.def.type === "boolean") wanted = boolValue(wanted);
   const lower = value.toLowerCase();
   const needle = wanted.toLowerCase();
@@ -195,7 +198,7 @@ export function sortRows(db, table, rows, order) {
     .map((row, index) => ({ row, index }))
     .sort((a, b) => {
       for (const { field, desc } of order) {
-        const c = compare(db.value(table, a.row, field), db.value(table, b.row, field));
+        const c = compare(sortKey(db, field, db.value(table, a.row, field)), sortKey(db, field, db.value(table, b.row, field)));
         if (c !== 0) return desc ? -c : c;
       }
       return a.index - b.index;

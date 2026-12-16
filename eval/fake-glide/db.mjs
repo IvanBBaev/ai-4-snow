@@ -28,6 +28,13 @@ const int = { type: "integer" };
 const PLATFORM_TABLES = {
   sys_scope: { label: "Application", display: "name", key: "scope", fields: { scope: {}, name: {}, version: {}, vendor: {}, js_level: {}, active: bool } },
   sys_update_set: { label: "Update Set", display: "name", key: "name", fields: { name: {}, state: {}, application: ref("sys_scope"), is_default: bool } },
+  // B-323: what a commit leaves behind beside the rows it brings. The payload of a sys_update_xml row is not modelled.
+  sys_remote_update_set: { label: "Retrieved Update Set", display: "name", key: "name", fields: { name: {}, state: {}, application: ref("sys_scope") } },
+  sys_update_xml: {
+    label: "Customer Update",
+    display: "name",
+    fields: { name: {}, type: {}, action: {}, update_set: ref("sys_update_set"), remote_update_set: ref("sys_remote_update_set") },
+  },
   // The access fields (access, read_access, create_access, update_access, delete_access) are named provisionally (PDI-7, B-904).
   sys_db_object: {
     label: "Table",
@@ -150,6 +157,8 @@ export class Database {
     this.booleanForm = seed.booleanForm === "digit" ? "digit" : "text";
     // B-340: a domain-separated instance; the session's domain (a sys_domain sys_id) or "".
     this.sessionDomain = toValue(seed.sessionDomain);
+    // B-323: the database orders sys_ids without regard to case.
+    this.caselessIds = seed.sysIdOrder === "caseless";
     this.unreadable = new Set(seed.unreadableProperties ?? []);
     this.rules = [];
     this.sessions = new Map();
@@ -650,6 +659,60 @@ export class Database {
     rows.splice(index, 1);
     this.recordWrite({ op: "delete", table: row.sys_class_name, sysId: row.sys_id, values: userValues(row), workflow, ...(multiple ? { multiple } : {}) });
     return true;
+  }
+
+  // --- B-323: writes that keep the times the rows carry. No script makes them: no rules, and each is logged with no run. ---
+
+  /** Writes a row as it is given, sys_updated_on and sys_mod_count included, over the row with its sys_id or as a new one (an XML import). Without times a new row gets the clock's. */
+  importRow(table, values) {
+    if (!this.hasTable(table)) throw new Error(`importRow: unknown table ${table}`);
+    const given = Object.fromEntries(Object.entries(values).map(([field, value]) => [field, toValue(value)]));
+    if (!given.sys_id) throw new Error("importRow: a row needs its sys_id");
+    const found = this.findById(table, given.sys_id);
+    const row = found ? Object.assign(found, given) : this.complete(table, given, given.sys_id);
+    if (!found) this.tables.get(table).rows.push(row);
+    this.recordWrite({ op: found ? "update" : "insert", table, sysId: row.sys_id, values: userValues(row), run: null, workflow: true, external: true });
+    return row;
+  }
+
+  /**
+   * A simulated commit of a retrieved update set: `rows` ({ table, values }) keep the times of the instance they come
+   * from, while the set's own rows (sys_remote_update_set, sys_update_set, one sys_update_xml per row) are of now.
+   */
+  commitUpdateSet(name, rows) {
+    this.tick();
+    const remote = this.importRow("sys_remote_update_set", { sys_id: hashId("remote set", name, this.now), name, state: "committed" });
+    const local = this.importRow("sys_update_set", { sys_id: hashId("set", name, this.now), name, state: "complete" });
+    for (const { table, values } of rows) {
+      const update = `${table}_${values.sys_id}`;
+      const type = this.tables.get(table)?.label;
+      const set = { update_set: local.sys_id, remote_update_set: remote.sys_id };
+      this.importRow("sys_update_xml", { sys_id: hashId("update", update, this.now), name: update, type, action: "INSERT_OR_UPDATE", ...set });
+      this.importRow(table, values);
+    }
+  }
+
+  /** Runs `write` and returns what rollBack() needs: every row it touched as it was before, with no values for one it put in. */
+  recorded(write) {
+    const images = () => new Map([...this.tables.values()].flatMap(({ name, rows }) => rows.map((row) => [`${name} ${row.sys_id}`, { ...row }])));
+    const before = images();
+    write();
+    const after = images();
+    const touched = [...new Set([...before.keys(), ...after.keys()])].filter((key) => JSON.stringify(before.get(key)) !== JSON.stringify(after.get(key)));
+    return touched.map((key) => ({ table: key.split(" ")[0], sysId: key.split(" ")[1], values: before.get(key) }));
+  }
+
+  /** Puts the rows of recorded() back as they were, their older times and sys_mod_count included; a row that was put in goes. */
+  rollBack(context) {
+    for (const { table, sysId, values } of context) {
+      if (values) this.importRow(table, values);
+      else {
+        const { rows } = this.tables.get(table);
+        const index = rows.findIndex((row) => row.sys_id === sysId);
+        if (index >= 0)
+          this.recordWrite({ op: "delete", table, sysId, values: userValues(...rows.splice(index, 1)), run: null, workflow: true, external: true });
+      }
+    }
   }
 
   /** A table and its dictionary rows go; a table that others extend stays. Logged as a schema write. */

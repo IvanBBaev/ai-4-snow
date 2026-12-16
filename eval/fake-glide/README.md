@@ -112,6 +112,10 @@ counterpart).
 | One `sys_script_execution_history` row per run, with a `rollback_context` when the run asked for rollback recording and an empty one when it did not | OD-42; B-905 | invented |
 | An unreadable property: the seed's `unreadableProperties` (or `runtime.unreadable(name)`) makes the run user's `gs.getProperty` throw | OD-61 (E1-SF-1) | invented |
 | Seed option `sessionDomain` (a `sys_domain` sys_id) makes the instance domain separated: `GlidePluginManager().isActive('com.glide.domain')` is true and `gs.getSession().getCurrentDomainID()` names that domain; a plain `query()` (and an aggregate) sees only the rows whose `sys_domain` is global, the session's domain or a domain above or below it (`sys_domain.parent`), and `sys_domain` only those domains; `queryNoDomain()` sees every domain. Without it neither API exists and every query sees every row | OD-31 (Q4); B-340 | provisional |
+| `db.importRow(table, values)` writes a row as it is given, its `sys_updated_on` and `sys_mod_count` included, over the row with its `sys_id` or as a new one (an XML import); logged with `run: null`, `external: true` | OD-33 (Q1); B-323 | provisional |
+| `db.commitUpdateSet(name, rows)`: the rows keep the times they carry; `sys_remote_update_set` (`committed`), `sys_update_set` (`complete`) and one `sys_update_xml` per row get the time of the commit | OD-33 (Q1-B); B-139 observes it | provisional |
+| `db.recorded(write)` and `db.rollBack(context)`: a rollback puts the rows back as they were, their older times and `sys_mod_count` included; a deleted row comes back at the end of its table | OD-44 (Q6); B-145 observes it | provisional |
+| Seed option `sysIdOrder: "caseless"`: a query orders and compares `sys_id` without regard to case | B-323 | invented |
 
 Not modelled in v0 (1): `GlideFilter`, `GlideDigest` and the REST facade (OD-54), the execution
 history of a POST that is not a script run, capture rows, a cancel, a locked account, the history's expiry and

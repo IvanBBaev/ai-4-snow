@@ -6,7 +6,7 @@
 
 import type { Row } from "../store.js";
 import { byCodePoint } from "../view.js";
-import { renderPage, sanitize, type PageContext, type RenderedPage } from "./core.js";
+import { sanitize, type PageContext, type PageInput } from "./core.js";
 import { maskText } from "../../mask/index.js";
 import { dateOf, ident, yesNo } from "./objects.js";
 
@@ -33,18 +33,41 @@ const TRIGGER_TEXT: Readonly<Record<string, string>> = {
 
 const KIND: Readonly<Record<string, string>> = { flow: "Flow", subflow: "Subflow", action: "Action" };
 
+/**
+ * `text` as sanitize shows it, with at most `max` code points before the `…` of a cut: its escapes
+ * (`&lt;` for each `<`) count, so a condition of many `<` cannot carry its page over the cap (FIX-003).
+ */
+function within(text: string, max: number): { shown: string; cut: boolean } {
+  const whole = sanitize(text, Number.MAX_SAFE_INTEGER);
+  if ([...whole].length <= max) return { shown: whole, cut: false };
+  // What sanitize shows grows with the code points it keeps: the longest cut that fits, by bisection.
+  // A count at or past the text's end shows it whole, which is no cut.
+  let low = 0;
+  let high = Math.min([...text].length, max);
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    const shown = sanitize(text, mid);
+    if (shown !== whole && [...shown].length <= max + 1) low = mid;
+    else high = mid - 1;
+  }
+  return { shown: sanitize(text, low), cut: true };
+}
+
 function triggerLine(t: Row, max: number, host: string): string {
   const type = t.trigger_type ?? "";
   let line = `- ${TRIGGER_TEXT[type] ?? (type ? `trigger ${sanitize(type, 60)}` : "trigger of unknown type")}`;
   if (t.table) line += ` on ${ident(t.table)}`;
   // Masked again whatever the stored value holds: a build from before OD-17 stored it unmasked, one from before B-250 less masked.
   const condition = maskText(t.condition ?? "", "query", { host });
-  if (condition) line += `, condition: ${sanitize(condition, max)}`;
-  if ([...condition].length > max) line += ` (whole: \`ai-4-snow kb grep "${sanitize(t.sys_id ?? "", 32)}" --in flow_triggers\`)`;
+  if (!condition) return line;
+  const { shown, cut } = within(condition, max);
+  line += `, condition: ${shown}`;
+  if (cut) line += ` (whole: \`ai-4-snow kb grep "${sanitize(t.sys_id ?? "", 32)}" --in flow_triggers\`)`;
   return line;
 }
 
-export function renderFlowPage(context: PageContext, model: FlowModel): RenderedPage {
+/** The flow page's input: serveObjectPage renders it, and serves it uncached when it is over the cap. */
+export function flowPageInput(context: PageContext, model: FlowModel): PageInput {
   const r = model.row;
   const scope = r.scope || "global";
   const triggers = [...model.triggers].sort((a, b) => byCodePoint(a.sys_id ?? "", b.sys_id ?? ""));
@@ -62,5 +85,5 @@ export function renderFlowPage(context: PageContext, model: FlowModel): Rendered
   const tables = [...new Set(triggers.map((t) => t.table ?? "").filter((t) => /^[a-z0-9_]+$/.test(t)))].sort(byCodePoint);
   if (tables.length) lines.push(`Table cards: ${tables.map((t) => `\`kb table ${t}\``).join(" · ")}`);
   lines.push("", "Steps and actions: not in the knowledge (the snapshot holds no step data).");
-  return renderPage(context, { type: "flow", template: FLOW_TEMPLATE, id: model.id, source: { row: r, triggers }, body: lines.join("\n"), scope });
+  return { type: "flow", template: FLOW_TEMPLATE, id: model.id, source: { row: r, triggers }, body: lines.join("\n"), scope };
 }

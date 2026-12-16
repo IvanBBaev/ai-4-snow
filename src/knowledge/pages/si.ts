@@ -3,7 +3,7 @@
 // script include and where to read it, never what it does.
 
 import type { Row } from "../store.js";
-import { renderPage, sanitize, type PageContext, type RenderedPage } from "./core.js";
+import { sanitize, type PageContext, type PageInput } from "./core.js";
 import { dateOf, ident, yesNo } from "./objects.js";
 
 export const SI_TEMPLATE = "script-include@1";
@@ -34,7 +34,8 @@ function callLines(scope: string, name: string, api: string, access: string, cli
   return lines;
 }
 
-export function renderScriptIncludePage(context: PageContext, model: ScriptIncludeModel): RenderedPage {
+/** The script include page's input, which serveObjectPage renders. */
+export function scriptIncludePageInput(_context: PageContext, model: ScriptIncludeModel): PageInput {
   const r = model.row;
   const scope = r.scope || "global";
   const name = r.name || (r.api_name ?? "").split(".").pop() || "";
@@ -50,5 +51,5 @@ export function renderScriptIncludePage(context: PageContext, model: ScriptInclu
     "Not in the knowledge: it holds no script bodies, so the methods and the code that calls this",
     "script include are unknown. Read the record above on the instance when you need them.",
   ];
-  return renderPage(context, { type: "script-include", template: SI_TEMPLATE, id: model.id, source: { row: r }, body: lines.join("\n"), scope });
+  return { type: "script-include", template: SI_TEMPLATE, id: model.id, source: { row: r }, body: lines.join("\n"), scope };
 }

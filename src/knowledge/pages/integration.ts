@@ -7,7 +7,7 @@
 
 import type { Row } from "../store.js";
 import { byCodePoint } from "../view.js";
-import { renderPage, sanitize, TOKEN_BUDGETS, type PageContext, type RenderedPage } from "./core.js";
+import { sanitize, TOKEN_BUDGETS, type PageContext, type PageInput } from "./core.js";
 import { dateOf, endpointCut, endpointText, fill, FRAME_TOKENS, ident, INTEGRATIONS_INDEX, sysIdOf, yesNo } from "./objects.js";
 
 export const INTEGRATION_TEMPLATE = "integration@2";
@@ -60,7 +60,8 @@ function table(header: string[], rows: string[], budget: number, more: (n: numbe
   return out;
 }
 
-export function renderInboundPage(context: PageContext, model: InboundModel): RenderedPage {
+/** An inbound REST API's page input, which serveObjectPage renders. */
+export function inboundPageInput(context: PageContext, model: InboundModel): PageInput {
   const r = model.api;
   const scope = r.scope || "global";
   const resources = [...model.resources].sort(by("relative_path", "http_method", "name", "sys_id"));
@@ -87,17 +88,18 @@ export function renderInboundPage(context: PageContext, model: InboundModel): Re
     lines.push("None in the knowledge.");
   }
   lines.push("", `Handlers (the scripts behind each resource): ${NO_BODIES}`);
-  return renderPage(context, {
+  return {
     type: "integration",
     template: INTEGRATION_TEMPLATE,
     id: model.id,
     source: { api: r, resources },
     body: lines.join("\n"),
     scope,
-  });
+  };
 }
 
-export function renderOutboundPage(context: PageContext, model: OutboundModel): RenderedPage {
+/** An outbound REST message's page input, which serveObjectPage renders. */
+export function outboundPageInput(context: PageContext, model: OutboundModel): PageInput {
   const r = model.message;
   const scope = r.scope || "global";
   const functions = [...model.functions].sort(by("name", "http_method", "sys_id"));
@@ -127,21 +129,22 @@ export function renderOutboundPage(context: PageContext, model: OutboundModel): 
     lines.push("None in the knowledge.");
   }
   lines.push("", `Callers (the scripts that send it): ${NO_BODIES}`);
-  return renderPage(context, {
+  return {
     type: "integration",
     template: INTEGRATION_TEMPLATE,
     id: model.id,
     source: { message: r, functions },
     body: lines.join("\n"),
     scope,
-  });
+  };
 }
 
 /** Custom applications (`x_…` scopes) first, then by scope, name and sys_id. */
 const inventoryOrder = (a: Row, b: Row): number =>
   Number(!(a.scope ?? "").startsWith("x_")) - Number(!(b.scope ?? "").startsWith("x_")) || by("scope", "name", "sys_id")(a, b);
 
-export function renderIntegrationIndex(context: PageContext, model: IntegrationIndexModel): RenderedPage {
+/** The integrations index's input, which serveObjectPage renders. */
+export function integrationIndexInput(context: PageContext, model: IntegrationIndexModel): PageInput {
   const inbound = [...model.inbound].sort((a, b) => inventoryOrder(a.row, b.row));
   const outbound = [...model.outbound].sort((a, b) => inventoryOrder(a.row, b.row));
   const sum = (values: number[]): number => values.reduce((a, b) => a + b, 0);
@@ -187,5 +190,5 @@ export function renderIntegrationIndex(context: PageContext, model: IntegrationI
     lines.push("None in the knowledge.");
   }
   const source = { inbound: inbound.map((i) => [i.id, i.row, i.resources]), outbound: outbound.map((o) => [o.id, o.row, o.functions]) };
-  return renderPage(context, { type: "integration", template: INTEGRATION_TEMPLATE, id: INTEGRATIONS_INDEX, source, body: lines.join("\n") });
+  return { type: "integration", template: INTEGRATION_TEMPLATE, id: INTEGRATIONS_INDEX, source, body: lines.join("\n") };
 }

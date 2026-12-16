@@ -2,7 +2,8 @@
 // is rendered from the build's datasets the first time it is asked for, written into the
 // build's pages/ folder with its manifest entry, and read from there afterwards when its
 // manifest entry, front-matter and content hash agree. An id that names the object by its
-// sys_id only (or with another slug) is served under the object's canonical id.
+// sys_id only (or with another slug) is served under the object's canonical id. A page over its
+// hard token cap is served as built and never cached, as serveRendered serves one (FIX-003).
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -11,22 +12,26 @@ import { readTsv, type Row } from "../store.js";
 import type { PageSource } from "./cache.js";
 import {
   MANIFEST_FORMAT,
+  PageBudgetError,
   PageWriter,
   pagesDir,
   parsePage,
   readManifest,
+  renderPage,
   storeManifest,
   type Manifest,
   type ManifestEntry,
   type PageContext,
+  type PageInput,
   type RenderedPage,
 } from "./core.js";
-import { FLOW_TEMPLATE, renderFlowPage } from "./flow.js";
-import { INTEGRATION_TEMPLATE, renderInboundPage, renderIntegrationIndex, renderOutboundPage } from "./integration.js";
+import { FLOW_TEMPLATE, flowPageInput } from "./flow.js";
+import { INTEGRATION_TEMPLATE, inboundPageInput, integrationIndexInput, outboundPageInput } from "./integration.js";
 import { objectPageId, objectStems, resolveStem, scopeFolder, sysIdOf, type ObjectKind, type ObjectPageRef } from "./objects.js";
-import { renderScriptIncludePage, SI_TEMPLATE } from "./si.js";
+import { scriptIncludePageInput, SI_TEMPLATE } from "./si.js";
 
-export type ObjectServed = { found: true; id: string; body: string; cached: boolean } | { found: false; dataset: string };
+/** `oversized`: the page is over its hard token cap (§3.2), so it is served as built and never cached. */
+export type ObjectServed = { found: true; id: string; body: string; cached: boolean; oversized?: true } | { found: false; dataset: string };
 
 const TEMPLATES: Readonly<Record<ObjectKind, string>> = {
   "script-include": SI_TEMPLATE,
@@ -122,8 +127,8 @@ function stemsOf(
 const siName = (row: Row): string => row.name || (row.api_name ?? "").split(".").pop() || "";
 const plainName = (row: Row): string => row.name ?? "";
 
-/** Renders the page `ref` names from the build's datasets; undefined when no object matches. */
-function renderObject(source: PageSource, ref: ObjectPageRef): RenderedPage | undefined {
+/** The input of the page `ref` names, from the build's datasets; undefined when no object matches. */
+function objectInput(source: PageSource, ref: ObjectPageRef): PageInput | undefined {
   const read = (file: string): Row[] => readTsv(source.instance, file, source.home, source.build);
   const { context } = source;
   if (ref.kind === "integrations") {
@@ -137,7 +142,7 @@ function renderObject(source: PageSource, ref: ObjectPageRef): RenderedPage | un
       const stem = stems.get(sysIdOf(row.sys_id) ?? "");
       return stem ? objectPageId(kind, "", stem) : "";
     };
-    return renderIntegrationIndex(context, {
+    return integrationIndexInput(context, {
       inbound: apis.map((row) => ({ row, id: idOf("inbound", inbound, row), resources: resources.get((row.sys_id ?? "").toLowerCase())?.length ?? 0 })),
       outbound: messages.map((row) => ({ row, id: idOf("outbound", outbound, row), functions: functions.get((row.sys_id ?? "").toLowerCase())?.length ?? 0 })),
     });
@@ -153,13 +158,13 @@ function renderObject(source: PageSource, ref: ObjectPageRef): RenderedPage | un
   const related = (file: string, key: string): Row[] => read(file).filter((r) => (r[key] ?? "").toLowerCase() === sysId);
   switch (ref.kind) {
     case "script-include":
-      return renderScriptIncludePage(context, { id, row });
+      return scriptIncludePageInput(context, { id, row });
     case "flow":
-      return renderFlowPage(context, { id, row, triggers: related("flow_triggers", "flow") });
+      return flowPageInput(context, { id, row, triggers: related("flow_triggers", "flow") });
     case "inbound":
-      return renderInboundPage(context, { id, api: row, resources: related("rest_resources", "api") });
+      return inboundPageInput(context, { id, api: row, resources: related("rest_resources", "api") });
     case "outbound":
-      return renderOutboundPage(context, { id, message: row, functions: related("rest_functions", "rest_message") });
+      return outboundPageInput(context, { id, message: row, functions: related("rest_functions", "rest_message") });
   }
 }
 
@@ -175,11 +180,18 @@ export function serveObjectPage(source: PageSource, ref: ObjectPageRef): ObjectS
   const manifest = cacheable ? manifestOf(dir, context.buildId) : undefined;
   const hit = cachedBody(dir, manifest, context, ref.id, template);
   if (hit !== undefined) return { found: true, id: ref.id, body: hit, cached: true };
-  const page = renderObject(source, ref);
-  if (!page) return { found: false, dataset: DATASETS[ref.kind] };
-  if (page.id !== ref.id) {
-    const canonical = cachedBody(dir, manifest, context, page.id, template);
-    if (canonical !== undefined) return { found: true, id: page.id, body: canonical, cached: true };
+  const input = objectInput(source, ref);
+  if (!input) return { found: false, dataset: DATASETS[ref.kind] };
+  if (input.id !== ref.id) {
+    const canonical = cachedBody(dir, manifest, context, input.id, template);
+    if (canonical !== undefined) return { found: true, id: input.id, body: canonical, cached: true };
+  }
+  let page: RenderedPage;
+  try {
+    page = renderPage(context, input);
+  } catch (error) {
+    if (!(error instanceof PageBudgetError)) throw error;
+    return { found: true, id: input.id, body: input.body, cached: false, oversized: true };
   }
   if (cacheable) {
     try {

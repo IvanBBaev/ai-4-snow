@@ -139,6 +139,44 @@ test("script include and flow pages: call forms, triggers from trigger_inputs, m
   assert.ok(cut.stdout.includes(`condition: ${long.slice(0, 3000)}… (whole: \`ai-4-snow kb grep "${id(25)}" --in flow_triggers\`)`), cut.stdout);
 });
 
+test("FIX-003: a long condition of `<` is cut by what the page shows, and a flow page over its cap is served uncached", async () => {
+  const flowId = `flows/x_acme_wo/create-work-order--${FLOW.slice(0, 12)}`;
+  // A `<` shows as `&lt;`: the cut counts what the page shows, so the page keeps within its cap and is cached.
+  const condition = "u_n<1^".repeat(600);
+  const env = setup({ flow_triggers: [[id(25), FLOW, "record_update", id(26), JSON.stringify({ table: "x_acme_wo_order", condition })]] });
+  const cut = await page(env, flowId);
+  assert.equal(cut.exit, 0, cut.stdout);
+  const shown = /condition: (.*)… \(whole: `ai-4-snow kb grep "([0-9a-f]{32})" --in flow_triggers`\)$/m.exec(cut.stdout);
+  assert.ok(shown, cut.stdout);
+  assert.equal(shown[2], id(25));
+  assert.ok([...shown[1]].length <= 3000, `${[...shown[1]].length} code points shown`);
+  assert.ok(shown[1].length > 2900 && condition.replaceAll("<", "&lt;").startsWith(shown[1]), "the longest prefix of the condition as the page shows it");
+  const pages = (await runCli(["kb", "path", "-i", NAME], { env })).json.pages;
+  const entry = readManifest(pages).pages[flowId];
+  assert.ok(entry, "cached: the page fits");
+  assert.ok(estimateTokens(readFileSync(path.join(pages, entry.path), "utf8")) <= TOKEN_BUDGETS.flow.hard);
+
+  // At the edge: whole when what the page shows fits, cut with its pointer when it is one code point over.
+  for (const [condition, whole] of [
+    [`${"a".repeat(2996)}<`, true],
+    [`${"a".repeat(2997)}<`, false],
+  ]) {
+    const edge = setup({ flow_triggers: [[id(29), FLOW, "record_update", id(30), JSON.stringify({ table: "x_acme_wo_order", condition })]] });
+    const out = (await page(edge, flowId)).stdout;
+    if (whole) assert.ok(out.includes(`condition: ${"a".repeat(2996)}&lt;\n`) && !out.includes("kb grep"), out);
+    else assert.ok(out.includes(`condition: ${"a".repeat(2997)}… (whole: \`ai-4-snow kb grep "${id(29)}" --in flow_triggers\`)\n`), out);
+  }
+
+  // Whatever else carries a page over its cap (here a trigger's table name), it is served as built and never cached.
+  const wide = `u_${"w".repeat(6000)}`;
+  const over = setup({ flow_triggers: [[id(27), FLOW, "record_update", id(28), JSON.stringify({ table: wide, condition: "active=true" })]] });
+  const served = await page(over, flowId);
+  assert.equal(served.exit, 0, served.stdout);
+  assert.ok(served.stdout.includes(`- record updated on \`${wide}\`, condition: active=true`), "the page as built");
+  const overPages = (await runCli(["kb", "path", "-i", NAME], { env: over })).json.pages;
+  assert.equal(readManifest(overPages)?.pages[flowId], undefined, "never cached");
+});
+
 test("pages are cached under their canonical id; a sys_id-only id serves the same page; unknown ids fail cleanly", async () => {
   const env = setup();
   const canonical = `script-includes/x_acme_wo/orderservice--${SI.slice(0, 12)}`;

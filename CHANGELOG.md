@@ -680,6 +680,10 @@ missing}`, `ran: "no"`, exit 1, and never `writesMayHaveCommitted`. `error.kind`
   refuses, and the fix says to read older rows in slices, each with a lower bound, and on a
   GlideQuery to put an OR-ed pair in a nested query inside `where`. A lower bound far in the past
   still counts (FIX-128).
+- `kb page flows/…` no longer exits 70 on a long trigger condition full of `<`: a condition is cut by
+  what the page shows, where `<` shows as `&lt;`, and ends in its `kb grep` pointer, so the page keeps
+  within its token cap. A script include, flow or integration page over its cap is shown as built and
+  not cached, as a table card or a diagram over its cap is (FIX-003).
 - `history show` keeps the `flags` and a blocked line's `analysis` of a history line over 64 MiB, without
   plain hashes (FIX-059). It showed only plain values and objects of plain values.
 - A hidden character (a bidi control, a zero-width character and the others `META-HIDDEN-CHAR` refuses)

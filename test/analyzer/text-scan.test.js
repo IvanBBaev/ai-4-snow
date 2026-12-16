@@ -135,4 +135,10 @@ test("text scan: a comment a regex the masker took for a division opens holds co
       script,
     );
   }
+  const plain = "var g = new GlideRecord(t); g.deleteRecord();";
+  const fake = `if (a) /[/*]/\nip_access\n/[*/]/\n${plain}`;
+  assert.ok(
+    scan(fake).some((f) => f.never === true),
+    "plain words in a fake comment",
+  );
 });

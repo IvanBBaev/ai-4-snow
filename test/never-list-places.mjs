@@ -48,8 +48,10 @@ const ORDINARY_WRITES = {
   // getRefRecord() may return no record, so the write tests it first (CORR-UPDATE-UNLOADED, B-037).
   "a write through getRefRecord() beside log text": [
     "var inc = new GlideRecord('incident');\nif (inc.get('abc')) {\n  var caller = inc.caller_id.getRefRecord();\n  if (caller.isValidRecord()) {\n    caller.setValue('active', false);\n    caller.update();\n  }\n}\ngs.info('see the syslog');\nreturn 1;",
-    // The reference's table is not in the script: WRITE-UNRESOLVED-TABLE asks for its own allow (B-036).
+    // The reference's table is not in the script, and the run's parameters do not name it:
+    // WRITE-UNRESOLVED-TABLE refuses it whatever the allow (B-036, FIX-159).
     { write: true, reason: "approved", allow: ["WRITE-UNRESOLVED-TABLE"] },
+    "held",
   ],
   // Composite keys and labels with a part the analyzer cannot read: a partial name counts only in a table argument.
   ...Object.fromEntries(

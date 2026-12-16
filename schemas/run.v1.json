@@ -1050,7 +1050,7 @@
                   "approve",
                   "none"
                 ],
-                "description": "fix: change the script; approve: only the user's flag unlocks it (see unlock); none: nothing unlocks it (on a protected instance every refused W or X finding and META-WRITE-REFUSED, B-227; on every profile a finding of the never list, B-019, and ANALYZER-INTERNAL, an analysis that did not complete, FIX-112, or a javascript: value's script the never list cannot read, FIX-113)."
+                "description": "fix: change the script; approve: only the user's flag unlocks it (see unlock); none: nothing unlocks it (on a protected instance every refused W or X finding and META-WRITE-REFUSED, B-227; on every profile a finding of the never list, B-019, and ANALYZER-INTERNAL, an analysis that did not complete, FIX-112, or a javascript: value's script the never list cannot read, FIX-113; outside a story frame a WRITE-UNRESOLVED-TABLE on a table the run's parameters do not name, FIX-159)."
               },
               "line": {
                 "type": "integer",

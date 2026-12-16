@@ -69,6 +69,7 @@ import type {
 import { CATALOGUE, SERVER_GLOBALS, lookupGlobal, lookupMethod, scopeNamespace, stripGlobal } from "../api.js";
 import { childrenOf, isFunction, isVariableName, staticPropertyName } from "../ast.js";
 import { FRAME_LIST, REFLECTIVE_MEMBERS, UNTYPED_METHODS, UNTYPED_QUERY_CALLS, frameGlobal, frameRow, type FrameRow } from "../frame-list.js";
+import { JAVA_ROOTS } from "../java-roots.js";
 import { FRAME_RULE, type PolicyFinding, type RuleDef } from "../policy/prerun.js";
 import type { Binding } from "../scope.js";
 import type { Position } from "../types.js";
@@ -136,7 +137,7 @@ const NO_FIELD_NAMES: ReadonlySet<string> = new Set([
   ...CATALOGUE.methods.filter((entry) => entry.rule !== null || entry.dml).map((entry) => entry.method.replace(/\*$/, "")),
   ...RECORD_WRITE_NAMES,
   ...SERVER_GLOBALS.groups
-    .filter((group) => ["ecmascript", "rhino", "platform", "platform-internal", "wrapper"].includes(group.id))
+    .filter((group) => ["ecmascript", "rhino", "rhino-java", "platform", "platform-internal", "wrapper"].includes(group.id))
     .flatMap((group) => group.names),
 ]);
 /** Array methods that change the array they run on, and Date's setters: a write to their receiver. */
@@ -194,13 +195,8 @@ const GLOBAL_REASONS: Readonly<Record<string, string>> = {
   GlideFilter: "it evaluates a condition on the instance, and a condition may hold javascript:",
   global: "it reaches every global, script includes too",
   GlideQuery: "read with GlideRecord or GlideAggregate instead",
-  Packages: "it reaches Java classes directly",
-  java: "it reaches Java classes directly",
-  javax: "it reaches Java classes directly",
-  JavaImporter: "it reaches Java classes directly",
-  JavaAdapter: "it reaches Java classes directly",
-  importClass: "it reaches Java classes directly",
-  importPackage: "it reaches Java classes directly",
+  // Java's ways, one set (java-roots.ts, FIX-159).
+  ...Object.fromEntries([...JAVA_ROOTS].map((name) => [name, "it reaches Java classes directly"])),
 };
 
 // ---------------------------------------------------------------------------------------

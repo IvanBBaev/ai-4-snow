@@ -491,7 +491,7 @@ stale knowledge, a suppression comment nor `--force` lowers it.
 The analyzer treats `A4S.mustInsert(gr)` / `A4S.mustUpdate(gr)` as writes on `gr`'s table (the
 helpers reached through an alias or a parameter too; taken without a call, through
 `.call`/`.apply`/`.bind` or destructured, as a write of an unknown table
-(`WRITE-UNRESOLVED-TABLE`), plus `EXEC-DYNAMIC-MEMBER` when taken; where the script may replace a
+(`WRITE-UNRESOLVED-TABLE`, which no flag sends: FIX-159), plus `EXEC-DYNAMIC-MEMBER` when taken; where the script may replace a
 helper, hands `A4S` to code the analyzer does not see or re-points `GlideRecord`, and with `--raw`,
 also as a write of an unknown table, beside `A4S.table(…)` giving its record or anything,
 FIX-141), and `A4S.count(table, query)` as
@@ -724,11 +724,19 @@ do not stop the run; they come back in `analysis`.
   ([SECURITY.md](SECURITY.md#writes-on-a-table-the-analyzer-cannot-resolve), B-036), one finding
   per write beside the write's own: a `deleteRecord()` loop on
   `new GlideRecord(A4S.params.table)`, say, or a table name a function's parameter, a property or
-  a `join` gives, even where the script itself passes a literal. `next` first asks for a
-  read-only run of `A4S.count(table, query)`, so the user sees the tables and how many records
-  match, then names `--allow WRITE-UNRESOLVED-TABLE` beside `--write`. Naming the table as a
-  literal where the record is created removes the finding. A protected instance refuses it
-  whatever the flags; in a story frame it is a row of the never list. Reads are not concerned, but
+  a `join` gives, even where the script itself passes a literal. Only a write on a table the run's
+  parameters name waits for the user's consent (FIX-159): `A4S.params.<name>` of a `--file`,
+  whose text the never list reads, directly or through a plain variable whose every assignment is
+  that, optionally with `.trim()`, in a script that cannot change what the parameters or `.trim()`
+  give (SECURITY.md lists what can). For it `next` first asks for a read-only run of
+  `A4S.count(table, query)`, so the user sees the tables and how many records match, then names
+  `--allow WRITE-UNRESOLVED-TABLE` beside `--write`. Any other such write (a property, a `join`, a
+  function's parameter or value, `getRefRecord()`, a write method taken without a call unless it is
+  run at once on a record created on such a table, a parameter no `--file` gives, a write the text
+  scan cannot tie in a script that does not parse) is refused whatever the flags, on every profile: `next` names no flag, only the fixes, a table
+  named as a literal where the record is created or the table passed as a `--file`. Naming the
+  table as a literal where the record is created removes the finding. A protected instance refuses
+  it whatever the flags; in a story frame it is a row of the never list. Reads are not concerned, but
   `update()` called on an object of the script's own class, whose type the analyzer cannot tell
   from a record's, is (tier X now, tier W before).
 - Table drops (B-035): `TableUtils.drop()`, `dropAndClean()` and `dropTableAndExtensions()`, and

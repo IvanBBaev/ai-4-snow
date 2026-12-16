@@ -263,7 +263,7 @@ for (const [name, profile] of Object.entries(PROFILES)) {
   });
 }
 
-test("a --file that names an ordinary table changes no verdict: the approved write is sent, the unapproved one keeps its findings (FIX-064)", async () => {
+test("a --file that names an ordinary table: the approved write is sent, and without the approval both runs are blocked with the same findings but WRITE-UNRESOLVED-TABLE, approvable with the --file and held without it (FIX-064, FIX-159)", async () => {
   const file = paramFile("incident\n");
   const others = othersOf(PARAM_DELETE);
   const argv = ["run", "--write", "--reason", "x", "--force", ...(others.length ? ["--allow", others.join(",")] : [])];
@@ -271,9 +271,22 @@ test("a --file that names an ordinary table changes no verdict: the approved wri
   assert.deepEqual([sent.exit, sent.json.ok], [0, true], sent.stdout);
   assert.ok(sent.instance.calls.length > 0);
   const [given, plain] = [await cli(["run", ...file], PARAM_DELETE), await cli(["run"], PARAM_DELETE)];
-  assert.deepEqual([given.exit, given.json.failure], [3, "blocked"]);
-  assert.deepEqual(given.json.analysis.findings, plain.json.analysis.findings);
-  assert.ok(!given.json.analysis.findings.some((f) => f.never));
+  for (const run of [given, plain]) {
+    assert.deepEqual([run.exit, run.json.failure], [3, "blocked"]);
+    assert.ok(!run.json.analysis.findings.some((f) => f.never));
+  }
+  // The --file makes the table one the run's parameters name, the only one whose write keeps its consent (FIX-159).
+  const unresolved = (run) => run.json.analysis.findings.filter((f) => f.rule === "WRITE-UNRESOLVED-TABLE");
+  assert.deepEqual(
+    unresolved(given).map((f) => [f.action, f.resolve, f.unlock]),
+    [["block", "approve", "--allow WRITE-UNRESOLVED-TABLE"]],
+  );
+  assert.deepEqual(
+    unresolved(plain).map((f) => [f.action, f.resolve, f.unlock]),
+    [["block", "none", undefined]],
+  );
+  const rest = (run) => run.json.analysis.findings.filter((f) => f.rule !== "WRITE-UNRESOLVED-TABLE");
+  assert.deepEqual(rest(given), rest(plain));
 });
 
 test("reads of the never list's tables, gs.info and gs.log are sent", async () => {

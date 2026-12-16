@@ -42,6 +42,7 @@ import { childrenOf, isFunction, isVariableName, staticPropertyName, unwrap, val
 import dangerousData from "../data/dangerous.json" with { type: "json" };
 import { parseEncodedQuery } from "../encoded-query.js";
 import { memberNameOf, takenFlow, takenMethod } from "../invocations.js";
+import { JAVA_CLASS_MEMBER } from "../java-roots.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import { globalAliases, NO_GLOBAL_ALIASES, type GlobalAliases } from "../global-object.js";
 import type { Binding, ScopeAnalysis } from "../scope.js";
@@ -582,6 +583,10 @@ function methodsOf(matches: readonly EffectMatch[]): string {
   return names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ");
 }
 
+/** EXEC-JAVA for a member's `getClass` (FIX-159): a Java object's class, and with it Java reflection. */
+export const JAVA_CLASS_MESSAGE =
+  ".getClass hands out a Java object's class, and with it Java reflection: the script can load, make and call Java classes the analyzer does not see.";
+
 function effectMessage(match: EffectMatch, name: string, table?: string | null): string {
   const entry = match.entry;
   const tail = entry.rule === "EXEC-DYNAMIC" ? " The analyzer cannot check that code, so no other rule applies to it." : "";
@@ -930,6 +935,18 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
       }
     }
 
+    // Java reflection through a member's `getClass` (FIX-159, folding FIX-NEW-java-top-packages): a
+    // Java object hands out its class, through which a script loads, makes and calls any Java class
+    // (`getClassLoader().loadClass`, `getMethod(…).invoke`, `newInstance`, a field), where only
+    // `.forName` on it counted. The global object's `getClass` is the global's, above.
+    if (name === JAVA_CLASS_MEMBER && !globalObject) {
+      const parent = ctx.parent;
+      const chained = parent?.type === "MemberExpression" && parent.object === node;
+      if (isDirectCallee(node, ctx) || chained || flowOf(node, ctx) !== undefined) {
+        report(ctx, { rule: "EXEC-JAVA", message: JAVA_CLASS_MESSAGE, position });
+      }
+    }
+
     // The Function constructor reached through `.constructor` (`(function(){}).constructor('…')`).
     if (name === "constructor") {
       const parent = ctx.parent;
@@ -1003,6 +1020,8 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
         );
         continue;
       }
+      // A Java object's `getClass` taken by destructuring (FIX-159): Java reflection, as a member's.
+      if (patternKey(property, ctx) === JAVA_CLASS_MEMBER) report(ctx, { rule: "EXEC-JAVA", message: JAVA_CLASS_MESSAGE, position: positionOf(property) });
       const target = property.value.type === "AssignmentPattern" ? property.value.left : property.value;
       if (target.type === "ObjectPattern" || target.type === "ArrayPattern") continue;
       const key = patternKey(property, ctx);

@@ -28,6 +28,8 @@ build/analyzer/helper-alias.js
 build/analyzer/helper-runs.js
 build/analyzer/index.js
 build/analyzer/invocations.js
+build/analyzer/java-roots.js
+build/analyzer/params-trust.js
 build/analyzer/parse.js
 build/analyzer/policy/prerun.js
 build/analyzer/query-body.js

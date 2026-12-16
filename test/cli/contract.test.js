@@ -270,6 +270,16 @@ test("the invariants name a planted violation", () => {
     ],
     [{ ...base, exit: 4, json: { command: "run", failure: "unknown", ran: "unknown" }, journal: { failure: "script", ran: "yes" } }, /journal/],
   ];
+  // FIX-159: next may name --file beside a held WRITE-UNRESOLVED-TABLE, but not on a protected profile, where every
+  // write says "none", nor for a story frame's never row.
+  const held = { rule: "WRITE-UNRESOLVED-TABLE", action: "block", resolve: "none" };
+  const file = { argv: ["run"], exit: 3, posts: [] };
+  const fileNext = "Create each record on a table named as a literal, or pass the table's name as a --file.";
+  planted.push(
+    [{ ...file, json: { command: "run", ran: "no", failure: "protected", analysis: { decision: "protected", findings: [held] }, next: fileNext } }, /--file/],
+    [{ ...file, json: { command: "run", ran: "no", failure: "never", analysis: { findings: [{ ...held, never: true }] }, next: fileNext } }, /--file/],
+  );
   for (const [run, pattern] of planted) assert.match(violations(run).join("\n"), pattern);
   assert.deepEqual(violations({ ...base, exit: 0, json: { command: "run", ran: "yes" } }), []);
+  assert.deepEqual(violations({ ...file, json: { command: "run", ran: "no", failure: "blocked", analysis: { findings: [held] }, next: fileNext } }), []);
 });

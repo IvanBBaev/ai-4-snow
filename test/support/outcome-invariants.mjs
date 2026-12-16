@@ -50,6 +50,8 @@ export function violations({ argv, exit, json, posts = [], journal }) {
     // the --out name the approved run needs; no other next may, since a larger --max-stdout lets instance data past B-014's cap.
     const findings = json.analysis?.findings ?? [];
     const approval = json.failure === "precondition" && json.precondition?.kind === "approval";
+    // A protected profile refuses every write whatever the flags, so its findings say "none" too.
+    const isProtected = json.protected === true || json.failure === "protected" || json.analysis?.decision === "protected";
     const allowed = new Set([
       // `--flag=value` used the flag too.
       ...argv.filter((a) => a.startsWith("--")).map((a) => a.split("=")[0]),
@@ -61,6 +63,10 @@ export function violations({ argv, exit, json, posts = [], journal }) {
       "--dry-run",
       "--show-wrapped",
       ...(approval ? ["--out", "--max-stdout"] : []),
+      // FIX-159: beside a write on a table the run's parameters do not name, which no flag sends, next names
+      // --file as the way to pass the table; it unlocks nothing. Not on a protected profile, nor for the
+      // never list's row of a story frame.
+      ...(!isProtected && findings.some((f) => f.rule === "WRITE-UNRESOLVED-TABLE" && f.resolve === "none" && !f.never) ? ["--file"] : []),
       ...findings.map((f) => f.unlock).filter(Boolean),
     ]);
     for (const flag of json.next.match(FLAG) ?? []) {

@@ -156,7 +156,7 @@ test("a parsed script is forced as before, with no --write", async () => {
   assert.deepEqual([forced.exit, forced.json.ran, forced.json.analysis.forced], [0, "yes", ["ES-LEVEL"]]);
 });
 
-test("a record's method called by its bare name inside `with`: the scan sees the write, so --force --write needs its --allow too (B-036)", async () => {
+test("a record's method called by its bare name inside `with`: the scan sees the write, which it cannot tie, so no flag sends it (B-036, FIX-159)", async () => {
   const { file, instance, cli } = setup(
     "var gr = new GlideRecord('incident');\ngr.get('abc');\nwith (gr) {\n  setValue('state', 7);\n  update();\n}\nfor each (var v in [1]) {}",
   );
@@ -164,9 +164,12 @@ test("a record's method called by its bare name inside `with`: the scan sees the
   const { exit, json } = await cli(argv);
   assert.deepEqual([exit, json.failure, json.ran], [3, "blocked", "no"]);
   const finding = findingsOf(json).find((f) => f.rule === "WRITE-UNRESOLVED-TABLE");
-  assert.deepEqual([finding?.action, finding?.line], ["block", 5]);
-  assert.ok(json.next.includes("--allow WRITE-UNRESOLVED-TABLE"), json.next);
+  assert.deepEqual([finding?.action, finding?.line, finding?.resolve, finding?.unlock], ["block", 5, "none", undefined]);
+  assert.match(json.next, /^The script does not parse, so the text scan cannot tell which table it writes, and no flag sends it\./);
+  assert.ok(!json.next.includes("--allow"), json.next);
   assert.deepEqual(instance.calls, []);
-  const sent = await cli([...argv, "--allow", "WRITE-UNRESOLVED-TABLE"], { approve: true });
-  assert.deepEqual([sent.exit, sent.json.ran, sent.json.analysis.forced], [0, "yes", [RULE]]);
+  // The scan reads no table of the run's parameters: the allow sends nothing (FIX-159).
+  const refused = await cli([...argv, "--allow", "WRITE-UNRESOLVED-TABLE"], { approve: true });
+  assert.deepEqual([refused.exit, refused.json.failure, refused.json.ran], [3, "blocked", "no"]);
+  assert.deepEqual(instance.calls, []);
 });

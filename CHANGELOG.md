@@ -882,6 +882,48 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Security
 
+- A write on a table the run's parameters do not name is refused whatever the allow, on every
+  profile (OD-75 E15-Q6). Before, `--write --allow WRITE-UNRESOLVED-TABLE` sent a write on a table the
+  analyzer could not resolve to a literal name on a profile that is not protected: a name read from a
+  property, joined, decoded from character codes, an object key, spelled in part, read back from an
+  error's message or an element's name, a function's parameter, a record that a function returned or
+  `getRefRecord()` gave, a write method taken without a call; so a never-list table named at run time
+  was sent once allowed. Only a table the parameters name keeps that consent: `A4S.params.<name>` of
+  a `--file`, whose text the never list reads (FIX-064), directly or through a plain variable whose
+  every assignment is that, optionally with `.trim()`, on a record created on it, in a script that
+  cannot change what the parameters or `.trim()` give: it writes nothing below `A4S`, calls no member
+  of `A4S.params` and none of `A4S` but the wrapper's own, uses no top-level `arguments`, defines,
+  copies or sets no members, and has no `with` or direct `eval`, and for `.trim()` writes no member
+  named `trim` and reaches no prototype. The never list's trust of the parameters (FIX-110) is the
+  same test now, on the text scan as far as the text tells, so a class-word member of `A4S.params`
+  in such a script counts as class use. For `.trim()` the script also may run no code from a string
+  the analyzer does not read: none of `EXEC-DYNAMIC`, `EXEC-JAVA` or `EXEC-QUERY-SCRIPT` may report
+  in it, and earlier still it names no global or method of those rules (an evaluator, one of Java's
+  ways, a script include loaded by a computed name) as a variable, a member or a key, and holds no
+  query's script value (`javascript:`, or a piece of six letters or more) in a string, an argument
+  the analyzer folds or a `--file`'s text. `next` still asks for the read-only count first. Every
+  other such write (a write method taken without a call too, unless it is run at once by `.call`,
+  `.apply` or `.bind` on a record created on such a table), and every record write the text scan
+  cannot tie in a script only it judges, is refused with `resolve: "none"` and no `unlock`, and
+  `next` names no flag, only the two fixes: create the record on a table named as a literal and
+  write it where it is created or hand it to the script's own function by a plain call of its own
+  name, which the analyzer follows where the script enters the function no other way, or pass the
+  table's name as a `--file`; for a record a function of the script is given as a parameter, the
+  finding's fix says the same. Such a held finding is listed apart from an approvable one with the
+  same message. A protected profile and a story frame refuse these writes as before (FIX-159).
+- Java reached through Rhino's other ways is `EXEC-JAVA`, as through `Packages`: the packages `org`,
+  `com`, `edu` and `net` (any member under one, beside `java` and `javax`), the top-level `getClass`,
+  `JavaAdapter`, `importClass` and `importPackage`, and a member's `getClass`, through which a Java
+  object hands out its class (`getClassLoader().loadClass`, `getMethod(…).invoke`, `newInstance`, a
+  field), where only `.forName` on it counted. Before, a script got only `CORR-UNDEFINED-VAR` for
+  the four packages and the top-level `getClass` (a warning, or a block `--force` lowered where the
+  script also writes) and nothing for the others; now it needs `--allow EXEC-JAVA` like any Java
+  access, on both paths and with `--raw`, and a protected profile refuses it. One set of these names
+  (`src/analyzer/java-roots.ts`) is read by the code's lists (the class-word rule's namespace roots,
+  a query script's and the text scan's code the analyzer does not read, the trust of `.trim()` on a
+  table the parameters name, a story frame's refusals), and a test pins that the catalogue and the
+  server globals name the same set. The names past `Packages`, `java`, `javax` and `JavaImporter`
+  are standard Rhino, not yet observed on the platform (`verified: false`) (FIX-159).
 - A record the analyzer cannot be sure of (one a template's tag gives, or one that `table` gives
   through a variable that holds `A4S`, declared or not) counts as a value of no known type for the
   namespace rule and the never list's checks of a field set: a member of it whose name says it runs

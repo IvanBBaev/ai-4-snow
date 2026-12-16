@@ -64,7 +64,9 @@
 // from ordinary code: a call of a computed member (`x[m]()`) on a value that is not created as a
 // record (META-WRAPPER-INTERNAL refuses it), `f.call(x)` of a function not named as a write method,
 // and `insert` or `update` of such a value read without a call, unless it is called in place or
-// stored in a variable the script calls; nor those two words as an object's keys.
+// stored in a variable the script calls; nor those two words as an object's keys. Outside a frame
+// an untied write is refused whatever the flags (`resolve: "none"`, FIX-159): the scan reads no table
+// of the run's parameters, so it names none, and no `--allow` sends the write.
 //
 // It also reports PERF-HUGE-TABLE (FIX-006) when a string literal is a huge table's name, unless
 // each query on that table has a `sys_created_on` window the scan can tie to it (FIX-125,
@@ -156,6 +158,8 @@ import {
 import { aroundText, queryBodyJudge, type QueryBodyJudge } from "./query-body.js";
 import { QUERY_METHODS, QUERY_SCRIPT_RULE, QUERY_SCRIPT_WHY, reachesDefiner, RECORD_GETTERS, shownScript } from "./rules/query-script.js";
 import { UNRESOLVED_TABLE_RULE, unresolvedTableEffect } from "./rules/unresolved-table.js";
+import { A4S_MEMBERS } from "./params-trust.js";
+import { JAVA_CLASS_MEMBER, JAVA_ROOTS } from "./java-roots.js";
 import { unfollowedClass } from "./scan-class-object.js";
 import { unloadedWrites } from "./scan-loads.js";
 import { scannedNames } from "./scan-names.js";
@@ -567,6 +571,19 @@ const CALLED_NAME = /(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?:(?:\?\.\s*)?\(|`|(?:\?\s
 /** What may follow an expression that is the whole value of an assignment: the end of the expression, or the next statement's first word. */
 const VALUE_END = /(?!(?:in|instanceof)\b)[;,)}\w$]/y;
 /** What writes the name or member before it, a first `=` apart: a compound assignment, `++` or `--`, or the `in` or `of` of a loop head; sticky. */
+/**
+ * The names that reach the run's parameters past a write (FIX-159 review round 1, params-trust.ts): the
+ * script's own `arguments` (the scan cannot tell a function's own), `caller` and `__parent__`, `eval`,
+ * `Reflect`, `Proxy` and the writers of members.
+ */
+/** What a member's `getClass` does (FIX-159): EXEC-JAVA's effect on the text scan. */
+const JAVA_CLASS_EFFECT = "hands out a Java object's class, and with it Java reflection";
+
+const PARAMS_REACH_NAMES =
+  "arguments|caller|__parent__|eval|Reflect|Proxy|defineProperty|defineProperties|setPrototypeOf|__defineGetter__|__defineSetter__|" +
+  "getOwnPropertyDescriptors?|__lookupGetter__|__lookupSetter__|assign|extend|extendsObject";
+const PARAMS_REACH = new RegExp(`(?<![\\w$])(?:${PARAMS_REACH_NAMES})(?![\\w$])`);
+const PARAMS_REACH_KEY = new RegExp(`^(?:${PARAMS_REACH_NAMES})$`);
 const WRITES_NAME = /\s*(?:(?:\*\*|<<|>>>?|&&|\|\||\?\?|[-+*/%&|^])=(?!=)|\+\+|--|(?:in|of)\b)/y;
 /** `=`, not `==`, `===` or `=>`; sticky. */
 const PLAIN_ASSIGN = /\s*=(?![=>])/y;
@@ -1611,7 +1628,10 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
    * `global` is handed on), `gs` or `JSON` handed on, a
    * reflective writer or `with` may replace a data function or `JSON.parse`; `A4S.params` holds the
    * run's parameters only where each `A4S` reads a member and `A4S.params` is read for a member of
-   * it, never written below.
+   * it, never written below, and where the script calls no member of `A4S.params` nor of `A4S` but
+   * the wrapper's own, and names neither `arguments`, `caller`, `__parent__`, `eval`, `Reflect`,
+   * `Proxy` nor a writer of members, and has no `with` (FIX-159 review round 1, params-trust.ts's
+   * test as far as the text tells: the scan cannot tell a function's own `arguments`).
    */
   /** `this` or `global` used otherwise than for a member of it: any value may then be the global object. */
   const passesGlobal =
@@ -1632,8 +1652,10 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     };
     const owner = (receiver: string | undefined): string | undefined => (receiver === undefined ? undefined : stripGlobal(receiver));
     const mayBeGlobal = (receiver: string | undefined): boolean => receiver === "this" || receiver === "global" || receiver === "globalThis";
-    // A member written below `A4S`, or below a value the scan cannot spell, may change the run's parameters.
-    let params = !declared.has("A4S");
+    // A member written below `A4S`, or below a value the scan cannot spell, may change the run's parameters;
+    // so may what reaches them past a write (params-trust.ts): the script's own `arguments`, the wrapper's
+    // function, a direct `eval`, a writer of members, `with`.
+    let params = !declared.has("A4S") && !hasWith && !PARAMS_REACH.test(decodeEscapes(m)) && !strings.some((s) => PARAMS_REACH_KEY.test(s.value));
     for (const match of m.matchAll(MEMBER_WORD)) {
       if (!writes(match.index + match[0].length)) continue;
       const receiver = owner(receiverBefore(match.index));
@@ -1663,11 +1685,13 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       if (DATA_OWNERS.has(name) && !read && !declared.has(name)) replaced = true;
       if (name !== "A4S" || !params) continue;
       const chain = chainFrom(match.index, "A4S", match.index + match[0].length);
+      // A call or a tag of a member of `A4S.params`, which has no methods of its own, or of `A4S` but the wrapper's own.
+      const called = (i: number): boolean => i < chain.names.length && (m[skip(chain.ends[i]!)] === "(" || m[skip(chain.ends[i]!)] === "`");
       if (chain.names.length === 1) params = false;
       else if (chain.names[1] === "params") {
         const next = m[skip(chain.ends[1]!)];
-        if ((next !== "." && next !== "[") || writes(chain.ends[chain.names.length - 1]!)) params = false;
-      }
+        if ((next !== "." && next !== "[") || writes(chain.ends[chain.names.length - 1]!) || called(2)) params = false;
+      } else if (!A4S_MEMBERS.has(chain.names[1]!) && called(1)) params = false;
     }
     return (scanTrust = { calls: !replaced, json: !replaced && !declared.has("JSON"), params, records: !replaced && !recordClassWritten });
   }
@@ -3693,6 +3717,11 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     }
   }
 
+  // Java reflection through a member's `getClass` (FIX-159, folding FIX-NEW-java-top-packages), by its
+  // name after a dot here and by a literal key below: a Java object hands out its class.
+  for (const match of m.matchAll(MEMBER_WORD))
+    if (decodeEscapes(match[1]!) === JAVA_CLASS_MEMBER) hit(match.index, "EXEC-JAVA", ".getClass", JAVA_CLASS_EFFECT);
+
   // Computed calls with a literal name: `gr['deleteRecord']()`; a scope member by a literal name.
   const literalKeys = new Set<number>();
   for (const s of strings) {
@@ -3701,6 +3730,7 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     if (m[open] !== "[" || m[close] !== "]") continue;
     literalKeys.add(close);
     if (!/^[\w$]+$/.test(s.value)) continue;
+    if (s.value === JAVA_CLASS_MEMBER) hit(s.start, "EXEC-JAVA", "['getClass']", JAVA_CLASS_EFFECT);
     if (!options.raw && SCOPE_MEMBERS.has(s.value)) internal(s.start, (at, snippet) => scopeMemberFinding(s.value, at, snippet));
     const owner = options.raw || !assigned(close + 1) ? undefined : ownerName(receiverBefore(open));
     const what = owner === undefined ? undefined : printPathMember(owner, s.value);
@@ -4653,7 +4683,7 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       `\\]\\s*${WRITES}|\\]\\s*(?:\\+\\+|--)|(?:\\+\\+|--)\\s*[\\w$.\\s]*\\[|[{,]\\s*(?:['"\`][^'"\`\\n]*['"\`]|\\[[^\\]\\n]*\\])\\s*[:(]|` +
         `(?<![\\w$])(?:defineProperty|defineProperties|setPrototypeOf|__defineGetter__|__defineSetter__|__proto__|assign|fromEntries|` +
         `Reflect|constructor|getOwnPropertyDescriptors?|__lookupGetter__|__lookupSetter__|` +
-        `eval|Function|Proxy|GlideEvaluator|GlideScopedEvaluator|Packages|java|javax|JavaImporter|importPackage|importClass)(?![\\w$])|` +
+        `eval|Function|Proxy|GlideEvaluator|GlideScopedEvaluator|${[...JAVA_ROOTS].join("|")})(?![\\w$])|` +
         `(?<![\\w$])Object(?![\\w$])(?!\\s*(?:\\.\\s*[A-Za-z_$]|\\())|Object\\s*\\.\\s*create(?![\\w$])|` +
         `\\.\\s*prototype\\s*${WRITES}|(?<![\\w$])with\\s*\\(`,
     ).test(m) || memberByUnreadKey();
@@ -5005,10 +5035,12 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       .map((h): Finding => {
         const { line, column } = source.positionAt(h.offset);
         const never = NEVER_RULES.has(h.rule);
+        // Outside a frame an untied write is refused whatever the flags (FIX-159); in one it is the never list's row.
+        const untied = h.rule === UNRESOLVED_TABLE_RULE && !options.frame;
         return {
           rule: h.rule,
           action: "block",
-          resolve: never ? "none" : "approve",
+          resolve: never || untied ? "none" : "approve",
           line,
           column,
           snippet: source.snippet(line, column),

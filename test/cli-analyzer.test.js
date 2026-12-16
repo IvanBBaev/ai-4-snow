@@ -637,10 +637,17 @@ test("the wrapper's write helpers taken without a call, through an alias or dest
       script,
     );
     assert.deepEqual(blocked.instance.calls, []);
-    // Once the user approves the write (and, for a helper taken without a call, the dynamic member
-    // and the unresolved table), the run is a write: rollback is recorded.
+    // Once the user approves the write (and the dynamic member), the run is a write: rollback is
+    // recorded. A helper taken without a call may run on any record, so the run's parameters name no
+    // table of it, and no allow sends it (FIX-159).
     const allow = ["EXEC-DYNAMIC-MEMBER", ...(taken ? ["WRITE-UNRESOLVED-TABLE"] : [])].join(",");
     const sent = await run(script, [...extra, "--write", "--reason", "user asked", "--allow", allow]);
+    if (taken) {
+      assert.deepEqual([sent.exit, sent.json.failure, sent.instance.calls], [3, "blocked", []], script);
+      const held = sent.json.analysis.findings.find((f) => f.rule === "WRITE-UNRESOLVED-TABLE");
+      assert.deepEqual([held.action, held.resolve, held.unlock], ["block", "none", undefined], script);
+      continue;
+    }
     assert.equal(sent.exit, 0, sent.stdout);
     assert.equal(sent.instance.calls[2].body.get("record_for_rollback"), "on");
   }

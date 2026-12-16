@@ -69,6 +69,7 @@ import type { Binding, Definition } from "../scope.js";
 import type { AnalyzeOptions, Finding, Position } from "../types.js";
 import { aliasedGlobalName, globalName, likely, type ValueSet } from "../values.js";
 import type { WalkContext, WalkRule } from "../walk.js";
+import { JAVA_ROOTS } from "../java-roots.js";
 import { QUERY_BUILDING, unwrap } from "./records.js";
 import type { DataTrust } from "./never.js";
 import type { TargetsSink } from "./targets.js";
@@ -293,20 +294,8 @@ const REACHING: ReadonlySet<string> = new Set([
   "__lookupSetter__",
 ]);
 
-/** Globals that run or reach code the analyzer does not read: with one, a getter may be anything. */
-const UNREAD_CODE: ReadonlySet<string> = new Set([
-  "eval",
-  "Function",
-  "Proxy",
-  "GlideEvaluator",
-  "GlideScopedEvaluator",
-  "Packages",
-  "java",
-  "javax",
-  "JavaImporter",
-  "importPackage",
-  "importClass",
-]);
+/** Globals that run or reach code the analyzer does not read: with one, a getter may be anything. Java's are the one set (java-roots.ts, FIX-159). */
+const UNREAD_CODE: ReadonlySet<string> = new Set(["eval", "Function", "Proxy", "GlideEvaluator", "GlideScopedEvaluator", ...JAVA_ROOTS]);
 
 /** Whether a member or variable of that name may reach a definer or code the analyzer does not read; undefined: any name. */
 export function reachesDefiner(name: string | undefined): boolean {

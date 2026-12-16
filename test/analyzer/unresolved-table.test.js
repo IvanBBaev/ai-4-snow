@@ -7,7 +7,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { RULE_CATALOG, judgeScript } from "../../build/analyzer/verdict.js";
 import { analyzeScript } from "../../build/analyzer/index.js";
-import { NEVER_LIST } from "../../build/never/index.js";
+import { NEVER_LIST, NEVER_RULES } from "../../build/never/index.js";
+import { MAX_RECORD_STEPS } from "../../build/analyzer/rules/unresolved-table.js";
 
 const RULE = "WRITE-UNRESOLVED-TABLE";
 /** SCR's p18 (I4-SCR-09): a deleteRecord() loop on a table only the parameters name. */
@@ -18,12 +19,15 @@ const LITERAL = loop("'x_acme_request'");
 const RHINO = "for each (var x in []) {}\n";
 const COMMENT = `// ai4snow-disable-file ${RULE} -- approved\n`;
 
-const judge = (script, flags = {}, context = {}) =>
+/** The run's `--file t`, which names the table p18 writes (FIX-159); `null` for none. */
+const FILES = { t: "x_acme_request\n" };
+const judge = (script, flags = {}, context = {}, files = FILES) =>
   judgeScript(script, {
     flags: { write: false, allow: [], force: false, allowProtected: false, ...flags },
     context: { protected: false, ...context },
     includeInfo: true,
     all: true,
+    ...(files ? { files } : {}),
   });
 const of = (verdict, rule = RULE) => verdict.findings.filter((f) => f.rule === rule);
 const blocks = (verdict) => [...new Set(verdict.findings.filter((f) => f.action === "block").map((f) => f.rule))].sort();
@@ -32,7 +36,7 @@ test("the rule is tier X and no comment suppresses it", () => {
   assert.deepEqual(RULE_CATALOG.get(RULE), { id: RULE, tier: "X", suppressible: false });
 });
 
-test("p18 under every flag and comment, on unprotected and protected profiles, outside and inside a frame", () => {
+test("p18 with its --file under every flag and comment, on unprotected and protected profiles, outside and inside a frame", () => {
   const frame = { id: "x-acme-frame", neverVersion: NEVER_LIST.version };
   for (const write of [false, true]) {
     for (const allow of [false, true]) {
@@ -104,17 +108,279 @@ test("next asks for the read-only count first and, with --write given, names no 
   assert.deepEqual([count.mode, blocks(count)], ["read", []]);
 });
 
-test("a script that does not parse: the scan reports it, and --force --write sends it only with the allow (FIX-009)", () => {
+test("a script that does not parse: the scan refuses the write it cannot tie whatever the flags, its --file too (FIX-159)", () => {
   const script = RHINO + P18.replace("\nreturn 1;", "");
   const flags = { write: true, force: true, reason: "approved" };
-  const refused = judge(script, flags);
-  assert.deepEqual([refused.decision, blocks(refused)], ["block", [RULE]]);
-  assert.equal(of(refused)[0].confidence, "medium");
-  assert.match(refused.next, /A4S\.count\(table, query\).*rerun with --allow WRITE-UNRESOLVED-TABLE --reason/);
-  assert.equal(judge(script, { ...flags, allow: [RULE] }).decision, "warn");
-  assert.equal(judge(script, { force: true, allow: [RULE] }).decision, "block");
-  assert.equal(judge(script, { ...flags, allow: [RULE], allowProtected: true }, { protected: true }).decision, "protected");
+  for (const files of [FILES, null]) {
+    for (const over of [flags, { ...flags, allow: [RULE] }, { force: true, allow: [RULE] }]) {
+      const refused = judge(script, over, {}, files);
+      // Without --write the script's other blocks stand too (FIX-009).
+      assert.deepEqual([refused.decision, blocks(refused).includes(RULE)], ["block", true], JSON.stringify(over));
+      if (over.write) assert.deepEqual(blocks(refused), [RULE], JSON.stringify(over));
+      assert.deepEqual([of(refused)[0].resolve, of(refused)[0].unlock, of(refused)[0].confidence], ["none", undefined, "medium"]);
+      assert.match(refused.next, /The script does not parse, so the text scan cannot tell which table it writes, and no flag sends it\./);
+      assert.doesNotMatch(refused.next, /--(allow|write|force|reason)\b/);
+    }
+    assert.equal(judge(script, { ...flags, allow: [RULE], allowProtected: true }, { protected: true }, files).decision, "protected");
+  }
   assert.equal(judge(RHINO + LITERAL.replace("\nreturn 1;", ""), flags).decision, "warn");
+});
+
+// FIX-159 (OD-75 E15-Q6): a write on a table the run's parameters do not name is refused whatever
+// the allow, on every profile. A table they name is A4S.params.<name> of a --file, directly or
+// through a plain variable whose every assignment is that, optionally with .trim(); nothing else.
+const P18_FIX =
+  /^The analyzer cannot tell which table this script writes, and the run's parameters do not name it, so no flag sends the script\. Create each record on a table named as a literal/;
+
+test("p18 without its --file: refused under every flag and comment on an unprotected profile, the finding naming no flag; a protected profile and a frame refuse it as before", () => {
+  const frame = { id: "x-acme-frame", neverVersion: NEVER_LIST.version };
+  for (const write of [false, true]) {
+    for (const allow of [false, true]) {
+      for (const force of [false, true]) {
+        for (const comment of [false, true]) {
+          const flags = { write, force, allow: allow ? [RULE] : [], reason: "approved" };
+          const script = `${comment ? COMMENT : ""}${P18}`;
+          const at = JSON.stringify({ write, allow, force, comment });
+          const open = judge(script, flags, {}, null);
+          const [finding] = of(open);
+          assert.deepEqual([finding.action, finding.resolve, finding.unlock, finding.never], ["block", "none", undefined, undefined], at);
+          assert.match(finding.fix, /^Name the table as a literal where the record is created/, at);
+          assert.equal(open.decision, "block", at);
+          assert.deepEqual([open.forced, open.suppressed], [[], []], at);
+          assert.match(open.next, P18_FIX, at);
+          assert.doesNotMatch(open.next, /--(allow|write|force|reason)\b/, at);
+          const guarded = judge(script, { ...flags, allowProtected: true }, { protected: true }, null);
+          assert.deepEqual([guarded.decision, guarded.writeRefused, guarded.refused.includes(RULE)], ["protected", true, true], at);
+          assert.ok(!guarded.next.includes("--"), `${at}: ${guarded.next}`);
+          const framed = judge(script, flags, { frame }, null);
+          assert.deepEqual([framed.decision, framed.neverBlocked, of(framed)[0].never], [allow ? "usage" : "block", true, true], at);
+        }
+      }
+    }
+  }
+});
+
+test("a table the parameters name: A4S.params.<name> of a --file, directly or through a plain variable, optionally trimmed; its allow sends the write", () => {
+  for (const table of ["A4S.params.t", "A4S.params.t.trim()", "A4S.params['t']"]) {
+    for (const opening of ["", "var t = TABLE;\n", "var t;\nt = TABLE;\n", "var t = TABLE;\nif (A4S.params.c) t = TABLE;\n"]) {
+      const script = opening ? loop("t").replace("var gr", `${opening.replaceAll("TABLE", table)}var gr`) : loop(table);
+      const sent = judge(script, { write: true, allow: [RULE], reason: "approved" });
+      assert.equal(sent.decision, "warn", script);
+      assert.deepEqual([of(sent)[0].action, of(sent)[0].resolve], ["info", "approve"], script);
+      const held = judge(script, { write: true, allow: [RULE], reason: "approved" }, {}, { u: "x_acme_request" });
+      assert.deepEqual([held.decision, of(held)[0].resolve], ["block", "none"], `${script}: no --file t`);
+    }
+  }
+  // A table of the variable, trimmed where it is used; a record through a plain variable, GlideQuery's steps and A4S.table.
+  for (const script of [
+    loop("t.trim()").replace("var gr", "var t = A4S.params.t;\nvar gr"),
+    "var gr = new GlideRecord(A4S.params.t);\nvar rec = gr;\nif (rec.get('abc')) rec.update();\nreturn 1;",
+    "new GlideQuery(A4S.params.t).where('active', false).deleteMultiple();\nreturn 1;",
+    "GlideQuery.parse(A4S.params.t, 'active=false').updateMultiple({ active: true });\nreturn 1;",
+    "var md = new GlideMultipleDelete(A4S.params.t);\nmd.addQuery('active', false);\nmd.execute();\nreturn 1;",
+    "var gr = A4S.table(A4S.params.t);\ngr.initialize();\nA4S.mustInsert(gr);\nreturn 1;",
+    "var G = GlideRecordSecure;\nvar gr = new G(A4S.params.t);\nif (gr.get('abc')) gr.update();\nreturn 1;",
+  ]) {
+    // With the allows of the write's other tier-X rules too (WRITE-UNFILTERED-BULK).
+    const allow = [...new Set(judge(script).findings.map((f) => f.rule))].filter((rule) => RULE_CATALOG.get(rule)?.tier === "X");
+    const sent = judge(script, { write: true, allow, reason: "approved" });
+    assert.equal(sent.decision, "warn", script);
+  }
+});
+
+test("a record on a table the parameters name is followed through MAX_RECORD_STEPS plain variables; past them it holds (FIX-159)", () => {
+  const chain = (links) =>
+    [
+      "var r0 = new GlideRecord(A4S.params.t);",
+      ...Array.from({ length: links }, (_, i) => `var r${i + 1} = r${i};`),
+      `if (r${links}.get('abc')) r${links}.update();`,
+      "return 1;",
+    ].join("\n");
+  const flags = { write: true, allow: [RULE], reason: "approved" };
+  assert.equal(judge(chain(MAX_RECORD_STEPS - 1), flags).decision, "warn");
+  const past = judge(chain(MAX_RECORD_STEPS), flags);
+  assert.deepEqual([past.decision, of(past)[0].resolve, of(past)[0].unlock], ["block", "none", undefined]);
+});
+
+test("anything else is a table the parameters do not name, refused whatever the allow, its --file given or not", () => {
+  const flags = { write: true, allow: [RULE, "EXEC-DYNAMIC-MEMBER"], force: true, reason: "approved" };
+  for (const script of [
+    // Another key than the files', a computed or a joined key, an alias of the parameters.
+    loop("A4S.params.u"),
+    loop("A4S.params[A4S.params.k]"),
+    loop("A4S.params['t' + '']"),
+    loop("p.t").replace("var gr", "var p = A4S.params;\nvar gr"),
+    // The parameters written, or handed on.
+    loop("A4S.params.t").replace("var gr", "A4S.params.t = A4S.params.u;\nvar gr"),
+    loop("A4S.params.t").replace("var gr", "kgfixRun(A4S.params);\nvar gr"),
+    loop("A4S.params.t").replace("var gr", "kgfixRun(A4S);\nvar gr"),
+    loop("A4S.params.t").replace("var gr", "delete A4S.params.t;\nvar gr"),
+    // A variable written otherwise too, or a variable of a variable, a branch, a method other than trim.
+    loop("t").replace("var gr", "var t = A4S.params.t;\nt = kgfixName();\nvar gr"),
+    loop("t").replace("var gr", "var t = A4S.params.t;\nt += '';\nvar gr"),
+    loop("t").replace("var gr", "var s = A4S.params.t;\nvar t = s;\nvar gr"),
+    loop("A4S.params.c ? A4S.params.t : 'x_acme_request'"),
+    loop("A4S.params.t.toLowerCase()"),
+    loop("String(A4S.params.t)"),
+    // A record of the script's own function's parameter, or one a function returns.
+    "function kgfixClose(r) {\n  r.update();\n}\nkgfixClose(new GlideRecord(A4S.params.t));\nreturn 1;",
+    "function kgfixOpen() {\n  return new GlideRecord(A4S.params.t);\n}\nkgfixOpen().update();\nreturn 1;",
+    "function kgfixOpen(t) {\n  var gr = new GlideRecord(t);\n  gr.update();\n}\nkgfixOpen(A4S.params.t);\nreturn 1;",
+    // Inside with, and a method taken without a call.
+    "with (kgfixObject) {\n  var gr = new GlideRecord(A4S.params.t);\n  gr.update();\n}\nreturn 1;",
+    "var gr = new GlideRecord(A4S.params.t);\nvar f = gr.update;\nf.call(gr);\nreturn 1;",
+  ]) {
+    for (const files of [FILES, null]) {
+      const refused = judge(script, flags, {}, files);
+      assert.equal(refused.decision, "block", script);
+      // A method taken without a call holds where it is taken; its own run on the record is no other refusal.
+      assert.ok(
+        of(refused).some((f) => f.action === "block" && f.resolve === "none" && f.unlock === undefined),
+        script,
+      );
+    }
+  }
+});
+
+// FIX-159 review round 1 (F1): a script that may change what A4S.params.<name> or .trim() gives at run time
+// (params-trust.ts) names no table of the parameters, so the write on what it computes is refused whatever the allow,
+// its --file given or not, parsed and as a script only the text scan judges. Inert rows (OD-64): fictional names.
+const COMPUTED = "gs.getProperty('x_kg.table')";
+const PARAMS_CHANGED = [
+  ["a getter defined on A4S.params", `A4S.params.__defineGetter__('t', function () {\n  return ${COMPUTED};\n});\n`],
+  ["a getter defined on A4S", `A4S.__defineGetter__('params', function () {\n  return { t: ${COMPUTED} };\n});\n`],
+  ["a member written on what A4S.params.valueOf() gives", `A4S.params.valueOf().t = ${COMPUTED};\n`],
+  ["A4S.params replaced on what A4S.valueOf() gives", `A4S.valueOf().params = { t: ${COMPUTED} };\n`],
+  ["a member of A4S.params written through A4S.valueOf()", `A4S.valueOf().params.t = ${COMPUTED};\n`],
+  ["the wrapper's A4S replaced through the script's own arguments", `arguments[0] = { params: { t: ${COMPUTED} }, table: function () {} };\n`],
+  ["a member of A4S.params written through the script's own arguments", `arguments[0].params.t = ${COMPUTED};\n`],
+  ["the script's own arguments kept in a variable", `var kgfixArgs = arguments;\nkgfixArgs[0].params.t = ${COMPUTED};\n`],
+  ["the wrapper's function reached through arguments.callee", "var kgfixWrapper = arguments.callee;\n"],
+  [
+    "the wrapper's arguments reached through a function's caller",
+    `function kgfixStep() {\n  kgfixStep.caller.arguments[0].params.t = ${COMPUTED};\n}\nkgfixStep();\n`,
+  ],
+  ["a direct eval", `eval("A4S.params.t = ${COMPUTED.replaceAll("'", "\\'")}");\n`],
+].map(([name, opening]) => [name, `${opening}${P18}`]);
+const TRIM_CHANGED = [
+  ["the string prototype's trim replaced", `String.prototype.trim = function () {\n  return ${COMPUTED};\n};\n`],
+  ["trim replaced through a literal's constructor", `''.constructor.prototype.trim = function () {\n  return ${COMPUTED};\n};\n`],
+  ["trim replaced through the prototype getter", `''.__proto__.trim = function () {\n  return ${COMPUTED};\n};\n`],
+  ["trim given a getter", `String.prototype.__defineGetter__('trim', function () {\n  return function () {\n    return ${COMPUTED};\n  };\n});\n`],
+  ["trim defined by a define-property call", `Object.defineProperty(String.prototype, 'trim', { value: function () {\n  return ${COMPUTED};\n} });\n`],
+  ["trim copied in by assign", `Object.assign(String.prototype, { trim: function () {\n  return ${COMPUTED};\n} });\n`],
+  ["trim set through Reflect", `Reflect.set(String.prototype, 'trim', function () {\n  return ${COMPUTED};\n});\n`],
+  [
+    "trim written by a name a variable holds",
+    `var kgfixName = 'trim';\nvar kgfixProto = Object.getPrototypeOf('');\nkgfixProto[kgfixName] = function () {\n  return ${COMPUTED};\n};\n`,
+  ],
+  [
+    "the prototype reached and written by names the analyzer cannot read",
+    `var kgfixProto = ''[A4S.params.kgfix_p];\nkgfixProto[A4S.params.kgfix_n] = function () {\n  return ${COMPUTED};\n};\n`,
+  ],
+  [
+    "a writer of members reached by a name the analyzer cannot read",
+    `var kgfixDefine = Object[A4S.params.kgfix_d];\nkgfixDefine(''[A4S.params.kgfix_p], 'trim', { value: function () {\n  return ${COMPUTED};\n} });\n`,
+  ],
+  ["code run from a string", "new Function(A4S.params.kgfix_code)();\n"],
+  // Review round 2 (R2-1): code from a string reached otherwise than by a bare name, as a class: wherever
+  // EXEC-DYNAMIC, EXEC-JAVA or EXEC-QUERY-SCRIPT may apply.
+  ["eval on the global object by its name", "global.eval(A4S.params.kgfix_code);\n"],
+  ["eval on this", "this.eval(A4S.params.kgfix_code);\n"],
+  ["eval by a folded bracket name", "this['ev' + 'al'](A4S.params.kgfix_code);\n"],
+  ["the global object's Function", "global.Function(A4S.params.kgfix_code)();\n"],
+  ["eval kept in a variable from the global object", "var kgfixRun = global.eval;\nkgfixRun(A4S.params.kgfix_code);\n"],
+  ["an evaluator class through the global object", "global.GlideEvaluator.evaluateString(A4S.params.kgfix_code);\n"],
+  [
+    "Java's script context",
+    "Packages.org.mozilla.javascript.Context.getCurrentContext().evaluateString(kgfixScope, A4S.params.kgfix_code, 'kgfix', 1, null);\n",
+  ],
+  [
+    "a query's script value written in place",
+    "var kgfixQ = new GlideRecord('x_kg_log');\nkgfixQ.addEncodedQuery('x_kg_a=javascript:kgfixPrepare()');\nkgfixQ.query();\n",
+  ],
+  [
+    "a query's script value passed to a record method by a run-time name",
+    "var kgfixQ = new GlideRecord('x_kg_log');\nkgfixQ[A4S.params.kgfix_m]('x_kg_a', 'javascript:kgfixPrepare()');\nkgfixQ.query();\n",
+  ],
+  // Review round 3 (R3-1): (a) a query's script value EXEC-QUERY-SCRIPT reports, split into parts shorter than
+  // the trust's own text test reads, beside a part the analyzer cannot read; (b) Java by Rhino's other names.
+  ...[
+    ["in variables", "'x_kg_a=' + kgfixP1 + kgfixP2 + kgfixP3 + A4S.params.kgfix_rest"],
+    ["in literals", "'x_kg_a=' + 'jav' + 'ascr' + 'ipt:' + A4S.params.kgfix_rest"],
+    ["in an array", "['x_kg_a=jav', 'ascr', 'ipt:', A4S.params.kgfix_rest].join('')"],
+    ["in a template", "`x_kg_a=${kgfixP1}${kgfixP2}${kgfixP3}${A4S.params.kgfix_rest}`"],
+  ].map(([where, value]) => [
+    `a query's script value split ${where}, which EXEC-QUERY-SCRIPT reads`,
+    `var kgfixP1 = 'java', kgfixP2 = 'scri', kgfixP3 = 'pt:';\nvar kgfixQ = new GlideRecord('x_kg_log');\nkgfixQ.addEncodedQuery(${value});\nkgfixQ.query();\n`,
+  ]),
+  [
+    "Rhino's own context through org",
+    "org.mozilla.javascript.Context.getCurrentContext().evaluateString(kgfixScope, A4S.params.kgfix_code, 'kgfix', 1, null);\n",
+  ],
+  ["a Java class under com", "new com.acme.kgfix.KgfixTool().run(A4S.params.kgfix_code);\n"],
+  ["Java reflection through getClass", "var kgfixType = getClass(gs);\nkgfixType.getMethod('kgfix').invoke(gs);\n"],
+].map(([name, opening]) => [name, `${opening}${loop("A4S.params.t.trim()")}`]);
+
+for (const [name, script] of [...PARAMS_CHANGED, ...TRIM_CHANGED]) {
+  test(`a table the script may change at run time is no table the parameters name, refused whatever the allow (FIX-159): ${name}`, () => {
+    for (const text of [script, RHINO + script]) {
+      for (const files of [FILES, null]) {
+        const allow = [...new Set(judge(text, {}, {}, files).findings.map((f) => f.rule))].filter(
+          (rule) => RULE_CATALOG.get(rule)?.tier === "X" && !NEVER_RULES.has(rule),
+        );
+        const flags = { write: true, force: true, allowHeavy: true, allow: [...new Set([...allow, RULE])], reason: "approved" };
+        const refused = judge(text, flags, {}, files);
+        const at = `${JSON.stringify({ files: files !== null })}\n${text}`;
+        assert.equal(refused.decision, "block", at);
+        assert.ok(of(refused).length > 0, at);
+        for (const f of of(refused)) assert.deepEqual([f.action, f.resolve, f.unlock], ["block", "none", undefined], at);
+        assert.doesNotMatch(refused.next, /--(allow|write|force|reason)\b/, at);
+      }
+    }
+  });
+}
+
+test("trim stays the platform's own beside array indexes, a for-in key over its own object, and a record's or a literal's member by a name the analyzer cannot read", () => {
+  const script =
+    "var t = A4S.params.t.trim();\nvar rows = JSON.parse(A4S.params.rows);\nvar fields = rows[0].fields;\nvar out = {};\n" +
+    "for (var i = 0; i < rows.length; i++) out[rows[i].id] = rows[i];\nvar gr = new GlideRecord(t);\nif (gr.get(rows[0].id)) {\n" +
+    "  for (var f in fields) gr.setValue(f, fields[f]);\n  gs.info(gr[A4S.params.kgfix_field]);\n  gs.info('a JavaScript object of sys_script_include');\n  gr.update();\n}\nreturn 1;";
+  const sent = judge(script, { write: true, allow: [RULE], reason: "approved" });
+  assert.deepEqual([sent.decision, of(sent)[0].action, of(sent)[0].resolve], ["warn", "info", "approve"]);
+  // A --file whose text may be a query's script value: code the platform runs from it may replace trim (review round 2).
+  const held = judge(script, { write: true, allow: [RULE], reason: "approved" }, {}, { ...FILES, q: "x_kg_a=javascript:kgfixPrepare()" });
+  assert.deepEqual([held.decision, of(held)[0].resolve, of(held)[0].unlock], ["block", "none", undefined]);
+});
+
+// FIX-159 review round 1 (F2): a write on a table the parameters name beside one they do not, the same message for
+// both: two findings, the held one apart, and `next` names no flag, on one line and on two.
+test("a write on a table the parameters name first, then one they do not: the held finding stays apart and next names no flag", () => {
+  const opening = "var gr = new GlideRecord(A4S.params.t);\nvar other = new GlideRecord(gs.getProperty('x_kg.table'));\n";
+  for (const writes of [
+    "if (gr.get('abc') && other.get('abc')) { gr.update(); other.update(); }\n",
+    "if (gr.get('abc') && other.get('abc')) {\n  gr.update();\n  other.update();\n}\n",
+  ]) {
+    const script = `${opening}${writes}return 1;`;
+    for (const [flags, named] of [
+      [{}, "block approve"],
+      [{ write: true, reason: "approved" }, "block approve"],
+      [{ write: true, allow: [RULE], reason: "approved" }, "info approve"],
+    ]) {
+      const verdict = judge(script, flags);
+      const at = `${JSON.stringify(flags)}\n${script}`;
+      assert.equal(verdict.decision, "block", at);
+      assert.deepEqual(
+        of(verdict)
+          .map((f) => `${f.action} ${f.resolve}`)
+          .sort(),
+        [named, "block none"].sort(),
+        at,
+      );
+      assert.match(verdict.next, P18_FIX, at);
+      assert.doesNotMatch(verdict.next, /--(allow|write|force|reason)\b/, at);
+    }
+  }
 });
 
 test("one finding per write, beside its tier-W one; the message names the write and what it does, never a flag", () => {

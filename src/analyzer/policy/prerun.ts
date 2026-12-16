@@ -11,6 +11,9 @@
 // the profile refused (the list refuses it), so its decision is `block`, never `protected`.
 // Inside a story frame the list has rows of its own (WRITE-UNRESOLVED-TABLE, B-036; elsewhere a
 // tier-X rule `--allow` unlocks), and FRAME-READ-STRICT (B-967, rules/frame.ts) is held the same way.
+// A W or X finding its rule reports with `resolve: "none"` (WRITE-UNRESOLVED-TABLE on a table the
+// run's parameters do not name, FIX-159) is refused whatever the flags, on every profile; a
+// protected profile counts it as a write it refused, as before.
 // A script the analyzer could not parse is never forced onto a protected instance, and elsewhere
 // only together with `--write` (FIX-009): only a text scan judged it, so neither the load guard nor
 // the exact write rules ran, and a write the scan missed runs as a write or not at all. The PERF
@@ -275,6 +278,14 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
       f.action = "block";
       f.resolve = "none";
       refused.add(f.rule);
+      continue;
+    }
+    // A W or X finding its rule reports with `resolve: "none"` holds: no flag unlocks it, and a
+    // protected profile refuses it as every write (above). WRITE-UNRESOLVED-TABLE on a table the
+    // run's parameters do not name is one (FIX-159; OD-75 E15-Q6).
+    if (f.resolve === "none") {
+      f.action = "block";
+      delete f.unlock;
       continue;
     }
     f.resolve = "approve";

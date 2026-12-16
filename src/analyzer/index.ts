@@ -20,7 +20,7 @@ import { queryScriptRule } from "./rules/query-script.js";
 import { mergeTargets, targetsRule, type TargetsSink } from "./rules/targets.js";
 import { knowledgeHooks, recordTracker } from "./rules/records.js";
 import { trailerFindings } from "./rules/trailer.js";
-import { unresolvedTableRules } from "./rules/unresolved-table.js";
+import { holdTrimmed, unresolvedTableRules } from "./rules/unresolved-table.js";
 import { writeRule } from "./rules/write.js";
 import type { Comment, Program } from "../../vendor/acorn/acorn.mjs";
 import { createSource, type Source } from "./source.js";
@@ -60,33 +60,36 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
     // lowers (B-259 review round 7).
     const scan = parsed.ok ? undefined : scanOrRefuse(source, { raw: options.raw, files: options.files, frame: options.frame });
     const kb: KbSink = {};
+    // A write the parameters name through `.trim()` holds where code from a string runs (FIX-159, holdTrimmed).
     const findings = parsed.ok
-      ? walk(
-          parsed.program,
-          [
-            esRule({ es, source, global: options.scope === "global" }),
-            writeRule({ rollback: options.rollback, ...hooks }),
-            dangerousRule(hooks.hasScriptField ? { hasScriptField: hooks.hasScriptField } : {}),
-            neverRule({ files: options.files, raw: options.raw }, sink),
-            ...unresolvedTableRules({ raw: options.raw, frame: options.frame }),
-            // After the never rule too: its `finish` leaves in the sink what the script lets it trust.
-            queryScriptRule({
-              ...(options.files ? { files: options.files } : {}),
-              ...(options.frame ? { frame: true } : {}),
-              targets: bodySink,
-              trust: () => sink.dataTrust?.() ?? NO_DATA_TRUST,
-            }),
-            dataRule(),
-            // The KB and PERF rules only add findings: they judge the record of a helper that may not be the wrapper's (FIX-141).
-            readsLikely(kbRule(options.knowledge, { raw: options.raw, write: options.write, sink: kb })),
-            correctnessRule({ raw: options.raw, scoped: options.scoped ?? (options.scope !== undefined && options.scope !== "global"), tracker, ...hooks }),
-            readsLikely(perfRule({ ...hooks, raw: options.raw, tracker })),
-            ...(options.frame ? [frameRule()] : []),
-            // After the never rule: its `finish` leaves in the sink the fields this one reads.
-            targetsRule(sink),
-          ],
-          { source, raw: options.raw === true },
-        ).findings
+      ? holdTrimmed(
+          walk(
+            parsed.program,
+            [
+              esRule({ es, source, global: options.scope === "global" }),
+              writeRule({ rollback: options.rollback, ...hooks }),
+              dangerousRule(hooks.hasScriptField ? { hasScriptField: hooks.hasScriptField } : {}),
+              neverRule({ files: options.files, raw: options.raw }, sink),
+              ...unresolvedTableRules({ raw: options.raw, frame: options.frame, ...(options.files ? { files: options.files } : {}) }),
+              // After the never rule too: its `finish` leaves in the sink what the script lets it trust.
+              queryScriptRule({
+                ...(options.files ? { files: options.files } : {}),
+                ...(options.frame ? { frame: true } : {}),
+                targets: bodySink,
+                trust: () => sink.dataTrust?.() ?? NO_DATA_TRUST,
+              }),
+              dataRule(),
+              // The KB and PERF rules only add findings: they judge the record of a helper that may not be the wrapper's (FIX-141).
+              readsLikely(kbRule(options.knowledge, { raw: options.raw, write: options.write, sink: kb })),
+              correctnessRule({ raw: options.raw, scoped: options.scoped ?? (options.scope !== undefined && options.scope !== "global"), tracker, ...hooks }),
+              readsLikely(perfRule({ ...hooks, raw: options.raw, tracker })),
+              ...(options.frame ? [frameRule()] : []),
+              // After the never rule: its `finish` leaves in the sink the fields this one reads.
+              targetsRule(sink),
+            ],
+            { source, raw: options.raw === true },
+          ).findings,
+        )
       : [...unparsedFindings(source, parsed.error, { raw: options.raw }), ...scan!.findings];
     const targets = mergeTargets(sink.targets, bodySink.targets);
     return {

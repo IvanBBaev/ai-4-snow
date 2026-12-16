@@ -85,6 +85,8 @@ import { calledMember, childrenOf, isAssignTarget, isFunction, isVariableName, s
 import { parseEncodedQuery, type EncodedQuery, type QueryTerm } from "../encoded-query.js";
 import { UNTYPED_METHODS, frameRow } from "../frame-list.js";
 import { argumentsFrom, memberNameOf, methodRuns, takenFlow, takenMethod, type Argument } from "../invocations.js";
+import { JAVA_ROOTS } from "../java-roots.js";
+import { paramsTrust } from "../params-trust.js";
 import { POLICY_PROPERTY_RULE, type PolicyFinding, type RuleDef } from "../policy/prerun.js";
 import { isScriptFunction, onlyCalledIn, type Binding, type Definition, type ScopeAnalysis } from "../scope.js";
 import type { AnalyzeOptions, Confidence, Position } from "../types.js";
@@ -402,7 +404,7 @@ const THIS_METHODS: ReadonlySet<string> = new Set(["call", "apply", "bind"]);
  */
 const HANDING_BUILTINS: ReadonlySet<string> = new Set(["Object", "Reflect", "Function", "Array"]);
 /** The groups of server globals whose names are no record: a method chosen at run time on one sets no field. */
-const NON_RECORD_GLOBALS: ReadonlySet<string> = new Set(["ecmascript", "rhino", "platform", "wrapper", "platform-internal"]);
+const NON_RECORD_GLOBALS: ReadonlySet<string> = new Set(["ecmascript", "rhino", "rhino-java", "platform", "wrapper", "platform-internal"]);
 /** The record classes whose prototype's methods are a record's own (`GlideRecord.prototype.deleteMultiple`). */
 const RECORD_CLASSES: ReadonlySet<string> = new Set(["GlideRecord", "GlideRecordSecure", "GlideAggregate", "GlideQuery"]);
 
@@ -718,10 +720,11 @@ function isCatalogued(name: string): boolean {
 
 /**
  * The roots of the namespaces whose every member may be a class (review round 3): the global object
- * (`global`, `globalThis`), Java (`Packages`, `java`, `javax`) and `SNC`, the platform's internal
- * classes; the scopes (`x_*`, `sn_*`) are by prefix.
+ * (`global`, `globalThis`), Java's ways (`Packages`, `java`, `org`, … `importPackage`, the one set of
+ * java-roots.ts, FIX-159) and `SNC`, the platform's internal classes; the scopes (`x_*`, `sn_*`) are
+ * by prefix.
  */
-const NAMESPACE_ROOTS: ReadonlySet<string> = new Set(["SNC", "global", "globalThis", "Packages", "java", "javax"]);
+const NAMESPACE_ROOTS: ReadonlySet<string> = new Set(["SNC", "global", "globalThis", ...JAVA_ROOTS]);
 
 /** True when a global's dotted name is a namespace, the global object, or a member of one. */
 export function isNamespaceName(name: string): boolean {
@@ -3156,8 +3159,8 @@ export function neverRule(
    * (`Object.defineProperty`, `Object.assign`, `__defineGetter__`) or uses `with`: then no member
    * goes to one as data, and `JSON.parse` gives no data the analyzer trusts. What may be the global
    * object is `this`, `global` or what the namespace question says may be one (a local that holds
-   * `this`). `A4S.params` holds the run's parameters where the script reads it only as
-   * `A4S.params.x` and writes nothing below it.
+   * `this`). `A4S.params` holds the run's parameters where the script cannot change what it gives
+   * (params-trust.ts, shared with FIX-159's table the parameters name).
    */
   let dataTrust: DataTrust | undefined;
   /** A context of the walk, for what the script's `javascript:` values' scripts trust (FIX-113): what `trustOf` asks, it asks of the nodes themselves. */
@@ -3165,20 +3168,12 @@ export function neverRule(
   const trustOf = (ctx: WalkContext): DataTrust => {
     if (dataTrust) return dataTrust;
     let replaced = false;
-    let paramsEscape = false;
     let recordClassWritten = false;
     const global = (node: AnyNode): string | undefined => {
       const at = unwrap(node);
       const name = globalName(at, ctx.scopes) ?? aliasedGlobalName(at, ctx.scopes);
       return name === undefined ? undefined : stripGlobal(name);
     };
-    /** The root identifier of a member chain, if it has one. */
-    const rootOf = (node: AnyNode): AnyNode => {
-      let at = unwrap(node);
-      while (at.type === "MemberExpression") at = unwrap(at.object);
-      return at;
-    };
-    const isA4S = (node: AnyNode): boolean => node.type === "Identifier" && node.name === "A4S" && !ctx.scopes.resolve(node);
     const target = (node: AnyNode | null | undefined): void => {
       if (!node) return;
       const at = unwrap(node);
@@ -3201,7 +3196,6 @@ export function neverRule(
           ctx.values.valueOf(object).some(isUntyped))
       )
         replaced = true;
-      if (isA4S(rootOf(at))) paramsEscape = true;
     };
     const stack: Array<{ node: AnyNode; parent: AnyNode | undefined; key: string }> = [{ node: ctx.program, parent: undefined, key: "" }];
     while (stack.length > 0) {
@@ -3248,19 +3242,12 @@ export function neverRule(
             const read = parent.type === "MemberExpression" && parent.object === node && memberName(parent, ctx) !== undefined;
             // `gs` and `JSON` handed on may get a member written where the analyzer does not see it.
             if (DATA_OWNERS.has(node.name) && !read) replaced = true;
-            // `A4S` and `A4S.params` read only as the object of a member read.
-            if (isA4S(node) && !read) paramsEscape = true;
-          }
-          break;
-        case "MemberExpression":
-          if (isA4S(unwrap(node.object)) && memberName(node, ctx) === "params" && (parent?.type !== "MemberExpression" || parent.object !== node)) {
-            paramsEscape = true;
           }
           break;
       }
       for (const child of childrenOf(node)) stack.push({ node: child.node, parent: node, key: child.key });
     }
-    const own: DataTrust = { calls: !replaced, json: !replaced, params: !paramsEscape, records: !replaced && !recordClassWritten };
+    const own: DataTrust = { calls: !replaced, json: !replaced, params: paramsTrust(ctx).params, records: !replaced && !recordClassWritten };
     const outer = options.trust?.();
     // The script of a `javascript:` value: what the script around it may have replaced runs first (FIX-113).
     return (dataTrust = outer ? { calls: own.calls && outer.calls, json: own.json && outer.json, params: false, records: own.records && outer.records } : own);

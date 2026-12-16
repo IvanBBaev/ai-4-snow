@@ -715,17 +715,25 @@ for (const row of NEVER_LIST.rows) {
   }
 }
 
-test("WRITE-UNRESOLVED-TABLE: --allow of it is a usage error in a story frame, and unlocks the rule outside one (B-036)", () => {
+test("WRITE-UNRESOLVED-TABLE: --allow of it is a usage error in a story frame, and unlocks the rule outside one on a table the parameters name (B-036, FIX-159)", () => {
   const script = "var gr = new GlideRecord(A4S.params.t);\ngr.query();\nwhile (gr.next()) gr.deleteRecord();";
   const flags = { write: true, reason: "approved", allow: ["WRITE-UNRESOLVED-TABLE"] };
-  assert.equal(judge(script, flags).decision, "warn");
+  const file = { t: "x_acme_request\n" };
+  assert.equal(judgeFiles(file, script, flags).decision, "warn");
+  // Without its --file the run's parameters name no table of it: no flag sends it (FIX-159).
+  assert.equal(judge(script, flags).decision, "block");
   for (const isProtected of [false, true]) {
     const framed = judge(script, flags, { protected: isProtected, frame: FRAME });
     assert.equal(framed.decision, "usage");
     assert.deepEqual(framed.usage, ["--allow WRITE-UNRESOLVED-TABLE: WRITE-UNRESOLVED-TABLE is on the never list in a story frame; no flag unlocks it"]);
   }
   // The fix asks for a literal outside a frame; inside one no write of the script is sent.
-  const fixOf = (context) => judge(script, {}, context).findings.find((f) => f.rule === "WRITE-UNRESOLVED-TABLE").fix;
+  const fixOf = (context, files) =>
+    judgeScript(script, { flags: flagsOf({}), context, includeInfo: true, all: true, ...(files ? { files } : {}) }).findings.find(
+      (f) => f.rule === "WRITE-UNRESOLVED-TABLE",
+    ).fix;
+  // The fix is the same with and without the --file; next names the --file where it is missing (FIX-159).
+  assert.match(fixOf({ protected: false }, file), /^Name the table as a literal where the record is created/);
   assert.match(fixOf({ protected: false }), /^Name the table as a literal where the record is created/);
   assert.match(fixOf({ protected: false, frame: FRAME }), /^Remove this write\./);
 });
@@ -1289,14 +1297,17 @@ test("read idioms and ordinary writes beside a listed name are judged by their o
     if (name === "this[m]() beside a read of sys_audit") assert.deepEqual(blocks, ["META-WRAPPER-INTERNAL"], name);
     else assert.ok(["pass", "warn"].includes(allowed.decision), `${name}: ${blocks}`);
   }
-  for (const [name, [script, flags]] of Object.entries(ORDINARY_WRITES)) {
+  for (const [name, [script, flags, held]] of Object.entries(ORDINARY_WRITES)) {
     const verdict = judge(script, flags);
     assert.deepEqual(
       verdict.findings.filter((f) => f.never),
       [],
       name,
     );
-    assert.ok(["pass", "warn"].includes(verdict.decision), `${name}: ${verdict.findings.filter((f) => f.action === "block").map((f) => f.rule)}`);
+    const blocks = verdict.findings.filter((f) => f.action === "block").map((f) => `${f.rule} ${f.resolve}`);
+    // A write on a table the run's parameters do not name holds whatever the allow (FIX-159), its own rule's, not the never list's.
+    if (held) assert.deepEqual([verdict.decision, [...new Set(blocks)]], ["block", ["WRITE-UNRESOLVED-TABLE none"]], name);
+    else assert.ok(["pass", "warn"].includes(verdict.decision), `${name}: ${blocks}`);
   }
   // A listed table that does reach the write is still refused: a record handed to the helper.
   const handed = judge(

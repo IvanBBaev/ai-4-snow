@@ -2,8 +2,9 @@
 // `--file t=…` names, is refused by `run`, `check` and the dry run whatever the flags, comments and
 // `--raw`, on an unprotected and a protected profile and without any; `next` asks for a read-only
 // count first; the user's bare `--allow WRITE-UNRESOLVED-TABLE` beside `--write`, and the approval
-// of its dry run, send it; on a protected profile nothing does. The same loop over a literal table
-// keeps its verdict. A refusal sends no request.
+// of its dry run, send it; on a protected profile nothing does. Without its `--file`, and in a script
+// only the text scan judges, the run's parameters name no table of it, so no flag sends it (FIX-159).
+// The same loop over a literal table keeps its verdict. A refusal sends no request.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
@@ -58,7 +59,11 @@ test("unprotected: p18 is refused without the allow, whatever the other flags an
     assert.deepEqual([out.exit, out.json.failure], [3, "blocked"], at);
     assert.deepEqual(out.instance.calls, [], at);
     const finding = ruleOf(out);
-    if (flags !== ALLOW) assert.deepEqual([finding.action, finding.resolve, finding.unlock], ["block", "approve", `--allow ${RULE}`], at);
+    // The text scan names no table of the run's parameters, so no flag sends its untied write (FIX-159).
+    const scanned = script.startsWith("for each");
+    if (flags !== ALLOW) {
+      assert.deepEqual([finding.action, finding.resolve, finding.unlock], scanned ? ["block", "none", undefined] : ["block", "approve", `--allow ${RULE}`], at);
+    }
   }
 });
 
@@ -88,8 +93,23 @@ test("the bare allow beside --write passes the analyzer, and the approval of its
   const out = await cli(["run", ...WRITE, ...ALLOW], P18, { approve: true });
   assert.equal(out.exit, 0, out.stdout);
   assert.ok(out.instance.calls.length > 0, "sent");
-  const checked = await cli(["check", ...WRITE, ...ALLOW], P18, { files: false });
+  const checked = await cli(["check", ...WRITE, ...ALLOW], P18);
   assert.deepEqual([checked.exit, checked.json.decision], [0, "warn"], checked.stdout);
+  // Without the --file, the run's parameters name no table of it: the allow sends nothing (FIX-159).
+  for (const [argv, script] of [
+    [["run", ...WRITE, ...ALLOW], P18],
+    [["run", ...WRITE, ...ALLOW, "--force"], P18],
+    [["run", ...WRITE, ...ALLOW, "--dry-run"], P18],
+    [["run", ...WRITE, ...ALLOW, "--force"], COMMENT + P18],
+    [["check", ...WRITE, ...ALLOW], P18],
+  ]) {
+    const refused = await cli(argv, script, { approve: true, files: false });
+    const decided = argv[0] === "run" ? refused.json.failure : refused.json.decision;
+    assert.deepEqual([refused.exit, decided, refused.instance.calls], [3, argv[0] === "run" ? "blocked" : "block", []], argv.join(" "));
+    assert.deepEqual([ruleOf(refused).resolve, ruleOf(refused).unlock], ["none", undefined], argv.join(" "));
+    assert.match(refused.json.next, /no flag sends the script\. Create each record on a table named as a literal/);
+    assert.deepEqual(refused.json.next.match(/--[a-z][a-z-]*/g), ["--file"]);
+  }
 });
 
 test("protected: p18 is refused under every flag, and next names none", async () => {
@@ -114,10 +134,13 @@ test("protected: p18 is refused under every flag, and next names none", async ()
 });
 
 test("check refuses it without any profile, on an unprotected and on a protected one", async () => {
+  // With no --file, the run's parameters name no table of it (FIX-159): next names the fixes, no count.
   const bare = await runCli(["check", "-"], { env: testEnv(), stdin: P18 });
   assert.deepEqual([bare.exit, bare.json.decision], [3, "block"]);
   assert.equal(bare.json.analysis.findings.find((f) => f.rule === RULE).action, "block");
-  assert.match(bare.json.next, /A4S\.count\(table, query\)/);
+  assert.match(bare.json.next, /or pass the table's name as a --file and create the record on A4S\.params\.<name>\./);
+  // check takes a --file with --write only: with it, next asks for the count first.
+  assert.match((await cli(["check", ...WRITE], P18)).json.next, /A4S\.count\(table, query\)/);
   for (const isProtected of [false, true]) {
     const out = await cli(["check"], P18, { isProtected, files: false });
     assert.equal(out.exit, 3);

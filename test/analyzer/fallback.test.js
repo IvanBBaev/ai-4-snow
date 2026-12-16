@@ -382,7 +382,8 @@ test("a record write the scan cannot tie to tables it spells is WRITE-UNRESOLVED
   ]) {
     const found = unresolved(text);
     assert.equal(found.length, 1, text);
-    assert.deepEqual([found[0].action, found[0].resolve, found[0].confidence], ["block", "approve", "medium"], text);
+    // No flag sends an untied write (FIX-159): the scan reads no table of the run's parameters.
+    assert.deepEqual([found[0].action, found[0].resolve, found[0].unlock, found[0].confidence], ["block", "none", undefined, "medium"], text);
     assert.match(found[0].message, /a table the analyzer cannot resolve to a literal name/);
   }
   for (const text of [
@@ -619,7 +620,9 @@ function unloaded(script) {
     all: true,
   });
   const findings = verdict.findings.filter((f) => f.rule === "CORR-UPDATE-UNLOADED");
-  assert.equal(verdict.decision, findings.length > 0 ? "block" : "warn", script);
+  // An untied write is refused whatever the flags (FIX-159): elsewhere this rule decides.
+  const untied = verdict.findings.some((f) => f.rule === "WRITE-UNRESOLVED-TABLE" && f.resolve === "none");
+  assert.equal(verdict.decision, findings.length > 0 || untied ? "block" : "warn", script);
   return findings;
 }
 const RECORD = "var gr = new GlideRecord('incident');\n";

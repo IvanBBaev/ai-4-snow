@@ -2,7 +2,8 @@
   "$comment": [
     "Identifiers a server-side script may use without declaring them (reviews/07 §4.4 CORR-UNDEFINED-VAR, CORR-BR-CONTEXT, CORR-CLIENT-API), read by src/analyzer/api.ts.",
     "available: true when the name is defined in Scripts - Background; false for names from other contexts, which fail at run time there. `rule` names the rule that reports them.",
-    "namespaces: identifier prefixes of application scopes; any name under them is treated as defined (a script include in that scope)."
+    "namespaces: identifier prefixes of application scopes; any name under them is treated as defined (a script include in that scope).",
+    "rhino-java: Rhino's other top-level ways to Java (FIX-159), standard Rhino not yet observed in Scripts - Background (Q-026): counted as defined, so a script that uses one gets EXEC-JAVA as for `java` (src/analyzer/java-roots.ts)."
   ],
   "groups": [
     {
@@ -21,6 +22,12 @@
       "available": true,
       "verified": true,
       "names": ["Packages", "java", "javax", "JavaImporter", "JavaAdapter", "importClass", "importPackage", "global"]
+    },
+    {
+      "id": "rhino-java",
+      "available": true,
+      "verified": false,
+      "names": ["org", "com", "edu", "net", "getClass"]
     },
     {
       "id": "platform",

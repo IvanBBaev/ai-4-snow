@@ -1,8 +1,17 @@
 // WRITE-UNRESOLVED-TABLE (B-036; OD-53 I4-Q13): a record write whose table the analyzer cannot
 // resolve to a literal. Pure: no I/O.
 //
-// Tier X, never suppressible: outside a story frame only the user's `--allow
-// WRITE-UNRESOLVED-TABLE` unlocks it, inside one it is a row of the never list (scope `frame`).
+// Tier X, never suppressible: inside a story frame it is a row of the never list (scope `frame`).
+// Outside one (FIX-159; OD-75 E15-Q6) only a write on a table the run's parameters name waits for the
+// user's `--allow WRITE-UNRESOLVED-TABLE` (and `next`'s read-only count first): a table
+// `A4S.params.<name>` of a `--file`, which the never list reads (FIX-064), directly or through a
+// plain variable whose every assignment is that, optionally with `.trim()`, on a record created on it
+// and followed as below to the write, in a script that cannot change what `A4S.params` or `.trim()`
+// gives (params-trust.ts). Every other write is refused whatever the flags, on every profile
+// (`resolve: "none"`, no `unlock`), and `next` names its fixes: a table named as a literal, or the
+// table passed as a `--file`. Fail closed: a record of the script's own function's parameter, one a
+// function returns, one in a branch or a container, a script with `with`, `--raw` and a tag's value
+// are not followed.
 // The finding comes beside the tier-W one of the same write (WRITE-DML, WRITE-BULK, write.ts),
 // one per write. A write is:
 //   - a call of a record-write method (`gr.update()`, `gr['update']()`, as the tag of a template,
@@ -60,10 +69,11 @@ import type {
 import { effectsAt, memberEffects, serverGlobal, stripGlobal, tableEffects, type EffectMatch, type TableEntry } from "../api.js";
 import { isFunction, staticPropertyName, valueFlow } from "../ast.js";
 import { isReflectApply } from "../invocations.js";
+import { CODE_FROM_STRING, holdsQueryScript, paramsTrust } from "../params-trust.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import { isScriptFunction, type Binding } from "../scope.js";
-import type { Position } from "../types.js";
-import { aliasedGlobalName, globalName, isTaken } from "../values.js";
+import type { Finding, Position } from "../types.js";
+import { aliasedGlobalName, globalName, isTaken, mayBeOther } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import { NEVER_OPS, type NeverOp } from "../../never/index.js";
 import { CALLED_FACT, TIER_X, tableMessage } from "./dangerous.js";
@@ -85,8 +95,41 @@ export const MAX_RECORD_TABLES = 64;
 
 const FIX = "Name the table as a literal where the record is created, such as new GlideRecord('x_acme_request'), so the analyzer can check the write.";
 
+/** How the run's parameters name a table (FIX-159): not at all, plainly, or through `.trim()`. */
+type Naming = false | "plain" | "trim";
+
+/** Two namings of one value: "trim" where either needs `.trim()`, false where either names nothing. */
+const joined = (a: Naming, b: Naming): Naming => (a === false || b === false ? false : a === "trim" || b === "trim" ? "trim" : "plain");
+
+/** The findings of writes the run's parameters name only through `.trim()`: {@link holdTrimmed} holds them where code from a string runs. */
+const TRIMMED = new WeakSet<object>();
+
+/**
+ * After the walk (FIX-159 review round 3): a write the run's parameters name only through `.trim()`
+ * is refused whatever the flags where EXEC-DYNAMIC, EXEC-JAVA or EXEC-QUERY-SCRIPT reports in the
+ * script, as code from a string the analyzer does not read may have replaced `trim`. The trust's
+ * own name and text tests (params-trust.ts) decline earlier; this makes it exactly as wide as the
+ * analyzer's own detection of such code. Returns the findings.
+ */
+export function holdTrimmed<T extends Finding>(findings: T[]): T[] {
+  if (!findings.some((f) => CODE_FROM_STRING.has(f.rule))) return findings;
+  for (const f of findings) {
+    if (!TRIMMED.has(f)) continue;
+    f.resolve = "none";
+    delete f.unlock;
+  }
+  return findings;
+}
+
 /** The fix of a write method taken as a value, whose record no name can tell. */
 const CALL_FIX = "Call the method on the record itself, created on a table named as a literal, such as new GlideRecord('x_acme_request').";
+
+/**
+ * The fix of a write on a record the script's own function is given as a parameter, which the analyzer
+ * follows only through a plain call of the function by its own name (FIX-159 review round 2).
+ */
+const HANDED_FIX =
+  "Create the record on a table named as a literal, such as new GlideRecord('x_acme_request'), and write it where it is created, or hand it to the function by a plain call of its own name, such as save(gr), where the script enters the function no other way: the analyzer does not follow a record through .call, .apply, a spread, an array's callback, a parameter with a default, a pattern or a rest element, a copy of the function's name or a name that holds other functions too, into a function that reads arguments, is also handed out or kept in an array, or is called through the global object.";
 
 /** The fix of a write in a script with a `with`, where any name may be a member of its object. */
 const WITH_FIX =
@@ -114,6 +157,8 @@ export function unresolvedTableEffect(ops: readonly NeverOp[]): string {
 
 export interface UnresolvedTableOptions {
   raw?: boolean;
+  /** The text of each `--file` by its parameter's name: `A4S.params.<name>` of one is a table the run's parameters name (FIX-159). */
+  files?: Readonly<Record<string, string>>;
   /** The script runs in a story frame: the write is refused there, so the fix is the never list's. */
   frame?: boolean;
 }
@@ -143,6 +188,11 @@ interface Site {
   reads?: readonly AnyNode[];
   /** A name called inside `with (object)`, on a record the value model types. */
   inWith?: { readonly object: AnyNode; readonly nested: boolean };
+  /**
+   * What tells whether the run's parameters name the table (FIX-159), where `record` does not: the
+   * record a write runs on (`gr[m]()`, `f.call(gr)`), or a GlideMultiple* global's table argument.
+   */
+  origin?: { readonly node: AnyNode; readonly kind: "record" | "table" };
 }
 
 /** The tier-X rules of some tables: the first table each comes from, and how many more have it. */
@@ -248,7 +298,7 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
       what: "A method named at run time",
       ops: opsOfNames(ctx.valueOf(member.property)),
       untyped: false,
-      ...(isOpen ? {} : { reads: [member.object] }),
+      ...(isOpen ? { origin: { node: member.object, kind: "record" } } : { reads: [member.object] }),
     });
   };
 
@@ -303,7 +353,7 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
       what: "A function run with the record as this",
       ops: opsOfThisCall(target, ctx),
       untyped: false,
-      ...(isOpen ? {} : { reads: [record] }),
+      ...(isOpen ? { origin: { node: record, kind: "record" } } : { reads: [record] }),
     });
   };
 
@@ -438,8 +488,10 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
         add(node, { ...site, reads: table ? [node, table] : [node] });
         continue;
       }
-      if (called) add(node, site);
-      else if (valueFlow(node, ctx.ancestors) !== undefined) {
+      if (called) {
+        const table = ctx.parent?.type === "NewExpression" || ctx.parent?.type === "CallExpression" ? ctx.parent.arguments[match.entry.tableArg] : undefined;
+        add(node, { ...site, ...(table && table.type !== "SpreadElement" ? { origin: { node: table, kind: "table" } } : {}) });
+      } else if (valueFlow(node, ctx.ancestors) !== undefined) {
         const aliasOf = storedInto(node, ctx);
         add(node, { ...site, ...(aliasOf ? { aliasOf } : {}) });
       }
@@ -617,6 +669,107 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
     return answer;
   };
 
+  // -------------------------------------------------------------------------------------
+  // After the walk: a table the run's parameters name (FIX-159; OD-75 E15-Q6)
+
+  /** The `--file` names; none with `--raw`, which posts no `A4S.params`. */
+  const fileNames: ReadonlySet<string> = new Set(options.raw ? [] : Object.keys(options.files ?? {}));
+  /** A `--file` whose text may be a query's script value: code the platform may run from it may replace `trim` (review round 2). */
+  const filesHoldScript = Object.values(options.files ?? {}).some(holdsQueryScript);
+  /**
+   * `A4S.params.<name>` of a `--file`, optionally with `.trim()`; `plain`: or a plain variable whose
+   * every assignment is that. "trim" where `.trim()` is on the way, which a rule of code from a string
+   * in the script undoes after the walk ({@link holdTrimmed}); false for anything else.
+   */
+  const parameterTable = (expr: AnyNode, ctx: FinishContext, plain: boolean): Naming => {
+    let node = unwrap(expr);
+    let trimmed = false;
+    if (node.type === "CallExpression") {
+      const callee = unwrap(node.callee);
+      // `.trim()` only where it is the platform's own (params-trust.ts).
+      if (node.arguments.length > 0 || callee.type !== "MemberExpression" || staticPropertyName(callee) !== "trim" || !paramsTrust(ctx).trim || filesHoldScript)
+        return false;
+      node = unwrap(callee.object);
+      trimmed = true;
+    }
+    if (globals.mayChange(node, ctx)) return false;
+    if (node.type === "MemberExpression") {
+      const name = staticPropertyName(node);
+      return name !== undefined && fileNames.has(name) && globalName(unwrap(node.object), ctx.scopes) === "A4S.params" ? (trimmed ? "trim" : "plain") : false;
+    }
+    if (!plain || node.type !== "Identifier") return false;
+    const binding = plainBinding(node, ctx);
+    if (!binding) return false;
+    let answer: Naming = trimmed ? "trim" : "plain";
+    for (const d of binding.definitions) if (!(answer = joined(answer, parameterTable(d.value!, ctx, false)))) return false;
+    return answer;
+  };
+
+  /** The binding of a declared variable written only by `=`, each time with a value: one the analyzer follows (FIX-159). */
+  const plainBinding = (id: AnyNode, ctx: FinishContext): Binding | undefined => {
+    const binding = id.type === "Identifier" ? ctx.scopes.resolve(id) : undefined;
+    if (!binding || !["var", "let", "const"].includes(binding.kind) || binding.definitions.length === 0) return undefined;
+    return binding.definitions.every((d) => (d.kind === "init" || (d.kind === "assign" && d.operator === "=")) && d.value !== undefined) ? binding : undefined;
+  };
+
+  const parameterRecords = new Map<Binding, Naming>();
+  /**
+   * True when a record is created on a table the run's parameters name (`new GlideRecord(t)`,
+   * `GlideRecordSecure`, `GlideQuery`, `GlideQuery.parse(t, q)`, `A4S.table(t)`), directly, through a
+   * GlideQuery's steps or through plain variables whose every assignment is one (at most
+   * MAX_RECORD_STEPS). Nothing else: a parameter, a function's value, a branch, a container. "trim"
+   * where a table on the way is named through `.trim()` ({@link parameterTable}).
+   */
+  const parameterRecord = (expr: AnyNode, ctx: FinishContext, steps: number): Naming => {
+    const node = unwrap(expr);
+    if (globals.mayChange(node, ctx)) return false;
+    // The value model types it a record, none from a tag or an alias of the helper (values.ts `mayBeOther`).
+    if (!ctx.valueOf(node).every((v) => (v.kind === "GR" || v.kind === "GQ") && v.table === null && !mayBeOther(v))) return false;
+    if (node.type === "NewExpression") {
+      const table = node.arguments[0];
+      return table !== undefined && table.type !== "SpreadElement" ? parameterTable(table, ctx, true) : false;
+    }
+    if (node.type === "CallExpression") {
+      const callee = unwrap(node.callee);
+      if (callee.type !== "MemberExpression") return false;
+      const method = staticPropertyName(callee);
+      const owner = globalName(unwrap(callee.object), ctx.scopes) ?? aliasedGlobalName(unwrap(callee.object), ctx.scopes);
+      const table = node.arguments[0];
+      if ((owner === "A4S" && method === "table") || ((owner === "GlideQuery" || owner === "global.GlideQuery") && method === "parse")) {
+        return table !== undefined && table.type !== "SpreadElement" ? parameterTable(table, ctx, true) : false;
+      }
+      // A query's step gives the query on.
+      return steps < MAX_RECORD_STEPS && ctx.valueOf(callee.object).every((v) => v.kind === "GQ") ? parameterRecord(callee.object, ctx, steps + 1) : false;
+    }
+    if (node.type !== "Identifier" || steps >= MAX_RECORD_STEPS) return false;
+    const binding = plainBinding(node, ctx);
+    if (!binding) return false;
+    const known = parameterRecords.get(binding);
+    if (known !== undefined) return known;
+    // A variable that reaches itself is not followed.
+    parameterRecords.set(binding, false);
+    let answer: Naming = "plain";
+    for (const d of binding.definitions) if (!(answer = joined(answer, parameterRecord(d.value!, ctx, steps + 1)))) break;
+    parameterRecords.set(binding, answer);
+    return answer;
+  };
+
+  /** True when a write's record is a parameter of the script's own function (`r`, `rs[0]`), which the analyzer follows only through a plain call. */
+  const handedRecord = (record: AnyNode, ctx: FinishContext): boolean => {
+    let at = unwrap(record);
+    while (at.type === "MemberExpression") at = unwrap(at.object);
+    return at.type === "Identifier" && ctx.scopes.resolve(at)?.kind === "param";
+  };
+
+  /** How the run's parameters name the table of a write that is not resolved: only where they do does its allow send it. */
+  const namedByParameters = (site: Site, ctx: FinishContext): Naming => {
+    if (fileNames.size === 0 || hasWith || site.reads || site.inWith) return false;
+    const origin = site.record ? { node: site.record, kind: "record" as const } : site.origin;
+    // `A4S.params.<name>` must be the file's text wherever the script reads it (params-trust.ts).
+    if (!origin || !paramsTrust(ctx).params) return false;
+    return origin.kind === "record" ? parameterRecord(origin.node, ctx, 0) : parameterTable(origin.node, ctx, true);
+  };
+
   const rulesOfTable = new Map<string, ReadonlyMap<string, TableEntry>>();
   const rulesOfSet = new Map<ReadonlySet<string>, TableRules>();
   /** The tier-X rules of a record's tables, one finding each however many of the tables have it. */
@@ -641,19 +794,22 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
     return out;
   };
 
-  const report = (ctx: FinishContext, rule: string, site: Site, message: string, more: Partial<PolicyFinding> = {}): void => {
+  /** `held`: no flag unlocks the finding (FIX-159); `trimmed`: unless the walk finds code from a string ({@link holdTrimmed}). */
+  const report = (ctx: FinishContext, rule: string, site: Site, message: string, more: Partial<PolicyFinding> = {}, held = false, trimmed = false): void => {
     const { line, column } = site.position;
-    ctx.report({
+    const finding = {
       rule,
       action: "block",
-      resolve: "approve",
+      resolve: held ? "none" : "approve",
       line,
       column,
       snippet: ctx.source?.snippet(line, column) ?? "",
       message,
-      unlock: `--allow ${rule}`,
+      ...(held ? {} : { unlock: `--allow ${rule}` }),
       ...more,
-    } as PolicyFinding);
+    } as PolicyFinding;
+    if (trimmed) TRIMMED.add(finding);
+    ctx.report(finding);
   };
 
   const onlyCalledMemo = new Map<Binding, boolean>();
@@ -706,11 +862,27 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
         // Inside `with`, any name may be a member of the object: the tables the record is followed to stand beside any other.
         const found = site.record ? recordTables(site.record, ctx, 0) : undefined;
         if (!found || found.open || hasWith) {
-          const fix = site.reads || (site.record && hasWith) || found?.global ? (hasWith ? WITH_FIX : GLOBAL_FIX) : (site.fix ?? FIX);
-          report(ctx, UNRESOLVED_TABLE_RULE, site, unresolvedTableMessage(site.what, site.ops), {
-            fix: options.frame ? NEVER_FIX : fix,
-            ...(site.untyped ? { confidence: "medium" } : {}),
-          });
+          const fix =
+            site.reads || (site.record && hasWith) || found?.global
+              ? hasWith
+                ? WITH_FIX
+                : GLOBAL_FIX
+              : (site.fix ?? (site.record && handedRecord(site.record, ctx) ? HANDED_FIX : FIX));
+          // Outside a frame only a write on a table the run's parameters name waits for the allow (FIX-159):
+          // any other holds, a record in doubt too (FIX-140), and `next` names its fixes (verdict.ts), its own fix unchanged.
+          const naming = options.frame ? false : namedByParameters(site, ctx);
+          report(
+            ctx,
+            UNRESOLVED_TABLE_RULE,
+            site,
+            unresolvedTableMessage(site.what, site.ops),
+            {
+              fix: options.frame ? NEVER_FIX : fix,
+              ...(site.untyped ? { confidence: "medium" } : {}),
+            },
+            !options.frame && naming === false,
+            naming === "trim",
+          );
         }
         if (!found) continue;
         // The table rules see the tables written here (`seen`), and no other: the others' findings come from here.

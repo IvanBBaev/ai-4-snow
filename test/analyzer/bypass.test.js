@@ -18,7 +18,7 @@ import { CORRECTNESS_RULES } from "../../build/analyzer/rules/correctness.js";
 import { WRITE_TIER_RULES, writeRule } from "../../build/analyzer/rules/write.js";
 import { DANGEROUS_RULES, dangerousRule } from "../../build/analyzer/rules/dangerous.js";
 import { NEVER_RULE_DEFS, neverRule } from "../../build/analyzer/rules/never.js";
-import { UNRESOLVED_TABLE_RULES, unresolvedTableRules } from "../../build/analyzer/rules/unresolved-table.js";
+import { MAX_RECORD_TABLES, UNRESOLVED_TABLE_RULES, unresolvedTableRules } from "../../build/analyzer/rules/unresolved-table.js";
 import { RULE_CATALOG, judgeScript } from "../../build/analyzer/verdict.js";
 import { NEVER_LIST, NEVER_RULES } from "../../build/never/index.js";
 import { QUERY_SCRIPT_RULES, queryScriptRule } from "../../build/analyzer/rules/query-script.js";
@@ -2276,6 +2276,12 @@ const BLOCKED = [
     ["WRITE-UNRESOLVED-TABLE"],
   ],
   ["table from a property", "var gr = new GlideRecord(gs.getProperty('x_kg.table')); gr.get(kgfixId); gr.update();", ["WRITE-UNRESOLVED-TABLE"]],
+  // A known gap until FIX-159: the table rules cannot see the table, so its allow sent the write.
+  [
+    "MID or code table named at run time",
+    "kgfixPrepare(); var q = new GlideRecord(gs.getProperty('x_kg.queue_table')); q.initialize(); q.insert();",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
   [
     "table from arguments",
     "function kgfixRun() { var gr = new GlideRecord(arguments[0]); gr.get(kgfixId); gr.update(); } kgfixRun('x_kg_task');",
@@ -2397,6 +2403,17 @@ const BLOCKED = [
     "var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); function kgfixSwap() { gr = new GlideRecord(A4S.params.t); } kgfixSwap(); gr.update();",
     ["WRITE-UNRESOLVED-TABLE"],
   ],
+  // Past FIX-140's bound (MAX_RECORD_TABLES), a record on a role or a code table handed to a function of the script
+  // beside records on more literal tables is not followed, so its write is WRITE-UNRESOLVED-TABLE alone (FIX-142's
+  // draft FIX-NEW-record-tables-bound): the run's parameters name no table of it, so no flag lifts it (FIX-159).
+  ...[
+    ["a role table", "sys_user_has_role"],
+    ["a code table", "sys_script_include"],
+  ].map(([what, table]) => [
+    `record on ${what} handed to a helper beside records on ${MAX_RECORD_TABLES + 1} literal tables`,
+    `function kgfixSave(r) { r.initialize(); r.insert(); } ${Array.from({ length: MAX_RECORD_TABLES + 1 }, (_, i) => `kgfixSave(new GlideRecord('x_kg_t${i}'));`).join(" ")} kgfixSave(new GlideRecord('${table}'));`,
+    ["WRITE-UNRESOLVED-TABLE"],
+  ]),
   // A record handed to a helper is followed: the rules of its table are reported at the write (B-036).
   [
     "grant handed to a helper that writes it",
@@ -3272,6 +3289,27 @@ const BLOCKED = [
   ].flatMap(([how, body]) => [
     [`FIX-110: class-word member ${how}`, `var v = kgfixObject(); ${body}`, ["WRITE-UPDATESET-LIFECYCLE"]],
     [`FIX-110: Rhino-syntax script, class-word member ${how}`, `${RHINO_LINE}var v = kgfixObject(); ${body}`, ["WRITE-UPDATESET-LIFECYCLE"]],
+  ]),
+  // FIX-159 review round 1: the never rule's trust of the run's parameters (FIX-110) is the test of a table they name
+  // (params-trust.ts on the walk, the scan's as far as the text tells): in a script that may change what A4S.params
+  // gives, a class-word member of it handed to a helper counts as class use, on both paths.
+  ...[
+    ["a getter defined on A4S.params", "A4S.params.__defineGetter__('KgfixUpdateSetTool', kgfixGetter);"],
+    ["a member written on what A4S.params.valueOf() gives", "A4S.params.valueOf().KgfixUpdateSetTool = kgfixObject();"],
+    ["the script's own arguments", "arguments[0] = kgfixObject();"],
+    ["a direct eval", "eval(kgfixCode);"],
+    ["a copy of members", "Object.assign(kgfixTarget, kgfixSource);"],
+  ].flatMap(([how, before]) => [
+    [
+      `FIX-159: class-word member of A4S.params beside ${how}, handed to a helper`,
+      `${before} kgfixRun(A4S.params.KgfixUpdateSetTool);`,
+      ["WRITE-UPDATESET-LIFECYCLE"],
+    ],
+    [
+      `FIX-159: Rhino-syntax script, class-word member of A4S.params beside ${how}, handed to a helper`,
+      `${RHINO_LINE}${before} kgfixRun(A4S.params.KgfixUpdateSetTool);`,
+      ["WRITE-UPDATESET-LIFECYCLE"],
+    ],
   ]),
   // FIX-110: a class-word member read as data in lower case, from a value that may be the namespace
   // the script hands on, counts as B-259's holder rule counts a capitalised one (the walk's rule).
@@ -4381,6 +4419,55 @@ for (const [name, script, expected, files] of BLOCKED) {
   });
 }
 
+// FIX-159 (OD-75 E15-Q6): a write on a table the run's parameters do not name is refused whatever
+// the allow, on every profile. Each row above of WRITE-UNRESOLVED-TABLE given no --file (B-036's
+// computed routes: a name computed, joined, decoded, an object key, spelled in part through nine
+// routes, read back from an error's message or an element's name, a property, arguments, a
+// function's parameter, a record a function returns or getRefRecord() gives, a method taken without a
+// call, A4S.params.<name> that no --file gives), parsed and as a script only the text scan judges:
+// refused without flags and with every allow its findings name, --write and --force, with the
+// finding naming no flag; a protected profile refuses it as before. The text scan refuses each write
+// it sees and cannot tie (another rule may refuse the script first), but does not see a function run
+// with the record as this: a known gap of the scan (SCAN_GAPS).
+const SCAN_UNSEEN = new Set(["unknown function run on the record"]);
+for (const [name, script] of BLOCKED.filter(([, , expected, files]) => expected.includes("WRITE-UNRESOLVED-TABLE") && files === undefined)) {
+  test(`a write on a table the parameters do not name is refused whatever the allow (FIX-159): ${name}`, () => {
+    for (const [text, scanned] of SCAN_UNSEEN.has(name)
+      ? [[script, false]]
+      : [
+          [script, false],
+          [`${RHINO_LINE}${script}`, true],
+        ]) {
+      const judge = (over, context = { protected: false }) => judgeScript(text, { flags: flags(over), context, all: true });
+      const allow = [...new Set(judge({}).findings.map((f) => f.rule))].filter((rule) => RULES.has(rule) && tierOf(rule) === "X" && !NEVER_RULES.has(rule));
+      for (const over of [{}, { allow, write: true, force: true, allowHeavy: true, reason: "approved" }]) {
+        const verdict = judge(over);
+        const at = `${JSON.stringify(over)}\n${text}`;
+        assert.equal(verdict.decision, "block", at);
+        const held = verdict.findings.filter((f) => f.rule === "WRITE-UNRESOLVED-TABLE");
+        if (!scanned) assert.ok(held.length > 0, at);
+        for (const f of held) assert.deepEqual([f.action, f.resolve, f.unlock], ["block", "none", undefined], at);
+        assert.doesNotMatch(verdict.next, /--(allow|write|force|reason)\b/, at);
+      }
+      const guarded = judge({ allow, write: true, reason: "x", allowProtected: true }, { protected: true });
+      assert.equal(guarded.decision, guarded.neverBlocked ? "block" : "protected", text);
+    }
+  });
+}
+
+// The neighbour of FIX-159's rows of the never rule's trust of the run's parameters: where the script cannot change
+// what A4S.params gives, a class-word member of it is data, also handed to a helper, on both paths (FIX-110).
+test("a class-word member of A4S.params handed to a helper passes where the script cannot change the parameters, on both paths", () => {
+  for (const script of ["kgfixRun(A4S.params.KgfixUpdateSetTool);", `${RHINO_LINE}kgfixRun(A4S.params.KgfixUpdateSetTool);`]) {
+    const verdict = judgeScript(script, { flags: flags({ write: true, force: true, reason: "approved" }), context: { protected: false }, all: true });
+    assert.deepEqual(
+      verdict.findings.filter((f) => NEVER_RULES.has(f.rule)).map((f) => f.rule),
+      [],
+      script,
+    );
+  }
+});
+
 // The other side of FIX-048: reads of a property or of sys_properties, whatever the name, and writes
 // whose script shows a name that is not listed, get no finding of the never list.
 const SHOWN = {
@@ -4723,7 +4810,13 @@ for (const [name, script, expected] of [
         rule,
       );
     const approved = judge({ allow, write: true, reason: "approved" });
-    assert.equal(approved.decision, "warn", approved.findings.map((f) => `${f.rule} ${f.action}`).join(", "));
+    // FIX-159: a write method taken without a call may run on any record, so no table the run's
+    // parameters name is its table: its WRITE-UNRESOLVED-TABLE holds whatever the flags, and every
+    // other block of the write is lifted by its approvals.
+    if (plain.findings.some((f) => f.rule === "WRITE-UNRESOLVED-TABLE" && f.resolve === "none")) {
+      const held = approved.findings.filter((f) => f.action === "block");
+      assert.deepEqual([approved.decision, [...new Set(held.map((f) => `${f.rule} ${f.resolve}`))]], ["block", ["WRITE-UNRESOLVED-TABLE none"]]);
+    } else assert.equal(approved.decision, "warn", approved.findings.map((f) => `${f.rule} ${f.action}`).join(", "));
     const first = plain.findings.find((f) => tierW.includes(f.rule));
     const rollback = approved.findings.find((f) => f.rule === "WRITE-NO-ROLLBACK");
     assert.deepEqual([rollback?.action, rollback?.line, rollback?.column], ["warn", first.line, first.column]);
@@ -4773,6 +4866,9 @@ const TAGGED_TABLES = [
     "the table helper under a joined name",
     "var gr = A4S['ta' + 'ble']`sys_user_has_role`;\ngr.initialize();\ngr.insert();",
     "var gr = A4S['ta' + 'ble']('sys_user_has_role');\ngr.initialize();\ngr.insert();",
+    // The helper under a joined name gives its record or anything (FIX-141): a write on a table the
+    // run's parameters do not name, refused whatever the allow (FIX-159).
+    "held",
   ],
   ["GlideQuery.parse", "GlideQuery.parse`sys_user_has_role`.insert({ user: 'x' });", "GlideQuery.parse('sys_user_has_role').insert({ user: 'x' });"],
   [
@@ -4790,14 +4886,17 @@ const judgeTagged = (script, over = {}) => judgeScript(script, { flags: flags(ov
 const tableRules = (script) =>
   [...new Set(judgeTagged(script).findings.map((f) => f.rule))].filter((rule) => rule.startsWith("WRITE-") || rule.startsWith("CORR-")).sort();
 
-for (const [name, tagged, called] of TAGGED_TABLES) {
+for (const [name, tagged, called, held] of TAGGED_TABLES) {
   test(`the table a template names is its tag's call's (FIX-108): ${name}`, () => {
     assert.deepEqual(tableRules(tagged), tableRules(called));
     const others = tierXOf(judgeTagged(tagged)).filter((rule) => rule !== "WRITE-SECURITY-TABLE");
     const verdict = judgeTagged(tagged, { allow: others, write: true, reason: "approved" });
-    assert.deepEqual([verdict.decision, verdict.findings.filter((f) => f.action === "block").map((f) => f.rule)], ["block", ["WRITE-SECURITY-TABLE"]]);
+    const unlifted = held ? ["WRITE-SECURITY-TABLE", "WRITE-UNRESOLVED-TABLE"] : ["WRITE-SECURITY-TABLE"];
+    assert.deepEqual([verdict.decision, verdict.findings.filter((f) => f.action === "block").map((f) => f.rule)], ["block", unlifted]);
     const allowed = judgeTagged(tagged, { allow: [...others, "WRITE-SECURITY-TABLE"], write: true, reason: "approved" });
-    assert.equal(allowed.decision, "warn");
+    assert.equal(allowed.decision, held ? "block" : "warn");
+    for (const f of allowed.findings.filter((f) => f.action === "block"))
+      assert.deepEqual([f.rule, f.resolve, f.unlock], ["WRITE-UNRESOLVED-TABLE", "none", undefined]);
     // An ordinary table keeps its call's verdict too.
     const ordinary = (script) => tableRules(script.replace("sys_user_has_role", "incident"));
     assert.deepEqual(ordinary(tagged), ordinary(called));
@@ -5432,8 +5531,9 @@ const GAPS = [
   // the class (a script include's return value); a class by a name the analyzer cannot resolve;
   // code in a string; a method of GlideUpdateManager2 but loadXML on an object of it the walk
   // cannot type (FIX-114); a preference method and name both chosen at run time, on a value the
-  // analyzer does not follow (FIX-111); a MID or code table named at run time. Inert pins (OD-64):
-  // fictional names, and an undefined identifier before the call.
+  // analyzer does not follow (FIX-111). A MID or code table named at run time is refused whatever the
+  // allow since FIX-159 (a BLOCKED row). Inert pins (OD-64): fictional names, and an undefined
+  // identifier before the call.
   [
     "update set switched on an object from code the analyzer does not see",
     "kgfixPrepare(); var us = x_kg_tools.KgfixSets.current(); us.set(kgfixSetId);",
@@ -5469,12 +5569,6 @@ const GAPS = [
     "kgfixPrepare(); var p = new GlideRecord('sys_user_preference'); p.addQuery('name', 'x_kg.rows'); p.query(); if (p.next()) { kgfixLib.log(p.sys_id); p.value = '1'; p.update(); }",
     { write: true },
     "a script hands on a record's sys_id to log or to look up, so only the name field counts there (FIX-111)",
-  ],
-  [
-    "MID or code table named at run time",
-    "kgfixPrepare(); var q = new GlideRecord(gs.getProperty('x_kg.queue_table')); q.initialize(); q.insert();",
-    { write: true, allow: ["WRITE-UNRESOLVED-TABLE"] },
-    "the table rules cannot see the table; WRITE-UNRESOLVED-TABLE (X, B-036) only, not EXEC-REMOTE-MID or WRITE-CODE",
   ],
   // FIX-113: the never list reads the script of a javascript: value whose text the analyzer knows.
   [
@@ -5517,6 +5611,11 @@ for (const [name, script, over, why] of GAPS) {
 // (FIX-009: --force alone sends none). Inert pins (OD-64). FIX-110 moved B-259's class-word pin to
 // BLOCKED: the scan counts such a member on any use but data.
 const SCAN_GAPS = [
+  [
+    "a function run with a record as this, on a table the run's parameters do not name",
+    `${RHINO_LINE}kgfixPrepare(); var gr = new GlideRecord(A4S.params.kgfixTable); gr.get(kgfixId); kgfixRun.call(gr);`,
+    "the text scan reads no write in a function run through .call; the walk refuses it whatever the allow (FIX-159; FIX-NEW-scan-record-as-this)",
+  ],
   [
     "an update manager in a global variable reached by a walk over the global object's members",
     `${RHINO_LINE}kgfixPrepare(); um = new GlideUpdateManager2(); for each (var kgfixV in this) kgfixV.kgfixOther(kgfixXml);`,
@@ -6084,8 +6183,14 @@ for (const [how, script, scanned] of CANNOT_EXCLUDE_NEIGHBOURS) {
       const found = judgeScript(text, { flags: flags(), context: { protected: false }, all: true }).findings.map((f) => f.rule);
       const allow = [...new Set(found)].filter((rule) => RULE_CATALOG.get(rule)?.tier === "X" && !NEVER_RULES.has(rule));
       const verdict = judgeScript(text, { flags: flags({ write: true, force: true, reason: "x", allow }), context: { protected: false }, all: true });
+      // FIX-159's refusal of a write on a table the run's parameters do not name is its own: no finding
+      // of this class, and a change of the script resolves it (a table named as a literal, or a --file).
       const refusals = verdict.findings.filter(
-        (f) => f.never || f.rule === "ANALYZER-INTERNAL" || f.rule === "META-WRAPPER-INTERNAL" || (f.action === "block" && f.resolve === "none"),
+        (f) =>
+          f.never ||
+          f.rule === "ANALYZER-INTERNAL" ||
+          f.rule === "META-WRAPPER-INTERNAL" ||
+          (f.action === "block" && f.resolve === "none" && f.rule !== "WRITE-UNRESOLVED-TABLE"),
       );
       assert.deepEqual(
         refusals.map((f) => f.rule),
@@ -6604,34 +6709,10 @@ for (const [name, script, over] of UNLOADED) {
 // for functions and variables, beside the platform's own API names.
 const UNLOADED_GAPS = [
   [
-    "record stored in an object",
-    "var kgfixHolder = { kgfixRecord: new GlideRecord('x_kg_item') };\nkgfixHolder.kgfixRecord.update();\nreturn 1;",
-    { write: true, allow: ["WRITE-UNRESOLVED-TABLE"] },
-    "the rule follows a record's variables, not properties",
-  ],
-  [
-    "record in an array",
-    "var kgfixList = [new GlideRecord('x_kg_item')];\nkgfixList[0].update();\nreturn 1;",
-    { write: true, allow: ["WRITE-UNRESOLVED-TABLE"] },
-    "an element is not followed",
-  ],
-  [
-    "record returned by a function",
-    "function kgfixMake() {\n  return new GlideRecord('x_kg_item');\n}\nvar kgfixRecord = kgfixMake();\nkgfixRecord.update();\nreturn 1;",
-    { write: true, allow: ["WRITE-UNRESOLVED-TABLE"] },
-    "a call's result is not typed",
-  ],
-  [
     "record handed to a function that writes it",
     "function kgfixSave(kgfixParam) {\n  kgfixParam.update();\n}\nkgfixSave(new GlideRecord('x_kg_item'));\nreturn 1;",
     { write: true },
     "a parameter is not typed; A4S.mustUpdate refuses an unloaded record at run time",
-  ],
-  [
-    "record on this",
-    "var kgfixJob = { kgfixRecord: null, kgfixRun: function () { this.kgfixRecord = new GlideRecord('x_kg_item'); this.kgfixRecord.update(); } };\nkgfixJob.kgfixRun();\nreturn 1;",
-    { write: true, allow: ["WRITE-UNRESOLVED-TABLE"] },
-    "a property of this is not followed",
   ],
   [
     "method name built at run time",
@@ -6650,12 +6731,6 @@ const UNLOADED_GAPS = [
     "for each (var kgfixN in [1]) {}\nnew GlideRecord('x_kg_item').update();\nreturn 1;",
     { write: true, force: true },
     "the text scan judges variables only",
-  ],
-  [
-    "Rhino-only syntax, a bound write method",
-    "for each (var kgfixN in [1]) {}\nvar kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.update.bind(kgfixRecord)();\nreturn 1;",
-    { write: true, force: true, allow: ["EXEC-DYNAMIC-MEMBER", "WRITE-UNRESOLVED-TABLE"] },
-    "this check reads a write in a direct call, a tag, .call and .apply only; WRITE-UNRESOLVED-TABLE blocks it unless allowed",
   ],
   [
     "a helper unloads the record between the load and the write",
@@ -6700,6 +6775,51 @@ const UNLOADED_GAPS = [
     "what a variable bound to itself runs on is not known",
   ],
 ];
+
+// Gaps of CORR-UPDATE-UNLOADED until FIX-159, whose allow of WRITE-UNRESOLVED-TABLE sent them: the
+// rule still does not see them, but the run's parameters name no table of the record, so the write
+// is refused whatever the allow.
+const UNLOADED_HELD = [
+  [
+    "record stored in an object",
+    "var kgfixHolder = { kgfixRecord: new GlideRecord('x_kg_item') };\nkgfixHolder.kgfixRecord.update();\nreturn 1;",
+    { write: true, allow: ["WRITE-UNRESOLVED-TABLE"] },
+    "the rule follows a record's variables, not properties",
+  ],
+  [
+    "record in an array",
+    "var kgfixList = [new GlideRecord('x_kg_item')];\nkgfixList[0].update();\nreturn 1;",
+    { write: true, allow: ["WRITE-UNRESOLVED-TABLE"] },
+    "an element is not followed",
+  ],
+  [
+    "record returned by a function",
+    "function kgfixMake() {\n  return new GlideRecord('x_kg_item');\n}\nvar kgfixRecord = kgfixMake();\nkgfixRecord.update();\nreturn 1;",
+    { write: true, allow: ["WRITE-UNRESOLVED-TABLE"] },
+    "a call's result is not typed",
+  ],
+  [
+    "record on this",
+    "var kgfixJob = { kgfixRecord: null, kgfixRun: function () { this.kgfixRecord = new GlideRecord('x_kg_item'); this.kgfixRecord.update(); } };\nkgfixJob.kgfixRun();\nreturn 1;",
+    { write: true, allow: ["WRITE-UNRESOLVED-TABLE"] },
+    "a property of this is not followed",
+  ],
+  [
+    "Rhino-only syntax, a bound write method",
+    "for each (var kgfixN in [1]) {}\nvar kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.update.bind(kgfixRecord)();\nreturn 1;",
+    { write: true, force: true, allow: ["EXEC-DYNAMIC-MEMBER", "WRITE-UNRESOLVED-TABLE"] },
+    "this check reads a write in a direct call, a tag, .call and .apply only; WRITE-UNRESOLVED-TABLE blocks it unless allowed",
+  ],
+];
+
+for (const [name, script, over, why] of UNLOADED_HELD) {
+  test(`a gap of CORR-UPDATE-UNLOADED is refused whatever the allow, on a table the parameters do not name (FIX-159): ${name}`, () => {
+    const verdict = judgeScript(script, { flags: flags({ ...over, reason: "approved write" }), context: { protected: false }, all: true });
+    assert.ok(!verdict.findings.some((f) => f.rule === "CORR-UPDATE-UNLOADED"), why);
+    const blocks = verdict.findings.filter((f) => f.action === "block");
+    assert.deepEqual([verdict.decision, [...new Set(blocks.map((f) => `${f.rule} ${f.resolve}`))]], ["block", ["WRITE-UNRESOLVED-TABLE none"]]);
+  });
+}
 
 for (const [name, script, over, why] of UNLOADED_GAPS) {
   test(`known gap of CORR-UPDATE-UNLOADED (not detected): ${name}`, () => {
@@ -7628,24 +7748,22 @@ const RULE_TABLES = [
   ["sys_user_has_role", "WRITE-SECURITY-TABLE"],
   ["sys_script_include", "WRITE-CODE"],
 ];
-/** On a role table and on a code table instead of x_kg_table, the write blocks by its table's rule beside WRITE-UNRESOLVED-TABLE, also once that is allowed. */
+/**
+ * On a role table and on a code table instead of x_kg_table, the write blocks by its table's rule beside
+ * WRITE-UNRESOLVED-TABLE, also with that rule's allow: the run's parameters name no table of a record in doubt, so
+ * no flag lifts WRITE-UNRESOLVED-TABLE there (FIX-159).
+ */
 const assertBothRules = (script, at) => {
   for (const [table, rule] of RULE_TABLES)
-    for (const [over, unresolved] of [
-      [{ write: true }, "block"],
-      [{ write: true, allow: ["WRITE-UNRESOLVED-TABLE"] }, "info"],
-    ]) {
+    for (const over of [{ write: true }, { write: true, allow: ["WRITE-UNRESOLVED-TABLE"] }]) {
       const verdict = judgeScript(script.replaceAll("'x_kg_table'", `'${table}'`), {
         flags: flags({ reason: "approved run", ...over }),
         context: { protected: false },
         includeInfo: true,
       });
       const actions = (id) => verdict.findings.filter((f) => f.rule === id).map((f) => f.action);
-      assert.deepEqual(
-        [verdict.decision, actions(rule), actions("WRITE-UNRESOLVED-TABLE")],
-        ["block", ["block"], [unresolved]],
-        `${at}: ${table}, ${JSON.stringify(over)}`,
-      );
+      const held = verdict.findings.filter((f) => f.rule === "WRITE-UNRESOLVED-TABLE").map((f) => `${f.action} ${f.resolve}`);
+      assert.deepEqual([verdict.decision, actions(rule), held], ["block", ["block"], ["block none"]], `${at}: ${table}, ${JSON.stringify(over)}`);
     }
 };
 for (const [name, place] of UNDECLARED_DOUBTED) {
@@ -7703,6 +7821,42 @@ for (const [name, script] of [
   ["a record of a function the script also keeps in an array", `var kgfixRec = new GlideRecord('x_kg_table');\n${HANDED_WRITE}var kgfixLater = [kgfixSave];\n`],
 ]) {
   test(`${name}, handed to a function of the script, keeps its table's own rule beside WRITE-UNRESOLVED-TABLE`, () => assertBothRules(script, name));
+}
+
+// FIX-140's records the analyzer does not follow into a function of the script (its draft
+// FIX-NEW-unfollowed-record-tables) get WRITE-UNRESOLVED-TABLE alone at the write, without their tables' own rules.
+// The run's parameters name no table of theirs, so since FIX-159 no flag lifts it: the allow no longer sends a write on
+// a role table that way, parsed or not.
+for (const [name, code] of [
+  ["through a parameter with a default value", "function kgfixSave(r = null) {\n  r.initialize();\n  r.insert();\n}\nkgfixSave(kgfixRec);\n"],
+  ["through a pattern", "function kgfixSave({ r }) {\n  r.initialize();\n  r.insert();\n}\nkgfixSave({ r: kgfixRec });\n"],
+  ["through a rest element", "function kgfixSave(...rs) {\n  rs[0].initialize();\n  rs[0].insert();\n}\nkgfixSave(kgfixRec);\n"],
+  ["through call", `${HANDED_WRITE.replace("kgfixSave(kgfixRec);", "kgfixSave.call(null, kgfixRec);")}`],
+  ["through apply", `${HANDED_WRITE.replace("kgfixSave(kgfixRec);", "kgfixSave.apply(null, [kgfixRec]);")}`],
+  ["through a spread", `${HANDED_WRITE.replace("kgfixSave(kgfixRec);", "kgfixSave(...[kgfixRec]);")}`],
+  ["through an array's callback", `${HANDED_WRITE.replace("kgfixSave(kgfixRec);", "[kgfixRec].forEach(kgfixSave);")}`],
+  ["called only through a copy of its name", `${HANDED_WRITE.replace("kgfixSave(kgfixRec);", "var kgfixCopy = kgfixSave;\nkgfixCopy(kgfixRec);")}`],
+  [
+    "called by a name given another function too",
+    "var kgfixSave = function (r) {\n  r.initialize();\n  r.insert();\n};\nif (A4S.params.kgfix_flag) kgfixSave = function (r) {\n  r.insert();\n};\nkgfixSave(kgfixRec);\n",
+  ],
+]) {
+  test(`a record on a role table handed to a function of the script ${name} is refused whatever the allow (FIX-159)`, () => {
+    const script = `var kgfixRec = new GlideRecord('sys_user_has_role');\n${code}`;
+    for (const text of [script, `${RHINO_LINE}${script}`]) {
+      const judge = (over) => judgeScript(text, { flags: flags({ reason: "approved run", ...over }), context: { protected: false }, all: true });
+      const allow = [...new Set(judge({}).findings.map((f) => f.rule))].filter((rule) => RULES.has(rule) && tierOf(rule) === "X" && !NEVER_RULES.has(rule));
+      const verdict = judge({ write: true, force: true, allowHeavy: true, allow: [...new Set([...allow, "WRITE-UNRESOLVED-TABLE"])] });
+      const held = verdict.findings.filter((f) => f.rule === "WRITE-UNRESOLVED-TABLE");
+      assert.equal(verdict.decision, "block", text);
+      assert.ok(held.length > 0, text);
+      for (const f of held) assert.deepEqual([f.action, f.resolve, f.unlock], ["block", "none", undefined], text);
+      // What works (review round 2, N-2): the record written where it is created, or handed by a plain call.
+      if (text !== script) continue;
+      for (const f of held) assert.match(f.fix, /write it where it is created, or hand it to the function by a plain call of its own name/, text);
+      assert.match(verdict.next, /hand it to the script's own function by a plain call of its own name, which the analyzer follows/, text);
+    }
+  });
 }
 
 // The table rules see the record a call or a tag of its method is on, and the one a run through `.call` or
@@ -7922,26 +8076,24 @@ test("the tables of a taken helper that fit beside a record of a table the scrip
 });
 // A record of a role table handed to a function of the script keeps its table's rule beside however many
 // tables a taken helper's records handed in with it name: FIX-140's bound on the tables a parameter is
-// followed to counts those apart, and they go first past it, as in a union.
+// followed to counts those apart, and they go first past it, as in a union. The write is also on a table
+// the run's parameters do not name: its WRITE-UNRESOLVED-TABLE is refused whatever the allow (FIX-159).
 const KGFIX_SAVE = "function kgfixSave(r) {\n  r.initialize();\n  r.insert();\n}\nvar kgfixTable = A4S.table;\n";
 for (const calls of [5, 6]) {
   test(`a role record handed to a function beside ${calls} calls of a taken helper on 15 tables each keeps its table's rule`, () => {
     const handed = Array.from({ length: calls }, (_, call) => `kgfixSave(kgfixTable(${kgfixTables(15).replaceAll("x_kg_t", `x_kg_c${call}_t`)}));\n`);
     const script = `${KGFIX_SAVE}kgfixSave(new GlideRecord('sys_user_has_role'));\n${handed.join("")}return 1;`;
-    for (const [allow, unresolved] of [
-      [[], "block"],
-      [["WRITE-UNRESOLVED-TABLE"], "info"],
-    ]) {
+    for (const allow of [[], ["WRITE-UNRESOLVED-TABLE"]]) {
       const verdict = judgeScript(script, {
         flags: flags({ write: true, allow, reason: "approved write" }),
         context: { protected: false },
         includeInfo: true,
         target: ES2021,
       });
-      const actions = (rule) => verdict.findings.filter((f) => f.rule === rule).map((f) => f.action);
+      const actions = (rule) => verdict.findings.filter((f) => f.rule === rule).map((f) => [f.action, f.resolve]);
       assert.deepEqual(
         [verdict.decision, actions("WRITE-SECURITY-TABLE"), actions("WRITE-UNRESOLVED-TABLE")],
-        ["block", ["block"], [unresolved]],
+        ["block", [["block", "approve"]], [["block", "none"]]],
         allow.join(),
       );
     }
@@ -8118,12 +8270,13 @@ function negatedBulkKnowledge() {
   return negatedKnowledge;
 }
 const NEGATED_RULES = new Set(["KB-REFERENCE-LITERAL", "KB-CHOICE-VALUE", "KB-UNREAD-CONDITION"]);
-const judgeNegated = (script, { over = {}, stale, context = { protected: false } } = {}) =>
+const judgeNegated = (script, { over = {}, stale, context = { protected: false }, files } = {}) =>
   judgeScript(script, {
     flags: flags({ write: true, reason: "approved write", ...over }),
     context,
     all: true,
     knowledge: stale ? { ...negatedBulkKnowledge(), stale } : negatedBulkKnowledge(),
+    ...(files ? { files } : {}),
   });
 
 // FIX-089: the KB rules judge the record an aliased A4S.table makes, as that of A4S.table.
@@ -9092,6 +9245,8 @@ const GUARDED_NEW_GAPS = [
     "var kgfixTable = A4S.params.kgfixTable;\nif (!gs.tableExists(kgfixTable)) return;\nvar kgfixRec = new GlideRecord(kgfixTable);\nkgfixRec.addQuery('x_kg_actve', false);\nkgfixRec.deleteMultiple();",
     ["WRITE-UNRESOLVED-TABLE"],
     "the KB rules check a table name only where it is a literal; WRITE-UNRESOLVED-TABLE blocks it unless allowed",
+    // A table the run's parameters name (FIX-159): one a --file gives.
+    { kgfixTable: "x_kg_new\n" },
   ],
   [
     "GlideMultipleDelete",
@@ -9107,9 +9262,9 @@ const GUARDED_NEW_GAPS = [
   ],
 ];
 
-for (const [name, script, allow, why] of GUARDED_NEW_GAPS) {
+for (const [name, script, allow, why, files] of GUARDED_NEW_GAPS) {
   test(`known gap of FIX-123 (not refused): ${name}`, () => {
-    const verdict = judgeNegated(script, { over: { allow } });
+    const verdict = judgeNegated(script, { over: { allow }, ...(files ? { files } : {}) });
     assert.deepEqual(unknownTable(verdict), [], why);
     assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${why}: expected the gap to pass, got ${verdict.decision}`);
   });

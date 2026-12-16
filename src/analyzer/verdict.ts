@@ -113,6 +113,20 @@ const COUNT_FIRST =
   "A4S.count(table, query) with the write's own query, and show the user the tables and the counts. " +
   "Naming the table as a literal where the record is created removes WRITE-UNRESOLVED-TABLE instead.";
 
+/**
+ * What `next` says for a write on a table the run's parameters do not name (FIX-159; OD-75 E15-Q6): no
+ * flag sends it, so it names no flag, only the two fixes; the text scan's, for a script that does
+ * not parse, first asks for the syntax.
+ */
+const computedTableNext = (unparsed: boolean, raw: boolean): string => {
+  // `--raw` posts no wrapper, so no A4S.params: a --file needs a run without it.
+  const file = `pass the table's name as a --file${raw ? " in a run without --raw" : ""} and create the record on A4S.params.<name>`;
+  return unparsed
+    ? `The script does not parse, so the text scan cannot tell which table it writes, and no flag sends it. Fix the syntax, so the analyzer can check each write; create each record on a table named as a literal, or ${file}.`
+    : "The analyzer cannot tell which table this script writes, and the run's parameters do not name it, so no flag sends the script. " +
+        `Create each record on a table named as a literal, such as new GlideRecord('x_acme_request'), and write it where it is created or hand it to the script's own function by a plain call of its own name, which the analyzer follows where the script enters the function no other way, or ${file}.`;
+};
+
 export interface Verdict {
   decision: Decision;
   engine: string;
@@ -307,16 +321,21 @@ export function nextStep(
   }
   if (never.length > 0) return neverWords();
   if (writeRefused) return readOnlyNext(refused);
-  // Counted as the agent sees them: one entry per rule and message.
+  // Counted as the agent sees them: one entry per rule, resolve and message.
   const blocks = groupFindings(findings.filter((f) => f.action === "block"));
   const fix = blocks.filter((f) => f.resolve === "fix");
   // A script the analyzer failed on is never sent (FIX-112): `next` names no flag, only the bug to
   // report, as no approval of another finding sends it. A javascript: value's script the never list
   // cannot read is no failure of the analyzer (FIX-113): its own `next` follows.
   const failed = blocks.some(analyzerFailed);
-  const approve = failed ? [] : blocks.filter((f) => f.resolve === "approve" && f.unlock);
+  // A write on a table the run's parameters do not name (FIX-159): no flag sends it, so `next` names
+  // the two fixes and no flag, as no approval of another finding sends the script. Judged on the
+  // findings themselves, before any grouping.
+  const computed = !failed && findings.some((f) => f.action === "block" && f.rule === UNRESOLVED_TABLE_RULE && f.resolve === "none");
+  const approve = failed || computed ? [] : blocks.filter((f) => f.resolve === "approve" && f.unlock);
   const parts: string[] = failed ? [ANALYZER_FAILED] : [];
   if (fix.length) parts.push(`Fix the ${fix.length} finding(s) with resolve=fix and run again.`);
+  if (computed) parts.push(computedTableNext(unparsed, force.raw === true));
   // FIX-113: no flag sends a script with a javascript: value's script the never list cannot read, so `next` names none.
   const unread = blocks.filter(queryBodyUnread);
   if (unread.length > 0) return [...parts, ...[...QUERY_BODY_NEXTS].filter(([fix]) => unread.some((f) => f.fix === fix)).map(([, next]) => next)].join(" ");

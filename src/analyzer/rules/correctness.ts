@@ -34,6 +34,7 @@ import { scopeNamespace, serverGlobal, stripGlobal } from "../api.js";
 import { calledMember, childrenOf, isFunction, isLoop, isVariableName, parentMap, staticPropertyName, type CallNode } from "../ast.js";
 import { TABLE_HELPER } from "../helper-runs.js";
 import { memberNameOf, methodRuns, runsOthers } from "../invocations.js";
+import { A4S_MEMBERS } from "../params-trust.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import type { Binding, Definition, Scope, ScopeAnalysis } from "../scope.js";
 import type { Position } from "../types.js";
@@ -380,8 +381,6 @@ const MEMBER_DEFINERS: ReadonlySet<string> = new Set([
 const MEMBER_COPIERS: ReadonlySet<string> = new Set(["assign", "extend", "extendsObject"]);
 /** The record classes `new` types as a GlideRecord (values.ts). */
 const RECORD_CLASSES: readonly string[] = ["GlideRecord", "GlideRecordSecure", "GlideAggregate"];
-/** The wrapper's own members (`API` in src/protocol.ts): any other use of A4S may re-point them (FIX-041). */
-const A4S_MEMBERS: ReadonlySet<string> = new Set(["version", "params", "table", "count", "assertSchema", "mustInsert", "mustUpdate"]);
 const PRINT_PATH_OWNERS: string[] = [
   "this",
   "JSON",

@@ -900,9 +900,11 @@ do not stop the run; they come back in `analysis`.
 - Schema preflight (`KB-*`): with knowledge of the selected instance (`check -i <name>`, `run`;
   the current build, also when `run --kb` names one it replaced, and only while it describes the
   host the profile points to), the script's literal tables, fields, dot-walks and encoded queries are
-  checked against it (also the tables of `GlideMultipleUpdate`, `GlideMultipleDelete` and
-  `GlideQuery.parse`, their conditions, the keys of the values GlideQuery writes and the fields
-  `applyEncodedQuery` sets, FIX-155): `KB-UNKNOWN-TABLE`, `KB-UNKNOWN-FIELD` (with did-you-mean
+  checked against it (also the tables of `GlideMultipleUpdate` and `GlideMultipleDelete` made with
+  `new`, by the class's name, through `global.` or through one variable set to the class, and of
+  `GlideQuery.parse`, their conditions, the keys of an object GlideQuery writes in place and the
+  fields `applyEncodedQuery` sets, FIX-155; SECURITY.md lists the forms they do not follow):
+  `KB-UNKNOWN-TABLE`, `KB-UNKNOWN-FIELD` (with did-you-mean
   `suggestions`), `KB-FIELD-ON-CHILD`, `KB-CHOICE-VALUE` (a label instead of the stored value),
   `KB-REFERENCE-LITERAL`, `KB-UNREAD-CONDITION` (below) and `KB-ENCODED-QUERY`. They are warnings (a table name no instance
   can have blocks); in write mode (`--write`, or a write or tier-X operation the analyzer found,
@@ -961,7 +963,9 @@ do not stop the run; they come back in `analysis`.
   that is on a record whose table they cannot tell (a table from `A4S.params`, a record handed to a
   function), as the platform ignores a condition on a field the table does not have; a label or a
   name the knowledge lacks in an alternative, through `.call` or on a record handed to a function
-  is reported there as in `addQuery` (FIX-155). Write the filter with literals: a sys_id looked up
+  is reported there as in `addQuery` (FIX-155), but a `query` or `_query` on a record handed to a
+  function, which may be another object's method, is judged only with three arguments and an
+  operator that negates (FIX-120). Write the filter with literals: a sys_id looked up
   in a read first, or the stored value. Conditions added with `addOrCondition` or `addCondition`,
   through `.call` or `.apply`, and those of `GlideQuery.parse`, `GlideMultipleUpdate` and
   `GlideMultipleDelete` are read too; a value in variables that hold only literals by then, in a

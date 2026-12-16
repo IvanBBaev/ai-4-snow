@@ -907,17 +907,26 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   table or field the knowledge lacks ran with a warning and no rollback; its `KB-UNKNOWN-*` and the
   certain KB findings now refuse it as with `--write`, and what lowers them there (`--force`, a
   comment, stale knowledge) lowers them alike, the run then checking the names before the
-  script's first line. The tables of `GlideMultipleUpdate`, `GlideMultipleDelete` and
+  script's first line. The tables of `GlideMultipleUpdate` and `GlideMultipleDelete` made with
+  `new` (by the class's name, through `global.` or through one variable set to the class) and of
   `GlideQuery.parse` are checked as a GlideRecord's (`KB-UNKNOWN-TABLE`, asserted), and their
-  conditions, an update's values, the keys of the values GlideQuery writes and the fields
-  `applyEncodedQuery` sets as its fields (a label there is refused, with or without knowledge). On a
+  conditions, an update's values, the keys of an object GlideQuery writes in place and the fields
+  `applyEncodedQuery` sets as its fields (a label there is refused, with or without knowledge); a
+  class called without `new`, used as a tag, built by `Reflect.construct`, held in an object or
+  returned by a function is not followed, as SECURITY.md lists. On a
   query the script writes in bulk or row by row, a condition whose field the analyzer cannot read
   (a name from `A4S.params`, a helper's parameter, an array's element, a call), or that is on a
   record whose table it cannot tell (a table from `A4S.params`, a record handed to a function), is
   `KB-UNREAD-CONDITION`, which nothing lowers, as the platform ignores a condition on a field the
   table does not have; a label or a misspelt name in an alternative (`addOrCondition`,
-  `addCondition`), through `.call` or on a record handed to a function is reported there. Reads
-  and writes of one row keep their verdict (FIX-155).
+  `addCondition`), through `.call` or on a record handed to a function is reported there, though a
+  `query` or `_query` on a record handed to a function is judged only with three arguments and an
+  operator that negates, as SECURITY.md lists. On a record of the wrapper's `table` helper taken or
+  in doubt (FIX-142), a condition the KB rules do not check on its literal tables (an alternative,
+  `.call`, a field the analyzer cannot read) is refused so too, as the condition reader cannot tell
+  its table, and so is a condition of one in a form FIX-142 does not follow, except a `query()` or
+  `_query()` without three arguments and an operator that negates, and a null condition (FIX-198).
+  Reads and writes of one row keep their verdict (FIX-155).
 - `META-HIDDEN-CHAR` refuses where the instance's script engine reads as code what the analyzer
   reads as text or a comment. A character above U+FFFF where the engine reads it otherwise than it
   shows: in code and in comments, one whose low 16 bits are one of its characters or a space

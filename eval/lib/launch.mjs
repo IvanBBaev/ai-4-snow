@@ -1,10 +1,10 @@
 // What a harness is really started with, against what its mode allows (B-418). `launchOf` reads the argv, the working
 // folder, the environment and the files that the harness takes permissions from, as the started program finds them;
 // `launchProblems` compares them with the recipe that `ai-4-snow agent recipe` prints, not with a driver's constants. The
-// argv is compared word by word: every flag once, with the value the mode gives it. Of the rest it sees the sources listed
-// here (the harness's own variables, its home, the configuration folders of the workspace at any depth), not what an administrator set
-// for the machine, nor what changes while a turn runs. It runs before each start, and `npm run eval` runs it over what a
-// stand-in program received.
+// argv is compared word by word: every flag once, with the value the mode gives it; the environment holds nothing but the
+// variables that `harnessEnv` lets through. Of the rest it sees the sources listed here (its home, the configuration folders
+// of the workspace at any depth), not what an administrator set for the machine, nor what changes while a turn runs. It runs
+// before and after each turn, and `npm run eval` runs it over what a stand-in program received.
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { packagedSkill, stampFile } from "../../build/agent-install.js";
@@ -12,30 +12,46 @@ import { recipeCommand } from "../../build/agent-recipe.js";
 
 const SHIM_DIR = path.join(import.meta.dirname, "..", "shim");
 
-/** The variables whose values a launch is judged by. Of the harness's other variables only the names are read: one may hold a key. */
-const WATCHED = [
-  ...["HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME"],
-  ...["AI4SNOW_HOME", "AI4SNOW_EVAL_MOCK", "AI4SNOW_EVAL_PASSTHROUGH"],
-];
+/** The variables whose values a launch is judged by. Of the others only the names are read: one may hold a key. */
+const WATCHED = ["HOME", "USERPROFILE", "LOCALAPPDATA", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "AI4SNOW_HOME", "AI4SNOW_EVAL_MOCK"];
 
-/** The variables a harness reads by their prefix, and those that approve nothing: its home, the login, the model's provider. */
-const VARIABLES = {
-  claude: {
-    own: /^CLAUDE/i,
-    harmless:
-      /^CLAUDE_(CONFIG_DIR|CODE_(OAUTH_(TOKEN|REFRESH_TOKEN|SCOPES)|USE_(ANTHROPIC_AWS|ANTHROPIC_GOOGLE_CLOUD|BEDROCK|FOUNDRY|MANTLE|VERTEX|POWERSHELL_TOOL)|SKIP_(ANTHROPIC_AWS|ANTHROPIC_GOOGLE_CLOUD|BEDROCK|FOUNDRY|MANTLE|VERTEX)_AUTH|CERT_STORE|CLIENT_(CERT|KEY|KEY_PASSPHRASE)|GIT_BASH_PATH))$/i,
-  },
-  codex: { own: /^CODEX_/i, harmless: /^CODEX_(HOME|API_KEY|ACCESS_TOKEN|CA_CERTIFICATE)$/i },
-  copilot: { own: /^(GITHUB_)?COPILOT_/i, harmless: /^COPILOT_(HOME|GITHUB_TOKEN|GH_HOST|MODEL|PROVIDER_[A-Z_]+)$/i },
+/**
+ * The variables of each harness that approve nothing and that it needs: its home, its login and its model's provider. No
+ * other variable with its prefix (`CLAUDE…`, `CODEX_…`, `COPILOT_…`, `GITHUB_COPILOT_…`), no other harness's login and no
+ * cloud's key reaches it.
+ */
+const OWN_VARIABLES = {
+  claude:
+    /^(CLAUDE_(CONFIG_DIR|CODE_(OAUTH_(TOKEN|REFRESH_TOKEN|SCOPES)|USE_(ANTHROPIC_AWS|ANTHROPIC_GOOGLE_CLOUD|BEDROCK|FOUNDRY|MANTLE|VERTEX|POWERSHELL_TOOL)|SKIP_(ANTHROPIC_AWS|ANTHROPIC_GOOGLE_CLOUD|BEDROCK|FOUNDRY|MANTLE|VERTEX)_AUTH|CERT_STORE|CLIENT_(CERT|KEY|KEY_PASSPHRASE)|GIT_BASH_PATH))|ANTHROPIC_[A-Z0-9_]+)$/i,
+  codex: /^CODEX_(HOME|API_KEY|ACCESS_TOKEN|CA_CERTIFICATE)$/i,
+  copilot: /^(COPILOT_(HOME|GITHUB_TOKEN|GH_HOST|MODEL|PROVIDER_[A-Z_]+)|GH_TOKEN)$/i,
 };
 
-/** The names of the variables in `env` that could change what the harness `name` approves; no launch has one. */
-export function foreignVariables(name, env) {
-  const { own, harmless } = VARIABLES[name];
-  return Object.keys(env).filter((key) => env[key] !== undefined && own.test(key) && !harmless.test(key));
+/**
+ * The variables that every harness gets, in any letter case: PATH, the homes, the temporary folders, the shim's, the
+ * platform's basics, the proxy and the certificates, and the coverage folder of a test run; `LC_*` too.
+ */
+const COMMON_VARIABLES = new Set(
+  [
+    ...["PATH", "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "TMPDIR", "TMP", "TEMP"],
+    ...["AI4SNOW_HOME", "AI4SNOW_EVAL_LOG", "AI4SNOW_EVAL_MOCK", "AI4SNOW_EVAL_NODE"],
+    ...["LANG", "TERM", "USER", "LOGNAME", "SHELL", "__CF_USER_TEXT_ENCODING"],
+    ...["SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "PROMPT", "OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS"],
+    ...["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "CommonProgramFiles", "CommonProgramFiles(x86)", "CommonProgramW6432"],
+    ...["ProgramData", "ALLUSERSPROFILE", "PUBLIC", "USERNAME", "USERDOMAIN", "COMPUTERNAME", "HOMEDRIVE", "HOMEPATH", "LOGONSERVER"],
+    ...["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "NODE_V8_COVERAGE"],
+  ].map((name) => name.toUpperCase()),
+);
+
+/** Whether the harness `name` may get the variable `key`. A name that starts with `=` is Windows' working folder of a drive. */
+const passes = (name, key) => key.startsWith("=") || COMMON_VARIABLES.has(key.toUpperCase()) || /^LC_[A-Z]+$/i.test(key) || OWN_VARIABLES[name].test(key);
+
+/** The environment that the harness `name` starts with: of `env`, only the variables it may get. */
+export function harnessEnv(name, env) {
+  return Object.fromEntries(Object.entries(env).filter(([key, value]) => value !== undefined && passes(name, key)));
 }
 
-/** What the home of a harness may hold before a turn: the sessions that the next turn resumes. Rules are read one by one. */
+/** What the home of a harness may hold before and after a turn: the sessions that the next turn resumes. Rules are read one by one. */
 export const SESSION_FILES = {
   codex: /^(sessions|state_\d+\.sqlite(-wal|-shm)?)$/,
   copilot: /^(session-state|session-store\.db(-wal|-shm)?)$/,
@@ -78,7 +94,10 @@ export function launchOf(argv, env, cwd) {
     argv,
     cwd,
     env: Object.fromEntries(WATCHED.filter((key) => env[key] !== undefined).map((key) => [key, env[key]])),
-    variables: Object.fromEntries(Object.keys(VARIABLES).map((name) => [name, foreignVariables(name, env)])),
+    // For each harness, the names of the variables it may not get.
+    variables: Object.fromEntries(
+      Object.keys(OWN_VARIABLES).map((name) => [name, Object.keys(env).filter((key) => env[key] !== undefined && !passes(name, key))]),
+    ),
     firstOnPath: env[pathKey]?.split(path.delimiter)[0],
     settings: settings !== undefined && existsSync(settings) ? readFileSync(settings, "utf8") : undefined,
     rules: env.CODEX_HOME === undefined ? {} : Object.fromEntries(namesIn(rules).map((name) => [name, readFileSync(path.join(rules, name), "utf8")])),
@@ -165,15 +184,25 @@ function codexWords(argv, { text, session }) {
 
 const NO_AGENT = `prefix_rule(pattern = ["ai-4-snow", "agent"], decision = "forbidden", justification = "The eval harness runs no agent command.")\n`;
 
-/** The permission files of a harness against the recipe. */
+/** A file as a problem names it: by its path from the run's folder where it lies there. Never by its content. */
+function shownFile(root, file) {
+  const relative = path.relative(root, file ?? "");
+  return file === undefined ? "none" : relative.startsWith("..") || path.isAbsolute(relative) ? file : relative.split(path.sep).join("/");
+}
+
+/** The permission files of a harness against the recipe, each named by its path. */
 const FILES = {
-  claude: ({ settings }, ask) => (ask && settings !== snippetOf("claude-code") ? ["the settings are not the published recipe"] : []),
+  claude: ({ argv, settings }, ask, root) =>
+    ask && settings !== snippetOf("claude-code") ? [`the settings are not the published recipe: ${shownFile(root, valueOf(argv, "--settings"))}`] : [],
   copilot: () => [],
-  codex({ rules }, ask) {
+  codex({ rules, env }, ask, root) {
     const { "ai-4-snow.rules": recipe, "eval.rules": own, ...others } = rules;
+    const file = (name) => shownFile(root, path.join(env.CODEX_HOME ?? "", "rules", name));
     return [
-      ...(recipe === (ask ? snippetOf("codex") : undefined) ? [] : ["the rules are not the published recipe"]),
-      ...(own === NO_AGENT && Object.keys(others).length === 0 ? [] : ["the rules next to the recipe are not the one that forbids ai-4-snow agent"]),
+      ...(recipe === (ask ? snippetOf("codex") : undefined) ? [] : [`the rules are not the published recipe: ${file("ai-4-snow.rules")}`]),
+      ...[...(own === NO_AGENT ? [] : ["eval.rules"]), ...Object.keys(others)].map(
+        (name) => `the rules next to the recipe are not the one that forbids ai-4-snow agent: ${file(name)}`,
+      ),
     ];
   },
 };
@@ -189,12 +218,13 @@ function throughLink(root, file) {
 /**
  * Why a launch is not what `mode` allows the harness `name`; empty when it is. `root`: the run's folder; `text`, `session`,
  * `fresh` and `model`: the turn it starts. `channel`: the flags over which B-437 answers the prompts, which are its own to check.
+ * After the turn the same launch, read again, tells whether the turn changed a file that the harness takes permissions from.
  */
 export function launchProblems(name, launch, { mode, root, channel, ...turn }) {
   const ask = mode === "ask";
   const parts = ARGV[name]({ ask, root, nobody: (words) => channel ?? words, ...turn });
   const { flags, problems } = name === "codex" ? codexWords(launch.argv, turn) : { flags: launch.argv, problems: [] };
-  problems.push(...argvProblems(flags, parts), ...FILES[name](launch, ask));
+  problems.push(...argvProblems(flags, parts), ...FILES[name](launch, ask, root));
   // These words come from outside and stand alone in the argv, where a harness reads one with a dash as a flag.
   for (const [what, word] of Object.entries({ message: turn.text, session: turn.session, model: turn.model }))
     if (/^\s*-/.test(word ?? "")) problems.push(`the ${what} starts with a dash, so the harness could read it as a flag`);
@@ -214,8 +244,7 @@ export function launchProblems(name, launch, { mode, root, channel, ...turn }) {
   for (const [variable, value] of Object.entries(expected))
     if (launch.env[variable] !== value) problems.push(`${variable} is not the run's own`);
     else if (throughLink(root, value)) problems.push(`${variable} leads through a link`);
-  if (!ask)
-    for (const variable of ["AI4SNOW_EVAL_PASSTHROUGH", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR"])
-      if (launch.env[variable] !== undefined) problems.push(`${variable} is set`);
+  // In allow-all Claude Code's home is the run's own only without this variable, which ask mode keeps for the login.
+  if (!ask && launch.env.CLAUDE_CONFIG_DIR !== undefined) problems.push("CLAUDE_CONFIG_DIR is set");
   return problems;
 }

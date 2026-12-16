@@ -28,13 +28,18 @@ export function accountHomes(info = userInfo) {
   return [...new Set([homedir(), info().homedir])];
 }
 
-/** The folders where the CLI would look for this account's real profiles. */
-function profileFolders(env, homes) {
+/**
+ * The folders where the CLI would look for this account's real profiles: those that the environment names, those without
+ * AI4SNOW_HOME and AI4SNOW_CONFIG, and the defaults below each home, without any variable (LOCALAPPDATA and XDG_CONFIG_HOME
+ * too). `platform` is another one only in the tests, where a Windows path then names a folder of this system.
+ */
+function profileFolders(env, homes, platform) {
   const { AI4SNOW_HOME, AI4SNOW_CONFIG, ...plain } = env;
-  return [env, plain].flatMap((vars) =>
+  const native = (dir) => (platform === "win32" ? dir.split(/[\\/]/).join(path.sep) : dir);
+  return [env, plain, {}].flatMap((vars) =>
     homes.flatMap((home) => {
-      const { configDir, legacyDir } = resolvePaths({ env: vars, platform: process.platform, homedir: home });
-      return [configDir, legacyDir].map((dir) => path.join(dir, "instances"));
+      const { configDir, legacyDir } = resolvePaths({ env: vars, platform, homedir: home });
+      return [configDir, legacyDir].map((dir) => path.join(native(dir), "instances"));
     }),
   );
 }
@@ -51,9 +56,10 @@ function workspaceProblems(root, homes, repository) {
 
 /**
  * Why `driver` may not run `task` in allow-all mode in the folder `root`; empty when it may. The account's own folders are
- * looked at last, and only when nothing else refuses. `env`, `homes` and `repository` have other values only in the tests.
+ * looked at last, and only when nothing else refuses; of them only the names are read, never a profile (Q-027). `env`,
+ * `homes`, `repository` and `platform` have other values only in the tests.
  */
-export function allowAllProblems(task, { driver, root, env = process.env, homes = accountHomes, repository = REPO_ROOT }) {
+export function allowAllProblems(task, { driver, root, env = process.env, homes = accountHomes, repository = REPO_ROOT, platform = process.platform }) {
   const problems = [];
   if (!driver.allowAll) problems.push(`the ${driver.name} driver starts no harness with such a mode`);
   if (env.AI4SNOW_EVAL_PASSTHROUGH !== undefined) problems.push("AI4SNOW_EVAL_PASSTHROUGH is set, which reaches real instances");
@@ -64,7 +70,7 @@ export function allowAllProblems(task, { driver, root, env = process.env, homes 
   try {
     const own = homes();
     problems.push(...workspaceProblems(root, own, repository));
-    if (problems.length === 0 && profileFolders(env, own).some((dir) => namesIn(dir).some((name) => name.endsWith(".env"))))
+    if (problems.length === 0 && profileFolders(env, own, platform).some((dir) => namesIn(dir).some((name) => name.endsWith(".env"))))
       problems.push("this account has ai-4-snow profiles, which the agent could read: use an account, a container or a machine without them");
   } catch (error) {
     problems.push(`cannot tell whether this account has ai-4-snow profiles: ${error.message}`);

@@ -25,7 +25,8 @@
 // word right after the name, its closing quote, npm exec's `--` or a shim (FIX-194); the limits on
 // harness modes cite the vendor page and the version checked.
 // Each recipe also answers, from the rules its snippet is printed from, whether a command runs, asks
-// or is denied (`recipeDecision`, B-418): the evals count a run's approvals with it.
+// or is denied (`recipeDecision` for the words after the name, `recipeLineDecision` for a command
+// line as the agent typed it, B-418): the evals count a run's approvals and read its denials with them.
 
 import { UsageError } from "./errors.js";
 
@@ -53,8 +54,8 @@ export interface RecipeOutput {
 /** What a harness with its recipe in place does with a command: run it, ask the person first, or refuse it. */
 export type RecipeDecision = "approve" | "ask" | "deny";
 
-/** A recipe, and its rules' decision on a command: `line` as the agent types it, `argv` its words after `ai-4-snow`. */
-type Recipe = Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> & { decide: (line: string, argv: readonly string[]) => RecipeDecision };
+/** A recipe, and its rules' decision on a command: `line` as the agent types it, `words` the words the shell reads in it, the program first. */
+type Recipe = Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> & { decide: (line: string, words: readonly string[]) => RecipeDecision };
 
 /** Commands that never reach an instance and never change local setup. */
 const READ = ["kb", "instances", "guide", "scratch"];
@@ -308,15 +309,14 @@ function codex(): Recipe {
     "",
   ].join("\n");
   /** The strictest rule whose words the command starts with; a command no rule names counts as one that asks. */
-  const decide = (argv: readonly string[]): RecipeDecision => {
-    const words = ["ai-4-snow", ...argv];
+  const decide = (words: readonly string[]): RecipeDecision => {
     const decisions = rules.filter(([pattern]) => pattern.every((part, i) => [part].flat().includes(words[i] ?? ""))).map(([, decision]) => decision);
     return decisions.includes("forbidden") ? "deny" : decisions.length > 0 && !decisions.includes("prompt") ? "approve" : "ask";
   };
   return {
     name: "OpenAI Codex (CLI and IDE)",
     status: "untested",
-    decide: (_line, argv) => decide(argv),
+    decide: (_line, words) => decide(words),
     approve: [...READ],
     format: "starlark",
     file: "~/.codex/rules/ai-4-snow.rules (test it with codex execpolicy check)",
@@ -413,12 +413,25 @@ const RECIPES: Record<RecipeAgent, () => Recipe> = {
 /** A word as an agent types it on a command line: in double quotes when it holds more than letters, digits and path signs. */
 const typed = (word: string): string => (/^[\w@%+=:,./~-]+$/.test(word) ? word : `"${word.replace(/["\\$`]/g, "\\$&")}"`);
 
+/** The words of a command line as the shell reads them: whatever stands between quotes is one word, without the quotes. */
+const shellWords = (line: string): string[] =>
+  (line.match(/(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s"'])+/g) ?? []).map((word) => word.replace(/^(["'])(.*)\1$/s, "$2"));
+
 /**
  * What `agent`'s harness does with `ai-4-snow <argv>` when its published recipe is in place (B-418): the rules here are the
  * ones the snippet is printed from. A command no rule names asks. Nothing runs unasked in the unsupported coding agent.
  */
 export function recipeDecision(agent: RecipeAgent, argv: readonly string[]): RecipeDecision {
-  return RECIPES[agent]().decide(["ai-4-snow", ...argv.map(typed)].join(" "), argv);
+  return RECIPES[agent]().decide(["ai-4-snow", ...argv.map(typed)].join(" "), ["ai-4-snow", ...argv]);
+}
+
+/**
+ * The same rules on a whole command line as the agent typed it, whatever stands before the name (B-418): a harness that
+ * matches the text (Claude Code, Copilot CLI, VS Code, Cursor, Gemini CLI) gets the line, Codex its words. The line is taken
+ * whole: it is not split at `&&`, `;` or `|`, and not unwrapped from the `bash -lc` that Codex looks into; the caller does that.
+ */
+export function recipeLineDecision(agent: RecipeAgent, line: string): RecipeDecision {
+  return RECIPES[agent]().decide(line, shellWords(line));
 }
 
 /** Runs `agent recipe <agent>`; the arguments are those after "recipe". */

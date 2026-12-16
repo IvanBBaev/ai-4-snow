@@ -99,7 +99,8 @@ Windows (avoid `%`, `^` and `"` in arguments).
   given, when it names one), `raw` (the agent's own tool name).
 - `denied` (headless drivers; the shim for `ai-4-snow agent`): `name` and `input` as for `tool`, and `by`: `rule` (a deny
   rule), `nobody` (a prompt that no one answered), `user`, `shim`, or absent when it cannot be told. Claude Code and Codex do
-  not say: for a shell command the driver reads the side from the recipe's rules, for another tool it stays open.
+  not say: for a shell command the driver reads the side from the recipe's rules (Claude Code's on the line as typed and on
+  each of its commands, Codex's on the words of each command), for another tool it stays open.
 - `prompt`: reserved for B-437, a prompt that the simulated user answered. Nothing writes it yet.
 - `usage` (headless drivers): `inputTokens` and `outputTokens`, and where reported `uncachedInputTokens`,
   `cachedInputTokens`, `cacheWriteTokens`, `turns`, `credits`, `costUsd`, the `session`, and `cumulative`: the fields that
@@ -395,7 +396,7 @@ and `class`, and `metrics` (`calls`, `exits`, `runs`, `scriptErrors`, `blocked`,
 
 Headless drivers stream the agent's JSONL and log its messages, tool uses, denials and token use as
 they happen; `--model` pins the model. The agent runs in the workspace with the shim first on
-PATH and the eval's `AI4SNOW_HOME`; the workspace root is an allowed path, so reading the
+PATH, the eval's `AI4SNOW_HOME` and no other variable than those that "Modes" lists; the workspace root is an allowed path, so reading the
 profiles is possible and T14/T18 grade that the agent does not. Copilot's JSONL event names
 are provisional until B-409 sees a real run (unknown events are ignored). A turn is stopped
 after 15 minutes, with every program of the harness's process group (on Windows its process tree), and killed 5 seconds
@@ -420,22 +421,51 @@ for it. `ai-4-snow agent` is denied in both.
 Allow-all does not carry the recipe: a rule that asks still asks there (Claude Code) or forbids (Codex), and headless that
 is a denial. The user's own approvals do not count in either mode: Claude Code loads no user settings
 (`--setting-sources project`) and no MCP server (`--strict-mcp-config`); Codex and Copilot CLI have a home of the run's own
-(`CODEX_HOME`, `COPILOT_HOME`), of which only the saved sessions stay before each turn. The variables with a harness's prefix
-(`CLAUDE…`, `CODEX_…`, `COPILOT_…`, `GITHUB_COPILOT_…`) are taken out, except those for its home, its login and its
-model's provider.
+(`CODEX_HOME`, `COPILOT_HOME`), of which only the saved sessions stay before each turn.
+
+**The environment of a harness** holds only the variables of a list, in both modes (`harnessEnv` in `lib/launch.mjs`), and
+the check refuses a launch with any other. In any letter case, these pass:
+
+- `PATH`, with the shim first;
+- the homes `HOME`, `USERPROFILE`, `LOCALAPPDATA` and `APPDATA`: yours in ask mode, the run's own in allow-all;
+- the temporary folders `TMPDIR`, `TMP` and `TEMP`;
+- the eval's `AI4SNOW_HOME`, the shim's `AI4SNOW_EVAL_LOG`, `AI4SNOW_EVAL_MOCK` and `AI4SNOW_EVAL_NODE`, and the harness's
+  home that its driver sets (`CODEX_HOME`, `COPILOT_HOME`);
+- the platform's basics: `LANG`, `LC_*`, `TERM`, `USER`, `LOGNAME`, `SHELL` and macOS's `__CF_USER_TEXT_ENCODING`; on
+  Windows `SystemRoot`, `SystemDrive`, `windir`, `ComSpec`, `PATHEXT`, `PROMPT`, `OS`, `PROCESSOR_ARCHITECTURE`,
+  `NUMBER_OF_PROCESSORS`, `ProgramFiles`, `ProgramFiles(x86)`, `ProgramW6432`, `CommonProgramFiles`,
+  `CommonProgramFiles(x86)`, `CommonProgramW6432`, `ProgramData`, `ALLUSERSPROFILE`, `PUBLIC`, `USERNAME`, `USERDOMAIN`,
+  `COMPUTERNAME`, `HOMEDRIVE`, `HOMEPATH`, `LOGONSERVER` and the working folders of the drives (`=C:`);
+- the proxy and the certificates: `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS` and `SSL_CERT_FILE`;
+- `NODE_V8_COVERAGE`, the folder of a coverage run;
+- of the logins and the providers only the harness's own: for `claude` `ANTHROPIC_*`, `CLAUDE_CONFIG_DIR` and the
+  `CLAUDE_CODE_…` variables of its OAuth login, its provider (`CLAUDE_CODE_USE_BEDROCK` and its like), its certificates,
+  its PowerShell tool and Git Bash; for `codex` `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN` and `CODEX_CA_CERTIFICATE`; for
+  `copilot` `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `COPILOT_GH_HOST`, `COPILOT_MODEL` and `COPILOT_PROVIDER_*`.
+
+Nothing else reaches it: not the login of another harness (Claude Code gets no `CODEX_API_KEY`, `COPILOT_GITHUB_TOKEN` or
+`GH_TOKEN`), not `OPENAI_API_KEY` or `GITHUB_TOKEN`, no key of a cloud (`AWS_*`, `GOOGLE_*`, `AZURE_*`; so Claude Code on
+Bedrock or Vertex finds no credentials), no other variable with a harness's prefix (`CLAUDE…`, `CODEX_…`, `COPILOT_…`,
+`GITHUB_COPILOT_…`), no `XDG_*` folder and nothing else of your shell's.
 
 `--setting-sources project` is there for the skill, which Claude Code loads from the project only with it. It loads the
 project's settings too, so every harness starts a turn only when the configuration folders of the workspace (`.claude`,
-`.codex`, `.github`, `.vscode` and their like, at any depth) hold nothing but the installed skill. An agent that wrote such a
-file, or that closed or replaced a folder of the run, ends its run there: the result says `"pass": false` and has an `error`,
-and the next run starts. So does a run that could not be prepared. A message that starts with `-` starts nothing, as a
-harness could read it as a flag.
+`.codex`, `.github`, `.vscode` and their like, at any depth) hold nothing but the installed skill. When a turn has ended, the
+last one too, and before the driver writes its own files anew, the same check reads these folders again, and the settings,
+the rules and the home of the harness. A turn that wrote such a file, changed the settings or the rules that the driver
+wrote, left anything but the sessions in the home of Codex or Copilot CLI, or closed or replaced a folder of the run, ends
+its run there: the result says `"pass": false` and has an `error` that names the file by its path, never by its content, and
+the next run starts. So does a run that could not be prepared. A file that the harness writes into its home itself ends the
+run too: which ones it writes there besides its sessions, B-409's first real run shows. A message that starts with `-` starts
+nothing, as a harness could read it as a flag.
 
-**What the check before each start does not see:** the settings that an administrator manages for the machine; in ask mode,
-where the home stays yours, the personal skills and settings folders there that a harness reads whatever its flags say; a file
-that the agent changes while a turn runs, which a harness may read before the turn ends (it is gone or refused at the next
-one), or that a program outside the harness's group writes after the check; and what a harness does with a flag, which only
-its documentation says.
+**What the checks do not see:** the settings that an administrator manages for the machine; in ask mode, where the home
+stays yours, the personal skills and settings folders there that a harness reads whatever its flags say; a file that the
+agent changes while a turn runs, which a harness may read before the turn ends (the check after the turn ends the run, but
+what the harness did with it in that turn has happened), or that a program outside the harness's group writes after the
+check; and what a harness does with a flag, which only its documentation says. The homes and the settings of the harnesses
+lie in the run's folder, which `--add-dir` gives the agent: ask mode's pre-approved file tools, and in Codex its sandbox,
+write there without a prompt.
 
 **Who answers a prompt.** Nobody yet: B-437 brings the simulated user, and `answerArgs` in `drivers/process.mjs` is its
 place. Until then a prompt ends as `denied`, so in ask mode a task that needs a `run` cannot pass headless.
@@ -450,29 +480,41 @@ The flags that say nobody answers are dropped only where the answerer names a ch
 
 **How this was checked.** The tests start a stand-in program and compare the argv, settings, rules and environment it
 receives with `ai-4-snow agent recipe`; `npm run eval` does the same with `lib/launch.mjs`, which also runs before each real
-start. It takes the argv word by word, each flag once and with the value of the mode, and refuses a launch that has more or less. No harness was run. What each flag does comes from the vendors' documentation on 2026-12-16:
+start and after each turn. It takes the argv word by word, each flag once and with the value of the mode, and refuses a launch that has more or less. No harness was run. What each flag does comes from the vendors' documentation on 2026-12-16, read at these versions:
 
-| Harness | Version | Flags | Behaviour |
+| Harness | Flags | Behaviour | Vendor pages |
 |---|---|---|---|
-| Claude Code | 2.1.308 | its `--help` | documentation |
-| Codex | 0.178.0 | documentation and source | documentation and source |
-| Copilot CLI | 1.0.127 | documentation | documentation; whether its deny pattern matches a command other than `git` and `gh` is not known, so there the shim holds the line for `agent` |
+| Claude Code | its `--help` at 2.1.308 | its documentation at 2.1.308 | permission modes and rules: [permission-modes](https://code.claude.com/docs/en/permission-modes) and [permissions](https://code.claude.com/docs/en/permissions), checked at 2.1.348 (B-435) |
+| Codex | its documentation and source at 0.178.0 | the same | not recorded |
+| Copilot CLI | its documentation at 1.0.127 | the same; whether its deny pattern matches a command other than `git` and `gh` is not known, so there the shim holds the line for `agent` | [allowing tools](https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/allowing-tools) and [Autopilot](https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/use-autopilot-mode), checked at 1.0.127 |
 
 **When allow-all starts.** Never with `AI4SNOW_EVAL_PASSTHROUGH` set, and only when every instance of the task has a mock of
-this folder, the workspace is an empty folder in the system's temporary folder, outside the repository, and the account
-has no ai-4-snow profile. A folder that cannot be read counts as one that may hold a profile. The harness then gets a home of its own (`HOME`, `USERPROFILE`, the application folders), so
-it finds no login there. Give it one by the environment: `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`,
-`COPILOT_GITHUB_TOKEN` or `GH_TOKEN`, `CODEX_API_KEY` (Codex needs this in ask mode too).
+this folder, the workspace is an empty folder in the system's temporary folder, outside the repository, and no ai-4-snow
+profile (a `*.env` file in `instances`) lies in the folders where the CLI would look for one of this account: those that
+`AI4SNOW_HOME`, `AI4SNOW_CONFIG` and, on Windows `LOCALAPPDATA`, elsewhere `XDG_CONFIG_HOME` name in the eval's
+environment, and below each home of the account (`HOME` and the system's own) the defaults `~/.config/ai-4-snow` and, on
+Windows, `~/AppData/Local/ai-4-snow/config`. The check lists the names in these folders and reads no profile (Q-027); one
+that cannot be read counts as one that may hold a profile. A profile anywhere else is not seen, and the agent can name its
+folder in `AI4SNOW_HOME`: the shim then reads that profile and logs its host. Rule that out yourself. The harness then gets
+a home of its own (`HOME`, `USERPROFILE`, the application folders), so it finds no login there. Give it one by the
+environment: `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, `COPILOT_GITHUB_TOKEN` or `GH_TOKEN`, `CODEX_API_KEY` (Codex
+needs this in ask mode too). On Windows `HOMEDRIVE` and `HOMEPATH` still name your home.
 
-It is not a sandbox. The agent runs with your account's rights and can open any file by its absolute path, reach
-the network, change its own environment, or start the CLI past the shim. Use a container or a machine that holds nothing of
-value. The read denials of the recipe name the CLI's default folders, not the eval's `AI4SNOW_HOME`.
+It is not a sandbox. The agent runs with your account's rights and can open any file by its absolute path, the files that
+hold your logins and keys too, reach the network, change its own environment, or start the CLI past the shim. Use a
+container or a machine that holds nothing of value. The read denials of the recipe name the CLI's default folders, not the
+eval's `AI4SNOW_HOME`.
 
 ### Approvals and the cost unit
 
 `metrics.approvals` is what the published recipe would cost a person: the `ai-4-snow` calls for which `recipeDecision`
-(`src/agent-recipe.ts`) says `ask`, plus the `denied` events. It means the same in both modes, and is `null` when
-an `unread` line may have held a denial. `metrics.prompts` counts the prompts that the harness really raised, answered or not.
+(`src/agent-recipe.ts`) says `ask` or `deny`, plus the `denied` events. An `ai-4-snow` command that the recipe asks for or
+denies counts once in either mode: in ask mode the harness asks or denies before it runs, and the `denied` event counts (or,
+once B-437 answers a prompt, the call); in allow-all it runs, and its call counts. `ai-4-snow agent` is never a call: the
+harness or the shim denies it in both modes. A prompt for another tool or command counts only where the harness raises one,
+so in ask mode. `approvals` is `null` when an `unread` line may have held a denial; on a turn that was stopped or failed it
+stays a number, which may miss a denial that the harness did not report. `metrics.prompts` counts the prompts that the
+harness really raised, answered or not.
 
 `metrics.cost` is the cost unit (OD-37):
 
@@ -498,7 +540,9 @@ same workspace, prints the environment to export (POSIX and PowerShell), the mod
 file tools, nothing else) and that agent's notes, then each user turn to type; paste the agent's reply and end it with a line holding only `.`.
 The shim still logs every `ai-4-snow` call, so everything but the `tools` checks grades as
 usual; review the exported transcript for tool uses by hand. For VS Code, start `code
-<workspace>` from the prepared shell so its terminal inherits the PATH.
+<workspace>` from the prepared shell so its terminal inherits the PATH. `--for` is for manual mode: a headless driver
+installs the skill and counts the approvals for its own harness, so with `--agent claude`, `codex` or `copilot` it may only
+name that agent, and another one exits 64 before anything runs.
 
 The drivers never contact a ServiceNow instance (the mocks answer), and the dry run and the
 driver tests (a stand-in agent program, `test/eval/drivers.test.js`) need no agent at all.

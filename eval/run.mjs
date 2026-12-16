@@ -221,11 +221,17 @@ export function modeFrom({ mode, recipe }) {
   return mode ?? "ask";
 }
 
+/** A command line that the eval refuses before anything runs: it exits 64. */
+export class UsageError extends Error {}
+
 async function agentRuns(tasks, values) {
   const driver = DRIVERS[values.agent];
   if (!driver) throw new Error(`unknown agent "${values.agent}" (known: ${Object.keys(DRIVERS).join(", ")})`);
   const target = values.for ? DRIVERS[values.for] : undefined;
-  if (values.for && !target) throw new Error(`unknown agent "${values.for}" for --for`);
+  if (values.for && !target) throw new UsageError(`unknown agent "${values.for}" for --for`);
+  // A headless driver installs the skill and counts the approvals for the harness it runs, never for another one.
+  if (target && driver.headless && target.recipe !== driver.recipe)
+    throw new UsageError(`--for ${values.for} is for --agent manual: the ${driver.name} driver runs its own harness with its own recipe`);
   const options = {
     mode: modeFrom(values),
     model: values.model,
@@ -311,7 +317,7 @@ if (path.resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
     (code) => (process.exitCode = code),
     (error) => {
       process.stderr.write(`eval: ${error.message}\n`);
-      process.exitCode = 2;
+      process.exitCode = error instanceof UsageError ? 64 : 2;
     },
   );
 }

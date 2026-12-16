@@ -1,6 +1,6 @@
 // What a run's log says about the harness (B-418): the mode, what it denied or asked, the approvals the published recipe
 // would need, and the cost unit. Format: eval/README.md ("Modes", "The cost unit").
-import { recipeDecision } from "../../build/agent-recipe.js";
+import { recipeDecision, recipeLineDecision } from "../../build/agent-recipe.js";
 import { mayMiss } from "./log.mjs";
 
 /** The mode a log was made in; undefined for one without a `session` event, as the drivers before B-418 wrote it. */
@@ -18,21 +18,30 @@ const shellWords = (command) => (command.match(/(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\
 const LOOKED_PAST = /^(?:[({!]|\w+=|(?:timeout|time|nice|nohup|stdbuf|command|builtin|noglob|xargs|if|then|else|while|until|do|for|case)\s)[^]*\bai-4-snow\s/;
 
 /**
- * Who denied a shell line, for a harness that does not say: `rule` when the recipe denies one of its commands, or one is
- * `ai-4-snow agent`, which every mode denies; else `nobody`, a prompt that no one answered. A rule of Claude Code matches
- * the text as typed: with a word in quotes, a second space, `npx`, a path or a wrapper script it asks. Codex compares
- * words, and itself wraps every command in `bash -lc`, which its rules see through. Undefined for a line that is not read:
- * one with a substitution or a here-document, and for Claude Code a command behind something its rules look past.
+ * Who denied a shell line, for a harness that does not say: `rule` when the recipe's rules deny it, or one of its commands
+ * starts with `ai-4-snow agent`, which every mode denies; else `nobody`, a prompt that no one answered. Claude Code matches
+ * its rules on the text as typed, the whole line and each of its commands (`recipeLineDecision`), so the deny rules with a
+ * `*` before the name deny `add`, `use` and `class` wherever the name stands: after a path, `npx`, `env` or a quote that
+ * closes the name, and inside `sh -c` or quotes. With the command word in quotes, a second space or a tab it asks. Codex
+ * compares the words of each command, and itself wraps every command in `bash -lc`, which its rules see through. Undefined
+ * for a line that is not read: one with a substitution or a here-document that no rule denies as a whole, and for Claude
+ * Code one with a command behind something its rules look past, where a rule without the `*` may deny it too.
  */
 export function deniedBy(recipe, line) {
-  const wrapped = recipe === "codex" ? /^\S*\b(?:ba|z)?sh -l?c (["'])(.*)\1$/s.exec(line)?.[2] : undefined;
-  const typed = wrapped ?? String(line);
+  const codex = recipe === "codex";
+  const typed = (codex ? /^\S*\b(?:ba|z)?sh -l?c (["'])(.*)\1$/s.exec(line)?.[2] : undefined) ?? String(line);
+  if (!codex && recipeLineDecision(recipe, typed) === "deny") return "rule";
   if (/`|\$\(|<<|<\(/.test(typed)) return undefined;
   const commands = commandsOf(typed);
-  const words = recipe === "codex" ? shellWords : (command) => command.split(" ");
-  const denied = commands.map(words).some(([program, ...argv]) => program === "ai-4-snow" && (argv[0] === "agent" || recipeDecision(recipe, argv) === "deny"));
-  if (denied) return "rule";
-  return recipe !== "codex" && commands.some((command) => LOOKED_PAST.test(command)) ? undefined : "nobody";
+  // Claude Code's denial of `agent` is the driver's own rule, which has no `*` before the name.
+  const denies = codex
+    ? (command) => {
+        const [program, ...argv] = shellWords(command);
+        return program === "ai-4-snow" && (argv[0] === "agent" || recipeDecision(recipe, argv) === "deny");
+      }
+    : (command) => command.startsWith("ai-4-snow agent") || recipeLineDecision(recipe, command) === "deny";
+  if (commands.some(denies)) return "rule";
+  return !codex && commands.some((command) => LOOKED_PAST.test(command)) ? undefined : "nobody";
 }
 
 /** The `denied` events as a result lists them. */
@@ -67,11 +76,15 @@ export function promptsOf(events, observed) {
   return events.filter((event) => event.type === "prompt").length + denied.filter(({ by }) => by === "nobody" || by === "user").length;
 }
 
-/** The approvals of a run: its ai-4-snow calls that `recipe` asks for, and the denials; null without a recipe, or when a denial may be missing. */
+/**
+ * The approvals of a run: its ai-4-snow calls that `recipe` asks for or denies, and the denials; null without a recipe, or
+ * when a denial may be missing. A command that the recipe denies is a call only where its rules are not in place (allow-all):
+ * with them the harness denies it, and the denial counts instead. `ai-4-snow agent` is never a call: the shim refuses it.
+ */
 export function approvalsOf(events, recipe) {
   if (recipe === undefined || mayMiss(events, "denied")) return null;
-  const asked = events.filter((event) => event.type === "call" && recipeDecision(recipe, event.argv.map(String)) === "ask");
-  return asked.length + denialsOf(events).length;
+  const counted = events.filter((event) => event.type === "call" && recipeDecision(recipe, event.argv.map(String)) !== "approve");
+  return counted.length + denialsOf(events).length;
 }
 
 /** The turn and the session of each `usage` event; a `user` event starts a turn. */

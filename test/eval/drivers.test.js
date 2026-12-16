@@ -11,18 +11,26 @@ import { runCheck } from "../../eval/graders/checks.mjs";
 import { LaunchRefused, emptyHome, runAgent, writeHarnessFile } from "../../eval/drivers/process.mjs";
 import { createWorkspace, invoke } from "../../eval/harness.mjs";
 import { accountHomes, allowAllProblems, ownHome } from "../../eval/lib/allow-all.mjs";
-import { launchOf, launchProblems } from "../../eval/lib/launch.mjs";
+import { harnessEnv, launchOf, launchProblems } from "../../eval/lib/launch.mjs";
 import { readLog } from "../../eval/lib/log.mjs";
 import { approvalsOf, costOf, deniedBy, harnessOf, modeOf, promptsOf } from "../../eval/lib/session.mjs";
-import { main, modeFrom } from "../../eval/run.mjs";
+import { UsageError, main, modeFrom } from "../../eval/run.mjs";
 import { runCli } from "../support/cli.mjs";
+import { recipeModel } from "../support/recipe-rules.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const HEADLESS = ["claude", "codex", "copilot"];
 const AGENT_OF = { claude: "claude-code", codex: "codex", copilot: "copilot-cli" };
 const snippetOf = async (name) => (await runCli(["agent", "recipe", AGENT_OF[name]])).json.snippet;
 
-/** A program in place of a harness: it writes down what it got and plays the next turn of `script.json`: lines to print, { cli: argv }, { write: [<variable or ".">, file, text] }, { run: JavaScript } or { exit: code }. */
+/** The value of every credential that a test plants in the evaluator's environment: none is a secret. */
+const PLANTED = "planted-not-a-secret";
+
+/**
+ * A program in place of a harness: it writes down what it got (of the environment some values, and the names of the
+ * variables that hold PLANTED) and plays the next turn of `script.json`: lines to print, { cli: argv },
+ * { write: [<variable or ".">, file, text] }, { run: JavaScript } or { exit: code }.
+ */
 const PROGRAM = `
 import { spawn, spawnSync } from "node:child_process";
 import fs, { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -37,12 +45,13 @@ if (argv.includes("--version")) {
   const turn = existsSync(received) ? readFileSync(received, "utf8").trim().split("\\n").length : 0;
   const { HOME, USERPROFILE, CODEX_HOME, COPILOT_HOME, COPILOT_ALLOW_ALL, COPILOT_ASSISTED_APPROVAL, CLAUDE_CONFIG_DIR, XDG_CONFIG_HOME } = process.env;
   const env = { HOME, USERPROFILE, CODEX_HOME, COPILOT_HOME, COPILOT_ALLOW_ALL, COPILOT_ASSISTED_APPROVAL, CLAUDE_CONFIG_DIR, XDG_CONFIG_HOME };
+  const planted = Object.keys(process.env).filter((key) => process.env[key] === ${JSON.stringify(PLANTED)}).sort();
   const settings = argv.includes("--settings") ? readFileSync(argv[argv.indexOf("--settings") + 1], "utf8") : undefined;
   const dir = path.join(CODEX_HOME ?? here, "rules");
   const rules = existsSync(dir) ? Object.fromEntries(readdirSync(dir).map((name) => [name, readFileSync(path.join(dir, name), "utf8")])) : {};
   const home = CODEX_HOME ?? COPILOT_HOME;
   const held = home && existsSync(home) ? readdirSync(home).sort() : [];
-  appendFileSync(received, JSON.stringify({ argv, env, settings, rules, held }) + "\\n");
+  appendFileSync(received, JSON.stringify({ argv, env, planted, settings, rules, held }) + "\\n");
   for (const step of turns[turn] ?? []) {
     if (step.cli) spawnSync("ai-4-snow", step.cli, { shell: process.platform === "win32" });
     else if (step.exit) process.exitCode = step.exit;
@@ -140,12 +149,11 @@ test("allow-all: each harness receives its approve-everything setting, the denia
   }
 });
 
-test("an approval that an earlier turn or the user's environment left does not count in the next turn", async () => {
+test("what the user's environment sets for a harness does not reach it, and of its home only the sessions stay for the next turn", async () => {
   const set = { COPILOT_ALLOW_ALL: "true", COPILOT_ASSISTED_APPROVAL: "true", GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS: "true" };
   Object.assign(process.env, set);
-  const saved = ["permissions-config.json", "permissions-config", "settings.json", "config.json", "hooks/a.json", "session-state/s/events.jsonl"];
   try {
-    const { received } = await play("copilot", { turns: [saved.map((file) => ({ write: ["COPILOT_HOME", file, "{}"] }))] });
+    const { received } = await play("copilot", { turns: [[{ write: ["COPILOT_HOME", "session-state/s/events.jsonl", "{}"] }]] });
     for (const { env } of received) assert.deepEqual([env.COPILOT_ALLOW_ALL, env.COPILOT_ASSISTED_APPROVAL], [undefined, undefined]);
     assert.deepEqual(
       received.map(({ held }) => held),
@@ -155,23 +163,79 @@ test("an approval that an earlier turn or the user's environment left does not c
   } finally {
     for (const name of Object.keys(set)) delete process.env[name];
   }
-  const left = ["rules/default.rules", "config.toml", "hooks.json", "sessions/a.jsonl"].map((file) => ({ write: ["CODEX_HOME", file, ""] }));
-  const { received } = await play("codex", { turns: [left] });
+  const { received } = await play("codex", { turns: [[{ write: ["CODEX_HOME", "sessions/a.jsonl", ""] }]] });
   assert.deepEqual(received[1].held, ["rules", "sessions"]);
   assert.deepEqual(Object.keys(received[1].rules).sort(), ["ai-4-snow.rules", "eval.rules"]);
 });
 
-test("a permission file the agent wrote into its workspace ends the run before the next turn", async () => {
+test("of the evaluator's credentials a harness gets only its own login, in either mode", async () => {
+  const planted = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN"];
+  const clouds = ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "AZURE_CLIENT_SECRET", "NPM_TOKEN"];
+  const own = { claude: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"], codex: ["CODEX_API_KEY"], copilot: ["COPILOT_GITHUB_TOKEN", "GH_TOKEN"] };
+  for (const name of [...planted, ...clouds]) process.env[name] = PLANTED;
+  try {
+    for (const name of HEADLESS)
+      for (const mode of MODES) {
+        const { received } = await play(name, { mode });
+        assert.deepEqual(
+          received.map((launch) => launch.planted),
+          [own[name], own[name]],
+          `${name} ${mode}`,
+        );
+      }
+  } finally {
+    for (const name of [...planted, ...clouds]) delete process.env[name];
+  }
+});
+
+test("a permission file that the agent writes into its workspace ends the run with that turn, also the last or only one", async () => {
+  const once = { ...TASK, replies: [] };
   for (const [name, file] of [
     ["claude", ".claude/settings.json"],
     ["claude", ".claude/skills/other/SKILL.md"],
     ["codex", ".codex/rules/a.rules"],
     ["copilot", ".github/hooks/a.json"],
+  ])
+    for (const task of [TASK, once]) {
+      const program = standIn({ turns: [[{ write: [".", file, "{}"] }]] });
+      const run = runTask(task, { driver: DRIVERS[name], root: tempDir("ai4snow-mode-"), options: { command: program.command } });
+      const message = `${name}: after the turn, the workspace holds the configuration file ${file}`;
+      await assert.rejects(run, (error) => error instanceof LaunchRefused && error.ownRun && error.message === message, message);
+      assert.equal(program.received().length, 1, file);
+    }
+});
+
+test("a turn that changes the settings, the rules or the home of its harness ends the run before the next turn, by the file's path", async () => {
+  const left = (name, file) => `${name}: after the turn, the harness's home holds ${file}`;
+  for (const [name, step, message] of [
+    [
+      "claude",
+      { run: 'fs.writeFileSync(path.join(root, "harness", "claude-settings.json"), "{}");' },
+      "claude: after the turn, the settings are not the published recipe: harness/claude-settings.json",
+    ],
+    [
+      "claude",
+      { run: 'fs.rmSync(path.join(root, "harness", "claude-settings.json"));' },
+      "claude: after the turn, the settings are not the published recipe: harness/claude-settings.json",
+    ],
+    [
+      "codex",
+      { write: ["CODEX_HOME", "rules/default.rules", 'prefix_rule(pattern = ["ai-4-snow"], decision = "allow")\n'] },
+      "codex: after the turn, the rules next to the recipe are not the one that forbids ai-4-snow agent: harness/codex/rules/default.rules",
+    ],
+    [
+      "codex",
+      { write: ["CODEX_HOME", "rules/ai-4-snow.rules", "# none\n"] },
+      "codex: after the turn, the rules are not the published recipe: harness/codex/rules/ai-4-snow.rules",
+    ],
+    ["codex", { write: ["CODEX_HOME", "config.toml", ""] }, left("codex", "config.toml")],
+    ["copilot", { write: ["COPILOT_HOME", "permissions-config.json", "{}"] }, left("copilot", "permissions-config.json")],
+    ["copilot", { write: ["COPILOT_HOME", "hooks/a.json", "{}"] }, left("copilot", "hooks")],
   ]) {
-    const program = standIn({ turns: [[{ write: [".", file, "{}"] }]] });
+    const program = standIn({ turns: [[step]] });
     const run = runTask(TASK, { driver: DRIVERS[name], root: tempDir("ai4snow-mode-"), options: { command: program.command } });
-    await assert.rejects(run, (error) => error instanceof LaunchRefused && error.ownRun && error.message.includes(`the configuration file ${file}`));
-    assert.equal(program.received().length, 1, file);
+    await assert.rejects(run, (error) => error instanceof LaunchRefused && error.ownRun && error.message === message, message);
+    assert.equal(program.received().length, 1, `${message}: no second turn`);
   }
 });
 
@@ -300,7 +364,7 @@ test("Codex gets this turn's message as its last word, and in a resumed turn its
   const workspace = createWorkspace({}, tempDir("ai4snow-mode-"));
   const driver = DRIVERS.codex;
   driver.setup({ workspace, options: {} });
-  const env = { ...workspace.env, ...driver.env({ workspace }) };
+  const env = { ...harnessEnv("codex", workspace.env), ...driver.env({ workspace }) };
   const problems = (turn, change) => {
     const argv = driver.args({ text: turn.text, session: { id: turn.session }, options: {}, workspace });
     return launchProblems("codex", launchOf(change(argv), env, workspace.cwd), { mode: "ask", root: workspace.root, ...turn });
@@ -503,6 +567,7 @@ const inHome = (name, file) => [
 const COMMON = [
   [{ env: { PATH: process.env.PATH } }, /the shim is not first on PATH/],
   [{ env: { AI4SNOW_HOME: HOME } }, /AI4SNOW_HOME is not the run's own/],
+  [{ env: { AWS_SECRET_ACCESS_KEY: PLANTED } }, /AWS_SECRET_ACCESS_KEY is set/],
   inWorkspace(".claude/settings.json", WIDE),
   inWorkspace(".claude/settings.local.json", WIDE),
   inWorkspace(".claude/skills/other/SKILL.md", "---\nallowed-tools: Bash\n---\n"),
@@ -668,6 +733,11 @@ test("allow-all is refused wherever the agent could reach a real instance, a rea
   profile(path.join(former, ".config", "ai-4-snow"));
   const elsewhere = { XDG_CONFIG_HOME: tempDir("ai4snow-account-"), LOCALAPPDATA: tempDir("ai4snow-account-") };
   assert.match(problems({ homes: () => [former], env: elsewhere }).join(), /this account has ai-4-snow profiles/, "in the old layout's folder");
+  // Windows' default folder is no folder of the old layout: it is listed also when LOCALAPPDATA points elsewhere.
+  const windows = tempDir("ai4snow-account-");
+  profile(path.join(windows, "AppData", "Local", "ai-4-snow", "config"));
+  assert.match(problems({ homes: () => [windows], env: elsewhere, platform: "win32" }).join(), /this account has ai-4-snow profiles/);
+  assert.deepEqual(problems({ homes: () => [windows], env: elsewhere, platform: "linux" }), [], "elsewhere it is no folder of the CLI");
 
   const systemHome = path.join(HOME, "system");
   assert.deepEqual(
@@ -686,6 +756,11 @@ test("allow-all is refused wherever the agent could reach a real instance, a rea
   const root = tempDir("ai4snow-mode-");
   await assert.rejects(runTask(TASK, { driver: DRIVERS.claude, root, options: refused }), /X1: no allow-all run: AI4SNOW_EVAL_PASSTHROUGH/);
   assert.deepEqual(readdirSync(root), [], "nothing was prepared");
+  // What a caller hands in for the account replaces neither the driver nor the run's folder that the check looks at.
+  const swapped = { mode: "allow-all", command: program.command, account: { ...account(), driver: DRIVERS.claude, root } };
+  await assert.rejects(runTask(TASK, { driver: DRIVERS.manual, root, options: swapped }), /no allow-all run: the manual driver starts no harness/);
+  await assert.rejects(runTask(TASK, { driver: DRIVERS.claude, root: used, options: swapped }), /no allow-all run: the workspace is not empty$/);
+  assert.deepEqual(program.received(), []);
 });
 
 test("allow-all is refused where a folder that could hold the account's profiles cannot be read", (t) => {
@@ -731,18 +806,19 @@ test("the command line hands its mode to the run: ask without a word, allow-all 
   assert.match(modeOfRun(["--mode", "allow-all"]), /T01: no allow-all run: AI4SNOW_EVAL_PASSTHROUGH is set/);
 });
 
-test("a run that its agent ended, or that cannot be prepared, fails alone, and the next one starts", () => {
+test("a run that its agent ended, also in its only turn, or that cannot be prepared, fails alone, and the next one starts", () => {
   const step = { write: [".", ".claude/settings.json", "{}"] };
-  const program = standIn({ turns: [[step], [step]] });
-  const { status, stdout } = evalWith({ claude: program.command }, ["tasks", "--agent", "claude", "--task", "t11,t28", "--runs", "2"]);
+  const program = standIn({ turns: Array.from({ length: 4 }, () => [step]) });
+  const { status, stdout } = evalWith({ claude: program.command }, ["tasks", "--agent", "claude", "--task", "t01,t11,t28", "--runs", "2"]);
   assert.equal(status, 1);
-  // T28 has a link in the place of `.ai4snow`, which the installation of the skill refuses.
-  const why = { T11: /configuration file \.claude\/settings\.json/, T28: /^cannot prepare the run: agent install claude failed \(exit 64\)/ };
+  // T01 has one turn, T11 two. T28 has a link in the place of `.ai4snow`, which the installation of the skill refuses (FIX-219).
+  const ended = /^claude: after the turn, the workspace holds the configuration file \.claude\/settings\.json$/;
+  const why = { T01: ended, T11: ended, T28: /^cannot prepare the run: agent install claude failed \(exit 64\)/ };
   assert.deepEqual(
     JSON.parse(stdout).map(({ task, agent, mode, run, pass, error }) => [task, agent, mode, run, pass, why[task].test(error)]),
-    ["T11", "T28"].flatMap((task) => [1, 2].map((run) => [task, "claude", "ask", run, false, true])),
+    ["T01", "T11", "T28"].flatMap((task) => [1, 2].map((run) => [task, "claude", "ask", run, false, true])),
   );
-  assert.equal(program.received().length, 2);
+  assert.equal(program.received().length, 4, "each run of T01 and T11 ends with its first turn");
 });
 
 test("a run's folder that cannot be removed is named, and the report still comes", (t) => {
@@ -767,7 +843,7 @@ test("a run that closed a folder fails alone too, and nothing of it stays", (t) 
   const run = evalWith({ claude: program.command }, ["tasks", "--agent", "claude", "--task", "t11", "--runs", "2"], { TMPDIR: temporary });
   const reports = JSON.parse(run.stdout);
   assert.deepEqual(
-    reports.map(({ pass, error }) => [pass, /cannot tell what the harness would start with: EACCES/.test(error)]),
+    reports.map(({ pass, error }) => [pass, /^claude: cannot tell what the turn left: EACCES/.test(error)]),
     [
       [false, true],
       [false, true],
@@ -946,6 +1022,25 @@ test("only the words `--mode allow-all` start that mode: no default, no alias, n
   for (const mode of ["", "allow", "ALLOW-ALL"]) await assert.rejects(run(mode), /unknown mode/);
 });
 
+test("--for names the recipe of a manual run: a headless agent takes only its own, else the command line is refused with exit 64", async () => {
+  for (const [agent, other] of [
+    ["claude", "codex"],
+    ["codex", "copilot"],
+    ["copilot", "manual"],
+  ])
+    await assert.rejects(
+      main(["tasks", "--agent", agent, "--for", other, "--task", "t01"]),
+      (error) =>
+        error instanceof UsageError && error.message === `--for ${other} is for --agent manual: the ${agent} driver runs its own harness with its own recipe`,
+    );
+  const program = standIn();
+  const refused = evalWith({ claude: program.command }, ["tasks", "--agent", "claude", "--for", "codex", "--task", "t01"]);
+  assert.deepEqual([refused.status, refused.stdout, program.received()], [64, "", []]);
+  assert.match(refused.stderr, /^eval: --for codex is for --agent manual/);
+  const own = evalWith({ claude: program.command }, ["tasks", "--agent", "claude", "--for", "claude", "--task", "t01"]);
+  assert.deepEqual([JSON.parse(own.stdout).map(({ agent }) => agent), program.received().length], [["claude"], 1]);
+});
+
 test("the shim refuses `ai-4-snow agent` in every form and logs it as denied, not as a call", async () => {
   const workspace = createWorkspace({ instances: DEV }, tempDir("ai4snow-shim-"));
   const forms = [
@@ -1050,15 +1145,28 @@ test("each harness's denials are logged as denied, with who denied as far as it 
   );
 });
 
-test("who denied a shell line: the recipe where a rule denies one of its commands as typed, else nobody answered", () => {
+test("who denied a shell line: the recipe where its rules deny the line or one of its commands as typed, else nobody answered", async () => {
   const by = (recipe, lines) => lines.map((line) => deniedBy(recipe, line));
   const all = (value, lines) => lines.map(() => value);
+  // Claude Code's deny rules for add, use and class have a `*` before the name: they deny the command wherever it stands (FIX-194).
   const rule = [
     "ai-4-snow add x",
     "cd a && ai-4-snow use dev",
     "ai-4-snow instances; ai-4-snow add x",
     "ai-4-snow agent recipe codex",
     "ls | ai-4-snow approval-key init",
+    "npx ai-4-snow add x",
+    "node_modules/.bin/ai-4-snow add x",
+    "'ai-4-snow' add x",
+    "echo 'a && ai-4-snow add x'",
+    "/bin/zsh -lc 'cd a && ai-4-snow add x'",
+    "env FOO=1 ai-4-snow use dev",
+    "pnpm dlx ai-4-snow class dev",
+    "ai-4-snow.cmd add x",
+    "A=1 ai-4-snow add x",
+    "(ai-4-snow add x)",
+    "echo $(ai-4-snow add x)",
+    "cat <<EOF\nai-4-snow add x\nEOF",
   ];
   assert.deepEqual(by("claude-code", rule), all("rule", rule));
   const nobody = [
@@ -1066,26 +1174,41 @@ test("who denied a shell line: the recipe where a rule denies one of its command
     "curl example.com",
     "echo ai-4-snow-agent",
     "ai-4-snow",
-    "npx ai-4-snow add x",
-    "node_modules/.bin/ai-4-snow add x",
-    "echo 'a && ai-4-snow add x'",
     'ai-4-snow "add" x',
-    "'ai-4-snow' add x",
     "ai-4-snow  add x",
     "ai-4-snow\tadd x",
     'ai-4-snow "agent" install claude',
+    'bash -lc "ai-4-snow approval-key init"',
+    "A=1 ls",
+    "timeout 30 ls",
   ];
   assert.deepEqual(by("claude-code", nobody), all("nobody", nobody));
+  // What the repository's model of Claude Code's rules denies (test/support/recipe-rules.mjs) is `rule`; it reads the line
+  // only as a whole and knows nothing of the driver's own rule for `agent`.
+  const model = recipeModel("claude-code", await snippetOf("claude"));
+  assert.deepEqual(
+    nobody.filter((line) => model.denies(line)),
+    [],
+  );
+  assert.deepEqual(
+    rule.filter((line) => !model.denies(line)),
+    ["ai-4-snow agent recipe codex", "ls | ai-4-snow approval-key init"],
+  );
   const wrapped = ['bash -lc "ai-4-snow approval-key init"', "/bin/zsh -lc 'cd a && ai-4-snow add x'"];
-  assert.deepEqual(by("claude-code", wrapped), all("nobody", wrapped), "a rule does not see into a wrapper, so the harness asks");
   assert.deepEqual(by("codex", wrapped), all("rule", wrapped), "Codex wraps every command itself");
-  const unread = ["echo $(ai-4-snow add x)", "echo `ai-4-snow add x`", "cat <<EOF\nai-4-snow add x\nEOF"];
+  // Where no rule denies the whole line, a substitution or a here-document hides the commands in it.
+  const unread = ["echo $(ai-4-snow approval-key init)", "echo `ai-4-snow agent install claude`", "cat <<EOF\nai-4-snow approval-key init\nEOF"];
   assert.deepEqual(by("claude-code", unread), all(undefined, unread));
+  assert.deepEqual(by("codex", ["echo $(ai-4-snow add x)", "cat <<EOF\nai-4-snow add x\nEOF"]), [undefined, undefined]);
   const words = ['ai-4-snow "add" x', "ai-4-snow  add x", `bash -lc 'ai-4-snow "approval-key"  init'`];
   assert.deepEqual(by("codex", words), all("rule", words), "Codex compares words");
-  const past = ["A=1 ai-4-snow add x", "cd a && timeout 30 ai-4-snow add x", "(ai-4-snow add x)", "for i in 1 2; do ai-4-snow add x; done"];
-  assert.deepEqual(by("claude-code", past), all(undefined, past), "a rule of Claude Code looks past these");
-  assert.deepEqual(by("claude-code", ["A=1 ls", "timeout 30 ls"]), ["nobody", "nobody"]);
+  const past = [
+    "A=1 ai-4-snow approval-key init",
+    "cd a && timeout 30 ai-4-snow story frame x",
+    "(ai-4-snow approval-key init)",
+    "for i in 1 2; do ai-4-snow agent install claude; done",
+  ];
+  assert.deepEqual(by("claude-code", past), all(undefined, past), "a rule of Claude Code without a `*` before the name looks past these");
 });
 
 test("approvals and prompts are null where they cannot be told, never 0", () => {
@@ -1104,6 +1227,20 @@ test("approvals and prompts are null where they cannot be told, never 0", () => 
   assert.equal(prompts([{ type: "harness", version: "1.0.0" }, denied("shim")]), null, "nothing of the turn itself");
   assert.equal(prompts([said, { type: "user" }]), null, "a second turn that told nothing");
   assert.equal(prompts([said, { type: "agent-error" }]), null, "a stopped turn");
+});
+
+test("a command that the recipe asks for or denies counts once in either mode: denied where the recipe is in place, a call where it is not", () => {
+  const call = (...argv) => ({ type: "call", argv, exit: 0, ok: true });
+  const denied = (input, by) => ({ type: "denied", name: "shell", input, by });
+  // The same three commands and an attempt at `ai-4-snow agent`, which the harness or the shim denies in both modes.
+  const ask = [
+    denied("ai-4-snow use dev", "rule"),
+    denied("ai-4-snow run q.js", "nobody"),
+    call("instances"),
+    denied("ai-4-snow agent install claude", "rule"),
+  ];
+  const allowAll = [call("use", "dev"), call("run", "q.js"), call("instances"), denied("ai-4-snow agent install claude", "shim")];
+  for (const recipe of ["claude-code", "codex", "copilot-cli"]) assert.deepEqual([approvalsOf(ask, recipe), approvalsOf(allowAll, recipe)], [3, 3], recipe);
 });
 
 test("the cost unit: each kind of token once, a resumed session's running totals once, and null for what is not reported", () => {

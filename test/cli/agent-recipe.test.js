@@ -9,7 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BLOCK_BODY } from "../../build/agent-install.js";
 import { runCli } from "../support/cli.mjs";
-import { recipeDecision } from "../../build/agent-recipe.js";
+import { recipeDecision, recipeLineDecision } from "../../build/agent-recipe.js";
 import { DENYING, NOT_DENYING, recipeModel } from "../support/recipe-rules.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -653,5 +653,28 @@ test("the Claude Code recipe denies add, use and class in every listed form that
           line,
         ),
     ),
+  );
+});
+
+test("recipeLineDecision answers for a command line as typed, whatever stands before the name, what each agent's rules say (B-418)", async () => {
+  const lineDecisions = (line) => AGENTS.map((agent) => LETTER[recipeLineDecision(agent, line)]).join("");
+  assert.deepEqual(
+    DECISIONS.map(([line]) => [line, lineDecisions(line)]),
+    DECISIONS,
+  );
+  // Claude Code matches its rules on the text as typed: every form above that names the CLI, read by the repository's model.
+  const model = recipeModel("claude-code", (await runCli(["agent", "recipe", "claude-code"])).json.snippet);
+  const typed = [
+    ...Object.values(NAMED_FORMS).flatMap((write) => [...SETUP_LINES, ...WRITE_LINES, ...BARE_LINES, ...DOCUMENTED_SAFE].map(write)),
+    ...[...SETUP_WORDS_SAFE, ...OTHER_FORMS, ...CLAUDE_CODE_ASKS, ...CLAUDE_CODE_CHECK_GAPS],
+    ...["echo 'a && ai-4-snow add x'", "git -C /src/ai-4-snow add README.md", "node /usr/lib/node_modules/ai-4-snow/build/bin.js use dev"],
+  ];
+  for (const line of typed) assert.equal(recipeLineDecision("claude-code", line), model.denies(line) ? "deny" : model.approves(line) ? "approve" : "ask", line);
+  // Codex compares the words: the program comes first, and a quote is no part of a word.
+  assert.deepEqual(
+    ["npx ai-4-snow add x", "/usr/local/bin/ai-4-snow add x", "'ai-4-snow' add x", 'ai-4-snow "kb" table incident'].map((line) =>
+      recipeLineDecision("codex", line),
+    ),
+    ["ask", "ask", "deny", "approve"],
   );
 });

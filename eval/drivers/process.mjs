@@ -5,7 +5,7 @@ import { lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:f
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { quoteCmd } from "../harness.mjs";
-import { SESSION_FILES, foreignVariables, launchOf, launchProblems } from "../lib/launch.mjs";
+import { SESSION_FILES, harnessEnv, launchOf, launchProblems } from "../lib/launch.mjs";
 
 /** Default limit for one agent turn. */
 export const TURN_TIMEOUT_MS = 15 * 60 * 1000;
@@ -181,7 +181,7 @@ export function writeHarnessFile(root, name, text) {
   writeFileSync(file, text, { flag: "wx" });
 }
 
-/** Removes all but the sessions from the home of the harness `name`: an earlier turn could have saved an approval there. */
+/** Removes all but the sessions from the home of the harness `name`, so that each turn starts with them alone. */
 export function emptyHome(name, root) {
   const home = ownFolder(root, path.join("harness", name));
   for (const file of readdirSync(home)) if (!SESSION_FILES[name].test(file)) rmSync(path.join(home, file), { recursive: true, force: true });
@@ -219,20 +219,27 @@ async function emitVersion(driver, { command, env, cwd, emit }) {
  * The shared headless turn: writes the harness's own files (`driver.setup`), builds the argv with
  * `driver.args`, refuses a launch that is not what the mode allows, streams `driver.parseLine`
  * events into the log (`unread` for a line it cannot read) and records a failed or timed-out turn as an
- * `agent-error` event. The harness's own variables go no further, except the few that approve nothing.
+ * `agent-error` event. The harness gets only the variables that `harnessEnv` lets through. When the turn
+ * has ended, also by a failure or its limit, the same check reads the files again before anything writes
+ * them anew: a turn that changed one ends its run.
  */
 export async function headlessTurn(driver, { workspace, index, fresh, text, session, options, emit }) {
-  const env = { ...workspace.env };
-  for (const variable of foreignVariables(driver.name, env)) delete env[variable];
+  const env = harnessEnv(driver.name, workspace.env);
+  const turn = {
+    mode: options.mode ?? "ask",
+    root: workspace.root,
+    channel: answerArgs(driver, options),
+    text,
+    fresh,
+    session: session.id,
+    model: options.model,
+  };
   let args;
   try {
     driver.setup?.({ workspace, options });
     args = driver.args({ text, fresh, session, options, workspace });
     Object.assign(env, driver.env?.({ workspace, options }));
-    const problems = launchProblems(driver.name, launchOf(args, env, workspace.cwd), {
-      ...{ mode: options.mode ?? "ask", root: workspace.root, channel: answerArgs(driver, options) },
-      ...{ text, fresh, session: session.id, model: options.model },
-    });
+    const problems = launchProblems(driver.name, launchOf(args, env, workspace.cwd), turn);
     if (problems.length) throw new LaunchRefused(`this launch is not what the mode allows: ${problems.join("; ")}`);
   } catch (error) {
     const refusal = refusalOf(error, "cannot tell what the harness would start with");
@@ -254,5 +261,14 @@ export async function headlessTurn(driver, { workspace, index, fresh, text, sess
   });
   if (outcome.exit !== 0 || outcome.timedOut)
     emit({ type: "agent-error", exit: outcome.exit, timedOut: outcome.timedOut, stderr: outcome.stderr.slice(0, 2000) });
+  try {
+    const problems = launchProblems(driver.name, launchOf(args, env, workspace.cwd), turn);
+    if (problems.length) throw new LaunchRefused(`after the turn, ${problems.join("; ")}`);
+  } catch (error) {
+    const refusal = refusalOf(error, "cannot tell what the turn left");
+    if (!refusal) throw error;
+    // The agent changed what its harness may do: only its run ends.
+    throw Object.assign(new LaunchRefused(`${driver.name}: ${refusal.message}`), { ownRun: true });
+  }
   return outcome;
 }

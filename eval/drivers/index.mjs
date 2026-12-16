@@ -104,7 +104,7 @@ export async function driverReport(driver, mode, root) {
 export async function runTask(task, { driver, root, options: given = {} }) {
   const options = { ...given, mode: given.mode ?? "ask" };
   if (!MODES.includes(options.mode)) throw new Error(`unknown mode "${options.mode}" (known: ${MODES.join(", ")})`);
-  const problems = options.mode === "allow-all" ? allowAllProblems(task, { driver, root, ...options.account }) : [];
+  const problems = options.mode === "allow-all" ? allowAllProblems(task, { ...options.account, driver, root }) : [];
   if (problems.length) throw new Error(`${task.id}: no allow-all run: ${problems.join("; ")}`);
   const mode = driver === scripted ? "scripted" : options.mode;
   const recipe = options.recipe ?? driver.recipe;

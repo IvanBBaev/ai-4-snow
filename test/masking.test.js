@@ -220,11 +220,13 @@ const TEXTS = [
   ["text", `current.u_token + '' == '${secret(token(14))}'`, `current.u_token + '' == '${M}'`],
   ["text", `current.u_token.toString().trim() == '${secret(token(14))}'`, `current.u_token.toString().trim() == '${M}'`],
   ["text", `password = current.u_x + "${secret(token(14))}";`, `password = current.u_x + "${M}";`],
-  ["text", `current.u_token == gs.getProperty('x.token', '${secret(token(14))}')`, `current.u_token == gs.getProperty('x.token', '${M}')`],
+  ["text", `current.u_token == gs.getProperty('x.token', '${secret(token(14))}')`, `current.u_token == gs.getProperty('${M}', '${M}')`],
+  // FIX-147: a getter's key in a value compared with a secret-named operand is hidden too; it exposes nothing.
+  ["text", "current.u_token != gs.getProperty('x_acme.token.name')", `current.u_token != gs.getProperty('${M}')`],
   [
     "text",
     `var pwd = gs.getProperty('x_acme.db.name', '${secret(token(14))}') || '${secret(token(14))}';`,
-    `var pwd = gs.getProperty('x_acme.db.name', '${M}') || '${M}';`,
+    `var pwd = gs.getProperty('${M}', '${M}') || '${M}';`,
   ],
   ["text", `token = '${secret("Zq7-part")}' + '${secret("Zq7-rest")}'`, `token = '${M}' + '${M}'`],
   ["text", `password = String(current.u_x || '${secret(token(14))}').trim()`, `password = ${M} || '${M}').trim()`],
@@ -269,11 +271,11 @@ const TEXT_NEGATIVES = [
   ["text", 'current.u_token.nil() || current.u_token == ""'],
   // Code, not a literal: another field, a property read, a call; a field compared with another field.
   ["text", "current.u_token == previous.u_token"],
-  ["text", "current.u_token != gs.getProperty('x_acme.token.name')"],
+  ["text", "current.u_token != current.u_old"],
   ["query", "u_tokenSAMEASu_old_token^active=true"],
   // An index, a small number, a printed object, a type check.
   ["text", "token: [object GlideRecord]"],
-  ["text", "current.u_token == gs.getProperty('x_acme.token.name') || 'fallback'"],
+  ["text", "current.u_token == current.u_old || 'fallback'"],
   ["text", 'var fields = ["password", "token", "name"];'],
   ["text", "typeof current.u_token == 'string'"],
 ];
@@ -463,7 +465,7 @@ TEXTS.push(
     "text",
     `g_form.setValue('u_password', '${s()}', label('x', '${s()}')); g_form.setValue('u_password', '${s()}', foo('client_secret', ${s()}));`,
     // Read as a log line too (FIX-144), the value after the secret's name runs to the `;`: the brackets go with it.
-    `g_form.setValue('u_password', '${M}', label('x', '${M}')); g_form.setValue('u_password', '${M}', foo('client_secret', ${M};`,
+    `g_form.setValue('u_password', '${M}', label('${M}', '${M}')); g_form.setValue('u_password', '${M}', foo('client_secret', ${M};`,
   ],
   // A quote right before a term opens a literal, whatever the quotes before it were read as: a stray quote in a regular
   // expression or a comment (a backtick's literal goes on over line breaks); also before a term on another field.
@@ -570,7 +572,7 @@ TEXTS.push(
   [
     "text",
     `https://h.example.com/key/${s()} == current.u_tokengr.addQuery('u_password', ${s()})`,
-    `https://h.example.com/key/${M} == current.u_tokengr.addQuery('u_password', ${M})`,
+    `https://h.example.com/key/${M} == current.u_tokengr.addQuery('${M}', ${M})`,
   ],
   ["text", `${PROTOCOL}://h.example.com/key/${s()}u_token='${s()}'`, `${PROTOCOL}://h.example.com/key/${M}'${M}'`],
   ["query", `${PROTOCOL}://h.example.com/key/${s()}u_token='${s()}'^active=true`, `${PROTOCOL}://h.example.com/key/${M}'${M}'^active=true`],
@@ -777,7 +779,7 @@ const FIX_LOGS = [
   // Among a webhook host's first segments, the segment after a secret-named one.
   [`posted to ${PROTOCOL}://http-intake.logs.datadoghq.com/token/${s()} ok`, `posted to ${PROTOCOL}://http-intake.logs.datadoghq.com/token/${M} ok`],
   // Broken text: a call glued into a compared operand after a marker, and a URL that took a name and its `=`.
-  [`token=${M} == r.setBasicAuth('u', '${s()}')`, `token=${M} == ${M}'u', '${M}')`],
+  [`token=${M} == r.setBasicAuth('u', '${s()}')`, `token=${M} == ${M}'${M}', '${M}')`],
   [`${PROTOCOL}://h.example.com/key/${s()}u_token='${s()}' ok`, `${PROTOCOL}://h.example.com/key/${M}'${M}' ok`],
   // A URL that took a secret-named name and any operator, or the value's start too; a quote glued to a term.
   [`posted ${PROTOCOL}://h.example.com/token/${s()}password!="${s()}" ok`, `posted ${PROTOCOL}://h.example.com/token/${M}"${M}" ok`],
@@ -1416,7 +1418,9 @@ test("property (FIX-002): a literal compared first, an encoded-query term in tex
       `${one(["", "if (", "x && ", "answer = "])}${quote}${value}${quote}${space}${one(["==", "===", "!=", "!==", "<>", ">=", "<=", ">", "<"])}${space}${operand}${one(["", ")", " && y", ";"])}`;
     const input = shape(literal);
     const expected = input.replace(`${quote}${literal}${quote}`, `${quote}${M}${quote}`);
-    assertCondition(maskText(input), expected, input);
+    // A getter's key in a secret's value, where the condition does not parse, is hidden too (FIX-147): it exposes nothing.
+    const keyShown = (text) => text.replace(/(getProperty|getValue)\((["'])(?:\[REDACTED:secret\]|[\w.]+)\2/, (call, name, q) => `${name}(${q}key${q}`);
+    assertCondition(keyShown(maskText(input)), keyShown(expected), input);
     assert.equal(maskText(maskText(input)), maskText(input));
   }
   // An encoded query inside a string literal: whatever its operator, each @ or , part of the value is masked on its own,
@@ -1622,6 +1626,10 @@ const PINNED = {
   13: {
     data: "6a5c66e52e85caaa67e5835d93de74de5a49fe72a9d6c45a293fa1ce2dc67125",
     engine: "f0eeb5b4fc5d4fb92197285a712c339552fb78c51ba0f316dc730bd55ecd366a",
+  },
+  14: {
+    data: "4e4317027415307ec022338f03809604801b2ec6cd519b5c219c36f72e5f8c5b",
+    engine: "8635f23c1673e79678e4615841b96021d972058aaf1399e2510b248d46099c84",
   },
 };
 

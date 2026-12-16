@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { maskLine } from "../build/history.js";
 import { maskShown } from "../build/history-view.js";
 import { MARKER, maskLogLine, maskScript, maskText } from "../build/mask/index.js";
-import { maskAsVersion12 } from "../build/mask/text.js";
+import { maskAsVersion12, maskAsVersion13 } from "../build/mask/text.js";
 import { gluedPieces, mulberry32, queryArguments, showing } from "./support/mask-corpus.mjs";
 
 const M = MARKER;
@@ -114,9 +114,10 @@ test("encoded queries in a call's argument, a value only where a rule should fin
     }
   }
   assert.ok(planted > 4000, `${planted} values planted`);
-  // A change of a count is a change of the masking: look at what shows, and pin it again. A condition that is no code
-  // that parses, an encoded query and a log line keep the reading before by construction: there the residue is theirs.
-  assert.deepEqual(shown, { "the journal's script": 11, "a condition": 603, "an encoded query": 127, "a log line": 376 });
+  // A change of a count is a change of the masking: look at what shows, and pin it again. An encoded query keeps the
+  // reading before by construction; a condition that does not parse and a log line read the third way since FIX-147
+  // (603 and 376 before), and what shows there is in a call's second argument or in code this class does not name.
+  assert.deepEqual(shown, { "the journal's script": 9, "a condition": 63, "an encoded query": 127, "a log line": 36 });
 });
 
 test("the review's examples: a value that the masking before showed, or that the first reading of round 1 showed, shows in no reading of the code (FIX-144)", () => {
@@ -294,4 +295,123 @@ test("the log-style family shows none of this class, and nothing that version 12
   assert.equal(lost, 0);
   assert.ok(shown["version 12"] > 0, "the class shows in version 12");
   assert.equal(shown["version 13"], 0);
+});
+
+/** A literal that an argument of a call became whole: after the call's `(` or a `,`, a literal that is a marker, and `,` or `)`. */
+const WHOLE_LITERAL = /[(,]\s*(['"`])\[REDACTED:secret\]\1\s*[,)]/g;
+const wholeLiterals = (masked) => (masked.match(WHOLE_LITERAL) ?? []).length;
+
+const readNow = {
+  "the journal's script": (text) => maskScript(text).value,
+  "a condition": (text) => maskText(text),
+  "a log line": (text) => maskLogLine(text).value,
+};
+const readThen = {
+  "the journal's script": (text) => maskAsVersion13(text, "script"),
+  "a condition": (text) => maskAsVersion13(text, "text"),
+  "a log line": (text) => maskAsVersion13(text, "log"),
+};
+
+test("a term of an encoded query in the first argument of a call that is a secret's value is masked in a log line and in a condition that does not parse (FIX-147)", () => {
+  // The values' halves apart, so that no committed line looks like a credential.
+  const digits = ["9182", "73645"].join("");
+  const lower = ["qzvtr", "kbnwm"].join("");
+  const texts = [
+    [`token = gr.addEncodedQuery('u_password>=${lower}^NQactive=true'));`, lower, ["a condition"]],
+    [`var password: x.y.z(\`sys_idLIKEabc^u_api_key!=${lower}\`).trim();`, lower, ["a condition"]],
+    [`if (u_token==x + gr.addEncodedQuery('ORu_passwordNOT IN${digits}^ORactive=1');`, digits, ["a condition", "a log line"]],
+  ];
+  for (const [text, value, showedBefore] of texts) {
+    for (const reading of Object.keys(readNow)) {
+      assert.ok(!readNow[reading](text).includes(value), `${reading}: ${readNow[reading](text)}`);
+      const again = reading === "the journal's script" ? maskScript(readNow[reading](text), true).value : readNow[reading](readNow[reading](text));
+      assert.equal(again, readNow[reading](text), `${reading} twice`);
+    }
+    for (const reading of showedBefore) assert.ok(readThen[reading](text).includes(value), `${reading} showed it in version 13`);
+  }
+});
+
+test("a first-argument literal in a secret's value whose log line's text no start places is masked whole in every reading (FIX-147)", () => {
+  const value = ["Zq7Gh", "2Kx9W"].join("");
+  const digits = ["9182", "73645"].join("");
+  const long = "a".repeat(70);
+  const texts = [
+    [`token = gs.info('login failed, pwd: ${value}')`, value],
+    [`token = gs.info('the password is ${digits}')`, digits],
+    [`token = gs.info('[{"token":"${digits}"}]')`, digits],
+    [`token = gs.info('${long}=${digits}')`, digits],
+    [`u_token ??= gs.warn("the secret is ${digits}")`, digits],
+  ];
+  for (const [text, secret] of texts) {
+    const whole = text.replace(/\(\s*(['"`]).*\1/, (call) => `(${call.slice(1).startsWith("'") ? "'" : '"'}${M}${call[call.length - 1]}`);
+    for (const [reading, mask] of Object.entries(readNow)) {
+      const masked = mask(text);
+      assert.ok(!masked.includes(secret), `${reading}: ${masked}`);
+      assert.equal(masked, whole, reading);
+      assert.equal(reading === "the journal's script" ? maskScript(masked, true).value : mask(masked), masked, `${reading} twice`);
+    }
+    assert.equal(maskLine({ kind: "started", script: text }).script, whole);
+    assert.ok(maskShown({ kind: "started", script: text, scriptMasked: true, maskVersion: 13 }).script.includes(secret) === false);
+  }
+  // A text that names no secret and sits in no secret's value stays; a getter's key in a secret's value is hidden too.
+  for (const text of [`log = gs.info('the weather is fine')`, `gs.info('pwd: x')`.replace("x", M)]) {
+    for (const mask of Object.values(readNow)) assert.equal(mask(text), text);
+  }
+});
+
+test("every literal argument of a call in a secret's value that no reading places is masked whole, in any position and every reading (FIX-147)", () => {
+  const digits = ["9182", "73645"].join("");
+  const texts = [
+    [`token = fn(a, '${digits}')`],
+    [`token = gr.get('u_x', '${digits}')`],
+    [`token = gr.addQuery('u_x', '=', '${digits}')`],
+    [`token = gs.getProperty('x.api_key')`],
+  ];
+  for (const [text] of texts) {
+    for (const [reading, mask] of Object.entries(readNow)) {
+      const masked = mask(text);
+      assert.ok(!masked.includes(digits), `${reading}: ${masked}`);
+      assert.ok(!/u_x|api_key/.test(masked), `${reading}: ${masked}`);
+      assert.equal(reading === "the journal's script" ? maskScript(masked, true).value : mask(masked), masked, `${reading} twice`);
+    }
+  }
+});
+
+test("the three readings differ from version 13 only by hiding more, and the literals made whole are counted (FIX-147)", () => {
+  const counts = { lost: 0, whole: Object.fromEntries(Object.keys(readNow).map((reading) => [reading, 0])), texts: 0 };
+  const families = [
+    ...[11, 12, 13].flatMap((seed) => ["gluedfrag", "glued14"].map((family) => gluedPieces(seed, family))),
+    ...[11, 12, 13, 14, 15, 16].map((seed) => gluedPieces(seed, "gluedlog")),
+    ...[101, 202, 303].map((seed) => queryArguments(seed, false)),
+  ];
+  const wholeIn = Object.fromEntries(
+    ["FIX-002's families", "the query family"].map((family) => [family, Object.fromEntries(Object.keys(readNow).map((r) => [r, 0]))]),
+  );
+  let heaviest = { made: 0, text: "" };
+  families.forEach((next, n) => {
+    for (let i = 0; i < 300; i++) {
+      const { text, values } = next();
+      counts.texts++;
+      for (const reading of Object.keys(readNow)) {
+        const now = readNow[reading](text);
+        const before = readThen[reading](text);
+        for (const value of values) if (now.includes(value) && !before.includes(value)) counts.lost++;
+        const made = Math.max(0, wholeLiterals(now) - wholeLiterals(before));
+        counts.whole[reading] += made;
+        wholeIn[n < 9 ? "FIX-002's families" : "the query family"][reading] += made;
+        if (made > heaviest.made) heaviest = { made, text: text.slice(0, 300) };
+        const again = reading === "the journal's script" ? maskScript(now, true).value : readNow[reading](now);
+        assert.equal(again, now, `${reading} twice: ${text}`);
+      }
+    }
+  });
+  assert.equal(counts.texts, 4500);
+  assert.equal(counts.lost, 0);
+  // Every literal of a call in a secret's value that no reading places is whole now; these families put calls there on purpose (FIX-002's: 3,600 texts, the query family's: 900).
+  assert.deepEqual(wholeIn, {
+    "FIX-002's families": { "the journal's script": 7, "a condition": 45, "a log line": 50 },
+    "the query family": { "the journal's script": 15, "a condition": 22, "a log line": 122 },
+  });
+  assert.equal(heaviest.made, 2);
+  assert.deepEqual(counts.whole, { "the journal's script": 22, "a condition": 67, "a log line": 172 });
 });

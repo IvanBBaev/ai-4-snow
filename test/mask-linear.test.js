@@ -2,7 +2,7 @@
 // tests' time and the runner's --test-timeout counts for a whole file (FIX-136).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { maskScript, maskText, maskUrl } from "../build/mask/index.js";
+import { maskLogLine, maskScript, maskText, maskUrl } from "../build/mask/index.js";
 import { unionOf } from "../build/mask/text.js";
 import { redactLogs } from "../build/redact.js";
 import { assertCostRatio, assertLinear } from "./support/timing.mjs";
@@ -205,4 +205,19 @@ test("the merge of the readings is linear in the text: many markers, text that r
     return [`x${"a".repeat(size / 2)}${part}y`, `x[REDACTED:secret]${part}[REDACTED:secret]y`];
   };
   assertLinear(([text, masked]) => unionOf(text, [masked]), adversarial, [1 << 12, 1 << 18], 10, "the union of readings");
+});
+
+test("a long name-like literal in a secret's call is masked in time linear in its length, in every reading (FIX-147)", () => {
+  const fill = (unit) => (size) => unit.repeat(Math.ceil(size / unit.length));
+  const shapes = {
+    "a name that never ends": (size) => `token = gs.info('${fill("abc.d-e")(size)}')`,
+    "names, each longer than the cap": (size) => `token = gs.info('${fill(`${"a".repeat(70)} `)(size)}')`,
+  };
+  for (const [name, input] of Object.entries(shapes))
+    for (const [what, mask, sizes] of [
+      ["the journal's script", (text) => maskScript(text).value, [1 << 13, 1 << 17]],
+      ["a condition", (text) => maskText(text), [1 << 10, 1 << 14]],
+      ["a log line", (text) => maskLogLine(text).value, [1 << 13, 1 << 17]],
+    ])
+      assertLinear((text) => (mask("x"), mask(text)), input, sizes, 10, `${name} as ${what}`);
 });

@@ -93,7 +93,7 @@ test("in a secret's value, a ternary whose condition holds no secret-named opera
   assert.equal(maskScript(texts[12]).value, `token = ${M} && b ? gs.getProperty('${M}', '${M}') : '';`);
   assert.equal(maskLogLine(texts[11]).value, `var token = ${M} ? { "k": "${M}" } : null;`);
   // A ternary whose condition names a secret is read as version 10 reads it: the tokenizer reads the condition.
-  for (const text of ["var token = current.u_token != '' ? fn('abc') : z;", "token = gs.getProperty('x.api_key') == 'abc' ? fn('def') : z;"])
+  for (const text of ["var token = current.u_token != '' ? fn('abc') : z;", "token = current.u_api_key == 'abc' ? fn('def') : z;"])
     for (const kind of ["script", "text", "log"]) {
       const masked = kind === "script" ? maskScript(text).value : kind === "log" ? maskLogLine(text).value : maskText(text);
       assert.equal(masked, maskAsVersion10(text, kind), `${kind}: ${text}`);
@@ -158,8 +158,9 @@ test("differential against version 10: in the compound generator, the getter-com
   assert.ok(planted > 2000, `${planted} values planted`);
   assert.deepEqual(lost, []);
   assert.deepEqual(changed, []);
-  // What FIX-145 masks beyond version 10; a change of a count is a change of the masking, to be looked at and pinned again.
-  assert.deepEqual(added, { "the journal's script": 347, "a condition": 523, "an encoded query": 179, "a log line": 483 });
+  // What FIX-145 masks beyond version 10 (and since FIX-147 the third reading in a condition that does not parse and in a log
+  // line: 523 and 483 before; since the widening to every literal argument of a call in a secret's value: 653 and 529); a change of a count is a change of the masking, to be looked at and pinned again.
+  assert.deepEqual(added, { "the journal's script": 381, "a condition": 689, "an encoded query": 179, "a log line": 644 });
 });
 
 test("FIX-145's reading is linear in the text: compound assignments, typeof, new String and ternaries in a script, a condition and a log line (FIX-145)", () => {

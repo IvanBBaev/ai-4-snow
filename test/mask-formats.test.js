@@ -301,7 +301,6 @@ test("B-240 AC1: what looks like a credential and is none stays in every place",
     "https://${host}/x/${id}",
     "token_type",
     "password_needs_reset",
-    "var token = gs.getProperty('x_acme.api.token');",
     // Lists of names.
     "glide_user, sys_user_has_role",
     "Authorization, x_acme_order_2_lines",

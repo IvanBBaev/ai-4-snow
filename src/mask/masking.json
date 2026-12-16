@@ -43,6 +43,11 @@
       "version": 13,
       "relaxes": false,
       "what": "FIX-146: a literal that is the first argument of a call in a secret's value and reads as a log line's text (a secret's name with ':' or '=', or a JSON object) is masked as a log line in the journal's script and in conditions, added to what version 12 hides."
+    },
+    {
+      "version": 14,
+      "relaxes": false,
+      "what": "FIX-147: a term of an encoded query in the first argument of a call that is a secret's value is masked as one in a log line and in a condition that does not parse, and every literal argument of such a call, in any position, that no reading places (a log line's text with a secret's name or a JSON object not at its start, a name of more than 64 characters before ':' or '=', any other text, a getter's key) is masked whole in every reading, added to what version 13 hides."
     }
   ],
   "fieldNames": [

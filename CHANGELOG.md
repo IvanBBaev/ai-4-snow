@@ -1214,6 +1214,20 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   log-style family of `test/support/mask-corpus.mjs` (6 seeds of 1,500 texts), the 51 values of
   this class that version 12 shows are now 0, and none that version 12 hides shows. The masking
   version is 13, so the next `discover` reads everything again.
+- A term of an encoded query in the first argument of a call that is a secret's value
+  (`token = gr.addEncodedQuery('u_token=<value>')`, `token ??= gs.getProperty('u_token=<value>')`)
+  is masked as an encoded query in a log line and in a condition that does not parse (FIX-147);
+  before, each showed its value there. Every literal argument of a call that is a secret's
+  value, in any position, that no reading places (`token = gs.info('login failed, pwd: <value>')`,
+  `gs.info('the password is <value>')`, `gs.info('[{"token":"<value>"}]')`, a name of more than 64
+  characters before `:` or `=`, a second argument: `token = gr.get('u_x', '<value>')`) is masked whole
+  in the journal's script, in conditions and in log lines; a getter's key in such a value is hidden too.
+  The rule only adds to version 13's reading: what that hides stays hidden. Over-masking, measured
+  with `test/support/mask-corpus.mjs`: 7 literals made whole in the journal's script, 45 in
+  conditions and 50 in log lines in FIX-002's families (3,600 texts, which plant calls in secrets'
+  values on purpose), and 15, 22 and 122 in the query family (900 texts); an ordinary script or log
+  line is not over-masked. The values that show in conditions fall from 603 to 63 and in log lines from
+  376 to 36 in the query family. family. The masking version is 14, so the next `discover` reads everything again.
 - A result value written before B-252 could stay on disk in a part of a history line that the
   scrub kept as it was: a finished line glued onto a `started` or `blocked` line in a file the
   scrub had already marked, an entry glued where a value starts, a line past the 1,024-piece cap

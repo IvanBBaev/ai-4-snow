@@ -229,13 +229,15 @@ try {
 } catch (error) {
   console.log(error.name, error.code);
 }`;
-  for (const [reader, expected] of [
-    ["", "LocalIoError ENXIO"],
-    ["reader", "LocalIoError EISDIR"],
-  ]) {
+  const run = (reader) => {
     const { stdout, signal } = spawnSync(process.execPath, ["--input-type=module", "-e", script, fifo, reader], { encoding: "utf8", timeout: 20_000 });
-    assert.deepEqual([stdout.trim(), signal], [expected, null]);
-  }
+    return [stdout.trim(), signal];
+  };
+  // A process of the machine's own (an indexer of the temp folder on macOS) may hold the FIFO open for reading for a moment, which turns the first answer into the second.
+  let first = run("");
+  for (let attempt = 0; attempt < 5 && first[0] !== "LocalIoError ENXIO"; attempt++) first = run("");
+  assert.deepEqual(first, ["LocalIoError ENXIO", null]);
+  assert.deepEqual(run("reader"), ["LocalIoError EISDIR", null]);
   assert.ok(realFs.lstatSync(fifo).isFIFO());
 });
 

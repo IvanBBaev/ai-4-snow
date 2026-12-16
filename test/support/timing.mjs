@@ -18,12 +18,37 @@ export function budgetMs(ms) {
 /**
  * Shared Windows CI runners (Defender scanning, slow file I/O, every test file running in
  * parallel) run cold module loads about twice as slow as a developer machine: there a cold-start
- * budget doubles so that it catches a regression, not the runner. Everywhere else it is exact.
+ * budget at least doubles so that it catches a regression, not the runner; the calibration below
+ * scales it elsewhere.
  */
 export const SLOW_RUNNER = process.platform === "win32" && Boolean(process.env.CI);
 
-export function coldBudgetMs(ms) {
-  return SLOW_RUNNER ? ms * 2 : ms;
+/**
+ * The cold-start budgets scale by the runner's speed (OD-75, E15-Q5). The workload is fixed: a fresh
+ * child process loads the vendored parser and parses the cold-start test's 1,000-line script with the
+ * analyzer's options. Its best run on the reference machine, the owner's at a low load (FIX-138's
+ * Outcome), is recorded here with that machine: the highest of its best runs on the four Node versions
+ * CI tests, so that the budgets hold unscaled there on each. The factor is the workload's best on the
+ * runner divided by it, clamped to [1, 2], so a runner faster than the reference keeps the budgets and
+ * one slower gets at most twice them. The workload it was measured with is recorded too, acorn's
+ * version and the 1,000-line script's SHA-256: the test checks both before it calibrates, so that a
+ * changed parser or script asks for a new measurement instead of moving every runner's budgets.
+ */
+export const COLD_REFERENCE = Object.freeze({
+  workloadBestMs: 13.3,
+  machine: "Apple M5, 10 cores, 32 GB, macOS 27.2.1",
+  date: "2026-12-16",
+  acorn: "8.19.2",
+  scriptSha256: "e107e98649d9643f6b6c6765be79303aa748b292e3f85a382a52b8074551e3d5",
+});
+
+export function calibrationFactor(workloadBestMs, referenceMs = COLD_REFERENCE.workloadBestMs) {
+  return Math.min(2, Math.max(1, workloadBestMs / referenceMs));
+}
+
+/** A cold-start budget on this runner: scaled by the calibration factor; on a shared Windows CI runner at least doubled. */
+export function coldBudgetMs(ms, factor = 1, slowRunner = SLOW_RUNNER) {
+  return ms * (slowRunner ? Math.max(2, factor) : factor);
 }
 
 /** The environment for a child process whose timing is measured: never instrumented. */

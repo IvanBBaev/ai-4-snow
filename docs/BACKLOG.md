@@ -21328,6 +21328,27 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **What to do:** a doubted alias refuses a property row only where the direct form would.
 - **Acceptance criteria:** the probe's property rows get the direct form's verdict.
 
+### FIX-151 — A test file stays under the 180 s it may take under coverage: the scan's cost tests have a file of their own, and the coverage legs assert no ratio and no ceiling
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** — · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** `test/analyzer/fallback.test.js` reaches the 180 s a test file may take under coverage
+  (`scripts/coverage.mjs`, `--test-timeout=180000`), and about half of the gates of 2026-12-16 failed on it.
+  `quality.test.js`'s nested-ifs test also hit 1.8 against 1.8 under coverage overnight.
+- **Files:** `test/support/timing.mjs`, `test/analyzer/fallback.test.js`, `test/never-list.test.js`,
+  `test/analyzer/update-unloaded.test.js`, `test/analyzer/kb.test.js`.
+- **What to do:** test-only; the 180 s limit and every assertion stay.
+  1. The `assertLinear` tests of `fallback.test.js` go to their own file.
+  2. Under coverage `assertLinear` and `assertCostRatio` run each size and check the results, but assert no
+     ratio and no ceiling, and `assertLinear` uses its small size and twice it. The coverage legs measure
+     coverage; the test legs keep the exact ratio.
+  3. The wall-clock budgets still in the gate become ratios, or move to `*.perf.js` where they measure an
+     absolute cost: `never-list.test.js`, `update-unloaded.test.js`, `fallback.test.js`, `kb.test.js` (the KB
+     rules against without, as a ratio). The lock-stress guard of 120 s stays.
+  4. Each gating test file stays under about 120 s under coverage on CI's slowest runner.
+- **Acceptance criteria:** no test file takes over 120 s under coverage on CI's slowest runner; the test legs
+  keep every ratio; the Outcome lists the times before and after.
+
 ### FIX-152 — Outside a frame a form the analyzer does not model is X on every profile, and never-blocked when the script can name a never-list target
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
   **Depends on:** FIX-112, FIX-140 · **Effort:** L · **Review:** security · **Stability:** stable ·

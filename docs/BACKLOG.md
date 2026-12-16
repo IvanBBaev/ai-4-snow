@@ -5886,7 +5886,7 @@ R-xx resolutions.
 
 ### B-265 — One flag outside a frame: `--expect-update-set`, its application derived from the set and checked before line 1; Default only when named, never for code (EXPECT-UPDATE-SET)
 - **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** B-279, B-259 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Depends on:** B-279, B-259, FIX-179 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (`verified: false` until B-140 has PDI-2, -11 and -12)
 - **Sources:** OD-53 (I4-Q12, option B: one flag `<sys_id|unique name>`, required for metadata
   writes outside a frame; the application derived from the set; Default only when named, never
@@ -11441,7 +11441,7 @@ R-xx.
 - **Files:** `docs/verification/cut-0.9-internal.md` (new), `docs/verification/known-issues.md`
   (new), `scripts/backlog.mjs` (`cut <milestone>`), `test/backlog.test.js`, ROADMAP (one line
   per cut); `.github/workflows/ci.yml`, `.github/workflows/nightly.yml`, `scripts/ci-tier.mjs`
-  (comments only) and `test/repo-hygiene.test.js` (step 7)
+  (comments only), `test/repo-hygiene.test.js` and `test/ci-tier.test.js` (step 7)
 - **Context to read:** OD-39, OD-45 (Milestones, Run 0) and OD-49 (Q16) in DECISIONS.md;
   B-901; the status files of the milestone.
 - **What to do:**
@@ -11483,7 +11483,9 @@ R-xx.
      macOS. The cut's commit sets a macOS leg's limit back to 15 minutes, in `ci.yml`'s `test` job
      and in the nightly's `check-macos`, with their two assertions in
      `test/repo-hygiene.test.js`, and rewords the comments in the three files that say the cut
-     brings macOS back.
+     brings macOS back. It also rewords `test/ci-tier.test.js`, whose test title "until the
+     0.9-internal cut" and message "B-513's cut commit turns macOS back on" contradict OD-73
+     (E13-Q1): macOS stays off the branch gates after the cut, and only a new entry returns it.
   8. The schedule: the cut candidate, the SHA on which every line holds, is fixed by Wednesday
      2026-12-16 08:00 at the latest, so that its full tier and its nightly, whose macOS legs may
      need re-runs (OD-71; OD-73 E13-Q10), finish before 12:00. If a line does not hold by then,
@@ -14022,7 +14024,7 @@ IDs from B-901.
 
 ### B-948 — While a frame is open on the instance, and always on a `writes=story-only` profile, `run --write` is refused; in a frame an agent's run is a strict read without the flags that skip the journal, the wrapper or rollback (FRAME-RUN-GUARD)
 - **Wave:** W9 · **Lane:** CORE · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** B-908, B-907, B-024, B-260, B-947, B-967, B-966, B-920, B-922, B-303 (protection: B-907, B-920, B-922) ·
+  **Depends on:** B-908, B-907, B-024, B-260, B-947, B-967, B-966, B-920, B-922, B-303, FIX-179 (protection: B-907, B-920, B-922) ·
   **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-61 (E1-B-303: two hosts with one `instance_id` keep two keys, and the
   instance-wide guards, this item's active frame among them, match `instance_id` across keys), OD-47
@@ -14992,7 +14994,7 @@ IDs from B-901.
 
 ### B-907 — The story journal v1: append-only, fsync, a hash chain under LOCK-V2, a durable line before every POST, keyed value hashes, and `jh=` with its anchoring (STORY-JOURNAL)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** B-902, B-124, B-022, B-151, B-229, B-024, B-025 · **Effort:** M ·
+  **Depends on:** B-902, B-124, B-022, B-151, B-229, B-024, B-025, FIX-173 · **Effort:** M ·
   **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** story epic; OD-56 (I4-Q22: `jh=` and `kfp=` from S0, bound to the prelude's nonce, an
   anchor off the laptop; I4-Q23: `HMAC(story.key)` per story, the key never sent; I4-U19: one
@@ -15657,7 +15659,7 @@ IDs from B-901.
 
 ### B-917 — `before()` checks the frame on the instance: account, application, set, the insert's application, the policy's key, production and table access; the trailer's `jh=` and `kfp=` (FRAME-BEFORE)
 - **Wave:** W9 · **Lane:** CORE · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** B-908, B-907, B-279, B-020, B-132, B-966, B-969, B-968, B-034, B-919, B-265 ·
+  **Depends on:** B-908, B-907, B-279, B-020, B-132, B-966, B-969, B-968, B-034, B-919, B-265, FIX-172 ·
   **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (the insert's application is `verified: false` until B-140's PDI-11)
 - **Sources:** story epic; OD-41 (D2: the frame checked by `before()`; D8; D9: a policy change
@@ -15737,7 +15739,7 @@ IDs from B-901.
 
 ### B-918 — `story verify`: one CHECK read — the read-back, capture in the in-progress sets, execution history — reconciled with the journal; unexplained changes by kind of account; "verified" only with evidence for every criterion (VERIFY)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** B-916, B-907, B-906, B-914, B-920, B-917, B-020, B-905, B-132, B-971, B-972, B-970, B-350, B-967, B-038, B-331, B-954 (protection: B-038) ·
+  **Depends on:** B-916, B-907, B-906, B-914, B-920, B-917, B-020, B-905, B-132, B-971, B-972, B-970, B-350, B-967, B-038, B-331, B-954, FIX-170 (protection: B-038) ·
   **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (the ±5 s tolerance and the names are `provisional` until B-140)
 - **Sources:** story epic; OD-52 (I4-Q7: one `story verify`, one CHECK POST; I4-Q8: capture in the
@@ -16035,7 +16037,7 @@ IDs from B-901.
 
 ### B-921 — `history resolve <runId>`: an unknown outcome settled from the execution history and the engine's markers, never by a re-run; what stays unknown is the person's signed decision (HISTORY-RESOLVE)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** B-916, B-905, B-907, B-279, B-132, B-020, B-023, B-350, B-967 · **Effort:** M ·
+  **Depends on:** B-916, B-905, B-907, B-279, B-132, B-020, B-023, B-350, B-967, FIX-170 · **Effort:** M ·
   **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (the window, and when "not found" is final, are `provisional` until PDI-6)
 - **Sources:** story epic; OD-52 (I4-Q7: a separate verb for an unknown outcome; the person's
@@ -16091,7 +16093,7 @@ IDs from B-901.
 
 ### B-922 — One writer lease per instance and account, one story in flight, and the budget in OD-51's units — 15 write runs, 50 records, 80 script POSTs — with sign-ins reported (STORY-LEASE)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** B-902, B-022, B-919, B-024, B-151, B-303 · **Effort:** M · **Review:** security ·
+  **Depends on:** B-902, B-022, B-919, B-024, B-151, B-303, FIX-172 · **Effort:** M · **Review:** security ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** story epic; OD-51 (I4-Q3: 15 write runs, 50 records, 80 script POSTs
   (`sys.scripts.do` only), each enforced and rebuilt from the journal under the lease; sign-ins
@@ -21477,9 +21479,11 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   **Needs owner / live instance:** no
 - **Sources:** `test/analyzer/fallback.test.js` reaches the 180 s a test file may take under coverage
   (`scripts/coverage.mjs`, `--test-timeout=180000`), and about half of the gates of 2026-12-16 failed on it.
-  `quality.test.js`'s nested-ifs test also hit 1.8 against 1.8 under coverage overnight.
+  `quality.test.js`'s nested-ifs test also hit 1.8 against 1.8 under coverage overnight. On 2026-12-16
+  `test/cli/never-list.test.js` ran out of its 180 s on the Windows Node 22.13.0 test leg with no failing
+  test (`testTimeoutFailure` at 180 001 ms; run 49827169550, job 153525291465).
 - **Files:** `test/support/timing.mjs`, `test/analyzer/fallback.test.js`, `test/never-list.test.js`,
-  `test/analyzer/update-unloaded.test.js`, `test/analyzer/kb.test.js`.
+  `test/cli/never-list.test.js`, `test/analyzer/update-unloaded.test.js`, `test/analyzer/kb.test.js`.
 - **What to do:** test-only; the 180 s limit and every assertion stay.
   1. The `assertLinear` tests of `fallback.test.js` go to their own file.
   2. Under coverage `assertLinear` and `assertCostRatio` run each size and return the result, but assert no
@@ -21488,9 +21492,10 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   3. The wall-clock budgets still in the gate become ratios, or move to `*.perf.js` where they measure an
      absolute cost: `never-list.test.js`, `update-unloaded.test.js`, `fallback.test.js`, `kb.test.js` (the KB
      rules against without, as a ratio). The lock-stress guard of 120 s stays.
-  4. Each gating test file stays under about 120 s under coverage on CI's slowest runner.
-- **Acceptance criteria:** no test file takes over 120 s under coverage on CI's slowest runner; the test legs
-  keep every ratio; the Outcome lists the times before and after.
+  4. Each gating test file stays under about 120 s on every gating leg, under coverage and on the Windows Node
+     22.13.0 test leg, CI's slowest.
+- **Acceptance criteria:** no test file takes over 120 s on every gating leg, the Windows Node 22.13.0 test leg
+  included; the test legs keep every ratio; the Outcome lists the times before and after.
 
 ### FIX-152 — Outside a frame a form the analyzer does not model is X on every profile, and never-blocked when the script can name a never-list target
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -21888,6 +21893,1052 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   say why, citing OD-75 (E15-Q14).
 - **Acceptance criteria:** a Windows leg's limit is 25 in both workflows, and every other leg's is
   unchanged; the Outcome records each Windows leg's duration on the item's SHA.
+
+### FIX-168 — The query-script allow-list's leftover of B-018: a breadcrumb's relative date range passes once a PDI shows its helpers
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** B-018, B-137 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** yes (which helpers a list's condition builder writes for a relative date range, observed on a PDI for B-137's register)
+- **Sources:** B-018's Outcome, its accepted false blocks and its draft
+  `query-script-relative-ranges` (class other: a false block). A query copied from a list's
+  breadcrumb with a relative date range (`ON` a label such as "Last 30 days") may name GlideSystem
+  helpers that are not on the allow-list, and is then X, while the Glide reference teaches copying
+  the breadcrumb: `gs.endOfLast30Days` (the pair of the listed `gs.beginningOfLast30Days`) and
+  `gs.datePart` (`DATEPART` terms) are not on it.
+- **Files:** `src/analyzer/data/query-script.json`, `test/analyzer/fixtures/EXEC-QUERY-SCRIPT/`,
+  `test/analyzer/query-script.test.js`; `docs/verification/platform-facts.md` (B-137's rows).
+- **What to do:**
+  1. `query-script-relative-ranges`: the helpers that the condition builder writes for a relative
+     date range join the allow-list once B-137's register names them, observed on a PDI, each with
+     its argument kinds, `verified: false` and a negative fixture. A helper the register does not
+     name stays EXEC-QUERY-SCRIPT (tier X).
+- **Acceptance criteria:** a query copied from such a breadcrumb gets no EXEC-QUERY-SCRIPT for a
+  named helper; an unlisted helper still does; the developer negative corpus keeps 0 blocks.
+- **Tests to add:** a negative fixture per added helper, beside the cases of
+  `test/analyzer/query-script.test.js`.
+- **Known issue (the cut):** a query with a relative date range copied from a list's breadcrumb is
+  refused as EXEC-QUERY-SCRIPT (tier X) when it names `gs.endOfLast30Days` or `gs.datePart`.
+  Workaround: write the range with a listed helper, such as `javascript:gs.daysAgoStart(30)`.
+
+### FIX-169 — The analyzer's leftovers of B-020: the unparsed scan's cost in comment lines, and the trailer look-alikes the rule does not see
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** B-020 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-020's Outcome, its drafts `unparsed-comment-quadratic` and `trailer-confusables`
+  (class none). Both are the analyzer's, so the item takes the ANALYZER lane, not B-020's; B-020's
+  drafts for the readers of execution history are FIX-170's.
+- **Files:** `src/analyzer/rules/es.ts` (`unparsedFindings`, `RHINO_PATTERNS`),
+  `src/analyzer/rules/trailer.ts` (META-TRAILER-FORGED), `src/analyzer/fallback.ts` (the masker),
+  `test/analyzer/trailer.test.js`, `test/analyzer/fixtures/META-TRAILER-FORGED/`,
+  `test/cli/attribution.test.js`, the analyzer's linear tests, SECURITY.md (the trailer's limits).
+- **What to do:**
+  1. `unparsed-comment-quadratic`: `unparsedFindings` costs time linear in a script's lines. Its
+     E4X pattern of `RHINO_PATTERNS` tries at every line start (`^` with `m`), and its `\s*` runs
+     across the masked comment lines, which are blank, so in a script that does not parse 10,000
+     comment lines take 0.26 s, 40,000 take 4.6 s and 130,000 about 47 s.
+  2. `trailer-confusables`: META-TRAILER-FORGED also refuses the look-alikes that stand in the
+     posted text: one in look-alike letters or glyphs (a Cyrillic `а` or `і`, `Ч` for 4, U+2215
+     DIVISION SLASH, U+2800 BRAILLE PATTERN BLANK as the space or between the name's parts), one
+     held in a `--file`'s content, and, in a script that does not parse, a line that starts with the
+     bare name, or with one `/` and the name, in a block comment the fallback masker misses. A
+     look-alike built at run time is no line of the posted text and stays a limit. Each closed form
+     moves from the pins of `test/analyzer/trailer.test.js` and `test/cli/attribution.test.js` to
+     the refused cases, and SECURITY.md names only the forms left.
+- **Acceptance criteria:**
+  1. The linear test holds for a script that does not parse, with 130,000 comment lines.
+  2. Each form of step 2 is refused on every path of the rule; the run-time form stays pinned; the
+     readers still match the tag, never the text.
+- **Tests to add:** the linear case; a refused case per form of step 2.
+- **Known issue (the cut):**
+  - `unparsed-comment-quadratic`: a script that does not parse takes long to judge when it holds
+    many comment lines (about 47 s at 130,000), and nothing is sent meanwhile. Workaround: none
+    needed, as it costs time only.
+  - `trailer-confusables`: META-TRAILER-FORGED does not refuse a line that imitates the trailer in
+    look-alike letters or glyphs, in a `--file`, built at run time, or in a comment the fallback
+    masker misses. Workaround: none needed: no such line is ever the line right before the
+    wrapper's suffix that `findTrailer` reads, and readers match the tag, never the text.
+
+### FIX-170 — The execution-history readers' leftovers of B-020: an unmatched row stays unknown, two rows with one tag are a mismatch, and a page B-918 reads carries a tag
+- **Wave:** FIX · **Lane:** WRAPPER · **Milestone:** story-v1 · **Priority:** 2 ·
+  **Depends on:** B-020 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-020's Outcome, its drafts `history-row-unmatched`, `tag-duplicate-rows` and
+  `discover-trailer-tag` (class none: no reader of execution history exists yet). Each says what
+  B-918's CHECK and B-921's `history resolve`, open story-v1 items that depend on B-020, must do
+  when they read `sys_script_execution_history`, so this item lands before them (OD-68's move
+  rule). B-020's analyzer drafts are FIX-169's.
+- **Files:** `docs/BACKLOG.md` (B-918's and B-921's steps and acceptance criteria),
+  `src/protocol.ts` (`findTrailer`), `src/flags/write-ahead.ts` and `src/history.ts` (the
+  `started` line, `JOURNAL_FIELDS`), `schemas/history-show.v1.json`, `src/knowledge/discover.ts`
+  (the pages' trailers), `test/protocol.test.js`, `test/history.test.js`,
+  `test/cli/write-ahead.test.js`.
+- **What to do:**
+  1. `history-row-unmatched`: whether `sys_script_execution_history` keeps a posted text whole is
+     unverified (B-219), and line 1 holds the prelude and the script, so a cut row has no suffix
+     and `findTrailer` finds no trailer in it. B-921's acceptance criteria and B-918's CHECK say
+     that a missing row never resolves `ran: "no"` (it stays `unknown`), and that the matcher
+     applies `findTrailer`'s rules, never a text search for `n=<tag>`.
+  2. `tag-duplicate-rows`: the tag is no secret, as the posted text carries the nonce, so someone
+     who can post to the instance outside the CLI can copy a run's whole text into a second row
+     with the same tag. B-918 and B-921 treat two rows with one tag as a mismatch, and a write's
+     `started` line keeps `posted.sha256`, the SHA-256 of the text its POST carries, so a reader
+     tells a row whose text differs from the one posted.
+  3. `discover-trailer-tag`: a `discover` page's trailer has no `n=`, and no journal line keeps a
+     page's tag. If B-918 reconciles discover's pages, each page's trailer gets the tag of its
+     POST's nonce and a journal line keeps it; otherwise B-918's spec says that it does not.
+- **Acceptance criteria:**
+  1. B-918's and B-921's specs carry steps 1 to 3, each with a case: a cut row, a missing row and
+     two rows with one tag leave the outcome `unknown`, and a row whose text differs from
+     `posted.sha256` matches nothing.
+  2. A write's `started` line holds `posted.sha256`, named in `JOURNAL_FIELDS` and the schema.
+  3. Discover's pages carry their tag and its journal line, or B-918's spec excludes them.
+- **Tests to add:** the `started` line's field and its schema; `findTrailer` on a cut row; the
+  pages' tag, where step 3 adds it.
+- **Open points:** B-918's and B-921's status files do not name this item yet; they take it as a
+  dependency.
+- **Known issue (the cut):**
+  - `history-row-unmatched`: none in the cut, as nothing there reads execution history
+    (`history resolve` refuses as not built). Workaround: none needed.
+  - `tag-duplicate-rows`: none in the cut, for the same reason, and a copy needs direct access to
+    the instance. Workaround: none needed.
+  - `discover-trailer-tag`: a `discover` page's trailer carries no tag, so no reader could match a
+    page's row in the execution history. Workaround: none needed, as no reader exists in the cut.
+
+### FIX-171 — The in-flight lock's leftovers of B-023: its files in stores, the read-only data folder, the recipes' deny of `state/`, and a fence before the POST
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** B-023 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no (step 2 waits for an observation from a real harness sandbox, and without one it changes no code)
+- **Sources:** B-023's Outcome, its drafts `flight-stores`, `read-without-lock`,
+  `recipe-deny-state` and `inflight-fence` (class none); Q-004, which OD-73 (E13-Q4) answers: the
+  refusal in a read-only data folder stays, and the question returns only with an observation from
+  a real sandbox. B-024's `journal-wait-in-flight` (FIX-174) leans on step 4. B-023's
+  `story-unresolved-check` is FIX-172's.
+- **Files:** `src/stores.ts`, `test/policy.test.js`, `src/agent-recipe.ts`,
+  `test/cli/agent-recipe.test.js`, `docs/agents.md`, `src/flags/timeout.ts` (`inFlight`,
+  `sendRun`), `src/runner.ts` (`beforePost`), `test/cli/single-flight.test.js`,
+  `test/runner.test.js`.
+- **What to do:**
+  1. `flight-stores`: `src/stores.ts` owns what a killed run leaves under
+     `state/<instance-key>/inflight/` (its lock files, as `locks`) and `unresolved/` (its kept
+     marker, as a guard store), with a step of `test/policy.test.js`'s flow, so `forget` (B-298)
+     lists none of them as skipped. A finished run leaves nothing there.
+  2. `read-without-lock`: the refusal stays (OD-73 E13-Q4): a `run` in a read-only data folder is
+     refused, with `io`, or with `unresolved` when a marker guards its script. If an observation
+     from a real harness sandbox exists when the item is claimed (which folders it lets ai-4-snow
+     write, and whether a lock there is seen by the agent's other sessions), the item records it
+     and returns Q-004 to the lead; without one it changes nothing. A read run unguarded there
+     could repeat a read that is still running, never a write.
+  3. `recipe-deny-state`: the recipes that can deny (Claude Code, Codex, Gemini CLI) deny every
+     edit and deletion in `<data>/state/**`, so a harness's file tools cannot remove an unresolved
+     marker; `docs/agents.md` says that a shell still can.
+  4. `inflight-fence`: right before the POST, through B-919's `beforePost` hook, the run checks
+     that it still holds its in-flight lock (B-022's fencing) and sends nothing when the lock was
+     taken over: a refusal with `ran: "no"` whose failure the hook keeps (FIX-080). The lock is
+     still taken in `sendRun` before the sign-in (B-023's Am1), and the hook only checks it, so a
+     wall-clock jump or a stall past the TTL's 60 s margin lets no duplicate post first.
+- **Acceptance criteria:**
+  1. The stores list a killed run's lock files and kept marker, and the policy flow's step finds
+     them.
+  2. Step 2 either records the observation with the returned question, or leaves the code as it
+     is.
+  3. A recipe-table case shows each recipe that can deny refusing an edit and a deletion in
+     `state/**`, while the allow-listed commands match no deny rule.
+  4. A run whose lock is taken over between its sign-in and its POST (an injected clock) sends
+     nothing and reports `ran: "no"`.
+- **Tests to add:** the policy flow's step; the recipe-table cases; the fence's case.
+- **Known issue (the cut):**
+  - `flight-stores`: what a killed run leaves under `state/<instance-key>/inflight/` and
+    `unresolved/` belongs to no store. Workaround: none needed, as nothing in the cut forgets an
+    instance (`forget` is B-298's) and the files hold no instance data.
+  - `read-without-lock`: every `run` in a read-only data folder (an agent sandbox that lets
+    ai-4-snow write only in the working folder) is refused, with `io` or `unresolved`.
+    Workaround: the user makes the data folder writable, or sets `AI4SNOW_DATA` to a writable
+    folder outside the project once each unresolved-write marker of the old one is settled, as the
+    refusal's `next` says.
+  - `recipe-deny-state`: the recipes deny no edit or deletion in `<data>/state/**`, so a harness's
+    file tools can remove an unresolved marker. Workaround: the person adds the harness's own deny
+    rule for the data folder that `ai-4-snow --help` names; the skill's hard rule already forbids
+    the edit.
+  - `inflight-fence`: a wall-clock jump, or a stall of more than a minute between a run's sign-in
+    and its POST, can let a duplicate of the same script take the lock over and post first.
+    Workaround: start a write once and wait for its output.
+
+### FIX-172 — The unresolved-write marker's leftover of B-023: a story write reads every marker of its instance and account
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** story-v1 · **Priority:** 2 ·
+  **Depends on:** B-023 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-023's Outcome, its draft `story-unresolved-check` (class none: nothing writes
+  through a story yet). B-023's step 4 also refuses every story write on the instance and account
+  while a marker exists, but no story write exists yet, so B-917 and B-922, open story-v1 items,
+  must read `state/<instance-key>/unresolved/` when they land: any marker, not only one of their
+  script. B-906's frame-state matrix already names the marker among a request's other checks.
+- **Files:** `src/flags/timeout.ts` (the markers' reading, beside `inFlight`),
+  `test/cli/single-flight.test.js`; `docs/BACKLOG.md` (B-917's and B-922's steps and criteria).
+- **What to do:**
+  1. `story-unresolved-check`: a check beside `inFlight` refuses while any unresolved-write marker
+     of the instance and account exists, whatever script it guards: exit 3 `unresolved` with zero
+     requests, as B-023's refusal, and `unresolved` too when a marker or its folder cannot be read.
+     B-917's and B-922's specs call it before every story write, each with a case.
+- **Acceptance criteria:** a marker of another script refuses with zero requests; no marker passes;
+  an unreadable markers folder refuses; B-917's and B-922's specs carry the call and its case.
+- **Tests to add:** the check's cases, beside B-023's in `test/cli/single-flight.test.js`.
+- **Open points:** B-917's and B-922's status files do not name this item yet; they take it as a
+  dependency.
+- **Known issue (the cut):** none in the cut: every `story` verb refuses as not built, so no story
+  write exists. Workaround: none needed.
+
+### FIX-173 — The durable append's leftover of B-024: an entry without the history's scrub, for the story journal
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** story-v1 · **Priority:** 2 ·
+  **Depends on:** B-024 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-024's Outcome, its handoff and its draft `durable-append-export` (class none: no
+  caller yet). B-024's spec has B-907, an open story-v1 item, reuse its durable append for the
+  story journal's lines, but `appendDurably` (`src/history.ts`) is not exported, and it scrubs by
+  B-252's rules, which a story journal must not get. B-987's `src/fs/` append comes later, in
+  0.9-preview. B-024's other drafts are FIX-174's.
+- **Files:** `src/history.ts` (`appendDurably`), `test/history.test.js`; `docs/BACKLOG.md`
+  (B-907's spec).
+- **What to do:**
+  1. `durable-append-export`: `src/history.ts` exports the durable append without the scrub. It
+     creates the folder (0700), takes the file's lock for the append alone, appends the line after a
+     newline where the file lacks one, narrows the mode to 0600, fsyncs the file and checks
+     `held()` after the flush, as `appendDurably` does; the run journal keeps its scrub. B-907's
+     spec names the entry, and B-987 later moves both onto `appendLine`.
+- **Acceptance criteria:** the entry appends a line durably under its file's lock and scrubs
+  nothing; the run journal's lines are scrubbed as before; a lock lost before the flush throws
+  `LockLostError` in both.
+- **Tests to add:** the entry's cases, beside `appendDurably`'s in `test/history.test.js`.
+- **Open points:** B-907's status file does not name this item yet; it takes it as a dependency.
+- **Known issue (the cut):** none in the cut: the durable append has no caller outside the run
+  journal, as the story journal is not built. Workaround: none needed.
+
+### FIX-174 — The journal's lock and wait leftovers of B-024: one bound on the waits, a line for each refusal, rollback for an allowed write, and stale text
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** B-024, B-987 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-024's Outcome, its drafts `write-no-rollback-fix-text`, `retryable-list`,
+  `refused-run-reads-unknown`, `verdict-write-rollback`, `sweep-double-wait`,
+  `history-lock-fairness`, `cli-lock-wait-seam`, `flight-refusal-journal`,
+  `journal-wait-in-flight` and `busy-names-unjournaled-run` (class none). B-987 comes first for
+  step 2; FIX-171's fence closes what step 9 leaves; B-288 maps the history lock's failure to
+  exit 2 `io` with `retryable`. B-024's `durable-append-export` is FIX-173's.
+- **Files:** `src/history.ts` (the sweep, the durable append, the lock's waits), `src/lock.ts`,
+  `src/flags/write-ahead.ts`, `src/flags/timeout.ts` (B-023's refusals), `src/cli.ts` (`run`'s
+  rollback flags), `src/rollback-text.ts`, `src/analyzer/rules/write.ts`, the analyzer's golden
+  outputs, `test/history.test.js`, `test/cli/write-ahead.test.js`,
+  `test/cli/single-flight.test.js`, `test/lock.test.js`, README, SECURITY.md.
+- **What to do:**
+  1. `write-no-rollback-fix-text`: WRITE-NO-ROLLBACK's fix (B-028's `WRITE_NO_ROLLBACK_FIX`,
+     `src/rollback-text.ts`) reads "Run it with --write, which always records rollback", and
+     `WriteRuleOptions.rollback`'s comment (`src/analyzer/rules/write.ts`) no longer says "unless
+     `--no-rollback`"; the two goldens follow.
+  2. `retryable-list`: `src/flags/write-ahead.ts` takes `isRetryableCode` from `src/fs/errors.ts`,
+     which `test/fs/fs.test.js` lets it import once B-987 lands, and drops its copy of the list;
+     the fault matrix checks every code of the list, not three.
+  3. `refused-run-reads-unknown`: a run refused before its POST because its `started` line's fsync
+     failed (`EIO`), or the fsync of the folder it created, or because its lock was lost before the
+     flush, gets a best-effort `finished` line (`failure: "io"`, `ran: "no"`), so `history list`
+     and `show` read `ran: "no"`, as its stdout said.
+  4. `verdict-write-rollback`: a write the analyzer found without `--write` (tier X unlocked by
+     `--allow`: `WRITE-PROPERTY`, `SIDE-OUTBOUND`, …) records its rollback context as `--write`
+     does (OD-42: every write journals `rollbackContext`), and `--no-rollback` on it exits 64, as
+     with `--write`.
+  5. `sweep-double-wait`: before an append, the sweep waits for no other history file's lock: a
+     file that another process holds is left for a later command. A run then waits once, at most
+     the append's own 10 s, where today it waits up to 10 s per such file plus 10 s. The waits stay
+     synchronous (`Atomics.wait`), so README says that SIGINT and SIGTERM take effect when a wait
+     ends, as B-007 and B-033 handle them.
+  6. `history-lock-fairness`: the history lock serves its waiters in turn, so a process that
+     appends in a tight loop cannot keep `history purge --before` out past its 10 s wait; a wait
+     that still runs out fails closed, with nothing lost.
+  7. `cli-lock-wait-seam`: a synchronous sleep seam reaches the history lock through the CLI's
+     dependencies, so the held-lock cases of `test/cli/write-ahead.test.js` no longer wait the
+     real 10 s (about 20 s of the file).
+  8. `flight-refusal-journal`: B-023's `busy`, `unresolved` and `io` refusals write a line of their
+     own, a `blocked`-kind line with their failure as B-227's protected refusal has (best effort
+     for `io`), so `history list` shows an attempt the flight refused, such as an unresolved write
+     started again.
+  9. `journal-wait-in-flight`: the write-ahead's waits under the in-flight lock stay inside the
+     60 s that its TTL gives beyond the run's timeout: with step 5 the sweep adds no wait of its
+     own, and a test holds the bound.
+  10. `busy-names-unjournaled-run`: the `busy` refusal says that `history show <runId>` finds the
+      holder's line once its `started` line is written, and none when its write-ahead was
+      refused; its first advice, to wait for that run's output, stays first.
+- **Acceptance criteria:**
+  1. Each step's case fails before the change and passes after it.
+  2. With three other processes holding history files' locks, a write's waits before its POST add
+     up to the append's own bound at most.
+  3. `history list` reads each refused attempt of steps 3 and 8 as `ran: "no"`.
+- **Tests to add:** cases in `test/history.test.js`, `test/cli/write-ahead.test.js`,
+  `test/cli/single-flight.test.js` and `test/lock.test.js`; the two goldens.
+- **Known issue (the cut):**
+  - `write-no-rollback-fix-text`: WRITE-NO-ROLLBACK's fix says that `--write` records rollback
+    unless `--no-rollback` is given, while `--write` always records it and refuses
+    `--no-rollback`. Workaround: run the write with `--write` alone; a `--no-rollback` beside it
+    exits 64 before any request.
+  - `retryable-list`: `src/flags/write-ahead.ts` keeps its own copy of the retryable errno list, so
+    a write-mode `io` refusal's `retryable` could drift from `src/fs/`'s. Workaround: none needed,
+    as `retryable` is advisory and the refusal holds.
+  - `refused-run-reads-unknown`: a write refused because its `started` line could not be made
+    durable prints `ran: "no"` but reads back in `history` as `ran: "unknown"`. Workaround: trust
+    the run's own output: nothing was sent.
+  - `verdict-write-rollback`: a tier-X write that `--allow` unlocks without `--write` records no
+    rollback context, and `--no-rollback` there does nothing. Workaround: pass `--rollback` with
+    such a write.
+  - `sweep-double-wait`: a run behind other processes' history rewrites can wait 10 s per locked
+    history file plus 10 s, and an interrupt takes effect only when a wait ends. Workaround: none
+    needed, as it costs time only: nothing is sent during a wait, and a failed append still
+    refuses the write.
+  - `history-lock-fairness`: a process that appends in a tight loop can keep `history purge
+    --before` out past its wait, and the purge then fails closed (exit 70 until B-288), losing
+    nothing. Workaround: run the purge again once the other process has stopped.
+  - `cli-lock-wait-seam`: the CLI's held-lock tests wait the real 10 s. Workaround: none needed,
+    as it costs test time only.
+  - `flight-refusal-journal`: a `busy`, `unresolved` or flight `io` refusal writes no history line,
+    so `history list` does not show the refused attempt. Workaround: read the refusal itself, on
+    stdout and stderr; nothing was sent.
+  - `journal-wait-in-flight`: waits on several locked history files can use up the in-flight
+    lock's 60 s margin, so a duplicate of the same script could take the lock over before the
+    POST. Workaround: start a write once and wait for its output.
+  - `busy-names-unjournaled-run`: a `busy` refusal's `history show <runId>` can find no line,
+    before the holder's `started` line or when its write-ahead was refused. Workaround: wait for
+    that run's output, as the refusal's first advice says.
+
+### FIX-175 — The unknown-effect leftover of B-026: a script include called as a template's tag or through an alias is CALL-SCRIPT-INCLUDE
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** B-026 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-026's Outcome, its draft `tagged-or-aliased-script-include-call` (class: an
+  unknown effect left unreported, information on every profile today, so no refusal changes; an
+  unrefused effect on a protected profile, one of E8-Q7's classes, once B-274 makes unknown
+  effects approvals there); FIX-108 (a tagged template's value is its tag's call's).
+- **Files:** `src/analyzer/rules/dangerous.ts` and `src/analyzer/rules/namespaces.ts`
+  (CALL-SCRIPT-INCLUDE), `test/analyzer/fixtures/CALL-SCRIPT-INCLUDE/`,
+  `test/analyzer/bypass.test.js`.
+- **What to do:**
+  1. `tagged-or-aliased-script-include-call`: a script include, or a class of a scoped namespace
+     such as `sn_atf`, called as a template's tag or through a variable that holds the class is
+     CALL-SCRIPT-INCLUDE, as its call or `new` by name is: the rule judges a tag as the call it is
+     (FIX-108's rule) and resolves an alias of the class.
+- **Acceptance criteria:** the tag and the alias of a script include and of an `sn_atf` class
+  each get CALL-SCRIPT-INCLUDE's finding; the call by name keeps it; the negative corpus is
+  unchanged.
+- **Tests to add:** a positive fixture per form, and a bypass row each.
+- **Open points:** it lands before or with B-274, which makes the finding an approval on
+  protected profiles.
+- **Known issue (the cut):** a script include, or a scoped class such as one of `sn_atf`, called
+  as a template's tag or through a variable that holds the class gets no CALL-SCRIPT-INCLUDE
+  information. Workaround: none needed in the cut, where the finding is information on every
+  profile and changes no refusal.
+
+### FIX-176 — GUARD-SHIM's leftovers of B-142: the read run bound, `--timeout` in whole seconds, watch mode refused, and timing children without coverage
+- **Wave:** FIX · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** B-142 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-142's Outcome, its findings' drafts `read-run-binding`, `timeout-number-forms`,
+  `guard-watch-mode` and `uninstrumented-env-helper` (class none).
+- **Files:** `tools/guard/guard.mjs` (`RULES`, a new `GUARD_SHIM_VERSION` with its
+  `RULES_SHA256` and pin), `tools/guard/README.md`, `test/guard-shim.test.js`,
+  `src/flags/timeout.ts` (`timeoutSeconds`), `src/cli.ts` (the read's binding or its answer),
+  `schemas/run.v1.json`, `test/support/timing.mjs` (`uninstrumentedEnv`), README.
+- **What to do:**
+  1. `read-run-binding`: the guard binds the reviewed dry run's `inputHash`, but the CLI takes no
+     `--approve` on a read, so a change of the CLI's inputs between the dry run and the run (the
+     live identity's instance id, written by another call) is not seen. The read is bound too:
+     either a read-side binding in the CLI refuses before any request when what it is about to
+     send has another hash, or the run's answer carries its `inputHash`, which the guard compares
+     before it passes the answer on.
+  2. `timeout-number-forms`: `--timeout` takes plain whole seconds only, as the guard does (B-142,
+     item 6): `0x3c`, `6e1`, `060` and `60.0` exit 64, where `Number()` reads each as 60 seconds.
+  3. `guard-watch-mode`: `RULES.refusedEnvironment` refuses Node's watch-mode variable
+     (`WATCH_REPORT_DEPENDENCIES`) instead of dropping it, in a new version, so a guard that itself
+     runs in watch mode is refused and never reruns the guarded call when a watched file changes;
+     the build hash the owner configures changes with the version.
+  4. `uninstrumented-env-helper`: `uninstrumentedEnv()` gives `NODE_V8_COVERAGE` the value
+     `undefined` instead of leaving the name out, since Node copies the variable into a child's
+     explicit environment that lacks the property, so the lock-stress and cold-start children run
+     uninstrumented under `npm run test:coverage`.
+- **Acceptance criteria:**
+  1. A read whose input changes between the dry run and the run is refused before any request, or
+     its answer's hash differs and the guard refuses to pass it on.
+  2. Each listed `--timeout` form exits 64 before the script is read, and `60` runs.
+  3. A call with `WATCH_REPORT_DEPENDENCIES` set is refused by the new version, whose table hash
+     and pin agree.
+  4. Under coverage, a timing child's environment holds no `NODE_V8_COVERAGE`.
+- **Tests to add:** the read's binding case; the `--timeout` forms; the guard's environment case;
+  the helper's child environment.
+- **Open points:** which binding step 1 takes is decided in this spec before the item is claimed.
+- **Known issue (the cut):**
+  - `read-run-binding`: the guard binds the reviewed dry run, but not the read it lets through, so
+    a change of the CLI's inputs in between (the live identity's instance id) is not seen.
+    Workaround: none needed, as the same bytes and flags go to the same profile.
+  - `timeout-number-forms`: `--timeout` reads `0x3c`, `6e1`, `060` and `60.0` as 60 seconds.
+    Workaround: write `--timeout` in plain whole seconds, such as `60`.
+  - `guard-watch-mode`: GUARD-SHIM drops `WATCH_REPORT_DEPENDENCIES` instead of refusing it, so a
+    guard started in Node's watch mode reruns the guarded call when a watched file changes.
+    Workaround: start the guard without watch mode; each rerun passes every check again anyway.
+  - `uninstrumented-env-helper`: under `npm run test:coverage` the lock-stress and cold-start
+    children still run instrumented. Workaround: none needed, as it changes test timing only.
+
+### FIX-177 — The analyzer's cost leftovers of B-259: a pattern's names read once, and the typo search once per name
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 3 ·
+  **Depends on:** B-259 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-259's Outcome, its drafts `pattern-path-cost` and `typo-search-cost` (class other:
+  a bounded cost). FIX-182 bounds the same typo search's total work (FIX-007's draft), and the lane
+  orders the two. Step 1 changes the never list's code, so its review is security.
+- **Files:** `src/analyzer/rules/never.ts` (`patternPathTo`), `src/analyzer/rules/correctness.ts`
+  (`closestDeclared`), the analyzer's linear tests.
+- **What to do:**
+  1. `pattern-path-cost`: checking a destructuring pattern or a parameter list reads each
+     pattern's names once; today its cost grows with the square of its names when table arguments
+     read many of them (about 5 s at 12,000 names).
+  2. `typo-search-cost`: CORR-UNDEFINED-VAR's typo search compares an undeclared capitalised name
+     with the script's declarations once per name, not once per use; today 5,000 declarations that
+     each read `Reflect.get` take about 7 s, on `main` too.
+- **Acceptance criteria:** both scripts are judged in linear time at the measured sizes; every
+  verdict and finding of the fixtures, the goldens and the negative corpus stays the same.
+- **Tests to add:** a linear case for each.
+- **Known issue (the cut):**
+  - `pattern-path-cost`: a destructuring pattern or a parameter list with many names that table
+    arguments read takes long to judge (about 5 s at 12,000 names), and nothing is sent meanwhile.
+    Workaround: none needed, as it costs time only.
+  - `typo-search-cost`: many uses of undeclared capitalised names beside many declarations take
+    long to judge (about 7 s at 5,000 declarations), and nothing is sent meanwhile. Workaround:
+    none needed, as it costs time only.
+
+### FIX-178 — The leftovers of B-919: SKILL.md's `guide` line, and `--approve` refused before the profile is read
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** B-919 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-919's Outcome, its drafts `skill-guide-line` and `approve-reads-profile-host`
+  (class none). Neither is the story's, so the item takes the CORE lane, not B-919's.
+- **Files:** `skills/ai-4-snow/SKILL.md` (by its single editor, OD-55 I4-U13), `src/cli.ts`
+  (`dispatch`'s proxy pre-check, `selectedInstanceUrl`), `src/flags/approve.ts`
+  (`refuseApprove`), `test/cli/approve-hash.test.js`.
+- **What to do:**
+  1. `skill-guide-line`: the SKILL's command list says `guide [topic]`, since `guide` takes every
+     topic file next to SKILL.md (B-919), not only `glide`; the SKILL stays within its 250 lines.
+  2. `approve-reads-profile-host`: `refuseApprove` runs before `dispatch`'s proxy pre-check, so a
+     `run` whose `--approve` it refuses (with `--dry-run`, or a value that is not 64 hex
+     characters) reads no profile; today the pre-check reads the selected profile's host first.
+- **Acceptance criteria:** the SKILL's line gives the topic's form; a refused `--approve` reads no
+  profile file, which an observed read shows.
+- **Tests to add:** the refusal's case with an observed profile read.
+- **Known issue (the cut):**
+  - `skill-guide-line`: SKILL.md's command list says `guide [glide]`, though `guide` takes every
+    topic. Workaround: an unknown topic's refusal names every topic (`ai-4-snow guide x`).
+  - `approve-reads-profile-host`: a `run` whose `--approve` is refused reads the selected profile's
+    host first, for the proxy pre-check. Workaround: none needed, as nothing is written or sent.
+
+### FIX-179 — The approval's leftovers of B-931 for story-v1: `--expect-update-set` is bound when it lands, and a frame block is handled as a never-list block
+- **Wave:** FIX · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 2 ·
+  **Depends on:** B-931 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-931's Outcome, its drafts `expect-update-set-binding` (class none: no such flag
+  exists, so nothing unbound is sent) and `frame-block-approval` (class none: no frame can be open
+  before B-948). They say what B-265 and B-948, open story-v1 items, need when they land: B-265
+  adds `--expect-update-set`, and B-948 judges a run in a frame. B-931's other drafts are
+  FIX-180's.
+- **Files:** `src/input-hash.ts` (B-017's input), `src/flags/approve.ts`, `schemas/run.v1.json`
+  (the dry run's `inputHash` rule), `test/cli/approve-hash.test.js`; `docs/BACKLOG.md` (B-265's
+  and B-948's specs).
+- **What to do:**
+  1. `expect-update-set-binding`: B-265 adds `--expect-update-set` to B-017's input (`flags`,
+     `v: 1`), so `approveHash` binds it, with a case in the test of B-931's first acceptance
+     criterion. Ahead of it, a test over the option table of `run` and `check` fails on an option
+     that is neither bound in the input nor on the list of unbound flags (`--no-history`, `--es`,
+     `--retry-auth`, `--no-discover`, the output flags), and B-265's spec names the binding and
+     its case.
+  2. `frame-block-approval`: B-967's FRAME-READ-STRICT block (`verdict.frameBlocked`, decision
+     `block`) gets no `approveHash`, and its dry run prints no `inputHash`: the flag file and
+     run.v1's rule treat `frameBlocked` as they treat `neverBlocked`, with a case that sets a frame
+     context through the seam; B-948's spec names it.
+- **Acceptance criteria:** the option-table test fails on a planted unbound option and passes on
+  the tree; a frame-blocked dry run carries neither hash and validates against run.v1; B-265's
+  and B-948's specs carry their steps.
+- **Tests to add:** the option-table test; the frame-blocked dry run's case in
+  `test/cli/approve-hash.test.js`.
+- **Open points:** B-265's and B-948's status files do not name this item yet; they take it as a
+  dependency.
+- **Known issue (the cut):**
+  - `expect-update-set-binding`: none in the cut, as `--expect-update-set` is not built, so
+    nothing unbound is sent. Workaround: none needed.
+  - `frame-block-approval`: none in the cut, as `run` and `check` set no frame context and no
+    frame can be open. Workaround: none needed.
+
+### FIX-180 — The approval's leftovers of B-931: `--kb` after B-281, the outcome table's row, a journal line, one profile read, the claims and the spill rule
+- **Wave:** FIX · **Lane:** STORY · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** B-931, B-281 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-931's Outcome, its drafts `dry-run-kb-not-current` (fails safe) and
+  `outcome-table-approval`, `approve-refusal-journal`, `check-profile-reads`,
+  `claims-c24d-approve` and `never-rule-spill` (class none); B-275's Outcome (a spilled summary is
+  exempt from the dry run's `inputHash` rule, since a cut finding has no `never`). B-281 comes
+  first for step 1. B-931's story-v1 drafts are FIX-179's.
+- **Files:** `src/flags/approve.ts`, `src/errors.ts` (`OUTCOME_TABLE`), `schemas/run.v1.json`,
+  `src/cli.ts` (`check`'s profile reads, the refusal's history line), `docs/claims.md`,
+  `test/cli/approve-hash.test.js`, `test/cli/contract.test.js`, `test/cli/spill.test.js`,
+  `test/retired-claims.test.js`.
+- **What to do:**
+  1. `dry-run-kb-not-current`: once B-281's field check no longer depends on the knowledge, a write
+     whose `--kb` names a build other than the current one is no longer refused for it
+     (`reason: "kb-not-current"`): its dry run gives its `approveHash`, and `--approve` sends it.
+  2. `outcome-table-approval`: B-279's `OUTCOME_TABLE` gains a built row for B-931's approval
+     refusals (`needsUserConfirmation` true for `missing` and `mismatch`, false for
+     `kb-not-current`) with a contract scenario, and `run.v1.json` lets `needsUserConfirmation` be
+     true only on the `approval` kind, by an `if`/`then` on the kind or the table's row.
+  3. `approve-refusal-journal`: an approval refusal writes a `blocked`-kind history line with its
+     failure and reason, as the analyzer's block and the protected guard do; FIX-174's step 8 does
+     the same for the flight's refusals.
+  4. `check-profile-reads`: `check -i <name> --write` reads the profile once and builds the hash
+     from that read, as a run does; today `loadProfileFlags`, `profileHost` and `loadInstance` read
+     it three times, so a profile edited in between can give a hash that no run computes.
+  5. `claims-c24d-approve`: `docs/claims.md`'s C-24d replacement text names `--approve <hash>` with
+     `--write --reason` and `--allow <rule>`.
+  6. `never-rule-spill`: run.v1's rule that lets a dry run omit `inputHash` keys on a top-level
+     field that the document and its spilled summary both carry (`neverBlocked: true`), not on a
+     shown finding's `never` key, which a summary's cut findings lack; the summary's exemption from
+     the rule goes (B-017's open point 4, B-275's spec).
+- **Acceptance criteria:**
+  1. With B-281 in, a `--kb` write of an older build gets its `approveHash` and runs with it.
+  2. The contract test reaches the `approval` row; run.v1 refuses `needsUserConfirmation: true` on
+     another kind.
+  3. `history list` shows an approval refusal; the profile is read once by `check --write`;
+     `test/retired-claims.test.js` passes on the reworded C-24d.
+  4. A never-blocked dry run's spilled summary carries `neverBlocked: true` and no `inputHash`, and
+     a summary without the field and without the hash fails run.v1.
+- **Tests to add:** each criterion's case in the files above.
+- **Known issue (the cut):**
+  - `dry-run-kb-not-current`: a write whose `--kb` names a build other than the current one is
+    refused, with or without `--approve`, and its dry run gives no `approveHash`. Workaround: run
+    the write against the current build, without `--kb` or naming the current one.
+  - `outcome-table-approval`: the outcome table's `approval` row stays reserved, so the contract
+    test reaches no approval refusal, and run.v1 lets `needsUserConfirmation` be true on every
+    kind. Workaround: none needed: `test/cli/approve-hash.test.js` holds the refusals, and the
+    refusal's `precondition.kind` names what it waits for.
+  - `approve-refusal-journal`: an approval refusal writes no history line, so `history list` does
+    not show the refused write. Workaround: read the refusal itself; nothing was sent.
+  - `check-profile-reads`: a profile edited while `check -i <name> --write` runs can give a hash
+    that no run computes. Workaround: none needed, as the run recomputes the hash from its own read
+    and refuses another; run the dry run again.
+  - `claims-c24d-approve`: `docs/claims.md`'s C-24d says that a write needs `--write --reason`, and
+    a tier-X effect `--allow <rule>`, but not `--approve <hash>`. Workaround: follow README's
+    section on writes outside a story, which names `--approve`.
+  - `never-rule-spill`: a spilled summary is exempt from run.v1's rule on a dry run's `inputHash`,
+    so the summary alone does not show whether the never list blocked the script. Workaround: read
+    the full document in the `--out` file, which the rule holds.
+
+### FIX-181 — The masking and knowledge leftovers of FIX-002: TSV files read in chunks, and an older marker's leftover masked in a log line
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-002 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-002's Outcome, its known issues `grep-whole-files` and `log-line-leftover`
+  (class none); "What reviews keep finding", line 8 (never read a knowledge file whole). Step 1's
+  files are the knowledge store's, step 2's the masking's; the item keeps FIX-002's lane.
+- **Files:** `src/knowledge/store.ts` (`readTsv`), `src/knowledge/grep.ts`,
+  `src/knowledge/index-db.ts` (its chunked reader), `test/kb-grep.test.js`,
+  `test/knowledge.test.js`; `src/mask/text.ts` (`maskLogLine`), `test/masking.test.js`,
+  `test/mask-broken.test.js`.
+- **What to do:**
+  1. `grep-whole-files`: `kb grep` and `readTsv` read a TSV file in chunks, line by line, as
+     `index-db.ts`'s reader does, never the whole file at once.
+  2. `log-line-leftover`: in a log line, what the released masking left after its marker on `==`
+     (`u_token=[REDACTED:secret]"…"`) is read as a compared value and masked, as in a condition;
+     B-250 hid some only by reading an earlier string's end as a value's start (245 of 6,000 in
+     scripts read as log lines, in FIX-002's sixteenth round of fuzzing). No fresh text holds that
+     marker, so only text an older build stored changes.
+- **Acceptance criteria:** `kb grep` and every TSV read keep their results with a bounded read
+  (a test with a file larger than the chunk); the leftover form is masked in a log line, a failure
+  and a flattened reason; every other masking test passes unchanged.
+- **Tests to add:** the chunked reads in `test/kb-grep.test.js` and `test/knowledge.test.js`; the
+  leftover's cases in `test/masking.test.js`.
+- **Known issue (the cut):**
+  - `grep-whole-files`: `kb grep` and the knowledge's TSV reads read each file whole, so a large
+    build's file takes its whole size in memory. Workaround: none needed, as it costs memory and
+    time only.
+  - `log-line-leftover`: a value that an older masking left after its marker on `==` in a log line
+    stays shown where that stored text is masked again. Workaround: purge the journal's lines that a
+    build before FIX-002 wrote (`history purge --before <date>`).
+
+### FIX-182 — The typo search's cost leftover of FIX-007: its total work per script is bounded
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 3 ·
+  **Depends on:** FIX-007 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-007's Outcome, its draft `typo-search-work` (class other: a cost, measured the
+  same on `main`). FIX-177's step 2 (B-259's `typo-search-cost`) searches once per name; this item
+  bounds what is left, and the lane orders the two. A typo decides whether CORR-UNDEFINED-VAR
+  reports a capitalised name, which a write escalates to a block, so the review is security.
+- **Files:** `src/analyzer/rules/correctness.ts` (`closestDeclared`), the analyzer's linear tests,
+  `test/analyzer/fixtures/CORR-UNDEFINED-VAR/`.
+- **What to do:**
+  1. `typo-search-work`: CORR-UNDEFINED-VAR's typo search runs again for every capitalised read
+     that gets no finding, and near-identical names up to 64 characters are its expensive case
+     (1,000 declared 64-character names and 1,000 reads of a near name, 137 KiB, take about 8 s;
+     3,000 of each, 410 KiB, about 63 s). The search's total work per script gets a bound; past it
+     a name gets no typo, as a name past FIX-026's 64-character bound gets none. Remembering each
+     name's answer saves only repeated reads (700 reads of distinct near names cost about what 700
+     of one name do).
+- **Acceptance criteria:** the measured scripts are judged in linear time; a typo within the bound
+  keeps its suggestion and its finding; the fixtures, the goldens and the negative corpus decide as
+  before.
+- **Tests to add:** the linear case at the measured sizes; a typo just inside the bound.
+- **Known issue (the cut):** a script with many near-identical capitalised names takes long to
+  judge (about 63 s for 3,000 names and 3,000 reads), and nothing is sent meanwhile. Workaround:
+  none needed, as it costs time only.
+
+### FIX-183 — The choice-code leftover of FIX-012: a code of 3 characters or more gets no spelling guess that changes a digit
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-012 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-012's Outcome, its draft `choice-code-guesses` (class other: the finding warns,
+  a suggestion is advice, and a write still needs `--write`).
+- **Files:** `src/analyzer/rules/kb.ts` (KB-CHOICE-VALUE's suggestions),
+  `test/analyzer/kb-mini/KB-CHOICE-VALUE/`, `test/analyzer/kb.test.js`.
+- **What to do:**
+  1. `choice-code-guesses`: a choice code of 3 characters or more is no longer guessed by a
+     spelling that changes a digit: an unknown `105` on a field whose codes are `101` … `107` gets
+     no `101, 102, 103`, and `SEV9` beside `SEV1` and `SEV2` gets neither. The draft's other
+     candidate, label matches only for every choice value (the specification's first clause read
+     alone), serves if the lane prefers it. The finding's fix keeps listing the stored values with
+     their labels.
+- **Acceptance criteria:** the two cases get no spelling guess; a case-only match and a label match
+  keep theirs (FIX-012); the finding and its tier stay the same.
+- **Tests to add:** the two cases, and a slip of letters that keeps its guess.
+- **Known issue (the cut):** KB-CHOICE-VALUE guesses a choice code by its spelling, so an unknown
+  `105` beside `101` … `107` gets `101, 102, 103`. Workaround: take the value from the stored
+  values and labels that the finding's fix lists, never from the guess.
+
+### FIX-184 — The local-file guard's leftover of FIX-025: the scratch folder's exemption drops only the hidden roots that contain it
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-025 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-025's Outcome, its draft `scratch-exemption-scope` (class none: the stores' link
+  targets and the variables' places stay refused, and a secret reaches the folder only by being
+  put there, so it opens no accidental path to a credential).
+- **Files:** `src/local-file.ts` (the `scratch` filter before `rootOf` and `rootAbove`),
+  `test/script-input.test.js`, SECURITY.md (the exemption's sentence).
+- **What to do:**
+  1. `scratch-exemption-scope`: for a file in the working folder's own `.ai4snow/`,
+     `readLocalFile` drops only the hidden roots that strictly contain the scratch folder (in
+     `rootAbove`, only the matches above it are ignored), not every hidden-entry root, so a hidden
+     home entry that links to a file inside `.ai4snow/`, or one bind-mounted at `.ai4snow`, is
+     refused as any hidden entry is.
+- **Acceptance criteria:** the two forms are refused; a plain file of `.ai4snow/` stays readable;
+  SECURITY.md's sentence names the narrower exemption.
+- **Tests to add:** the link and the mount (or its stand-in) in `test/script-input.test.js`.
+- **Known issue (the cut):** a file inside the working folder's `.ai4snow/` is readable through a
+  hidden home entry that links to it, or one bind-mounted at `.ai4snow`. Workaround: keep no secret
+  in `.ai4snow/`, the CLI's draft folder; a secret reaches it only by being put there.
+
+### FIX-185 — The wrapper-internal leftover of FIX-041: a two-level computed access on a local object keeps its type when the name can spell no internal
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-041 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-041's Outcome, its draft `nested-computed-false-block` (class other: a false
+  block that fails closed).
+- **Files:** `src/analyzer/rules/correctness.ts` (META-WRAPPER-INTERNAL), the walk's typing of a
+  computed write, `test/analyzer/fixtures/META-WRAPPER-INTERNAL/`, `test/analyzer/bypass.test.js`,
+  SECURITY.md (the `this[k]` sentence).
+- **What to do:**
+  1. `nested-computed-false-block`: a two-level computed access on a local object, such as code
+     that groups rows by a value (`by[g] = {}`, then `by[g][k] = v` or `by[g][k]`), is refused
+     today and no flag lifts it: a computed write could set a prototype, so the object's type
+     lapses and its inner member is untyped. A computed name that can spell no internal (a literal
+     prefix that no internal name starts with, a number) keeps the type, on the write and on the
+     read, with bypass rows for every internal name, and the finding's fix text names a form that
+     passes.
+- **Acceptance criteria:** the grouping forms with such a name pass; every bypass row of an
+  internal name stays refused; a name the analyzer cannot bound keeps today's refusal.
+- **Tests to add:** negative fixtures for the grouping forms; a bypass row per internal name.
+- **Known issue (the cut):** a two-level computed access on a local object (`by[g][k] = v`,
+  `by[g][k]`) is refused as META-WRAPPER-INTERNAL, and no flag lifts it. Workaround: bind the inner
+  object where it is made (`inner = by[g] = {}`) and write through it, or use one level with a
+  joined key.
+
+### FIX-186 — The journal's leftovers of FIX-057: lines kept verbatim, deep nesting parsed whole, temporary files, and the Windows link test
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-057 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-057's Outcome, its drafts `history-unknown-version-lines`,
+  `history-deep-nesting-parse`, `history-rewrite-temp-follows-link`,
+  `history-legacy-temp-after-marker`, `history-legacy-nonfile-temp-name` and
+  `history-windows-junction-test` (class none). Since FIX-058 (cf929298) `rewriteFile` opens its
+  temporary file with `O_WRONLY | O_CREAT | O_EXCL`, so the write through a link at that name is
+  closed, and B-987 keeps the exclusive open when it moves the writer onto `src/fs/`; step 3
+  leaves a test.
+- **Files:** `src/history.ts` (`scrubLine`, `linePieces`, `rewriteFile`, the sweep of the old
+  layout's folder), `test/history.test.js`, README and SECURITY.md (the history rows).
+- **What to do:**
+  1. `history-unknown-version-lines`: the scrub and the readers keep a JSON line's text only when
+     it is the canonical serialization of its parse, and ignore the members its kind does not have,
+     so a line whose `v` is neither 2 nor absent, a line that is no object, a line with duplicate
+     keys and a finished line with an own `__proto__` member keep no text byte for byte, and
+     `history show` prints no such member whole.
+  2. `history-deep-nesting-parse`: `linePieces` runs the grammar scan's depth bound before
+     `JSON.parse`, so a line of deep nesting is not parsed whole first; today 60 MiB of `[` take
+     10.6 s and about 3 GiB on every `history list`, `show` or `purge --before` of that journal,
+     and in the scrub of a file not marked yet.
+  3. `history-rewrite-temp-follows-link`: a test pins FIX-058's exclusive open: a link planted at
+     the running process's `<file>.tmp-<pid>` after the sweep makes the rewrite fail, and the link's
+     target is unchanged.
+  4. `history-legacy-temp-after-marker`: a temporary file that appears in the old layout's folder
+     after its `.legacy-scrubbed` says the current version is still removed by a later sweep; it
+     can hold only version 3 output, but today that folder is never swept again.
+  5. `history-legacy-nonfile-temp-name`: an entry with a temporary file's name that is neither a
+     file nor a link (a folder, a FIFO) no longer keeps the old layout's folder from being marked
+     swept: the warning names the entry once, and later commands do not sweep the folder again
+     for it.
+  6. `history-windows-junction-test`: on Windows the test of a link with a temporary file's name
+     uses a junction, which needs no privilege, so that leg covers a link to a folder.
+- **Acceptance criteria:** each step's case fails before the change and passes after it; every
+  entry `history` reads stays, as README and SECURITY.md say.
+- **Tests to add:** the cases of steps 1 to 6 in `test/history.test.js`.
+- **Known issue (the cut):**
+  - `history-unknown-version-lines`: a JSON line that no version of this CLI writes (an unknown
+    `v`, no object, duplicate keys, an own `__proto__` member) keeps its text byte for byte, and
+    `history list` and `show` can print it whole. Workaround: edit no journal by hand and copy
+    none in; a whole `history purge` removes such a line.
+  - `history-deep-nesting-parse`: a planted line of deep nesting makes every `history` command on
+    that journal slow and large (60 MiB of `[`: 10.6 s, about 3 GiB). Workaround: none needed, as
+    only a line planted in the user's own 0700 folder makes it, and nothing is exposed or sent.
+  - `history-rewrite-temp-follows-link`: none on this tree: since FIX-058 a link at the rewrite's
+    temporary name makes the rewrite fail, and nothing is written through it. Workaround: none
+    needed.
+  - `history-legacy-temp-after-marker`: a temporary file that appears in the old layout's folder
+    after its `.legacy-scrubbed` marker is never removed. Workaround: delete `.legacy-scrubbed`
+    once, and the next command sweeps the folder again.
+  - `history-legacy-nonfile-temp-name`: a folder or a FIFO with a temporary file's name in the old
+    layout's folder makes every history command sweep it again and warn. Workaround: remove the
+    entry that the warning names.
+  - `history-windows-junction-test`: the test of a link with a temporary file's name is skipped on
+    Windows. Workaround: none needed, as it limits a test's reach, not a behaviour.
+
+### FIX-187 — The never list's control tables of FIX-062 are confirmed on a disposable PDI
+- **Wave:** FIX · **Lane:** PDI · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-062, B-137 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** yes (a read-only run on a disposable PDI of the family)
+- **Sources:** FIX-062's Outcome and its Limit, its draft `control-tables-verified` (class other:
+  the matchers are in effect while `verified: false`, and a name an instance run finds wrong is a
+  never-cut control of its own). No filed item confirms these names on an instance: B-140's rows
+  leave MFA to B-223, a sign-in spike that checks no table names, and none of them checks the audit
+  tables. It needs a live instance, unlike FIX-062's other drafts, which are FIX-188's.
+- **Files:** `src/never/never-v1.json` (the `verified` marks of NEVER-CONTROL's matchers),
+  `docs/verification/platform-facts.md`, B-137's `scripts/fact-script.mjs`,
+  `test/platform-facts.test.js`, `test/never-list.test.js`, SECURITY.md (the analyzer's limits).
+- **What to do:**
+  1. `control-tables-verified`: a read-only run on a disposable PDI of the family, by B-137's
+     generated fact scripts, confirms each `verified: false` table and field of NEVER-CONTROL, with
+     a platform-facts row each, and gives the element name of the override's Override attributes
+     flag, so that its matcher may narrow to the writes that set the flag or `attributes`, or a
+     field named at run time, and the deletes. A name the run finds wrong is corrected in the list
+     in the same item.
+- **Acceptance criteria:** each `verified: false` name of NEVER-CONTROL has a platform-facts row
+  observed on the PDI, or keeps `verified: false` with the reason; the flag's element name is
+  recorded; the never list's tests pass with every corrected name and any narrowed matcher.
+- **Tests to add:** the never list's cases for each corrected name and the narrowed matcher.
+- **Known issue (the cut):** NEVER-CONTROL's Scripting Governance, audit and MFA tables and fields
+  are not confirmed on an instance, so a family that names one otherwise is not matched.
+  Workaround: read the tables a write names in its dry run before you approve it, as the never list
+  is an accident guard (R-10).
+
+### FIX-188 — The narrowed rows' leftovers of FIX-062: a narrowed row counts a write only where its record can reach it, and the frame's check reads the matcher's fields
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-062 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-062's Outcome, its drafts `narrowed-row-reach` (security, as it narrows a place
+  of the never list) and `frame-narrowed-matchers` (class other for both: they fail closed). The
+  frame's part matters before a kind that adds a field is enabled, which comes after S2's
+  rehearsal (B-938, B-430). FIX-062's `control-tables-verified` is FIX-187's.
+- **Files:** `src/analyzer/rules/never.ts`, `src/never/index.ts`, `src/story/frame.ts` (B-908's
+  validator), `test/never-list.test.js` (`REFUSED_BY_DESIGN`), `test/analyzer/bypass.test.js`,
+  `test/story/frame.test.js`, SECURITY.md, CHANGELOG.md.
+- **What to do:**
+  1. `narrowed-row-reach`: a table narrowed to fields counts for an unresolved write only when a
+     record of it can reach the write's receiver, and a field only when it is set on a value that
+     may be such a record, with cases in every place; the text scan keeps its coarse check. Today a
+     script that only reads `sys_dictionary` or `sys_db_object` and writes through a value the
+     analyzer cannot type is refused when, anywhere in the script, it sets one of the row's fields
+     or a field the analyzer cannot name, also an unrelated one.
+  2. `frame-narrowed-matchers`: before a kind that adds a field is enabled, B-908's frame check
+     reads the kind's operations and the matcher's fields, or that kind names only the
+     application's own tables, with frame cases; today a frame that names `sys_dictionary` is
+     refused as NEVER-CONTROL for an insert or an unrelated field too.
+- **Acceptance criteria:** the dictionary read beside an unrelated write through an untyped value
+  passes; every BLOCKED row of the two narrowed tables stays refused on every path; a frame
+  naming a listed table for an operation and fields its matcher does not take passes the frame's
+  check, and one it takes is refused.
+- **Tests to add:** the narrowed cases in every place; the frame cases in
+  `test/story/frame.test.js`.
+- **Known issue (the cut):**
+  - `narrowed-row-reach`: a script that only reads `sys_dictionary` or `sys_db_object` and writes
+    through a value the analyzer cannot type is refused when it sets an unrelated field anywhere.
+    Workaround: run the dictionary read and the other write as two scripts; the refusal fails
+    closed.
+  - `frame-narrowed-matchers`: none in the cut, as no command opens a frame and no kind that adds
+    a field is enabled. Workaround: none needed.
+
+### FIX-189 — The GAPS pins of FIX-063 are judged with every rule, and SECURITY.md's rows say what refuses them
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-063 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-063's Outcome (review round 4), its draft `gaps-pins-correctness-rules`
+  (class other: a protection understated).
+- **Files:** `test/analyzer/bypass.test.js` (the GAPS pins), SECURITY.md (the analyzer's limits
+  rows).
+- **What to do:**
+  1. `gaps-pins-correctness-rules`: the bypass suite judges its GAPS pins with every rule, as the
+     CLI does, or asserts a rule's absence where a pin means it, so a pin whose form
+     META-WRAPPER-INTERNAL refuses in a script that parses (FIX-041) no longer reads as open: two
+     of FIX-063's pins (a method under a destructuring key the analyzer cannot resolve; an alias of
+     the global object by a name it cannot build) and an older computed-call row. SECURITY.md's
+     rows say which rule refuses them.
+- **Acceptance criteria:** each pin either asserts the rule that refuses its form or the absence it
+  means; no row of SECURITY.md says that no rule, or only W, applies to a form a rule refuses.
+- **Tests to add:** the pins' assertions in `test/analyzer/bypass.test.js`.
+- **Known issue (the cut):** SECURITY.md's rows for two of FIX-063's pins and an older computed-call
+  row say that no rule, or only W, applies, where META-WRAPPER-INTERNAL refuses the form in a
+  script that parses. Workaround: none needed, as the protection is stronger than the rows say.
+
+### FIX-190 — The class-word leftovers of FIX-110: the script's own data helpers pass, and the scan's `[` test is linear
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-110 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-110's Outcome, its drafts `class-word-own-helpers` (class other: a false block
+  that fails safe) and `scan-open-bracket-cost` (class other: a cost that fails safe).
+- **Files:** `src/analyzer/rules/namespaces.ts` (the class-word flow), `src/analyzer/fallback.ts`
+  (`anyMemberWritten`), `test/analyzer/bypass.test.js`, the scan's linear test.
+- **What to do:**
+  1. `class-word-own-helpers`: a class-word member of a value that may hold a class, handed to the
+     script's own function or held in a literal that goes on (`rows.push({ commit: v.CommitId })`),
+     is followed into the parameter of that function (its uses decide, as a local's do) and into the
+     reads of a literal the script keeps, so data-only helpers pass; every form of FIX-110's rows
+     stays refused.
+  2. `scan-open-bracket-cost`: the text scan's test for a member written by a computed key
+     (`anyMemberWritten`, `[{,]\s*\[[^\]\n]*\]`) bounds the key's length or finds the closing `]`
+     once per line, so a long line of unclosed `[` costs linear time; today a 100 KB line of `[a,`
+     takes 4 s, and only a script the walk cannot judge reaches the scan.
+- **Acceptance criteria:** a value from code the analyzer does not see, handed to the script's own
+  formatting helper or kept in a literal and read as data, passes; FIX-110's rows stay refused on
+  both paths; the scan's linear test holds for a 100 KB line of unclosed `[`.
+- **Tests to add:** negative fixtures for the helper and the literal; the scan's linear case.
+- **Known issue (the cut):**
+  - `class-word-own-helpers`: a script that hands a class-word member of a value from code the
+    analyzer does not see to its own helper, or keeps it in a literal, is refused with no flag.
+    Workaround: read the member as data where it is taken, for example as a string
+    (`String(v.CommitId)`), before it goes on.
+  - `scan-open-bracket-cost`: a script the walk cannot judge, with a long line of unclosed `[`,
+    takes long to scan (a 100 KB line: 4 s), and nothing is sent meanwhile. Workaround: none
+    needed, as it costs time only.
+
+### FIX-191 — The fail-closed leftovers of FIX-112: the script's own literal, read by reflection or looped over in a helper, is judged as that literal
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-112 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-112's Outcome and its Limit, its drafts `reflection-unseen-forging` and
+  `for-in-dispatch-own-literal` (class other: false blocks the review found).
+- **Files:** `src/analyzer/rules/correctness.ts` (META-WRAPPER-INTERNAL),
+  `src/analyzer/rules/never.ts` (WRITE-UPDATESET-SWITCH), `test/analyzer/bypass.test.js`,
+  `test/analyzer/fixtures/WRITE-UPDATESET-SWITCH/`.
+- **What to do:**
+  1. `reflection-unseen-forging`: the script's own object literal read by a run-time key through
+     `Reflect.get` or a property descriptor is META-WRAPPER-INTERNAL today, as handing an object to
+     `Reflect` or `Object` counts as handing it to unseen code that may forge its type, while the
+     same member read directly passes. The object argument of the getters and the enumerators does
+     not escape: the view reads it.
+  2. `for-in-dispatch-own-literal`: a helper that loops with `for … in` over its parameter, or over
+     a member of `this` in a `Class.create` prototype, and calls each member is
+     WRITE-UPDATESET-SWITCH, where it was EXEC-DYNAMIC-MEMBER, even when every caller passes the
+     script's own map of functions. The loop's object is judged as the literal every call site
+     passes.
+- **Acceptance criteria:** both forms pass with the script's own literal; with another object, or
+  a call site that passes something else, they keep today's refusal; FIX-112's rows stay refused.
+- **Tests to add:** negative fixtures for both forms; BLOCKED rows for their foreign variants.
+- **Known issue (the cut):**
+  - `reflection-unseen-forging`: the script's own object literal read by a run-time key through
+    `Reflect.get` or a property descriptor is refused as META-WRAPPER-INTERNAL. Workaround: read the
+    member directly (`o[k]`), which passes.
+  - `for-in-dispatch-own-literal`: a helper that calls each member of its parameter in a `for … in`
+    loop is refused as WRITE-UPDATESET-SWITCH, even with the script's own map of functions.
+    Workaround: call the map's functions by their names; the refusal fails closed.
+
+### FIX-192 — The masking modules' load in the analyzer, a leftover of FIX-138: the span finder in a leaf of its own
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 3 ·
+  **Depends on:** FIX-138 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-138's Outcome, its draft `mask-leaves` (class none of E8-Q7's: a cost, not a
+  control). Since B-240 the analyzer loads nine masking modules instead of three, about 2 % of a
+  cold judgement, to mask its snippets and read a reason. FIX-160 bundles the analyzer.
+- **Files:** `src/redact.ts` (`secretSpans`, `maskSlice`), `src/mask/`, `src/analyzer/source.ts`,
+  `src/analyzer/policy/prerun.ts` and `src/reason.ts` (`hasReasonText`), the cold-start test.
+- **What to do:**
+  1. `mask-leaves`: the span finder that the analyzer's snippets need stands in a leaf module of its
+     own, and the policy takes the reason's cleaning from its caller, so the analyzer loads no
+     masking module beyond that leaf; what is masked stays the same.
+- **Acceptance criteria:** the analyzer's module graph holds no masking module but the leaf; every
+  masking test passes unchanged; the Outcome gives the cold-start test's best runs before and
+  after, on FIX-138's reference machine.
+- **Tests to add:** a check of the analyzer's module graph.
+- **Known issue (the cut):** the analyzer loads nine masking modules, about 2 % of a cold
+  judgement. Workaround: none needed, as it costs time only.
+
+### FIX-193 — `discover --all-domains --reason` takes FIX-104's letter-or-digit rule
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-104 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-104's Outcome and its Limit: `all-domains-reason-blank`, a follow-up for the
+  same helper that is no FIX-NEW draft (class other: a read's opt-in, not a write's consent).
+  `discover --all-domains --reason` (`src/flags/all-domains.ts`, B-340's) checks only that the
+  cleaned reason is not empty. The file is discover's, so the item takes the KNOWLEDGE lane, not
+  FIX-104's.
+- **Files:** `src/flags/all-domains.ts`, `test/cli/domain-scope.test.js`.
+- **What to do:**
+  1. `all-domains-reason-blank`: `domainChoice` requires `hasReasonText` (`src/reason.ts`): a
+     reason of blank glyphs (such as U+2800), marks, punctuation or symbols alone exits 64 before
+     anything is read, as the reason of `--write` and of the protected confirmation does since
+     FIX-104.
+- **Acceptance criteria:** those reasons exit 64 with zero requests; a one-letter reason passes; a
+  reason that is only a secret-shaped string is masked to a marker with letters and passes, as
+  FIX-104 says.
+- **Tests to add:** the cases in `test/cli/domain-scope.test.js`.
+- **Known issue (the cut):** `discover --all-domains` takes a `--reason` that holds no letter or
+  digit (blank glyphs, marks or symbols alone). Workaround: give the reason in words; nothing is
+  written to the instance either way.
+
+### FIX-194 — Claude Code's recipe denies `add`, `use` and `class` in every form that names the CLI, also in auto mode
+- **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-163 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no (checking it at a pinned Claude Code version waits for A-004; the recipe stays "untested")
+- **Sources:** FIX-163's security review, round 1, draft `claude-setup-deny-forms` (older than
+  FIX-163): Claude Code's deny rules for `add`, `use` and `class` match only `ai-4-snow …`. Through
+  a path to the binary, `env`, `npm exec`, `pnpm dlx`, `bunx` or `sh -c` they meet no rule, and in
+  the default `auto` mode the classifier decides. These are the person's setup commands (R-08,
+  docs/agents.md's table): `add --unprotected` makes a profile that the protected-profile refusal no
+  longer covers, `class` lowers a profile's data class, and `use` switches the default instance, so
+  a later `run` without `-i` goes to another instance than its prompt shows while B-304
+  (0.9-preview) is open. FIX-165 covers only the person's three story commands, which are not built.
+- **Files:** `src/agent-recipe.ts` (the Claude Code `deny` list), `docs/agents.md` (the recipe and
+  the limits), `test/cli/agent-recipe.test.js`, CHANGELOG.md.
+- **What to do:**
+  1. Each `deny` rule for `add`, `use` and `class` gets twins that anchor the command word right
+     after the CLI's name, in Bash and PowerShell, as far as the vendor's pattern syntax allows,
+     citing the vendor page and the version read: `*ai-4-snow <command>*` (a path to the binary,
+     `env`, `pnpm dlx`, `bunx`, `npx`, `sh -c`), `*ai-4-snow -- <command>*` (`npm exec`) and
+     `*ai-4-snow.cmd <command>*`. No wildcard stands between the name and the command word: it would
+     deny an allow-listed command with that word in an argument (`kb find class`).
+  2. No allow-listed command in its documented form (`ai-4-snow kb …`, `instances`, `guide`,
+     `scratch`, `check .ai4snow/*`) and no `ask`-listed command matches a new `deny` rule: a word
+     such as `address`, `user` or `classes` in an argument is not one of the three commands. A test
+     checks it.
+  3. The limits say which forms still escape the `deny` rules: global flags before the command,
+     which B-435's `ask` rule still prompts for, and a form that hides the name.
+- **Acceptance criteria:** the recipe-table test finds a matching `deny` rule for each listed form
+  (a path to the binary, `npm exec`, `pnpm dlx`, `bunx`, `env`, `sh -c`, `npx`, `ai-4-snow.cmd`)
+  with each of `add`, `use` and `class`, and an `ask` rule for the form with global flags first;
+  the allow-listed and `ask`-listed commands match none of the new `deny` rules, unquoted whole
+  words such as `class` and `use` in an argument included; no limit says that a form is denied when
+  it is not.
+- **Tests to add:** recipe-table cases per form and command, and the negative cases of step 2
+  (`address`, `user`, `classes`, and the whole words in an argument).
+
+### FIX-195 — `live.json`'s production record is merged under the knowledge root's lock, and an older `false` never replaces a newer `true`
+- **Wave:** FIX · **Lane:** WRAPPER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-162 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-162's Outcome (Limit), its first draft: `recordProduction`
+  (`src/knowledge/identity.ts`) and a run's marker both read `live.json`, change it and replace it
+  without a lock. A run that read `false` earlier can write its record after a `discover` or
+  `probe` recorded `true`, so `--raw` then reads `false` although the latest read was `true`. It
+  takes two processes on one instance while the flag flips. The review's "reads as unknown" holds
+  only when no earlier value exists.
+- **Files:** `src/knowledge/identity.ts` (`live.json`'s writers, `recordProduction`), `src/cli.ts`
+  (`keepProduction`, the run's marker), the knowledge root's lock, `test/prelude/production.test.js`,
+  `test/identity.test.js`, `test/cli/live-identity.test.js`.
+- **What to do:**
+  1. Every writer of `live.json`, a run's marker and `recordProduction` alike, reads, changes and
+     replaces the file while it holds the knowledge root's lock.
+  2. In that merge the production flag keeps the newest read by its time, and a `true` or `unknown`
+     is never replaced by a `false` that was read earlier.
+  3. A writer that cannot take the lock within its wait writes nothing and says so; `--raw` then
+     reads what is on disk, and FIX-139's refusal holds for `true` and `unknown`.
+- **Acceptance criteria:** an interleaving test, two processes with the flag flipping from `false`
+  to `true` between their reads, ends with `true` in either order of their writes; a run that read
+  `false` before a `discover` read `true` leaves `true`, and the next `--raw` is refused with zero
+  requests; no writer replaces `live.json` without the lock.
+- **Tests to add:** the interleavings above, through the seam that orders the two writers.
+
+### FIX-196 — `keepProduction` creates the knowledge root without following a link planted there
+- **Wave:** FIX · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-162 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-162's Outcome (Limit), its second draft: `mkdirSync` in `keepProduction`
+  (`src/cli.ts`) follows a link planted at the knowledge root.
+- **Files:** `src/cli.ts` (`keepProduction`), `src/knowledge/identity.ts`, the tests of FIX-162.
+- **What to do:** the root is created with the no-follow rule of the journal's writers: a link at
+  the root is refused before any directory is made, or the root is made through B-987's `src/fs/`
+  once that lands.
+- **Acceptance criteria:** with a link planted at the knowledge root, `keepProduction` refuses and
+  writes nothing through it; without one, it creates the root as today.
+- **Tests to add:** the planted-link case (skipped where links need privileges, as today's link
+  tests are).
+- **Known issue (the cut):** where the marker-only `live.json` goes can follow a link the user's own
+  account planted in its data folder. No workaround is needed: the reader follows the same link, so
+  a `true` still refuses.
+
+### FIX-197 — A helper call that names sixteen tables keeps each table's PERF rules, and an alias's records beside the unknown value are marked taken
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-142 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-142's review, round 2, draft `sixteen-table-helper-call` (its Outcome): one
+  helper call that names exactly 16 tables cannot hold them all beside the unknown value. Taken,
+  `shed` drops the sixteenth record, and PERF reads the call's own argument only beside a record
+  with no table (`oneWriteTables` in `perf.ts`), so that table is never judged: a full scan of
+  `syslog` named sixteenth in a choice of a taken `table` is a warning with `--force` on a confirmed
+  protected run, where the direct form is refused. Through a doubted alias, FIX-089's records carry
+  no `taken` mark, so the union becomes the unknown value and the scan passes, as on main. With 15
+  or 17 tables the taken form is refused.
+- **Files:** `src/analyzer/rules/perf.ts`, `src/analyzer/helper-runs.ts`, the alias's records
+  (FIX-089), `test/analyzer/bypass.test.js`.
+- **What to do:**
+  1. PERF reads the helper's own argument, and what `.bind` may have given, for every helper run,
+     not only beside a record with no table.
+  2. An alias's records beside the unknown value carry the `taken` mark.
+- **Acceptance criteria:** a full scan of `syslog` named sixteenth in a choice of a taken `table` is
+  refused on a confirmed protected run with `--force`, as the direct form is, and so is the same
+  call through a doubted alias; 15 and 17 tables stay refused; the developer negative corpus keeps
+  0 blocks; FIX-138's verdict comparison shows only these verdicts move.
+- **Tests to add:** the sixteen-table call taken and through a doubted alias, with neighbours at 15
+  and 17.
+
+### FIX-198 — The KB rules judge the conditions and forms FIX-155 left: a two-argument `query()` on a handed record, null conditions, labels without knowledge, held objects, GlideMultiple classes made without `new`
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-155 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-155's Outcome, its open drafts `null-condition-name`,
+  `label-without-knowledge` and `query-values-held`, and its review round 1's drafts
+  `loose-query-condition` and `multiple-unseen-forms`. Each is an analyzer's false pass of a write
+  broader than it reads: the platform drops a condition whose field does not exist, so such a write
+  reaches every row.
+- **Files:** `src/analyzer/rules/kb.ts`, the condition reader, `src/analyzer/policy/prerun.ts`,
+  `test/analyzer/kb.test.js`, `test/analyzer/bypass.test.js`.
+- **What to do:** one step per draft, with the candidate its text gives. A step whose draft FIX-155's
+  final Outcome closes is done there, and this item says so.
+  1. `loose-query-condition`: `query(field, value)` on a record handed to a function is read as a
+     condition, so a misspelt field is judged as in the direct form; a bulk delete is no longer
+     widened to the whole table with `--write` alone.
+  2. `multiple-unseen-forms`: a GlideMultiple class made without `new` is checked as one made with
+     it.
+  3. `null-condition-name`: `addNullQuery`, `addNotNullQuery`, `whereNull` and `whereNotNull` are
+     recorded as conditions of their own kind, kept out of the selections the reader follows for
+     FIX-120's ties, so a name the analyzer cannot read, or a record whose table it cannot tell, is
+     judged.
+  4. `label-without-knowledge`: the label checks that need no table run without knowledge where the
+     script writes.
+  5. `query-values-held`: an object literal in a variable that nothing changes is read as one
+     written in place, as the condition reader reads one (`heldList`).
+- **Acceptance criteria:** each form is judged as its direct form, refused or warned the same, with
+  and without knowledge where the draft says so; the developer negative corpus keeps 0 blocks;
+  FIX-138's verdict comparison shows only these verdicts move.
+- **Tests to add:** each form and its direct neighbour, in write mode and with `--write`.
 
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·

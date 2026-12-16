@@ -1,29 +1,313 @@
-// The card: what the person reads and signs (B-902 stub; B-912 fills it).
-import { notBuilt } from "./types.js";
-import type { ChangeSet } from "./changeset.js";
-import type { PreviewResult } from "./preview.js";
-import type { CardHash, FrameId, KindName, StoryId } from "./types.js";
+// The card: what the person reads and signs (B-912; OD-42 D3, OD-41 D1, OD-51 I4-Q3, OD-52 I4-Q6,
+// OD-54 I4-U5, OD-53 I4-U9). One kind and at most ten operations, checked offline before the
+// preview's POST (`check`); at most 40 lines and 2 KB, checked on the rendering (`build`); every
+// string from the instance or the agent escaped behind a fixed gutter; and its hash, H("card", card),
+// binds every input the person's signature stands for. `build` is pure: the preview verb resolves
+// its inputs (B-911's record manifest, B-913's key, B-916's order) and passes them in.
+import { createHash } from "node:crypto";
+import { H } from "../canon.js";
+import { CliError, EXIT, InputError } from "../errors.js";
+import { visibleText } from "../untrusted.js";
+import type { KindsApi } from "../kinds/index.js";
+import type { ChangeSet, ChangeValue } from "./changeset.js";
+import type { Frame } from "./frame.js";
+import { frameId } from "./frame.js";
+import { SIGNATURE_LABEL } from "./labels.js";
+import type { CardHash, DataClass, EpochMs, FrameId, Identifier, KeyFp, KindName, Reversibility, StoryId, SysId } from "./types.js";
 
-/** card.v1 */
+export const MAX_OPERATIONS = 10;
+export const MAX_LINES = 40;
+export const MAX_BYTES = 2048;
+/** A value longer than this many characters is shown by its hash and length, and counted under `Not shown:`. */
+export const MAX_VALUE = 256;
+/** The NEW KEY banner shows while the approval key is younger than this (B-913; OD-53 I4-U9). */
+export const NEW_KEY_MS = 24 * 60 * 60 * 1000;
+/** A table or field name; anything else, a homoglyph or a capital among them, is refused. */
+export const NAME = /^[a-z][a-z0-9_]{0,79}$/;
+/** At most this many names of one kind of effect are listed; the rest are counted. */
+const EFFECT_NAMES = 3;
+const LABEL_WIDTH = 96;
+
+export const SPLIT =
+  "split the change set: one kind a card, at most 10 operations, and dependent steps apart; the CLI never splits a card itself";
+
+/** `input: card-too-large` (exit 64): nothing is stored, and the agent splits the change set. */
+export class CardTooLargeError extends CliError {
+  constructor(why: string) {
+    super(`card-too-large: ${why}`, EXIT.usage, "input", SPLIT, { kind: "card-too-large" });
+  }
+}
+
+/** A field's value as the card shows it: v1 frames are `synthetic`, so values are shown; any other class shows them by hash and length. */
+export type CardValue = ChangeValue;
+
+/** One record an operation touches, from B-911's record manifest (the preview POST's live read), in the change set's order (B-916). */
+export interface CardRecord {
+  op: "insert" | "update" | "remove";
+  table: Identifier;
+  /** The record's display value: instance or agent text. */
+  name: string;
+  /** The record's sys_id; an insert's is the id it is created under (B-909). */
+  sysId: SysId;
+  /** The record's application, by name: instance text. */
+  application: string;
+  /** The fields the operation sets, before → after; an insert's before is null, a remove sets none. */
+  fields: { field: Identifier; before: CardValue; after: CardValue }[];
+  /** `sys_mod_count` as the preview read it; null for an insert. */
+  modCount: number | null;
+  reversibility: Reversibility;
+  /** The capture name map's expected name for the record (B-971), or `notCapturable`. */
+  capture: string;
+}
+
+/** What the preview's live read names on the target tables but the card does not evaluate (B-911), by name. */
+export interface CardEffects {
+  businessRules: string[];
+  flows: string[];
+  notifications: string[];
+  dataPolicies: string[];
+}
+
+/** Everything a card is built from, resolved by the preview verb. */
+export interface CardInput {
+  story: StoryId;
+  step: string;
+  frame: Frame;
+  changeSet: ChangeSet;
+  records: CardRecord[];
+  effects: CardEffects;
+  /** The analyzer's verdict on the preview's script (B-911). */
+  verdict: string;
+  /** The approval key that will sign (B-913): its fingerprint and when it was made. */
+  key: { fp: KeyFp; createdAt: EpochMs };
+  now: EpochMs;
+  /** The steps whose inserts this card references. */
+  dependsOn: string[];
+  /** The parameters the card runs with; v1 passes none. */
+  parameters: Record<string, string | number | boolean | null>;
+  versions: { cli: string; kinds: number };
+  /** B-981's knowledge-coverage line; null until it is built. */
+  knowledgeCoverage: string | null;
+}
+
+/** card.v1: what the person signs. Its hash binds every field; its own hash and code are not in it, so the rendering prints them above its lines. */
 export interface Card {
   v: 1;
   story: StoryId;
   step: string;
   frameId: FrameId;
+  frameRevision: number;
+  phase: string;
   kind: KindName;
   operations: number;
   dependsOn: string[];
   changeSetHash: string;
+  instance: { host: string; instanceId: string; build: string };
+  class: DataClass;
+  neverVersion: number;
+  keyFp: KeyFp;
+  newKey: boolean;
+  attestation: string | null;
+  /** The record manifest: each operation's record and `sys_mod_count`, in the manifest's order. */
+  records: { op: CardRecord["op"]; table: Identifier; sysId: SysId; modCount: number | null }[];
+  verdict: string;
+  parameters: Record<string, string | number | boolean | null>;
+  versions: { cli: string; kinds: number };
   lines: string[];
+  /** `--file` is reserved: none in v1. */
   reserved: { file: null };
 }
 
-export interface CardApi {
-  /** Builds the card from a preview; refuses `input: card-too-large` over the limits. */
-  build(story: StoryId, step: string, frameId: FrameId, changeSet: ChangeSet, preview: PreviewResult): Card;
-  /** `H("card", the card)`. */
-  cardHash(card: Card): CardHash;
+/** The agent's view of a card (`story preview`): JSON, at most 2 KB, the instance's text named in `untrusted`. */
+export interface CardView {
+  card: CardHash;
+  code: string;
+  step: string;
+  kind: KindName;
+  operations: number;
+  dependsOn: string[];
+  records: { op: CardRecord["op"]; table: Identifier; sysId: string }[];
+  lines: number;
+  bytes: number;
+  untrusted: string[];
 }
 
-export const build: CardApi["build"] = () => notBuilt("B-912");
-export const cardHash: CardApi["cardHash"] = () => notBuilt("B-912");
+export interface CardApi {
+  /** Offline, before the preview's POST: one kind and at most ten operations, else `input: card-too-large`. */
+  check(changeSet: ChangeSet, kindOf: KindsApi["kindOf"]): void;
+  /** Builds the card; `input: card-too-large` when its rendering passes 40 lines or 2 KB, `input` for a name outside `NAME`. */
+  build(input: CardInput): Card;
+  /** `H("card", the card)`. */
+  cardHash(card: Card): CardHash;
+  /** The card hash's 6-character code: RFC 4648 base32 of its first 30 bits (OD-41 D1). */
+  code(hash: CardHash): string;
+  /** The text the person reads: the code line, the card's lines and the signature label. */
+  text(card: Card): string;
+  /** The agent's view, at most 2 KB. */
+  view(card: Card): CardView;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Escaping (B-214, B-021): every string from the instance or the agent, quoted behind a fixed gutter
+
+const BREAKS = /[\t\n\u2028\u2029]/g;
+
+/** Text as the card shows it, quoted: its own `\` and `"` escaped first, then C0, C1, `Cf`, bidi controls, tab, newline, U+2028 and U+2029 as `\uXXXX`, so an escape and literal text never look alike. */
+export function quoted(text: string): string {
+  const literal = text.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  return `"${visibleText(literal).replace(BREAKS, (char) => `\\u${(char.codePointAt(0) ?? 0).toString(16).padStart(4, "0")}`)}"`;
+}
+
+function checkName(name: string, what: string): Identifier {
+  if (!NAME.test(name)) throw new InputError(`card: the ${what} name ${quoted(name)} is not ${NAME.source}: refused`);
+  return name;
+}
+
+/** A value, or its hash and length when it is long or the class hides values. */
+function shown(item: CardValue, values: boolean, hidden: { values: number }): string {
+  if (item === null) return "(none)";
+  if (typeof item === "object") return `{ref ${quoted(item.ref)}}`;
+  if (typeof item !== "string") return String(item);
+  const length = [...item].length;
+  if (values && length <= MAX_VALUE) return quoted(item);
+  hidden.values++;
+  return `(sha256 ${createHash("sha256").update(item, "utf8").digest("hex").slice(0, 12)}, ${length} characters)`;
+}
+
+function effectLine(effects: CardEffects): string {
+  const one = (label: string, names: readonly string[]): string => {
+    const listed = names.slice(0, EFFECT_NAMES).map(quoted).join(", ");
+    const more = names.length > EFFECT_NAMES ? `, +${names.length - EFFECT_NAMES} more` : "";
+    return `${label} ${names.length}${names.length ? ` (${listed}${more})` : ""}`;
+  };
+  const parts = [
+    one("business rules", effects.businessRules),
+    one("flows", effects.flows),
+    one("notifications", effects.notifications),
+    one("data policies", effects.dataPolicies),
+  ];
+  return `effects not evaluated: ${parts.join("; ")}`;
+}
+
+/** A fixed text in lines of at most `width` characters, at word boundaries. */
+function wrap(text: string, width: number): string[] {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.split(" ")) {
+    if (line && line.length + 1 + word.length > width) {
+      lines.push(line);
+      line = word;
+    } else line = line ? `${line} ${word}` : word;
+  }
+  return line ? [...lines, line] : lines;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The card
+
+export const check: CardApi["check"] = (changeSet, kindOf) => {
+  if (changeSet.ops.length > MAX_OPERATIONS) throw new CardTooLargeError(`${changeSet.ops.length} operations, at most ${MAX_OPERATIONS}`);
+  const kinds = new Set<string>([changeSet.kind]);
+  for (const op of changeSet.ops) {
+    const { kind } = kindOf(checkName(op.table, "table"));
+    // A never or unknown table is no second kind: no card is built on it at all.
+    if (kind === "never" || kind === "unknown") throw new InputError(`card: ${op.table} is ${kind} in kinds.v1: no card is built on it`);
+    kinds.add(kind);
+  }
+  if (kinds.size > 1) throw new CardTooLargeError(`${kinds.size} kinds (${[...kinds].sort().join(", ")}), one a card`);
+};
+
+export const build: CardApi["build"] = (input) => {
+  const { frame, changeSet, records } = input;
+  if (changeSet.ops.length > MAX_OPERATIONS) throw new CardTooLargeError(`${changeSet.ops.length} operations, at most ${MAX_OPERATIONS}`);
+  if (records.length !== changeSet.ops.length) throw new InputError(`card: ${records.length} records for ${changeSet.ops.length} operations`);
+  const values = frame.class === "synthetic";
+  const hidden = { values: 0 };
+  const newKey = input.now - input.key.createdAt < NEW_KEY_MS;
+  const attestation = frame.info?.attestation ?? null;
+  const lines = [
+    `story ${quoted(input.story)} · step ${quoted(input.step)} · phase ${quoted(changeSet.phase)} · ${changeSet.kind} · ${records.length} of ${MAX_OPERATIONS} operations`,
+    `frame ${frameId(frame).slice(0, 12)} r${frame.revision} · ${quoted(frame.instance.host)} ${frame.class} · never v${frame.neverVersion} · key ${quoted(input.key.fp)}`,
+  ];
+  if (newKey) lines.push("NEW KEY: this approval key was made in the last 24 hours; check that you made it");
+  if (attestation !== null) lines.push(`attestation: ${quoted(attestation)}`);
+  if (input.dependsOn.length) lines.push(`depends on: ${input.dependsOn.map(quoted).join(", ")}`);
+  records.forEach((record, index) => {
+    const table = checkName(record.table, "table");
+    const mod = record.modCount === null ? "new" : `mod ${record.modCount}`;
+    lines.push(
+      `${index + 1} ${record.op} ${table} ${quoted(record.name)} ${quoted(record.sysId.slice(0, 8))} · app ${quoted(record.application)} · ${mod} · ${record.reversibility} · capture ${quoted(record.capture)}`,
+    );
+    for (const { field, before, after } of record.fields) {
+      const name = checkName(field, "field");
+      const change = record.op === "insert" ? `= ${shown(after, values, hidden)}` : `: ${shown(before, values, hidden)} → ${shown(after, values, hidden)}`;
+      lines.push(`  | ${name} ${change}`);
+    }
+  });
+  lines.push(hidden.values ? `Not shown: ${hidden.values} value${hidden.values === 1 ? "" : "s"}, by hash and length` : "Not shown: nothing");
+  lines.push(effectLine(input.effects));
+  lines.push("detects concurrent edits; not atomic");
+  lines.push(`knowledge coverage: ${input.knowledgeCoverage === null ? "not computed" : quoted(input.knowledgeCoverage)}`);
+  const card: Card = {
+    v: 1,
+    story: input.story,
+    step: input.step,
+    frameId: frameId(frame),
+    frameRevision: frame.revision,
+    phase: changeSet.phase,
+    kind: changeSet.kind,
+    operations: changeSet.ops.length,
+    dependsOn: [...input.dependsOn],
+    changeSetHash: H("changeset", changeSet),
+    instance: { host: frame.instance.host, instanceId: frame.instance.instanceId, build: frame.instance.build },
+    class: frame.class,
+    neverVersion: frame.neverVersion,
+    keyFp: input.key.fp,
+    newKey,
+    attestation,
+    records: records.map((record) => ({ op: record.op, table: record.table, sysId: record.sysId, modCount: record.modCount })),
+    verdict: input.verdict,
+    parameters: { ...input.parameters },
+    versions: { cli: input.versions.cli, kinds: input.versions.kinds },
+    lines,
+    reserved: { file: null },
+  };
+  const rendered = text(card);
+  const count = rendered.split("\n").length - 1;
+  const bytes = Buffer.byteLength(rendered, "utf8");
+  if (count > MAX_LINES) throw new CardTooLargeError(`${count} lines, at most ${MAX_LINES}`);
+  if (bytes > MAX_BYTES) throw new CardTooLargeError(`${bytes} bytes, at most ${MAX_BYTES}`);
+  return card;
+};
+
+export const cardHash: CardApi["cardHash"] = (card) => H("card", card);
+
+const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+export const code: CardApi["code"] = (hash) => {
+  const bits = [...Buffer.from(hash.slice(0, 8), "hex")].map((byte) => byte.toString(2).padStart(8, "0")).join("");
+  return Array.from({ length: 6 }, (_, i) => BASE32[Number.parseInt(bits.slice(i * 5, i * 5 + 5), 2)]).join("");
+};
+
+/** The rendering: the code line, the card's lines and the signature label, each line ending in a newline. */
+export const text: CardApi["text"] = (card) => {
+  const hash = cardHash(card);
+  return [`CARD ${code(hash)} · card ${hash.slice(0, 12)}`, ...card.lines, ...wrap(SIGNATURE_LABEL, LABEL_WIDTH)].map((line) => `${line}\n`).join("");
+};
+
+export const view: CardApi["view"] = (card) => {
+  const hash = cardHash(card);
+  const rendered = text(card);
+  return {
+    card: hash,
+    code: code(hash),
+    step: card.step,
+    kind: card.kind,
+    operations: card.operations,
+    dependsOn: card.dependsOn,
+    records: card.records.map((record) => ({ op: record.op, table: record.table, sysId: record.sysId.slice(0, 8) })),
+    lines: rendered.split("\n").length - 1,
+    bytes: Buffer.byteLength(rendered, "utf8"),
+    untrusted: ["records"],
+  };
+};

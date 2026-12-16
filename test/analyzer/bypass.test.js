@@ -8041,6 +8041,52 @@ test("a count of the script's own object is no count of the huge table", () => {
 });
 
 // ---------------------------------------------------------------------------------------
+// FIX-200: a record in doubt (what a template's tag gives, what `table` gives through a variable that holds A4S,
+// declared or not) is a value the analyzer cannot type for the checks that ask for one by its kind, chiefly the
+// namespace rule's (B-026): a member of it whose name says it runs tests, in a script that names sn_atf, is EXEC-ATF,
+// which a protected profile refuses under every flag.
+const DOUBTED_RECORDS = [
+  ["what a template's tag gives", "var kgfixRec = A4S.table`x_kg_table`;\n"],
+  ["what table gives through a declared alias of A4S", "var kgfixApi = A4S;\nvar kgfixRec = kgfixApi.table('x_kg_table');\n"],
+  ["what table gives through an undeclared alias of A4S in doubt", "var kgfixRec = kgfixApi.table('x_kg_table');\nkgfixApi = A4S;\n"],
+];
+const NAMES_ATF = "gs.info(typeof sn_atf);\n";
+const ATF_MEMBERS = ["kgfixRec.startRun();\n", "kgfixRec.runAll();\n", "var kgfixGo = kgfixRec.execute;\nkgfixGo.call(kgfixRec);\n"];
+for (const [name, record] of DOUBTED_RECORDS) {
+  test(`a member that says it runs tests, of ${name}, in a script that names sn_atf, is EXEC-ATF, refused on a protected profile (FIX-200)`, () => {
+    for (const member of ATF_MEMBERS) {
+      const findings = analyze(NAMES_ATF + record + member);
+      assert.ok(
+        findings.some((f) => f.rule === "EXEC-ATF"),
+        member,
+      );
+      assert.equal(atfPolicy(findings, { force: true }).decision, "block", member);
+      const allowX = [...new Set(findings.filter((f) => tierOf(f.rule) === "X" && !NEVER_RULES.has(f.rule)).map((f) => f.rule))];
+      const refused = atfPolicy(findings, { write: true, reason: "x", allow: allowX, allowProtected: true, force: true }, { protected: true });
+      assert.ok(refused.refused.includes("EXEC-ATF"), member);
+      assert.ok(
+        refused.findings.filter((f) => f.rule === "EXEC-ATF").every((f) => f.action === "block"),
+        member,
+      );
+    }
+  });
+}
+test("a member of A4S.table's own record, or of a record in doubt in a script that does not name sn_atf, is no EXEC-ATF (FIX-200)", () => {
+  for (const member of ATF_MEMBERS) {
+    assert.ok(!analyze(`${NAMES_ATF}var kgfixRec = A4S.table('x_kg_table');\n${member}`).some((f) => f.rule === "EXEC-ATF"), member);
+    for (const [name, record] of DOUBTED_RECORDS) assert.ok(!analyze(record + member).some((f) => f.rule === "EXEC-ATF"), `${name}: ${member}`);
+  }
+});
+// The never list's checks of a field set by a method named at run time count a record in doubt as a value that may be
+// any record, one of a table the list narrows by field (sys_dictionary) too, as they count a value of no known type.
+test("a method named at run time on a record in doubt may set a field the never list narrows by, as on a value of no known type (FIX-200)", () => {
+  const update = "var kgfixDict = new GlideRecord('sys_dictionary');\nkgfixDict.get(A4S.params.kgfix_id);\nkgfixDict.update();\n";
+  const never = (record) => analyze(`${record}kgfixRec[A4S.params.kgfix_m]('audit', true);\n${update}`).filter((f) => f.rule === "NEVER-CONTROL").length;
+  for (const [name, record] of [...DOUBTED_RECORDS, ["a value of no known type", "var kgfixRec = kgfixLookup();\n"]]) assert.ok(never(record) > 0, name);
+  assert.equal(never("var kgfixRec = new GlideRecord('x_kg_table');\n"), 0, "a record the analyzer types sets no field of sys_dictionary");
+});
+
+// ---------------------------------------------------------------------------------------
 // FIX-095: a bulk write whose filter negates a value its field cannot hold, by the knowledge (a
 // value that is no sys_id, or cannot be part of one, against a reference; a choice's label or no
 // stored value against a choice field), reaches every row the other conditions select. Each form

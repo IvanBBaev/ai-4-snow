@@ -882,6 +882,11 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Security
 
+- A record the analyzer cannot be sure of (one a template's tag gives, or one that `table` gives
+  through a variable that holds `A4S`, declared or not) counts as a value of no known type for the
+  namespace rule and the never list's checks of a field set: a member of it whose name says it runs
+  tests, in a script that names `sn_atf`, is `EXEC-ATF`, which a protected profile refuses whatever
+  the flags, and a method named at run time on it may set a field the never list guards (FIX-200).
 - The wrapper's table helper is no longer trusted where the script may not be calling the wrapper's
   own: where it shows a way to replace a helper, hands `A4S` or its value to code the analyzer does
   not see, or re-points the `GlideRecord` the helper makes its record with, `A4S.table(…)` and

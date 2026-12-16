@@ -17,10 +17,11 @@
 //   - in a script that names the namespace as code (an identifier, a member's or a key's name, a
 //     whole string such as `global['sn_atf']`, or what a `+` or a template spells whole; not a word
 //     of a longer string such as `'sn_atf.runner.enabled'`), a member called or taken of a value the
-//     analyzer cannot type, and a key destructured from one or from a value it does not see; on such
-//     a value a word counts at the start or the end of a name's token (`start_time`, `rerun`), not
-//     inside one (`truncated`), and ECMAScript's own `startsWith`, `padStart`, `trimStart` and `exec`
-//     do not count;
+//     analyzer cannot type or whose type it does not rely on (values.ts `isUntyped`: what a tag gives,
+//     a record of an alias of `A4S`; FIX-200), and a key destructured from one or from a value it
+//     does not see; on such a value a word counts at the start or the end of a name's token
+//     (`start_time`, `rerun`), not inside one (`truncated`), and ECMAScript's own `startsWith`,
+//     `padStart`, `trimStart` and `exec` do not count;
 //   - Object's and Reflect's functions that hand out such an object's members: `Object.values`,
 //     `Object.entries`, `Object.getOwnPropertyDescriptors` and `JSON.stringify` with a replacer
 //     function hand out all of them (as a rest element does), however they are run (`.call`,
@@ -64,7 +65,7 @@ import { globalAliases, type GlobalAliases } from "../global-object.js";
 import { isReflectApply, memberNameOf } from "../invocations.js";
 import type { Binding, ScopeAnalysis } from "../scope.js";
 import type { Position } from "../types.js";
-import { aliasedGlobalName, globalName, type ValueSet } from "../values.js";
+import { aliasedGlobalName, globalName, isUntyped, type ValueSet } from "../values.js";
 import type { WalkContext } from "../walk.js";
 
 /** Where a script may reach a member of a namespace, with the finding's wording. */
@@ -314,7 +315,7 @@ function objectMemberHits(
   untypedCounts: boolean,
 ): NamespaceHit[] {
   const hits: NamespaceHit[] = [];
-  const untyped = untypedCounts && values.some((v) => v.kind === "Unknown");
+  const untyped = untypedCounts && values.some(isUntyped);
   for (const entry of entries) {
     const classes = classesOf(values, entry);
     if (classes.length === 0 && !untyped) continue;
@@ -426,7 +427,7 @@ function ownerOf(node: AnyNode, ctx: WalkContext): string | undefined {
  * `Reflect` count as theirs (review round 3, R3-4).
  */
 function mayBeGlobalObject(node: AnyNode, ctx: WalkContext): boolean {
-  return globalObjectAt(node, ctx) || callerGiven(node, ctx) || ctx.values.valueOf(node).some((v) => v.kind === "Unknown");
+  return globalObjectAt(node, ctx) || callerGiven(node, ctx) || ctx.values.valueOf(node).some(isUntyped);
 }
 
 /** Each variable's {@link callerGiven}, once per variable. */
@@ -621,7 +622,7 @@ function enumeratorCallHits(call: CallExpression, entries: readonly NamespaceEnt
   if (!fn && callee.type === "MemberExpression" && (owner === undefined || reflective)) {
     const member = memberNameOf(callee, ctx.values);
     const handout = member === undefined ? undefined : UNTYPED_ENUMERATORS.get(member);
-    if (handout && (reflective || ctx.values.valueOf(callee.object).some((v) => v.kind === "Unknown"))) {
+    if (handout && (reflective || ctx.values.valueOf(callee.object).some(isUntyped))) {
       const text = sourceText(callee.object);
       fn = { name: text ? `${text}.${member}` : `${member}`, handout };
       maybe = true;
@@ -749,8 +750,7 @@ function objectOf(arg: AnyNode | undefined, entry: NamespaceEntry, ctx: WalkCont
   const base = depth < MAX_DERIVED ? derivedFrom(arg, ctx) : undefined;
   const of = base && objectOf(base, entry, ctx, false, depth + 1);
   if (of) return `the prototype or the constructor of ${of}`;
-  if (untypedCounts && values.some((v) => v.kind === "Unknown"))
-    return `${text ? `${text}, ` : ""}a value the analyzer cannot type (the script names ${entry.prefix})`;
+  if (untypedCounts && values.some(isUntyped)) return `${text ? `${text}, ` : ""}a value the analyzer cannot type (the script names ${entry.prefix})`;
   return undefined;
 }
 
@@ -943,7 +943,7 @@ function nestedOwners(pattern: ObjectPattern, ctx: WalkContext): string[] {
 function patternHits(pattern: ObjectPattern, entries: readonly NamespaceEntry[], ctx: WalkContext): NamespaceHit[] {
   const { sources, unseen } = patternSource(pattern, ctx.parent);
   const values = sources.flatMap((source) => ctx.values.valueOf(source));
-  const untyped = unseen || values.some((v) => v.kind === "Unknown");
+  const untyped = unseen || values.some(isUntyped);
   // `var { values } = Object`: an enumerator taken by destructuring (enumeratorTaken).
   const owners = [
     ...sources.map((source) => ownerOf(source, ctx)).filter((owner): owner is string => owner !== undefined && OWNERS.has(owner)),

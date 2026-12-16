@@ -2413,9 +2413,9 @@ export function neverRule(
     for (const value of ctx.values.valueOf(object)) {
       if (isFieldElement(value)) {
         if (sets(ELEMENT_NON_SETTERS, false)) value.path.forEach(noteField);
-      } else if (isFieldRecord(value) || value.kind === "Unknown") {
+      } else if (isFieldRecord(value) || isUntyped(value)) {
         // A GlideQuery's writes take the object of the fields they set; a value the analyzer cannot type may be one.
-        if (sets(RECORD_NON_SETTERS, value.kind === "GQ" || value.kind === "Unknown")) noteField(undefined);
+        if (sets(RECORD_NON_SETTERS, value.kind === "GQ" || isUntyped(value))) noteField(undefined);
       }
     }
   };
@@ -2660,7 +2660,7 @@ export function neverRule(
 
   /** True when a `with` object may be a record or an element of a field-narrowed table, or a value the analyzer cannot type (review rounds 3 and 4). */
   const mayHoldFields = (object: AnyNode, ctx: WalkContext): boolean =>
-    ctx.values.valueOf(object).some((v) => isFieldRecord(v) || isFieldElement(v) || v.kind === "Unknown");
+    ctx.values.valueOf(object).some((v) => isFieldRecord(v) || isFieldElement(v) || isUntyped(v));
 
   /** A bare `getElement(k)` read inside `with` on a record of a field-narrowed table or a value the analyzer cannot type (review round 4). */
   const isWithElement = (node: AnyNode): boolean =>
@@ -4286,14 +4286,14 @@ export function neverRule(
         const field = args && args.length >= 2 && args[0]!.type !== "SpreadElement" ? ctx.values.stringOf(args[0]!) : undefined;
         if (field === undefined || normalizeNeverName(field) !== PREFERENCE_NAME_FIELD) markLoadedOtherwise(object, ctx);
       }
-      if (FIELD_SETTERS.has(name) && values.some((v) => isFieldRecord(v) || v.kind === "Unknown")) {
+      if (FIELD_SETTERS.has(name) && values.some((v) => isFieldRecord(v) || isUntyped(v))) {
         noteField(firstText(first, ctx));
         // On a value the analyzer cannot type, which may be an element, a one-argument setter's field has no name here (review round 3).
-        if (values.some((v) => v.kind === "Unknown") && (!args || args.length < 2)) noteField(undefined);
+        if (values.some(isUntyped) && (!args || args.length < 2)) noteField(undefined);
       }
       // `with (d.audit) { setValue(false); }`: an element's setter sets its own field (review round 4).
       if (FIELD_SETTERS.has(name)) for (const v of values) if (isFieldElement(v)) v.path.forEach(noteField);
-      if (QUERY_SETTERS.has(name) && values.some((v) => isFieldRecord(v) || v.kind === "Unknown")) {
+      if (QUERY_SETTERS.has(name) && values.some((v) => isFieldRecord(v) || isUntyped(v))) {
         const text = firstText(first, ctx);
         const query = name === "applyEncodedQuery" && text !== undefined ? parseEncodedQuery(text) : undefined;
         if (!query || query.errors.length > 0) noteField(undefined);

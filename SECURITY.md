@@ -209,8 +209,10 @@ These hold today, on `main`:
   counted ([Analyzer limits](#analyzer-limits)). In a script that names `sn_atf` as code (an
   identifier, a member's or a key's name, or a whole string such as `global['sn_atf']`; not a word
   of a longer string such as `'sn_atf.runner.enabled'`), so does such a member of a value the
-  analyzer cannot type, where a word begins or ends a token of its name (`start_time`, `rerun`; not
-  `truncated`), any of those functions applied to such a value or used other than called at once,
+  analyzer cannot type, or whose type it does not rely on (a record a template's tag gives, or one
+  that `table` gives through a variable that holds `A4S`; FIX-200), where a word begins or ends a
+  token of its name (`start_time`, `rerun`; not `truncated`), any of those functions applied to such
+  a value or used other than called at once,
   and `Object` or `Reflect` handed on as a value; the text scan of a script that does not parse
   counts every name of `sn_atf`. The namespace's other calls are unknown effects
   (`CALL-SCRIPT-INCLUDE`, until B-274). A write of `sn_atf.runner.enabled` stays `WRITE-PROPERTY`

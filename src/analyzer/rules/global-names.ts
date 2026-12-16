@@ -29,7 +29,7 @@ import { calledMember, isAssignTarget, staticPropertyName } from "../ast.js";
 import { mayHoldOther } from "../helper-alias.js";
 import { memberNameOf } from "../invocations.js";
 import type { Binding } from "../scope.js";
-import { aliasedGlobalName, globalName } from "../values.js";
+import { aliasedGlobalName, globalName, isUntyped } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import { unwrap } from "./records.js";
 
@@ -235,7 +235,7 @@ export function globalNames(options: { raw?: boolean } = {}): GlobalNames {
     }
     if (node.type === "MemberExpression" && GLOBAL_OBJECTS.has(staticPropertyName(node) ?? "")) return true;
     if (PASSES_VALUE.has(node.type)) return valueParts(node).some((part) => mayBeGlobal(part, ctx, seen));
-    return escapes && ctx.valueOf(node).some((v) => v.kind === "Unknown");
+    return escapes && ctx.valueOf(node).some(isUntyped);
   };
 
   let settled = false;

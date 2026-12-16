@@ -90,16 +90,11 @@ var discarded = new GlideRecord('syslog');
 void discarded.addQuery('sys_created_on', '>=', gs.hoursAgoStart(1));
 discarded.addQuery('sys_created_on', '>=', gs.hoursAgoStart(2)), discarded.addQuery('level', 2);
 discarded.query();
-// Each comparison with a value bounds the rows.
+// Each lower bound on the field with a value bounds the rows (FIX-128: an upper bound alone is in
+// pos-bounds.js).
 var bounded0 = new GlideRecord('syslog');
 bounded0.addQuery('sys_created_on', '=', gs.hoursAgoStart(1));
 bounded0.query();
-var bounded1 = new GlideRecord('syslog');
-bounded1.addQuery('sys_created_on', '<', gs.hoursAgoStart(1));
-bounded1.query();
-var bounded2 = new GlideRecord('syslog');
-bounded2.addQuery('sys_created_on', '<=', gs.hoursAgoStart(1));
-bounded2.query();
 var bounded3 = new GlideRecord('syslog');
 bounded3.addQuery('sys_created_on', '>', gs.hoursAgoStart(1));
 bounded3.query();
@@ -118,6 +113,9 @@ bounded7.query();
 var bounded8 = new GlideRecord('syslog');
 bounded8.addQuery('sys_created_on', 'RELATIVEGE', gs.hoursAgoStart(1));
 bounded8.query();
+var bounded9 = new GlideRecord('syslog');
+bounded9.addQuery('sys_created_on', 'RELATIVEGT', '@hour@ago@1');
+bounded9.query();
 var builtIn = new GlideRecord('syslog');
 builtIn.addEncodedQuery('sys_created_onIN' + A4S.params.since);
 builtIn.query();
@@ -149,4 +147,4 @@ var field = 'sys_created_on';
 var joined = new GlideRecord('syslog');
 joined.addEncodedQuery(field + '>=' + A4S.params.since);
 joined.query();
-return [bounded0.next(), bounded1.next(), bounded2.next(), bounded3.next(), bounded4.next(), bounded5.next(), bounded6.next(), bounded7.next(), bounded8.next(), builtIn.next(), lastItem.next(), forInit.next(), discarded.next(), latest.next(), audit.next(), caret.next(), h.next(), g.next(), after.next(), a.next(), b.next(), c.next(), d.next(), e.next(), joined.next()];
+return [bounded0.next(), bounded3.next(), bounded4.next(), bounded5.next(), bounded6.next(), bounded7.next(), bounded8.next(), bounded9.next(), builtIn.next(), lastItem.next(), forInit.next(), discarded.next(), latest.next(), audit.next(), caret.next(), h.next(), g.next(), after.next(), a.next(), b.next(), c.next(), d.next(), e.next(), joined.next()];

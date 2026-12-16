@@ -974,9 +974,10 @@ const WINDOWED = {
   "an encoded query": `${HUGE_LOGS} gr.addEncodedQuery('level=2^sys_created_on>=' + x); ${HUGE_QUERY}`,
   "an encoded query in addQuery": `${HUGE_LOGS} gr.addQuery('sys_created_on>=' + x); ${HUGE_QUERY}`,
   "a template": `${HUGE_LOGS} gr.addEncodedQuery(\`sys_created_on>=\${x}^level=2\`); ${HUGE_QUERY}`,
-  // Which bounds count is the parsed rule's question (Q-020): these do there.
-  "a bound that keeps the older rows": `${HUGE_LOGS} gr.addQuery('sys_created_on', '<', x); ${HUGE_QUERY}`,
-  "two bounds joined by OR": `${HUGE_LOGS} gr.addQuery('sys_created_on', '<', x).addOrCondition('sys_created_on', '>', y); ${HUGE_QUERY}`,
+  // A window needs a lower bound in every alternative, as in a script that parses (FIX-128).
+  "a bound that keeps the older rows, with a lower bound beside it": `${HUGE_LOGS} gr.addQuery('sys_created_on', '>=', y); gr.addQuery('sys_created_on', '<', x); ${HUGE_QUERY}`,
+  "two lower bounds joined by OR": `${HUGE_LOGS} gr.addQuery('sys_created_on', '>=', x).addOrCondition('sys_created_on', '>', y); ${HUGE_QUERY}`,
+  "two bounds joined by OR, with a lower bound beside them": `${HUGE_LOGS} gr.addQuery('sys_created_on', '>=', z); gr.addQuery('sys_created_on', '<', x).addOrCondition('sys_created_on', '>', y); ${HUGE_QUERY}`,
   "a variable of one name in each function": `function a() { var gr = new GlideRecord('incident'); gr.query(); } function b() { ${HUGE_LOGS} ${HUGE_WINDOW} ${HUGE_QUERY} return gr; } a(); b();`,
   "a record per pass of a loop": `for (var i = 0; i < 3; i++) { ${HUGE_LOGS} ${HUGE_WINDOW} if (i) { ${HUGE_QUERY} } }`,
   "a variable declared above": `var gr; gr = new GlideRecord('syslog'); ${HUGE_WINDOW} ${HUGE_QUERY}`,
@@ -1000,6 +1001,10 @@ const WINDOWED = {
 };
 const UNTIED = {
   "no window": `${HUGE_LOGS} gr.addQuery('level', 2); ${HUGE_QUERY}`,
+  // No lower bound in every alternative (FIX-128).
+  "a bound that keeps the older rows": `${HUGE_LOGS} gr.addQuery('sys_created_on', '<', x); ${HUGE_QUERY}`,
+  "two bounds joined by OR": `${HUGE_LOGS} gr.addQuery('sys_created_on', '<', x).addOrCondition('sys_created_on', '>', y); ${HUGE_QUERY}`,
+  "an encoded bound that keeps the older rows": `${HUGE_LOGS} gr.addEncodedQuery('sys_created_onRELATIVELE@day@ago@30'); ${HUGE_QUERY}`,
   "a window above the record": `gr = new GlideRecord('incident'); ${HUGE_WINDOW} var h = new GlideRecord('syslog'); h.query();`,
   "a window above the record in its own variable": `${HUGE_WINDOW} ${HUGE_LOGS} ${HUGE_QUERY}`,
   "a query where the record is made": `var gr = new GlideRecord('syslog').query(); ${HUGE_WINDOW} ${HUGE_QUERY}`,

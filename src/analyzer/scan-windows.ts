@@ -15,9 +15,10 @@
 //     holds, each use of which has one.
 //   - The name in a variable that nothing else writes and that only such calls take.
 //
-// A window is a comparison of `sys_created_on` with a value (perf.ts `namesWindow`, `boundsRows`).
-// Which bounds count is the parsed rule's question, and the answer is the same here: one that keeps
-// the older rows does (Q-020). A value the language gives as none (`''`, `null`, `void 0`, `[]`, in
+// A window is a lower bound on `sys_created_on` with a value (perf.ts `namesWindow`, `boundsRows`),
+// in every alternative the scan reads (`addOrCondition`). Which bounds count is the parsed rule's
+// question, and the answer is the same here (FIX-128; OD-75 E15-Q3): one that keeps the older rows
+// does not. A value the language gives as none (`''`, `null`, `void 0`, `[]`, in
 // parentheses, beside comments) is no value. No variable is read: what one holds is taken for a
 // value, and a field, an operator or an encoded query in one is no window.
 //
@@ -338,7 +339,7 @@ export function windowedTables(scan: ScanText, options: { raw?: boolean; opaque:
     return operands.map((operand) => textOf(operand, depth + 1)).join("");
   };
   const isEncodedWindow = (query: Span | undefined): boolean => query !== undefined && namesWindow(textOf(query));
-  /** The arguments of a condition are a window: an encoded one, or the field, an operator that bounds the rows and a value. */
+  /** The arguments of a condition are a window: an encoded one, or the field, an operator that is a lower bound and a value. */
   const isWindow = (args: Span[] | undefined, encoded: boolean): boolean => {
     if (args?.length === 1) return encoded && isEncodedWindow(args[0]);
     if (args?.length !== 3) return false;

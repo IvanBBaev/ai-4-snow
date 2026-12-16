@@ -22,6 +22,7 @@ import { UNRESOLVED_TABLE_RULES, unresolvedTableRules } from "../../build/analyz
 import { RULE_CATALOG, judgeScript } from "../../build/analyzer/verdict.js";
 import { NEVER_LIST, NEVER_RULES } from "../../build/never/index.js";
 import { QUERY_SCRIPT_RULES, queryScriptRule } from "../../build/analyzer/rules/query-script.js";
+import { queryScriptVerdict } from "../../build/analyzer/encoded-query.js";
 import { openSchema } from "../../build/knowledge/schema.js";
 import { writeKnowledge } from "../../build/knowledge/store.js";
 import { plausible } from "../support/knowledge.mjs";
@@ -7043,16 +7044,10 @@ const HUGE_TABLE_GAPS = [
     "a forEach callback is taken to run at the forEach call",
   ],
   [
-    "a one-sided window that keeps the older rows",
-    "var kgfixLogs = new GlideRecord('syslog');\nkgfixLogs.addQuery('sys_created_on', '<', gs.daysAgoStart(30));\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    "a lower bound far in the past, which keeps every row",
+    "var kgfixLogs = new GlideRecord('syslog');\nkgfixLogs.addQuery('sys_created_on', '>=', '1970-01-01 00:00:00');\nkgfixLogs.query();\nreturn kgfixLogs.next();",
     {},
-    "any comparison of sys_created_on with a value counts as a window, whichever side of the table it keeps",
-  ],
-  [
-    "two windows joined by OR that together keep every row",
-    "var kgfixLogs = new GlideRecord('syslog');\nkgfixLogs.addEncodedQuery('sys_created_on>=2026-01-01^ORsys_created_on<2026-01-01');\nkgfixLogs.query();\nreturn kgfixLogs.next();",
-    {},
-    "each alternative with a window counts; the union of the ranges is not computed",
+    "a lower bound counts however far back it reaches (OD-75 E15-Q3: a documented limit)",
   ],
   [
     "a window whose value is null through a parameter",
@@ -7149,6 +7144,226 @@ for (const [name, script] of [
     assert.deepEqual([verdict.decision, verdict.findings.filter((f) => f.rule === "PERF-HUGE-TABLE").length], ["block", 1]);
   });
 }
+
+// FIX-128 (OD-75 E15-Q3): a time window needs a lower bound on sys_created_on in every alternative.
+// An upper bound alone and bounds joined by OR with an alternative that has none were
+// HUGE_TABLE_GAPS rows and text-scan windows. Each is refused on the walk and on the text scan of a
+// script that does not parse (which goes only as an approved write, FIX-009), also with --write and
+// --force; --allow-heavy lowers it to a warning, but not on a protected profile (OD-11), whose fix
+// names no flag. Its neighbour with a lower bound passes.
+const HUGE_PATHS = {
+  walk: { prefix: "", over: {} },
+  "text scan": { prefix: "for each (var kgfixN in [1]) {}\n", over: { force: true, write: true, reason: "approved write" } },
+};
+const KGFIX_LOGS = "var kgfixLogs = new GlideRecord('syslog');\n";
+const KGFIX_READ = "\nkgfixLogs.query();\nreturn kgfixLogs.next();";
+const hugeActions = (verdict) => verdict.findings.filter((f) => f.rule === "PERF-HUGE-TABLE").map((f) => f.action);
+const judgeHuge = (path, script, over = {}, context = { protected: false }) =>
+  judgeScript(`${HUGE_PATHS[path].prefix}${script}`, { flags: flags({ ...(context.protected ? {} : HUGE_PATHS[path].over), ...over }), context });
+const passesHuge = (path, script) => {
+  const verdict = judgeHuge(path, script);
+  return hugeActions(verdict).length === 0 && (verdict.decision === "pass" || verdict.decision === "warn");
+};
+const HUGE_BOUNDS = [
+  [
+    "a one-sided window that keeps the older rows",
+    "kgfixLogs.addQuery('sys_created_on', '<', gs.daysAgoStart(30));",
+    { both: ["kgfixLogs.addQuery('sys_created_on', '>=', gs.daysAgoStart(60));\nkgfixLogs.addQuery('sys_created_on', '<', gs.daysAgoStart(30));"] },
+  ],
+  [
+    "two windows joined by OR that together keep every row",
+    "kgfixLogs.addEncodedQuery('sys_created_on>=2026-01-01^ORsys_created_on<2026-01-01');",
+    {
+      both: ["kgfixLogs.addEncodedQuery('sys_created_on>=2026-01-01^ORsys_created_on<2026-01-01^sys_created_on>=2025-01-01');"],
+      // The text scan takes no window with an alternative after it (FIX-125), so only the walk reads OR-ed lower bounds.
+      walk: ["kgfixLogs.addEncodedQuery('sys_created_on>=2026-01-01^ORsys_created_on>=2025-01-01');"],
+    },
+  ],
+  [
+    "two bounds joined by addOrCondition, one that keeps the older rows",
+    "kgfixLogs.addQuery('sys_created_on', '<', gs.daysAgoStart(30)).addOrCondition('sys_created_on', '>', gs.daysAgoStart(1));",
+    {
+      both: [
+        "kgfixLogs.addQuery('sys_created_on', '>=', gs.daysAgoStart(60));\nkgfixLogs.addQuery('sys_created_on', '<', gs.daysAgoStart(30)).addOrCondition('sys_created_on', '>', gs.daysAgoStart(1));",
+        "kgfixLogs.addQuery('sys_created_on', '>=', gs.daysAgoStart(30)).addOrCondition('sys_created_on', '>', gs.daysAgoStart(1));",
+      ],
+    },
+  ],
+];
+for (const [name, condition, neighbours] of HUGE_BOUNDS) {
+  for (const path of Object.keys(HUGE_PATHS)) {
+    test(`a full scan of a huge table refused on the ${path} (FIX-128): ${name}`, () => {
+      const script = `${KGFIX_LOGS}${condition}${KGFIX_READ}`;
+      for (const over of [{}, { write: true, reason: "approved write" }, { force: true }, { force: true, write: true, reason: "approved write" }]) {
+        const verdict = judgeHuge(path, script, over);
+        assert.deepEqual([verdict.decision, hugeActions(verdict)], ["block", ["block"]], JSON.stringify(over));
+      }
+      const heavy = judgeHuge(path, script, { allowHeavy: true });
+      assert.deepEqual([heavy.decision, hugeActions(heavy)], ["warn", ["warn"]], "--allow-heavy");
+      const confirmed = judgeHuge(path, script, { allowHeavy: true, allowProtected: true, reason: "approved" }, { protected: true });
+      const [finding] = confirmed.findings.filter((f) => f.rule === "PERF-HUGE-TABLE");
+      assert.deepEqual([confirmed.decision, finding?.action, finding?.unlock], ["block", "block", undefined], "a protected profile");
+      assert.match(finding.fix, /To go through older rows, as a cleanup does, read them in slices, each with a lower bound, e\.g\. /);
+      assert.doesNotMatch(finding.fix, /allow-heavy/);
+      for (const neighbour of [...neighbours.both, ...(neighbours[path] ?? [])]) {
+        assert.ok(passesHuge(path, `${KGFIX_LOGS}${neighbour}${KGFIX_READ}`), `the neighbour with a lower bound: ${neighbour}`);
+      }
+    });
+  }
+}
+
+// FIX-128: each operator on sys_created_on, in each form a window takes on each path.
+const HUGE_OPERATOR_VALUES = {
+  "=": "2026-01-01 00:00:00",
+  ">": "2026-01-01 00:00:00",
+  ">=": "2026-01-01 00:00:00",
+  IN: "2026-01-01 00:00:00,2026-01-02 00:00:00",
+  BETWEEN: "2026-01-01 00:00:00@2026-01-02 00:00:00",
+  ON: "2026-01-01@2026-01-01 00:00:00@2026-01-01 23:59:59",
+  RELATIVEGT: "@day@ago@30",
+  RELATIVEGE: "@day@ago@30",
+  "<": "2026-01-01 00:00:00",
+  "<=": "2026-01-01 00:00:00",
+  RELATIVELT: "@day@ago@30",
+  RELATIVELE: "@day@ago@30",
+  RELATIVEEE: "@day@ago@30",
+};
+const LOWER_BOUND_OPERATORS = new Set(["=", ">", ">=", "IN", "BETWEEN", "ON", "RELATIVEGT", "RELATIVEGE"]);
+/** The forms of a condition with the operator and its value; `walk` ones are read on the walk only, where the text scan takes no window at all. */
+const HUGE_OPERATOR_FORMS = {
+  addQuery: [(op, v) => `${KGFIX_LOGS}kgfixLogs.addQuery('sys_created_on', '${op}', '${v}');${KGFIX_READ}`],
+  "an encoded query": [(op, v) => `${KGFIX_LOGS}kgfixLogs.addEncodedQuery('level=2^sys_created_on${op}${v}');${KGFIX_READ}`],
+  "an alternative of addOrCondition": [
+    (op, v) => `${KGFIX_LOGS}kgfixLogs.addQuery('sys_created_on', '>=', gs.daysAgoStart(1)).addOrCondition('sys_created_on', '${op}', '${v}');${KGFIX_READ}`,
+  ],
+  "A4S.count": [(op, v) => `return A4S.count('syslog', 'sys_created_on${op}${v}');`],
+  "GlideQuery's where": [(op, v) => `return new GlideQuery('syslog').where('sys_created_on', '${op}', '${v}').select('message').toArray(10);`],
+  // An operand the analyzer does not know is taken as a value (a HUGE_TABLE_GAPS row), so the operator decides.
+  "an encoded query built at run time": [
+    (op, v) => `${KGFIX_LOGS}kgfixLogs.addEncodedQuery('sys_created_on${op}${v}^level=' + A4S.params.kgfix_level);${KGFIX_READ}`,
+  ],
+  "an alternative of ^OR": [(op, v) => `${KGFIX_LOGS}kgfixLogs.addEncodedQuery('sys_created_on>=2026-01-01^ORsys_created_on${op}${v}');${KGFIX_READ}`, "walk"],
+  "a query of ^NQ": [(op, v) => `${KGFIX_LOGS}kgfixLogs.addEncodedQuery('sys_created_on>=2026-01-01^NQlevel=2^sys_created_on${op}${v}');${KGFIX_READ}`, "walk"],
+  "GlideQuery.parse": [(op, v) => `return GlideQuery.parse('syslog', 'sys_created_on${op}${v}').select('message').toArray(10);`, "walk"],
+  // The text scan takes no GlideQuery window in a script with an orWhere (FIX-125).
+  "an alternative of GlideQuery's orWhere": [
+    (op, v) =>
+      `return new GlideQuery('syslog').where('sys_created_on', '>=', '2026-01-01').orWhere('sys_created_on', '${op}', '${v}').select('message').toArray(10);`,
+    "walk",
+  ],
+};
+for (const [op, value] of Object.entries(HUGE_OPERATOR_VALUES)) {
+  const lower = LOWER_BOUND_OPERATORS.has(op);
+  test(`sys_created_on ${op} is ${lower ? "" : "no "}lower bound of PERF-HUGE-TABLE's window in every form, on each path (FIX-128)`, () => {
+    for (const [form, [write, only]] of Object.entries(HUGE_OPERATOR_FORMS)) {
+      for (const path of only ? [only] : Object.keys(HUGE_PATHS)) {
+        const script = write(op, value);
+        if (lower) assert.ok(passesHuge(path, script), `${form} on the ${path} passes`);
+        else assert.deepEqual(hugeActions(judgeHuge(path, script)), ["block"], `${form} on the ${path} is refused`);
+      }
+    }
+  });
+}
+
+// FIX-128: a lower bound OR-ed with an alternative that has none, on a record and on a GlideQuery,
+// whose orWhere may join any condition of its chain; and the neighbours whose alternatives all have one.
+for (const [path, script] of [
+  ["walk", `${KGFIX_LOGS}kgfixLogs.addEncodedQuery('sys_created_on>=2026-01-01^ORlevel=2');${KGFIX_READ}`],
+  ["walk", `${KGFIX_LOGS}kgfixLogs.addQuery('sys_created_on', '>=', gs.daysAgoStart(1)).addOrCondition('level', 2);${KGFIX_READ}`],
+  ["text scan", `${KGFIX_LOGS}kgfixLogs.addQuery('sys_created_on', '>=', gs.daysAgoStart(1)).addOrCondition('level', 2);${KGFIX_READ}`],
+  ["walk", "return new GlideQuery('syslog').where('sys_created_on', '>=', gs.daysAgoStart(1)).orWhere('level', 2).select('message').toArray(10);"],
+  ["walk", "return new GlideQuery('syslog').where('level', 2).orWhere('sys_created_on', '>=', gs.daysAgoStart(1)).select('message').toArray(10);"],
+  ["walk", "return new GlideQuery('syslog').where('sys_created_on', '>=', gs.daysAgoStart(1)).orWhereNull('sys_created_on').select('message').toArray(10);"],
+  ["walk", "return new GlideQuery('syslog').where('sys_created_on', '>=', gs.daysAgoStart(1)).orWhere`level`.select('message').toArray(10);"],
+  ["walk", "return GlideQuery.parse('syslog', 'sys_created_on>=' + A4S.params.kgfix_since).orWhere('level', 2).select('message').toArray(10);"],
+  [
+    "walk",
+    "var kgfixQuery = new GlideQuery('syslog').where('sys_created_on', '>=', gs.daysAgoStart(1));\nreturn kgfixQuery.orWhere('level', 2).select('message').toArray(10);",
+  ],
+  ["text scan", "return new GlideQuery('syslog').where('sys_created_on', '>=', gs.daysAgoStart(1)).orWhere('level', 2).select('message').toArray(10);"],
+]) {
+  test(`a lower bound OR-ed with an alternative that has none is no window on the ${path} (FIX-128): ${script.split("\n").find((line) => /sys_created_on/.test(line))}`, () => {
+    assert.deepEqual(hugeActions(judgeHuge(path, script)), ["block"]);
+  });
+}
+for (const script of [
+  "return new GlideQuery('syslog').where('sys_created_on', '>=', gs.daysAgoStart(1)).orWhere('sys_created_on', 'RELATIVEGT', '@day@ago@2').select('message').toArray(10);",
+  "return new GlideQuery('syslog').where('sys_created_on', '>=', gs.daysAgoStart(1)).where(new GlideQuery().where('level', 2).orWhere('level', 3)).select('message').toArray(10);",
+]) {
+  test(`OR-ed alternatives that each have a lower bound are a window on the walk (FIX-128): ${script}`, () => {
+    assert.ok(passesHuge("walk", script));
+  });
+}
+
+// FIX-128 review round 1 (N3): the slices each fix suggests, filled in, are a window and pass with no
+// --allow. In an encoded query their values are allow-listed helpers (OD-68 E8-Q2), no placeholder words.
+const sliceOf = (fix) => /read them in slices, each with a lower bound, e\.g\. (.+?)\.(?= [A-Z]|$)/.exec(fix)?.[1] ?? "";
+const hugeFix = (path, script, over = {}, context = { protected: false }) =>
+  judgeHuge(path, script, over, context).findings.find((f) => f.rule === "PERF-HUGE-TABLE")?.fix ?? "";
+test("the slices each PERF-HUGE-TABLE fix suggests, filled in, are a window and pass with no --allow (FIX-128)", () => {
+  const encoded = sliceOf(hugeFix("walk", "return A4S.count('syslog', 'level=2');"));
+  const bounds = encoded.split("^").map((term) => /^sys_created_on(>=|<)javascript:(.+)$/.exec(term));
+  assert.deepEqual(
+    bounds.map((m) => m?.[1]),
+    [">=", "<"],
+    encoded,
+  );
+  for (const m of bounds) assert.ok(queryScriptVerdict(m[2]).ok, `${m[2]} is one call of an allow-listed helper`);
+  // A record's fix and the text scan's give the bounds as variables, filled in here.
+  const values = "var start = gs.daysAgoStart(60);\nvar end = gs.daysAgoStart(30);\n";
+  const record = sliceOf(hugeFix("walk", `${KGFIX_LOGS}kgfixLogs.addQuery('level', 2);${KGFIX_READ}`));
+  const scan = sliceOf(hugeFix("text scan", `${KGFIX_LOGS}kgfixLogs.addQuery('level', 2);${KGFIX_READ}`));
+  const calls = (slice, on) =>
+    slice
+      .split(" and ")
+      .map((call) => `${on}${call};`)
+      .join("\n");
+  for (const [path, script] of [
+    ["walk", `return A4S.count('syslog', '${encoded}');`],
+    ["text scan", `return A4S.count('syslog', '${encoded}');`],
+    ["walk", `${KGFIX_LOGS}kgfixLogs.addEncodedQuery('${encoded}');${KGFIX_READ}`],
+    ["text scan", `${KGFIX_LOGS}kgfixLogs.addEncodedQuery('${encoded}');${KGFIX_READ}`],
+    ["walk", `return GlideQuery.parse('syslog', '${encoded}').select('message').toArray(10);`],
+    ["walk", `${values}${KGFIX_LOGS}${calls(record, "kgfixLogs.")}${KGFIX_READ}`],
+    ["text scan", `${values}var gr = new GlideRecord('syslog');\n${calls(scan, "")}\ngr.query();\nreturn gr.next();`],
+  ]) {
+    const verdict = judgeHuge(path, script);
+    const refused = verdict.findings.filter((f) => f.action === "block" && f.rule !== "ES-RHINO-EXT" && f.rule !== "ES-SYNTAX");
+    assert.deepEqual(
+      refused.map((f) => f.rule),
+      [],
+      `${path}: ${script}`,
+    );
+    assert.ok(passesHuge(path, script), `${path}: ${script}`);
+  }
+});
+
+// FIX-128 review round 1 (N2): each orWhere counts as an alternative of every condition of its chain.
+// The fix of such a GlideQuery names the way out, a nested GlideQuery inside where, which the analyzer
+// reads as one condition: with the window beside it, the filter is the window AND the nested OR.
+test("a GlideQuery fix names the nested query for an OR-ed pair, which is one condition beside the window (FIX-128)", () => {
+  const WINDOW = "where('sys_created_on', '>=', gs.daysAgoStart(1))";
+  const NESTED = "where(new GlideQuery().where('level', 2).orWhere('level', 3))";
+  const read = (steps) => `return new GlideQuery('syslog').${steps}.select('message').toArray(10);`;
+  const named =
+    /Each orWhere counts as an alternative of every condition of its chain, so a lower bound in an earlier where does not cover it: put the OR-ed pair in a nested GlideQuery inside where, e\.g\. where\(new GlideQuery\(\)\.where\(…\)\.orWhere\(…\)\), which the analyzer reads as one condition\./;
+  const flat = read(`${WINDOW}.where('level', 2).orWhere('level', 3)`);
+  assert.match(hugeFix("walk", flat), named);
+  const kept = hugeFix("walk", flat, { allowProtected: true, reason: "approved" }, { protected: true });
+  assert.match(kept, named, "a protected profile keeps it");
+  assert.doesNotMatch(kept, /allow-heavy/);
+  assert.doesNotMatch(hugeFix("walk", read("where('level', 2)")), /orWhere/, "only a chain with an orWhere gets it");
+  for (const steps of [`${WINDOW}.${NESTED}`, `${NESTED}.${WINDOW}`]) assert.ok(passesHuge("walk", read(steps)), steps);
+  // The window does the bounding: the nested OR alone, or one with an alternative without a lower
+  // bound, is no window, and an orWhere outside the nested query is an alternative again.
+  for (const steps of [
+    NESTED,
+    "where(new GlideQuery().where('sys_created_on', '>=', gs.daysAgoStart(1)).orWhere('level', 2))",
+    `${WINDOW}.${NESTED}.orWhere('level', 4)`,
+  ]) {
+    assert.deepEqual(hugeActions(judgeHuge("walk", read(steps))), ["block"], steps);
+  }
+});
 
 // FIX-089: a record that `A4S.table(…)` makes through an alias of A4S is one on its table, so the rules
 // that judge its scan, its write and its fields refuse it as they do on A4S itself.

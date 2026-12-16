@@ -156,7 +156,7 @@ return { count: A4S.count('incident', 'active=true^priority=1'), rows: rows };
   may be newer: `run` checks it on the instance before line 1 (unless `isValidField` on that table guards it). Exit 1
   `precondition.kind: "schema"` (`A4S_SCHEMA`), `ran: "no"`: nothing ran; fix the name. Exit 3 `failure: "precondition"`: do not retry unchanged.
 - `--force` turns fixable findings into warnings (never a write, a call-out, `PERF-HUGE-TABLE`, a hidden character, a line like the attribution trailer, an `update()` of a new record the script never loads, tests or passes on (within the analyzer's bounds), a bulk write whose negated filter the analyzer cannot read or prove to exclude a row; a script with Rhino-only syntax only together with `--write`, never on a protected instance). Use it only when
-  the user says the analyzer is wrong (for example a field added after `discover`). `PERF-HUGE-TABLE` (syslog, sys_audit, …): add a `sys_created_on` window; `--allow-heavy` only if the user asks.
+  the user says the analyzer is wrong (for example a field added after `discover`). `PERF-HUGE-TABLE` (syslog, sys_audit, …): add a lower bound on `sys_created_on` (`>=`) in every `^OR`/`addOrCondition`/`orWhere` alternative; `<` alone is none, so read older rows in slices that each have one; `--allow-heavy` only if the user asks.
 - `run --dry-run` contacts nothing and prints the target, `mode` (`read` / `write`), the verdict,
   `scriptHash` and, for a write it would send, `approveHash` (`--show-wrapped` adds the exact posted script; over 16 KB, as a write's is, it is in the file `out` names: read it there).
   Show it to the user before a write. A blocked write gets none: follow `next`; no `--approve` unlocks a script the never list blocks.

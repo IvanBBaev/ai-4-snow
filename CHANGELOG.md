@@ -649,6 +649,16 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Fixed
 
+- `PERF-HUGE-TABLE`'s time window needs a lower bound on `sys_created_on` in every alternative of the
+  query (OD-75): `=`, `>`, `>=`, `IN`, `BETWEEN`, `ON`, `RELATIVEGT` or `RELATIVEGE`. An upper bound
+  alone (`<`, `<=`, `RELATIVELT`, `RELATIVELE`), which keeps every older row, `RELATIVEEE`, and bounds
+  joined by `^OR`, `addOrCondition` or GlideQuery's `orWhere` (taken as an alternative of every
+  condition of its chain) with an alternative that has no lower bound no longer lift it, in a script
+  that parses and on the text scan of one that does not. Such a full scan was sent. It now blocks
+  until the query has a lower bound or the run has `--allow-heavy`, which a protected profile still
+  refuses, and the fix says to read older rows in slices, each with a lower bound, and on a
+  GlideQuery to put an OR-ed pair in a nested query inside `where`. A lower bound far in the past
+  still counts (FIX-128).
 - `history show` keeps the `flags` and a blocked line's `analysis` of a history line over 64 MiB, without
   plain hashes (FIX-059). It showed only plain values and objects of plain values.
 - A hidden character (a bidi control, a zero-width character and the others `META-HIDDEN-CHAR` refuses)

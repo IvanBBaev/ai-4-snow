@@ -5,8 +5,9 @@
 // PERF-HOT-TABLE-SCAN, PERF-NESTED-QUERY and PERF-GETROWCOUNT to a block on a protected
 // instance (§5.3). Two block on their own: PERF-LONG-LOOP for a loop with no way out, and
 // PERF-HUGE-TABLE for a query on a rotated or huge table (`syslog*`, `sys_audit`, `sysevent`,
-// `sys_email`, `ecc_queue`) without a `sys_created_on` window; only `--allow-heavy` lets the
-// latter through (never `--force` or a suppression comment).
+// `sys_email`, `ecc_queue`) without a `sys_created_on` window, a lower bound in every alternative
+// of its filter (FIX-128); only `--allow-heavy` lets the latter through (never `--force` or a
+// suppression comment).
 //
 // A query's filter is read flow-insensitively (records.ts), except for PERF-HUGE-TABLE, which
 // judges each query of a record on its own (FIX-006): the conditions added since the last write
@@ -15,7 +16,7 @@
 // confidence to medium. Its tables are the literal huge tables the
 // constructor's argument can take (table-args.ts). A filter the analyzer cannot read (a computed encoded query or field name)
 // gives no PERF-UNBOUNDED-QUERY or PERF-HOT-TABLE-SCAN finding; PERF-HUGE-TABLE still blocks it
-// unless a string in it names a condition on the window field, with medium confidence. A
+// unless a string in it names a lower bound on the window field, with medium confidence. A
 // script that does not parse gets PERF-HUGE-TABLE from the fallback scan
 // (`hugeTableTextFinding`). A limited read without an order stops at its
 // first rows, so it is no PERF-HOT-TABLE-SCAN either. With knowledge, a descendant of a hot
@@ -105,6 +106,25 @@ export const HUGE_TABLES: readonly HugeTable[] = (hotTablesData as { huge: HugeT
 /** The last sentence of a PERF-HUGE-TABLE fix; dropped on a protected instance, which refuses --allow-heavy (B-227). */
 export const FULL_SCAN_CONSENT = "Only if the user asks for the full scan, rerun with --allow-heavy.";
 
+/**
+ * The sentences of a PERF-HUGE-TABLE fix on the cleanup case (FIX-128; OD-75 E15-Q3), with `slice`
+ * written as the query is: a bound that keeps the older rows is no window, so a script that goes
+ * through them reads them in slices, each with a lower bound. They name no flag, as a protected
+ * instance keeps them.
+ */
+const olderRows = (slice: string): string =>
+  "A window needs a lower bound in every alternative: a bound that keeps the older rows (<, <=, RELATIVELT, RELATIVELE) is none. " +
+  `To go through older rows, as a cleanup does, read them in slices, each with a lower bound, e.g. ${slice}.`;
+
+/**
+ * The sentence of a PERF-HUGE-TABLE fix on a GlideQuery chain with an orWhere (FIX-128): each
+ * orWhere counts as an alternative of every condition of its chain, so the way out is a nested
+ * query, which the analyzer reads as one condition. It names no flag.
+ */
+const NESTED_OR_WHERE =
+  "Each orWhere counts as an alternative of every condition of its chain, so a lower bound in an earlier where does not cover it: " +
+  "put the OR-ed pair in a nested GlideQuery inside where, e.g. where(new GlideQuery().where(…).orWhere(…)), which the analyzer reads as one condition.";
+
 /** The huge-table entry for `table`, if a query on it needs a time window. */
 export function hugeTable(table: string): HugeTable | undefined {
   const name = table.trim();
@@ -152,7 +172,7 @@ export function hugeTableTextFinding<L extends { start: number; end: number; val
       "Keep the record in a variable of its own and add the time window right below it, in a statement of its own, with its field and operator written there, " +
       "e.g. gr.addQuery('sys_created_on', '>=', gs.hoursAgoStart(1)); " +
       "or fix the syntax, so the analyzer reads the query instead of the text. " +
-      FULL_SCAN_CONSENT,
+      `${olderRows("gr.addQuery('sys_created_on', '>=', start) and gr.addQuery('sys_created_on', '<', end)")} ${FULL_SCAN_CONSENT}`,
     unlock: "--allow-heavy",
     confidence: "medium",
   };
@@ -193,31 +213,20 @@ const conditionOn =
     c.field !== undefined && keys.includes(c.field) && isSelectiveOperator(c.operator);
 
 /**
- * The operators that bound the rows of a huge table (FIX-006): a comparison of the field with a
- * value. Any other operator bounds nothing: one the analyzer cannot read (`?`) or does not know,
+ * The operators that give a huge table's time window its lower bound (FIX-006, FIX-128; OD-75
+ * E15-Q3): a comparison of the field with a value that keeps no row older than some point. An
+ * upper bound alone (`<`, `<=`, `RELATIVELT`, `RELATIVELE`) keeps every older row, so it is no
+ * window, and neither is `RELATIVEEE`: no source in the repository says that it names one bounded
+ * period. Any other operator bounds nothing: one the analyzer cannot read (`?`) or does not know,
  * a pattern (`LIKE`, `STARTSWITH`, `ENDSWITH`), a part of a date (`DATEPART`), a change
  * (`CHANGESFROM`), `DYNAMIC`, `INSTANCEOF`, and a comparison of two fields of the row (`SAMEAS`,
- * `GT_FIELD`, `MORETHAN`, …).
+ * `GT_FIELD`, `MORETHAN`, …). How far back a lower bound reaches is not judged.
  */
-const BOUNDING_OPERATORS: ReadonlySet<string> = new Set([
-  "=",
-  "<",
-  "<=",
-  ">",
-  ">=",
-  "IN",
-  "BETWEEN",
-  "ON",
-  "RELATIVEGT",
-  "RELATIVEGE",
-  "RELATIVELT",
-  "RELATIVELE",
-  "RELATIVEEE",
-]);
+const LOWER_BOUNDS: ReadonlySet<string> = new Set(["=", ">", ">=", "IN", "BETWEEN", "ON", "RELATIVEGT", "RELATIVEGE"]);
 /** A key (`huge.keySets`) picks rows only by `=` or `IN`; a range on it bounds nothing. */
 const KEY_OPERATORS: ReadonlySet<string> = new Set(["=", "IN"]);
-/** As written: whether the platform reads a lower-case operator is not known (fail closed). */
-export const boundsRows = (operator: string, operators: ReadonlySet<string> = BOUNDING_OPERATORS): boolean => operators.has(operator);
+/** `operator` is one of `operators`, by default a window's lower bounds. As written: whether the platform reads a lower-case operator is not known (fail closed). */
+export const boundsRows = (operator: string, operators: ReadonlySet<string> = LOWER_BOUNDS): boolean => operators.has(operator);
 
 /** A condition that bounds a huge table's rows on one of `keys`, with a value. */
 const boundOn =
@@ -231,9 +240,9 @@ const isIdEquality = (c: Condition): boolean => c.field === "sys_id" && (c.opera
 // records.ts gives each expression as one string, an operand the analyzer does not know as
 // UNKNOWN_OPERAND, which is taken as a value): the field name at the start of the query or right
 // after a `^` that ends a term (an odd run of carets: `^^` is an escaped caret in a value), then
-// an operator that narrows the rows (`sys_created_onRELATIVEGT@…`, `^sys_created_on>…`), and a
-// next condition term (past ORDERBY and GROUPBY ones) that does not start with `OR` (an
-// alternative of the window) or `NQ`. A name
+// an operator of the set, for the window a lower bound (`sys_created_onRELATIVEGT@…`,
+// `^sys_created_on>…`; FIX-128), and a next condition term (past ORDERBY and GROUPBY ones) that
+// does not start with `OR` (an alternative of the window) or `NQ`. A name
 // anywhere else (after ORDERBY, ORDERBYDESC, GROUPBY or `^OR`, inside a value, after an unknown
 // operand), or with no operator after it, is no condition. The operator is the longest one
 // there (`INSTANCEOF` is no `IN`), and a value must follow it: not `^`, the end, or a second `=`.
@@ -257,7 +266,7 @@ function nextTerm(text: string, from: number): number | undefined {
   }
   return undefined;
 }
-const mentions = (fragments: readonly string[], key: string, operators: ReadonlySet<string> = BOUNDING_OPERATORS): boolean => {
+const mentions = (fragments: readonly string[], key: string, operators: ReadonlySet<string> = LOWER_BOUNDS): boolean => {
   if (fragments.some((f) => ALTERNATIVE.test(f))) return false;
   const term = new RegExp(`${TERM_START}${key}`, "g");
   return fragments.some((f) =>
@@ -274,7 +283,7 @@ const mentions = (fragments: readonly string[], key: string, operators: Readonly
     }),
   );
 };
-/** A string that holds a window condition in encoded-query form (`sys_created_on>=…`). */
+/** A string that holds a window condition, a lower bound, in encoded-query form (`sys_created_on>=…`). */
 export const namesWindow = (value: string): boolean => mentions([value], HOT_TABLES.rangeKeys[0] ?? "sys_created_on");
 
 interface Reported {
@@ -298,6 +307,8 @@ interface QuerySite {
   encoded?: boolean;
   /** A condition was left out: it is added after the query or on a path the query does not take (FIX-006). */
   excluded?: boolean;
+  /** A GlideQuery chain with an orWhere, which may join any condition of the chain (FIX-128): the fix names the nested form. */
+  orWhere?: boolean;
   /** A large table the constructor's argument can take, as points-to.ts follows it: one huge table is enough to report. */
   possible?: boolean;
 }
@@ -611,7 +622,7 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     const { filter, table } = site;
     const huge = hugeTable(table);
     if (!huge) return false;
-    const window = boundOn(HOT_TABLES.rangeKeys, BOUNDING_OPERATORS);
+    const window = boundOn(HOT_TABLES.rangeKeys, LOWER_BOUNDS);
     const keySets = huge.keySets ?? [];
     const selective = filterHolds(filter, window) || keySets.some((set) => set.every((key) => filterHolds(filter, boundOn([key], KEY_OPERATORS))));
     const named =
@@ -623,6 +634,9 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     const example = site.encoded
       ? " to the query, e.g. sys_created_on>=javascript:gs.hoursAgoStart(1)"
       : ", e.g. addQuery('sys_created_on', '>=', gs.hoursAgoStart(1))";
+    const slice = site.encoded
+      ? "sys_created_on>=javascript:gs.daysAgoStart(60)^sys_created_on<javascript:gs.daysAgoStart(30)"
+      : "addQuery('sys_created_on', '>=', start) and addQuery('sys_created_on', '<', end)";
     const doubt =
       (filter.unknown ? " The analyzer cannot read the whole filter." : "") +
       (site.excluded
@@ -635,7 +649,7 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
         `${site.what} reads ${table}, a rotated or huge table, without a sys_created_on window${keys ? ` or a filter on ${keys}` : ""}: ` +
         `it scans the whole table and can stall a node.${doubt}`,
       position: site.position,
-      fix: `Add a time window${example}${keys ? `, or filter on ${keys}` : ""}. ` + FULL_SCAN_CONSENT,
+      fix: `Add a time window${example}${keys ? `, or filter on ${keys}` : ""}. ${olderRows(slice)}${site.orWhere ? ` ${NESTED_OR_WHERE}` : ""} ${FULL_SCAN_CONSENT}`,
       unlock: "--allow-heavy",
       ...(filter.unknown || site.excluded ? { confidence: "medium" as const } : {}),
     });
@@ -1077,30 +1091,41 @@ function glideQuerySite(
 ): QuerySite {
   const filter = encodedQueryFilter(encoded && encoded.type !== "SpreadElement" ? encoded : undefined, ctx);
   const and: Condition[][] = [];
+  /** The conditions of the chain's orWhere steps: each may be an alternative of any condition of the chain (FIX-128). */
+  const alternatives: Condition[] = [];
   for (const { name, call } of links) {
+    const or = name.startsWith("orWhere");
     if (call.type === "TaggedTemplateExpression") {
       // What a step run by a tag filters is not read (FIX-108); `get` reads one row whatever it is given.
       if (name === "get") filter.single = true;
-      else if (name === "getBy" || name.startsWith("where") || name.startsWith("orWhere")) filter.unknown = true;
+      else if (name === "getBy" || name.startsWith("where") || or) filter.unknown = true;
+      // An alternative the analyzer cannot read bounds nothing.
+      if (or) alternatives.push({ field: undefined, operator: "?" });
       continue;
     }
     const field = call.arguments[0] && call.arguments[0].type !== "SpreadElement" ? ctx.values.stringOf(call.arguments[0]) : undefined;
-    if (name === "where" || name === "whereNull" || name === "whereNotNull") {
+    // orWhere, orWhereNull and orWhereNotNull take what where, whereNull and whereNotNull take.
+    const step = or ? `${name.charAt(2).toLowerCase()}${name.slice(3)}` : name;
+    if (step === "where" || step === "whereNull" || step === "whereNotNull") {
       const operator =
-        name === "whereNull"
+        step === "whereNull"
           ? "ISEMPTY"
-          : name === "whereNotNull"
+          : step === "whereNotNull"
             ? "ISNOTEMPTY"
             : call.arguments.length > 2
               ? (ctx.values.stringOf(call.arguments[1] as AnyNode) ?? "?")
               : "=";
-      // A field argument the analyzer cannot read is a field name, never a condition.
-      if (field === undefined) filter.unknown = true;
-      const value = name === "where" ? call.arguments[call.arguments.length > 2 ? 2 : 1] : null;
+      // A field argument the analyzer cannot read is a field name, never a condition; where an
+      // orWhere joins its condition is not read either.
+      if (field === undefined || or) filter.unknown = true;
+      const value = step === "where" ? call.arguments[call.arguments.length > 2 ? 2 : 1] : null;
       const empty = value !== null && emptyValue(value, ctx);
-      and.push([{ field: field === undefined ? undefined : field, operator, ...(empty ? { empty: true } : {}) }]);
-    } else if (name.startsWith("orWhere")) {
+      const condition: Condition = { field: field === undefined ? undefined : field, operator, ...(empty ? { empty: true } : {}) };
+      if (or) alternatives.push(condition);
+      else and.push([condition]);
+    } else if (or) {
       filter.unknown = true;
+      alternatives.push({ field: undefined, operator: "?" });
     } else if (name === "limit") filter.limited = true;
     else if (name === "orderBy" || name === "orderByDesc") filter.ordered = true;
     else if (name === "get") filter.single = true;
@@ -1128,7 +1153,21 @@ function glideQuerySite(
     }
   }
   for (const group of filter.groups) group.push(...and);
-  return { what: `GlideQuery ${method}()`, table, filter, position: positionOf(calledMember(node)!.property), aggregate: false };
+  // Which conditions an orWhere joins its own to is not told apart, so each may have it as an
+  // alternative: a window holds only where every orWhere has one too, and none that the text of an
+  // unread query names counts (FIX-128). Other rules see the filter as one the analyzer cannot read.
+  if (alternatives.length > 0) {
+    filter.groups = filter.groups.map((group) => group.map((clause) => [...clause, ...alternatives]));
+    filter.fragments = [];
+  }
+  return {
+    what: `GlideQuery ${method}()`,
+    table,
+    filter,
+    position: positionOf(calledMember(node)!.property),
+    aggregate: false,
+    ...(alternatives.length > 0 ? { orWhere: true } : {}),
+  };
 }
 
 function isTruthyLiteral(node: AnyNode): boolean {

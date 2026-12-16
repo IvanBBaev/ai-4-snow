@@ -360,6 +360,63 @@ test("PERF-HUGE-TABLE judges each query on its own and every table it can take; 
   }
 });
 
+// FIX-128 (OD-75 E15-Q3): a time window needs a lower bound on sys_created_on in every alternative.
+test("a bound that keeps the older rows, or bounds joined by OR with one that has no lower bound, is refused on every path; --allow-heavy sends it, which a protected profile refuses (FIX-128)", async () => {
+  const OLDER = "var gr = new GlideRecord('syslog');\ngr.addQuery('sys_created_on', '<', gs.daysAgoStart(30));\ngr.query();\nreturn gr.next();";
+  const UNION =
+    "var gr = new GlideRecord('syslog');\ngr.addEncodedQuery('sys_created_on>=2026-01-01^ORsys_created_on<2026-01-01');\ngr.query();\nreturn gr.next();";
+  const SCAN = "for each (var k in [1]) {}\n";
+  const COMMENT = "// ai4snow-disable-file PERF-HUGE-TABLE -- the user said the table is small\n";
+  const APPROVED = ["--force", "--write", "--reason", "approved write"];
+  const CONFIRMED = ["--allow-protected", "--reason", "the user confirmed", "--ticket", "CHG0000001"];
+  const env = testEnv();
+  writeInstance(env, "dev");
+  writeInstance(env, "prod", { protected: true });
+  const dir = tempDir("ai4snow-an-bounds-");
+  let files = 0;
+  // One file per call: the attempt guard counts blocked runs per file.
+  const cli = async (script, [command, ...argv]) => {
+    const file = path.join(dir, `q${files++}.js`);
+    writeFileSync(file, script);
+    const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+    return { ...(await runCli([command, file, ...argv], { env, fetchImpl: instance.fetchImpl, approve: true })), instance };
+  };
+  const huge = (json) => (json.analysis?.findings ?? json.findings ?? []).find((f) => f.rule === "PERF-HUGE-TABLE");
+  for (const [script, neighbour] of [
+    [OLDER, OLDER.replace("gr.query();", "gr.addQuery('sys_created_on', '>=', gs.daysAgoStart(60));\ngr.query();")],
+    [UNION, UNION.replace("<2026-01-01'", "<2026-01-01^sys_created_on>=2025-01-01'")],
+    [SCAN + OLDER, SCAN + OLDER.replace("gr.query();", "gr.addQuery('sys_created_on', '>=', gs.daysAgoStart(60));\ngr.query();")],
+  ]) {
+    const scan = script.startsWith(SCAN);
+    const sent = scan ? APPROVED : [];
+    for (const [name, text, argv] of [
+      ["run", script, ["run", "-i", "dev"]],
+      ["run --force", script, ["run", "-i", "dev", "--force"]],
+      ["run --raw", script, ["run", "-i", "dev", "--raw"]],
+      ["run --force --write", script, ["run", "-i", "dev", ...APPROVED]],
+      ["a suppression comment", COMMENT + script, ["run", "-i", "dev", ...sent]],
+      ["the dry run", script, ["run", "-i", "dev", "--dry-run", ...sent]],
+      ["check", script, ["check", ...sent]],
+      ["a confirmed run on a protected profile", script, ["run", "-i", "prod", ...CONFIRMED]],
+    ]) {
+      const { exit, json, instance } = await cli(text, argv);
+      assert.equal(exit, 3, `${name}: ${script}`);
+      if (argv[0] === "check") assert.equal(json.decision, "block", name);
+      else assert.equal(json.ran ?? "no", "no", name);
+      assert.deepEqual([huge(json)?.action, huge(json)?.resolve], ["block", "fix"], `${name}: ${script}`);
+      assert.deepEqual(instance.calls, [], `${name}: nothing is sent`);
+      if (argv.includes("prod")) assert.deepEqual([huge(json).unlock, /allow-heavy/.test(huge(json).fix)], [undefined, false], name);
+      else assert.match(huge(json).fix, /read them in slices, each with a lower bound, .* rerun with --allow-heavy\.$/, name);
+    }
+    const heavy = await cli(script, ["run", "-i", "dev", "--allow-heavy", ...sent]);
+    assert.deepEqual([heavy.exit, huge(heavy.json)?.action], [0, "warn"], script);
+    const refused = await cli(script, ["run", "-i", "prod", ...CONFIRMED, "--allow-heavy"]);
+    assert.deepEqual([refused.exit, refused.json.failure, refused.instance.calls], [64, "usage", []], script);
+    const bounded = await cli(neighbour, ["run", "-i", "dev", ...sent]);
+    assert.deepEqual([bounded.exit, huge(bounded.json)], [0, undefined], neighbour);
+  }
+});
+
 test("attempt guard: attempt counts per file, repeat on an identical script, STOP after 3, reset by a pass", async () => {
   const { env, file } = setup(WRITE);
   const go = async () => {

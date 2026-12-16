@@ -989,8 +989,17 @@ do not stop the run; they come back in `analysis`.
   `sys_user_preference` or a data table that no update set captures, counts only as it is spelled.
 - Huge tables: a query on `syslog*`, `sys_audit`, `sysevent`, `sys_email` or `ecc_queue`
   without a `sys_created_on` window (on `sys_audit`: or a filter on `tablename` and
-  `documentkey`) is blocked (`PERF-HUGE-TABLE`), `A4S.count(table, query)` included. Add the
-  window; only `--allow-heavy` sends the full scan (as a warning), never on a protected instance.
+  `documentkey`) is blocked (`PERF-HUGE-TABLE`), `A4S.count(table, query)` included. A window is
+  a lower bound in every alternative of the filter (`=`, `>`, `>=`, `IN`, `BETWEEN`, `ON`,
+  `RELATIVEGT`, `RELATIVEGE`; FIX-128): an upper bound alone (`<`, `<=`, `RELATIVELT`,
+  `RELATIVELE`) keeps every older row and is none, `RELATIVEEE` is none either, and so is a filter
+  with an alternative of `^OR`, `addOrCondition` or GlideQuery's `orWhere` that has no lower
+  bound. The analyzer takes each `orWhere` as an alternative of every condition of its chain, so a
+  lower bound in an earlier `where` does not cover it; a nested GlideQuery inside `where`
+  (`where(new GlideQuery().where(…).orWhere(…))`) is one condition. How far back a lower bound
+  reaches is not judged. Add the window; to go through older rows, read them in slices, each with
+  a lower bound. Only `--allow-heavy` sends the full scan (as a warning), never on a protected
+  instance.
   `--force` and suppression comments do not. Each query is judged on its own: a window counts
   only when it is added after the last write of the variable before the query, before the
   query and on its path (a later write in a loop, an array callback or a function that may run
@@ -1004,7 +1013,8 @@ do not stop the run; they come back in `analysis`.
   does not hold (`A4S.params`, a field of a record) is known only when its start decides
   (`'syslog000' + shard`); otherwise, and in the forms SECURITY.md lists, the table is not
   known, and no table rule applies to it. A script that does not parse is blocked when a string
-  in it is a huge table's name and no string holds a `sys_created_on` condition.
+  in it is a huge table's name, unless the text scan ties such a window to each query on that
+  table, which it does in a few plain forms only (FIX-125).
 - `--write` always records the run for rollback (`record_for_rollback`): `--no-rollback` with it
   exits 64 (B-024); a tier-X write the analyzer found without `--write` records it only with
   `--rollback`. A write run that started and came back with a history id prints its `historyId` (the page's own

@@ -145,8 +145,8 @@ it contacts no instance; what it asked for, read leniently over the CLI's option
 `graders/footprint.mjs` adds up what a run cost the instance, from the mocks' requests and the
 shim's calls (B-413, OD-37). Each task's `footprint` is the budget of its minimal solution, the
 `pass` agent's, which takes the skill's path: it looks the table up where the task has knowledge, and runs `check`
-before the `run` of every script it wrote. The dry run fails when that agent uses more, and `test/eval/tasks.test.js` also when
-it uses fewer of the first three, or prints 2 KiB less than its budget.
+before the `run` of every script it wrote. The dry run fails when that agent uses more, and its test files
+(`test/eval/tasks-dry-run-<part>.test.js`) also when it uses fewer of the first three, or prints 2 KiB less than its budget.
 
 | Budget | Counts |
 |---|---|

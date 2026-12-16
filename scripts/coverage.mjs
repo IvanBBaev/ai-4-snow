@@ -3,14 +3,18 @@
 // (`node --test --experimental-test-coverage`), then the line-coverage gate on the compiled
 // sources (build/**/*.js, one file per src/**/*.ts). Exits 1 when a test fails, when coverage is
 // below a threshold, or when a source file is loaded by no test (Node only sees loaded modules).
+// It also prints the slowest test files (FIX-209), which do not fail it.
 // Spawned without a shell, so the glob and the reporter paths need no quoting on any OS.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
 const OVERALL_LINES = 80;
 const FILE_LINES = { "src/protocol.ts": 90, "src/page.ts": 90, "src/runner.ts": 90, "src/config.ts": 90 };
 const LCOV = path.join("coverage", "lcov.info");
+const TIMES = path.join("coverage", "file-times.json");
+// A test file should take less than this on every leg, well inside the 180 s that --test-timeout gives it (FIX-151, FIX-209).
+const FILE_SECONDS = 120;
 
 rmSync("coverage", { recursive: true, force: true });
 mkdirSync("coverage");
@@ -26,6 +30,8 @@ const run = spawnSync(
     "--test-reporter-destination=stdout",
     "--test-reporter=lcov",
     `--test-reporter-destination=${LCOV}`,
+    "--test-reporter=./scripts/test-file-times.mjs",
+    `--test-reporter-destination=${TIMES}`,
     "--test",
     // A hanging test fails instead of stalling the gate (B-256); slow tests set their own.
     "--test-timeout=180000",
@@ -34,6 +40,13 @@ const run = spawnSync(
   { stdio: "inherit" },
 );
 if (run.error) throw run.error;
+
+const times = Object.entries(existsSync(TIMES) ? JSON.parse(readFileSync(TIMES, "utf8") || "{}") : {}).sort(([, a], [, b]) => b - a);
+console.log(`\nthe slowest test files (each should take under ${FILE_SECONDS} s; at 180 s --test-timeout ends one):`);
+for (const [file, ms] of times.filter(([, ms], i) => i < 8 || ms >= FILE_SECONDS * 1000)) {
+  console.log(`  ${ms >= FILE_SECONDS * 1000 ? "over" : "ok  "} ${(ms / 1000).toFixed(1).padStart(6)} s  ${file}`);
+}
+if (times.length === 0) console.log("  no file times were recorded");
 
 const toSource = (file) => file.replace(/^build\//, "src/").replace(/\.js$/, ".ts");
 const covered = new Map();

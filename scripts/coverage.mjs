@@ -13,7 +13,8 @@ const OVERALL_LINES = 80;
 const FILE_LINES = { "src/protocol.ts": 90, "src/page.ts": 90, "src/runner.ts": 90, "src/config.ts": 90 };
 const LCOV = path.join("coverage", "lcov.info");
 const TIMES = path.join("coverage", "file-times.json");
-// A test file should take less than this on every leg, well inside the 180 s that --test-timeout gives it (FIX-151, FIX-209).
+// A test file should take less than this on every leg (FIX-151, FIX-209). --test-timeout gives each test 180 s, and on
+// Node 22 a whole test file too; on Node 24 and later a file has no limit of its own.
 const FILE_SECONDS = 120;
 
 rmSync("coverage", { recursive: true, force: true });
@@ -50,7 +51,7 @@ function fileTimes() {
   }
 }
 const times = fileTimes();
-console.log(`\nthe slowest test files (each should take under ${FILE_SECONDS} s; at 180 s --test-timeout ends one):`);
+console.log(`\nthe slowest test files (each should take under ${FILE_SECONDS} s; on Node 22 --test-timeout ends one at 180 s):`);
 for (const [file, ms] of times.filter(([, ms], i) => i < 8 || ms >= FILE_SECONDS * 1000)) {
   console.log(`  ${ms >= FILE_SECONDS * 1000 ? "over" : "ok  "} ${(ms / 1000).toFixed(1).padStart(6)} s  ${file}`);
 }

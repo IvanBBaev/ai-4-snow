@@ -48,6 +48,11 @@
       "version": 14,
       "relaxes": false,
       "what": "FIX-147: a term of an encoded query in the first argument of a call that is a secret's value is masked as one in a log line and in a condition that does not parse, and every literal argument of such a call, in any position, that no reading places (a log line's text with a secret's name or a JSON object not at its start, a name of more than 64 characters before ':' or '=', any other text, a getter's key) is masked whole in every reading, added to what version 13 hides."
+    },
+    {
+      "version": 15,
+      "relaxes": false,
+      "what": "FIX-148: a secret's value that stands after a group or a call to its end (the literals in the group, and the literals and bare values of digits or lower-case letters after it) is masked in every reading; in a condition and in a log line every literal is also read by FIX-157's shapes (a random run, a run url.highEntropy judges), whatever names stand around it, added to what version 14 hides."
     }
   ],
   "fieldNames": [

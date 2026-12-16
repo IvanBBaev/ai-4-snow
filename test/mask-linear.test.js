@@ -221,3 +221,26 @@ test("a long name-like literal in a secret's call is masked in time linear in it
     ])
       assertLinear((text) => (mask("x"), mask(text)), input, sizes, 10, `${name} as ${what}`);
 });
+
+test("a secret's value after a group, and a literal read by its shape, are masked in time linear in the text, in every reading (FIX-148)", () => {
+  const fill = (unit) => (size) => unit.repeat(Math.ceil(size / unit.length));
+  const shapes = {
+    "groups that never close": (size) => fill("token=(")(size),
+    "groups nested in a call": (size) => `token = abc(${fill("(a,'b')+")(size)}`,
+    "names, each followed by a group": (size) => fill("token = (x) + 'a1b2' + ")(size),
+    "a long bare value": (size) => `token = (x)${"ab12".repeat(Math.ceil(size / 4))}`,
+    "one literal of random runs": (size) => `x = '${fill("Zq7Kx9wLm2 ")(size)}'`,
+    "operators and spaces": (size) => `token${" =".repeat(Math.ceil(size / 2))}`,
+    "escaped double quotes": (size) => fill('\\"')(size),
+    "escaped single quotes": (size) => fill("\\'")(size),
+    "escaped backticks": (size) => fill("\\`")(size),
+    "unclosed quotes after a secret's name": (size) => `token = (x) + ${fill("'a")(size)}`,
+  };
+  for (const [name, input] of Object.entries(shapes))
+    for (const [what, mask, sizes] of [
+      ["the journal's script", (text) => maskScript(text).value, [1 << 12, 1 << 15]],
+      ["a condition", (text) => maskText(text), [1 << 10, 1 << 13]],
+      ["a log line", (text) => maskLogLine(text).value, [1 << 12, 1 << 15]],
+    ])
+      assertLinear((text) => (mask("x"), mask(text)), input, sizes, 10, `${name} as ${what}`);
+});

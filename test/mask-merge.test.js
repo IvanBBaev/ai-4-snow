@@ -8,8 +8,8 @@ import assert from "node:assert/strict";
 import { maskLine } from "../build/history.js";
 import { maskShown } from "../build/history-view.js";
 import { MARKER, maskLogLine, maskScript, maskText } from "../build/mask/index.js";
-import { maskAsVersion12, maskAsVersion13 } from "../build/mask/text.js";
-import { gluedPieces, mulberry32, queryArguments, showing } from "./support/mask-corpus.mjs";
+import { maskAsVersion12, maskAsVersion13, maskAsVersion14 } from "../build/mask/text.js";
+import { afterGroup, gluedPieces, mulberry32, queryArguments, showing } from "./support/mask-corpus.mjs";
 
 const M = MARKER;
 
@@ -46,11 +46,12 @@ test("in glued text that parses, a value in a call's argument or glued onto the 
       }
     }
   // The untargeted values are the known residue: a bare literal between statements, which no rule finds (a change of this
-  // count is a change of the masking, to be looked at and pinned again).
+  // count is a change of the masking, to be looked at and pinned again). A condition and a log line read every literal by
+  // its shape since FIX-148 (186 before); the journal's script does not.
   assert.deepEqual(shown, {
     "the journal's script": { argument: 0, receiver: 0, untargeted: 185 },
-    "a condition": { argument: 0, receiver: 0, untargeted: 186 },
-    "a log line": { argument: 0, receiver: 0, untargeted: 186 },
+    "a condition": { argument: 0, receiver: 0, untargeted: 9 },
+    "a log line": { argument: 0, receiver: 0, untargeted: 9 },
   });
 });
 
@@ -117,7 +118,8 @@ test("encoded queries in a call's argument, a value only where a rule should fin
   // A change of a count is a change of the masking: look at what shows, and pin it again. An encoded query keeps the
   // reading before by construction; a condition that does not parse and a log line read the third way since FIX-147
   // (603 and 376 before), and what shows there is in a call's second argument or in code this class does not name.
-  assert.deepEqual(shown, { "the journal's script": 9, "a condition": 63, "an encoded query": 127, "a log line": 36 });
+  // FIX-148 (9, 63, 127 and 36 before): a group's literals and a value after a group are read, and in a condition and a log line every literal by its shape; the rest is shapeless (FIX-157's limit).
+  assert.deepEqual(shown, { "the journal's script": 8, "a condition": 58, "an encoded query": 125, "a log line": 34 });
 });
 
 test("the review's examples: a value that the masking before showed, or that the first reading of round 1 showed, shows in no reading of the code (FIX-144)", () => {
@@ -306,6 +308,11 @@ const readNow = {
   "a condition": (text) => maskText(text),
   "a log line": (text) => maskLogLine(text).value,
 };
+const readV14 = {
+  "the journal's script": (text) => maskAsVersion14(text, "script"),
+  "a condition": (text) => maskAsVersion14(text, "text"),
+  "a log line": (text) => maskAsVersion14(text, "log"),
+};
 const readThen = {
   "the journal's script": (text) => maskAsVersion13(text, "script"),
   "a condition": (text) => maskAsVersion13(text, "text"),
@@ -377,7 +384,7 @@ test("every literal argument of a call in a secret's value that no reading place
   }
 });
 
-test("the three readings differ from version 13 only by hiding more, and the literals made whole are counted (FIX-147)", () => {
+test("the three readings differ from version 13 only by hiding more, and the literals made whole are counted (FIX-147; read as version 14, which FIX-148 only adds to)", () => {
   const counts = { lost: 0, whole: Object.fromEntries(Object.keys(readNow).map((reading) => [reading, 0])), texts: 0 };
   const families = [
     ...[11, 12, 13].flatMap((seed) => ["gluedfrag", "glued14"].map((family) => gluedPieces(seed, family))),
@@ -393,15 +400,15 @@ test("the three readings differ from version 13 only by hiding more, and the lit
       const { text, values } = next();
       counts.texts++;
       for (const reading of Object.keys(readNow)) {
-        const now = readNow[reading](text);
+        const now = readV14[reading](text);
         const before = readThen[reading](text);
         for (const value of values) if (now.includes(value) && !before.includes(value)) counts.lost++;
         const made = Math.max(0, wholeLiterals(now) - wholeLiterals(before));
         counts.whole[reading] += made;
         wholeIn[n < 9 ? "FIX-002's families" : "the query family"][reading] += made;
         if (made > heaviest.made) heaviest = { made, text: text.slice(0, 300) };
-        const again = reading === "the journal's script" ? maskScript(now, true).value : readNow[reading](now);
-        assert.equal(again, now, `${reading} twice: ${text}`);
+        // The journal's script masked again is read as a masked one (maskScript's `masked`), which version 14's export cannot.
+        if (reading !== "the journal's script") assert.equal(readV14[reading](now), now, `${reading} twice: ${text}`);
       }
     }
   });
@@ -415,3 +422,95 @@ test("the three readings differ from version 13 only by hiding more, and the lit
   assert.equal(heaviest.made, 2);
   assert.deepEqual(counts.whole, { "the journal's script": 22, "a condition": 67, "a log line": 172 });
 });
+
+const AFTER_KINDS = {
+  digits: ["9182", "73645"].join(""),
+  "lower-case letters": ["qzvtr", "kbnwm"].join(""),
+  mixed: ["Zq7Gh", "2Kx9w"].join(""),
+};
+const STAND = { "the journal's script": 0, "history show": 1, "a condition": 2, "a condition that does not parse": 3, "a log line": 4 };
+
+/** The text read as each place prints it: the journal's script (written, read back by `history show`), a condition, a log line. */
+const printed = (text, place) =>
+  [
+    () => maskLine({ kind: "started", script: text }).script,
+    () => maskShown({ kind: "started", script: text, scriptMasked: true, maskVersion: 14 }).script,
+    () => maskText(text),
+    () => maskText(text),
+    () => maskLogLine(text).value,
+  ][STAND[place]]();
+
+test("a secret's value after a group or a call with a query in its argument is masked in every place that prints it, for digits, lower-case letters and mixed values (FIX-148)", () => {
+  for (const [kind, v] of Object.entries(AFTER_KINDS)) {
+    const parses = [`pwd=abc("activeNOT^NQu_tokenSTARTSWITH${v}"); token=("^")+'${v}'`, `token = ("a") + '${v}'`, `token = (x) + ${v}`];
+    const notParsing = [`sessionToken = abc('activeNOTu_api_key>x')${v}`, `sessionToken = abc('activeNOTu_api_key>x')'${v}'`, `token = ("a")${v}`];
+    for (const place of Object.keys(STAND)) {
+      for (const text of place === "a condition that does not parse" ? notParsing : [...parses, ...notParsing]) {
+        const masked = printed(text, place);
+        assert.ok(!masked.includes(v), `${kind}, ${place}: ${masked}`);
+        assert.equal(printed(masked, place), masked, `${kind}, ${place} twice: ${text}`);
+      }
+    }
+    // What version 14 shows of the shapes, in the places that read them (a call's value after a group, a bare value after one).
+    // A mixed value is masked by its shape in a log line already.
+    if (kind === "mixed") continue;
+    assert.ok(maskAsVersion14(`token = (x) + ${v}`, "log").includes(v), `${kind}: version 14 showed it`);
+    assert.ok(maskAsVersion14(`sessionToken = abc('activeNOTu_api_key>x')${v}`, "log").includes(v), `${kind}: version 14 showed it`);
+  }
+  // A long plain-word literal after a group is masked whole: its length does not matter.
+  const long = "hello world ".repeat(150);
+  for (const place of Object.keys(STAND)) {
+    const masked = printed(`token = (x) + '${long}'`, place);
+    assert.ok(!masked.includes("hello world hello"), `${place}: a long literal shows`);
+  }
+  // A group that holds no secret's value, and names that are no secret's, stay as they are.
+  for (const text of [`var x = (a + 1) + 'hello world'`, `name = abc('u_x>1')value`, `gs.info('Processed 5 records'); count = (n) + 1`]) {
+    for (const place of Object.keys(STAND)) assert.equal(printed(text, place), text, `${place}: ${text}`);
+  }
+});
+
+test("the shapes after a group show in no reading over generated texts, nothing that version 14 hides shows, and the changes are counted (FIX-148)", () => {
+  const MARKERS = /\[REDACTED:[a-z]+\]/g;
+  const markers = (text) => (text.match(MARKERS) ?? []).length;
+  const shown = { "version 14": 0, "version 15": 0 };
+  const extra = Object.fromEntries(Object.keys(readNow).map((reading) => [reading, 0]));
+  const extraIn = { "the shapes' family": { ...extra }, "FIX-002's and the query families": { ...extra } };
+  let lost = 0;
+  let texts = 0;
+  const families = [
+    ...[1, 2, 3, 4].map((seed) => ["the shapes' family", afterGroup(seed)]),
+    ...[11, 12, 13].flatMap((seed) => ["gluedfrag", "glued14"].map((family) => ["FIX-002's and the query families", gluedPieces(seed, family)])),
+    ...[11, 12, 13, 14, 15, 16].map((seed) => ["FIX-002's and the query families", gluedPieces(seed, "gluedlog")]),
+    ...[101, 202, 303].map((seed) => ["FIX-002's and the query families", queryArguments(seed, false)]),
+  ];
+  for (const [family, next] of families) {
+    for (let i = 0; i < (family === "the shapes' family" ? 750 : 300); i++) {
+      const { text, values } = next();
+      texts++;
+      for (const reading of Object.keys(readNow)) {
+        const now = readNow[reading](text);
+        const before = readV14[reading](text);
+        for (const value of values) {
+          if (now.includes(value) && !before.includes(value)) lost++;
+          if (family === "the shapes' family") {
+            if (before.includes(value)) shown["version 14"]++;
+            if (now.includes(value)) shown["version 15"]++;
+          }
+        }
+        extraIn[family][reading] += Math.max(0, markers(now) - markers(before));
+        assert.equal(reading === "the journal's script" ? maskScript(now, true).value : readNow[reading](now), now, `${reading} twice: ${text}`);
+      }
+    }
+  }
+  assert.equal(texts, 3000 + 4500);
+  assert.equal(lost, 0);
+  assert.ok(shown["version 14"] > 0, "the class shows in version 14");
+  assert.equal(shown["version 15"], 0);
+  // Markers that version 15 puts in beyond version 14's: over-masking and the values themselves; the first family plants the shapes on purpose.
+  assert.deepEqual(extraIn, EXTRA_MARKERS);
+});
+
+const EXTRA_MARKERS = {
+  "FIX-002's and the query families": { "the journal's script": 4, "a condition": 454, "a log line": 437 },
+  "the shapes' family": { "the journal's script": 717, "a condition": 1732, "a log line": 1447 },
+};

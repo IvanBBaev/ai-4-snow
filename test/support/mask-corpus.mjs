@@ -451,3 +451,56 @@ export function queryArguments(seed, targeted, { compound = false } = {}) {
     return { text, values };
   };
 }
+
+/**
+ * A secret's value that stands after a group or after a call whose argument holds a query (FIX-148): `pwd=abc("…NQu_tokenSTARTSWITH<value>");
+ * token=("^")+'<value>'`, `sessionToken = abc('activeNOTu_api_key>x')<value>`, `token = (x) + <value>`. The values are digits, lower-case
+ * letters or mixed (`kinds`), made at run time. `values` are all that a reading must hide.
+ */
+export function afterGroup(seed, kinds = ["digits", "lower", "mixed"]) {
+  const random = mulberry32(seed);
+  const int = (n) => Math.floor(random() * n);
+  const pick = (xs) => xs[int(xs.length)];
+  const LOW = "abcdefghijkmnpqrstuvwxyz";
+  let k = seed * 1000;
+  const value = () => {
+    const n = k++;
+    const kind = pick(kinds);
+    if (kind === "digits") return `${918273645 + 7 * n}`;
+    if (kind === "lower") return `qzv${[...Array(5)].map((_, i) => LOW[Math.floor((n + 3 * i) / (i + 1)) % 24]).join("")}k${LOW[n % 24]}`;
+    return `Zq7${n.toString(36)}x${LOW[n % 24].toUpperCase()}w${int(90) + 10}`;
+  };
+  const NAMES = ["token", "pwd", "password", "sessionToken", "api_key", "client_secret", "u_token", "access_token"];
+  const OPS = ["=", " = ", ": ", "==", " === ", "!="];
+  const CALLEES = ["abc", "gs.getProperty", "String", "x.y.z", "decodeURIComponent"];
+  const LITERALS = ["^", "active=true", "x", "a b"];
+  const quote = () => pick(["'", '"']);
+  return () => {
+    const values = [];
+    const V = () => {
+      const v = value();
+      values.push(v);
+      return v;
+    };
+    const q = quote();
+    const group = () => {
+      const kind = int(4);
+      const lit = pick(LITERALS);
+      if (kind === 0) return `(${q}${lit}${q})`;
+      if (kind === 1) return `(x)`;
+      if (kind === 2) return `${pick(CALLEES)}(${q}activeNOT^NQu_tokenSTARTSWITH${V()}${q})`;
+      return `${pick(CALLEES)}(${q}activeNOTu_api_key>x${q})`;
+    };
+    const tail = () => {
+      const joiner = pick(["", "", " + ", "+", " || "]);
+      const t = quote();
+      const operand = int(2) === 0 ? `${t}${V()}${t}` : V();
+      return `${joiner}${operand}`;
+    };
+    const statement = () => `${pick(NAMES)}${pick(OPS)}${group()}${tail()}`;
+    const parts = [statement()];
+    if (int(2) === 0) parts.unshift(`pwd=abc(${q}activeNOT^NQu_tokenSTARTSWITH${V()}${q})`);
+    if (int(3) === 0) parts.push(`gs.info(${q}done${q})`);
+    return { text: parts.join(pick(["; ", ";\n", " "])), values };
+  };
+}

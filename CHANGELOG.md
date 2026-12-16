@@ -1233,6 +1233,19 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   values on purpose), and 15, 22 and 122 in the query family (900 texts); an ordinary script or log
   line is not over-masked. The values that show in conditions fall from 603 to 63 and in log lines from
   376 to 36 in the query family. family. The masking version is 14, so the next `discover` reads everything again.
+- A secret's value that stands after a group or after a call to its end
+  (`pwd=abc("activeNOT^NQu_tokenSTARTSWITH<value>"); token=("^")+'<value>'`,
+  `sessionToken = abc('activeNOTu_api_key>x')<value>`, `token = (x) + <value>`) is masked, for digits,
+  lower-case letters and mixed values, in the journal's script (written, and when `history show` and `list`
+  read it back), in conditions and in log lines (FIX-148; the item named log lines, and the rest was widened
+  at the owner's decision); before, a log line showed the bare value or quoted one after a call, and the
+  script and a condition the literal after a group. In conditions and log lines every literal is also read by
+  FIX-157's shapes (a random run, a run url.highEntropy judges), whatever names stand around it; a 32-hex
+  sys_id stays. Both only add to what version 14 hides. Measured with `test/support/mask-corpus.mjs`: the
+  3,490 values of this class that version 14 shows (4 seeds of 750 texts, three readings) are 0 and nothing
+  version 14 hides shows (7,500 texts); over-masking against version 14 in 4,500 texts of the older
+  families: 4 more markers in the script, 454 in conditions, 437 in log lines. The masking version is 15,
+  so the next `discover` reads everything again.
 - A result value written before B-252 could stay on disk in a part of a history line that the
   scrub kept as it was: a finished line glued onto a `started` or `blocked` line in a file the
   scrub had already marked, an entry glued where a value starts, a line past the 1,024-piece cap

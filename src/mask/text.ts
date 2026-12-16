@@ -85,7 +85,7 @@
 // version are in masking.json. This is an accident guard, not a boundary: a script or an admin
 // can encode a value past it.
 
-import { brokenScript, maskCode, maskLoose, namesSecret, parsesAsCode } from "./broken.js";
+import { brokenScript, fieldName, maskCode, maskLoose, maskRandom, namesSecret, parsesAsCode } from "./broken.js";
 import { maskConnections } from "./connection.js";
 import { MARKER } from "./marker.js";
 import { isSecretFieldName, secretTextPatterns, secretValueKind } from "./names.js";
@@ -1537,6 +1537,217 @@ const unplacedText = (value: string): boolean =>
 const QUERY_SEGMENT = /^(?:\[REDACTED:[a-z]+\]|(?:OR|NQ|EQ)?[a-z][a-z0-9_.]*(?:[!<>=]|[A-Z]))/;
 /** A literal of terms joined by `^`, each as a term starts (the encoded query a reading masked in part): the query's reading placed it. */
 const queryShaped = (value: string): boolean => value.includes("^") && value.split("^").every((term) => term === "" || QUERY_SEGMENT.test(term));
+
+/** False while maskAsVersion14 and earlier read: the readings of FIX-148 (secretShapes, literalShapes) are then left out. */
+let shapeRead = true;
+const OPERATOR_CHARS = "=!<>+-*/%|&^?:";
+const GROUP_MAX = 1024;
+const NAME_BACK = 128;
+const BARE_VALUE = /[A-Za-z0-9]/;
+/** A bare value that reads as one: digits and lower-case letters, or letters of both cases with a digit. */
+const bareValue = (run: string): boolean => run.length >= 4 && (!/[A-Z]/.test(run) || (/[a-z]/.test(run) && /[0-9]/.test(run)));
+const IDENT_CHAR = /[\w$]/;
+/** A run of 20 or more characters url.highEntropy judges, as FIX-157 reads a person's text (person.ts). */
+const HIGH_ENTROPY_RUN = /[A-Za-z0-9_-]{20,}={0,2}/g;
+
+const escapeRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** A term of an encoded query up to its value: the field and its operator (`u_tokenSTARTSWITH`, `ORu_x>=`, `NQu_y.u_zNOT IN`). */
+const TERM_OPERATOR = new RegExp(`^(?:OR|NQ|EQ)?[a-z][a-z0-9_.]*(?:${QUERY_OPERATORS.map(escapeRegex).join("|")})`);
+
+/**
+ * The ranges of a group's literal that FIX-148 masks: all of it, or where it reads as an encoded query (a `^`, or a term with
+ * its operator), each term's value by itself, the fields and operators staying as the reading of a query leaves them.
+ */
+function literalRanges(text: string, start: number, end: number): Array<[number, number]> {
+  const content = text.slice(start, end);
+  if (!content.includes("^") && !TERM_OPERATOR.test(content)) return [[start, end]];
+  const ranges: Array<[number, number]> = [];
+  let at = 0;
+  for (const term of content.split("^")) {
+    const operator = TERM_OPERATOR.exec(term)?.[0].length ?? 0;
+    let from = operator;
+    for (const value of term.slice(operator).split(",")) {
+      ranges.push([start + at + from, start + at + from + value.length]);
+      from += value.length + 1;
+    }
+    at += term.length + 1;
+  }
+  return ranges;
+}
+
+/** Where the literal that starts at `at` ends (its closing quote), or -1; escapes are skipped. */
+function literalEnd(text: string, at: number, limit: number): number {
+  const quote = text[at];
+  for (let i = at + 1; i < limit; i++) {
+    if (text[i] === "\\") i++;
+    else if (text[i] === quote) return i;
+  }
+  return -1;
+}
+
+/** Where the group that opens at `open` ends, past its `)`, or -1; the contents of its literals go to `spans`. */
+function groupEnd(text: string, open: number, spans: Array<[number, number]>): number {
+  const limit = Math.min(text.length, open + GROUP_MAX);
+  let depth = 0;
+  for (let i = open; i < limit; i++) {
+    const c = text[i];
+    if (c === '"' || c === "'" || c === "`") {
+      const end = literalEnd(text, i, limit);
+      if (end < 0) return -1;
+      spans.push(...literalRanges(text, i + 1, end));
+      i = end;
+    } else if (c === "(") depth++;
+    else if (c === ")" && --depth === 0) return i + 1;
+  }
+  return -1;
+}
+
+/**
+ * A secret's value that stands after a group or a call to its end (FIX-148): after a secret's name and its operator, a group
+ * or a call (`token = ("^") + '<value>'`, `sessionToken = abc('x>y')<value>`, also chained: `.trim()`), the literals in it,
+ * and the literals and the bare values (digits and lower-case letters, or both cases with a digit) that follow it, glued or after `+`, `||` or `??`,
+ * are masked, as markers in place of their contents. Only the text's own ranges: a reading that merges (mergeReadings).
+ */
+function secretShapes(text: string): string {
+  if (!namesSecret(text)) return text;
+  const spans: Array<[number, number]> = [];
+  // A quote that closes nothing leaves every later one of its kind closing nothing: it is scanned once for the whole text.
+  const unclosed = new Set<string>();
+  for (let i = 0; i < text.length; i++) {
+    if ((text[i] !== "=" && text[i] !== ":") || text[i + 1] === ">") continue;
+    let before = i;
+    while (before > 0 && i - before < 3 && OPERATOR_CHARS.includes(text[before - 1] as string)) before--;
+    let after = i + 1;
+    while (after < text.length && after - i < 3 && text[after] === "=") after++;
+    let nameEnd = before;
+    while (nameEnd > 0 && /\s/.test(text[nameEnd - 1] as string)) nameEnd--;
+    if (/["'`]/.test(text[nameEnd - 1] ?? "")) nameEnd--;
+    let nameStart = nameEnd;
+    while (nameStart > 0 && nameEnd - nameStart < NAME_BACK && /[\w$.-]/.test(text[nameStart - 1] as string)) nameStart--;
+    const resume = after - 1;
+    if (nameStart === nameEnd || !isSecretName(text.slice(nameStart, nameEnd))) {
+      i = resume;
+      continue;
+    }
+    i = resume;
+    let p = after;
+    while (p < text.length && /\s/.test(text[p] as string)) p++;
+    const own: Array<[number, number]> = [];
+    let end = p;
+    // The literals in a call's arguments are read by the other readings (FIX-147); in a bare group, only this one reads them.
+    let inCall = false;
+    if (text[p] !== "(") {
+      while (end < text.length && /[\w$.]/.test(text[end] as string)) end++;
+      if (end === p || text[end] !== "(") continue;
+      inCall = true;
+    }
+    for (;;) {
+      end = groupEnd(text, end, inCall ? [] : own);
+      if (end < 0) break;
+      if (text[end] !== ".") break;
+      let name = end + 1;
+      while (name < text.length && IDENT_CHAR.test(text[name] as string)) name++;
+      if (name === end + 1 || text[name] !== "(") break;
+      end = name;
+    }
+    if (end < 0) continue;
+    for (let operand = 0; operand < 8; operand++) {
+      let q = end;
+      while (q < text.length && (text[q] === " " || text[q] === "\t")) q++;
+      const joined = ["+", "||", "??"].find((operator) => text.startsWith(operator, q));
+      if (joined !== undefined) {
+        q += joined.length;
+        while (q < text.length && (text[q] === " " || text[q] === "\t")) q++;
+      } else if (q !== end) break;
+      const c = text[q];
+      if (c === '"' || c === "'" || c === "`") {
+        const close = unclosed.has(c) ? -1 : literalEnd(text, q, text.length);
+        if (close < 0) {
+          unclosed.add(c);
+          break;
+        }
+        own.push([q + 1, close]);
+        end = close + 1;
+        continue;
+      }
+      let run = q;
+      while (run < text.length && BARE_VALUE.test(text[run] as string)) run++;
+      const next = text[run];
+      if (
+        !bareValue(text.slice(q, run)) ||
+        (next !== undefined && (IDENT_CHAR.test(next) || next === "(" || next === "[" || (next === "." && IDENT_CHAR.test(text[run + 1] ?? ""))))
+      )
+        break;
+      own.push([q, run]);
+      end = run;
+    }
+    spans.push(...own.filter(([start, stop]) => !keptLiteral(text.slice(start, stop))));
+  }
+  return replaceRanges(text, spans);
+}
+
+/** `text` with each of the ranges, which may overlap, one marker. */
+function replaceRanges(text: string, ranges: Array<[number, number]>): string {
+  if (ranges.length === 0) return text;
+  ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let out = "";
+  let copied = 0;
+  for (const [start, stop] of ranges) {
+    if (stop <= copied && start < copied) continue;
+    if (start > copied) out += text.slice(copied, start);
+    out += MARKER;
+    copied = Math.max(copied, stop);
+  }
+  return out + text.slice(copied);
+}
+
+/** A run of text as the reading of a person's text takes it (broken.ts RUN). */
+const SHAPE_RUN = /\[REDACTED:[a-z]+\]|[^\s"'`()[\]{};,<>=!&|:?^#\\]+/g;
+/** The field and the operator that an encoded query's term puts before its value with no separator (`u_tokenLIKE…`). */
+const TERM_PREFIX = new RegExp(
+  `^(?:(?:OR|NQ|EQ)?[a-z][a-z0-9_.]*)?(?:${QUERY_OPERATORS.filter((operator) => /^[A-Z]/.test(operator))
+    .map(escapeRegex)
+    .join("|")})(?=[\\w$+/-])`,
+);
+/** One run read by its shape: what stands after a query term's field and operator is judged, the field and the operator stay. */
+function shapedRun(run: string): string {
+  if (isMarker(run)) return run;
+  const prefix = TERM_PREFIX.exec(run)?.[0] ?? "";
+  const rest = run.slice(prefix.length);
+  // A run that is a URL or a path (`@host/v1/token/<value>/items`) is judged word by word, so that its host and its path stay.
+  const random = (part: string): string => maskRandom(part, { n: 0 });
+  const judged = /[/@]/.test(rest) ? rest.replace(/[A-Za-z0-9_$]+/g, random) : random(rest);
+  return prefix + judged.replace(HIGH_ENTROPY_RUN, (part) => (fieldName(part) || maskUrl(part) === part ? part : MARKER));
+}
+
+/**
+ * Every literal read by FIX-157's shapes, whatever names stand around it (FIX-148): a run that no program's names are like
+ * (maskRandom) and a run of 20 or more characters that url.highEntropy judges, unless it is a field's name or a sys_id.
+ */
+function literalShapes(text: string): string {
+  let out = "";
+  let copied = 0;
+  // A quote that closes nothing (`literalEnd` -1) leaves every later one of its kind closing nothing: the scan is not repeated.
+  const unclosed = new Set<string>();
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c !== '"' && c !== "'" && c !== "`") continue;
+    if (unclosed.has(c)) continue;
+    const end = literalEnd(text, i, text.length);
+    if (end < 0) {
+      unclosed.add(c);
+      continue;
+    }
+    const content = text.slice(i + 1, end);
+    const masked = content.replace(SHAPE_RUN, shapedRun);
+    if (masked !== content) {
+      out += text.slice(copied, i + 1) + masked;
+      copied = end;
+    }
+    i = end;
+  }
+  return copied === 0 ? text : out + text.slice(copied);
+}
 
 /**
  * True where a journal script as written is read the third way in the merge's first round (maskScript): it holds a literal
@@ -3245,13 +3456,18 @@ function compoundShapes(text: string): boolean {
  * 10's. `read(text, compound, first)`: the text read by version 10 or by FIX-145's rules; `first` for the text as given,
  * else for text masked already (a journal script read again, FIX-119).
  */
-function additive(text: string, read: (text: string, compound: boolean, first: boolean) => Masked): Masked {
+function additive(text: string, read: (text: string, compound: boolean, first: boolean) => Masked, shapes = false): Masked {
   const before = read(text, false, true);
-  if (!compoundShapes(text)) return before;
-  return mergeReadings(text, [
-    { value: before.value, again: (current) => read(current, false, false).value, settled: true },
-    { value: read(text, true, true).value, again: (current) => read(current, true, false).value, settled: true },
-  ]);
+  // FIX-148's readings, which only add: a secret's value after a group or a call; in a condition or a log line, a literal's shape too.
+  const extra = shapeRead
+    ? [secretShapes, ...(shapes ? [literalShapes] : [])].map((reading) => ({ reading, value: reading(text) })).filter((e) => e.value !== text)
+    : [];
+  const compound = compoundShapes(text);
+  if (!compound && extra.length === 0) return before;
+  const readings: Merged[] = [{ value: before.value, again: (current) => read(current, false, false).value, settled: true }];
+  if (compound) readings.push({ value: read(text, true, true).value, again: (current) => read(current, true, false).value, settled: true });
+  for (const { reading, value } of extra) readings.push({ value, again: reading, settled: true });
+  return mergeReadings(text, readings);
 }
 
 /**
@@ -3276,7 +3492,7 @@ export function readingsOf(text: string, kind: "script" | "text" | "query", cont
  * takes for code, does not show. Elsewhere the reading is FIX-002's. FIX-145's reading only adds (additive).
  */
 export function maskText(text: string, mode: "text" | "query" = "text", context: MaskContext = {}): string {
-  return additive(text, (current, compound) => textReading(current, mode, context, compound)).value;
+  return additive(text, (current, compound) => textReading(current, mode, context, compound), mode === "text").value;
 }
 
 /** maskText's reading, as version 10 reads (FIX-144) or with FIX-145's rules (`compound`). */
@@ -3325,7 +3541,12 @@ export function maskPlain(text: string, context: MaskContext = {}): string {
 
 /** A log line of a run with its secrets masked, and how many were (B-216, B-250); FIX-145's reading only adds (additive). */
 export function maskLogLine(line: string, context: MaskContext = {}): { value: string; count: number } {
-  return additive(line, (current, compound) => logLineReading(current, context, compound));
+  return logLineMasked(line, context, true);
+}
+
+/** maskLogLine; `shapes`: a literal is also read by its shape (FIX-148), which the text of a script's literal or comment (maskCodeText) is not. */
+function logLineMasked(line: string, context: MaskContext, shapes: boolean): Masked {
+  return additive(line, (current, compound) => logLineReading(current, context, compound), shapes);
 }
 
 /**
@@ -3376,7 +3597,7 @@ const QUERY_START = /^(?:OR|NQ)?[a-z][a-z0-9_.]*(?:[!<>=]|[A-Z])[^\n]*\^/;
 
 /** The text of a literal or a comment in code (code.ts): an encoded query as one, anything else as a log line; its URLs as in run output. */
 export function maskCodeText(text: string, context: MaskContext = {}): string {
-  if (!QUERY_START.test(text)) return maskLogLine(text, context).value;
+  if (!QUERY_START.test(text)) return logLineMasked(text, context, false).value;
   const asQuery = (current: string, compound: boolean): Masked =>
     stable(
       current,
@@ -3390,12 +3611,14 @@ export function maskCodeText(text: string, context: MaskContext = {}): string {
 /** For the tests: what version 10 (FIX-144) makes of a text, which FIX-145's reading only adds to. */
 export function maskAsVersion10(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
   wholeRead = false;
+  shapeRead = false;
   try {
     if (kind === "script") return scriptReading(text, false, context, false).value;
     if (kind === "log") return logLineAs(text, context, false).value;
     return textReading(text, kind, context, false).value;
   } finally {
     wholeRead = true;
+    shapeRead = true;
   }
 }
 
@@ -3413,11 +3636,21 @@ export function maskAsVersion12(text: string, kind: "script" | "text" | "query" 
 export function maskAsVersion13(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
   wholeRead = false;
   try {
+    return maskAsVersion14(text, kind, context);
+  } finally {
+    wholeRead = true;
+  }
+}
+
+/** For the tests: what version 14 (FIX-147) makes of a text, which FIX-148's readings only add to. */
+export function maskAsVersion14(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
+  shapeRead = false;
+  try {
     if (kind === "script") return maskScript(text, false, context).value;
     if (kind === "log") return maskLogLine(text, context).value;
     return maskText(text, kind, context);
   } finally {
-    wholeRead = true;
+    shapeRead = true;
   }
 }
 

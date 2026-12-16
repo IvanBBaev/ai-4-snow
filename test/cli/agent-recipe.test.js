@@ -553,6 +553,32 @@ test("the Claude Code recipe denies add, use and class in every listed form that
   for (const line of ["/usr/local/bin/ai-4-snow --pretty use dev", "sh -c 'ai-4-snow --pretty probe'", "sh -c 'npm exec ai-4-snow -- probe'"]) {
     assert.ok(model.asks(line), `asks: ${line}`);
   }
+  // A quote that closes the name or its path, the .ps1 shim and a path to the .cmd shim are denied too.
+  for (const line of [
+    '"/opt/a4s/bin/ai-4-snow" use dev',
+    "'/opt/a4s/bin/ai-4-snow' class -i dev --lower",
+    "ai-4-snow.ps1 use dev",
+    "C:/Users/dev/AppData/Roaming/npm/ai-4-snow.cmd add dev --host example.service-now.com --user admin",
+  ]) {
+    assert.deepEqual(model.deniedIn(line), ["Bash", "PowerShell"], `denies: ${line}`);
+  }
+  // A second space, a version after the name and a shim after a path ask instead, as the limit says; so does a bare command
+  // word after a shim or a version inside sh -c.
+  for (const line of [
+    "ai-4-snow  use dev",
+    "pnpm dlx ai-4-snow@1 use dev",
+    "bunx ai-4-snow@latest class -i dev --lower",
+    "C:/Users/dev/AppData/Roaming/npm/ai-4-snow.cmd --pretty use dev",
+    "cmd /c ai-4-snow.cmd --pretty use dev",
+    "sh -c 'ai-4-snow.cmd probe'",
+    "sh -c 'pnpm dlx ai-4-snow@1 probe'",
+  ]) {
+    assert.deepEqual(model.deniedIn(line), [], `not denied: ${line}`);
+    assert.ok(model.asks(line), `asks: ${line}`);
+  }
+  // node with a path into the package escapes every rule for these commands, as the limit says.
+  const node = "node /usr/lib/node_modules/ai-4-snow/build/bin.js use dev";
+  assert.deepEqual([model.deniedIn(node), model.askedIn(node)], [[], []], `still a gap: ${node}`);
   for (const line of [...DOCUMENTED_SAFE, ...SETUP_WORDS_SAFE]) {
     assert.deepEqual(model.deniedIn(line), [], `not denied: ${line}`);
     assert.ok(model.approves(line), `claude-code approves: ${line}`);
@@ -565,5 +591,11 @@ test("the Claude Code recipe denies add, use and class in every listed form that
     "ai-4-snow history list --user admin",
   ];
   for (const line of askListed) assert.deepEqual(model.deniedIn(line), [], `not denied: ${line}`);
-  assert.ok(json.limits.some((line) => /^The deny rules for add, use and class /.test(line) && /Global flags before the command escape them/.test(line)));
+  assert.ok(
+    json.limits.some(
+      (line) =>
+        /^The deny rules for add, use and class /.test(line) &&
+        /Global flags before the command, a second space and a version after the name escape them/.test(line),
+    ),
+  );
 });

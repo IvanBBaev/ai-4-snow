@@ -27,7 +27,7 @@
     {
       "version": 10,
       "relaxes": false,
-      "what": "FIX-NEW: a journal script that names a secret, and a condition whose reading as code leaves code that parses and names a secret, is read as code, as a log line and, where it holds a literal that starts as an encoded query's term, as code that masks such a literal in a call's first argument; what any reading hides of the text stays hidden."
+      "what": "FIX-144: a journal script that names a secret, and a condition whose reading as code leaves code that parses and names a secret, is read as code, as a log line and, where it holds a literal that starts as an encoded query's term, as code that masks such a literal in a call's first argument; what any reading hides of the text stays hidden."
     }
   ],
   "fieldNames": [

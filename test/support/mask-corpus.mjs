@@ -1,4 +1,4 @@
-// Generated texts with planted values for the masking's tests and measurements (FIX-NEW): FIX-002's glued pieces, and
+// Generated texts with planted values for the masking's tests and measurements (FIX-144): FIX-002's glued pieces, and
 // the review's encoded queries in a call's argument. Each generator is seeded: the same seed gives the same texts, each
 // with the values planted in it. Every value is made at run time, so no file holds one.
 

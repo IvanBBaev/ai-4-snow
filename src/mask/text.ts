@@ -1273,6 +1273,14 @@ const SAME_ARGUMENT = new Set(DATA.sameArgument);
 const QUERY_TERM = /^(?:\^?(?:OR|NQ)?[a-z][a-z0-9_.]*(?:[!<>=]|[A-Z]))/;
 /** A literal that starts as such a term: only in text that holds one can the merge's third reading differ from the first. */
 const QUERY_LITERAL = /["'`]\^?(?:OR|NQ)?[a-z][a-z0-9_.]*(?:[!<>=]|[A-Z])/;
+
+/**
+ * True where a journal script is read the third way (maskScript): it holds a literal that starts as a query's term, and it
+ * parses. Of a script that does not, the first reading is the outline, which hides every such value already, and read as
+ * code without it the third reading can fail to settle, which makes the whole script one marker (FIX-144). Decided on the
+ * text that is read, so a script masked again on read (FIX-119) takes the readings it was written with.
+ */
+const thirdReading = (script: string): boolean => QUERY_LITERAL.test(script) && !brokenScript(script);
 /** True for a function whose arguments are the value itself, or joined to it, and name no property (also in code.ts). */
 export const takesValue = (name: string): boolean => name === "concat" || SAME_ARGUMENT.has(name);
 
@@ -2742,7 +2750,7 @@ interface Merged {
 /**
  * `text` with what any of its readings hides of it hidden (unionOf), and then the same for what that leaves, each
  * reading read again (`again`), until all of them leave the text as it is: whatever one reading of the text hides is
- * hidden, and the result masks to itself under each (FIX-NEW). MERGE_ROUNDS rounds at most, and a reading that
+ * hidden, and the result masks to itself under each (FIX-144). MERGE_ROUNDS rounds at most, and a reading that
  * changes the text and hides no more of it, fail closed: one marker. A reading's output is its fixed point (stable),
  * so a reading whose last output is the text as it is now (`settled`: also its first) is not read again.
  */
@@ -2786,7 +2794,7 @@ function scriptAsCode(script: string, outline: boolean, context: MaskContext, qu
 export function readingsOf(text: string, kind: "script" | "text" | "query", context: MaskContext = {}): { code: string; data: string; queries: string } {
   const code = kind === "script" ? scriptAsCode(text, brokenScript(text), context).value : textAs(text, kind, context, "code").value;
   const data = kind === "script" ? maskLogLine(text, context).value : textAs(text, kind, context, "data").value;
-  if (!QUERY_LITERAL.test(text)) return { code, data, queries: code };
+  if (kind === "script" ? !thirdReading(text) : !QUERY_LITERAL.test(text)) return { code, data, queries: code };
   return { code, data, queries: kind === "script" ? scriptAsCode(text, false, context, true).value : textAs(text, kind, context, "code", true).value };
 }
 
@@ -2861,9 +2869,8 @@ export function maskScript(script: string, masked = false, context: MaskContext 
     { value: first.value, again: (current) => scriptAsCode(current, false, context).value, settled: !broken },
     { value: maskLogLine(script, context).value, again: (current) => maskLogLine(current, context).value, settled: true },
   ];
-  // Where the script holds no literal that starts as a query's term, the third reading is the first one.
-  const queries = (text: string): string => (QUERY_LITERAL.test(text) ? scriptAsCode(text, false, context, true).value : text);
-  if (QUERY_LITERAL.test(script)) readings.push({ value: queries(script), again: queries, settled: true });
+  const queries = (text: string): string => (thirdReading(text) ? scriptAsCode(text, false, context, true).value : text);
+  if (thirdReading(script)) readings.push({ value: queries(script), again: queries, settled: true });
   return mergeReadings(script, readings);
 }
 

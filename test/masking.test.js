@@ -32,7 +32,7 @@ import { keysetPage, pageRequest, plausible } from "./support/knowledge.mjs";
 const M = MARKER;
 
 /**
- * A condition whose reading as code leaves code that parses and names a secret is read as a log line too (FIX-NEW),
+ * A condition whose reading as code leaves code that parses and names a secret is read as a log line too (FIX-144),
  * which masks more than FIX-002's reading, a value that is code after a secret's name too: there an exact expectation
  * is a bound, nothing it masks shows (each part of `actual` between markers lies in one of `expected`'s); elsewhere it
  * is exact.
@@ -253,7 +253,7 @@ const TEXTS = [
   // Inside a call the joins belong to the compared value.
   ["text", `current.u_token == String(current.u_x || '${secret(token(14))}')`, `current.u_token == ${M} || '${M}')`],
   ["text", `foo(gr.u_token, current.u_token == '${secret(token(14))}')`, `foo(gr.u_token, current.u_token == '${M}')`],
-  // A condition that parses and names a secret is read as a log line too (FIX-NEW): a value that is code after a secret's
+  // A condition that parses and names a secret is read as a log line too (FIX-144): a value that is code after a secret's
   // name is masked as one, also another secret-named field compared (over-masking, accepted).
   ["text", "if (current.u_api_key == gr.u_old_api_key) answer = getToken();", `if (current.u_api_key == ${M} answer = getToken();`],
   ["text", "var token = parts[1];", `var token = ${M};`],
@@ -462,7 +462,7 @@ TEXTS.push(
   [
     "text",
     `g_form.setValue('u_password', '${s()}', label('x', '${s()}')); g_form.setValue('u_password', '${s()}', foo('client_secret', ${s()}));`,
-    // Read as a log line too (FIX-NEW), the value after the secret's name runs to the `;`: the brackets go with it.
+    // Read as a log line too (FIX-144), the value after the secret's name runs to the `;`: the brackets go with it.
     `g_form.setValue('u_password', '${M}', label('x', '${M}')); g_form.setValue('u_password', '${M}', foo('client_secret', ${M};`,
   ],
   // A quote right before a term opens a literal, whatever the quotes before it were read as: a stray quote in a regular
@@ -537,7 +537,7 @@ TEXTS.push(
   ],
   // A quote at a value's start that would end the value empty opens it instead: where the reading ends values at a quote
   // of either kind (a comment) and it is not the quote glued before the term, or where a value character follows it.
-  // Text that parses and names a secret is read as a log line too (FIX-NEW), which takes the value's quotes with it.
+  // Text that parses and names a secret is read as a log line too (FIX-144), which takes the value's quotes with it.
   ["text", `// gr.addEncodedQuery("active=true^u_password='${s()}'");`, `// gr.addEncodedQuery("active=true^u_password=${M}");`],
   ["text", `// filter: active=true^u_token='${s()}'`, `// filter: active=true^u_token='${M}'`],
   ["text", `/* "active=true^u_password='${s()}'^state=1" */`, `/* "active=true^u_password=${M}^state=1" */`],
@@ -1608,8 +1608,8 @@ const PINNED = {
     engine: "9ce28c2ab928d75ebee37f57e1d466762304c7c3a3c329db00863ffb0abeea89",
   },
   10: {
-    data: "ebdb4fe3a94aba2b5cccb0742f0881e392f0f2530d54039efa40444372203314",
-    engine: "7c2f12ace438d2cce109b71094aaf3abcc053568ea73ebcfbf0b91e78ea20a98",
+    data: "6c7adbbc5b0980997519dd4030e578ebb5f58e9d0e00c262ee588f1fffe86041",
+    engine: "540543266b4e9d0a5c19d542293ce437f433ad6883a60e0f72efd744fdfb840d",
   },
 };
 

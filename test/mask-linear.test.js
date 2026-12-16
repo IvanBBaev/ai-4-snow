@@ -156,7 +156,7 @@ for (const [what, mask] of [
     assertCostPerCharacter(mask, regexes(1 << 15, "(/[\n"), regexes(1 << 21, "(/["), 4, "unclosed regular expressions");
   });
 
-test("a script or a condition that parses and names a secret is read as code and as a log line in time linear in its length, and no value glued to code shows (FIX-NEW)", () => {
+test("a script or a condition that parses and names a secret is read as code and as a log line in time linear in its length, and no value glued to code shows (FIX-144)", () => {
   // Statements with a value glued to the call after it and a term in a call's argument; each value its own.
   const unit = (i) =>
     `u_api_key=Zq7m${i.toString(36)}qgr.addEncodedQuery("u_secret=Zq7n${i.toString(36)}q^active=true");\nu_token=Zq7o${i.toString(36)}qgr.query();\n`;
@@ -176,7 +176,7 @@ test("a script or a condition that parses and names a secret is read as code and
   }
 });
 
-test("the merge of the readings is linear in the text: many markers, text that repeats, long code between values, and parts that the engine's own search reads in quadratic time (FIX-NEW)", () => {
+test("the merge of the readings is linear in the text: many markers, text that repeats, long code between values, and parts that the engine's own search reads in quadratic time (FIX-144)", () => {
   const repeat = (unit) => (size) => {
     let text = "";
     for (let i = 0; text.length + unit(i).length <= size; i++) text += unit(i);

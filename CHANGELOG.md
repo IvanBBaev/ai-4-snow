@@ -1092,7 +1092,7 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 - A script the journal keeps that names a secret, and a condition whose reading as code leaves code
   that parses and names a secret, is read as code, as a log line and, where it holds a literal that
   starts as an encoded query's term, as code that masks such a literal in a call's first argument;
-  what any of these readings hides of the text stays hidden (FIX-NEW). Before, a value glued onto
+  what any of these readings hides of the text stays hidden (FIX-144). Before, a value glued onto
   the code after it (`u_token=<value>gr.query()`) or a value in a call's string argument after a
   secret's name (`token = gr.addEncodedQuery('u_token=<value>^…')`,
   `u_password=<value>gs.info('api_key: <value>')`) could show there, which the masking before
@@ -1101,9 +1101,12 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   in the journal's script and 4 in conditions that B-250's masking hid showed; now none in the script
   and 3 in conditions, bare literals between statements that no rule finds. The run's log lines and
   the journal's other texts are masked as before. Such code can lose more than its values: brackets,
-  quotes, a call that is a secret's value, the rest of a line. `history show` and `list` read older
-  lines this way when they print them. The masking version is 10, so the next `discover` reads
-  everything again.
+  quotes, a call that is a secret's value, the rest of a line; and the whole script or condition is
+  one marker where one reading masks it whole (most often the reading as a log line, whose passes do
+  not settle there, as on `main`) or where what the readings keep cannot be lined up in one way. A
+  script that does not parse is not read the third way, which could turn its outline into one
+  marker. `history show` and `list` read older lines this way when they print them. The masking
+  version is 10, so the next `discover` reads everything again.
 - A result value written before B-252 could stay on disk in a part of a history line that the
   scrub kept as it was: a finished line glued onto a `started` or `blocked` line in a file the
   scrub had already marked, an entry glued where a value starts, a line past the 1,024-piece cap

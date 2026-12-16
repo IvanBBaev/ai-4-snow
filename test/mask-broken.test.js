@@ -275,7 +275,7 @@ test("text that parses keeps its structure: only a bare value, and a comment or 
     "var h = 0; h ^= s.charCodeAt(i); gs.info('token hash ' + h);",
   ];
   for (const script of same) assert.equal(maskScript(script).value, script);
-  // A value that is code after a secret's name: the script is read as a log line too, which masks it (FIX-NEW).
+  // A value that is code after a secret's name: the script is read as a log line too, which masks it (FIX-144).
   assert.equal(
     maskScript('var r = new sn_ws.RESTMessageV2(); r.setRequestHeader("Accept", "application/json"); var token = getToken();').value,
     `var r = new sn_ws.RESTMessageV2(); r.setRequestHeader("Accept", "application/json"); var token = ${M};`,
@@ -421,7 +421,7 @@ const IN_ARGUMENT = new RegExp(`${SECRET_LABEL}\\s*(?:===?|!==?|:=|=|:)\\s*(?:<o
 const GLUED_RECEIVER = /(?:=|:)\s*<V>[A-Za-z_$]/;
 const placeOf = (shape) => (IN_ARGUMENT.test(shape) ? "argument" : GLUED_RECEIVER.test(shape) ? "receiver" : "untargeted");
 
-test("in glued text that parses, a value in a call's argument or glued onto the next receiver shows in no reading: FIX-002's glued pieces and seeds (FIX-NEW)", () => {
+test("in glued text that parses, a value in a call's argument or glued onto the next receiver shows in no reading: FIX-002's glued pieces and seeds (FIX-144)", () => {
   const readings = {
     "the journal's script": (text) => maskLine({ kind: "started", script: text }).script,
     "a condition": (text) => maskText(text),
@@ -452,7 +452,7 @@ test("in glued text that parses, a value in a call's argument or glued onto the 
   });
 });
 
-test("a value glued to code or in a call's argument shows neither in the journal's script, written or masked again on read, nor in a condition (FIX-NEW)", () => {
+test("a value glued to code or in a call's argument shows neither in the journal's script, written or masked again on read, nor in a condition (FIX-144)", () => {
   let made = 0;
   const value = () => `Zq7g${(made++).toString(36)}x${"kQ7w".slice(made % 4)}Hn`;
   const inputs = [
@@ -497,7 +497,7 @@ test("a value glued to code or in a call's argument shows neither in the journal
 /** The values of `values` that `masked` shows. */
 const showing = (masked, values) => values.filter((value) => masked.includes(value));
 
-test("what the reading as code, as a log line or as code that masks a call's argument hides of a script or a condition stays hidden when they are merged, and the merged text masks to itself: glued pieces, a secret in a log-style argument, encoded queries in a call's argument (FIX-NEW)", () => {
+test("what the reading as code, as a log line or as code that masks a call's argument hides of a script or a condition stays hidden when they are merged, and the merged text masks to itself: glued pieces, a secret in a log-style argument, encoded queries in a call's argument (FIX-144)", () => {
   const corpora = [
     ...[11, 12, 13].flatMap((seed) => ["gluedfrag", "glued14"].map((family) => [`${family} ${seed}`, gluedPieces(seed, family), 300])),
     ...[11, 12, 13, 14, 15, 16].map((seed) => [`gluedlog ${seed}`, gluedPieces(seed, "gluedlog"), 300]),
@@ -534,7 +534,7 @@ test("what the reading as code, as a log line or as code that masks a call's arg
   assert.deepEqual(changed, []);
 });
 
-test("encoded queries in a call's argument, a value only where a rule should find it: what shows in each reading is pinned (FIX-NEW)", () => {
+test("encoded queries in a call's argument, a value only where a rule should find it: what shows in each reading is pinned (FIX-144)", () => {
   const readings = {
     "the journal's script": (text) => maskScript(text).value,
     "a condition": (text) => maskText(text),
@@ -557,7 +557,7 @@ test("encoded queries in a call's argument, a value only where a rule should fin
   assert.deepEqual(shown, { "the journal's script": 11, "a condition": 603, "an encoded query": 127, "a log line": 376 });
 });
 
-test("the review's examples: a value that the masking before showed, or that the first reading of round 1 showed, shows in no reading of the code (FIX-NEW)", () => {
+test("the review's examples: a value that the masking before showed, or that the first reading of round 1 showed, shows in no reading of the code (FIX-144)", () => {
   // Each value's halves apart, so that no committed line looks like a credential.
   const digits = ["9182", "73645"].join("");
   const key = ["Zq7Rt", "4Mx8Q"].join("");
@@ -601,7 +601,7 @@ test("the review's examples: a value that the masking before showed, or that the
   );
 });
 
-test("a condition masks to itself: a secret's term with every operator of a query, CONTAINS and SAMEAS too, values with `+`, `/` and `=` and parts that start with a digit, in code and alone (FIX-NEW)", () => {
+test("a condition masks to itself: a secret's term with every operator of a query, CONTAINS and SAMEAS too, values with `+`, `/` and `=` and parts that start with a digit, in code and alone (FIX-144)", () => {
   const random = mulberry32(4120);
   const int = (n) => Math.floor(random() * n);
   const pick = (xs) => xs[int(xs.length)];
@@ -632,4 +632,20 @@ test("a condition masks to itself: a secret's term with every operator of a quer
     }
   }
   assert.deepEqual(changed, []);
+});
+
+test("a script that does not parse is not read the third way, so it keeps its outline, which masks to itself, and is no one marker (FIX-144)", () => {
+  // The values' halves apart, so that no committed line looks like a credential.
+  const [term, key, compared] = [
+    ["qzvad", "hsyphed"],
+    ["Mznm72Qq", "Qm+Ce/k6n="],
+    ["Zq7nm7", "3xKyYd"],
+  ].map((halves) => halves.join(""));
+  const script = `this.u_token=decodeURIComponent(\`ORname<1^NQu_token>=${term}\`)gr.addQuery('u_secret', '${key}'); if (current.u_client_secret == '${compared}') y();`;
+  // Read without the outline, the third reading did not settle here, and the whole script was one marker.
+  const written = maskLine({ kind: "started", script });
+  assert.equal(written.script, `this.u_token=${M}\`${M}\`)gr.addQuery('u_secret', '${M}'); if (${M} == '${M}') ${M}();`);
+  // Masked again on read, as history show reads a line written now (FIX-119), it reads as it was written.
+  assert.equal(maskScript(written.script, true).value, written.script);
+  assert.equal(maskShown(written).script, written.script);
 });

@@ -32,6 +32,7 @@ const MODULES = {
   "story/card": "B-912",
   "story/capture-names": "B-971",
   "story/render": "B-912",
+  "story/labels": "B-912",
   "approval/key": "B-913",
   "approval/passphrase": "B-913",
   "approval/sign": "B-913",

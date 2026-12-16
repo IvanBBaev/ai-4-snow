@@ -90,12 +90,64 @@ export const card = {
   story: "demo-story",
   step: "one",
   frameId: sha("b"),
+  frameRevision: 1,
+  phase: "one",
   kind: "data",
   operations: 3,
   dependsOn: [],
   changeSetHash: sha("c"),
-  lines: ["insert incident: 1 record"],
+  instance: { host: "demo-instance.example.test", instanceId: "0123456789abcdef0123456789abcdef", build: "demo-build 1" },
+  class: "synthetic",
+  neverVersion: 1,
+  keyFp: "SHA256:abcdefghijklmnop",
+  newKey: false,
+  attestation: null,
+  records: [
+    { op: "insert", table: "incident", sysId: "1".repeat(32), modCount: null },
+    { op: "update", table: "incident", sysId: "1".repeat(32), modCount: 0 },
+    { op: "remove", table: "incident", sysId: "0123456789abcdef0123456789abcdef", modCount: 4 },
+  ],
+  verdict: "pass",
+  parameters: {},
+  versions: { cli: "0.1.0", kinds: 1 },
+  lines: ["1 insert incident \"demo\""],
   reserved: { file: null },
+};
+
+/** What the preview verb passes `build` for `changeset` under `frame` (B-911's manifest, B-913's key). @type {import("../../../src/story/card.js").CardInput} */
+export const cardInput = {
+  story: "demo-story",
+  step: "one",
+  frame,
+  changeSet: changeset,
+  records: [
+    {
+      op: "insert",
+      table: "incident",
+      ref: "r1",
+      name: "demo",
+      sysId: "1".repeat(32),
+      application: "Demo",
+      fields: [
+        { field: "short_description", before: null, after: "demo" },
+        { field: "priority", before: null, after: 3 },
+        { field: "active", before: null, after: true },
+      ],
+      modCount: null,
+      reversibility: "R1",
+      capture: "incident",
+    },
+    { op: "update", table: "incident", ref: "r1", name: "demo", sysId: "1".repeat(32), application: "Demo", fields: [{ field: "urgency", before: 3, after: 2 }], modCount: 0, reversibility: "R1", capture: "incident" },
+    { op: "remove", table: "incident", ref: null, name: "old demo", sysId: "0123456789abcdef0123456789abcdef", application: "Demo", fields: [], modCount: 4, reversibility: "R1", capture: "incident" },
+  ],
+  effects: { businessRules: [], flows: [], notifications: [], dataPolicies: [] },
+  verdict: "pass",
+  key: { fp: "SHA256:abcdefghijklmnop", createdAt: Date.parse("2030-01-01T00:00:00.000Z") },
+  now: Date.parse("2030-01-03T00:00:00.000Z"),
+  dependsOn: [],
+  parameters: {},
+  versions: { cli: "0.1.0", kinds: 1 },
+  knowledgeCoverage: null,
 };
 
 export const journalEvent = {
@@ -144,6 +196,9 @@ export const previewResult = {
   records: 3,
   tables: ["incident"],
   summary: [{ table: "incident", op: "insert", fields: ["short_description"] }],
+  manifest: cardInput.records,
+  effects: cardInput.effects,
+  verdict: "pass",
 };
 
 /** @type {import("../../../src/story/types.js").Await} */

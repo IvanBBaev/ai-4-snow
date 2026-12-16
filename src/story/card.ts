@@ -13,11 +13,10 @@ import type { ChangeSet, ChangeValue } from "./changeset.js";
 import type { Frame } from "./frame.js";
 import { frameId } from "./frame.js";
 import { SIGNATURE_LABEL } from "./labels.js";
+import { CARD_LIMITS } from "./types.js";
 import type { CardHash, DataClass, EpochMs, FrameId, Identifier, KeyFp, KindName, Reversibility, StoryId, SysId } from "./types.js";
 
-export const MAX_OPERATIONS = 10;
-export const MAX_LINES = 40;
-export const MAX_BYTES = 2048;
+const { operations: MAX_OPERATIONS, lines: MAX_LINES, bytes: MAX_BYTES } = CARD_LIMITS;
 /** A value longer than this many characters is shown by its hash and length, and counted under `Not shown:`. */
 export const MAX_VALUE = 256;
 /** The NEW KEY banner shows while the approval key is younger than this (B-913; OD-53 I4-U9). */
@@ -32,7 +31,7 @@ export const SPLIT =
   "split the change set: one kind a card, at most 10 operations, and dependent steps apart; the CLI never splits a card itself";
 
 /** `input: card-too-large` (exit 64): nothing is stored, and the agent splits the change set. */
-export class CardTooLargeError extends CliError {
+class CardTooLargeError extends CliError {
   constructor(why: string) {
     super(`card-too-large: ${why}`, EXIT.usage, "input", SPLIT, { kind: "card-too-large" });
   }
@@ -45,6 +44,8 @@ export type CardValue = ChangeValue;
 export interface CardRecord {
   op: "insert" | "update" | "remove";
   table: Identifier;
+  /** The change set's name for the record (an insert's `ref`, or the `{ref}` it targets), which later cards cite; null for a target by sys_id. */
+  ref: string | null;
   /** The record's display value: instance or agent text. */
   name: string;
   /** The record's sys_id; an insert's is the id it is created under (B-909). */
@@ -153,7 +154,7 @@ export interface CardApi {
 const BREAKS = /[\t\n\u2028\u2029]/g;
 
 /** Text as the card shows it, quoted: its own `\` and `"` escaped first, then C0, C1, `Cf`, bidi controls, tab, newline, U+2028 and U+2029 as `\uXXXX`, so an escape and literal text never look alike. */
-export function quoted(text: string): string {
+function quoted(text: string): string {
   const literal = text.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
   return `"${visibleText(literal).replace(BREAKS, (char) => `\\u${(char.codePointAt(0) ?? 0).toString(16).padStart(4, "0")}`)}"`;
 }
@@ -236,12 +237,12 @@ export const build: CardApi["build"] = (input) => {
     const table = checkName(record.table, "table");
     const mod = record.modCount === null ? "new" : `mod ${record.modCount}`;
     lines.push(
-      `${index + 1} ${record.op} ${table} ${quoted(record.name)} ${quoted(record.sysId.slice(0, 8))} · app ${quoted(record.application)} · ${mod} · ${record.reversibility} · capture ${quoted(record.capture)}`,
+      `${index + 1} ${record.op} ${table}${record.ref === null ? "" : ` ref ${quoted(record.ref)}`} ${quoted(record.name)} ${quoted(record.sysId.slice(0, 8))} · app ${quoted(record.application)} · ${mod} · ${record.reversibility} · capture ${quoted(record.capture)}`,
     );
     for (const { field, before, after } of record.fields) {
       const name = checkName(field, "field");
-      const change = record.op === "insert" ? `= ${shown(after, values, hidden)}` : `: ${shown(before, values, hidden)} → ${shown(after, values, hidden)}`;
-      lines.push(`  | ${name} ${change}`);
+      const change = record.op === "insert" ? ` = ${shown(after, values, hidden)}` : `: ${shown(before, values, hidden)} → ${shown(after, values, hidden)}`;
+      lines.push(`  | ${name}${change}`);
     }
   });
   lines.push(hidden.values ? `Not shown: ${hidden.values} value${hidden.values === 1 ? "" : "s"}, by hash and length` : "Not shown: nothing");

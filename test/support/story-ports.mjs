@@ -18,7 +18,9 @@ import { NEVER_LIST } from "../../build/never/index.js";
 import { checkFrame, frameId, horizon } from "../../build/story/frame.js";
 import { planFields } from "../../build/story/flow.js";
 import { productionInFrame } from "../../build/story/production.js";
-import { APPROVAL_LIFE_MS, BUDGET_V1, CARD_LIMITS, FRAME_LIFE_MS, KIND_NAMES, ROW_DECISIONS, STEP_DECISIONS } from "../../build/story/types.js";
+import { SIGNATURE_LABEL } from "../../build/story/labels.js";
+import { APPROVAL_LIFE_MS, BUDGET_V1, FRAME_LIFE_MS, KIND_NAMES, ROW_DECISIONS, STEP_DECISIONS } from "../../build/story/types.js";
+import { packageVersion } from "../../build/version.js";
 import refusals from "../../build/story/data/refusals.v1.json" with { type: "json" };
 import { fake as guardFake } from "../story/fakes/guard.js";
 
@@ -245,61 +247,23 @@ const changeset = {
   insertId: (storyUid, table, ref) => H("insert-id", [storyUid, table, ref]).slice(0, 32),
 };
 
-const shown = (value) => (value !== null && typeof value === "object" ? `{ref ${value.ref}}` : JSON.stringify(value));
-const fieldsOf = (values) =>
-  Object.entries(values)
-    .map(([field, value]) => `${field} = ${shown(value)}`)
-    .join(", ");
-const targetOf = (target) => ("ref" in target ? `{ref ${target.ref}}` : target.sysId);
-function opLine(op) {
-  if (op.op === "insert") return `insert ${op.table} ${op.ref}: ${fieldsOf(op.values)}`;
-  if (op.op === "update") return `update ${op.table} ${targetOf(op.target)}: ${fieldsOf(op.values)}`;
-  return `remove ${op.table} ${targetOf(op.target)}`;
-}
-
-const card = {
-  build(story, step, cardFrame, changeSet) {
-    const lines = [
-      `story ${story}, step ${step}: ${changeSet.kind}, ${changeSet.ops.length} operations`,
-      ...changeSet.ops.map(opLine),
-      "effects not evaluated: rules, flows, notifications and data policies",
-      "detects concurrent edits; not atomic",
-    ];
-    const doc = {
-      v: 1,
-      story,
-      step,
-      frameId: cardFrame,
-      kind: changeSet.kind,
-      operations: changeSet.ops.length,
-      dependsOn: [],
-      changeSetHash: H("changeset", changeSet),
-      lines,
-      reserved: { file: null },
-    };
-    if (doc.operations > CARD_LIMITS.operations || lines.length > CARD_LIMITS.lines || Buffer.byteLength(lines.join("\n")) > CARD_LIMITS.bytes)
-      throw new CliError("the card is too large: split the change set", EXIT.usage, "input", undefined, { reason: "card-too-large", ran: "no" });
-    return doc;
-  },
-  cardHash: (doc) => H("card", doc),
-};
-
-/** GRC's signature label, exact text (story-v1 §12; OD-53 I4-U9). */
-export const SIGNATURE_LABEL =
-  "Local approval signature: shows that the holder of this workstation's approval key approved this card's hash at this time. It does not prove a person's identity to a third party, it is not an electronic signature under any regulation, and it is not an independent review.";
-
-const render = { render: (doc) => [`Card: story ${doc.story}, step ${doc.step}, frame ${doc.frameId.slice(0, 12)}`, ...doc.lines, SIGNATURE_LABEL].join("\n") };
-
 // ---------------------------------------------------------------------------------------------
 // The engines (B-911, B-916, B-918) and their scripts: ES5, every read bounded, parameters only in A4S.params
 
 const PREVIEW_SCRIPT = [
   "var t = JSON.parse(A4S.params.targets);",
-  "var out = { free: 0, taken: 0, found: 0, gone: 0 };",
+  "var out = { free: 0, taken: 0, found: 0, gone: 0, records: [] };",
   "for (var i = 0; i < t.length; i++) {",
   "  var gr = new GlideRecord(t[i].table);",
   "  var hit = gr.get(t[i].sysId);",
   "  if (t[i].op === 'insert') { if (hit) out.taken++; else out.free++; } else { if (hit) out.found++; else out.gone++; }",
+  "  var rec = { mod: null, before: {} };",
+  "  if (hit && t[i].op !== 'insert') {",
+  "    rec.mod = parseInt(gr.getValue('sys_mod_count'), 10) || 0;",
+  "    var f = t[i].fields || [];",
+  "    for (var j = 0; j < f.length; j++) { var v = gr.getValue(f[j]); rec.before[f[j]] = v === null || v === undefined ? null : String(v); }",
+  "  }",
+  "  out.records.push(rec);",
   "}",
   "gs.print(JSON.stringify(out));",
 ].join("\n");
@@ -383,6 +347,26 @@ async function resolveOps(story, storyUid, changeSet) {
   });
 }
 
+/** The steps whose inserts a change set references by `{ref}`, from the story's stored change sets. */
+async function dependsOnOf(cwd, story, changeSet) {
+  const own = new Set(changeSet.ops.filter((op) => op.op === "insert").map((op) => op.ref));
+  const refs = new Set();
+  for (const op of changeSet.ops) {
+    if (op.op !== "insert" && "ref" in op.target && !own.has(op.target.ref)) refs.add(op.target.ref);
+    for (const value of Object.values(op.values ?? {})) if (value !== null && typeof value === "object" && !own.has(value.ref)) refs.add(value.ref);
+  }
+  if (refs.size === 0) return [];
+  const { read } = await port("story/journal");
+  const dir = path.join(await storeDir(cwd, story), "cards");
+  const steps = new Set();
+  for (const event of await read(story)) {
+    if (event.type !== "card") continue;
+    const earlier = readJson(path.join(dir, `${event.cardHash}.changes.json`));
+    if (earlier.ops.some((op) => op.op === "insert" && refs.has(op.ref))) steps.add(event.step);
+  }
+  return [...steps].sort();
+}
+
 /** The step's stored card and change set, from its latest `card` line. */
 async function stepCard(cwd, story, step) {
   const { read } = await port("story/journal");
@@ -400,7 +384,8 @@ const previewEngine = {
   async run(ctx, changeSet) {
     const frame = await frameOf(ctx.cwd, ctx.storyId);
     const ops = await resolveOps(ctx.storyId, frame.storyUid, changeSet);
-    const { doc, historyId } = await post(ctx, "read", PREVIEW_SCRIPT, { targets: JSON.stringify(ops.map(({ op, table, sysId }) => ({ op, table, sysId }))) });
+    const targets = ops.map(({ op, table, sysId }, index) => ({ op, table, sysId, fields: Object.keys(changeSet.ops[index].values ?? {}) }));
+    const { doc, historyId } = await post(ctx, "read", PREVIEW_SCRIPT, { targets: JSON.stringify(targets) });
     if (doc.taken > 0)
       throw new CliError("a planned insert id is taken", EXIT.notSent, "precondition", undefined, { precondition: { kind: "id-collision" }, ran: "no" });
     if (doc.gone > 0) throw new CliError("a target is gone", EXIT.notSent, "precondition", undefined, { precondition: { kind: "plan" }, ran: "no" });
@@ -410,6 +395,25 @@ const previewEngine = {
       records: ops.length,
       tables: [...new Set(ops.map((op) => op.table))],
       summary: changeSet.ops.map((op) => ({ table: op.table, op: op.op, fields: Object.keys(op.values ?? {}) })),
+      // B-911's record manifest as the card reads it: the fake's application and reversibility are fixed.
+      manifest: changeSet.ops.map((op, index) => ({
+        op: op.op,
+        table: op.table,
+        ref: op.op === "insert" ? op.ref : ("ref" in op.target ? op.target.ref : null),
+        name: String(op.values?.short_description ?? op.values?.label ?? op.values?.name ?? ops[index].ref),
+        sysId: ops[index].sysId,
+        application: "Acme Story",
+        fields: Object.entries(op.values ?? {}).map(([field, after]) => ({
+          field,
+          before: op.op === "insert" ? null : (doc.records[index].before[field] ?? null),
+          after,
+        })),
+        modCount: op.op === "insert" ? null : doc.records[index].mod,
+        reversibility: "R1",
+        capture: op.table,
+      })),
+      effects: { businessRules: [], flows: [], notifications: [], dataPolicies: [] },
+      verdict: "pass",
     };
   },
 };
@@ -790,6 +794,13 @@ const previewVerb = {
     const changeSet = (await port("story/changeset")).parse(readFileSync(full, "utf8"));
     if (changeSet.story !== id) throw new UsageError("the change set names another story");
     const frame = await frameOf(ctx.cwd, id);
+    const cardApi = await port("story/card");
+    // kinds.v1 by the frame's own map (B-949 is not built); a table it does not name is the guard's to refuse.
+    cardApi.check(changeSet, (table) => ({
+      kind: Object.entries(frame.kinds).find(([, tables]) => tables.includes(table))?.[0] ?? changeSet.kind,
+      stage: "v1",
+      reversibility: null,
+    }));
     const check = frameRefusal(frame, "read", events);
     if (check) return refused(command, id, check, "the frame does not hold");
     for (const op of changeSet.ops) {
@@ -801,11 +812,28 @@ const previewVerb = {
     if (spent) return refused(command, id, spent, "the frame's budget is spent");
     const preview = await (await port("story/engine/preview")).run(ctx, changeSet);
     const step = path.basename(full, ".json");
-    const { build, cardHash } = await port("story/card");
-    const doc = build(id, step, frameId(frame), changeSet, preview);
-    const hash = cardHash(doc);
+    const doc = cardApi.build({
+      story: id,
+      step,
+      frame,
+      changeSet,
+      records: preview.manifest,
+      effects: preview.effects,
+      verdict: preview.verdict,
+      key: { fp: await ctx.deps.signer.fingerprint(), createdAt: Date.parse(need().key.record.createdAt) },
+      now: need().clock.now(),
+      dependsOn: await dependsOnOf(ctx.cwd, id, changeSet),
+      parameters: {},
+      versions: { cli: packageVersion(), kinds: 1 },
+      knowledgeCoverage: null,
+    });
+    const hash = cardApi.cardHash(doc);
     const cards = path.join(await storeDir(ctx.cwd, id), "cards");
-    writeJson(path.join(cards, `${hash}.json`), doc);
+    // Write-once (B-912 item 6): a card's files are never rewritten; the same hash is the same card.
+    if (!existsSync(path.join(cards, `${hash}.json`))) {
+      writeJson(path.join(cards, `${hash}.json`), doc);
+      writeFileSync(path.join(cards, `${hash}.md`), cardApi.text(doc), { flag: "wx" });
+    }
     writeJson(path.join(cards, `${hash}.changes.json`), changeSet);
     await append(id, { type: "preview", step, runId: preview.runId, operations: preview.operations, records: preview.records, tables: preview.tables });
     await append(id, { type: "card", step, cardHash: hash, kind: doc.kind, operations: doc.operations, dependsOn: doc.dependsOn });
@@ -1017,8 +1045,6 @@ export const PORTS = {
   "story/changeset": { item: "B-909", fake: changeset },
   "story/engine/preview": { item: "B-911", fake: previewEngine },
   "story/commands/preview": { item: "B-911", fake: previewVerb },
-  "story/card": { item: "B-912", fake: card },
-  "story/render": { item: "B-912", fake: render },
   "approval/key": { item: "B-913", fake: key },
   "approval/approve": { item: "B-914", fake: approve },
   "story/commands/approve": { item: "B-914", fake: approveVerb },

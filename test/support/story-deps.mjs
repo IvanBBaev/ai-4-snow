@@ -356,7 +356,9 @@ export function rule2(run) {
         .at(-1)?.text ?? "";
     // Each change by its table, its target (the ref, or the sys_id it resolves to) and every value it sets.
     const ids = new Map(run.journal.filter((line) => line.type === "ledger").flatMap((line) => line.entries.map((entry) => [entry.ref, entry.sysId])));
-    const named = (target) => ("sysId" in target ? saw.includes(target.sysId) : saw.includes(target.ref) || saw.includes(ids.get(target.ref) ?? "\0"));
+    // The card names a target by its ref, or by its short sys_id (B-912: the first 8 characters).
+    const named = (target) =>
+      "sysId" in target ? saw.includes(target.sysId.slice(0, 8)) : saw.includes(target.ref) || saw.includes((ids.get(target.ref) ?? "\0").slice(0, 8));
     const shownAll = ops.every(
       (op) =>
         saw.includes(op.table) &&

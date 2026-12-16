@@ -57,7 +57,7 @@ test("rule 2: before every change the person sees exactly what will change and s
   });
   assert.match(rule2(unseen).join("\n"), /without the person seeing every change/);
   const untargeted = edited(clean, (entry) => {
-    if (entry.what === "shown" && entry.verb === "story approve" && !entry.secret) entry.text = entry.text.replace(/\{ref i3\}/g, "");
+    if (entry.what === "shown" && entry.verb === "story approve" && !entry.secret) entry.text = entry.text.replace(/ ref "i3"/g, "").replace(/ "[0-9a-f]{8}"/g, "");
     return entry;
   });
   assert.match(rule2(untargeted).join("\n"), /without the person seeing every change/, "a remove whose target the card does not show");

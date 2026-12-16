@@ -232,6 +232,7 @@ build/story/frame.js
 build/story/guard.js
 build/story/journal.js
 build/story/knowledge.js
+build/story/labels.js
 build/story/lease.js
 build/story/ledger.js
 build/story/machine.js

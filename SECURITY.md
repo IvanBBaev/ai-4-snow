@@ -683,7 +683,16 @@ does. Each is split between variables, literals and templates
 table-name characters, a listed table may have, in every branch and through a variable that
 grows, as in a script that parses (FIX-065). It knows no scopes, so variables of one name count
 as one, and an argument it cannot place (nested more than 200 deep, a variable in a script that
-writes names with an escape) counts as listed. Its `next` says to fix
+writes names with an escape) counts as listed. Besides its finer reading, it searches the whole text
+in every decoding the engine may apply (FIX-153): each escape form (`\u0073`, `\u{73}`, `\x73`, octal,
+a line continuation), literals joined by `+` or `.concat`, a template's literal holes, comments and
+regular expressions too. A write method named there (outside a sentence of a string) together with a
+listed table, property or preference makes the script never-blocked, a switch method of the update set
+or the application is never-blocked by its name alone, and a method of a write rule (`drop`,
+`deleteMultiple`) gives that rule's tier wherever its name stands, whatever the scan reads as its
+receiver or call form. This only adds findings. The names `update`, `insert` and `set` give no tier by
+their name alone, as they are as often a plain member or key; they count toward the never list, except as
+a plain word or a single literal (a case label, a setter), which only the finer reading judges. Its `next` says to fix
 the syntax, or, when the analyzer failed on a script that parses, to simplify the script and
 report the failure as a bug.
 

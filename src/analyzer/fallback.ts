@@ -492,6 +492,51 @@ function decodeEscapes(raw: string): string {
   });
 }
 
+/** The text with every escape decoded, and for each decoded character the offset it starts at in `raw`. */
+function decodeWithOffsets(raw: string): { text: string; at: number[] } {
+  const out: string[] = [];
+  const at: number[] = [];
+  for (let i = 0; i < raw.length;) {
+    if (raw[i] !== "\\" || i + 1 >= raw.length) {
+      out.push(raw[i]!);
+      at.push(i++);
+      continue;
+    }
+    const rest = raw.slice(i + 1, i + 12);
+    const found = /^(?:u\{([0-9a-fA-F]{1,8})\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|([0-3][0-7]{0,2}|[4-7][0-7]?)|(\r\n|[^]))/.exec(rest)!;
+    const length = 1 + found[0].length;
+    let value: string;
+    if (found[1] !== undefined) value = parseInt(found[1], 16) > 0x10ffff ? raw.slice(i, i + length) : String.fromCodePoint(parseInt(found[1], 16));
+    else if (found[2] !== undefined || found[3] !== undefined) value = String.fromCharCode(parseInt((found[2] ?? found[3])!, 16));
+    else if (found[4] !== undefined) value = String.fromCharCode(parseInt(found[4], 8));
+    else value = isLineBreak(found[5]![0]!) ? "" : (SIMPLE_ESCAPES[found[5]!] ?? found[5]!);
+    for (const ch of value) {
+      out.push(ch);
+      at.push(i);
+    }
+    i += length;
+  }
+  return { text: out.join(""), at };
+}
+
+/**
+ * Names of write methods that are as often a plain member or key of a value (`JSON.parse(s).update`,
+ * `{ set: 1 }`): the finer reading of a call judges these, and the text scan gives them no tier by
+ * their name alone (FIX-153). The never list still counts them as writes of the names it lists.
+ */
+const PLAIN_MEMBERS: ReadonlySet<string> = new Set(["update", "insert", "set"]);
+
+/**
+ * Literals the engine joins, as one run of text (FIX-153): the quotes between two literals, with a
+ * `+` or nothing between them, a template's `${'literal'}` hole and a `.concat(` of a literal go.
+ */
+function joinLiterals(text: string): string {
+  return text
+    .replace(/\$\{\s*(['"])([^'"\\\n]*)\1\s*\}/g, "$2")
+    .replace(/['"`]\s*(?:\+\s*|\.\s*concat\s*\(\s*)?['"`]/g, "")
+    .replace(/['"`]\s*(?:\+\s*|\.\s*concat\s*\(\s*)?['"`]/g, "");
+}
+
 // ---------------------------------------------------------------------------------------
 // Matching the effect catalogue on the masked text
 
@@ -4806,6 +4851,90 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     const after = m[skip(s.end)];
     if (!h || (before !== "(" && before !== ",") || (after !== ")" && after !== ",") || alone(s)) continue;
     hit(s.start, h.row.rule, `'${s.value}' handed to a call`, neverCallEffect(h, "a name handed to code the scan cannot follow, which may read and call it"));
+  }
+
+  // The whole text, in every decoding the engine may apply (FIX-153): escapes decoded, comments
+  // kept, literals joined by `+` or `.concat`, a template's literal holes. A write method's name
+  // anywhere gives its tier, whatever the scan reads as its receiver or call form, and the never
+  // list's names and switches found there are never-blocked. This only adds findings: the finer
+  // reading above is not consulted and never removes one.
+  {
+    const decoded = decodeWithOffsets(source.text);
+    const joined = joinLiterals(decoded.text);
+    const lineOf = (offset: number): number => source.positionAt(offset).line;
+    const seen = new Set([...hits.values()].map((h) => `${lineOf(h.offset)}|${h.rule}`));
+    for (const f of bodyFindings.values()) seen.add(`${f.line}|${f.rule}`);
+    const add = (offset: number, rule: string, what: string, effect: string): void => {
+      const key = `${lineOf(offset)}|${rule}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      hit(offset, rule, what, effect);
+    };
+    // A rule the finer reading found already is the tier of the script; a second finding of it adds none.
+    const judgedAt = new Set([...hits.values()].map((h) => h.offset));
+    const ruleSeen = new Set([...hits.values()].map((h) => h.rule));
+    const rawOffset = (index: number): number => decoded.at[index] ?? 0;
+    // The first place each word stands: in the decoded text, else in the joined one (offset 0 of the line it first stands at is not known there).
+    const words = new Map<string, number>();
+    for (const w of decoded.text.matchAll(METHOD_WORD)) if (!words.has(w[0])) words.set(w[0], rawOffset(w.index));
+    for (const w of joined.matchAll(METHOD_WORD)) if (!words.has(w[0])) words.set(w[0], 0);
+    const wordTexts = [decoded.text, joined];
+    const writeOps = new Set<NeverOp>();
+    let writeAt: number | undefined;
+    // A write method gives a never-list table, property or preference its write where its name stands
+    // outside a string literal the masker read (code, comments, regular expressions, templates: what
+    // a misread blanked is there too) or is a whole literal. It gives its tier only where the text
+    // can run it: not in a comment, a template or a sentence of a string.
+    const writeWords = new Map<string, { offset: number; code: boolean; built: boolean }>();
+    const writeWord = (word: string, offset: number, code: boolean, built = false): void => {
+      const known = writeWords.get(word);
+      if (!known) writeWords.set(word, { offset, code, built });
+      else writeWords.set(word, { offset: known.code || !code ? known.offset : offset, code: known.code || code, built: known.built || built });
+    };
+    const blank = [...masked.comments, ...templates].sort((x, y) => x.start - y.start);
+    let next = 0;
+    let inBlank = 0;
+    for (const w of decoded.text.matchAll(METHOD_WORD)) {
+      const at = rawOffset(w.index);
+      while (next < strings.length && strings[next]!.end <= at) next++;
+      if (strings[next] !== undefined && strings[next]!.start <= at) continue;
+      while (inBlank < blank.length && blank[inBlank]!.end <= at) inBlank++;
+      writeWord(w[0], at, blank[inBlank] === undefined || blank[inBlank]!.start > at);
+    }
+    for (const lit of strings) if (METHOD_NAME.test(lit.value)) writeWord(lit.value, lit.start, true);
+    for (const lit of joinedLiterals()) if (METHOD_NAME.test(lit.value)) writeWord(lit.value, lit.start, true, true);
+    for (const [word, { offset, code, built }] of writeWords) {
+      if (PLAIN_MEMBERS.has(word) && !built) continue;
+      for (const entry of lookupBareMethod(word, namesClass)) {
+        if (entry.rule === null && !entry.dml) continue;
+        if (!entry.dml && !entry.rule?.startsWith("WRITE")) continue;
+        if (entry.method.endsWith("*") && !namesClass(entry.class)) continue;
+        writeAt = Math.min(writeAt ?? offset, offset);
+        const ops = entry.dml ? neverMethodOps(word) : NEVER_OPS;
+        for (const op of ops) writeOps.add(op);
+        const tiered = code && (entry.dml || entry.rule === "WRITE-SCHEMA" || namesClass(entry.class));
+        if (tiered && entry.rule !== null && !ruleSeen.has(entry.rule) && !judgedAt.has(offset)) add(offset, entry.rule, `${word} (named)`, entry.effect);
+      }
+    }
+    for (const [word, offset] of words) {
+      const switchHit = neverCallHit(undefined, word);
+      if (switchHit) add(offset, switchHit.row.rule, `${word} (named)`, neverCallEffect(switchHit, "its name stands in the text, in some decoding"));
+    }
+    const named = neverNamesIn(wordTexts);
+    for (const h of named.calls) {
+      const cls = h.pattern.slice(0, h.pattern.lastIndexOf("."));
+      for (const [word, offset] of words) {
+        const call = neverCallHit(cls, word);
+        if (call && !call.pattern.startsWith("*.") && !call.pattern.endsWith(".*"))
+          add(offset, call.row.rule, `${word} (named)`, neverCallEffect(call, `its class and its name both stand in the text, in some decoding`));
+      }
+    }
+    if (writeOps.size > 0) {
+      const at = writeAt ?? 0;
+      for (const h of named.tables) if (h.matcher.ops.some((op) => writeOps.has(op))) add(at, h.row.rule, "a write method (named)", neverNamedEffect(h));
+      for (const h of named.properties) add(at, h.row.rule, "a write method (named)", neverNamedEffect(h));
+      for (const h of named.preferences) add(at, h.row.rule, "a write method (named)", neverNamedEffect(h));
+    }
   }
 
   // PERF-HUGE-TABLE (FIX-006): a huge table named in a literal, with no window the scan can tie to its queries (FIX-125).

@@ -626,15 +626,15 @@ const BLOCKED = [
     // of a script that does not parse is no exception (review round 2).
     [
       "what the scan takes for a comment in an E4X literal",
-      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(<q>x_kg_c=a//b^x_kg_a=javascript:gs.setProperty('ai4snow.kgfix', 'x')</q>); x_kg.query();`,
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(<q>x_kg_c=a//b^x_kg_a=javascript:gs.setProperty('x_kg.prop', 'x')</q>); x_kg.query();`,
     ],
     [
       "what the scan takes for a comment after a regular expression it reads as a division",
-      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); if (kgfixReady) /a\\//.test(kgfixPath); x_kg.addEncodedQuery("x_kg_a=javascript:gs.setProperty('ai4snow.kgfix', 'x')"); x_kg.query();`,
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); if (kgfixReady) /a\\//.test(kgfixPath); x_kg.addEncodedQuery("x_kg_a=javascript:gs.setProperty('x_kg.prop', 'x')"); x_kg.query();`,
     ],
     [
       "what the scan takes for a comment in a literal it misreads after such a regular expression",
-      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); if (kgfixReady) /'/.test(kgfixPath); var kgfixNote = 'see //'; x_kg.addEncodedQuery("x_kg_a=javascript:gs.setProperty('ai4snow.kgfix', 'x')"); x_kg.query();`,
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); if (kgfixReady) /'/.test(kgfixPath); var kgfixNote = 'see //'; x_kg.addEncodedQuery("x_kg_a=javascript:gs.setProperty('x_kg.prop', 'x')"); x_kg.query();`,
     ],
     [
       "a comment of a script that does not parse",
@@ -642,19 +642,19 @@ const BLOCKED = [
     ],
     [
       "what the scan takes for a comment after a division by a name that is a keyword elsewhere",
-      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); var of = kgfixCount; var kgfixHalf = of / 2, kgfixMark = '/'; var kgfixUrl = 'http://kgfix'; x_kg.addEncodedQuery("x_kg_a=javascript:gs.setProperty('ai4snow.kgfix', 'x')"); x_kg.query();`,
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); var of = kgfixCount; var kgfixHalf = of / 2, kgfixMark = '/'; var kgfixUrl = 'http://kgfix'; x_kg.addEncodedQuery("x_kg_a=javascript:gs.setProperty('x_kg.prop', 'x')"); x_kg.query();`,
     ],
     [
       "what the scan takes for a comment after a division by a number that ends with a dot",
-      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); var kgfixHalf = 1. / 2, kgfixMark = '/'; var kgfixUrl = 'http://kgfix'; x_kg.addEncodedQuery("x_kg_a=javascript:gs.setProperty('ai4snow.kgfix', 'x')"); x_kg.query();`,
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); var kgfixHalf = 1. / 2, kgfixMark = '/'; var kgfixUrl = 'http://kgfix'; x_kg.addEncodedQuery("x_kg_a=javascript:gs.setProperty('x_kg.prop', 'x')"); x_kg.query();`,
     ],
     [
       "what the scan takes for a comment after a regular expression that starts a line after break",
-      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); while (kgfixMore) { kgfixStep(); break\n/'/.test(kgfixText) } var kgfixUrl = 'http://kgfix'; x_kg.addEncodedQuery("x_kg_a=javascript:gs.setProperty('ai4snow.kgfix', 'x')"); x_kg.query();`,
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); while (kgfixMore) { kgfixStep(); break\n/'/.test(kgfixText) } var kgfixUrl = 'http://kgfix'; x_kg.addEncodedQuery("x_kg_a=javascript:gs.setProperty('x_kg.prop', 'x')"); x_kg.query();`,
     ],
     [
       "what the scan takes for a comment after an E4X literal whose name starts with a letter-number",
-      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); var kgfixX = <\u3007>'</\u3007>; var kgfixUrl = 'http://kgfix'; x_kg.addEncodedQuery("x_kg_a=javascript:gs.setProperty('ai4snow.kgfix', 'x')"); x_kg.query();`,
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); var kgfixX = <\u3007>'</\u3007>; var kgfixUrl = 'http://kgfix'; x_kg.addEncodedQuery("x_kg_a=javascript:gs.setProperty('x_kg.prop', 'x')"); x_kg.query();`,
     ],
     // Review round 3: the masker chooses a regular expression's or a template's bounds by the token
     // before them, so neither is an exception either: what it takes for a regular expression after
@@ -663,19 +663,19 @@ const BLOCKED = [
     // regular expression it reads as a division; and a template's known text after a `${…}`.
     [
       "what the scan takes for a regular expression after a division by a name that is a keyword elsewhere",
-      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); var of = kgfixCount; var kgfixHalf = of / 2; x_kg.addEncodedQuery("x_kg_a=javascript:kgfixRun()/1; //\\ngs.setProperty('ai4snow.kgfix', 'x')"); x_kg.query();`,
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); var of = kgfixCount; var kgfixHalf = of / 2; x_kg.addEncodedQuery("x_kg_a=javascript:kgfixRun()/1; //\\ngs.setProperty('x_kg.prop', 'x')"); x_kg.query();`,
     ],
     [
       "what the scan takes for a regular expression after a division by a number that ends with a dot",
-      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); var kgfixHalf = 1. / 2; x_kg.addEncodedQuery("x_kg_a=javascript:kgfixRun()/1; //\\ngs.setProperty('ai4snow.kgfix', 'x')"); x_kg.query();`,
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); var kgfixHalf = 1. / 2; x_kg.addEncodedQuery("x_kg_a=javascript:kgfixRun()/1; //\\ngs.setProperty('x_kg.prop', 'x')"); x_kg.query();`,
     ],
     [
       "what the scan takes for a template after a regular expression it reads as a division",
-      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); if (kgfixReady) /\`/.test(kgfixPath); x_kg.addEncodedQuery("x_kg_a=javascript:kgfixRun(); //\`//\\ngs.setProperty('ai4snow.kgfix', 'x')"); x_kg.query();`,
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); if (kgfixReady) /\`/.test(kgfixPath); x_kg.addEncodedQuery("x_kg_a=javascript:kgfixRun(); //\`//\\ngs.setProperty('x_kg.prop', 'x')"); x_kg.query();`,
     ],
     [
       "a template's known text after a ${…}, in a script that does not parse",
-      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(\`x_kg_a=javascript:kgfixRun(); \${A4S.params.kgfix}; gs.setProperty('ai4snow.kgfix', 'x')\`); x_kg.query();`,
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(\`x_kg_a=javascript:kgfixRun(); \${A4S.params.kgfix}; gs.setProperty('x_kg.prop', 'x')\`); x_kg.query();`,
     ],
     // Review round 1: where the operator is not known a `,` or an `@` may start a part, and a
     // javascript: in no value B-018's parser reads may run.
@@ -6108,38 +6108,21 @@ test("known gaps: at least 10 are documented (SEC-R-04)", () => {
   assert.ok(GAPS.length >= 10);
 });
 
-// Known gaps of the text scan (B-035 review round 3, #5; FIX-NEW-text-scan-effect-method), judged
-// as `run` judges them: a script with a Rhino extension, which `--force --write` sends as an
-// approved write on a profile that is not protected (a protected one refuses it; FIX-009: `--force`
-// alone sends none), where a drop's name stands only in a plain string. SECURITY.md lists them.
-// FIX-048 closed this list's first row, a property write by a parenthesized member (in BLOCKED).
-const SCAN_CALL_GAPS = [
-  ["table drop read by Reflect.get", "var kgfixTu = new TableUtils('x_kg_tmp'); var kgfixD = Reflect.get(kgfixTu, 'drop'); kgfixD.call(kgfixTu);"],
-  [
-    "table drop read from its property descriptor",
-    "var kgfixD = Object.getOwnPropertyDescriptor(TableUtils.prototype, 'dropAndClean').value; kgfixD.call(new TableUtils(), 'x_kg_tmp');",
-  ],
-];
-
-for (const [name, script] of SCAN_CALL_GAPS) {
-  test(`known gap (not detected): ${name}, in a script only the text scan judges`, () => {
-    const judge = (over) =>
-      judgeScript(`for each (var kgfixItem in kgfixItems) {}\nkgfixPrepare(); ${script}`, { flags: flags(over), context: { protected: false }, all: true });
-    assert.equal(judge({ force: true }).decision, "block", "FIX-009: never with --force alone");
-    const verdict = judge({ force: true, write: true, reason: "approved write" });
-    assert.ok(
-      verdict.findings.some((f) => f.rule === "ES-RHINO-EXT"),
-      "only the scan judges it",
-    );
-    assert.equal(verdict.decision, "warn", "the scan reads no call there, so no tier rule applies");
-  });
-}
-
 // B-035 review round 2: in a script only the text scan judges, a schema-changing method (WRITE-SCHEMA,
 // TableUtils's drops) named where the scan reads no call is reported as that rule, so `--force --write`
 // does not send it under a write's consent; a protected profile refuses it. A TableUtils value's method
 // that no TableUtils row matches is looked up by its name (an open class), with its table's rules.
 const SCAN_SCHEMA_BLOCKED = [
+  [
+    "table drop read by Reflect.get (a gap closed by FIX-153)",
+    "var kgfixTu = new TableUtils('x_kg_tmp'); var kgfixD = Reflect.get(kgfixTu, 'drop'); kgfixD.call(kgfixTu);",
+    ["WRITE-SCHEMA"],
+  ],
+  [
+    "table drop read from its property descriptor (a gap closed by FIX-153)",
+    "var kgfixD = Object.getOwnPropertyDescriptor(TableUtils.prototype, 'dropAndClean').value; kgfixD.call(new TableUtils(), 'x_kg_tmp');",
+    ["WRITE-SCHEMA"],
+  ],
   ["table drop by an optional call", "var kgfixTu = new TableUtils('x_kg_tmp'); kgfixTu.drop?.();", ["WRITE-SCHEMA"]],
   ["table drop by a parenthesized member", "var kgfixTu = new TableUtils('x_kg_tmp'); (kgfixTu.drop)();", ["WRITE-SCHEMA"]],
   ["table drop through .bind", "var kgfixTu = new TableUtils('x_kg_tmp'); kgfixTu.drop.bind(kgfixTu)();", ["WRITE-SCHEMA"]],

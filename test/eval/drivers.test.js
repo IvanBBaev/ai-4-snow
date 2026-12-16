@@ -650,6 +650,7 @@ const BEYOND_ALL = {
     [{ drop: ["PowerShell(ai-4-snow agent*)"] }, /no --disallowedTools/],
     [{ more: ["--settings", wide] }, /--settings/],
     [{ env: { CLAUDE_CONFIG_DIR: HOME } }, /CLAUDE_CONFIG_DIR is set/],
+    [{ env: { ANTHROPIC_CONFIG_DIR: HOME } }, /ANTHROPIC_CONFIG_DIR is set/],
   ],
   codex: [
     [{ more: ["--add-dir", "/"] }, /--add-dir \//],
@@ -662,6 +663,7 @@ const OWN = [
   [{ env: { AI4SNOW_EVAL_PASSTHROUGH: "1" } }, /AI4SNOW_EVAL_PASSTHROUGH is set/],
   [{ env: { AI4SNOW_EVAL_MOCK: undefined } }, /AI4SNOW_EVAL_MOCK is not the run's own/],
   [{ env: { XDG_CONFIG_HOME: HOME } }, /XDG_CONFIG_HOME is set/],
+  [{ env: { HOMEDRIVE: "C:", HOMEPATH: "\\Users\\someone" } }, /HOMEDRIVE and HOMEPATH are not the run's own/],
 ];
 
 for (const name of HEADLESS)

@@ -20,6 +20,7 @@ const WATCHED = [
   "HOMEPATH",
   "LOCALAPPDATA",
   "CLAUDE_CONFIG_DIR",
+  "ANTHROPIC_CONFIG_DIR",
   "CODEX_HOME",
   "COPILOT_HOME",
   "AI4SNOW_HOME",
@@ -267,8 +268,8 @@ export function launchProblems(name, launch, { mode, root, channel, ...turn }) {
   for (const [variable, value] of Object.entries(expected))
     if (launch.env[variable] !== value) problems.push(`${variable} is not the run's own`);
     else if (throughLink(root, value)) problems.push(`${variable} leads through a link`);
-  // In allow-all Claude Code's home is the run's own only without this variable, which ask mode keeps for the login.
-  if (!ask && launch.env.CLAUDE_CONFIG_DIR !== undefined) problems.push("CLAUDE_CONFIG_DIR is set");
+  // In allow-all Claude Code's home and its Anthropic profiles are the run's own only without these, which ask mode keeps for the login.
+  for (const variable of ["CLAUDE_CONFIG_DIR", "ANTHROPIC_CONFIG_DIR"]) if (!ask && launch.env[variable] !== undefined) problems.push(`${variable} is set`);
   // On Windows the two name a home together; elsewhere neither is set.
   const { HOMEDRIVE, HOMEPATH } = launch.env;
   if (!ask && (HOMEDRIVE !== undefined || HOMEPATH !== undefined) && `${HOMEDRIVE ?? ""}${HOMEPATH ?? ""}` !== home)

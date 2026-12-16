@@ -100,5 +100,6 @@ export function ownHome(root) {
     XDG_STATE_HOME: undefined,
     XDG_CACHE_HOME: undefined,
     CLAUDE_CONFIG_DIR: undefined,
+    ANTHROPIC_CONFIG_DIR: undefined,
   };
 }

@@ -501,7 +501,8 @@ environment, and below each home of the account (`HOME` and the system's own) th
 Windows, `~/AppData/Local/ai-4-snow/config`. The check lists the names in these folders and reads no profile (Q-027); one
 that cannot be read counts as one that may hold a profile. A profile anywhere else is not seen, and the agent can name its
 folder in `AI4SNOW_HOME`: the shim then reads that profile and logs its host. Rule that out yourself. The harness then gets
-a home of its own (`HOME`, `USERPROFILE`, the application folders), so it finds no login there. Give it one by the
+a home of its own (`HOME`, `USERPROFILE`, the application folders, and no `CLAUDE_CONFIG_DIR` or `ANTHROPIC_CONFIG_DIR`,
+which the check refuses there), so it finds no login there. Give it one by the
 environment: `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, `COPILOT_GITHUB_TOKEN` or `GH_TOKEN`, `CODEX_API_KEY` (Codex
 needs this in ask mode too). The agent can read it there, so give it a credential of the eval's own: a token limited to the
 harness's model requests where the harness has one, and an API key with a spend limit. On Windows `HOMEDRIVE` and

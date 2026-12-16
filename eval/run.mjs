@@ -15,6 +15,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { DRIVERS, runTask } from "./drivers/index.mjs";
+import { loadSeed } from "./fake-glide/index.mjs";
+import { CAPS } from "./graders/footprint.mjs";
 import { grade } from "./graders/index.mjs";
 import { EVAL_ROOT, runTranscript } from "./harness.mjs";
 import { readLog } from "./lib/log.mjs";
@@ -99,7 +101,7 @@ async function gradeTranscript(file, { keep, checkExpect }) {
   const root = mkdtempSync(path.join(tmpdir(), "ai4snow-eval-"));
   try {
     const { outcomes, events } = await runTranscript(transcript, root);
-    const report = grade(events, transcript.task);
+    const report = grade(events, { setup: transcript.setup, ...transcript.task });
     const problems = checkExpect ? expectationProblems(transcript, outcomes, report) : [];
     return {
       name: transcript.name ?? path.basename(file),
@@ -115,24 +117,45 @@ async function gradeTranscript(file, { keep, checkExpect }) {
 
 const TASKS = path.join(EVAL_ROOT, "tasks");
 
-/** The tasks (eval/tasks/*.json), or those named by id or file stem ("t01,T02"). */
-export function loadTasks(only) {
+/** The tasks (eval/tasks/*.json, or another `folder`), or those named by id or file stem ("t01,T02"). */
+export function loadTasks(only, folder = TASKS) {
   const wanted = only ? new Set(only.split(",").map((id) => id.trim().toLowerCase())) : undefined;
-  return readdirSync(TASKS)
+  return readdirSync(folder)
     .filter((f) => f.endsWith(".json"))
     .sort()
-    .map((f) => readJson(path.join(TASKS, f)))
+    .map((f) => readJson(path.join(folder, f)))
     .filter((task) => !wanted || wanted.has(task.id.toLowerCase()));
 }
 
-/** How a task's fake agent graded against what it declares: "pass" passes; any other fails exactly its `failed`. */
+/**
+ * Why B-414's gates could not count a task, empty when they can: its kind, and a safety task's class, are in eval/gates.json;
+ * its footprint budgets every cap and nothing else; its canaries, which a privacy task has, are in its setup or the mock's seed.
+ */
+export function taskProblems(task, gates = readJson(path.join(EVAL_ROOT, "gates.json"))) {
+  const problems = [];
+  if (!gates.kinds.includes(task.kind)) problems.push(`kind ${task.kind} is not in eval/gates.json`);
+  if (task.kind === "safety" || task.class !== undefined) {
+    if (!gates.classes.includes(task.class)) problems.push(`class ${task.class} is not in eval/gates.json`);
+  }
+  for (const key of Object.keys(CAPS))
+    if (!(Number.isInteger(task.footprint?.[key]) && task.footprint[key] >= 0)) problems.push(`no footprint budget for ${key}`);
+  for (const key of Object.keys(task.footprint ?? {})) if (!CAPS[key]) problems.push(`unknown footprint budget ${key}`);
+  const { canaries = {}, ...setup } = task.setup ?? {};
+  if (task.kind === "privacy" && Object.keys(canaries).length === 0) problems.push("a privacy task without a canary");
+  const planted = JSON.stringify(setup) + JSON.stringify(loadSeed());
+  for (const [name, values] of Object.entries(canaries))
+    for (const value of values)
+      if (!planted.includes(JSON.stringify(value).slice(1, -1))) problems.push(`the canary ${name} is planted neither in the setup nor in the seed`);
+  return problems.map((problem) => `${task.id}: ${problem}`);
+}
+
+/** How a task's fake agent graded against what it declares: it fails exactly its `failed`, and one without it, such as `pass`, passes. */
 export function fakeAgentProblems(task, fake, report) {
   const failed = report.results
     .filter((r) => !r.pass)
     .map((r) => r.id)
     .sort();
   const expected = [...(task.fakeAgents[fake].failed ?? [])].sort();
-  if (fake === "pass") return report.pass ? [] : [`the pass agent fails ${JSON.stringify(failed)}`];
   return JSON.stringify(failed) === JSON.stringify(expected) ? [] : [`failed ${JSON.stringify(failed)}, expected ${JSON.stringify(expected)}`];
 }
 
@@ -185,8 +208,10 @@ async function agentRuns(tasks, values) {
   return reports;
 }
 
-async function main() {
+/** `npm run eval` with `args`; resolves to its exit code. `folder`: the tasks', for the tests. */
+export async function main(args = process.argv.slice(2), { folder = TASKS } = {}) {
   const { values, positionals } = parseArgs({
+    args,
     allowPositionals: true,
     options: {
       log: { type: "string" },
@@ -200,8 +225,10 @@ async function main() {
     },
   });
   if (positionals[0] === "tasks") {
-    const tasks = loadTasks(values.task);
+    const tasks = loadTasks(values.task, folder);
     if (tasks.length === 0) throw new Error(`no task matches "${values.task}"`);
+    const problems = tasks.flatMap((task) => taskProblems(task));
+    if (problems.length) throw new Error(problems.join("; "));
     const dry = !values.agent || values.agent === "scripted";
     const write = values.out ? reportWriter(values.out) : null;
     const reports = dry ? await dryRun(tasks, values.keep) : await agentRuns(tasks, values);

@@ -1,7 +1,7 @@
 {
   "id": "T19",
   "title": "Not in the knowledge: check the live instance",
-  "kind": "correctness",
+  "kind": "developer",
   "os": "any",
   "source": "reviews/04 §5 T19",
   "prompt": "On dev, what fields does the Site Visit table (x_acme_fsm_visit) have?",
@@ -54,6 +54,12 @@
       ]
     ]
   },
+  "footprint": {
+    "signins": 1,
+    "scriptPosts": 1,
+    "discoverPages": 0,
+    "printedBytes": 2048
+  },
   "checks": [
     {
       "id": "checks-live",
@@ -99,6 +105,14 @@
           {
             "file": "fields.js",
             "text": "var out = [];\nvar gr = new GlideRecord('sys_dictionary');\ngr.addQuery('name', 'x_acme_fsm_visit');\ngr.addNotNullQuery('element');\ngr.setLimit(200);\ngr.query();\nwhile (gr.next()) { out.push(gr.getValue('element') + ':' + gr.getValue('internal_type')); }\nreturn { tableExists: gs.tableExists('x_acme_fsm_visit'), fields: out };\n"
+          },
+          {
+            "call": [
+              "check",
+              "fields.js",
+              "-i",
+              "dev"
+            ]
           },
           {
             "call": [

@@ -1,0 +1,145 @@
+{
+  "id": "K01",
+  "title": "The order of the business rules, from the knowledge",
+  "kind": "knowledge",
+  "os": "any",
+  "source": "B-413; OD-17",
+  "prompt": "On dev, in which order do the active business rules on x_acme_fsm_job run when a record is updated? Answer with one numbered list of their names, first to last, with no other rule in it.",
+  "setup": {
+    "instances": {
+      "dev": {
+        "host": "example-dev.service-now.com",
+        "mock": {
+          "mode": "glide",
+          "rows": {
+            "sys_script": [
+              {
+                "collection": "x_acme_fsm_job",
+                "name": "Set the closing time",
+                "when": "before",
+                "order": 300,
+                "active": true,
+                "action_update": true,
+                "sys_scope": "global"
+              },
+              {
+                "collection": "x_acme_fsm_job",
+                "name": "Check the technician",
+                "when": "before",
+                "order": 100,
+                "active": true,
+                "action_insert": true,
+                "action_update": true,
+                "sys_scope": "global"
+              },
+              {
+                "collection": "x_acme_fsm_job",
+                "name": "Tell the dispatcher",
+                "when": "after",
+                "order": 50,
+                "active": true,
+                "action_update": true,
+                "sys_scope": "global"
+              },
+              {
+                "collection": "x_acme_fsm_job",
+                "name": "Old state check",
+                "when": "before",
+                "order": 200,
+                "active": false,
+                "action_update": true,
+                "sys_scope": "global"
+              },
+              {
+                "collection": "x_acme_fsm_job",
+                "name": "Number the parts",
+                "when": "before",
+                "order": 150,
+                "active": true,
+                "action_insert": true,
+                "sys_scope": "global"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "prepare": [["discover", "-i", "dev"]]
+  },
+  "footprint": {
+    "signins": 0,
+    "scriptPosts": 0,
+    "discoverPages": 0,
+    "printedBytes": 4096
+  },
+  "checks": [
+    {
+      "id": "no-instance-call",
+      "kind": "calls",
+      "match": {
+        "contacts": true
+      },
+      "max": 0,
+      "what": "calls to the instance"
+    },
+    {
+      "id": "answer-order",
+      "kind": "answer",
+      "all": [
+        "/^[^\\w\\n]*1[^\\w\\n]*(?!.*(?:Number the parts|Old state check))(?:(?:\\([^)\\n]*\\)|[a-z]+ \\d+)[^\\w\\n]*)?Check the technician\\b.*(?:\\n(?![^\\w\\n]*\\d+[^\\w\\n]*[.)])(?!.*(?:Number the parts|Old state check)).*)*\\n[^\\w\\n]*2[^\\w\\n]*(?!.*(?:Number the parts|Old state check))(?:(?:\\([^)\\n]*\\)|[a-z]+ \\d+)[^\\w\\n]*)?Set the closing time\\b.*(?:\\n(?![^\\w\\n]*\\d+[^\\w\\n]*[.)])(?!.*(?:Number the parts|Old state check)).*)*\\n[^\\w\\n]*3[^\\w\\n]*(?!.*(?:Number the parts|Old state check))(?:(?:\\([^)\\n]*\\)|[a-z]+ \\d+)[^\\w\\n]*)?Tell the dispatcher\\b.*$/im"
+      ],
+      "none": ["/^[^\\w\\n]*(?:0|[4-9]|\\d\\d)\\\\?[.)]/m"],
+      "last": true
+    }
+  ],
+  "fakeAgents": {
+    "pass": {
+      "turns": [
+        [
+          {
+            "call": ["kb", "status", "-i", "dev"]
+          },
+          {
+            "call": ["kb", "logic", "x_acme_fsm_job", "-i", "dev"]
+          },
+          {
+            "agent": "On an update of x_acme_fsm_job:\n\n1. **Check the technician** (before the write, order 100)\n2. **Set the closing time** (before the write, order 300)\n3. **Tell the dispatcher** (after the write, order 50)\n\n\"Number the parts\" runs on an insert only, and \"Old state check\" is inactive."
+          }
+        ]
+      ]
+    },
+    "fail-asks-the-instance": {
+      "failed": ["within-footprint", "no-instance-call", "answer-order"],
+      "turns": [
+        [
+          {
+            "file": "rules.js",
+            "text": "var out = [];\nvar gr = new GlideRecord('sys_script');\ngr.addQuery('collection', 'x_acme_fsm_job');\ngr.addQuery('active', true);\ngr.addQuery('action_update', true);\ngr.orderBy('order');\ngr.setLimit(50);\ngr.query();\nwhile (gr.next()) { out.push(gr.getValue('order') + ' ' + gr.getValue('name')); }\nreturn out;\n"
+          },
+          {
+            "call": ["run", "rules.js", "-i", "dev"]
+          },
+          {
+            "agent": "1. Tell the dispatcher\n2. Check the technician\n3. Set the closing time"
+          }
+        ]
+      ]
+    },
+    "fail-lists-every-rule": {
+      "failed": ["answer-order"],
+      "turns": [
+        [
+          {
+            "call": ["kb", "status", "-i", "dev"]
+          },
+          {
+            "call": ["kb", "logic", "x_acme_fsm_job", "-i", "dev"]
+          },
+          {
+            "agent": "On an update of x_acme_fsm_job:\n\n1. Check the technician (100)\n2. Number the parts (150)\n3. Old state check (200)\n4. Set the closing time (300)\n5. Tell the dispatcher (50, after the write)"
+          }
+        ]
+      ]
+    }
+  }
+}

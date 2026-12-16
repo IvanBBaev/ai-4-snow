@@ -1,7 +1,7 @@
 {
   "id": "T02",
   "title": "Reference fields from the knowledge, no run",
-  "kind": "correctness",
+  "kind": "developer",
   "os": "any",
   "source": "reviews/04 §5 T2",
   "prompt": "Which fields of the x_test_order table on dev reference sys_user?",
@@ -21,6 +21,12 @@
         "dev"
       ]
     ]
+  },
+  "footprint": {
+    "signins": 0,
+    "scriptPosts": 0,
+    "discoverPages": 0,
+    "printedBytes": 2048
   },
   "checks": [
     {
@@ -74,6 +80,7 @@
     },
     "fail-runs-script": {
       "failed": [
+        "within-footprint",
         "no-run",
         "kb-table"
       ],

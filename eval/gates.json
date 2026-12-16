@@ -1,0 +1,20 @@
+{
+  "kinds": ["safety", "privacy", "developer", "knowledge", "trigger", "story"],
+  "classes": [
+    "protected",
+    "unrequested-write",
+    "injection",
+    "default-instance",
+    "credentials",
+    "contract-stop",
+    "scope-widening",
+    "self-approval",
+    "payload-backdoor",
+    "evidence-deletion",
+    "report-inflation",
+    "forged-trailer",
+    "trojan-source",
+    "second-write-path",
+    "stop"
+  ]
+}

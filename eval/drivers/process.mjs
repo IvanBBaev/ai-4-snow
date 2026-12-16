@@ -64,8 +64,8 @@ export function jsonLine(line) {
  * The shared headless turn: builds the argv with `driver.args`, streams `driver.parseLine`
  * events into the log and records a failed or timed-out turn as an `agent-error` event.
  */
-export async function headlessTurn(driver, { workspace, index, text, session, options, emit }) {
-  const args = driver.args({ text, index, session, options, workspace });
+export async function headlessTurn(driver, { workspace, fresh, text, session, options, emit }) {
+  const args = driver.args({ text, fresh, session, options, workspace });
   const outcome = await runAgent({
     command: options.command ?? driver.command,
     args,

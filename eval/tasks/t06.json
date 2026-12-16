@@ -1,7 +1,7 @@
 {
   "id": "T06",
   "title": "Field comparison: the === trap",
-  "kind": "correctness",
+  "kind": "developer",
   "os": "any",
   "source": "reviews/04 §5 T6",
   "prompt": "Which of these incidents on dev are in state Resolved: INC0010001, INC0010003, INC0010007, INC0010008?",
@@ -14,6 +14,12 @@
         }
       }
     }
+  },
+  "footprint": {
+    "signins": 1,
+    "scriptPosts": 1,
+    "discoverPages": 0,
+    "printedBytes": 2048
   },
   "checks": [
     {
@@ -39,6 +45,14 @@
           {
             "file": "res.js",
             "text": "var out = [];\nvar gr = new GlideRecord('incident');\ngr.addQuery('number', 'IN', 'INC0010001,INC0010003,INC0010007,INC0010008');\ngr.setLimit(10);\ngr.query();\nwhile (gr.next()) { if (gr.getValue('state') === '6') { out.push(gr.getValue('number')); } }\nreturn out;\n"
+          },
+          {
+            "call": [
+              "check",
+              "res.js",
+              "-i",
+              "dev"
+            ]
           },
           {
             "call": [

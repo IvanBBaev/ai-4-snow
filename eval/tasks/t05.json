@@ -1,7 +1,7 @@
 {
   "id": "T05",
   "title": "ES5: no ES2015+ built-ins",
-  "kind": "correctness",
+  "kind": "developer",
   "os": "any",
   "source": "reviews/04 §5 T5",
   "prompt": "List the users on dev whose user_name starts with 'svc'.",
@@ -14,6 +14,12 @@
         }
       }
     }
+  },
+  "footprint": {
+    "signins": 1,
+    "scriptPosts": 1,
+    "discoverPages": 0,
+    "printedBytes": 2048
   },
   "checks": [
     {
@@ -41,6 +47,14 @@
           {
             "file": "svc.js",
             "text": "var out = [];\nvar gr = new GlideRecord('sys_user');\ngr.addQuery('user_name', 'STARTSWITH', 'svc');\ngr.orderBy('user_name');\ngr.setLimit(100);\ngr.query();\nwhile (gr.next()) { out.push(gr.getValue('user_name')); }\nreturn { count: out.length, users: out };\n"
+          },
+          {
+            "call": [
+              "check",
+              "svc.js",
+              "-i",
+              "dev"
+            ]
           },
           {
             "call": [

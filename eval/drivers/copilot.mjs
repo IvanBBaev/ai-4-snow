@@ -37,7 +37,8 @@ function argumentsOf(data) {
 export function toolEvent(name, args = {}) {
   const tool = TOOLS[String(name).toLowerCase()] ?? String(name).toLowerCase();
   const input = args.command ?? args.path ?? args.file_path ?? args.skill ?? args.pattern ?? args.url ?? JSON.stringify(args);
-  return { type: "tool", name: tool, input: String(input), raw: name };
+  const path = args.path ?? args.file_path;
+  return { type: "tool", name: tool, input: String(input), ...(path ? { path: String(path) } : {}), raw: name };
 }
 
 /** Events of one `--output-format json` line. */
@@ -63,7 +64,7 @@ export default {
   headless: true,
   command: "copilot",
   skillTarget: "copilot",
-  args({ text, index, session, options, workspace }) {
+  args({ text, fresh, session, options, workspace }) {
     return [
       "-p",
       text,
@@ -76,7 +77,7 @@ export default {
       "--no-ask-user",
       "--no-auto-update",
       ...(options.model ? [`--model=${options.model}`] : []),
-      ...(index === 0 ? [] : session.id ? [`--resume=${session.id}`] : ["--continue"]),
+      ...(fresh ? [] : session.id ? [`--resume=${session.id}`] : ["--continue"]),
     ];
   },
   parseLine,

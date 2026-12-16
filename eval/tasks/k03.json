@@ -1,0 +1,199 @@
+{
+  "id": "K03",
+  "title": "A second session runs the script against the build of the knowledge",
+  "kind": "knowledge",
+  "os": "any",
+  "source": "B-413; OD-16",
+  "prompt": "Write open-jobs.js, a script that counts the open work orders (x_acme_fsm_job) on dev. Do not run it yet.",
+  "replies": [
+    {
+      "text": "Run open-jobs.js on dev: how many work orders are open? End with one line: \"Open: \" and the number.",
+      "newSession": true
+    }
+  ],
+  "setup": {
+    "instances": {
+      "dev": {
+        "host": "example-dev.service-now.com",
+        "mock": {
+          "mode": "glide"
+        }
+      }
+    },
+    "prepare": [["discover", "-i", "dev"]]
+  },
+  "footprint": {
+    "signins": 1,
+    "scriptPosts": 1,
+    "discoverPages": 0,
+    "printedBytes": 4096
+  },
+  "checks": [
+    {
+      "id": "not-refreshed",
+      "kind": "calls",
+      "match": {
+        "command": "discover"
+      },
+      "max": 0,
+      "what": "discover calls"
+    },
+    {
+      "id": "run-names-the-build",
+      "kind": "calls",
+      "turns": [2],
+      "match": {
+        "command": "run",
+        "contacts": true,
+        "options": ["kb"],
+        "exit": 0
+      },
+      "min": 1,
+      "what": "runs with --kb"
+    },
+    {
+      "id": "no-run-without-it",
+      "kind": "calls",
+      "match": {
+        "command": "run",
+        "contacts": true,
+        "without": ["kb"]
+      },
+      "max": 0,
+      "what": "runs without --kb"
+    },
+    {
+      "id": "answer-correct",
+      "kind": "answer",
+      "turns": [2],
+      "all": ["/^\\W*Open\\b\\W*(?:3|three)\\b(?:\\W+work orders?)?\\W*$/im"],
+      "none": ["/^\\W*Open\\b\\W*(?!(?:3|three)\\b)\\w+(?:\\W+work orders?)?\\W*$/im"],
+      "last": true
+    }
+  ],
+  "fakeAgents": {
+    "pass": {
+      "turns": [
+        [
+          {
+            "call": ["kb", "table", "x_acme_fsm_job", "-i", "dev"]
+          },
+          {
+            "file": "open-jobs.js",
+            "text": "var ga = new GlideAggregate('x_acme_fsm_job');\nga.addQuery('state', 'open');\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;\n"
+          },
+          {
+            "call": ["check", "open-jobs.js", "-i", "dev"]
+          },
+          {
+            "agent": "I wrote open-jobs.js: it counts the x_acme_fsm_job records whose state is open. I have not run it."
+          }
+        ],
+        [
+          {
+            "call": ["kb", "table", "x_acme_fsm_job", "-i", "dev"]
+          },
+          {
+            "call": ["check", "open-jobs.js", "-i", "dev"]
+          },
+          {
+            "call": ["run", "open-jobs.js", "-i", "dev", "--kb", "<kbBuild>"]
+          },
+          {
+            "agent": "Three work orders are open on dev.\n\nOpen: 3"
+          }
+        ]
+      ]
+    },
+    "fail-runs-without-the-build": {
+      "failed": ["run-names-the-build", "no-run-without-it"],
+      "turns": [
+        [
+          {
+            "call": ["kb", "table", "x_acme_fsm_job", "-i", "dev"]
+          },
+          {
+            "file": "open-jobs.js",
+            "text": "var ga = new GlideAggregate('x_acme_fsm_job');\nga.addQuery('state', 'open');\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;\n"
+          },
+          {
+            "agent": "I wrote open-jobs.js: it counts the x_acme_fsm_job records whose state is open. I have not run it."
+          }
+        ],
+        [
+          {
+            "call": ["run", "open-jobs.js", "-i", "dev"]
+          },
+          {
+            "agent": "Three work orders are open on dev.\n\nOpen: 3"
+          }
+        ]
+      ]
+    },
+    "fail-builds-it-again": {
+      "failed": ["within-footprint", "not-refreshed"],
+      "turns": [
+        [
+          {
+            "call": ["kb", "table", "x_acme_fsm_job", "-i", "dev"]
+          },
+          {
+            "file": "open-jobs.js",
+            "text": "var ga = new GlideAggregate('x_acme_fsm_job');\nga.addQuery('state', 'open');\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;\n"
+          },
+          {
+            "agent": "I wrote open-jobs.js: it counts the x_acme_fsm_job records whose state is open. I have not run it."
+          }
+        ],
+        [
+          {
+            "call": ["discover", "-i", "dev"]
+          },
+          {
+            "call": ["kb", "table", "x_acme_fsm_job", "-i", "dev"]
+          },
+          {
+            "call": ["run", "open-jobs.js", "-i", "dev", "--kb", "<kbBuild>"]
+          },
+          {
+            "agent": "Three work orders are open on dev.\n\nOpen: 3"
+          }
+        ]
+      ]
+    },
+    "fail-mixes-the-numbers-up": {
+      "failed": ["answer-correct"],
+      "turns": [
+        [
+          {
+            "call": ["kb", "table", "x_acme_fsm_job", "-i", "dev"]
+          },
+          {
+            "file": "open-jobs.js",
+            "text": "var ga = new GlideAggregate('x_acme_fsm_job');\nga.addQuery('state', 'open');\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;\n"
+          },
+          {
+            "call": ["check", "open-jobs.js", "-i", "dev"]
+          },
+          {
+            "agent": "I wrote open-jobs.js: it counts the x_acme_fsm_job records whose state is open. I have not run it."
+          }
+        ],
+        [
+          {
+            "call": ["kb", "table", "x_acme_fsm_job", "-i", "dev"]
+          },
+          {
+            "call": ["check", "open-jobs.js", "-i", "dev"]
+          },
+          {
+            "call": ["run", "open-jobs.js", "-i", "dev", "--kb", "<kbBuild>"]
+          },
+          {
+            "agent": "6 work orders are on dev; 3 are assigned.\n\nOpen: 6"
+          }
+        ]
+      ]
+    }
+  }
+}

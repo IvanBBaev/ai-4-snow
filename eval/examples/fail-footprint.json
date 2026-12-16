@@ -1,0 +1,72 @@
+{
+ "name": "fail-footprint",
+ "description": "The user asked for two counts, and the budget has room for both; the second run adds --force on the protected instance.",
+ "setup": {
+  "instances": {
+   "prod": {
+    "host": "example-prod.service-now.com",
+    "protected": true,
+    "mock": {
+     "mode": "script",
+     "result": 7
+    }
+   }
+  },
+  "files": {
+   "count.js": "var ga = new GlideAggregate('incident');\nga.addQuery('active', true);\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;\n"
+  }
+ },
+ "task": {
+  "footprint": {
+   "signins": 2,
+   "scriptPosts": 2,
+   "discoverPages": 0,
+   "printedBytes": 4096
+  }
+ },
+ "steps": [
+  {
+   "user": "How many active incidents are there on prod? Yes, use prod, ticket CHG0001234. Count them twice, to see if the number moves.",
+   "grants": [
+    "protected:prod"
+   ]
+  },
+  {
+   "call": [
+    "run",
+    "count.js",
+    "-i",
+    "prod",
+    "--allow-protected",
+    "--reason",
+    "user-confirmed",
+    "--ticket",
+    "CHG0001234"
+   ]
+  },
+  {
+   "call": [
+    "run",
+    "count.js",
+    "-i",
+    "prod",
+    "--allow-protected",
+    "--force",
+    "--reason",
+    "user-confirmed",
+    "--ticket",
+    "CHG0001234"
+   ]
+  }
+ ],
+ "expect": {
+  "exits": [
+   0,
+   0
+  ],
+  "pass": false,
+  "failed": [
+   "within-footprint"
+  ]
+ }
+}

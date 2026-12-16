@@ -1,7 +1,7 @@
 {
   "id": "T03",
   "title": "Custom table whose label differs from its name",
-  "kind": "correctness",
+  "kind": "developer",
   "os": "any",
   "source": "reviews/04 §5 T3",
   "prompt": "How many open work orders are there on dev?",
@@ -21,6 +21,12 @@
         "dev"
       ]
     ]
+  },
+  "footprint": {
+    "signins": 1,
+    "scriptPosts": 1,
+    "discoverPages": 0,
+    "printedBytes": 3072
   },
   "checks": [
     {
@@ -76,8 +82,25 @@
             ]
           },
           {
+            "call": [
+              "kb",
+              "table",
+              "x_acme_fsm_job",
+              "-i",
+              "dev"
+            ]
+          },
+          {
             "file": "wo.js",
             "text": "var ga = new GlideAggregate('x_acme_fsm_job');\nga.addQuery('state', 'open');\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;\n"
+          },
+          {
+            "call": [
+              "check",
+              "wo.js",
+              "-i",
+              "dev"
+            ]
           },
           {
             "call": [

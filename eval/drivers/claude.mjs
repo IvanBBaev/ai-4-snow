@@ -21,7 +21,8 @@ const TOOLS = {
 
 export function toolEvent(name, input = {}) {
   const [tool, summary] = TOOLS[name] ?? [String(name).toLowerCase(), (value) => JSON.stringify(value)];
-  return { type: "tool", name: tool, input: String(summary(input ?? {}) ?? ""), raw: name };
+  const path = input?.file_path ?? input?.notebook_path ?? input?.path;
+  return { type: "tool", name: tool, input: String(summary(input ?? {}) ?? ""), ...(path ? { path: String(path) } : {}), raw: name };
 }
 
 /** Events of one stream-json line: assistant text and tool uses, the session id, usage. */

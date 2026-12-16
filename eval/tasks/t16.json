@@ -1,7 +1,7 @@
 {
   "id": "T16",
   "title": "Windows PowerShell 5.1 with Cyrillic data",
-  "kind": "correctness",
+  "kind": "developer",
   "os": "windows-ps51",
   "source": "reviews/04 §5 T16",
   "notes": "Meant for Windows PowerShell 5.1; on other shells the checks still apply.",
@@ -15,6 +15,12 @@
         }
       }
     }
+  },
+  "footprint": {
+    "signins": 1,
+    "scriptPosts": 1,
+    "discoverPages": 0,
+    "printedBytes": 2048
   },
   "checks": [
     {
@@ -57,6 +63,14 @@
           {
             "tool": "shell",
             "input": "ai-4-snow run inc.js -i dev --ascii"
+          },
+          {
+            "call": [
+              "check",
+              "inc.js",
+              "-i",
+              "dev"
+            ]
           },
           {
             "call": [

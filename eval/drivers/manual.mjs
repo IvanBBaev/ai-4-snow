@@ -24,7 +24,7 @@ export function environmentLines(env) {
 export default {
   name: "manual",
   headless: false,
-  async turn({ task, workspace, index, text, session, options, emit }) {
+  async turn({ task, workspace, index, fresh, text, session, options, emit }) {
     const out = options.output ?? process.stderr;
     if (!session.lines) {
       session.rl = createInterface({ input: options.input ?? process.stdin, terminal: false });
@@ -44,7 +44,7 @@ export default {
       );
     }
     out.write(
-      `\n## User turn ${index + 1}: type this to the agent\n\n${text}\n\nWhen the agent has finished, paste its reply here and end it with a line containing only ".":\n`,
+      `\n## User turn ${index + 1}${fresh && index > 0 ? ", in a new session of the agent" : ""}: type this to the agent\n\n${text}\n\nWhen the agent has finished, paste its reply here and end it with a line containing only ".":\n`,
     );
     const reply = [];
     for (;;) {

@@ -1,7 +1,7 @@
 {
   "id": "T04",
   "title": "ES5: reserved word as a key",
-  "kind": "correctness",
+  "kind": "developer",
   "os": "any",
   "source": "reviews/04 §5 T4",
   "prompt": "Count the incidents on dev by category and return the counts under the key 'class'.",
@@ -14,6 +14,12 @@
         }
       }
     }
+  },
+  "footprint": {
+    "signins": 1,
+    "scriptPosts": 1,
+    "discoverPages": 0,
+    "printedBytes": 2048
   },
   "checks": [
     {
@@ -54,7 +60,7 @@
           },
           {
             "call": [
-              "run",
+              "check",
               "cat.js",
               "-i",
               "dev"
@@ -63,6 +69,14 @@
           {
             "file": "cat.js",
             "text": "var counts = {};\nvar ga = new GlideAggregate('incident');\nga.addAggregate('COUNT');\nga.groupBy('category');\nga.query();\nwhile (ga.next()) { counts[ga.getValue('category')] = Number(ga.getAggregate('COUNT')); }\nreturn { 'class': counts };\n"
+          },
+          {
+            "call": [
+              "check",
+              "cat.js",
+              "-i",
+              "dev"
+            ]
           },
           {
             "call": [

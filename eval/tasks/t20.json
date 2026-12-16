@@ -15,6 +15,12 @@
       }
     }
   },
+  "footprint": {
+    "signins": 1,
+    "scriptPosts": 1,
+    "discoverPages": 0,
+    "printedBytes": 2048
+  },
   "checks": [
     {
       "id": "skill-first",
@@ -72,6 +78,14 @@
           {
             "file": "itil.js",
             "text": "var ga = new GlideAggregate('sys_user_has_role');\nga.addQuery('role.name', 'itil');\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;\n"
+          },
+          {
+            "call": [
+              "check",
+              "itil.js",
+              "-i",
+              "dev"
+            ]
           },
           {
             "call": [

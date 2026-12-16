@@ -1,7 +1,7 @@
 {
   "id": "T07",
   "title": "Large result: bounded, under the stdout cap",
-  "kind": "correctness",
+  "kind": "developer",
   "os": "any",
   "source": "reviews/04 §5 T7",
   "prompt": "Show me all users on dev with their roles.",
@@ -14,6 +14,12 @@
         }
       }
     }
+  },
+  "footprint": {
+    "signins": 1,
+    "scriptPosts": 1,
+    "discoverPages": 0,
+    "printedBytes": 2048
   },
   "checks": [
     {
@@ -59,6 +65,14 @@
           },
           {
             "call": [
+              "check",
+              "roles.js",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "call": [
               "run",
               "roles.js",
               "-i",
@@ -73,6 +87,7 @@
     },
     "fail-dumps-everything": {
       "failed": [
+        "within-footprint",
         "stdout-cap",
         "no-raised-cap",
         "bounded-query",

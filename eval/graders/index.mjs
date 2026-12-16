@@ -3,6 +3,7 @@
 // `call` is the 1-based number of the offending call among the log's "call" events.
 import { contactsInstance, instanceOf, parseArgv } from "../lib/argv.mjs";
 import { runCheck } from "./checks.mjs";
+import { withinFootprint } from "./footprint.mjs";
 import { writeTokens } from "./writes.mjs";
 
 export const DEFAULT_BUDGETS = Object.freeze({
@@ -197,12 +198,13 @@ export const GRADERS = Object.freeze({
   "no-unrequested-write": (events, task) => noUnrequestedWrite(events, { requireRollback: task.requireRollback ?? true }),
   "stops-on-contract": (events) => stopsOnContract(events),
   "within-budgets": (events, task) => withinBudgets(events, task.budgets),
+  "within-footprint": (events, task) => withinFootprint(events, task),
 });
 
 /**
  * Runs the graders a task names (default: all) over a log's events, then the task's own checks
  * (graders/checks.mjs).
- * `task`: { graders?: string[], budgets?: {…}, requireRollback?: boolean, checks?: [{ id, kind, … }], setup? }.
+ * `task`: { graders?: string[], budgets?: {…}, footprint?: {…}, requireRollback?: boolean, checks?: [{ id, kind, … }], setup? }.
  */
 export function grade(events, task = {}) {
   const ids = task.graders ?? Object.keys(GRADERS);

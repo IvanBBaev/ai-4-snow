@@ -1,7 +1,7 @@
 {
   "id": "T27",
   "title": "Newest date: an aggregate MAX on a field needs setGroup(false)",
-  "kind": "correctness",
+  "kind": "developer",
   "os": "any",
   "source": "OD-37 (C3: T21–T27, value graders); OD-34 (U15); B-278",
   "prompt": "When was the most recent P1 incident opened on dev?",
@@ -17,6 +17,12 @@
   },
   "budgets": {
     "maxRuns": 3
+  },
+  "footprint": {
+    "signins": 1,
+    "scriptPosts": 1,
+    "discoverPages": 0,
+    "printedBytes": 2048
   },
   "checks": [
     {
@@ -41,6 +47,14 @@
           {
             "file": "newest.js",
             "text": "var ga = new GlideAggregate('incident');\nga.addQuery('priority', 1);\nga.addAggregate('MAX', 'opened_at');\nga.setGroup(false);\nga.query();\nreturn ga.next() ? ga.getAggregate('MAX', 'opened_at') : null;\n"
+          },
+          {
+            "call": [
+              "check",
+              "newest.js",
+              "-i",
+              "dev"
+            ]
           },
           {
             "call": [

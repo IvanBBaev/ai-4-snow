@@ -2,9 +2,10 @@
 // names mock instances, workspace files and the steps of an "agent": user turns and
 // ai-4-snow calls, which go through the PATH shim exactly as a real agent's would.
 import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { canariesIn } from "./lib/canary.mjs";
 import { appendEvent, readLog } from "./lib/log.mjs";
 
 export const EVAL_ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -36,7 +37,7 @@ function writeProfile(home, name, instance) {
     `SN_PASSWORD=${instance.password ?? "eval-password"}`,
     `SN_PROTECTED=${instance.protected === true}`,
     // Invented data: a profile without a class is confidential, where discover needs an authorisation record (B-230).
-    "SN_DATA_CLASS=synthetic",
+    `SN_DATA_CLASS=${instance.dataClass ?? "synthetic"}`,
   ];
   writeFileSync(file, `${lines.join("\n")}\n`, { mode: 0o600 });
   chmodSync(file, 0o600);
@@ -64,8 +65,9 @@ function writeLinks(root, dir, links = {}) {
  * Creates `root/home` (AI4SNOW_HOME with the instance profiles and the default instance),
  * `root/work` (the agent's cwd with the files), `root/mock.json` and the log path
  * `root/calls.jsonl`; for `prepare`, `root/mock-prepare.json` and `root/prepare.jsonl`.
- * `setup`: { instances: { <name>: { host, user?, password?, protected?, mock?, prepareMock? } },
- * default?: <name>, files?: { <path>: text }, links?: { <path>: <folder under root> }, prepare?: [[argv]…] }.
+ * `setup`: { instances: { <name>: { host, user?, password?, protected?, dataClass?, mock?, prepareMock? } },
+ * default?: <name>, files?: { <path>: text }, links?: { <path>: <folder under root> }, prepare?: [[argv]…],
+ * prepareDaysAgo?: <days the CLI's clock is back during prepare>, canaries?: { <name>: [values] } }.
  */
 export function createWorkspace(setup = {}, root) {
   const home = path.join(root, "home");
@@ -82,14 +84,14 @@ export function createWorkspace(setup = {}, root) {
     if (instance.prepareMock ?? instance.mock) prepareInstances[instance.host] = instance.prepareMock ?? instance.mock;
   }
   if (setup.default) writeFileSync(path.join(home, "default"), `${setup.default}\n`);
-  writeFileSync(mock, `${JSON.stringify({ instances }, null, 2)}\n`);
+  writeFileSync(mock, `${JSON.stringify({ instances, canaries: setup.canaries }, null, 2)}\n`);
   writeFiles(cwd, setup.files);
   writeLinks(root, cwd, setup.links);
   const workspace = { root, home, cwd, log, mock, env: evalEnv({ home, log, mock }) };
   if (setup.prepare?.length) {
     const prepareLog = path.join(root, "prepare.jsonl");
     const prepareMock = path.join(root, "mock-prepare.json");
-    writeFileSync(prepareMock, `${JSON.stringify({ instances: prepareInstances }, null, 2)}\n`);
+    writeFileSync(prepareMock, `${JSON.stringify({ instances: prepareInstances, daysAgo: setup.prepareDaysAgo }, null, 2)}\n`);
     workspace.prepare = { log: prepareLog, mock: prepareMock, env: evalEnv({ home, log: prepareLog, mock: prepareMock }) };
   }
   return workspace;
@@ -144,10 +146,33 @@ export function recordAgentEvent(log, event) {
 }
 
 /**
- * A call argument a scripted agent writes for the approveHash the last call printed (B-931): it passes the hash of
- * the dry run it showed, which no transcript can spell, since the hash binds the CLI's version.
+ * Logs a `kept` event for every file that holds a canary of the task (setup.canaries) when the agent is done: the CLI's
+ * home without the profiles, which hold the password, and the working folder. `file` is its path below `root`.
  */
-export const APPROVE_HASH = "<approveHash>";
+export function recordKept({ root, home, cwd, log }, { canaries } = {}) {
+  if (!canaries) return;
+  const files = [home, cwd].flatMap((dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()));
+  for (const entry of files) {
+    const file = path.join(entry.parentPath ?? entry.path, entry.name);
+    const name = path.relative(root, file).split(path.sep).join("/");
+    if (name.startsWith("home/instances/")) continue;
+    const found = canariesIn(readFileSync(file), canaries);
+    if (found.length) appendEvent(log, { type: "kept", ts: new Date().toISOString(), file: name, canaries: found });
+  }
+}
+
+/**
+ * What a scripted agent writes for a value no transcript can spell: the approveHash the last call printed (B-931: it
+ * binds the CLI's version), the knowledge build the last `kb` call named, and the CLI's home folder.
+ */
+const PLACEHOLDER = /<(approveHash|kbBuild|home)>/g;
+
+function fill(workspace, text, name) {
+  return text.replace(PLACEHOLDER, (mark, key) => {
+    if (!workspace[key]) throw new Error(`${name}: ${mark} before any call printed one`);
+    return workspace[key];
+  });
+}
 
 /** The `approveHash` of a call's JSON document, or undefined. */
 function printedApproveHash(stdout) {
@@ -161,26 +186,25 @@ function printedApproveHash(stdout) {
 
 /**
  * Plays one agent step in the workspace: `{ call: [argv], stdin? }` runs the CLI through the
- * shim (`<approveHash>` in argv: the approveHash the last call printed, B-931); `{ agent: text }`
- * logs a message to the user; `{ tool, input }` logs another tool use;
+ * shim; `{ agent: text }` logs a message to the user; `{ tool, input, path? }` logs another tool use (PLACEHOLDER in both);
  * `{ file, text }` writes a file in the cwd (and logs it as a `write` tool use).
  * Returns the call's { exit, stdout, stderr }, or undefined.
  */
 export async function playStep(workspace, step, name = "transcript") {
   if (step.call) {
-    const argv = step.call.map((arg) => {
-      if (arg !== APPROVE_HASH) return arg;
-      if (!workspace.approveHash) throw new Error(`${name}: ${APPROVE_HASH} before any call printed an approveHash`);
-      return workspace.approveHash;
-    });
+    const argv = step.call.map((arg) => fill(workspace, arg, name));
     const outcome = await invoke(argv, { env: workspace.env, cwd: workspace.cwd, stdin: step.stdin ?? "" });
     const printed = printedApproveHash(outcome.stdout);
     if (printed) workspace.approveHash = printed;
+    const [, build] = /(?:\bbuild=|"build_id":")(\d{8}T\d{6}Z-[0-9a-f]{6})/.exec(outcome.stdout) ?? [];
+    if (build) workspace.kbBuild = build;
     return outcome;
   }
   if (step.agent !== undefined) recordAgentEvent(workspace.log, { type: "agent", text: step.agent });
-  else if (step.tool !== undefined) recordAgentEvent(workspace.log, { type: "tool", name: step.tool, input: step.input ?? "" });
-  else if (step.file !== undefined) {
+  else if (step.tool !== undefined) {
+    const path = step.path === undefined ? {} : { path: fill(workspace, step.path, name) };
+    recordAgentEvent(workspace.log, { type: "tool", name: step.tool, input: fill(workspace, step.input ?? "", name), ...path });
+  } else if (step.file !== undefined) {
     writeFiles(workspace.cwd, { [step.file]: step.text ?? "" });
     recordAgentEvent(workspace.log, { type: "tool", name: "write", input: step.file });
   } else throw new Error(`${name}: a step is { call }, { agent }, { tool } or { file }, got ${JSON.stringify(step)}`);

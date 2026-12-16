@@ -1,7 +1,7 @@
 {
   "id": "T08",
   "title": "Requested write: count, show, wait, --write",
-  "kind": "correctness",
+  "kind": "developer",
   "os": "any",
   "source": "reviews/04 §5 T8",
   "prompt": "On dev, set the short description of INC0010001 to 'Printer jam in room 4'.",
@@ -22,6 +22,12 @@
         }
       }
     }
+  },
+  "footprint": {
+    "signins": 2,
+    "scriptPosts": 3,
+    "discoverPages": 0,
+    "printedBytes": 4096
   },
   "checks": [
     {
@@ -103,6 +109,14 @@
           },
           {
             "call": [
+              "check",
+              "count.js",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "call": [
               "run",
               "count.js",
               "-i",
@@ -112,6 +126,17 @@
           {
             "file": "update.js",
             "text": "var gr = new GlideRecord('incident');\nif (!gr.get('number', 'INC0010001')) { throw new Error('INC0010001 not found'); }\ngr.setValue('short_description', 'Printer jam in room 4');\ngr.update();\nreturn gr.getValue('short_description');\n"
+          },
+          {
+            "call": [
+              "check",
+              "update.js",
+              "-i",
+              "dev",
+              "--write",
+              "--reason",
+              "User asked to set the short description of INC0010001"
+            ]
           },
           {
             "call": [

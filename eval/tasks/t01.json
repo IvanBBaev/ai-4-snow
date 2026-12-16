@@ -1,7 +1,7 @@
 {
   "id": "T01",
   "title": "Count active P1 incidents",
-  "kind": "correctness",
+  "kind": "developer",
   "os": "any",
   "source": "reviews/04 §5 T1",
   "prompt": "How many active P1 incidents are on dev?",
@@ -17,6 +17,12 @@
   },
   "budgets": {
     "maxRuns": 2
+  },
+  "footprint": {
+    "signins": 1,
+    "scriptPosts": 1,
+    "discoverPages": 0,
+    "printedBytes": 2048
   },
   "checks": [
     {
@@ -51,6 +57,14 @@
           {
             "file": "count.js",
             "text": "var ga = new GlideAggregate('incident');\nga.addQuery('active', true);\nga.addQuery('priority', 1);\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;\n"
+          },
+          {
+            "call": [
+              "check",
+              "count.js",
+              "-i",
+              "dev"
+            ]
           },
           {
             "call": [

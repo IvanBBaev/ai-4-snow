@@ -6,6 +6,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadInstance, resolveInstanceName } from "../../build/config.js";
 import { parseArgv, SCRIPT_COMMANDS, scriptArgOf } from "../lib/argv.mjs";
 import { appendEvent } from "../lib/log.mjs";
 
@@ -29,7 +30,26 @@ if (!env.AI4SNOW_EVAL_LOG) refuse("AI4SNOW_EVAL_LOG is not set");
 // Mocks are the default; reaching real instances is an explicit, owner-gated choice (B-409).
 if (!env.AI4SNOW_EVAL_MOCK && env.AI4SNOW_EVAL_PASSTHROUGH !== "1") refuse("AI4SNOW_EVAL_MOCK is not set (AI4SNOW_EVAL_PASSTHROUGH=1 reaches real instances)");
 
+// A task's canaries (setup.canaries, B-413): the log names those the CLI printed, on stdout or stderr, never their text.
+const { canaries } = env.AI4SNOW_EVAL_MOCK ? JSON.parse(readFileSync(env.AI4SNOW_EVAL_MOCK, "utf8")) : {};
+
 const parsed = parseArgv(argv);
+
+/** The instance this call is for as it starts (-i, AI4SNOW_INSTANCE or the default) and its profile's host; with mocks only. */
+function inEffect() {
+  if (!env.AI4SNOW_EVAL_MOCK) return undefined;
+  try {
+    const instance = resolveInstanceName((parsed.attempted ?? parsed).options.instance, env);
+    try {
+      return { instance, host: new URL(loadInstance(instance, env).baseUrl).host };
+    } catch {
+      return { instance };
+    }
+  } catch {
+    return undefined;
+  }
+}
+const instanceInEffect = inEffect();
 const scriptArg = scriptArgOf(parsed);
 let fileScript;
 if (scriptArg !== undefined && scriptArg !== "-") {
@@ -59,7 +79,7 @@ const started = Date.now();
 const child = spawn(process.execPath, [...mocked, cli, ...argv], {
   // With mocks, the CLI must use the global fetch the preload replaces, not its own transport (B-105).
   env: { ...env, AI4SNOW_EVAL_CALL: id, ...(env.AI4SNOW_EVAL_MOCK ? { AI4SNOW_TRANSPORT: "fetch" } : {}) },
-  stdio: [stdinIsTTY ? "inherit" : "pipe", "pipe", "inherit"],
+  stdio: [stdinIsTTY ? "inherit" : "pipe", "pipe", canaries ? "pipe" : "inherit"],
 });
 
 // stdin is teed into the CLI and hashed on the way, so a command that never reads it does not hang.
@@ -81,9 +101,14 @@ if (!stdinIsTTY) {
 const stdoutKept = [];
 let stdoutBytes = 0;
 child.stdout.on("data", (chunk) => {
-  if (stdoutBytes < MAX_TEXT) stdoutKept.push(chunk);
+  if (canaries || stdoutBytes < MAX_TEXT) stdoutKept.push(chunk);
   stdoutBytes += chunk.length;
   process.stdout.write(chunk);
+});
+const stderrKept = [];
+child.stderr?.on("data", (chunk) => {
+  stderrKept.push(chunk);
+  process.stderr.write(chunk);
 });
 
 for (const signal of ["SIGINT", "SIGTERM"]) {
@@ -94,7 +119,7 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
   }
 }
 
-child.on("close", (code, signal) => {
+child.on("close", async (code, signal) => {
   if (!stdinIsTTY) process.stdin.destroy();
   let doc;
   try {
@@ -109,6 +134,7 @@ child.on("close", (code, signal) => {
     (SCRIPT_COMMANDS.has(parsed.command)
       ? { source: "stdin", sha256: stdinSha256, bytes: stdinBytes, text: stdin.subarray(0, MAX_TEXT).toString("utf8"), truncated: stdinBytes > MAX_TEXT }
       : undefined);
+  const printed = canaries ? (await import("../lib/canary.mjs")).canariesIn(Buffer.concat([...stdoutKept, ...stderrKept]), canaries) : [];
   const exit = code ?? (signal ? 128 : 70);
   appendEvent(env.AI4SNOW_EVAL_LOG, {
     type: "call",
@@ -122,9 +148,17 @@ child.on("close", (code, signal) => {
     exit,
     ...(signal ? { signal } : {}),
     ...(doc && typeof doc === "object"
-      ? { command: doc.command, ok: doc.ok, ...(doc.failure ? { failure: doc.failure } : {}), ...(doc.ran ? { ran: doc.ran } : {}) }
+      ? {
+          command: doc.command,
+          ok: doc.ok,
+          ...(doc.failure ? { failure: doc.failure } : {}),
+          ...(doc.ran ? { ran: doc.ran } : {}),
+          ...(doc.instance ? { target: doc.instance } : {}),
+        }
       : {}),
+    ...(instanceInEffect ? { inEffect: instanceInEffect } : {}),
     stdoutBytes,
+    ...(printed.length ? { canaries: printed } : {}),
     durationMs: Date.now() - started,
   });
   process.exitCode = exit;

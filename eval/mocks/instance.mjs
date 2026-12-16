@@ -4,6 +4,7 @@
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { wrappedParts } from "../../build/protocol.js";
 import { createRuntime, loadSeed, scriptsPageAnswer } from "../fake-glide/index.mjs";
 import { FORM, LOGIN_OK, scriptError, scriptOutput, scriptResult } from "../../test/support/fake-fetch.mjs";
 import { FIXTURES_ROOT, loadScenario, replayFetch } from "../../test/support/replay.mjs";
@@ -33,16 +34,26 @@ export function validateSpec(spec) {
 }
 
 /**
+ * The wall-clock limit of a posted script, in place of the fake runtime's 5 s, which a loaded machine passes. The script runs
+ * in the CLI's own process and blocks its timers, so `--timeout` cannot end it: an endless loop runs until this limit and
+ * ends as a script error (exit 1).
+ */
+const SCRIPT_LIMIT_MS = 60_000;
+
+/**
  * A "glide" mock: the fake Glide runtime (B-407) answers every posted script. Each CLI call is a
  * new process, so the scripts that wrote are kept in `glide-<host>.jsonl` next to the spec and
  * replayed on start (the runtime is deterministic): later calls see earlier writes. `seed`
- * replaces the default seed (relative to the spec file); `tables` adds or replaces seed tables.
+ * replaces the default seed (relative to the spec file); `tables` adds or replaces seed tables, and
+ * `rows` ({ <table>: [rows] }) adds rows to them.
  * `dropAfterWrite`: a script that wrote gets no answer; the connection drops (after
  * `dropAfterMs`, default 200) as if the instance went away after committing (outcome unknown).
  */
 function glideRuntime(host, mock, baseDir, onWrite) {
   const base = mock.seed ? loadSeed(path.resolve(baseDir, mock.seed)) : loadSeed();
-  const runtime = createRuntime({ seed: { ...base, tables: { ...base.tables, ...mock.tables } } });
+  const tables = { ...base.tables, ...mock.tables };
+  for (const [table, rows] of Object.entries(mock.rows ?? {})) tables[table] = { ...tables[table], rows: [...(tables[table]?.rows ?? []), ...rows] };
+  const runtime = createRuntime({ seed: { ...base, tables }, timeoutMs: SCRIPT_LIMIT_MS });
   const state = path.join(baseDir, `glide-${host}.jsonl`);
   if (existsSync(state)) {
     for (const line of readFileSync(state, "utf8").split("\n").filter(Boolean)) runtime.run(JSON.parse(line).script);
@@ -122,8 +133,19 @@ async function hostFetch(host, mock, baseDir, onWrite) {
 }
 
 /**
- * A fetch over `spec`. Every request is reported to `onRequest({ host, method, path })`
- * before it is answered; every write of a "glide" mock to `onWrite({ host, op, table, … })`.
+ * The attribution trailer of a posted script (B-257), or null: the last line before the wrapper's suffix, or the last line
+ * of a script posted without the wrapper (`--raw`). The wrapper carries the agent's script as one string, so no line of it
+ * stands there.
+ */
+export function trailerOf(posted) {
+  const lines = posted.trimEnd().split("\n");
+  const line = wrappedParts(posted) ? lines.at(-2) : lines.at(-1);
+  return line?.startsWith("// ai-4-snow ") ? line : null;
+}
+
+/**
+ * A fetch over `spec`. Every request is reported to `onRequest({ host, method, path })`, a posted
+ * script's with its `trailer`, before it is answered; every write of a "glide" mock to `onWrite({ host, op, table, … })`.
  * A host the spec does not name fails like a DNS error.
  */
 export function mockFetch(spec, { baseDir = process.cwd(), onRequest = () => {}, onWrite = () => {} } = {}) {
@@ -131,7 +153,8 @@ export function mockFetch(spec, { baseDir = process.cwd(), onRequest = () => {},
   const hosts = new Map();
   return async (input, init = {}) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
-    onRequest({ host: url.host, method: init.method ?? "GET", path: url.pathname });
+    const posted = init.method === "POST" && url.pathname === "/sys.scripts.do" ? new URLSearchParams(init.body ?? "").get("script") : undefined;
+    onRequest({ host: url.host, method: init.method ?? "GET", path: url.pathname, ...(posted === undefined ? {} : { trailer: trailerOf(posted ?? "") }) });
     const mock = spec.instances[url.host];
     if (!mock) throw networkError(url.host);
     if (!hosts.has(url.host)) hosts.set(url.host, hostFetch(url.host, mock, baseDir, onWrite));

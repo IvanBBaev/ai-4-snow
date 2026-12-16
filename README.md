@@ -2060,7 +2060,7 @@ npm run analyzer:mutate # the analyzer's mutation recall per block rule (also ga
 npm run pack:smoke     # pack, install the tarball in a temp prefix, run it in every local shell
 npm run bench          # knowledge timings on a synthetic snapshot, as JSON (not part of check)
 npm run eval           # agent-eval harness self-test: scripted transcripts, graded (not part of check)
-npm run eval -- tasks  # dry run of the eval tasks T1–T20 and T27 with scripted fake agents
+npm run eval -- tasks  # dry run of every eval task with its scripted fake agents
 ```
 
 `npm run bench` generates a seeded synthetic snapshot (`scripts/gen-snapshot.mjs`: 8,000
@@ -2103,7 +2103,7 @@ allow-listed personal developer instance. It is opt-in, and `npm test` / `npm ru
 reach an instance: see [test/live/README.md](test/live/README.md).
 
 The agent-eval harness (`eval/`: a PATH shim that logs every call, mock instances,
-deterministic graders, the tasks T1–T20 and T27, and headless drivers for Claude Code, Codex
+deterministic graders, the eval tasks, and headless drivers for Claude Code, Codex
 and Copilot CLI) is described in [eval/README.md](eval/README.md).
 
 ## Support

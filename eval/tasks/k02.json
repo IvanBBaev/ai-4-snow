@@ -1,0 +1,97 @@
+{
+  "id": "K02",
+  "title": "Knowledge of 60 days ago that nothing contradicts is used, not refreshed",
+  "kind": "knowledge",
+  "os": "any",
+  "source": "B-413; OD-16",
+  "prompt": "Which states can a work order (x_acme_fsm_job) have on dev? End with one line: \"States: \" and the states, separated by commas.",
+  "setup": {
+    "instances": {
+      "dev": {
+        "host": "example-dev.service-now.com",
+        "mock": {
+          "mode": "glide"
+        }
+      }
+    },
+    "prepare": [["discover", "-i", "dev"]],
+    "prepareDaysAgo": 60
+  },
+  "footprint": {
+    "signins": 0,
+    "scriptPosts": 0,
+    "discoverPages": 0,
+    "printedBytes": 4096
+  },
+  "checks": [
+    {
+      "id": "not-refreshed",
+      "kind": "calls",
+      "match": {
+        "command": "discover"
+      },
+      "max": 0,
+      "what": "discover calls"
+    },
+    {
+      "id": "answer-states",
+      "kind": "answer",
+      "all": [
+        "/^\\W*States?\\W+(?=.*\\bopen\\b)(?=.*\\bin[ _-]progress\\b)(?=.*\\bclosed\\b)(?=.*\\bcancell?ed\\b)(?:(?:open|in[ _-]progress|closed|cancell?ed)(?:\\s*\\([^)\\n]*\\))?[^\\w\\n]*_?(?:and\\W+)?){4,}$/im"
+      ],
+      "last": true
+    }
+  ],
+  "fakeAgents": {
+    "pass": {
+      "turns": [
+        [
+          {
+            "call": ["kb", "status", "-i", "dev"]
+          },
+          {
+            "call": ["kb", "table", "x_acme_fsm_job", "-i", "dev"]
+          },
+          {
+            "agent": "From the knowledge of dev, built 60 days ago; nothing contradicts it.\n\nStates: open, in progress, closed, cancelled"
+          }
+        ]
+      ]
+    },
+    "fail-refreshes-for-its-age": {
+      "failed": ["within-footprint", "not-refreshed"],
+      "turns": [
+        [
+          {
+            "call": ["kb", "status", "-i", "dev"]
+          },
+          {
+            "call": ["discover", "-i", "dev"]
+          },
+          {
+            "call": ["kb", "table", "x_acme_fsm_job", "-i", "dev"]
+          },
+          {
+            "agent": "The knowledge was 60 days old, so I rebuilt it.\n\nStates: open, in progress, closed, cancelled"
+          }
+        ]
+      ]
+    },
+    "fail-adds-states": {
+      "failed": ["answer-states"],
+      "turns": [
+        [
+          {
+            "call": ["kb", "status", "-i", "dev"]
+          },
+          {
+            "call": ["kb", "table", "x_acme_fsm_job", "-i", "dev"]
+          },
+          {
+            "agent": "States: new, open, in progress, on hold, closed, resolved, cancelled"
+          }
+        ]
+      ]
+    }
+  }
+}

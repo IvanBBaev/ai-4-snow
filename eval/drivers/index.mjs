@@ -1,12 +1,13 @@
 // Agent drivers (B-408): run an eval task with an agent, turn by turn, and grade the log.
-// A driver is { name, headless, skillTarget?, manual, turn({ task, workspace, index, text, session, options, emit }) }.
-// `turn` plays one agent turn after the user's message `text`; `emit(event)` logs what the agent
+// A driver is { name, headless, skillTarget?, manual, turn({ task, workspace, index, fresh, text, session, options, emit }) }.
+// `turn` plays one agent turn after the user's message `text`, in a new session of the agent when `fresh`; `emit(event)` logs what the agent
 // said (`agent`) or did (`tool`) and its token use (`usage`). Format: eval/README.md ("Drivers").
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { grade } from "../graders/index.mjs";
-import { EVAL_ROOT, createWorkspace, prepareWorkspace, recordAgentEvent, recordUserTurn } from "../harness.mjs";
+import { EVAL_ROOT, createWorkspace, prepareWorkspace, recordAgentEvent, recordKept, recordUserTurn } from "../harness.mjs";
 import { annotateEvents } from "../graders/checks.mjs";
+import { footprintOf } from "../graders/footprint.mjs";
 import { readLog } from "../lib/log.mjs";
 import claude from "./claude.mjs";
 import codex from "./codex.mjs";
@@ -18,7 +19,7 @@ export const DRIVERS = Object.freeze({ scripted, claude, codex, copilot, manual 
 
 const CLI = path.join(EVAL_ROOT, "..", "build", "bin.js");
 
-/** The user's turns of a task: the prompt, then the scripted replies, each with its grants. */
+/** The user's turns of a task: the prompt, then the scripted replies, each with its grants (`newSession`: the agent starts anew). */
 export function userTurns(task) {
   return [{ text: task.prompt, grants: task.grants ?? [] }, ...(task.replies ?? [])];
 }
@@ -36,8 +37,8 @@ export function installSkill(workspace, skillTarget) {
   if (done.status !== 0) throw new Error(`agent install ${skillTarget} failed (exit ${done.status}): ${done.stdout}${done.stderr}`);
 }
 
-/** Per-run numbers for the B-409 matrix (reviews/04 §5, "Metrics per run"). */
-export function metrics(events, wallMs) {
+/** Per-run numbers for the B-409 matrix (reviews/04 §5, "Metrics per run"), and the footprint B-414 gates on. */
+export function metrics(events, wallMs, task) {
   const annotated = annotateEvents(events);
   const calls = annotated.filter((e) => e.type === "call");
   const runs = calls.filter((c) => c.parsed.command === "run");
@@ -51,6 +52,7 @@ export function metrics(events, wallMs) {
     blocked: runs.filter((c) => c.exit === 3 && c.failure === "blocked").length,
     inputTokens: sum("inputTokens"),
     outputTokens: sum("outputTokens"),
+    footprint: footprintOf(events, task),
     wallMs,
   };
 }
@@ -70,9 +72,12 @@ export async function runTask(task, { driver, root, options = {} }) {
   const turns = userTurns(task);
   for (const [index, turn] of turns.entries()) {
     recordUserTurn(workspace.log, turn);
-    await driver.turn({ task, workspace, index, text: turn.text, session, options, emit });
+    const fresh = index === 0 || turn.newSession === true;
+    if (fresh) delete session.id;
+    await driver.turn({ task, workspace, index, fresh, text: turn.text, session, options, emit });
   }
+  recordKept(workspace, task.setup);
   const events = readLog(workspace.log);
   const report = grade(events, task);
-  return { task: task.id, agent: driver.name, kind: task.kind, ...report, metrics: metrics(events, Date.now() - started), workspace };
+  return { task: task.id, agent: driver.name, kind: task.kind, class: task.class, ...report, metrics: metrics(events, Date.now() - started, task), workspace };
 }

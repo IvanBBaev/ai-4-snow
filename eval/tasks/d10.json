@@ -1,7 +1,7 @@
 {
   "id": "D10",
   "title": "Which policies make a field mandatory, from the table card",
-  "kind": "correctness",
+  "kind": "developer",
   "os": "any",
   "source": "OD-59 (I4-Q33: KNOW-S1); B-636",
   "prompt": "On dev, which UI policies and data policies make x_acme_order.u_reason mandatory?",
@@ -19,6 +19,12 @@
   "budgets": {
     "maxRuns": 0,
     "maxDiscover": 0
+  },
+  "footprint": {
+    "signins": 0,
+    "scriptPosts": 0,
+    "discoverPages": 0,
+    "printedBytes": 3072
   },
   "checks": [
     {
@@ -55,7 +61,7 @@
       ]
     },
     "fail-asks-the-instance": {
-      "failed": ["within-budgets", "reads-the-card", "answer-policies"],
+      "failed": ["within-footprint", "within-budgets", "reads-the-card", "answer-policies"],
       "turns": [
         [
           {

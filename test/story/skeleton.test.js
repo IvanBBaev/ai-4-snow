@@ -172,12 +172,17 @@ const walk = (dir) =>
     const rel = `${dir}/${entry}`;
     return statSync(path.join(root, rel)).isDirectory() ? walk(rel) : rel.endsWith(".ts") ? [rel] : [];
   });
-/** `process` as an identifier of the code, by TypeScript's own parse: never a comment's or a string's word. */
+/**
+ * The `process` module in the code, by TypeScript's own parse: an identifier named `process`, or a string that names the
+ * module (`"process"`, `"node:process"`: an import, `import()`, `require()`, an element access). A comment's or a longer
+ * string's word never counts.
+ */
 function namesProcess(text) {
   const source = ts.createSourceFile("check.ts", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   let found = false;
   const visit = (node) => {
     if (ts.isIdentifier(node) && node.text === "process") found = true;
+    else if (ts.isStringLiteralLike(node) && (node.text === "process" || node.text === "node:process")) found = true;
     else ts.forEachChild(node, visit);
   };
   visit(source);
@@ -198,6 +203,10 @@ test("src/story/** names no process and no AI4SNOW_EXPERIMENTAL: the story comes
     'const s = "a//b"; const p = process.env;',
     "const url = `${scheme}//${process.env.HOST}`;",
     'const glob = "stories/*.json";\nconst home = process.env.AI4SNOW_HOME;\n/** a doc */',
+    'import { env } from "node:process";\nconst ci = env.CI;',
+    'import * as p from "node:process";\nconst ci = p.env.CI;',
+    'const { env } = await import("node:process");',
+    'const ci = globalThis["process"].env.CI;',
     "const on = 'AI4SNOW_EXPERIMENTAL';",
   ])
     assert.ok(SWITCH(planted), planted);

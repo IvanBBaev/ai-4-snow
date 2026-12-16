@@ -685,10 +685,12 @@ grows, as in a script that parses (FIX-065). It knows no scopes, so variables of
 as one, and an argument it cannot place (nested more than 200 deep, a variable in a script that
 writes names with an escape) counts as listed. Besides its finer reading, it searches the whole text
 in every decoding the engine may apply (FIX-153): each escape form (`\u0073`, `\u{73}`, `\x73`, octal,
-a line continuation), literals joined by `+` or `.concat`, a template's literal holes, comments and
-regular expressions too. A write method named there (outside a sentence of a string) together with a
+a line continuation), literals joined by `+` or `.concat`, a template's literal holes and regular
+expressions too (a name in a comment is no mention, as the finer reading has it). A write method named
+there (outside a sentence of a string) together with a
 listed table, property or preference makes the script never-blocked, a switch method of the update set
-or the application is never-blocked by its name alone, and a method of a write rule (`drop`,
+or the application is never-blocked by its name alone where it stands in code (not in a string, unless
+built by a join or run by an eval), and a method of a write rule (`drop`,
 `deleteMultiple`) gives that rule's tier wherever its name stands, whatever the scan reads as its
 receiver or call form. This only adds findings. The names `update`, `insert` and `set` give no tier by
 their name alone, as they are as often a plain member or key; they count toward the never list, except as

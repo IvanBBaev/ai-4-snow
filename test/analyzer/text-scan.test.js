@@ -31,7 +31,6 @@ const NEVER_TABLE_FORMS = [
   ["a write called through .call in a string run by eval", "var g = new GlideRecord('sys_audit'); eval('g.deleteRecord.call(g)');"],
   ["a method named by an octal escape in a computed key", "var g = new GlideRecord('sys_audit'); g['\\144eleteRecord']();"],
   ["a property named by an octal escape", "x_.set('glide.rollback.\\170', 'v');"],
-  ["a name in a comment", "/* sys_audit */ var g = lookup(); g.deleteRecord();"],
 ];
 for (const [name, script] of NEVER_TABLE_FORMS) {
   test(`text scan: ${name} names a never-list table, refused with no flag to send it`, () => {
@@ -114,5 +113,16 @@ test("text scan: a method name in quotes inside a message string is a sentence, 
   assert.deepEqual(
     scan("var g = new GlideRecord('incident'); gs.info(\"Do not call 'deleteRecord' here\");").filter((f) => f.rule === "WRITE-DML"),
     [],
+  );
+});
+
+test("text scan: a never-list name in a comment is no mention, and a switch name in a log call's string is no call", () => {
+  assert.equal(
+    scan("// purges what sys_audit shows as stale\nvar g = new GlideRecord('incident'); g.deleteMultiple();").some((f) => f.never === true),
+    false,
+  );
+  assert.equal(
+    scan("var x = 1; gs.info('setCurrentUpdateSetId');").some((f) => f.never === true),
+    false,
   );
 });

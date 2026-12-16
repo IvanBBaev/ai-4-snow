@@ -4865,7 +4865,6 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
   // reading above is not consulted and never removes one.
   {
     const decoded = decodeWithOffsets(source.text);
-    const joined = joinLiterals(decoded.text);
     const lineOf = (offset: number): number => source.positionAt(offset).line;
     const seen = new Set([...hits.values()].map((h) => `${lineOf(h.offset)}|${h.rule}`));
     for (const f of bodyFindings.values()) seen.add(`${f.line}|${f.rule}`);
@@ -4879,11 +4878,17 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     const judgedAt = new Set([...hits.values()].map((h) => h.offset));
     const ruleSeen = new Set([...hits.values()].map((h) => h.rule));
     const rawOffset = (index: number): number => decoded.at[index] ?? 0;
-    // The first place each word stands: in the decoded text, else in the joined one (offset 0 of the line it first stands at is not known there).
-    const words = new Map<string, number>();
-    for (const w of decoded.text.matchAll(METHOD_WORD)) if (!words.has(w[0])) words.set(w[0], rawOffset(w.index));
-    for (const w of joined.matchAll(METHOD_WORD)) if (!words.has(w[0])) words.set(w[0], 0);
-    const wordTexts = [decoded.text, joined];
+    // A name in a comment the masker read is no mention of it (the finer reading's pinned verdict): the names the never list reads come from the text without its comments.
+    const uncommented = [...decoded.text];
+    {
+      let c = 0;
+      for (let i = 0; i < uncommented.length; i++) {
+        const at = decoded.at[i] ?? 0;
+        while (c < masked.comments.length && masked.comments[c]!.end <= at) c++;
+        if (masked.comments[c] !== undefined && masked.comments[c]!.start <= at) uncommented[i] = " ";
+      }
+    }
+    const wordTexts = [uncommented.join(""), joinLiterals(uncommented.join(""))];
     const writeOps = new Set<NeverOp>();
     let writeAt: number | undefined;
     // A write method gives a never-list table, property or preference its write where its name stands
@@ -4899,12 +4904,17 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     const blank = [...masked.comments, ...templates].sort((x, y) => x.start - y.start);
     let next = 0;
     let inBlank = 0;
+    // The words a name of the never list may be read from: outside a string (a string's sentence or a name handed to a log call is the finer reading's), in the code an exec sink runs, or built by a join.
+    const switchWords = new Map<string, number>();
+    const builtWords = new Set<string>();
     const execSink = /\b(?:eval|Function|evaluateString|evaluateScript)\b/.test(decoded.text);
     for (const w of decoded.text.matchAll(METHOD_WORD)) {
       const at = rawOffset(w.index);
       while (next < strings.length && strings[next]!.end <= at) next++;
       // A string handed to eval or a Function constructor is code: with such a sink named, a word in a string or a template counts as code.
-      if (!execSink && strings[next] !== undefined && strings[next]!.start <= at) {
+      const inString = strings[next] !== undefined && strings[next]!.start <= at;
+      if (!inString || execSink) if (!switchWords.has(w[0])) switchWords.set(w[0], at);
+      if (!execSink && inString) {
         // A whole literal whose escapes the masker read as digits (a legacy octal one) is a name once decoded.
         const lit = strings[next]!;
         const before = decoded.text[w.index - 1];
@@ -4921,7 +4931,12 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       writeWord(w[0], at, execSink || blank[inBlank] === undefined || blank[inBlank]!.start > at);
     }
     for (const lit of strings) if (METHOD_NAME.test(lit.value)) writeWord(lit.value, lit.start, true);
-    for (const lit of joinedLiterals()) if (METHOD_NAME.test(lit.value)) writeWord(lit.value, lit.start, true, true);
+    for (const lit of joinedLiterals()) {
+      if (!METHOD_NAME.test(lit.value)) continue;
+      writeWord(lit.value, lit.start, true, true);
+      if (!switchWords.has(lit.value)) switchWords.set(lit.value, lit.start);
+      builtWords.add(lit.value);
+    }
     for (const [word, { offset, code, built }] of writeWords) {
       if (PLAIN_MEMBERS.has(word) && !built) continue;
       for (const entry of lookupBareMethod(word, namesClass)) {
@@ -4935,14 +4950,15 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
         if (tiered && entry.rule !== null && !ruleSeen.has(entry.rule) && !judgedAt.has(offset)) add(offset, entry.rule, `${word} (named)`, entry.effect);
       }
     }
-    for (const [word, offset] of words) {
+    for (const [word, offset] of switchWords) {
       const switchHit = neverCallHit(undefined, word);
       if (switchHit) add(offset, switchHit.row.rule, `${word} (named)`, neverCallEffect(switchHit, "its name stands in the text, in some decoding"));
     }
     const named = neverNamesIn(wordTexts);
     for (const h of named.calls) {
       const cls = h.pattern.slice(0, h.pattern.lastIndexOf("."));
-      for (const [word, offset] of words) {
+      for (const [word, offset] of switchWords) {
+        if (PLAIN_MEMBERS.has(word) && !builtWords.has(word)) continue;
         const call = neverCallHit(cls, word);
         if (call && !call.pattern.startsWith("*.") && !call.pattern.endsWith(".*"))
           add(offset, call.row.rule, `${word} (named)`, neverCallEffect(call, `its class and its name both stand in the text, in some decoding`));

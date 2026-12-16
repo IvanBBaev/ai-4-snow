@@ -21108,6 +21108,99 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   3. The linearity and counting tests pass unchanged.
 - **Tests to add:** one for each analysis that now starts on demand, that its failure still blocks.
 
+### FIX-139 — `--raw` runs only while the instance's cached production flag is `false`, and `probe --capabilities` reads no dataset page on a production instance
+- **Wave:** FIX · **Lane:** WRAPPER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** B-268 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-268's Limit: its first slice refuses a production instance before line 1, once
+  `before()` has parsed `glide.installation.production`, and `discover` before any dataset page.
+  The parts that do not go through the wrapper were left for this item: B-268's step 4 and its
+  acceptance criterion 3.
+- **Files:** the `run` module (`--raw`), `live.json`'s writer and reader, `src/knowledge/capabilities.ts`,
+  `src/knowledge/extract.ts`, `test/prelude/production.test.js`.
+- **What to do:**
+  1. `live.json` keeps the last `production` value the instance reported, with its date.
+  2. `--raw` runs only while that cached value is `false`. With `true`, `"unknown"` or no cache it is
+     refused with zero requests (exit 3, kind `production`), with a hint that a wrapped run reads the
+     flag first.
+  3. `probe --capabilities` stops before any dataset page when the instance says `true`.
+- **Acceptance criteria:** B-268's criterion 3: `--raw` with a cached `false` runs; with `true`,
+  `"unknown"` or no cache it is refused before any request; `probe --capabilities` on `true` reads
+  the flag and no dataset page.
+
+### FIX-140 — An undeclared global assigned `A4S` is trusted as the table helper only where its assignment provably precedes every read
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-089 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** ANALYZER's check of `main`'s FIX-089 (`58835a92`) against the `main` before it
+  (`8af8a109`): a regression. `A4S` assigned to an undeclared global name is trusted as the table
+  helper at every read, also where the assignment may not precede the read or unseen code may
+  re-point it. Writes that `8af8a109` refused as on an unresolved table (B-036, tier X) run with
+  `--write` alone: 40 of 120 probe scripts. Frames, protected runs, never rows and property rows stay
+  refused. The probe scripts and the forms are in the private record (OD-64).
+- **Files:** `src/analyzer/**`.
+- **What to do:** an undeclared name that holds `A4S` stays in doubt, as before FIX-089, unless its
+  assignment provably precedes every read with nothing unseen between.
+- **Acceptance criteria:**
+  1. The 40 probe scripts are refused as on `8af8a109`.
+  2. An assignment that provably precedes every read still resolves.
+  3. FIX-089's own cases keep their verdicts.
+
+### FIX-141 — A replaced, handed-off or re-pointed table helper is untrusted in every form, the direct `A4S.table` included
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-140 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** ANALYZER's check of `main`'s FIX-089, four drafts of one class: the direct helper, the
+  write helper, the text scan's aliased helper and the `--raw` path trust the helper's record where the
+  script replaces the helper, hands `A4S` to code the analyzer does not see, or re-points
+  `GlideRecord`. `main` doubts those channels only through an alias, so the direct form is the weaker
+  path: 91 never rows in the probe pass. The detail is in the private record (OD-64).
+- **Files:** `src/analyzer/**`.
+- **What to do:** where any of those channels exists, the helper's result is "a record or anything"
+  in every form (direct, alias, write helper, text scan, `--raw`), failing closed as FIX-089 does for
+  an alias.
+- **Acceptance criteria:** every probe form of the four drafts is refused as the never list or the
+  write rules require; a script with no such channel keeps its verdict.
+
+### FIX-142 — A taken or doubted table helper keeps the record's PERF, KB and correctness rules
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-089 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** ANALYZER's check of `main`'s FIX-089, two drafts:
+  - the helper taken as a value, destructured, used in a sequence or with `new` gets no PERF, KB or
+    correctness rule;
+  - a doubted alias drops the record from PERF, so a full scan of a huge table goes unrefused, also on
+    a protected profile: 47 probe scripts.
+- **Files:** `src/analyzer/**`.
+- **What to do:** a taken or doubted helper still yields its record to the PERF, KB and correctness
+  rules, failing closed where its table is unknown.
+- **Acceptance criteria:** the 47 probe scripts are refused on a protected profile as the direct form
+  is; every taken form gets the rules the direct form gets.
+
+### FIX-143 — The journal's append refuses a FIFO at once on macOS too
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-047 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-047's test "appendLine refuses a FIFO at once" gets `EISDIR` on macOS where it
+  expects `ENXIO`. It fails on `main`; the Linux and Windows legs pass. A macOS failure on `main` is
+  a P1 FIX (OD-71), and the cut's full tier and nightly run macOS.
+- **Files:** `src/fs/`, FIX-047's test.
+- **What to do:** find what macOS returns for each step of the append on a FIFO, and make the refusal
+  hold there for the right reason: the append still refuses at once, and the test asserts the refusal,
+  not one platform's error code.
+- **Acceptance criteria:** the test passes on macOS, Linux and Windows, and a FIFO at the journal path
+  is refused at once on each.
+
+### FIX-150 — A property row is not over-refused through a doubted alias
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-089 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** ANALYZER's check of `main`'s FIX-089: a property row reached through a doubted alias
+  is refused where the direct form is not. It fails safe.
+- **Files:** `src/analyzer/**`.
+- **What to do:** a doubted alias refuses a property row only where the direct form would.
+- **Acceptance criteria:** the probe's property rows get the direct form's verdict.
+
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no

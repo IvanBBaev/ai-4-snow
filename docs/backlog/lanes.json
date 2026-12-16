@@ -1,7 +1,7 @@
 {
-  "note": "14 for the cut's work plus 2 for the owner's story-v1 work (OD-74, E14-Q2)",
+  "note": "The owner raised the limits for the cut's last day (OPEN-QUESTIONS Q-023, 2026-12-16): 24 in all, the owner's story-v1 work included (OD-74, E14-Q2)",
   "default": 1,
-  "total": 16,
+  "total": 24,
   "milestones": { "1.x": 1 },
-  "lanes": { "ANALYZER": 12, "CORE": 4, "DATA": 4, "STORY": 2, "WRAPPER": 2, "AGENT": 2, "KNOWLEDGE": 2 }
+  "lanes": { "ANALYZER": 18, "CORE": 4, "DATA": 4, "STORY": 2, "WRAPPER": 2, "AGENT": 2, "KNOWLEDGE": 2 }
 }

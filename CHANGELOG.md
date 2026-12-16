@@ -12,6 +12,11 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Changed
 
+- `run --raw` runs only where the last wrapped run on the instance read `glide.installation.production`
+  as `false` (kept in `live.json` with its time). With `true`, an unreadable answer or no run yet it
+  is refused with zero requests: exit 3, kind `production` or `production-unknown`. `probe
+  --capabilities` on a production instance is refused after the wrapper's check, before any line of
+  the compile test, with the same kind (FIX-139).
 - `discover --incremental` reads the code metadata (business rules, script includes, client scripts,
   UI actions, flows and flow triggers) in full every time, so a change that keeps an older
   `sys_updated_on` is seen there, and a deleted record there no longer makes it read everything.

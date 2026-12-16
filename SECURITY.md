@@ -61,7 +61,9 @@ security fixes; this table is updated then.
   case, trimmed) the run exits 3 `production` with `ran: "no"`, and `discover` reads nothing
   beyond that property; no flag unlocks it, and the CLI never sets the property: the person sets
   it to `false` in the instance's UI. Any other value (missing, empty, `0`, unreadable) is
-  unknown, which runs outside a story. The property is the instance's own claim, not proof.
+  unknown, which runs outside a story. `--raw` sends no wrapper, so it runs only where the last
+  wrapped run on the instance read `false` (kept in `live.json`); `true`, unknown or no run yet is
+  refused with zero requests (exit 3). The property is the instance's own claim, not proof.
 - **Not end-user ITSM.** It serves developers who work on an instance, not end users who handle
   records in production.
 - **Not an audit log.** The local journal is a developer's record that people may edit (OD-15);

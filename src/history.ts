@@ -78,6 +78,7 @@ import { INSTALL_KEY_FILE, keyedFingerprint, type DerivedKey } from "./keys.js";
 import { MASK_VERSION, maskLogLine, maskScript } from "./mask/index.js";
 import type { DataClass, EnvironmentRole } from "./policy.js";
 import type { CancelState, FailureKind, Ran } from "./runner.js";
+import { escapeHiddenInJson } from "./untrusted.js";
 import { acquireLock, LOCK_GRACE_MS, LockBusyError, LockLostError, namedHolder, retryFs, type Lock, type LockInfo, type LockOptions } from "./lock.js";
 
 /** The version of every line this CLI appends (B-239: keyed fingerprints only). Readers take v2 lines too. */
@@ -1063,9 +1064,18 @@ function rewriteFile(file: string, first: string, map: (line: FileLine) => strin
 const PLAIN_HASH_NAMES = new Set(["scriptSha256", "inputHash", "sha256"]);
 
 /**
+ * JSON as a history line holds it: the hidden characters escaped, so a raw view of the file shows them (FIX-072). As it was
+ * when only the escapes would make it longer than the limit, past which readers show a line's first members alone.
+ */
+function lineText(json: string, maxLine = MAX_LINE_BYTES): string {
+  const escaped = escapeHiddenInJson(json);
+  return escaped !== json && Buffer.byteLength(escaped) > maxLine && Buffer.byteLength(json) <= maxLine ? json : escaped;
+}
+
+/**
  * One piece as the rewrite writes it (scrub version 3, FIX-057): its new text and the value
  * readers take from that text, or null for an old marker. JSON is scrubbed (scrubLine: B-252's
- * rule, and B-239's plain hashes and `keyOf`) and keeps its exact text when that changes nothing.
+ * rule, and B-239's plain hashes and `keyOf`) and keeps its exact text, but for hidden characters, when that changes nothing.
  * Nothing else is kept as it was: a piece that is not JSON, or a line over the limit, becomes what
  * readers show of it (pieceValue: B-252's placeholder, or an oversized line's leading plain
  * members, never a plain hash), scrubbed the same way; and a piece readers show nothing of (text
@@ -1073,18 +1083,17 @@ const PLAIN_HASH_NAMES = new Set(["scriptSha256", "inputHash", "sha256"]);
  * line) becomes its dropped line, which holds no hash. B-239's blanking of the plain hashes of a
  * torn line kept as text has no text left to act on.
  */
-function scrubPiece(piece: Piece, keyOf?: HistoryOptions["keyOf"]): { text: string; value: unknown } | null {
+function scrubPiece(piece: Piece, { keyOf, maxLine }: HistoryOptions): { text: string; value: unknown } | null {
   if ("text" in piece && piece.parsed !== undefined) {
     const { text, parsed } = piece;
     if (isMarker(parsed)) return null;
     const value = scrubLine(parsed, keyOf);
-    if (value === parsed) return { text, value };
-    const json = JSON.stringify(value);
-    return { text: json === JSON.stringify(parsed) ? text : json, value };
+    if (value === parsed || JSON.stringify(value) === JSON.stringify(parsed)) return { text: lineText(text, maxLine), value };
+    return { text: lineText(JSON.stringify(value), maxLine), value };
   }
   const shown = pieceValue(piece);
   const value = shown === undefined || isMarker(shown) || isDropped(shown) ? droppedLine(pieceHead(piece), piece.bytes) : scrubLine(shown, keyOf);
-  return { text: JSON.stringify(value), value };
+  return { text: lineText(JSON.stringify(value), maxLine), value };
 }
 
 /**
@@ -1092,10 +1101,10 @@ function scrubPiece(piece: Piece, keyOf?: HistoryOptions["keyOf"]): { text: stri
  * own (FIX-022); `keep` picks the pieces to write by the value readers take from each. Null when
  * nothing is left of it.
  */
-function scrubFileLine(line: FileLine, maxPieces: number, keep: (value: unknown) => boolean = () => true, keyOf?: HistoryOptions["keyOf"]): string | null {
+function scrubFileLine(line: FileLine, options: HistoryOptions, keep: (value: unknown) => boolean = () => true): string | null {
   const texts: string[] = [];
-  for (const piece of linePieces(line, maxPieces)) {
-    const scrubbed = scrubPiece(piece, keyOf);
+  for (const piece of linePieces(line, options.maxPieces ?? MAX_LINE_PIECES)) {
+    const scrubbed = scrubPiece(piece, options);
     if (scrubbed && keep(scrubbed.value)) texts.push(scrubbed.text);
   }
   return texts.length ? texts.join("\n") : null;
@@ -1219,7 +1228,7 @@ function noteAppended(file: string, before: number, after: number, options: Swee
 
 /** True when the rewrite would change nothing of a line. */
 function isClean(line: FileLine, options: SweepOptions): boolean {
-  return "text" in line && scrubFileLine(line, options.maxPieces ?? MAX_LINE_PIECES, undefined, options.keyOf) === line.text;
+  return "text" in line && scrubFileLine(line, options) === line.text;
 }
 
 /**
@@ -1346,7 +1355,7 @@ function scrubLocked(file: string, options: SweepOptions, lock: Lock): void {
   const written = rewriteFile(
     file,
     isCurrentMarker(first) ? first : markerLine(options.now ?? Date.now()),
-    (line) => scrubFileLine(line, options.maxPieces ?? MAX_LINE_PIECES, undefined, options.keyOf),
+    (line) => scrubFileLine(line, options),
     options.maxLine ?? MAX_LINE_BYTES,
     lock,
   );
@@ -1595,7 +1604,7 @@ export function maskLine(line: HistoryLine): HistoryLine {
  * append comes between that read and the write. Returns whether this call created the file, and
  * its size before the write and after it.
  */
-function appendLine(fs: HistoryFs, file: string, line: HistoryLine): { created: boolean; before: number; after: number } {
+function appendLine(fs: HistoryFs, file: string, line: HistoryLine, maxLine?: number): { created: boolean; before: number; after: number } {
   const { fd, created } = openToAppend(fs, file);
   let before: number;
   let after: number;
@@ -1604,7 +1613,7 @@ function appendLine(fs: HistoryFs, file: string, line: HistoryLine): { created: 
     if (!stat.isFile()) throw Object.assign(new Error("not a file"), { code: "EISDIR" });
     const last = Buffer.alloc(1);
     const ended = stat.size === 0 || (fs.readSync(fd, last, 0, 1, stat.size - 1) === 1 && last[0] === 0x0a);
-    const data = Buffer.from(`${ended ? "" : "\n"}${JSON.stringify(line)}\n`, "utf8");
+    const data = Buffer.from(`${ended ? "" : "\n"}${lineText(JSON.stringify(line), maxLine)}\n`, "utf8");
     [before, after] = [stat.size, stat.size + data.length];
     writeAll(fd, data, fs);
     if (process.platform !== "win32") fchmodSync(fd, 0o600);
@@ -1669,7 +1678,7 @@ function appendDurably(file: string, line: HistoryLine, options: HistoryOptions)
       created = !existsSync(file);
       scrubLocked(file, options, lock);
     }
-    const appended = appendLine(fs, file, line);
+    const appended = appendLine(fs, file, line, options.maxLine);
     if (appended.created) created = true;
     // Still this append's lock: no rewrite started before the line was on disk, so the next one keeps it.
     if (!lock.held()) throw new LockLostError(lock.file, lock.epoch);
@@ -2077,19 +2086,14 @@ function purgeLocked(instance: string, home: string, before: number | undefined,
       isCurrentMarker(first) ? first : markerLine(options.now ?? Date.now()),
       // Each piece of a glued line by its own time (FIX-022).
       (line) =>
-        scrubFileLine(
-          line,
-          options.maxPieces ?? MAX_LINE_PIECES,
-          (value) => {
-            if (lineTime(value) < before) {
-              removed++;
-              return false;
-            }
-            kept++;
-            return true;
-          },
-          options.keyOf,
-        ),
+        scrubFileLine(line, options, (value) => {
+          if (lineTime(value) < before) {
+            removed++;
+            return false;
+          }
+          kept++;
+          return true;
+        }),
       options.maxLine ?? MAX_LINE_BYTES,
       lock,
     );

@@ -567,6 +567,10 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 - `history show` keeps the `flags` and a blocked line's `analysis` of a history line over 64 MiB, without
   plain hashes (FIX-059). It showed only plain values and objects of plain values.
+- A hidden character (a bidi control, a zero-width character and the others `META-HIDDEN-CHAR` refuses)
+  no longer stands raw in a history line, in the `A4S.params` of the posted script or on stderr
+  (FIX-072): it is escaped there, as in the JSON output. Values read back unchanged. A line an earlier
+  version wrote is escaped when its file is next rewritten.
 - `history purge` exits 2 with `failure: "busy"` when another process holds the journal's lock or takes
   it over during the purge (FIX-076), and says that no entry was removed. It exited 70 `internal`, as the
   second of two whole purges at once did; that one now reports `removed: 0`. Messages about a lock

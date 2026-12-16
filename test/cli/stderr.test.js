@@ -391,3 +391,11 @@ test("discover's progress line gives the early line's advice once, on a terminal
     assert.ok(!out.stderr.includes(ADVICE), label);
   }
 });
+
+test("stderr shows a hidden character escaped, also one that a trim takes for white space (FIX-072)", async () => {
+  const { stderr, exit } = await runCli(["run", "a\u202eb.js\ufeff", "-i", "dev"], { env: devEnv() });
+  assert.notEqual(exit, 0);
+  assert.ok(stderr.includes("a\\u202eb.js\\ufeff"), stderr);
+  assert.doesNotMatch(stderr, /[\u202e\ufeff]/);
+  assertAgentStderr(stderr);
+});

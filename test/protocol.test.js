@@ -329,6 +329,15 @@ test("parameters reach the script as one JSON literal, hostile values intact", (
   assert.equal(scriptLiteral("\u2028"), '"\\u2028"');
 });
 
+test("FIX-072: a hidden character of a parameter is posted as an escape, its value unchanged", () => {
+  const params = { text: "a\u200fb\u202ec\u{e0041}d", "k\u200f": "\\\u200f" };
+  const wrapped = wrapScript("return A4S.params;", NONCE, params);
+  assert.ok(wrapped.includes(String.raw`"a\u200fb\u202ec\udb40\udc41d"`), wrapped.split("\n")[0].slice(-400));
+  assert.doesNotMatch(wrapped, /[\u200f\u202e\u{e0041}]/u);
+  assert.doesNotThrow(() => parseEs5(wrapped));
+  assert.deepEqual(parseOutput(runWrapped("return A4S.params;", {}, params).join("\n"), NONCE).result, params);
+});
+
 // B-614: the A4S helpers, run against the fake Glide runtime exactly as posted.
 const helperRuntime = (await import("../eval/fake-glide/index.mjs")).createRuntime();
 function runHelpers(body) {

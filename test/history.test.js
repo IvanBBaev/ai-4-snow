@@ -2540,3 +2540,83 @@ test("FIX-058: the sweep does not open a pipe: a process that waits to write to 
     writer.kill("SIGKILL");
   }
 });
+
+test("FIX-072: a line that only its escapes would take over the size limit stays as it is, appended or rewritten, and readers show all of it", () => {
+  const home = tempDir("ai4snow-hist-");
+  const file = path.join(home, "history", "dev.jsonl");
+  const options = { maxLine: 2048 };
+  const script = "\u202e".repeat(500);
+  const old = JSON.stringify({ ...started("old", "2026-01-03T00:00:00.000Z"), v: 3, script });
+  const hashed = { ...started("hashed", "2026-01-03T00:00:00.000Z"), script, inputHash: "0".repeat(64) };
+  assert.ok(Buffer.byteLength(JSON.stringify(hashed)) < options.maxLine && Buffer.byteLength(old) + 3 * 500 > options.maxLine);
+  mkdirSync(path.dirname(file));
+  writeFileSync(file, `${MARKER}\n${old}\n${JSON.stringify(hashed)}\n`);
+  appendHistory("dev", { ...started("new", "2026-01-04T00:00:00.000Z"), script }, home, options);
+  const after = readFileSync(file, "utf8");
+  assert.equal(after.split("\n")[1], old);
+  assert.ok(!after.includes("inputHash"));
+  for (const read of [() => undefined, () => purgeHistory("dev", home, 0, options)]) {
+    read();
+    assert.deepEqual(
+      readHistory("dev", home, options)
+        .map(({ started: line }) => [line.id, line.script === script])
+        .sort(),
+      [
+        ["hashed", true],
+        ["new", true],
+        ["old", true],
+      ],
+    );
+  }
+  appendHistory("dev", started("last", "2026-01-05T00:00:00.000Z"), home, options);
+  assert.ok(readFileSync(file, "utf8").startsWith(after), "no second rewrite");
+});
+
+test("FIX-072: a suppression reason with a hidden character is stored escaped and reads back unchanged", async () => {
+  const { env, script } = setup();
+  const reason = "asked \u202efor";
+  writeFileSync(script, `let a = 1; // ai4snow-disable-line ES-LEVEL -- ${reason}\nreturn a;\n`);
+  const { exit } = await runCli(["run", script, "-i", "dev"], { env });
+  assert.equal(exit, 3);
+  const text = readFileSync(path.join(dataDir(env), "history", "dev.jsonl"), "utf8");
+  assert.ok(!text.includes("\u202e"));
+  assert.ok(text.includes("asked \\u202efor"), text);
+  const { json } = await runCli(["history", "list", "-i", "dev"], { env });
+  const shown = await runCli(["history", "show", json.entries[0].id, "-i", "dev"], { env });
+  assert.ok(JSON.stringify(shown.json).includes(reason), shown.stdout);
+});
+
+test("FIX-072: a raw hidden character in a journal an earlier version wrote is escaped by one rewrite, in each way it writes a line, and no second one follows", () => {
+  const home = tempDir("ai4snow-hist-");
+  const file = path.join(home, "history", "dev.jsonl");
+  const reason = "a\u202eb";
+  const at = "2026-01-03T00:00:00.000Z";
+  const kept = JSON.stringify({ ...started("kept", at), v: 3, reason });
+  const lines = [
+    kept,
+    JSON.stringify({ ...started("changed", at), reason, inputHash: "0".repeat(64) }),
+    JSON.stringify({ ...started("long", at), reason, script: "x".repeat(4096) }),
+  ];
+  mkdirSync(path.dirname(file));
+  writeFileSync(file, `${MARKER}\n${lines.join("\n")}\n`);
+  const options = { maxLine: 2048 };
+  appendHistory("dev", started("next", "2026-01-04T00:00:00.000Z"), home, options);
+  const after = readFileSync(file, "utf8");
+  assert.ok(!after.includes("\u202e"), after);
+  assert.equal(after.split("\n")[1], kept.replace("\u202e", "\\u202e"), "its exact text but for the character");
+  assert.deepEqual(
+    after
+      .trim()
+      .split("\n")
+      .slice(1, 4)
+      .map((line) => JSON.parse(line))
+      .map((line) => [line.id, line.reason, "oversized" in line]),
+    [
+      ["kept", reason, false],
+      ["changed", reason, false],
+      ["long", reason, true],
+    ],
+  );
+  appendHistory("dev", started("last", "2026-01-05T00:00:00.000Z"), home, options);
+  assert.ok(readFileSync(file, "utf8").startsWith(after), "only appended to");
+});

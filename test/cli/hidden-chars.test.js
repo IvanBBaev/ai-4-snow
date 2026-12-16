@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { writeKnowledge } from "../../build/knowledge/store.js";
+import { escapeHiddenInJson } from "../../build/untrusted.js";
 import { dataDir, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { plausible } from "../support/knowledge.mjs";
@@ -130,8 +131,9 @@ for (const [name, [script, line, every]] of Object.entries(SCRIPTS)) {
       assert.deepEqual([out.exit, out.json.dryRun, out.json.failure, out.json.analysis.decision], [3, true, "blocked", "block"]);
       assert.equal(out.json.analysis.findings.find((f) => f.rule === RULE)?.action, "block");
       assert.deepEqual(instance.calls, []);
-      // The wrapped script holds the character, escaped on stdout; JSON.parse gives it back.
-      assert.ok(RAW.test(out.json.wrapped) && !RAW.test(out.stdout));
+      // The wrapped script holds the character as an escape of its literal, as it would be posted (FIX-072).
+      assert.ok(!RAW.test(out.json.wrapped) && !RAW.test(out.stdout));
+      assert.ok(out.json.wrapped.includes(escapeHiddenInJson(JSON.stringify(script))), "the script itself, unchanged");
     }
   });
 }

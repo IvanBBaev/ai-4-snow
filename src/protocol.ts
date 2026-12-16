@@ -41,6 +41,7 @@ import { preludeParts, type PreludeParams, type PreludeSlot, type SlotName } fro
 import type { WriteTargets } from "./prelude/types.js";
 import { hasReasonText, sanitiseReason } from "./reason.js";
 export { hasReasonText, sanitiseReason };
+import { escapeHiddenInJson } from "./untrusted.js";
 import { packageVersion } from "./version.js";
 
 /** A table (or one of its fields) the wrapper's check before line 1 did not find (B-253). */
@@ -238,11 +239,14 @@ export interface WrapHooks {
 
 /**
  * An ES5 literal for a JSON value: JSON plus escaped U+2028/U+2029, which are
- * line terminators in an ES5 string literal (SEC-R-20). Values reach a posted
+ * line terminators in an ES5 string literal (SEC-R-20), and escaped hidden
+ * characters, so the posted text shows them (FIX-072). Values reach a posted
  * script only through this, never by splicing strings.
  */
 export function scriptLiteral(value: unknown): string {
-  return (JSON.stringify(value) ?? "null").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+  return escapeHiddenInJson(JSON.stringify(value) ?? "null")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
 }
 
 // The prelude, one line in the posted script (so the user's line 1 stays line 1).

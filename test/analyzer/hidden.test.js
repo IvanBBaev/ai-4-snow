@@ -6,16 +6,22 @@
 // literal, a template, a regular expression and between tokens, with every flag and comment.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { parse } from "../../vendor/acorn/acorn.mjs";
 import { TRANSFORMS } from "../../scripts/analyzer-mutate.mjs";
 import { analyzeScript, createSource } from "../../build/analyzer/index.js";
 import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
 import { MAX_HIDDEN_LINES, hiddenCharFindings, hiddenCharName } from "../../build/analyzer/rules/hidden.js";
 import { RULE_CATALOG, judgeScript } from "../../build/analyzer/verdict.js";
-import { sanitiseReason } from "../../build/protocol.js";
+import { appendHistory, purgeHistory } from "../../build/history.js";
+import { stderrLine } from "../../build/output.js";
+import { sanitiseReason, scriptLiteral } from "../../build/protocol.js";
 import { hiddenParamWarning } from "../../build/script-input.js";
 import { escapeHiddenInJson, hiddenCharacters, visibleText } from "../../build/untrusted.js";
 import { fixtureFiles, negativeCorpus, readFixture } from "../support/analyzer-corpus.mjs";
+import { tempDir } from "../support/tmp.mjs";
 
 const RULE = "META-HIDDEN-CHAR";
 
@@ -152,6 +158,81 @@ test("a reason, a ticket and a ticket waiver lose every code point of the set af
     [],
   );
   assert.equal(sanitiseReason(LISTED.map(char).join("")), "");
+});
+
+test("FIX-072: no code point of the set stands raw in a history line, appended or rewritten, in the posted parameters or on stderr, and no other one changes there", () => {
+  const breaks = new Set([0x0a, 0x0d, 0x2028, 0x2029]);
+  const all = range(0x20, 0x10ffff).filter((cp) => (cp < 0xd800 || cp > 0xdfff) && !breaks.has(cp));
+  const text = all.map(char).join("|");
+  const missing = (out, skip = () => false) => {
+    const has = new Set(Array.from(out, (c) => c.codePointAt(0)));
+    return all.filter((cp) => !has.has(cp) && !skip(cp));
+  };
+
+  const literal = scriptLiteral(text);
+  assert.deepEqual(missing(literal), LISTED);
+  // As an ES5 parser reads it, and as JSON.
+  assert.equal(parse(`(${literal})`, { ecmaVersion: 5 }).body[0].expression.value, text);
+  assert.equal(JSON.parse(literal), text);
+
+  const home = tempDir("ai4snow-hidden-");
+  const file = path.join(home, "history", "dev.jsonl");
+  const entry = (id, at) => ({
+    v: 3,
+    kind: "started",
+    id,
+    at,
+    command: "run",
+    instance: "dev",
+    host: "dev1.service-now.com",
+    flags: {},
+    reason: text,
+    ticket: null,
+  });
+  const linesOf = () => readFileSync(file, "utf8").trim().split("\n").slice(1);
+  appendHistory("dev", entry("r1", "2026-01-02T00:00:00.000Z"), home);
+  // A file of a version before FIX-072: no marker, a line that nothing else changes in, and one the scrub rewrites.
+  const old = tempDir("ai4snow-hidden-");
+  mkdirSync(path.join(old, "history"));
+  const raw = [entry("r2", "2026-01-02T00:00:00.000Z"), { ...entry("r3", "2026-01-02T00:00:00.000Z"), v: 2, inputHash: "0".repeat(64) }];
+  writeFileSync(path.join(old, "history", "dev.jsonl"), raw.map((line) => `${JSON.stringify(line)}\n`).join(""));
+  purgeHistory("dev", old, Date.parse("2026-01-01"));
+  const rewritten = readFileSync(path.join(old, "history", "dev.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .slice(1);
+  assert.equal(rewritten.length, 2);
+  for (const line of [...linesOf(), ...rewritten]) {
+    assert.deepEqual(missing(line), LISTED);
+    assert.equal(JSON.parse(line).reason, text);
+  }
+
+  // stderr, where DEL and the C1 controls become a space.
+  const control = (cp) => cp >= 0x7f && cp <= 0x9f;
+  assert.deepEqual(missing(stderrLine(text), control), LISTED);
+  for (const cp of LISTED) assert.equal(stderrLine(char(cp)), `ai-4-snow: ${visibleText(char(cp))}\n`, label(cp));
+  // bin.ts keeps a copy of the set for what it prints before the CLI is loaded, or when the CLI fails: here each one and its
+  // neighbours, as a pipe takes 64 KiB before the process ends.
+  const near = [...new Set(LISTED.flatMap((cp) => [cp - 1, cp, cp + 1]))].filter((cp) => all.includes(cp)).map(char);
+  // The same pattern, with the blocks an older Unicode table would miss.
+  const pattern = (name) => /\/(\[\\p\{Cf\}.*\])\/g?u;/.exec(readFileSync(new URL(`../../build/${name}.js`, import.meta.url), "utf8"))?.[1];
+  assert.ok(pattern("untrusted"));
+  assert.equal(pattern("bin"), pattern("untrusted"));
+  const crash = path.join(home, "crash.mjs");
+  const bin = new URL("../../build/bin.js", import.meta.url).href;
+  writeFileSync(
+    crash,
+    `import { readFileSync } from "node:fs";
+process.argv = [process.argv[0], "ai-4-snow", "--version"];
+process.stdout.write = () => true;
+await import(${JSON.stringify(bin)});
+process.emit("uncaughtException", new Error(readFileSync(${JSON.stringify(path.join(home, "text"))}, "utf8")));
+`,
+  );
+  writeFileSync(path.join(home, "text"), near.join(""));
+  const { stderr, status } = spawnSync(process.execPath, [crash], { encoding: "utf8" });
+  assert.equal(status, 70, stderr.slice(0, 500));
+  assert.equal(stderr, `ai-4-snow: internal error: ${visibleText(near.join(""))}\n`);
 });
 
 // --- Every code point, in every position, with every flag and comment, on every profile -------

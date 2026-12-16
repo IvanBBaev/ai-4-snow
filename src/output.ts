@@ -4,7 +4,7 @@
 // removing, renaming or retyping a field, or changing an exit code's meaning,
 // bumps it (README "Output contract").
 
-import { escapeHiddenInJson, markAnalysis } from "./untrusted.js";
+import { escapeHiddenInJson, markAnalysis, visibleText } from "./untrusted.js";
 import type { AgentOutput } from "./agent-install.js";
 import type { RecipeOutput } from "./agent-recipe.js";
 import type { DoctorOutput } from "./doctor.js";
@@ -757,9 +757,10 @@ export function stripAnsi(text: string): string {
 
 export const STDERR_PREFIX = "ai-4-snow: ";
 
-/** One stderr line: prefixed, no escape or control characters, no line breaks; "" when empty. */
+/** One stderr line: prefixed, no escape or control characters, no line breaks, hidden characters visible (FIX-072); "" when empty. */
 export function stderrLine(message: string): string {
-  const text = stripAnsi(message).replace(CONTROL, " ").replace(/ {2,}/g, " ").trim();
+  // Visible before the trim, which takes U+FEFF for white space.
+  const text = visibleText(stripAnsi(message).replace(CONTROL, " ")).replace(/ {2,}/g, " ").trim();
   if (!text || `${text} ` === STDERR_PREFIX) return "";
   return `${text.startsWith(STDERR_PREFIX) ? "" : STDERR_PREFIX}${text}\n`;
 }

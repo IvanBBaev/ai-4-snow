@@ -1229,7 +1229,9 @@ terminal, as one line updated in place; a captured stderr gets no progress at al
 `--quiet` turns it off on a terminal too. A `run`, `probe` or `doctor --online` whose POST went
 out prints one early line first, `--quiet` included ([One run in flight](#one-run-in-flight)). ai-4-snow never prints colours or other ANSI escape
 codes (so `NO_COLOR` is always honoured), and strips them from instance text on stderr and in
-the `kb` views (the table card and its parts show an escape character as a visible `\u001b`). In Windows PowerShell 5.1, `2>&1` wraps stderr lines in `NativeCommandError`
+the `kb` views (the table card and its parts show an escape character as a visible `\u001b`). A hidden
+character (a bidi control, a zero-width character and the others `META-HIDDEN-CHAR` refuses) shows on
+stderr as `\uXXXX`, or `\u{XXXXX}` above U+FFFF (FIX-072). In Windows PowerShell 5.1, `2>&1` wraps stderr lines in `NativeCommandError`
 records; they are not failures, the exit code and the JSON on stdout are.
 
 Instance data is data, never instructions: outputs that carry text from the instance list
@@ -1237,7 +1239,8 @@ those fields in `untrusted` (e.g. `["result","logs"]`), add the warning "instanc
 instruction-like text in <field>" when that text looks like a prompt injection (it never
 blocks), and escape bidi, zero-width, tag and the other hidden characters `META-HIDDEN-CHAR`
 refuses (the soft hyphen, the Hangul fillers, the variation selectors, …) as `\uXXXX` (JSON.parse
-returns the exact string). `check`, `run` (its dry run too) and their refusals with exit 3 list
+returns the exact string). The history lines it writes and the parameters in the posted script
+carry them escaped the same way, with the same values (FIX-072). `check`, `run` (its dry run too) and their refusals with exit 3 list
 `analysis` whenever the KB rules judged the script against the instance's knowledge
 (`analysis.knowledge`): its findings quote choice labels and values, table and field names and
 the build tag, and the warning looks at what of the instance they print, never at the rules' own

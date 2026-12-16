@@ -11,9 +11,18 @@ function asciiJson(value: unknown): string {
   return JSON.stringify(value).replace(/[\u007f-\uffff]/g, (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"));
 }
 
-// One stderr line, prefixed, without escape or control characters.
+// A copy of untrusted.ts's hidden characters (FIX-072), as that module needs a newer Node than this one to parse;
+// test/analyzer/hidden.test.js fails when the two differ.
+const HIDDEN =
+  /[\p{Cf}\p{Default_Ignorable_Code_Point}\u00ad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{110bd}\u{110cd}\u{13430}-\u{1343f}\u{e0000}-\u{e0fff}]/gu;
+
+// One stderr line, prefixed, without escape or control characters, hidden ones visible as \uXXXX.
 function stderrLine(message: string): string {
-  return "ai-4-snow: " + message.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ") + "\n";
+  const visible = message.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(HIDDEN, (char) => {
+    const code = (char.codePointAt(0) as number).toString(16);
+    return code.length > 4 ? "\\u{" + code + "}" : "\\u" + code.padStart(4, "0");
+  });
+  return "ai-4-snow: " + visible + "\n";
 }
 
 // Anything that escapes main() is a bug: report it with the internal envelope (70).

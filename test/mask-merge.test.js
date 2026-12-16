@@ -210,3 +210,29 @@ test("a script that does not parse is not read the third way, so it keeps its ou
   assert.equal(maskScript(written.script, true).value, written.script);
   assert.equal(maskShown(written).script, written.script);
 });
+
+test("each round decides the third reading on the text it reads: a script that does not parse, whose masked text parses and holds a query's term, is written as history show prints it (FIX-144)", () => {
+  const key = ["Zq7Rt", "4Mx8Q"].join("");
+  // `current.u_client_secret:` is no label, so the script is cut to its outline; masked, `[M]:[M] + …` is one.
+  const written = maskLine({ kind: "started", script: `current.u_client_secret:x + gr.addEncodedQuery('u_token=${key}=')` });
+  // Before, it was written as `[M]:[M] + …('u_token=[M]=')` and printed as `[M] + …('u_token=[M]')`.
+  assert.equal(written.script, `${M} + gr.addEncodedQuery('u_token=${M}')`);
+  assert.equal(maskScript(written.script, true).value, written.script);
+  assert.equal(maskShown(written).script, written.script);
+});
+
+test("history show reads a line an older masking wrote the third way wherever it holds a query's term, also where that masking left code that does not parse (FIX-144)", () => {
+  // The values' halves apart, so that no committed line looks like a credential.
+  const digits = ["9182", "73645"].join("");
+  const term = ["qzvtr", "kbnwm"].join("");
+  // Lines as the masking before FIX-144 (version 9) wrote them: the query's term in the call's argument kept, and code
+  // after it that no longer parses (a compared `!new X()` kept as `[M] X()`, a regular expression without its end).
+  const lines = [
+    [`var token = ${M} + gr.get('u_passwordLIKE${digits}'); if (current.u_api_key == ${M} X()) y();`, digits],
+    [`var x_api_key = ${M} + gs.getProperty('u_passwordNOT IN${term}').toString();\n/token=${M}.test(s);`, term],
+  ];
+  for (const [script, value] of lines) {
+    const shown = maskShown({ kind: "started", script, scriptMasked: true, maskVersion: 9 }).script;
+    assert.ok(!shown.includes(value), shown);
+  }
+});

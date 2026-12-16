@@ -1316,9 +1316,11 @@ reviewed repository code).
   whole, its passes not settling: most often the reading as a log line, which makes the same text
   one marker as run output on `main` too (several base64-shaped literals, say), else the reading as
   code, as on `main`; and where what the readings keep cannot be lined up with the text in only one
-  way (a short part between markers that repeats). A script that does not parse is not read the
-  third way: read without the outline, that reading could fail to settle and make the outline one
-  marker. Whole scripts that are one marker, `main` in brackets: of FIX-002's generated scripts,
+  way (a short part between markers that repeats). Written, a script that does not parse is not
+  read the third way at first: read without the outline, that reading could fail to settle and make
+  the outline one marker. What the first round leaves, and a line read again when it is shown, is
+  read the third way wherever it holds such a literal, so each round decides on the text it reads
+  and a line prints as it was written. Whole scripts that are one marker, `main` in brackets: of FIX-002's generated scripts,
   none of 6,000 realistic ones (0) and 3 of 7,800 other well-formed ones (0); of the glued pieces
   and the encoded queries in an argument of `test/support/mask-corpus.mjs`, 31 of 12,000 (0) and
   92 of 30,000 (11). In FIX-002's glued pieces (`test/support/mask-corpus.mjs`: its gluedfrag and `^`/`)`
@@ -1332,11 +1334,17 @@ reviewed repository code).
   text that is the first argument of a call that is a secret's value, which every reading keeps as
   a field's name, as B-250's reading of a script did (`token = gs.info('pwd: <value>')`, and its
   JSON form `<name>=gs.info('{"<name>":"<value>"}')`: in the log-style family of
-  `test/support/mask-corpus.mjs`, seeds 11 to 16, 1,000 texts each, 14 and 20 of 8,984 planted
-  values show in the journal's script) (FIX-146); a term of an encoded query that is such an
+  `test/support/mask-corpus.mjs`, seeds 11 to 16, 1,000 texts each, 14 and 20 of its 8,984 planted
+  values are of this kind; 503 show in the journal's script, almost all bare literals between
+  statements, which no rule targets) (FIX-146); a term of an encoded query that is such an
   argument, in a log line or in a condition that is no code that parses
-  (`token = gr.get('u_token=<value>')`) (FIX-147); in a log line, a value after a group that is a
-  secret's value (`token=("^")+'<value>'`) (FIX-148); and a literal compared with a getter inside a
+  (`token = gr.get('u_token=<value>')`) (FIX-147); a literal added to a bracketed group in a
+  secret's value (`var password = (a || b) + '<value>';`, `var pwd = ("p") + '<value>';`,
+  `var token = (prefix) + '<value>'`, `current.u_password = (x) + '<value>'`,
+  `gr.setValue('u_password', (x) + '<value>')`), in the journal's script (also as history show
+  prints it), in conditions and in log lines, where the value's shape alone does not mark it as a
+  key (digits, lower-case letters, a word and a number, hex, some base64), as it has since B-250
+  (FIX-148); and a literal compared with a getter inside a
   secret's value (`token = gs.getProperty('x.api_key') == '<value>' ? a : b`) (FIX-149). A seeded fuzz of glued pieces (`test/mask-broken.test.js`) finds no value shown that
   B-250 masks in the journal's script; that is what it finds, not a bound. What can still show in broken text: a value of lower-case letters only next to a name or a call
   glued to it (`"client_secret"==<word>password=='…'`; a few in ten thousand in larger runs outside the

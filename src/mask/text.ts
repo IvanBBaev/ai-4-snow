@@ -1275,10 +1275,11 @@ const QUERY_TERM = /^(?:\^?(?:OR|NQ)?[a-z][a-z0-9_.]*(?:[!<>=]|[A-Z]))/;
 const QUERY_LITERAL = /["'`]\^?(?:OR|NQ)?[a-z][a-z0-9_.]*(?:[!<>=]|[A-Z])/;
 
 /**
- * True where a journal script is read the third way (maskScript): it holds a literal that starts as a query's term, and it
- * parses. Of a script that does not, the first reading is the outline, which hides every such value already, and read as
- * code without it the third reading can fail to settle, which makes the whole script one marker (FIX-144). Decided on the
- * text that is read, so a script masked again on read (FIX-119) takes the readings it was written with.
+ * True where a journal script as written is read the third way in the merge's first round (maskScript): it holds a literal
+ * that starts as a query's term, and it parses. Of a script that does not, the first reading is the outline, which hides
+ * every such value already, and read as code without it the third reading can fail to settle, which makes the whole script
+ * one marker (FIX-144). Read again (FIX-119) and in the later rounds, a text is read the third way wherever it holds such a
+ * literal, so a line prints with the readings it was written with.
  */
 const thirdReading = (script: string): boolean => QUERY_LITERAL.test(script) && !brokenScript(script);
 /** True for a function whose arguments are the value itself, or joined to it, and name no property (also in code.ts). */
@@ -2869,8 +2870,11 @@ export function maskScript(script: string, masked = false, context: MaskContext 
     { value: first.value, again: (current) => scriptAsCode(current, false, context).value, settled: !broken },
     { value: maskLogLine(script, context).value, again: (current) => maskLogLine(current, context).value, settled: true },
   ];
-  const queries = (text: string): string => (thirdReading(text) ? scriptAsCode(text, false, context, true).value : text);
-  if (thirdReading(script)) readings.push({ value: queries(script), again: queries, settled: true });
+  const queries = (text: string): string => (QUERY_LITERAL.test(text) ? scriptAsCode(text, false, context, true).value : text);
+  const taken = masked || thirdReading(script);
+  // Where the first round does not read the third way (a script that does not parse) and the script holds such a literal,
+  // the next round does, as a line read again does (FIX-119).
+  readings.push({ value: taken ? queries(script) : script, again: queries, settled: taken || !QUERY_LITERAL.test(script) });
   return mergeReadings(script, readings);
 }
 

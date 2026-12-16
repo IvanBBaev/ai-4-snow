@@ -195,8 +195,9 @@ test("a script of an older masking that does not parse is cut to its outline; on
     { script: broken, maskVersion: MASK_VERSION },
   ])
     assert.ok(!show(line).includes(value) && !show(line).includes("plainword"), JSON.stringify(line));
-  // The markers of a script that parsed can leave code that does not: it is not judged a second time.
-  const line = maskLine({ kind: "started", script: "return { password: (12345678), n: rowTotal };" });
+  // The markers of a script that parsed can leave code that does not: it is not judged a second time. (Read as a log
+  // line too, FIX-NEW, `(12345678)` goes with its brackets, so a call's argument leaves the broken code here.)
+  const line = maskLine({ kind: "started", script: "var o = { password: user.getValue('x'), n: rowTotal };" });
   assert.ok(line.script.includes(`password: ${M}`) && line.script.includes("rowTotal"), line.script);
   assert.equal(show(line), line.script);
   assert.equal(show({ ...line, maskVersion: 8 }), line.script);

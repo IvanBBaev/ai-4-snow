@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { maskScript, maskText, maskUrl } from "../build/mask/index.js";
+import { unionOf } from "../build/mask/text.js";
 import { redactLogs } from "../build/redact.js";
 import { assertCostRatio, assertLinear } from "./support/timing.mjs";
 
@@ -173,4 +174,35 @@ test("a script or a condition that parses and names a secret is read as code and
     const masked = assertLinear((text) => (mask("x"), mask(text)), input, sizes, 10, what);
     assert.doesNotMatch(masked, /Zq7[mno][0-9a-z]+q/, `${what}: a value shows`);
   }
+});
+
+test("the merge of the readings is linear in the text: many markers, text that repeats, long code between values, and parts that the engine's own search reads in quadratic time (FIX-NEW)", () => {
+  const repeat = (unit) => (size) => {
+    let text = "";
+    for (let i = 0; text.length + unit(i).length <= size; i++) text += unit(i);
+    return text;
+  };
+  // A value's halves apart, so that no committed line looks like a credential.
+  const same = ["Zq7m", "mq"].join("");
+  const shapes = {
+    "many markers": repeat((i) => `var token = 'Zq7m${i.toString(36)}q'; gs.info("api_key: Zq7n${i.toString(36)}q");\n`),
+    "text that repeats": repeat(() => `var token = '${same}'; password=${same}gr.query();\n`),
+    "long code between values": repeat((i) => `var token = 'Zq7m${i.toString(36)}q';\n${"y = gr.getValue('state') + 1;\n".repeat(12)}`),
+  };
+  // The masking keeps the last text it parsed, so another one comes between two runs of the same.
+  for (const [name, input] of Object.entries(shapes))
+    for (const [what, mask, sizes] of [
+      ["the journal's script", (text) => maskScript(text).value, [1 << 12, 1 << 17]],
+      ["a condition", (text) => maskText(text), [1 << 10, 1 << 14]],
+    ]) {
+      const masked = assertLinear((text) => (mask("x"), mask(text)), input, sizes, 10, `${name} as ${what}`);
+      assert.doesNotMatch(masked, /Zq7[mn][0-9a-z]+q/, `${name} as ${what}: a value shows`);
+    }
+  // A part between markers of the form `a…aba…a` among `a`s: the engine's indexOf and lastIndexOf take time in its
+  // length for each place they try, so a text of 256 KB took seconds.
+  const adversarial = (size) => {
+    const part = `${"a".repeat(size / 8)}b${"a".repeat(size / 8)}`;
+    return [`x${"a".repeat(size / 2)}${part}y`, `x[REDACTED:secret]${part}[REDACTED:secret]y`];
+  };
+  assertLinear(([text, masked]) => unionOf(text, [masked]), adversarial, [1 << 12, 1 << 18], 10, "the union of readings");
 });

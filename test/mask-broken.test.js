@@ -3,20 +3,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { maskLine } from "../build/history.js";
+import { maskShown } from "../build/history-view.js";
+import { namesSecret, parsesAsCode } from "../build/mask/broken.js";
 import { MARKER, maskLogLine, maskScript, maskText } from "../build/mask/index.js";
+import { readingsOf } from "../build/mask/text.js";
+import { gluedPieces, mulberry32, queryArguments } from "./support/mask-corpus.mjs";
 import { assertLinear } from "./support/timing.mjs";
 
 const M = MARKER;
-
-function mulberry32(seed) {
-  let a = seed;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 const NAMES = ["token", "u_token", "password", "apiKey", "current.u_token", "u_api_key", "client_secret", '"client_secret"', "u_password"];
 const OPERATORS = ["=", "==", ":", ": ", " = ", " == ", "!=", "LIKE", " LIKE ", "IN", ">=", "===", "+="];
@@ -287,7 +281,8 @@ test("text that parses keeps its structure: only a bare value, and a comment or 
     `var r = new sn_ws.RESTMessageV2(); r.setRequestHeader("Accept", "application/json"); var token = ${M};`,
   );
   assert.equal(maskScript("var token = sha256ToBase64(input); var u_api_key2 = getKey(1);").value, `var token = ${M}; var u_api_key2 = ${M};`);
-  assert.equal(maskScript(`if (state != x ^ ${value} == password) y();`).value, `if (state != x ^ ${M} == ${M}) y();`);
+  // Read as a log line too, the value after the secret's name runs to the white space: the `)` goes with it.
+  assert.equal(maskScript(`if (state != x ^ ${value} == password) y();`).value, `if (state != x ^ ${M} == ${M} y();`);
   assert.equal(maskScript(`x(); // token then ${value}`).value, `x(); // token then ${M}`);
   // Masking can leave code that does not parse: the rest of the script still stays, also when it is masked again.
   const broken = maskScript("var o = { password: user.getValue('x'), name: 'Abel Tuter' };").value;
@@ -417,104 +412,6 @@ test("the stricter reading is linear in the text's length (FIX-118)", () => {
 });
 
 /**
- * FIX-002's generator of glued pieces (gluedfrag) and the family of pieces glued with `^` and `)` (FIX-118's draft), as
- * FIX-002 measured them: per seed and family, the same texts, each with its planted values. `targeted`: the value stands
- * where a rule finds it; a bare literal between statements stands where none does.
- */
-function gluedPieces(seed, family) {
-  let a = seed >>> 0;
-  const rnd = () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-  const int = (n) => Math.floor(rnd() * n);
-  const pick = (xs) => xs[int(xs.length)];
-  const AL = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  const tail = (n) => Array.from({ length: n }, () => AL[int(AL.length)]).join("");
-  let serial = seed * 1000003;
-  let values = [];
-  const mk = (prefix, planted) => () => {
-    const v = `${prefix}${(serial++).toString(36)}x${tail(4)}`;
-    if (planted) values.push(v);
-    return v;
-  };
-  const V = mk("Zq7", true);
-  const U = mk("Uq7", false);
-  const Q = () => pick(["'", '"']);
-  const SNAME = ["password", "token", "api_key", "apiKey", "client_secret", "access_token", "secret", "pwd", "passphrase", "private_key"];
-  const UNAME = ["u_password", "u_token", "u_api_key", "u_client_secret", "u_secret"];
-  const HOST = () => pick(["api.example.com", "svc.example.org", "example.net"]);
-  const secretStmt = (q = Q()) =>
-    pick([
-      () => `var ${pick(SNAME)} = ${q}${V()}${q};`,
-      () => `current.${pick(UNAME)} = ${q}${V()}${q};`,
-      () => `if (current.${pick(UNAME)} == ${q}${V()}${q}) x = 1;`,
-      () => `if (${q}${V()}${q} == current.${pick(UNAME)}) x = 1;`,
-      () => `if (current.getValue(${q}${pick(UNAME)}${q}) == ${q}${V()}${q}) x = 1;`,
-      () => `if (gs.getProperty(${q}x.api_key${q}) == ${q}${V()}${q}) x = 1;`,
-      () => `r.setBasicAuth(${q}admin${q}, ${q}${V()}${q});`,
-      () => `r.setRequestHeader(${q}Authorization${q}, ${q}Bearer ${V()}${tail(24)}${q});`,
-      () => `r.setEndpoint(${q}https://${HOST()}/v1/items?api_key=${V()}${q});`,
-      () => `r.setEndpoint(${q}https://${HOST()}/token/${V()}/items${q});`,
-      () => `gr.addEncodedQuery(${q}${pick(UNAME)}=${V()}^active=true${q});`,
-      () => `gr.${pick(UNAME)} = ${q}${V()}${q};`,
-    ])();
-  const filler = (q = Q()) =>
-    pick([
-      () => `var count = ${int(100)};`,
-      () => `gs.info(${q}done${q});`,
-      () => `gr.query();`,
-      () => `if (gr.next()) { y = 2; }`,
-      () => `var name = ${q}${U()}${q};`,
-      () => `x = q(${q}${U()}${q});`,
-    ])();
-  const head = (q = Q()) =>
-    pick([
-      `${q}https://${HOST()}/v1/items?api_key=${q}`,
-      `${q}https://${HOST()}/v1/items?token=${q}`,
-      `${q}API token: ${q}`,
-      `${q}password: ${q}`,
-      `${q}client_secret=${q}`,
-      `${q}${pick(UNAME)}=${q}`,
-    ]);
-  const lit = (q = Q()) => `${q}${V()}${q}`;
-  const families = {
-    gluedfrag: () => {
-      const parts = [];
-      for (let i = 0, k = 2 + int(3); i < k; i++)
-        parts.push(pick([() => secretStmt(), () => filler(), () => head(), () => `${pick(SNAME)}=`, () => lit(), () => `${pick(UNAME)}=${V()}`])());
-      return parts.join("");
-    },
-    glued14: () => {
-      const parts = [];
-      for (let i = 0, k = 2 + int(4); i < k; i++)
-        parts.push(
-          pick([
-            () => secretStmt(),
-            () => filler(),
-            () => head(),
-            () => `${pick(SNAME)}${pick(["=", ": ", ":", " = ", "=="])}`,
-            () => lit(),
-            () => `${pick(UNAME)}=${V()}`,
-            () => `${pick(SNAME)}: ^${V()}`,
-            () => `${pick(SNAME)}=${V()})`,
-            () => pick(["^", ")", "(", ";", ",", "+"]),
-            () => `${pick(SNAME)}${pick([" == ", "="])}${lit()}`,
-          ])(),
-        );
-      return parts.join("");
-    },
-  };
-  return () => {
-    values = [];
-    const text = families[family]();
-    return { text, values };
-  };
-}
-
-/**
  * Where a value that shows stands: 1, in a string argument of a call that is a secret-named name's value
  * (`u_api_key=<value>gr.addEncodedQuery("u_secret=<value>^…")`); 2, glued onto the next statement's receiver
  * (`u_token=<value>gr.query()`); else where no rule targets it, a bare literal between statements.
@@ -595,4 +492,144 @@ test("a value glued to code or in a call's argument shows neither in the journal
     assert.equal(maskLine(written).script, written.script, script);
   }
   assert.deepEqual(shown, []);
+});
+
+/** The values of `values` that `masked` shows. */
+const showing = (masked, values) => values.filter((value) => masked.includes(value));
+
+test("what the reading as code, as a log line or as code that masks a call's argument hides of a script or a condition stays hidden when they are merged, and the merged text masks to itself: glued pieces, a secret in a log-style argument, encoded queries in a call's argument (FIX-NEW)", () => {
+  const corpora = [
+    ...[11, 12, 13].flatMap((seed) => ["gluedfrag", "glued14"].map((family) => [`${family} ${seed}`, gluedPieces(seed, family), 300])),
+    ...[11, 12, 13, 14, 15, 16].map((seed) => [`gluedlog ${seed}`, gluedPieces(seed, "gluedlog"), 300]),
+    ...[101, 202, 303].map((seed) => [`query arguments ${seed}`, queryArguments(seed, false), 600]),
+  ];
+  const lost = [];
+  const changed = [];
+  let planted = 0;
+  for (const [corpus, next, n] of corpora)
+    for (let i = 0; i < n; i++) {
+      const { text, values } = next();
+      planted += values.length;
+      const script = maskScript(text).value;
+      const asScript = readingsOf(text, "script");
+      const hidden = (readings, value) => Object.values(readings).some((masked) => !masked.includes(value));
+      for (const value of showing(script, values)) if (hidden(asScript, value)) lost.push(`${corpus}, script: ${text} => ${script}`);
+      // A condition is merged where its reading as code leaves code that parses and names a secret, else it is that reading.
+      const condition = maskText(text);
+      const asText = readingsOf(text, "text");
+      const merged = namesSecret(asText.code) && parsesAsCode(asText.code);
+      for (const value of showing(condition, values))
+        if (merged ? hidden(asText, value) : !asText.code.includes(value)) lost.push(`${corpus}, condition: ${text} => ${condition}`);
+      // Masked again, as a journal line is when it is read (FIX-119), a condition when kb shows it, a log line: nothing changes.
+      const log = maskLogLine(text).value;
+      for (const [field, once, twice] of [
+        ["script", script, maskScript(script, true).value],
+        ["condition", condition, maskText(condition)],
+        ["log line", log, maskLogLine(log).value],
+      ])
+        if (twice !== once) changed.push(`${corpus}, ${field}: ${text} => ${once} => ${twice}`);
+    }
+  assert.ok(planted > 12000, `${planted} values planted`);
+  assert.deepEqual(lost, []);
+  assert.deepEqual(changed, []);
+});
+
+test("encoded queries in a call's argument, a value only where a rule should find it: what shows in each reading is pinned (FIX-NEW)", () => {
+  const readings = {
+    "the journal's script": (text) => maskScript(text).value,
+    "a condition": (text) => maskText(text),
+    "an encoded query": (text) => maskText(text, "query"),
+    "a log line": (text) => maskLogLine(text).value,
+  };
+  const shown = Object.fromEntries(Object.keys(readings).map((reading) => [reading, 0]));
+  let planted = 0;
+  for (const seed of [11, 22, 33]) {
+    const next = queryArguments(seed, true);
+    for (let i = 0; i < 600; i++) {
+      const { text, values } = next();
+      planted += values.length;
+      for (const [reading, mask] of Object.entries(readings)) shown[reading] += showing(mask(text), values).length;
+    }
+  }
+  assert.ok(planted > 4000, `${planted} values planted`);
+  // A change of a count is a change of the masking: look at what shows, and pin it again. A condition that is no code
+  // that parses, an encoded query and a log line keep the reading before by construction: there the residue is theirs.
+  assert.deepEqual(shown, { "the journal's script": 11, "a condition": 603, "an encoded query": 127, "a log line": 376 });
+});
+
+test("the review's examples: a value that the masking before showed, or that the first reading of round 1 showed, shows in no reading of the code (FIX-NEW)", () => {
+  // Each value's halves apart, so that no committed line looks like a credential.
+  const digits = ["9182", "73645"].join("");
+  const key = ["Zq7Rt", "4Mx8Q"].join("");
+  const glued = ["Zq7Gh", "2Kx9W"].join("");
+  const term = ["qzvtr", "kbnwm"].join("");
+  const hex = ["a13f6ae0", "4e4c91af"].join("");
+  const fields = (text) => ({
+    "written to the journal": maskLine({ kind: "started", script: text }).script,
+    "masked again on read": maskScript(text, true).value,
+    // A line an older masking wrote, printed by history show (FIX-119).
+    "history show": maskShown({ kind: "started", script: text, scriptMasked: true, maskVersion: 9 }).script,
+    "a condition": maskText(text),
+  });
+  const examples = [
+    // The first reading must be the one before: its three passes do not settle here, so all of it is one marker.
+    [`pwd=abc("activeNOT^NQu_tokenSTARTSWITH${term}"); token=("^")+'${digits}'`, [digits, term]],
+    // Text that does not parse takes the first reading alone: it must be the one before too.
+    [`sessionToken = abc('activeNOTu_api_key>x')${digits}`, [digits]],
+    [`private_key=current.x["NQu_client_secret=/abc=^${digits}"`, [digits]],
+    // A secret in a log-style argument of a call glued to a value: the reading as a log line hides it.
+    [`u_password=${glued}gs.info('api_key: ${key}');`, [glued, key]],
+    [`token=${glued}x.y("secret: ${key}");`, [glued, key]],
+    [`u_secret=${glued}gs.info('{"api_key":"${key}"}');`, [glued, key]],
+    [`var token = gr.addEncodedQuery('u_token=${key}'); gr.deleteMultiple();`, [key]],
+    [`x = (tokenLIKE${key.slice(0, 5)}/${key.slice(5, 8)})('${hex}');`, [hex]],
+  ];
+  const shown = [];
+  for (const [text, values] of examples)
+    for (const [field, masked] of Object.entries(fields(text))) if (showing(masked, values).length > 0) shown.push(`${field}: ${text} => ${masked}`);
+  assert.deepEqual(shown, []);
+  // The run's log lines keep the masking before by construction: here the value after the query term is masked.
+  assert.ok(!maskLogLine(examples[2][0]).value.includes(digits), maskLogLine(examples[2][0]).value);
+  // Over-masking that is accepted: read as a log line, a call that is a secret-named name's value goes with the value,
+  // and after a query term that ends its literal, the rest of the line (the call's findings stay on a blocked line).
+  assert.equal(maskScript("var token = gr.deleteMultiple();").value, `var token = ${M};`);
+  assert.equal(maskScript("var token = gr[m]();").value, `var token = ${M};`);
+  assert.equal(maskScript(examples[6][0]).value, `var token = ${M}'u_token=${M}'${M}`);
+  assert.equal(
+    maskScript("var token = gr.addEncodedQuery('active=true');\ngr.deleteMultiple();").value,
+    `var token = ${M}'active=true');\ngr.deleteMultiple();`,
+  );
+});
+
+test("a condition masks to itself: a secret's term with every operator of a query, CONTAINS and SAMEAS too, values with `+`, `/` and `=` and parts that start with a digit, in code and alone (FIX-NEW)", () => {
+  const random = mulberry32(4120);
+  const int = (n) => Math.floor(random() * n);
+  const pick = (xs) => xs[int(xs.length)];
+  const AL = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const part = () => `${random() < 0.4 ? int(10) : ""}${Array.from({ length: 1 + int(5) }, () => AL[int(AL.length)]).join("")}`;
+  const value = () => `${Array.from({ length: 1 + int(3) }, part).join(pick(["+", "/", "=", "/"]))}${random() < 0.3 ? "=" : ""}`;
+  const OPERATORS = ["=", "!=", "LIKE", "NOT LIKE", "STARTSWITH", "ENDSWITH", "IN", "NOT IN", ">=", "<", "CONTAINS", "DOES NOT CONTAIN", "SAMEAS"];
+  const NAMES = ["token", "u_token", "password", "api_key", "secret", "u_api_key", "client_secret"];
+  const hex = () => Array.from({ length: 16 }, () => "0123456789abcdef"[int(16)]).join("");
+  const shapes = [
+    (term) => `if (${term}) y();`,
+    (term) => `x = (${term})('${hex()}');`,
+    (term) => `${term}^active=true`,
+    (term) => `gr.addEncodedQuery('${term}^state=1');`,
+    (term) => `var ok = ${term};`,
+    (term) => term,
+  ];
+  const changed = [];
+  for (let i = 0; i < 3000; i++) {
+    const text = pick(shapes)(`${pick(NAMES)}${pick(OPERATORS)}${value()}`);
+    for (const [mode, input] of [
+      ["text", text],
+      ["query", text],
+      ["query", `javascript:${text}`],
+    ]) {
+      const once = maskText(input, mode);
+      if (maskText(once, mode) !== once) changed.push(`${mode}: ${input} => ${once} => ${maskText(once, mode)}`);
+    }
+  }
+  assert.deepEqual(changed, []);
 });

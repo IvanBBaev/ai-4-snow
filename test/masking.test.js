@@ -15,6 +15,7 @@ import path from "node:path";
 import { isSecretFieldName, secretTextPatterns, secretValueKind } from "../build/analyzer/api.js";
 import { MARKER, MASK_VERSION, maskColumn, maskText, maskUrl } from "../build/mask/index.js";
 import { namesSecret, parsesAsCode } from "../build/mask/broken.js";
+import { readingsOf } from "../build/mask/text.js";
 import { redactLogs, redactValue } from "../build/redact.js";
 import { maskLine as maskJournalLine } from "../build/history.js";
 import { sanitiseReason } from "../build/protocol.js";
@@ -31,12 +32,14 @@ import { keysetPage, pageRequest, plausible } from "./support/knowledge.mjs";
 const M = MARKER;
 
 /**
- * A condition that parses and names a secret is read as a log line too (FIX-NEW), which masks more than FIX-002's
- * reading, a value that is code after a secret's name too: there an exact expectation is a bound, nothing it masks
- * shows (each part of `actual` between markers lies in one of `expected`'s); elsewhere it is exact.
+ * A condition whose reading as code leaves code that parses and names a secret is read as a log line too (FIX-NEW),
+ * which masks more than FIX-002's reading, a value that is code after a secret's name too: there an exact expectation
+ * is a bound, nothing it masks shows (each part of `actual` between markers lies in one of `expected`'s); elsewhere it
+ * is exact.
  */
 function assertCondition(actual, expected, input) {
-  if (!(namesSecret(input) && parsesAsCode(input))) return assert.equal(actual, expected, JSON.stringify(input));
+  const { code } = readingsOf(input, "text");
+  if (!(namesSecret(code) && parsesAsCode(code))) return assert.equal(actual, expected, JSON.stringify(input));
   const parts = (text) => text.split(/\[REDACTED:[a-z]+\]/);
   const kept = parts(expected);
   for (const part of parts(actual))
@@ -459,7 +462,8 @@ TEXTS.push(
   [
     "text",
     `g_form.setValue('u_password', '${s()}', label('x', '${s()}')); g_form.setValue('u_password', '${s()}', foo('client_secret', ${s()}));`,
-    `g_form.setValue('u_password', '${M}', label('x', '${M}')); g_form.setValue('u_password', '${M}', foo('client_secret', ${M}));`,
+    // Read as a log line too (FIX-NEW), the value after the secret's name runs to the `;`: the brackets go with it.
+    `g_form.setValue('u_password', '${M}', label('x', '${M}')); g_form.setValue('u_password', '${M}', foo('client_secret', ${M};`,
   ],
   // A quote right before a term opens a literal, whatever the quotes before it were read as: a stray quote in a regular
   // expression or a comment (a backtick's literal goes on over line breaks); also before a term on another field.
@@ -533,10 +537,11 @@ TEXTS.push(
   ],
   // A quote at a value's start that would end the value empty opens it instead: where the reading ends values at a quote
   // of either kind (a comment) and it is not the quote glued before the term, or where a value character follows it.
-  ["text", `// gr.addEncodedQuery("active=true^u_password='${s()}'");`, `// gr.addEncodedQuery("active=true^u_password='${M}'");`],
+  // Text that parses and names a secret is read as a log line too (FIX-NEW), which takes the value's quotes with it.
+  ["text", `// gr.addEncodedQuery("active=true^u_password='${s()}'");`, `// gr.addEncodedQuery("active=true^u_password=${M}");`],
   ["text", `// filter: active=true^u_token='${s()}'`, `// filter: active=true^u_token='${M}'`],
-  ["text", `/* "active=true^u_password='${s()}'^state=1" */`, `/* "active=true^u_password='${M}'^state=1" */`],
-  ["text", `// x "u_token='${s()}'"`, `// x "u_token='${M}'"`],
+  ["text", `/* "active=true^u_password='${s()}'^state=1" */`, `/* "active=true^u_password=${M}^state=1" */`],
+  ["text", `// x "u_token='${s()}'"`, `// x "u_token=${M}"`],
   ["text", `query: u_tokenLIKE'${s()}' or u_api_keyIN'${s()}', '${s()}'`, `query: u_tokenLIKE'${M}' or u_api_keyIN'${M}', '${M}'`],
   // A value glued to the secret-named name after it took that name, and a marker may stand for such a value (the URL is
   // masked first): the value compared with or assigned to the name is masked, as is a quoted name read as a value's.
@@ -1603,8 +1608,8 @@ const PINNED = {
     engine: "9ce28c2ab928d75ebee37f57e1d466762304c7c3a3c329db00863ffb0abeea89",
   },
   10: {
-    data: "e521c742751908f2f11664df5e7797d495df9f1ab96133b98e3352f7f8e09a7e",
-    engine: "dabb1a9b816d75a03907292102c547b0a85ce0e7623477997f44b633a0dc7d0c",
+    data: "ebdb4fe3a94aba2b5cccb0742f0881e392f0f2530d54039efa40444372203314",
+    engine: "7c2f12ace438d2cce109b71094aaf3abcc053568ea73ebcfbf0b91e78ea20a98",
   },
 };
 
@@ -1965,8 +1970,7 @@ test("planted secrets never reach a stored file (TSV, raw/, index.db, pages) or 
     `/['"]/.test(x) && gr.addEncodedQuery('u_tokenLIKE${M}') && g_form.setValue('u_password', '${M}', '${M}' + '${M}')`,
     `gs.addInfoMessage("Run 'active=true first"); gr.addEncodedQuery("^u_passwordLIKE${M}"); current.u_token == '${M}'`,
     `javascript:var m = "see 'state=1"; var q = "^u_api_keyLIKE${M}"; current.u_token == '${M}'`,
-    // FIX-NEW: a condition that parses and names a secret is read as a log line too, and the masks merged.
-    `if (ok) /['"]/.test(s) && gr.addEncodedQuery("state=1^u_tokenLIKE${M} '${M}') y = 1; /* 'u_api_keyLIKE${M} '${M}'; // gr.addEncodedQuery("active=true^u_tokenLIKE${M}^state=1")`,
+    `if (ok) /['"]/.test(s) && gr.addEncodedQuery("state=1^u_tokenLIKE${M} '${M}') y = 1; /* 'u_api_keyLIKE${M} */ x = current.u_password == '${M}'; // gr.addEncodedQuery("active=true^u_tokenLIKE${M}^state=1")`,
     `/* "active=true^u_password='${M}'^state=1" */ x = 1; ${PROTOCOL}://h.example.com/key/${M} == '${M}' // filter: active=true^u_token='${M}'`,
   ]) {
     assert.ok(grep.includes(masked), masked);

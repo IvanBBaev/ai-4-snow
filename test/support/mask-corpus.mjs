@@ -1,0 +1,308 @@
+// Generated texts with planted values for the masking's tests and measurements (FIX-NEW): FIX-002's glued pieces, and
+// the review's encoded queries in a call's argument. Each generator is seeded: the same seed gives the same texts, each
+// with the values planted in it. Every value is made at run time, so no file holds one.
+
+/** The tests' seeded random numbers in [0, 1). */
+export function mulberry32(seed) {
+  let a = seed;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * FIX-002's generator of glued pieces (gluedfrag) and the family of pieces glued with `^` and `)` (FIX-118's draft), as
+ * FIX-002 measured them: per seed and family, the same texts, each with its planted values. `targeted`: the value stands
+ * where a rule finds it; a bare literal between statements stands where none does. `gluedlog`: gluedfrag's pieces with
+ * a secret in a call's log-style argument (`gs.info('<name>: <value>')`, also JSON), the review's round 2.
+ */
+export function gluedPieces(seed, family) {
+  let a = seed >>> 0;
+  const rnd = () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const int = (n) => Math.floor(rnd() * n);
+  const pick = (xs) => xs[int(xs.length)];
+  const AL = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const tail = (n) => Array.from({ length: n }, () => AL[int(AL.length)]).join("");
+  let serial = seed * 1000003;
+  let values = [];
+  const mk = (prefix, planted) => () => {
+    const v = `${prefix}${(serial++).toString(36)}x${tail(4)}`;
+    if (planted) values.push(v);
+    return v;
+  };
+  const V = mk("Zq7", true);
+  const U = mk("Uq7", false);
+  const Q = () => pick(["'", '"']);
+  const SNAME = ["password", "token", "api_key", "apiKey", "client_secret", "access_token", "secret", "pwd", "passphrase", "private_key"];
+  const UNAME = ["u_password", "u_token", "u_api_key", "u_client_secret", "u_secret"];
+  const HOST = () => pick(["api.example.com", "svc.example.org", "example.net"]);
+  const secretStmt = (q = Q()) =>
+    pick([
+      () => `var ${pick(SNAME)} = ${q}${V()}${q};`,
+      () => `current.${pick(UNAME)} = ${q}${V()}${q};`,
+      () => `if (current.${pick(UNAME)} == ${q}${V()}${q}) x = 1;`,
+      () => `if (${q}${V()}${q} == current.${pick(UNAME)}) x = 1;`,
+      () => `if (current.getValue(${q}${pick(UNAME)}${q}) == ${q}${V()}${q}) x = 1;`,
+      () => `if (gs.getProperty(${q}x.api_key${q}) == ${q}${V()}${q}) x = 1;`,
+      () => `r.setBasicAuth(${q}admin${q}, ${q}${V()}${q});`,
+      () => `r.setRequestHeader(${q}Authorization${q}, ${q}Bearer ${V()}${tail(24)}${q});`,
+      () => `r.setEndpoint(${q}https://${HOST()}/v1/items?api_key=${V()}${q});`,
+      () => `r.setEndpoint(${q}https://${HOST()}/token/${V()}/items${q});`,
+      () => `gr.addEncodedQuery(${q}${pick(UNAME)}=${V()}^active=true${q});`,
+      () => `gr.${pick(UNAME)} = ${q}${V()}${q};`,
+    ])();
+  const filler = (q = Q()) =>
+    pick([
+      () => `var count = ${int(100)};`,
+      () => `gs.info(${q}done${q});`,
+      () => `gr.query();`,
+      () => `if (gr.next()) { y = 2; }`,
+      () => `var name = ${q}${U()}${q};`,
+      () => `x = q(${q}${U()}${q});`,
+    ])();
+  const head = (q = Q()) =>
+    pick([
+      `${q}https://${HOST()}/v1/items?api_key=${q}`,
+      `${q}https://${HOST()}/v1/items?token=${q}`,
+      `${q}API token: ${q}`,
+      `${q}password: ${q}`,
+      `${q}client_secret=${q}`,
+      `${q}${pick(UNAME)}=${q}`,
+    ]);
+  const lit = (q = Q()) => `${q}${V()}${q}`;
+  const families = {
+    gluedfrag: () => {
+      const parts = [];
+      for (let i = 0, k = 2 + int(3); i < k; i++)
+        parts.push(pick([() => secretStmt(), () => filler(), () => head(), () => `${pick(SNAME)}=`, () => lit(), () => `${pick(UNAME)}=${V()}`])());
+      return parts.join("");
+    },
+    glued14: () => {
+      const parts = [];
+      for (let i = 0, k = 2 + int(4); i < k; i++)
+        parts.push(
+          pick([
+            () => secretStmt(),
+            () => filler(),
+            () => head(),
+            () => `${pick(SNAME)}${pick(["=", ": ", ":", " = ", "=="])}`,
+            () => lit(),
+            () => `${pick(UNAME)}=${V()}`,
+            () => `${pick(SNAME)}: ^${V()}`,
+            () => `${pick(SNAME)}=${V()})`,
+            () => pick(["^", ")", "(", ";", ",", "+"]),
+            () => `${pick(SNAME)}${pick([" == ", "="])}${lit()}`,
+          ])(),
+        );
+      return parts.join("");
+    },
+    gluedlog: () => {
+      const secret = () =>
+        pick([
+          () => `var ${pick(SNAME)} = ${lit()};`,
+          () => `current.${pick(UNAME)} = '${V()}';`,
+          () => `if (current.${pick(UNAME)} == '${V()}') x = 1;`,
+          () => `r.setBasicAuth('admin', '${V()}');`,
+          () => `gr.addEncodedQuery('${pick(UNAME)}=${V()}^active=true');`,
+          () => `gr.${pick(UNAME)} = '${V()}';`,
+          () => `gs.info('${pick(SNAME)}: ${V()}');`,
+          () => `gs.info("${pick(SNAME)}=${V()}");`,
+          () => `gs.info('{"${pick(SNAME)}":"${V()}"}');`,
+          () => `x.y('${pick(SNAME)}: ${V()}');`,
+        ])();
+      const plain = (q = Q()) =>
+        pick([
+          () => `var count = ${int(100)};`,
+          () => `gs.info(${q}done${q});`,
+          () => `gr.query();`,
+          () => `if (gr.next()) { y = 2; }`,
+          () => `var name = ${q}${U()}${q};`,
+        ])();
+      const opening = (q = Q()) =>
+        pick([() => `${q}https://${HOST()}/v1/items?api_key=${q}`, () => `${q}API token: ${q}`, () => `${q}password: ${q}`, () => `${q}${pick(UNAME)}=${q}`])();
+      const parts = [];
+      for (let i = 0, k = 2 + int(3); i < k; i++)
+        parts.push(pick([() => secret(), () => plain(), () => opening(), () => `${pick(SNAME)}=`, () => lit(), () => `${pick(UNAME)}=${V()}`])());
+      return parts.join("");
+    },
+  };
+  return () => {
+    values = [];
+    const text = families[family]();
+    return { text, values };
+  };
+}
+
+/**
+ * The review's encoded queries in a call's argument (round 2): statements whose value after a secret's name is a call,
+ * an element or a parenthesis holding an encoded query (`var token = gr.addEncodedQuery('u_token=<value>^…')`), between
+ * other statements, glued or apart. Values come in five shapes: mixed letters, hex, lower case, digits and base64.
+ * `targeted` false: every value is planted, also where no rule looks (`x = '<value>'`); true: only where a rule should
+ * find it, the same shapes standing unplanted elsewhere.
+ */
+export function queryArguments(seed, targeted) {
+  const random = mulberry32(seed);
+  const int = (n) => Math.floor(random() * n);
+  const pick = (xs) => xs[int(xs.length)];
+  const chance = (p) => random() < p;
+  const AL = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const LOW = "abcdefghijkmnpqrstuvwxyz";
+  const al = (n) => Array.from({ length: n }, () => AL[int(AL.length)]).join("");
+  const letters = (n, size) => Array.from({ length: size }, (_, i) => LOW[Math.floor(n / 24 ** (size - 1 - i)) % 24]).join("");
+  let k = seed * 100000;
+  let values = [];
+  const shaped = () => {
+    const n = k++;
+    const shape = pick(["mixed", "mixed", "hex", "lower", "digits", "b64"]);
+    if (shape === "mixed") return `Zq7${n.toString(36)}x${al(4)}`;
+    if (shape === "hex") return `a1${(n * 7919 + 1000003).toString(16)}e4c9${int(4096).toString(16)}f`;
+    if (shape === "lower") return `qzv${letters(n, 6)}${letters(int(1e6), 3)}`;
+    if (shape === "digits") return `${918273645 + 7 * n}`;
+    return `Mz${n.toString(36)}Q${al(3)}+${al(2)}/${al(3)}=`;
+  };
+  const V = () => {
+    const v = shaped();
+    values.push(v);
+    return v;
+  };
+  const U = shaped;
+  const SN = [
+    "password",
+    "token",
+    "api_key",
+    "apiKey",
+    "client_secret",
+    "access_token",
+    "secret",
+    "pwd",
+    "passphrase",
+    "private_key",
+    "u_token",
+    "userPass",
+    "credential",
+    "sessionToken",
+    "x_api_key",
+  ];
+  const UN = ["u_password", "u_token", "u_api_key", "u_client_secret", "u_secret"];
+  const FIELD = ["active", "state", "sys_id", "name", "u_x", "priority", "caller_id.name"];
+  const QUOTES = ["'", '"', "`"];
+  const OP = ["=", " = ", "==", " == ", "===", " != ", ": ", ":", ...(targeted ? [] : [" || ", " && "])];
+  const QUERY_OP = ["=", "!=", "LIKE", "STARTSWITH", "IN", ">=", "NOT LIKE", "ENDSWITH", "NOT IN", "<"];
+  const CALLEES = [
+    "gr.addEncodedQuery",
+    "gr.get",
+    "gs.getProperty",
+    "String",
+    "encodeURIComponent",
+    "new GlideRecord",
+    "gr.addQuery",
+    "x.y.z",
+    "fn",
+    "GlideStringUtil.base64Encode",
+    ...(targeted ? [] : ["gs.base64Encode"]),
+    "decodeURIComponent",
+  ];
+  const query = () => {
+    const terms = [];
+    let secret = false;
+    for (let i = 0, n = 1 + int(4); i < n; i++) {
+      if (chance(0.5)) {
+        secret = true;
+        terms.push(`${pick(UN)}${pick(QUERY_OP)}${V()}`);
+      } else terms.push(`${pick(FIELD)}${pick(QUERY_OP)}${targeted && chance(0.3) ? U() : pick(["true", "1", "abc", "x y"])}`);
+    }
+    if (!secret) terms.push(`${pick(UN)}${pick(QUERY_OP)}${V()}`);
+    let text = terms.join(pick(["^", "^OR", "^NQ", "^"]));
+    if (chance(0.2)) text = `${pick(["^", "OR", ""])}${text}`;
+    if (!targeted && chance(0.15)) text += pick([() => ` password: ${V()}`, () => `,${V()}`, () => `@${V()}`, () => ` token=${V()}`])();
+    return text;
+  };
+  const chain = () => {
+    const name = pick(SN);
+    const lhs = pick([`var ${name}`, name, `current.${pick(UN)}`, `this.${name}`, ...(targeted ? [] : [name]), `if (${name}`]);
+    const op = pick(OP);
+    const pre = targeted ? (chance(0.2) ? pick(["x + ", "("]) : "") : chance(0.3) ? pick(["current.u_x || ", "x + ", "!", "("]) : "";
+    const q = pick(QUOTES);
+    const inner = chance(0.2)
+      ? `map[${q}${query()}${q}]`
+      : chance(0.5)
+        ? `${pick(CALLEES)}(${q}${query()}${q})`
+        : `${pick(CALLEES)}(${q}${query()}${q}, ${q}${V()}${q})`;
+    const post = targeted
+      ? pick(["", "", ".trim()", " in y", " instanceof Y", ".toString()", ")"])
+      : pick([
+          () => "",
+          () => "",
+          () => ".trim()",
+          () => ` || ${q}${V()}${q}`,
+          () => " in y",
+          () => " instanceof Y",
+          () => " ? 1 : 2",
+          () => ".toString()",
+          () => ")",
+          () => ` + '${V()}'`,
+        ])();
+    return `${lhs}${op}${pre}${inner}${post}`;
+  };
+  const other = targeted
+    ? () =>
+        pick([
+          () => `var count = ${int(100)};`,
+          () => "gr.query();",
+          () => "if (gr.next()) { y = 2; }",
+          () => "gs.info('done');",
+          () => `x = '${U()}';`,
+          () => `if (current.${pick(UN)} == '${V()}') y();`,
+          () => `if ('${V()}' == current.${pick(UN)}) y();`,
+          () => `// ${pick(SN)}: ${V()}`,
+          () => `/* ${pick(SN)}=${V()} */`,
+          () => `r.setBasicAuth('admin', '${V()}');`,
+          () => `var u = 'https://api.example.com/v1?api_key=${V()}&x=1';`,
+          () => `r.setEndpoint('https://api.example.com/token/${V()}/items');`,
+          () => `var o = {"${pick(SN)}": "${V()}"};`,
+          () => `var ${pick(SN)} = '${V()}';`,
+          () => `${pick(SN)} = ${V()};`,
+          () => `var ${pick(SN)} = gs.getProperty('x.y', '${V()}');`,
+          () => `gr.addEncodedQuery('${query()}');`,
+          () => `current.${pick(UN)} = '${V()}';`,
+          () => `${pick(UN)}=${V()}`,
+          () => `gr.addQuery('${pick(UN)}', '${V()}');`,
+        ])()
+    : () =>
+        pick([
+          () => `var count = ${int(100)};`,
+          () => "gr.query();",
+          () => "if (gr.next()) { y = 2; }",
+          () => "gs.info('done');",
+          () => `x = ${V()};`,
+          () => `x = '${V()}';`,
+          () => `if (current.${pick(UN)} == '${V()}') y();`,
+          () => `// ${pick(SN)}: ${V()}`,
+          () => `/* ${pick(SN)}=${V()} */`,
+          () => `/${pick(SN)}=${V()}/.test(s);`,
+          () => `r.setBasicAuth('admin', '${V()}');`,
+          () => `var u = 'https://api.example.com/v1?api_key=${V()}&x=1';`,
+          () => `var t = \`Bearer ${V()}${V()}\`;`,
+          () => `var o = {"${pick(SN)}": "${V()}"};`,
+          () => `gs.info(${pick(SN)} + ' ' + '${V()}');`,
+          () => `var ${pick(SN)} = '${V()}';`,
+          () => `gr.addEncodedQuery('${query()}');`,
+        ])();
+  return () => {
+    values = [];
+    let text = "";
+    for (let i = 0, n = 1 + int(4); i < n; i++) {
+      if (i > 0) text += pick(["\n", ";\n", "; ", " ", ";", ""]);
+      text += chance(targeted ? 0.5 : 0.6) ? chain() : other();
+    }
+    return { text, values };
+  };
+}

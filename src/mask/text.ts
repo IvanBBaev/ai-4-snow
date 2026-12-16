@@ -133,6 +133,8 @@ export interface MaskContext {
 
 interface Count {
   n: number;
+  /** The merge's third reading (mergeReadings): in a value's chain, a call's first argument that is an encoded query is masked as one. */
+  queries?: boolean;
 }
 
 const MARKER_ONLY = /^\[REDACTED:[a-z]+\]$/;
@@ -634,11 +636,11 @@ const STABLE_PASSES = 3;
  * stores and what run output shows masks to itself (FIX-002). Text that a third pass still changes
  * (broken text, such as `u_token=' 'u_token=' 'u_token=' 'u_token='…`) becomes one marker.
  */
-function stable(value: string, mask: (text: string, count: Count) => string): { value: string; count: number } {
+function stable(value: string, mask: (text: string, count: Count) => string, queries = false): { value: string; count: number } {
   let current = value;
   let total = 0;
   for (let n = 0; n < STABLE_PASSES; n++) {
-    const count = { n: 0 };
+    const count: Count = queries ? { n: 0, queries } : { n: 0 };
     const next = mask(current, count);
     if (next === current) return { value: current, count: total };
     total += count.n;
@@ -1269,6 +1271,8 @@ function isPropertyRead(text: string, at: number, end: number): boolean {
 const SAME_ARGUMENT = new Set(DATA.sameArgument);
 /** A term of an encoded query in a literal: a field, its operator, and maybe more terms (maskValueChain). */
 const QUERY_TERM = /^(?:\^?(?:OR|NQ)?[a-z][a-z0-9_.]*(?:[!<>=]|[A-Z]))/;
+/** A literal that starts as such a term: only in text that holds one can the merge's third reading differ from the first. */
+const QUERY_LITERAL = /["'`]\^?(?:OR|NQ)?[a-z][a-z0-9_.]*(?:[!<>=]|[A-Z])/;
 /** True for a function whose arguments are the value itself, or joined to it, and name no property (also in code.ts). */
 export const takesValue = (name: string): boolean => name === "concat" || SAME_ARGUMENT.has(name);
 
@@ -1329,9 +1333,9 @@ function maskValueChain(text: string, at: number, end: number, code: boolean, co
         if (!named && !keptValue(value) && !NOT_SECRET.has(value)) {
           count.n++;
           replace(literal.start, literal.end, MARKER);
-        } else if (named && QUERY_TERM.test(value)) {
-          // A first argument that is an encoded query is masked as one (`token = gr.addEncodedQuery('u_token=…^active=true')`):
-          // the chain is never read again, also not after a marker the value starts with.
+        } else if (named && count.queries === true && QUERY_TERM.test(value)) {
+          // Only in the merge's third reading: a first argument that is an encoded query is masked as one
+          // (`token = gr.addEncodedQuery('u_token=…^active=true')`), where the chain keeps it as a field's name.
           const masked = maskEncodedQuery(value, count);
           if (masked !== value) replace(literal.start, literal.end, masked);
         }
@@ -2625,46 +2629,190 @@ function maskFreeText(text: string, mode: "text" | "query", options: UrlOptions,
   return maskConnections(maskTokens(value, count, mode === "query"), count, mode === "query");
 }
 
-/** Rounds at most that two readings take turns in until neither changes the text (mergeReadings). */
+/** Rounds at most of the merged readings, until both leave the text as it is (mergeReadings). */
 const MERGE_ROUNDS = 3;
 
+const MARKER_SPLIT = /\[REDACTED:[a-z]+\]/;
+
 /**
- * `text` masked by `first` until it masks to itself, then by `second` likewise, the two taking turns
- * until neither changes it, MERGE_ROUNDS rounds at most, else one marker: what either reading masks is
- * masked, and what is returned masks to itself under both. A reading only adds markers to what it is
- * given, so nothing that `first` alone masks shows.
+ * Where `part` starts first in `text` at `from` or after (`backward` false), or last, ending at `from` or before
+ * (`backward` true); -1 where it does not. Knuth, Morris and Pratt's search: linear in the text it reads and the part,
+ * whatever they hold, as the engine's own search is not (a part such as `a…aba…a` among `a`s).
  */
-function mergeReadings(
-  text: string,
-  first: (text: string) => { value: string; count: number },
-  second: (text: string) => { value: string; count: number },
-): { value: string; count: number } {
-  let current = text;
-  let total = 0;
-  for (let round = 0; round < MERGE_ROUNDS; round++) {
-    const once = first(current);
-    const both = second(once.value);
-    if (both.value === current) return { value: current, count: total };
-    total += once.count + both.count;
-    current = both.value;
+function find(text: string, part: string, from: number, backward: boolean): number {
+  const m = part.length;
+  if (m === 0) return from;
+  const at = backward ? (i: number) => part.charCodeAt(m - 1 - i) : (i: number) => part.charCodeAt(i);
+  const failure = new Int32Array(m);
+  for (let i = 1, k = 0; i < m; i++) {
+    while (k > 0 && at(i) !== at(k)) k = failure[k - 1] as number;
+    if (at(i) === at(k)) k++;
+    failure[i] = k;
+  }
+  const step = backward ? -1 : 1;
+  for (let i = backward ? from - 1 : from, k = 0; backward ? i >= 0 : i < text.length; i += step) {
+    const c = text.charCodeAt(i);
+    while (k > 0 && c !== at(k)) k = failure[k - 1] as number;
+    if (c === at(k)) k++;
+    if (k === m) return backward ? i : i - m + 1;
+  }
+  return -1;
+}
+
+/**
+ * The ranges of `text` that `masked`, the text with spans of it replaced by markers, keeps under every way of lining
+ * the two up, sorted; undefined where they cannot be lined up. Split at its markers, the masked text's first part
+ * must start the text, its last end it, and the others stand in order between: each part's earliest start is found
+ * from the left and its latest from the right, and a character is kept only where its part covers it at both, so
+ * text that repeats is taken as hidden, never as kept. Each search goes on from where the last one ended: linear.
+ */
+function keptRanges(text: string, masked: string): Array<[number, number]> | undefined {
+  const parts = masked.split(MARKER_SPLIT);
+  const last = parts.length - 1;
+  if (last === 0) return masked === text ? [[0, text.length]] : undefined;
+  const earliest: number[] = [];
+  let from = 0;
+  for (let i = 0; i <= last; i++) {
+    const part = parts[i] as string;
+    const at = i === 0 ? (text.startsWith(part) ? 0 : -1) : i === last ? text.length - part.length : find(text, part, from, false);
+    if (at < from || (i === last && !text.endsWith(part))) return undefined;
+    earliest.push(at);
+    from = at + part.length;
+  }
+  const kept: Array<[number, number]> = [];
+  let to = text.length;
+  for (let i = last; i >= 0; i--) {
+    const part = parts[i] as string;
+    const at = i === last ? text.length - part.length : i === 0 ? 0 : find(text, part, to, true);
+    if (at < (earliest[i] as number) || at + part.length > to) return undefined;
+    const end = (earliest[i] as number) + part.length;
+    if (at < end) kept.push([at, end]);
+    to = at;
+  }
+  return kept.reverse();
+}
+
+/**
+ * `text` with what any of `readings` hides of it hidden: each reading's output is lined up with the text (keptRanges),
+ * the characters that one of them hides become one marker for each run of them, and an output that cannot be lined up
+ * hides the whole text; how many runs are hidden that were no marker already. Exported for the tests.
+ */
+export function unionOf(text: string, readings: readonly string[]): { value: string; count: number } {
+  let kept: Array<[number, number]> = [[0, text.length]];
+  for (const masked of readings) {
+    if (masked === text) continue;
+    const own = keptRanges(text, masked);
+    if (own === undefined) return { value: MARKER, count: 1 };
+    // What both keep: one walk over the two sorted lists.
+    const both: Array<[number, number]> = [];
+    for (let i = 0, j = 0; i < kept.length && j < own.length;) {
+      const [a, b] = kept[i] as [number, number];
+      const [c, d] = own[j] as [number, number];
+      const start = Math.max(a, c);
+      const end = Math.min(b, d);
+      if (start < end) both.push([start, end]);
+      if (b < d) i++;
+      else j++;
+    }
+    kept = both;
+  }
+  let value = "";
+  let count = 0;
+  let copied = 0;
+  for (const [start, end] of [...kept, [text.length, text.length] as [number, number]]) {
+    if (start > copied) {
+      if (!/^\[REDACTED:[a-z]+\]$/.test(text.slice(copied, start))) count++;
+      value += MARKER;
+    }
+    value += text.slice(start, end);
+    copied = end;
+  }
+  return { value, count };
+}
+
+type Masked = { value: string; count: number };
+
+/** A reading merged (mergeReadings): its output for the text, how it reads a text masked already, and whether that output is what that returns for it. */
+interface Merged {
+  value: string;
+  again: (text: string) => string;
+  settled: boolean;
+}
+
+/**
+ * `text` with what any of its readings hides of it hidden (unionOf), and then the same for what that leaves, each
+ * reading read again (`again`), until all of them leave the text as it is: whatever one reading of the text hides is
+ * hidden, and the result masks to itself under each (FIX-NEW). MERGE_ROUNDS rounds at most, and a reading that
+ * changes the text and hides no more of it, fail closed: one marker. A reading's output is its fixed point (stable),
+ * so a reading whose last output is the text as it is now (`settled`: also its first) is not read again.
+ */
+function mergeReadings(text: string, readings: readonly Merged[]): Masked {
+  const fixed = readings.map((reading) => (reading.settled ? reading.value : undefined));
+  let current = unionOf(
+    text,
+    readings.map((reading) => reading.value),
+  );
+  let total = current.count;
+  for (let round = 1; round < MERGE_ROUNDS; round++) {
+    const outputs = readings.map((reading, i) => (current.value === fixed[i] ? current.value : (fixed[i] = reading.again(current.value))));
+    if (outputs.every((output) => output === current.value)) return { value: current.value, count: total };
+    const next = unionOf(current.value, outputs);
+    if (next.value === current.value) break;
+    total += next.count;
+    current = next;
   }
   return { value: MARKER, count: total + 1 };
 }
 
+/** Free text read as code, as a condition is (FIX-002), or as data, as a log line is (B-250): maskText's two readings. */
+function textAs(text: string, mode: "text" | "query", context: MaskContext, reading: "code" | "data", queries = false): Masked {
+  return stable(text, (value, count) => maskLoose(value, count, (whole) => maskFreeText(whole, mode, { ...context, drop: true }, count, reading)), queries);
+}
+
+/** A journal script read as code (FIX-002), or cut to its outline (`outline`: it does not parse, FIX-118): maskScript's first reading. */
+function scriptAsCode(script: string, outline: boolean, context: MaskContext, queries = false): Masked {
+  return stable(
+    script,
+    (value, count) => maskCode(value, outline, count, (part, reading) => maskFreeText(part, "text", { ...context, drop: false }, count, reading)),
+    queries,
+  );
+}
+
+/**
+ * The readings that maskScript and maskText merge, each of the text alone: `code`, the only one where the text names
+ * no secret (or a condition is no code that parses), `data`, the reading as a log line, and `queries`, the reading as
+ * code that masks a call's first argument that is an encoded query. For the tests: the merge hides whatever one hides.
+ */
+export function readingsOf(text: string, kind: "script" | "text" | "query", context: MaskContext = {}): { code: string; data: string; queries: string } {
+  const code = kind === "script" ? scriptAsCode(text, brokenScript(text), context).value : textAs(text, kind, context, "code").value;
+  const data = kind === "script" ? maskLogLine(text, context).value : textAs(text, kind, context, "data").value;
+  if (!QUERY_LITERAL.test(text)) return { code, data, queries: code };
+  return { code, data, queries: kind === "script" ? scriptAsCode(text, false, context, true).value : textAs(text, kind, context, "code", true).value };
+}
+
 /**
  * A condition, qualifier, join clause or other free text of the knowledge, its secrets masked
- * (B-250). "query": an encoded query, whose masked values end at their term's `^`. A condition that
- * parses as code and names a secret, also a `javascript:` qualifier, is read as a log line too, the
- * masks of both readings merged (mergeReadings): a value glued to the code after it
- * (`password=<value>gr.query()`) or a term in a call's argument (`token = gr.addEncodedQuery('u_token=<value>')`),
- * which the reading as code takes for code, does not show.
+ * (B-250). "query": an encoded query, whose masked values end at their term's `^`. A condition whose
+ * reading as code (FIX-002) leaves code that parses and names a secret, also a `javascript:`
+ * qualifier, is read as a log line too, and what either reading hides of it is hidden
+ * (mergeReadings): a value glued to the code after it (`password=<value>gr.query()`) or a term in a
+ * call's argument (`token = gr.addEncodedQuery('u_token=<value>')`), which the reading as code
+ * takes for code, does not show. Elsewhere the reading is FIX-002's.
  */
 export function maskText(text: string, mode: "text" | "query" = "text", context: MaskContext = {}): string {
-  const read = (reading: "code" | "data") => (whole: string) =>
-    stable(whole, (value, count) => maskLoose(value, count, (part) => maskFreeText(part, mode, { ...context, drop: true }, count, reading)));
+  const asCode = textAs(text, mode, context, "code");
+  // Decided on what the reading as code leaves, so that masking that again takes the same way.
   const code = mode === "text" || /^\s*javascript:/i.test(text);
-  if (!code || !namesSecret(text) || !parsesAsCode(text)) return read("code")(text).value;
-  return mergeReadings(text, read("code"), read("data")).value;
+  if (!code || !namesSecret(asCode.value) || !parsesAsCode(asCode.value)) return asCode.value;
+  const read = (reading: "code" | "data") => (current: string) => textAs(current, mode, context, reading).value;
+  const readings: Merged[] = [
+    { value: asCode.value, again: read("code"), settled: true },
+    { value: textAs(text, mode, context, "data").value, again: read("data"), settled: true },
+  ];
+  // Where the text holds no literal that starts as a query's term, the third reading is the first one.
+  const queries = (current: string): string => (QUERY_LITERAL.test(current) ? textAs(current, mode, context, "code", true).value : current);
+  if (QUERY_LITERAL.test(text)) readings.push({ value: queries(text), again: queries, settled: true });
+  return mergeReadings(text, readings).value;
 }
 
 /** What every credential format, URL, connection string and sink holds one of: a short name, a flag or a number never does. */
@@ -2695,23 +2843,28 @@ export function maskLogLine(line: string, context: MaskContext = {}): { value: s
  * A script of the journal with its secrets masked, and how many were: read as code, as a condition is
  * (its quotes paired, its comments skipped), its URLs as in run output, where only secrets go (FIX-002).
  * A script that does not parse is cut to its outline (FIX-118); what is stored as code goes through
- * maskSource (code.ts), which refuses one. One that parses and names a secret is read as a log line
- * too, as `main` read every script before FIX-002, the masks of both readings merged (mergeReadings):
- * a value glued to the code after it or a term in a call's argument, which the reading as code takes for
- * code, does not show; also where a journal line is masked again when it is read (FIX-119). `masked`:
- * the script is one this function masked before (a journal line's `scriptMasked`).
+ * maskSource (code.ts), which refuses one. One that names a secret is read as a log line too, as
+ * B-250 read every script, and what either reading hides of the script itself is hidden
+ * (mergeReadings): a value glued to the code after it or a term in a call's argument, which the
+ * reading as code takes for code, does not show. The result masks to itself when a journal line is
+ * masked again on read (`masked`: the script is one this function masked before, a journal line's
+ * `scriptMasked`, FIX-119).
  */
-export function maskScript(script: string, masked = false, context: MaskContext = {}): { value: string; count: number } {
+export function maskScript(script: string, masked = false, context: MaskContext = {}): Masked {
   // Masking can leave code that no longer parses (`hasPassword: [REDACTED:secret]),`), so a script the caller
   // says is masked already is not read as broken: masking a kept script again changes nothing.
   const broken = !masked && brokenScript(script);
-  const asCode = (text: string, outline = false): { value: string; count: number } =>
-    stable(text, (value, count) => maskCode(value, outline, count, (part, reading) => maskFreeText(part, "text", { ...context, drop: false }, count, reading)));
-  const first = asCode(script, broken);
+  const first = scriptAsCode(script, broken, context);
   if (!namesSecret(script)) return first;
-  // Merged from the outline of a broken one too, so that a line masked again on read (`masked`, never broken) reads as written.
-  const both = mergeReadings(first.value, asCode, (text) => maskLogLine(text, context));
-  return { value: both.value, count: first.count + both.count };
+  // The later rounds read the script as masked already, as a journal line is when it is read again (FIX-119).
+  const readings: Merged[] = [
+    { value: first.value, again: (current) => scriptAsCode(current, false, context).value, settled: !broken },
+    { value: maskLogLine(script, context).value, again: (current) => maskLogLine(current, context).value, settled: true },
+  ];
+  // Where the script holds no literal that starts as a query's term, the third reading is the first one.
+  const queries = (text: string): string => (QUERY_LITERAL.test(text) ? scriptAsCode(text, false, context, true).value : text);
+  if (QUERY_LITERAL.test(script)) readings.push({ value: queries(script), again: queries, settled: true });
+  return mergeReadings(script, readings);
 }
 
 /** True for a literal in a secret's place that says nothing: empty, masked already, placeholders only, or a word such as `null` (code.ts). */

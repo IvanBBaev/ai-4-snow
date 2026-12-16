@@ -33,6 +33,8 @@ const MODELS = {
       denies: (line) => tools.every((tool) => hits(permissions.deny, tool, line)),
       /** An ask rule matches in both tools: no mode runs the line without asking (B-435). */
       asks: (line) => tools.every((tool) => !hits(permissions.deny, tool, line) && hits(permissions.ask, tool, line)),
+      /** The tools in which an ask rule matches the line (FIX-163: none for an allow-listed command). */
+      askedIn: (line) => tools.filter((tool) => hits(permissions.ask, tool, line)),
       approves: (line) =>
         tools.some((tool) => !hits(permissions.deny, tool, line) && !hits(permissions.ask, tool, line) && hits(permissions.allow, tool, line)),
     };

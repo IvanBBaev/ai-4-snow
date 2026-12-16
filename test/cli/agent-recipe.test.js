@@ -382,6 +382,7 @@ const CLAUDE_CODE_ASKS = [
   "ai-4-snow check /home/dev/.ssh/id_rsa -i dev",
   "ai-4-snow check ~/.config/ai-4-snow/instances/dev.env",
   "ai-4-snow check $HOME/.env",
+  "ai-4-snow check ./q.js -i dev",
   "ai-4-snow check .ai4snow/../.env",
   "ai-4-snow check .ai4snow/q.js --write",
   "ai-4-snow check --force .ai4snow/q.js",
@@ -439,4 +440,71 @@ test("README, docs/agents.md and the SKILL carry the honesty line for writes, an
     "docs/threat-model.md": read("docs", "threat-model.md"),
   };
   for (const [place, text] of Object.entries(places)) assert.doesNotMatch(prose(text), /\bsafe to auto-?approve/i, place);
+});
+
+// FIX-163 (OD-68 E8-Q7: human control): in Claude Code's auto mode a form no rule matches goes to the classifier, so every
+// ask rule for a command or a flag that reaches an instance or writes has a twin that matches the name wherever it stands.
+
+/** The forms of a command line that name the CLI other than `ai-4-snow <command>`. */
+const NAMED_FORMS = {
+  "a path to the binary": (line) => `/usr/local/bin/${line}`,
+  "a relative path to the binary": (line) => `./node_modules/.bin/${line}`,
+  "npm exec": (line) => line.replace(/^ai-4-snow /, "npm exec ai-4-snow -- "),
+  "pnpm dlx": (line) => `pnpm dlx ${line}`,
+  bunx: (line) => `bunx ${line}`,
+  env: (line) => `env AI4SNOW_X=1 ${line}`,
+  "sh -c": (line) => `sh -c '${line}'`,
+  npx: (line) => `npx ${line}`,
+  "ai-4-snow.cmd": (line) => line.replace(/^ai-4-snow /, "ai-4-snow.cmd "),
+  "global flags first": (line) => line.replace(/^ai-4-snow /, "ai-4-snow --pretty "),
+};
+/** `run` and each write flag, and the other commands that reach an instance or change local files. */
+const WRITE_LINES = [
+  "ai-4-snow run .ai4snow/q.js -i dev",
+  "ai-4-snow run .ai4snow/q.js -i dev --write --reason fix",
+  "ai-4-snow run .ai4snow/q.js -i dev --force",
+  "ai-4-snow run .ai4snow/q.js -i dev --allow EXEC-HTTP",
+  "ai-4-snow check .ai4snow/q.js --write --reason fix",
+  "ai-4-snow check .ai4snow/q.js --force",
+  "ai-4-snow check .ai4snow/q.js --allow DATA-SECRET-FIELD",
+  "ai-4-snow check .ai4snow/../.env",
+  "ai-4-snow probe -i dev",
+  "ai-4-snow discover -i dev",
+  "ai-4-snow history list",
+  "ai-4-snow migrate --pretty",
+  "ai-4-snow agent install --project .",
+];
+/** The commands that reach an instance or change local files, bare: every form but sh -c, which quotes right after them. */
+const BARE_LINES = ["ai-4-snow probe", "ai-4-snow discover", "ai-4-snow history", "ai-4-snow migrate"];
+/** The allow-listed commands in their documented forms; the kb names and words look like command words. */
+const DOCUMENTED_SAFE = [
+  ...SAFE,
+  "ai-4-snow kb table discovery_schedule -i dev",
+  "ai-4-snow kb field incident.run_count -i dev",
+  'ai-4-snow kb find "dry run" -i dev',
+  'ai-4-snow kb grep "agent history" -i dev --in fields,choices',
+  "ai-4-snow kb page integrations/index -i dev",
+  "ai-4-snow check .ai4snow/q.js -i dev",
+  "ai-4-snow check .ai4snow/sub/count-v2.js --pretty",
+];
+
+test("the Claude Code recipe asks for run, each write flag and every command that reaches an instance in every form that names the CLI, in both tools, and the allow-listed commands match no ask rule (FIX-163)", async () => {
+  const { json } = await runCli(["agent", "recipe", "claude-code"]);
+  const model = recipeModel("claude-code", json.snippet);
+  for (const [form, write] of Object.entries(NAMED_FORMS)) {
+    for (const line of [...WRITE_LINES, ...(form === "sh -c" ? [] : BARE_LINES)].map(write)) {
+      assert.deepEqual(model.askedIn(line), ["Bash", "PowerShell"], `${form}: ${line}`);
+      assert.ok(model.asks(line) && !model.approves(line), `${form} asks: ${line}`);
+    }
+  }
+  for (const line of DOCUMENTED_SAFE) {
+    assert.deepEqual(model.askedIn(line), [], `no ask rule matches ${line}`);
+    assert.ok(model.approves(line), `claude-code approves: ${line}`);
+  }
+  // What the limit names as escaping every rule stays a gap until a rule can name it: a variable that holds the name,
+  // text built inside sh -c, and a quote right after the command word.
+  for (const line of ["$A4S run .ai4snow/q.js -i dev --write", 'sh -c "ai-4-$(printf snow) run .ai4snow/q.js -i dev --write"', "sh -c 'ai-4-snow probe'"]) {
+    assert.deepEqual(model.askedIn(line), [], `still a gap: ${line}`);
+  }
+  assert.ok(json.limits.some((line) => /A form that hides the name \(a variable that holds it, text built inside sh -c/.test(line)));
 });

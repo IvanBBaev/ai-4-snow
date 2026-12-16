@@ -54,14 +54,14 @@ nothing, reads the knowledge without writing a cache, and quotes only that scrip
 | `kb …`, `instances`, `guide` | auto-approve | Local knowledge, the instance list and the guide; no instance is contacted, no write flag is accepted. |
 | `scratch` | auto-approve | Creates the `.ai4snow/` scratch folder (owner-only, with a `.gitignore` of `*`) and writes nothing else; no request, and it refuses a link on the path (exit 64). The agent then writes its script there with its file tool and runs `run .ai4snow/<name>.js -i <name>`; no recipe approves a pipe into `run -`. |
 | `check .ai4snow/<script>` | auto-approve where the harness can match the path and exclude write flags (Claude Code, VS Code, Gemini CLI); else ask | Offline analysis of a script the agent wrote into its scratch folder, but it accepts write flags. |
-| `check` of any other path, or of stdin | never auto-approved; Claude Code's `ask` rules cover stdin, an option before the path, an absolute, home or variable path and a `..`, and the harness's mode decides a relative path | `check` reads the file it is given. Its findings then come without the file's lines (OD-37), but a path outside the scratch folder still reads a local file (B-251). |
+| `check` of any other path, or of stdin | no recipe approves it; Claude Code's `ask` rules cover stdin, an option before the path, a POSIX absolute, home, variable or `./` path and a `..`, and the harness's mode decides any other path (a relative or Windows drive path), which Claude Code's `auto` mode leaves to its classifier | `check` reads the file it is given. Its findings then come without the file's lines (OD-37), but a path outside the scratch folder still reads a local file (B-251). |
 | `run`, `probe`, `discover` | ask, always | They sign in to an instance. |
 | `history`, `migrate`, `agent` | ask | They read the local journal or change local files. |
 | `add`, `use`, `class` | deny | Instance profiles and their data class are set up by a person in their own terminal. |
 | `story frame`, `story approve`, `approval-key` | deny where the harness can (Claude Code, Codex, Gemini CLI; Copilot CLI's deny patterns are in its snippet but unverified); never auto-approved in VS Code, Cursor and Copilot CLI | The person's own commands (OD-52), run in their own terminal; not available yet. The CLI refuses anything before them (exit 64), so no order of the arguments slips past a prefix rule (but see below). |
 | any command with `--write`, `--force` or `--allow…` | ask, always | Write and override flags (R-09); the `--allow` prefix also covers the protected-instance override. |
 | reads of the `instances/` and `history/` folders and of `history.key`, edits of the config folder | deny where the harness can | The profiles hold credentials (SEC-R-03); the history key keeps result fingerprints from confirming guessed values (B-252). |
-| `npx ai-4-snow …`, `ai-4-snow.cmd …`, global flags before the command | ask in Claude Code, whose recipe has `ask` rules for them; elsewhere the harness's mode decides them (see each harness) | Invoke exactly as `ai-4-snow <command>`. |
+| `npx ai-4-snow …`, `ai-4-snow.cmd …`, global flags before the command, a path to the binary, `npm exec`, `pnpm dlx`, `bunx`, `env`, `sh -c '…'` | Claude Code's `ask` rules match the name `ai-4-snow` wherever it stands before `run`, `probe`, `discover`, `history`, `migrate`, `agent`, a `check` path with `..` or a write flag (its `npx`, `ai-4-snow.cmd` and global-flag rules match every command); elsewhere the harness's mode decides them, and Claude Code's `auto` mode sends an unmatched form to its classifier | Invoke exactly as `ai-4-snow <command>`. A form that hides the name (a variable that holds it, text built inside `sh -c`) escapes every rule. |
 
 The deny rules for the person's commands match the command as the agent writes it.
 `npx ai-4-snow …`, `ai-4-snow.cmd …`, a path to the binary, a variable before the command and,
@@ -103,8 +103,10 @@ planned (B-914)), and `run --write` is to be refused on a profile whose instance
 **A write's consent today is the command line your harness shows.** A mode that approves
 everything removes it, and then only the CLI's gates hold, which are an accident guard, not a
 security boundary. So no recipe approves `run` or a write flag, and the guide tells the agent
-never to ask you to pre-approve them, to allow them for the session or to add an allow rule for
-them; when the harness cannot ask, the agent stops and gives you the command.
+never to ask you to pre-approve them, to allow them for the session, to add an allow rule or to
+remove an ask rule for them, nor to turn on a mode that approves everything, and never to change
+the harness's permission settings itself; when the harness cannot ask, the agent stops and gives
+you the command.
 
 Prefix-only harnesses (Copilot CLI, Codex, Cursor) cannot exclude a flag, so their recipes
 approve only `kb`, `instances`, `guide` and `scratch`. Never broaden a recipe to `ai-4-snow` as a whole,
@@ -170,6 +172,7 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
       "Bash(ai-4-snow check)",
       "Bash(ai-4-snow check -*)",
       "Bash(ai-4-snow check /*)",
+      "Bash(ai-4-snow check ./*)",
       "Bash(ai-4-snow check ~*)",
       "Bash(ai-4-snow check $*)",
       "Bash(ai-4-snow run*)",
@@ -182,6 +185,22 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
       "Bash(ai-4-snow.cmd*)",
       "Bash(npx ai-4-snow*)",
       "Bash(npx -* ai-4-snow*)",
+      "Bash(*ai-4-snow* --write*)",
+      "Bash(*ai-4-snow* --force*)",
+      "Bash(*ai-4-snow* --allow*)",
+      "Bash(*ai-4-snow* check *..*)",
+      "Bash(*ai-4-snow* run *)",
+      "Bash(*ai-4-snow* run)",
+      "Bash(*ai-4-snow* probe *)",
+      "Bash(*ai-4-snow* probe)",
+      "Bash(*ai-4-snow* discover *)",
+      "Bash(*ai-4-snow* discover)",
+      "Bash(*ai-4-snow* history *)",
+      "Bash(*ai-4-snow* history)",
+      "Bash(*ai-4-snow* migrate *)",
+      "Bash(*ai-4-snow* migrate)",
+      "Bash(*ai-4-snow* agent *)",
+      "Bash(*ai-4-snow* agent)",
       "PowerShell(ai-4-snow * --write*)",
       "PowerShell(ai-4-snow * --force*)",
       "PowerShell(ai-4-snow * --allow*)",
@@ -189,6 +208,7 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
       "PowerShell(ai-4-snow check)",
       "PowerShell(ai-4-snow check -*)",
       "PowerShell(ai-4-snow check /*)",
+      "PowerShell(ai-4-snow check ./*)",
       "PowerShell(ai-4-snow check ~*)",
       "PowerShell(ai-4-snow check $*)",
       "PowerShell(ai-4-snow run*)",
@@ -200,7 +220,23 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
       "PowerShell(ai-4-snow -*)",
       "PowerShell(ai-4-snow.cmd*)",
       "PowerShell(npx ai-4-snow*)",
-      "PowerShell(npx -* ai-4-snow*)"
+      "PowerShell(npx -* ai-4-snow*)",
+      "PowerShell(*ai-4-snow* --write*)",
+      "PowerShell(*ai-4-snow* --force*)",
+      "PowerShell(*ai-4-snow* --allow*)",
+      "PowerShell(*ai-4-snow* check *..*)",
+      "PowerShell(*ai-4-snow* run *)",
+      "PowerShell(*ai-4-snow* run)",
+      "PowerShell(*ai-4-snow* probe *)",
+      "PowerShell(*ai-4-snow* probe)",
+      "PowerShell(*ai-4-snow* discover *)",
+      "PowerShell(*ai-4-snow* discover)",
+      "PowerShell(*ai-4-snow* history *)",
+      "PowerShell(*ai-4-snow* history)",
+      "PowerShell(*ai-4-snow* migrate *)",
+      "PowerShell(*ai-4-snow* migrate)",
+      "PowerShell(*ai-4-snow* agent *)",
+      "PowerShell(*ai-4-snow* agent)"
     ],
     "deny": [
       "Bash(ai-4-snow add*)",
@@ -234,10 +270,16 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
     rule matches without asking
     ([permission modes](https://code.claude.com/docs/en/permission-modes), checked at Claude Code
     2.1.348). So the recipe has `ask` rules for global flags before the command, `ai-4-snow.cmd`
-    and `npx` too. A path to the binary, another package runner (`npm exec`, `pnpm dlx`,
-    `bunx`), `env`, a wrapper script, `sh -c`, shell quoting, a second space and, in the Bash tool
-    on macOS or Windows, another letter case of the name can still escape every rule, and in
-    `auto` mode the classifier decides them.
+    and `npx` too, and each `ask` rule for `run`, `probe`, `discover`, `history`, `migrate`,
+    `agent`, a `check` path with `..` and the write flags has a twin with a `*` before the name,
+    which a pattern may have at its start ([wildcard patterns](https://code.claude.com/docs/en/permissions#wildcard-patterns),
+    checked at Claude Code 2.1.348), so that it matches wherever `ai-4-snow` stands in the command
+    line: after a path to the binary, `npm exec`, `pnpm dlx`, `bunx` or `env`, or inside `sh -c`.
+    A command word matches only whole, so `kb table discovery_schedule` stays approved. A form
+    that hides the name (a variable that holds it, text built inside `sh -c`, an alias or a
+    wrapper script under another name), shell quoting of the command word or right after it
+    (`sh -c 'ai-4-snow probe'`), a tab and, in the Bash tool on macOS or Windows, another letter
+    case of the name can still escape every rule, and in `auto` mode the classifier decides them.
   - In any session that can write, set `permissions.disableBypassPermissionsMode` to
     `"disable"`: in `bypassPermissions` mode only the deny and ask rules hold, and every other
     command runs without a prompt ([permissions](https://code.claude.com/docs/en/permissions),
@@ -245,10 +287,12 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
   - Rules are evaluated deny > ask > allow, so `check` with a write flag or a `..` in its path
     asks.
   - `check` runs without a prompt only for a script in the `.ai4snow/` scratch folder; `check`
-    reads the file it is given. Its `ask` rules cover stdin, an option before the path and an
-    absolute, home or variable path. Any other path (a relative one such as `q.js` or `.env`, or
-    a Windows drive path) matches no rule, so the mode decides it, and in `auto` mode the
-    classifier may run it without a prompt.
+    reads the file it is given. Written as `ai-4-snow check`, its `ask` rules cover stdin, an
+    option before the path and an absolute, home, variable or `./` path; in any form they cover a
+    `..` in the path and a write flag. Any other path (a relative one such as `q.js` or `.env`, a
+    Windows drive path, or a path after a path to the binary, `npm exec`, `pnpm dlx`, `bunx`,
+    `env` or `sh -c`) matches no rule, so the mode decides it, and in `auto` mode the classifier
+    may run it without a prompt.
   - `ai-4-snow.cmd` asks for every command, `kb` included: where PowerShell's execution policy
     blocks the npm shim, the Bash tool runs `ai-4-snow` without it.
   - `Bash(…)` and `PowerShell(…)` rules are separate; the recipe has both.

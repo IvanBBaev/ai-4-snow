@@ -7,7 +7,8 @@
 // typing of api.ts fails closed: a known write method on a value the analyzer cannot type is reported, a write method on a
 // plain value (string, array or object literal) is not. Tier-X effects are left to the
 // dangerous-operation rules (B-208); a tier-X record write still counts as a write for
-// WRITE-UPDATESET and WRITE-NO-ROLLBACK.
+// WRITE-UPDATESET and WRITE-NO-ROLLBACK. The members of a catalogued namespace (`sn_atf`) are judged
+// by their names too, failing closed (rules/namespaces.ts, B-026: EXEC-ATF).
 //
 // WRITE-UPDATESET is the interim ARCH-05 guard until B-217 reports the capture context: any
 // record write whose table is not known to be update-set-free may be captured in the
@@ -23,6 +24,7 @@ import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import type { ScopeAnalysis } from "../scope.js";
 import type { Position } from "../types.js";
 import type { WalkContext, WalkRule } from "../walk.js";
+import { namespaceHits } from "./namespaces.js";
 
 /** The rules this module reports, for the policy's rule catalogue. */
 export const WRITE_TIER_RULES: readonly RuleDef[] = [
@@ -36,6 +38,8 @@ export const WRITE_TIER_RULES: readonly RuleDef[] = [
   { id: "SIDE-FLOW", tier: "W", suppressible: false },
   { id: "SIDE-ATTACHMENT", tier: "W", suppressible: false },
   { id: "SEC-SESSION-MUTATION", tier: "W", suppressible: false },
+  // Starting automated tests (ATF) on the instance: a write the user approves, never on a protected profile (B-026).
+  { id: "EXEC-ATF", tier: "W", suppressible: false },
   // A warning resolved by recording rollback, not a capability: tier R, so --write does not unlock it.
   { id: "WRITE-NO-ROLLBACK", tier: "R", suppressible: false },
 ];
@@ -241,19 +245,39 @@ export function writeRule(options: WriteRuleOptions = {}): WalkRule {
     }
   };
 
+  // B-026: a member of a catalogued namespace (`sn_atf`) whose name says it starts or runs tests, or
+  // whose name the analyzer cannot read, the namespace taken as a value, and an enumerator that hands
+  // out the members of one of its objects (rules/namespaces.ts).
+  const namespaces = (node: AnyNode, ctx: WalkContext): void => {
+    for (const hit of namespaceHits(node, ctx)) {
+      if (!EFFECT_RULES.has(hit.entry.rule)) continue;
+      report(ctx, { node: hit.node, position: hit.position, name: hit.what }, { rule: hit.entry.rule, message: hit.message });
+    }
+  };
+
   return {
     name: "write",
     // A member read by reflection is that member (FIX-112).
     reflected: true,
     enter: {
-      CallExpression: visit,
+      CallExpression(node, ctx) {
+        visit(node, ctx);
+        namespaces(node, ctx);
+      },
       TaggedTemplateExpression: visit,
-      Identifier: visit,
+      Identifier(node, ctx) {
+        visit(node, ctx);
+        namespaces(node, ctx);
+      },
       MemberExpression(node, ctx) {
         visit(node, ctx);
         methodRead(node, ctx);
+        namespaces(node, ctx);
       },
-      ObjectPattern: helperPattern,
+      ObjectPattern(node, ctx) {
+        helperPattern(node, ctx);
+        namespaces(node, ctx);
+      },
     },
     finish(ctx) {
       if (options.rollback || !firstWrite) return;

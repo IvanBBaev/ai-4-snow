@@ -658,6 +658,29 @@ do not stop the run; they come back in `analysis`.
   Every other `sys_*` table stays `WRITE-SECURITY-TABLE`. `GlideUpdateManager2.saveRecord`, which
   puts a record into the current update set, is `WRITE-UPDATESET-ADD` (X); `WRITE-UPDATESET` (W)
   stays the notice that a write may be captured in the current update set.
+- Starting automated tests (B-026): building or starting an ATF executor
+  (`new sn_atf.ScheduledRunsExecutor()`, `new sn_atf.ExecuteUserTest()`, their `start()`) is
+  `EXEC-ATF`, a write (tier W): it needs `--write --reason`, no comment or `--force` lowers it, and a
+  protected instance refuses it whatever the flags, a dry run with `--allow-protected` included, in
+  the forms the analyzer sees (SECURITY.md, Analyzer limits). A member of `sn_atf` that the catalogue
+  does not list counts as one when its name says it starts or runs tests (`start`, `run`, `exec`,
+  `schedule`, …), and so do a member under a name the analyzer cannot read, the namespace taken as
+  a value, `Object.values()` and the other functions that hand out the members of one of its
+  objects, however they are run (`Object` also reached through a `constructor`, as a member of a
+  parameter, of a function's `this` or of a value the analyzer cannot type, or by a pattern), and a
+  function the analyzer cannot resolve run with one of them as `this`, in the forms the analyzer
+  sees: not where neither the object nor what enumerates or runs its members is typed (what a
+  script include returns, given an object that comes through a function's parameters or `this`, or
+  as a callback's `thisArg`; SECURITY.md, Analyzer limits); the text scan of
+  a script that does not parse counts every name of `sn_atf`. Its other
+  calls are unknown effects (`CALL-SCRIPT-INCLUDE`), as a script include's are. Writing
+  `sn_atf.runner.enabled` stays `WRITE-PROPERTY`, and reading the ATF tables stays a read. Every
+  method the API reference documents for the globals of Scripts - Background (the `platform` group)
+  is in the effect catalogue with its effect, or listed as a read in
+  `src/analyzer/data/platform-methods.json`, listed from the public API reference, unverified on an
+  instance; a test fails when a listed method with an effect has no catalogue row, a catalogued
+  method of such a global is not listed, or a global's list is empty or not as long as pinned
+  (SECURITY.md says what it does not cover).
 - The never list ([SECURITY.md](SECURITY.md#the-never-list), B-019, B-259): a script that changes or
   deletes the instance's evidence (execution history, rollback, update, audit, history and log
   records), writes one of its controls (`ai4snow.*`, `glide.rollback.*`, Scripting Governance,

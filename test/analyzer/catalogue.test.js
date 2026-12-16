@@ -230,6 +230,8 @@ const SECTION_4_2 = [
   ],
   ["SEC-SESSION-MUTATION", ...["putProperty", "putClientData", "setStrictQuery", "setLanguage", "clearClientData"].map((method) => ["GlideSession", method])],
   ["SEC-CACHE-FLUSH", ["gs", "cacheFlush"], ["GlideCacheManager", "flush"], ["GlideCacheManager", "flushTable"]],
+  // B-026: building or starting an ATF executor.
+  ["EXEC-ATF", ["sn_atf.ScheduledRunsExecutor"], ["sn_atf.ExecuteUserTest"], ["sn_atf.ScheduledRunsExecutor", "start"], ["sn_atf.ExecuteUserTest", "start"]],
 ];
 
 const lookup = ([first, second]) => {
@@ -675,7 +677,7 @@ const MASKING = JSON.parse(readFileSync(path.join(root, "src", "mask", "masking.
 function entriesOf(file, data) {
   switch (file) {
     case "glide-api":
-      return [...data.classes, ...data.methods, ...data.globals, ...data.tables];
+      return [...data.classes, ...data.methods, ...data.globals, ...data.tables, ...data.namespaces];
     case "server-globals":
       return [...data.groups, ...data.namespaces];
     case "hot-tables":

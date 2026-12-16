@@ -41,6 +41,7 @@ build/analyzer/rules/global-names.js
 build/analyzer/rules/handed-values.js
 build/analyzer/rules/hidden.js
 build/analyzer/rules/kb.js
+build/analyzer/rules/namespaces.js
 build/analyzer/rules/negated-text.js
 build/analyzer/rules/never.js
 build/analyzer/rules/perf.js

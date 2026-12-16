@@ -6,7 +6,9 @@
     "globals: any reference to the global name; `prefix: true` also covers every member below it. `tableArg` names the argument that holds a table.",
     "tables: record writes on matching tables; a pattern ending in `*` matches by prefix. A table is spelled in lower case here and matches in any letter case (FIX-096); an `except` name only as it is spelled. Named groups give their own rule IDs, never a lower tier (B-259; OD-35 C11): WRITE-SECURITY-TABLE (ACLs, roles, grants, users, properties, credentials), WRITE-SCHEMA (sys_db_object, sys_dictionary*), the executors (EXEC-ASYNC-JOB, EXEC-REMOTE-MID) and WRITE-CODE (code-tables.json and the knowledge's script fields). The entry with `fallback: true`, the sys_* catch-all, applies only to a table no named group names.",
     "verified: false marks behaviour taken from community sources or internal classes, not from the product documentation. B-219 confirms it on a PDI.",
-    "A4S: the wrapper's own write helpers (B-614). A call on A4S itself is judged as the record's insert() or update() (api.ts); these entries catch one through an alias or an untyped receiver (B-227)."
+    "A4S: the wrapper's own write helpers (B-614). A call on A4S itself is judged as the record's insert() or update() (api.ts); these entries catch one through an alias or an untyped receiver (B-227).",
+    "namespaces: a scoped namespace whose members the analyzer judges by their names (B-026), as a release may add a class or a method its API page does not list. A member of `prefix` (a class, a function, a member of either, or of an object made by either) whose name holds one of `words` in any letter case, and any member whose name the analyzer cannot read, has the rule's effect, except a member of an object of one of its classes that a method row of the class names, which is that row's; so has the namespace itself taken as a value, and in a script that does not parse any name of it. Any other call under it is an unknown effect: CALL-SCRIPT-INCLUDE, which B-274 turns into an approval on a protected profile (OD-30, OD-42).",
+    "Every method of a global of the `platform` group of server-globals.json that its API page documents is a row here or a read in platform-methods.json (B-026; test/analyzer/catalogue-complete.test.js)."
   ],
   "classes": [
     { "name": "GlideRecord", "verified": true },
@@ -111,7 +113,44 @@
     { "class": "TableUtils", "method": "tableExists", "rule": null, "effect": "reads whether the table exists", "verified": true },
     { "class": "java.lang.Class", "method": "forName", "rule": "EXEC-JAVA", "effect": "loads a Java class by name", "verified": true },
     { "class": "A4S", "method": "mustInsert", "rule": "WRITE-DML", "dml": true, "effect": "inserts the record it is given", "verified": true },
-    { "class": "A4S", "method": "mustUpdate", "rule": "WRITE-DML", "dml": true, "effect": "updates the record it is given", "verified": true }
+    { "class": "A4S", "method": "mustUpdate", "rule": "WRITE-DML", "dml": true, "effect": "updates the record it is given", "verified": true },
+    { "class": "gs", "method": "setRedirect", "rule": "SEC-SESSION-MUTATION", "effect": "changes where the transaction that runs the script sends the browser", "verified": true },
+    { "class": "gs", "method": "setReturn", "rule": "SEC-SESSION-MUTATION", "effect": "changes the page the transaction that runs the script returns to", "verified": true },
+    { "class": "gs", "method": "workflowFlush", "rule": "EXEC-ASYNC-JOB", "effect": "deletes the open scheduled jobs (sys_trigger) of a record", "verified": true },
+    { "class": "GlideCertificateEncryption", "method": "generateMac", "rule": "SEC-DECRYPT", "effect": "computes a MAC with a key the instance keeps", "verified": true },
+    { "class": "GlideCertificateEncryption", "method": "sign", "rule": "SEC-DECRYPT", "bare": false, "effect": "signs data with a key the instance keeps", "verified": true },
+    { "class": "GlideEmailOutbound", "method": "save", "rule": "SIDE-EMAIL", "bare": false, "effect": "creates the e-mail record, which the instance sends", "verified": true },
+    { "class": "GlideOAuthClient", "method": "getToken", "rule": "SEC-DECRYPT", "bare": false, "effect": "returns a stored OAuth token in clear text", "verified": true },
+    { "class": "GlideOAuthClient", "method": "requestToken", "rule": "SIDE-OUTBOUND", "effect": "asks an OAuth provider for a token and stores it", "verified": true },
+    { "class": "GlideOAuthClient", "method": "requestTokenByRequest", "rule": "SIDE-OUTBOUND", "effect": "asks an OAuth provider for a token and stores it", "verified": true },
+    { "class": "GlideOAuthClient", "method": "revokeToken", "rule": "SIDE-OUTBOUND", "effect": "asks an OAuth provider to revoke a token", "verified": true },
+    { "class": "GlideScopedEvaluator", "method": "evaluateScript", "rule": "EXEC-DYNAMIC", "effect": "runs the script a field of a record holds", "verified": true },
+    { "class": "GlideScriptedProcessor", "method": "redirect", "rule": "SEC-SESSION-MUTATION", "bare": false, "effect": "changes the response of the transaction that runs the script", "verified": true },
+    { "class": "GlideScriptedProcessor", "method": "writeJSON", "rule": "SEC-SESSION-MUTATION", "bare": false, "effect": "writes the response of the transaction that runs the script", "verified": true },
+    { "class": "GlideScriptedProcessor", "method": "writeOutput", "rule": "SEC-SESSION-MUTATION", "bare": false, "effect": "writes the response of the transaction that runs the script", "verified": true },
+    { "class": "GlideServletResponse", "method": "setContentType", "rule": "SEC-SESSION-MUTATION", "bare": false, "effect": "changes the response of the transaction that runs the script", "verified": true },
+    { "class": "GlideServletResponse", "method": "setHeader", "rule": "SEC-SESSION-MUTATION", "bare": false, "effect": "changes the response of the transaction that runs the script", "verified": true },
+    { "class": "GlideServletResponse", "method": "setStatus", "rule": "SEC-SESSION-MUTATION", "bare": false, "effect": "changes the response of the transaction that runs the script", "verified": true },
+    { "class": "GlideappCalculationHelper", "method": "addItemToExistingRequest", "rule": "WRITE-DML", "effect": "adds a requested item to an existing request", "verified": true },
+    { "class": "GlideappCalculationHelper", "method": "rebalanceRequest", "rule": "WRITE-DML", "effect": "recalculates the items and totals of a request and saves them", "verified": true },
+    { "class": "Workflow", "method": "broadcastEvent", "rule": "SIDE-FLOW", "effect": "sends an event to a running legacy workflow", "verified": true },
+    { "class": "Workflow", "method": "cancel", "rule": "SIDE-FLOW", "bare": false, "effect": "cancels every running legacy workflow of a record", "verified": true },
+    { "class": "Workflow", "method": "cancelContext", "rule": "SIDE-FLOW", "effect": "cancels a running legacy workflow", "verified": true },
+    { "class": "Workflow", "method": "deleteWorkflow", "rule": "SIDE-FLOW", "effect": "deletes the legacy workflows of a record", "verified": true },
+    { "class": "Workflow", "method": "fireEvent", "rule": "SIDE-FLOW", "effect": "fires an event in the running legacy workflows of a record", "verified": true },
+    { "class": "Workflow", "method": "fireEventById", "rule": "SIDE-FLOW", "effect": "fires an event in the running legacy workflows of a record", "verified": true },
+    { "class": "Workflow", "method": "restartWorkflow", "rule": "SIDE-FLOW", "effect": "restarts the legacy workflows of a record", "verified": true },
+    { "class": "Workflow", "method": "runFlows", "rule": "SIDE-FLOW", "effect": "runs the legacy workflows of a record for an operation", "verified": true },
+    { "class": "Workflow", "method": "startFlowFromContextInsert", "rule": "SIDE-FLOW", "effect": "starts a legacy workflow", "verified": true },
+    { "class": "Workflow", "method": "startFlowRetroactive", "rule": "SIDE-FLOW", "effect": "starts a legacy workflow as if it had started earlier", "verified": true },
+    { "class": "RESTMessageV2", "method": "execute", "rule": "SIDE-OUTBOUND", "effect": "sends an HTTP request to an external system", "verified": true },
+    { "class": "RESTMessageV2", "method": "executeAsync", "rule": "SIDE-OUTBOUND", "effect": "sends an HTTP request to an external system", "verified": true },
+    { "class": "RESTMessageV2", "method": "saveResponseBodyAsAttachment", "rule": "SIDE-ATTACHMENT", "effect": "saves the response as an attachment of a record", "verified": true },
+    { "class": "SOAPMessageV2", "method": "execute", "rule": "SIDE-OUTBOUND", "effect": "sends a SOAP request to an external system", "verified": true },
+    { "class": "SOAPMessageV2", "method": "executeAsync", "rule": "SIDE-OUTBOUND", "effect": "sends a SOAP request to an external system", "verified": true },
+    { "class": "sn_atf.ScheduledRunsExecutor", "method": "start", "rule": "EXEC-ATF", "bare": false, "effect": "starts the scheduled run of automated test suites (ATF)", "verified": true },
+    { "class": "sn_atf.ScheduledRunsExecutor", "method": "setScheduleSysId", "rule": null, "effect": "names the schedule the run starts", "verified": true },
+    { "class": "sn_atf.ExecuteUserTest", "method": "start", "rule": "EXEC-ATF", "bare": false, "effect": "starts an automated test (ATF) as a user", "verified": false }
   ],
   "globals": [
     { "name": "GlideMultipleUpdate", "rule": "WRITE-BULK", "tableArg": 0, "effect": "updates every record that matches the query", "verified": false },
@@ -144,7 +183,9 @@
     { "name": "JavascriptProbe", "rule": "EXEC-REMOTE-MID", "effect": "builds a probe that runs JavaScript on a MID server: its create() inserts into ecc_queue", "verified": false },
     { "name": "GlideCertificateEncryption", "rule": "SEC-DECRYPT", "effect": "signs or encrypts with instance certificates", "verified": true },
     { "name": "sn_kmf_ns", "prefix": true, "rule": "SEC-DECRYPT", "effect": "uses the key management framework", "verified": true },
-    { "name": "GlideImpersonate", "rule": "SEC-IMPERSONATE", "effect": "switches the session to another user", "verified": false }
+    { "name": "GlideImpersonate", "rule": "SEC-IMPERSONATE", "effect": "switches the session to another user", "verified": false },
+    { "name": "sn_atf.ScheduledRunsExecutor", "rule": "EXEC-ATF", "effect": "builds a run of scheduled automated test suites (ATF), which start() starts", "verified": true },
+    { "name": "sn_atf.ExecuteUserTest", "rule": "EXEC-ATF", "effect": "builds a run of an automated test (ATF) as a user, which start() starts", "verified": false }
   ],
   "tables": [
     { "table": "sys_user_has_role", "rules": ["WRITE-SECURITY-TABLE"], "effect": "grants or revokes a role", "verified": true },
@@ -168,5 +209,14 @@
     { "table": "sys_trigger", "rules": ["EXEC-ASYNC-JOB"], "effect": "schedules code to run later", "verified": true },
     { "table": "ecc_queue", "rules": ["EXEC-REMOTE-MID"], "effect": "queues work that a MID server runs on the customer's network", "verified": true },
     { "table": "ecc_agent*", "rules": ["EXEC-REMOTE-MID"], "effect": "changes a MID server, its scripts or its settings", "verified": true }
+  ],
+  "namespaces": [
+    {
+      "prefix": "sn_atf",
+      "rule": "EXEC-ATF",
+      "words": ["start", "run", "exec", "launch", "trigger", "schedul", "queue", "submit", "invoke", "resume", "retry", "kick", "fire", "begin", "dispatch", "spawn", "process"],
+      "effect": "may start or run automated tests (ATF)",
+      "verified": false
+    }
   ]
 }

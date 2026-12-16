@@ -21,6 +21,45 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `instances` and `doctor` show the record as `authorisation`, and on `confidential` the journal's
   `started` line has `authId`. A malformed record is a configuration error on every class.
   `synthetic` and `internal` profiles need none.
+- Starting automated tests (ATF) is a write: building or starting an ATF executor
+  (`sn_atf.ScheduledRunsExecutor`, `sn_atf.ExecuteUserTest`, their `start()`) is the new finding
+  `EXEC-ATF` (tier W, never suppressible), also through an alias, `global.`, a computed name,
+  destructuring, `.call`, `Reflect.apply`, a tag or a helper's return value. It ran as a read before,
+  on a protected profile too (SCR's p02); it now needs `--write --reason`, and a protected instance
+  refuses it whatever the flags, its dry run with `--allow-protected` included, in the forms the
+  analyzer sees. A member of `sn_atf` that the catalogue does not list counts as a start when its
+  name says so (`start`, `run`, `exec`, `schedule`, …), and so do a member under a name the analyzer
+  cannot read, the namespace taken as a value, `Object.values()`, `Object.entries()`,
+  `Object.getOwnPropertyDescriptors()`, `JSON.stringify()` with a replacer, `Reflect.get()` and
+  the descriptor reads, which hand out the members of one of its objects, however they are run
+  (`Object` also reached through a `constructor`, as a member of a parameter, of a function's
+  `this` or of a value the analyzer cannot type, or destructured, also in a nested pattern), and a
+  function the analyzer cannot resolve run with one of its objects as `this`, in the forms the
+  analyzer sees (not where neither is typed: what a script include returns, given an object that
+  comes through a function's parameters or `this`, or as a callback's `thisArg`); in a script that names
+  `sn_atf` as code (not only inside a string such as the runner property's name), so does a member
+  of a value the analyzer cannot type whose name has such a word at a token's start or end; the
+  text scan of a script that does not parse counts every name of `sn_atf`. The namespace's other
+  calls stay unknown effects (`CALL-SCRIPT-INCLUDE`), and a write of `sn_atf.runner.enabled` stays
+  `WRITE-PROPERTY` (B-026, OD-53 I4-U4).
+- Every method that the API reference documents for the globals Scripts - Background defines (the
+  `platform` group) is in the effect catalogue with its effect, or listed as a read in
+  `src/analyzer/data/platform-methods.json`, listed from the public API reference, unverified on an
+  instance, and a test fails when a listed method with an effect has no row, a catalogued method of
+  such a global is not listed, or such a global's list is empty or not as long as pinned (B-026).
+  New rows, which ran as reads before: `gs.setRedirect()` and `gs.setReturn()`
+  (`SEC-SESSION-MUTATION`); `gs.workflowFlush()`, which deletes the record's open scheduled jobs
+  (`EXEC-ASYNC-JOB`, tier X, as the `sys_trigger` table's rows are); `Workflow`'s cancel, event,
+  delete, restart and run methods (`SIDE-FLOW`); `GlideOAuthClient`'s token requests
+  (`SIDE-OUTBOUND`) and `getToken()` (`SEC-DECRYPT`); the response methods of
+  `GlideScriptedProcessor` and `GlideServletResponse` (`SEC-SESSION-MUTATION`); and
+  `GlideappCalculationHelper`'s request writes (`WRITE-DML`). New rows
+  of classes the catalogue already judged by their constructor, so that the method counts on an
+  object reached another way too: `execute()` and `executeAsync()` of the global `RESTMessageV2` and
+  `SOAPMessageV2` (`SIDE-OUTBOUND`) and `saveResponseBodyAsAttachment()` (`SIDE-ATTACHMENT`),
+  `GlideCertificateEncryption`'s `generateMac()` and `sign()` (`SEC-DECRYPT`),
+  `GlideEmailOutbound.save()` (`SIDE-EMAIL`) and `GlideScopedEvaluator.evaluateScript()`
+  (`EXEC-DYNAMIC`).
 - A system property write whose script does not show that its property is none of the never list is
   refused whatever the flags (exit 3, nothing sent), as `WRITE-POLICY-PROPERTY`, or as the row a
   known start of the name belongs to; before, `--allow WRITE-PROPERTY` sent it. Refused now:

@@ -12,7 +12,7 @@ wins.
     ([00-SUMMARY §4](reviews/00-SUMMARY.md#4-contradictions-and-lead-resolutions)).
   - `D1`…`D6` — the original owner decisions of
     [ROADMAP Phase 0](ROADMAP.md#phase-0--owner-decisions-blocking-publish-not-development).
-  - `OD-01`…`OD-73` — owner decisions; they get an entry only when Ivan decides them (until
+  - `OD-01`…`OD-75` — owner decisions; they get an entry only when Ivan decides them (until
     then they are listed under [Open owner decisions](#open-owner-decisions)).
   - Decisions made by a backlog item use the item's ID (e.g. `B-105`, `B-112`, `B-221`).
   - Labels local to one review iteration are not IDs of this log; entries cite them with their
@@ -37,7 +37,8 @@ wins.
     decision epoch E8 (OD-68), `E9-Q1` that of decision epoch E9 (OD-69), `E10-Q1`…`E10-Q4`
     those of decision epoch E10 (OD-70), `E11-Q1` that of decision epoch E11 (OD-71),
     `E12-Q1`…`E12-Q3` those of decision epoch E12 (OD-72), `E13-Q1`…`E13-Q11` those of
-    decision epoch E13 (OD-73), and `E14-Q1` and `E14-Q2` those of decision epoch E14 (OD-74).
+    decision epoch E13 (OD-73), `E14-Q1` and `E14-Q2` those of decision epoch E14 (OD-74), and
+    `E15-Q1`…`E15-Q14` those of decision epoch E15 (OD-75).
 - **Status values:**
   - `accepted (lead)` — binding for the backlog; Ivan may overturn it.
   - `decided (owner)` — the owner's own decision. `decided (owner-delegated decision panel …)` —
@@ -547,12 +548,14 @@ status. D1–D4 continue as owner decisions in the review's OD list.
 ### B-612 — Correctness and performance rules, huge-table guard
 - **Status:** in effect; `--allow-heavy` on a protected instance is pending OD-11; amended by OD-61
   (E1-B-272: only a literal `setLimit` of at most 10 000, or a window whose last row is at most
-  10 000, bounds a read)
+  10 000, bounds a read); amended by OD-75 (E15-Q3: a time window needs a lower bound on
+  `sys_created_on` in every alternative)
 - **Decision:**
   - The huge-table guard is its own rule, `PERF-HUGE-TABLE` (tier R, `resolve: fix`, not
     suppressible, not forceable): a query on `syslog*`, `sys_audit`, `sysevent`, `sys_email` or
     `ecc_queue` needs a `sys_created_on` condition, a `sys_id` equality or `get()`; on
-    `sys_audit` a filter on both `tablename` and `documentkey` also does. The list is
+    `sys_audit` a filter on both `tablename` and `documentkey` also does. [amended by OD-75
+    (E15-Q3)] The list is
     `huge` in `src/analyzer/data/hot-tables.json`. Only `--allow-heavy` (on `run` and `check`)
     lowers it, to a warning; an unused one gives `META-UNUSED-ALLOW`. A filter the analyzer
     cannot read still blocks (confidence medium) unless a string in it names the window field.
@@ -2862,7 +2865,9 @@ or an earlier entry disagrees, the entry here wins.
   observation of the family meets the 0.9-preview read criterion; E1-SF-3: "0.9.x" reads `1.0`;
   E1-B-504: the 16-bit prefilter stays; E1-B-516: the similarity scan's sources); amended by OD-63
   (E3-Q1: the 0.9-preview read criterion only from a PDI, and the cleanup run now; E3-Q3: the
-  history's stale refs, and the repository public before the fresh one)
+  history's stale refs, and the repository public before the fresh one); amended by OD-75
+  (E15-Q13: NOTICE carries no AI-provenance statement and names no tool, by the owner's
+  authorship rule)
 - **Decision:**
   - 0.9-internal (C18), with no input from the owner, who uses it himself: U1–U19 closed; B-227
     (with OD-30); B-229 and B-230 (with OD-31); the masking gate (OD-36); the field check
@@ -2912,7 +2917,8 @@ or an earlier entry disagrees, the entry here wins.
     the tree; facts from the validation instance are rewritten by hand into the register, never
     copied from result files. [amended by OD-58 (I4-Q29)]
   - Provenance (C17): one AI-provenance statement in NOTICE (a person directs and reviews, AI
-    assists, and which tools); a licence and similarity scan, the GPL predecessor included,
+    assists, and which tools); [amended by OD-75 (E15-Q13)] a licence and similarity scan, the
+    GPL predecessor included,
     before publication; a lawyer's opinion on DCO for commits made by agents; B-501a (LICENSE,
     NOTICE, the provenance of `src/page.ts`) now, its licence part merged as B-501; B-501b
     (distribution, B-508) after OD-02 and OD-03; no preview user gets access to the repository
@@ -2937,7 +2943,9 @@ or an earlier entry disagrees, the entry here wins.
 
 ### OD-40 — Engineering: Node 24 for 1.0, TSV and SQLite parity, the REST spike
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 2), 2026-12-13; amended
-  by OD-57 (I4-Q27: Node 24 for 0.9-preview, when the path for libuv < 1.51 goes)
+  by OD-57 (I4-Q27: Node 24 for 0.9-preview, when the path for libuv < 1.51 goes); amended by
+  OD-75 (a correction of its Reason: the TSV path runs on every Node version, and Node 22.13.0's
+  SQLite has no FTS5)
 - **Decision:**
   - Node (C14): Node 24 LTS is the floor for 1.0, unconditionally. 0.9 stays on 22.13 with a
     note from `doctor`. [amended by OD-57 (I4-Q27)] A standing rule: no release ships with a floor
@@ -2959,7 +2967,7 @@ or an earlier entry disagrees, the entry here wins.
   Node 22.13 would reach end of life a month later. Dropping the 22.12 cell removed the only CI
   run of the TSV path for pages, and code search needs FTS, which the rule of two
   byte-identical outputs makes harder; the in-process variant is cheaper than a separate CI leg
-  (the budget in OD-38).
+  (the budget in OD-38). [amended by OD-75]
 - **Amends:** OD-25 (Q27: Node 24 for 1.0 unconditionally, the identical-output rule gets its
   harness; Q19: the spike's accounts and measures).
 - **Affects:** `package.json` (`engines`) and the Node guard at 1.0, `doctor`, the CI matrix;
@@ -4408,7 +4416,8 @@ or an earlier entry disagrees, the entry here wins.
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 4), 2026-12-13:
   binding, and the owner may overrule any line; amended by OD-61 (E1-B-235: the narrow allow also
   lifts WRITE-UNVERIFIED-FILTER for its binding's asserted field; E1-B-269: v2's five keys for
-  `story-v1` and 0.9, and an unbuilt `no-copy` means `off`)
+  `story-v1` and 0.9, and an unbuilt `no-copy` means `off`); amended by OD-75 (E15-Q6: a write on
+  a table the parameters do not name is refused whatever the allow)
 - **Decision:**
   - The spend point and `story approve` (I4-C, the agreed lines of group C, with AGT's
     correction): an approval is reserved at a durable `intent` line and spent at a durable
@@ -4443,7 +4452,8 @@ or an earlier entry disagrees, the entry here wins.
     Default is refused unless named explicitly, and never accepted for code. In a frame the flag
     is refused, and it goes once WRITE-CARD ships. `--expect-app` goes.
   - Tables named at run time (I4-Q13, option A): WRITE-UNRESOLVED-TABLE is X outside a frame
-    (`next` asks for a read-only count of the tables) and refused in a frame. A documented
+    (`next` asks for a read-only count of the tables) and refused in a frame. [amended by OD-75
+    (E15-Q6)] A documented
     run-time guard for the never list's tables in write mode joins it; it can be bypassed, and
     it is switched on once B-261 shows at most 1 % false blocks.
   - An unknown field in a write (I4-Q13, option B): a narrow
@@ -6264,7 +6274,8 @@ or an earlier entry disagrees, the entry here wins.
   recorded (B-513), and the tiers of OD-38 (C15), as OD-57 (I4-U15) refined them, apply again.
   Amended by OD-73 (E13-Q1: it does not lapse at the cut, a new entry returns macOS to the branch
   gates, and the macOS limits return to 15 minutes at the cut; E13-Q10: a leg that no runner
-  acquired is re-run and is no P1 FIX)
+  acquired is re-run and is no P1 FIX); amended by OD-75 (E15-Q14: a Windows test leg gets 25
+  minutes)
 - **Decision:**
   - The branch gate (E11-Q1) runs `check` and the Linux and Windows test legs. A platform path
     adds the Windows 22.13.0 leg, and no macOS leg.
@@ -6277,6 +6288,7 @@ or an earlier entry disagrees, the entry here wins.
   - A macOS failure on `main` is a P1 FIX, and it lands before the next item that changes the
     failing area.
   - The test job allows a macOS leg 45 minutes of running time, and the other legs keep 15.
+    [amended by OD-75 (E15-Q14)]
     GitHub fails a hosted job that no runner acquires within about 15 minutes, whatever its
     limit, so a leg that never starts still fails. [amended by OD-73 (E13-Q1)]
   - A macOS leg in the nightly, a full-tier dispatch or the cut's own run can fail the same way.
@@ -6296,14 +6308,15 @@ or an earlier entry disagrees, the entry here wins.
 ### OD-72 — Decision epoch E12: the five unparked items move to story-v1; the OD-52 merges into B-918 and B-955 are undone
 - **Status:** decided (owner), 2026-12-14: final; changed only by a new entry; amended by OD-73
   (E13-Q9: E10-Q4 answered for OD-56 and OD-63; E13-Q11: E12-Q3 answered, B-954's verb is named
-  `story reconcile`)
+  `story reconcile`); amended by OD-75 (E15-Q1: B-926 moves to 0.9-preview)
 - **Amends:** OD-52 (I4-Q7, I4-Q8, I4-Q9: the merges of B-954 and B-331 into B-918 and of B-927
   into B-955 are undone; `story audit` and `story rollback` are verbs again) and OD-70 (E10-Q2,
   E10-Q3: answered).
 - **Decision:**
   - The milestones (E12-Q1, E10-Q2's option (a)): B-344, B-331, B-954, B-927 and B-926 move from
     milestone 0.9-internal to story-v1, where their dependencies are (B-907, B-916, B-917, B-320,
-    B-911 and B-912 among them). B-142 stays in 0.9-internal. Lane, priority and status stay.
+    B-911 and B-912 among them). [amended by OD-75 (E15-Q1)] B-142 stays in 0.9-internal. Lane,
+    priority and status stay.
   - The merges (E12-Q2, E10-Q3's option (a)): B-331 (CAPTURE-RECON) and B-954 (`story audit`) are
     separated back out of B-918 (`story verify`), and B-927 (`story rollback`) back out of B-955
     (`story report`). The three are work units again, and their specs are live, with a note on
@@ -6476,6 +6489,299 @@ or an earlier entry disagrees, the entry here wins.
 - **Affects:** OPEN-QUESTIONS.md (A-009 settled; E14-Q2 recorded as settled),
   `docs/backlog/lanes.json` (the total), the ROADMAP's work-item table.
 - **Source:** the owner's answers in the chat of 2026-12-15 (E14-Q1, E14-Q2).
+
+### OD-75 — Decision epoch E15: what waited for the owner, answered by the lead; FIX-128 and FIX-159 join the cut; SAN-25's budget scales by the runner; B-926 moves to 0.9-preview
+- **Status:** decided (the lead on the owner's instruction of 2026-12-16, decision epoch E15:
+  E15-Q1…E15-Q14, with no panel convened), 2026-12-16: binding, and the owner may overrule any
+  line
+- **Amends:** OD-53 (I4-Q13: WRITE-UNRESOLVED-TABLE stays X only for a table the parameters
+  name), OD-72 (E12-Q1: B-926's milestone), OD-39 (C17: NOTICE carries no AI-provenance
+  statement), OD-71 (E11-Q1: a Windows test leg gets 25 minutes), OD-40 (a correction of its
+  Reason) and B-612 (the time window needs a lower bound). It
+  answers OD-03's headline on OD-60's advice (I4-Q34) and decides B-932's open point. OD-52
+  (I4-Q6) is not amended: its condition binds.
+- **Decision:**
+  - B-926 and P16 (E15-Q1; Q-015, option (a)): OD-52's condition (I4-Q6) binds B-926. The
+    computed cascade returns to the card only after a PDI row for P16, never for `javascript:`
+    conditions, and only with `setEnforceSecurity(true)`.
+    - B-926 moves to 0.9-preview, beside B-628, and depends on B-139.
+    - B-139 names P16 in the form B-926 calls: `GlideFilter.checkRecord` on a record changed in
+      memory, with `setEnforceSecurity(true)`, `VALCHANGES` and `CHANGESTO`, and a control that
+      shows a `javascript:` condition is never evaluated.
+    - B-926's spec carries both conditions.
+    - Story-v1 loses the item. S0 and S1 do not need it: B-911 and B-912 build the card's "effects
+      not evaluated".
+  - The oversized journal line (E15-Q2; Q-018, option (b)): FIX-059's view is scrub version 3's
+    rewrite in the cut.
+    - It is on `main` since cfa3ce49 (2026-12-16). The rewrite keeps a started or blocked line's
+      `flags`, each file's `hmac` included, and a blocked line's `analysis`. It shows no result
+      value, no member named `result` and no plain hash.
+    - No code item follows. FIX-059's tests run in the cut's full tier, and nothing narrows
+      `isShown` or `pieceValue` before the cut; FIX-157's review checks it.
+    - What stays lost is a known issue of the cut (B-513):
+      - a file that a build between be969a01 and cfa3ce49 rewrote (2026-12-15 01:55 to
+        2026-12-16 02:15, +0200) keeps the narrow view, as its marker already says scrub 3;
+      - members past a line's first 64 KiB, members nested deeper than the view takes, entries
+        glued after the first, and an oversized v2 started line's script fingerprint. `history`
+        never showed these.
+    - B-513 records, for each of the owner's history files, the `at` of its `scrubbed` marker. It
+      reads the first line directly, as every history command sweeps. The known issues name any
+      file that the window rewrote.
+  - PERF-HUGE-TABLE's time window (E15-Q3; Q-020, option (b)): a time window needs a lower bound
+    on `sys_created_on` in every alternative.
+    - A lower bound is `=`, `>`, `>=`, `IN`, `BETWEEN`, `ON`, `RELATIVEGT` or `RELATIVEGE`.
+      `RELATIVEEE` counts only if FIX-128 records a source that it names one bounded period;
+      until then it is no window.
+    - An upper bound alone (`<`, `<=`, `RELATIVELT`, `RELATIVELE`) is no window. Neither are
+      bounds joined by `^OR` when one alternative has no lower bound.
+    - Such a query blocks until it has a lower bound or `--allow-heavy`, which a protected profile
+      still refuses (OD-11). The fix text names the cleanup case: read in slices with a lower
+      bound, or ask the person for `--allow-heavy`.
+    - `sys_audit`'s key sets, a `sys_id` equality and `get()` stay as they are. A lower bound far
+      in the past stays a documented limit.
+    - FIX-128 joins the cut (0.9-internal, P1). Today's pass is an analyzer's false pass, which
+      breaks human control (E8-Q7), as for FIX-124, FIX-125 and FIX-126.
+    - The developer negative corpus keeps 0 blocks (OD-39 C18). If the corpus run shows one, the
+      item stops and the lead decides.
+  - Fingerprints after a stale identity (E15-Q4; Q-021, option (b), at read time): a fingerprint
+    of local text never reads as linking two instances.
+    - A run whose identity check fails (`stale=identity`) records it on its finished line, with
+      the `instance_id` the run reported. This is B-964's step 1, brought forward.
+    - Every reader and comparer then takes that run's started-line fingerprints as `unknown`.
+    - A v2 line's `scriptHmac` that the sweep keyed under a binding younger than the line also
+      reads `unknown`.
+    - No byte on disk changes, and nothing has to land before the owner's first sweep.
+    - FIX-161 builds it: story-v1, DATA, S, security review. Its class is none: nothing in the
+      cut compares fingerprints, no value is exposed and no instance data is mixed. B-964 depends
+      on it, and so does any later item that compares run-history fingerprints.
+    - Until it lands, the cut's known issues (B-513) say that a run made in a stale window
+      carries no mark. FIX-161 states the residual in SECURITY.md's history row.
+  - SAN-25 on slow runners (E15-Q5; Q-022, option (c)): the cold-start test scales its budgets by
+    the runner's measured speed.
+    - A fixed workload that the analyzer's growth does not change alternates with the analyzer's
+      runs on the same runner, and each keeps its best. The workload is a fresh child that loads
+      the vendored parser and parses the same 1,000-line script.
+    - The factor is the workload's best divided by its best on the reference machine, clamped to
+      [1, 2] and printed. The budgets, 250 ms at 1,000 lines and 1 s at 10,000 lines, are
+      multiplied by it. The Windows doubling stays the floor on Windows CI.
+    - SAN-25's figures hold unscaled on the reference machine: the machine the owner uses the
+      cut on, at a recorded load.
+    - FIX-138's Outcome records the machine, its Node versions, its load and the best runs at
+      1,000 and 10,000 lines. B-513 measures them again on the cut SHA and links that record with
+      the full tier and the nightly. FIX-138 does this and closes. B-507's recompute names the
+      reference again for 1.0.
+    - The bundle, FIX-138's `analyzer-load` draft, is FIX-160: 0.9-preview, class none, with its
+      build tool decided in its spec.
+    - Node's compile cache is not adopted. R-09 stays as OD-55 (I4-Q20) amended it.
+  - A write on a table the script computes (E15-Q6; Q-024, option (b)): a write whose table the
+    parameters do not name is refused, whatever the allow, on every profile. This holds now,
+    before B-932 and B-261, and after them.
+    - A table the parameters name is `A4S.params.<literal key>` of a `--file`, directly or through
+      a plain variable whose every assignment is that, optionally with `.trim()`.
+    - Every other unresolved table counts as computed: a `join`, character codes, an object key,
+      an error's message, a property, a looked-up or joined name, a function's parameter, a record
+      from `getRefRecord()` or from a function.
+    - Both paths fail closed: the rules, and the text scan, which refuses every untied write.
+    - For a table the parameters name, WRITE-UNRESOLVED-TABLE stays X outside a frame, with
+      `--allow` and the read-only count first. The never list reads the file's text (FIX-064).
+    - The refusal names no flag. `next` names the two fixes: create the record on a literal
+      table (records are followed into the script's own functions), or pass the table as a
+      `--file`.
+    - FIX-159 builds it: 0.9-internal, P1, ANALYZER, M, security review. It is in the cut because
+      the never list holds on every profile, a never-cut control (OD-52 I4-F2), and a doubt joins
+      (E8-Q7). FIX-138's verdict comparison shows that only the intended verdicts move.
+    - B-932's open point is decided: the stricter reading. FIX-152 keeps OD-53's pattern for the
+      forms the analyzer does not see as writes, and that difference is accepted.
+    - The run-time guard (option (c)) stays as OD-53 planned it: on once B-261 shows at most 1 %
+      false blocks, as a second line.
+  - B-322's default (E15-Q7): OD-33 (C7) is confirmed, with one more condition.
+    - The automatic check is on by default for unprotected `synthetic` profiles from the commit
+      that records its measured cost within the 8 s bound. It is opt-in on `internal` and never
+      on protected or `confidential` profiles. If the cost does not fit, it stays opt-in.
+    - It never runs while a story frame is active on the instance. B-321 takes that condition and
+      its test.
+    - B-322 is `todo`. It still waits for B-321 and B-139 (A-002), and it records its
+      measurement in its own status file (B-133).
+  - B-348's cap (E15-Q8): 2 MB of the sizing POST's estimate, the figure `discover --written`
+    uses. It is a named constant, provisional until a PDI read of a real application's partition
+    is recorded. Above it, `discover --scope` asks. B-348 is `todo`.
+  - B-962's bulk (E15-Q9): a run that can return person fields of more than 20 records is a bulk
+    read.
+    - It is judged statically by OD-61 (E1-B-272)'s literal-bound form. A read with no literal
+      bound counts as bulk.
+    - 20 is provisional: B-261's report shows per mode how often the bound flags ordinary
+      scripts, and that evidence may move it.
+    - The allow is `--allow DATA-PII-BULK:<table>` (OD-46). B-962 is `todo`: a warning first, and
+      a block on `confidential` only once measured.
+  - The owner's choices in item specs (E15-Q10): each open point is answered as follows, and the
+    item stops waiting for the owner on it.
+    - B-525: S0 does not count toward a gating agent's three PDI runs; it is OD-52 (I4-Q5)'s
+      uncounted rehearsal. S1 and the later stories count (OD-55 I4-Q19). Its second point is
+      answered by OD-66 (E6-Q1): v1 has no `story approve --ac`, so S1's UI-policy criterion is
+      written at a level the CLI reads (`structure` or `capture`, or `behaviour` once B-934
+      lands).
+    - B-299: if one of OD-12's two checks fails on the owner's Windows machine, the fallback is
+      OD-12's reported `.env` fallback with its warning. No native module, not even as an
+      optional dependency, until a Windows user needs more.
+    - B-505 and B-509: nothing of the validation instance's work enters the public history
+      beyond the register's class-level `provisional` rows, unless OD-02's written answer allows
+      more.
+    - B-515 and B-532: the copyright holder is the owner personally (OD-65 E5-Q1), unless OD-02's
+      written answer says otherwise.
+    - B-519 and B-530: one channel, B-530's mailbox, which the owner controls and answers, for
+      feedback and for incidents, which carry a subject tag. The repository's private
+      vulnerability reporting stays open to everyone else. Testers' data are deleted 6 months
+      after the tester's last session, or sooner on request.
+    - B-528: the predecessor's security-only fixes last 6 months from the pointer's date (OD-48).
+    - B-119 and B-159: no paid plan while the repository is public, if B-119 shows `gate`
+      required with no bypass on the current plan. If it cannot, B-119 stops and the owner is
+      asked. The CI spend's ceiling is OD-57's $50 a month.
+    - B-516: an overlap with the predecessor where the owner is the sole author is recorded as
+      his own code under GPL-3.0-or-later (OD-69). Any other overlap is rewritten.
+    - B-806: the packaged guidance goes to no store until the feature has shipped in one release.
+      The protocol version is pinned after a second upstream release. A-005 still starts the
+      feature.
+    - B-245: the masking gate keeps its spec's thresholds.
+    - B-427: a rung-4 build passes the profile `rung-4`. `story-0.9` is needed only before rung-5.
+    - B-428: it measures reads only (OD-60), not S1.
+    - B-511 and B-519: at most two company-dev testers at rung-3, each meeting every condition of
+      B-519's step 2, their employer's written approval included (OD-58 I4-Q28), as decided.
+    - B-945 and B-985: B-945 stays in 1.1. A PDI does not serve as B-985's domain-separated
+      instance (A-020).
+    - B-140, B-145 and B-146 (b26): across the batches, the facts that S0 and S1 need come first,
+      then the rest by their number of dependents. B-140's implementer writes the order into its
+      spec before the first batch.
+    - B-266: an ad-hoc code write on `confidential` outside a frame stays X (OD-47; OD-46 Q3).
+      The move from X to W does not apply there.
+    - The eval cap (A-008): until the owner funds the runs, OWN-10's interim ceiling holds
+      (OD-61 E1-SF-2). When he does, the cap is OD-55's advice unless he names another figure:
+      about $250 per release candidate at the standard tier, and about $300 once for a top-tier
+      final candidate. A-008 is needed before B-438, not after the first B-409a.
+    - The headline (OD-03; OD-60 I4-Q34): advice A, "Governed ServiceNow development for AI
+      coding agents", with its five conditions. It comes only once `story-v1`'s signed approvals
+      are on `main`; until then the README keeps "human-controlled". A-003 keeps the npm name
+      check.
+  - Planning defects (E15-Q11):
+    - B-528 moves to 1.0. B-511 depends on `milestone:0.9-preview`, which held B-528, and B-528
+      depends on B-511, so neither could become ready. The predecessor's pointer follows the
+      preview.
+    - A parked item no longer holds its milestone open. `milestone:<m>` is satisfied when every
+      other item of `<m>` is done or parked, and `cut` lists the milestone's parked items with
+      their reasons. B-991 builds the rule with its check.
+    - B-939 and B-956 move to 1.1, where OD-59 puts Gate B. B-936 and B-943 stay parked in 1.0
+      until an entry after S1 returns or moves them.
+    - B-507's "for the four families": the register lint passes for every family, and a family
+      that no PDI observed keeps its per-family switches off, which the release notes name. One
+      PDI on the newest family is enough for 1.0. Another family is observed only on a PDI the
+      owner provisions on it.
+  - The register (E15-Q12): OPEN-QUESTIONS.md lists the owner's actions A-001…A-008 and
+    A-010…A-020 in the order of their first need.
+    - A-002 by 2026-12-21 (OD-51), with A-010's first stage in the same sitting.
+    - A-001 is started now, as it alone holds every release act.
+    - In parallel with the build, the acts of a few minutes: A-014's confirmation, A-015's
+      mailbox, A-007's two Windows checks, A-003's name check, A-017's public key, and private
+      vulnerability reporting on this repository (A-019).
+    - A-004 widens to the accounts of the gating and smoke harnesses: FIX-086, B-438, B-427,
+      B-428 and B-432. A-007 takes B-299's two OD-12 checks besides B-115. A-008's trigger is
+      B-438. A-006 stays open.
+    - No question waits for the owner's decision. Q-017 waits for an observation on the PDI
+      (A-002).
+  - Provenance in NOTICE (E15-Q13): the owner's rule of 2026-12-14, CONTRIBUTING's "Authorship"
+    (nothing in the repository says who or what wrote, reviewed or planned the work), replaces
+    OD-39 (C17)'s AI-provenance statement.
+    - NOTICE carries no statement about AI assistance and names no tool, model or assistant. It
+      keeps the copyright holder (E15-Q10) and the `src/page.ts` note.
+    - A-014's confirmation is only that the owner alone wrote `src/page.ts` for this project,
+      with no third-party code. It lists no tools.
+    - B-515's step 3, a pointer from CONTRIBUTING to the statement, goes.
+    - If counsel's DCO opinion (A-018) requires a statement for publication, the owner decides
+      its wording by a new entry before rung-5.
+  - The Windows test legs' limit (E15-Q14): a Windows test leg gets 25 minutes of running time,
+    in `ci.yml`'s test job and in the nightly. The other legs keep 15, and macOS keeps OD-71's and
+    OD-73's limits. FIX-167 makes the change, in the cut, and its Outcome records each Windows
+    leg's duration on its SHA. A later entry may lower the limit again once B-129 moves the cost
+    tests out of the gates.
+  - Recording corrections, no decision: stale lines that the log already answers are corrected
+    in the specs.
+    - B-221's step 3: OD-65 (E5-Q5) took OD-07 as a rule in advance, so the spike's evidence
+      picks the branch.
+    - OD-40's Reason: dropping the 22.12 cell removed no CI run of the TSV path for pages.
+      `kb search`, the diagram views and pages, and the object pages read the TSV files on every
+      Node version. What CI lacked was a comparison of the two paths for the pages and the other
+      views; B-602's tests already compare them for `kb find` and the table, field and Schema
+      lookups.
+      Node 22.13.0's SQLite (3.47.2) has no FTS5, so on the 0.9 floor `discover` skips `index.db`
+      with a notice. The decision stands. FIX-166 corrects B-602's and B-630's lines.
+    - B-440's open point on code depth is moot since OD-67 put B-615 in 0.9-preview.
+    - ARCH-24's coverage row: impersonation is refused (OD-41 D8).
+    - B-322 lists no `docs/DECISIONS.md` and writes no line there (B-133). B-962's allow is
+      `DATA-PII-BULK:<table>` (OD-46). B-516 and B-519 read GPL-3.0-or-later (OD-69).
+    - The register's rows: Q-015's said no open item observes P16, and B-139 covers it by
+      reference. Q-021's named B-955 and B-941 as the first to compare fingerprints; neither
+      compares a run-history fingerprint, and B-964 does. Q-018's said FIX-059 could not restore
+      the members; FIX-059 landed and keeps them.
+- **Reason:**
+  - The owner's instruction in the chat of 2026-12-16: everything that waits for him goes into
+    the register, is analysed in detail, and is decided. Four read-only analyses of `main` at
+    65357943 (2026-12-16) weighed each option against his goals and the binding entries.
+  - E15-Q1: OD-72 moved the items "where their dependencies are", and B-926's B-628 is in
+    0.9-preview. A dependency on a later milestone is a defect (OD-68; B-991). No entry amends
+    OD-52 (I4-Q6), and FAKE-D8 v1 models no `GlideFilter` (OD-54 I4-U8).
+  - E15-Q2: the code already does (b). Keeping the narrow view would destroy a run's flags and
+    its refusal's analysis for no safety gain, against the journal's purpose, "to see what ran"
+    (OD-15).
+  - E15-Q3: on a protected profile `--allow-heavy` is refused (OD-11), so a bound that keeps the
+    older rows is the only way through for a full scan. A text search finds no huge-table query
+    in the developer negative corpus. FIX-126, an S item of the same rule, took about three hours.
+  - E15-Q4: a stale identity is local data that contradicts the newest version (OD-16), and a
+    lost key reads `unknown`, never `changed` (OD-31 C4). The read-time form removes nothing
+    (OD-15).
+  - E15-Q5: nightly run 49746130515 (2026-12-16, on d18f09c0, which holds FIX-138's two passes)
+    took 307.5 ms on Ubuntu with Node 26 and 165.3 ms on Ubuntu with Node 24: 1.86× for one
+    build. Bringing 307.5 ms under 250 ms takes 19 % off. A bundle saves about 11 %, a compile
+    cache 5 to 8 %, both together 15 to 18 %. A leg that started and failed is a failure (OD-73
+    E13-Q10), and a macOS failure on `main` is a P1 FIX (OD-71), so a slow runner cannot be re-run
+    into green.
+  - E15-Q6: the never list holds on every profile (OD-53 I4-U3; OD-52 I4-F2). When the script
+    computes the table, the consent shows none: `next`'s count names only the parameters' tables.
+    B-932 imposes the same refusal in 0.9-preview. The guard of option (c) has run only on the
+    fake runtime, refuses reads of listed tables, and its false blocks are unmeasured (OD-34 Q6).
+  - E15-Q7…E15-Q10: each answer is the spec's own interim reading, the stricter reading, or the
+    pattern a binding entry already set: OD-55 (I4-Q20)'s classes for B-322, OD-65 (E5-Q1)'s
+    personal project for the copyright, OD-48's date for B-528.
+  - E15-Q11: with the cycle, B-511 could never become ready. With parked items counted, B-507
+    would wait for seven items that no entry plans to build.
+  - E15-Q13: the owner's rule is later than OD-39 and his own, and no entry records it. OD-39's
+    line, which names the tools in NOTICE, and the rule cannot both hold.
+  - E15-Q14: on 2026-12-16 the Windows legs on Node 22.13.0 took 9.9 to 15.1 minutes and those on
+    Node 24 9.4 to 14.0 minutes over five runs. Two 22.13.0 legs ran out of time at 15 minutes with
+    every test passing so far (runs 49799648243 and 49797916603). A leg that runs out of time is a
+    failure (OD-73 E13-Q10), so the cut's CI line could not be shown green. 25 minutes is two
+    thirds above the longest leg, and a hung leg still stops.
+- **Affects:**
+  - OPEN-QUESTIONS.md: Q-015, Q-018, Q-020, Q-021, Q-022 and Q-024 settled, Q-024 recorded with
+    its answer; A-010…A-020 added; A-004, A-007 and A-008 widened or corrected; the sentence on
+    `blocked-owner` items corrected.
+  - BACKLOG.md and the status files:
+    - the cut: FIX-128 (to 0.9-internal), FIX-138 (the way of measuring), FIX-159 (filed), B-513
+      (the known issues of E15-Q2 and E15-Q4, and E15-Q2's check);
+    - filed: FIX-160 (0.9-preview) and FIX-161 (story-v1); FIX-167 (the cut, E15-Q14) and FIX-166
+      (0.9-preview, the correction of OD-40's Reason);
+    - moved: B-926 (to 0.9-preview, with B-139 and both conditions), B-528 (to 1.0), B-939 and
+      B-956 (to 1.1);
+    - `todo`: B-322, B-348 and B-962;
+    - specs: B-139 (P16's form), B-964 (FIX-161), B-321 (the frame), B-991 (the parked rule),
+      B-507 (the families), and the open points of B-525, B-299, B-505, B-509, B-515, B-532,
+      B-519, B-530, B-119, B-159, B-516, B-806, B-245, B-427, B-428, B-140, B-145, B-146 and
+      B-266;
+    - B-515 (E15-Q13: no AI-provenance statement, no tools);
+    - the corrections in B-221, B-440, ARCH-24's row, B-322, B-962, B-516 and B-519.
+  - The ROADMAP's work-item table.
+  - Not edited: the code; SECURITY.md and README, which FIX-128, FIX-159 and FIX-161 edit with
+    their code; `docs/story/story-v1.md`, whose §15 condition stands.
+- **Source:** the owner's instruction in the chat of 2026-12-16; the register's questions Q-015,
+  Q-018, Q-020, Q-021, Q-022 and Q-024, and the 37 `blocked-owner` items on `main` at 65357943;
+  nightly run 49746130515.
 
 ---
 

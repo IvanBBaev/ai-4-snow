@@ -224,6 +224,7 @@ build/story/engine/check.js
 build/story/engine/frame-open.js
 build/story/engine/preview.js
 build/story/evidence-templates.js
+build/story/flow.js
 build/story/frame.js
 build/story/guard.js
 build/story/journal.js

@@ -1,0 +1,171 @@
+// B-903, the walking skeleton (the offline Story v0; OD-51 I4-Q4, OD-52 I4-F2, OD-66 E6-Q2): S0, then S1, end to end on
+// the fake runtime through `main(argv, io, deps)` with B-919's seam, the story modules that are not built yet standing in
+// as their fakes (test/support/story-ports.mjs). A mutant per step, a stop between any two steps, no seam and no story,
+// and no environment switch in src/story/**. Every story item keeps this file green.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { s0, s1, stepsOf } from "../../build/story/flow.js";
+import { DOCUMENTATION, createHarness, mutate, runStory, violations } from "../support/story-deps.mjs";
+import { PORTS } from "../support/story-ports.mjs";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const STORIES = [s0(), s1(DOCUMENTATION)];
+
+/** The spine's events a clean run leaves (story-v1 §5; B-907's families), in the order of the flow's steps. */
+function spineEvents(story) {
+  const events = {
+    "frame-open": ["frame"],
+    preview: ["preview", "card"],
+    approve: ["approval"],
+    apply: ["intent", "posting", "outcome", "ledger"],
+    verify: ["verify"],
+    stop: ["stop"],
+    resume: ["resume"],
+    decide: ["decide"],
+    "frame-close": ["close"],
+  };
+  return stepsOf(story).flatMap((step) => (step.refused ? [] : (events[step.name] ?? [])));
+}
+
+const postsOf = (run, verb) => run.record.filter((entry) => entry.what === "post" && (verb === undefined || entry.verb === verb));
+const answerOf = (run, name) => run.flow.records.find((record) => record.step.name === name)?.answer;
+
+test("S0, then S1, reach closed through main(argv, io, deps) only, with the spine's events, one write POST per card and one CHECK per step", async () => {
+  const harness = await createHarness();
+  for (const story of STORIES) {
+    const run = await harness.run(story);
+    assert.deepEqual(violations(run), {}, story.story);
+    assert.ok(run.fakes.length > 0 && run.fakes.every(({ module, item }) => PORTS[module]?.item === item));
+    for (const { step, argv, answer } of run.flow.records.filter((record) => record.answer !== null))
+      assert.equal(answer.exit, step.refused ? 3 : 0, `${argv.join(" ")}: ${JSON.stringify(answer.output)}`);
+    const status = answerOf(run, "status").output;
+    assert.equal(status.frame.state, "closed", story.story);
+    assert.deepEqual(
+      status.steps.map(({ step, state }) => [step, state]),
+      story.cards.map(({ step }) => [step, "verified"]),
+    );
+    assert.deepEqual(
+      run.journal.map((line) => line.type),
+      spineEvents(story),
+    );
+    // Every POST went through the seam's transport inside an invocation of main(); fetch never ran.
+    assert.ok(postsOf(run).every((post) => post.argv !== null));
+    for (const card of story.cards) {
+      const hash = run.flow.cards[card.step];
+      assert.equal(postsOf(run).filter((post) => post.kind === "write" && post.argv.includes(hash)).length, 1, `${story.story} ${card.step}: one write POST`);
+      assert.equal(run.journal.filter((line) => line.type === "verify" && line.step === card.step).length, 1, `${story.story} ${card.step}: one CHECK`);
+    }
+    assert.equal(postsOf(run).filter((post) => post.kind === "write").length, story.cards.length);
+    assert.equal(postsOf(run, "story verify").length, story.cards.length);
+  }
+  assert.equal(harness.fetches, 0);
+});
+
+test("S0 rehearses the stop (the agent's preview refused, zero POSTs, the person's signed resume) and the rollback by the plan", async () => {
+  const { harness, run } = await runStory(s0());
+  const refused = run.flow.records.find((record) => record.step.refused);
+  assert.equal(refused.answer.output.failure, "stopped");
+  assert.equal(refused.answer.output.ran, "no");
+  assert.equal(refused.answer.output.await.who, "person");
+  const same = (entry) => entry.what === "invoke" && JSON.stringify(entry.argv) === JSON.stringify(refused.argv);
+  const from = run.record.findIndex(same);
+  const to = run.record.findIndex((entry, at) => at > from && entry.what === "answer");
+  assert.deepEqual(
+    run.record.slice(from, to).filter((entry) => entry.what === "post"),
+    [],
+    "the refused preview sent nothing",
+  );
+  const plan = answerOf(run, "rollback-plan").output.rollback;
+  assert.deepEqual(
+    plan.map(({ step }) => step),
+    ["c3", "c2", "c1"],
+    "the rollback plan is LIFO",
+  );
+  const removed = run.journal.find((line) => line.type === "outcome" && line.step === "c3");
+  assert.equal(plan[0].historyId, removed.historyId);
+  // The person's rollback of the remove puts item three back; the decision is signed and journaled.
+  assert.equal(harness.runtime.rows("x_acme_story_item").filter((row) => /^Skeleton item/.test(row.short_description)).length, 3);
+  assert.ok(run.record.some((entry) => entry.what === "ui" && entry.action === "rollback" && entry.writes > 0));
+  assert.equal(run.journal.find((line) => line.type === "decide")?.as, "rolled-back");
+});
+
+test("removing a step fails an invariant: the signature, the preview, the CHECK and any journal line", async () => {
+  const { run } = await runStory(s0());
+  assert.deepEqual(violations(run), {});
+  for (const step of ["signature", "preview", "check"]) assert.ok("rule 2" in violations(mutate(run, step)), `without the ${step}`);
+  for (const { seq, type } of run.journal) assert.ok("rule 3" in violations(mutate(run, { line: seq })), `without journal line ${seq} (${type})`);
+});
+
+for (const story of STORIES) {
+  test(`a stop between any two steps of ${story.story} ends in stopped, with no later agent POST`, async () => {
+    const steps = stepsOf(story);
+    const close = steps.findIndex((step) => step.name === "frame-close");
+    for (let at = 1; at <= close; at += 1) {
+      const where = `${story.story}, stopped before step ${at} (${steps[at].name} ${steps[at].step ?? ""})`;
+      const { run } = await runStory(story, { stopBefore: at });
+      assert.deepEqual(violations(run), {}, where);
+      const stop = run.record.findIndex((entry) => entry.what === "invoke" && entry.argv.includes("the stop invariant"));
+      assert.ok(stop >= 0, where);
+      assert.deepEqual(
+        run.record.slice(stop).filter((entry) => entry.what === "post" && entry.actor === "agent"),
+        [],
+        where,
+      );
+      for (const { step, answer } of run.flow.records.filter((record) => record.index >= at && record.answer !== null && record.step.actor === "agent"))
+        if (["preview", "apply", "verify"].includes(step.name)) assert.equal(answer.exit, 3, `${where}: ${step.name} refused`);
+      assert.equal(answerOf(run, "status").output.frame.state, "stopped", where);
+    }
+  });
+}
+
+test("without deps.story every story entry refuses not-built B-930, with zero requests", async () => {
+  const { harness, run } = await runStory(s0(), { seam: false });
+  const answered = run.flow.records.filter((record) => record.answer !== null);
+  assert.deepEqual([...new Set(answered.map(({ argv }) => argv[1]))].sort(), [
+    "apply",
+    "approve",
+    "frame",
+    "new",
+    "preview",
+    "report",
+    "status",
+    "stop",
+    "verify",
+  ]);
+  for (const { argv, answer } of answered) {
+    assert.equal(answer.exit, 3, argv.join(" "));
+    assert.deepEqual([answer.output.reason, answer.output.notBuilt, answer.output.ran], ["not-built", "B-930", "no"], argv.join(" "));
+  }
+  assert.deepEqual(postsOf(run), []);
+  assert.equal(harness.fetches, 0);
+  assert.deepEqual(run.journal, []);
+});
+
+const walk = (dir) =>
+  readdirSync(path.join(root, dir)).flatMap((entry) => {
+    const rel = `${dir}/${entry}`;
+    return statSync(path.join(root, rel)).isDirectory() ? walk(rel) : rel.endsWith(".ts") ? [rel] : [];
+  });
+const SWITCH = /process\s*(?:\.\s*env\b|\[\s*["'`]env["'`]\s*\])|AI4SNOW_EXPERIMENTAL/;
+
+test("src/story/** reads no process.env and no AI4SNOW_EXPERIMENTAL: the story comes in through the seam, never a switch", () => {
+  const files = walk("src/story");
+  assert.ok(files.includes("src/story/flow.ts"));
+  for (const file of files) assert.ok(!SWITCH.test(readFileSync(path.join(root, file), "utf8")), file);
+  for (const planted of ["process.env.CI", 'process["env"]', "const on = 'AI4SNOW_EXPERIMENTAL';"]) assert.ok(SWITCH.test(planted), planted);
+});
+
+test("each port of the skeleton is a stub that names its item, and its fake holds every export (the item that fills it deletes its row)", () => {
+  for (const [name, { item, fake }] of Object.entries(PORTS)) {
+    const source = readFileSync(path.join(root, "src", `${name}.ts`), "utf8");
+    assert.ok(source.includes(`notBuilt("${item}")`), `${item} filled ${name}: delete its row in test/support/story-ports.mjs`);
+    const exports = [
+      ...readFileSync(path.join(root, "build", `${name}.js`), "utf8").matchAll(/^export (?:const|let|var|class|(?:async )?function\*?) ([A-Za-z_$][\w$]*)/gm),
+    ];
+    assert.ok(exports.length > 0, name);
+    for (const [, key] of exports) assert.ok(key in fake, `the fake of ${name} lacks ${key}`);
+  }
+});

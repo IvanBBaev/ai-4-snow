@@ -29,6 +29,8 @@ const NEVER_TABLE_FORMS = [
   ["a write in a string run by a Function constructor", "var g = new GlideRecord('sys_audit'); new Function('g', 'g.deleteRecord()')(g);"],
   ["a write in a template run by eval", "var g = new GlideRecord('sys_audit'); eval(`g.deleteRecord()`);"],
   ["a write called through .call in a string run by eval", "var g = new GlideRecord('sys_audit'); eval('g.deleteRecord.call(g)');"],
+  ["a method named by an octal escape in a computed key", "var g = new GlideRecord('sys_audit'); g['\\144eleteRecord']();"],
+  ["a property named by an octal escape", "x_.set('glide.rollback.\\170', 'v');"],
   ["a name in a comment", "/* sys_audit */ var g = lookup(); g.deleteRecord();"],
 ];
 for (const [name, script] of NEVER_TABLE_FORMS) {

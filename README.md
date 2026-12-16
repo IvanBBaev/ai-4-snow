@@ -484,7 +484,7 @@ is neither reported nor asserted on a run in read mode, but its fields still are
 (`--write`, or a write or tier-X operation the analyzer found, such as `gr[m]()` or `eval()` that
 `--allow` runs without `--write`), or beside a write the analyzer cannot rule out, such a check
 exempts no table the knowledge lacks, which is reported and asserted as an unchecked one is, and
-refused with `--write`. A field it checks with `isValidField()` is neither, on that record's table
+refused (FIX-155). A field it checks with `isValidField()` is neither, on that record's table
 only. `--raw` posts no wrapper and so asserts
 nothing: there neither `--force`, a suppression comment nor stale knowledge lifts a write
 refused for these findings. A table name no instance can have (other characters than letters,
@@ -900,12 +900,16 @@ do not stop the run; they come back in `analysis`.
 - Schema preflight (`KB-*`): with knowledge of the selected instance (`check -i <name>`, `run`;
   the current build, also when `run --kb` names one it replaced, and only while it describes the
   host the profile points to), the script's literal tables, fields, dot-walks and encoded queries are
-  checked against it: `KB-UNKNOWN-TABLE`, `KB-UNKNOWN-FIELD` (with did-you-mean `suggestions`),
-  `KB-FIELD-ON-CHILD`, `KB-CHOICE-VALUE` (a label instead of the stored value),
+  checked against it (also the tables of `GlideMultipleUpdate`, `GlideMultipleDelete` and
+  `GlideQuery.parse`, their conditions, the keys of the values GlideQuery writes and the fields
+  `applyEncodedQuery` sets, FIX-155): `KB-UNKNOWN-TABLE`, `KB-UNKNOWN-FIELD` (with did-you-mean
+  `suggestions`), `KB-FIELD-ON-CHILD`, `KB-CHOICE-VALUE` (a label instead of the stored value),
   `KB-REFERENCE-LITERAL`, `KB-UNREAD-CONDITION` (below) and `KB-ENCODED-QUERY`. They are warnings (a table name no instance
-  can have blocks); with `--write`, each table or field they report as unknown refuses the script
-  (exit 3). They do not report a name built at run time or on a record whose table they cannot
-  tell, a view's or remote table's field, a table the script checks itself with `isValid()` or
+  can have blocks); in write mode (`--write`, or a write or tier-X operation the analyzer found,
+  such as one `--allow` runs without `--write`), each table or field they report as unknown
+  refuses the script (exit 3), as their certain findings do (FIX-155). They do not report a name
+  built at run time or on a record whose table they cannot tell (but in a condition of a query the
+  script writes, below), a view's or remote table's field, a table the script checks itself with `isValid()` or
   `gs.tableExists()` on a run in read mode (its fields are still checked; in write mode, or beside
   a write the analyzer cannot rule out, such a check exempts no table the knowledge lacks), or a
   field it checks with `isValidField()` on that record's table. A field name with capitals is
@@ -922,7 +926,7 @@ do not stop the run; they come back in `analysis`.
   (up to 16) a name or query variable written with literals may hold; SECURITY.md lists the forms
   they do not read. Its `KB-UNKNOWN-FIELD` (`KB-ENCODED-QUERY` in an encoded query) comes with or
   without knowledge (with knowledge it names the field whose label it is) and is certain: a
-  warning on a read, refused with `--write` on every profile, and neither stale knowledge, a
+  warning on a read, refused in write mode on every profile, and neither stale knowledge, a
   suppression comment nor `--force` lowers it. A run in read mode checks no such name, nor a
   member read with capitals, before the script's first line, so a read with one warns and runs; in
   write mode (`--write`, or a write or tier-X operation the analyzer found) one the wrapper can
@@ -952,7 +956,12 @@ do not stop the run; they come back in `analysis`.
   says when it excludes no row; a condition the analyzer cannot read (a value, operator, field or
   encoded query from `A4S.params` or a call, a list that is changed, a part that may hold text of
   the script with a negated condition, a record whose table it cannot tell, `addQuery` taken
-  without a call) gets `KB-UNREAD-CONDITION`. Write the filter with literals: a sys_id looked up
+  without a call) gets `KB-UNREAD-CONDITION`. So does any other condition there whose field they
+  cannot read (a name from `A4S.params`, a helper's parameter, an array's element or a call), or
+  that is on a record whose table they cannot tell (a table from `A4S.params`, a record handed to a
+  function), as the platform ignores a condition on a field the table does not have; a label or a
+  name the knowledge lacks in an alternative, through `.call` or on a record handed to a function
+  is reported there as in `addQuery` (FIX-155). Write the filter with literals: a sys_id looked up
   in a read first, or the stored value. Conditions added with `addOrCondition` or `addCondition`,
   through `.call` or `.apply`, and those of `GlideQuery.parse`, `GlideMultipleUpdate` and
   `GlideMultipleDelete` are read too; a value in variables that hold only literals by then, in a

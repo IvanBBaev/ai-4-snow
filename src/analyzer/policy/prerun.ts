@@ -52,9 +52,10 @@ export interface PolicyFinding extends Finding {
   /**
    * The finding holds whatever the knowledge's state: no stale knowledge, comment or --force
    * lowers it. A table name no instance can have blocks (B-253); a field written as its label
-   * warns on a read and, like any unknown field, refuses --write (FIX-008); so does a negated
-   * condition whose value its field cannot hold or is not known to, or that the analyzer cannot
-   * read, on a query the script writes in bulk (FIX-095, FIX-120).
+   * warns on a read and, like any unknown field, refuses a run in write mode (FIX-008, FIX-155); so
+   * does a negated condition whose value its field cannot hold or is not known to, or that the
+   * analyzer cannot read, on a query the script writes in bulk (FIX-095, FIX-120), and a condition
+   * there whose field the KB rules cannot read (FIX-155).
    */
   certain?: boolean;
 }
@@ -97,6 +98,12 @@ export interface PolicyContext {
    * findings hold like the never list's. No caller sets it before frames exist (B-908, B-948).
    */
   frame?: { id: string; neverVersion: number };
+  /**
+   * The run is in write mode (B-255): `--write`, or a W or X finding, as `inWriteMode` in
+   * verdict.ts decides it for the CLI, which judgeScript passes. The KB refusals apply there as
+   * with `--write`, since a write `--allow` runs without `--write` reaches the same rows (FIX-155).
+   */
+  writeMode?: boolean;
 }
 
 /** An inline suppression, already parsed and validated (reason present) by the caller. */
@@ -168,15 +175,19 @@ export const RUNTIME_FAILURE_CORR: ReadonlySet<string> = new Set([
   "CORR-UPDATE-UNLOADED",
 ]);
 
-/** KB rules that refuse a run with --write: the script would write with fields the instance may not have (B-315). */
+/**
+ * KB rules that refuse a run in write mode (--write, or a W or X finding, B-255; FIX-155): the
+ * script would write with fields the instance may not have (B-315).
+ */
 export const KB_WRITE_REFUSAL: ReadonlySet<string> = new Set(["KB-UNKNOWN-TABLE", "KB-UNKNOWN-FIELD", "KB-FIELD-ON-CHILD"]);
 
 /**
- * KB rules whose certain warning refuses a run with --write too: a negated condition whose value its
- * field cannot hold, or is not known to, or that the analyzer cannot read, on a query the script
- * writes in bulk, which then may reach every row the other conditions select (FIX-095, FIX-120); a
- * field term of an encoded query written as a label, which no field has as a name (FIX-034). By
- * name: a certain warning of another KB rule is refused only once a decision adds it here
+ * KB rules whose certain warning refuses a run in write mode too: a negated condition whose value
+ * its field cannot hold, or is not known to, or that the analyzer cannot read, on a query the
+ * script writes in bulk, which then may reach every row the other conditions select (FIX-095,
+ * FIX-120), or a condition there whose field the KB rules cannot read (FIX-155); a field term of an
+ * encoded query written as a label, which no field has as a name (FIX-034). By name: a certain
+ * warning of another KB rule is refused only once a decision adds it here
  * (`test/analyzer/policy.test.js` pins the list).
  */
 export const KB_CERTAIN_WRITE_REFUSAL: ReadonlySet<string> = new Set(["KB-REFERENCE-LITERAL", "KB-CHOICE-VALUE", "KB-UNREAD-CONDITION", "KB-ENCODED-QUERY"]);
@@ -237,12 +248,13 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
   }
   const hasWriteTier = findings.some((f) => tierOf(f.rule) !== "R");
 
-  // 2. Escalations.
+  // 2. Escalations. The KB refusals hold in write mode, not only with --write (FIX-155).
   findings.push(...unverifiedFilterFindings(findings));
+  const writeMode = flags.write || context.writeMode === true;
   for (const f of findings) {
     if (f.action !== "warn") continue;
     if (context.protected && PROTECTED_PERF_ESCALATION.has(f.rule)) escalate(f, "fix");
-    else if (flags.write && (KB_WRITE_REFUSAL.has(f.rule) || (f.certain === true && KB_CERTAIN_WRITE_REFUSAL.has(f.rule)))) escalate(f, "fix");
+    else if (writeMode && (KB_WRITE_REFUSAL.has(f.rule) || (f.certain === true && KB_CERTAIN_WRITE_REFUSAL.has(f.rule)))) escalate(f, "fix");
     else if (hasWriteTier && RUNTIME_FAILURE_CORR.has(f.rule)) escalate(f, "fix");
   }
 

@@ -901,6 +901,23 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Security
 
+- With knowledge, a write over a condition the KB rules cannot check is refused (exit 3, nothing
+  sent) wherever the run is in write mode, not only with `--write`. A write that `--allow` runs
+  without `--write` (`gr[m]()` under `EXEC-DYNAMIC-MEMBER`, `eval()` under `EXEC-DYNAMIC`) over a
+  table or field the knowledge lacks ran with a warning and no rollback; its `KB-UNKNOWN-*` and the
+  certain KB findings now refuse it as with `--write`, and what lowers them there (`--force`, a
+  comment, stale knowledge) lowers them alike, the run then checking the names before the
+  script's first line. The tables of `GlideMultipleUpdate`, `GlideMultipleDelete` and
+  `GlideQuery.parse` are checked as a GlideRecord's (`KB-UNKNOWN-TABLE`, asserted), and their
+  conditions, an update's values, the keys of the values GlideQuery writes and the fields
+  `applyEncodedQuery` sets as its fields (a label there is refused, with or without knowledge). On a
+  query the script writes in bulk or row by row, a condition whose field the analyzer cannot read
+  (a name from `A4S.params`, a helper's parameter, an array's element, a call), or that is on a
+  record whose table it cannot tell (a table from `A4S.params`, a record handed to a function), is
+  `KB-UNREAD-CONDITION`, which nothing lowers, as the platform ignores a condition on a field the
+  table does not have; a label or a misspelt name in an alternative (`addOrCondition`,
+  `addCondition`), through `.call` or on a record handed to a function is reported there. Reads
+  and writes of one row keep their verdict (FIX-155).
 - `META-HIDDEN-CHAR` refuses where the instance's script engine reads as code what the analyzer
   reads as text or a comment. A character above U+FFFF where the engine reads it otherwise than it
   shows: in code and in comments, one whose low 16 bits are one of its characters or a space

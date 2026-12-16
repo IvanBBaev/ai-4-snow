@@ -1,5 +1,6 @@
 // The filter conditions of a script and where a write's selection comes from (FIX-120), for the
-// negated conditions of kb.ts. Pure: no I/O.
+// checks of kb.ts on a query the script writes: its negated conditions, and the fields of the others
+// (FIX-155). Pure: no I/O.
 //
 // The rule records, during the walk, every call that adds a condition to a query, in the forms the
 // name checks of kb.ts do not read too: `addOrCondition` and `addCondition` on a condition object,
@@ -43,8 +44,12 @@ export const MAX_QUERY_TEXTS = 64;
 const MAX_QUERY_LENGTH = 262_144;
 /** Stands for the sys_id that `gs.getUserID()` returns, so that the sys_id checks take it for one. */
 export const SESSION_USER_ID = "0".repeat(32);
-/** Stands for the conditions a query built step by step has before a step: one that negates nothing. */
-const BEFORE = "active=true";
+/**
+ * Stands for the conditions a query built step by step has before a step: one that negates
+ * nothing, on a field every table has, so that the check of a written record's fields takes it
+ * for none (FIX-155).
+ */
+const BEFORE = "sys_idISEMPTY";
 
 /** The records an expression may hold (`recordKeys` in kb.ts); `unknown` when the analyzer cannot tell. */
 export type RecordKeys = ReadonlySet<string> | "unknown";
@@ -244,7 +249,7 @@ type Going = "read" | "away" | { readonly into: Identifier; readonly boxed?: boo
 /** Reads an expression, `depth` variables and parts away from the one asked about. */
 type Read<T> = (expr: AnyNode, depth?: number) => T;
 
-/** The rule and the readers behind kb.ts's checks of negated conditions. */
+/** The rule and the readers behind kb.ts's checks of the conditions of a written query (FIX-120, FIX-155). */
 export function conditions(): Conditions {
   const uses: ConditionUse[] = [];
   /** Members read as the function of a `.call`, `.apply` or `Reflect.apply` that a condition was read from. */

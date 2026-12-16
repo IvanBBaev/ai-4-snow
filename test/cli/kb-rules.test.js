@@ -386,12 +386,28 @@ test("a guarded --write delete on a table the knowledge lacks is refused and del
 });
 
 // FIX-123: --allow runs a tier-X write without --write (B-255's write mode), and there too a check
-// that a table exists exempts no table the knowledge lacks: the run checks it before line 1.
-test("a dynamic delete --allow runs without --write reports a checked table the knowledge lacks, and stops before line 1 where it is missing", async () => {
-  const { runtime, fetchImpl } = await fakeInstance();
-  const { env } = setup({ extracted: FAKE_KB });
+// that a table exists exempts no table the knowledge lacks. FIX-155: there its KB-UNKNOWN-TABLE is
+// refused as with --write, nothing is sent, and once --force lowers it the run checks the table
+// before line 1.
+test("a dynamic delete --allow runs without --write is refused for a checked table the knowledge lacks, and once forced stops before line 1 where it is missing", async () => {
+  const { createRuntime, loadSeed, scriptsPageAnswer } = await import("../../eval/fake-glide/index.mjs");
+  const seed = loadSeed();
+  // Newer than the knowledge: the instance has the table, kb-mini does not.
+  seed.tables.x_acme_new = {
+    label: "New",
+    fields: { active: { type: "boolean", default: true } },
+    rows: [{ active: false }, { active: true }, { active: true }],
+  };
   const stdin =
     "var gr = new GlideRecord('x_acme_new');\ngr.addQuery('actve', false);\nvar m = ['delete', 'Multiple'].join('');\ngr[m]();\nreturn gr.isValid();\n";
+  // The control: like the platform, the fake instance drops the condition on `actve` and deletes every row.
+  const control = createRuntime({ seed });
+  control.run(`(function () {\n${stdin}})();`);
+  assert.deepEqual(control.rows("x_acme_new"), []);
+
+  const runtime = createRuntime({ seed });
+  const fetchImpl = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime))).fetchImpl;
+  const { env } = setup({ extracted: FAKE_KB });
   const argv = ["run", "-", "-i", "dev", "--allow", "EXEC-DYNAMIC-MEMBER", "--reason", "remove the inactive rows"];
   const dry = await runCli([...argv, "--dry-run"], { env, stdin, now: () => TAKEN + DAY });
   assert.deepEqual(
@@ -401,16 +417,28 @@ test("a dynamic delete --allow runs without --write reports a checked table the 
       dry.json.analysis.findings.filter((f) => f.rule.startsWith("KB-")).map((f) => `${f.rule}:${f.action}`),
       dry.json.analysis.asserted,
     ],
-    [0, "write", ["KB-UNKNOWN-TABLE:warn"], ["x_acme_new"]],
+    [3, "write", ["KB-UNKNOWN-TABLE:block"], ["x_acme_new"]],
   );
-  const { exit, json } = await runCli(argv, { env, stdin, fetchImpl, now: () => TAKEN + DAY, approve: true });
-  assert.deepEqual([exit, json.failure, json.ran, json.writesMayHaveCommitted], [1, "precondition", "no", undefined]);
+  const refused = await runCli(argv, { env, stdin, fetchImpl, now: () => TAKEN + DAY, approve: true });
+  assert.deepEqual([refused.exit, refused.json.failure, refused.json.ran], [3, "blocked", "no"]);
+  assert.deepEqual(runtime.runs, [], "nothing was sent");
+  assert.equal(runtime.rows("x_acme_new").length, 3);
+  // --force lowers it as with --write: the run is sent, and the check before line 1 stops it on an instance without the table.
+  const bare = createRuntime();
+  const forced = await runCli([...argv, "--force"], {
+    env,
+    stdin,
+    fetchImpl: fakeFetch(scriptsBackground(scriptsPageAnswer(bare))).fetchImpl,
+    now: () => TAKEN + DAY,
+    approve: true,
+  });
+  assert.deepEqual([forced.exit, forced.json.failure, forced.json.ran, forced.json.writesMayHaveCommitted], [1, "precondition", "no", undefined]);
   assert.match(
-    json.precondition.message,
+    forced.json.precondition.message,
     /^A4S_SCHEMA: x_acme_new does not exist on this instance \(checked before the first line of the script, so none of it ran\)/,
   );
-  assert.equal(runtime.runs.length, 1, "the approved run was sent and stopped by the check");
-  assert.deepEqual(runtime.writes, []);
+  assert.equal(bare.runs.length, 1, "the forced run was sent and stopped by the check");
+  assert.deepEqual(bare.writes, []);
 });
 
 // FIX-008 (RETRO-939dc41): a field written as its label, with capitals or spaces, is no field name.
@@ -644,6 +672,98 @@ test("a --write bulk delete whose negated filter is unread, or whose rows' sys_i
     }
   }
   assert.deepEqual(runtime.runs, [], "nothing was sent");
+});
+
+// FIX-155: the tables of GlideMultipleUpdate, GlideMultipleDelete and GlideQuery.parse are table
+// uses, a label in a form the KB rules did not read is refused, and with knowledge a condition of a
+// written record whose field the KB rules cannot read is refused on the write.
+test("a --write bulk write through GlideMultipleDelete, GlideMultipleUpdate or GlideQuery.parse on a table the knowledge lacks exits 3 and sends nothing", async () => {
+  const { runtime, fetchImpl } = await fakeInstance();
+  const { env } = setup({ extracted: FAKE_KB });
+  for (const [stdin, allow] of [
+    ["if (!gs.tableExists('x_acme_new')) return;\nvar m = new GlideMultipleDelete('x_acme_new');\nm.addQuery('actve', false);\nm.execute();\n", []],
+    ["var m = new GlideMultipleUpdate('x_acme_new');\nm.addQuery('actve', false);\nm.setValue('active', true);\nm.execute();\n", []],
+    ["GlideQuery.parse('x_acme_new', 'actve=false').deleteMultiple();\n", ["--allow", "WRITE-UNFILTERED-BULK"]],
+  ]) {
+    const { exit, json } = await runCli(["run", "-", "-i", "dev", "--write", "--reason", "remove the inactive rows", ...allow], {
+      env,
+      stdin,
+      fetchImpl,
+      now: () => TAKEN + DAY,
+      approve: true,
+    });
+    assert.deepEqual(
+      [exit, json.failure, json.ran, json.analysis.findings.filter((f) => f.rule.startsWith("KB-")).map((f) => `${f.rule}:${f.action}`)],
+      [3, "blocked", "no", ["KB-UNKNOWN-TABLE:block"]],
+      stdin,
+    );
+  }
+  assert.deepEqual(runtime.runs, [], "nothing was sent");
+});
+
+test("a --write bulk write over a label in an alternative, a GlideQuery's update object or applyEncodedQuery exits 3 and sends nothing, --force too", async () => {
+  const { runtime, fetchImpl } = await fakeInstance();
+  const { env } = setup({ extracted: FAKE_KB });
+  const rows = runtime.rows("incident").length;
+  for (const [stdin, rule] of [
+    [
+      "var gr = new GlideRecord('incident');\ngr.addQuery('active', true).addOrCondition('Assigned to', A4S.params.user);\ngr.deleteMultiple();\n",
+      "KB-UNKNOWN-FIELD",
+    ],
+    ["new GlideQuery('incident').where('active', true).updateMultiple({ 'Short description': 'Escalated' });\n", "KB-UNKNOWN-FIELD"],
+    ["var gr = new GlideRecord('incident');\ngr.initialize();\ngr.applyEncodedQuery('Short description=Escalated');\ngr.insert();\n", "KB-ENCODED-QUERY"],
+  ]) {
+    for (const extra of [[], ["--force"]]) {
+      const { exit, json } = await runCli(["run", "-", "-i", "dev", "--write", "--reason", "escalate the active incidents", ...extra], {
+        env,
+        stdin,
+        fetchImpl,
+        now: () => TAKEN + DAY,
+        approve: true,
+      });
+      const f = json.analysis.findings.find((x) => x.rule === rule);
+      assert.deepEqual([exit, json.failure, json.ran, f?.action, json.analysis.forced], [3, "blocked", "no", "block", undefined], `${stdin} ${extra}`);
+    }
+  }
+  assert.deepEqual(runtime.runs, [], "nothing was sent");
+  assert.equal(runtime.rows("incident").length, rows);
+});
+
+test("a --write bulk delete over a condition whose field the analyzer cannot read, or on a record whose table it cannot tell, exits 3 and sends nothing, --force too", async () => {
+  const { createRuntime, loadSeed, scriptsPageAnswer } = await import("../../eval/fake-glide/index.mjs");
+  const seed = loadSeed();
+  seed.tables.x_acme_wo_order = {
+    label: "Work order",
+    fields: { active: { type: "boolean", default: true }, u_priority: {} },
+    rows: [
+      { active: false, u_priority: "1" },
+      { active: true, u_priority: "2" },
+    ],
+  };
+  const helper =
+    "var gr = new GlideRecord('x_acme_wo_order');\nfunction where(field, value) {\n  gr.addQuery(field, value);\n}\nwhere('actve', false);\ngr.deleteMultiple();\n";
+  // The control: like the platform, the fake instance drops the condition on `actve` and deletes every work order.
+  const control = createRuntime({ seed });
+  control.run(helper);
+  assert.deepEqual(control.rows("x_acme_wo_order"), []);
+
+  const runtime = createRuntime({ seed });
+  const fetchImpl = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime))).fetchImpl;
+  const { env } = setup({ extracted: FAKE_KB });
+  const write = ["run", "-", "-i", "dev", "--write", "--reason", "remove the inactive work orders"];
+  for (const [stdin, allow] of [
+    [helper, "WRITE-UNFILTERED-BULK"],
+    ["var gr = new GlideRecord(A4S.params.table);\ngr.addQuery('actve', false);\ngr.deleteMultiple();\n", "WRITE-UNRESOLVED-TABLE"],
+    ["var m = new GlideMultipleDelete('x_acme_wo_order');\nm.addQuery(A4S.params.field, false);\nm.execute();\n", "WRITE-UNFILTERED-BULK"],
+  ]) {
+    for (const extra of [[], ["--force"]]) {
+      const { exit, json } = await runCli([...write, "--allow", allow, ...extra], { env, stdin, fetchImpl, now: () => TAKEN + DAY, approve: true });
+      const f = kbFinding(json);
+      assert.deepEqual([exit, json.failure, json.ran, f.rule, f.action], [3, "blocked", "no", "KB-UNREAD-CONDITION", "block"], `${stdin} ${extra}`);
+    }
+  }
+  assert.deepEqual(runtime.runs, [], "nothing was sent");
+  assert.equal(runtime.rows("x_acme_wo_order").length, 2);
 });
 
 test("a name no table the record may be on has is checked on every one; a variable reused for another table is not flagged", async () => {

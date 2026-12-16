@@ -471,6 +471,47 @@ test("--write refuses a certain KB warning by rule name only: every KB rule's de
   });
 });
 
+test("in write mode without --write the KB refusals hold as with --write; in read mode they warn (FIX-155)", () => {
+  const rules = new Map(KB_RULES.map((r) => [r.id, r]));
+  const actions = (context, flags = {}) =>
+    Object.fromEntries(
+      KB_RULES.map(({ id }) => [
+        id,
+        [false, true].map(
+          (certain) =>
+            decidePrerun({
+              findings: [
+                { rule: id, action: "warn", resolve: "fix", line: 1, column: 1, snippet: "line 1", message: id, ...(certain ? { certain: true } : {}) },
+              ],
+              rules,
+              flags: flagsOf(flags),
+              context: { protected: false, ...context },
+            }).findings.find((f) => f.rule === id).action,
+        ),
+      ]),
+    );
+  const written = actions({}, { write: true, reason: "r" });
+  // A write --allow unlocks runs without --write (B-255): judgeScript passes its write mode.
+  assert.deepEqual(actions({ writeMode: true }), written);
+  assert.deepEqual(
+    Object.values(actions({ writeMode: false }))
+      .flat()
+      .filter((action) => action !== "warn"),
+    [],
+  );
+  // What lowers the refusal with --write lowers it alike: --force and stale knowledge, never for a certain finding.
+  const lowered = (extra) =>
+    decide({
+      findings: [finding("KB-UNKNOWN-FIELD", { action: "warn" }), finding("SEC-IMPERSONATE")],
+      flags: { allow: ["SEC-IMPERSONATE"], reason: "r", ...extra.flags },
+      context: { writeMode: true, ...extra.context },
+    });
+  assert.deepEqual(
+    [lowered({}).decision, lowered({ flags: { force: true } }).decision, byRule(lowered({ context: { knowledgeStale: true } }), "KB-UNKNOWN-FIELD").action],
+    ["block", "warn", "info"],
+  );
+});
+
 // --- Suppressions -----------------------------------------------------------------------
 
 test("suppressions apply to suppressible tier-R rules by line or file-wide", () => {

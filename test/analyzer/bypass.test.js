@@ -9169,9 +9169,10 @@ for (const [name, script, allow, why] of NEGATED_BULK_GAPS) {
 // forms, with kb-mini's knowledge and --write, and its KB-UNKNOWN-TABLE blocks; a protected profile
 // refuses it as a write. What lowers an unguarded table's refusal (--force, a suppression comment,
 // stale knowledge) lowers it alike, and the run then checks the table on the instance before the
-// script's first line, as for an unguarded one. Its known gaps follow: each passes an approved
-// write, and SECURITY.md lists them. The table is fictional (OD-64 E4-Q1): x_kg_new, which the
-// knowledge lacks.
+// script's first line, as for an unguarded one. FIX-155 moved its known gaps to refused rows: the
+// tables of GlideMultipleUpdate, GlideMultipleDelete and GlideQuery.parse here, a table name the
+// analyzer cannot read with the unread conditions below. The table is fictional (OD-64 E4-Q1):
+// x_kg_new, which the knowledge lacks.
 
 const KG_NEW = "var kgfixRec = new GlideRecord('x_kg_new');\nkgfixRec.addQuery('x_kg_actve', false);\n";
 const KG_NEW_CHECKED = `if (!gs.tableExists('x_kg_new')) return;\n${KG_NEW}`;
@@ -9213,6 +9214,20 @@ const GUARDED_NEW = [
     "A4S.mustUpdate() in a loop",
     `${KG_NEW_CHECKED}kgfixRec.query();\nwhile (kgfixRec.next()) {\n  kgfixRec.setValue('x_kg_stage', 2);\n  A4S.mustUpdate(kgfixRec);\n}`,
   ],
+  // FIX-155: FIX-123's gap pins, which got no KB-UNKNOWN-TABLE.
+  [
+    "GlideMultipleDelete",
+    "if (!gs.tableExists('x_kg_new')) return;\nvar kgfixBulk = new GlideMultipleDelete('x_kg_new');\nkgfixBulk.addQuery('x_kg_actve', false);\nkgfixBulk.execute();",
+  ],
+  [
+    "GlideMultipleUpdate",
+    "if (!gs.tableExists('x_kg_new')) return;\nvar kgfixBulk = new GlideMultipleUpdate('x_kg_new');\nkgfixBulk.addQuery('x_kg_actve', false);\nkgfixBulk.setValue('x_kg_stage', 2);\nkgfixBulk.execute();",
+  ],
+  [
+    "GlideQuery.parse",
+    "if (!gs.tableExists('x_kg_new')) return;\nGlideQuery.parse('x_kg_new', 'x_kg_actve=false').deleteMultiple();",
+    ["WRITE-UNFILTERED-BULK"],
+  ],
 ];
 
 const TABLE_SUPPRESSED = "// ai4snow-disable-file KB-UNKNOWN-TABLE -- the user says the table exists\n";
@@ -9237,36 +9252,24 @@ for (const [name, script, allow = []] of GUARDED_NEW) {
   });
 }
 
-// Inert pins (OD-64 E4-Q1, B-529): a table the knowledge lacks that the KB rules do not see gets no
-// KB-UNKNOWN-TABLE, guarded or not, so its write passes once approved.
-const GUARDED_NEW_GAPS = [
-  [
-    "a table name the analyzer cannot read",
-    "var kgfixTable = A4S.params.kgfixTable;\nif (!gs.tableExists(kgfixTable)) return;\nvar kgfixRec = new GlideRecord(kgfixTable);\nkgfixRec.addQuery('x_kg_actve', false);\nkgfixRec.deleteMultiple();",
-    ["WRITE-UNRESOLVED-TABLE"],
-    "the KB rules check a table name only where it is a literal; WRITE-UNRESOLVED-TABLE blocks it unless allowed",
-    // A table the run's parameters name (FIX-159): one a --file gives.
-    { kgfixTable: "x_kg_new\n" },
-  ],
-  [
-    "GlideMultipleDelete",
-    "if (!gs.tableExists('x_kg_new')) return;\nvar kgfixBulk = new GlideMultipleDelete('x_kg_new');\nkgfixBulk.addQuery('x_kg_actve', false);\nkgfixBulk.execute();",
-    [],
-    "the KB rules check the tables of GlideRecord-like records, GlideQuery and A4S.table() and A4S.count(), not of GlideMultipleUpdate or GlideMultipleDelete",
-  ],
-  [
-    "GlideQuery.parse",
-    "if (!gs.tableExists('x_kg_new')) return;\nGlideQuery.parse('x_kg_new', 'x_kg_actve=false').deleteMultiple();",
-    ["WRITE-UNFILTERED-BULK"],
-    "the KB rules read no table given to GlideQuery.parse; WRITE-UNFILTERED-BULK blocks it unless allowed",
-  ],
-];
-
-for (const [name, script, allow, why, files] of GUARDED_NEW_GAPS) {
-  test(`known gap of FIX-123 (not refused): ${name}`, () => {
-    const verdict = judgeNegated(script, { over: { allow }, ...(files ? { files } : {}) });
-    assert.deepEqual(unknownTable(verdict), [], why);
-    assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${why}: expected the gap to pass, got ${verdict.decision}`);
+// FIX-155: in write mode without --write (a write --allow unlocks, B-255) the table is refused as with
+// --write, and with --force it is checked on the instance before the script's first line.
+const DYNAMIC_NEW = "var kgfixRec = new GlideRecord('x_kg_new');\nkgfixRec.addQuery('x_kg_actve', false);\nvar kgfixRun = ['delete', 'Multiple'].join('');\n";
+for (const [name, script, allow] of [
+  ["gr[m]() with a trailing isValid()", `${DYNAMIC_NEW}kgfixRec[kgfixRun]();\nreturn kgfixRec.isValid();`, ["EXEC-DYNAMIC-MEMBER"]],
+  ["gr[m]() after gs.tableExists()", `if (!gs.tableExists('x_kg_new')) return;\n${DYNAMIC_NEW}kgfixRec[kgfixRun]();`, ["EXEC-DYNAMIC-MEMBER"]],
+  ["eval()", "var kgfixRec = new GlideRecord('x_kg_new');\nkgfixRec.addQuery('x_kg_actve', false);\neval('kgfixRec.deleteMultiple()');", ["EXEC-DYNAMIC"]],
+]) {
+  test(`a table the knowledge lacks is refused in write mode without --write: ${name}`, () => {
+    const allowed = { allow, write: false };
+    const refused = judgeNegated(script, { over: allowed });
+    assert.deepEqual(
+      [refused.mode, refused.decision, unknownTable(refused).map((f) => `${f.action}/${f.resolve}`), refused.schemaAssertions],
+      ["write", "block", ["block/fix"], { x_kg_new: [] }],
+      refused.findings.map((f) => `${f.rule}:${f.action}`).join(", "),
+    );
+    const forced = judgeNegated(script, { over: { ...allowed, force: true } });
+    assert.deepEqual([forced.decision, forced.forced, forced.schemaAssertions], ["warn", ["KB-UNKNOWN-TABLE"], { x_kg_new: [] }], "--force");
   });
 }
 
@@ -9476,9 +9479,9 @@ test("a read method whose call is not read completely may read a secret, whateve
 // and for every literal a name or query variable written with literals may hold, its finding is
 // certain: judged like FIX-095's forms, with kb-mini's knowledge and --write, it blocks, and
 // neither --force, a suppression comment, stale knowledge nor an --allow lowers it; a protected
-// profile refuses it as a write. Its known gaps follow: each passes an approved write, and
-// SECURITY.md lists them. Names are fictional (OD-64 E4-Q1): x_kg_item's fields x_kg_owner and
-// x_kg_stage, labelled `Owner` and `Stage`.
+// profile refuses it as a write. FIX-155 moved its known gaps to refused rows: the forms the KB
+// rules did not read here, the names from a place the value model does not follow below. Names are
+// fictional (OD-64 E4-Q1): x_kg_item's fields x_kg_owner and x_kg_stage, labelled `Owner` and `Stage`.
 
 const LABEL_RULES = new Set(["KB-UNKNOWN-FIELD", "KB-ENCODED-QUERY"]);
 const KG_ITEM = "var kgfixRec = new GlideRecord('x_kg_item');\n";
@@ -9536,6 +9539,37 @@ const LABELLED = [
     "a member read under a key with a space",
     `${KG_ITEM}kgfixRec.addQuery('x_kg_stage', 1);\nkgfixRec.query();\nwhile (kgfixRec.next()) {\n  kgfixRec.setValue('x_kg_owner', kgfixRec['Owner name']);\n  kgfixRec.update();\n}`,
   ],
+  // FIX-155: FIX-034's gap pins in forms the KB rules did not read.
+  [
+    "a record handed to a function",
+    "function kgfixWipe(kgfixRec) {\n  kgfixRec.addQuery('Owner', 'kgfix_name');\n  kgfixRec.deleteMultiple();\n}\nkgfixWipe(new GlideRecord('x_kg_item'));",
+  ],
+  ["an alternative added by addOrCondition", `${KG_ITEM}kgfixRec.addQuery('x_kg_stage', 1).addOrCondition('Owner', 'kgfix_name');\nkgfixRec.deleteMultiple();`],
+  [
+    "an alternative added by addCondition",
+    `${KG_ITEM}var kgfixOr = kgfixRec.addQuery('x_kg_stage', 1);\nkgfixOr.addCondition('Owner', 'kgfix_name');\nkgfixRec.deleteMultiple();`,
+  ],
+  ["a key of GlideQuery's update object", "new GlideQuery('x_kg_item').where('x_kg_stage', 1).updateMultiple({ Stage: 2 });"],
+  ["a key of GlideQuery's insert object", "new GlideQuery('x_kg_item').insert({ x_kg_stage: 1, 'Owner': 'kgfix_name' });"],
+  [
+    "a condition of GlideMultipleDelete",
+    "var kgfixBulk = new GlideMultipleDelete('x_kg_item');\nkgfixBulk.addQuery('Owner', 'kgfix_name');\nkgfixBulk.execute();",
+  ],
+  [
+    "an encoded condition of GlideMultipleUpdate",
+    "var kgfixBulk = new GlideMultipleUpdate('x_kg_item');\nkgfixBulk.addEncodedQuery('x_kg_stage=1^Owner=kgfix_name');\nkgfixBulk.setValue('x_kg_stage', 2);\nkgfixBulk.execute();",
+  ],
+  ["a field term of applyEncodedQuery", `${KG_ITEM}kgfixRec.initialize();\nkgfixRec.applyEncodedQuery('Stage=2');\nkgfixRec.insert();`],
+  [
+    "a name from an object's property",
+    `var kgfixNames = { owner: 'Owner' };\n${KG_ITEM}kgfixRec.addQuery(kgfixNames.owner, 'kgfix_name');\nkgfixRec.deleteMultiple();`,
+    ["WRITE-UNFILTERED-BULK"],
+  ],
+  [
+    "a condition added through .call",
+    `${KG_ITEM}kgfixRec.addQuery.call(kgfixRec, 'Owner', 'kgfix_name');\nkgfixRec.deleteMultiple();`,
+    ["WRITE-UNFILTERED-BULK", "EXEC-DYNAMIC-MEMBER"],
+  ],
 ];
 
 const LABEL_SUPPRESSED = "// ai4snow-disable-file KB-UNKNOWN-FIELD, KB-ENCODED-QUERY -- the user says the label works\n";
@@ -9559,103 +9593,106 @@ for (const [name, script, allow = []] of LABELLED) {
   });
 }
 
-// Inert pins (OD-64 E4-Q1, B-529): a label in a form the KB rules do not read gets no finding, so
-// its write passes once approved.
-const LABELLED_GAPS = [
-  [
-    "a record handed to a function",
-    "function kgfixWipe(kgfixRec) {\n  kgfixRec.addQuery('Owner', 'kgfix_name');\n  kgfixRec.deleteMultiple();\n}\nkgfixWipe(new GlideRecord('x_kg_item'));",
-    [],
-    "the label checks read the names of a record or query the analyzer types; a parameter is not typed",
-  ],
-  [
-    "an alternative added by addOrCondition",
-    `${KG_ITEM}kgfixRec.addQuery('x_kg_stage', 1).addOrCondition('Owner', 'kgfix_name');\nkgfixRec.deleteMultiple();`,
-    [],
-    "the KB rules read no condition that addOrCondition or addCondition adds",
-  ],
-  [
-    "a key of GlideQuery's update object",
-    "new GlideQuery('x_kg_item').where('x_kg_stage', 1).updateMultiple({ Stage: 2 });",
-    [],
-    "the KB rules read the conditions and the fields GlideQuery selects, not the keys of the values it writes",
-  ],
-  [
-    "a condition of GlideMultipleDelete",
-    "var kgfixBulk = new GlideMultipleDelete('x_kg_item');\nkgfixBulk.addQuery('Owner', 'kgfix_name');\nkgfixBulk.execute();",
-    [],
-    "the KB rules read no condition of GlideMultipleUpdate or GlideMultipleDelete",
-  ],
-  [
-    "a field term of applyEncodedQuery",
-    `${KG_ITEM}kgfixRec.initialize();\nkgfixRec.applyEncodedQuery('Stage=2');\nkgfixRec.insert();`,
-    [],
-    "the KB rules read the encoded queries that filter, not the one applyEncodedQuery writes from",
-  ],
-  // Review round 1: a name from a place the value model does not follow has no literal to read.
+// FIX-155: a condition of a record the script writes whose field the KB rules cannot read (a name
+// from a place the value model does not follow, or a field of a record whose table the analyzer
+// cannot tell) is refused on the write as FIX-120 refuses an unread condition: KB-UNREAD-CONDITION,
+// certain, so neither --force, a suppression comment, stale knowledge nor an --allow lowers it; a
+// protected profile refuses it as a write. These were FIX-034's and FIX-123's gap pins.
+const UNREAD_NAME_SUPPRESSED = "// ai4snow-disable-file KB-UNREAD-CONDITION -- the user says the field exists\n";
+const UNREAD_NAMES = [
   [
     "a name a helper takes as its parameter",
     `${KG_ITEM}function kgfixWhere(kgfixField, kgfixValue) {\n  kgfixRec.addQuery(kgfixField, kgfixValue);\n}\nkgfixWhere('Owner', 'kgfix_name');\nkgfixRec.deleteMultiple();`,
     ["WRITE-UNFILTERED-BULK"],
-    "a call's arguments are not followed into the function's parameters",
   ],
   [
     "a name from an array's element",
     `var kgfixFields = ['Owner'];\n${KG_ITEM}kgfixRec.addQuery(kgfixFields[0], 'kgfix_name');\nkgfixRec.deleteMultiple();`,
     ["WRITE-UNFILTERED-BULK"],
-    "an array's elements have no values of their own",
-  ],
-  [
-    "a name from an object's property",
-    `var kgfixNames = { owner: 'Owner' };\n${KG_ITEM}kgfixRec.addQuery(kgfixNames.owner, 'kgfix_name');\nkgfixRec.deleteMultiple();`,
-    ["WRITE-UNFILTERED-BULK"],
-    "an object's properties have no values of their own",
   ],
   [
     "a name a function returns",
     `function kgfixName() {\n  return 'Owner';\n}\n${KG_ITEM}kgfixRec.addQuery(kgfixName(), 'kgfix_name');\nkgfixRec.deleteMultiple();`,
     ["WRITE-UNFILTERED-BULK"],
-    "a call's result is not followed into the function",
   ],
   [
     "a name given to a forEach callback",
     `${KG_ITEM}['Owner'].forEach(function (kgfixField) {\n  kgfixRec.addQuery(kgfixField, 'kgfix_name');\n});\nkgfixRec.deleteMultiple();`,
     ["WRITE-UNFILTERED-BULK"],
-    "a callback's parameters have no values",
   ],
   [
     "a name variable with more than 16 literals",
     `var kgfixField = 'Owner';\n${Array.from({ length: 16 }, (_, i) => `if (A4S.params.kgfixPick === ${i}) kgfixField = 'x_kg_f${i}';\n`).join("")}${KG_ITEM}kgfixRec.addQuery(kgfixField, 'kgfix_name');\nkgfixRec.deleteMultiple();`,
     ["WRITE-UNFILTERED-BULK"],
-    "a union of more than MAX_UNION (16) values is one value the analyzer cannot tell",
   ],
   [
     "a for…in key",
     `var kgfixValues = { Owner: 'kgfix_name' };\n${KG_ITEM}for (var kgfixField in kgfixValues) kgfixRec.addQuery(kgfixField, kgfixValues[kgfixField]);\nkgfixRec.deleteMultiple();`,
     ["WRITE-UNFILTERED-BULK"],
-    "a for…in key has no value",
+  ],
+  ["a name built by String()", `${KG_ITEM}kgfixRec.addQuery(String('Owner'), 'kgfix_name');\nkgfixRec.deleteMultiple();`, ["WRITE-UNFILTERED-BULK"]],
+  ["a name built by trim()", `${KG_ITEM}kgfixRec.addQuery('Owner '.trim(), 'kgfix_name');\nkgfixRec.deleteMultiple();`, ["WRITE-UNFILTERED-BULK"]],
+  [
+    "a name from A4S.params in a loop of updates",
+    `${KG_ITEM}kgfixRec.addQuery(A4S.params.kgfixField, 'kgfix_name');\nkgfixRec.query();\nwhile (kgfixRec.next()) {\n  kgfixRec.setValue('x_kg_stage', 2);\n  kgfixRec.update();\n}`,
+  ],
+  ["a name of a GlideQuery's where", "new GlideQuery('x_kg_item').where(A4S.params.kgfixField, 'kgfix_name').deleteMultiple();", ["WRITE-UNFILTERED-BULK"]],
+  [
+    "a name of GlideMultipleDelete's condition",
+    "var kgfixBulk = new GlideMultipleDelete('x_kg_item');\nkgfixBulk.addQuery(A4S.params.kgfixField, 'kgfix_name');\nkgfixBulk.execute();",
+    ["WRITE-UNFILTERED-BULK"],
+  ],
+  // FIX-123's pin: the KB rules check a table only where it is a literal, so nothing checks the field.
+  // The table is one the run's parameters name, a --file (FIX-159), so its write waits for the allow.
+  [
+    "a table name the analyzer cannot read",
+    "var kgfixTable = A4S.params.kgfixTable;\nif (!gs.tableExists(kgfixTable)) return;\nvar kgfixRec = new GlideRecord(kgfixTable);\nkgfixRec.addQuery('x_kg_actve', false);\nkgfixRec.deleteMultiple();",
+    ["WRITE-UNRESOLVED-TABLE"],
+    { kgfixTable: "x_kg_new\n" },
   ],
   [
-    "a name built by String()",
-    `${KG_ITEM}kgfixRec.addQuery(String('Owner'), 'kgfix_name');\nkgfixRec.deleteMultiple();`,
-    ["WRITE-UNFILTERED-BULK"],
-    "a call's result is not evaluated, String's neither",
-  ],
-  [
-    "a name built by trim()",
-    `${KG_ITEM}kgfixRec.addQuery('Owner '.trim(), 'kgfix_name');\nkgfixRec.deleteMultiple();`,
-    ["WRITE-UNFILTERED-BULK"],
-    "a string method's result is not evaluated",
+    "a field of a record handed to a function",
+    "function kgfixWipe(kgfixRec) {\n  kgfixRec.addQuery('x_kg_actve', false);\n  kgfixRec.deleteMultiple();\n}\nkgfixWipe(new GlideRecord('x_kg_item'));",
   ],
 ];
 
-for (const [name, script, allow, why] of LABELLED_GAPS) {
-  test(`known gap of FIX-034 (not refused): ${name}`, () => {
-    const verdict = judgeNegated(script, { over: { allow } });
-    assert.ok(!verdict.findings.some((f) => LABEL_RULES.has(f.rule) && f.action === "block"), why);
-    assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${why}: expected the gap to pass, got ${verdict.decision}`);
+const unreadName = (verdict) => verdict.findings.filter((f) => f.rule === "KB-UNREAD-CONDITION");
+for (const [name, script, allow = [], files] of UNREAD_NAMES) {
+  test(`a condition's field the KB rules cannot read is refused on the write: ${name}`, () => {
+    const given = files ? { files } : {};
+    for (const [how, verdict, decision] of [
+      ["--write", judgeNegated(script, { over: { allow }, ...given }), "block"],
+      ["--force", judgeNegated(script, { over: { allow, force: true }, ...given }), "block"],
+      ["a suppression comment", judgeNegated(UNREAD_NAME_SUPPRESSED + script, { over: { allow }, ...given }), "block"],
+      ["stale knowledge", judgeNegated(script, { over: { allow }, stale: "the knowledge is 45 days old", ...given }), "block"],
+      ["protected", judgeNegated(script, { over: { allowProtected: true }, context: { protected: true }, ...given }), "protected"],
+    ]) {
+      const refused = unreadName(verdict);
+      assert.deepEqual(
+        [verdict.decision, refused.map((f) => `${f.action}/${f.resolve}`), verdict.forced.filter((rule) => rule.startsWith("KB-"))],
+        [decision, ["block/fix"], []],
+        `${how}: ${verdict.findings.map((f) => `${f.rule}:${f.action}`).join(", ")}`,
+      );
+      assert.match(refused[0].message, /the platform ignores a condition on a field the table does not have, so it is not known whether this condition/, how);
+    }
   });
 }
+
+test("a condition's field the KB rules cannot read keeps its verdict on a read and on a write of one row", () => {
+  for (const script of [
+    `${KG_ITEM}kgfixRec.addQuery(A4S.params.kgfixField, 'kgfix_name');\nkgfixRec.setLimit(5);\nkgfixRec.query();\nreturn kgfixRec.getRowCount();`,
+    `${KG_ITEM}kgfixRec.addQuery(A4S.params.kgfixField, 'kgfix_name');\nkgfixRec.query();\nif (kgfixRec.next()) kgfixRec.deleteRecord();`,
+    "var kgfixTable = A4S.params.kgfixTable;\nvar kgfixRec = new GlideRecord(kgfixTable);\nkgfixRec.addQuery('x_kg_actve', false);\nkgfixRec.setLimit(5);\nkgfixRec.query();\nreturn kgfixRec.next();",
+    "function kgfixCount(kgfixRec) {\n  kgfixRec.addQuery('Owner', 'kgfix_name');\n  kgfixRec.query();\n  return kgfixRec.getRowCount();\n}\nreturn kgfixCount(new GlideRecord('x_kg_item'));",
+  ]) {
+    const verdict = judgeNegated(script, { over: { allow: ["WRITE-UNRESOLVED-TABLE"] } });
+    assert.deepEqual(
+      verdict.findings.filter((f) => f.rule.startsWith("KB-") && f.action === "block").map((f) => f.rule),
+      [],
+      script,
+    );
+  }
+});
 
 // ---------------------------------------------------------------------------------------
 // B-026 (OD-53 I4-U4, OD-42 D11): starting automated tests (ATF) is a write, EXEC-ATF: tier W, not

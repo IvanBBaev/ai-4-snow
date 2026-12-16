@@ -449,7 +449,8 @@ function modeOf(analysis: Analysis, write: boolean): Verdict["mode"] {
 /**
  * B-255: a run is in write mode with --write, or when its verdict's mode is "write" (a W or X
  * finding: a write --allow unlocks runs without --write). The CLI journals and never re-runs such a
- * run as a write, and judgeScript judges a table check by it (FIX-123).
+ * run as a write, judgeScript judges a table check by it (FIX-123), and the policy refuses the KB
+ * findings in it as with --write (FIX-155).
  */
 export function inWriteMode(write: boolean, mode: Verdict["mode"]): boolean {
   return write || mode === "write";
@@ -480,6 +481,8 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
     protected: options.context.protected,
     frame: options.context.frame !== undefined,
   });
+  const mode = modeOf(analysis, options.flags.write);
+  // FIX-155: the KB refusals hold in write mode, by the predicate the CLI uses for it.
   const policy = decidePrerun({
     findings: [...analysis.findings, ...inline.findings],
     rules: RULE_CATALOG,
@@ -489,12 +492,12 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
       ...(knowledge?.stale ? { knowledgeStale: true } : {}),
       ...(options.raw ? { raw: true } : {}),
       ...(analysis.parsed ? {} : { unparsed: true }),
+      writeMode: inWriteMode(options.flags.write, mode),
     },
     suppressions: inline.suppressions,
   });
   policy.findings.push(...unusedSuppressions(inline.suppressions, policy.suppressed, source));
   if (options.context.protected) policy.findings.forEach(withoutFlagAdvice);
-  const mode = modeOf(analysis, options.flags.write);
   const visible = policy.findings.filter((f) => options.includeInfo || f.action !== "info");
   // Blocks first, the never list's first among them (B-019), so the cap of 10 never hides one;
   // FRAME-READ-STRICT's next (B-967).

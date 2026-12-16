@@ -210,7 +210,9 @@ test("a check on a taken or doubted helper's record vouches for no table (FIX-14
   const read = { target: { es: "es2021", scope: "global" } };
   assert.deepEqual(kbOf(guarded("A4S.table('x_acme_nope')"), read), []);
   for (const [name, before, make] of TAKEN_HELPERS.slice(0, 6)) {
-    assert.deepEqual(kbOf(`${before}${guarded(make("'x_acme_nope'"))}`, read), [`KB-UNKNOWN-TABLE:warn@${before.split("\n").length}`], name);
+    // The bound helper is EXEC-DYNAMIC-MEMBER (tier X), so that run is in write mode, which refuses the table (FIX-155).
+    const action = name === "bound" ? "block" : "warn";
+    assert.deepEqual(kbOf(`${before}${guarded(make("'x_acme_nope'"))}`, read), [`KB-UNKNOWN-TABLE:${action}@${before.split("\n").length}`], name);
   }
 });
 
@@ -442,8 +444,9 @@ for (const [rule, forms] of Object.entries(NEGATED_BULK)) {
           );
           for (const f of found) assert.match(f.message, / reaches every row the other conditions select\.$/, script);
         }
-        // Without --write the bulk write itself waits for --write, and the finding warns.
-        assert.deepEqual([...new Set(shape(judge(script)))], [`warn@${line}`], script);
+        // Without --write the bulk write waits for --write, and the run is in write mode all the
+        // same (B-255): the finding is refused there too (FIX-155).
+        assert.deepEqual([...new Set(shape(judge(script)))], [`block@${line}`], script);
         const unknown = unknowing(script);
         assert.deepEqual([shape(unknown), unknown.decision === "block"], [[], false], `${script}, without knowledge`);
       }
@@ -854,6 +857,10 @@ test("the certain KB findings over the fixtures are pinned", () => {
     "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-label.js:16",
     "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-label.js:6",
     "KB-UNKNOWN-FIELD kb-mini/KB-UNKNOWN-FIELD/pos-label.js:8",
+    "KB-UNREAD-CONDITION kb-mini/KB-UNREAD-CONDITION/pos-unread-name.js:11",
+    "KB-UNREAD-CONDITION kb-mini/KB-UNREAD-CONDITION/pos-unread-name.js:16",
+    "KB-UNREAD-CONDITION kb-mini/KB-UNREAD-CONDITION/pos-unread-name.js:20",
+    "KB-UNREAD-CONDITION kb-mini/KB-UNREAD-CONDITION/pos-unread-name.js:6",
     "KB-UNREAD-CONDITION kb-mini/KB-UNREAD-CONDITION/pos-unread.js:10",
     "KB-UNREAD-CONDITION kb-mini/KB-UNREAD-CONDITION/pos-unread.js:12",
     "KB-UNREAD-CONDITION kb-mini/KB-UNREAD-CONDITION/pos-unread.js:16",
@@ -1205,43 +1212,60 @@ test("with --write a guard exempts no table the knowledge lacks: each guard form
   }
 });
 
-/** A checked table the knowledge lacks, judged in write mode without --write: shown and asserted, and refused with --write. */
-const assertNoExemption = (name, script, flags, decision, line) => {
-  const verdict = judge(script, { flags });
-  assert.deepEqual(
-    [verdict.decision, verdict.mode, tableFindings(verdict), verdict.schemaAssertions],
-    [decision, "write", [`KB-UNKNOWN-TABLE:warn@${line}`], { x_acme_new: [] }],
-    name,
-  );
-  assert.match(verdict.findings.find((f) => f.rule === "KB-UNKNOWN-TABLE").message, EXEMPTS_NOTHING, name);
-  const refused = judge(script, { flags: { ...flags, write: true, reason: "r" } });
-  assert.deepEqual([refused.decision, tableFindings(refused)], ["block", [`KB-UNKNOWN-TABLE:block@${line}`]], `${name}, --write`);
+/**
+ * A checked table the knowledge lacks, judged in write mode without --write: shown, asserted and
+ * refused as with --write (FIX-155); --force lowers it as it does there, and the run then checks
+ * the table before line 1.
+ */
+const assertNoExemption = (name, script, flags, line) => {
+  for (const [how, extra] of [
+    ["", {}],
+    [", --write", { write: true, reason: "r" }],
+  ]) {
+    const verdict = judge(script, { flags: { ...flags, ...extra } });
+    assert.deepEqual(
+      [verdict.decision, verdict.mode, tableFindings(verdict), verdict.schemaAssertions],
+      ["block", "write", [`KB-UNKNOWN-TABLE:block@${line}`], { x_acme_new: [] }],
+      `${name}${how}`,
+    );
+    assert.match(verdict.findings.find((f) => f.rule === "KB-UNKNOWN-TABLE").message, EXEMPTS_NOTHING, `${name}${how}`);
+  }
+  const forced = judge(script, { flags: { ...flags, force: true } });
+  assert.deepEqual([forced.forced.includes("KB-UNKNOWN-TABLE"), forced.schemaAssertions], [true, { x_acme_new: [] }], `${name}, --force`);
 };
 
 test("without --write a guard exempts a table the knowledge lacks only in read mode: a write --write unlocks shows the table at once", () => {
   // FIX-010's read case: the read keeps its own answer for a missing table, neither reported nor asserted.
   const read = judge("if (!gs.tableExists('x_acme_new')) return;\nvar n = new GlideRecord('x_acme_new');\nn.addQuery('u_a', 1);\nreturn n.getTableName();");
   assert.deepEqual([read.decision, read.mode, tableFindings(read), read.schemaAssertions], ["pass", "read", [], undefined]);
-  // The write blocks for --write, which then refuses the table; wherever the check sits, the verdict shows it.
-  for (const [name, [script, line]] of Object.entries(GUARD_FORMS)) assertNoExemption(name, script, {}, "block", line);
+  // The write blocks for --write, and the table is refused with it; wherever the check sits, the verdict shows it.
+  for (const [name, [script, line]] of Object.entries(GUARD_FORMS)) assertNoExemption(name, script, {}, line);
   const insert = "var gr = new GlideRecord('x_acme_new');\ngr.initialize();\ngr.insert();\nreturn gs.tableExists('x_acme_new');";
-  assertNoExemption("gs.tableExists() after an insert", insert, {}, "block", 1);
+  assertNoExemption("gs.tableExists() after an insert", insert, {}, 1);
 });
 
-test("a write --allow unlocks runs without --write (B-255), and a guard exempts no table the knowledge lacks there either", () => {
-  // A method the analyzer cannot name, or code it cannot read: the check before line 1 is all that is left.
+test("a write --allow unlocks runs without --write (B-255), and there a guard exempts no table the knowledge lacks, which is refused as with --write (FIX-155)", () => {
+  // A method the analyzer cannot name, or code it cannot read: before FIX-155 the check before line 1 was all that was left.
   const DYNAMIC = "var gr = new GlideRecord('x_acme_new');\ngr.addQuery('actve', false);\nvar m = ['delete', 'Multiple'].join('');\ngr[m]();";
   const EVAL = "var gr = new GlideRecord('x_acme_new');\ngr.addQuery('actve', false);\neval('gr.deleteMultiple()');";
   const member = { allow: ["EXEC-DYNAMIC-MEMBER"] };
   const evaluated = { allow: ["EXEC-DYNAMIC"] };
-  assertNoExemption("gr[m]() and a trailing return of isValid()", `${DYNAMIC}\nreturn gr.isValid();`, member, "warn", 1);
-  assertNoExemption("gs.tableExists() before gr[m]()", `if (!gs.tableExists('x_acme_new')) return;\n${DYNAMIC}`, member, "warn", 2);
-  assertNoExemption("eval() and a trailing return of isValid()", `${EVAL}\nreturn gr.isValid();`, evaluated, "warn", 1);
-  assertNoExemption("gs.tableExists() before eval()", `if (!gs.tableExists('x_acme_new')) return;\n${EVAL}`, evaluated, "warn", 2);
+  assertNoExemption("gr[m]() and a trailing return of isValid()", `${DYNAMIC}\nreturn gr.isValid();`, member, 1);
+  assertNoExemption("gs.tableExists() before gr[m]()", `if (!gs.tableExists('x_acme_new')) return;\n${DYNAMIC}`, member, 2);
+  assertNoExemption("eval() and a trailing return of isValid()", `${EVAL}\nreturn gr.isValid();`, evaluated, 1);
+  assertNoExemption("gs.tableExists() before eval()", `if (!gs.tableExists('x_acme_new')) return;\n${EVAL}`, evaluated, 2);
   // Write mode is the CLI's (inWriteMode): any W or X finding, a call-out --allow unlocks too.
   const callOut =
     "if (!gs.tableExists('x_acme_new')) return;\nvar n = new GlideRecord('x_acme_new');\nn.setLimit(1);\nn.query();\nnew sn_ws.RESTMessageV2('x_acme_hook', 'post').execute();\nreturn n.hasNext();";
-  assertNoExemption("a read beside an allowed call-out", callOut, { allow: ["SIDE-OUTBOUND"] }, "warn", 2);
+  assertNoExemption("a read beside an allowed call-out", callOut, { allow: ["SIDE-OUTBOUND"] }, 2);
+  // A misspelt field of a table the knowledge has is refused there as well.
+  const misspelt = judge("var gr = new GlideRecord('incident');\ngr.addQuery('actve', false);\nvar m = ['delete', 'Multiple'].join('');\ngr[m]();", {
+    flags: member,
+  });
+  assert.deepEqual(
+    [misspelt.mode, misspelt.decision, kbFindings(misspelt.findings).map((f) => `${f.rule}:${f.action}`)],
+    ["write", "block", ["KB-UNKNOWN-FIELD:block"]],
+  );
 });
 
 test("isValidField() vouches for a name on its own record's tables only", () => {
@@ -1677,16 +1701,19 @@ test("FIX-034 review: an encoded query with a label beside a negated or unknown 
   }
 });
 
-test("FIX-034 review: in write mode without --write (an allowed tier-X operation) a label and a member read with capitals are checked before line 1", () => {
+test("FIX-034 review: in write mode without --write (an allowed tier-X operation) a label and a member read with capitals are refused as with --write and checked before line 1 (FIX-155)", () => {
   const allowed = { flags: { allow: ["EXEC-DYNAMIC-MEMBER"], reason: "r" } };
   const loop = (filter, body) =>
     `var gr = new GlideRecord('incident');\ngr.addQuery(${filter}, true);\ngr.query();\nwhile (gr.next()) {\n  ${body}gr[A4S.params.m]();\n}`;
-  for (const [what, script, asserted] of [
-    ["a member read with capitals", loop("'active'", "gr.setValue('assignment_group', gr.Assignment_group);\n  "), { incident: ["Assignment_group"] }],
-    ["a label in a filter", loop("'Priority'", ""), { incident: ["Priority"] }],
+  for (const [what, script, asserted, forced] of [
+    ["a member read with capitals", loop("'active'", "gr.setValue('assignment_group', gr.Assignment_group);\n  "), { incident: ["Assignment_group"] }, "warn"],
+    // A label is certain: --force does not lower it.
+    ["a label in a filter", loop("'Priority'", ""), { incident: ["Priority"] }, "block"],
   ]) {
     const verdict = judge(script, allowed);
-    assert.deepEqual([verdict.mode, verdict.decision, verdict.schemaAssertions], ["write", "warn", asserted], what);
+    assert.deepEqual([verdict.mode, verdict.decision, verdict.schemaAssertions], ["write", "block", asserted], what);
+    const lowered = judge(script, { flags: { ...allowed.flags, force: true } });
+    assert.deepEqual([lowered.decision, lowered.schemaAssertions], [forced, asserted], `${what}, --force`);
     // In read mode the same name is not checked first: a read with one warns and runs.
     const read = judge(script.replace("gr[A4S.params.m]();", "gs.info(gr.getUniqueValue());"));
     assert.deepEqual([read.mode, read.decision, read.schemaAssertions], ["read", "warn", undefined], what);
@@ -1754,6 +1781,158 @@ test("FIX-120: when the knowledge cannot be read, a bulk write with conditions t
   assert.deepEqual([refused.decision, refused.findings.filter((f) => f.rule.startsWith("KB-")).map((f) => f.rule)], ["block", ["KB-UNREAD-CONDITION"]]);
   assert.match(refused.findings.find((f) => f.rule === "KB-UNREAD-CONDITION").message, /the check of the script's conditions failed/);
   assert.notEqual(failing(incident("gr.addQuery('state', '!=', '7');", "gr.query();\nreturn gr.next();")).decision, "block");
+});
+
+// FIX-155: the tables of GlideMultipleUpdate, GlideMultipleDelete and GlideQuery.parse are table
+// uses, and their conditions (and an update's values) field uses, as a GlideRecord's are.
+test("FIX-155: the table of GlideMultipleUpdate, GlideMultipleDelete or GlideQuery.parse is reported, asserted and refused in write mode", () => {
+  for (const [how, script] of [
+    ["new GlideMultipleDelete", "var m = new GlideMultipleDelete('x_acme_new');\nm.addQuery('active', false);\nm.execute();"],
+    ["new GlideMultipleUpdate", "var m = new GlideMultipleUpdate('x_acme_new');\nm.addQuery('active', false);\nm.setValue('state', 7);\nm.execute();"],
+    ["GlideQuery.parse", "GlideQuery.parse('x_acme_new', 'active=false').deleteMultiple();"],
+  ]) {
+    for (const extra of [{}, { write: true, reason: "r" }]) {
+      const verdict = judge(script, { flags: { allow: ["WRITE-UNFILTERED-BULK"], ...extra } });
+      assert.deepEqual(
+        [verdict.decision, tableFindings(verdict), verdict.schemaAssertions],
+        ["block", ["KB-UNKNOWN-TABLE:block@1"], { x_acme_new: [] }],
+        `${how} ${JSON.stringify(extra)}`,
+      );
+      assert.match(
+        verdict.findings.find((f) => f.rule === "KB-UNKNOWN-TABLE").message,
+        new RegExp(`^${how.replace(".", "\\.")}\\('x_acme_new'\\): the table x_acme_new is not in the knowledge`),
+      );
+    }
+  }
+  // A read of GlideQuery.parse warns and is asserted; a table the knowledge has is no finding, and a typo gets its suggestion.
+  const read = judge("return GlideQuery.parse('x_acme_new', 'active=true').select('number').toArray(5);");
+  assert.deepEqual([read.decision, tableFindings(read), read.schemaAssertions], ["warn", ["KB-UNKNOWN-TABLE:warn@1"], { x_acme_new: [] }]);
+  const typo = judge("var m = new GlideMultipleDelete('incidnet');\nm.addQuery('active', false);\nm.execute();", WRITE);
+  assert.deepEqual(typo.findings.find((f) => f.rule === "KB-UNKNOWN-TABLE").suggestions, ["incident"]);
+  assert.deepEqual(tableFindings(judge("var m = new GlideMultipleDelete('incident');\nm.addQuery('active', false);\nm.execute();", WRITE)), []);
+});
+
+test("FIX-155: the conditions of GlideMultipleUpdate and GlideMultipleDelete, an update's values and GlideQuery.parse's query are field uses", () => {
+  const multiple = (cls, condition, value = "") => `var m = new ${cls}('incident');\n${condition}\n${value}m.execute();`;
+  for (const [what, script, asserted] of [
+    ["addQuery", multiple("GlideMultipleDelete", "m.addQuery('actve', false);"), { incident: ["actve"] }],
+    ["addEncodedQuery", multiple("GlideMultipleDelete", "m.addEncodedQuery('active=false^categry=software');"), { incident: ["categry"] }],
+    ["addNullQuery", multiple("GlideMultipleUpdate", "m.addNullQuery('assigned_too');", "m.setValue('state', 7);\n"), { incident: ["assigned_too"] }],
+    ["setValue", multiple("GlideMultipleUpdate", "m.addQuery('active', false);", "m.setValue('stat', 7);\n"), { incident: ["stat"] }],
+    ["GlideQuery.parse", "GlideQuery.parse('incident', 'actve=false').deleteMultiple();", { incident: ["actve"] }],
+  ]) {
+    const verdict = judge(script, { flags: { write: true, reason: "r", allow: ["WRITE-UNFILTERED-BULK", "WRITE-UNVERIFIED-FILTER"] } });
+    const fields = verdict.findings.filter((f) => f.rule === "KB-UNKNOWN-FIELD");
+    assert.deepEqual([verdict.decision, fields.map((f) => f.action), verdict.schemaAssertions], ["block", ["block"], asserted], what);
+    // --force lowers it as a GlideRecord's, and the run checks the name before the script's first line.
+    const forced = judge(script, { flags: { write: true, reason: "r", force: true, allow: ["WRITE-UNFILTERED-BULK", "WRITE-UNVERIFIED-FILTER"] } });
+    assert.deepEqual([forced.forced, forced.schemaAssertions], [["KB-UNKNOWN-FIELD"], asserted], `${what}, --force`);
+  }
+  // A filter on a field the knowledge cannot verify makes the bulk write WRITE-UNVERIFIED-FILTER, as on a GlideRecord.
+  assert.ok(judge(multiple("GlideMultipleDelete", "m.addQuery('actve', false);"), WRITE).findings.some((f) => f.rule === "WRITE-UNVERIFIED-FILTER"));
+  // Their labels are certain misses with or without knowledge, as GlideQuery's write objects' keys and applyEncodedQuery's fields are.
+  refusesLabels([
+    ["a condition of GlideMultipleDelete", multiple("GlideMultipleDelete", "m.addQuery('Assignment group', 'network');"), ["2:Assignment group"]],
+    [
+      "a value of GlideMultipleUpdate",
+      multiple("GlideMultipleUpdate", "m.addQuery('active', false);", "m.setValue('Short description', 'x');\n"),
+      ["3:Short description"],
+    ],
+    [
+      "a key of GlideQuery's updateMultiple",
+      "new GlideQuery('incident').where('active', false).updateMultiple({ 'Short description': 'x' });",
+      ["1:Short description"],
+    ],
+    ["a key of GlideQuery's insert", "new GlideQuery('incident').insert({ short_description: 'x', Priority: 1 });", ["1:Priority"]],
+    [
+      "a field of applyEncodedQuery",
+      "var gr = new GlideRecord('incident');\ngr.initialize();\ngr.applyEncodedQuery('Priority=1');\ngr.insert();",
+      ["3:Priority"],
+    ],
+  ]);
+  // The fields they name that the table has are no finding, nor the keys of a GlideQuery whose table is not a literal.
+  for (const script of [
+    multiple("GlideMultipleUpdate", "m.addEncodedQuery('active=false^category=software');", "m.setValue('state', 7);\n"),
+    "new GlideQuery('incident').where('active', false).updateMultiple({ short_description: 'x', state: 7 });",
+    "function up(t) {\n  new GlideQuery(t).updateMultiple({ u_other: 1 });\n}\nup(A4S.params.table);",
+    "var gr = new GlideRecord('incident');\ngr.initialize();\ngr.applyEncodedQuery('priority=1^short_description=x');\ngr.insert();",
+  ])
+    assert.deepEqual(kbFindings(judge(script, WRITE).findings), [], script);
+});
+
+// FIX-155: with knowledge, a condition of a record the script writes whose field the KB rules
+// cannot read is refused on the write, as FIX-120 refuses an unread condition (KB-UNREAD-CONDITION).
+test("FIX-155: a condition's field the KB rules cannot read says so on the write it reaches; a read and a write of one row keep their verdict", () => {
+  const tail = (write = "deleteMultiple() on line 3") =>
+    `, and the platform ignores a condition on a field the table does not have, so it is not known whether this condition, which may exclude rows, narrows the write. So ${write} may reach the rows it was to spare.`;
+  for (const [what, script, message] of [
+    ["a name from A4S.params", incident("gr.addQuery(A4S.params.field, false);"), `addQuery(): the analyzer cannot read the condition's field${tail()}`],
+    [
+      "an array's element",
+      incident("var fields = ['active'];\ngr.addQuery(fields[0], false);", "gr.deleteMultiple();"),
+      `addQuery(): the analyzer cannot read the condition's field${tail("deleteMultiple() on line 4")}`,
+    ],
+    [
+      "a table the analyzer cannot read",
+      "var gr = new GlideRecord(A4S.params.table);\ngr.addQuery('active', false);\ngr.deleteMultiple();",
+      `addQuery('active'): the analyzer cannot tell which table the record is on${tail()}`,
+    ],
+    [
+      "an encoded query on a record handed to a function",
+      "function wipe(gr) {\n  gr.addEncodedQuery('active=false');\n  gr.deleteMultiple();\n}\nwipe(new GlideRecord('incident'));",
+      `addEncodedQuery() field 'active': the analyzer cannot tell which table the record is on${tail()}`,
+    ],
+  ]) {
+    const found = unread(script, writing({ allow: ["WRITE-UNFILTERED-BULK", "WRITE-UNRESOLVED-TABLE"] }));
+    assert.deepEqual([found.map((f) => f.message), found.map((f) => `${f.action}/${f.resolve}`)], [[message], ["block/fix"]], what);
+  }
+  const name = "gr.addQuery(A4S.params.field, false);\ngr.setLimit(5);\ngr.query();";
+  for (const then of ["return gr.next();", "if (gr.next()) gr.deleteRecord();"]) assert.deepEqual(unread(incident(name, then)), [], then);
+  // A field the record's table has, or one of several names the analyzer reads, keeps its verdict on the write.
+  for (const script of [
+    incident("var f = A4S.params.mine ? 'assigned_to' : 'caller_id';\ngr.addQuery(f, gs.getUserID());"),
+    incident("gr.addQuery('active', false).addOrCondition('state', 7);"),
+  ])
+    assert.deepEqual(kbFindings(judge(script, writing()).findings), [], script);
+});
+
+test("FIX-155: a label or a misspelt name in a condition form the KB rules read only on a written record is reported there", () => {
+  const allow = ["WRITE-UNFILTERED-BULK", "WRITE-UNVERIFIED-FILTER", "EXEC-DYNAMIC-MEMBER"];
+  for (const [what, script, forced, asserted] of [
+    // A label is certain: --force does not lower it, and a name with a space is not asserted.
+    ["a label added by addOrCondition", incident("gr.addQuery('active', false).addOrCondition('Assigned to', A4S.params.user);"), "block", undefined],
+    [
+      "a label on a record handed to a function",
+      "function wipe(gr) {\n  gr.addQuery('Assigned to', A4S.params.user);\n  gr.deleteMultiple();\n}\nwipe(new GlideRecord('incident'));",
+      "block",
+      undefined,
+    ],
+    // A name the analyzer reads on the record's table is checked as addQuery's is: --force lowers it, and the run checks it first.
+    ["a misspelt name added by addOrCondition", incident("gr.addQuery('active', false).addOrCondition('stat', 7);"), "warn", { incident: ["stat"] }],
+    ["a misspelt name added by .call", incident("gr.addQuery.call(gr, 'actve', false);"), "warn", { incident: ["actve"] }],
+  ]) {
+    const verdict = judge(script, writing({ allow }));
+    assert.deepEqual(
+      [verdict.decision, kbFindings(verdict.findings).map((f) => `${f.rule}:${f.action}`), verdict.schemaAssertions],
+      ["block", ["KB-UNKNOWN-FIELD:block"], asserted],
+      what,
+    );
+    const lowered = judge(script, writing({ allow, force: true }));
+    assert.deepEqual([kbFindings(lowered.findings).map((f) => f.action), lowered.schemaAssertions], [[forced], asserted], `${what}, --force`);
+    // On a read it is not reported: the KB rules do not read the form there.
+    const read = judge(script.replace(/gr\.deleteMultiple\(\);/, "gr.query();"));
+    assert.deepEqual(kbFindings(read.findings), [], `${what}, a read`);
+  }
+});
+
+test("FIX-155: what stands for the conditions before a step of a query, or copied from another, is no field of a written record", () => {
+  for (const script of [
+    // cmdb_rel_ci has no `active` field: a stand-in on it would be reported as one.
+    "var src = new GlideRecord('cmdb_rel_ci');\nsrc.addQuery('parent', A4S.params.id);\nvar gr = new GlideRecord('cmdb_rel_ci');\ngr.addEncodedQuery(src.getEncodedQuery());\ngr.deleteMultiple();",
+    "var q = 'parent=' + A4S.params.id;\nq += '^type=' + A4S.params.type;\nvar gr = new GlideRecord('cmdb_rel_ci');\ngr.addEncodedQuery(q);\ngr.deleteMultiple();",
+    "var gr = new GlideRecord('cmdb_rel_ci');\ngr.addEncodedQuery('^child=' + A4S.params.id);\ngr.deleteMultiple();",
+  ])
+    assert.deepEqual(kbFindings(judge(script, writing({ allow: ["WRITE-UNFILTERED-BULK"] })).findings), [], script);
 });
 
 const corpus = negativeCorpus();

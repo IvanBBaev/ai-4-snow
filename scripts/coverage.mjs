@@ -6,7 +6,7 @@
 // It also prints the slowest test files (FIX-209), which do not fail it.
 // Spawned without a shell, so the glob and the reporter paths need no quoting on any OS.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
 const OVERALL_LINES = 80;
@@ -41,7 +41,15 @@ const run = spawnSync(
 );
 if (run.error) throw run.error;
 
-const times = Object.entries(existsSync(TIMES) ? JSON.parse(readFileSync(TIMES, "utf8") || "{}") : {}).sort(([, a], [, b]) => b - a);
+/** The time of each test file that the reporter wrote, slowest first; none when it wrote nothing readable. It decides nothing. */
+function fileTimes() {
+  try {
+    return Object.entries(JSON.parse(readFileSync(TIMES, "utf8"))).sort(([, a], [, b]) => b - a);
+  } catch {
+    return [];
+  }
+}
+const times = fileTimes();
 console.log(`\nthe slowest test files (each should take under ${FILE_SECONDS} s; at 180 s --test-timeout ends one):`);
 for (const [file, ms] of times.filter(([, ms], i) => i < 8 || ms >= FILE_SECONDS * 1000)) {
   console.log(`  ${ms >= FILE_SECONDS * 1000 ? "over" : "ok  "} ${(ms / 1000).toFixed(1).padStart(6)} s  ${file}`);

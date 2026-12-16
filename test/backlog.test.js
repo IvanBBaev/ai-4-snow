@@ -440,10 +440,23 @@ test("cut: every other item of the milestone is done or parked and every line li
   git(clone, "add", "docs/report.md");
   assert.throws(() => cut(clone, "0.9-internal", { repository }), /the working tree is not clean/);
   git(clone, "reset", "--quiet", "--hard");
+  // An untracked checklist leaves the tree clean, so a checklist HEAD does not hold is refused itself.
+  write(clone, { "docs/verification/cut-story-v1.md": checklist(lines) });
+  assert.throws(() => cut(clone, "story-v1", { repository }), /HEAD holds no such file: commit the checklist/);
+  git(clone, "clean", "--quiet", "-fd");
   // A row that does not close with | or has another number of cells is refused, so no other cell is read as its last.
   assert.throws(() => checklistLines("## Lines\n\n| Line | Artifacts |\n| A | open |\n"), /no separator row/);
-  assert.throws(() => checklistLines("## Lines\n\n| Line | Artifacts |\n|---|---|\n| A | [t](../../README.md) | open\n"), /row 1 does not close with \|/);
+  assert.throws(
+    () => checklistLines("## Lines\n\n| Line | Artifacts |\n|---|---|\n| A | [t](../../README.md) | open\n"),
+    /row 1 does not start and end with \|/,
+  );
   assert.throws(() => checklistLines("## Lines\n\n| Line | Artifacts |\n|---|---|\n| A | B | open |\n"), /row 1 has 3 cells, the header 2/);
+  // GitHub renders a row without its leading pipe too, so none drops out unseen, in the table or after it.
+  assert.throws(() => checklistLines("## Lines\n\n| Line | Artifacts |\n|---|---|\n| A | open |\nB | open |\n"), /row 2 does not start and end with \|/);
+  assert.throws(
+    () => checklistLines("## Lines\n\n| Line | Artifacts |\n|---|---|\n| A | open |\n\n | B | open |\n"),
+    /a row outside the table: \| B \| open \|/,
+  );
 
   // The repository's address comes from the remote's URL, without its user part; any other host gives none.
   for (const url of ["git@github.com:example/repo.git", "ssh://git@github.com/example/repo", "https://user@github.com/example/repo/"]) {

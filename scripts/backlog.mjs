@@ -400,18 +400,25 @@ export function repositoryUrl(root, remote = "origin") {
 
 /**
  * The rows of the table under the checklist's `## Lines` heading: each line's name, whether it is
- * still `open`, and the link targets of its last cell. A row that does not close with `|` or has
- * another number of cells than the header is refused, so that no cell is misread as the last.
+ * still `open`, and the link targets of its last cell. The table runs from its header to the first
+ * blank line or heading. A row of it that does not start and end with `|` or has another number of
+ * cells than the header is refused, and so is a table row outside it, so that no line drops out
+ * unseen and no cell is misread as the last.
  */
 export function checklistLines(text) {
   const section = text.replace(/\r\n/g, "\n").split(/^## Lines\n/m)[1];
   if (section === undefined) throw new BacklogError('the checklist has no "## Lines" section');
-  const rows = section
-    .split(/^## /m)[0]
-    .split("\n")
-    .filter((line) => line.startsWith("|"));
+  const table = 'the checklist\'s "## Lines" table';
+  const lines = section.split(/^## /m)[0].split("\n");
+  const start = lines.findIndex((line) => line.startsWith("|"));
+  const after = lines.findIndex((line, index) => index > start && (line.trim() === "" || line.startsWith("#")));
+  const end = start < 0 ? 0 : after < 0 ? lines.length : after;
+  // GitHub renders a row without its leading pipe too: outside the table, no line may look like a row.
+  const stray = lines.find((line, index) => (index < start || index >= end) && /^\s*\|/.test(line));
+  if (stray !== undefined) throw new BacklogError(`${table}: a row outside the table: ${stray.trim()}`);
+  const rows = start < 0 ? [] : lines.slice(start, end);
   const cellsOf = (row) =>
-    /(?<!\\)\|\s*$/.test(row)
+    row.startsWith("|") && /(?<!\\)\|\s*$/.test(row)
       ? row
           .trim()
           .split(/(?<!\\)\|/)
@@ -419,14 +426,15 @@ export function checklistLines(text) {
           .map((cell) => cell.trim())
       : null;
   const [header, separator, ...body] = rows.map(cellsOf);
-  const table = 'the checklist\'s "## Lines" table';
   if (!header || header.length < 2) throw new BacklogError(`${table} has no header row`);
   if (!separator || separator.length !== header.length || !separator.every((cell) => /^:?-{3,}:?$/.test(cell))) {
     throw new BacklogError(`${table} has no separator row under its header`);
   }
   return body.map((cells, index) => {
     if (!cells || cells.length !== header.length) {
-      throw new BacklogError(`${table}: row ${index + 1} ${cells ? `has ${cells.length} cells, the header ${header.length}` : "does not close with |"}`);
+      throw new BacklogError(
+        `${table}: row ${index + 1} ${cells ? `has ${cells.length} cells, the header ${header.length}` : "does not start and end with |"}`,
+      );
     }
     const last = cells.at(-1);
     return { name: cells[0], open: last === "open", artifacts: [...last.matchAll(/\]\(([^)\s]+)\)/g)].map((link) => link[1]) };
@@ -568,6 +576,7 @@ export function cut(root, milestone, { remote = "origin", final = false, reposit
     }
     return undefined;
   };
+  if (!/^100(?:644|755)$/.test(tracked.get(file) ?? "")) throw new BacklogError(`${file}: HEAD holds no such file: commit the checklist`);
   const lines = checklistLines(readFileSync(path.join(root, file), "utf8"));
   if (lines.length === 0) problems.push(`${file}: no lines`);
   for (const line of lines) {

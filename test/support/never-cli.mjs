@@ -1,0 +1,87 @@
+// The shared parts of the never list's CLI tests (test/cli/never-list*.test.js): one form of each rule, the profiles
+// and what each test runs and asserts.
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import path from "node:path";
+import { RULE_CATALOG, judgeScript } from "../../build/analyzer/verdict.js";
+import { approveBinding, approveHash } from "../../build/approve-hash.js";
+import { NEVER_RULES } from "../../build/never/index.js";
+import { runCli, testEnv, writeInstance } from "./cli.mjs";
+import { fakeFetch, scriptResult, scriptsBackground } from "./fake-fetch.mjs";
+import { tempDir } from "./tmp.mjs";
+
+/** One form of each rule: joined, in another case, through a variable or `global.GlideRecord`. */
+export const SCRIPTS = {
+  "WRITE-POLICY-PROPERTY": "gs.setProperty('AI4SNOW.' + 'POLICY', 'x');\nreturn 1;",
+  "NEVER-EVIDENCE": "var name = 'sys_' + 'audit';\nvar gr = new GlideRecord(name);\ngr.addQuery('tablename', 'incident');\ngr.deleteMultiple();\nreturn 1;",
+  "NEVER-CONTROL": "gs.setProperty('GLIDE.ROLLBACK.' + 'x_acme', 'x');\nreturn 1;",
+  "NEVER-PLATFORM-APP": "var app = new global.GlideRecord('SYS_APP');\napp.get('abc');\napp.setValue('name', 'x');\napp.update();\nreturn 1;",
+  "NEVER-TABLE-ACCESS":
+    "var t = new GlideRecord('sys_db_object');\nt.get('name', 'x_acme_request');\nt.setValue('create_access', false);\nt.update();\nreturn 1;",
+  "WRITE-UPDATESET-SWITCH": "var us = new global.GlideUpdateSet();\nus.set('abc');\nreturn 1;",
+  "WRITE-UPDATESET-LIFECYCLE": "var s = new GlideRecord('SYS_UPDATE_' + 'SET');\ns.get('abc');\ns.state = 'complete';\ns.update();\nreturn 1;",
+};
+
+/** The profiles, by protection and class. */
+export const PROFILES = {
+  unprotected: { protected: false, dataClass: "synthetic" },
+  protected: { protected: true, dataClass: "internal" },
+  confidential: { protected: false, dataClass: "confidential" },
+};
+
+export const TICKET = ["--allow-protected", "--reason", "the user confirmed", "--ticket", "CHG0000001"];
+
+export function setup(script, profile) {
+  const env = testEnv();
+  writeInstance(env, "inst", { protected: profile.protected, dataClass: profile.dataClass });
+  const scriptFile = path.join(tempDir("ai4snow-never-"), "q.js");
+  writeFileSync(scriptFile, script);
+  return { env, scriptFile };
+}
+
+/**
+ * `approve`: a write goes as the user approved its dry run (B-931: a write outside a story needs its approveHash).
+ * `inputHash`: the run's B-017 input hash, as B-931's gate sees it (`observeApproval`).
+ */
+export async function cli(argv, script, profile = PROFILES.unprotected, { approve = false } = {}) {
+  const { env, scriptFile } = setup(script, profile);
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  let inputHash;
+  const seams = { observeApproval: (approval) => (inputHash = approval.input?.hash) };
+  const out = await runCli([argv[0], scriptFile, "-i", "inst", ...argv.slice(1)], { env, fetchImpl: instance.fetchImpl, approve, seams });
+  return { ...out, instance, inputHash };
+}
+
+/** The tier-X rules besides the never rule that the script triggers: what an `--allow` could name. */
+export function othersOf(script) {
+  const verdict = judgeScript(script, { flags: { write: false, allow: [], force: false, allowProtected: false }, context: { protected: false }, all: true });
+  return [...new Set(verdict.findings.map((f) => f.rule))].filter((rule) => RULE_CATALOG.get(rule)?.tier === "X" && !NEVER_RULES.has(rule));
+}
+
+export function assertRefused(rule, { exit, json, instance }, at) {
+  assert.equal(exit, 3, at);
+  assert.deepEqual([json.failure, json.ran], ["blocked", "no"], at);
+  assert.deepEqual(instance.calls, [], `${at}: nothing is sent`);
+  const finding = json.analysis.findings.find((f) => f.rule === rule);
+  assert.deepEqual([finding?.action, finding?.resolve, finding?.unlock, finding?.never], ["block", "none", undefined, true], at);
+  assert.match(json.next, /No flag unlocks this\./, at);
+  assert.ok(json.next.includes(rule) && !json.next.includes("--"), `${at}: ${json.next}`);
+  assert.equal(json.analysis.neverList.version, 6, at);
+  assert.equal(json.needsUserConfirmation, undefined, at);
+}
+
+/**
+ * `run` refused by the never list, then again with `--approve` and the run's own approveHash (B-931): the hash of
+ * exactly what it would send, which no output hands out for it, unlocks nothing either. Both outputs, in that order.
+ */
+export async function refusedTwice(rule, argv, script, profile, at) {
+  const refused = await cli(argv, script, profile);
+  assertRefused(rule, refused, at);
+  const approved = await cli([...argv, "--approve", approveHash(approveBinding(refused.inputHash))], script, profile);
+  assert.equal(approved.inputHash, refused.inputHash, `${at}: the run's own hash`);
+  assertRefused(rule, approved, `${at} --approve`);
+  return [refused, approved];
+}
+
+/** A Rhino-only line the parser refuses. */
+export const RHINO = "for each (var kgfix in [1]) {}\n";

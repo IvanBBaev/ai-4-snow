@@ -17,7 +17,7 @@ import { analyzeScopes } from "../build/analyzer/scope.js";
 import { judgeScript } from "../build/analyzer/verdict.js";
 import { walk } from "../build/analyzer/walk.js";
 import { neverCopy } from "../build/prelude/never.js";
-import { assertLinear, withinMs } from "./support/timing.mjs";
+import { assertLinear } from "./support/timing.mjs";
 import {
   NEVER_LIST,
   NEVER_RULES,
@@ -763,18 +763,20 @@ test("a write whose table the analyzer stops following is still refused: past 16
   }
 });
 
-test("the string checks read each + chain once: 2,000 joined terms take well under a second", () => {
+function joinedTerms(terms) {
+  const chain = (c, count) => Array.from({ length: count }, (_, i) => (c === 1 && i === Math.floor(count / 2) ? "'glide.rollback.' + 'x'" : `'p${c}_${i}'`));
+  const half = terms / 2;
+  return `var s0 = ${chain(0, half).join(" + ")};\nvar s1 = ${chain(1, half - 1).join(" + ")};\nvar p = new GlideRecord('sys_properties');\np.name = s0 + s1;\np.insert();`;
+}
+
+test("the string checks read each + chain once: 2,000 joined terms keep the rules running and the listed prefix is found", () => {
   // One chain of 2,000 terms can be deeper than the walk's recursion allows on Node's default
   // stack; the analysis then fails closed (ANALYZER-INTERNAL) before any rule runs. Two chains of
-  // 1,000 keep the rules running; the second spells a listed prefix in the middle.
-  const terms = (c) => Array.from({ length: 1000 }, (_, i) => (c === 1 && i === 500 ? "'glide.rollback.' + 'x'" : `'p${c}_${i}'`));
-  const script = `var s0 = ${terms(0).join(" + ")};\nvar s1 = ${terms(1).slice(0, 999).join(" + ")};\nvar p = new GlideRecord('sys_properties');\np.name = s0 + s1;\np.insert();`;
-  const started = performance.now();
-  const verdict = judge(script, { write: true, reason: "approved" });
-  const ms = performance.now() - started;
+  // 1,000 keep the rules running; the second spells a listed prefix in the middle. The cost is
+  // held in test/never-list.perf.js: it is not linear (a ratio of about 48 over 8 times the size).
+  const verdict = judge(joinedTerms(2000), { write: true, reason: "approved" });
   assert.ok(!verdict.findings.some((f) => f.rule === "ANALYZER-INTERNAL"), "the rules ran");
   assert.equal(verdict.findings.find((f) => f.rule === "NEVER-CONTROL")?.never, true);
-  withinMs(ms, 1000, "2,000 joined terms");
 });
 
 test("the never rule stays linear on a variable written and read thousands of times (B-259, the rebase over FIX-006)", () => {
@@ -782,9 +784,9 @@ test("the never rule stays linear on a variable written and read thousands of ti
   // definitions; each check of a preference record read every definition reaching it again, an
   // OR condition followed every path through a variable written from itself, and a load by sys_id
   // marked a group of aliases once per load: cubic, exponential or quadratic before.
-  const n = 3000;
+  const full = 3000;
   const lines = (count, line) => Array.from({ length: count }, (_, i) => line(i)).join("\n");
-  const cases = [
+  const cases = (n) => [
     [
       "a GlideQuery written in thousands of ifs, then read (FIX-006's shape)",
       `var q;\n${lines(n, () => "if (A4S.params.a) q = make();")}\nq = new GlideQuery('syslog');\nreturn q.select('message').toArray(5);`,
@@ -878,17 +880,22 @@ test("the never rule stays linear on a variable written and read thousands of ti
       { "WRITE-UPDATESET-SWITCH": 1 },
     ],
   ];
-  for (const [name, script, expected] of cases) {
-    const source = createSource(script);
-    const parsed = parseSource(source, { es: "es2021" });
-    assert.ok(parsed.ok, name);
-    const started = performance.now();
-    const { findings } = walk(parsed.program, [neverRule()], { source });
-    const ms = performance.now() - started;
+  // The shapes in ABSOLUTE are not linear yet (a ratio of about 48 over 8 times the size): test/never-list.perf.js holds their cost.
+  const ABSOLUTE = ["one name with thousands of functions, called thousands of times"];
+  // Each shape is built at two sizes, 8 times apart; a unit of the larger costs at most 3 times as much as one of the smaller (FIX-151).
+  for (let k = 0; k < cases(1).length; k++) {
+    const name = cases(1)[k][0];
+    const input = (n) => {
+      const source = createSource(cases(n)[k][1]);
+      const parsed = parseSource(source, { es: "es2021" });
+      assert.ok(parsed.ok, name);
+      return { program: parsed.program, source };
+    };
+    const run = ({ program, source }) => walk(program, [neverRule()], { source });
+    const { findings } = ABSOLUTE.includes(name) ? run(input(full)) : assertLinear(run, input, [full / 8, full], 3, name);
     const counts = {};
     for (const finding of findings) counts[finding.rule] = (counts[finding.rule] ?? 0) + 1;
-    assert.deepEqual(counts, expected, name);
-    withinMs(ms, 1500, name);
+    assert.deepEqual(counts, cases(full)[k][2], name);
   }
 });
 
@@ -1015,15 +1022,20 @@ test("one name with thousands of functions, each call given a preference record 
     ["p", "r.value = '1';"],
     ["p.name", "gs.info(r);"],
   ]) {
-    const script = `${NAMED}var f;\n${`f = function (r) {\n  ${body}\n};\nf(${given});\n`.repeat(8000)}p.update();`;
-    const { ok, program } = parseSource(createSource(script), { es: "es2021" });
-    assert.ok(ok);
-    const scopes = analyzeScopes(program);
-    const { callee } = program.body[program.body.length - 1].expression;
-    const started = performance.now();
-    assert.equal(preferenceRows(program, scopes).isNamed(callee.object), true, given);
-    const ms = performance.now() - started;
-    withinMs(ms, 1500, given);
+    const input = (count) => {
+      const script = `${NAMED}var f;\n${`f = function (r) {\n  ${body}\n};\nf(${given});\n`.repeat(count)}p.update();`;
+      const { ok, program } = parseSource(createSource(script), { es: "es2021" });
+      assert.ok(ok);
+      return { program, scopes: analyzeScopes(program) };
+    };
+    const named = assertLinear(
+      ({ program, scopes }) => preferenceRows(program, scopes).isNamed(program.body[program.body.length - 1].expression.callee.object),
+      input,
+      [1000, 8000],
+      3,
+      given,
+    );
+    assert.equal(named, true, given);
   }
 });
 

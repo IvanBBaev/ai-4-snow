@@ -4,9 +4,8 @@
 // `npm test` (no coverage) keeps the exact budgets.
 //
 // FIX-151: the coverage legs measure coverage, the test legs measure time. Under coverage `assertLinear` and
-// `assertCostRatio` run each size once and check what the run returns, but assert no ratio, and `withinMs`
-// asserts no ceiling: instrumented, a ratio of 1.8 against 1.8 or a ceiling on a busy runner is noise, and the
-// exact bounds are held on the test legs. A test file must also stay under the 180 s it may take there.
+// `assertCostRatio` run each size once and check what the run returns, but assert no ratio: instrumented,
+// a ratio of 1.8 against 1.8 is noise, and the exact bounds are held on the test legs. A test file must also stay under the 180 s it may take there.
 import assert from "node:assert/strict";
 
 export const UNDER_COVERAGE = process.env.NODE_V8_COVERAGE !== undefined;
@@ -14,11 +13,6 @@ export const COVERAGE_SLOWDOWN = 3;
 
 export function budgetMs(ms) {
   return UNDER_COVERAGE ? ms * COVERAGE_SLOWDOWN : ms;
-}
-
-/** Asserts that `ms` is under `limit`; under coverage nothing is asserted (FIX-151), the test legs hold the limit. */
-export function withinMs(ms, limit, what) {
-  if (!UNDER_COVERAGE) assert.ok(ms < limit, `${what}: ${Math.round(ms)} ms, over ${limit} ms`);
 }
 
 /**

@@ -11,7 +11,7 @@ import { analyzeScript } from "../../build/analyzer/index.js";
 import { MAX_GUARD_DEPTH, MAX_GUARD_WORK, MAX_PATH_STATEMENTS, MAX_RECORD_ALIASES, MAX_SKIPPED_RESETS } from "../../build/analyzer/rules/correctness.js";
 import { judgeScript } from "../../build/analyzer/verdict.js";
 import { fixtureFiles, negativeCorpus, readFixture } from "../support/analyzer-corpus.mjs";
-import { withinMs } from "../support/timing.mjs";
+import { assertLinear } from "../support/timing.mjs";
 
 const RULE = "CORR-UPDATE-UNLOADED";
 const NO_FLAGS = { write: false, allow: [], force: false, allowProtected: false };
@@ -249,18 +249,15 @@ test("reading flags is linear in the flags, and bounded per write", () => {
     [14, false, 1],
     [40, false, 1],
   ]) {
-    const started = performance.now();
-    const found = findingsOf(tree(levels, loaded));
-    const elapsed = performance.now() - started;
+    const found = assertLinear(findingsOf, (n) => tree(n, loaded), [10, levels], 3, `${levels} levels`);
     assert.equal(found.length, expected, `${levels} levels, leaves loaded: ${loaded}`);
     assert.ok(
       found.every((f) => f.certain === undefined),
       "uncertain",
     );
-    withinMs(elapsed, 2000, `${levels} levels`);
   }
 
-  // A flag set in n places costs about n²/2 steps (each place searches back to the get()).
+  // A flag set in n places costs about n²/2 steps (each place searches back to the get()): its cost is held in update-unloaded.perf.js.
   const setAt = (n, writes = 1) => {
     const lines = ["var kgfixRecord = new GlideRecord('x_kg_item');", "if (kgfixRecord.get('x_kg_a')) {", "  var kgfixOk = false;"];
     for (let i = 0; i < n; i++) lines.push(`  if (A4S.params.kgfixC${i}) kgfixOk = true;`);
@@ -269,11 +266,7 @@ test("reading flags is linear in the flags, and bounded per write", () => {
     return lines.join("\n");
   };
   const within = Math.floor(Math.sqrt(MAX_GUARD_WORK));
-  let started = performance.now();
   assert.deepEqual(findingsOf(setAt(within, 1000)), [], "read once for a thousand writes");
-  withinMs(performance.now() - started, 2000, "a flag set in many places");
-  started = performance.now();
   const [past] = findingsOf(setAt(Math.ceil(Math.sqrt(4 * MAX_GUARD_WORK))));
   assert.ok(past && past.certain === undefined, "past the budget: reported, and never certain");
-  withinMs(performance.now() - started, 1000, "past the budget");
 });

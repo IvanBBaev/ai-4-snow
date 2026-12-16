@@ -7,7 +7,7 @@ import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
 import { scannedNames } from "../../build/analyzer/scan-names.js";
 import { RULE_CATALOG, judgeScript, nextStep } from "../../build/analyzer/verdict.js";
 import { NEVER_RULES } from "../../build/never/index.js";
-import { withinMs } from "../support/timing.mjs";
+import { assertLinear } from "../support/timing.mjs";
 
 // Every script below ends in an unclosed `if (`, so acorn rejects it.
 const BROKEN = "\nif (";
@@ -326,21 +326,21 @@ test("a table argument the scan cannot place counts as listed: past its nesting,
 });
 
 test("the scan reads a long name, and the space before one, once (FIX-065)", () => {
-  const size = 100_000;
-  for (const text of [
-    "ж".repeat(size),
-    `var t = k${"\n".repeat(size)}${"b".repeat(size)}`,
-    "var a=".repeat(size / 5),
-    "var a,".repeat(size / 5),
-    "with(a)".repeat(size / 5),
-    "var{a}=".repeat(size / 5),
-  ]) {
-    const masked = maskSource(`${text}; new GlideRecord(t);`);
-    const started = process.cpuUsage();
-    scannedNames(masked, [masked.text.lastIndexOf("(") + 1]);
-    const elapsed = process.cpuUsage(started).user / 1000;
-    withinMs(elapsed, 1500, text.slice(0, 12));
-  }
+  for (const [what, text] of [
+    ["a long name", (size) => "ж".repeat(size)],
+    ["a long space", (size) => `var t = k${"\n".repeat(size)}${"b".repeat(size)}`],
+    ["var a=", (size) => "var a=".repeat(size / 5)],
+    ["var a,", (size) => "var a,".repeat(size / 5)],
+    ["with(a)", (size) => "with(a)".repeat(size / 5)],
+    ["var{a}=", (size) => "var{a}=".repeat(size / 5)],
+  ])
+    assertLinear(
+      (masked) => scannedNames(masked, [masked.text.lastIndexOf("(") + 1]),
+      (size) => maskSource(`${text(size)}; new GlideRecord(t);`),
+      [12_500, 100_000],
+      3,
+      what,
+    );
 });
 
 test("a record write the scan cannot tie to tables it spells is WRITE-UNRESOLVED-TABLE, confidence medium; a tied one carries its table's rules (B-036)", () => {

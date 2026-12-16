@@ -16,7 +16,7 @@ import { writeKnowledge } from "../../build/knowledge/store.js";
 import { KB_FIXTURES, fixtureFiles, fixtureFolders, negativeCorpus, readFixture } from "../support/analyzer-corpus.mjs";
 import { syntheticScript } from "../support/analyzer-synthetic.mjs";
 import { plausible } from "../support/knowledge.mjs";
-import { costOf, withinMs } from "../support/timing.mjs";
+import { assertCostRatio } from "../support/timing.mjs";
 import { closeBeforeCleanup, tempDir } from "../support/tmp.mjs";
 
 let knowledge;
@@ -1676,18 +1676,9 @@ test("the negative corpus stays free of blocks with knowledge, normal or protect
   }
 });
 
-test("the KB rules add at most 20 ms to a 500-line script (KNW-19)", (t) => {
+test("the KB rules cost at most 2.5 times as much on a 500-line script (KNW-19)", () => {
   const script = syntheticScript(500);
-  const judged = (options) => costOf(() => judgeScript(script, { flags: flags(), context: { protected: false }, ...options })).ms;
-  // Alternately, so that a busy runner slows both; the fastest of 20 each, as it only ever adds time.
-  // A difference over the budget is measured again, three times in all (FIX-135).
-  let [without, withKb] = [Infinity, Infinity];
-  for (let tries = 0; tries < 3 && !(withKb - without < 20); tries++) {
-    for (let i = 0; i < 20; i++) {
-      without = Math.min(without, judged({}));
-      withKb = Math.min(withKb, judged({ knowledge }));
-    }
-  }
-  t.diagnostic(`500 lines: ${without.toFixed(1)} ms without knowledge, ${withKb.toFixed(1)} ms with`);
-  withinMs(withKb - without, 20, "the KB rules");
+  const judged = (options) => () => judgeScript(script, { flags: flags(), context: { protected: false }, ...options });
+  // A ratio on one runner, not milliseconds (FIX-151): the cost with the rules against the cost without.
+  assertCostRatio(judged({}), judged({ knowledge }), 2.5, "500 lines with knowledge against without");
 });

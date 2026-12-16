@@ -149,6 +149,7 @@ function writeDocument(ctx: OutContext, profile: OutProfile, full: string): { fi
       const target = path.resolve(cwdOf(ctx), ctx.values.out);
       refuseOutsideStore(ctx, profile, target);
       refuseLinks(cwdOf(ctx), target);
+      refuseBelowFile(target);
       if (target.startsWith(path.join(cwdOf(ctx), ".ai4snow") + path.sep)) ensureWorkdir(cwdOf(ctx));
       mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
       refuseLinks(cwdOf(ctx), target);
@@ -200,13 +201,19 @@ function entry(file: string): ReturnType<typeof lstatSync> | undefined {
 
 /**
  * Refuses (exit 64) a `target` below something that is no folder. Asked of the nearest entry above it that exists, as
- * Windows calls a name below a file missing, where the others say that the file is no folder.
+ * Windows calls a name below a file missing, where the others say that the file is no folder. A link to a folder is a
+ * folder here: refuseLinks, called first, says which links are refused.
  */
 function refuseBelowFile(target: string): void {
   for (let file = target, dir = path.dirname(file); dir !== file; file = dir, dir = path.dirname(file)) {
-    const above = statSync(dir, { throwIfNoEntry: false });
-    if (above?.isDirectory()) return;
-    if (above) throw new UsageError(`${target} lies below a file, not a folder`);
+    try {
+      if (statSync(dir).isDirectory()) return;
+    } catch (error) {
+      // No option of statSync: with throwIfNoEntry, Node 22.13 still throws ENOTDIR and later versions do not.
+      if (["ENOENT", "ENOTDIR"].includes((error as { code?: string }).code ?? "")) continue;
+      throw error;
+    }
+    throw new UsageError(`${target} lies below a file, not a folder`);
   }
 }
 
@@ -281,8 +288,8 @@ function inStore(ctx: OutContext, name: string, file: string): boolean {
 /** Whether an --out file at `target` would pass the checks for links and for a file that is there. */
 function takes(ctx: OutContext, target: string): boolean {
   try {
-    refuseBelowFile(target);
     refuseLinks(cwdOf(ctx), target);
+    refuseBelowFile(target);
     return !entry(target);
   } catch {
     return false;
@@ -310,8 +317,8 @@ export function outTarget(ctx: OutContext, profile: OutProfile): string | undefi
   refuseOutsideStore(ctx, profile, target);
   let taken: boolean;
   try {
-    refuseBelowFile(target);
     refuseLinks(cwdOf(ctx), target);
+    refuseBelowFile(target);
     taken = entry(target) !== undefined;
   } catch (error) {
     if (error instanceof UsageError) throw error;

@@ -1,7 +1,8 @@
 // The dry run of the eval tasks (B-408, B-413): every fake agent of every task grades as it declares, with no model and
 // no instance. It is split into PARTS test files, test/eval/tasks-dry-run-<part>.test.js, and a part plays AT_ONCE agents
 // at a time (FIX-209): all the agents at once in one file took more than the 180 s a test file may take under coverage on
-// the 3-core macOS and the Windows runners, and starved the test files that ran beside it.
+// the 3-core macOS and the Windows runners, and starved the test files that ran beside it. Two at a time left the runner's
+// file slots waiting on agents that mostly wait themselves, which made the whole coverage run minutes longer.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { DRIVERS, runTask } from "../../eval/drivers/index.mjs";
@@ -9,7 +10,7 @@ import { fakeAgentProblems, loadTasks } from "../../eval/run.mjs";
 import { tempDir } from "./tmp.mjs";
 
 export const PARTS = 4;
-const AT_ONCE = 2;
+const AT_ONCE = 4;
 
 /** Every fake agent of every task, in the tasks' order, as [task, fake]. */
 export const fakeAgents = () => loadTasks().flatMap((task) => Object.keys(task.fakeAgents).map((fake) => [task, fake]));

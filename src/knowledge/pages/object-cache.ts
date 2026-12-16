@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pagePath } from "../paths.js";
 import { readTsv, type Row } from "../store.js";
-import type { PageSource } from "./cache.js";
+import { keepsPages, type PageSource } from "./cache.js";
 import {
   MANIFEST_FORMAT,
   PageBudgetError,
@@ -175,7 +175,7 @@ function objectInput(source: PageSource, ref: ObjectPageRef): PageInput | undefi
 export function serveObjectPage(source: PageSource, ref: ObjectPageRef): ObjectServed {
   const { build, context } = source;
   const dir = pagesDir(build.dir);
-  const cacheable = build.id !== "legacy";
+  const cacheable = keepsPages(build);
   const template = TEMPLATES[ref.kind];
   const manifest = cacheable ? manifestOf(dir, context.buildId) : undefined;
   const hit = cachedBody(dir, manifest, context, ref.id, template);

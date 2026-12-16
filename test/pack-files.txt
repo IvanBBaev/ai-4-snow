@@ -106,6 +106,7 @@ build/flags/build.js
 build/flags/mandate.js
 build/flags/not-built.js
 build/flags/out.js
+build/flags/persons.js
 build/flags/timeout.js
 build/flags/write-ahead.js
 build/fs/append.js
@@ -160,6 +161,8 @@ build/knowledge/pages/scope.js
 build/knowledge/pages/si.js
 build/knowledge/pages/table.js
 build/knowledge/paths.js
+build/knowledge/person-masking.js
+build/knowledge/persons.js
 build/knowledge/replaced.js
 build/knowledge/row-index.js
 build/knowledge/schema.js
@@ -177,6 +180,8 @@ build/mask/index.js
 build/mask/marker.js
 build/mask/masking.json
 build/mask/names.js
+build/mask/person-code.js
+build/mask/person-fields.js
 build/mask/person.js
 build/mask/query-operators.js
 build/mask/text.js

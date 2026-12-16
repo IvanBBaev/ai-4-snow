@@ -504,12 +504,15 @@ export class IndexDb implements KnowledgeIndex {
   }
 }
 
+/** The build's index.db to show rows from; none for a build whose rows are masked as they are read (Snapshot.maskPersons). */
+export const openIndex = (build: Snapshot): IndexDb | undefined => (build.maskPersons ? undefined : IndexDb.open(build.dir));
+
 /**
  * The knowledge of a build for a read command: through index.db when it is usable, else read
  * from the TSV files (loadKnowledge). Pass the result to closeKnowledge when done.
  */
 export function openKnowledge(instance: string, home?: string, build: Snapshot | undefined = currentBuild(instance, home)): Knowledge {
-  const db = build ? IndexDb.open(build.dir) : undefined;
+  const db = build ? openIndex(build) : undefined;
   if (db) {
     try {
       return db.knowledge(domainNamesKept(instance, home, build), isSeparatedBuild(instance, home, build));

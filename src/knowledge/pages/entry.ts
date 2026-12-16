@@ -11,7 +11,7 @@ import { unescapeTsv } from "../staging.js";
 import { readTsv, type KnowledgeMeta, type Snapshot } from "../store.js";
 import { closeKnowledge, openKnowledge } from "../index-db.js";
 import type { Knowledge } from "../view.js";
-import { buildPages, type PageSource, type PagesBuild } from "./cache.js";
+import { buildPages, keepsPages, type PageSource, type PagesBuild } from "./cache.js";
 import {
   estimateTokens,
   MANIFEST_FORMAT,
@@ -266,7 +266,7 @@ export type EntryServed = { found: true; id: string; body: string; cached: boole
 export function serveEntryPage(source: PageSource, meta: KnowledgeMeta, id: string): EntryServed {
   const { build, context } = source;
   const dir = pagesDir(build.dir);
-  const cacheable = build.id !== "legacy";
+  const cacheable = keepsPages(build);
   if (cacheable) {
     const manifest = readManifest(dir);
     const entry = manifest?.build_id === context.buildId && Object.hasOwn(manifest.pages, id) ? manifest.pages[id] : undefined;
@@ -298,7 +298,7 @@ export interface CoreSetBuild extends PagesBuild {
  * applications' tables stay lazy in the core set: on the B-309 snapshot they alone take minutes. Throws when the build cannot be written.
  */
 export function buildCoreSet(source: PageSource, meta: KnowledgeMeta, set: "core" | "all"): CoreSetBuild {
-  if (source.build.id === "legacy") throw new Error("a legacy knowledge layout has no build to cache pages in");
+  if (!keepsPages(source.build)) throw new Error("this knowledge has no build to cache pages in");
   return withEntryModel(source, meta, (model) => {
     const { renderedPages: _pages, ...entryPages } = writeEntryPages(source, model);
     const core = domainCoreTables(model);

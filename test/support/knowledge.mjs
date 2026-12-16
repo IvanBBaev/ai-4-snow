@@ -20,7 +20,8 @@ export function plausible(extracted) {
   };
   for (const name of ["sys_user", "task"]) if (!tables.some((row) => row[1] === name)) add(name, name);
   for (let i = 1; tables.length < MIN_TABLES; i++) add(`u_filler_${i}`, `Filler ${i}`);
-  return { ...extracted, datasets: { ...extracted.datasets, tables, fields } };
+  // As extract() gives it: the conditions masked for what identifies a person (B-292), unless the fixture says otherwise.
+  return { maskedPersons: true, ...extracted, datasets: { ...extracted.datasets, tables, fields } };
 }
 
 /** sys_id of a fake instance's row i: zero-padded hex, so code-point order is row order. */

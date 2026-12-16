@@ -17,6 +17,7 @@ import {
   historyFile,
   historyFirstLineReads,
   HistoryBusyError,
+  maskLine,
   purgeHistory,
   readHistory,
   scrubShape,
@@ -2982,4 +2983,53 @@ test("FIX-161: a finished line that says staleIdentity makes its run's started-l
   assert.equal(compareFingerprints(records.r1.scriptHmac, records.r2.started.scriptHmac), "unknown");
   assert.equal("inputHmac" in records.r2.started, false);
   assert.deepEqual(records.r2.finished.staleIdentity, { instanceId: "id-2" }, "the member survives the sweep and the masking");
+});
+
+test("a run on `confidential` keeps its script with the e-mail addresses in it masked, the note, and the HMAC of the script as sent; what is posted is unchanged (B-292 AC2)", async () => {
+  const text = "var gr = new GlideRecord('sys_user'); // ask june@example.com\ngr.addQuery('email', 'jane@example.com');\nreturn 1;\n";
+  const script = path.join(tempDir("ai4snow-h292-"), "q.js");
+  writeFileSync(script, text);
+  const kept = {};
+  for (const dataClass of ["none", "internal", "synthetic"]) {
+    const env = testEnv();
+    const profile = writeInstance(env, "dev", { dataClass });
+    const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+    const { exit, stdout } = await runCli(["run", script, "-i", "dev"], { env, fetchImpl: instance.fetchImpl });
+    assert.equal(exit, 0, stdout);
+    const posted = instance.calls.find((call) => call.key === "POST sys.scripts.do").body.get("script");
+    assert.ok(posted.includes("jane@example.com"), "the instance runs the script as it is");
+    const line = lines(historyFile("dev", dataDir(env))).find((entry) => entry.kind === "started");
+    assert.equal(line.scriptHmac, journalHmac(env, HOST, text));
+    kept[dataClass] = [line.script, line.scriptNote];
+    const listed = await runCli(["history", "list", "-i", "dev"], { env });
+    assert.deepEqual(
+      listed.json.entries.map((entry) => entry.scriptHmac),
+      [line.scriptHmac],
+      "the fingerprint of the script as sent finds the run",
+    );
+    if (dataClass === "none") continue;
+    // The class goes up later: the line stays as it was written (B-244), and is shown masked.
+    const show = async () => JSON.stringify((await runCli(["history", "show", line.id, "-i", "dev"], { env })).json);
+    assert.ok((await show()).includes("jane@example.com"));
+    writeFileSync(profile, readFileSync(profile, "utf8").replace(/SN_DATA_CLASS=\w+/, "SN_DATA_CLASS=confidential"), { mode: 0o600 });
+    const shown = await show();
+    assert.doesNotMatch(shown, /example\.com"|jane@|june@/);
+    assert.match(shown, /"scriptNote":"masked: not to be run verbatim"/);
+  }
+  const masked = "var gr = new GlideRecord('sys_user'); // ask <email>\ngr.addQuery('email', '<email>');\nreturn 1;\n";
+  assert.deepEqual(kept, {
+    none: [masked, "masked: not to be run verbatim"],
+    internal: [text, undefined],
+    synthetic: [text, undefined],
+  });
+});
+
+test("a line that names no class, or is masked again, keeps no address and keeps its note; a masked secret has the note on every class (B-292)", () => {
+  const line = { ...started("r1", "2026-01-02T00:00:00.000Z"), script: "gr.addQuery('email', 'jane@example.com');" };
+  const once = maskLine(line);
+  assert.deepEqual([once.script, once.scriptNote], ["gr.addQuery('email', '<email>');", "masked: not to be run verbatim"]);
+  assert.deepEqual(maskLine(once), once);
+  const secret = maskLine({ ...line, dataClass: "synthetic", script: "var password = 'abcd1234';" });
+  assert.deepEqual([secret.script, secret.scriptNote], ["var password = '[REDACTED:secret]';", "masked: not to be run verbatim"]);
+  assert.equal("scriptNote" in maskLine({ ...line, dataClass: "confidential", script: "return 1;" }), false);
 });

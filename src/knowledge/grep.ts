@@ -8,6 +8,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { maskColumn, type MaskContext, type MaskRule } from "../mask/index.js";
+import { shownCondition } from "./persons.js";
 import { escapeTsv, STORED_RULES, unescapeTsv, type Snapshot } from "./store.js";
 
 export const DEFAULT_MAX_HITS = 50;
@@ -39,13 +40,14 @@ export function datasets(build: Snapshot): string[] {
     .sort();
 }
 
-/** One stored line with every column masked again by its kind; `rules` in the columns' order. */
-function maskLine(line: string, rules: readonly MaskRule[], context: MaskContext): string {
+/** One stored line with every column masked again by its kind; `rules` and `persons` (B-292) in the columns' order. */
+function maskLine(line: string, rules: readonly MaskRule[], persons: ReadonlyArray<((value: string) => string) | undefined>, context: MaskContext): string {
   return line
     .split("\t")
     .map((cell, at) => {
       const value = unescapeTsv(cell);
-      const masked = maskColumn(rules[at] ?? "text", value, context);
+      const secrets = maskColumn(rules[at] ?? "text", value, context);
+      const masked = persons[at]?.(secrets) ?? secrets;
       return masked === value ? cell : escapeTsv(masked);
     })
     .join("\t");
@@ -64,12 +66,13 @@ export function grepKnowledge(build: Snapshot, key: string, pattern: RegExp, opt
     const lines = readFileSync(path.join(build.dir, `${name}.tsv`), "utf8").split("\n");
     const header = (lines[0] ?? "").split("\t");
     const rules = header.map((column) => STORED_RULES[name]?.[column] ?? "text");
+    const persons = header.map((column) => (build.maskPersons ? shownCondition(name, column) : undefined));
     const id = header.indexOf("sys_id");
     // Line 1 is the header; numbers are file line numbers.
     for (let index = 1; index < lines.length; index++) {
       const stored = lines[index] ?? "";
       if (!stored) continue;
-      const line = maskLine(stored, rules, context);
+      const line = maskLine(stored, rules, persons, context);
       if (!pattern.test(line)) continue;
       if (hits.length >= max) {
         more++;

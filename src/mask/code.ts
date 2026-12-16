@@ -15,6 +15,8 @@
 // - A comment is read as a log line, and the stricter way where it names a secret (broken.ts).
 // - A regular expression that holds a credential becomes one marker.
 //
+// What identifies a person is masked by other rules over the same literals (maskLiterals, B-292: person-fields.ts).
+//
 // Source that does not parse is refused, with no text: plain-text masking of it would not know what is a
 // name and what a value. Its callers keep an outline and metadata only. As every mask here it is an
 // accident guard, not a boundary.
@@ -43,6 +45,17 @@ export interface SourceContext extends MaskContext {
 
 /** Masked source and how many values were masked, or why there is none: never a part of the source. */
 export type MaskedSource = { ok: true; value: string; count: number } | { ok: false; reason: string };
+
+/** Other rules than the secrets' for the literals of source (person-fields.ts): what goes, and what stands in its place. */
+export interface LiteralRules {
+  marker: string;
+  /** The parts of a text that go, in order: of literals joined to each other, of a comment, of a regular expression's pattern. */
+  ranges(text: string): Array<[number, number]>;
+  /** The parts of a comment that go, with what opens and closes it; by `ranges` when absent. */
+  comment?(text: string): Array<[number, number]>;
+  /** Called for each node, the program first: `hide` marks a string literal, a part of a template or a regular expression that goes whole. */
+  place?(node: AnyNode, hide: (node: AnyNode) => void): void;
+}
 
 /** Longer source is refused: the parser's time grows with the square of some texts. */
 const MAX_SOURCE = 262_144;
@@ -146,12 +159,12 @@ function slotOf(source: string, start: number, end: number, cooked: string, temp
 }
 
 /** A slot's content with the characters of `hidden` (by their index in its text) masked, each run as one marker; line breaks in a run stay after it. */
-function render(slot: Slot, hidden: (index: number) => boolean): string {
+function render(slot: Slot, hidden: (index: number) => boolean, marker: string): string {
   let out = "";
   let at = 0;
   let run: string | undefined;
   const close = (): void => {
-    if (run !== undefined) out += MARKER + run;
+    if (run !== undefined) out += marker + run;
     run = undefined;
   };
   for (const { raw, cooked } of slot.units) {
@@ -177,6 +190,17 @@ function render(slot: Slot, hidden: (index: number) => boolean): string {
 type Piece = Slot | { code: string };
 const isSlot = (piece: Piece): piece is Slot => "units" in piece;
 const CODE_PIECE: Piece = { code: "${x}" };
+
+/** `text` with each of `ranges`, which are in order, replaced by `marker`. */
+export function replaceRanges(text: string, ranges: ReadonlyArray<readonly [number, number]>, marker: string): string {
+  let out = "";
+  let at = 0;
+  for (const [from, to] of ranges) {
+    out += text.slice(at, from) + marker;
+    at = to;
+  }
+  return out + text.slice(at);
+}
 
 /** `[from, to)` of `text` that a masked copy shows as markers; undefined when the copy is not `text` with parts replaced. */
 function hiddenRanges(text: string, masked: string): Array<[number, number]> | undefined {
@@ -263,7 +287,7 @@ function targetNamesSecret(node: AnyNode): boolean {
 // --- one pass ---------------------------------------------------------------------------------
 
 /** The children of a node, in order. */
-function* childrenOf(node: AnyNode): Generator<AnyNode> {
+export function* childrenOf(node: AnyNode): Generator<AnyNode> {
   for (const value of Object.values(node) as unknown[]) {
     for (const item of Array.isArray(value) ? (value as unknown[]) : [value]) {
       if (typeof item === "object" && item !== null && typeof (item as { type?: unknown }).type === "string") yield item as AnyNode;
@@ -288,17 +312,21 @@ class Pass {
   constructor(
     private readonly source: string,
     private readonly context: MaskContext,
-  ) {}
+    private readonly rules?: LiteralRules,
+  ) {
+    this.marker = rules?.marker ?? MARKER;
+  }
+  private readonly marker: string;
 
   run({ program, comments }: Source): string {
     this.visit(program, false);
     for (const pieces of this.joins) this.maskJoin(pieces);
     for (const slot of this.secret) {
-      if (saysNothing(slot.text)) continue;
+      if (this.rules ? slot.text === "" : saysNothing(slot.text)) continue;
       this.change(
         slot.start,
         slot.end,
-        render(slot, () => true),
+        render(slot, () => true, this.marker),
       );
     }
     for (const comment of comments) this.maskComment(comment);
@@ -469,6 +497,18 @@ class Pass {
 
   /** Marks the literals that stand in a secret's place by the structure at `node`. */
   private hideIn(node: AnyNode, returnsSecret: boolean): void {
+    if (this.rules) {
+      const regex = (value: AnyNode): void => {
+        if (value.type === "Literal" && value.regex) this.change(value.start, value.end, `/${this.marker}/${value.regex.flags}`);
+      };
+      if (node.type === "Literal" && node.regex && this.rules.ranges(node.regex.pattern.replace(/\\([^\w\s])/g, "$1")).length > 0) regex(node);
+      this.rules.place?.(node, (value) => {
+        if (value.type === "TemplateElement") this.secret.add(this.quasiSlot(value));
+        else if (value.type === "Literal" && typeof value.value === "string") this.secret.add(this.literalSlot(value));
+        else regex(value);
+      });
+      return;
+    }
     switch (node.type) {
       case "VariableDeclarator":
         if (targetNamesSecret(node.id)) this.hide(node.init);
@@ -547,9 +587,15 @@ class Pass {
   /** The text that literals and code make together, masked; what goes is taken out of the literals it stands in. */
   private maskJoin(pieces: readonly Piece[]): void {
     const text = pieces.map((piece) => (isSlot(piece) ? piece.text : piece.code)).join("");
-    const masked = maskCodeText(text, this.context);
-    if (masked === text) return;
-    const ranges = hiddenRanges(text, masked);
+    let ranges: Array<[number, number]> | undefined;
+    if (this.rules) {
+      ranges = this.rules.ranges(text);
+      if (ranges.length === 0) return;
+    } else {
+      const masked = maskCodeText(text, this.context);
+      if (masked === text) return;
+      ranges = hiddenRanges(text, masked);
+    }
     let at = 0;
     /** The first range that ends after the piece starts: both run in the text's order, so one walk over each is enough. */
     let next = 0;
@@ -569,7 +615,7 @@ class Pass {
     // A mask that ends inside the place of some code leaves no telling what it covers: every literal goes.
     const whole = ranges === undefined || spans.some(({ piece, length, own }) => !isSlot(piece) && own.some(([from, to]) => from > 0 || to < length));
     for (const { piece, own } of spans) {
-      if (!isSlot(piece) || this.secret.has(piece) || piece.text === "" || SCHEME.test(piece.text)) continue;
+      if (!isSlot(piece) || this.secret.has(piece) || piece.text === "" || (!this.rules && SCHEME.test(piece.text))) continue;
       if (!whole && own.length === 0) continue;
       let range = 0;
       // `render` asks for the characters in order.
@@ -577,12 +623,16 @@ class Pass {
         while (range < own.length && (own[range] as [number, number])[1] <= index) range++;
         return index >= (own[range]?.[0] ?? Infinity);
       };
-      this.change(piece.start, piece.end, render(piece, whole ? () => true : hidden));
+      this.change(piece.start, piece.end, render(piece, whole ? () => true : hidden, this.marker));
     }
   }
 
   private maskComment({ block, start, end }: CommentRange): void {
     const text = this.source.slice(start, end);
+    if (this.rules) {
+      this.change(start, end, replaceRanges(text, this.rules.comment?.(text) ?? this.rules.ranges(text), this.marker));
+      return;
+    }
     const count = { n: 0 };
     let masked = maskProse(text, count, (part) => maskCodeText(part, this.context));
     if (masked === text) return;
@@ -613,6 +663,15 @@ function sameCode(before: Source, after: Source, source: string, masked: string)
  * its level, when it is longer than MAX_SOURCE, and when the masked code would not be the same code.
  */
 export function maskSource(source: string, { level = "latest", ...context }: SourceContext = {}): MaskedSource {
+  return maskWith(source, level, context);
+}
+
+/** Source with what `rules` say of its literals, comments and regular expressions masked; refused as maskSource refuses it. */
+export function maskLiterals(source: string, rules: LiteralRules): MaskedSource {
+  return maskWith(source, "latest", {}, rules);
+}
+
+function maskWith(source: string, level: SourceLevel, context: MaskContext, rules?: LiteralRules): MaskedSource {
   if (source.length > MAX_SOURCE) return { ok: false, reason: `the source is longer than ${MAX_SOURCE} characters` };
   let parsed: Source;
   try {
@@ -626,7 +685,7 @@ export function maskSource(source: string, { level = "latest", ...context }: Sou
     let value = source;
     let count = 0;
     for (let n = 0; n < PASSES; n++) {
-      const pass = new Pass(value, context);
+      const pass = new Pass(value, context, rules);
       const masked = pass.run(parsed);
       if (masked === value)
         return sameCode(first, parsed, source, value) ? { ok: true, value, count } : { ok: false, reason: "the masked source is other code" };

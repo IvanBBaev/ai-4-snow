@@ -17,6 +17,7 @@
 import { gunzipSync } from "node:zlib";
 import { maskColumn, maskLogLine, type MaskContext, type MaskRule } from "../mask/index.js";
 import type { ScriptExecutor } from "../runner.js";
+import { maskDatasets } from "./persons.js";
 import { attributionTrailer, freshAttribution, type Attribution, type LiveIdentity } from "../protocol.js";
 
 export interface DatasetSpec {
@@ -53,6 +54,11 @@ export interface DatasetSpec {
    * value (`YYYY-MM-DD HH:MM:SS`); the first page still counts the rows of the whole query.
    */
   since?: string;
+  /**
+   * The literals that identify a person are masked in this dataset's conditions (B-292; persons.ts withPersons). Not
+   * posted; it is in the spec hash, so rows kept with and without that mask are never merged, and a resume starts over.
+   */
+  persons?: true;
 }
 
 /** Which domains a discover reads on a domain-separated instance (OD-31 Q4, B-340). */
@@ -750,6 +756,8 @@ export interface Extracted {
   warnings: string[];
   /** The domain names were read and kept (B-340): the reading's `names`. */
   domainNames?: boolean;
+  /** The conditions are masked for what identifies a person (B-292). */
+  maskedPersons?: boolean;
 }
 
 export class ExtractError extends Error {}
@@ -854,6 +862,8 @@ export interface DatasetState {
   updated?: string;
   /** Every page is stored. */
   done?: true;
+  /** Its conditions are masked as if every field were a person's, until the dictionary is complete (persons.ts): a resume reads it again. */
+  held?: true;
   /** An optional dataset that failed: why. Its rows are dropped. */
   skipped?: string;
   /** With `skipped`: the table does not exist, so its rows are gone rather than unread (B-329). */
@@ -977,13 +987,17 @@ export async function extractInto(
   return warnings;
 }
 
-/** Extracts into memory (tests and small tools; discover streams to staging files instead). */
+/**
+ * Extracts into memory (tests and small tools; discover streams to staging files instead). `persons`, the default: the conditions
+ * are masked for what identifies a person, as on `confidential` (B-292).
+ */
 export async function extract(
   executor: ScriptExecutor,
   progress: (line: string) => void = () => undefined,
   datasets: DatasetSpec[] = DATASETS,
   attribution: Attribution = freshAttribution("discover"),
   reading: DomainReading = SESSION_DOMAINS,
+  persons = true,
 ): Promise<Extracted> {
   const info = await instanceInfo(executor, attribution);
   const rows: Record<string, string[][]> = {};
@@ -997,6 +1011,8 @@ export async function extract(
       delete rows[file];
     },
   };
-  const warnings = await extractInto(executor, target, attribution, progress, datasetsFor(info, datasets, reading));
-  return { info, datasets: rows, warnings, domainNames: reading.names };
+  const specs = datasetsFor(info, datasets, reading);
+  const warnings = await extractInto(executor, target, attribution, progress, specs);
+  if (persons) warnings.push(...maskDatasets(specs, rows));
+  return { info, datasets: rows, warnings, domainNames: reading.names, maskedPersons: persons };
 }

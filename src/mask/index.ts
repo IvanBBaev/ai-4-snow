@@ -1,15 +1,29 @@
 // The masking (B-250, B-240): a leaf that imports nothing from the rest of src/. The rules are in
 // text.ts (URLs, conditions, log lines, results), code.ts (code), broken.ts (text whose structure is
 // broken), person.ts (a person's free text: a reason, a ticket, a waiver), connection.ts and names.ts;
-// the patterns and the versions in masking.json.
+// the patterns and the versions in masking.json. person-fields.ts masks what identifies a person, on
+// `confidential` only (B-292): its callers ask policy.ts and mask the secrets first.
 
 import { maskSource } from "./code.js";
 import { MARKER } from "./marker.js";
 import { maskPlain, maskText, maskUrl, type MaskContext } from "./text.js";
 
 export { maskSource, maskSourceLines, type MaskedSource, type SourceContext, type SourceLevel } from "./code.js";
-export { MARKER } from "./marker.js";
+export { EMAIL_MARK, MARKER, PERSON_MARKER, PHONE_MARK, SCRIPT_NOTE } from "./marker.js";
 export { maskPersonText } from "./person.js";
+export {
+  ANY_FIELD,
+  EVERY_FIELD,
+  maskContacts,
+  maskPersons,
+  PersonDictionary,
+  phoneRuleOn,
+  type ConditionContext,
+  type ConditionKind,
+  type PhoneRecord,
+  type ReadQuery,
+} from "./person-fields.js";
+export { strongest, type Compared, type PersonFields } from "./person-code.js";
 export {
   isCredentialKey,
   isSecretName,

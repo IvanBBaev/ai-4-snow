@@ -8,7 +8,8 @@
     "connection: the keys of a connection string (`Server=…;Password=…`). The value of a secretKeys key is masked where a contextKeys key stands in the same string.",
     "tokens: credentials recognised by their own shape, anywhere in text, results, logs, URLs and code. `keep`: the first group (the name before the value) stays. They are looked for after the URLs, the `name=value` pairs and the calls, so one that runs on (a cookie header, a signature of several parts) never takes a name away from a value; a pattern of several parts therefore reads over a marker. For the same reason the ones that take one value come before those. Never commit a real-looking token: tests build their samples at run time.",
     "url.webhookHosts: hosts whose path after the first `keep` segments is a credential (those segments go through the segment rules, as any other: a token, a high-entropy segment, the segment after a secret-named one, a hook segment, a `%2F`). url.hookSegments: a path segment after which every further segment is masked (`/hooks/<token>`, `/api/webhooks/<id>/<token>`; behind a `%2F` inside a segment too). url.secretSegments: a path segment whose next segment is masked whatever it holds, a sys_id or a GUID too (`/key/<key>`, `/token/<token>`; a `%2F` in it too; behind a `%2F` inside a segment such a name masks the rest of that segment), as is the segment after one whose name is secret (secretName or fieldNames: `/client_secret/<value>`, `/x-api-key/<value>`); a `${…}` placeholder and url.actionSegments stay. url.actionSegments: words that follow a secret-named segment as an action, not as its value (`/token/refresh`, `/password/reset`); a secret spelled like one of them stays visible.",
-    "url.highEntropy: a path segment of at least minLength base62 / base64url / hex characters is masked when its words are short (mean length below maxMeanWordLength) or it holds at least minDigitRuns runs of digits with minDigits digits in all. 32-hex sys_ids, GUIDs and plain numbers are never masked by this rule; src/mask/text.ts says where a 32-hex segment is a sys_id."
+    "url.highEntropy: a path segment of at least minLength base62 / base64url / hex characters is masked when its words are short (mean length below maxMeanWordLength) or it holds at least minDigitRuns runs of digits with minDigits digits in all. 32-hex sys_ids, GUIDs and plain numbers are never masked by this rule; src/mask/text.ts says where a 32-hex segment is a sys_id.",
+    "person: what identifies a person in a kept condition, on `confidential` only (B-292; src/mask/person-fields.ts). contactTypes: the dictionary types of e-mail addresses and phone numbers. userTable and userFields: the fields of the user table, and of the tables that extend it, that name or reach a person; every path through a reference to it counts too. accountFields: the fields that hold a user name on every table. fieldNames: the names that count for a field the dictionary does not know."
   ],
   "versions": [
     {
@@ -106,6 +107,11 @@
       "version": 24,
       "relaxes": false,
       "what": "FIX-295: in a secret's value, a quoted literal in a `//` comment on its own line after a line that ends in `?` or `:`, and the literals of a `{` that starts the line after one (keys too); the literals of a line that starts with `/` after a line of a secret that leaves a quote open; a bare value or literal after a line that starts with `+`, `||` or `??` and follows a group."
+    },
+    {
+      "version": 25,
+      "relaxes": false,
+      "what": "B-292: on confidential, the literals that a kept condition compares with a person's field, and the e-mail addresses in the script a journal line keeps."
     }
   ],
   "fieldNames": [
@@ -300,5 +306,13 @@
     ],
     "actionSegments": ["refresh", "revoke", "introspect", "exchange", "validate", "verify", "rotate", "renew", "reset", "change", "generate", "create", "list"],
     "highEntropy": { "minLength": 20, "maxMeanWordLength": 3, "minDigitRuns": 3, "minDigits": 4 }
+  },
+  "person": {
+    "contactTypes": ["email", "ph_number", "phone_number", "phone_number_e164"],
+    "userTable": "sys_user",
+    "userFields": ["name", "first_name", "middle_name", "last_name", "user_name", "email", "phone", "mobile_phone", "home_phone"],
+    "accountFields": ["sys_created_by", "sys_updated_by"],
+    "fieldNames": { "pattern": "(?:^|_)(?:e_?mail|phone|mobile|first_name|last_name|user_?name|e_?mail_address|(?:phone|mobile)_number)$|^(?:u_)?name$", "flags": "" },
+    "getters": { "pattern": "(?:^|_)users?(?!_(?:agent|criteria|roles?|languages?|time_?zone)(?:_|$))(?:_|$)|(?:^|_)user_?(?:name|id)s?$|^(?:full|display)_name$|(?:^|_)(?:caller|requester|requestor|assignee|employee|approver|manager)_name$|(?:^|_)(?<!(?:^|_)last_)login(?:_(?:name|id))?$", "flags": "" }
   }
 }

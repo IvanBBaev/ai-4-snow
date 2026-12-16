@@ -8,7 +8,7 @@
 // current masking on its way out, as a page of the knowledge does. A line the CLI writes now prints as it
 // is stored. A value whose name an older masking took along has no name left in the file, and can show.
 
-import { isSecretName, MARKER, maskLogLine, maskPersonText, maskScript } from "./mask/index.js";
+import { isSecretName, MARKER, maskContacts, maskLogLine, maskPersonText, maskScript, SCRIPT_NOTE } from "./mask/index.js";
 
 /** Deeper values are replaced whole (fail closed) rather than walked; nothing that deep is printed (src/output.ts HISTORY_CUTS). */
 const MAX_DEPTH = 64;
@@ -22,9 +22,10 @@ const OUTLINED_SINCE = 8;
  * its outline here (src/mask/text.ts maskScript). Every other one is read as a script never masked: an older
  * masking (a line without `maskVersion`) can have left a value in a script that did not parse.
  */
-function shownScript(line: Record<string, unknown>, script: string): string {
+function shownScript(line: Record<string, unknown>, script: string, persons: boolean): string {
   const judged = line.scriptMasked === true && typeof line.maskVersion === "number" && line.maskVersion >= OUTLINED_SINCE;
-  return maskScript(script, judged).value;
+  const secrets = maskScript(script, judged).value;
+  return persons ? maskContacts(secrets) : secrets;
 }
 
 /** A fingerprint as the journal writes it (src/keys.ts keyedFingerprint), or as a layout before the key id wrote it (a bare run), in the members that hold one: eight digits and a long run read as a vendor's token. */
@@ -86,11 +87,12 @@ function holdsValue(value: unknown): boolean {
 /**
  * One string member of a line, as `history show` prints it (FIX-212): a `script` as code, a fingerprint as
  * written, a member the CLI writes in a fixed form as a log line, and every other member as a person's free text
- * (FIX-157). Only the script's reading looks at `line`. Pure and linear; it masks to itself (its output, read again
- * as the line would be after the script is masked, is unchanged), which src/history.ts's scrub relies on.
+ * (FIX-157). Only the script's reading looks at `line` and `persons` (shownScript, B-292). Pure and linear; it masks
+ * to itself (its output, read again as the line would be after the script is masked, is unchanged), which
+ * src/history.ts's scrub relies on.
  */
-export function shownText(name: string, value: string, line: Record<string, unknown>): string {
-  if (name === "script") return shownScript(line, value);
+export function shownText(name: string, value: string, line: Record<string, unknown>, persons = true): string {
+  if (name === "script") return shownScript(line, value, persons);
   if (FINGERPRINTS.has(name) && FINGERPRINT.test(value)) return value;
   if (FIXED_FORM.has(name)) return maskLogLine(value).value;
   return maskPersonText(value).value;
@@ -101,20 +103,25 @@ export function shownText(name: string, value: string, line: Record<string, unkn
  * member (shownText: a `script` as code, a fixed-form member as a log line, any other as a person's free text),
  * each member's name as a log line, and the whole value of a member whose name names a secret. A fingerprint the
  * journal wrote stays, as do the order of the members and, under any other name, numbers, booleans and null.
+ * `persons`, the default: the class in force masks what identifies a person, so a script shows no e-mail address,
+ * whatever class its line was written under (B-292); a script that shows otherwise than it was kept has its note.
  */
-export function maskShown(value: unknown, depth = 0, name = "", line: Record<string, unknown> = {}): unknown {
-  if (typeof value === "string") return name === "" ? maskLogLine(value).value : shownText(name, value, line);
+export function maskShown(value: unknown, persons = true, depth = 0, name = "", line: Record<string, unknown> = {}): unknown {
+  if (typeof value === "string") return name === "" ? maskLogLine(value).value : shownText(name, value, line, persons);
   if (value === null || typeof value !== "object") return value;
   if (depth >= MAX_DEPTH) return MARKER;
   // A string in a list is read by the member the list stands in.
-  if (Array.isArray(value)) return value.map((item) => maskShown(item, depth + 1, name, line));
+  if (Array.isArray(value)) return value.map((item) => maskShown(item, persons, depth + 1, name, line));
   const record = value as Record<string, unknown>;
   // fromEntries defines own properties, so a "__proto__" member stays a plain one.
   return Object.fromEntries(
-    Object.entries(record).map(([key, item]) => [
-      maskLogLine(key).value,
-      isSecretName(key) && holdsValue(item) ? MARKER : maskShown(item, depth + 1, key, record),
-    ]),
+    Object.entries(record).flatMap(([key, item]): Array<[string, unknown]> => {
+      if (key === "script" && typeof item === "string") {
+        const shown = shownScript(record, item, persons);
+        return [[key, shown], ...(shown !== item && record.scriptNote === undefined ? ([["scriptNote", SCRIPT_NOTE]] as Array<[string, unknown]>) : [])];
+      }
+      return [[maskLogLine(key).value, isSecretName(key) && holdsValue(item) ? MARKER : maskShown(item, persons, depth + 1, key, record)]];
+    }),
   );
 }
 

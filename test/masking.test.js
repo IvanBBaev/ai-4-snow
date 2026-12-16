@@ -13,7 +13,8 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isSecretFieldName, secretTextPatterns, secretValueKind } from "../build/analyzer/api.js";
-import { MARKER, MASK_VERSION, maskColumn, maskLogLine, maskText, maskUrl } from "../build/mask/index.js";
+import { parseEncodedQuery } from "../build/analyzer/encoded-query.js";
+import { MARKER, MASK_VERSION, maskColumn, maskLogLine, maskPersons, maskText, maskUrl, PersonDictionary } from "../build/mask/index.js";
 import { namesSecret, parsesAsCode } from "../build/mask/broken.js";
 import { maskAsVersion19, readingsOf } from "../build/mask/text.js";
 import { redactLogs, redactValue } from "../build/redact.js";
@@ -1528,6 +1529,32 @@ test("a megabyte of nested calls, of values that are code or of unclosed placeho
   }
 });
 
+// --- what identifies a person (B-292; the rest is in test/mask-person-fields.test.js) -------------------
+
+test("a kept condition: the literal of a person's field goes, a sys_id stays, and the parser gives the same terms before and after; a field nobody knows counts by its name (B-292 AC1)", () => {
+  const P = "[REDACTED:person]";
+  const fields = new PersonDictionary();
+  for (const table of ["incident", "sys_user"]) fields.addTable(table, "");
+  fields.addField("incident", "caller_id", "reference", "sys_user");
+  fields.addField("incident", "assigned_to", "reference", "sys_user");
+  fields.addField("incident", "u_reach", "email", "");
+  fields.addField("incident", "u_call", "ph_number", "");
+  fields.addField("incident", "u_label", "string", "");
+  const mask = (text) => maskPersons("query", text, { table: "incident", fields, parse: parseEncodedQuery });
+  const terms = (text) => parseEncodedQuery(text).groups.map((group) => group.terms.map(({ field, operator }) => [field.name, operator]));
+  for (const [text, want] of Object.entries({
+    "caller_id.email=jane@example.com^active=true": `caller_id.email=${P}^active=true`,
+    "assigned_to=0123456789abcdef0123456789abcdef": "assigned_to=0123456789abcdef0123456789abcdef",
+    "u_reach=x^ORu_call=5550100^u_label=x": `u_reach=${P}^ORu_call=${P}^u_label=x`,
+    "caller_id.manager.department.name=Sales": `caller_id.manager.department.name=${P}`,
+    "u_unknown.user_name=jane^u_other=jane": `u_unknown.user_name=${P}^u_other=jane`,
+  })) {
+    assert.equal(mask(text), want);
+    assert.deepEqual(terms(want), terms(text));
+  }
+  assert.equal(mask("Caller=Jane Doe"), P, "what the parser cannot read goes whole (OD-66 E6-Q10)");
+});
+
 // --- the masking version -----------------------------------------------------------------------
 
 /**
@@ -1535,13 +1562,9 @@ test("a megabyte of nested calls, of values that are code or of unclosed placeho
  * of src/mask/masking.json, with what it does and whether it relaxes, and its hashes here (B-250, B-240).
  * `data` holds the versions too, so neither what an entry says nor its `relaxes` changes unseen.
  * `engine` is the tokens of build/mask/*.js, so a comment or a line break changes nothing. A change that
- * has not landed yet stays in its version. The hashes of versions 6 to 8 were of other files.
+ * has not landed yet stays in its version. The hashes of versions 6 to 9 were of other files.
  */
 const PINNED = {
-  9: {
-    data: "06bfa55f6b0f125f9e2315580aedaf0671e711050b0657639cb67d0e525143d1",
-    engine: "9ce28c2ab928d75ebee37f57e1d466762304c7c3a3c329db00863ffb0abeea89",
-  },
   10: {
     data: "29e731577c169cb4f5531807def2269669d2b86090de3404734104ed0ff3a6e4",
     engine: "db650087fb74904837e621fe92010149049d0080a5484125063271c223efa3b1",
@@ -1602,6 +1625,10 @@ const PINNED = {
     data: "a9c0b939f0465af102f2d10c78839b63321d12b96238f8c6a6ef10602608eb0e",
     engine: "b0c48e634bff08155046ae0ef25c33a24385a8dce7c0335edd78ce3474b9fd10",
   },
+  25: {
+    data: "68d3bb396a23ca659d4c985d38c11dd900b2eb584eb88e7d01e9535e21750c93",
+    engine: "33b82f2f89b21b0a7bc8d8556250e041cc236437c75df49be050f2075105e4d6",
+  },
 };
 
 /** The tokens of a module, without comments and white space. */
@@ -1631,6 +1658,8 @@ test("the data and the code of the masking are pinned per masking version (B-240
     "index.js",
     "marker.js",
     "names.js",
+    "person-code.js",
+    "person-fields.js",
     "person.js",
     "query-operators.js",
     "text.js",

@@ -2763,3 +2763,101 @@ test("B-022 AC 3: a discover killed mid-build frees the instance lock at its TTL
   assert.equal(late.ok, true, late.message);
   assert.match(late.warnings[0], new RegExp(`took over a stale lock of a discover started ${held.startedAt} \\(process ${child.pid} on `));
 });
+
+// --- B-292: the conditions by the profile's class -----------------------------------------------------------
+
+const PERSON = "[REDACTED:person]";
+/** One condition of each kind that compares a person's field, and what `kb` views show them. */
+const withConditions = {
+  ...extracted,
+  maskedPersons: false,
+  datasets: {
+    ...extracted.datasets,
+    overrides: [["incident", "assigned_to", "task", "0", "", "0", "0", "0", "0", "1", "email=jane@example.com^active=true"]],
+    business_rules: [
+      ["b1", "incident", "Set caller", "before", "100", "1", "1", "1", "0", "0", "global", "1", `caller_id.email=jane@example.com^active=true`, ""],
+      ["b2", "task", "Task audit", "after", "200", "0", "0", "1", "0", "0", "global", "1", `assigned_to=${"a".repeat(32)}^state=2`, ""],
+    ],
+    flows: [["f".repeat(32), "Onboard", "flow", "published", "1", "global", "system", ""]],
+    flow_triggers: [["g1", "f".repeat(32), "record_create", "", JSON.stringify({ table: "incident", condition: "caller_id.name=Jane Doe^state=1" })]],
+    db_views: [["v1", "u_people_view", "People", "global"]],
+    db_view_tables: [["w1", "v1", "incident", "inc", "100", "usr_email = 'jane@example.com'", "0"]],
+  },
+};
+const LITERALS = /jane/i;
+/** `argv` of kb views that show a condition. */
+const VIEWS = [
+  ["kb", "grep", "active=true|state=|usr_", "--in", "overrides,business_rules,flow_triggers,db_view_tables"],
+  ["kb", "table", "incident"],
+  ["kb", "table", "incident", "--all"],
+  ["kb", "field", "incident.assigned_to"],
+  ["kb", "table", "u_people_view"],
+  ["kb", "table", "u_people_view", "--all"],
+  ["kb", "page", `flows/global/onboard--${"f".repeat(12)}`],
+];
+const setClass = (env, dataClass) => {
+  const file = path.join(env.AI4SNOW_HOME, "instances", "dev.env");
+  writeFileSync(file, readFileSync(file, "utf8").replace(/SN_DATA_CLASS=\w+/, `SN_DATA_CLASS=${dataClass}`), { mode: 0o600 });
+};
+
+test("a discover masks the literals of persons on `confidential` only, and the build says so (B-292 AC1)", async () => {
+  const env = { AI4SNOW_HOME: process.env.AI4SNOW_HOME };
+  const { fetchImpl } = fakeInstance(withConditions);
+  for (const [dataClass, caller] of [
+    ["confidential", PERSON],
+    ["internal", "jane@example.com"],
+    ["synthetic", "jane@example.com"],
+  ]) {
+    const name = `p${dataClass}`;
+    writeInstance(env, name, { host: "dev1.service-now.com", dataClass, ...(dataClass === "confidential" ? { auth: {} } : {}) });
+    const { exit, json } = await runCli(["discover", "-i", name], { env, fetchImpl });
+    assert.equal(exit, 0, json.message);
+    const rules = readTsv(name, "business_rules").map((row) => row.filter_condition);
+    assert.deepEqual(rules, [`caller_id.email=${caller}^active=true`, `assigned_to=${"a".repeat(32)}^state=2`], dataClass);
+    assert.equal(readMeta(name).maskedPersons, dataClass === "confidential");
+  }
+});
+
+test("an instance that reports another identity than the confirmed one is masked as `confidential` in that same discover (B-292)", async () => {
+  const env = { AI4SNOW_HOME: process.env.AI4SNOW_HOME };
+  writeInstance(env, "dev", { dataClass: "internal" });
+  const read = (kb) => runCli(["discover", "-i", "dev"], { env, fetchImpl: fakeInstance(kb).fetchImpl });
+  assert.equal((await read(withConditions)).exit, 0);
+  assert.equal(readMeta("dev").maskedPersons, false);
+  const { exit, json } = await read({ ...withConditions, info: { ...withConditions.info, instanceName: "dev2" } });
+  assert.equal(exit, 0, json.message);
+  assert.equal(readMeta("dev").maskedPersons, true);
+  assert.equal(readTsv("dev", "business_rules")[0].filter_condition, `caller_id.email=${PERSON}^active=true`);
+});
+
+test("kb masks the conditions of a build kept on `internal` once the class is `confidential`, its cached pages too, and says what the files may hold (B-292)", async () => {
+  const env = { AI4SNOW_HOME: process.env.AI4SNOW_HOME };
+  writeInstance(env, "dev", { dataClass: "internal" });
+  const { exit } = await runCli(["discover", "-i", "dev"], { env, fetchImpl: fakeInstance(withConditions).fetchImpl });
+  assert.equal(exit, 0);
+  const kb = (argv) => runCli([...argv, "-i", "dev"], { env });
+  let visible = 0;
+  for (const argv of VIEWS) if (LITERALS.test((await kb(argv)).stdout)) visible++;
+  assert.ok(visible >= 6, `${visible} views show the literal on internal, and the pages are cached`);
+  setClass(env, "confidential");
+  for (const argv of VIEWS) {
+    const { stdout } = await kb(argv);
+    assert.doesNotMatch(stdout, LITERALS, argv.join(" "));
+    assert.match(stdout, /were stored without masking what identifies a person/, argv.join(" "));
+  }
+  const grep = (await kb(VIEWS[0])).stdout;
+  for (const shown of [`email=${PERSON}`, `caller_id.email=${PERSON}`, "a".repeat(32), "state=2", `caller_id.name=${PERSON}`, `usr_email = '${PERSON}'`])
+    assert.ok(grep.includes(shown), `${shown} in ${grep}`);
+  assert.equal((await kb(["kb", "grep", "jane@example"])).stdout.includes("0 hit(s)"), true, "the pattern never sees one");
+  const status = await kb(["kb", "status"]);
+  assert.match(status.json.warnings.join("\n"), /its files may still hold such a literal; rebuild it: ai-4-snow discover -i dev/);
+  const pages = await kb(["kb", "pages", "build"]);
+  assert.equal(pages.exit, 64, "no page is cached of rows masked as they are read");
+  // Back on internal (by hand, nothing confirmed yet) the cache holds what it held: nothing masked went into it.
+  setClass(env, "internal");
+  assert.match((await kb(["kb", "table", "u_people_view"])).stdout, LITERALS);
+  const unreadable = path.join(env.AI4SNOW_HOME, "instances", "dev.env");
+  writeFileSync(unreadable, readFileSync(unreadable, "utf8").replace(/SN_DATA_CLASS=\w+/, "SN_DATA_CLASS=whatever"), { mode: 0o600 });
+  const refused = await kb(["kb", "table", "u_people_view"]);
+  assert.doesNotMatch(refused.stdout, LITERALS, "a class that does not read counts as confidential, or kb refuses");
+});

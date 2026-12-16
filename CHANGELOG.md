@@ -60,6 +60,16 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   exit 64 with different messages. The host's key, `instance_name` and `instance_id` decide which
   instance a build is of: one from before a clone or a reset is refused also when both were taken from
   the same host. A write with a `--kb` build that is not the current one is refused as before (B-330).
+- On a `confidential` profile, `discover` masks what identifies a person in the conditions it keeps
+  (qualifiers, filter, trigger and UI action conditions, join clauses): the value compared with such a
+  field reads `[REDACTED:person]`, and a condition that cannot be read is masked whole. A build warns
+  when fields refer to tables whose parents it did not read, which then count as a person's. The script a
+  `run` leaves in the journal there has `<email>` in place of each e-mail address; what is sent and
+  `scriptHmac` are unchanged. On every class a kept script that is not the one sent has `scriptNote`:
+  "masked: not to be run verbatim". Knowledge built without this mask is shown masked more widely on a
+  `confidential` profile, with a warning, and `kb pages build` exits 64 there until a `discover`. The
+  masking version is 25, so on every class the next `discover --incremental` reads everything once
+  (B-292).
 - `discover --incremental` reads the code metadata (business rules, script includes, client scripts,
   UI actions, flows and flow triggers) in full every time, so a change that keeps an older
   `sys_updated_on` is seen there, and a deleted record there no longer makes it read everything.

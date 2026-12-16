@@ -1701,7 +1701,13 @@ known: run it again, once that process ends when one is named (FIX-076).
 The instance keeps every script it ran, and its result, in
 `sys_script_execution_history`; the journal keeps the script of a `run` or `probe --capabilities`,
 never `discover`'s pages, and never a result's values, and `history purge` never reaches the
-instance's copy. ai-4-snow refuses scripts that change or delete
+instance's copy. On a `confidential` profile the kept script has `<email>` in place of each e-mail
+address in its strings, comments and regular expressions (anywhere, when it does not parse; B-292);
+the instance still runs the script as you wrote it, and `scriptHmac` is of that one. Phone numbers,
+names and the addresses in `--reason`, `--ticket` and messages stay. A kept script that is not the
+one sent, on any class, has `scriptNote`: "masked: not to be run verbatim". A line written while the
+class was lower keeps its addresses in the file, and is shown without them once the class is
+`confidential`. ai-4-snow refuses scripts that change or delete
 that record (the never list); the same account in another process, or an admin-class account,
 can still change it.
 
@@ -1813,7 +1819,37 @@ that its own shape gives away.
 default value, description, join clause and endpoint again when it shows one, so a build made by an
 older version shows them masked too (also the compared value the released masking left after the
 marker it put on `==`: `a =[REDACTED:secret] "…"`); a name, a label or a choice of such a build
-shows as it was stored. While the
+shows as it was stored.
+
+On a `confidential` profile, one that a suspected clone or the production flag raised included,
+`discover` also masks what identifies a person in the conditions it keeps (B-292): a qualifier, a
+filter, trigger or UI action condition and a join clause. The value compared with a person's field
+becomes `[REDACTED:person]` (`caller_id.email=[REDACTED:person]^active=true`). The instance's own
+dictionary says which field that is: one of an e-mail or phone type, a name or account field of
+`sys_user`, a reference to `sys_user`, what a path reaches through one, and `sys_created_by` and
+`sys_updated_by`. A field the dictionary does not have on that table counts when one of its name is
+an e-mail, a phone or a user elsewhere, or by the name alone (`email`, `phone`, `mobile`,
+`first_name`, `last_name`, `user_name` and forms of these such as `email_address` or `username`, also
+after a prefix such as `u_`; `name`, `u_name`). Text shaped like an e-mail address goes whatever the field. sys_ids, `true` and `false`, field names,
+operators and the order of the terms stay. A condition that does not parse becomes
+`[REDACTED:person]` whole. In JavaScript (a `javascript:` value, a UI action's condition) the code
+stays: every literal in an expression that holds a person's value goes (a path to such a field,
+the record itself on a table of users, `gs.getUserName()`, a text that reads as a part of a query on such a field,
+a variable or function with such a name), and so do all of a script that gives what
+a person's field is compared with, or that holds a person's value beside code ai-4-snow does not know, such as
+a variable or a script include's call. Names of fields, tables, properties and roles and the parts
+of an encoded query, where each reads as one by itself, stay there; a script with a number that may be a phone number goes whole. A
+reference to a table whose parents the read does not have counts as one to a person, with a warning
+that says how many such tables there are.
+Names, labels, choices, default values and policy descriptions are not masked for persons. On
+`synthetic` and `internal` nothing of this is masked.
+A build made without this mask, on a profile that is `confidential` now: `kb` warns and masks the
+literals of its conditions that may be a person's, whatever the field (numbers up to six digits, dates,
+sys_ids and names of fields stay), and `kb pages build` exits 64.
+The build's files stay as they were until the next `discover`, or the sweep that follows a raise of
+the class.
+
+While the
 current build predates the current masking, `kb` adds one warning (a second `[ai4snow]` line, or
 `warnings` in JSON) until a `discover` rewrites it. No
 business records, and no script bodies yet (which code is fetched awaits a decision). `run` and
@@ -2007,10 +2043,10 @@ checkpoint after it, so memory stays bounded by one page (for 300k rows the peak
 discover fails or is interrupted (network, Ctrl+C, a bad page, a page past its 120 s, which is
 cancelled once and never retried on its own), the output says
 `resumable: true` and `ai-4-snow discover -i <name> --resume` continues at the page where it
-stopped; its `hint`, and the message of a discover that lost the instance lock, add
+stopped (on `confidential` one stopped inside the fields may read them again from the first page); its `hint`, and the message of a discover that lost the instance lock, add
 `--incremental` only when the staged rows are an incremental refresh's, since rows of a full read,
-also one that `--incremental` began, resume without it (B-329). It resumes only for the same host, instance build tag, discovery version and
-masking version, and only when the checkpoint's `instance_name` and `instance_id` match the
+also one that `--incremental` began, resume without it (B-329). It resumes only for the same host, instance build tag, discovery version, masking version and
+masking of persons (on or off), and only when the checkpoint's `instance_name` and `instance_id` match the
 instance's (a value that only one side reports, or a checkpoint of an older version, does not);
 otherwise it warns and starts over. An instance that reports neither value, at the interrupted
 discover and now, still resumes on host, build tag and specs alone, as before: a gap, since

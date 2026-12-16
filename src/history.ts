@@ -76,8 +76,8 @@ import { ConfigError } from "./errors.js";
 import { cleanUpTo, readCleanNote, removeCleanNote, signatureOf, tailDigest, writeCleanNote, type CleanNote } from "./history-clean.js";
 import { maskStored, shownText } from "./history-view.js";
 import { INSTALL_KEY_FILE, keyedFingerprint, type DerivedKey } from "./keys.js";
-import { MASK_VERSION, maskScript } from "./mask/index.js";
-import type { DataClass, EnvironmentRole } from "./policy.js";
+import { MASK_VERSION, maskContacts, maskScript, SCRIPT_NOTE } from "./mask/index.js";
+import { maskPersonLiterals, type DataClass, type EnvironmentRole } from "./policy.js";
 import type { CancelState, FailureKind, Ran } from "./runner.js";
 import { escapeHiddenInJson } from "./untrusted.js";
 import { acquireLock, LOCK_GRACE_MS, LockBusyError, LockLostError, namedHolder, retryFs, type Lock, type LockInfo, type LockOptions } from "./lock.js";
@@ -151,6 +151,8 @@ export interface StartedEntry {
   /** The script with its secrets masked (B-276); `scriptMasked` says so, and `scriptHmac` is of the script as sent. Never on a generated line. */
   script?: string;
   scriptMasked?: true;
+  /** B-292: SCRIPT_NOTE when `script` is not the text as it was sent. */
+  scriptNote?: string;
   /** FIX-119: the version of the masking (src/mask/text.ts) that masked `script`; a line written before it has none, and readers then judge the script anew. */
   maskVersion?: number;
   /**
@@ -675,14 +677,16 @@ export function scrubLine(line: unknown, keyOf?: HistoryOptions["keyOf"]): unkno
  * an older CLI or an edit left too, and the whole value of a member whose name names a secret, so that a value an older
  * masking or a shallower sweep let through is no longer on disk and show's second pass changes nothing. Ids, hashes,
  * times, codes and the members' names keep their text. A script that changes names the current masking
- * (`scriptMasked`, `maskVersion`), as one masked when written does. The same object when nothing changes.
+ * (`scriptMasked`, `maskVersion`) and has its note (`scriptNote`, B-292), as one masked when written does. The same
+ * object when nothing changes.
  */
 function maskedAgain(line: unknown): unknown {
   if (!isRecord(line) || isMarker(line) || isDropped(line)) return line;
   let next = maskStored(line, ["script"]);
   if (typeof line.script === "string") {
-    const script = shownText("script", line.script, line);
-    if (script !== line.script) next = { ...next, script, scriptMasked: true, maskVersion: MASK_VERSION };
+    // The e-mail addresses go as they went when the line was kept: by the class the line names (B-292).
+    const script = shownText("script", line.script, line, maskPersonLiterals(line.dataClass as DataClass | undefined));
+    if (script !== line.script) next = { ...next, script, scriptMasked: true, maskVersion: MASK_VERSION, scriptNote: SCRIPT_NOTE };
   }
   return next;
 }
@@ -1634,6 +1638,17 @@ function openToAppend(fs: HistoryFs, file: string): { fd: number; created: boole
 }
 
 /**
+ * The kept script of a started line (B-276): its secrets masked and, on `confidential` or a class the line does not name,
+ * the e-mail addresses in it (B-292).
+ */
+function keptScript(script: string, { scriptMasked, scriptNote, dataClass }: StartedEntry): Pick<StartedEntry, "script" | "scriptMasked" | "scriptNote"> {
+  const secrets = maskScript(script, scriptMasked === true).value;
+  const kept = maskPersonLiterals(dataClass) ? maskContacts(secrets) : secrets;
+  const note = kept !== script ? SCRIPT_NOTE : scriptNote;
+  return { script: kept, scriptMasked: true, ...(note !== undefined ? { scriptNote: note } : {}) };
+}
+
+/**
  * The line with the secrets of its free text masked (B-276): the kept script (and `scriptMasked`
  * says so, with the masking's version), read as code by B-250's masker (FIX-002), and text that does not parse the
  * stricter way (FIX-118: of such a script that names a secret only the outline stays); every other member as
@@ -1649,7 +1664,7 @@ export function maskLine(line: HistoryLine): HistoryLine {
     const stored = maskStored({ ...rest, reason, ticket, ...(ticketWaiver !== undefined ? { ticketWaiver } : {}) });
     return {
       ...(stored as Omit<StartedEntry, "script">),
-      ...(script !== undefined ? { script: maskScript(script, line.scriptMasked === true).value, scriptMasked: true as const } : {}),
+      ...(script !== undefined ? keptScript(script, line) : {}),
       // The version that read the script as it was sent: a line masked before keeps its own (FIX-119).
       ...(script !== undefined && line.scriptMasked !== true ? { maskVersion: MASK_VERSION } : {}),
     };

@@ -71,6 +71,7 @@ import {
   type LineageEntry,
 } from "./lineage.js";
 import { INDEXED_DATASETS, RowRuns, storeRowIndex } from "./row-index.js";
+import { shownCondition, SHOWN_CONDITIONS } from "./persons.js";
 import { escapeTsv, FileWriter, tsvLine, unescapeTsv } from "./staging.js";
 
 export { escapeTsv, unescapeTsv };
@@ -136,6 +137,11 @@ export interface KnowledgeMeta {
    * absent in builds made before it. `kb` masks an older build again when it shows a value.
    */
   masking?: number;
+  /**
+   * The literals that identify a person are masked in the conditions (B-292): what a discover on `confidential` keeps. False or
+   * absent for every other build: where the class is `confidential` now, `kb` masks them as it shows them.
+   */
+  maskedPersons?: boolean;
   /** How discover read the rows, and each dataset's watermark (B-802); absent before B-802 and without raw/ rows. */
   refresh?: RefreshMeta;
   warnings: string[];
@@ -206,6 +212,11 @@ export interface Snapshot {
   id: string;
   /** Folder holding meta.json and the TSV files. */
   dir: string;
+  /**
+   * The class is `confidential` now and the build was kept without the mask of what identifies a person (B-292,
+   * KnowledgeMeta.maskedPersons): its conditions are masked as they are read, and no page of it is cached or read from the cache.
+   */
+  maskPersons?: true;
 }
 
 /** `<utc compact>-<hash6>`, e.g. 20261212T010134Z-3f9a1c; sorts by time. */
@@ -784,12 +795,27 @@ export function readTsv(instance: string, file: string, home?: string, build: Sn
     .split("\n")
     .filter((line) => line.length > 0);
   const header = (lines.shift() ?? "").split("\t");
-  return lines.map((line) => {
-    const cells = line.split("\t");
-    const row: Row = {};
-    header.forEach((name, i) => (row[name] = unescapeTsv(cells[i] ?? "")));
-    return row;
+  return shownRows(
+    build,
+    file,
+    lines.map((line) => {
+      const cells = line.split("\t");
+      const row: Row = {};
+      header.forEach((name, i) => (row[name] = unescapeTsv(cells[i] ?? "")));
+      return row;
+    }),
+  );
+}
+
+/** Rows of a build as they may be shown: with the conditions masked where the snapshot says so (B-292). */
+export function shownRows(build: Snapshot, file: string, rows: Row[]): Row[] {
+  if (!build.maskPersons) return rows;
+  const masks = Object.keys(SHOWN_CONDITIONS[file] ?? {}).flatMap((column) => {
+    const mask = shownCondition(file, column);
+    return mask ? [{ column, mask }] : [];
   });
+  if (!masks.length) return rows;
+  return rows.map((row) => ({ ...row, ...Object.fromEntries(masks.map(({ column, mask }) => [column, mask(row[column] ?? "")])) }));
 }
 
 /** overrides.tsv: each attribute is an `*_override` flag and the value that applies when it is set. */
@@ -999,6 +1025,8 @@ export interface KnowledgeSource {
   domainScopeReason?: string;
   /** Domain names were kept (B-340); false when absent. */
   domainNames?: boolean;
+  /** The conditions are masked for what identifies a person (B-292); false when absent. */
+  maskedPersons?: boolean;
 }
 
 /**
@@ -1342,6 +1370,11 @@ those of several domains stand side by side.
 `;
 }
 
+/** INDEX.md's words on the mask of what identifies a person (B-292). */
+const personsIndex = ` A literal compared
+with a person's field (an e-mail address, a phone number, a user's name or a path through a user) reads
+\`[REDACTED:person]\`, and so does a whole condition that cannot be read; sys_ids stay.`;
+
 function indexMarkdown(meta: KnowledgeMeta): string {
   const c = meta.counts;
   const ds = meta.domainSeparated === null ? "unknown" : meta.domainSeparated ? "yes (results depend on the session's domain)" : "no";
@@ -1384,7 +1417,7 @@ longer matches the live instance: read it first.
 | acls.tsv | ${c.acls ?? 0} | ${ACL_COLUMNS.join(", ")} (no roles, conditions or scripts; table is the name's first part) |
 ${meta.domainSeparated === true ? domainIndex(meta) : ""}
 No script bodies are stored. Conditions, qualifiers and join clauses are whole, the value compared
-with a secret-named field, tokens and credentials masked as \`[REDACTED:secret]\`. Endpoints keep
+with a secret-named field, tokens and credentials masked as \`[REDACTED:secret]\`.${meta.maskedPersons ? personsIndex : ""} Endpoints keep
 scheme, host, port and path; user info, query values and fragments are dropped, and webhook, token
 and high-entropy path segments masked (masking version ${meta.masking ?? 1}).
 \`instance.json\` records the instance's identity: host, instance key, profiles, fingerprint.
@@ -1424,6 +1457,7 @@ export function writeKnowledge(instance: string, host: string, extracted: Extrac
     warnings: extracted.warnings,
     rows: (file) => extracted.datasets[file],
     ...(extracted.domainNames ? { domainNames: true } : {}),
+    ...(extracted.maskedPersons ? { maskedPersons: true } : {}),
   };
   return writeKnowledgeFrom(instance, host, source, durationMs, home, hooks);
 }
@@ -1659,6 +1693,7 @@ function writeBuild(
       datasetHashes: Object.fromEntries(names.map((name) => [name, hashes[name] ?? ""])),
       ...(files ? { contentHash: contentHash(files, source.specs ?? {}, MASK_VERSION) } : {}),
       masking: MASK_VERSION,
+      maskedPersons: source.maskedPersons === true,
       ...(source.refresh ? { refresh: source.refresh } : {}),
       warnings: source.warnings,
     };

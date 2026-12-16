@@ -233,6 +233,23 @@ test("class --lower changes the two lines of the profile and the record, and the
   assert.deepEqual(show.json.entry.class, entry.class);
 });
 
+test("a run that raises the class: its `started` line was written before, so it keeps the e-mail address and is shown without it; the next run keeps none (B-292)", async () => {
+  const env = testEnv();
+  writeInstance(env, "dev", { dataClass: "internal" });
+  const script = "return 'jane@example.com'.length;";
+  const run = (instanceId) => runCli(["run", "-", "-i", "dev"], { env, stdin: script, fetchImpl: reporting({ instanceName: "dev1", instanceId }).fetchImpl });
+  await run("a".repeat(32));
+  for (let n = 0; n < 2; n += 1) assert.equal((await run("b".repeat(32))).exit, 0);
+  const entries = readHistory("dev", dataDir(env));
+  const kept = entries.filter((entry) => entry.command === "run").map((entry) => [entry.started.dataClass, entry.started.script, entry.started.scriptNote]);
+  const asWritten = ["internal", script, undefined];
+  assert.deepEqual(kept.sort(), [["confidential", "return '<email>'.length;", "masked: not to be run verbatim"], asWritten, asWritten].sort());
+  for (const { id } of entries) {
+    const { stdout } = await runCli(["history", "show", id, "-i", "dev"], { env });
+    assert.doesNotMatch(stdout, /jane@/);
+  }
+});
+
 test("another instance behind the profile, or a production flag, makes the class confidential until a person confirms again", async () => {
   const env = testEnv();
   writeInstance(env, "dev", { dataClass: "synthetic" });

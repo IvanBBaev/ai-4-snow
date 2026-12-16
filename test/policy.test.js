@@ -54,6 +54,7 @@ import {
   ENVIRONMENT_ROLES,
   GATES,
   isPdiHost,
+  maskPersonLiterals,
   proposeClass,
   RECORD_STATES,
   sinkPolicy,
@@ -344,6 +345,25 @@ test("the cells OD-31 enables later are in the table and switched off until thei
   assert.equal(cell("confidential", "code", { gates: open, protected: true }).refusal.failure, "protected");
   // Values are never kept on confidential, whatever opens.
   assert.equal(cell("confidential", "keptValues", { gates: open }).refusal.failure, "class");
+});
+
+test("what identifies a person is masked on confidential only, a class raised by a suspected clone, the production flag or domain separation and one nobody knows included; protection and the gates change nothing (B-292)", () => {
+  const persons = (dataClass, extra = {}, gates = GATES) =>
+    dataPolicy({ profile: "dev", dataClass, protected: false, role: "dev", record: "missing", ...extra }, gates).maskPersonLiterals;
+  assert.deepEqual(
+    DATA_CLASSES.map((dataClass) => [dataClass, persons(dataClass), maskPersonLiterals(dataClass)]),
+    [
+      ["synthetic", false, false],
+      ["internal", false, false],
+      ["confidential", true, true],
+    ],
+  );
+  for (const signals of [{ clone: true }, { production: true }, { domainSeparated: true }]) {
+    for (const dataClass of ["synthetic", "internal"]) assert.equal(persons(dataClass, { signals }), true, `${dataClass} ${JSON.stringify(signals)}`);
+  }
+  assert.equal(persons("internal", { protected: true }), false);
+  assert.equal(persons("confidential", { record: "valid" }, { ...GATES, maskingGate: true }), true);
+  assert.equal(maskPersonLiterals(undefined), true);
 });
 
 test("floors raise the class and say why; a void record, a missing one and SMTP on a clone warn", () => {

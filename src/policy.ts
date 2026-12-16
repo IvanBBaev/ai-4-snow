@@ -237,6 +237,13 @@ export function sinkPolicy(dataClass: DataClass, isProtected: boolean, maskingGa
   return structuredClone(isProtected ? { ...cells, output: PROTECTED_OUTPUT } : cells);
 }
 
+/**
+ * Whether what identifies a person is masked in what is kept (B-292; OD-31 C4, C6): the literals compared with such a field in
+ * the conditions of the knowledge, the e-mail addresses in the script of a journal line. Only on `confidential`, also one raised
+ * by a suspected clone; a class nobody knows counts as that. Secrets are masked on every class.
+ */
+export const maskPersonLiterals = (dataClass: DataClass | undefined): boolean => dataClass !== "synthetic" && dataClass !== "internal";
+
 export interface DataPolicy {
   /** The class in force: the declared one, raised to `confidential` by a floor, never lowered. */
   dataClass: DataClass;
@@ -275,6 +282,8 @@ export interface DataPolicy {
    * `internal`; elsewhere every view shows the domain's sys_id.
    */
   domainNames: Cell;
+  /** Person literals are masked in the kept conditions and the journal's scripts (maskPersonLiterals, B-292). */
+  maskPersonLiterals: boolean;
   /** For every command that reaches the instance. */
   warnings: string[];
   /** For a run that writes. */
@@ -428,6 +437,7 @@ export function dataPolicy(input: PolicyInput, gates: Readonly<Gates> = GATES): 
     scopedRuns,
     allDomains,
     domainNames,
+    maskPersonLiterals: maskPersonLiterals(dataClass),
     warnings,
     writeWarnings,
   };

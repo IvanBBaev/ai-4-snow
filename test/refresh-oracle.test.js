@@ -681,6 +681,42 @@ test("guard: a session of another domain reads the records of its own in full, a
   assert.notDeepEqual(at.rows("ui_policies"), before);
 });
 
+test("guard: a change of the dictionary alone masks the rows of the build that a person's field now stands in, and reads everything when one stands there no more (B-292)", async () => {
+  const at = instance();
+  const [field, qualified] = at.db.rows("sys_dictionary").filter((row) => !REQUIRED_TABLES.includes(row.name));
+  Object.assign(field, { name: "u_contact", element: "u_reach", internal_type: "string", reference: "" });
+  Object.assign(qualified, { reference: "u_contact", reference_qual: "u_reach=jane^state=1" });
+  await at.build();
+  const condition = () => at.rows("fields").find((row) => row.reference === "u_contact").reference_qual;
+  assert.match(condition(), /^u_reach=jane\^/);
+  at.db.edit(field, { internal_type: "email" }, { user: "editor.one" });
+  await at.refresh();
+  assert.match(condition(), /^u_reach=\[REDACTED:person\]\^/);
+  at.db.edit(field, { internal_type: "string" }, { user: "editor.one" });
+  await at.refresh(/^a field that identified a person does not any more/);
+  assert.match(condition(), /^u_reach=jane\^/);
+});
+
+test("guard: an override whose field refers to another table now is masked by its new table, and what its old table's field masked is read again (B-292)", async () => {
+  const at = instance([...ALWAYS, "overrides"].map(specOf));
+  const tables = at.db.rows("sys_db_object");
+  const fields = at.db.rows("sys_dictionary").filter((row) => !REQUIRED_TABLES.includes(row.name));
+  ["u_contact", "u_site", "u_case"].forEach((name, n) => Object.assign(tables.at(-1 - n), { name, super_class: "" }));
+  Object.assign(fields[0], { name: "u_contact", element: "u_reach", internal_type: "email", reference: "" });
+  Object.assign(fields[1], { name: "u_site", element: "u_reach", internal_type: "string", reference: "" });
+  Object.assign(fields[2], { name: "u_case", element: "u_about", internal_type: "reference", reference: "u_contact" });
+  Object.assign(at.db.rows("sys_dictionary_override")[0], { name: "u_case", element: "u_about", base_table: "u_case", reference_qual: "u_reach=june^state=1" });
+  await at.build();
+  const condition = () => at.rows("overrides").find((row) => row.reference_qual.startsWith("u_reach")).reference_qual;
+  assert.match(condition(), /^u_reach=\[REDACTED:person\]\^/);
+  at.db.edit(fields[2], { reference: "u_site" }, { user: "editor.one" });
+  await at.refresh(/^a field that identified a person does not any more/);
+  assert.match(condition(), /^u_reach=june\^/);
+  at.db.edit(fields[2], { reference: "u_contact" }, { user: "editor.one" });
+  await at.refresh();
+  assert.match(condition(), /^u_reach=\[REDACTED:person\]\^/);
+});
+
 test("an incremental refresh reads every page of the changed rows", async () => {
   const at = await built(ALWAYS.map(specOf).map((spec) => (spec.file === "choices" ? { ...spec, pageSize: 2 } : spec)));
   for (const row of at.db.rows("sys_choice")) edit(at.db, row);

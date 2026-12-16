@@ -320,10 +320,11 @@ export class Staging implements PageTarget {
                 ? `the checkpoint is of an incremental refresh of build ${found.base}`
                 : "the checkpoint is of a full discover"
               : found.specs !== specs
-                ? "the checkpoint is of another version of the discovery, another domain scope or another session domain"
+                ? "the checkpoint is of another version of the discovery, another domain scope, another session domain or another data class"
                 : undefined));
       if (!why && found) {
         const staging = new Staging(dir, found);
+        staging.dropHeld();
         if (staging.trim()) {
           const next = options.datasets.find((spec) => !found.datasets[spec.file]?.done && !found.datasets[spec.file]?.skipped);
           return { staging, ...(next ? { resumed: { dataset: next.file, page: (found.datasets[next.file]?.pages ?? 0) + 1 } } : {}) };
@@ -353,6 +354,11 @@ export class Staging implements PageTarget {
     });
     staging.save();
     return staging;
+  }
+
+  /** Forgets the datasets that wait for a complete dictionary (persons.ts): their rows went too strictly masked, and what would settle them is gone. */
+  private dropHeld(): void {
+    for (const [file, state] of Object.entries(this.checkpoint.datasets)) if (state.held) delete this.checkpoint.datasets[file];
   }
 
   /** Cuts every staged file back to its checkpointed length; false when one is shorter. */
@@ -516,6 +522,33 @@ export class Staging implements PageTarget {
     }
     this.merged.set(file, target);
     return rows;
+  }
+
+  /**
+   * Replaces each row of a dataset (merged, after merge()) by what `edit` gives for it, and takes `held` off its state.
+   * It is held while the new file takes the old one's place, so after an interruption there it is read again.
+   */
+  rewrite(file: string, edit: (row: string[]) => string[]): void {
+    const name = this.rawFile(file);
+    const rows = this.rows(file);
+    if (name === undefined || !rows) return;
+    const temp = `${name}.tmp-${process.pid}`;
+    const out = new FileWriter(temp);
+    try {
+      for (const row of rows) out.write(tsvLine(edit(row)));
+    } finally {
+      out.close();
+    }
+    const state = this.merged.has(file) ? undefined : this.checkpoint.datasets[file];
+    if (state && !state.held) {
+      state.held = true;
+      this.save();
+    }
+    retryFs(() => renameSync(temp, name));
+    if (!state) return;
+    const { held: _held, ...settled } = state;
+    this.checkpoint.datasets[file] = { ...settled, bytes: out.bytes };
+    this.save();
   }
 
   remove(): void {

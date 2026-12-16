@@ -21,8 +21,8 @@ import path from "node:path";
 import { domainNames } from "../domains.js";
 import { pagePath } from "../paths.js";
 import { RowIndex } from "../row-index.js";
-import { domainNamesKept, isSeparatedBuild, readTsv, type Row, type Snapshot } from "../store.js";
-import { closeKnowledge, IndexDb, openKnowledge } from "../index-db.js";
+import { domainNamesKept, isSeparatedBuild, readTsv, shownRows, type Row, type Snapshot } from "../store.js";
+import { closeKnowledge, openIndex, openKnowledge } from "../index-db.js";
 import { ancestry, byCodePoint, CODE_DATASETS, type Knowledge } from "../view.js";
 import {
   MANIFEST_FORMAT,
@@ -240,6 +240,7 @@ function tableNamed(tables: ReadonlyMap<string, Row>, base: string, table?: stri
 
 /** Adds the fields and choices of `name`'s ancestry, read through their row indexes (B-313), unless `filled` has them. */
 function fillChain(
+  build: Snapshot,
   kb: ChainKnowledge,
   name: string,
   indexes: { fields?: RowIndex | undefined; choices?: RowIndex | undefined },
@@ -248,11 +249,17 @@ function fillChain(
   for (const table of ancestry(kb, name)) {
     if (filled.has(table)) continue;
     filled.add(table);
-    const own = indexes.fields?.rows(table) ?? [];
+    const own = shownRows(build, "fields", indexes.fields?.rows(table) ?? []);
     if (own.length) kb.fieldsByTable.set(table, own);
     for (const [key, rows] of groupBy(indexes.choices?.rows(table) ?? [], (row) => `${row.table}.${row.field}`)) kb.choices.set(key, rows);
   }
 }
+
+/**
+ * Whether pages of a build are cached and read from its cache: never in a legacy flat layout, nor for a build whose conditions
+ * are masked as they are read (Snapshot.maskPersons): its cached pages hold them as they were stored.
+ */
+export const keepsPages = (build: Snapshot): boolean => build.id !== "legacy" && !build.maskPersons;
 
 /** The fields and choices row indexes of a build; a legacy flat layout is not a build to add index files to. */
 function rowIndexes(build: Snapshot): { fields?: RowIndex | undefined; choices?: RowIndex | undefined } {
@@ -269,7 +276,7 @@ export function cardKnowledge(source: PageSource, base: string, table?: string):
   const kb = sharedKnowledge(source);
   const name = tableNamed(kb.tables, base, table);
   if (name === undefined) return undefined;
-  fillChain(kb, name, rowIndexes(source.build));
+  fillChain(source.build, kb, name, rowIndexes(source.build));
   return { kb, name };
 }
 
@@ -278,7 +285,7 @@ export function cardKnowledge(source: PageSource, base: string, table?: string):
  * usable (B-602; closed afterwards), else cardKnowledge's TSV reads. Both render the same card.
  */
 function withCardKnowledge<T>(source: PageSource, base: string, table: string | undefined, use: (loaded: { kb: Knowledge; name: string } | undefined) => T): T {
-  const db = IndexDb.open(source.build.dir);
+  const db = openIndex(source.build);
   if (!db) return use(cardKnowledge(source, base, table));
   try {
     const kb = db.knowledge(domainNamesKept(source.instance, source.home, source.build), isSeparatedBuild(source.instance, source.home, source.build));
@@ -302,7 +309,7 @@ export type Served =
 export function servePage(source: PageSource, ref: PageRef): Served {
   const { build, context } = source;
   const dir = pagesDir(build.dir);
-  const cacheable = build.id !== "legacy";
+  const cacheable = keepsPages(build);
   // Only an exact table name maps to one page id; another spelling is looked up, never served from the cache.
   const manifest = cacheable && (ref.table === undefined || ref.table === ref.base) ? manifestOf(dir, context.buildId) : undefined;
   const hit = cachedBody(dir, manifest, context, ref.id);
@@ -318,7 +325,7 @@ export function servePage(source: PageSource, ref: PageRef): Served {
 function renderAndCache(source: PageSource, ref: PageRef, loaded: { kb: Knowledge; name: string }): Served {
   const { build, context } = source;
   const dir = pagesDir(build.dir);
-  const cacheable = build.id !== "legacy";
+  const cacheable = keepsPages(build);
   let pages: RenderedPage[] | undefined;
   try {
     pages = renderTablePages(context, loaded.kb, loaded.name);
@@ -375,7 +382,7 @@ export const isCoreTable = (name: string): boolean => /^[xu]_/.test(name);
  */
 export function buildPages(source: PageSource, set: "core" | "all", options: { kb?: Knowledge; core?: (name: string) => boolean } = {}): PagesBuild {
   const { build, context } = source;
-  if (build.id === "legacy") throw new Error("a legacy knowledge layout has no build to cache pages in");
+  if (!keepsPages(build)) throw new Error("this knowledge has no build to cache pages in");
   const dir = pagesDir(build.dir);
   const manifest = manifestOf(dir, context.buildId);
   if (options.kb) return buildSet(source, options.kb, set, manifest, options.core);
@@ -440,7 +447,7 @@ export type ServedRendered =
 export function serveRendered(source: PageSource, id: string, render: () => PageInput[] | undefined): ServedRendered | undefined {
   const { build, context } = source;
   const dir = pagesDir(build.dir);
-  const cacheable = build.id !== "legacy";
+  const cacheable = keepsPages(build);
   const manifest = cacheable ? manifestOf(dir, context.buildId) : undefined;
   const hit = cachedBody(dir, manifest, context, id);
   if (hit !== undefined) return { found: true, id, body: hit, cached: true };
@@ -494,7 +501,7 @@ export interface CarriedPages {
  * cannot be written.
  */
 export function carryPages(previous: PageSource, next: PageSource): CarriedPages | undefined {
-  if (previous.build.id === "legacy" || next.build.id === "legacy") return undefined;
+  if (!keepsPages(previous.build) || !keepsPages(next.build)) return undefined;
   const fromDir = pagesDir(previous.build.dir);
   const old = manifestOf(fromDir, previous.context.buildId);
   if (!old || !Object.keys(old.pages).length) return undefined;
@@ -530,7 +537,7 @@ export function carryPages(previous: PageSource, next: PageSource): CarriedPages
   };
 
   // Through the new build's index.db when it is usable (B-602), else its TSVs, one table chain at a time.
-  const db = IndexDb.open(next.build.dir);
+  const db = openIndex(next.build);
   const chains = db ? undefined : sharedKnowledge(next);
   const kb =
     db?.knowledge(domainNamesKept(next.instance, next.home, next.build), isSeparatedBuild(next.instance, next.home, next.build)) ?? (chains as ChainKnowledge);
@@ -546,7 +553,7 @@ export function carryPages(previous: PageSource, next: PageSource): CarriedPages
         result.dropped.push(...ids);
         continue;
       }
-      if (chains) fillChain(chains, name, indexes, filled);
+      if (chains) fillChain(next.build, chains, name, indexes, filled);
       const card = cardId(base);
       if (ids.includes(card) && old.pages[card]?.source_hash === cardSourceHash(kb, name)) {
         const copies = ids.map(restamped);

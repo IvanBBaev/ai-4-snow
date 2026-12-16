@@ -46,8 +46,8 @@ src/keys.ts                                                            security
 src/input-hash.ts                                                      security
 # Parts of the command line that decide for these areas: the journal line before a POST, where a run
 # document is written, `add`'s protected or not and the data class with its record (B-271), and the data policy's check of --all-domains
-# and of the network commands (B-230)
-src/flags/{write-ahead,out,add,all-domains,mandate}.ts                 security
+# and of the network commands (B-230), and whether a class masks person values in the knowledge (B-292)
+src/flags/{write-ahead,out,add,all-domains,mandate,persons}.ts         security
 src/class-record.ts                                                    security
 # The authorisation record: its grammar, its days and its id (B-230)
 src/mandate.ts                                                         security
@@ -57,10 +57,13 @@ src/node-guard.ts                                                      security
 # (B-250); what cleans the instance's strings for a page and a diagram's labels (core, mermaid); and
 # what withholds the names of domains a build did not keep or may not show (B-340)
 src/knowledge/{grep,view,domains}.ts                                   security
-src/knowledge/pages/{core,mermaid,flow,objects,policies,table}.ts      security
+src/knowledge/pages/{core,mermaid,flow,objects,policies,table,cache}.ts  security
 # The knowledge the analyzer reads, which masks a reference qualifier and the labels, names and
 # values it may show again when an older masking version stored them (FIX-060)
 src/knowledge/schema.ts                                                security
+# The masking of person values in stored conditions: the dictionary it goes by, and the dataset rows
+# held back until that dictionary is read (B-292)
+src/knowledge/{persons,person-masking}.ts                              security
 # The approval of a write outside a story (B-931): the binding, and the flag file that checks it
 # before any request
 src/approve-hash.ts                                                    security

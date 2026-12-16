@@ -75,6 +75,8 @@ import {
 import { dropOlderNames, readConfirmed, withConfirmed } from "./lineage.js";
 import { carryPages } from "./pages/cache.js";
 import { pageContext } from "./pages/core.js";
+import { PersonMasking } from "./person-masking.js";
+import { withPersons } from "./persons.js";
 import {
   discardStaging,
   hasCheckpoint,
@@ -204,6 +206,11 @@ export interface DiscoverOptions {
    * --all-domains`, which the CLI allows only after the class check; its reason goes to meta.json.
    */
   domains?: DomainReading;
+  /**
+   * Whether the conditions are stored with the literals that identify a person masked (B-292): asked once the instance has said who
+   * it is, and again before the build is written, since the class may have gone up meanwhile. By default they are.
+   */
+  maskPersons?: (live: InstanceInfo) => boolean;
   /** `domains.scope: "all"`: the reason the person gave, recorded in meta.json. */
   domainsReason?: string;
 }
@@ -286,9 +293,9 @@ function lostLock(name: string, error: LockLostError, warnings: string[], knowle
   return { ok: false, failure: "busy", message, ...(startedAt ? { startedAt } : {}), ...(warnings.length ? { warnings } : {}) };
 }
 
-/** The staging folder as extractInto's target, renewing the instance lock before each page it writes (B-022). */
-function fencedPages(staging: Staging, lock: Lock): PageTarget {
-  return {
+/** The staging folder as extractInto's target, renewing the instance lock before each page it writes (B-022); `persons` masks the pages first. */
+function fencedPages(staging: Staging, lock: Lock, persons?: PersonMasking): PageTarget {
+  const target: PageTarget = {
     state: (file) => staging.state(file),
     page: (file, rows, state) => {
       lock.renew();
@@ -299,6 +306,7 @@ function fencedPages(staging: Staging, lock: Lock): PageTarget {
       staging.skip(file, reason, missing);
     },
   };
+  return persons?.target(target) ?? target;
 }
 
 /** The specs with each dataset staged again for a full read (Staging.refill, B-329) read without `since`. */
@@ -334,6 +342,14 @@ function hooksWith(early: (post: PostInfo) => void, given: PostHooks = {}): Post
 async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions, lock: Lock): Promise<DiscoverResult> {
   const { progress = () => undefined, fetchImpl, home, datasets = DATASETS, hooks, signal, retryAuth, now, resume, incremental } = options;
   const reading = options.domains ?? SESSION_DOMAINS;
+  /** Asked twice (DiscoverOptions.maskPersons); no answer counts as yes, so nothing is kept unmasked because the question failed. */
+  const maskPersons = (live: InstanceInfo): boolean => {
+    try {
+      return options.maskPersons?.(live) ?? true;
+    } catch {
+      return true;
+    }
+  };
   // Every script of a discover that reads every domain says so in its trailer (domains=all), whoever calls it.
   const given = options.attribution ?? freshAttribution("discover");
   const attribution: Attribution = reading.scope === "all" ? { ...given, domains: "all" } : given;
@@ -400,7 +416,9 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       if (resuming && stagedByAnother(root, host, info)) return { another: true as const, info };
       // A domain-separated instance reads the domain columns and the domains (B-611), in the
       // session's domains unless the discover opted into every domain (B-340).
-      const specs = datasetsFor(info, datasets, reading);
+      const persons = maskPersons(info);
+      const domainSpecs = datasetsFor(info, datasets, reading);
+      const specs = persons ? withPersons(domainSpecs) : domainSpecs;
       let refresh: RefreshResult = { mode: "full" };
       let plan: IncrementalPlan | undefined;
       if (incremental) {
@@ -427,9 +445,11 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       let resumedAt = opened.resumed;
       // B-329: a dataset that the interrupted refresh had begun to read again in full is read in full.
       read = inFull(read, staging);
-      let warnings = await extractInto(executor, fencedPages(staging, lock), attribution, progress, read, { host });
+      let masking = persons ? new PersonMasking(staging, read, plan) : undefined;
+      let warnings = await extractInto(executor, fencedPages(staging, lock, masking), attribution, progress, read, { host });
       if (plan) {
-        const merged = mergeIncremental(staging, read, plan);
+        let merged = mergeIncremental(staging, read, plan);
+        if (!("reason" in merged)) merged = masking?.settleMerged() ?? merged;
         if ("reason" in merged) {
           progress(`reading everything: ${merged.reason}`);
           refresh = { mode: "full", reason: merged.reason };
@@ -438,7 +458,8 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
           read = specs;
           lock.renew();
           staging = Staging.open(root, { host, info, datasets: read }).staging;
-          warnings = await extractInto(executor, fencedPages(staging, lock), attribution, progress, read, { host });
+          masking = persons ? new PersonMasking(staging, read) : undefined;
+          warnings = await extractInto(executor, fencedPages(staging, lock, masking), attribution, progress, read, { host });
         } else {
           // B-329: a dataset whose merged rows diverge from the instance's is read again in full, in this discover; no other is.
           for (const { dataset, reason } of merged.diverged) {
@@ -474,7 +495,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
           };
         }
       }
-      return { info, staging, read, plan, refresh, resumedAt, warnings: [...warnings, ...shortReads(staging, read)] };
+      return { info, staging, read, plan, refresh, resumedAt, persons, warnings: [...warnings, ...shortReads(staging, read), ...(masking?.warnings() ?? [])] };
     } catch (error) {
       if (error instanceof ProductionRefused) return { production: error.message, ...(error.live ? { live: error.live } : {}) };
       if (error instanceof ExtractError) return { error: error.message };
@@ -529,9 +550,25 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       message: `cannot resume: the instance behind profile "${profile.name}" no longer matches the one the interrupted discover read (clone or reset suspected). Its staged rows ${deleted ? "were deleted" : "could not all be deleted"} and nothing was published. The user should re-check the profile's credentials and data class (it may now hold another instance's data), then run a full discover: ai-4-snow discover -i ${profile.name}`,
     });
   }
-  const { info, staging, read, plan, refresh, resumedAt, warnings } = outcome.value;
+  const { info, staging, plan, refresh, resumedAt, warnings } = outcome.value;
+  let { read, persons } = outcome.value;
   let written: WrittenKnowledge;
   try {
+    if (!persons && maskPersons(info)) {
+      // The class went up while the rows were read: what is staged is masked before it is kept.
+      persons = true;
+      read = withPersons(read);
+      lock.renew();
+      try {
+        const masking = new PersonMasking(staging, read, plan);
+        masking.maskStaged();
+        warnings.push(...masking.warnings());
+      } catch (error) {
+        // The rows stand there as another class keeps them, and the class masks them now: they go.
+        staging.remove();
+        throw error;
+      }
+    }
     const source = {
       info,
       warnings,
@@ -541,6 +578,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       specs: readSpecs(staging, read),
       domainScope: reading.scope,
       domainNames: reading.names,
+      maskedPersons: persons,
       ...(reading.scope === "all" && options.domainsReason ? { domainScopeReason: options.domainsReason } : {}),
     };
     written = refreshKnowledgeFrom(profile.name, host, source, Date.now() - started, home, {

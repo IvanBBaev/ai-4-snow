@@ -39,6 +39,7 @@ import {
   syncClasses,
   type ClassSteps,
 } from "./flags/add.js";
+import { discoverMasksPersons, personsWarning, profileMasksPersons, unmaskedPersons } from "./flags/persons.js";
 import { domainChoice, profileNamesDomains, type DomainChoice } from "./flags/all-domains.js";
 import { mandateRefusal, recordWarnings } from "./flags/mandate.js";
 import { authIdField, authorisationView } from "./mandate.js";
@@ -599,8 +600,9 @@ function purgeBusy(instance: string, { pid, startedAt }: HistoryBusyError): CliE
  * goes unflagged; its warning counts against the budget.
  */
 function printHistory<T extends HistoryShowOutput | HistoryListOutput>(ctx: Context, read: T, field: "entry" | "entries", budget: number): void {
+  const persons = profileMasksPersons(read.instance, ctx.deps.env, ctx.home, ctx.deps.now);
   // Masked before the cut, so no cut leaves half of a secret that only its whole form shows as one.
-  const document: T = { ...read, [field]: maskShown((read as unknown as Record<string, unknown>)[field]) };
+  const document: T = { ...read, [field]: maskShown((read as unknown as Record<string, unknown>)[field], persons) };
   const whole = looksLikeInstructions((document as unknown as Record<string, unknown>)[field]);
   const marked = (shown: T): T => {
     const out = markUntrusted({ ...shown, ...(shown.warnings ? { warnings: [...shown.warnings] } : {}) }, [field]);
@@ -849,11 +851,20 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile, attributio
   const { stderr } = ctx.io;
   const postHooks = discoverHooks({ command: "discover", id: attribution.id, writeMode: false, stderr });
   ctx.progress(`building knowledge for "${profile.name}"…`);
+  const persons = {
+    name: profile.name,
+    host: new URL(profile.baseUrl).host,
+    env: ctx.deps.env,
+    dataDir: ctx.home,
+    now: ctx.deps.now,
+    atStart: classStateOf(ctx, profile),
+  };
   const result = await discover(profile, {
     progress: ctx.progress,
     fetchImpl: ctx.deps.fetchImpl,
     attribution,
     domains: domains.reading,
+    maskPersons: (live) => discoverMasksPersons(persons, live),
     ...(domains.reason ? { domainsReason: domains.reason } : {}),
     ...(postHooks ? { postHooks } : {}),
     ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}),
@@ -1389,7 +1400,8 @@ function tagLine(ctx: Context, name: string, host: string, source: string, build
     role: inForce.role,
   });
   const advice = stale ? `[ai4snow] ${staleAdvice(stale.reason, name).replace(/[^\x20-\x7e]/g, "_")}\n` : "";
-  const masking = [...inForce.warnings, ...maskingWarnings(name, meta)].map((warning) => `[ai4snow] ${warning.replace(/[^\x20-\x7e]/g, "_")}\n`);
+  const persons = build?.maskPersons ? [personsWarning(name)] : [];
+  const masking = [...inForce.warnings, ...maskingWarnings(name, meta), ...persons].map((warning) => `[ai4snow] ${warning.replace(/[^\x20-\x7e]/g, "_")}\n`);
   return `${tag}\n${advice}${masking.join("")}`;
 }
 
@@ -2954,8 +2966,11 @@ const COMMANDS: readonly Command[] = [
       const host = profileHost(name, ctx.deps.env);
       // Resolved once, so a discover finishing meanwhile cannot mix two builds in one answer.
       const known = readCurrent(name, ctx.home);
-      const build = known?.build;
       const meta = known?.meta;
+      // B-292: a build kept without the mask of what identifies a person, on a class that has it now.
+      const unmasked = meta !== undefined && unmaskedPersons(meta) && profileMasksPersons(name, ctx.deps.env, ctx.home, ctx.deps.now);
+      const build: Snapshot | undefined = known && unmasked ? { ...known.build, maskPersons: true } : known?.build;
+      const personWarnings = unmasked ? [personsWarning(name)] : [];
       if (meta && sameHost(meta.host) !== host) {
         throw new ConfigError(`knowledge for ${name} belongs to host ${meta.host}, the profile now points to host ${host}`, `ai-4-snow discover -i ${name}`);
       }
@@ -3011,7 +3026,14 @@ const COMMANDS: readonly Command[] = [
           ...sessionDomainField(ctx, name, build, meta),
           counts: meta.counts,
           ...(identity ? { identity: identityOutput(identity) } : {}),
-          warnings: [...sourceWarnings, ...(renamed ? [renamed] : []), ...inForce.warnings, ...maskingWarnings(name, meta), ...meta.warnings],
+          warnings: [
+            ...sourceWarnings,
+            ...(renamed ? [renamed] : []),
+            ...inForce.warnings,
+            ...maskingWarnings(name, meta),
+            ...personWarnings,
+            ...meta.warnings,
+          ],
           ...(hints.length ? { hints } : {}),
         });
         return EXIT.ok;
@@ -3026,7 +3048,7 @@ const COMMANDS: readonly Command[] = [
         );
       const identity = readIdentity(name, ctx.home, build);
       const pageSource: PageSource = { instance: name, home: ctx.home, build, context: pageContext(meta, identity) };
-      const kbWarnings = [...sourceWarnings, ...kbClass(ctx, name).warnings, ...maskingWarnings(name, meta)];
+      const kbWarnings = [...sourceWarnings, ...kbClass(ctx, name).warnings, ...maskingWarnings(name, meta), ...personWarnings];
       const warned = kbWarnings.length ? { warnings: kbWarnings } : {};
       if (sub === "path") {
         print(ctx, {
@@ -3045,6 +3067,8 @@ const COMMANDS: readonly Command[] = [
       if (sub === "pages") {
         if (build.id === "legacy")
           throw new KnowledgeError(`the knowledge of "${name}" is in the layout of an older version, which keeps no pages`, `ai-4-snow discover -i ${name}`);
+        if (build.maskPersons)
+          throw new KnowledgeError(`no page is cached of the knowledge of "${name}": ${personsWarning(name)}`, `ai-4-snow discover -i ${name}`);
         const set = ctx.values.all ? "all" : "core";
         const built = buildCoreSet(pageSource, meta, set);
         print(ctx, {

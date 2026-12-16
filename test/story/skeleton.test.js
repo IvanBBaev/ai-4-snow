@@ -31,13 +31,23 @@ function spineEvents(story) {
   return stepsOf(story).flatMap((step) => (step.refused ? [] : (events[step.name] ?? [])));
 }
 
+/** S0, then S1, on one fake instance: run once, and read by every test that needs a clean run. */
+let shared;
+const clean = () =>
+  (shared ??= (async () => {
+    const harness = await createHarness();
+    const runs = [];
+    for (const story of STORIES) runs.push(await harness.run(story));
+    return { harness, runs };
+  })());
+
 const postsOf = (run, verb) => run.record.filter((entry) => entry.what === "post" && (verb === undefined || entry.verb === verb));
 const answerOf = (run, name) => run.flow.records.find((record) => record.step.name === name)?.answer;
 
 test("S0, then S1, reach closed through main(argv, io, deps) only, with the spine's events, one write POST per card and one CHECK per step", async () => {
-  const harness = await createHarness();
-  for (const story of STORIES) {
-    const run = await harness.run(story);
+  const { harness, runs } = await clean();
+  for (const [index, story] of STORIES.entries()) {
+    const run = runs[index];
     assert.deepEqual(violations(run), {}, story.story);
     assert.ok(run.fakes.length > 0 && run.fakes.every(({ module, item }) => PORTS[module]?.item === item));
     for (const { step, argv, answer } of run.flow.records.filter((record) => record.answer !== null))
@@ -66,7 +76,10 @@ test("S0, then S1, reach closed through main(argv, io, deps) only, with the spin
 });
 
 test("S0 rehearses the stop (the agent's preview refused, zero POSTs, the person's signed resume) and the rollback by the plan", async () => {
-  const { harness, run } = await runStory(s0());
+  const {
+    harness,
+    runs: [run],
+  } = await clean();
   const refused = run.flow.records.find((record) => record.step.refused);
   assert.equal(refused.answer.output.failure, "stopped");
   assert.equal(refused.answer.output.ran, "no");
@@ -94,16 +107,30 @@ test("S0 rehearses the stop (the agent's preview refused, zero POSTs, the person
 });
 
 test("removing a step fails an invariant: the signature, the preview, the CHECK and any journal line", async () => {
-  const { run } = await runStory(s0());
+  const {
+    runs: [run],
+  } = await clean();
   assert.deepEqual(violations(run), {});
   for (const step of ["signature", "preview", "check"]) assert.ok("rule 2" in violations(mutate(run, step)), `without the ${step}`);
   for (const { seq, type } of run.journal) assert.ok("rule 3" in violations(mutate(run, { line: seq })), `without journal line ${seq} (${type})`);
 });
 
+/**
+ * Where a stop goes: S0 before each of its steps up to the close, so every pair of step kinds the flow has (the
+ * rehearsals' among them); S1, whose cards repeat those kinds, before the frame, around its first card's apply and
+ * CHECK, at the phase from `config` to `data`, and before the close.
+ */
+function stopPoints(story) {
+  const steps = stepsOf(story);
+  const at = (name, step) => steps.findIndex((entry) => entry.name === name && (step === undefined || entry.step === step));
+  const close = at("frame-close");
+  if (story.story === "s0") return Array.from({ length: close }, (_, index) => index + 1);
+  return [at("frame-open"), at("apply", "c1"), at("verify", "c1"), at("changes", "c5"), close];
+}
+
 for (const story of STORIES) {
   const steps = stepsOf(story);
-  const close = steps.findIndex((step) => step.name === "frame-close");
-  for (let at = 1; at <= close; at += 1) {
+  for (const at of stopPoints(story)) {
     const where = `${story.story}, stopped before step ${at} (${steps[at].name}${steps[at].step === undefined ? "" : ` ${steps[at].step}`})`;
     test(`a stop between two steps ends in stopped, with no later agent POST but the CLI's reconciliation read: ${where}`, async () => {
       const { run } = await runStory(story, { stopBefore: at });
@@ -122,6 +149,16 @@ for (const story of STORIES) {
     });
   }
 }
+
+test("the stop points cover every pair of step kinds of both flows: S0's every gap, S1's sample", () => {
+  const pair = (steps, at) => `${steps[at - 1].name} > ${steps[at].name}`;
+  const covered = new Set(STORIES.flatMap((story) => stopPoints(story).map((at) => pair(stepsOf(story), at))));
+  for (const story of STORIES) {
+    const steps = stepsOf(story);
+    const close = steps.findIndex((step) => step.name === "frame-close");
+    for (let at = 1; at <= close; at += 1) assert.ok(covered.has(pair(steps, at)), `${story.story}: ${pair(steps, at)}`);
+  }
+});
 
 test("after a stop the CLI's reconciliation read still runs: the CHECK of an applied step, and no preview or apply", async () => {
   const steps = stepsOf(s0());

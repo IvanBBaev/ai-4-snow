@@ -7,7 +7,7 @@ import { checkFrame } from "../../build/story/frame.js";
 import { s0, s1, stepsOf } from "../../build/story/flow.js";
 import { DOCUMENTATION, createHarness, core, mutate, rule1, rule2, rule3, rule4, runStory } from "../support/story-deps.mjs";
 
-/** Every run of this file: S0, then S1 on one instance, and S0 and S1 each stopped at four points of their flow. */
+/** Every run of this file: S0, then S1 on one instance, and S0 and S1 each stopped at two points of their flow (the skeleton test stops at the rest). */
 const runs = [];
 let harness;
 
@@ -17,8 +17,8 @@ before(async () => {
   for (const story of [s0(), s1(DOCUMENTATION)]) {
     const steps = stepsOf(story);
     const at = (name, nth = 0) => steps.map((step, index) => (step.name === name ? index : -1)).filter((index) => index >= 0)[nth];
-    // A stop before the frame, one before an apply, one before a CHECK (which runs after the stop: B-906's matrix), one before the close.
-    for (const stopBefore of [at("frame-open"), at("apply", 1), at("verify"), at("frame-close")]) runs.push((await runStory(story, { stopBefore })).run);
+    // A stop before an apply, and one before a CHECK, which runs after the stop (B-906's matrix).
+    for (const stopBefore of [at("apply", 1), at("verify")]) runs.push((await runStory(story, { stopBefore })).run);
   }
 });
 

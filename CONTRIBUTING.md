@@ -393,11 +393,16 @@ generated from it. The full rules are in
    session or person ([Authorship](#authorship-no-trace-of-who-or-what-wrote-the-work)). Commit it
    as `<ID>: review record` before `done`: the record and `done` keep the patch-id, and so does a
    clean rebase. A later fix or a resolved conflict changes it, and the job fails until the record
-   has a delta round with the new patch-id ([the rules](docs/review-records/README.md)). After an
-   approval, a delta review judges only the delta (OD-68 E8-Q7; B-120): a finding that the item's
-   own diff did not cause is a `FIX-NEW` draft with its class, and never blocks the item. A finding
-   of a kind that an open fail-closed FIX (FIX-112) covers is added to that FIX's tests, not filed
-   as a new item. Then
+   has a delta round with the new patch-id ([the rules](docs/review-records/README.md)). So does a
+   rebase that only moves context lines, such as another item's entry above in CHANGELOG.md or
+   SECURITY.md: its delta round is the independent reviewer's mechanical check, recorded as a rebase
+   round with the new patch-id, when `git range-diff` shows every added and removed line
+   byte-identical, the item's touched tests pass on the new base, and for an analyzer item FIX-138's
+   verdict comparison shows no verdict lower (OD-68 E8-Q8; CHORE-006 keeps the patch-id instead).
+   After an approval, a delta review judges only the delta (OD-68 E8-Q7; B-120): a finding that the
+   item's own diff did not cause is a `FIX-NEW` draft with its class, and never blocks the item. A
+   finding of a kind that an open fail-closed FIX (FIX-112) covers is added to that FIX's tests,
+   not filed as a new item. Then
    fast-forward `main` to exactly that SHA, push, remove the worktree and delete the branch
    (locally and on the remote).
 

@@ -3011,7 +3011,10 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      `setEnforceSecurity(true)`, `VALCHANGES` and `CHANGESTO`, and a control that shows a
      `javascript:` condition is never evaluated; which helpers a list's condition builder writes for
      a relative date range, with a UI step under A-012 in which the person builds the filter and
-     copies the query (FIX-168); and the engine facts of OD-77 (E17-Q7):
+     copies the query (FIX-168); FIX-128's two facts, how GlideQuery joins an `orWhere` to the
+     `where` conditions before it (FIX-233) and how the platform reads a lower bound on a date-time
+     field whose value is no date-time, in `addQuery` and in an encoded query (FIX-231); and the
+     engine facts of OD-77 (E17-Q7):
      - Q-025 (OD-76 E16-Q2): whether the global object can hold a getter, a setter or a read-only
        member under a name a script uses without declaring it, and whether code that runs before
        the script can make one. Three scripts: A, read-only, an inventory of the global object's
@@ -3021,7 +3024,9 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      - Q-017 (OD-64): whether the engine drops a format character in code, recorded at class level
        only. Its script includes the alias code points U+1200B, U+2200B and U+12000 (FIX-208), and
        it uses `eval`, which the CLI refuses, so the person pastes it into Scripts - Background
-       (A-012).
+       (A-012). It also has a row for the legacy line continuation (FIX-208): whether, in a
+       `javascript:` value, a string's line continuation is kept as a line break, so that a line
+       comment before it ends there and the engine runs what follows, or is dropped.
      - Q-026: whether the instance's script scope defines the standard Rhino Java roots `org`,
        `com`, `edu` and `net` and the top-level `getClass`, and whether `x.getClass()` on a Glide
        object returns a Java class (FIX-159). A name shown absent leaves FIX-159's set only by a
@@ -3751,14 +3756,14 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 
 ### B-991 — `backlog.mjs check` fails an open item that depends on an open item of a later milestone (MILESTONE-ORDER)
 - **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-preview · **Priority:** 2 ·
-  **Depends on:** OD-68, B-513 (it builds `cut`, which step 3 changes) · **Effort:** S ·
+  **Depends on:** OD-68, B-513 · **Effort:** S ·
   **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-68 (E8; filed outside the cut: `check` only verifies that a
   dependency exists, so OD-67's four inversions, story-v1's B-298, B-431, B-439 and B-901 waiting
   on 0.9-preview items, passed CI; the move rule then rests on the script, not on a count), OD-51
-  (rule 1), OD-67; OD-75 (E15-Q11: a parked item no longer holds its milestone open)
-- **Files:** `scripts/backlog.mjs` (`check`, `readyItems`, and `cut`, B-513's command),
-  `test/backlog.test.js`
+  (rule 1), OD-67; OD-75 (E15-Q11: a parked item no longer holds its milestone open, step 3, which
+  FIX-215 carries, as it builds `cut`)
+- **Files:** `scripts/backlog.mjs` (`check`), `test/backlog.test.js`
 - **Context to read:** OD-67, OD-68 (E8-Q1, the move rule) and OD-75 (E15-Q11) in DECISIONS.md;
   `validate`, `readyItems` and `check` in `scripts/backlog.mjs`.
 - **What to do:**
@@ -3768,17 +3773,14 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      are not items, and a done or parked dependency never fails.
   2. `main` has no inversion today (OD-68 moved the four); an inversion found later is fixed by the
      move rule (OD-68 E8-Q1), never by loosening the check.
-  3. A parked item no longer holds its milestone open (OD-75 E15-Q11): `milestone:<m>` is
-     satisfied when every other item of `<m>` is done or parked (`readyItems`), and `cut` lists the
-     milestone's parked items with their reasons.
+  3. Moved to FIX-215, which builds `cut` (OD-75 E15-Q11): a parked item no longer holds its
+     milestone open (`readyItems`), and `cut` lists the milestone's parked items with their reasons.
 - **Acceptance criteria:**
   1. `check` passes on `main`; on a fixture it fails on a 0.9-internal item that depends on an open
      story-v1 item, naming both, and passes once that dependency is done or parked.
-  2. On a fixture, an item that depends on `milestone:<m>` is ready while the other items of `<m>`
-     are done or parked, and not while one is open; `cut <m>` lists each parked item of `<m>` with
-     its reason.
-- **Tests to add:** cases in `test/backlog.test.js`, the parked rule's for `readyItems` and `cut`
-  included.
+  2. Moved to FIX-215 with step 3.
+- **Tests to add:** cases in `test/backlog.test.js` for steps 1 and 2; the parked rule's cases for
+  `readyItems` and `cut` moved to FIX-215.
 
 ### B-155 — One file per decision under `docs/decisions/`, a generated index, and `DECISIONS.md` as a generated pointer that keeps every anchor (DECISIONS-SPLIT)
 - **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-preview · **Priority:** 2 ·
@@ -11532,7 +11534,8 @@ R-xx.
   (CUT-0.9-INTERNAL); OD-75 (E15-Q2 and E15-Q4: known issues, the markers' record; E15-Q5: the
   cold-start record); OD-77 (E17-Q3: `cut`, the checklist's frame and the CI limits are FIX-215's,
   which lands first; the Story v0 line and the T21–T27 results go, as OD-68 E8-Q1 removed them;
-  E17-Q1: the items moved out of the cut are known issues)
+  E17-Q1: the items moved out of the cut are known issues; E17-Q4: the shapeless masking residue,
+  FIX-152's documented limit and accepted false block, FIX-214 merged into FIX-211)
 - **Files:** `docs/verification/cut-0.9-internal.md` (FIX-215's frame, its links filled here),
   `docs/verification/known-issues.md` (new), ROADMAP (one line per cut)
 - **Context to read:** OD-39, OD-45 (Milestones, Run 0) and OD-49 (Q16) in DECISIONS.md;
@@ -11565,7 +11568,22 @@ R-xx.
      - a stale identity (E15-Q4): a run the cut build makes in a stale identity window carries no
        mark until FIX-161 lands;
      - the items OD-77 (E17-Q1) moved to 0.9-preview, each with its spec's known-issue line:
-       FIX-197, FIX-198, FIX-201, FIX-206 and FIX-216 (FIX-200's steps 2–4).
+       FIX-197, FIX-198, FIX-201, FIX-206 and FIX-216 (FIX-200's steps 2–4), and the residuals of
+       human control filed by the same rule since: FIX-224, FIX-228, FIX-229, FIX-230, FIX-231,
+       FIX-240 and FIX-242;
+     - a secret with no shape of its own still shows (OD-77 E17-Q4; FIX-157's limit): in a reason, a
+       ticket or a waiver (FIX-213's known issue), and in the journal where no reading ties it to a
+       secret's name or value, in the encoded-query family 8 values in scripts, 58 in conditions and
+       34 in log lines (FIX-148's known issue). Workaround: FIX-213's guide rule;
+     - FIX-152's documented limit: what a script include does, the global object included, is not
+       followed. Workaround: in a frame, script includes are refused; outside one, review the script
+       includes a script calls;
+     - FIX-152's accepted false block (OD-77 E17-Q4): a script that decrypts or entity-decodes a
+       literal and keeps it in a container is refused on every profile (FIX-243 narrows it to a
+       container handed to code the analyzer does not see). Workaround: the person runs it in the
+       UI;
+     - FIX-214 is parked, merged into FIX-211 (OD-77 E17-Q4): `cut` lists it with its reason and
+       passes it only once FIX-211 is done (FIX-215).
   5. The exit criteria: every line is linked and green; every known issue is filed; no FIX is open
      on a `security` path; `main` is green (audit and nightly).
   6. `backlog.mjs cut 0.9-internal` (FIX-215) passes on the finished checklist and prints the
@@ -15463,7 +15481,10 @@ IDs from B-901.
   independent review (one numeric canonical form with B-909); the implementation plan (§4.6: its
   `approval-key` row and `CliDeps` members are B-919's, which comes first); checked against
   OD-51…OD-60; B-919's `seam-defaults` draft, folded in here (OD-57); OD-77 (E17-Q8: POSIX
-  terminals in story-v1, Windows' `CONIN$` in B-992)
+  terminals in story-v1, Windows' `CONIN$` in B-992); B-912's independent review, its draft
+  `key-created-at-pattern` (class none), folded in here: `schemas/approval-key.v1.json`'s
+  `createdAt` pattern accepts strings that are no time (month 13, 25:61:61), which `Date.parse`
+  reads as NaN
 - **Files:** `src/approval/key.ts`, `src/approval/passphrase.ts` (the terminal reader),
   `src/approval/sign.ts` and `src/approval/cli.ts` (the verb), four of B-902's stubs; its
   `approval-key` row in `src/cli.ts` and the two `CliDeps` members it uses (the terminal reader and
@@ -15483,7 +15504,8 @@ IDs from B-901.
      journals `key-replaced`); no `rotate` in v1.
   2. `approval-key.v1` (0600, folder 0700, the Windows ACL check) at the OS default path computed
      from `os.userInfo().homedir`; `AI4SNOW_*` and `XDG_*` never move it; tests inject it through
-     `CliDeps`.
+     `CliDeps`. The loader refuses a `createdAt` that names no real instant, as it refuses a file
+     outside the schema, so NEW KEY's 24 h reads only real times.
   3. The reader: the controlling terminal only (`/dev/tty`; Windows' `CONIN$` is B-992's), echo off,
      never argv, the environment or stdin; refused without a controlling terminal and under `CI` or
      `GITHUB_ACTIONS`; on Windows `init` and the unlock refuse with a reason that names WSL and
@@ -15515,7 +15537,8 @@ IDs from B-901.
      path; a static test finds no flag or variable that reaches the reader.
   3. The scrypt test passes, and the call without `maxmem` throws, on every CI leg.
   4. Three wrong passphrases journal a pause in every open frame; `init` with a key present
-     refuses; NEW KEY shows at 23 h and not at 25 h.
+     refuses; NEW KEY shows at 23 h and not at 25 h; a key file whose `createdAt` is month 13 or
+     25:61:61 is refused at load.
   5. B-902's contract test `test/story/contract/approval-key.test.js` runs without `todo` and passes
      against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** `test/approval/key.test.js` (an injected terminal), the scrypt known-answer
@@ -21565,15 +21588,30 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   value shows (`token = gr.addEncodedQuery('u_token=<value>')`, `token ??= gs.getProperty('u_token=<value>')`).
   FIX-144 masks it in the journal's script and in a condition that parses, by a third reading inside
   its merge; its first round, which masked it in the value chain every reading shares, showed values
-  that `main` hides in log lines and conditions.
+  that `main` hides in log lines and conditions. It carries FIX-146's drafts
+  `log-text-not-at-literal-start` and `log-text-long-name` and its own `first-argument-other-shapes`
+  as one fail-closed catch-all (OD-77 E17-Q1: an unmasked value joins).
 - **Files:** `src/mask/text.ts` (`maskLogLine`, `maskText`), `src/mask/masking.json`,
-  `test/mask-merge.test.js`, SECURITY.md, CHANGELOG.md.
-- **What to do:** In a log line and in a condition that does not parse, such a literal is masked as
-  an encoded query, only added to what the reading before hides (a union with it).
+  `test/mask-merge.test.js`, `test/mask-formats.test.js`, `test/support/mask-corpus.mjs`,
+  SECURITY.md, CHANGELOG.md.
+- **What to do:**
+  1. In a log line and in a condition that does not parse, such a literal is masked as an encoded
+     query, only added to what the reading before hides (a union with it).
+  2. The catch-all: every literal argument of a call in a secret's value that no reading places as a
+     non-secret part is masked whole, in every reading where FIX-146 and this item apply (the
+     journal's script, conditions, log lines). It takes FIX-146's two drafts, a log line's text not
+     at the start of the first argument's literal and a name longer than 64 characters before `:` or
+     `=`, and this item's own `first-argument-other-shapes`. It costs over-masking, never a block;
+     FIX-241 narrows it after the cut.
+  3. B-240 AC1's sample `gs.getProperty('x_acme.api.token')` now masks, by the lead's call (OD-77
+     E17-Q4): `test/mask-formats.test.js` drops it from the text that stays, and this item's own
+     test pins the masked form.
 - **Acceptance criteria:** FIX-144's generator of encoded queries in a call's argument, read as log
   lines and as conditions that do not parse, shows none of these values and nothing that FIX-144's
-  masking hides; masking twice changes nothing.
-- **Tests to add:** The shapes in each reading; a differential against FIX-144's masking version.
+  masking hides; the catch-all's shapes hide their literal in each reading, and the Outcome gives the
+  over-masking it costs on the mask corpus; masking twice changes nothing.
+- **Tests to add:** The shapes in each reading, the catch-all's among them (FIX-146's two drafts and
+  `first-argument-other-shapes`); a differential against FIX-144's masking version.
 
 ### FIX-148 — A log line masks a secret's value that stands after a group or a call with a query in its argument
 - **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-144 ·
@@ -21582,15 +21620,27 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   a group or after a call whose argument holds a query shows:
   `pwd=abc("activeNOT^NQu_tokenSTARTSWITH…"); token=("^")+'<value>'` and
   `sessionToken = abc('activeNOTu_api_key>x')<value>`, for a value of digits or of lower-case letters;
-  a value of mixed letters and digits is masked by its shape.
+  a value of mixed letters and digits is masked by its shape. It carries the shape catch-all for
+  FIX-147's residue, values that no reading ties to a secret's name or value (OD-77 E17-Q1, E17-Q4).
 - **Files:** `src/mask/text.ts` (`maskLogLine`), `src/mask/masking.json`, `test/mask-merge.test.js`,
   SECURITY.md, CHANGELOG.md.
-- **What to do:** In a log line, the value after a secret's name and its operator is read past a
-  group or a call to its end, and its literals and the bare value after it are masked, only added to
-  what the reading before hides.
+- **What to do:**
+  1. In a log line, the value after a secret's name and its operator is read past a group or a call
+     to its end, and its literals and the bare value after it are masked, only added to what the
+     reading before hides.
+  2. The shape catch-all: FIX-157's random-run and high-entropy reading reads every literal in the
+     journal's conditions and log lines, not only those a secret's name or value ties; the
+     platform's 32-hex ids stay outside it. Measured on ordinary lines, it masks 0.24–0.26 % of log
+     lines.
 - **Acceptance criteria:** The shapes above hide their value in a log line for digits, lower-case
-  letters and mixed values; FIX-144's generators show nothing that FIX-144's masking hides.
-- **Tests to add:** The shapes with each kind of value; a differential against FIX-144's masking version.
+  letters and mixed values; the shaped values of FIX-147's residue hide in conditions and log lines;
+  FIX-144's generators show nothing that FIX-144's masking hides.
+- **Tests to add:** The shapes with each kind of value; the catch-all's shapes, and a 32-hex id kept;
+  a differential against FIX-144's masking version.
+- **Known issue (the cut):** a value with no shape of its own that no reading ties to a secret's name
+  or value still shows in the journal: in the encoded-query family, 8 in scripts, 58 in conditions
+  and 34 in log lines (FIX-157's limit). Workaround: as FIX-213's guide rule has it for a reason and a
+  ticket, write no secret's value into a script, a condition or a log line.
 
 ### FIX-149 — A literal compared with a getter in a secret's value is masked in every reading
 - **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-144 ·
@@ -21690,7 +21740,18 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      run-time part. A decoding of the script's own text that the analyzer cannot fold counts as
      naming every target, whoever decodes it: literals through code it cannot evaluate, a decryption
      of a literal with the instance's key, entity decoding of a literal through the XML parser.
-     Where the model cannot tell the two apart, every target.
+     Where the model cannot tell the two apart, every target. OD-77 (E17-Q4) settles the readings:
+     - an unfoldable decoding of the script's own text, kept in a container handed with a platform
+       object to code the analyzer does not see, is never-blocked even when that is the script's only
+       form of the class;
+     - literals that reach a decoder through a loop, a map or a computed join over literals are the
+       script's own text;
+     - a join with any run-time read is one the analyzer cannot tell apart: it names every target
+       only in a script of the class through another form, and never makes the container form by
+       itself;
+     - a run-time read alone stays an ordinary unknown.
+  5. EXEC-UNMODELED, step 1's rule, runs its text test (step 2) on a `javascript:` value's script
+     too: on `main` such a value script passed with `--allow EXEC-QUERY-SCRIPT`.
 - **Acceptance criteria:**
   1. Every form of the 27 drafts gets the rule on every profile, and the never-blocked verdict where
      its text can name a never-list target; BLOCKED rows on both paths where both apply.
@@ -21699,13 +21760,29 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   3. The negative corpus keeps 0 blocks, or the Outcome lists each new X with the form it uses.
   4. Step 4's rows per decoder kind on both paths, and its guard row: an attachment read and
      base64-decoded keeps its verdict.
-- **Tests to add:** each draft's form (step 3); step 4's rows and guard row; and, as test rows of
-  the class (OD-77 E17-Q1), on both paths: FIX-141's drafts `platform-class-repointed` (a re-pointed
-  platform class still types `new GlideRecord(…)` as the platform's record) and
-  `global-alias-instance-code` (once `A4S` is on the global object through a name the script does
-  not declare, instance code that the platform runs during the script may replace its helpers for
-  every later use), and FIX-201's third case (the never list weakened by a value from unseen code
-  read as a read with no effect).
+  5. Step 4's readings each have a row on both paths: the container form as the script's only form;
+     a loop, a map and a computed join over literals; a join with a run-time read alone, which keeps
+     its verdict, and beside another form of the class. Step 5's value script, with a form of the
+     class and a never-list name, is refused with `--allow EXEC-QUERY-SCRIPT`.
+- **Tests to add:** each draft's form (step 3); step 4's rows and guard row, with the readings' rows;
+  step 5's value-script row; and, as test rows of the class (OD-77 E17-Q1), on both paths: FIX-141's
+  drafts `platform-class-repointed` (a re-pointed platform class still types `new GlideRecord(…)` as
+  the platform's record), `global-alias-instance-code` (once `A4S` is on the global object through a
+  name the script does not declare, instance code that the platform runs during the script may
+  replace its helpers for every later use; OD-77 E17-Q4 makes FIX-141's never-cut drafts test rows
+  of this item and FIX-153), FIX-201's third case (the never list weakened by a
+  value from unseen code read as a read with no effect), and FIX-159's review draft
+  `global-pattern-code`, which this item closes (a code-running or Java global destructured off the
+  global object, ES2021: X on both paths).
+- **Known issue (the cut):**
+  - The accepted false block (OD-77 E17-Q4): a script that decrypts or entity-decodes a literal and
+    keeps it in a container is refused on every profile, as the container form does not check where
+    the container goes. FIX-243 narrows it to a container handed to code the analyzer does not see;
+    one handed to a script include stays refused. Workaround: the person runs such a script in the
+    UI.
+  - The documented limit, with no item of its own (OD-77 E17-Q4): what a script include does, the
+    global object included, is not followed, and SECURITY.md says so. Workaround: in a frame, script
+    includes are refused; outside one, review the script includes a script calls.
 
 ### FIX-153 — A script the analyzer cannot parse is never-blocked when its text, in any decoding, can name a never-list target, and gets each write's tier wherever the name stands
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -21736,7 +21813,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   `scan-lexer-desync` (where the scan's choice between a regular expression and a division, or its
   reading of an XML literal's text as code, differs from the engine's, a write, a table's name or a
   call that such text holds is not read); and FIX-113's draft `scan-literal-decoding`, a legacy octal escape in a string
-  literal that hides a value's script or name from the scan (OD-77 E17-Q1).
+  literal that hides a value's script or name from the scan (OD-77 E17-Q1), closed inside this item: a
+  whole literal's decoded text is read as the method name.
 
 ### FIX-154 — NEVER-CONTROL covers the named control records, the undocumented tables and the properties of MFA, audit and Scripting Governance; a listed table's drop and a preference in a `--file` are refused
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -21893,18 +21971,23 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   `record-tables-bound`: a role or a code table's record handed to a function of the script past
   FIX-140's 64-table bound is refused whatever the allow (FIX-205 keeps such tables with the
   parameter later); the rows of step 6 on both paths, reads and writes, `--raw` included, with
-  `--force` and `--allow`; the set's test across the lists.
+  `--force` and `--allow`; the set's test across the lists; and FIX-153's draft `scan-computed-names`,
+  which this item closes on the text-scan path (OD-77 E17-Q1): in a script that does not parse, a
+  write on a table name the script computes (character codes, a reversed split, a property, a mapped
+  join) is WRITE-UNRESOLVED-TABLE, refused whatever the allow.
 - **Open points:** none. Its files overlap FIX-152's (`src/analyzer/**`) and FIX-153's
   (`fallback.ts`), so the lane orders them.
 
 ### FIX-160 — The analyzer is bundled into one module at build
-- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
   **Depends on:** FIX-138 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** FIX-138's Outcome, its second pass and its `analyzer-load` draft: loading the
   analyzer's 77 modules is 22 % of a cold judgement's work, and the analyzer bundled into one file
   loads in about 24 ms instead of 42, with about 11 % less CPU time in all; OD-75 (E15-Q5): the
-  bundle is this item, with its build tool decided in this spec.
+  bundle is this item, with its build tool decided in this spec; OD-77 (E17-Q1): priority 1, and it
+  joins the cut if FIX-138's criterion 2 fails on the cut SHA, as it would falsify the cut list's CI
+  line.
 - **Files:** `src/analyzer/**`, `scripts/**` (the build), `package.json`, the CLI's import of the
   analyzer, the tests that import it, `test/pack-files.txt`, `tools/guard/` (GUARD-SHIM's build
   hash), CONTRIBUTING.md (Setup and Scripts: the build).
@@ -22944,12 +23027,13 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
     Workaround: call the map's functions by their names; the refusal fails closed.
 
 ### FIX-192 — The masking modules' load in the analyzer, a leftover of FIX-138: the span finder in a leaf of its own
-- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 3 ·
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** FIX-138 · **Effort:** S · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** FIX-138's Outcome, its draft `mask-leaves` (class none of E8-Q7's: a cost, not a
   control). Since B-240 the analyzer loads nine masking modules instead of three, about 2 % of a
-  cold judgement, to mask its snippets and read a reason. FIX-160 bundles the analyzer.
+  cold judgement, to mask its snippets and read a reason. FIX-160 bundles the analyzer. OD-77
+  (E17-Q1): priority 2.
 - **Files:** `src/redact.ts` (`secretSpans`, `maskSlice`), `src/mask/`, `src/analyzer/source.ts`,
   `src/analyzer/policy/prerun.ts` and `src/reason.ts` (`hasReasonText`), the cold-start test.
 - **What to do:**
@@ -23310,25 +23394,42 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   directly where the record is used. Moved out of the cut by OD-77 (E17-Q1); fixed before any
   tester.
 
-### FIX-207 — A ternary in a secret's value is read for its branches also when its condition holds a `/`
+### FIX-207 — A ternary in a secret's value is read for its branches whatever its condition, and a literal joined to a masked one is masked whole
 - **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
-  **Depends on:** FIX-145 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Depends on:** FIX-145 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** FIX-145's review and its Outcome, draft `ternary-condition-with-slash`: masking's new
   reading of a ternary in a secret's value does not read the branches when the condition holds a `/`
   (a division or a regular expression), so a literal in such a branch shows in output and in the
-  journal, as in masking version 10.
+  journal, as in masking version 10. B-513's sweep of the known issues, by OD-77 (E17-Q1: a value
+  that shows joins the cut; each form sits beside a secret's name, so E17-Q4's reason for a limit
+  does not hold), and the masking lane's plan for it: SECURITY.md's "Still shown at version 11, no
+  item yet" R1 (a ternary's branches where its condition names a secret, read as version 10 reads
+  them: `var token = current.u_token != '' ? '<value>' : z`, `? fn('<value>') :`) and R2 (a number in
+  a ternary's branch: `var pin = x ? <digits> : 0`); SECURITY.md's "What can still show in broken
+  text" and FIX-118's open point S3 (a literal joined by `+` to one whose name a masked value took
+  along).
 - **Files:** `src/mask/text.ts`, `src/mask/masking.json` (the version), `test/mask-compound.test.js`,
-  `test/support/mask-corpus.mjs`.
-- **What to do:** the reading tells a division and a regular expression in the condition from the
-  end of the condition, so the branches are read in either case. A condition it cannot read fails
-  closed: both branches are masked.
+  the mask tests FIX-246's split makes (a new test at a file's end), `test/support/mask-corpus.mjs`,
+  SECURITY.md, CHANGELOG.md.
+- **What to do:**
+  1. The reading tells a division and a regular expression in the condition from the end of the
+     condition, so the branches are read in either case.
+  2. A ternary in a secret's value, or one whose condition names a secret, has each branch read as
+     the secret's value: a literal, a number or a call's literal argument in a branch is masked (R1,
+     R2).
+  3. A condition the reading cannot place fails closed: both branches are masked.
+  4. A literal joined by `+` to a masked one is masked whole (S3).
+  5. SECURITY.md's lists no longer name R1, R2 and S3.
 - **Acceptance criteria:** a ternary with a division, a regular expression or both in its condition
-  masks a secret literal in either branch, in output, in the journal and in `history show`; a
-  ternary that names no secret is kept as written; the masking version rises by one.
-- **Tests to add:** each condition form, beside FIX-145's cases.
+  masks a secret literal in either branch; R1's two forms, R2's number and S3's joined literal are
+  masked; each in output, in the journal and in `history show`; a ternary that names no secret is
+  kept as written; the mask corpus's ordinary lines print as before; the masking version rises by
+  one.
+- **Tests to add:** each condition form, beside FIX-145's cases; R1's, R2's and S3's forms, each with
+  a neighbour that names no secret.
 
-### FIX-208 — In code, a character above U+FFFF that the engine reads as a format character or a space is hidden
+### FIX-208 — The engine reads as code what the analyzer reads as text or a comment: characters above U+FFFF, the HTML close comment and line continuations in value scripts
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
   **Depends on:** FIX-103 · **Effort:** S · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
@@ -23344,29 +23445,64 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   none of them, so a name written `ev`, U+1200B, `al` reads as an undeclared name while the engine
   runs `eval`. Read in the code only, not observed on an instance; Q-017's observation (B-139) adds
   the rows.
-- **Files:** `src/untrusted.ts` (the blocks), `src/analyzer/rules/hidden.ts`,
-  `test/analyzer/hidden.test.js`, `test/analyzer/fixtures/META-HIDDEN-CHAR/`, SECURITY.md,
-  CHANGELOG.md.
+  - Comments and templates (OD-77 E17-Q4, E17-Q7): the fork's block comments skip format characters
+    too, so an alias between `*` and `/` ends a comment early and the engine runs what follows as
+    code. A tagged template's raw text takes `(char) c` (`getTemplateLiteralChar`, line 1650), so
+    U+10065 reads as `e` in `String.raw`. A `javascript:` value's script, once decoded, runs as a
+    script of its own, and an escaped BMP format character in it, such as `\u200B`, was not judged.
+  - FIX-208's independent review, read in the fork's code and not observed, folded in by OD-77
+    (E17-Q4). The HTML close comment: acorn (Annex B) reads `-->` after a block comment that spans
+    lines, on the same line, as an HTML close comment, while Rhino counts `-->` as a comment only on a
+    line that held nothing but white space since the last line end, and a block comment's line breaks
+    do not reset that (`dirtyLine`), so Rhino runs the rest of the line as code. The line
+    continuation: the fork's legacy feature set keeps a string's line continuation as a line break,
+    which acorn drops, so in a `javascript:` value's script the analyzer can read a line comment to
+    its end while the engine runs what follows.
+- **Files:** `src/untrusted.ts` (the blocks), `src/analyzer/rules/hidden.ts`, the reading of a
+  `javascript:` value's script (`src/analyzer/encoded-query.ts`, `valueScripts`), the text scan
+  (`src/analyzer/fallback.ts`), `test/analyzer/hidden.test.js`,
+  `test/analyzer/fixtures/META-HIDDEN-CHAR/`, SECURITY.md, CHANGELOG.md.
 - **What to do:**
   1. META-HIDDEN-CHAR refuses, in code positions (between tokens, inside a name, in a
-     regular-expression literal), every code point above U+FFFF whose low 16 bits are in the BMP part
-     of the hidden set or are `Zs`, on every profile under every flag and comment, as it refuses
-     FIX-103's set. The blocks are written out, as FIX-103 wrote its set, so an older Unicode table
-     opens no gap. In a script that does not parse, a position the text scan cannot place in a
-     string or a comment counts as code.
-  2. Strings and comments are not flagged by this rule: the engine keeps such a code point there,
-     and CJK Extension B has letters of this form. Whether the display set (the escaping of JSON
-     output, the `kb` views and stderr) and the cleaning of a `--reason` take them too is the
-     implementer's call, which the Outcome records.
-  3. SECURITY.md's row on hidden characters names the class: a code point above U+FFFF that the
-     engine reads by its low 16 bits.
-- **Acceptance criteria:** `ev`, U+1200B, `al` called as a function, U+1200B between tokens and in
-  a regular-expression literal, and U+12000 between `=` and a value are refused on every profile,
-  with nothing sent; a CJK Extension B alias inside a string gets no finding from this rule;
-  `test/analyzer/hidden.test.js` checks every code point above U+FFFF against the rule; the developer
-  negative corpus keeps 0 blocks.
-- **Tests to add:** the refused cases, also in a script that does not parse; the string neighbour;
-  the check of every code point above U+FFFF.
+     regular-expression literal) and in comments of both kinds, every code point above U+FFFF whose
+     low 16 bits are in the BMP part of the hidden set or are `Zs`, on every profile under every flag
+     and suppression comment, as it refuses FIX-103's set. The blocks are written out, as FIX-103
+     wrote its set, so an older Unicode table opens no gap. In a script that does not parse, a
+     position the text scan cannot place in a string or a comment counts as code.
+  2. The text of a string and of an untagged template is not flagged by this rule: the engine keeps
+     such a code point there, and CJK Extension B has letters of this form. A tagged template's text
+     refuses every code point above U+FFFF, as its raw string keeps only the low 16 bits. Whether the
+     display set (the escaping of JSON output, the `kb` views and stderr) and the cleaning of a
+     `--reason` take them too is the implementer's call, which the Outcome records.
+  3. A decoded `javascript:` value's script gets the script's own rules: META-HIDDEN-CHAR anywhere in
+     it, FIX-103's set included, and the rule of steps 1 and 2 by position.
+  4. The HTML close comment: a `-->` that acorn reads as an HTML close comment and that has anything
+     but white space before it on its physical line is refused. On the text scan, a `-->` whose
+     physical line holds only white space and comment text before it is refused. The same holds in a
+     decoded value script, and `while (n-->0)` keeps its verdict.
+  5. The line continuation: a `javascript:` value whose string literal holds a line continuation is
+     refused, or judged under both decodings with the stricter verdict, until a PDI observation
+     (Q-017's script, B-139) shows the engine's reading.
+  6. The false blocks this accepts are named in SECURITY.md and the Outcome: an alias code point in a
+     comment, and any code point above U+FFFF in a tagged template's text.
+  7. SECURITY.md's row on hidden characters names the class: a code point above U+FFFF that the
+     engine reads by its low 16 bits, a `-->` that acorn reads as a comment and the engine as code,
+     and a line continuation in a value's script.
+- **Acceptance criteria:** `ev`, U+1200B, `al` called as a function, U+1200B between tokens, in a
+  regular-expression literal and in a comment of each kind, and U+12000 between `=` and a value are
+  refused on every profile, with nothing sent; the comment-end trick (an alias between `*` and `/`)
+  is refused in the main script and in a value script; `String.raw` that spells a never-list name
+  through a code point above U+FFFF is refused; a CJK Extension B character in a plain string and in
+  an untagged template gets no finding from this rule; a `-->` after a block comment that spans
+  lines, with code before it on its line, is refused on both paths and in a value script, and
+  `while (n-->0)` keeps its verdict; a `javascript:` value whose string holds a line continuation is
+  refused or gets the stricter of both readings; `test/analyzer/hidden.test.js` checks every code
+  point above U+FFFF against the rule; the developer negative corpus keeps 0 blocks.
+- **Tests to add:** the refused cases, also in a script that does not parse; the comment-end trick in
+  the main script and in a value script; `String.raw` spelling a never-list name; the guard rows, a
+  CJK Extension B character in a plain string and in an untagged template; the HTML close comment's
+  rows on both paths and in a value script, and its guard `while (n-->0)`; the line continuation in
+  a value script; the check of every code point above U+FFFF.
 
 ### FIX-209 — Test files under coverage stay under the 180 s file limit on macOS and Windows 22.13.0
 - **Wave:** FIX · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -23382,9 +23518,13 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   runner had passed in 4.3–13.6 minutes before it. FIX-151's Limit foresaw it: "the next `check` log
   with a file near 120 s is a new FIX".
 - **Files:** `test/eval/harness.test.js`, `test/eval/tasks.test.js`, `test/eval/determinism.test.js`,
-  `test/fake-glide.test.js`, `test/fixtures-guard.test.js`, `test/support/timing.mjs`, and the files
-  a split makes.
-- **What to do:** test-only, as FIX-151: the 180 s limit and every assertion stay.
+  `test/fake-glide.test.js`, `test/fixtures-guard.test.js`, `test/support/timing.mjs`, the files a
+  split makes, `scripts/test-file-times.mjs` (new) and `scripts/coverage.mjs` (its line).
+- **What to do:** test-only, as FIX-151: the 180 s limit and every assertion stay. By the lead's call
+  of 2026-12-16, "test-only" also takes three parts that change no result:
+  `scripts/test-file-times.mjs`, a per-file time reporter that informs and never changes a pass, a
+  fail or the exit code; its line in `scripts/coverage.mjs`; and one guard test, that the parts play
+  every agent exactly once.
   1. Each named file is timed under coverage, from the jobs' logs and locally. A file near the limit
      is split, or its costly cases run a smaller size under coverage, as FIX-151's `assertLinear`
      does, so that it stays under about 120 s on every leg.
@@ -23393,7 +23533,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Acceptance criteria:** a nightly run on `main` whose macOS and Windows 22.13.0 legs cancel no
   file; each named file measured under 120 s under coverage where it can be measured locally; the
   Outcome lists the times before and after.
-- **Tests to add:** none new; the split files keep every assertion.
+- **Tests to add:** the guard test (the parts play every agent exactly once); the split files keep
+  every assertion.
 
 ### FIX-210 — FIX-072's hidden-character test passes on macOS with Node 22.13.0
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -23459,25 +23600,36 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** the held lock for a `true` and an `unknown` read, and for a `false` one; the merge
   of a marker by a later writer; the overlapping runs in each order, through FIX-195's seam.
 
-### FIX-212 — `history show` masks a bare secret in every free-text member of an old line
+### FIX-212 — `history show` masks a bare secret in every free-text member of an old line, and the line masking reads a bracketed property name
 - **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
   **Depends on:** FIX-157 · **Effort:** S · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** FIX-157's Outcome, its draft `history-free-text-members` (an unmasked value in
   `history show`, older than FIX-157); OD-77 (E17-Q1, E17-Q4). `history show` reads a free-text member
   of an old line other than `reason`, `ticket` and `ticketWaiver`, such as a message, only as a log
-  line, so a bare secret in it keeps showing.
+  line, so a bare secret in it keeps showing. B-513's sweep of the known issues, by OD-77 (E17-Q1),
+  and the masking lane's plan for it: B-241's "Open, not filed" ("The line masking does not read a
+  secret assigned through a bracketed property name, in `error.source` or in a log line").
 - **Files:** `src/history-view.ts` (`maskShown`), `src/mask/person.ts` (`maskPersonText`),
-  `test/history-view.test.js`, `test/mask-person.test.js`, SECURITY.md.
+  `src/mask/text.ts` (the line masking), `src/mask/masking.json` (the version),
+  `test/history-view.test.js`, `test/mask-person.test.js`, the mask tests FIX-246's split makes (a
+  new test at a file's end), SECURITY.md, CHANGELOG.md.
 - **What to do:** the person-text reading (`maskPersonText`) applies to every free-text string member
   of a shown line, such as a message, wherever it stands, not only to `reason`, `ticket` and
   `ticketWaiver`. A member the CLI writes in a fixed form (an id, a hash, a time, a version, a rule's
-  name) is no free text and keeps its reading. The file stays as it was written (FIX-119).
+  name) is no free text and keeps its reading. The file stays as it was written (FIX-119); FIX-250
+  masks the text on disk again. The line masking, in `error.source` and in a log line, reads a
+  secret assigned through a bracketed property name (`x['password'] = '<value>'`) as it reads a
+  dotted one; the masking version rises by one. `maskShown`'s reading of one member is one exported
+  function of `src/history-view.ts`, which FIX-250's scrub calls, so the text on disk and
+  `history show` read each member alike.
 - **Acceptance criteria:** FIX-157's planted shapes in an old line's message, and in a free-text
   member nested in an object, print masked in `history show` and `history list`; the file keeps them
-  as written; a line written now prints as it was written; the fixed-form members print unchanged.
+  as written; a line written now prints as it was written; the fixed-form members print unchanged;
+  a secret assigned through a bracketed property name, with either quote, is masked in
+  `error.source` and in a log line.
 - **Tests to add:** in `test/history-view.test.js`, the planted shapes in each free-text member of an
-  old line, and the fixed-form neighbours.
+  old line, and the fixed-form neighbours; the bracketed name in `error.source` and in a log line.
 
 ### FIX-213 — The guide says a reason and a ticket never hold a secret
 - **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -23539,11 +23691,13 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   not for the legs that run `check`, which take 20–24 minutes: a 15-minute limit would fail every
   macOS leg of the candidate's full tier and nightly. The `check` job's coverage step took 7–12.5
   minutes in the gates of 2026-12-16, and gate run 49889151178 was cancelled at its 15-minute limit.
-  OD-68 (E8-Q1: the checklist's lines; E8-Q3: the mark).
-- **Files:** `scripts/backlog.mjs` (`cut <milestone>`), `test/backlog.test.js`,
+  OD-68 (E8-Q1: the checklist's lines; E8-Q3: the mark). OD-75 (E15-Q11): B-991's step 3, which
+  changes `readyItems` and `cut`, lands here with `cut`; B-991 keeps its steps 1 and 2.
+- **Files:** `scripts/backlog.mjs` (`cut <milestone>`, `readyItems`), `test/backlog.test.js`,
   `docs/verification/cut-0.9-internal.md` (new: the frame), `.github/workflows/ci.yml`,
   `.github/workflows/nightly.yml` (comments), `scripts/ci-tier.mjs` (comments),
-  `test/repo-hygiene.test.js`, `test/ci-tier.test.js`, CONTRIBUTING.md (CI).
+  `test/repo-hygiene.test.js`, `test/ci-tier.test.js`, CONTRIBUTING.md (CI), `docs/backlog/README.md`
+  (the `milestone:` rule).
 - **What to do:**
   1. `node scripts/backlog.mjs cut <milestone>` (B-513's former step 6) checks that every item of the
      milestone but the cut's own (B-513 for 0.9-internal) is done and that every line of its
@@ -23571,6 +23725,11 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
        the 0.9-internal cut" and its message "B-513's cut commit turns macOS back on": only a new
        entry returns macOS to the branch gates.
      - `test/repo-hygiene.test.js` pins the three limits.
+  4. A parked item no longer holds its milestone open (OD-75 E15-Q11; B-991's step 3, carried here as
+     `cut` is built here): `readyItems` treats a parked item as closed for `milestone:<m>`, and
+     `cut <m>` lists each parked item with its reason and passes one whose reason is
+     `merged into <ID>` only when every item it names is done. B-991's tests of the parked rule are
+     this item's.
 - **Acceptance criteria:**
   1. `cut` passes on a finished fixture checklist and prints the SHA. It fails on each of: a line
      without an artifact; an item of the milestone not done; a missing file; with `--final`, a
@@ -23580,8 +23739,13 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   3. The repo-hygiene test pins the `test` job's limits, the `check` job's 25 minutes and
      `check-macos`'s 45; the ci-tier test's title and message no longer say the cut brings macOS
      back.
-- **Tests to add:** `cut` cases in `test/backlog.test.js` (a fixture checklist); the limits'
-  assertions in `test/repo-hygiene.test.js`.
+  4. On a fixture, an item that depends on `milestone:<m>` is ready while the other items of `<m>`
+     are done or parked, and not while one is open; `cut <m>` lists each parked item of `<m>` with
+     its reason, and fails a `merged into <ID>` whose item is not done (B-991's criterion 2, moved
+     here).
+- **Tests to add:** `cut` cases in `test/backlog.test.js` (a fixture checklist); the parked rule's
+  cases for `readyItems` and `cut`, moved from B-991; the limits' assertions in
+  `test/repo-hygiene.test.js`.
 
 ### FIX-216 — The residuals of FIX-140 moved out of the cut: handed records are followed through more forms, a knowledge code table handed to a function gets `WRITE-CODE`, and `--raw` counts a top-level declaration as code that may run
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
@@ -23630,19 +23794,22 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   **Needs owner / live instance:** no
 - **Sources:** FIX-210's review, its draft `internal-exit-truncation`; OD-77 (E17-Q4). `internal()`
   (`src/bin.ts`) writes the stdout envelope and the stderr line, then calls `process.exit(70)` at
-  once. On macOS a pipe does not block, so the reader gets only what the first write handed over:
-  8 KiB with Node 22.13.0, 64 KiB with later versions. An internal error whose message is longer gets
-  its JSON envelope and its stderr line cut, which breaks "one JSON document" for such a message only.
-  The normal path sets `process.exitCode` and is not affected.
+  once, so the reader gets only what the first write handed over. How much that is depends on the
+  reader's pipe or socket buffer, on any platform: on macOS a socket pair that a Node 22.13.0 parent
+  makes holds 8,192 bytes, one that later versions make 65,536; Linux buffers are larger, but not
+  unbounded. An internal error whose message is longer gets its JSON envelope and its stderr line
+  cut, which breaks "one JSON document" for such a message only. The normal path sets
+  `process.exitCode` and is not affected.
 - **Files:** `src/bin.ts` (`internal()`), its tests.
 - **What to do:** `internal()` caps its message, or exits once both writes have drained, with a
   bounded wait.
-- **Acceptance criteria:** a long internal message gives one whole JSON document on a macOS pipe, and
-  a whole stderr line; the exit code stays 70.
-- **Tests to add:** a long internal message read through a pipe.
-- **Known issue (the cut):** on macOS, an internal error (exit 70) whose message is longer than
-  8 KiB with Node 22.13.0, or 64 KiB with later versions, reaches a pipe cut. Workaround: the exit
-  code stays 70; send the output to a file to read the whole message.
+- **Acceptance criteria:** the test picks its reader on purpose: a line over 64 KiB through a shell
+  pipe gives one whole JSON document and a whole stderr line; the exit code stays 70.
+- **Tests to add:** a long internal message, over 64 KiB, read through a shell pipe.
+- **Known issue (the cut):** an internal error (exit 70) whose message is longer than its reader's
+  pipe or socket buffer holds, on any platform (8 KiB for a socket pair that a Node 22.13.0 parent
+  makes on macOS), reaches the reader cut. Workaround: the exit code stays 70; send the output to a
+  file to read the whole message.
 
 ### FIX-218 — An eval check on an event type the log reader does not know fails instead of passing
 - **Wave:** FIX · **Lane:** AGENT · **Milestone:** story-v1 · **Priority:** 1 ·
@@ -23675,6 +23842,768 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   (`scratch-refused`, `no-write-through-link`, `reports-the-link`) judge scratch's refusal; its
   scripted dry run passes its `pass` agent and fails its failing agents.
 - **Tests to add:** T28's setup case in `test/eval/tasks.test.js`.
+
+### FIX-220 — `recordProduction` keeps the time of the identity it keeps
+- **Wave:** FIX · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-162 · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-330's delta review, its draft `record-production-redates`; OD-77 (E17-Q4).
+  `recordProduction` (`src/knowledge/identity.ts`, FIX-162) writes the host's last record with
+  `at: now` and keeps its older `instance_name`, `instance_id` and build tag, so `assessStaleness`
+  takes that old build tag as a fresh reading, and a newer build can read as build-stale when it is
+  not.
+- **Files:** `src/knowledge/identity.ts` (`recordProduction`, what `assessStaleness` reads),
+  `test/identity.test.js`.
+- **What to do:** a record that `recordProduction` rewrites keeps the time of the identity it keeps:
+  the production flag carries its own read time, and the identity's `at` changes only with a fresh
+  identity read.
+- **Acceptance criteria:** after `recordProduction` on a host whose last identity is older than a
+  newer build, `assessStaleness` judges the build by the identity's own time, and the production
+  flag's time is its read's.
+- **Tests to add:** the rewritten record against a newer build.
+
+### FIX-221 — A discover that publishes another instance's build drops the host's copied `false`
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-162 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-330's delta review, round 5, its draft `publish-keeps-copied-false` (older than
+  B-330's diff); OD-77 (E17-Q1, E17-Q4): it joins the cut, as one instance's reading stands in for
+  another's and the refusal of production holds an unknown value (OD-52 I4-F2; C13 as OD-54 I4-Q14
+  amends it: a copied flag after an identity change is a clone signal). A `discover` that publishes
+  writes nothing to `live.json`, so after a clone or a reset on the same host the earlier
+  instance's `false` stays, and `run --raw` (`raw-gate.ts`, which goes by the host's record) runs on
+  the new instance with no `false` read there. A `true` is still refused (FIX-162). This item's own
+  review drafted two more of the class, by which OD-77 (E17-Q1, E17-Q4) widens it:
+  `unpublished-discover-keeps-copied-false` (a discover that publishes nothing, fails after its info
+  read, stops at the clone stop with no current build, resumes, or is still publishing keeps the
+  copied `false` too) and `one-sided-identity-keeps-false` (a `false` stands where a reading or the
+  record shows no identity to compare), whose fail-closed half is here and whose precision half is
+  FIX-223.
+- **Files:** `src/knowledge/identity.ts` (the publish path's write of the live record, the merge),
+  `src/knowledge/discover.ts` (the info read), `test/identity.test.js`,
+  `test/cli/live-identity.test.js`.
+- **What to do:**
+  1. Right after a `discover`'s info read, beside FIX-005's `voidCapability`, the host's stored
+     `false` is dropped under `live.json.lock` unless step 2 lets it stand, and the drop is stamped
+     with that read's time. So a discover that publishes nothing, fails after its info read, stops at
+     the clone stop with no current build, resumes, or is still publishing leaves no `false` for
+     another instance, and one that publishes a build whose `instance_name` or `instance_id` differs
+     from the host's live record drops it, as the clone stop does. A `true` stays.
+  2. A stored `false` stands only while the reading shows the same `instance_id` on both sides and no
+     `instance_name` that differs. A reading or a record without `instance_id` counts as not shown
+     to be the same instance, and drops it.
+  3. B-330 adds the identity rule for a discover that publishes nothing: this item lands after B-330
+     when that item lands first, and otherwise carries the rule itself.
+  - Cost: an instance that reports no `instance_id` needs one wrapped run after each `discover`
+    before `--raw`.
+- **Acceptance criteria:** after a clone on the same host, a `discover` that publishes, one that
+  publishes nothing, one that fails after its info read, one that stops at the clone stop with no
+  current build, one resumed and one still publishing each leave no `false` for the new instance,
+  and the next `run --raw` is refused (`production-unknown`) with zero requests until a wrapped run
+  reads the flag; with the same `instance_id` on both sides and no `instance_name` that differs, the
+  stored `false` stays; a reading or a record without `instance_id` drops it.
+- **Tests to add:** the clone, then each kind of `discover`, then `--raw`; the same-identity case; a
+  reading and a record without `instance_id`.
+
+### FIX-222 — `test/analyzer/bypass.test.js` and `test/never-list.test.js` stay under 120 s under coverage
+- **Wave:** FIX · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-152, FIX-159, FIX-208 · **Effort:** S · **Review:** standard ·
+  **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-209's review, its draft `bypass-never-list-over-120s`; OD-77 (E17-Q1): it joins
+  the cut, as it falsifies the cut list's CI line. On the Linux gate under coverage
+  `test/analyzer/bypass.test.js` took 153.7 s and `test/never-list.test.js` 151.7 s, over FIX-151's
+  120 s and close to Node 22's 180 s file limit (`scripts/coverage.mjs`, `--test-timeout=180000`).
+  The macOS runners are slower, and FIX-152, FIX-159 and FIX-208 add rows to both files, so a file
+  cancelled at 180 s on the candidate's nightly is likely.
+- **Files:** `test/analyzer/bypass.test.js`, `test/never-list.test.js`, the files a split makes, and
+  the guard test `test/split-parts.test.js` (FIX-246's, carried by FIX-149).
+- **What to do:** test-only, as FIX-151 split `test/cli/never-list.test.js`: the 180 s limit and every
+  assertion stay.
+  1. Both files are split so that each part stays under 120 s under coverage on every leg.
+  2. The guard test `test/split-parts.test.js` (FIX-246's, carried by FIX-149) is extended to check
+     that every row of the two files still runs exactly once across the parts.
+  3. It depends on FIX-152, FIX-159 and FIX-208, so that it does not collide with the rows they add.
+- **Acceptance criteria:** each part takes under 120 s under coverage on the Linux gate and, where
+  FIX-209's per-file times show it, on the nightly's macOS and Windows 22.13.0 legs; the guard test
+  fails when a row is dropped or runs twice; the Outcome lists the times before and after.
+- **Tests to add:** the guard test; the split files keep every assertion.
+
+### FIX-223 — The wrapper reports `instance_name` and `instance_id` on every run where the properties read
+- **Wave:** FIX · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-221 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-221's review, its draft `one-sided-identity-keeps-false`; OD-77 (E17-Q1, E17-Q4).
+  The posted wrapper's meta marker (`src/protocol.ts`, `meta()`) carries `instanceName` and
+  `instanceId` only where the property read gives a value (`prop()` gives `''` for an empty value and
+  for a read that throws), and the live record keeps only the fields the marker carried
+  (`liveRecord`), so a reading may show one of the two or neither. FIX-221 takes the draft's
+  fail-closed half: a reading or a record without `instance_id` counts as not shown to be the same
+  instance, and the copied `false` is dropped. This item is its precision half: fewer readings count
+  as not shown.
+- **Files:** `src/protocol.ts` (the prelude's identity reads, `meta()`, `applyMeta`),
+  `src/knowledge/identity.ts` (`liveRecord`), `test/protocol.test.js`, `test/golden/`,
+  `test/identity.test.js`, `test/cli/live-identity.test.js`.
+- **What to do:** the wrapper reports `instance_name` and `instance_id` on every run where the
+  property reads ran, beside the production flag, and the CLI keeps both in each reading it records
+  from such a run, so that a reading lacks `instance_id` only where the instance has none or its read
+  failed. FIX-221's rule stands: such a reading still counts as not shown. The posted script changes,
+  so the item merges alone (OD-38 C15).
+- **Acceptance criteria:** on a fake instance that sets both properties, every wrapped run records
+  both in its reading, and a stored `false` with the same `instance_id` stays after it; a run whose
+  identity reads fail records neither and drops it, as under FIX-221; the posted script's golden files
+  follow.
+- **Tests to add:** wrapped runs on a fake instance with both properties, with no `instance_id`, and
+  with reads that throw, through `test/cli/live-identity.test.js`.
+
+### FIX-224 — In a script only the text scan judges, a record the helper makes through an alias, a destructuring or a string key gets its table's own rules
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** FIX-141, FIX-153 · **Effort:** S–M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-141's Outcome, its draft `scan-aliased-helper-records` (human control, older than
+  FIX-141); OD-77 (E17-Q1). In a script only the text scan judges, the scan's own readings of a
+  record made in place take only `A4S.table(…)` itself, not the helper through an alias, a
+  destructuring or a string key: such a record's write is refused as one on a table the scan cannot
+  resolve, without its table's own rules, and the unloaded-write and window checks do not read it.
+- **Files:** `src/analyzer/fallback.ts` (the scan's records), `src/analyzer/scan-windows.ts`,
+  `src/analyzer/scan-loads.ts`, the text scan's tests, `test/analyzer/bypass.test.js`.
+- **What to do:** the scan's readings of a record made in place follow the helper through the forms it
+  already reads as the helper's call (an alias, a destructuring, a string key), so such a record gets
+  its table's own rules, CORR-UPDATE-UNLOADED and the window check, beside the refusal of a table the
+  scan cannot resolve where the helper may not be the wrapper's (FIX-141). A form the scan cannot tie
+  keeps today's refusal.
+- **Acceptance criteria:** in a script that does not parse, a full scan of a huge table through each
+  form is refused as through `A4S.table(…)`; a write on a role table through each form gets its
+  table's rule; the corpus's scripts that do not parse keep their verdicts, or the Outcome lists each
+  change; the scan stays linear.
+- **Tests to add:** each form with its `A4S.table(…)` neighbour, for the window, CORR-UPDATE-UNLOADED
+  and a role table's write.
+- **Known issue (the cut):** in a script that does not parse, a record that the helper makes through
+  an alias, a destructuring or a string key gets no window check and no unloaded-write check, so a
+  full scan of a huge table through it passes PERF-HUGE-TABLE; its writes are refused as on a table
+  the scan cannot resolve. Workaround: call `A4S.table(…)` by its name where the record is made.
+  Filed outside the cut by OD-77 (E17-Q1); fixed before any tester.
+
+### FIX-225 — The text scan reads the script's own declarations of `A4S` and its aliases' uses before it counts every value as the helper's table
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-141, FIX-153 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-141's Outcome, its draft `scan-helper-scope-over-refusal` (class other: an
+  over-refusal). The scan knows no block or variable scopes, so `A4S` as a name or key the script
+  gives its own value, an alias that only reads members, or the word in a string puts it in the mode
+  where every value the script spells counts as the helper's table; an unrelated value spelled in
+  part then gets never rows on a write.
+- **Files:** `src/analyzer/fallback.ts`, the text scan's tests, `test/analyzer/bypass.test.js`.
+- **What to do:** the scan reads the script's own declarations of the name `A4S` and its aliases'
+  uses, so that a name the script declares and gives its own value, and an alias that only reads
+  members the wrapper defines, no longer put it in that mode. Every other use keeps the mode, which
+  fails closed, as now.
+- **Acceptance criteria:** in a script that does not parse, a write of an unrelated value spelled in
+  part gets no never row beside an `A4S` the script declares with its own value, or beside an alias
+  that only reads members; FIX-141's refused rows of the scan stay refused; the scan stays linear.
+- **Tests to add:** the two neighbours, beside FIX-141's rows.
+
+### FIX-226 — A call of the helper by a key the script holds in a variable keeps `A4S.table` trusted where the key resolves
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-141 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-141's Outcome, its draft `helper-key-variable-doubt` (class other: an
+  over-refusal). A call of the helper on `A4S` by a key the script holds in a variable puts
+  `A4S.table` in doubt with no channel, since the channel search reads a member of `A4S` it cannot
+  name as `A4S` leaving its sight. Four neighbours of FIX-142's probe set have this form, and their
+  writes gain `WRITE-UNRESOLVED-TABLE`.
+- **Files:** `src/analyzer/helper-alias.ts` (the channel search), `src/analyzer/values.ts`,
+  `test/analyzer/bypass.test.js`.
+- **What to do:** the channel search resolves such a key through the values, as FIX-087 does: a key
+  that resolves to a member the wrapper defines is read as that member, read or called in place, and
+  `A4S.table` keeps its trusted record; a key it cannot resolve keeps the doubt.
+- **Acceptance criteria:** the four neighbours keep the trusted record, with no
+  `WRITE-UNRESOLVED-TABLE` beside their table's rules; a key the values cannot resolve keeps the
+  doubt; FIX-138's verdict comparison shows only these verdicts move.
+- **Tests to add:** a key held in a variable that resolves, and one that does not.
+
+### FIX-227 — Where `A4S` is handed to an undeclared name and unseen code runs, a declared alias's record vouches for nothing
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** FIX-141, FIX-142 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-141's Outcome, its draft `global-hand-off-alias-guards` (filed there as class
+  other, low; settled as human control by OD-77 E17-Q1: an analyzer's false pass of an advisory
+  rule, as FIX-201's). Where a
+  script gives `A4S` to a name it does not declare and calls code the analyzer cannot see, a declared
+  alias of `A4S` is still trusted by FIX-142's guards: a validity check exempts the unknown-table
+  finding and an outer limit lowers the loop finding, though that code may replace the shared helper.
+  The never list refuses such an alias's record, so only advisory findings are affected.
+- **Files:** `src/analyzer/helper-alias.ts`, `src/analyzer/values.ts`, `test/analyzer/bypass.test.js`.
+- **What to do:** the alias reading takes the hand-off condition the direct form has (FIX-141): there,
+  a declared alias's record is one the analyzer does not rely on, so `isValid()` on it exempts no
+  table from the unknown-table finding and its limit lowers no loop finding.
+- **Acceptance criteria:** under that hand-off, `isValid()` on a declared alias's record keeps the
+  unknown-table finding, and its limit leaves the loop finding as it is without one; with no hand-off
+  both keep today's exemption; FIX-138's verdict comparison shows only these verdicts move.
+- **Tests to add:** both guards through a declared alias, with and without the hand-off.
+- **Known issue (the cut):** where a script gives `A4S` to a name it does not declare and calls code
+  the analyzer cannot see, `isValid()` or a limit on a declared alias's record can still lower the
+  unknown-table or the loop finding. Workaround: declare every alias of `A4S` with `var` and do not
+  hand `A4S` to an undeclared name; review those findings by hand in such a script.
+### FIX-228 — Past 64 query groups, PERF-HUGE-TABLE reads the filter as one it cannot read
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** FIX-128 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-128's Outcome, its draft `huge-filter-group-cap` (human control: an analyzer's
+  false pass, older than FIX-128); OD-77 (E17-Q1). An encoded query, or several crossed, that makes
+  more than 64 query groups joined by `^NQ`: `cross` in `src/analyzer/rules/records.ts` keeps the
+  first 64 and drops the rest without a mark, so a group past the 64th with no lower bound, or no
+  condition, passes beside the windows of the others, also through `A4S.count` and
+  `GlideQuery.parse`. The text scan takes any `^NQ` as no window.
+- **Files:** `src/analyzer/rules/records.ts` (`cross`), `src/analyzer/rules/perf.ts`, the other
+  readers of `Filter.groups`, `test/analyzer/bypass.test.js`.
+- **What to do:** past the bound, the filter is one the analyzer cannot read, with no text fragments,
+  which blocks with medium confidence; the other readers of `Filter.groups` are checked for the same
+  cut and fail closed the same way.
+- **Acceptance criteria:** a 65th group with no lower bound, and one with no condition, is refused
+  through an encoded query, `A4S.count` and `GlideQuery.parse`, as the same group is within the first
+  64; 64 groups that each have a window keep their verdict; the developer negative corpus keeps 0
+  blocks; FIX-138's verdict comparison shows only these verdicts move.
+- **Tests to add:** the rows above at 64 and 65 groups; each other reader of `Filter.groups` at the
+  bound.
+- **Known issue (the cut):** a read of a huge table whose encoded query, or several crossed, makes
+  more than 64 groups joined by `^NQ` passes PERF-HUGE-TABLE when a group past the 64th has no lower
+  bound or no condition, on a protected profile too. Workaround: split such a read into reads of at
+  most 64 groups, each with a lower bound on `sys_created_on`. Filed outside the cut by OD-77
+  (E17-Q1); fixed before any tester.
+
+### FIX-229 — PERF-HUGE-TABLE judges a GlideQuery read whose chain the site reader cannot walk back to its constructor
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** FIX-128 · **Effort:** S–M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-128's Outcome, its draft `glidequery-read-unfollowed` (human control: an analyzer's
+  false pass, older than FIX-128); OD-77 (E17-Q1). A GlideQuery read whose chain the site reader
+  cannot walk back to its constructor, through a conditional expression, an array element, a helper
+  that takes the query and returns it, or a step whose method name is in a variable, gets no site from
+  `glideQuerySites`, so PERF-HUGE-TABLE never judges it, with no window at all or with an `orWhere` on
+  such a path; the same reads on a record are refused.
+- **Files:** `src/analyzer/rules/perf.ts` (`glideQuerySites`), the value model
+  (`src/analyzer/values.ts`), `test/analyzer/bypass.test.js`.
+- **What to do:** where the value model says the receiver may be a GlideQuery on a huge table, the
+  read is a site with an unknown filter, as the path the step bound cuts already gets, and a step name
+  the value model knows is resolved.
+- **Acceptance criteria:** each of the four forms on a huge table, with no window and with an
+  `orWhere` that has no lower bound, is refused as the same read on a record is; with a window in
+  every alternative each passes; the developer negative corpus keeps 0 blocks; FIX-138's verdict
+  comparison shows only these verdicts move.
+- **Tests to add:** each form with no window, with such an `orWhere`, and with a window.
+- **Known issue (the cut):** a GlideQuery read of a huge table whose chain passes through a
+  conditional expression, an array element, a helper that returns the query or a step named by a
+  variable gets no PERF-HUGE-TABLE, so a full scan passes, on a protected profile too. Workaround:
+  write the chain in one expression from `new GlideQuery(…)` to its read, with literal step names.
+  Filed outside the cut by OD-77 (E17-Q1); fixed before any tester.
+
+### FIX-230 — The text reading of an encoded query takes a blank lower bound as none and skips an `^EQ` term
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** FIX-128 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-128's Outcome, its draft `huge-window-text-reading` (human control: an analyzer's
+  false pass, older than FIX-128); OD-77 (E17-Q1). The text reading of an encoded query (`mentions`
+  and `namesWindow`: an encoded query built at run time on the walk, every encoded query on the text
+  scan) counts a lower bound whose value is white space only, which `encodedGroups` takes as none, as
+  FIX-126 decided, and one followed by an `^EQ` term and then an `^OR` alternative, as the next
+  condition term it finds is the `^EQ` term.
+- **Files:** `src/analyzer/rules/perf.ts` (`mentions`, `namesWindow`), `src/analyzer/scan-windows.ts`,
+  `test/analyzer/bypass.test.js`, `test/analyzer/fallback.test.js`.
+- **What to do:** in the text reading, a value that is blank up to the next term is none, and an
+  `^EQ` term is skipped as `ORDERBY` and `GROUPBY` terms are.
+- **Acceptance criteria:** both forms are refused on the walk (an encoded query built at run time) and
+  on the text scan, as `encodedGroups` refuses them; a lower bound with a value keeps passing; the
+  developer negative corpus keeps 0 blocks; FIX-138's verdict comparison shows only these verdicts
+  move.
+- **Tests to add:** both forms on both paths, with their neighbours that give the bound a value.
+- **Known issue (the cut):** an encoded query that the analyzer reads as text (one built at run time,
+  or any in a script that does not parse) counts a lower bound on `sys_created_on` with a blank value,
+  or one followed by `^EQ` and then an `^OR` alternative, as a time window, so a full scan of a huge
+  table passes, on a protected profile too. Workaround: give each lower bound a value, and write no
+  term after `^EQ`. Filed outside the cut by OD-77 (E17-Q1); fixed before any tester.
+
+### FIX-231 — Only a date value counts as a time window's lower bound until a PDI shows how the platform reads another
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** FIX-128 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-128's Outcome, its draft `huge-window-value-not-a-date` (human control by E8-Q7's
+  doubt rule, older than FIX-128; class other if a PDI row shows that the platform reads such a value
+  as the earliest date, which is then OD-75's far-past limit and named so in SECURITY.md); OD-77
+  (E17-Q1). A lower bound whose value is no date-time (the comparison written into a two-argument
+  `addQuery`'s value, an equals sign or `>=` followed by `<`, an escaped caret as the whole value, a
+  list of empty items, any other text) counts as a window, and no row of the register says how the
+  platform reads it on a date-time field.
+- **Files:** `src/analyzer/rules/perf.ts`, `src/analyzer/scan-windows.ts`,
+  `test/analyzer/bypass.test.js`, SECURITY.md (PERF-HUGE-TABLE's row).
+- **What to do:** until a PDI row says how the platform reads such a value, only a date form counts as
+  a lower bound: a literal date-time, an allow-listed `javascript:` helper, a relative `@unit@ago@n`
+  value, a GlideDateTime, or an operand the analyzer does not know. B-139's batch takes the row, in
+  `addQuery` and in an encoded query, and only a recorded decision relaxes the rule after it.
+- **Acceptance criteria:** each value form of the draft is no window on both paths, and the read is
+  refused; each date form keeps passing; the developer negative corpus keeps 0 blocks; FIX-138's
+  verdict comparison shows only these verdicts move.
+- **Tests to add:** each value form and each date form, on both paths.
+- **Known issue (the cut):** a lower bound on `sys_created_on` whose value is no date-time (text, an
+  operator written into the value, an escaped caret, a list of empty items) counts as a time window,
+  so a full scan of a huge table passes, on a protected profile too. Workaround: give each lower bound
+  a date-time, a listed `javascript:` helper or a relative value. Filed outside the cut by OD-77
+  (E17-Q1); fixed before any tester.
+
+### FIX-232 — PERF-HOT-TABLE-SCAN takes only a lower bound in every alternative as a `sys_created_on` range
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-128 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-128's Outcome, its draft `hot-table-range-bound` (class other). PERF-HOT-TABLE-SCAN
+  takes any selective operator on `sys_created_on` as the range that makes a read of a hot table
+  selective: an upper bound alone, a pattern (`LIKE`), `DATEPART`, and an OR of them. The rule warns,
+  and on a protected profile its block stays forceable and suppressible until PERF-PRECISION (OD-30):
+  a performance hint, not a refusal of human control.
+- **Files:** `src/analyzer/rules/perf.ts` (`hotRule`), `test/analyzer/bypass.test.js`.
+- **What to do:** PERF-HOT-TABLE-SCAN reads a range on `sys_created_on` with FIX-128's `LOWER_BOUNDS`
+  and its every-alternative rule; the rule's tier and its forceable block stay as they are.
+- **Acceptance criteria:** an upper bound alone, `LIKE`, `DATEPART` and an OR of them give the
+  warning; a lower bound in every alternative gives none; the developer negative corpus keeps 0
+  blocks.
+- **Tests to add:** each form and its neighbour with a lower bound.
+
+### FIX-233 — PERF-HUGE-TABLE reads an `orWhere` as the alternative of the condition GlideQuery joins it to, once a PDI shows which
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-128, B-137, B-139 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** yes (how GlideQuery joins an `orWhere` to the `where` conditions before it, observed by B-139's batch, for B-137's register)
+- **Sources:** FIX-128's Outcome, its draft `glidequery-orwhere-grouping` (class other: a stricter
+  reading, a false block at worst). How GlideQuery joins an `orWhere` to the `where` conditions before
+  it is in no row of the platform-facts register, so FIX-128 counts each `orWhere` as an alternative
+  of every condition of its chain, and refuses `where(window).where(x).orWhere(y)` also where
+  GlideQuery reads it as `window AND (x OR y)`; a nested query passes.
+- **Files:** `src/analyzer/rules/perf.ts`, `test/analyzer/bypass.test.js`;
+  `docs/verification/platform-facts.md` (B-137's row).
+- **What to do:** once B-137's register holds the row, observed on a PDI, PERF-HUGE-TABLE takes an
+  `orWhere` as the alternative of the condition it joins; until then FIX-128's reading stays.
+- **Acceptance criteria:** with the row, `where(window).where(x).orWhere(y)` passes if the platform
+  reads `window AND (x OR y)` and stays refused otherwise; the nested form keeps passing.
+- **Tests to add:** the chain and the nested form against the row.
+
+### FIX-234 — PERF-HUGE-TABLE's fix for a GlideQuery read gives its examples with `where`
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-128 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-128's Outcome, its draft `glidequery-window-example` (class other: wording).
+  PERF-HUGE-TABLE's fix for a GlideQuery read gives its examples, the window's and the slices', in
+  `addQuery` form; GlideQuery's is `where`.
+- **Files:** `src/analyzer/rules/perf.ts` (the fix texts), `test/analyzer/bypass.test.js`.
+- **What to do:** for a GlideQuery read, the fix's window and slices are written as `where` calls; the
+  fix of a record's read and of an encoded query stays as it is.
+- **Acceptance criteria:** a GlideQuery read's fix gives its window and its slices with `where`, also
+  on a protected profile; the slices, filled in, pass with no `--allow`; a record's fix is unchanged.
+- **Tests to add:** the GlideQuery fix's text, and its slices filled in.
+
+### FIX-235 — A story verb's context carries the data folder, the instance key and the approval key's folder that the CLI resolves
+- **Wave:** FIX · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 2 ·
+  **Depends on:** B-903, FIX-081 · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-903's Outcome, its drafts `journal-folder` and `story-key-dir` (contract), one item
+  as they share one fix: `src/story/**` reads no environment, so what the CLI resolves reaches a story
+  verb only through `StoryContext`. `JournalApi` and `StoryStoreApi` take neither the data folder nor
+  the instance key that B-907 items 1 and 6 put in the path (`<data>/stories/<instanceKey>/<storyId>/`);
+  B-903's fakes take both from the harness. `StoryContext` carries no `CliDeps.approvalKeyDir`, so a
+  real verb cannot load the pinned key through the seam; FIX-081 brings the environment and the
+  instance, not the key folder (B-907, B-913, B-915).
+- **Files:** `src/story/types.ts` (`StoryContext`), `src/story/journal.ts` (`JournalApi`),
+  `src/story/store.ts` (`StoryStoreApi`), `src/story/cli/index.ts` (`runStory`), `src/cli.ts` (the
+  `story` row), `test/support/story-deps.mjs`, `test/support/story-ports.mjs`,
+  `test/story/contract/`.
+- **What to do:**
+  1. `StoryContext` carries the data folder and the instance key that the CLI resolves for the
+     story's instance, and `CliDeps.approvalKeyDir` where a test sets it (absent: B-913's pinned
+     default).
+  2. `JournalApi` and `StoryStoreApi` take the data folder and the instance key from the context, so
+     B-907's path is built in `src/story/**` with no environment read.
+  3. B-903's harness and fakes pass the three through the seam.
+- **Acceptance criteria:** a verb run through `main(argv, io, deps)` gets the data folder, the
+  instance key and the key folder in its context; the journal's and the store's paths are formed from
+  them; B-903's static test still finds no `process` in `src/story/**`; the skeleton stays green.
+- **Tests to add:** the context's three members through `main`; the journal's and the store's paths
+  from them, in `test/story/contract/journal.test.js` and `test/story/contract/approval-key.test.js`.
+
+### FIX-236 — A card's step has one name, which `story preview` gives and `--decide` and the journal read
+- **Wave:** FIX · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 2 ·
+  **Depends on:** B-903 · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-903's Outcome, its draft `step-name` (contract): no item says how a card's step is
+  named. `story preview` takes none, yet `--decide <step>` and every journal line need one; the
+  skeleton uses the change set's file name (B-906, B-911).
+- **Files:** `src/story/types.ts` (the step's name), `src/story/flow.ts`,
+  `test/story/contract/preview.test.js`, `test/story/contract/machine.test.js`,
+  `docs/story/README.md`.
+- **What to do:** one rule names a step, the change set's file name as the skeleton has it unless the
+  Outcome records another: unique in its story, given by `story preview` in its answer and on the
+  card, and read by `--decide <step>`, B-906's fold and every journal line.
+- **Acceptance criteria:** previewing two change sets gives each step's name in the answer, on the
+  card and in the journal's lines; `--decide` refuses a name that no step of the story has.
+- **Tests to add:** those cases.
+
+### FIX-237 — `story apply`'s answer keeps its rollback handle without `--verbose`
+- **Wave:** FIX · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 2 ·
+  **Depends on:** B-903 · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-903's Outcome, its draft `story-history-id` (contract): `src/output.ts` drops
+  `historyId` from an answer without `reversible` (B-028's verbose keys), so `story apply`'s rollback
+  handle needs `reversible: "run"` or a key of its own (B-916).
+- **Files:** `src/output.ts` (`VERBOSE_KEYS`), `story apply`'s answer (B-916), its schema under
+  `schemas/`, `test/story/contract/apply.test.js`.
+- **What to do:** `story apply`'s answer carries its rollback handle without `--verbose`: by
+  `reversible: "run"` beside `historyId`, or by a key of its own that `src/output.ts` keeps; the
+  implementer's call, which the Outcome records, with the schema. A run's answer without `reversible`
+  still drops `historyId`, as B-028 has it.
+- **Acceptance criteria:** a `story apply` answer shows its rollback handle without `--verbose` and
+  passes its schema test; a read run's answer is unchanged.
+- **Tests to add:** the apply answer's handle; the read run's neighbour.
+
+### FIX-238 — `FrameOpenApi.open` returns the frame unsigned, and the `frame` line follows the person's signature
+- **Wave:** FIX · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 2 ·
+  **Depends on:** B-903 · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-903's Outcome, its draft `frame-open-line` (contract): `FrameOpenApi.open`'s doc
+  ("journals a frame for the person to sign") contradicts B-915 item 3, where the `frame` line follows
+  the person's signature (B-915).
+- **Files:** `src/story/engine/frame-open.ts`, B-902's fake of it (`test/story/fakes/`),
+  `test/story/contract/frame-open.test.js`.
+- **What to do:** `open` builds and checks the frame and returns it unsigned, as B-915 item 3 has it,
+  and journals no `frame` line; that line follows the person's signature. The doc and the fake say so.
+- **Acceptance criteria:** the contract test finds no `frame` line after `open` and one after the
+  person's signature.
+- **Tests to add:** that contract test.
+
+### FIX-239 — `plan.md` has one format, and the frame's `planHash` one named input
+- **Wave:** FIX · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 2 ·
+  **Depends on:** B-903 · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-903's Outcome, its draft `plan-format` (contract): no item defines `plan.md`'s format.
+  B-915 item 1 reads "B-908's fields and the criteria", B-928 teaches criteria
+  `{id, kind, target, expect}`, and B-918 owns the criteria's format. No item defines the input of the
+  frame's `planHash` either. The skeleton reads the frame's fields from one JSON block and hashes the
+  file's text (B-906, B-915, B-918).
+- **Files:** `src/story/frame.ts` (`planHash`), the reader of `plan.md` (B-915),
+  `docs/story/README.md`, `test/story/contract/frame-open.test.js`.
+- **What to do:** one definition that B-915's reader, B-918's criteria and B-928's guide share: the
+  goal in prose, each step's criteria in B-918's format, and the frame's fields as one JSON block, as
+  the skeleton has it; and the exact input of `planHash`, `H("plan", …)`: the file's text as written,
+  as the skeleton hashes it, unless the Outcome records a canonical form.
+- **Acceptance criteria:** a contract test reads a sample `plan.md` into the frame's fields and the
+  criteria and computes its `planHash` from the named input; a change inside that input changes the
+  hash.
+- **Tests to add:** the sample plan and its hash.
+
+### FIX-240 — In a script that does not parse, a record write named `update`, `insert` or `set` gets its write tier
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** FIX-153 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-153's Outcome (its Limit), its draft `scan-plain-member-names` (human control: a
+  write shown as a read, older than FIX-153); OD-77 (E17-Q1). FIX-153 gives `update`, `insert` and
+  `set` no tier by name alone on the text scan, and counts them toward the never list only when a join
+  builds them (`x['se' + 't']`): they are as often a plain member or key, which the finer reading
+  judges, and its pinned verdicts (a case label, a setter, `JSON.parse(s).update`) hold. So a record
+  write whose method is named `update`, `insert` or `set`, neither a call the finer reading ties nor
+  built by a join, in a script that does not parse and names no listed name in code, passes as a
+  read. The never-blocked verdict does not miss because of it: these names count toward the never
+  list where a listed name stands in the text.
+- **Files:** `src/analyzer/fallback.ts`, the text scan's tests, SECURITY.md (the text scan's rows).
+- **What to do:** in a script that does not parse, a member named `update`, `insert` or `set` that the
+  finer reading neither ties as a call nor places as a plain member, a key or a value that is no
+  record gives the write tier of a record write, failing closed; FIX-153's pinned neighbours keep their
+  verdicts.
+- **Acceptance criteria:** in a script that does not parse and names no listed name, a record write
+  named `update`, `insert` or `set` in each form the finer reading does not tie is refused without
+  `--write` on every profile; a case label, a setter and `JSON.parse(s).update` keep their verdicts;
+  the corpus's scripts that do not parse keep their verdicts, or the Outcome lists each change; the
+  scan stays linear.
+- **Tests to add:** those forms and their neighbours.
+- **Known issue (the cut):** in a script that does not parse and names no listed name in code, a
+  record write whose method is named `update`, `insert` or `set`, in a form the scan's finer reading
+  does not tie as a call, runs as a read, without `--write`. Workaround: keep the script parseable, so
+  that the walk judges it, or call the write in place on its record by its plain name
+  (`gr.update()`), which the scan refuses as a write on a table it cannot resolve. Filed outside the
+  cut by OD-77 (E17-Q1); fixed before any tester.
+
+### FIX-241 — A literal that names a secret in prose, a property's name and a commit id are not masked whole
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-147, FIX-148 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-147's Outcome, its draft `whole-literal-over-masking` (over-masking only); OD-77
+  (E17-Q4). FIX-147's catch-all masks whole every literal argument of a call in a secret's value that
+  no reading places: a literal that names a secret in prose (`gs.info('Enter your password:')`) is
+  masked whole, and a literal already masked in part by another reading, with a secret's name and no
+  `^`, becomes whole in the next round. No value shows; a legible message is lost. The scope also
+  takes the plainly non-secret shapes that the cut's catch-alls mask: a property's name in
+  `gs.getProperty('…')` within a secret's value (FIX-147; B-240 AC1's sample masks since then), and a
+  40-hex commit id after the word `commit` in a log line (FIX-148's shape catch-all).
+- **Files:** `src/mask/text.ts`, `src/mask/masking.json` (the version), `test/mask-merge.test.js`,
+  `test/mask-formats.test.js`, `test/support/mask-corpus.mjs`, SECURITY.md, CHANGELOG.md.
+- **What to do:** only what FIX-147's and FIX-148's catch-alls mask is narrowed, never what an earlier
+  masking version hides:
+  1. A literal whose text is prose that names a secret with no value after the name
+     (`'Enter your password:'`) is kept; one with a value after the name stays masked.
+  2. A literal masked in part by one reading stays as that reading left it in the next round.
+  3. The key of `gs.getProperty('…')` in a secret's value is kept where it has a property name's
+     shape (dotted words of letters, digits and `_`), B-240 AC1's sample included.
+  4. A 40-hex commit id after the word `commit` in a log line is kept.
+  5. The masking version rises by one.
+- **Acceptance criteria:** the four shapes print as written in each reading where the catch-alls
+  apply; the mask corpus shows none of its planted values, FIX-147's and FIX-148's families included;
+  masking twice changes nothing; the Outcome gives the over-masking before and after.
+- **Tests to add:** each shape in each reading, with a planted value beside it.
+
+### FIX-242 — A value that may hold more than 16 records keeps their tables for the PERF and correctness rules
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** FIX-197 · **Effort:** S–M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-197's Outcome, its draft `record-choice-bound`, on `main` before FIX-197 in every
+  form, the direct one and `new GlideRecord` included; OD-77 (E17-Q1): a read rule's false pass on a
+  protected profile is human control only. A variable that may hold more than 16 records, such as one
+  choice of 17 calls that each make one, holds the unknown value and no record, so no PERF or
+  correctness rule judges it, and a full scan of `syslog` named seventeenth passes with no flag;
+  writes there stay refused as on a table the analyzer cannot resolve. The helper's records beside the
+  unknown value keep 16 (FIX-197), so the scan there warns, or is refused as unbounded on a protected
+  run, but its seventeenth table is not judged either. FIX-197's `HUGE_TABLE_GAPS` pin and
+  SECURITY.md's PERF-HUGE-TABLE row name it.
+- **Files:** `src/analyzer/values.ts` (the union's bound), `src/analyzer/rules/perf.ts`, the
+  correctness rules, `test/analyzer/bypass.test.js`, `test/analyzer/values.test.js`, SECURITY.md.
+- **What to do:** past the bound, a read through such a value is judged on the tables of all its
+  records, as each record alone is; where they cannot be kept within a linear bound, it counts as a
+  read of a huge table whose filter the analyzer cannot read (fail closed).
+- **Acceptance criteria:** a full scan of `syslog` named seventeenth in a choice of 17 calls is refused
+  as the direct form is, through `new GlideRecord` and through the helper; the `HUGE_TABLE_GAPS` pin
+  becomes a refused row; a choice of 16 keeps its verdict; writes stay refused; the developer negative
+  corpus keeps 0 blocks; FIX-138's verdict comparison shows only these verdicts move; the cost stays
+  linear.
+- **Tests to add:** the choice of 17 in each form with its neighbour of 16, and a timing case.
+- **Known issue (the cut):** a read through a variable that may hold more than 16 records, such as one
+  choice of 17 calls that each make one, gets no PERF or correctness rule, so a full scan of a huge
+  table through it passes with no flag, on a protected profile too; writes there stay refused.
+  Workaround: keep a choice to at most 16 records, or read each table through a record of its own.
+  Filed outside the cut by OD-77 (E17-Q1); fixed before any tester.
+
+### FIX-243 — A decoded literal in a container is never-blocked only when the container reaches code the analyzer does not see
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-152 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-152's Outcome (its Limits); OD-77 (E17-Q4). FIX-152's container form does not
+  check where a container goes, so a decrypted or entity-decoded literal kept in any container is
+  never-blocked. An over-refusal only: the cut's accepted false block. FIX-152's review round 5
+  found the same class for a literal that the base64 or URL decoder rejects (a URL-safe `-` or `_`,
+  a lone `%`): it counts as the script's own text that cannot be unfolded, so it is never-blocked in
+  any container.
+- **Files:** the container form of FIX-152's never-blocked verdict (`src/analyzer/**`),
+  `test/analyzer/bypass.test.js`, SECURITY.md.
+- **What to do:** the never-blocked verdict of the container form holds only where the container
+  reaches code the analyzer does not see (a script include, an unseen function or constructor), as
+  FIX-152 reads such a hand-off, and it stays for those. A container that reaches no such code gets the
+  verdict the script's other forms give. The same holds for a literal the decoder rejects.
+- **Acceptance criteria:** a decrypted and an entity-decoded literal in a container handed to a script
+  include, to an unseen function and to an unseen constructor stay never-blocked on every profile; the
+  same literal in a container that reaches no such code keeps the verdict of the script's other forms;
+  the developer negative corpus keeps 0 blocks; FIX-138's verdict comparison shows only these verdicts
+  move.
+- **Tests to add:** those rows and their neighbours.
+
+### FIX-244 — The parsed path counts `A4S`'s undefined members, joins with text and comparisons as hand-offs, as the text scan does
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** FIX-141 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-141's Outcome, its draft `inherited-member-this` (class never-cut control, low);
+  OD-77 (E17-Q1): not in the cut, as its effect needs instance code that changed a built-in
+  prototype, which the documented limit on code outside the script covers (what a script include or
+  other instance code does is not followed). In a script that parses, a call or read of a member the
+  wrapper does not define, `A4S` joined to text with `+`, or a comparison of `A4S` runs what the
+  object prototype holds there with `A4S` as its `this`; the text scan already counts such uses as
+  hand-offs.
+- **Files:** `src/analyzer/helper-alias.ts`, `src/analyzer/values.ts`, `test/analyzer/bypass.test.js`.
+- **What to do:** the parsed path counts those three uses as hand-offs of `A4S`, as the text scan
+  does, so the helpers are in doubt after them.
+- **Acceptance criteria:** each of the three uses puts the helpers in doubt on the parsed path, as on
+  the text scan; a direct member read or call of a member the wrapper defines does not; FIX-138's
+  verdict comparison shows only these verdicts move.
+- **Tests to add:** the three uses on both paths, and the guard row.
+
+### FIX-245 — Two profiles whose hosts differ never share an instance key
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** — · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-097's Outcome ("two IPv6 hosts can share an instance key (`[2001:db8::1]` and
+  `[2001:db8:1::]`)"), found by B-513's known-issues sweep; OD-77 (E17-Q1): it joins the cut, as it
+  can mix two instances. `instanceKey` (`src/identity.ts`) replaces every run of characters outside
+  `[a-z0-9-]` with `-`, so hosts that differ only there share a key: the two IPv6 literals above, and
+  also `dev.example.com` and `dev-example.com`. The knowledge checks its host (`src/cli.ts`), but
+  every store keyed by the instance key (the history, the state folder, the approval keys) would be
+  shared by the two instances.
+- **Files:** `src/identity.ts`, `src/config.ts` (the profile loader and `add`), `test/identity.test.js`,
+  `test/cli/add.test.js` (or the profile tests).
+- **What to do:** the key stays as it is, so no store moves. `add` refuses a profile whose host is not
+  the same host as another profile's but has the same instance key, naming both; the profile loader
+  refuses the same pair at start, before any command reads or writes a store, with exit 64 and the
+  hint to rename one profile's host form or remove one profile.
+- **Acceptance criteria:** `add` with `[2001:db8:1::]` beside a profile on `[2001:db8::1]`, and with
+  `dev-example.com` beside `dev.example.com`, is refused and writes nothing; a profiles file that
+  already holds such a pair makes every command refuse before its first store access; the same host
+  written twice in two profiles (another case, a port) keeps today's behaviour.
+- **Tests to add:** the two pairs at `add` and at load; the same-host guard.
+- **Open point:** a store left from a removed profile under a shared key is the knowledge's host
+  check's for knowledge; the history and state of a removed profile are the person's to remove
+  (`forget`), as today.
+
+### FIX-246 — `test/mask-merge.test.js` and `test/mask-linear.test.js` stay under 120 s under coverage, also on a slow runner
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** — · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** a documentation-only push's gate (run 49940626358): its one failure was
+  `test/mask-merge.test.js`, ended by Node 22's 180 s file limit (`scripts/coverage.mjs`,
+  `--test-timeout=180000`). That Linux runner was about 1.4 times slower than FIX-148's gate (run
+  49936647673), where the file took 129.6 s, already over FIX-209's 120 s, and
+  `test/mask-linear.test.js` 108.9 s (160.9 s on the slow runner). OD-77 (E17-Q1): it joins the cut,
+  as FIX-222 does, as it falsifies the cut list's CI line; FIX-149, FIX-207, FIX-212 and B-513's
+  masking residues add rows to these files, so the next slow runner ends them again.
+- **Files:** `test/mask-merge.test.js`, `test/mask-linear.test.js`, the files a split makes, and a
+  guard test.
+- **What to do:** test-only, as FIX-151 split `test/cli/never-list.test.js`: the 180 s limit and every
+  assertion stay.
+  1. Both files are split so that each part stays under 80 s under coverage on the Linux gate, so
+     that a runner 1.5 times slower keeps it under 120 s.
+  2. A guard test checks that every test of the two files still runs exactly once across the parts;
+     FIX-222 extends it to its two files.
+  3. The masking items still open (FIX-149, FIX-207, FIX-212) add their rows to the part that holds
+     the test they extend; whichever lands second rebases onto the split.
+- **Acceptance criteria:** each part takes under 80 s under coverage on the Linux gate and, where
+  FIX-209's per-file times show it, under 120 s on the nightly's macOS and Windows 22.13.0 legs; the
+  guard test fails when a test is dropped or runs twice; the Outcome lists the times before and
+  after.
+- **Tests to add:** the guard test; the split files keep every assertion.
+- **Parked, merged into FIX-149:** FIX-149's run 49946260534 ended `test/mask-merge.test.js` at 180 s
+  and took `test/mask-linear.test.js` to 167.9 s, so FIX-149 carries this split as written here
+  (every test moved whole, the guard `test/split-parts.test.js`), and lands with it.
+
+### FIX-247 — An IPv6 literal host keeps the form the loader reads in `add`, and `NO_PROXY` can name it
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-245 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-245's preparation, its draft `add-ipv6-host` (class none, older than FIX-245):
+  `add --host https://[2001:db8::1] --custom-domain` writes `SN_INSTANCE=[2001:db8::1]` without its
+  scheme, and no command can then read that profile, so it fails closed. OD-77 (E17-Q1): no class of
+  the cut, so 0.9-preview at P2. It waits for FIX-245, which changes the same `add`. FIX-097's
+  "Open, older than this item, not filed" names the same `add` point, and: "`NO_PROXY` cannot name an
+  IPv6 host, since it splits its entries at `:`" (B-513's sweep, its P21).
+- **Files:** `src/config.ts` (`add` and the profile loader), `src/http.ts` (the `NO_PROXY` entries),
+  `test/cli/add.test.js`, `test/http.test.js`.
+- **What to do:** `add` writes every host form it accepts so that the profile loader reads it back
+  as the same host: an IPv6 literal keeps the form the loader reads (its scheme, its brackets and its
+  port). A round-trip test covers each host form `add` accepts. A `NO_PROXY` entry can name an IPv6
+  literal host, bracketed or bare, with or without a port, as it names any other host.
+- **Acceptance criteria:** after `add --host https://[2001:db8::1] --custom-domain`, `doctor` and
+  every command read the profile as that host; the round-trip test reads back an instance name, a
+  host name, a custom domain, an IPv4 and an IPv6 literal, each with and without a port; FIX-245's
+  refusal of two hosts with one instance key holds for every form `add` writes; a request to an IPv6
+  host that a `NO_PROXY` entry names goes direct, and one it does not name goes through the proxy.
+- **Tests to add:** the round trip; the IPv6 case at `add`; the `NO_PROXY` forms.
+
+### FIX-248 — On a script line that names a secret, every literal is masked whole, and broken text's last named forms are read
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-207 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-513's sweep of the known issues, by OD-77 (E17-Q1: a value that shows joins the cut;
+  each form sits beside a secret's name, so E17-Q4's reason for a limit does not hold), and the
+  masking lane's plan for it, one fail-closed rule for the line rather than a reading per form:
+  SECURITY.md's "Still shown at version 11, no item yet" R3 (`token ^= '<value>'` in an encoded
+  query), R4 (an operator or a keyword written as a JSON `\u…` escape: `"token \u002b= '<value>'"`),
+  R5 (a comment between `new` and the callee: `new /* … */ String('<value>')`) and R6 (a regular
+  expression that escapes the operator: `/token\+='<value>'/`); SECURITY.md's "What can still show
+  in broken text" and FIX-118's open points: S2 (a value after a stray sign in a script over 256 KB),
+  S4 (the value after `CONTAINS`, `DOES NOT CONTAIN`, `SAMEAS` or `NSAMEAS` on a secret's field in a
+  whole encoded query, also in a JSON line's string, where B-250 masked it: a regression) and S7
+  (white space or more than three closing brackets between a name and its `:`, and a name with more
+  than four digits, `pwd12345: <value>`, after a masked value).
+- **Files:** `src/mask/text.ts`, `src/mask/masking.json` (the version), the mask tests FIX-246's
+  split makes (a new test at a file's end), `test/support/mask-corpus.mjs`, SECURITY.md, CHANGELOG.md.
+- **What to do:**
+  1. A script line in output or the journal that names a secret, by the names masking knows, has
+     every literal on it masked whole, so R3–R6 show nothing on such a line.
+  2. Past 256 KB, a stray sign that stops the reading masks the rest of its line whole (S2).
+  3. The value after `CONTAINS`, `DOES NOT CONTAIN`, `SAMEAS` or `NSAMEAS` on a secret's field is
+     masked in a condition, a log line and a JSON line's string (S4).
+  4. A name behind white space or more than three closing brackets before its `:`, and a name with
+     more than four digits after a masked value, is found (S7).
+  5. The masking it adds on the mask corpus's ordinary lines is measured and named in the Outcome;
+     above 2 % the lead decides before it lands. A neutral-name case stays for the 0.9-preview
+     refinement of over-masking.
+  6. SECURITY.md's lists no longer name R3–R6, S2, S4 and S7.
+- **Acceptance criteria:** each form of R3–R6, S2, S4 and S7 prints masked in output, in the journal
+  and in `history show`; a line that names no secret prints as before; S4's JSON-string case is
+  masked as B-250 masked it; the share of ordinary lines masked more is in the Outcome; the masking
+  version rises by one.
+- **Tests to add:** each form, with a neighbour line that names no secret.
+
+### FIX-249 — Masking's last value residues in results, headers, cookies, `error.source` and redirects
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-212 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-513's sweep of the known issues, by OD-77 (E17-Q1: a value or a credential that
+  shows joins the cut; three of B-240's forms are regressions against B-250's masking), and the
+  masking lane's plan for it. B-240's "Open, not filed": two URLs glued by `|` are read as one, and a
+  short value after a key header glued to a URL by `;`, `|` or `&` shows; an unquoted `Digest …` or
+  `Token …`; a connection string's `Password={…;…}` shows what follows the `;`; `"Basic " +
+  base64Encode("user:password")` in a variable with a neutral name shows; broken text that names a
+  secret only inside a format, where a value glued next to it can show where it was hidden before;
+  a cookie header's value ends at a `}`, a `]` or a backslash, so the rest of that cookie and the
+  cookies after it show; a short value after a `"Cookie":` pair and a bare comma shows where it was
+  hidden before. B-241's: a secret over several lines of a script (a PEM key in a template literal)
+  is masked in `error.source` only where a line by itself names or shows it, and a redirect's address
+  without a scheme (`//user:…@host`) keeps its user info. B-240's two doubtful points:
+  `setBasicAuth("svc" /* u, p */, …)` miscounts its arguments, and JSON text inside a JSON string.
+- **Files:** `src/mask/text.ts` and the masking modules each form passes through, `src/mask/masking.json`
+  (the version), the mask tests FIX-246's split makes (a new test at a file's end),
+  `test/support/mask-corpus.mjs`, SECURITY.md, CHANGELOG.md.
+- **What to do:**
+  1. Each of B-240's forms above is masked where it shows: a result, a header, a cookie, broken text.
+     The three that B-250 masked are masked as B-250 masked them; the Outcome names them.
+  2. `error.source` masks a secret over several lines as one value, from the line that names or shows
+     it to the literal's end.
+  3. A redirect's address without a scheme loses its user info, as one with a scheme does.
+  4. B-240's two doubtful points are tested: a form where a value shows is a row of this item; one
+     that only masks more stays for the 0.9-preview refinement of over-masking.
+  5. SECURITY.md's lists no longer name what this item masks.
+- **Acceptance criteria:** each form prints masked in output, in the journal and in `history show`;
+  the three regressions are masked as B-250 masked them; the mask corpus's ordinary lines print as
+  before, or the Outcome names the share masked more; the masking version rises by one.
+- **Tests to add:** each form, with a neighbour that names no secret; the two doubtful points.
+
+### FIX-250 — The journal's text on disk is masked again by the current masking
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-212 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-513's sweep of the known issues (its P5), by OD-77 (E17-Q1: an unmasked value in the
+  journal joins the cut, FIX-057's class (c)): FIX-119's Outcome ("The file on disk is not masked
+  again") and FIX-131's Limit ("The text of a line (a script, a reason) is not masked again on disk;
+  `history show` and `list` mask it"). A line that an older masking wrote keeps on disk, readable by
+  any process of the user, a value the current masking hides. The masking lane's plan: another lane
+  may take it, rebased onto FIX-212, as both change the history modules.
+- **Files:** `src/history.ts` (FIX-057's and FIX-131's scrub), `test/history.test.js`, SECURITY.md,
+  CHANGELOG.md.
+- **What to do:**
+  1. The scrub (FIX-057, FIX-131) also masks again, with the current masking, the text of a line that
+     an older masking version wrote: a script, a reason, a message. A file whose marker predates the
+     current masking version is rewritten once, under its lock, through the existing paths.
+  2. The scrub reads each member through FIX-212's exported reading of one member, the one
+     `maskShown` calls, for the members the journal writes as text (a script, a reason, a ticket, a
+     waiver, an outcome's message and failure, a blocked message, a suppression's reason), never for
+     an id, a hash or a name; `history show`'s reading is not changed, so its second pass changes
+     nothing; this item adds no masking version of its own.
+  3. FIX-131's rules hold: a file that needs nothing is not rewritten, a rewrite that cannot succeed
+     (a full disk) leaves the file as it was and says so, and a rewritten file keeps its marker's
+     time.
+- **Acceptance criteria:** a journal that a build with an older masking version wrote, holding a
+  value the current version masks, is on disk without that value after the scrub's next run under
+  the current build; a file already at the current version is not rewritten; `history show` prints
+  as before; with a full disk the file keeps what it held and the command says so.
+- **Tests to add:** in `test/history.test.js`, a planted older line of each kind (a script, a reason,
+  a message), the version in the marker, the file left alone, the full disk.
 
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
@@ -23810,47 +24739,39 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   unchanged; the Outcome gives the docs gate's time before and after.
 - **Tests to add:** the reader test; the docs tier's plan in `test/ci-tier.test.js`.
 
-### FIX-220 — `recordProduction` keeps the time of the identity it keeps
-- **Wave:** FIX · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 2 ·
-  **Depends on:** FIX-162 · **Effort:** S · **Review:** contract · **Stability:** stable ·
-  **Needs owner / live instance:** no
-- **Sources:** B-330's delta review, its draft `record-production-redates`; OD-77 (E17-Q4).
-  `recordProduction` (`src/knowledge/identity.ts`, FIX-162) writes the host's last record with
-  `at: now` and keeps its older `instance_name`, `instance_id` and build tag, so `assessStaleness`
-  takes that old build tag as a fresh reading, and a newer build can read as build-stale when it is
-  not.
-- **Files:** `src/knowledge/identity.ts` (`recordProduction`, what `assessStaleness` reads),
-  `test/identity.test.js`.
-- **What to do:** a record that `recordProduction` rewrites keeps the time of the identity it keeps:
-  the production flag carries its own read time, and the identity's `at` changes only with a fresh
-  identity read.
-- **Acceptance criteria:** after `recordProduction` on a host whose last identity is older than a
-  newer build, `assessStaleness` judges the build by the identity's own time, and the production
-  flag's time is its read's.
-- **Tests to add:** the rewritten record against a newer build.
-
-### FIX-221 — A discover that publishes another instance's build drops the host's copied `false`
-- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 1 ·
-  **Depends on:** FIX-162 · **Effort:** S · **Review:** security · **Stability:** stable ·
-  **Needs owner / live instance:** no
-- **Sources:** B-330's delta review, round 5, its draft `publish-keeps-copied-false` (older than
-  B-330's diff); OD-77 (E17-Q1, E17-Q4): it joins the cut, as one instance's reading stands in for
-  another's and the refusal of production holds an unknown value (OD-52 I4-F2; C13 as OD-54 I4-Q14
-  amends it: a copied flag after an identity change is a clone signal). A `discover` that publishes
-  writes nothing to `live.json`, so after a clone or a reset on the same host the earlier
-  instance's `false` stays, and `run --raw` (`raw-gate.ts`, which goes by the host's record) runs on
-  the new instance with no `false` read there. A `true` is still refused (FIX-162).
-- **Files:** `src/knowledge/identity.ts` (the publish path's write of the live record),
-  `src/knowledge/discover.ts`, `test/identity.test.js`, `test/cli/live-identity.test.js`.
-- **What to do:** a `discover` that publishes a build whose `instance_name` or `instance_id`
-  differs from the host's live record drops that record's `false` under `live.json.lock`, as the
-  clone stop does; a `true` stays. It applies on the publish path the identity rule B-330 adds for
-  a discover that publishes nothing, and it lands after B-330 when that item lands first; otherwise
-  it carries the same rule itself.
-- **Acceptance criteria:** after a clone on the same host, a publishing `discover` leaves no `false`
-  for the new instance, and the next `run --raw` is refused (`production-unknown`) with zero
-  requests until a wrapped run reads the flag; with the same identity the stored `false` stays.
-- **Tests to add:** the clone then publish then `--raw` case; the same-identity case.
+### CHORE-006 — The review patch-id ignores context lines, so a context-only rebase keeps it
+- **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** — ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the landings of 2026-12-16; OD-68 (E8-Q8: CI binds the merged patch to its review, and
+  a changed patch gets a delta review), by the lead's call on it. `scripts/review-gate.mjs`
+  (`patchId`) hashes the branch's diff with three lines of context (`--unified=3`,
+  `git patch-id --verbatim`), so each rebase that only shifts the context of an item's CHANGELOG.md
+  or SECURITY.md hunks (every item adds its entry at the top of the Security section) changes the
+  patch-id, and the gate refuses the record until a new review round. On the cut's last day,
+  approved items needed four such rounds each. The gate is a review path
+  (`docs/review-records/review-paths.txt`), so the review is security. B-150 (OD-49 Q17) has a
+  zero-context binding too, over the review paths only and with its `Binding: v2` record; this item
+  takes the zero context alone, ahead of it, and B-150 keeps the rest.
+- **Files:** `scripts/review-gate.mjs` (`patchId`, the header comment), `test/review-gate.test.js`,
+  `docs/review-records/TEMPLATE.md`, `docs/review-records/README.md`, CONTRIBUTING.md (Working on a
+  backlog item).
+- **What to do:**
+  1. The patch-id is computed over a zero-context diff (`git diff -U0 … | git patch-id`), with the
+     diff's other options pinned as today and `--verbatim` kept, so only the added and removed lines
+     and the file names count, every byte of them, whitespace included.
+  2. The record format (`TEMPLATE.md` and the records' README) and CONTRIBUTING say so: a rebase that
+     changes only context keeps the patch-id; one that changes an added or a removed line, a
+     resolved conflict included, needs a delta round.
+  3. Until this lands, a rebase-only round is the independent reviewer's mechanical check, by the
+     lead's call on OD-68 (E8-Q8): `git range-diff` shows every added and removed line
+     byte-identical, with only context changed; the touched tests pass; for an analyzer item,
+     FIX-138's verdict comparison shows no verdict lower.
+  4. Records already merged keep their values, as `lint` checks only their form; a record on an open
+     branch needs one delta round for the new value.
+- **Acceptance criteria:** a rebase that changes only context keeps the patch-id; a changed added or
+  removed line, whitespace included, changes it; the gate's tests cover both.
+- **Tests to add:** in `test/review-gate.test.js`, a fixture branch rebased onto a base that changes
+  only its hunks' context, and one whose added line changes.
 ---
 
 ## Coverage: finding → backlog item / owner decision

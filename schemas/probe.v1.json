@@ -24,6 +24,7 @@
         "extract",
         "unknown",
         "interrupted",
+        "precondition",
         "io"
       ]
     },
@@ -186,6 +187,31 @@
         "role"
       ],
       "additionalProperties": false
+    },
+    "precondition": {
+      "type": "object",
+      "description": "FIX-139: the check of the wrapper's before() that refused the compile test before its first line (production: exit 3, nothing ran). Instance output, untrusted like message.",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "message"
+      ],
+      "additionalProperties": true
+    },
+    "needsUserConfirmation": {
+      "const": false,
+      "description": "With a precondition: no confirmation unlocks it."
+    },
+    "stopRetrying": {
+      "type": "boolean",
+      "description": "With a precondition other than schema: the same command is refused again."
     }
   },
   "required": [

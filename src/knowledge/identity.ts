@@ -151,6 +151,11 @@ export interface LiveRecord {
   build?: string;
   instanceName?: string;
   instanceId?: string;
+  /**
+   * What the last wrapped run read of glide.installation.production (FIX-139): `true` or `false`; absent
+   * when that run could not tell, which `--raw` takes as "not known to be false".
+   */
+  production?: "true" | "false";
   /** The other instances' last records, newest first (FIX-020); only at the top of live.json. */
   others?: LiveRecord[];
 }
@@ -175,8 +180,14 @@ export interface Stale {
 export type Staleness = false | Stale;
 
 /** The live record of a run's meta marker; undefined when the marker carried no identity (e.g. --raw). */
-export function liveRecord(host: string, at: number, build: string | undefined, live: LiveIdentity | undefined): LiveRecord | undefined {
-  if (!build && !live?.instanceName && !live?.instanceId) return undefined;
+export function liveRecord(
+  host: string,
+  at: number,
+  build: string | undefined,
+  live: LiveIdentity | undefined,
+  production?: "true" | "false",
+): LiveRecord | undefined {
+  if (!build && !live?.instanceName && !live?.instanceId && !production) return undefined;
   return {
     format: LIVE_FORMAT,
     at: new Date(at).toISOString(),
@@ -184,6 +195,7 @@ export function liveRecord(host: string, at: number, build: string | undefined, 
     ...(build ? { build } : {}),
     ...(live?.instanceName ? { instanceName: live.instanceName } : {}),
     ...(live?.instanceId ? { instanceId: live.instanceId } : {}),
+    ...(production ? { production } : {}),
   };
 }
 
@@ -306,8 +318,9 @@ function parseLiveRecord(value: unknown): LiveRecord | undefined {
   )
     return undefined;
   for (const key of ["build", "instanceName", "instanceId"]) if (value[key] !== undefined && typeof value[key] !== "string") return undefined;
-  const { others: _others, ...record } = value;
-  return record as unknown as LiveRecord;
+  const { others: _others, production, ...record } = value;
+  // Any other value reads as none: the record keeps its identity and `--raw` stays refused.
+  return (production === "true" || production === "false" ? { ...record, production } : record) as unknown as LiveRecord;
 }
 
 /**
@@ -376,6 +389,11 @@ export function writeAtomic(file: string, text: string): void {
   }
 }
 
+/** Writes live.json with `live` on top; nothing when the run reported no record. */
+export function saveLive(root: string, live: LiveRecord | undefined): void {
+  if (live) writeAtomic(path.join(root, LIVE_FILE), `${JSON.stringify(readLive(root, live), null, 2)}\n`);
+}
+
 /**
  * The local writes after a run: live.json when the marker carried an identity, and STALE.md
  * written (only when its text changes) or removed. live.json keeps the last record of each
@@ -390,7 +408,7 @@ export function writeAtomic(file: string, text: string): void {
  * write the same instance's record. Never touches a build.
  */
 export function recordLive(root: string, live: LiveRecord | undefined, staleText: string | undefined, buildHost?: string): void {
-  if (live) writeAtomic(path.join(root, LIVE_FILE), `${JSON.stringify(readLive(root, live), null, 2)}\n`);
+  saveLive(root, live);
   const file = path.join(root, STALE_FILE);
   let previous: string | undefined;
   try {

@@ -114,9 +114,9 @@ test("skewS is the arrival time minus t1 in whole seconds, and only with t1", ()
 });
 
 /** A `run` of `script` against `answer` (a fake runtime, or a page's POST answer), with the history's last finished line. */
-async function cliRun(answer, argv = [], script = "return 1;") {
-  const env = testEnv();
-  writeInstance(env, "dev");
+async function cliRun(answer, argv = [], script = "return 1;", sameEnv) {
+  const env = sameEnv ?? testEnv();
+  if (!sameEnv) writeInstance(env, "dev");
   const file = path.join(tempDir("ai4snow-clock-"), "q.js");
   writeFileSync(file, script);
   const fetchImpl = fakeFetch(scriptsBackground(typeof answer === "function" ? answer : scriptsPageAnswer(answer))).fetchImpl;
@@ -146,7 +146,11 @@ test("run: a precondition refusal carries the times; --raw carries none", async 
   assert.deepEqual([refused.exit, refused.json.ran, refused.json.error.kind], [1, "no", "compile"]);
   assert.equal(refused.json.instanceTime.skewS, 30);
   assert.deepEqual(refused.finished.instanceTime, { t0: refused.json.instanceTime.t0, t1: refused.json.instanceTime.t1 });
-  const raw = await cliRun(createRuntime(), ["--raw"], "gs.print('x');");
+  // --raw runs only where a wrapped run read production as false (FIX-139).
+  const prod = createRuntime();
+  prod.setProperty("glide.installation.production", "false");
+  const wrapped = await cliRun(prod);
+  const raw = await cliRun(createRuntime(), ["--raw"], "gs.print('x');", wrapped.env);
   assert.equal(raw.exit, 0, JSON.stringify(raw.json));
   assert.equal(raw.json.instanceTime, undefined);
   assert.equal(raw.finished.instanceTime, undefined);

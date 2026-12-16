@@ -3,10 +3,10 @@
 // not `true` runs. Run against the fake Glide runtime as posted.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createRuntime, scriptsPageAnswer } from "../../eval/fake-glide/index.mjs";
-import { runCli, testEnv, writeInstance } from "../support/cli.mjs";
+import { dataDir, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptsBackground } from "../support/fake-fetch.mjs";
 import { tempDir } from "../support/tmp.mjs";
 import { INSTANCE_SCRIPT, instanceInfo, ProductionRefused } from "../../build/knowledge/extract.js";
@@ -256,4 +256,99 @@ test("discover through the CLI on an instance that says it is production: exit 3
   const { exit, json } = await runCli(["discover", "-i", "dev"], { env, fetchImpl: instance.fetchImpl, validate: false });
   assert.deepEqual([exit, json.failure, json.ran, json.precondition?.kind], [3, "precondition", "no", "production"], JSON.stringify(json));
   assert.equal(instance.log().filter((key) => key === "POST sys.scripts.do").length, 1);
+});
+
+// FIX-139: `--raw` has no wrapper, so it runs only where the last wrapped run read the property as `false`.
+async function rawSession() {
+  const env = testEnv();
+  writeInstance(env, "dev");
+  const runtime = createRuntime();
+  const instance = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime)));
+  const file = path.join(tempDir("ai4snow-prod-"), "q.js");
+  writeFileSync(file, "gs.print('x');");
+  const cli = (argv) => runCli(argv, { env, fetchImpl: instance.fetchImpl, validate: false });
+  const posts = () => instance.log().filter((key) => key === "POST sys.scripts.do").length;
+  const raw = async () => {
+    const before = posts();
+    const out = await cli(["run", file, "-i", "dev", "--raw", "--no-history"]);
+    return { ...out, sent: posts() - before };
+  };
+  const wrapped = async (value) => {
+    runtime.setProperty(PROP, value);
+    return cli(["run", file, "-i", "dev", "--no-history"]);
+  };
+  return { raw, wrapped, cli, file, posts, runtime, env };
+}
+
+test("--raw with no cached production value is refused with zero requests, exit 3", async () => {
+  const { raw } = await rawSession();
+  const { exit, json, sent } = await raw();
+  assert.deepEqual(
+    [exit, json.failure, json.ran, json.precondition?.kind, json.needsUserConfirmation, sent],
+    [3, "precondition", "no", "production-unknown", false, 0],
+    JSON.stringify(json),
+  );
+});
+
+test("--raw runs only while the last wrapped run read false: true, an unreadable value and a later run that could not tell refuse it", async () => {
+  const { raw, wrapped, cli, file, runtime } = await rawSession();
+  assert.equal((await wrapped("false")).exit, 0);
+  let out = await raw();
+  assert.deepEqual([out.exit, out.sent], [0, 1], JSON.stringify(out.json));
+
+  // The instance now says production: the wrapped run is refused, and the cache says so.
+  assert.equal((await wrapped("true")).exit, 3);
+  out = await raw();
+  assert.deepEqual([out.exit, out.json.precondition?.kind, out.sent], [3, "production", 0]);
+  // Setting the property back changes nothing until a wrapped run reads it.
+  runtime.setProperty(PROP, "false");
+  out = await raw();
+  assert.deepEqual([out.exit, out.json.precondition?.kind, out.sent], [3, "production", 0]);
+  assert.equal((await wrapped("false")).exit, 0);
+  assert.equal((await raw()).exit, 0);
+
+  // An answer that is neither true nor false (OD-31's "unknown") is no `false`.
+  assert.equal((await wrapped(" maybe ")).exit, 0);
+  out = await raw();
+  assert.deepEqual([out.exit, out.json.precondition?.kind, out.sent], [3, "production-unknown", 0]);
+
+  // A dry run posts nothing, so the cache does not matter to it.
+  const dry = await cli(["run", file, "-i", "dev", "--raw", "--dry-run"]);
+  assert.equal(dry.exit, 0, JSON.stringify(dry.json));
+});
+
+test("a live.json that holds another value for production reads as none: --raw is refused, the identity is kept", async () => {
+  const { raw, wrapped, env } = await rawSession();
+  assert.equal((await wrapped("false")).exit, 0);
+  const files = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) walk(path.join(dir, entry.name));
+      else if (entry.name === "live.json") files.push(path.join(dir, entry.name));
+    }
+  };
+  walk(dataDir(env));
+  assert.equal(files.length, 1);
+  const record = JSON.parse(readFileSync(files[0], "utf8"));
+  assert.equal(record.production, "false");
+  for (const value of ["maybe", "False", true, null, 0]) {
+    writeFileSync(files[0], JSON.stringify({ ...record, production: value }));
+    const out = await raw();
+    assert.deepEqual([out.exit, out.json.precondition?.kind, out.sent], [3, "production-unknown", 0], String(value));
+  }
+});
+
+test("FIX-139: probe --capabilities on a production instance is refused after the one script POST and records nothing", async () => {
+  const env = testEnv();
+  writeInstance(env, "dev");
+  const rt = createRuntime();
+  rt.setProperty("glide.installation.production", "true");
+  const inst = fakeFetch(scriptsBackground(scriptsPageAnswer(rt)));
+  const out = await runCli(["probe", "-i", "dev", "--capabilities", "--no-history"], { env, fetchImpl: inst.fetchImpl, validate: false });
+  assert.equal(out.exit, EXIT.notSent);
+  assert.equal(out.json.failure, "precondition");
+  assert.equal(out.json.precondition.kind, "production");
+  assert.equal(out.json.ran, "no");
+  assert.equal(out.json.capabilities, undefined);
+  assert.equal(inst.log().filter((l) => l.startsWith("POST sys.scripts")).length, 1);
 });

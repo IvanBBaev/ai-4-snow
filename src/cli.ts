@@ -135,6 +135,7 @@ import {
   nextFullReadAt,
   readLive,
   recordLive,
+  saveLive,
   staleAdvice,
   staleMarkdown,
   type InstanceIdentity,
@@ -188,6 +189,8 @@ import { attemptKey, recordBlockedAttempt, resetAttempts, type Attempt } from ".
 import { followUpScript, isSysId, resolveHandles, type Handles } from "./rollback-handles.js";
 import { writeFailureNext, writeUnknownNext, type RollbackHandles } from "./rollback-text.js";
 import { attributionTrailer, DEFAULT_MAX_RESULT_KB, hasReasonText, newNonce, nonceTag, sanitiseReason, type Attribution } from "./protocol.js";
+import { mkdirPrivate } from "./fs/dirs.js";
+import { rawProductionRefusal } from "./raw-gate.js";
 import { ES_PROBE_SCRIPT, isGlobalScope, resolveTarget, type ScopeLookup, type Target } from "./analyzer/target.js";
 import { suggest } from "./analyzer/suggest.js";
 import { globalCapability, judgeProbe, recordCapabilities, voidCapability } from "./knowledge/capabilities.js";
@@ -1124,13 +1127,13 @@ function markLive(
   profile: InstanceProfile,
   kb: ReturnType<typeof checkKb> | undefined,
   known: ResolvedBuild["known"],
-  result: { build?: string; live?: LiveIdentity },
+  result: { build?: string; live?: LiveIdentity; production?: "true" | "false" },
   output: RunOutput,
 ): void {
   const name = profile.name;
   const host = new URL(profile.baseUrl).host;
   const root = knowledgeDir(name, ctx.home);
-  const observed = liveRecord(host, ctx.deps.now(), result.build, result.live);
+  const observed = liveRecord(host, ctx.deps.now(), result.build, result.live, result.production);
   const live = readLive(root, observed);
   const stale = known?.meta && staleness(ctx, name, known.build, known.meta, live);
   if (kb) output.kb = { ...kb.check, ...(stale === undefined ? {} : { stale }) };
@@ -1144,7 +1147,14 @@ function markLive(
   }
   // STALE.md is about the current build, which --kb may not have named, or a discover published during the run.
   const now = liveKnowledge(ctx, name);
-  if (!now?.meta) return;
+  if (!now?.meta) {
+    // No build to judge, but what the run read of production is kept for `--raw` (FIX-139).
+    if (observed) {
+      mkdirPrivate(root);
+      saveLive(root, observed);
+    }
+    return;
+  }
   const { build: current, meta } = now;
   const currentStale = known?.build.id === current.id && stale !== undefined ? stale : staleness(ctx, name, current, meta, live);
   const key = readIdentity(name, ctx.home, current)?.key ?? name;
@@ -2246,7 +2256,18 @@ async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promis
   );
   const probed: ProbeOutput = { v: 1, command: "probe", ...result, ...shown, host };
   addClassWarnings(ctx, probed);
-  if (exec && exec.failure && exec.failure !== "script") {
+  if (exec?.failure === "precondition" && exec.precondition) {
+    // FIX-139: the wrapper refused the compile test before its first line (production): nothing ran, and no flag changes that.
+    Object.assign(probed, {
+      ok: false,
+      failure: "precondition",
+      ran: "no",
+      message: exec.message ?? exec.precondition.message,
+      precondition: exec.precondition,
+      needsUserConfirmation: false,
+      stopRetrying: exec.precondition.kind !== "schema",
+    });
+  } else if (exec && exec.failure && exec.failure !== "script") {
     // The POST itself failed (CSRF, signed out, no answer): the probe proved nothing.
     Object.assign(probed, {
       ok: false,
@@ -2286,7 +2307,7 @@ async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promis
       durationMs: probed.durationMs,
     }));
   }
-  print(ctx, markUntrusted(probed, ["excerpt", "capabilities"]));
+  print(ctx, markUntrusted(probed, ["excerpt", "capabilities", "precondition"]));
   return outcome(ctx, probed);
 }
 
@@ -3303,6 +3324,9 @@ const COMMANDS: readonly Command[] = [
       const approvalWith = { ...(kb ? { kb: kb.check } : {}), ...(fileWarnings.length || notices.length ? { warnings: [...fileWarnings, ...notices] } : {}) };
       const approval: ApproveInput = { command: "run", values, script, verdict, profile: approvalProfile, input: { hash: inputHash, record }, ...approvalWith };
       ctx.deps.observeApproval?.(structuredClone(approval));
+      // FIX-139: a raw script has no wrapper to read the production property, so it goes only where the last wrapped run read `false`.
+      const rawRefusal = values.raw && !values["dry-run"] ? rawProductionRefusal(live, host, profile.name) : undefined;
+      if (rawRefusal) throw rawRefusal;
       approveGate(approval);
       if (values["dry-run"]) {
         // B-275: through the run's stdout budget and --out; it exits as the run would for this verdict, posting nothing.
@@ -3533,7 +3557,7 @@ const COMMANDS: readonly Command[] = [
       const ignoredResults = historyResultsWarning(ctx.deps.env);
       if (ignoredResults) output.warnings = [...(output.warnings ?? []), ignoredResults];
       if (historyWarnings.length) output.warnings = [...(output.warnings ?? []), ...historyWarnings];
-      if (!knowledge) afterRun(ctx, output, "knowledge marker not written", () => markLive(ctx, profile, kb, known, result, output));
+      afterRun(ctx, output, "knowledge marker not written", () => markLive(ctx, profile, kb, known, result, output));
       afterRun(ctx, output, "capability record not voided", () => voidStaleCapability(ctx, profile, result));
       // B-025: a result is fingerprinted only under a key whose stores are this instance's own; a run that
       // never reached the instance (ran no) has no result, and binds nothing.

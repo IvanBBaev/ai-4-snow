@@ -85,7 +85,7 @@
 // version are in masking.json. This is an accident guard, not a boundary: a script or an admin
 // can encode a value past it.
 
-import { brokenScript, maskCode, maskLoose, namesSecret } from "./broken.js";
+import { brokenScript, maskCode, maskLoose, namesSecret, parsesAsCode } from "./broken.js";
 import { maskConnections } from "./connection.js";
 import { MARKER } from "./marker.js";
 import { isSecretFieldName, secretTextPatterns, secretValueKind } from "./names.js";
@@ -1267,6 +1267,8 @@ function isPropertyRead(text: string, at: number, end: number): boolean {
 
 /** Functions that give their argument back in another form. */
 const SAME_ARGUMENT = new Set(DATA.sameArgument);
+/** A term of an encoded query in a literal: a field, its operator, and maybe more terms (maskValueChain). */
+const QUERY_TERM = /^(?:\^?(?:OR|NQ)?[a-z][a-z0-9_.]*(?:[!<>=]|[A-Z]))/;
 /** True for a function whose arguments are the value itself, or joined to it, and name no property (also in code.ts). */
 export const takesValue = (name: string): boolean => name === "concat" || SAME_ARGUMENT.has(name);
 
@@ -1327,6 +1329,11 @@ function maskValueChain(text: string, at: number, end: number, code: boolean, co
         if (!named && !keptValue(value) && !NOT_SECRET.has(value)) {
           count.n++;
           replace(literal.start, literal.end, MARKER);
+        } else if (named && QUERY_TERM.test(value)) {
+          // A first argument that is an encoded query is masked as one (`token = gr.addEncodedQuery('u_token=…^active=true')`):
+          // the chain is never read again, also not after a marker the value starts with.
+          const masked = maskEncodedQuery(value, count);
+          if (masked !== value) replace(literal.start, literal.end, masked);
         }
         p = literal.end + delimiter.length;
       } else if (path) {
@@ -2618,12 +2625,46 @@ function maskFreeText(text: string, mode: "text" | "query", options: UrlOptions,
   return maskConnections(maskTokens(value, count, mode === "query"), count, mode === "query");
 }
 
+/** Rounds at most that two readings take turns in until neither changes the text (mergeReadings). */
+const MERGE_ROUNDS = 3;
+
+/**
+ * `text` masked by `first` until it masks to itself, then by `second` likewise, the two taking turns
+ * until neither changes it, MERGE_ROUNDS rounds at most, else one marker: what either reading masks is
+ * masked, and what is returned masks to itself under both. A reading only adds markers to what it is
+ * given, so nothing that `first` alone masks shows.
+ */
+function mergeReadings(
+  text: string,
+  first: (text: string) => { value: string; count: number },
+  second: (text: string) => { value: string; count: number },
+): { value: string; count: number } {
+  let current = text;
+  let total = 0;
+  for (let round = 0; round < MERGE_ROUNDS; round++) {
+    const once = first(current);
+    const both = second(once.value);
+    if (both.value === current) return { value: current, count: total };
+    total += once.count + both.count;
+    current = both.value;
+  }
+  return { value: MARKER, count: total + 1 };
+}
+
 /**
  * A condition, qualifier, join clause or other free text of the knowledge, its secrets masked
- * (B-250). "query": an encoded query, whose masked values end at their term's `^`.
+ * (B-250). "query": an encoded query, whose masked values end at their term's `^`. A condition that
+ * parses as code and names a secret, also a `javascript:` qualifier, is read as a log line too, the
+ * masks of both readings merged (mergeReadings): a value glued to the code after it
+ * (`password=<value>gr.query()`) or a term in a call's argument (`token = gr.addEncodedQuery('u_token=<value>')`),
+ * which the reading as code takes for code, does not show.
  */
 export function maskText(text: string, mode: "text" | "query" = "text", context: MaskContext = {}): string {
-  return stable(text, (value, count) => maskLoose(value, count, (whole) => maskFreeText(whole, mode, { ...context, drop: true }, count, "code"))).value;
+  const read = (reading: "code" | "data") => (whole: string) =>
+    stable(whole, (value, count) => maskLoose(value, count, (part) => maskFreeText(part, mode, { ...context, drop: true }, count, reading)));
+  const code = mode === "text" || /^\s*javascript:/i.test(text);
+  if (!code || !namesSecret(text) || !parsesAsCode(text)) return read("code")(text).value;
+  return mergeReadings(text, read("code"), read("data")).value;
 }
 
 /** What every credential format, URL, connection string and sink holds one of: a short name, a flag or a number never does. */
@@ -2654,16 +2695,23 @@ export function maskLogLine(line: string, context: MaskContext = {}): { value: s
  * A script of the journal with its secrets masked, and how many were: read as code, as a condition is
  * (its quotes paired, its comments skipped), its URLs as in run output, where only secrets go (FIX-002).
  * A script that does not parse is cut to its outline (FIX-118); what is stored as code goes through
- * maskSource (code.ts), which refuses one. `masked`: the script is one this function masked before (a
- * journal line's `scriptMasked`).
+ * maskSource (code.ts), which refuses one. One that parses and names a secret is read as a log line
+ * too, as `main` read every script before FIX-002, the masks of both readings merged (mergeReadings):
+ * a value glued to the code after it or a term in a call's argument, which the reading as code takes for
+ * code, does not show; also where a journal line is masked again when it is read (FIX-119). `masked`:
+ * the script is one this function masked before (a journal line's `scriptMasked`).
  */
 export function maskScript(script: string, masked = false, context: MaskContext = {}): { value: string; count: number } {
   // Masking can leave code that no longer parses (`hasPassword: [REDACTED:secret]),`), so a script the caller
   // says is masked already is not read as broken: masking a kept script again changes nothing.
   const broken = !masked && brokenScript(script);
-  return stable(script, (value, count) =>
-    maskCode(value, broken, count, (part, reading) => maskFreeText(part, "text", { ...context, drop: false }, count, reading)),
-  );
+  const asCode = (text: string, outline = false): { value: string; count: number } =>
+    stable(text, (value, count) => maskCode(value, outline, count, (part, reading) => maskFreeText(part, "text", { ...context, drop: false }, count, reading)));
+  const first = asCode(script, broken);
+  if (!namesSecret(script)) return first;
+  // Merged from the outline of a broken one too, so that a line masked again on read (`masked`, never broken) reads as written.
+  const both = mergeReadings(first.value, asCode, (text) => maskLogLine(text, context));
+  return { value: both.value, count: first.count + both.count };
 }
 
 /** True for a literal in a secret's place that says nothing: empty, masked already, placeholders only, or a word such as `null` (code.ts). */

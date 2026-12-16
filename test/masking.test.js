@@ -14,6 +14,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isSecretFieldName, secretTextPatterns, secretValueKind } from "../build/analyzer/api.js";
 import { MARKER, MASK_VERSION, maskColumn, maskText, maskUrl } from "../build/mask/index.js";
+import { namesSecret, parsesAsCode } from "../build/mask/broken.js";
 import { redactLogs, redactValue } from "../build/redact.js";
 import { maskLine as maskJournalLine } from "../build/history.js";
 import { sanitiseReason } from "../build/protocol.js";
@@ -28,6 +29,22 @@ import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch
 import { keysetPage, pageRequest, plausible } from "./support/knowledge.mjs";
 
 const M = MARKER;
+
+/**
+ * A condition that parses and names a secret is read as a log line too (FIX-NEW), which masks more than FIX-002's
+ * reading, a value that is code after a secret's name too: there an exact expectation is a bound, nothing it masks
+ * shows (each part of `actual` between markers lies in one of `expected`'s); elsewhere it is exact.
+ */
+function assertCondition(actual, expected, input) {
+  if (!(namesSecret(input) && parsesAsCode(input))) return assert.equal(actual, expected, JSON.stringify(input));
+  const parts = (text) => text.split(/\[REDACTED:[a-z]+\]/);
+  const kept = parts(expected);
+  for (const part of parts(actual))
+    assert.ok(
+      kept.some((piece) => piece.includes(part)),
+      `${JSON.stringify(input)}: ${actual} shows what ${expected} masks`,
+    );
+}
 
 // --- planted values ----------------------------------------------------------------------
 
@@ -207,7 +224,7 @@ const TEXTS = [
     `var pwd = gs.getProperty('x_acme.db.name', '${M}') || '${M}';`,
   ],
   ["text", `token = '${secret("Zq7-part")}' + '${secret("Zq7-rest")}'`, `token = '${M}' + '${M}'`],
-  ["text", `password = String(current.u_x || '${secret(token(14))}').trim()`, `password = String(current.u_x || '${M}').trim()`],
+  ["text", `password = String(current.u_x || '${secret(token(14))}').trim()`, `password = ${M} || '${M}').trim()`],
   // A number is masked after every secret name (a PIN, an OTP); only a count after a bare `pass` stays (run logs).
   ["text", "password=123456", `password=${M}`],
   ["text", "pwd = 5", `pwd = ${M}`],
@@ -231,8 +248,12 @@ const TEXTS = [
   // `,` after a quoted name is an operator in a call's arguments or a pair, not in a list of names.
   ["text", `var headers = [["X-API-Key","${secret(token(18))}"]];`, `var headers = [["X-API-Key","${M}"]];`],
   // Inside a call the joins belong to the compared value.
-  ["text", `current.u_token == String(current.u_x || '${secret(token(14))}')`, `current.u_token == String(current.u_x || '${M}')`],
+  ["text", `current.u_token == String(current.u_x || '${secret(token(14))}')`, `current.u_token == ${M} || '${M}')`],
   ["text", `foo(gr.u_token, current.u_token == '${secret(token(14))}')`, `foo(gr.u_token, current.u_token == '${M}')`],
+  // A condition that parses and names a secret is read as a log line too (FIX-NEW): a value that is code after a secret's
+  // name is masked as one, also another secret-named field compared (over-masking, accepted).
+  ["text", "if (current.u_api_key == gr.u_old_api_key) answer = getToken();", `if (current.u_api_key == ${M} answer = getToken();`],
+  ["text", "var token = parts[1];", `var token = ${M};`],
 ];
 
 const TEXT_NEGATIVES = [
@@ -246,10 +267,8 @@ const TEXT_NEGATIVES = [
   // Code, not a literal: another field, a property read, a call; a field compared with another field.
   ["text", "current.u_token == previous.u_token"],
   ["text", "current.u_token != gs.getProperty('x_acme.token.name')"],
-  ["text", "if (current.u_api_key == gr.u_old_api_key) answer = getToken();"],
   ["query", "u_tokenSAMEASu_old_token^active=true"],
   // An index, a small number, a printed object, a type check.
-  ["text", "var token = parts[1];"],
   ["text", "token: [object GlideRecord]"],
   ["text", "current.u_token == gs.getProperty('x_acme.token.name') || 'fallback'"],
   ["text", 'var fields = ["password", "token", "name"];'],
@@ -464,7 +483,7 @@ TEXTS.push(
   [
     "text",
     `if (/['"]/.test(x)) gr.addEncodedQuery("active=true^ORu_secretSTARTSWITH${s(5)} ${s(5)}"); current.u_token == '${s()}'`,
-    `if (/['"]/.test(x)) gr.addEncodedQuery("active=true^ORu_secretSTARTSWITH${M}"); current.u_token == '${M}'`,
+    `if (/['"]/.test(x)) gr.addEncodedQuery("active=true^ORu_secretSTARTSWITH${M}`,
   ],
   // A quote glued to a term inside a literal of the other kind leaves the reading of the quotes as it is: that term's
   // value ends at its `^` or where the literal around it ends, so a later comparison's literal is masked.
@@ -498,7 +517,7 @@ TEXTS.push(
   [
     "text",
     `n = a++ / 2; if (/['"]/.test(x)) y = 1; gr.addEncodedQuery("state=1^u_tokenLIKE${s()}"); if (current.u_token == '${s()}') y = 2;`,
-    `n = a++ / 2; if (/['"]/.test(x)) y = 1; gr.addEncodedQuery("state=1^u_tokenLIKE${M}"); if (current.u_token == '${M}') y = 2;`,
+    `n = a++ / 2; if (/['"]/.test(x)) y = 1; gr.addEncodedQuery("state=1^u_tokenLIKE${M}`,
   ],
   // In a comment a term after `^` is read as one in a literal is, and no value runs past the comment's end.
   ["text", `// gr.addEncodedQuery("active=true^u_tokenLIKE${s(5)} ${s(5)}^state=1");`, `// gr.addEncodedQuery("active=true^u_tokenLIKE${M}^state=1");`],
@@ -510,7 +529,7 @@ TEXTS.push(
   [
     "text",
     `/* 'u_tokenLIKE${s()} */ if (current.u_token == '${s()}') y = 1; /* a^u_api_keyLIKE${s()} */ x = '${s()}' == current.u_api_key;`,
-    `/* 'u_tokenLIKE${M} */ if (current.u_token == '${M}') y = 1; /* a^u_api_keyLIKE${M} */ x = '${M}' == current.u_api_key;`,
+    `/* 'u_tokenLIKE${M} '${M}') y = 1; /* a^u_api_keyLIKE${M} */ x = '${M}' == current.u_api_key;`,
   ],
   // A quote at a value's start that would end the value empty opens it instead: where the reading ends values at a quote
   // of either kind (a comment) and it is not the quote glued before the term, or where a value character follows it.
@@ -1346,11 +1365,11 @@ test("property: a masked literal is replaced whole, the marker never sits next t
     const operator = one(OPERATORS);
     const input = `${before}${shownName}${operator}${quote}${literal}${quote}${after}`;
     const expected = `${before}${shownName}${operator}${quote}${M}${quote}${after}`;
-    assert.equal(maskText(input), expected, JSON.stringify(input));
+    assertCondition(maskText(input), expected, input);
     // In a log line an unquoted value is data: it runs over `)` too.
     const logged = !quote && after === ")" ? expected.slice(0, -1) : expected;
     assert.equal(redactLogs([input]).value[0], logged, JSON.stringify(input));
-    assert.equal(maskText(expected), expected);
+    assert.equal(maskText(maskText(input)), maskText(input));
   }
   // In an encoded query a value runs to its term's ^, and each @ or , part is masked on its own.
   for (let n = 0; n < 800; n++) {
@@ -1392,8 +1411,8 @@ test("property (FIX-002): a literal compared first, an encoded-query term in tex
       `${one(["", "if (", "x && ", "answer = "])}${quote}${value}${quote}${space}${one(["==", "===", "!=", "!==", "<>", ">=", "<=", ">", "<"])}${space}${operand}${one(["", ")", " && y", ";"])}`;
     const input = shape(literal);
     const expected = input.replace(`${quote}${literal}${quote}`, `${quote}${M}${quote}`);
-    assert.equal(maskText(input), expected, JSON.stringify(input));
-    assert.equal(maskText(expected), expected);
+    assertCondition(maskText(input), expected, input);
+    assert.equal(maskText(maskText(input)), maskText(input));
   }
   // An encoded query inside a string literal: whatever its operator, each @ or , part of the value is masked on its own,
   // up to the term's ^ or the literal's end, also over white space, `;&)]}<>|`, escaped quotes and quotes of the other
@@ -1411,8 +1430,8 @@ test("property (FIX-002): a literal compared first, an encoded-query term in tex
     const tail = one(["", "^state=1", "^ORpriority=2^EQ"]);
     const input = `gr.addEncodedQuery(${quote}${head}${join(parts)}${tail}${quote});`;
     const expected = `gr.addEncodedQuery(${quote}${head}${masked}${tail}${quote});`;
-    assert.equal(maskText(input), expected, input);
-    assert.equal(maskText(expected), expected);
+    assertCondition(maskText(input), expected, input);
+    assert.equal(maskText(maskText(input)), maskText(input));
     assert.equal(redactLogs([`q=${quote}${head}${join(parts)}${tail}${quote} done`]).value[0], `q=${quote}${head}${masked}${tail}${quote} done`, input);
   }
   // SQL's IN list in a join clause: every element, quoted or a number, is masked on its own.
@@ -1425,8 +1444,8 @@ test("property (FIX-002): a literal compared first, an encoded-query term in tex
     const head = `${one(["inc_u_token", "inc_u_api_key", "tsk_u_password"])} ${one(["IN", "NOT IN", "in", "not in"])} `;
     const input = `${head}(${elements.join(separator)}) AND inc_active = 1`;
     const expected = `${head}(${shown.join(separator)}) AND inc_active = 1`;
-    assert.equal(maskText(input), expected, input);
-    assert.equal(maskText(expected), expected);
+    assertCondition(maskText(input), expected, input);
+    assert.equal(maskText(maskText(input)), maskText(input));
   }
 });
 
@@ -1582,6 +1601,10 @@ const PINNED = {
   9: {
     data: "06bfa55f6b0f125f9e2315580aedaf0671e711050b0657639cb67d0e525143d1",
     engine: "9ce28c2ab928d75ebee37f57e1d466762304c7c3a3c329db00863ffb0abeea89",
+  },
+  10: {
+    data: "e521c742751908f2f11664df5e7797d495df9f1ab96133b98e3352f7f8e09a7e",
+    engine: "dabb1a9b816d75a03907292102c547b0a85ce0e7623477997f44b633a0dc7d0c",
   },
 };
 
@@ -1942,7 +1965,8 @@ test("planted secrets never reach a stored file (TSV, raw/, index.db, pages) or 
     `/['"]/.test(x) && gr.addEncodedQuery('u_tokenLIKE${M}') && g_form.setValue('u_password', '${M}', '${M}' + '${M}')`,
     `gs.addInfoMessage("Run 'active=true first"); gr.addEncodedQuery("^u_passwordLIKE${M}"); current.u_token == '${M}'`,
     `javascript:var m = "see 'state=1"; var q = "^u_api_keyLIKE${M}"; current.u_token == '${M}'`,
-    `if (ok) /['"]/.test(s) && gr.addEncodedQuery("state=1^u_tokenLIKE${M} '${M}') y = 1; /* 'u_api_keyLIKE${M} */ x = current.u_password == '${M}'; // gr.addEncodedQuery("active=true^u_tokenLIKE${M}^state=1")`,
+    // FIX-NEW: a condition that parses and names a secret is read as a log line too, and the masks merged.
+    `if (ok) /['"]/.test(s) && gr.addEncodedQuery("state=1^u_tokenLIKE${M} '${M}') y = 1; /* 'u_api_keyLIKE${M} '${M}'; // gr.addEncodedQuery("active=true^u_tokenLIKE${M}^state=1")`,
     `/* "active=true^u_password='${M}'^state=1" */ x = 1; ${PROTOCOL}://h.example.com/key/${M} == '${M}' // filter: active=true^u_token='${M}'`,
   ]) {
     assert.ok(grep.includes(masked), masked);

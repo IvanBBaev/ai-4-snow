@@ -1,9 +1,10 @@
 // FIX-002's scans stay linear (FIX-132). In a file of its own, as its checks take most of the masking
 // tests' time and the runner's --test-timeout counts for a whole file (FIX-136).
 import { test } from "node:test";
-import { maskText, maskUrl } from "../build/mask/index.js";
+import assert from "node:assert/strict";
+import { maskScript, maskText, maskUrl } from "../build/mask/index.js";
 import { redactLogs } from "../build/redact.js";
-import { assertCostRatio } from "./support/timing.mjs";
+import { assertCostRatio, assertLinear } from "./support/timing.mjs";
 
 /** Every new shape of FIX-002's scans: `fill` repeats a text up to the size. */
 const shapes = (fill, QUOTE_RUN) => [
@@ -153,3 +154,23 @@ for (const [what, mask] of [
     // line break ends at once.
     assertCostPerCharacter(mask, regexes(1 << 15, "(/[\n"), regexes(1 << 21, "(/["), 4, "unclosed regular expressions");
   });
+
+test("a script or a condition that parses and names a secret is read as code and as a log line in time linear in its length, and no value glued to code shows (FIX-NEW)", () => {
+  // Statements with a value glued to the call after it and a term in a call's argument; each value its own.
+  const unit = (i) =>
+    `u_api_key=Zq7m${i.toString(36)}qgr.addEncodedQuery("u_secret=Zq7n${i.toString(36)}q^active=true");\nu_token=Zq7o${i.toString(36)}qgr.query();\n`;
+  const input = (size) => {
+    let text = "";
+    for (let i = 0; text.length + unit(i).length <= size; i++) text += unit(i);
+    return text;
+  };
+  // Both sizes are parsed (MAX_PARSED in src/mask/broken.ts: a script up to 256 KB, a condition up to 16 KB). The masking
+  // keeps the last text it parsed, so another one comes between two runs of the same.
+  for (const [what, mask, sizes] of [
+    ["the journal's script", (text) => maskScript(text).value, [1 << 12, 1 << 17]],
+    ["a condition", (text) => maskText(text), [1 << 10, 1 << 14]],
+  ]) {
+    const masked = assertLinear((text) => (mask("x"), mask(text)), input, sizes, 10, what);
+    assert.doesNotMatch(masked, /Zq7[mno][0-9a-z]+q/, `${what}: a value shows`);
+  }
+});

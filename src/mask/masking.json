@@ -23,6 +23,11 @@
       "version": 9,
       "relaxes": true,
       "what": "B-240: more credential formats, connection strings, the credential sinks of Glide, a 32-hex URL segment off the instance and every stored column are masked; the sys_id of a form's URL (`incident.do?sys_id=`) and the property's name in a query's `gs.getProperty('…')` show."
+    },
+    {
+      "version": 10,
+      "relaxes": false,
+      "what": "FIX-NEW: a journal script or a condition that parses as code and names a secret is read as a log line too, the masks of both readings merged; a call's first argument that is an encoded query is masked as one in a value's chain."
     }
   ],
   "fieldNames": [

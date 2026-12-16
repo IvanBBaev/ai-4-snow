@@ -276,13 +276,17 @@ test("the journal keeps the outline of a script that does not parse and names a 
 
 test("text that parses keeps its structure: only a bare value, and a comment or a regular expression that names a secret, are read by shape (FIX-118)", () => {
   const same = [
-    'var r = new sn_ws.RESTMessageV2(); r.setRequestHeader("Accept", "application/json"); var token = getToken();',
-    "var token = sha256ToBase64(input); var u_api_key2 = getKey(1);",
     "// FIX-067: the token of INC0010042 is read below\ngs.info('password reset for ' + current.number);",
     "if (/[Pp]assword|u_x2/.test(line)) gs.info('sys_id a8f98bb0eb32010045e1a5115206fe3a');",
     "var h = 0; h ^= s.charCodeAt(i); gs.info('token hash ' + h);",
   ];
   for (const script of same) assert.equal(maskScript(script).value, script);
+  // A value that is code after a secret's name: the script is read as a log line too, which masks it (FIX-NEW).
+  assert.equal(
+    maskScript('var r = new sn_ws.RESTMessageV2(); r.setRequestHeader("Accept", "application/json"); var token = getToken();').value,
+    `var r = new sn_ws.RESTMessageV2(); r.setRequestHeader("Accept", "application/json"); var token = ${M};`,
+  );
+  assert.equal(maskScript("var token = sha256ToBase64(input); var u_api_key2 = getKey(1);").value, `var token = ${M}; var u_api_key2 = ${M};`);
   assert.equal(maskScript(`if (state != x ^ ${value} == password) y();`).value, `if (state != x ^ ${M} == ${M}) y();`);
   assert.equal(maskScript(`x(); // token then ${value}`).value, `x(); // token then ${M}`);
   // Masking can leave code that does not parse: the rest of the script still stays, also when it is masked again.
@@ -410,4 +414,185 @@ test("the stricter reading is linear in the text's length (FIX-118)", () => {
       assertLinear(run, text, sizes, 6, `${name} as ${reading}`);
     }
   }
+});
+
+/**
+ * FIX-002's generator of glued pieces (gluedfrag) and the family of pieces glued with `^` and `)` (FIX-118's draft), as
+ * FIX-002 measured them: per seed and family, the same texts, each with its planted values. `targeted`: the value stands
+ * where a rule finds it; a bare literal between statements stands where none does.
+ */
+function gluedPieces(seed, family) {
+  let a = seed >>> 0;
+  const rnd = () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const int = (n) => Math.floor(rnd() * n);
+  const pick = (xs) => xs[int(xs.length)];
+  const AL = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const tail = (n) => Array.from({ length: n }, () => AL[int(AL.length)]).join("");
+  let serial = seed * 1000003;
+  let values = [];
+  const mk = (prefix, planted) => () => {
+    const v = `${prefix}${(serial++).toString(36)}x${tail(4)}`;
+    if (planted) values.push(v);
+    return v;
+  };
+  const V = mk("Zq7", true);
+  const U = mk("Uq7", false);
+  const Q = () => pick(["'", '"']);
+  const SNAME = ["password", "token", "api_key", "apiKey", "client_secret", "access_token", "secret", "pwd", "passphrase", "private_key"];
+  const UNAME = ["u_password", "u_token", "u_api_key", "u_client_secret", "u_secret"];
+  const HOST = () => pick(["api.example.com", "svc.example.org", "example.net"]);
+  const secretStmt = (q = Q()) =>
+    pick([
+      () => `var ${pick(SNAME)} = ${q}${V()}${q};`,
+      () => `current.${pick(UNAME)} = ${q}${V()}${q};`,
+      () => `if (current.${pick(UNAME)} == ${q}${V()}${q}) x = 1;`,
+      () => `if (${q}${V()}${q} == current.${pick(UNAME)}) x = 1;`,
+      () => `if (current.getValue(${q}${pick(UNAME)}${q}) == ${q}${V()}${q}) x = 1;`,
+      () => `if (gs.getProperty(${q}x.api_key${q}) == ${q}${V()}${q}) x = 1;`,
+      () => `r.setBasicAuth(${q}admin${q}, ${q}${V()}${q});`,
+      () => `r.setRequestHeader(${q}Authorization${q}, ${q}Bearer ${V()}${tail(24)}${q});`,
+      () => `r.setEndpoint(${q}https://${HOST()}/v1/items?api_key=${V()}${q});`,
+      () => `r.setEndpoint(${q}https://${HOST()}/token/${V()}/items${q});`,
+      () => `gr.addEncodedQuery(${q}${pick(UNAME)}=${V()}^active=true${q});`,
+      () => `gr.${pick(UNAME)} = ${q}${V()}${q};`,
+    ])();
+  const filler = (q = Q()) =>
+    pick([
+      () => `var count = ${int(100)};`,
+      () => `gs.info(${q}done${q});`,
+      () => `gr.query();`,
+      () => `if (gr.next()) { y = 2; }`,
+      () => `var name = ${q}${U()}${q};`,
+      () => `x = q(${q}${U()}${q});`,
+    ])();
+  const head = (q = Q()) =>
+    pick([
+      `${q}https://${HOST()}/v1/items?api_key=${q}`,
+      `${q}https://${HOST()}/v1/items?token=${q}`,
+      `${q}API token: ${q}`,
+      `${q}password: ${q}`,
+      `${q}client_secret=${q}`,
+      `${q}${pick(UNAME)}=${q}`,
+    ]);
+  const lit = (q = Q()) => `${q}${V()}${q}`;
+  const families = {
+    gluedfrag: () => {
+      const parts = [];
+      for (let i = 0, k = 2 + int(3); i < k; i++)
+        parts.push(pick([() => secretStmt(), () => filler(), () => head(), () => `${pick(SNAME)}=`, () => lit(), () => `${pick(UNAME)}=${V()}`])());
+      return parts.join("");
+    },
+    glued14: () => {
+      const parts = [];
+      for (let i = 0, k = 2 + int(4); i < k; i++)
+        parts.push(
+          pick([
+            () => secretStmt(),
+            () => filler(),
+            () => head(),
+            () => `${pick(SNAME)}${pick(["=", ": ", ":", " = ", "=="])}`,
+            () => lit(),
+            () => `${pick(UNAME)}=${V()}`,
+            () => `${pick(SNAME)}: ^${V()}`,
+            () => `${pick(SNAME)}=${V()})`,
+            () => pick(["^", ")", "(", ";", ",", "+"]),
+            () => `${pick(SNAME)}${pick([" == ", "="])}${lit()}`,
+          ])(),
+        );
+      return parts.join("");
+    },
+  };
+  return () => {
+    values = [];
+    const text = families[family]();
+    return { text, values };
+  };
+}
+
+/**
+ * Where a value that shows stands: 1, in a string argument of a call that is a secret-named name's value
+ * (`u_api_key=<value>gr.addEncodedQuery("u_secret=<value>^…")`); 2, glued onto the next statement's receiver
+ * (`u_token=<value>gr.query()`); else where no rule targets it, a bare literal between statements.
+ */
+const SECRET_LABEL = "(?:password|passwd|pwd|passphrase|secret|token|api_?key|apiKey|private_key|client_secret|access_token)";
+const IN_ARGUMENT = new RegExp(`${SECRET_LABEL}\\s*(?:===?|!==?|:=|=|:)\\s*(?:<o>)?[\\w$.]*\\(\\s*(['"])[^'"]*<V>`, "i");
+const GLUED_RECEIVER = /(?:=|:)\s*<V>[A-Za-z_$]/;
+const placeOf = (shape) => (IN_ARGUMENT.test(shape) ? "argument" : GLUED_RECEIVER.test(shape) ? "receiver" : "untargeted");
+
+test("in glued text that parses, a value in a call's argument or glued onto the next receiver shows in no reading: FIX-002's glued pieces and seeds (FIX-NEW)", () => {
+  const readings = {
+    "the journal's script": (text) => maskLine({ kind: "started", script: text }).script,
+    "a condition": (text) => maskText(text),
+    "a log line": (text) => maskLogLine(text).value,
+  };
+  const shown = Object.fromEntries(Object.keys(readings).map((reading) => [reading, { argument: 0, receiver: 0, untargeted: 0 }]));
+  for (const seed of [11, 12, 13])
+    for (const family of ["gluedfrag", "glued14"]) {
+      const next = gluedPieces(seed, family);
+      for (let n = 0; n < 500; n++) {
+        const { text, values } = next();
+        for (const [reading, mask] of Object.entries(readings)) {
+          const masked = mask(text);
+          for (const value of values) {
+            if (!masked.includes(value)) continue;
+            const shape = values.reduce((part, other) => part.split(other).join(other === value ? "<V>" : "<o>"), text);
+            shown[reading][placeOf(shape)]++;
+          }
+        }
+      }
+    }
+  // The untargeted values are the known residue: a bare literal between statements, which no rule finds (a change of this
+  // count is a change of the masking, to be looked at and pinned again).
+  assert.deepEqual(shown, {
+    "the journal's script": { argument: 0, receiver: 0, untargeted: 185 },
+    "a condition": { argument: 0, receiver: 0, untargeted: 186 },
+    "a log line": { argument: 0, receiver: 0, untargeted: 186 },
+  });
+});
+
+test("a value glued to code or in a call's argument shows neither in the journal's script, written or masked again on read, nor in a condition (FIX-NEW)", () => {
+  let made = 0;
+  const value = () => `Zq7g${(made++).toString(36)}x${"kQ7w".slice(made % 4)}Hn`;
+  const inputs = [
+    () => {
+      const [glued, term] = [value(), value()];
+      return [`u_api_key=${glued}gr.addEncodedQuery("u_secret=${term}^active=true");`, [glued, term]];
+    },
+    () => {
+      const term = value();
+      return [`var token = gr.addEncodedQuery('active=true^u_password=${term}');`, [term]];
+    },
+    () => {
+      const term = value();
+      return [`access_token: gr.addEncodedQuery('u_api_key=${term}^active=true');`, [term]];
+    },
+    () => {
+      const glued = value();
+      return [`u_token=${glued}gr.query();`, [glued]];
+    },
+    () => {
+      const glued = value();
+      return [`if (gr.next()) { y = 2; }password=${glued}gs.info("done");`, [glued]];
+    },
+  ];
+  const shown = [];
+  for (const make of inputs) {
+    const [script, values] = make();
+    const written = maskLine({ kind: "started", script });
+    const fields = [
+      ["written to the journal", written.script],
+      // A line that an older masking wrote is masked again when it is read (FIX-119): it says its script is masked.
+      ["masked again on read", maskScript(script, true).value],
+      ["a condition", maskText(script)],
+    ];
+    for (const [field, masked] of fields) if (values.some((v) => masked.includes(v))) shown.push(`${field}: ${masked}`);
+    // A line written now reads as it was written: masking it again changes nothing.
+    assert.equal(maskLine(written).script, written.script, script);
+  }
+  assert.deepEqual(shown, []);
 });

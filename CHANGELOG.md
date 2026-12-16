@@ -1089,6 +1089,15 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   that names a secret, and a bare value the parser takes for a name, are read that way as well; the
   rest of it keeps the reading of FIX-002. Broken text can lose more than its values; what can still
   show is in SECURITY.md. The masking version is 8, so the next `discover` reads everything again.
+- A script the journal keeps that parses and names a secret, and a condition that does, is read as
+  a log line too, and what either reading masks is masked (FIX-NEW). Before, a value glued onto the
+  code after it (`u_token=<value>gr.query()`) or a term in a call's string argument
+  (`token = gr.addEncodedQuery('u_token=<value>^…')`) could show there, which the masking before
+  FIX-002 hid by reading every script as a log line: a seeded fuzz of FIX-002's glued pieces found
+  48 such values in its 6,000 scripts and 1 in its conditions. A call's first argument that is an
+  encoded query is masked as one in a value's chain too. Such code can lose more than its values;
+  `history show` and `list` read older lines this way when they print them. The masking version is
+  10, so the next `discover` reads everything again.
 - A result value written before B-252 could stay on disk in a part of a history line that the
   scrub kept as it was: a finished line glued onto a `started` or `blocked` line in a file the
   scrub had already marked, an entry glued where a value starts, a line past the 1,024-piece cap

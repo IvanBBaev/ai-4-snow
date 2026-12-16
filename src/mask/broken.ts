@@ -186,6 +186,9 @@ function parsedCode(text: string, limit: number): Parsed | undefined {
   return lastParsed.parsed;
 }
 
+/** True when text parses as a function's body, and is short enough to be parsed as a line (parsedCode): a condition that is code. */
+export const parsesAsCode = (text: string): boolean => parsedCode(text, MAX_PARSED.line) !== undefined;
+
 function parse(text: string): Parsed | undefined {
   const prose: Range[] = [];
   const names: Range[] = [];

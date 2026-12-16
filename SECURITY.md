@@ -1321,15 +1321,23 @@ reviewed repository code).
   marker. Whole scripts that are one marker, `main` in brackets: of FIX-002's generated scripts,
   none of 6,000 realistic ones (0) and 3 of 7,800 other well-formed ones (0); of the glued pieces
   and the encoded queries in an argument of `test/support/mask-corpus.mjs`, 31 of 12,000 (0) and
-  92 of 30,000 (11). In FIX-002's glued pieces (`test/mask-broken.test.js`: its gluedfrag and `^`/`)`
+  92 of 30,000 (11). In FIX-002's glued pieces (`test/support/mask-corpus.mjs`: its gluedfrag and `^`/`)`
   families, seeds 11, 12 and 13, 1,000 texts each) the journal's script now shows none of the 19
   values that `main` (c419f353) showed there and B-250's reading as a log line hid, and a condition
   3 of its 4: bare literals between statements, which no rule finds and B-250 masked only by reading
-  a URL string's closing quote as the start of a value. What still shows: a log-style literal that
-  is the first argument of a call that is a secret's value (`token = gs.info('pwd: <value>')`, which
-  every reading keeps as a field's name, as B-250's reading of a script did); and, in a condition
-  that is no code that parses and in a log line, a term of an encoded query that is such an
-  argument. A seeded fuzz of glued pieces (`test/mask-broken.test.js`) finds no value shown that
+  a URL string's closing quote as the start of a value. What still shows, each a known residue with
+  the item that takes it: a literal compound-assigned to a secret-named name (`token += '<value>'`
+  and every other compound assignment), the argument of `new String('<value>')` and a ternary's
+  branch after `typeof` (`token = typeof x === 'undefined' ? '<value>' : y`) (FIX-145); a log line's
+  text that is the first argument of a call that is a secret's value, which every reading keeps as
+  a field's name, as B-250's reading of a script did (`token = gs.info('pwd: <value>')`, and its
+  JSON form `<name>=gs.info('{"<name>":"<value>"}')`: in the log-style family of
+  `test/support/mask-corpus.mjs`, seeds 11 to 16, 1,000 texts each, 14 and 20 of 8,984 planted
+  values show in the journal's script) (FIX-146); a term of an encoded query that is such an
+  argument, in a log line or in a condition that is no code that parses
+  (`token = gr.get('u_token=<value>')`) (FIX-147); in a log line, a value after a group that is a
+  secret's value (`token=("^")+'<value>'`) (FIX-148); and a literal compared with a getter inside a
+  secret's value (`token = gs.getProperty('x.api_key') == '<value>' ? a : b`) (FIX-149). A seeded fuzz of glued pieces (`test/mask-broken.test.js`) finds no value shown that
   B-250 masks in the journal's script; that is what it finds, not a bound. What can still show in broken text: a value of lower-case letters only next to a name or a call
   glued to it (`"client_secret"==<word>password=='…'`; a few in ten thousand in larger runs outside the
   suite, and far fewer values of other shapes), or after a stray sign in a script over 256 KB; a

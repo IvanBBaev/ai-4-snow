@@ -395,6 +395,15 @@ export function saveLive(root: string, live: LiveRecord | undefined): void {
 }
 
 /**
+ * A refusal of production by discover or probe (FIX-162): the instance read `true`, so `--raw` is refused from now on.
+ * The host's last record keeps what else it holds; nothing a refusal reads ever writes `false`.
+ */
+export function recordProduction(root: string, host: string, at: number): void {
+  const { others: _others, ...base } = liveFor(readLive(root), host) ?? { format: LIVE_FORMAT, at: "", host: host.toLowerCase() };
+  saveLive(root, { ...base, at: new Date(at).toISOString(), production: "true" });
+}
+
+/**
  * The local writes after a run: live.json when the marker carried an identity, and STALE.md
  * written (only when its text changes) or removed. live.json keeps the last record of each
  * instance (FIX-020): the new one goes to the top and replaces only its own instance's, at most

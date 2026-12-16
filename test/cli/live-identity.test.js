@@ -3,7 +3,7 @@
 // STALE.md in the instance's knowledge folder, and never sends an extra request for it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { LIVE_FILE, STALE_FILE } from "../../build/knowledge/identity.js";
 import { knowledgeDir, writeKnowledge } from "../../build/knowledge/store.js";
@@ -231,7 +231,7 @@ test("a knowledge marker that cannot be written is a warning, never the outcome"
   assert.match(json.warnings.join("\n"), /^knowledge marker not written: /m);
 });
 
-test("no knowledge: the run carries knowledge.missing and no kb object, and writes nothing", async () => {
+test("no knowledge: the run carries knowledge.missing and no kb object, and keeps only the live marker (FIX-139)", async () => {
   const env = testEnv();
   writeInstance(env, "dev", CONFIDENTIAL);
   const script = path.join(tempDir("ai4snow-live-"), "q.js");
@@ -239,5 +239,6 @@ test("no knowledge: the run carries knowledge.missing and no kb object, and writ
   const { json } = await runCli(["run", script, "-i", "dev"], { env, fetchImpl: instance(SAME).fetchImpl });
   assert.equal(json.knowledge.status, "missing");
   assert.equal(json.kb, undefined);
-  assert.equal(existsSync(path.join(knowledgeDir("dev", dataDir(env)), LIVE_FILE)), false);
+  const root = knowledgeDir("dev", dataDir(env));
+  assert.deepEqual(readdirSync(root), [LIVE_FILE]);
 });

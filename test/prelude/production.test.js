@@ -266,7 +266,7 @@ async function rawSession() {
   const instance = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime)));
   const file = path.join(tempDir("ai4snow-prod-"), "q.js");
   writeFileSync(file, "gs.print('x');");
-  const cli = (argv) => runCli(argv, { env, fetchImpl: instance.fetchImpl, validate: false });
+  const cli = (argv) => runCli(argv, { env, fetchImpl: instance.fetchImpl, validate: false, rawProduction: null });
   const posts = () => instance.log().filter((key) => key === "POST sys.scripts.do").length;
   const raw = async () => {
     const before = posts();
@@ -338,7 +338,7 @@ test("a live.json that holds another value for production reads as none: --raw i
   }
 });
 
-test("FIX-139: probe --capabilities on a production instance is refused after the one script POST and records nothing", async () => {
+test("FIX-139: probe --capabilities on a production instance is refused after the one script POST and records no capabilities", async () => {
   const env = testEnv();
   writeInstance(env, "dev");
   const rt = createRuntime();
@@ -352,3 +352,20 @@ test("FIX-139: probe --capabilities on a production instance is refused after th
   assert.equal(out.json.capabilities, undefined);
   assert.equal(inst.log().filter((l) => l.startsWith("POST sys.scripts")).length, 1);
 });
+
+// FIX-162: a refusal of production by discover or probe is kept for `--raw`, as a wrapped run's is.
+for (const [what, argv] of [
+  ["discover", ["discover", "-i", "dev"]],
+  ["probe --capabilities", ["probe", "-i", "dev", "--capabilities", "--no-history"]],
+]) {
+  test(`FIX-162: ${what} refused on production turns a cached false into true for --raw`, async () => {
+    const { raw, wrapped, cli, runtime } = await rawSession();
+    assert.equal((await wrapped("false")).exit, 0);
+    assert.equal((await raw()).exit, 0);
+
+    runtime.setProperty(PROP, "true");
+    assert.equal((await cli(argv)).exit, 3);
+    const out = await raw();
+    assert.deepEqual([out.exit, out.json.precondition?.kind, out.sent], [3, "production", 0], JSON.stringify(out.json));
+  });
+}

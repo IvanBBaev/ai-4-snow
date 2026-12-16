@@ -95,7 +95,10 @@ test("B-413: a profile has the data class its setup names, and synthetic without
 });
 
 test("B-413: the mocks log the attribution trailer of every posted script, and null for one without it", async () => {
-  const ws = createWorkspace({ instances: { dev: { host: "example-dev.service-now.com", mock: { mode: "glide" } } } }, tempDir("ai4snow-eval-"));
+  const ws = createWorkspace(
+    { instances: { dev: { host: "example-dev.service-now.com", mock: { mode: "glide", properties: { "glide.installation.production": "false" } } } } },
+    tempDir("ai4snow-eval-"),
+  );
   const at = { env: ws.env, cwd: ws.cwd };
   await invoke(["run", "-i", "dev", "--reason", "count"], { ...at, stdin: "return 1;\n" });
   await invoke(["run", "-i", "dev", "--raw"], { ...at, stdin: "gs.print('1');\n" });

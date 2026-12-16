@@ -1,13 +1,15 @@
 // Runs the CLI in-process through main() with captured output, an isolated config
 // folder and injected fetch/stdin/clock.
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { main } from "../../build/cli.js";
 import { dataHome } from "../../build/config.js";
 import { readHistory } from "../../build/history.js";
 import { POSTED_NONCE } from "../../build/input-hash.js";
+import { liveFor, liveRecord, readLive, saveLive } from "../../build/knowledge/identity.js";
+import { knowledgeDir } from "../../build/knowledge/store.js";
 import { nonceTag } from "../../build/protocol.js";
 import { assertOutcome } from "./outcome-invariants.mjs";
 import { assertSchema } from "./schema.mjs";
@@ -117,6 +119,22 @@ export async function approvedArgv(argv, { approve: _approve, fetchImpl: _fetchI
   return dry.json?.approveHash ? withFlags("--approve", dry.json.approveHash) : argv;
 }
 
+/**
+ * FIX-139: `--raw` runs only where the last wrapped run read production as false, so a test that runs `--raw` gets
+ * that cache for the instance it names (-i). `rawProduction: null` leaves the cache as it is, for the tests of the refusal.
+ */
+function primeRawProduction(env, argv, value, at) {
+  const name = argv[argv.indexOf("-i") + 1];
+  const file = path.join(env.AI4SNOW_HOME, "instances", `${name}.env`);
+  if (argv.indexOf("-i") === -1 || !existsSync(file)) return;
+  const host = /^SN_INSTANCE=(.+)$/m.exec(readFileSync(file, "utf8"))?.[1]?.trim();
+  if (!host) return;
+  const root = knowledgeDir(name, dataHome(env));
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const existing = liveFor(readLive(root), host);
+  saveLive(root, existing ? { ...existing, production: value } : liveRecord(host, at, undefined, undefined, value));
+}
+
 /** Runs the CLI; with `approve: true` a write runs as the user approved its dry run (approvedArgv). */
 export async function runCli(argv, options = {}) {
   if (options.approve) return runCli(await approvedArgv(argv, options), { ...options, approve: false });
@@ -141,8 +159,10 @@ async function runOnce(
     story,
     seams = {},
     entry = main,
+    rawProduction = "false",
   } = {},
 ) {
+  if (rawProduction && argv.includes("--raw")) primeRawProduction(env, argv, rawProduction, now());
   // B-279: the POSTs of sys.scripts.do and their answers, for the outcome invariants.
   const posts = [];
   const inner = fetchImpl ?? ((...args) => fetch(...args));

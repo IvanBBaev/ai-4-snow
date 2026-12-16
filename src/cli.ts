@@ -135,6 +135,7 @@ import {
   nextFullReadAt,
   readLive,
   recordLive,
+  recordProduction,
   saveLive,
   staleAdvice,
   staleMarkdown,
@@ -189,7 +190,6 @@ import { attemptKey, recordBlockedAttempt, resetAttempts, type Attempt } from ".
 import { followUpScript, isSysId, resolveHandles, type Handles } from "./rollback-handles.js";
 import { writeFailureNext, writeUnknownNext, type RollbackHandles } from "./rollback-text.js";
 import { attributionTrailer, DEFAULT_MAX_RESULT_KB, hasReasonText, newNonce, nonceTag, sanitiseReason, type Attribution } from "./protocol.js";
-import { mkdirPrivate } from "./fs/dirs.js";
 import { rawProductionRefusal } from "./raw-gate.js";
 import { ES_PROBE_SCRIPT, isGlobalScope, resolveTarget, type ScopeLookup, type Target } from "./analyzer/target.js";
 import { suggest } from "./analyzer/suggest.js";
@@ -636,6 +636,15 @@ export function runExit(result: RunLike): number {
  * Runs a local step after the POST (history, later knowledge and spill files). A failure
  * becomes a warning on the output and one stderr line; it never changes the outcome.
  */
+/** A refusal of production is kept for `--raw` (FIX-162); a failed write only warns. */
+function keepProduction(ctx: Context, profile: InstanceProfile, output: { warnings?: string[] }): void {
+  afterRun(ctx, output, "production not recorded", () => {
+    const root = knowledgeDir(profile.name, ctx.home);
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    recordProduction(root, new URL(profile.baseUrl).host, ctx.deps.now());
+  });
+}
+
 function afterRun(ctx: Context, output: { warnings?: string[] }, what: string, step: () => void): void {
   try {
     step();
@@ -841,6 +850,7 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile, attributio
   const renamed = ctx.values.incremental ? kbMaxAgeWarning(ctx.deps.env) : undefined;
   if (renamed) result.warnings = [renamed, ...(result.warnings ?? [])];
   for (const warning of result.warnings ?? []) write(stderr, `ai-4-snow: warning: ${warning}\n`);
+  if (!result.ok && result.precondition?.kind === "production") keepProduction(ctx, profile, result);
   if (!result.ok) {
     return {
       ok: false,
@@ -1150,7 +1160,7 @@ function markLive(
   if (!now?.meta) {
     // No build to judge, but what the run read of production is kept for `--raw` (FIX-139).
     if (observed) {
-      mkdirPrivate(root);
+      mkdirSync(root, { recursive: true, mode: 0o700 });
       saveLive(root, observed);
     }
     return;
@@ -2257,6 +2267,7 @@ async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promis
   const probed: ProbeOutput = { v: 1, command: "probe", ...result, ...shown, host };
   addClassWarnings(ctx, probed);
   if (exec?.failure === "precondition" && exec.precondition) {
+    if (exec.precondition.kind === "production") keepProduction(ctx, profile, probed);
     // FIX-139: the wrapper refused the compile test before its first line (production): nothing ran, and no flag changes that.
     Object.assign(probed, {
       ok: false,

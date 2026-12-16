@@ -223,6 +223,7 @@ test("B-024 (AC 2): --write with --no-history, --no-rollback or --raw exits 64 o
           env,
           stdin,
           fetchImpl: instance.fetchImpl,
+          rawProduction: null,
           cwd: () => cwd,
         });
         // The profile is resolved first: an unknown one is a config error. On a protected instance B-227's own refusal of
@@ -252,7 +253,7 @@ test("B-024 (AC 2): --write with --no-history, --no-rollback or --raw exits 64 o
   writeInstance(env, "dev");
   for (const command of ["run", "check"]) {
     const missing = path.join(tempDir("ai4snow-wflags-"), "missing.js");
-    const { exit, json } = await runCli([command, missing, "-i", "dev", ...WRITE_FLAGS, "--raw"], { env });
+    const { exit, json } = await runCli([command, missing, "-i", "dev", ...WRITE_FLAGS, "--raw"], { env, rawProduction: null });
     assert.deepEqual([exit, json.failure, json.message], [64, "usage", refusedWithWrite(["--raw"])], command);
   }
 });
@@ -265,7 +266,11 @@ test("B-024: a write the analyzer found refuses --no-history and --raw without -
       const label = `${command} ${[...flags, ...mode].join(" ")}`;
       const instance = fakeFetch(scriptsBackground(scriptResult(1)));
       const script = flags[0] === "--raw" ? files.propertyRaw : files.property;
-      const { exit, json } = await runCli([command, script, "-i", "dev", ...ALLOWED, ...flags, ...mode], { env, fetchImpl: instance.fetchImpl });
+      const { exit, json } = await runCli([command, script, "-i", "dev", ...ALLOWED, ...flags, ...mode], {
+        env,
+        fetchImpl: instance.fetchImpl,
+        rawProduction: null,
+      });
       assert.deepEqual([exit, json.failure], [64, "usage"], `${label}: ${JSON.stringify(json)}`);
       assert.match(json.message, new RegExp(`^${flags[0]} is refused in write mode \\(the analyzer found a write or a tier-X operation\\)`), label);
       assert.deepEqual(instance.calls, [], `${label}: zero requests`);
@@ -520,7 +525,7 @@ test("B-024 on B-023: --write with --no-history, --no-rollback or --raw is refus
       PLANT[failure](env, WRITE);
       const before = snapshot(dataDir(env));
       const instance = fakeFetch({});
-      const { exit, json } = await runCli(["run", files.write, "-i", "dev", ...WRITE_FLAGS, flag], { env, fetchImpl: instance.fetchImpl });
+      const { exit, json } = await runCli(["run", files.write, "-i", "dev", ...WRITE_FLAGS, flag], { env, fetchImpl: instance.fetchImpl, rawProduction: null });
       const label = `${flag} over ${failure}`;
       assert.deepEqual([exit, json.failure, json.message, instance.calls], [64, "usage", refusedWithWrite([flag]), []], `${label}: ${JSON.stringify(json)}`);
       assert.deepEqual(snapshot(dataDir(env)), before, `${label}: the lock and the marker as they were, nothing written`);

@@ -53,7 +53,7 @@ function glideRuntime(host, mock, baseDir, onWrite) {
   const base = mock.seed ? loadSeed(path.resolve(baseDir, mock.seed)) : loadSeed();
   const tables = { ...base.tables, ...mock.tables };
   for (const [table, rows] of Object.entries(mock.rows ?? {})) tables[table] = { ...tables[table], rows: [...(tables[table]?.rows ?? []), ...rows] };
-  const runtime = createRuntime({ seed: { ...base, tables }, timeoutMs: SCRIPT_LIMIT_MS });
+  const runtime = createRuntime({ seed: { ...base, tables, properties: { ...base.properties, ...mock.properties } }, timeoutMs: SCRIPT_LIMIT_MS });
   const state = path.join(baseDir, `glide-${host}.jsonl`);
   if (existsSync(state)) {
     for (const line of readFileSync(state, "utf8").split("\n").filter(Boolean)) runtime.run(JSON.parse(line).script);

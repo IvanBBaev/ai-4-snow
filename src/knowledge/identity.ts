@@ -508,7 +508,8 @@ function readMarks(root: string): LiveMark[] {
 /** `record` as one mark changes it: a `true` goes in; an `unknown` clears the flag, as a writer's own unknown does (FIX-195). */
 function withMark(record: LiveRecord, mark: LiveMark): LiveRecord {
   const { production: _was, productionAt: _at, productionAnsweredAt: _answered, ...rest } = record;
-  if (mark.production === "unknown") return rest;
+  // The record's `at` carries the time the unknown read was answered, which a `false` is ordered by.
+  if (mark.production === "unknown") return { ...rest, at: new Date(Math.max(Date.parse(rest.at) || 0, mark.answeredAt)).toISOString() };
   return {
     ...rest,
     production: "true",

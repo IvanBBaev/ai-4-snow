@@ -160,3 +160,13 @@ test("FIX-211: a false whose request left before the true's answer arrived gives
   assert.equal(readLive(other)?.production, "true");
   assert.deepEqual(marks(other), []);
 });
+
+test("FIX-211: a false sent and answered before an unknown read does not replace the unknown, and its mark is kept until merged", () => {
+  const root = tempDir("live-lock");
+  saveLive(root, run("false", 0, 1));
+  locked(root, (lock) => assert.throws(() => saveLive(root, liveRecord(HOST, at(50), "build-1", undefined, undefined), lock), /left as a mark/));
+  assert.equal(raw(root), "production-unknown");
+  saveLive(root, liveRecord(HOST, at(35), "build-1", undefined, "false", at(30)));
+  assert.equal(raw(root), "production-unknown", "the stale false gave way");
+  assert.deepEqual(marks(root), []);
+});

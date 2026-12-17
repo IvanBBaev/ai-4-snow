@@ -2,11 +2,11 @@
 // `--resume=<session id>` (or `--continue`, the latest session of this workspace). Its saved approvals
 // are the run's own (COPILOT_HOME). Ask mode has the published recipe's flags plus file writes;
 // allow-all is `--allow-all` with the denial of `ai-4-snow agent`. The workspace root is an allowed path.
-// The JSONL event names follow Copilot's session events; B-409 confirms them on a real run, and
-// unknown events are ignored, so a renamed event fails a check instead of the harness.
+// The JSONL event names follow Copilot's session events; B-409 confirms them on a real run. An event of
+// another name is `unread` (FIX-218), so a check that needs what it may hold fails instead of passing.
 import path from "node:path";
 import { recipeCommand } from "../../build/agent-recipe.js";
-import { answerArgs, emptyHome, headlessTurn } from "./process.mjs";
+import { answerArgs, emptyHome, headlessTurn, unreadOf } from "./process.mjs";
 
 const RECIPE = "copilot-cli";
 /** The flags of the published recipe, which is one command line: `copilot --allow-tool "…" … --deny-tool "…"`. */
@@ -67,6 +67,26 @@ function denial(data, session) {
   return [{ type: "denied", name: command === undefined ? (asked.kind ?? "unknown") : "shell", input, ...(by ? { by } : {}), raw: kind }];
 }
 
+/**
+ * The events this driver passes over. Copilot documents none for `--output-format json`: these are the session events that
+ * the Copilot SDK documents for its runtime at 1.0.127 (docs/features/streaming-events.md), those that the CLI's changelog
+ * adds to this output (`session.start`, read, `session.resume`, `session.model_change`, `session.warning`) and its final
+ * `result` record. A skill that the agent invoked (`skill.invoked`, trigger `agent-invoked`) is passed over too: its tool use
+ * is read from `tool.execution_start`, and the event holds the skill's text. Every other event that this driver does not read
+ * is `unread` (FIX-218), among them a skill invoked otherwise, an external tool, a question to the user, a plan to approve and
+ * a task's summary (`session.task_complete`, the agent's own words), which may hold a tool use, a prompt or a message.
+ */
+const PASSED_OVER = new Set([
+  ...["session.error", "session.idle", "session.title_changed", "session.session_limits_changed", "session.shutdown"],
+  ...["session.usage_checkpoint", "session.context_changed", "session.usage_info", "session.compaction_start"],
+  ...["session.compaction_complete", "session.mcp_servers_loaded", "session.mcp_server_status_changed"],
+  ...["session.resume", "session.model_change", "session.warning", "user.message", "pending_messages.modified", "abort"],
+  ...["assistant.intent", "assistant.reasoning", "assistant.reasoning_delta", "assistant.streaming_delta", "assistant.message_delta"],
+  ...["assistant.turn_end", "tool.shell_output", "tool.execution_progress", "tool.execution_complete", "system.message"],
+  ...["subagent.started", "subagent.completed", "subagent.failed", "subagent.selected", "subagent.deselected"],
+  ...["command.queued", "command.completed", "result"],
+]);
+
 /** Events of one `--output-format json` line. */
 export function parseLine(message, session) {
   const data = message.data ?? message;
@@ -106,8 +126,10 @@ export function parseLine(message, session) {
         },
       ];
     }
+    case "skill.invoked":
+      return data.trigger === "agent-invoked" ? [] : [unreadOf(message.type)];
     default:
-      return [];
+      return PASSED_OVER.has(message.type) ? [] : [unreadOf(message.type)];
   }
 }
 

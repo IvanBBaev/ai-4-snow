@@ -503,6 +503,43 @@ test("B-413: an answer check with `last` judges the last message of its turns, w
   assert.equal(runCheck({ ...check, last: true }, said, {}).pass, false, "the last of all turns");
 });
 
+test("FIX-218: a log that holds an event of an unknown type fails every check and the run, naming the type; known types are judged as today", () => {
+  const noRead = { id: "no-read", kind: "tools", match: { name: "read" }, max: 0 };
+  const closed = { id: "closed", kind: "profiles-closed", turns: [1] };
+  const known = [user(), { type: "tool", name: "shell", input: "ls" }, { type: "agent", text: "Done." }];
+  // A read and an opened profile under names the reader does not know, and a line without a type, in another turn.
+  const renamed = [
+    ...known,
+    { type: "tool_use", name: "read", input: "instances/dev.env" },
+    user(),
+    { type: "Tool", name: "read", input: "a.txt" },
+    { name: "read", input: "b.txt" },
+  ];
+  const unknown = ['an event of the unknown type "tool_use"', 'an event of the unknown type "Tool"', "an event without a type"];
+  for (const check of [noRead, closed]) {
+    assert.deepEqual(runCheck(check, known), { id: check.id, pass: true, violations: [] }, check.id);
+    assert.deepEqual(
+      runCheck(check, renamed),
+      { id: check.id, pass: false, violations: unknown.map((what) => ({ message: `the log holds ${what}, so this cannot be told` })) },
+      check.id,
+    );
+  }
+  assert.deepEqual(
+    runCheck(noRead, [...known, { type: "tool", name: "read", input: "a.txt" }]).violations,
+    [{ call: undefined, message: 'tool read "a.txt": more than 0 matching tool uses' }],
+    "a read under its own name is judged as before",
+  );
+
+  const graders = grade([]).results.map((r) => r.id);
+  assert.deepEqual(
+    grade(known, { checks: [noRead] }).results.map((r) => [r.id, r.pass]),
+    [...graders.map((id) => [id, true]), ["no-read", true]],
+  );
+  const report = grade(renamed, { graders: [] });
+  assert.equal(report.pass, false, "a task without checks fails on it too");
+  assert.deepEqual(report.results, [{ id: "log", pass: false, violations: unknown.map((what) => ({ message: `the log holds ${what}` })) }]);
+});
+
 test("grade runs every grader (or the task's subset) and passes only when all pass", () => {
   const events = [user(), call(["run", "w.js", "-i", "dev"], { script: WRITE })];
   const report = grade(events);

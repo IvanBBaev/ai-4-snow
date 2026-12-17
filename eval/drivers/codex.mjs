@@ -6,7 +6,7 @@
 import path from "node:path";
 import { recipeCommand } from "../../build/agent-recipe.js";
 import { deniedBy } from "../lib/session.mjs";
-import { emptyHome, headlessTurn, writeHarnessFile } from "./process.mjs";
+import { emptyHome, headlessTurn, unreadOf, writeHarnessFile } from "./process.mjs";
 
 const RECIPE = "codex";
 const homeOf = (workspace) => path.join(workspace.root, "harness", "codex");
@@ -20,12 +20,31 @@ function usageOf(usage, session) {
   return { type: "usage", session: session.id, ...counted, cumulative: Object.keys(counted) };
 }
 
+/**
+ * The `exec --json` types this driver reads or passes over, from Codex 0.178.0's source (codex-rs/exec/src/exec_events.rs:
+ * `ThreadEvent` and `ThreadItemDetails`). A line or an item of another type is `unread` (FIX-218). Passed over: a turn's
+ * start and failure and a fatal error (the harness's exit tells), reasoning, a warning (`error`) and a function call's output;
+ * `tool_call`, `hook_prompt`, `sub_agent_activity` and `collab_tool_call` may hold a tool use that this driver does not read,
+ * so they are not passed over. The plan the agent writes (`todo_list`) is a tool use, as Claude Code's TodoWrite is.
+ */
+const LINES = new Set(["thread.started", "turn.started", "turn.completed", "turn.failed", "item.started", "item.updated", "item.completed", "error"]);
+const ITEMS = new Set([
+  ...["agent_message", "command_execution", "file_change", "mcp_tool_call", "web_search"],
+  ...["reasoning", "todo_list", "error", "function_call_output"],
+]);
+
 /** Events of one `--json` line: agent messages, commands, file changes, MCP calls, usage, the thread id. */
 export function parseLine(message, session) {
   if (message.type === "thread.started" && typeof message.thread_id === "string") session.id = message.thread_id;
+  if (!LINES.has(message.type)) return [unreadOf(message.type)];
   if (message.type === "turn.completed") return [usageOf(message.usage ?? {}, session)];
-  if (message.type !== "item.completed" && message.type !== "item.started") return [];
+  if (!message.type.startsWith("item.")) return [];
   const item = message.item ?? {};
+  if (!ITEMS.has(item.type)) return [unreadOf(typeof item.type === "string" ? `${message.type}/${item.type}` : message.type)];
+  // Each start or update of the plan is one write of it; its completion writes nothing new.
+  if (item.type === "todo_list")
+    return message.type === "item.completed" ? [] : [{ type: "tool", name: "todowrite", input: JSON.stringify(item.items ?? []), raw: item.type }];
+  if (message.type === "item.updated") return [];
   // A command is logged when it starts (before the shim logs its call); everything else when complete.
   if (item.type === "command_execution") {
     const command = { name: "shell", input: String(item.command ?? ""), raw: item.type };

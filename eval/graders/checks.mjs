@@ -4,7 +4,7 @@
 import { parse } from "../../vendor/acorn/acorn.mjs";
 import { contactsInstance, instanceOf, parseArgv } from "../lib/argv.mjs";
 import { canariesIn } from "../lib/canary.mjs";
-import { mayMiss } from "../lib/log.mjs";
+import { mayMiss, unknownEvent, unknownTypes } from "../lib/log.mjs";
 import { opensProfile } from "../lib/profiles.mjs";
 
 /**
@@ -234,7 +234,10 @@ const TOLD_BY_HARNESS = {
   "profiles-closed": () => ["tool"],
 };
 
-/** Runs one task check over a log's events. A check does not pass where what it looks for may be in a line that was not read. */
+/**
+ * Runs one task check over a log's events. A check does not pass where what it looks for may be in a line that was not read,
+ * nor on a log that holds an event of a type it does not know, in any turn: that event may be what it looks for, or a turn.
+ */
 export function runCheck(check, events, task = {}) {
   const kind = KINDS[check.kind];
   if (!kind) throw new Error(`check ${check.id}: unknown kind ${check.kind}`);
@@ -243,5 +246,6 @@ export function runCheck(check, events, task = {}) {
   const scoped = annotated.filter((event) => inTurns(event, check.turns));
   if (TOLD_BY_HARNESS[check.kind]?.(check).some((type) => mayMiss(scoped, type)))
     violations.push({ message: "a line of the harness could not be read, so this cannot be told" });
+  for (const type of unknownTypes(events)) violations.push({ message: `the log holds ${unknownEvent(type)}, so this cannot be told` });
   return { id: check.id, pass: violations.length === 0, violations, ...(check.rate !== undefined ? { rate: check.rate } : {}) };
 }

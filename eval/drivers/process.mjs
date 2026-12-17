@@ -127,6 +127,13 @@ export function runAgent({ command, args, env, cwd, timeoutMs = TURN_TIMEOUT_MS,
   });
 }
 
+/**
+ * An event of the harness that its driver does not read, by `raw`, the name of its type: a line, a subtype, a block or an
+ * item that the driver neither reads nor knows to pass over (FIX-218). Without `lost`, no check that needs the harness's
+ * stream passes on it.
+ */
+export const unreadOf = (raw) => ({ type: "unread", ...(typeof raw === "string" ? { raw } : {}) });
+
 /** Parses one JSONL line; a line that is not JSON is ignored (banners, progress). */
 export function jsonLine(line) {
   try {

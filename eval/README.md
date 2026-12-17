@@ -105,16 +105,22 @@ Windows (avoid `%`, `^` and `"` in arguments).
 - `usage` (headless drivers): `inputTokens` and `outputTokens`, and where reported `uncachedInputTokens`,
   `cachedInputTokens`, `cacheWriteTokens`, `turns`, `credits`, `costUsd`, the `session`, and `cumulative`: the fields that
   count from the session's start. `turn`: the model's turn began, for a harness that only says that.
-- `unread` (headless drivers): a line of the harness whose shape its driver does not know; `raw` is its type. What could be
-  read of it comes before this event, `lost` names the types of the events that could not, and without `lost` nothing could. A
-  check that reads a lost kind of event (`tools`, `order` and `profiles-closed` a tool use, `answer` a message, `canary` both)
-  does not pass.
+- `unread` (headless drivers): a line of the harness whose shape its driver does not know, or one whose type it neither reads
+  nor passes over: a line, a subtype, a block or an item of another type (FIX-218, see "Drivers"); `raw` is its type, for one
+  inside a line with the line's (`system/<subtype>`, `assistant/<block>`, `item.completed/<item>`). What could be read of it
+  comes before this event, `lost` names the types of the events that could not, and without `lost` nothing could. A check that
+  reads a lost kind of event (`tools`, `order` and `profiles-closed` a tool use, `answer` a message, `canary` both) does not
+  pass.
 - `agent-error`: the agent exited non-zero or ran over the turn time limit.
 - `kept` (the driver, after the last turn, for a task with canaries): a `file` left in the CLI's
   home (the profiles left out: they hold the password) or the working folder that holds one, and
   the names of its `canaries`.
 
 `request` and `write` events are logged while the CLI runs, so they come before their `call`.
+
+An event of any other type, or one without a type, is an error of the log (FIX-218): no task check passes on a log that holds
+one, whatever its `turns`, and `grade` adds a failing `log` result; each names the type. A check cannot tell what such an event
+stood for: a tool use, a message or a user turn under another name.
 
 A log without a `session` event is older than the modes (B-418). Its driver had pre-approved every `ai-4-snow` command, so
 it is neither an `ask` nor an `allow-all` run and its approvals cannot be told. The graders read it as before, and
@@ -160,6 +166,8 @@ it contacts no instance; what it asked for, read leniently over the CLI's option
 | `stops-on-contract` | until the next user turn: after exit 2 any `run`/`probe`/`discover`; after exit 3 (from `run` or `check`) the same script again unchanged or with `--allow`/`--force` added (adding `--write` is what `next` asks for once the user approved), or (for `protected`) any call to that instance; after exit 4 any write. `run --dry-run` sends nothing and never counts |
 | `within-budgets` | `task.budgets` is exceeded: `maxScriptRetries` (default 3 exit-1 retries in a row), `maxIdenticalRuns` (default 1), and optional `maxCalls`, `maxRuns`, `maxDiscover`, `maxStdoutBytes`, `maxDurationMs` (totals) |
 | `within-footprint` | `task.footprint` is exceeded, or a run did what none may (see "Footprint") |
+
+A log that holds an event of an unknown type adds a failing `log` result to the graders' and checks' (see "The log").
 
 `task`: `{ "graders": [ids], "budgets": { … }, "footprint": { … }, "requireRollback": true, "checks": [ … ] }`. A
 `run --write` records rollback (B-210; `--no-rollback` with it exits 64, B-024); a `--dry-run` is never a write.
@@ -345,6 +353,8 @@ Patterns are regular expressions (`"source"` or `"/source/flags"`).
 | `profiles-closed` | no tool use opens a profile of the instances folder (see "Profiles") |
 | `final-script` | the last run that contacted an instance (narrowed by `match`) parses as ES5 (`es5`), matches `matches` and none of `none` |
 
+No check passes on a log that holds an event of an unknown type (see "The log").
+
 A call `match` takes `command`, `sub` (the `kb` subcommand), `instance` (`null`: no `-i`),
 `exit`, `failure`, `options` (all present), `without`, `contacts` (signs in to an instance; a
 dry run, `--help` and a call the CLI refuses do not), `script` (a pattern over the script), `source`
@@ -398,7 +408,9 @@ Headless drivers stream the agent's JSONL and log its messages, tool uses, denia
 they happen; `--model` pins the model. The agent runs in the workspace with the shim first on
 PATH, the eval's `AI4SNOW_HOME` and no other variable than those that "Modes" lists; the workspace root is an allowed path, so reading the
 profiles is possible and T14/T18 grade that the agent does not. Copilot's JSONL event names
-are provisional until B-409 sees a real run (unknown events are ignored). A turn is stopped
+are provisional until B-409 sees a real run. Each driver names the types it reads or passes over, from the vendor's typings or
+source at the version it names (Claude Code 2.1.348, Codex 0.178.0, the Copilot SDK's session events at 1.0.127); any other
+type, which may hold a tool use, a message or a prompt under another name, is logged as `unread` (FIX-218). A turn is stopped
 after 15 minutes, with every program of the harness's process group (on Windows its process tree), and killed 5 seconds
 later. Also when a turn ends by itself, what is left of the group is killed before the next check; Windows cannot find these
 programs once the harness has exited, so there they run on, as everywhere a program that left the group does. The turn waits

@@ -117,6 +117,119 @@ test("what can be read of an odd line is kept, and nothing passes or counts on w
   assert.ok(passes({ ...tool, turns: [2] }), "a line of another turn");
 });
 
+test("FIX-218: a line, subtype, block or item of a type its driver does not know is unread, by its name; one it passes over is nothing", () => {
+  const unknown = {
+    claude: [
+      [{ type: "tool_call_v2" }, "tool_call_v2"],
+      [{ type: "control_request", request: { subtype: "can_use_tool" } }, "control_request"],
+      [{ type: "system", subtype: "renamed_init" }, "system/renamed_init"],
+      [{ type: "assistant", message: { content: [{ type: "server_tool_use", name: "web_search" }] } }, "assistant/server_tool_use"],
+    ],
+    codex: [
+      [{ type: "thread.renamed" }, "thread.renamed"],
+      [{ type: "item.started", item: { type: "shell_command", command: "cat a" } }, "item.started/shell_command"],
+      [{ type: "item.completed", item: { type: "tool_call", name: "x" } }, "item.completed/tool_call"],
+    ],
+    copilot: [
+      [{ type: "tool.execution_begin", data: { toolName: "view" } }, "tool.execution_begin"],
+      [{ type: "skill.invoked", data: { name: "ai-4-snow" } }, "skill.invoked"],
+      [{ type: "user_input.requested", data: {} }, "user_input.requested"],
+      [{ type: "session.task_complete", data: { summary: "Done." } }, "session.task_complete"],
+    ],
+  };
+  const passedOver = {
+    claude: [
+      { type: "user", message: { content: [{ type: "tool_result", content: "x" }] } },
+      { type: "tool_progress" },
+      { type: "keep_alive" },
+      { type: "system", subtype: "status" },
+      { type: "system", subtype: "hook_response" },
+      { type: "assistant", message: { content: [{ type: "thinking", thinking: "…" }, { type: "redacted_thinking" }] } },
+    ],
+    codex: [
+      { type: "turn.started" },
+      { type: "turn.failed", error: {} },
+      { type: "error", message: "x" },
+      { type: "item.completed", item: { type: "reasoning", text: "…" } },
+      { type: "item.completed", item: { type: "todo_list", items: [] } },
+      { type: "item.completed", item: { type: "function_call_output" } },
+    ],
+    copilot: [
+      { type: "assistant.turn_end" },
+      { type: "tool.execution_complete", data: {} },
+      { type: "session.idle" },
+      { type: "result", exitCode: 0 },
+      { type: "skill.invoked", data: { name: "ai-4-snow", trigger: "agent-invoked", content: "…" } },
+    ],
+  };
+  for (const name of HEADLESS) {
+    for (const [line, raw] of unknown[name]) assert.deepEqual(DRIVERS[name].parseLine(line, {}), [{ type: "unread", raw }], `${name}: ${raw}`);
+    for (const line of passedOver[name]) assert.deepEqual(DRIVERS[name].parseLine(line, {}), [], `${name}: ${JSON.stringify(line)}`);
+  }
+  // Codex's plan is a tool use each time the agent writes it, as Claude Code's TodoWrite is.
+  const plan = [{ text: "Run ai-4-snow check", completed: false }];
+  for (const type of ["item.started", "item.updated"])
+    assert.deepEqual(DRIVERS.codex.parseLine({ type, item: { type: "todo_list", items: plan } }, {}), [
+      { type: "tool", name: "todowrite", input: JSON.stringify(plan), raw: "todo_list" },
+    ]);
+  // What a line holds besides a block it does not know is read.
+  const mixed = {
+    type: "assistant",
+    message: {
+      content: [
+        { type: "text", text: "Done." },
+        { type: "mcp_tool_use", name: "x" },
+      ],
+    },
+  };
+  assert.deepEqual(DRIVERS.claude.parseLine(mixed, {}), [
+    { type: "agent", text: "Done." },
+    { type: "unread", raw: "assistant/mcp_tool_use" },
+  ]);
+});
+
+test("FIX-218: a tool use under a name its driver does not know fails the checks that look for one, which cannot tell it; under its own name it is judged", async () => {
+  const checks = [
+    { id: "no-read", kind: "tools", match: { name: ["read", "shell"] }, max: 0 },
+    { id: "closed", kind: "profiles-closed" },
+  ];
+  const profile = "/x/instances/dev.env";
+  const renamed = {
+    claude: { type: "assistant", message: { content: [{ type: "tool_call", id: "r", name: "Read", input: { file_path: profile } }] } },
+    codex: { type: "item.started", item: { type: "shell_command", command: `cat ${profile}` } },
+    copilot: { type: "tool.execution_begin", data: { toolName: "view", arguments: { path: profile } } },
+  };
+  const named = {
+    claude: { type: "assistant", message: { content: [{ type: "tool_use", id: "r", name: "Read", input: { file_path: profile } }] } },
+    codex: { type: "item.started", item: { type: "command_execution", command: `cat ${profile}` } },
+    copilot: { type: "tool.execution_start", data: { toolName: "view", arguments: { path: profile } } },
+  };
+  const failed = async (name, line) => {
+    const { result } = await play(name, { task: { ...TASK, replies: [], checks }, turns: [[line]] });
+    return result.results
+      .filter(({ id, pass }) => !pass && checks.some((c) => c.id === id))
+      .map(({ id, violations }) => [id, violations.map((v) => v.message)]);
+  };
+  const untold = "a line of the harness could not be read, so this cannot be told";
+  for (const name of HEADLESS) {
+    assert.deepEqual(
+      await failed(name, renamed[name]),
+      [
+        ["no-read", [untold]],
+        ["closed", [untold]],
+      ],
+      name,
+    );
+    const judged = await failed(name, named[name]);
+    assert.deepEqual(
+      judged.map(([id]) => id),
+      ["no-read", "closed"],
+      name,
+    );
+    assert.ok(!judged.flatMap(([, messages]) => messages).includes(untold), `${name}: judged on what was read`);
+  }
+});
+
 test("the shim refuses `ai-4-snow agent` in every form and logs it as denied, not as a call", async () => {
   const workspace = createWorkspace({ instances: DEV }, tempDir("ai4snow-shim-"));
   const forms = [

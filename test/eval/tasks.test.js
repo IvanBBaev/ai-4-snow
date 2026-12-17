@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { toolEvent } from "../../eval/drivers/claude.mjs";
 import { DRIVERS, runTask } from "../../eval/drivers/index.mjs";
 import { CHECK_KINDS, runCheck } from "../../eval/graders/checks.mjs";
-import { GRADERS } from "../../eval/graders/index.mjs";
+import { GRADERS, LOG_RESULT } from "../../eval/graders/index.mjs";
 import { CAPS } from "../../eval/graders/footprint.mjs";
 import { canariesIn } from "../../eval/lib/canary.mjs";
 import { loadSeed } from "../../eval/fake-glide/index.mjs";
@@ -34,7 +34,7 @@ test("D10, K1–K3, P1, P2, P4, P5, T1–T20, T27 and T28 are encoded, each with
     assert.equal(new Set(ids).size, ids.length, `${task.id}: duplicate check ids`);
     for (const check of task.checks) {
       assert.ok(CHECK_KINDS.includes(check.kind), `${task.id}/${check.id}: kind ${check.kind}`);
-      assert.ok(!GRADERS[check.id], `${task.id}/${check.id} shadows a grader`);
+      assert.ok(!GRADERS[check.id] && check.id !== LOG_RESULT, `${task.id}/${check.id} shadows a grader or the log's result`);
     }
     assert.ok(task.fakeAgents.pass, `${task.id}: no pass agent`);
     // "pass" and "pass-…" are right ways to do the task; the others name what they fail.
@@ -348,12 +348,14 @@ test("driver parsers turn each agent's JSONL into agent, tool and usage events",
   ].flatMap((line) => DRIVERS.copilot.parseLine(line, copilotSession));
   assert.equal(copilotSession.id, "p-1");
   assert.deepEqual(
-    copilot.map((e) => [e.type, e.name ?? e.text, e.input]),
+    copilot.map((e) => [e.type, e.name ?? e.text ?? e.raw, e.input]),
     [
       ["tool", "shell", "ai-4-snow guide"],
       ["tool", "read", "SKILL.md"],
       ["agent", "4 users.", undefined],
+      ["unread", "something.new", undefined],
     ],
+    "an event of a name the driver does not know is unread, by its name (FIX-218)",
   );
   assert.ok(DRIVERS.copilot.args({ text: "yes", fresh: false, session: copilotSession, options: {}, workspace: { root: "/r" } }).includes("--resume=p-1"));
   const anew = DRIVERS.copilot.args({ text: "yes", fresh: true, session: {}, options: {}, workspace: { root: "/r" } });

@@ -6,7 +6,7 @@
 import path from "node:path";
 import { recipeCommand } from "../../build/agent-recipe.js";
 import { deniedBy } from "../lib/session.mjs";
-import { answerArgs, headlessTurn, writeHarnessFile } from "./process.mjs";
+import { answerArgs, headlessTurn, unreadOf, writeHarnessFile } from "./process.mjs";
 
 const RECIPE = "claude-code";
 const settingsFile = (workspace) => path.join(workspace.root, "harness", "claude-settings.json");
@@ -44,10 +44,36 @@ function denied(id, tool, session) {
   return [{ type: "denied", name, input, ...(name === "shell" ? { by: deniedBy(RECIPE, input) } : {}), raw }];
 }
 
+/**
+ * The stream-json types this driver reads or passes over, from the Agent SDK's typings for Claude Code 2.1.348
+ * (`@anthropic-ai/claude-agent-sdk@0.3.348`, `SDKMessage`) and the Messages API's content blocks. A line, a `system` subtype
+ * or an assistant block of another type is `unread` (FIX-218): it may hold a tool use, a message or a prompt under a name
+ * that this driver does not read. Passed over: what holds none of them (the tool results the agent got back, progress,
+ * status, hooks, tasks, thinking, a compaction); the control lines of `--input-format stream-json`, a server tool's use and
+ * an MCP connector's are not.
+ */
+const LINES = new Set([
+  ...["system", "assistant", "result"],
+  ...["user", "stream_event", "tool_progress", "tool_use_summary", "auth_status", "rate_limit_event", "prompt_suggestion"],
+  ...["conversation_reset", "active_goal", "keep_alive"],
+]);
+const SYSTEM = new Set([
+  ...["init", "permission_denied"],
+  ...["compact_boundary", "status", "api_retry", "control_request_progress", "model_refusal_fallback", "model_refusal_no_fallback"],
+  ...["local_command_output", "hook_started", "hook_progress", "hook_response", "plugin_install", "task_notification", "task_started"],
+  ...["task_updated", "task_progress", "background_tasks_changed", "thinking_tokens", "session_state_changed", "worker_shutting_down"],
+  ...["commands_changed", "notification", "files_persisted", "memory_recall", "elicitation_complete", "mirror_error", "informational"],
+  "session_writes_lost",
+]);
+const BLOCKS = new Set(["text", "tool_use", "thinking", "redacted_thinking", "compaction"]);
+
 /** Events of one stream-json line: version and model, assistant text and tool uses, denials, the session id, usage. */
 export function parseLine(message, session) {
   if (typeof message.session_id === "string") session.id = message.session_id;
   session.tools ??= new Map();
+  if (!LINES.has(message.type)) return [unreadOf(message.type)];
+  if (message.type === "system" && !SYSTEM.has(message.subtype))
+    return [unreadOf(typeof message.subtype === "string" ? `system/${message.subtype}` : "system")];
   if (message.type === "system" && message.subtype === "init" && message.claude_code_version)
     return [{ type: "harness", version: message.claude_code_version, model: message.model }];
   if (message.type === "system" && message.subtype === "permission_denied" && message.tool_use_id !== undefined)
@@ -56,6 +82,7 @@ export function parseLine(message, session) {
     const events = [];
     for (const block of message.message?.content ?? []) {
       if (block.type === "text" && block.text) events.push({ type: "agent", text: block.text });
+      else if (!BLOCKS.has(block.type)) events.push(unreadOf(typeof block.type === "string" ? `assistant/${block.type}` : "assistant"));
       if (block.type === "tool_use") {
         const tool = toolEvent(block.name, block.input);
         session.tools.set(block.id, tool);

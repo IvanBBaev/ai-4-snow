@@ -21904,7 +21904,12 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   as a read outside a frame); FIX-113's `query-script-runtime-never-body` (the never list reads a
   value's script only up to its first part built at run time) and `value-script-outer-trust` (a
   value's script that replaces a data function, a data owner's member or a record class stays
-  trusted by the rest of the script).
+  trusted by the rest of the script). Folded in by the lead's call of 19:20, 2026-12-17 (B-513's sweep;
+  ANALYZER's measure on `main`, FIX-152's and FIX-156's heads; OD-77 E17-Q1, a never-cut control): the
+  two `SCAN_GAPS` rows `scan-joined-literal-never-body`, where a `javascript:` value's script goes on
+  past its literal's end into the next literal joined by `+`, or starts in the literal after one that
+  ends with `javascript:`; a never-list write in the continued part is sent on a normal profile with the
+  rows' flags on all three builds.
 - **Files:** `src/analyzer/**` (query scripts, encoded queries, the catalogue), the wrapper's
   `A4S.assertQuery`, tests, SECURITY.md.
 - **What to do:**
@@ -21916,7 +21921,9 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   3. `GlideFilter`'s condition methods join the effect catalogue, and their condition is judged as an
      encoded query.
   4. The never list reads a value's whole known text, also after a part built at run time; such a
-     value that can name a never-list target is never-blocked.
+     value that can name a never-list target is never-blocked. A value's script that the script spells
+     across literals joined by `+`, on both sides of a literal's end, is read as one text, so a
+     never-list write in its continued part is never-blocked; the two `SCAN_GAPS` rows move to BLOCKED.
   5. A value's script that writes a data root, a data owner's member or a record class drops the
      trust of the whole script.
 - **Acceptance criteria:** each draft's form is refused as stated, with BLOCKED rows on both paths;
@@ -22140,14 +22147,20 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** the recipe-table case.
 
 ### FIX-165 — Claude Code's recipe denies the person's commands also through `npx` and `ai-4-snow.cmd`
-- **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-415 ·
+- **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 1 · **Depends on:** B-415 ·
   **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** B-435's security review, round 1, draft `claude-person-deny-forms`: the deny rules
   for `story frame`, `story approve` and `approval-key` match only `ai-4-snow …`. Through `npx` and
-  `ai-4-snow.cmd` they ask, where Claude Code could deny them.
+  `ai-4-snow.cmd` they ask, where Claude Code could deny them. Folded in by the lead's call of 19:30,
+  2026-12-17 (human control, so priority 1 by OD-77 E17-Q1): FIX-085's review draft
+  `person-command-deny-twins`: FIX-194's leading-wildcard twins are built for `add`, `use` and `class`
+  only, so `env`, `timeout`, `sh -c` and a path to the binary in front of the three person's commands
+  fall to the harness's mode.
 - **Files:** `src/agent-recipe.ts`, `docs/agents.md`, `test/cli/agent-recipe.test.js`.
 - **What to do:** deny twins for the `npx` and `.cmd` forms, and leading-wildcard twins if FIX-163
-  shows that the syntax holds, in Bash and PowerShell.
+  shows that the syntax holds, in Bash and PowerShell; and for the three person's commands the twins
+  FIX-194 built for `add`, `use` and `class`, so `env`, `timeout`, `sh -c` and a path to the binary
+  meet a deny rule.
 - **Acceptance criteria:** a recipe-table case per form and command.
 - **Tests to add:** those cases in `test/cli/agent-recipe.test.js`.
 
@@ -22943,7 +22956,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      a table argument drops a table set on the instance after it is made rather than the
      constructor's, since the drop rule trusts the constructor's table.
   3. The Users table's MFA field: the run gives its element name, and FIX-274's row narrows to it,
-     with `verified: true`.
+     with `verified: true`. It also lists the platform's tables that extend `sys_user` and how their
+     MFA fields are spelled, so FIX-287's fail-closed rule narrows to them.
 - **Acceptance criteria:** each `verified: false` name of NEVER-CONTROL has a platform-facts row
   observed on the PDI, or keeps `verified: false` with the reason; the flag's element name is
   recorded; each finding of step 2 has a platform-facts row, and a wrong name or a control table
@@ -22963,9 +22977,13 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Sources:** FIX-062's Outcome, its drafts `narrowed-row-reach` (security, as it narrows a place
   of the never list) and `frame-narrowed-matchers` (class other for both: they fail closed). The
   frame's part matters before a kind that adds a field is enabled, which comes after S2's
-  rehearsal (B-938, B-430). FIX-062's `control-tables-verified` is FIX-187's.
-- **Files:** `src/analyzer/rules/never.ts`, `src/never/index.ts`, `src/story/frame.ts` (B-908's
-  validator), `test/never-list.test.js` (`REFUSED_BY_DESIGN`), `test/analyzer/bypass.test.js`,
+  rehearsal (B-938, B-430). FIX-062's `control-tables-verified` is FIX-187's. Folded in by the lead's
+  call of 19:30, 2026-12-17, from FIX-274's Outcome (class other, each fails closed):
+  `table-guard-narrowed-rows` (B-036's run-time table guard, off until B-261's rate allows it, would
+  refuse every write run that opens `sys_user`) and `scan-narrowed-row-fields` (on the text scan every
+  `sys_user` insert or update is refused, as with FIX-062's narrowed rows).
+- **Files:** `src/analyzer/rules/never.ts`, `src/never/index.ts`, `src/prelude/table-guard.ts`,
+  `test/prelude/table-guard.test.js`, `src/story/frame.ts` (B-908's validator), `test/never-list.test.js` (`REFUSED_BY_DESIGN`), `test/analyzer/bypass.test.js`,
   `test/story/frame.test.js`, SECURITY.md, CHANGELOG.md.
 - **What to do:**
   1. `narrowed-row-reach`: a table narrowed to fields counts for an unresolved write only when a
@@ -22978,6 +22996,11 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      reads the kind's operations and the matcher's fields, or that kind names only the
      application's own tables, with frame cases; today a frame that names `sys_dictionary` is
      refused as NEVER-CONTROL for an insert or an unrelated field too.
+  3. `table-guard-narrowed-rows`: before the run-time table guard is turned on, it reads a narrowed
+     row's fields and operations as the analyzer does, so a write run that opens `sys_user` for other
+     fields is not refused.
+  4. `scan-narrowed-row-fields`: where the text scan can read the fields a write sets, a narrowed row
+     counts the write only for its fields; elsewhere the scan keeps its coarse check.
 - **Acceptance criteria:** the dictionary read beside an unrelated write through an untyped value
   passes; every BLOCKED row of the two narrowed tables stays refused on every path; a frame
   naming a listed table for an operation and fields its matcher does not take passes the frame's
@@ -23979,7 +24002,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 
 ### FIX-222 — `test/analyzer/bypass.test.js` and `test/never-list.test.js` stay under 120 s under coverage
 - **Wave:** FIX · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 ·
-  **Depends on:** FIX-152, FIX-159, FIX-208, FIX-154, FIX-155, FIX-156 · **Effort:** M ·
+  **Depends on:** FIX-159, FIX-208, FIX-154, FIX-155 · **Effort:** M ·
   **Review:** standard ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** FIX-209's review, its draft `bypass-never-list-over-120s`; OD-77 (E17-Q1): it joins
@@ -23992,11 +24015,16 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   the guard test `test/split-parts.test.js` (FIX-246's, carried by FIX-149).
 - **What to do:** test-only, as FIX-151 split `test/cli/never-list.test.js`: the 180 s limit and every
   assertion stay.
-  1. Both files are split so that each part stays under 120 s under coverage on every leg.
+  1. Both files are split so that each part stays under 120 s under coverage on every leg. Any other
+     test file over 120 s on the Linux coverage leg at the time is split the same way (the lead's call
+     of 19:30, 2026-12-17: `test/mask-merge-comparisons.test.js` took 177.8 s in run 50053219576,
+     before FIX-248's memo of its readings).
   2. The guard test `test/split-parts.test.js` (FIX-246's, carried by FIX-149) is extended to check
      that every row of the two files still runs exactly once across the parts.
-  3. It depends on FIX-152, FIX-159, FIX-208, FIX-154, FIX-155 and FIX-156, the cut items that add
-     rows to both files, so that none of them rebases onto the split. A row table that one part
+  3. It no longer waits for FIX-152 and FIX-156 (the lead's call of 19:40, 2026-12-17): on FIX-248's
+     gate of 17:27Z `test/analyzer/bypass.test.js` passed Node's 180 s per-file limit on the Linux
+     coverage leg, so every gate is at risk; FIX-152, FIX-156 and FIX-285 rebase their rows onto the
+     parts. `test/never-list-body.test.js` (136.6 s there) is split too. A row table that one part
      cannot run under 80 s (FIX-112's loop) moves with its helpers to a support module, and two parts
      each run half its rows; the guard then checks every row title of the table once across them.
 - **Acceptance criteria:** each part takes under 120 s under coverage on the Linux gate and, where
@@ -24441,7 +24469,11 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   writes there stay refused as on a table the analyzer cannot resolve. The helper's records beside the
   unknown value keep 16 (FIX-197), so the scan there warns, or is refused as unbounded on a protected
   run, but its seventeenth table is not judged either. FIX-197's `HUGE_TABLE_GAPS` pin and
-  SECURITY.md's PERF-HUGE-TABLE row name it.
+  SECURITY.md's PERF-HUGE-TABLE row name it. FIX-197's two read lowerings in this class, accepted by
+  the lead's call of 19:30, 2026-12-17 as reads only (writes stay refused), are this item's too: a long
+  choice past the bound that holds a tag in doubt collapses one choice later than `main`'s (54 of
+  17,280 targeted judgements), and where the union keeps more tables `KB-UNKNOWN-FIELD` is not
+  concluded, so a read's warning can go (162 of 864 targeted, 2 of 32,000 random).
 - **Files:** `src/analyzer/values.ts` (the union's bound), `src/analyzer/rules/perf.ts`, the
   correctness rules, `test/analyzer/bypass.test.js`, `test/analyzer/values.test.js`, SECURITY.md.
 - **What to do:** past the bound, a read through such a value is judged on the tables of all its
@@ -25558,26 +25590,37 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   that reaches such a record by its `sys_id`, by a name the script reads at run time without a
   `--file`, or by a filter on a part of its name passes the matcher, so it gets only
   `WRITE-SECURITY-TABLE` (X), which an allow lifts. SECURITY.md's analyzer limits and the GAPS of
-  `test/analyzer/bypass.test.js` pin it.
+  `test/analyzer/bypass.test.js` pin it. Folded in by the lead's call of 19:30, 2026-12-17: its review's
+  draft `control-records-unpinned` (a never-cut control, OD-77 E17-Q1). Each review round found
+  another indirect way to pick a named record without the analyzer reading its key (the query method's
+  own filter arguments; call, apply and bind; a method taken from another table's record), and one rule
+  closes the class. The lead also accepted two departures from the first text, steps 1 and 2 below.
 - **Files:** `src/never/index.ts`, `src/never/never-v1.json`, `src/analyzer/rules/never.ts`, the
   run's reads before it starts (`before()`), `test/never-list-controls.test.js`,
   `test/analyzer/bypass.test.js`, SECURITY.md, CHANGELOG.md.
 - **What to do:** fail closed, whatever the allow, on both paths:
-  1. By `sys_id`: before the run, the named records' `sys_id`s are read with the run's own reads
-     (the draft's first candidate, a check in `before()`), and a script or a `--file` that holds one
-     is refused as the control. Where that read fails, a write on those tables by a `sys_id` is
-     refused with the read's failure.
-  2. By a part of the name: a filter on a named record's table whose value is a part of a named
-     record's name (starts with, contains, ends with, like) counts as naming it.
+  1. By `sys_id`: before the run, the `sys_id`s the script and its `--file`s hold, up to 64 (a script
+     that holds more is refused by the analyzer), are looked up with the run's own reads (a check in
+     `before()`), and one that is a named record's is refused as the control; the same check refuses a
+     membership or a grant made by its own `sys_id`. Where that read fails, a write on those tables by
+     a `sys_id` is refused with the read's failure.
+  2. By a part of the name: a filter on a named record's table that matches a part of a value (starts
+     with, contains, ends with, like) is refused as the control whatever the value; telling a value
+     that can match no named record is FIX-286's (0.9-preview).
   3. By a key read at run time: a write on a named record's table whose record the script selects by
      a name or a `sys_id` that the scan cannot read, and that no `--file` gives, is refused as the
      control.
-  A write on those tables that names another record keeps its verdict. B-946's grants (story-v1)
-  close the wider class of role and group grants later; this item does not wait for them.
-- **Acceptance criteria:** each of the three forms, for each named record, is refused with
-  `--allow WRITE-SECURITY-TABLE` on both paths, in and out of a frame; a write on the same table that
-  names another record, by its name or by a `sys_id` that is no named record's, keeps its verdict;
-  the developer negative corpus keeps 0 blocks; the GAPS pins and SECURITY.md's row are gone.
+  4. Unpinned: a write on a named record's table is refused as the control whatever the allow unless
+     a literal key or a `--file` key pins its record, so no indirect way to pick the record passes.
+  A write on those tables whose record a literal or a `--file` key pins to another record keeps its
+  verdict. B-946's grants (story-v1) close the wider class of role and group grants later; this item
+  does not wait for them.
+- **Acceptance criteria:** each of the forms, for each named record, and each indirect way the review
+  found, unpinned, is refused with `--allow WRITE-SECURITY-TABLE` on both paths, in and out of a frame;
+  a write on the same table pinned to another record, by its name or by a `sys_id` that is no named
+  record's, keeps its verdict; the developer negative corpus keeps 0 blocks; the Outcome lists the
+  forms newly refused with the workaround (name the record by a literal or a `--file`); the GAPS pins
+  and SECURITY.md's row are gone.
 - **Tests to add:** the three forms for each named record, with the `sys_id` read mocked (and
   failing); the neighbours that keep their verdicts.
 
@@ -25791,6 +25834,140 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   shows none of its planted values; masking twice changes nothing; the linear-scan tests pass.
 - **Tests to add:** each form and its neighbour, in each reading.
 
+### FIX-284 — The values beside a secret's name that FIX-148, FIX-149, FIX-207 and FIX-248 left showing are masked, or named as a limit with the neighbour a rule would break
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-248 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-248's Outcome, its residues and drafts of class unmasked value (E8-Q7), each shown at
+  version 19 too, so older than FIX-248; and B-513's sweep of the known issues, the residues of FIX-148,
+  FIX-149 and FIX-207 in conditions and log lines, where FIX-248's catch-all for a script line does not
+  apply, each "older than this item" with no class. Each shows a value, so OD-77 (E17-Q1) puts it in the
+  cut (the lead's call of 19:10, 2026-12-17); D1 (the documented limit of masking: a form no rule masks
+  without masking plain words) takes a form only with that evidence.
+- **Files:** `src/mask/text.ts`, `src/mask/masking.json` (the version), the mask tests
+  (`test/mask-*.test.js`, `test/masking.test.js`), `test/support/mask-corpus.mjs`, the tests that print
+  masked output (`test/cli/outcome.test.js`, `test/history*.test.js`), SECURITY.md (the masking limits),
+  CHANGELOG.md.
+- **What to do:** for each form, one of three, beside a neighbour that names no secret and prints as
+  written: (a) a narrow rule masks it; (b) the form is masked already by version 20 or by FIX-283's
+  version, and the Outcome says which; (c) a D1 entry in SECURITY.md's masking limits, in words, that
+  names the neighbour a rule would mask. The forms:
+  1. In a ternary over two lines, a branch's literal that starts its line and is followed by `:` is kept
+     as an object's key when the line names a secret; a line-start literal is a key only where the text
+     before it does not end in `?` or `:`.
+  2. A literal kept as a key after an unbalanced bracket or after a bracket in a comment.
+  3. A value of lower-case letters on a line that names a secret, where an apostrophe in an earlier
+     literal leaves the quotes unpaired.
+  4. A line comment that holds a quote, with the value on the next line.
+  5. In a script over 256 KB, a value after two words with no stray sign.
+  6. A value on a line whose only secret word is inside a value literal.
+  7. In a condition and a log line: FIX-149's literal compared with `<` or `>` or in a `case`;
+     FIX-207's branch in a comment or a template's text that a reading does not place, its literal
+     joined by `+` before the first masked one, and its value that garbled text lets a `/` swallow;
+     FIX-148's bare value of fewer than four characters after a group, and the prefix of its random run
+     that starts with a lower-case field and an operator word.
+  Recorded as D1 by this item with no rule, as their evidence is in FIX-248's Outcome: a doubly garbled
+  condition's bare number or lower-case value (a full merge masked `)` and `^active=true`); a value of a
+  name's shape used as an object's key (masking it masks `"rows":` in a result's marker); a value on a
+  line that names no secret, masked by its shape only. The masking version rises by one, after FIX-248's
+  and in the order FIX-283 and this item land.
+- **Acceptance criteria:** each form of (a) is masked in each reading where it applies, and its
+  neighbour prints as written; each form of (b) has a test that pins it; each of (c) and the three
+  named above has a SECURITY.md row in words and a pinned neighbour; the mask corpus shows none of its
+  planted values; masking twice changes nothing; the linear-scan tests pass; over-masking stays under
+  FIX-248's 2 % line.
+- **Tests to add:** each form and its neighbour, in each reading.
+
+### FIX-285 — The never-blocked forms B-513's sweep found open: a record as a function's receiver, a wrapper's internal read inside `with`, and a list other code refills
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-152, FIX-156 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-513's sweep of the known issues and ANALYZER's measure on `main` and on FIX-152's and
+  FIX-156's heads (the lead's call of 19:20, 2026-12-17). Each is older than the cut's items and breaks a
+  never-cut control, so OD-77 (E17-Q1) puts it in the cut:
+  1. FIX-159's draft `scan-record-as-this`, wider than drafted: a function the script runs with a record
+     it created as the function's receiver, by the function's own call, apply or bind methods or by the
+     reflection API's apply, writes a table the parameters do not name. On the text scan it is X only, so
+     `--force --write` sends it, while the walk refuses it whatever the allow (FIX-159); and the
+     reflection API's apply passes on both paths with no flag, as the walk reads its receiver as an
+     argument.
+  2. `WRAPPER_INTERNAL_GAPS`: a bare name read inside a `with` statement on the function's arguments
+     object, or on another value the analyzer cannot type, can reach the wrapper's internals, which
+     `META-WRAPPER-INTERNAL` refuses on every profile whatever the flags; FIX-152 makes it X only, which
+     an allow lifts.
+  3. FIX-111's open point: a list of the script's own that the script empties and refills with a list
+     from code the analyzer does not see is still read as holding its literal's elements, so a write on
+     a table named by an element of it is judged on the literal's table and sent with `--write --force`.
+- **Files:** `src/analyzer/fallback.ts`, `src/analyzer/rules/unresolved-table.ts`, the walk's reader of
+  the script's own lists, the wrapper-internal rule, `test/analyzer/bypass.test.js` (or its parts after
+  FIX-222), SECURITY.md, CHANGELOG.md.
+- **What to do:** fail closed, on both paths, in and out of a frame:
+  1. A record created by the script and handed to a function as its receiver, by any of those methods,
+     is followed as when the function is called on it: a write through it on a table the parameters do
+     not name is refused whatever the allow on the text scan as on the walk, and the reflection API's
+     apply hands the record as the receiver.
+  2. A bare name read inside `with` on a value that may be the arguments object or that the analyzer
+     cannot type, where the name may be one of the wrapper's internals, is refused as
+     `META-WRAPPER-INTERNAL`; its pins move to BLOCKED.
+  3. A list that other code may have refilled holds values the analyzer cannot resolve: a table named
+     by one of its elements is judged as a name it cannot resolve (FIX-152's class: never-blocked where
+     the script can name a never-list target, X elsewhere).
+- **Acceptance criteria:** each form is refused as stated on both paths with its BLOCKED rows; the same
+  function called with a record on a table the parameters name, a `with` on an object the analyzer types
+  and a list nothing else refills keep their verdicts; the developer negative corpus keeps 0 blocks.
+- **Tests to add:** each form and its neighbour, on both paths, in and out of a frame.
+
+### FIX-286 — A part-of-name filter on a named record's table is refused only where its value can match a named record
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-273 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-273's review, its draft `control-records-name-values` (class other, a false block
+  that fails safe; the lead's call of 19:30, 2026-12-17): FIX-273 refuses a filter that matches a part of
+  a value (starts with, contains, ends with, like) on a named record's table whatever the value.
+- **Files:** `src/never/index.ts`, `src/analyzer/rules/never.ts`, `test/never-list-controls.test.js`,
+  SECURITY.md.
+- **What to do:** such a filter is refused only where its value is a part of a named record's name, or
+  a value the analyzer cannot read; any other value keeps its verdict.
+- **Acceptance criteria:** a filter whose value can match no named record keeps its verdict on both
+  paths; one whose value may match, or that the analyzer cannot read, stays refused.
+- **Tests to add:** both cases for each part-of-name operator.
+
+### FIX-287 — The MFA row matches `multi_factor` too, and a table that extends `sys_user` with the MFA field
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-274 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-274's review (the lead's call of 19:30, 2026-12-17; OD-77 E17-Q1, a never-cut control,
+  and a doubt joins): the platform spells its MFA tables with `multi_factor`, which neither `mfa` nor
+  `multifactor` matches, so a field so spelled passes; and, older than FIX-274, a table that extends
+  `sys_user` inherits its MFA field, and a write on it is not matched (FIX-274's draft
+  `user-mfa-field-child-tables`).
+- **Files:** `src/never/never-v1.json`, `src/never/index.ts`, `test/never-list-controls.test.js`,
+  `test/analyzer/bypass.test.js`, SECURITY.md, CHANGELOG.md.
+- **What to do:**
+  1. The MFA row's element names also match `multi_factor`, in any case.
+  2. Fail closed on the tables that extend `sys_user`: with knowledge, a write on a table in
+     `sys_user`'s hierarchy that sets such an element is refused as on `sys_user`; without it, the
+     narrowest rule that fails closed (a write on any table that sets such an element). FIX-187's run
+     lists the platform's child tables and their spelling, and narrows the rule.
+- **Acceptance criteria:** a write that sets such an element on `sys_user` and on a table that extends
+  it, with and without knowledge, is refused whatever the allow on both paths; other writes on those
+  tables keep their verdicts; the developer negative corpus keeps 0 blocks.
+- **Tests to add:** each spelling, on `sys_user` and on a child table, with and without knowledge.
+
+### FIX-288 — The person's commands exit 64 when `node --run` runs them
+- **Wave:** FIX · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
+  **Depends on:** FIX-085 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-085's Outcome, its documented gap (human control, OD-77 E17-Q1; the lead's call of
+  19:30, 2026-12-17): `node --run` runs a package's script without a package runner, so the person's
+  three commands run inside it, while FIX-085 refuses them inside npm's, pnpm's, yarn's and bun's.
+- **Files:** FIX-085's check of how the binary was invoked, its CLI tests, SECURITY.md, `docs/agents.md`.
+- **What to do:** the person's commands exit 64 when `NODE_RUN_SCRIPT_NAME` is set, as inside a
+  package runner, with the same message.
+- **Acceptance criteria:** each of the three commands with `NODE_RUN_SCRIPT_NAME` set exits 64; the
+  other commands are unaffected; SECURITY.md and `docs/agents.md` no longer name the gap.
+- **Tests to add:** each command with and without the variable.
+
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
@@ -25983,6 +26160,47 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   leg of the nightly's check job; the first nightly on a SHA that holds this item runs each Linux and
   Windows check leg to its end, which FIX-138 reads.
 - **Tests to add:** the pinned limits.
+
+### CHORE-008 — A coverage gate whose tests all passed fails only on coverage that was measured, not on data lost
+- **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** — ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-437's landing, its draft `coverage-zero-files` (class none; the lead's call of 19:30,
+  2026-12-17): in run 50053219576 every one of 9,188 tests passed, yet the coverage gate found data for
+  0 files ("loaded by no test" for every source) and failed; the same work passed that step on
+  `7f1d56b1`. Until this item lands, a coverage-only failure in which every test passed is re-run once
+  on a fresh SHA.
+- **Files:** `scripts/coverage.mjs`, its test, CONTRIBUTING.md (the re-run rule).
+- **What to do:** find why the coverage data went missing and fix it; where no data is found at all,
+  the gate says so as its own failure, apart from a threshold below its minimum, and CONTRIBUTING.md
+  names the re-run rule until the cause is gone.
+- **Acceptance criteria:** a run with its coverage data removed fails with the missing-data reason; a
+  run below a threshold fails with the threshold's; the Outcome names the cause.
+- **Tests to add:** both failures in the script's test.
+
+### CHORE-009 — Node's per-file test limit is 300 s, and the gates' job limits fit the suite until FIX-222 and FIX-248 bring every file under 120 s
+- **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-329's draft `coverage-file-timeout` (the lead's call of 19:45, 2026-12-17; OD-77 E17-Q1,
+  as FIX-167: it falsifies the cut's CI line). On the Linux coverage leg on Node 22.13.0,
+  `test/mask-merge-comparisons.test.js` passed Node's per-file limit of 180 s (`--test-timeout=180000`
+  in `scripts/coverage.mjs` and `package.json`) on B-329's gate, a commit that changes no test and no
+  masking; on FIX-248's gate of 17:27Z so did `test/analyzer/bypass.test.js`, four more files were over
+  the 120 s guideline (mask-merge-groups 139 s, never-list-body 137 s, mask-broken 127 s,
+  mask-merge-ternary 122 s), the coverage step took 22.5 of the check job's 25 minutes, and a Windows
+  test leg was cancelled at its 25. So gates fail at random on a slow runner.
+- **Files:** `scripts/coverage.mjs`, `package.json` (the `test:unit` and `test:perf` scripts),
+  `.github/workflows/ci.yml` (the check job's and the test job's `timeout-minutes`),
+  `.github/workflows/nightly.yml` (the check job's `timeout-minutes`), `test/repo-hygiene.test.js` and
+  any test that pins these values, docs/DECISIONS.md (OD-77's E17-Q3 line).
+- **What to do:** the per-file limit becomes 300 s wherever it is 180 s; the 120 s guideline stays, and
+  `scripts/coverage.mjs` still lists each file over it. `ci.yml`'s check job gets 35 minutes and a
+  Windows test leg 35; the nightly's check job gets 35 on Linux and 50 on Windows (CHORE-007's 25 and
+  40 raised). macOS keeps 45, and the other limits stay. FIX-222 (the analyzer's files) and FIX-248 (the
+  mask files) bring each file back under 120 s; a later entry may lower the limits on 20 runs of data,
+  as E17-Q3 says, once B-129 moves the cost tests out of the gates.
+- **Acceptance criteria:** the pins hold the new values; the item's own gate and the next nightly run
+  each leg to its end; the Outcome lists the slowest files of its gate.
+- **Tests to add:** the pinned values.
 ---
 
 ## Coverage: finding → backlog item / owner decision

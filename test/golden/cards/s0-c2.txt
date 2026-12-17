@@ -1,6 +1,6 @@
-CARD Y2VHZ7 · card c6aa7cfd95ef
+CARD RYPQAI · card 8e1f0020799b
 story "s0" · step "c2" · phase "items" · data · 1 of 10 operations
-frame f2cafff95421 r1 · "demo-instance.example.test" synthetic · never v1 · key "SHA256:abcdefghijklmnop"
+frame 284af452fdff r1 · "demo-instance.example.test" synthetic · never v6 · key "SHA256:abcdefghijklmnop"
 NEW KEY: this approval key was made in the last 24 hours; check that you made it
 depends on: "c1"
 1 update x_acme_story_item ref "i1" "Skeleton item one" "63cca61f" · app "Acme Story" · mod 1 · R1 · capture "x_acme_story_item"

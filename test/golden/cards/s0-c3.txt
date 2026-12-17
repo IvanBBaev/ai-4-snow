@@ -1,6 +1,6 @@
-CARD M7FXQ2 · card 67cb786b13be
+CARD TLDN2B · card 9ac6dd0709c6
 story "s0" · step "c3" · phase "items" · data · 1 of 10 operations
-frame f2cafff95421 r1 · "demo-instance.example.test" synthetic · never v1 · key "SHA256:abcdefghijklmnop"
+frame 284af452fdff r1 · "demo-instance.example.test" synthetic · never v6 · key "SHA256:abcdefghijklmnop"
 NEW KEY: this approval key was made in the last 24 hours; check that you made it
 depends on: "c1"
 1 remove x_acme_story_item ref "i3" "Skeleton item three" "751bbbe8" · app "Acme Story" · mod 1 · R1 · capture "x_acme_story_item"

@@ -7,6 +7,7 @@ export const fake = {
   cardHash: () => "a".repeat(64),
   code: () => "AAAAAA",
   text: (doc) => doc.lines.map((line) => `${line}\n`).join(""),
+  markdown: (doc) => `\`\`\`\n${doc.lines.join("\n")}\n\`\`\`\n`,
   view: (doc) => ({
     card: "a".repeat(64),
     code: "AAAAAA",

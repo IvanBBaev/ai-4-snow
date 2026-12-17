@@ -1,4 +1,6 @@
 // Valid example documents for the fakes and the schema tests. Synthetic values only.
+import { H } from "../../../build/canon.js";
+import { NEVER_LIST } from "../../../build/never/index.js";
 
 const sha = (/** @type {string} */ c) => c.repeat(64);
 
@@ -114,11 +116,13 @@ export const card = {
   reserved: { file: null },
 };
 
+const r1 = H("insert-id", [frame.storyUid, "incident", "r1"]).slice(0, 32);
+
 /** What the preview verb passes `build` for `changeset` under `frame` (B-911's manifest, B-913's key). @type {import("../../../src/story/card.js").CardInput} */
 export const cardInput = {
   story: "demo-story",
   step: "one",
-  frame,
+  frame: { ...frame, neverVersion: NEVER_LIST.version },
   changeSet: changeset,
   records: [
     {
@@ -126,7 +130,7 @@ export const cardInput = {
       table: "incident",
       ref: "r1",
       name: "demo",
-      sysId: "1".repeat(32),
+      sysId: r1,
       application: "Demo",
       fields: [
         { field: "short_description", before: null, after: "demo" },
@@ -142,7 +146,7 @@ export const cardInput = {
       table: "incident",
       ref: "r1",
       name: "demo",
-      sysId: "1".repeat(32),
+      sysId: r1,
       application: "Demo",
       fields: [{ field: "urgency", before: 3, after: 2 }],
       modCount: 0,

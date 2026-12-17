@@ -1,6 +1,6 @@
-CARD MSQA2Z · card 64a00d65d0ed
+CARD 65PPWB · card f75efb0692ea
 story "s0" · step "c1" · phase "items" · data · 3 of 10 operations
-frame f2cafff95421 r1 · "demo-instance.example.test" synthetic · never v1 · key "SHA256:abcdefghijklmnop"
+frame 284af452fdff r1 · "demo-instance.example.test" synthetic · never v6 · key "SHA256:abcdefghijklmnop"
 NEW KEY: this approval key was made in the last 24 hours; check that you made it
 1 insert x_acme_story_item ref "i1" "Skeleton item one" "63cca61f" · app "Acme Story" · new · R1 · capture "x_acme_story_item"
   | short_description = "Skeleton item one"

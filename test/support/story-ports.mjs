@@ -81,10 +81,10 @@ function refused(command, story, refusal, message) {
     refusal.kind === "precondition"
       ? { failure: "precondition", precondition: { kind: refusal.reason }, reason: refusal.reason }
       : refusal.kind === "failure"
-        ? { failure: refusal.reason }
-        : refusal.kind === "busy"
-          ? { failure: "busy" }
-          : { failure: refusal.kind, reason: refusal.reason };
+      ? { failure: refusal.reason }
+      : refusal.kind === "busy"
+      ? { failure: "busy" }
+      : { failure: refusal.kind, reason: refusal.reason };
   const wait = stopped ? awaiting("person", cli(`frame ${story} resume`), "the story is stopped") : awaiting("person", null, message);
   const next = stopped ? `the story is stopped: tell the user; only the person resumes it with ${cli(`frame ${story} resume`)}` : `tell the user: ${message}`;
   return { v: 1, command, ok: false, story, message, ...shape, ran: "no", next, await: wait };
@@ -343,7 +343,7 @@ async function resolveOps(story, storyUid, changeSet) {
       Object.entries(op.values ?? {}).map(([field, value]) => [field, value !== null && typeof value === "object" ? known.get(value.ref) : value]),
     );
     if (sysId === undefined || Object.values(values).includes(undefined)) throw new UsageError(`a {ref} of ${op.table} names no insert of this story`);
-    return { op: op.op, table: op.table, ref: op.op === "insert" ? op.ref : (op.target.ref ?? op.target.sysId), sysId, values };
+    return { op: op.op, table: op.table, ref: op.op === "insert" ? op.ref : op.target.ref ?? op.target.sysId, sysId, values };
   });
 }
 
@@ -405,7 +405,7 @@ const previewEngine = {
         application: "Acme Story",
         fields: Object.entries(op.values ?? {}).map(([field, after]) => ({
           field,
-          before: op.op === "insert" ? null : (doc.records[index].before[field] ?? null),
+          before: op.op === "insert" ? null : doc.records[index].before[field] ?? null,
           after,
         })),
         modCount: op.op === "insert" ? null : doc.records[index].mod,
@@ -550,7 +550,8 @@ const approve = {
   async approve(ctx, doc) {
     const hash = H("card", doc);
     const text = (await port("story/render")).render(doc);
-    if (!(await consent(ctx, text, hash.slice(0, 6))))
+    // The person types the card's own code, the one its first line prints (B-912).
+    if (!(await consent(ctx, text, (await port("story/card")).code(hash))))
       throw new CliError("the card was not signed", EXIT.notSent, "precondition", undefined, { precondition: { kind: "approval" }, ran: "no" });
     const line = {
       cardHash: hash,
@@ -812,6 +813,8 @@ const previewVerb = {
     if (spent) return refused(command, id, spent, "the frame's budget is spent");
     const preview = await (await port("story/engine/preview")).run(ctx, changeSet);
     const step = path.basename(full, ".json");
+    // The POST is journaled before the card is built: a card over its limits refuses after the read, never unjournaled.
+    await append(id, { type: "preview", step, runId: preview.runId, operations: preview.operations, records: preview.records, tables: preview.tables });
     const doc = cardApi.build({
       story: id,
       step,
@@ -832,10 +835,9 @@ const previewVerb = {
     // Write-once (B-912 item 6): a card's files are never rewritten; the same hash is the same card.
     if (!existsSync(path.join(cards, `${hash}.json`))) {
       writeJson(path.join(cards, `${hash}.json`), doc);
-      writeFileSync(path.join(cards, `${hash}.md`), cardApi.text(doc), { flag: "wx" });
+      writeFileSync(path.join(cards, `${hash}.md`), cardApi.markdown(doc), { flag: "wx" });
     }
     writeJson(path.join(cards, `${hash}.changes.json`), changeSet);
-    await append(id, { type: "preview", step, runId: preview.runId, operations: preview.operations, records: preview.records, tables: preview.tables });
     await append(id, { type: "card", step, cardHash: hash, kind: doc.kind, operations: doc.operations, dependsOn: doc.dependsOn });
     return answer(
       command,

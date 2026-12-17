@@ -5,15 +5,16 @@
 // binds every input the person's signature stands for. `build` is pure: the preview verb resolves
 // its inputs (B-911's record manifest, B-913's key, B-916's order) and passes them in.
 import { createHash } from "node:crypto";
-import { H } from "../canon.js";
+import { H, canon } from "../canon.js";
 import { CliError, EXIT, InputError } from "../errors.js";
-import { visibleText } from "../untrusted.js";
+import { NEVER_LIST } from "../never/index.js";
+import { markdownBlock, visibleText } from "../untrusted.js";
 import type { KindsApi } from "../kinds/index.js";
 import type { ChangeSet, ChangeValue } from "./changeset.js";
 import type { Frame } from "./frame.js";
 import { frameId } from "./frame.js";
 import { SIGNATURE_LABEL } from "./labels.js";
-import { CARD_LIMITS } from "./types.js";
+import { CARD_LIMITS, KIND_NAMES } from "./types.js";
 import type { CardHash, DataClass, EpochMs, FrameId, Identifier, KeyFp, KindName, Reversibility, StoryId, SysId } from "./types.js";
 
 const { operations: MAX_OPERATIONS, lines: MAX_LINES, bytes: MAX_BYTES } = CARD_LIMITS;
@@ -23,6 +24,14 @@ export const MAX_VALUE = 256;
 export const NEW_KEY_MS = 24 * 60 * 60 * 1000;
 /** A table or field name; anything else, a homoglyph or a capital among them, is refused. */
 export const NAME = /^[a-z][a-z0-9_]{0,79}$/;
+const SYS_ID = /^[0-9a-f]{32}$/;
+/** A story, step or phase name, and the steps in `dependsOn` (card.v1). */
+const SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const VERDICT = /^[a-z][a-z0-9-]{0,63}$/;
+const VERSION = /^[0-9A-Za-z.+-]{1,64}$/;
+const KEY_FP = /^[A-Za-z0-9:+/=_-]{8,128}$/;
+const OPS: readonly string[] = ["insert", "update", "remove"];
+const REVERSIBILITY: readonly string[] = ["R1", "R2", "R3"];
 /** At most this many names of one kind of effect are listed; the rest are counted. */
 const EFFECT_NAMES = 3;
 const LABEL_WIDTH = 96;
@@ -141,8 +150,10 @@ export interface CardApi {
   cardHash(card: Card): CardHash;
   /** The card hash's 6-character code: RFC 4648 base32 of its first 30 bits (OD-41 D1). */
   code(hash: CardHash): string;
-  /** The text the person reads: the code line, the card's lines and the signature label. */
+  /** The text the person reads: the code line, the card's lines and the signature label; a stored line with a control or hidden character is refused. */
   text(card: Card): string;
+  /** The card's `.md`: its text under the untrusted-data banner, in a fence no string can close (SEC-R-01). */
+  markdown(card: Card): string;
   /** The agent's view, at most 2 KB. */
   view(card: Card): CardView;
 }
@@ -151,6 +162,7 @@ export interface CardApi {
 // Escaping (B-214, B-021): every string from the instance or the agent, quoted behind a fixed gutter
 
 const BREAKS = /[\t\n\u2028\u2029]/g;
+const BREAK = /[\t\n\u2028\u2029]/;
 
 /** Text as the card shows it, quoted: its own `\` and `"` escaped first, then C0, C1, `Cf`, bidi controls, tab, newline, U+2028 and U+2029 as `\uXXXX`, so an escape and literal text never look alike. */
 function quoted(text: string): string {
@@ -217,18 +229,72 @@ export const check: CardApi["check"] = (changeSet, kindOf) => {
   if (kinds.size > 1) throw new CardTooLargeError(`${kinds.size} kinds (${[...kinds].sort().join(", ")}), one a card`);
 };
 
+const refuse = (why: string): never => {
+  throw new InputError(`card: ${why}`);
+};
+const isCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
+const scalar = (value: unknown): boolean => value === null || ["string", "number", "boolean"].includes(typeof value);
+
+/** The first way the manifest's record shows something else than the change set's operation runs, or null. */
+function mismatch(record: CardRecord, op: ChangeSet["ops"][number], storyUid: string): string | null {
+  if (record.op !== op.op || record.table !== op.table) return `shows ${record.op} ${record.table} for ${op.op} ${op.table}`;
+  const insertId = (ref: string): string => H("insert-id", [storyUid, op.table, ref]).slice(0, 32);
+  if (op.op === "insert") {
+    if (record.ref !== op.ref || record.sysId !== insertId(op.ref)) return `does not show insert ${op.ref} under its id`;
+  } else if ("ref" in op.target) {
+    if (record.ref !== op.target.ref || record.sysId !== insertId(op.target.ref)) return `does not show the target ${op.target.ref}`;
+  } else if (record.ref !== null || record.sysId !== op.target.sysId) return "does not show the target's sys_id";
+  const values = op.op === "remove" ? {} : op.values;
+  const fields = Object.keys(values);
+  if (record.fields.length !== fields.length || record.fields.some((field, i) => field.field !== fields[i])) return "does not show the fields it sets";
+  for (const { field, before, after } of record.fields) {
+    if (canon(after) !== canon(values[field])) return `shows another value for ${field}`;
+    if (op.op === "insert" ? before !== null : !scalar(before)) return `shows a before for ${field} it cannot have`;
+  }
+  return null;
+}
+
 export const build: CardApi["build"] = (input) => {
   const { frame, changeSet, records } = input;
   if (changeSet.ops.length > MAX_OPERATIONS) throw new CardTooLargeError(`${changeSet.ops.length} operations, at most ${MAX_OPERATIONS}`);
-  if (records.length !== changeSet.ops.length) throw new InputError(`card: ${records.length} records for ${changeSet.ops.length} operations`);
+  if (changeSet.ops.length === 0) refuse("a change set without operations");
+  if (!(KIND_NAMES as readonly string[]).includes(changeSet.kind)) refuse("an unknown kind");
+  for (const [what, name] of [["story", input.story], ["step", input.step], ["phase", changeSet.phase], ...input.dependsOn.map((step) => ["dependsOn", step])])
+    if (typeof name !== "string" || !SLUG.test(name)) refuse(`the ${what} ${quoted(String(name))} is not ${SLUG.source}`);
+  if (frame.story !== input.story || changeSet.story !== input.story) refuse("the frame, the change set and the card name different stories");
   // v1 opens frames on synthetic data only (OD-52 I4-Q6), so a card shows values; any other class is refused, never half-masked.
-  if (frame.class !== "synthetic") throw new InputError(`card: v1 builds cards on synthetic frames only, and this frame's class is ${frame.class}`);
+  if (frame.class !== "synthetic") refuse(`v1 builds cards on synthetic frames only, and this frame's class is ${frame.class}`);
+  if (!Number.isSafeInteger(frame.revision) || frame.revision < 1) refuse("the frame's revision is no positive integer");
+  // The card shows the never list the CLI enforces: a frame opened under another version is refused.
+  if (frame.neverVersion !== NEVER_LIST.version) refuse(`the frame names never list v${frame.neverVersion}, the CLI enforces v${NEVER_LIST.version}`);
+  if (!KEY_FP.test(input.key.fp)) refuse("the key's fingerprint is not a fingerprint");
+  if (!Number.isFinite(input.now) || !Number.isFinite(input.key.createdAt)) refuse("the time or the key's creation time is not a time");
+  if (Object.keys(input.parameters).length > 0) refuse("v1 takes no parameters");
+  if (!VERDICT.test(input.verdict) || !VERSION.test(input.versions.cli) || !Number.isSafeInteger(input.versions.kinds) || input.versions.kinds < 1)
+    refuse("the verdict or a version is malformed");
+  if (records.length !== changeSet.ops.length) refuse(`${records.length} records for ${changeSet.ops.length} operations`);
+  records.forEach((record, i) => {
+    checkName(record.table, "table");
+    for (const { field } of record.fields) checkName(field, "field");
+    if (!OPS.includes(record.op) || !REVERSIBILITY.includes(record.reversibility) || !SYS_ID.test(record.sysId)) refuse(`record ${i + 1} is malformed`);
+    if (record.op === "insert" ? record.modCount !== null : !isCount(record.modCount)) refuse(`record ${i + 1}'s sys_mod_count is not a count`);
+    for (const text of [record.name, record.application, record.capture, ...(record.ref === null ? [] : [record.ref])])
+      if (typeof text !== "string") refuse(`record ${i + 1} holds a text that is no string`);
+    const wrong = mismatch(record, changeSet.ops[i] as ChangeSet["ops"][number], frame.storyUid);
+    if (wrong !== null) refuse(`record ${i + 1} ${wrong}: the card shows what the change set runs`);
+  });
+  for (const names of Object.values(input.effects)) if (!Array.isArray(names) || names.some((name) => typeof name !== "string")) refuse("an effect is no name");
   const hidden = { values: 0 };
-  const newKey = input.now - input.key.createdAt < NEW_KEY_MS;
+  // Fails closed: a key whose age cannot be told is new.
+  const newKey = !(input.now - input.key.createdAt >= NEW_KEY_MS);
   const attestation = frame.info?.attestation ?? null;
   const lines = [
-    `story ${quoted(input.story)} · step ${quoted(input.step)} · phase ${quoted(changeSet.phase)} · ${changeSet.kind} · ${records.length} of ${MAX_OPERATIONS} operations`,
-    `frame ${frameId(frame).slice(0, 12)} r${frame.revision} · ${quoted(frame.instance.host)} ${frame.class} · never v${frame.neverVersion} · key ${quoted(input.key.fp)}`,
+    `story ${quoted(input.story)} · step ${quoted(input.step)} · phase ${quoted(changeSet.phase)} · ${changeSet.kind} · ${
+      records.length
+    } of ${MAX_OPERATIONS} operations`,
+    `frame ${frameId(frame).slice(0, 12)} r${frame.revision} · ${quoted(frame.instance.host)} ${frame.class} · never v${frame.neverVersion} · key ${quoted(
+      input.key.fp,
+    )}`,
   ];
   if (newKey) lines.push("NEW KEY: this approval key was made in the last 24 hours; check that you made it");
   if (attestation !== null) lines.push(`attestation: ${quoted(attestation)}`);
@@ -237,7 +303,9 @@ export const build: CardApi["build"] = (input) => {
     const table = checkName(record.table, "table");
     const mod = record.modCount === null ? "new" : `mod ${record.modCount}`;
     lines.push(
-      `${index + 1} ${record.op} ${table}${record.ref === null ? "" : ` ref ${quoted(record.ref)}`} ${quoted(record.name)} ${quoted(record.sysId.slice(0, 8))} · app ${quoted(record.application)} · ${mod} · ${record.reversibility} · capture ${quoted(record.capture)}`,
+      `${index + 1} ${record.op} ${table}${record.ref === null ? "" : ` ref ${quoted(record.ref)}`} ${quoted(record.name)} ${quoted(
+        record.sysId.slice(0, 8),
+      )} · app ${quoted(record.application)} · ${mod} · ${record.reversibility} · capture ${quoted(record.capture)}`,
     );
     for (const { field, before, after } of record.fields) {
       const name = checkName(field, "field");
@@ -292,9 +360,13 @@ export const code: CardApi["code"] = (hash) => {
 
 /** The rendering: the code line, the card's lines and the signature label, each line ending in a newline. */
 export const text: CardApi["text"] = (card) => {
+  // A stored card is re-rendered (B-914): a line with a raw control or hidden character was never written by build.
+  for (const line of card.lines) if (visibleText(line) !== line || BREAK.test(line)) refuse("a stored line holds a control or hidden character");
   const hash = cardHash(card);
   return [`CARD ${code(hash)} · card ${hash.slice(0, 12)}`, ...card.lines, ...wrap(SIGNATURE_LABEL, LABEL_WIDTH)].map((line) => `${line}\n`).join("");
 };
+
+export const markdown: CardApi["markdown"] = (card) => markdownBlock(text(card));
 
 export const view: CardApi["view"] = (card) => {
   const hash = cardHash(card);

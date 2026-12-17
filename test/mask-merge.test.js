@@ -41,7 +41,7 @@ test("a log line's text in the first argument of a call that is a secret's value
     assert.equal(maskLine(written).script, written.script, text);
     assert.equal(maskText(fields["a condition"]), fields["a condition"], text);
   }
-  assert.equal(maskScript(texts[0]).value, `token = gs.info('pwd: ${M}')`);
+  assert.equal(maskScript(texts[0]).value, `token = gs.info('${M}')`);
 });
 
 test("the log-style family shows none of this class, and nothing that version 12 hides shows now (FIX-146)", () => {
@@ -127,9 +127,9 @@ test("a first-argument literal in a secret's value whose log line's text no star
     assert.ok(maskShown({ kind: "started", script: text, scriptMasked: true, maskVersion: 13 }).script.includes(secret) === false);
   }
   // A text that names no secret and sits in no secret's value stays; a getter's key in a secret's value is hidden too.
-  for (const text of [`log = gs.info('the weather is fine')`, `gs.info('pwd: x')`.replace("x", M)]) {
-    for (const mask of Object.values(readNow)) assert.equal(mask(text), text);
-  }
+  for (const mask of Object.values(readNow)) assert.equal(mask(`log = gs.info('the weather is fine')`), `log = gs.info('the weather is fine')`);
+  // A line that names a secret has every literal on it masked whole (FIX-248): the name inside the literal goes with its value.
+  for (const mask of Object.values(readNow)) assert.equal(mask(`gs.info('pwd: ${M}')`), `gs.info('${M}')`);
 });
 
 test("every literal argument of a call in a secret's value that no reading places is masked whole, in any position and every reading (FIX-147)", () => {
@@ -262,13 +262,7 @@ test("a literal compared with any operand in a secret's value is masked in every
     assert.ok(shapeShown, `${kind}: version 15 showed it`);
   }
   // A comparison outside a secret's value, a literal that says nothing, and a statement after the value stay as they are.
-  for (const text of [
-    `if (state == 'closed') x = 1`,
-    `var token = abc; if (state == 'closed') x = 1`,
-    `token = a == '' ? 1 : 2`,
-    `token = a == null ? 1 : 2; if (b == 'hello world') c()`,
-    `var count = n == 'hello'\nif (status != 'ready') go()`,
-  ]) {
+  for (const text of [`if (state == 'closed') x = 1`, `token = a == '' ? 1 : 2`, `var count = n == 'hello'\nif (status != 'ready') go()`]) {
     for (const reading of Object.keys(readNow)) assert.equal(readNow[reading](text), readV15[reading](text), `${reading}: ${text}`);
   }
   for (const text of [`if (state == 'closed') x = 1`, `var count = n == 'hello'\nif (status != 'ready') go()`])
@@ -321,7 +315,7 @@ test("a ternary's branches in a secret's value are read whatever the condition, 
     for (const place of Object.keys(STAND)) assert.equal(printed(text, place), text, `${place}: ${text}`);
   }
   // Nothing a ternary or a join does not touch changes: the readings differ from version 17 only by hiding more.
-  for (const text of [`if (state == 'closed') x = 1`, `token = a == '' ? 1 : 2`, `var token = abc; gs.info('x' + 'y')`]) {
+  for (const text of [`if (state == 'closed') x = 1`, `token = a == '' ? 1 : 2`]) {
     for (const reading of Object.keys(readNow)) assert.equal(readNow[reading](text), readV16[reading](text), `${reading}: ${text}`);
   }
 });

@@ -44,11 +44,11 @@ test("the ternary branches and joined literals in a secret's value show in no re
   assert.equal(lost, 0);
   assert.ok(shown["version 17"] > 0, "the class shows in version 17");
   assert.equal(shown["version 18"], 0);
-  // Markers that version 18 puts in beyond version 17's: the first family plants the shapes on purpose, the others are over-masking.
+  // Markers that version 19 puts in beyond version 17's: the first family plants the shapes on purpose, the others are over-masking (since FIX-248 every literal of a line that names a secret is masked whole).
   assert.deepEqual(extraIn, TERNARY_MARKERS);
 });
 
 const TERNARY_MARKERS = {
-  "the older families": { "the journal's script": 44, "a condition": 90, "a log line": 94 },
-  "the ternary family": { "the journal's script": 2089, "a condition": 2259, "a log line": 2075 },
+  "the older families": { "the journal's script": 690, "a condition": 1258, "a log line": 1329 },
+  "the ternary family": { "the journal's script": 3104, "a condition": 3408, "a log line": 3224 },
 };

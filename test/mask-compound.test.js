@@ -50,7 +50,7 @@ test("a literal compound-assigned to a secret-named name, given to `new String` 
   // The operator, the compared literal and the code stay; so does a compound assignment to a name that is no secret's.
   assert.equal(maskLogLine(`token += '${key}';`).value, `token += '${M}';`);
   assert.equal(maskLogLine(`var token = new String('${key}');`).value, `var token = new String('${M}');`);
-  assert.equal(maskLogLine(`var token = typeof x === 'undefined' ? '${key}' : x;`).value, `var token = typeof x === 'undefined' ? '${M}' : x;`);
+  assert.equal(maskLogLine(`var token = typeof x === 'undefined' ? '${key}' : x;`).value, `var token = typeof x === '${M}' ? '${M}' : x;`);
   assert.equal(
     maskLogLine("count += 'abc'; var ok = typeof x === 'undefined' ? 'a' : new String('b');").value,
     "count += 'abc'; var ok = typeof x === 'undefined' ? 'a' : new String('b');",
@@ -91,7 +91,7 @@ test("in a secret's value, a ternary whose condition holds no secret-named opera
   // name too); an object keeps its keys.
   assert.equal(maskScript(texts[0]).value, `var password = ${M} != null && x != '' ? x : '${M}';`);
   assert.equal(maskScript(texts[12]).value, `token = ${M} && b ? gs.getProperty('${M}', '${M}') : '';`);
-  assert.equal(maskLogLine(texts[11]).value, `var token = ${M} ? { "k": "${M}" } : null;`);
+  assert.equal(maskLogLine(texts[11]).value, `var token = ${M} ? { "${M}": "${M}" } : null;`);
   // A ternary whose condition names a secret was read as version 10 reads it up to version 17: the tokenizer reads the condition.
   // Since FIX-207 its branches are masked too (a test at the end of test/mask-merge.test.js).
   for (const text of ["var token = current.u_token != '' ? fn('abc') : z;", "token = current.u_api_key == 'abc' ? fn('def') : z;"])
@@ -157,8 +157,8 @@ test("differential against version 10: in the compound generator, the getter-com
   assert.deepEqual(lost, []);
   assert.deepEqual(changed, []);
   // What FIX-145 masks beyond version 10 (and since FIX-147 the third reading in a condition that does not parse and in a log
-  // line: 523 and 483 before; since the widening to every literal argument of a call in a secret's value: 653 and 529; since FIX-148's shapes after a group and every literal read by its shape: 689 and 644; since FIX-149's literals compared in a secret's value: 769 and 718; since FIX-207's ternary branches and joined literals: 781 and 728 before); a change of a count is a change of the masking, to be looked at and pinned again.
-  assert.deepEqual(added, { "the journal's script": 467, "a condition": 876, "an encoded query": 194, "a log line": 813 });
+  // line: 523 and 483 before; since the widening to every literal argument of a call in a secret's value: 653 and 529; since FIX-148's shapes after a group and every literal read by its shape: 689 and 644; since FIX-149's literals compared in a secret's value: 769 and 718; since FIX-207's ternary branches and joined literals: 781 and 728 before; FIX-248's line catch-all masks every literal of a line that names a secret: 813 in a log line before); a change of a count is a change of the masking, to be looked at and pinned again.
+  assert.deepEqual(added, { "the journal's script": 532, "a condition": 969, "an encoded query": 269, "a log line": 893 });
 });
 
 test("FIX-145's reading is linear in the text: compound assignments, typeof, new String and ternaries in a script, a condition and a log line (FIX-145)", () => {

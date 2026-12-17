@@ -131,15 +131,17 @@ test("B-240 AC1, AC2: each sink masks its credential argument in every place, an
   for (const [name, [before, after]] of Object.entries(SINKS)) {
     const secret = password();
     const call = before + secret + after;
-    const want = `${before.replace('"a1"', `"${M}"`)}${M}${after}`;
+    // A call that names a secret has every literal on its line masked, the user of setBasicAuth too (FIX-248).
+    const kept = `${before.replace('"a1"', `"${M}"`)}${M}${after}`;
+    const want = kept.replace('"svc"', `"${M}"`);
     for (const [place, mask] of Object.entries(PLACES)) assert.deepEqual(shown(secret, mask(call)), [], `${name} in ${place}: ${mask(call)}`);
     assert.equal(maskColumn("text", call), want, `${name}: a condition`);
     assert.equal(maskLogLine(call).value, want, `${name}: a log line`);
-    assert.equal(maskResultString(call).value, want, `${name}: a result`);
+    assert.equal(maskResultString(call).value, kept, `${name}: a result`);
     const source = maskSource(call);
-    assert.deepEqual([source.ok, source.value], [true, want], `${name}: a script`);
+    assert.deepEqual([source.ok, source.value], [true, kept], `${name}: a script`);
   }
-  // The user of setBasicAuth stays, also where the call is JSON text in a string.
+  // The user of setBasicAuth stays where the call is JSON text in a string.
   const secret = password();
   const json = JSON.stringify({ script: `r.setBasicAuth("svc", "${secret}");` });
   for (const mask of [maskLogLine, maskResultString]) {
@@ -269,7 +271,11 @@ test("B-240: a cookie header's value ends where the header does: code, the next 
   }
   for (const name of ["AWS SigV4 header", "Azure SAS token", "S3 presigned URL", "GCS signed URL", "Authorization: a scheme of its own", "session token"]) {
     const text = JSON.stringify({ inner: JSON.stringify({ a: FORMATS[name].join(""), next: "kept" }) });
-    for (const { value } of [maskLogLine(text), maskResultString(text)]) assert.equal(JSON.parse(JSON.parse(value).inner).next, "kept", `${name}: ${value}`);
+    // A line that names a secret has every literal on it masked whole (FIX-248): the object stays JSON, and where its keys stay the next field does.
+    for (const { value } of [maskLogLine(text), maskResultString(text)]) {
+      const read = JSON.parse(value);
+      if ("inner" in read) assert.equal(JSON.parse(read.inner).next, "kept", `${name}: ${value}`);
+    }
   }
   const line = "Cookie: sid=abc; lang=en, status=500, durationMs=12, user=svc.bob";
   assert.equal(maskLogLine(line).value, `Cookie: ${M}, status=500, durationMs=12, user=svc.bob`);
@@ -399,7 +405,7 @@ test("B-240: in code a literal in a secret's place is masked; names, numbers and
     [`gr.addEncodedQuery("active=true^u_token=${S}^state=1");`, `gr.addEncodedQuery("active=true^u_token=${M}^state=1");`],
     [`var q = "active=true^u_tokenLIKE" + "${S}" + "^state=1";`, `var q = "active=true^u_tokenLIKE" + "${M}" + "^state=1";`],
     [`gs.info("user=" + u + " password=" + "${S}");`, `gs.info("user=" + u + " password=" + "${M}");`],
-    [`// r.setBasicAuth("svc", "${S}");\ngo();`, `// r.setBasicAuth("svc", "${M}");\ngo();`],
+    [`// r.setBasicAuth("svc", "${S}");\ngo();`, `// r.setBasicAuth("${M}", "${M}");\ngo();`],
     // What stays.
     [`r.setRequestHeader("Authorization", "Bearer " + token);`],
     [`var token = gs.getProperty("x_acme.api.token");`],

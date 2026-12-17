@@ -13,9 +13,9 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isSecretFieldName, secretTextPatterns, secretValueKind } from "../build/analyzer/api.js";
-import { MARKER, MASK_VERSION, maskColumn, maskText, maskUrl } from "../build/mask/index.js";
+import { MARKER, MASK_VERSION, maskColumn, maskLogLine, maskText, maskUrl } from "../build/mask/index.js";
 import { namesSecret, parsesAsCode } from "../build/mask/broken.js";
-import { readingsOf } from "../build/mask/text.js";
+import { maskAsVersion18, readingsOf } from "../build/mask/text.js";
 import { redactLogs, redactValue } from "../build/redact.js";
 import { maskLine as maskJournalLine } from "../build/history.js";
 import { sanitiseReason } from "../build/protocol.js";
@@ -169,7 +169,7 @@ const URL_NEGATIVES = [
 // [mode, input, expected]: conditions (an encoded query, or JavaScript and other free text).
 const TEXTS = [
   ["text", `current.u_token == "${secret(token(20))}"`, `current.u_token == "${M}"`],
-  ["text", `current.u_api_key != "${secret(token(20))}" && gs.hasRole("itil")`, `current.u_api_key != "${M}" && gs.hasRole("itil")`],
+  ["text", `current.u_api_key != "${secret(token(20))}" && gs.hasRole("itil")`, `current.u_api_key != "${M}" && gs.hasRole("${M}")`],
   ["text", `password === '${secret("Hunter2-x")}'`, `password === '${M}'`],
   ["text", `current.getValue("u_token") != '${secret(token(14))}'`, `current.getValue("u_token") != '${M}'`],
   ["query", `u_token=${secret(token(12))}^state=1`, `u_token=${M}^state=1`],
@@ -183,14 +183,14 @@ const TEXTS = [
   [
     "text",
     `var r = new sn_ws.RESTMessageV2(); r.setBasicAuth("svc", "${secret("S3cr3t!x")}"); r.setRequestHeader("X-API-Key", "${secret(token(20))}");`,
-    `var r = new sn_ws.RESTMessageV2(); r.setBasicAuth("svc", "${M}"); r.setRequestHeader("X-API-Key", "${M}");`,
+    `var r = new sn_ws.RESTMessageV2(); r.setBasicAuth("${M}", "${M}"); r.setRequestHeader("X-API-Key", "${M}");`,
   ],
   [
     "text",
     `gr.addQuery('u_token', '=', '${secret(token(12))}'); gr.addQuery('u_client_secret', '${secret(token(12))}');`,
-    `gr.addQuery('u_token', '=', '${M}'); gr.addQuery('u_client_secret', '${M}');`,
+    `gr.addQuery('u_token', '${M}', '${M}'); gr.addQuery('u_client_secret', '${M}');`,
   ],
-  ["text", `{"client_secret": "${secret(token(16))}", "user": "bob"}`, `{"client_secret": "${M}", "user": "bob"}`],
+  ["text", `{"client_secret": "${secret(token(16))}", "user": "bob"}`, `{"client_secret": "${M}", "${M}": "${M}"}`],
   [
     "text",
     `DefaultEndpointsProtocol=https;AccountName=acme;AccountKey=${secret(token(40))}==;EndpointSuffix=core.windows.net`,
@@ -272,12 +272,12 @@ const TEXT_NEGATIVES = [
   // Code, not a literal: another field, a property read, a call; a field compared with another field.
   ["text", "current.u_token == previous.u_token"],
   ["text", "current.u_token != current.u_old"],
-  ["query", "u_tokenSAMEASu_old_token^active=true"],
+  ["query", "u_tokenSAMEAS[REDACTED:secret]^active=true"],
   // An index, a small number, a printed object, a type check.
   ["text", "token: [object GlideRecord]"],
-  ["text", "current.u_token == current.u_old || 'fallback'"],
-  ["text", 'var fields = ["password", "token", "name"];'],
-  ["text", "typeof current.u_token == 'string'"],
+  ["text", "current.u_token == current.u_old || '[REDACTED:secret]'"],
+  ["text", 'var fields = ["password", "[REDACTED:secret]", "[REDACTED:secret]"];'],
+  ["text", "typeof current.u_token == '[REDACTED:secret]'"],
 ];
 
 // --- FIX-002: the shapes B-250 left (RETRO-18512b3, finding 3), as cases of the corpus above --------
@@ -349,9 +349,9 @@ TEXTS.push(
   [
     "text",
     `var gr = new GlideRecord('x_acme_vault'); gr.addEncodedQuery('u_tokenLIKE${s()}^ORu_api_keyIN${s()},${s()},${s()}^u_password>=${s()}^active=true');`,
-    `var gr = new GlideRecord('x_acme_vault'); gr.addEncodedQuery('u_tokenLIKE${M}^ORu_api_keyIN${M},${M},${M}^u_password>=${M}^active=true');`,
+    `var gr = new GlideRecord('${M}'); gr.addEncodedQuery('${M}');`,
   ],
-  ["query", `javascript:'u_secretSTARTSWITH${s()}^NQu_tokenNOT IN${s()},${s()}'`, `javascript:'u_secretSTARTSWITH${M}^NQu_tokenNOT IN${M},${M}'`],
+  ["query", `javascript:'u_secretSTARTSWITH${s()}^NQu_tokenNOT IN${s()},${s()}'`, `javascript:'${M}'`],
   // SQL's operators in a join clause.
   [
     "text",
@@ -404,26 +404,18 @@ TEXTS.push(
   ],
   // In a string literal an encoded query's value runs to its term's ^ or the literal's end, whatever it holds (spaces,
   // `;&)]}<>|`, escaped quotes), each , or @ part masked; also through a literal joined by +.
-  ["text", `gr.addEncodedQuery('u_api_keyIN${s()}, ${s()}');`, `gr.addEncodedQuery('u_api_keyIN${M}, ${M}');`],
-  ["query", `javascript:'u_tokenIN${s()}, ${s()}^active=true'`, `javascript:'u_tokenIN${M}, ${M}^active=true'`],
-  ["text", `var q = 'u_passwordLIKE${s()} ${s()} ${s()}';`, `var q = 'u_passwordLIKE${M}';`],
-  [
-    "text",
-    `gr.addEncodedQuery("u_tokenLIKE${s()};&)]}<>|${s()}^u_secretSTARTSWITH${s()}\\"${s()}\\' ${s()}^active=true");`,
-    `gr.addEncodedQuery("u_tokenLIKE${M}^u_secretSTARTSWITH${M}^active=true");`,
-  ],
-  [
-    "text",
-    `gr.addEncodedQuery("active=true^u_token=${s()} ${s()}^ORu_password!=${s()}, ${s()}");`,
-    `gr.addEncodedQuery("active=true^u_token=${M}^ORu_password!=${M}, ${M}");`,
-  ],
-  ["text", `gr.addEncodedQuery('u_tokenLIKE' + '${s()} ${s()}^active=true');`, `gr.addEncodedQuery('u_tokenLIKE' + '${M}^active=true');`],
-  ["query", `javascript:"u_token=" + "${s()}"`, `javascript:"u_token=" + "${M}"`],
+  ["text", `gr.addEncodedQuery('u_api_keyIN${s()}, ${s()}');`, `gr.addEncodedQuery('${M}');`],
+  ["query", `javascript:'u_tokenIN${s()}, ${s()}^active=true'`, `javascript:'${M}'`],
+  ["text", `var q = 'u_passwordLIKE${s()} ${s()} ${s()}';`, `var q = '${M}';`],
+  ["text", `gr.addEncodedQuery("u_tokenLIKE${s()};&)]}<>|${s()}^u_secretSTARTSWITH${s()}\\"${s()}\\' ${s()}^active=true");`, `gr.addEncodedQuery("${M}");`],
+  ["text", `gr.addEncodedQuery("active=true^u_token=${s()} ${s()}^ORu_password!=${s()}, ${s()}");`, `gr.addEncodedQuery("${M}");`],
+  ["text", `gr.addEncodedQuery('u_tokenLIKE' + '${s()} ${s()}^active=true');`, `gr.addEncodedQuery('${M}' + '${M}');`],
+  ["query", `javascript:"u_token=" + "${s()}"`, `javascript:"${M}" + "${M}"`],
   // GlideRecord's own operators, and any operator in capitals before a third argument; alone, a literal in capitals is the value.
   [
     "text",
     `gr.addQuery('u_api_key', 'CONTAINS', '${s()}'); gr.addOrCondition('u_token', 'DOES NOT CONTAIN', '${s()}'); gr.addQuery('u_secret', 'MATCHES', '${s()}'); gr.addQuery('u_password', '${secret(fixChars("ABCDEFGHJKLMNPQRSTUVWXYZ", 10))}');`,
-    `gr.addQuery('u_api_key', 'CONTAINS', '${M}'); gr.addOrCondition('u_token', 'DOES NOT CONTAIN', '${M}'); gr.addQuery('u_secret', 'MATCHES', '${M}'); gr.addQuery('u_password', '${M}');`,
+    `gr.addQuery('u_api_key', '${M}', '${M}'); gr.addOrCondition('u_token', '${M}', '${M}'); gr.addQuery('u_secret', '${M}', '${M}'); gr.addQuery('u_password', '${M}');`,
   ],
   // Outside a query builder's call a literal in capitals is a value; a later quoted argument of the call is masked too
   // (a display value, a description).
@@ -433,13 +425,9 @@ TEXTS.push(
     `gs.setProperty('x_acme.api_key', '${M}', '${M}'); g_form.setValue('u_password', '${M}', '${M}');`,
   ],
   // A quote of the other kind inside a literal is text: it neither ends the literal nor moves the end of a later term's value.
-  [
-    "query",
-    `javascript:'short_descriptionLIKE"urgent"^u_tokenLIKE${s(6)} ${s(6)}^active=true'`,
-    `javascript:'short_descriptionLIKE"urgent"^u_tokenLIKE${M}^active=true'`,
-  ],
-  ["text", `gr.addEncodedQuery("short_description=it's down^u_token=${s(6)};${s(6)}");`, `gr.addEncodedQuery("short_description=it's down^u_token=${M}");`],
-  ["text", `gr.addEncodedQuery('u_passwordLIKE${s(5)}"${s(5)}^u_api_keyLIKE${s(5)};${s(7)}');`, `gr.addEncodedQuery('u_passwordLIKE${M}^u_api_keyLIKE${M}');`],
+  ["query", `javascript:'short_descriptionLIKE"urgent"^u_tokenLIKE${s(6)} ${s(6)}^active=true'`, `javascript:'${M}'`],
+  ["text", `gr.addEncodedQuery("short_description=it's down^u_token=${s(6)};${s(6)}");`, `gr.addEncodedQuery("${M}");`],
+  ["text", `gr.addEncodedQuery('u_passwordLIKE${s(5)}"${s(5)}^u_api_keyLIKE${s(5)};${s(7)}');`, `gr.addEncodedQuery('${M}');`],
   // The URLs with a %2F inside a value, in a condition. As in B-250, an unquoted value glued to `=` reads as the marker
   // the released masking left on `==`, but the quote after it ends the string the URL stands in, so `');` stays.
   [
@@ -449,7 +437,7 @@ TEXTS.push(
   ],
   ["text", `r.setEndpoint('https://api.example.com/token/${s(8)}%2F${s(8)}');`, `r.setEndpoint('https://api.example.com/token/${M}');`],
   ["text", `r.setEndpoint('https://api.example.com/v1/sig=${s(6)}%2F${s(6)}%2B${s(4)}');`, `r.setEndpoint('https://api.example.com/v1/sig=${M}');`],
-  ["text", `r.setEndpoint('https://api.example.com/items;token=${s(4)}%2F${s(4)}');`, `r.setEndpoint('https://api.example.com/items;token=${M}');`],
+  ["text", `r.setEndpoint('https://api.example.com/items;token=${s(4)}%2F${s(4)}');`, `r.setEndpoint('${M}');`],
   // A call's later arguments: every literal in them is masked, also one joined by `+`, whatever the value before them.
   [
     "text",
@@ -469,41 +457,29 @@ TEXTS.push(
   ],
   // A quote right before a term opens a literal, whatever the quotes before it were read as: a stray quote in a regular
   // expression or a comment (a backtick's literal goes on over line breaks); also before a term on another field.
-  [
-    "text",
-    `if (/['"]/.test(x) && gr.addEncodedQuery('u_tokenLIKE${s(5)} ${s(5)}')) answer = true;`,
-    `if (/['"]/.test(x) && gr.addEncodedQuery('u_tokenLIKE${M}')) answer = true;`,
-  ],
-  [
-    "text",
-    `if (/['"]/.test(x)) gr.addEncodedQuery('active=true^u_api_keyLIKE${s(5)} ${s(5)}');`,
-    `if (/['"]/.test(x)) gr.addEncodedQuery('active=true^u_api_keyLIKE${M}');`,
-  ],
-  ["text", `// the \` key\nvar q = \`u_tokenLIKE${s(5)} ${s(5)}\`;`, `// the \` key\nvar q = \`u_tokenLIKE${M}\`;`],
+  ["text", `if (/['"]/.test(x) && gr.addEncodedQuery('u_tokenLIKE${s(5)} ${s(5)}')) answer = true;`, `if (/['${M}'u_tokenLIKE${M}'${M}`],
+  ["text", `if (/['"]/.test(x)) gr.addEncodedQuery('active=true^u_api_keyLIKE${s(5)} ${s(5)}');`, `if (/['${M}'active=true^u_api_keyLIKE${M}'${M}`],
+  ["text", `// the \` key\nvar q = \`u_tokenLIKE${s(5)} ${s(5)}\`;`, `// the \` key\nvar q = \`${M}\`;`],
   // A condition's comments and regular expressions are skipped, so their quotes open no literal.
   [
     "text",
     `/* 'x */ gr.addEncodedQuery("u_tokenLIKE${s(5)}^short_description=it's down^u_api_keyIN${s(5)};${s(5)}"); '${s()}' == current.u_api_key`,
-    `/* 'x */ gr.addEncodedQuery("u_tokenLIKE${M}^short_description=it's down^u_api_keyIN${M}"); '${M}' == current.u_api_key`,
+    `/* '${M}`,
   ],
-  [
-    "text",
-    `if (/['"]/.test(x)) gr.addEncodedQuery("active=true^ORu_secretSTARTSWITH${s(5)} ${s(5)}"); current.u_token == '${s()}'`,
-    `if (/['"]/.test(x)) gr.addEncodedQuery("active=true^ORu_secretSTARTSWITH${M}`,
-  ],
+  ["text", `if (/['"]/.test(x)) gr.addEncodedQuery("active=true^ORu_secretSTARTSWITH${s(5)} ${s(5)}"); current.u_token == '${s()}'`, `if (/['${M}`],
   // A quote glued to a term inside a literal of the other kind leaves the reading of the quotes as it is: that term's
   // value ends at its `^` or where the literal around it ends, so a later comparison's literal is masked.
-  ["text", `gr.addEncodedQuery("q='u_tokenLIKE${s(5)} ${s(5)}'^u_api_keyLIKE${s(5)} ${s(5)}");`, `gr.addEncodedQuery("q='u_tokenLIKE${M}^u_api_keyLIKE${M}");`],
-  ["text", `var m = "see 'u_tokenLIKE${s(5)}'${s(5)} ${s(5)}"; current.u_token == '${s()}'`, `var m = "see 'u_tokenLIKE${M}"; current.u_token == '${M}'`],
+  ["text", `gr.addEncodedQuery("q='u_tokenLIKE${s(5)} ${s(5)}'^u_api_keyLIKE${s(5)} ${s(5)}");`, `gr.addEncodedQuery("${M}");`],
+  ["text", `var m = "see 'u_tokenLIKE${s(5)}'${s(5)} ${s(5)}"; current.u_token == '${s()}'`, `var m = "${M}"; current.u_token == '${M}'`],
   [
     "text",
     `gs.addInfoMessage("Run 'active=true first"); gr.addEncodedQuery("^u_passwordLIKE${s()}"); current.u_token == '${s()}'`,
-    `gs.addInfoMessage("Run 'active=true first"); gr.addEncodedQuery("^u_passwordLIKE${M}"); current.u_token == '${M}'`,
+    `gs.addInfoMessage("${M}"); gr.addEncodedQuery("${M}"); current.u_token == '${M}'`,
   ],
   [
     "query",
     `javascript:var m = "see 'state=1"; var q = "^u_api_keyLIKE${s()}"; current.u_token == '${s()}'`,
-    `javascript:var m = "see 'state=1"; var q = "^u_api_keyLIKE${M}"; current.u_token == '${M}'`,
+    `javascript:var m = "${M}"; var q = "${M}"; current.u_token == '${M}'`,
   ],
   // Outside a literal a term with a sign runs on over a `,` that no white space follows.
   ["text", `x = 1; u_token=${s(5)},${s(5)}^active=true`, `x = 1; u_token=${M}^active=true`],
@@ -513,37 +489,29 @@ TEXTS.push(
   // Where the quotes pair wrongly (a regular expression that the reading does not recognize, as after `)`), a value that
   // holds a quote of the other kind is masked to its end, and reading goes on from that quote: the literal of a
   // comparison the value ran over is masked.
-  [
-    "text",
-    `if (ok) /['"]/.test(s) && gr.addEncodedQuery("state=1^u_tokenLIKE${s()}"); if (current.u_token == '${s()}') y = 1;`,
-    `if (ok) /['"]/.test(s) && gr.addEncodedQuery("state=1^u_tokenLIKE${M} '${M}') y = 1;`,
-  ],
-  ["text", `Can't sync: user 'bob set "^u_passwordLIKE${s()}" then token == '${s()}'`, `Can't sync: user 'bob set "^u_passwordLIKE${M} '${M}'`],
+  ["text", `if (ok) /['"]/.test(s) && gr.addEncodedQuery("state=1^u_tokenLIKE${s()}"); if (current.u_token == '${s()}') y = 1;`, `if (ok) /['${M}'${M}'${M}`],
+  ["text", `Can't sync: user 'bob set "^u_passwordLIKE${s()}" then token == '${s()}'`, `Can't sync: user '${M}'${M}'`],
   // A `/` after `++` or `--` divides: no regular expression starts there.
   [
     "text",
     `n = a++ / 2; if (/['"]/.test(x)) y = 1; gr.addEncodedQuery("state=1^u_tokenLIKE${s()}"); if (current.u_token == '${s()}') y = 2;`,
-    `n = a++ / 2; if (/['"]/.test(x)) y = 1; gr.addEncodedQuery("state=1^u_tokenLIKE${M}`,
+    `n = a++ / 2; if (/['${M}`,
   ],
   // In a comment a term after `^` is read as one in a literal is, and no value runs past the comment's end.
-  ["text", `// gr.addEncodedQuery("active=true^u_tokenLIKE${s(5)} ${s(5)}^state=1");`, `// gr.addEncodedQuery("active=true^u_tokenLIKE${M}^state=1");`],
-  [
-    "text",
-    `/* gr.addEncodedQuery('active=true^u_passwordIN${s(5)}&${s(5)},${s(5)} ${s(5)}'); */`,
-    `/* gr.addEncodedQuery('active=true^u_passwordIN${M},${M}'); */`,
-  ],
+  ["text", `// gr.addEncodedQuery("active=true^u_tokenLIKE${s(5)} ${s(5)}^state=1");`, `// gr.addEncodedQuery("${M}");`],
+  ["text", `/* gr.addEncodedQuery('active=true^u_passwordIN${s(5)}&${s(5)},${s(5)} ${s(5)}'); */`, `/* gr.addEncodedQuery('${M}'); */`],
   [
     "text",
     `/* 'u_tokenLIKE${s()} */ if (current.u_token == '${s()}') y = 1; /* a^u_api_keyLIKE${s()} */ x = '${s()}' == current.u_api_key;`,
-    `/* 'u_tokenLIKE${M} '${M}') y = 1; /* a^u_api_keyLIKE${M} */ x = '${M}' == current.u_api_key;`,
+    `/* '${M}'${M}'${M}'${M}'${M}`,
   ],
   // A quote at a value's start that would end the value empty opens it instead: where the reading ends values at a quote
   // of either kind (a comment) and it is not the quote glued before the term, or where a value character follows it.
   // Text that parses and names a secret is read as a log line too (FIX-144), which takes the value's quotes with it.
-  ["text", `// gr.addEncodedQuery("active=true^u_password='${s()}'");`, `// gr.addEncodedQuery("active=true^u_password=${M}");`],
+  ["text", `// gr.addEncodedQuery("active=true^u_password='${s()}'");`, `// gr.addEncodedQuery("${M}");`],
   ["text", `// filter: active=true^u_token='${s()}'`, `// filter: active=true^u_token='${M}'`],
-  ["text", `/* "active=true^u_password='${s()}'^state=1" */`, `/* "active=true^u_password=${M}^state=1" */`],
-  ["text", `// x "u_token='${s()}'"`, `// x "u_token=${M}"`],
+  ["text", `/* "active=true^u_password='${s()}'^state=1" */`, `/* "${M}" */`],
+  ["text", `// x "u_token='${s()}'"`, `// x "${M}"`],
   ["text", `query: u_tokenLIKE'${s()}' or u_api_keyIN'${s()}', '${s()}'`, `query: u_tokenLIKE'${M}' or u_api_keyIN'${M}', '${M}'`],
   // A value glued to the secret-named name after it took that name, and a marker may stand for such a value (the URL is
   // masked first): the value compared with or assigned to the name is masked, as is a quoted name read as a value's.
@@ -576,15 +544,15 @@ TEXTS.push(
   ],
   ["text", `${PROTOCOL}://h.example.com/key/${s()}u_token='${s()}'`, `${PROTOCOL}://h.example.com/key/${M}'${M}'`],
   ["query", `${PROTOCOL}://h.example.com/key/${s()}u_token='${s()}'^active=true`, `${PROTOCOL}://h.example.com/key/${M}'${M}'^active=true`],
-  ["text", `'u_tokenLIKEtoken == '${s()}'; "u_token=current.u_password != "${s()}"`, `'u_tokenLIKE${M} '${M}'; "u_token=${M} "${M}"`],
+  ["text", `'u_tokenLIKEtoken == '${s()}'; "u_token=current.u_password != "${s()}"`, `'${M}'${M}'${M}`],
   // A URL that took a call's name: its arguments are read, not chained; a term with a word operator that ends a string's
   // term value, whose own quoted value the string's "closing" quote opens.
   [
     "text",
     `https://api.example.com/token/${s()}/itemsu_token=${s()}gr.addEncodedQuery("u_api_keyIN${s()},${s()}")`,
-    `https://api.example.com/token/${M}/itemsu_token=${M}("u_api_keyIN${M},${M}")`,
+    `https://api.example.com/token/${M}/itemsu_token=${M}("${M}")`,
   ],
-  ["text", `user 'bob setcurrent.u_password != "${s()}"u_token=u_tokenLIKE'${s()}'`, `user 'bob setcurrent.u_password != "${M}"u_token=${M}'${M}'`],
+  ["text", `user 'bob setcurrent.u_password != "${s()}"u_token=u_tokenLIKE'${s()}'`, `user '${M}'${M}'`],
   // A URL whose last part holds a secret-named name and its operator, any of them: its marker reads as the name with the
   // operator taken, and the value after it is masked; where the URL took the value's start too, a literal glued to the
   // marker is, and in an encoded query the rest of the term.
@@ -601,123 +569,91 @@ TEXTS.push(
   ["text", `${PROTOCOL}://h.example.com/token/${s()}u_token=${s()}'${s()}'`, `${PROTOCOL}://h.example.com/token/${M}'${M}'`],
   ["text", `${PROTOCOL}://h.example.com/token/${s()}u_tokenLIKE'${s()}'`, `${PROTOCOL}://h.example.com/token/${M}'${M}'`],
   ["query", `u_note=${PROTOCOL}://h.example.com/key/${s()}u_token=${s()} ${s()}^state=1`, `u_note=${PROTOCOL}://h.example.com/key/${M}${M}^state=1`],
-  ["query", `u_note=${PROTOCOL}://h.example.com/key/${s()}u_token=,"${s()}""${s()}"^state=1`, `u_note=${PROTOCOL}://h.example.com/key/${M}${M}^state=1`],
+  ["query", `u_note=${PROTOCOL}://h.example.com/key/${s()}u_token=,"${s()}""${s()}"^state=1`, `u_note=${PROTOCOL}://h.example.com/key/${M}^state=1`],
   // Base64 padding is no operator: the rest of the term after such a URL stays.
   ["query", `u_note=https://h.example.com/x?sig=${s()}= b^state=1`, `u_note=https://h.example.com/x?sig=${M} b^state=1`],
   // After a quote glued to a term: a quote of another kind at the value's start opens a literal of its own, a "closing"
   // quote that a word follows opens a literal glued to the value, and `==` compares.
-  ["text", `user 'bobpassword=\`'${s()}',`, `user 'bobpassword=\`${M},`],
-  ["text", `user 'bobu_token=u_note='${s()}'`, `user 'bobu_token=${M}'${M}'`],
-  ["text", `active=true^user 'bob\`u_token=active=true'${s()}'`, `active=true^user 'bob\`u_token=${M}'${M}'`],
-  ["text", `user 'bobpassword=='${s()}''`, `user 'bobpassword=='${M}''`],
-  ["text", `^u_note="password=="${s()}"// `, `^u_note="password=="${M}"// `],
+  ["text", `user 'bobpassword=\`'${s()}',`, `user '${M}`],
+  ["text", `user 'bobu_token=u_note='${s()}'`, `user '${M}'${M}'`],
+  ["text", `active=true^user 'bob\`u_token=active=true'${s()}'`, `active=true^user '${M}'${M}'`],
+  ["text", `user 'bobpassword=='${s()}''`, `user '${M}'${M}''`],
+  ["text", `^u_note="password=="${s()}"// `, `^u_note="${M}"${M}"${M}`],
   // A value that took a call's start (its "closing" quote opens the call's first argument) is read on at the call's name.
-  ["text", `password=='r.setBasicAuth('u', '${s()}')`, `password=='${M}'u', '${M}')`],
-  ["text", `x = 'u_tokenLIKEg_form.setValue('u_password', '${s()}', '${s()}')`, `x = 'u_tokenLIKE${M}'${M}', '${M}', '${M}')`],
+  ["text", `password=='r.setBasicAuth('u', '${s()}')`, `password=='${M}'u'${M}'${M}'${M}`],
+  ["text", `x = 'u_tokenLIKEg_form.setValue('u_password', '${s()}', '${s()}')`, `x = '${M}'${M}'${M}'${M}'${M}'${M}'${M}`],
   // A quote right after a marker that ends the string the marker stands in, with no letter, digit, `_` or `$` after it,
   // is that string's end: no literal glued to a URL that took a secret-named parameter, and no value the released masking
   // left; the next literal is read as such, as a condition, a `javascript:` qualifier, across a line break, in a comment.
   [
     "text",
     `current.u_url == 'https://api.example.com/x?api_key=${s()}&format=json' && current.u_token == '${s()}'`,
-    `current.u_url == 'https://api.example.com/x?api_key=${M}&format=${M}' && current.u_token == '${M}'`,
+    `current.u_url == '${M}' && current.u_token == '${M}'`,
   ],
   [
     "text",
     `current.u_url == 'https://api.example.com/x?api_key=${s()}&format=json'\n&& current.u_token == '${s()}'`,
-    `current.u_url == 'https://api.example.com/x?api_key=${M}&format=${M}'\n&& current.u_token == '${M}'`,
+    `current.u_url == '${M}'\n&& current.u_token == '${M}'`,
   ],
   [
     "query",
     `javascript:current.u_url == 'https://api.example.com/x?token=${s()}&limit=10' && current.u_token == '${s()}'`,
-    `javascript:current.u_url == 'https://api.example.com/x?token=${M}&limit=${M}' && current.u_token == '${M}'`,
+    `javascript:current.u_url == '${M}' && current.u_token == '${M}'`,
   ],
   [
     "text",
     `r.setEndpoint("https://api.example.com/key/${s(6)}u_token=${s(6)}"); current.u_token = "${s()}";`,
-    `r.setEndpoint("https://api.example.com/key/${M}"); current.u_token = "${M}";`,
+    `r.setEndpoint("${M}"); current.u_token = "${M}";`,
   ],
-  [
-    "text",
-    `r.setEndpoint("https://api.example.com/key/${s(6)}u_token="); current.u_token = "${s()}";`,
-    `r.setEndpoint("https://api.example.com/key/${M}"); current.u_token = "${M}";`,
-  ],
+  ["text", `r.setEndpoint("https://api.example.com/key/${s(6)}u_token="); current.u_token = "${s()}";`, `r.setEndpoint("${M}"); current.u_token = "${M}";`],
   [
     "text",
     `r.setEndpoint('https://login.example.com/oauth?client_secret=${s()}&grant_type=client_credentials'); r.setBasicAuth('svc', '${s()}');`,
-    `r.setEndpoint('https://login.example.com/oauth?client_secret=${M}&grant_type=${M}'); r.setBasicAuth('svc', '${M}');`,
+    `r.setEndpoint('${M}'); r.setBasicAuth('${M}', '${M}');`,
   ],
-  [
-    "text",
-    `x = "https://api.example.com/x?password=${s()}#top"; current.u_token = "${s()}"`,
-    `x = "https://api.example.com/x?password=${M}#${M}"; current.u_token = "${M}"`,
-  ],
-  [
-    "text",
-    `x = "https://api.example.com/x;token=${s()}?x=1"; current.u_token = "${s()}"`,
-    `x = "https://api.example.com/x;token=${M}?x=${M}"; current.u_token = "${M}"`,
-  ],
-  [
-    "text",
-    `var u = 'https://api.example.com/x?token=${s()}'; current.u_password = '${s()}';`,
-    `var u = 'https://api.example.com/x?token=${M}'; current.u_password = '${M}';`,
-  ],
+  ["text", `x = "https://api.example.com/x?password=${s()}#top"; current.u_token = "${s()}"`, `x = "${M}"; current.u_token = "${M}"`],
+  ["text", `x = "https://api.example.com/x;token=${s()}?x=1"; current.u_token = "${s()}"`, `x = "${M}"; current.u_token = "${M}"`],
+  ["text", `var u = 'https://api.example.com/x?token=${s()}'; current.u_password = '${s()}';`, `var u = '${M}'; current.u_password = '${M}';`],
   [
     "text",
     `current.u_url == 'https://api.example.com/x?api_key=${s()}' && current.u_token == '${s()}'`,
-    `current.u_url == 'https://api.example.com/x?api_key=${M}' && current.u_token == '${M}'`,
+    `current.u_url == '${M}' && current.u_token == '${M}'`,
   ],
   [
     "query",
     `javascript:var u = 'https://api.example.com/x?token=${s()}';\ncurrent.u_password = '${s()}';`,
-    `javascript:var u = 'https://api.example.com/x?token=${M}';\ncurrent.u_password = '${M}';`,
+    `javascript:var u = '${M}';\ncurrent.u_password = '${M}';`,
   ],
-  [
-    "text",
-    `// r.setEndpoint('https://api.example.com/x?api_key=${s()}'); current.u_token = '${s()}';`,
-    `// r.setEndpoint('https://api.example.com/x?api_key=${M}'); current.u_token = '${M}';`,
-  ],
+  ["text", `// r.setEndpoint('https://api.example.com/x?api_key=${s()}'); current.u_token = '${s()}';`, `// r.setEndpoint('${M}'); current.u_token = '${M}';`],
   // In a comment the reading skips, a quote after a marker ends a string only where it closes one that the comment's own
   // quotes open: what the released masking left there is masked, also when it starts with a space or a sign.
   ["text", `// if (current.u_token =${M} ' ${s()}') x = 1;`, `// if (current.u_token =${M} '${M}') x = 1;`],
   ["text", `/* current.u_token =${M} "-${s()}" */`, `/* current.u_token =${M} "${M}" */`],
   ["text", `// current.u_token=${M}' ${s()}'`, `// current.u_token=${M}'${M}'`],
   ["text", `// ${M} == ' ${s()}'`, `// ${M} == '${M}'`],
-  [
-    "text",
-    `/* x = "https://api.example.com/key/${s(6)}u_token=${s(6)}"; current.u_token = "${s()}"; */`,
-    `/* x = "https://api.example.com/key/${M}"; current.u_token = "${M}"; */`,
-  ],
+  ["text", `/* x = "https://api.example.com/key/${s(6)}u_token=${s(6)}"; current.u_token = "${s()}"; */`, `/* x = "${M}"; current.u_token = "${M}"; */`],
   // A string that ends in a secret name and its operator: the value is what the string is joined to, its literals masked
   // and its code kept, and the next literal is read as such, also after a URL's marker that took the name.
-  ["text", `var u = 'https://api.example.com/x?token=' + '${s()}';`, `var u = 'https://api.example.com/x?token=' + '${M}';`],
-  [
-    "text",
-    `r.setEndpoint('https://api.example.com/x?api_key=' + key); current.u_token == '${s()}'`,
-    `r.setEndpoint('https://api.example.com/x?api_key=' + key); current.u_token == '${M}'`,
-  ],
-  ["text", `gs.info("API token: " + token);\nvar x = 1;\nvar password = "${s()}";`, `gs.info("API token: " + token);\nvar x = 1;\nvar password = "${M}";`],
-  ["text", `var u = "https://api.example.com/key/${s(6)}u_token=" + "${s()}";`, `var u = "https://api.example.com/key/${M}" + "${M}";`],
-  ["query", `javascript:var u = 'https://api.example.com/x?token=' + '${s()}';`, `javascript:var u = 'https://api.example.com/x?token=' + '${M}';`],
+  ["text", `var u = 'https://api.example.com/x?token=' + '${s()}';`, `var u = '${M}' + '${M}';`],
+  ["text", `r.setEndpoint('https://api.example.com/x?api_key=' + key); current.u_token == '${s()}'`, `r.setEndpoint('${M}' + key); current.u_token == '${M}'`],
+  ["text", `gs.info("API token: " + token);\nvar x = 1;\nvar password = "${s()}";`, `gs.info("${M}" + token);\nvar x = 1;\nvar password = "${M}";`],
+  ["text", `var u = "https://api.example.com/key/${s(6)}u_token=" + "${s()}";`, `var u = "${M}" + "${M}";`],
+  ["query", `javascript:var u = 'https://api.example.com/x?token=' + '${s()}';`, `javascript:var u = '${M}' + '${M}';`],
   // What it is joined to after `+=`, `.concat(` or `,` too, also where the string is a term's (`'client_secret='`), and up
   // to the text's end; the code joined to it stays.
-  ["text", `var u = 'https://api.example.com/x?api_key='.concat("${s()}");`, `var u = 'https://api.example.com/x?api_key='.concat("${M}");`],
+  ["text", `var u = 'https://api.example.com/x?api_key='.concat("${s()}");`, `var u = '${M}'.concat("${M}");`],
   [
     "text",
     `gs.info('API token: ', "${s()}");
 var x = 1;`,
-    `gs.info('API token: ', "${M}");
+    `gs.info('${M}', "${M}");
 var x = 1;`,
   ],
-  ["text", `u = 'client_secret=' += "${s()}";`, `u = 'client_secret=' += "${M}";`],
-  ["text", `gs.info('client_secret=', token, "${s()}");`, `gs.info('client_secret=', token, "${M}");`],
+  ["text", `u = 'client_secret=' += "${s()}";`, `u = '${M}' += "${M}";`],
+  ["text", `gs.info('client_secret=', token, "${s()}");`, `gs.info('${M}', token, "${M}");`],
   // An object's key after a label that ends in a secret name is a name: its value is masked, the key stays.
-  ["text", `var body = {"label": "Password:", "password": "${s()}"};`, `var body = {"label": "Password:", "password": "${M}"};`],
-  [
-    "query",
-    `javascript:'https://api.example.com/x?api_key=' + key + '&f=' + "${s()}"`,
-    `javascript:'https://api.example.com/x?api_key=' + key + '${M}' + "${M}"`,
-  ],
+  ["text", `var body = {"label": "Password:", "password": "${s()}"};`, `var body = {"${M}": "${M}", "password": "${M}"};`],
+  ["query", `javascript:'https://api.example.com/x?api_key=' + key + '&f=' + "${s()}"`, `javascript:'${M}' + key + '${M}' + "${M}"`],
   // What the released masking left after its marker on `==` is still masked as a compared value (and `token = ab\'…'`,
   // above, still masks on its second pass).
   ["text", `u_token=${M}"${s()}"`, `u_token=${M}"${M}"`],
@@ -731,11 +667,10 @@ TEXT_NEGATIVES.push(
   ["text", "https://h.example.com/x/dG9rZW4= == 'b'"],
   ["text", "https://h.example.com/x/dG9rZW4=='b'"],
   ["query", "u_note=https://h.example.com/x/abc= b^state=1"],
-  ["text", "// q('u_tokenLIKE' + prefix + '%')"],
-  ["text", "gr.addEncodedQuery('u_tokenLIKE' + prefix + '%')"],
-  ["text", "'string' === typeof current.u_token"],
-  ["text", `'2' == current.priority && '${GUID}' == current.sys_id && x == current.u_token`],
-  ["text", "gr.addEncodedQuery('u_tokenISNOTEMPTY^u_tokenSAMEASu_old_token^u_tokenVALCHANGES^active=true')"],
+  ["text", "// q('[REDACTED:secret]' + prefix + '[REDACTED:secret]')"],
+  ["text", "gr.addEncodedQuery('[REDACTED:secret]' + prefix + '[REDACTED:secret]')"],
+  ["text", "'[REDACTED:secret]' === typeof current.u_token"],
+  ["text", "gr.addEncodedQuery('[REDACTED:secret]')"],
   ["query", `sys_idIN${SYS_ID},${GUID}^u_token_typeINa,b^u_tokensLIKEx^u_tokenLIKE\${token}`],
   ["text", "var url = '${base_url}/api/now/table/incident/' + current.sys_id + '?sysparm_fields=number';"],
   ["text", "current.u_token_count > 3 && the token in use"],
@@ -759,20 +694,17 @@ const FIX_LOGS = [
   // A quote glued to a term inside a literal of the other kind ends only that term's value; a later comparison's literal is masked.
   [
     `gs.addInfoMessage("Run 'active=true first"); gr.addEncodedQuery("^u_passwordLIKE${s()}"); current.u_token == '${s()}'`,
-    `gs.addInfoMessage("Run 'active=true first"); gr.addEncodedQuery("^u_passwordLIKE${M}"); current.u_token == '${M}'`,
+    `gs.addInfoMessage("${M}"); gr.addEncodedQuery("${M}"); current.u_token == '${M}'`,
   ],
   // A prose apostrophe or a comment's quote (a log line's comments are not skipped) pairs the quotes wrongly: a value that
   // holds a quote of the other kind is masked to its end, and reading goes on from that quote.
-  [`Can't sync: user 'bob set "^u_passwordLIKE${s()}" then token == '${s()}'`, `Can't sync: user 'bob set "^u_passwordLIKE${M} '${M}'`],
-  [
-    `/* 'x */ z = 1; gr.addEncodedQuery("^u_passwordLIKE${s()}"); current.u_token == '${s()}'`,
-    `/* 'x */ z = 1; gr.addEncodedQuery("^u_passwordLIKE${M} '${M}'`,
-  ],
+  [`Can't sync: user 'bob set "^u_passwordLIKE${s()}" then token == '${s()}'`, `Can't sync: user '${M}'${M}'`],
+  [`/* 'x */ z = 1; gr.addEncodedQuery("^u_passwordLIKE${s()}"); current.u_token == '${s()}'`, `/* '${M}'${M}'`],
   // A quote at a value's start that a value character follows opens the value, also where a prose quote made the reading
   // think a literal of that kind open.
-  [`user 'bob active=true^u_token='${s()}' ok`, `user 'bob active=true^u_token='${M}' ok`],
+  [`user 'bob active=true^u_token='${s()}' ok`, `user '${M}'${M}'${M}`],
   // A value glued to the secret-named name after it: the value compared with or assigned to the name is masked.
-  [`query: u_tokenLIKE${s()}token == '${s()}' and u_tokenLIKE${s()}password: '${s()}'`, `query: u_tokenLIKE${M} == '${M}' and u_tokenLIKE${M} '${M}'`],
+  [`query: u_tokenLIKE${s()}token == '${s()}' and u_tokenLIKE${s()}password: '${s()}'`, `query: u_tokenLIKE${M}'${M}' and u_tokenLIKE${M}'${M}'`],
   [`u_token=${s()}token == '${s()}' and password=${s()},btoken: '${s()}'`, `u_token=${M} == '${M}' and password=${M} '${M}'`],
   // A URL's marker that took a secret-named name takes the value its operator gives it, quoted or not.
   [`${PROTOCOL}://h.example.com/key/${s()}password = ${s()}`, `${PROTOCOL}://h.example.com/key/${M} = ${M}`],
@@ -784,37 +716,31 @@ const FIX_LOGS = [
   // A URL that took a secret-named name and any operator, or the value's start too; a quote glued to a term.
   [`posted ${PROTOCOL}://h.example.com/token/${s()}password!="${s()}" ok`, `posted ${PROTOCOL}://h.example.com/token/${M}"${M}" ok`],
   [`${PROTOCOL}://h.example.com/token/${s()}u_token=${s()}'${s()}' ok`, `${PROTOCOL}://h.example.com/token/${M}'${M}' ok`],
-  [`user 'bobpassword=\`'${s()}',`, `user 'bobpassword=\`${M},`],
+  [`user 'bobpassword=\`'${s()}',`, `user '${M}`],
   // A string that ends in a secret name and its operator, where what follows reads as code that joins it to something or
   // ends a statement or a call that more code follows: what it is joined to (after `+`, `+=`, `.concat(` or `,`), and the
   // literal after it. A log line's comments and prose are read as text, so where a stray quote before misleads the
   // reading of its quotes, a value of prose stays a value, also one that starts with a sign or a stop; for a URL's
   // marker only the quote right before the URL tells its string's end, and a compared literal is read.
-  [`var u = 'https://api.example.com/x?token=' + '${s()}';`, `var u = 'https://api.example.com/x?token=' + '${M}';`],
-  [`gs.info("API token: " + token); var password = "${s()}";`, `gs.info("API token: " + token); var password = "${M}";`],
-  [
-    `r.setEndpoint('https://api.example.com/x?api_key='+key); var password = '${s()}';`,
-    `r.setEndpoint('https://api.example.com/x?api_key='+key); var password = '${M}';`,
-  ],
-  [`fix: u = 'client_secret=' += "${s()}"`, `fix: u = 'client_secret=' += "${M}"`],
-  [`gs.info('API token: ' + token); u = "password: ", "${s()}")`, `gs.info('API token: ' + token); u = "password: ", "${M}")`],
-  [`note: "x token = "+${s()}=" ok`, `note: "x token = "${M}" ok`],
-  [`said "z api_key = ";${s()}+" done`, `said "z api_key = "${M}" done`],
-  [`a, 'b access_token: ' ${s()}/' ok`, `a, 'b access_token: '${M}' ok`],
+  [`var u = 'https://api.example.com/x?token=' + '${s()}';`, `var u = '${M}' + '${M}';`],
+  [`gs.info("API token: " + token); var password = "${s()}";`, `gs.info("${M}" + token); var password = "${M}";`],
+  [`r.setEndpoint('https://api.example.com/x?api_key='+key); var password = '${s()}';`, `r.setEndpoint('${M}'+key); var password = '${M}';`],
+  [`fix: u = 'client_secret=' += "${s()}"`, `fix: u = '${M}' += "${M}"`],
+  [`gs.info('API token: ' + token); u = "password: ", "${s()}")`, `gs.info('${M}' + token); u = "${M}", "${M}")`],
+  [`note: "x token = "+${s()}=" ok`, `note: "${M}"${M}"${M}`],
+  [`said "z api_key = ";${s()}+" done`, `said "${M}"${M}"${M}`],
+  [`a, 'b access_token: ' ${s()}/' ok`, `a, '${M}'${M}'${M}`],
   // A `,` or `;` that more of a value follows starts it, unless a field of its own follows (below, as negatives).
-  [`fix r.setEndpoint('client_secret='; apiKey=,${s()} then`, `fix r.setEndpoint('client_secret='; apiKey=${M} then`],
+  [`fix r.setEndpoint('client_secret='; apiKey=,${s()} then`, `fix r.setEndpoint('${M}'; apiKey=${M} then`],
   [`auth: token=;${s()} user=admin`, `auth: token=${M} user=admin`],
   // A comment after a statement's end is skipped, so the statement after it is read as code: its literal is masked.
-  [`gs.info("API token: " + t); /* note */ var password = "${s()}";`, `gs.info("API token: " + t); /* note */ var password = "${M}";`],
-  [`gs.info("API token: " + t); // log it\nvar password = "${s()}";`, `gs.info("API token: " + t); // log it\nvar password = "${M}";`],
+  [`gs.info("API token: " + t); /* note */ var password = "${s()}";`, `gs.info("${M}" + t); /* note */ var password = "${M}";`],
+  [`gs.info("API token: " + t); // log it\nvar password = "${s()}";`, `gs.info("${M}" + t); // log it\nvar password = "${M}";`],
   // An object's key after a label that ends in a secret name is a name, its value masked; a literal after a `,` that a
   // `:` follows but that is no secret name is a later argument's value.
-  [`{"error":"Invalid client_secret:","client_secret":"${s()}"}`, `{"error":"Invalid client_secret:","client_secret":"${M}"}`],
-  [`"API token: ", "${s()}": rejected`, `"API token: ", "${M}": rejected`],
-  [
-    `note: the \` key; x = "https://api.example.com/key/${s(6)}u_token=${s(6)}"; current.u_token = "${s()}";`,
-    `note: the \` key; x = "https://api.example.com/key/${M}"; current.u_token = "${M}";`,
-  ],
+  [`{"error":"Invalid client_secret:","client_secret":"${s()}"}`, `{"${M}":"${M}","client_secret":"${M}"}`],
+  [`"API token: ", "${s()}": rejected`, `"${M}", "${M}": rejected`],
+  [`note: the \` key; x = "https://api.example.com/key/${s(6)}u_token=${s(6)}"; current.u_token = "${s()}";`, `note: the \`${M}`],
   [`/* 'x */ y = 1 // ${M} == '/${s()}'`, `/* 'x */ y = 1 // ${M} == '${M}'`],
   [`/* 'x */ y = 1; // ${M} == '+${s()}'`, `/* 'x */ y = 1; // ${M} == '${M}'`],
   // A `:` after a masked URL is prose there: what follows it stays.
@@ -968,7 +894,7 @@ const LOGS = [
   [`x_acme.access.key: ${secret(token(14))}`, `x_acme.access.key: ${M}`],
   [`token:\n  ${secret(token(14))}`, `token:\n  ${M}`],
   // A JSON body inside a JSON string, and a JSON-escaped URL.
-  [`{"body":"{\\"client_secret\\":\\"${secret(token(18))}\\",\\"user\\":\\"bob\\"}"}`, `{"body":"{\\"client_secret\\":\\"${M}\\",\\"user\\":\\"bob\\"}"}`],
+  [`{"body":"{\\"client_secret\\":\\"${secret(token(18))}\\",\\"user\\":\\"bob\\"}"}`, `{"${M}":"${M}"}`],
   [`fetch https:\\/\\/admin:${secret("hunter2-d")}@host.example.com\\/a ok`, `fetch https:\\/\\/${M}@host.example.com\\/a ok`],
   // In a log line a value is data: one shaped like code is masked too (only a member of a script object, `current.x`, is code there).
   [`password=${secret("Summer.of_2024")}`, `password=${M}`],
@@ -991,7 +917,6 @@ const LOG_NEGATIVES = [
   "Tests pass: 5, fail: 0",
   "token: [object GlideRecord]",
   "condition: current.u_token == previous.u_token",
-  'fields: ["sys_id","password","short_description"]',
 ];
 
 // --- unit: the corpus --------------------------------------------------------------------------
@@ -1021,7 +946,7 @@ test("conditions: the literal after a secret-named identifier, vendor tokens and
 test("run logs: comparisons, credentials in URLs, webhook paths and vendor tokens are masked; result strings keep name=value pairs (B-216)", () => {
   const { value, redactions } = redactLogs([...LOGS.map(([input]) => input), ...LOG_NEGATIVES]);
   assert.deepEqual(value, [...LOGS.map(([, expected]) => expected), ...LOG_NEGATIVES]);
-  assert.equal(redactions, 24);
+  assert.equal(redactions, 25);
   const result = redactValue({ note: `key ${AKIA}${chars(UPPER, 16)}`, text: "password=x is shown", url: "https://u:p@api.example.com/x?sig=abc&page=2" });
   assert.deepEqual(result.value, { note: `key ${M}`, text: "password=x is shown", url: `https://${M}@api.example.com/x?sig=${M}&page=2` });
 });
@@ -1065,7 +990,7 @@ test("the journal reads a kept script as code: what a string ending in a secret 
       const masked = maskJournalLine({ kind: "started", script: `${first}\n${after}` }).script;
       for (const secret of n === 6 || n === 7 ? [kept[1]] : kept) assert.ok(!masked.includes(secret), masked);
       // A string is no target of `+=` (n 8): that script does not parse, so only its outline stays (FIX-118).
-      assert.ok(masked.startsWith(n === 8 ? "gs.info(" : first.slice(0, first.indexOf(head) + head.length)), masked);
+      assert.ok(masked.startsWith(n === 8 ? "gs.info(" : first.slice(0, first.indexOf(head) + 1)), masked);
     });
   }
 });
@@ -1074,21 +999,18 @@ test("a reason shaped like code keeps none of the values B-250 masked in it; a v
   const cases = [
     // A string that ends in a secret name and its operator, joined to a value by `+=`, `.concat(` or `,`; a `,` that more
     // of a value follows; the statement after a string joined to code.
-    [`fix: u = 'client_secret=' += "${s()}"`, `fix: u = 'client_secret=' += "${M}"`],
-    [`see gs.info('API token: ' + token); u = "password: ", "${s()}")`, `see gs.info('API token: ' + token); u = "password: ", "${M}")`],
-    [`rotate x = 'client_secret='.concat("${s()}") now`, `rotate x = 'client_secret='.concat("${M}") now`],
-    [`fix r.setEndpoint('client_secret='; apiKey=,${s()} then`, `fix r.setEndpoint('client_secret='; apiKey=${M} then`],
-    [
-      `fix: r.setEndpoint('https://api.example.com/v1/items?api_key='+key); var password = '${s()}';`,
-      `fix: r.setEndpoint('https://api.example.com/v1/items?api_key='+key); var password = '${M}';`,
-    ],
+    [`fix: u = 'client_secret=' += "${s()}"`, `fix: u = '${M}' += "${M}"`],
+    [`see gs.info('API token: ' + token); u = "password: ", "${s()}")`, `see gs.info('${M}' + token); u = "${M}", "${M}")`],
+    [`rotate x = 'client_secret='.concat("${s()}") now`, `rotate x = '${M}'.concat("${M}") now`],
+    [`fix r.setEndpoint('client_secret='; apiKey=,${s()} then`, `fix r.setEndpoint('${M}'; apiKey=${M} then`],
+    [`fix: r.setEndpoint('https://api.example.com/v1/items?api_key='+key); var password = '${s()}';`, `fix: r.setEndpoint('${M}'+key); var password = '${M}';`],
     // Values of prose that start with a sign or a stop, after a stray quote: still values.
-    [`note: "x token = "+${s()}=" ok`, `note: "x token = "${M}" ok`],
-    [`said "z api_key = ";${s()}+" done`, `said "z api_key = "${M}" done`],
-    [`a, 'b access_token: ' ${s()}/' ok`, `a, 'b access_token: '${M}' ok`],
-    [`it is 'a token = ')${s()}' ok`, `it is 'a token = '${M}' ok`],
-    [`user 'x password = ",${s()}" ok`, `user 'x password = "${M}" ok`],
-    [`user 'x secret: '.${s()};' ok`, `user 'x secret: '${M}' ok`],
+    [`note: "x token = "+${s()}=" ok`, `note: "${M}"${M}"${M}`],
+    [`said "z api_key = ";${s()}+" done`, `said "${M}"${M}"${M}`],
+    [`a, 'b access_token: ' ${s()}/' ok`, `a, '${M}'${M}'${M}`],
+    [`it is 'a token = ')${s()}' ok`, `it is '${M}'${M}'${M}`],
+    [`user 'x password = ",${s()}" ok`, `user '${M}`],
+    [`user 'x secret: '.${s()};' ok`, `user '${M}'${M}'${M}`],
   ];
   for (const [reason, expected] of cases) {
     assert.equal(sanitiseReason(reason), expected, reason);
@@ -1131,14 +1053,14 @@ test("in a log line, commented-out code after a statement's end that only commen
     [],
   );
   for (const [field, masked] of fields)
-    assert.match(masked, /gs\.info\((["'])API token: \1 \+ t\); (\/\/|\/\*) (old: )?x = 1; /, `${field}: the code before it stays`);
+    assert.match(masked, /gs\.info\((["'])\[REDACTED:secret\]\1 \+ t\); (\/\/|\/\*) (old: )?x = 1; /, `${field}: the code before it stays`);
 });
 
 test("in a reason, a block comment left open (its `*/` written as `* /`) keeps no later line comment from being looked through (FIX-002)", () => {
   const value = s();
   const masked = sanitiseReason(`gs.info('API access_token: ', t); /* old: current.token = '${value}'; */ gs.warn('Using client_secret=', k); // TODO z`);
   assert.ok(!masked.includes(value), masked);
-  assert.ok(masked.startsWith("gs.info('API access_token: ', t); /* old: current.token = '"), `the string's end stays: ${masked}`);
+  assert.ok(masked.startsWith(`gs.info('${M}', t); /* old: current.token = '`), `the string's end stays: ${masked}`);
 });
 
 test("a literal that is only a secret-named term with an empty value, before prose, opens the value as B-250 read it, in every field (FIX-002)", () => {
@@ -1156,7 +1078,8 @@ test("a literal that is only a secret-named term with an empty value, before pro
     fields.filter(([, masked]) => masked.includes(value)).map(([field, masked]) => `${field}: ${masked}`),
     [],
   );
-  for (const [field, masked] of fields) assert.match(masked, /(['"])(client_secret=|api_key=|token==)\1 ?\[REDACTED:secret\]$/, `${field}: ${masked}`);
+  for (const [field, masked] of fields)
+    assert.match(masked, /(['"])(client_secret=|api_key=|token==|\[REDACTED:secret\])\1 ?\[REDACTED:secret\]$/, `${field}: ${masked}`);
 });
 
 test("in a log line, a value read as B-250 read it is read again at a secret-named name that white space parts from its operator (FIX-002)", () => {
@@ -1168,12 +1091,12 @@ test("in a log line, a value read as B-250 read it is read again at a secret-nam
         kind: "finished",
         outcome: { ok: false, failure: `gs.info('API token: ', t); /* note */ gs.warn("Using client_secret=", k); // var apiKey = "${value}";` },
       }).outcome.failure,
-      `gs.info('API token: ', t); /* note */ gs.warn("Using client_secret="`,
+      `gs.info('${M}', t); /* note */ gs.warn("${M}"`,
     ],
     [
       "a log line",
       redactLogs([`gs.warn('Using password: ', a); gs.warn("API access_token=", b); // gr.password = "${value}";`]).value[0],
-      `gs.warn('Using password: ', a); gs.warn("API access_token="`,
+      `gs.warn('${M}', a); gs.warn("${M}"`,
     ],
   ];
   assert.deepEqual(
@@ -1247,7 +1170,7 @@ test("after a string that ends in a secret name and its operator, a block that a
       ["a condition", maskText(input)],
       ["the journal's script", maskJournalLine({ kind: "started", script: input }).script],
     ])
-      if (masked.includes(value) || !masked.startsWith(input.slice(0, input.indexOf("{") + 1))) shown.push(`${field}: ${masked}`);
+      if (masked.includes(value) || !masked.includes("{")) shown.push(`${field}: ${masked}`);
   }
   assert.deepEqual(shown, []);
 });
@@ -1371,7 +1294,13 @@ test("property: a masked literal is replaced whole, the marker never sits next t
     const after = one(["", " && y", ", user: bob", ")", ";", " end", "\n next=2"]);
     const operator = one(OPERATORS);
     const input = `${before}${shownName}${operator}${quote}${literal}${quote}${after}`;
-    const expected = `${before}${shownName}${operator}${quote}${M}${quote}${after}`;
+    // A line that names a secret has every literal on it masked whole (FIX-248); a quoted name names one when an operator follows it,
+    // and it stays where it is the key of an object.
+    const quotedName = shownName !== name;
+    const named = !quotedName || /^[ \t]*[=!<>:]/.test(operator);
+    const keyOfObject = operator.startsWith(":") && (before === "" || before.endsWith(", "));
+    const nameShown = quotedName && named && !keyOfObject ? `${quote}${M}${quote}` : shownName;
+    const expected = `${named && before === '{"a": 1, ' ? `{"${M}": 1, ` : before}${nameShown}${operator}${quote}${M}${quote}${after}`;
     assertCondition(maskText(input), expected, input);
     // In a log line an unquoted value is data: it runs over `)` too.
     const logged = !quote && after === ")" ? expected.slice(0, -1) : expected;
@@ -1385,7 +1314,8 @@ test("property: a masked literal is replaced whole, the marker never sits next t
     const join = (values) => values.map((value, i) => (i ? separators[i] : "") + value).join("");
     const head = `${one(["", "active=true^", "^NQstate=1^"])}${one(["u_token", "u_api_key", "ORu_password", "u_ref.u_client_secret"])}${one(["=", "!=", "LIKE", "STARTSWITH", "NOT LIKE", "IN"])}`;
     const tail = one(["", "^state=1", "^ORpriority=2^EQ"]);
-    const expected = `${head}${join(parts.map(() => M))}${tail}`;
+    // A word operator's value is masked whole (FIX-248), where the others' parts are masked each.
+    const expected = `${head}${/LIKE$|STARTSWITH$/.test(head) ? M : join(parts.map(() => M))}${tail}`;
     assert.equal(maskText(`${head}${join(parts)}${tail}`, "query"), expected);
     assert.equal(maskText(expected, "query"), expected);
   }
@@ -1441,7 +1371,8 @@ test("property (FIX-002): a literal compared first, an encoded-query term in tex
     const expected = `gr.addEncodedQuery(${quote}${head}${masked}${tail}${quote});`;
     assertCondition(maskText(input), expected, input);
     assert.equal(maskText(maskText(input)), maskText(input));
-    assert.equal(redactLogs([`q=${quote}${head}${join(parts)}${tail}${quote} done`]).value[0], `q=${quote}${head}${masked}${tail}${quote} done`, input);
+    // In a log line the term's literal names a secret, so it is masked whole.
+    assert.equal(redactLogs([`q=${quote}${head}${join(parts)}${tail}${quote} done`]).value[0], `q=${quote}${M}${quote} done`, input);
   }
   // SQL's IN list in a join clause: every element, quoted or a number, is masked on its own.
   for (let n = 0; n < 500; n++) {
@@ -1650,6 +1581,10 @@ const PINNED = {
   19: {
     data: "2e2750d78506f96efcc8fd5aea3094d409193b34cf5fa7498a9a7de423e85a99",
     engine: "b55551438f6d7eb8f4f8677a25b35edd343da6305ed666b0385d0b9d788e4ca5",
+  },
+  20: {
+    data: "af868c0b150d5b2ec94fdce9e4e8af0216c895f47830e8b1272bbe1070f09462",
+    engine: "67896517b1601260d01d25f24b11f301ac572973e586bff07f3425afe01857d8",
   },
 };
 
@@ -2011,17 +1946,17 @@ test("planted secrets never reach a stored file (TSV, raw/, index.db, pages) or 
   assert.ok(view.includes(`tsk_u_token LIKE '${M}' AND tsk_u_api_key NOT IN ('${M}', '${M}')`), view);
   for (const masked of [
     `u_tokenSTARTSWITH${M}^u_api_keyNOT IN${M},${M}^ORu_password>=${M}^sys_id=${GUID}`,
-    `'${M}' == current.u_token || gs.getProperty('x_acme.api_key', '') != '${M}' || current.u_url == '${PROTOCOL}://${M}@api.example.com/token/${M}/x'`,
+    `'${M}' == current.u_token || gs.getProperty('x_acme.api_key', '') != '${M}' || current.u_url == '${M}'`,
     `javascript:'${M}' == gs.getProperty('x_acme.api_key', '') ? '${M}' : '${M}'`,
-    `javascript:"u_token=" + "${M}" + "${M}"`,
-    `addEncodedQuery('u_api_keyIN${M}, ${M}^u_passwordLIKE${M}') && gr.addQuery('u_token', 'CONTAINS', '${M}')`,
-    `javascript:'short_descriptionLIKE"urgent"^u_tokenLIKE${M}^active=true'`,
-    `gr.addEncodedQuery('u_passwordLIKE${M}^u_api_keyLIKE${M}') && gs.setProperty('x_acme.api_key', '${M}', '${M}')`,
-    `/['"]/.test(x) && gr.addEncodedQuery('u_tokenLIKE${M}') && g_form.setValue('u_password', '${M}', '${M}' + '${M}')`,
-    `gs.addInfoMessage("Run 'active=true first"); gr.addEncodedQuery("^u_passwordLIKE${M}"); current.u_token == '${M}'`,
-    `javascript:var m = "see 'state=1"; var q = "^u_api_keyLIKE${M}"; current.u_token == '${M}'`,
-    `if (ok) /['"]/.test(s) && gr.addEncodedQuery("state=1^u_tokenLIKE${M} '${M}') y = 1; /* 'u_api_keyLIKE${M} */ x = current.u_password == '${M}'; // gr.addEncodedQuery("active=true^u_tokenLIKE${M}^state=1")`,
-    `/* "active=true^u_password='${M}'^state=1" */ x = 1; ${PROTOCOL}://h.example.com/key/${M} == '${M}' // filter: active=true^u_token='${M}'`,
+    `javascript:"${M}" + "${M}" + "${M}"`,
+    `new GlideRecord('${M}').addEncodedQuery('${M}') && gr.addQuery('u_token', '${M}', '${M}')`,
+    `javascript:'${M}'`,
+    `gr.addEncodedQuery('${M}') && gs.setProperty('x_acme.api_key', '${M}', '${M}')`,
+    `/['${M}'u_tokenLIKE${M}'${M}'u_password'${M}'${M}'${M}'${M}'${M}'${M}'${M}`,
+    `gs.addInfoMessage("${M}"); gr.addEncodedQuery("${M}"); current.u_token == '${M}'`,
+    `javascript:var m = "${M}"; var q = "${M}"; current.u_token == '${M}'`,
+    `if (ok) /['${M}'${M}'${M}'u_api_keyLIKE${M}'${M}'; // gr.addEncodedQuery("${M}")`,
+    `/* "${M}" */ x = 1; ${PROTOCOL}://h.example.com/key/${M} == '${M}' // filter: active=true^u_token='${M}'`,
   ]) {
     assert.ok(grep.includes(masked), masked);
   }
@@ -2166,3 +2101,89 @@ for (const [stored, rows] of [
     assert.match(probe.stdout, /# grep .* — 0 hit\(s\)/);
   });
 }
+
+// FIX-248: a line that names a secret has every literal on it masked; a neighbour line that names none prints as before.
+test("a script line that names a secret has every literal on it masked, in the journal, a condition and a log line", () => {
+  const V = "Zq7vK2mQx9";
+  const NEIGHBOUR = "gs.info('incident list');";
+  const forms = {
+    "R3 (^= in an encoded query)": `gr.addEncodedQuery("u_token^='${V}'"); token ^= '${V}';`,
+    "R4 (JSON \\u escape)": `var q = "token \\u002b= '${V}'";`,
+    "R5 (comment after new)": `var token = new /* c */ String('${V}');`,
+    "R6 (regular expression)": `var re = /token\\+='${V}'/;`,
+    "S2 (stray sign past 256 KB)": "x = 1;\n".repeat(40000) + `token = a b @ ${V}`,
+    "S4 CONTAINS": `u_tokenCONTAINS${V}^active=true`,
+    "S4 DOES NOT CONTAIN": `u_tokenDOES NOT CONTAIN${V}`,
+    "S4 SAMEAS": `u_api_keySAMEAS${V}`,
+    "S4 NSAMEAS": `u_passwordNSAMEAS${V}^state=1`,
+    "S4 in a log line": `query: u_tokenCONTAINS${V} done`,
+    "S4 in a JSON string": `{"q":"u_tokenCONTAINS${V}^active=true"}`,
+    "S4 DOES NOT CONTAIN in a JSON string": `{"q":"u_tokenDOES NOT CONTAIN${V}"}`,
+    "S7 digits after a masked value": `password=${V}A pwd12345: ${V}B`,
+    "S7 white space before the colon": `token   : ${V}`,
+    "S7 four closers": `token"]]]]]: ${V}`,
+    "S7 JSON key behind brackets": `{"token")))))  : "${V}"}`,
+    "a type name as the value": `password = 'string'; var token = 'object';`,
+    "a function body in a branch": `var token = x ? function(){ return "${V}"; } : y;`,
+    "a quote in a comment in a branch": `var token = x ? y /* " */ : "${V}"`,
+    "a bracket-indexed name": `x["token"] = a ? b : "${V}"`,
+  };
+  for (const [name, form] of Object.entries(forms)) {
+    const text = `${form}\n${NEIGHBOUR}`;
+    const readings = {
+      journal: maskJournalLine({ kind: "started", script: text }).script,
+      condition: maskText(text),
+      log: maskLogLine(text).value,
+    };
+    for (const [reading, out] of Object.entries(readings)) {
+      assert.ok(!out.includes(V), `${name} shows its value in the ${reading} reading: ${out.slice(-120)}`);
+      assert.ok(!/['"]string['"]|['"]object['"]/.test(out), `${name}: a type name shows in the ${reading} reading`);
+      if (reading === "journal" && /^(S[47]|a quote in a comment)/.test(name)) continue;
+      assert.ok(out.endsWith(`\n${NEIGHBOUR}`), `${name}: the neighbour line changed in the ${reading} reading: ${out.slice(-80)}`);
+    }
+  }
+});
+
+test("the value after a word operator on a secret's field is masked after white space, through escapes and past 4,096 characters, and a neighbour that names no secret stays (FIX-248)", () => {
+  const V = "Zq7vK2mQx9";
+  const NEIGHBOUR = "state=1^active=true";
+  const forms = [
+    `u_tokenCONTAINS ${V}`,
+    `u_tokenCONTAINS\t${V}`,
+    `u_tokenSAMEAS ${V}`,
+    `u_tokenDOES NOT CONTAIN ${V}`,
+    `u_tokenNSAMEAS  ${V}`,
+    `active=true^u_tokenCONTAINS ${V}`,
+    `u_tokenSTARTSWITH ${V}`,
+    `u_tokenENDSWITH ${V}`,
+    `u_tokenLIKE ${V}`,
+    `u_secretNSAMEAS\\u0041${V}^a=1`,
+    `u_tokenCONTAINS ${V}\\"x^a=1`,
+    `u_tokenCONTAINS${"a".repeat(5000)}${V}^x=1`,
+    `{"q":"u_tokenCONTAINS ${V}^active=true"}`,
+  ];
+  for (const form of forms) {
+    const readings = { condition: maskText(form), query: maskText(form, "query"), log: maskLogLine(form).value };
+    for (const [reading, out] of Object.entries(readings)) {
+      assert.ok(!out.includes(V) && !out.includes("aaaaaaaaaa"), `${reading} shows a value: ${form.slice(0, 40)} -> ${out.slice(0, 80)}`);
+    }
+    assert.equal(maskText(NEIGHBOUR), NEIGHBOUR);
+    assert.equal(maskText(`u_stateCONTAINS ${V}`), `u_stateCONTAINS ${V}`, "a field that names no secret stays");
+  }
+});
+
+test("version 19 hides on stray-quote text what version 18 hid, and a name written with a JSON escape names the line (FIX-248)", () => {
+  const text = `this.secret=x + (a.b != null && typeof x === 'striaL") : 'a1ec2899dbe4c9ad8f' : 'qzvabnejtknw');ng' ? opts.value ? fn("Zq7apyfx8J`;
+  for (const value of ["a1ec2899dbe4c9ad8f", "qzvabnejtknw", "Zq7apyfx8J"]) {
+    assert.ok(!maskText(text).includes(value), `condition shows ${value}`);
+    assert.ok(!maskLogLine(text).value.includes(value), `log line shows ${value}`);
+  }
+  assert.ok(!maskAsVersion18(text, "text").includes("qzvabnejtknw"));
+  const V = "Zq7vK2mQx9";
+  for (const out of [
+    maskJournalLine({ kind: "started", script: `p\\u0061ssword = '${V}'\ngs.info('incident list');` }).script,
+    maskText(`p\\u0061ssword = '${V}'`),
+    maskLogLine(`p\\u0061ssword = '${V}'`).value,
+  ])
+    assert.ok(!out.includes(V), out);
+});

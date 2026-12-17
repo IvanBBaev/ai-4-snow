@@ -1583,6 +1583,17 @@ EXEC-DYNAMIC-MEMBER` alone sent it, with no `--write`, no reason and no rollback
   texts of the older families: 44 more markers in the script, 90 in conditions, 94 in log lines; on 152,382
   ordinary lines of the repository's text files three gain a marker (0.002%). The masking version is 18, so the
   next `discover` reads everything again.
+- A script line, a condition or a log line that names a secret has every literal on it masked whole: a name behind
+  `^=` in an encoded query, an operator or a keyword written as a JSON `\u…` escape, a comment between `new` and
+  the callee, a regular expression that escapes the operator, a function body, a quote in a comment or a
+  bracket-indexed name in a ternary's branch, a value that is a type name (`password = 'string'`), and, in a script
+  over 256 KB, the rest of a line after a stray sign; the value after `CONTAINS`, `DOES NOT CONTAIN`, `SAMEAS` or
+  `NSAMEAS` (also `STARTSWITH`, `ENDSWITH`, `LIKE`) on a secret's field is masked, after white space too and whatever its length, in a condition, a log line and a JSON line's string; a name behind white
+  space or more than three closing brackets before its `:`, and a name with more than four digits after a masked
+  value, is found; on broken text the merge hides every character that any one reading hides (FIX-248); before, these
+  showed. It only adds to what version 18 hides. Measured: of 211,066 distinct ordinary lines of the repository's
+  text files 1.03% gain a marker in at least one of the three readings (script 0.28%, condition 0.99%, log line
+  1.02%). The masking version is 19, so the next `discover` reads everything again.
 - A result value written before B-252 could stay on disk in a part of a history line that the
   scrub kept as it was: a finished line glued onto a `started` or `blocked` line in a file the
   scrub had already marked, an entry glued where a value starts, a line past the 1,024-piece cap

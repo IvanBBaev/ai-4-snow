@@ -81,6 +81,11 @@
       "version": 19,
       "relaxes": false,
       "what": "FIX-249: a second URL glued by `|` is read apart; an unquoted `Digest`/`Token` credential in an `addHeader` call, a connection string's `Password={a;b}`, `\"Basic \" + base64Encode(\"user:password\")` under any name, an AWS `Credential=` scope and what is glued after it, the rest of a cookie after a `}`, `]` or backslash, a value after a `\"Cookie\":` pair and a bare comma, a scheme-less redirect's user info, and a secret over several lines of `error.source` are masked, added to what version 18 hides."
+    },
+    {
+      "version": 20,
+      "relaxes": false,
+      "what": "FIX-248: a script line, a condition or a log line that names a secret has every literal on it masked whole (a name behind `^=`, a JSON `\\u` escape, a comment after `new` or an escaped operator in a regular expression; a function body, a quote in a comment or a bracket-indexed name in a ternary; a value that is a type name); the rest of a line after a stray sign in a script over 256 KB; the value after CONTAINS, DOES NOT CONTAIN, SAMEAS or NSAMEAS on a secret's field; a name behind white space or more than three closing brackets before its colon, and a name with more than four digits after a masked value; and the merge on broken text hides every char any single reading hides"
     }
   ],
   "fieldNames": [

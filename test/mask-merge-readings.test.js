@@ -47,11 +47,11 @@ test("in glued text that parses, a value in a call's argument or glued onto the 
     }
   // The untargeted values are the known residue: a bare literal between statements, which no rule finds (a change of this
   // count is a change of the masking, to be looked at and pinned again). A condition and a log line read every literal by
-  // its shape since FIX-148 (186 before); the journal's script does not.
+  // its shape since FIX-148 (186 before); the journal's script does not. FIX-248's line catch-all took them to 157, 7 and 7 (185, 9 and 9 before).
   assert.deepEqual(shown, {
-    "the journal's script": { argument: 0, receiver: 0, untargeted: 185 },
-    "a condition": { argument: 0, receiver: 0, untargeted: 9 },
-    "a log line": { argument: 0, receiver: 0, untargeted: 9 },
+    "the journal's script": { argument: 0, receiver: 0, untargeted: 157 },
+    "a condition": { argument: 0, receiver: 0, untargeted: 7 },
+    "a log line": { argument: 0, receiver: 0, untargeted: 7 },
   });
 });
 
@@ -118,8 +118,8 @@ test("encoded queries in a call's argument, a value only where a rule should fin
   // A change of a count is a change of the masking: look at what shows, and pin it again. An encoded query keeps the
   // reading before by construction; a condition that does not parse and a log line read the third way since FIX-147
   // (603 and 376 before), and what shows there is in a call's second argument or in code this class does not name.
-  // FIX-148 (9, 63, 127 and 36 before): a group's literals and a value after a group are read, and in a condition and a log line every literal by its shape; the rest is shapeless (FIX-157's limit).
-  assert.deepEqual(shown, { "the journal's script": 8, "a condition": 58, "an encoded query": 125, "a log line": 34 });
+  // FIX-148 (9, 63, 127 and 36 before): a group's literals and a value after a group are read, and in a condition and a log line every literal by its shape; the rest is shapeless (FIX-157's limit). FIX-248 (8, 58, 125 and 34 before): a line that names a secret has every literal masked, so almost nothing shows.
+  assert.deepEqual(shown, { "the journal's script": 0, "a condition": 1, "an encoded query": 0, "a log line": 0 });
 });
 
 test("the review's examples: a value that the masking before showed, or that the first reading of round 1 showed, shows in no reading of the code (FIX-144)", () => {
@@ -159,11 +159,8 @@ test("the review's examples: a value that the masking before showed, or that the
   // and after a query term that ends its literal, the rest of the line (the call's findings stay on a blocked line).
   assert.equal(maskScript("var token = gr.deleteMultiple();").value, `var token = ${M};`);
   assert.equal(maskScript("var token = gr[m]();").value, `var token = ${M};`);
-  assert.equal(maskScript(examples[6][0]).value, `var token = ${M}'u_token=${M}'${M}`);
-  assert.equal(
-    maskScript("var token = gr.addEncodedQuery('active=true');\ngr.deleteMultiple();").value,
-    `var token = ${M}'active=true');\ngr.deleteMultiple();`,
-  );
+  assert.equal(maskScript(examples[6][0]).value, `var token = ${M}'${M}'${M}`);
+  assert.equal(maskScript("var token = gr.addEncodedQuery('active=true');\ngr.deleteMultiple();").value, `var token = ${M}'${M}');\ngr.deleteMultiple();`);
 });
 
 test("a condition masks to itself: a secret's term with every operator of a query, CONTAINS and SAMEAS too, values with `+`, `/` and `=` and parts that start with a digit, in code and alone (FIX-144)", () => {
@@ -220,7 +217,7 @@ test("each round decides the third reading on the text it reads: a script that d
   // `current.u_client_secret:` is no label, so the script is cut to its outline; masked, `[M]:[M] + …` is one.
   const written = maskLine({ kind: "started", script: `current.u_client_secret:x + gr.addEncodedQuery('u_token=${key}=')` });
   // Before, it was written as `[M]:[M] + …('u_token=[M]=')` and printed as `[M] + …('u_token=[M]')`.
-  assert.equal(written.script, `${M} + gr.addEncodedQuery('u_token=${M}')`);
+  assert.equal(written.script, `${M} + gr.addEncodedQuery('${M}')`);
   assert.equal(maskScript(written.script, true).value, written.script);
   assert.equal(maskShown(written).script, written.script);
 });

@@ -85,7 +85,7 @@
 // version are in masking.json. This is an accident guard, not a boundary: a script or an admin
 // can encode a value past it.
 
-import { brokenScript, fieldName, maskCode, maskLoose, maskRandom, namesSecret, parsesAsCode } from "./broken.js";
+import { brokenScript, fieldName, MAX_PARSED, maskCode, maskLoose, maskRandom, namesSecret, parsesAsCode, setWideNames } from "./broken.js";
 import { maskConnections } from "./connection.js";
 import { MARKER } from "./marker.js";
 import { isSecretFieldName, secretTextPatterns, secretValueKind } from "./names.js";
@@ -1813,6 +1813,8 @@ function comparedLiterals(text: string): string {
 
 /** False while maskAsVersion16 reads (version 17 and earlier): the readings of FIX-207 (ternaryLiterals, joinedLiterals) are then left out. */
 let ternaryRead = true;
+/** False while maskAsVersion18 reads (version 18 and earlier): the readings of FIX-248 are then left out. */
+let lineRead = true;
 /** Words after which a `/` starts a regular expression, not a division. */
 const BEFORE_REGEX = new Set(["return", "typeof", "in", "of", "case", "void", "delete", "throw", "new", "else", "do", "instanceof"]);
 
@@ -2002,6 +2004,231 @@ function ternaryLiterals(text: string): string {
     operand = operand && (run === "++" || run === "--");
     previous = c;
     i = stop - 1;
+  }
+  return replaceRanges(text, spans);
+}
+
+const IDENTIFIER = /[\w$.-]+/g;
+const OPERATOR_GLUE = /[a-z0-9_](?=[A-Z]{2})/g;
+const plainName = (word: string): boolean => isSecretName(word) || /setBasicAuth/i.test(word);
+/** True when a word ends in a secret's name before an encoded query's operator (`u_tokenSTARTSWITH<value>`). */
+function gluedName(word: string): boolean {
+  for (const match of word.matchAll(OPERATOR_GLUE)) if (isSecretName(word.slice(Math.max(0, match.index + 1 - 64), match.index + 1))) return true;
+  return false;
+}
+const wordNames = (word: string): boolean => plainName(word) || gluedName(word);
+const MASKED = /\[REDACTED:[a-z]+\]/g;
+const OPERATOR_AFTER = /[\\"']{0,3}\s*(?:[=:!<>^]|\\u[0-9a-fA-F]{4})/y;
+/** A name written as code inside a string: a secret's name before an operator (`token: `, `u_token=`) or with an encoded query's operator glued to it. */
+function codeNames(content: string): boolean {
+  for (const match of content.matchAll(IDENTIFIER)) {
+    if (gluedName(match[0])) return true;
+    OPERATOR_AFTER.lastIndex = match.index + match[0].length;
+    if (plainName(match[0]) && OPERATOR_AFTER.test(content)) return true;
+  }
+  return false;
+}
+
+/**
+ * True when a line names a secret as code: by a word outside its literals (`u_token`, `password`), by a literal that stands in a
+ * name's place (`x['token']`, `{ "token": … }`), or by a name and its operator inside a literal (`"u_token=…"`); a word that only
+ * holds a secret's word (`tokens`, `token_type`) or a literal that only says one (`'password'`, `'token hash '`) names none.
+ * A quote that is never closed leaves nothing to tell the two apart: any word of the line then counts.
+ */
+function lineNames(line: string): boolean {
+  if (lineNamesAs(line)) return true;
+  // A name written with a JSON `\u` escape (`p\u0061ssword`) names as its letters do.
+  return line.includes("\\u") && lineNamesAs(unescapeJson(line));
+}
+
+const unescapeJson = (text: string): string => text.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+const namesSecretEscaped = (text: string): boolean => namesSecret(text) || (text.includes("\\u") && namesSecret(unescapeJson(text)));
+
+function lineNamesAs(line: string): boolean {
+  const own = line.replace(MASKED, "\u0001");
+  if (!namesSecret(own)) return false;
+  const words = (part: string): boolean => {
+    for (const match of part.matchAll(IDENTIFIER)) if (wordNames(match[0])) return true;
+    return false;
+  };
+  let outside = 0;
+  for (let i = 0; i < own.length; i++) {
+    if (!quoteAt(own, i)) continue;
+    const close = literalEnd(own, i, own.length);
+    if (close < 0) return words(own);
+    if (words(own.slice(outside, i))) return true;
+    const content = own.slice(i + 1, close);
+    if (NAME_LITERAL.test(content) && isSecretName(content)) {
+      let before = i - 1;
+      while (before >= 0 && (own[before] === " " || own[before] === "\t")) before--;
+      let after = close + 1;
+      while (after < own.length && (own[after] === " " || own[after] === "\t")) after++;
+      const next = own[after] ?? "?";
+      if ("=!<>:".includes(next) || ("[({,".includes(own[before] ?? "?") && "])},".includes(next))) return true;
+    } else if (codeNames(content)) return true;
+    outside = close + 1;
+    i = close;
+  }
+  return words(own.slice(outside));
+}
+
+/** True when a quote or a block comment of the text is never closed. */
+function unclosed(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    if (quoteAt(text, i)) {
+      const close = literalEnd(text, i, text.length);
+      if (close < 0) return true;
+      i = close;
+    } else if (text[i] === "/" && text[i + 1] === "*") {
+      const close = text.indexOf("*/", i + 2);
+      if (close < 0) return true;
+      i = close + 1;
+    }
+  }
+  return false;
+}
+
+/** A literal that is a secret's name by itself (`'u_token'`, `"password"`): name-shaped and a secret's. */
+const NAME_LITERAL = /^[A-Za-z_$][\w$.-]{0,63}$/;
+
+/**
+ * Where a quote that opens at `at` (before `end`) closes, or `end` where the line never closes it; the literal's contents,
+ * `[at + 1, stop)`, go to `spans` unless they are nothing or masked already. A name in the place of a name (`x['token']`,
+ * `getValue('u_token')`, `{ token: … }`) stays, so that the line still says what it is about.
+ */
+function lineLiteral(text: string, at: number, end: number, spans: Array<[number, number]>): number {
+  const close = literalEnd(text, at, end);
+  const stop = close < 0 ? end : close;
+  const content = text.slice(at + 1, stop);
+  if (content === "" || keptValue(content)) return stop;
+  if (close >= 0 && NAME_LITERAL.test(content) && isSecretName(content)) {
+    let before = at - 1;
+    while (before >= 0 && (text[before] === " " || text[before] === "\t")) before--;
+    let after = close + 1;
+    while (after < end && (text[after] === " " || text[after] === "\t")) after++;
+    // What a mask took of a call's start (`gs.getProperty(`) leaves its name behind a marker: it stays as it stood behind the `(`.
+    const opener = text[before] === "]" && endsInMarker(text, before + 1) ? "(" : text[before];
+    const next = text[after];
+    if (
+      next === ":"
+        ? opener === "{" || opener === "," || opener === undefined || opener === "\n"
+        : (opener === "[" || opener === "(") && (next === "]" || next === ")" || next === ",")
+    )
+      return close;
+  }
+  spans.push([at + 1, stop]);
+  return stop;
+}
+
+/** A `'` between a letter and a contraction's ending (`don't`, `token's`) is an apostrophe: it opens no literal. */
+const APOSTROPHE = /^'(?:s|t|d|m|re|ve|ll)(?![\w$])/;
+const MARKER_END = /\[REDACTED:[a-z]+\]$/;
+const endsInMarker = (text: string, to: number): boolean => MARKER_END.test(text.slice(Math.max(0, to - 24), to));
+const quoteAt = (text: string, at: number): boolean => {
+  const c = text[at];
+  if (c === "'") return !(at > 0 && (/[A-Za-z]/.test(text[at - 1] as string) || endsInMarker(text, at)) && APOSTROPHE.test(text.slice(at, at + 4)));
+  return c === '"' || c === "`";
+};
+
+/**
+ * A script line, a condition or a log line that names a secret has every literal on it masked whole (FIX-248: a value in an
+ * encoded query that an operator hides from the other readings, in a `\u` escape, behind a comment between `new` and its callee,
+ * in a regular expression's escapes, after a function's body or a comment's quote in a ternary, an exact type name): a quote
+ * that is never closed masks the rest of its line. The line is read twice, as it stands and with its comments skipped, since
+ * a quote inside a comment pairs the wrong quotes; the masks of both are applied. One pass per reading, so linear.
+ */
+function lineLiterals(text: string): string {
+  if (!namesSecretEscaped(text)) return text;
+  const spans: Array<[number, number]> = [];
+  for (let start = 0; start < text.length;) {
+    let end = text.indexOf("\n", start);
+    if (end < 0) end = text.length;
+    if (end > start && lineNames(text.slice(start, end))) {
+      for (let i = start; i < end; i++) {
+        if (quoteAt(text, i)) i = lineLiteral(text, i, end, spans);
+      }
+      for (let i = start; i < end; i++) {
+        const c = text[i] as string;
+        if (quoteAt(text, i)) i = lineLiteral(text, i, end, spans);
+        else if (c === "/" && text[i + 1] === "*") {
+          const close = text.indexOf("*/", i + 2);
+          i = close < 0 || close >= end ? end : close + 1;
+        } else if (c === "/" && text[i + 1] === "/") i = end;
+      }
+    }
+    start = end + 1;
+  }
+  return replaceRanges(text, spans);
+}
+
+/** A field and a word operator, glued to the field as an encoded query writes them: `u_tokenCONTAINS<value>`, `u_tokenCONTAINS <value>`. */
+const GLUED_OPERATOR = /([A-Za-z][\w.]*?)(DOES NOT CONTAIN|NSAMEAS|SAMEAS|CONTAINS|STARTSWITH|ENDSWITH|NOT LIKE|LIKE)[ \t]*(?=[^\s^"'`])/g;
+
+/** Where a word operator's value ends: its term's `^`, a quote or the line's end; an escape (`\u0041`, `\"`) is part of the value. */
+function operatorValueEnd(text: string, start: number): number {
+  for (let i = start; i < text.length; i++) {
+    const c = text[i] as string;
+    if (c === "\\") i += text[i + 1] === "u" ? 5 : 1;
+    else if (c === "^" || c === '"' || c === "'" || c === "`" || c === "\n") return i;
+  }
+  return text.length;
+}
+
+/**
+ * The value after CONTAINS, DOES NOT CONTAIN, SAMEAS, NSAMEAS, STARTSWITH, ENDSWITH or LIKE on a secret's field (FIX-248,
+ * FIX-118's S4), glued to the operator or after white space, as an encoded query writes it: masked, whatever its length,
+ * up to its term's `^`, a quote or the line's end (a backslash escape is read through), in a condition, a log line and a
+ * JSON line's string. One pass: a match inside a value already taken is skipped.
+ */
+function operatorValues(text: string): string {
+  if (!namesSecret(text) || !/CONTAIN|SAMEAS|STARTSWITH|ENDSWITH|LIKE/.test(text)) return text;
+  const spans: Array<[number, number]> = [];
+  let taken = 0;
+  for (const match of text.matchAll(GLUED_OPERATOR)) {
+    if (match.index < taken) continue;
+    // The operators of FIX-118's list name a secret as any word does; the others only a secret's field (`u_tokensLIKEx` stays).
+    if (!(/^(?:DOES|NSAMEAS|SAMEAS|CONTAINS)/.test(match[2] as string) ? namesSecret(match[1] as string) : isSecretName(match[1] as string))) continue;
+    const start = match.index + match[0].length;
+    const stop = operatorValueEnd(text, start);
+    taken = stop;
+    if (stop > start && !keptValue(text.slice(start, stop))) spans.push([start, stop]);
+  }
+  return replaceRanges(text, spans);
+}
+
+/** A sign that code has no use for outside a literal, a comment and a regular expression: where a reading of the text stops. */
+const STRAY_SIGN = /[@#\\\u0080-\uffff]/;
+
+/**
+ * In a text too long to parse (MAX_PARSED), on a line that names a secret, the rest of the line after a stray sign is masked
+ * whole (FIX-248, FIX-118's S2): the structure that a value is read by stops there, and a parse would have said so.
+ */
+function strayRests(text: string): string {
+  if (text.length <= MAX_PARSED.script || !namesSecretEscaped(text)) return text;
+  const spans: Array<[number, number]> = [];
+  for (let start = 0; start < text.length;) {
+    let end = text.indexOf("\n", start);
+    if (end < 0) end = text.length;
+    if (end > start && lineNames(text.slice(start, end))) {
+      for (let i = start; i < end; i++) {
+        const c = text[i] as string;
+        if (c === '"' || c === "'" || c === "`") {
+          const close = literalEnd(text, i, end);
+          if (close < 0) break;
+          i = close;
+        } else if (c === "/" && text[i + 1] === "*") {
+          const close = text.indexOf("*/", i + 2);
+          if (close < 0 || close >= end) break;
+          i = close + 1;
+        } else if (c === "/" && text[i + 1] === "/") break;
+        else if (STRAY_SIGN.test(c)) {
+          const rest = text.slice(i + 1, end);
+          if (rest.trim() !== "" && !keptValue(rest.trim())) spans.push([i + 1, end]);
+          break;
+        }
+      }
+    }
+    start = end + 1;
   }
   return replaceRanges(text, spans);
 }
@@ -3836,6 +4063,18 @@ function compoundShapes(text: string): boolean {
   return /\bnew\b/.test(text) && GIVES_ARGUMENT_BACK.test(text);
 }
 
+const LINE_READINGS = new Set<(text: string) => string>([lineLiterals, operatorValues, strayRests]);
+
+/** Runs `run` with FIX-248's line readings off, as version 18 reads. */
+function withoutLineRead<T>(run: () => T): T {
+  lineRead = false;
+  try {
+    return run();
+  } finally {
+    lineRead = true;
+  }
+}
+
 /**
  * FIX-145's reading of a text, which only adds to version 10's: where it can read otherwise (compoundShapes), what either
  * version hides of the text is hidden (mergeReadings), and the result masks to itself under both; elsewhere it is version
@@ -3849,6 +4088,7 @@ function additive(text: string, read: (text: string, compound: boolean, first: b
     ...(shapeRead ? [secretShapes, ...(shapes ? [literalShapes] : [])] : []),
     ...(compareRead ? [comparedLiterals] : []),
     ...(ternaryRead ? [ternaryLiterals] : []),
+    ...(lineRead ? [lineLiterals, operatorValues, strayRests] : []),
   ];
   const extra = readingsOf.map((reading) => ({ reading, value: reading(text) })).filter((e) => e.value !== text);
   // A literal joined to a masked one is read on the text that the other readings leave, so it is in every merge where one can stand.
@@ -3858,6 +4098,11 @@ function additive(text: string, read: (text: string, compound: boolean, first: b
   const readings: Merged[] = [{ value: before.value, again: (current) => read(current, false, false).value, settled: true }];
   if (compound) readings.push({ value: read(text, true, true).value, again: (current) => read(current, true, false).value, settled: true });
   for (const { reading, value } of extra) readings.push({ value, again: reading, settled: true });
+  // FIX-248: the line readings move the quotes that the others pair, so what version 18's merge hides of the text is a reading of the merge too.
+  if (lineRead && extra.some((e) => LINE_READINGS.has(e.reading))) {
+    const legacy = (current: string): string => withoutLineRead(() => additive(current, read, shapes).value);
+    readings.push({ value: legacy(text), again: legacy, settled: true });
+  }
   const merged = mergeReadings(text, readings);
   return compareRead ? settleCompared(merged) : merged;
 }
@@ -3914,11 +4159,13 @@ function textReading(text: string, mode: "text" | "query", context: MaskContext,
   const queries = (current: string): string => (holdsLiteral(current) ? textAs(current, mode, context, "code", true, compound).value : current);
   if (!parsesAsCode(asCode.value)) {
     // A condition that does not parse is read as code only, and with the third reading since FIX-147.
-    if (!wholeRead || !holdsLiteral(text)) return asCode;
-    return mergeReadings(text, [
-      { value: asCode.value, again: read("code"), settled: true },
-      { value: queries(text), again: queries, settled: true },
-    ]);
+    if (!wholeRead) return asCode;
+    if (!holdsLiteral(text) && !lineRead) return asCode;
+    const readings: Merged[] = [{ value: asCode.value, again: read("code"), settled: true }];
+    if (holdsLiteral(text)) readings.push({ value: queries(text), again: queries, settled: true });
+    // FIX-248: where the text does not parse for want of a closing quote or comment (`api_key=/*(x)+<value>`), what the reading as a log line hides is hidden too.
+    if (lineRead && unclosed(text)) readings.push({ value: textAs(text, mode, context, "data", false, compound).value, again: read("data"), settled: true });
+    return mergeReadings(text, readings);
   }
   const readings: Merged[] = [
     { value: asCode.value, again: read("code"), settled: true },
@@ -4079,11 +4326,23 @@ export function maskAsVersion15(text: string, kind: "script" | "text" | "query" 
 export function maskAsVersion16(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
   ternaryRead = false;
   try {
+    return maskAsVersion18(text, kind, context);
+  } finally {
+    ternaryRead = true;
+  }
+}
+
+/** For the tests: what version 18 (FIX-207) makes of a text, which FIX-248's readings only add to. */
+export function maskAsVersion18(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
+  lineRead = false;
+  setWideNames(false);
+  try {
     if (kind === "script") return maskScript(text, false, context).value;
     if (kind === "log") return maskLogLine(text, context).value;
     return maskText(text, kind, context);
   } finally {
-    ternaryRead = true;
+    lineRead = true;
+    setWideNames(true);
   }
 }
 

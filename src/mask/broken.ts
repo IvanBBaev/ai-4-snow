@@ -170,7 +170,7 @@ interface Parsed {
 }
 
 /** Longer text is not parsed: the parser's time grows with the square of some texts (one `let` after another). */
-const MAX_PARSED = { script: 262_144, line: 16_384 };
+export const MAX_PARSED = { script: 262_144, line: 16_384 };
 
 /** The last text parsed: a masking pass that changes nothing asks for the same text again. */
 let lastParsed: { text: string; parsed: Parsed | undefined } | undefined;
@@ -248,20 +248,35 @@ const KEY_OF = ["api", "private", "access", "secret", "client", "signing", "encr
 /** `pass` at a word's start, or with what makes it a secret's name after it: `compass` and `bypass` are none. */
 const PASS = "(?<![A-Za-z])[Pp]ass|(?<![A-Z])PASS|Pass|pass(?=word|wd|phrase|value|hash|clear|plain|encrypted)|PASS(?=WORD|WD|PHRASE)";
 const NAME = `(?:${PASS}|${["pwd", "secret", "token", "credential", "credentials"].flatMap(spellings).join("|")}|(?:${KEY_OF})[_.-]?(?:key|Key|KEY))`;
-const SUFFIX = "(?:[Ww]ord|WORD|[Ww]d|WD|[Pp]hrase|PHRASE)?[0-9]{0,4}(?:[_.-]?(?:[Vv]alue|[Hh]ash|[Cc]lear|[Pp]lain|[Ee]ncrypted))?";
+const suffix = (digits: number): string =>
+  `(?:[Ww]ord|WORD|[Ww]d|WD|[Pp]hrase|PHRASE)?[0-9]{0,${digits}}(?:[_.-]?(?:[Vv]alue|[Hh]ash|[Cc]lear|[Pp]lain|[Ee]ncrypted))?`;
+const SUFFIX = suffix(4);
+/** FIX-248: more digits in a name, and white space between a name and the brackets and signs that close it; bounded, so the time stays linear. */
+const SUFFIX_WIDE = suffix(16);
+const CLOSERS = "[\"'`)\\]]{0,3}";
+const CLOSERS_WIDE = "(?:[ \\t]{0,3}[\"'`)\\]]){0,16}";
+let wideNames = true;
+/** For the tests: version 18 reads names as `wide` says not (FIX-248). */
+export function setWideNames(on: boolean): void {
+  wideNames = on;
+}
 /**
  * A secret's name, its operator and the value after it, maybe a call's argument, read with no regard to what
  * stands around them: the other reading of broken text. The value is only looked at, so a name glued to its
  * end is read too.
  */
-const NAMED_VALUE = new RegExp(
-  `${NAME}${SUFFIX}["'\`)\\]]{0,3}(?:\\s{0,3}(?:\\+?[=!<>]=?=?|LIKE|IN)\\s{0,3}|[ \\t]{0,3}:[ \\t]{0,3})["'\`(^]{0,3}(?:[A-Za-z_.]{1,40}\\(["'\`]?)?(?=(${VALUE}))`,
-  "g",
-);
+const namedValue = (suffix: string, closers: string): RegExp =>
+  new RegExp(
+    `${NAME}${suffix}${closers}(?:\\s{0,3}(?:\\+?[=!<>]=?=?|LIKE|IN)\\s{0,3}|[ \\t]{0,3}:[ \\t]{0,3})["'\`(^]{0,3}(?:[A-Za-z_.]{1,40}\\(["'\`]?)?(?=(${VALUE}))`,
+    "g",
+  );
+const NAMED_VALUE = namedValue(SUFFIX, CLOSERS);
+const NAMED_VALUE_WIDE = namedValue(SUFFIX_WIDE, CLOSERS_WIDE);
 /** A count after a bare `pass` (`pass: 120`), as src/mask/text.ts reads it. */
 const PASS_COUNT = /^pass\W+\d{1,3}$/i;
 /** A secret's name that ends where the word or its next part does. */
 const NAME_ENDS = new RegExp(`${NAME}${SUFFIX}(?![a-z_]|[A-Z][a-z])`, "g");
+const NAME_ENDS_WIDE = new RegExp(`${NAME}${SUFFIX_WIDE}(?![a-z_]|[A-Z][a-z])`, "g");
 const VALUES = new RegExp(VALUE, "g");
 const VALUE_HERE = new RegExp(`^${VALUE}`);
 const VALUE_CHARACTER = /[^\s"'`()[\]{};,&|^<>=]/;
@@ -320,11 +335,11 @@ const bare = (value: string): string => value.replace(/!{1,9}$/, "");
  */
 function namedValues(text: string): Set<string> {
   const values = new Set<string>();
-  for (const { 0: before, 1: value = "" } of text.matchAll(NAMED_VALUE)) {
+  for (const { 0: before, 1: value = "" } of text.matchAll(wideNames ? NAMED_VALUE_WIDE : NAMED_VALUE)) {
     if (knownWord(value) || (SECRET_WORD.test(value) && !VALUE_THEN_NAME.test(value)) || PASS_COUNT.test(before + value)) continue;
     values.add(value).add(bare(value));
   }
-  for (const { index } of text.matchAll(NAME_ENDS)) {
+  for (const { index } of text.matchAll(wideNames ? NAME_ENDS_WIDE : NAME_ENDS)) {
     const end = valueEnd(text, index);
     if (end === undefined) continue;
     const start = back(text, end, VALUE_CHARACTER, 256);
@@ -346,7 +361,9 @@ const QUERY_TERM_WHOLE = new RegExp(
   `^(?:OR|NQ)?(?:(${FIELD})(?:[!<>]?=|[<>]|(?:NOT ?)?(?:LIKE|IN)|STARTSWITH|ENDSWITH|DOES NOT CONTAIN|CONTAINS|SAMEAS|NSAMEAS|BETWEEN|DYNAMIC|ON|ISEMPTY|ISNOTEMPTY|ANYTHING|EMPTYSTRING)([^"'\`=<>]*)|(?:ORDERBY|ORDERBYDESC|GROUPBY)${FIELD}|EQ)$`,
 );
 /** A secret's name and an operator inside a value (`1,2,3password: x`, `3password): x`): two terms run together. */
-const NAME_IN_VALUE = new RegExp(`${NAME}${SUFFIX}["'\`)\\]]{0,3}\\s{0,3}(?::|LIKE|IN|STARTSWITH|ENDSWITH|CONTAINS)`);
+const nameInValue = (suffix: string, closers: string): RegExp => new RegExp(`${NAME}${suffix}${closers}\\s{0,3}(?::|LIKE|IN|STARTSWITH|ENDSWITH|CONTAINS)`);
+const NAME_IN_VALUE = nameInValue(SUFFIX, CLOSERS);
+const NAME_IN_VALUE_WIDE = nameInValue(SUFFIX_WIDE, CLOSERS_WIDE);
 /** A comparison of a condition in SQL's form: a field, an operator and a quoted literal, a number or a field. */
 const SQL_TERM = new RegExp(`^\\(?(${FIELD}) ?(?:[!<>]?=|<>|[<>]|(?:NOT )?LIKE|IS(?: NOT)?) ?(?:'([^'"\`=<>]*)'|[0-9.]{1,40}|${FIELD}|NULL)\\)?$`);
 
@@ -358,7 +375,9 @@ function wellFormed(text: string): boolean {
   const whole = (terms: string[], term: RegExp): boolean =>
     terms.every((part) => {
       const match = term.exec(part);
-      return match !== null && !gluedName(match[1] ?? "") && !NAME_IN_VALUE.test(match[2] ?? "") && !gluedName(match[2] ?? "");
+      return (
+        match !== null && !gluedName(match[1] ?? "") && !(wideNames ? NAME_IN_VALUE_WIDE : NAME_IN_VALUE).test(match[2] ?? "") && !gluedName(match[2] ?? "")
+      );
     });
   if (/^\s*[[{]/.test(text)) {
     try {

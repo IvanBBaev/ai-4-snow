@@ -284,7 +284,7 @@ test("text that parses keeps its structure: only a bare value, and a comment or 
   // A value that is code after a secret's name: the script is read as a log line too, which masks it (FIX-144).
   assert.equal(
     maskScript('var r = new sn_ws.RESTMessageV2(); r.setRequestHeader("Accept", "application/json"); var token = getToken();').value,
-    `var r = new sn_ws.RESTMessageV2(); r.setRequestHeader("Accept", "application/json"); var token = ${M};`,
+    `var r = new sn_ws.RESTMessageV2(); r.setRequestHeader("${M}", "${M}"); var token = ${M};`,
   );
   assert.equal(maskScript("var token = sha256ToBase64(input); var u_api_key2 = getKey(1);").value, `var token = ${M}; var u_api_key2 = ${M};`);
   // Read as a log line too, the value after the secret's name runs to the white space: the `)` goes with it.
@@ -292,11 +292,12 @@ test("text that parses keeps its structure: only a bare value, and a comment or 
   assert.equal(maskScript(`x(); // token then ${value}`).value, `x(); // token then ${M}`);
   // Masking can leave code that does not parse: the rest of the script still stays, also when it is masked again.
   const broken = maskScript("var o = { password: user.getValue('x'), name: 'Abel Tuter' };").value;
-  assert.ok(broken.endsWith(", name: 'Abel Tuter' };"), broken);
+  // The line names a secret: every literal on it is masked whole (FIX-248).
+  assert.ok(broken.endsWith(`, name: '${M}' };`), broken);
   assert.equal(maskScript(broken, true).value, broken);
   // An unquoted value masked on a first pass leaves a marker where code stood: the script is still read as one that parses.
   const numeric = "var password = 12345678; gs.info('incident list');";
-  assert.equal(maskScript(numeric).value, `var password = ${M}; gs.info('incident list');`);
+  assert.equal(maskScript(numeric).value, `var password = ${M}; gs.info('${M}');`);
   assert.equal(maskScript(maskScript(numeric).value).value, maskScript(numeric).value);
 });
 
@@ -333,9 +334,10 @@ test("an encoded query, a condition in SQL's form and a JSON line are no broken 
     "pass: 120 of 130, token ok",
     "compass: north2 token ok",
     "bypass: rule12 applied, token ok",
-    "token of INC0010042: abel.tuter2 == 'password' ok",
   ])
     assert.equal(log(text), text);
+  // A line that names a secret by a word has every literal on it masked (FIX-248).
+  assert.equal(log("token of INC0010042: abel.tuter2 == 'password' ok"), `token of INC0010042: abel.tuter2 == '${M}' ok`);
   // The same at random: fields that name no secret, compared with secrets' words, ids and names.
   const random = mulberry32(4118);
   const one = (list) => list[Math.floor(random() * list.length)];

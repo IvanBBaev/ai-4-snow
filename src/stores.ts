@@ -108,7 +108,15 @@ const REGISTRY: Record<StoreId, StoreDefinition> = {
     raise: SWEEP,
     forget: SWEEP,
   },
-  live: { id: "live", title: "the last identity a run reported (live.json)", locations: ["data"], raise: SWEEP, forget: SWEEP },
+  live: {
+    id: "live",
+    title: "the last identity a run reported (live.json)",
+    locations: ["data"],
+    // FIX-263: it holds no instance data, and it holds the production signal a raise rests on, which `run --raw` reads
+    // (FIX-139); a discover drops a `false` it cannot show is of the same instance itself (FIX-221).
+    raise: { sweep: false, keeps: "the identity and the production answer the last runs reported: no instance data, and the signal a raise rests on" },
+    forget: SWEEP,
+  },
   capabilities: { id: "capabilities", title: "the probed ES level (capabilities.json)", locations: ["data"], raise: SWEEP, forget: SWEEP },
   attempts: { id: "attempts", title: "the attempt guard's entries (state/attempts.json)", locations: ["data"], raise: GUARD, forget: SWEEP },
   "auth-backoff": { id: "auth-backoff", title: "a failed sign-in (state/<instance>/auth-fail.json)", locations: ["data"], raise: GUARD, forget: SWEEP },

@@ -229,7 +229,7 @@ test("B-959 (B-271): the removal is named also when the profile no longer reads,
   assert.deepEqual([path.dirname(json.out), removal(json)], [ctx.store, []]);
 });
 
-test("B-959: a person's confirmation of a production instance counts: its --out stays where it is named", async () => {
+test("B-959, FIX-263: a person's confirmation of a production instance spares only the warning: the class in force stays confidential, so --out goes only into the store", async () => {
   const confirm = (ctx, fields) => {
     const { record } = readClassRecord(ctx.data, "dev");
     writeClassRecord(ctx.data, "dev", { ...record, confirmedBy: "class", confirmedProduction: true, ...fields });
@@ -237,17 +237,26 @@ test("B-959: a person's confirmation of a production instance counts: its --out 
   const ctx = setup({ dataClass: "internal" });
   assert.equal((await run(ctx, { live: { instanceName: "dev1" } })).exit, 0);
   confirm(ctx);
+  // OD-46: the confirmed internal class is not the class in force while the instance says it is production.
   const { exit, json } = await run(ctx, { live: PRODUCTION, extra: ["--out", "x.json"] });
-  assert.deepEqual([exit, json.out, json.warnings], [0, path.join(ctx.cwd, "x.json"), undefined]);
+  assert.deepEqual([exit, json.failure], [64, "usage"]);
+  assert.match(
+    json.message,
+    /^the class of "dev" is confidential \(raised from internal: the instance says it is production\), so --out writes only into the store /,
+  );
   const gone = await run(ctx, { live: PRODUCTION, value: BIG, during: () => rmSync(ctx.file) });
   assert.deepEqual([path.dirname(gone.json.out), removal(gone.json)], [ctx.store, []], "nothing goes up");
 
-  // Confirmed while the run was out, of the instance that answered: its marks count, not those of the start.
+  // Confirmed while the run was out, of the instance that answered: its marks count, not those of the start, so no
+  // suspected clone; the confirmed production flag keeps confidential in force, so the document goes into the store.
   for (const marks of [{ instanceName: "acmeprod" }, undefined]) {
     const during = setup();
     assert.equal((await run(during, { live: { instanceName: "dev1" } })).exit, 0);
     const named = await run(during, { live: { ...CLONE, production: "true" }, during: () => confirm(during, { marks }), extra: ["--out", "x.json"] });
-    assert.deepEqual([named.exit, named.json.out, named.json.warnings], [0, path.join(during.cwd, "x.json"), undefined]);
+    assert.equal(named.exit, 0);
+    assert.equal(path.dirname(named.json.out), during.store);
+    assert.ok(!(named.json.warnings ?? []).some((one) => one.includes("suspected clone")), JSON.stringify(named.json.warnings));
+    assert.deepEqual(left(during), []);
   }
 });
 

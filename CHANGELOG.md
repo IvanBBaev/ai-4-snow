@@ -934,12 +934,13 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   refused, a spill never goes into the working folder, and the step up runs as any raise does, so what
   the lower class kept is removed. A run, a `probe --capabilities` or a `discover` that the wrapper
   refuses as production now records the flag, which no run there did before, so the floor applies from
-  the next command; `add` over the record an earlier profile of the name left keeps it, shown and
-  confirmed at a terminal. The confirmation still spares the warning at each run, and `class` shows
-  the confirmed class and the class in force. The confirmed instance's own run that reads `false` lets
-  the confirmed class count again, another instance's answer never does, and a later `true` raises it
-  again, unconfirmed. Until now a lower class a person confirmed there stayed in force (B-959's
-  behaviour, reversed) (FIX-263).
+  the next command, whose raise keeps `live.json` (identity and production answer only), so `run
+  --raw` still refuses as `production`; `add` over the record an earlier profile of the name left
+  keeps it, shown and confirmed at a terminal. The confirmation still spares the warning at each run,
+  and `class` shows the confirmed class and the class in force. The confirmed instance's own run that
+  reads `false` lets the confirmed class count again, another instance's answer never does, and a
+  later `true` raises it again, unconfirmed. Until now a lower class a person confirmed there stayed
+  in force (B-959's behaviour, reversed) (FIX-263).
 - `META-HIDDEN-CHAR` refuses where the instance's script engine reads as code what the analyzer
   reads as text or a comment. A character above U+FFFF where the engine reads it otherwise than it
   shows: in code and in comments, one whose low 16 bits are one of its characters or a space

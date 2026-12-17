@@ -766,7 +766,7 @@ test("forget of an instance key sweeps its salt, its identity binding and its st
   assert.ok(existsSync(path.join(copy.configDir, HISTORY_KEY_FILE)), "the installation key is shared and stays");
 });
 
-test("raising the class sweeps knowledge, spill files and markers, and keeps the journal, the guards and the key", async () => {
+test("raising the class sweeps knowledge, spill files and markers, and keeps the journal, live.json (FIX-263), the guards and the key", async () => {
   const { cwd, ...copy } = await copyOfFlow();
   const before = filesOf(copy.dataDir, "dev");
   const receipt = sweepInstance("dev", { ...copy, reason: "raise" });
@@ -777,9 +777,22 @@ test("raising the class sweeps knowledge, spill files and markers, and keeps the
   );
   assert.deepEqual(
     receipt.kept.map(({ store }) => store),
-    ["journal", "deleted-builds", "attempts", "auth-backoff", "history-key", "instance-salt", "store-identity", "data-class", "story-key", "profile", "locks"],
+    [
+      "journal",
+      "deleted-builds",
+      "live",
+      "attempts",
+      "auth-backoff",
+      "history-key",
+      "instance-salt",
+      "store-identity",
+      "data-class",
+      "story-key",
+      "profile",
+      "locks",
+    ],
   );
-  const kept = new Set(["journal", "deleted-builds", "attempts", "auth-backoff", "data-class", "locks"]);
+  const kept = new Set(["journal", "deleted-builds", "live", "attempts", "auth-backoff", "data-class", "locks"]);
   assert.deepEqual(
     filesOf(copy.dataDir, "dev"),
     before.filter((line) => kept.has(line.split(" ")[0])),
@@ -801,7 +814,8 @@ const RAISED = {
   builds: "swept",
   "deleted-builds": "kept",
   lineage: "swept",
-  live: "swept",
+  // FIX-263: the identity and production answer a raise rests on, no instance data.
+  live: "kept",
   capabilities: "swept",
   attempts: "kept",
   "auth-backoff": "kept",

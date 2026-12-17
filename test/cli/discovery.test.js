@@ -433,7 +433,9 @@ test("a current.txt that is lost, torn or names a build without meta.json is wri
 });
 
 test("a discover that publishes nothing keeps the production flag --raw goes by: the false a wrapped run read, and a refusal until a wrapped run reads false (B-330)", async () => {
-  const { env } = setup();
+  // Confidential with an authorisation record, so the refusal's production flag raises no class (FIX-263): the build stays.
+  const env = testEnv();
+  writeInstance(env, "dev", { dataClass: "confidential", auth: {} });
   const script = path.join(tempDir("ai4snow-disc-"), "print.js");
   writeFileSync(script, "gs.print('x');");
   // On an instance that says it is production, the wrapper refuses every script before its first line.

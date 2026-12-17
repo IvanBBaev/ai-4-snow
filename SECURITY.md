@@ -2048,7 +2048,7 @@ What raising the data class removes, and what it keeps (the registry is `src/sto
 
 | Removed | Kept |
 | --- | --- |
-| knowledge builds, the current and the one before, with raw rows, pages and the index; the list of published builds (`builds.jsonl`) and `confirmed.json`; discover's staging; `live.json`, `capabilities.json`, `STALE.md`; spill files in the data folder and in the `.ai4snow/out` of the working folder the command runs in | the journal (no line holds a result's value, but the scripts, reasons and messages stay: `history purge` removes them); the list of deleted builds; the two guards' files (blocked attempts, failed sign-in); keys, salts and the identity binding; the confirmed class; the profile; locks |
+| knowledge builds, the current and the one before, with raw rows, pages and the index; the list of published builds (`builds.jsonl`) and `confirmed.json`; discover's staging; `capabilities.json`, `STALE.md`; spill files in the data folder and in the `.ai4snow/out` of the working folder the command runs in | `live.json`, the identity and the production answer the last runs reported, which hold no instance data and the signal a raise rests on (FIX-263); the journal (no line holds a result's value, but the scripts, reasons and messages stay: `history purge` removes them); the list of deleted builds; the two guards' files (blocked attempts, failed sign-in); keys, salts and the identity binding; the confirmed class; the profile; locks |
 
 A link is removed but never followed. A path in the instance's own folders that no store
 owns, or one that cannot be removed, keeps the raise open and is named in a warning at every next

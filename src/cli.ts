@@ -7,6 +7,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, r
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  assertKeysApart,
   dataHome,
   defaultInstanceName,
   describeInstances,
@@ -3826,6 +3827,8 @@ async function dispatch(argv: string[], io: CliIo, deps: ResolvedDeps, called: {
     return EXIT.ok;
   }
   if (subcommand !== undefined) called.command = `${name} ${subcommand}`;
+  // FIX-245: two profiles whose hosts share an instance key are refused before anything reads or writes a store.
+  assertKeysApart(deps.env);
   if (["run", "probe", "discover"].includes(command.name)) {
     const insecure = insecureTlsProblem(deps.env);
     if (insecure) throw new ConfigError(insecure, "unset NODE_TLS_REJECT_UNAUTHORIZED; to trust a corporate CA, set NODE_EXTRA_CA_CERTS to its PEM file");

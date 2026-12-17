@@ -8,6 +8,7 @@ import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch
 import { keysetPage, pageRequest, plausible } from "./support/knowledge.mjs";
 import { tempDir } from "./support/tmp.mjs";
 import { ConfigError } from "../build/errors.js";
+import { sharedKey } from "../build/identity.js";
 import { DATASETS } from "../build/knowledge/extract.js";
 import {
   IDENTITY_FILE,
@@ -99,6 +100,39 @@ test("every key is limited to [a-z0-9-] (with the reserved _ prefix) and at most
 
 test("a host without any usable character is a config error", () => {
   for (const host of ["", "  ", "...", "-.-"]) assert.throws(() => instanceKey(host), ConfigError, JSON.stringify(host));
+});
+
+test("FIX-245: sharedKey finds two hosts that differ but share an instance key; the same host twice is no clash", () => {
+  for (const [first, second, key] of [
+    ["[2001:db8::1]", "[2001:db8:1::]", "2001-db8-1"],
+    ["dev.example.com", "dev-example.com", "dev-example-com"],
+  ]) {
+    assert.equal(instanceKey(first), instanceKey(second), "the key alone does not tell the two hosts apart");
+    const profiles = [
+      { name: "a", host: first },
+      { name: "c", host: "other.example.com" },
+      { name: "b", host: second },
+    ];
+    assert.deepEqual(sharedKey(profiles), { key, first: profiles[0], second: profiles[2] });
+  }
+  assert.equal(
+    sharedKey([
+      { name: "a", host: "dev.example.com" },
+      { name: "b", host: "DEV.example.com." },
+      { name: "c", host: "dev.example.com:443" },
+    ]),
+    undefined,
+    "the same host, as the key and its binding read it",
+  );
+  assert.equal(
+    sharedKey([
+      { name: "a", host: "..." },
+      { name: "b", host: "-.-" },
+      { name: "c", host: "dev.example.com" },
+    ]),
+    undefined,
+    "a host without a key is left out",
+  );
 });
 
 // --- instance.json ---

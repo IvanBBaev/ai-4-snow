@@ -37,3 +37,30 @@ export function instanceKey(host: string): string {
   }
   return avoidDeviceName(key);
 }
+
+/**
+ * FIX-245: the first two of `profiles` whose hosts differ but share an instance key, as
+ * `dev.example.com` and `dev-example.com`, or `[2001:db8::1]` and `[2001:db8:1::]`, do: every store
+ * keyed by it (the history, the state folder, the approval keys) would mix the two instances. A host
+ * is read as the key and its binding (src/keys.ts) read it, lowercased and without a port or a
+ * trailing dot, so the same host in two profiles shares its stores, as it always has; a caller passes
+ * an IPv6 address in one spelling. A host without a key is left out: every command that needs its key
+ * refuses it.
+ */
+export function sharedKey<P extends { host: string }>(profiles: readonly P[]): { key: string; first: P; second: P } | undefined {
+  const named = (host: string): string => host.trim().toLowerCase().replace(/:\d*$/, "").replace(/\.+$/, "");
+  const byKey = new Map<string, P>();
+  for (const profile of profiles) {
+    let key: string;
+    try {
+      key = instanceKey(profile.host);
+    } catch (error) {
+      if (error instanceof ConfigError) continue;
+      throw error;
+    }
+    const first = byKey.get(key);
+    if (!first) byKey.set(key, profile);
+    else if (named(first.host) !== named(profile.host)) return { key, first, second: profile };
+  }
+  return undefined;
+}

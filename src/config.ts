@@ -10,6 +10,8 @@
 // SN_WRITES=story-only keeps `run --write` off a profile (OD-53, B-948); `add` writes both.
 // SN_AUTH_* is the authorisation record (B-230; src/mandate.ts): only a person writes it into the
 // file, as the waiver; a record that is not complete and well formed is a ConfigError everywhere.
+// Two profiles on different hosts never share an instance key (FIX-245): `add` refuses such a host,
+// and the CLI refuses such a pair at start, before any command reads or writes a store.
 // The default instance name lives in ~/.config/ai-4-snow/default (one line),
 // or comes from AI4SNOW_INSTANCE. AI4SNOW_HOME relocates the whole folder.
 
@@ -19,6 +21,7 @@ import path from "node:path";
 import { grantsBroadAccess, systemAclReader, type AclReader } from "./acl.js";
 import { ConfigError } from "./errors.js";
 import { writeFileAtomic } from "./fs/atomic.js";
+import { sharedKey } from "./identity.js";
 import { isDeviceName } from "./knowledge/paths.js";
 import { parseAuthRecord, type AuthorisationView, type AuthRecord } from "./mandate.js";
 import { resolvePaths, type Paths } from "./paths.js";
@@ -376,7 +379,8 @@ function assertPlainValue(option: string, what: string, value: string): void {
 
 /**
  * Writes a new instance file (mode 0600) with an empty password for the owner to fill in.
- * The name is lower-cased; one that differs from an existing name only by case is refused.
+ * The name is lower-cased; one that differs from an existing name only by case is refused, and so is
+ * a host that is not another profile's host but has its instance key (FIX-245).
  * Host and user must be plain lines (no control characters). `check`: only checks, and writes nothing.
  */
 export function addInstance(
@@ -403,6 +407,14 @@ export function addInstance(
     );
   }
   if (clash || existsSync(file)) throw new ConfigError(`Instance "${name}" already exists: ${file}`);
+  const shared = sharedKey([...profileHosts(env), { name, host: new URL(baseUrl).host }]);
+  if (shared?.second.name === name) {
+    throw new ConfigError(
+      `Instance "${name}"${on(shared.second.host)} would share its instance key with instance "${shared.first.name}"${on(shared.first.host)}, a different host, and so its history, state and approval keys. Nothing was written`,
+      `use another host name of that instance, such as its *.service-now.com name, or remove instance "${shared.first.name}" first (${profileFile(shared.first.name, env)})`,
+    );
+  }
+  if (shared) throw keysShared(shared, env);
   if (options.check) return file;
   mkdirSync(instancesDir(env), { recursive: true, mode: 0o700 });
   const body =
@@ -463,8 +475,65 @@ export function profileHost(name: string, env: Env = process.env): string {
     const known = listInstanceNames(env);
     throw new ConfigError(`Unknown instance "${name}".` + (known.length ? ` Known: ${known.join(", ")}` : ""));
   }
-  const values = readInstanceFile(file);
+  return hostOf(readInstanceFile(file));
+}
+
+/** A profile's host as `instances` shows it. */
+function hostOf(values: Record<string, string>): string {
   return new URL(normalizeBaseUrl(values.SN_INSTANCE ?? "", { customDomain: customDomainFlag(values) })).host;
+}
+
+const profileFile = (name: string, env: Env): string => path.join(instancesDir(env), `${name}.env`);
+
+/** ` on <host>` for a message, or nothing when the host is not a plain DNS name (FIX-014). */
+function on(host: string): string {
+  const shown = shownHost(host);
+  return shown === host ? ` on ${host}` : "";
+}
+
+/**
+ * The profiles with their hosts as `instances` shows them, for FIX-245's check. A profile whose file
+ * cannot be read, does not parse or names a host the CLI refuses is left out: no command can use it.
+ * A folder that cannot be listed is not checked, as no command lists it: doctor fails it (FIX-018).
+ * Any other error is thrown, as the profiles cannot be checked then.
+ */
+function profileHosts(env: Env): { name: string; host: string }[] {
+  const systemError = (error: unknown): boolean => typeof (error as NodeJS.ErrnoException | undefined)?.code === "string";
+  let names: string[];
+  try {
+    names = listInstanceNames(env);
+  } catch (error) {
+    if (!systemError(error)) throw error;
+    return [];
+  }
+  const hosts: { name: string; host: string }[] = [];
+  for (const name of names) {
+    try {
+      hosts.push({ name, host: hostOf(readInstanceFile(profileFile(name, env))) });
+    } catch (error) {
+      if (!(error instanceof ConfigError) && !systemError(error)) throw error;
+    }
+  }
+  return hosts;
+}
+
+function keysShared(shared: { first: { name: string; host: string }; second: { name: string; host: string } }, env: Env): ConfigError {
+  const { first, second } = shared;
+  return new ConfigError(
+    `Instances "${first.name}"${on(first.host)} and "${second.name}"${on(second.host)} point at different hosts that share one instance key, so they would share its history, state and approval keys. No command runs while both are configured`,
+    `point one of the two profiles at another host name of its instance, such as its *.service-now.com name, or remove one of them: ${profileFile(first.name, env)} or ${profileFile(second.name, env)}`,
+  );
+}
+
+/**
+ * FIX-245: the profile loader's check, which the CLI runs at start, before any command reads or
+ * writes a store. Two profiles whose hosts differ but share an instance key are refused, as every
+ * store keyed by it (the history, the state folder, the approval keys) would mix the two instances.
+ * The same host in two profiles, written in another case, with the port or a trailing dot, shares its stores as before.
+ */
+export function assertKeysApart(env: Env = process.env): void {
+  const shared = sharedKey(profileHosts(env));
+  if (shared) throw keysShared(shared, env);
 }
 
 /** The protection, the ticket waiver, the data class and the authorisation record of a profile, read without needing its password (for `check`). */

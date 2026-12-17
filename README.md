@@ -237,6 +237,11 @@ SN_PROTECTED=false
   which stores `SN_CUSTOM_DOMAIN=true`; `instances` shows it as `customDomain`.
 - Instance names are lower-cased by `add` and `use`, may not be Windows device names (`con`,
   `nul`, `com1`, …) and may not differ from an existing name only by case.
+- Two profiles may point at one host, in any case, with `:443` or a trailing dot, and then share its
+  stores. Two hosts that differ but map to one instance key (`dev.example.com` and `dev-example.com`,
+  `https://[2001:db8::1]` and `https://[2001:db8:1::]`) would share the history, the state and the
+  approval keys: `add` refuses the second, and a pair written by hand makes every command exit 64,
+  naming both profiles, before it reads or writes a store (FIX-245).
 - `AI4SNOW_INSTANCE` overrides the default instance.
 
 ### The authorisation record

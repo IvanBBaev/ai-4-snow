@@ -148,8 +148,8 @@ test("the legs of each tier: ci.yml takes its matrices and floor from the plan a
   assert.equal(jobField(nightlyJobs.get("check-macos"), "timeout-minutes"), "45", "OD-71's limit for a macOS leg, kept after the cut (OD-77, E17-Q3)");
   assert.equal(
     jobField(nightlyJobs.get("check"), "timeout-minutes"),
-    "${{ matrix.os == 'windows-latest' && 25 || 15 }}",
-    "OD-75's 25 for a Windows leg, 15 for Linux",
+    "${{ matrix.os == 'windows-latest' && 40 || 25 }}",
+    "CHORE-007: 40 for a Windows leg, 25 for Linux, as the check job runs coverage and perf (OD-77, E17-Q3)",
   );
   assert.match(nightlyJobs.get("check-macos"), /^ {4}env: \*check-env\n {4}steps: \*check-steps\n?$/m);
   assert.equal(jobField(nightlyJobs.get("check-macos"), "name"), jobField(nightlyJobs.get("check"), "name"));

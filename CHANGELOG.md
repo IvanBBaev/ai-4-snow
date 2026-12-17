@@ -1011,12 +1011,12 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `<name>.env` in the profiles folder: another file that the file system opens by that path
   (`b.ENV`, or a name with a Kelvin sign as `K.env`) is no profile, and `-i b` is refused with the
   hint to rename it; a name that differs from its file's only by case (`-i DEV` for `dev.env`) is
-  refused on macOS and Windows too, as it was on Linux, with the hint to the profile's name. Known
-  issue: a profile that an older `add --custom-domain` wrote for a host without a dot cannot be told
-  from a profile of the instance it names, so it still points at `<host>.service-now.com`. Check
-  `SN_INSTANCE` in each profile with `SN_CUSTOM_DOMAIN=true`; where it has no dot, remove the profile
-  and add it again with the full URL (`--host https://<host> --custom-domain`), or write that URL
-  into `SN_INSTANCE` (FIX-245).
+  refused on macOS and Windows too, as it was on Linux, with the hint to the profile's name. A
+  profile with `SN_CUSTOM_DOMAIN=true` whose `SN_INSTANCE` has neither a dot nor a scheme, which an
+  older `add --custom-domain` wrote for a host without a dot, is refused by every command but
+  `doctor`, which reports it, with the hint to write the host's full URL into `SN_INSTANCE`
+  (`SN_INSTANCE=https://intranet`); `add --host intranet --custom-domain` is refused the same way
+  (FIX-245).
 - A record the analyzer cannot be sure of (one a template's tag gives, or one that `table` gives
   through a variable that holds `A4S`, declared or not) counts as a value of no known type for the
   namespace rule and the never list's checks of a field set: a member of it whose name says it runs

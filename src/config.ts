@@ -197,6 +197,13 @@ function shownHost(hostname: string): string {
 }
 
 /**
+ * A custom domain named without a dot or a scheme (FIX-245): every reader would take it as `<value>.service-now.com`,
+ * another instance than the custom domain it means, and send the password there. `add` never writes it; an older
+ * `add --custom-domain` wrote it for a host without a dot.
+ */
+export class AmbiguousHostError extends ConfigError {}
+
+/**
  * The https origin of an instance. Rejects userinfo, paths, queries, fragments, ports other than
  * 443 and hosts outside the ServiceNow domains unless `customDomain` is set. `label` names the
  * value's source in the messages (SN_INSTANCE, or `--host` for `add`). A message never repeats
@@ -208,6 +215,14 @@ export function normalizeBaseUrl(instance: string, options: { customDomain?: boo
   const trimmed = instance.trim().replace(/\/+$/, "");
   if (!trimmed) throw new ConfigError(`${label} is empty`);
   if (trimmed.includes("@")) throw new ConfigError(`${label} must not contain user info ("@"); give the instance host only`);
+  if (options.customDomain && !/^[a-z]+:\/\//i.test(trimmed) && !trimmed.includes(".")) {
+    throw new AmbiguousHostError(
+      `${label} names a custom domain without a dot or a scheme, which would be read as an instance under service-now.com, another instance than the custom domain (the value is not shown)`,
+      label === "SN_INSTANCE"
+        ? "the user writes the host's full URL into SN_INSTANCE: https://<host> for a custom domain (SN_INSTANCE=https://intranet), or removes SN_CUSTOM_DOMAIN for an instance under service-now.com"
+        : `give the host's full URL: ${label} https://<host> for a custom domain, or the instance's name without --custom-domain`,
+    );
+  }
   const withScheme = /^[a-z]+:\/\//i.test(trimmed) ? trimmed : trimmed.includes(".") ? `https://${trimmed}` : `https://${trimmed}.service-now.com`;
   let url: URL;
   try {
@@ -409,7 +424,9 @@ export function addInstance(
   // Written so that every loader reads it back as this host: one without a dot (a dotless custom domain, an
   // IPv6 literal) keeps its scheme, as a loader reads a bare name as `<name>.service-now.com`.
   const stored = readsBackAs(parsedHost, customDomain) === parsedHost ? parsedHost : baseUrl;
-  const shared = sharedKey([...profileHosts(env), { name, host: parsedHost }]);
+  const known = profileHosts(env);
+  if (known.ambiguous) throw known.ambiguous;
+  const shared = sharedKey([...known.hosts, { name, host: parsedHost }]);
   if (shared?.second.name === name) {
     throw new ConfigError(
       `Instance "${name}"${on(shared.second.host)} would share its instance key with instance "${shared.first.name}"${on(shared.first.host)}, a different host, and so its history, state and approval keys. The profile was not written`,
@@ -553,28 +570,37 @@ function renameHint(name: string, env: Env, lowerCaseOnly = false): string | und
 /**
  * The profiles with their hosts as `instances` shows them, for FIX-245's check: the entries named exactly `<name>.env`,
  * as the loaders take them. A profile whose file cannot be read, does not parse or names a host the CLI refuses is left
- * out: every loader refuses it too. A folder that cannot be listed is refused (listedEntries), unless `unlisted` is
- * "skip": doctor runs on to report it (FIX-018). Any other error is thrown, as the profiles cannot be checked then.
+ * out: every loader refuses it too, but one that names a custom domain without a dot or a scheme comes back as
+ * `ambiguous`, for the caller to refuse. A folder that cannot be listed is refused (listedEntries); with `doctor`, neither
+ * is, as doctor runs on to report them (FIX-018). Any other error is thrown, as the profiles cannot be checked then.
  */
-function profileHosts(env: Env, options: { unlisted?: "skip" } = {}): { name: string; host: string }[] {
+function profileHosts(env: Env, options: { doctor?: true } = {}): { hosts: { name: string; host: string }[]; ambiguous?: ConfigError } {
   let entries: string[];
   try {
     entries = listedEntries(instancesDir(env)).sort();
   } catch (error) {
-    if (options.unlisted === "skip" && error instanceof UnlistedProfilesError) return [];
+    if (options.doctor && error instanceof UnlistedProfilesError) return { hosts: [] };
     throw error;
   }
   const hosts: { name: string; host: string }[] = [];
+  let ambiguous: ConfigError | undefined;
   for (const entry of entries) {
     const name = entry.endsWith(".env") ? entry.slice(0, -".env".length) : "";
     if (!isValidName(name)) continue;
     try {
       hosts.push({ name, host: hostOf(readInstanceFile(profileFile(name, env))) });
     } catch (error) {
+      if (error instanceof AmbiguousHostError) {
+        ambiguous ??= new AmbiguousHostError(
+          `Instance "${name}": ${error.message}. No command but doctor runs while it is configured`,
+          `${error.hint ?? ""} (${profileFile(name, env)})`,
+        );
+        continue;
+      }
       if (!(error instanceof ConfigError) && !systemError(error)) throw error;
     }
   }
-  return hosts;
+  return { hosts, ...(ambiguous ? { ambiguous } : {}) };
 }
 
 function keysShared(shared: { first: { name: string; host: string }; second: { name: string; host: string } }, env: Env): ConfigError {
@@ -589,11 +615,14 @@ function keysShared(shared: { first: { name: string; host: string }; second: { n
  * FIX-245: the profile loader's check, which the CLI runs at start, before any command reads or
  * writes a store. Two profiles whose hosts differ but share an instance key are refused, as every
  * store keyed by it (the history, the state folder, the approval keys) would mix the two instances,
- * and so is a profiles folder that cannot be listed, unless `unlisted` is "skip" (doctor's).
+ * and so are a profiles folder that cannot be listed and a profile that names a custom domain without a dot or a
+ * scheme, but for doctor, which reports them.
  * The same host in two profiles, written in another case, with the port or a trailing dot, shares its stores as before.
  */
-export function assertKeysApart(env: Env = process.env, options: { unlisted?: "skip" } = {}): void {
-  const shared = sharedKey(profileHosts(env, options));
+export function assertKeysApart(env: Env = process.env, options: { doctor?: true } = {}): void {
+  const { hosts, ambiguous } = profileHosts(env, options);
+  if (ambiguous && !options.doctor) throw ambiguous;
+  const shared = sharedKey(hosts);
   if (shared) throw keysShared(shared, env);
 }
 

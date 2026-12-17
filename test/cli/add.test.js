@@ -214,3 +214,35 @@ test("add proposes a class for the host every loader reads back: a dotless custo
   assert.doesNotMatch(out.stderr, /personal developer instance/);
   assert.equal(profileHost("qa", env), "dev12345");
 });
+
+test("a profile that names a custom domain without a dot or a scheme, as an older add wrote it, makes every command but doctor refuse; doctor reports it; the value never shows", async () => {
+  const env = testEnv();
+  writeInstance(env, "a", { host: "dev.example.com", customDomain: true });
+  // What an older `add --custom-domain --host https://s3cretvalue` wrote: every reader took it as s3cretvalue.service-now.com.
+  writeInstance(env, "old", { host: "s3cretvalue", customDomain: true });
+  for (const name of commandNames()) {
+    const out = await runCli([...name.split(" "), ...(/^agent (un)?install$/.test(name) ? ["--dry-run"] : [])], { env });
+    assert.ok(!`${out.stdout}${out.stderr}`.includes("s3cretvalue"), `${name}: the value is never shown`);
+    if (name === "doctor") {
+      const check = out.json.checks.find((c) => c.check === "profile" && c.instance === "old");
+      assert.deepEqual([check.status, out.exit], ["fail", 64], "doctor runs on and reports it");
+      assert.match(check.detail, /^SN_INSTANCE names a custom domain without a dot or a scheme/);
+      assert.match(check.hint, /^the user writes the host's full URL into SN_INSTANCE: .*SN_INSTANCE=https:\/\/intranet/);
+      continue;
+    }
+    assert.equal(out.exit, 64, `${name}: ${out.stderr}`);
+    assert.equal(out.json?.failure, "config", name);
+    assert.match(out.json.message, /^Instance "old": SN_INSTANCE names a custom domain without a dot or a scheme/, name);
+    assert.match(out.json.hint, /^the user writes the host's full URL into SN_INSTANCE: .*SN_INSTANCE=https:\/\/intranet.* \(.*old\.env\)$/, name);
+  }
+});
+
+test("add refuses a custom domain given without a dot or a scheme and writes nothing", async () => {
+  const env = testEnv();
+  const out = await runCli(["add", "x", "--host", "intranet", "--custom-domain", "--user", "admin"], { env });
+  assert.equal(out.exit, 64, out.stderr);
+  assert.equal(out.json.failure, "config");
+  assert.match(out.json.message, /^--host names a custom domain without a dot or a scheme/);
+  assert.match(out.json.hint, /--host https:\/\/<host> for a custom domain/);
+  assert.equal(existsSync(path.join(env.AI4SNOW_HOME, "instances", "x.env")), false);
+});

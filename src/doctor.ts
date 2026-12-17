@@ -27,6 +27,7 @@ import {
   type SkillTarget,
 } from "./agent-install.js";
 import {
+  AmbiguousHostError,
   configHome,
   defaultInstanceName,
   instancesDir,
@@ -916,8 +917,10 @@ export function profileCheck(name: string, env: Env, home: string, now: () => nu
     host = new URL(normalizeBaseUrl(values.SN_INSTANCE ?? "", { customDomain: /^(1|true|yes)$/i.test(values.SN_CUSTOM_DOMAIN ?? "") })).host;
   } catch (error) {
     if (!(error instanceof CliError)) throw error;
-    // The message names SN_INSTANCE and never repeats a value that holds user info (FIX-014).
-    return { check: fail("profile", message(error), "the user fixes SN_INSTANCE in the instance file", at) };
+    // The message names SN_INSTANCE and never repeats a value that holds user info (FIX-014); a custom domain without a dot
+    // or a scheme says how the user writes it (FIX-245).
+    const hint = error instanceof AmbiguousHostError && error.hint ? error.hint : "the user fixes SN_INSTANCE in the instance file";
+    return { check: fail("profile", message(error), hint, at) };
   }
   const missing = ["SN_USER", "SN_PASSWORD"].filter((key) => !values[key]);
   const protection = values.SN_PROTECTED === undefined ? "protected (SN_PROTECTED missing: protected by default)" : isProtected ? "protected" : "not protected";

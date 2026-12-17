@@ -237,7 +237,10 @@ SN_PROTECTED=false
   which stores `SN_CUSTOM_DOMAIN=true`; `instances` shows it as `customDomain`. A bare name without
   a dot is read as `<name>.service-now.com`, so `add` writes a host without a dot (a custom domain
   such as `https://intranet`, an IPv6 address) with its `https://`, and every command reads it back
-  as that host (FIX-245).
+  as that host. A custom domain named without a dot or a scheme (`SN_CUSTOM_DOMAIN=true` with
+  `SN_INSTANCE=intranet`, as an older `add` wrote it, or `add --host intranet --custom-domain`) is
+  refused by every command but `doctor`, which reports it: its full URL
+  (`SN_INSTANCE=https://intranet`) is written instead (FIX-245).
 - Instance names are lower-cased by `add` and `use`, may not be Windows device names (`con`,
   `nul`, `com1`, …) and may not differ from an existing name only by case. A profile is exactly a
   file named `<name>.env`: another file that the file system opens by that path, such as `b.ENV`,

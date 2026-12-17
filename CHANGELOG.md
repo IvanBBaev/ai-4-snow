@@ -1007,6 +1007,13 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
   reads `false` lets the confirmed class count again, another instance's answer never does, and a
   later `true` raises it again, unconfirmed. Until now a lower class a person confirmed there stayed
   in force (B-959's behaviour, reversed) (FIX-263).
+- At a terminal, `add` over a class record that cannot be read shows it as not usable before the
+  class question, as `class --lower` does, and replaces it only once the person types the profile's
+  name, which `class --lower` asks too: until then its fail-closed `confidential` stays in force, with
+  anything it held, such as a production flag, a suspected clone or an open raise. A lower class
+  confirmed so runs the sweep a lowering runs, at the next asking command. At a terminal `add` also
+  changes nothing when the record it showed changed while the person answered. Until now it overwrote
+  such a record without a word, and a `synthetic` answer then swept nothing (FIX-270).
 - `META-HIDDEN-CHAR` refuses where the instance's script engine reads as code what the analyzer
   reads as text or a comment. A character above U+FFFF where the engine reads it otherwise than it
   shows: in code and in comments, one whose low 16 bits are one of its characters or a space

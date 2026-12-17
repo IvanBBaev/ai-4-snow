@@ -122,7 +122,9 @@ SN_PROTECTED=false
   While the instance says that it is production (a run, a `probe --capabilities` or a `discover`
   that the wrapper refuses as production says it too), the class is at least `confidential`, also
   over a lower class a person confirmed, until a run of the confirmed instance reads that it is not
-  (FIX-263). A record that cannot be read makes the class `confidential` too.
+  (FIX-263). A record that cannot be read makes the class `confidential` too, until a person
+  confirms a class with `class --lower`, or with `add` at a terminal, which shows it first and asks
+  for the profile's name (FIX-270).
 - `ai-4-snow class -i <name> --lower [--data-class <class>] [--env <role>]` lowers the class,
   changes the role, or confirms both after a suspected clone. It is for a person: only at a
   terminal (else exit 64), after typing the profile's name. Every agent recipe that can deny a

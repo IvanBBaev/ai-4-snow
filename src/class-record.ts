@@ -282,6 +282,14 @@ export interface ClassState {
   raisedByHand: boolean;
 }
 
+/**
+ * The line that names a record that cannot be used (B-271): its class counts as `confidential` until a person confirms
+ * one, which `how` says where; `class --lower` and `add` at a terminal show it before their question (FIX-270).
+ */
+export function unusableRecord(name: string, why: string, how: string): string {
+  return `${name}: the record of its confirmed class is not usable (${why}), so the class is confidential, and what is stored was kept under a class nobody knows: ${how}, and the next run, probe or discover then removes what is stored, unless the class is synthetic`;
+}
+
 /** The class, role and policy in force for a profile at `now`, from its file and its record. Reads only. */
 export function classState(declared: DeclaredClass, dataDir: string, now: () => number = Date.now): ClassState {
   const read = readClassRecord(dataDir, declared.name);
@@ -298,11 +306,7 @@ export function classState(declared: DeclaredClass, dataDir: string, now: () => 
   const role = record && record.role !== "undeclared" ? record.role : declared.role;
   if (role !== declared.role)
     warnings.push(`${name}: the profile says the role ${declared.role}, but ${role} was confirmed and counts: a person changes it with ${confirm}`);
-  if (read.state === "bad") {
-    warnings.push(
-      `${name}: the record of its confirmed class is not usable (${read.why}), so the class is confidential, and what is stored was kept under a class nobody knows: a person confirms the class again with ${confirm}, and the next run, probe or discover then removes what is stored, unless the class is synthetic`,
-    );
-  }
+  if (read.state === "bad") warnings.push(unusableRecord(name, read.why, `a person confirms the class again with ${confirm}`));
   const authorised = recordOn(declared.authorisation, now);
   // Whether a clone was suspected is in that record: without it the authorisation does not count either.
   if (read.state === "bad" && authorised.record === "valid")

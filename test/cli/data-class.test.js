@@ -683,6 +683,66 @@ test("what was stored under a record that cannot be read is swept once a class a
   assert.deepEqual([json.dataClass, recordOf(added, "qa").applied], ["confidential", "synthetic"]);
 });
 
+test("FIX-270: at a terminal, add over a class record that cannot be read shows it before the question and replaces it only once the profile's name is typed, as class --lower asks", async () => {
+  /** An earlier profile "qa" whose record can no longer be read, and whose knowledge stays. */
+  const left = async () => {
+    const env = testEnv();
+    await add(env, OTHER, ["--data-class", "synthetic"]);
+    writeKnowledge("qa", OTHER, knowledgeFixture("acme-dev"), 1, dataDir(env));
+    writeFileSync(classFile(dataDir(env), "qa"), "{");
+    rmSync(path.join(env.AI4SNOW_HOME, "instances", "qa.env"));
+    return env;
+  };
+  const profile = (env) => path.join(env.AI4SNOW_HOME, "instances", "qa.env");
+  const status = async (env) => (await runCli(["kb", "status", "-i", "qa"], { env })).json.status;
+  // A name that does not match, or input that ends, changes nothing: the record still counts as confidential.
+  for (const stdin of ["internal\nqb\n", "internal\n"]) {
+    const env = await left();
+    const { exit, json, stderr } = await add(env, OTHER, [], { ...TTY, stdin });
+    assert.equal(exit, 64, stdin);
+    assert.match(json.message, /nothing was changed$/, stdin);
+    assert.match(
+      stderr,
+      /qa: the record of its confirmed class is not usable \(it is not JSON\), so the class is confidential, .*: the class you confirm replaces it, with anything it held, such as a production flag or a suspected clone, .*\n.*The data class says/,
+      stdin,
+    );
+    assert.equal(readFileSync(classFile(dataDir(env), "qa"), "utf8"), "{", stdin);
+    assert.equal(existsSync(profile(env)), false, stdin);
+  }
+  // Typed, with the class given by --data-class: the record is replaced, and what was stored under a class nobody knows
+  // goes at the next asking command, as after class --lower.
+  const env = await left();
+  const { exit, json, stderr } = await add(env, OTHER, ["--data-class", "internal"], { ...TTY, stdin: "qa\n" });
+  assert.equal(exit, 0, stderr);
+  assert.match(
+    stderr,
+    /not usable .*\n.*qa \([^)]+\): the class goes from confidential down to internal \(.*\), the role is undeclared\. Type the profile's name to confirm:/,
+  );
+  assert.deepEqual([json.dataClass, recordOf(env, "qa").dataClass, recordOf(env, "qa").applied], ["internal", "internal", "synthetic"]);
+  assert.equal(await status(env), "ready");
+  await runCli(["use", "qa"], { env });
+  assert.notEqual(await status(env), "ready", "what was kept under a class nobody knows is removed");
+  // A record that changed while the person answered is not the one they confirmed a class over.
+  const raced = await left();
+  async function* typed() {
+    writeClassRecord(dataDir(raced), "qa", {
+      v: 1,
+      dataClass: "internal",
+      role: "undeclared",
+      confirmedAt: "x",
+      confirmedBy: "add",
+      applied: "internal",
+      production: "2026-01-01T00:00:00.000Z",
+    });
+    yield "qa\n";
+  }
+  const changed = await add(raced, OTHER, ["--data-class", "internal"], { ...TTY, stdin: typed() });
+  assert.equal(changed.exit, 64);
+  assert.match(changed.json.message, /^the class record of "qa" changed meanwhile: nothing was changed$/);
+  assert.equal(recordOf(raced, "qa").production, "2026-01-01T00:00:00.000Z");
+  assert.equal(existsSync(profile(raced)), false);
+});
+
 test("a class that is lowered before its raise was carried out still has the sweep of the class it is lowered to", async () => {
   const env = testEnv();
   declare(stored(env, "synthetic"), "confidential");

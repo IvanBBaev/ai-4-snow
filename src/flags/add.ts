@@ -3,7 +3,8 @@
 //
 // `add` at a terminal asks for the class and proposes one from the host (policy.ts's proposeClass);
 // without a terminal it takes `--data-class`, else the class is `confidential` with a warning, never
-// lower. `--env` declares the environment's role. `class -i <name> --lower` lowers a class, changes
+// lower. Over a class record that cannot be read, `add` at a terminal shows it first and the person
+// types the profile's name too (FIX-270). `--env` declares the environment's role. `class -i <name> --lower` lowers a class, changes
 // the role or confirms both after a suspected clone: only for a person at a terminal, who types the
 // profile's name. Both write the profile and the confirmed record (src/class-record.ts).
 
@@ -37,6 +38,7 @@ import {
   type RaiseRecord,
   type RaiseResult,
   type ReadRecord,
+  unusableRecord,
 } from "../class-record.js";
 import { CliError, ConfigError, EXIT, UsageError } from "../errors.js";
 import { HISTORY_VERSION, HistoryLockedError, newRunId, type ClassEntry } from "../history.js";
@@ -154,36 +156,57 @@ async function askClass(
 
 /**
  * The class and role `add` records. At a terminal it asks, proposing what the role or the host suggests;
- * without one it takes `--data-class`, else `confidential` with a warning, never lower.
+ * without one it takes `--data-class`, else `confidential` with a warning, never lower. At a terminal, `seen` is the
+ * record an earlier profile of the name left, as the person was shown it: `add` changes nothing once it changed.
  */
-export async function dataClass(ctx: AddContext, name: string, host: string): Promise<{ dataClass: DataClass; role: EnvironmentRole; warnings: string[] }> {
+export async function dataClass(
+  ctx: AddContext,
+  name: string,
+  host: string,
+): Promise<{ dataClass: DataClass; role: EnvironmentRole; warnings: string[]; seen?: string }> {
   const role = roleFlag(ctx.values) ?? "undeclared";
   const given = classFlag(ctx.values);
+  if (!ctx.io.stdinIsTTY) {
+    if (given) return { dataClass: given, role, warnings: [] };
+    return {
+      dataClass: "confidential",
+      role,
+      warnings: [`no --data-class was given, so "${name}" is confidential; a person lowers it with ai-4-snow class -i ${name} --lower`],
+    };
+  }
+  const left = readClassRecord(ctx.home, name);
+  const seen = JSON.stringify(left);
   // FIX-263: the production flag an earlier profile of this name met stays (OD-46): a person sees it before choosing.
-  if (ctx.io.stdinIsTTY) {
-    const left = readClassRecord(ctx.home, name);
-    if (left.state === "ok" && (left.record.production !== undefined || left.record.confirmedProduction))
-      ctx.io.stderr.write(
-        `${name}: an earlier profile of this name met an instance that says it is production; while it says so, the class in force stays at least confidential\n`,
-      );
-  }
-  if (given) return { dataClass: given, role, warnings: [] };
-  if (ctx.io.stdinIsTTY) {
-    const copied = role === "uat" || role === "staging" || role === "clone";
-    const proposal = copied ? "confidential" : proposeClass({ host })?.dataClass;
-    const reader = lineReader(ctx.io);
-    try {
+  if (left.state === "ok" && (left.record.production !== undefined || left.record.confirmedProduction))
+    ctx.io.stderr.write(
+      `${name}: an earlier profile of this name met an instance that says it is production; while it says so, the class in force stays at least confidential\n`,
+    );
+  // FIX-270: a record that cannot be read counts as confidential until a person confirms a class knowing it, as at
+  // `class --lower`: shown before the question, and confirmed by typing the profile's name.
+  const unusable = left.state === "bad" ? left.why : undefined;
+  if (unusable !== undefined)
+    ctx.io.stderr.write(
+      `${unusableRecord(name, unusable, "the class you confirm replaces it, with anything it held, such as a production flag or a suspected clone")}\n`,
+    );
+  if (given && unusable === undefined) return { dataClass: given, role, warnings: [], seen };
+  const reader = lineReader(ctx.io);
+  try {
+    let chosen = given;
+    if (!chosen) {
+      const copied = role === "uat" || role === "staging" || role === "clone";
+      const proposal = copied ? "confidential" : proposeClass({ host })?.dataClass;
       const why = copied ? `, as its role is ${role}` : isPdiHost(host) ? ", a personal developer instance" : "";
-      return { dataClass: await askClass(reader.ask, DATA_CLASSES, proposal, why), role, warnings: [] };
-    } finally {
-      await reader.close();
+      chosen = await askClass(reader.ask, DATA_CLASSES, proposal, why);
     }
+    if (unusable !== undefined) {
+      const change = chosen === "confidential" ? "stays confidential" : `goes from confidential down to ${chosen} (${CLASS_DEFINITIONS[chosen]})`;
+      const typed = await reader.ask(`${name} (${host}): the class ${change}, the role is ${role}. Type the profile's name to confirm:`);
+      if (typed.toLowerCase() !== name.toLowerCase()) throw new UsageError("the name does not match: nothing was changed");
+    }
+    return { dataClass: chosen, role, warnings: [], seen };
+  } finally {
+    await reader.close();
   }
-  return {
-    dataClass: "confidential",
-    role,
-    warnings: [`no --data-class was given, so "${name}" is confidential; a person lowers it with ai-4-snow class -i ${name} --lower`],
-  };
 }
 
 /** UAT and staging with real data are protected (OD-31 C13): refused for a profile that is not. */
@@ -241,6 +264,9 @@ export async function addCommand(ctx: AddContext, gates: Readonly<AddGates> = AD
   const decide = (): { left: ReadRecord; confirmed: DataClass; warnings: string[] } => {
     // A record an earlier profile of this name left: without a person at a terminal its higher class stays.
     const left = readClassRecord(ctx.home, name);
+    // FIX-270: at a terminal the person confirmed a class over the record they were shown: one that changed since is not it.
+    if (chosen.seen !== undefined && JSON.stringify(left) !== chosen.seen)
+      throw new CliError(`the class record of "${name}" changed meanwhile: nothing was changed`, EXIT.usage, "config", "run the add again");
     const warnings = [...chosen.warnings];
     let confirmed = chosen.dataClass;
     if (!ctx.io.stdinIsTTY && left.state !== "absent") {

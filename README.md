@@ -239,7 +239,9 @@ SN_PROTECTED=false
   such as `https://intranet`, an IPv6 address) with its `https://`, and every command reads it back
   as that host (FIX-245).
 - Instance names are lower-cased by `add` and `use`, may not be Windows device names (`con`,
-  `nul`, `com1`, …) and may not differ from an existing name only by case.
+  `nul`, `com1`, …) and may not differ from an existing name only by case. A profile is exactly a
+  file named `<name>.env`: another file that the file system opens by that path, such as `b.ENV`,
+  is no profile, and a name given with `-i` matches its file's name, case included (FIX-245).
 - Two profiles may point at one host, in any case, with `:443` or a trailing dot, and then share its
   stores. Two hosts that differ but map to one instance key (`dev.example.com` and `dev-example.com`,
   `https://[2001:db8::1]` and `https://[2001:db8:1::]`) would share the history, the state and the

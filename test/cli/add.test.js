@@ -33,7 +33,7 @@ test("add refuses a host that is not another profile's host but has its instance
     assert.equal(out.exit, 64, out.stderr);
     assert.equal(out.json.failure, "config");
     assert.match(out.json.message, /^Instance "b"( on \S+)? would share its instance key with instance "a"( on \S+)?, a different host/);
-    assert.match(out.json.hint, /remove instance "a" first/);
+    assert.match(out.json.hint, /^the user adds it with another host name of that instance, .*or removes instance "a" first/);
     assert.deepEqual(snapshot(env.AI4SNOW_HOME), before);
   }
 });
@@ -56,7 +56,7 @@ test("a profiles folder that holds such a pair makes every command refuse before
         assert.equal(out.exit, 64, `${name}: ${out.stderr}`);
         assert.equal(out.json?.failure, "config", name);
         assert.match(out.json.message, /^Instances "a"( on \S+)? and "b"( on \S+)? point at different hosts that share one instance key/, name);
-        assert.match(out.json.hint, /point one of the two profiles at another host name of its instance, .*or remove one of them/, name);
+        assert.match(out.json.hint, /^the user points one of the two profiles at another host name of its instance, .*or removes one of them/, name);
       }
     } finally {
       if (locks) chmodSync(data, 0o700);
@@ -127,7 +127,7 @@ test("a file the file system opens under a profile's name but named otherwise, b
       assert.equal(out.exit, 64, argv.join(" "));
       assert.equal(out.json.failure, "config", argv.join(" "));
       assert.match(out.json.message, new RegExp(`^(Unknown instance|No instance) "${name}"`), argv.join(" "));
-      assert.match(out.json.hint, new RegExp(`opens as ${name}\\.env but is not named so.*rename it`), argv.join(" "));
+      assert.match(out.json.hint, new RegExp(`opens as ${name}\\.env but is not named so.*: the user renames it$`), argv.join(" "));
     }
   }
 });
@@ -139,6 +139,12 @@ test("a name that differs from its profile's only by case is refused with the pr
   assert.equal(out.exit, 64, out.stderr);
   assert.match(out.json.message, /^Unknown instance "DEV"\. Known: dev/);
   assert.match(out.json.hint, /the profile is "dev"/);
+  // use takes names in lower case: a profile whose file has capitals is one the user renames (review round 2).
+  writeFileSync(path.join(env.AI4SNOW_HOME, "instances", "Prod.env"), "SN_INSTANCE=prod.example.com\nSN_USER=a\nSN_PASSWORD=pw\nSN_CUSTOM_DOMAIN=true\n");
+  const used = await runCli(["use", "Prod"], { env });
+  assert.equal(used.exit, 64, used.stderr);
+  assert.match(used.json.message, /^No instance "prod" in /);
+  assert.match(used.json.hint, /^the user renames the file Prod\.env in .* to prod\.env: use takes names in lower case$/);
 });
 
 // Every form of --host that add takes, and the host every loader reads back from the profile it writes.

@@ -265,7 +265,7 @@ export function defaultInstanceName(env: Env = process.env): string | undefined 
 export function setDefaultInstance(input: string, env: Env = process.env): void {
   const name = input.toLowerCase();
   assertName(name);
-  if (!listed(name, env)) throw new ConfigError(`No instance "${name}" in ${instancesDir(env)}`, renameHint(name, env));
+  if (!listed(name, env)) throw new ConfigError(`No instance "${name}" in ${instancesDir(env)}`, renameHint(name, env, true));
   mkdirSync(configHome(env), { recursive: true });
   writeFileSync(path.join(configHome(env), "default"), `${name}\n`);
 }
@@ -413,7 +413,7 @@ export function addInstance(
   if (shared?.second.name === name) {
     throw new ConfigError(
       `Instance "${name}"${on(shared.second.host)} would share its instance key with instance "${shared.first.name}"${on(shared.first.host)}, a different host, and so its history, state and approval keys. The profile was not written`,
-      `use another host name of that instance, such as its *.service-now.com name, or remove instance "${shared.first.name}" first (${profileFile(shared.first.name, env)})`,
+      `the user adds it with another host name of that instance, such as its *.service-now.com name, or removes instance "${shared.first.name}" first (${profileFile(shared.first.name, env)})`,
     );
   }
   if (shared) throw keysShared(shared, env);
@@ -523,7 +523,7 @@ function listedEntries(dir: string): string[] {
     if (!systemError(error)) throw error;
     throw new UnlistedProfilesError(
       `The profiles folder ${dir} cannot be listed (${code}), so no command can tell which profiles it holds`,
-      "give the folder back its owner's read and search access (mode 0700); ai-4-snow doctor reports what else it finds",
+      "the user gives the folder back its owner's read and search access (mode 0700); ai-4-snow doctor reports what else it finds",
     );
   }
 }
@@ -537,13 +537,17 @@ function listed(name: string, env: Env): boolean {
   return listedEntries(instancesDir(env)).includes(`${name}.env`);
 }
 
-/** The hint for a name no entry has exactly (FIX-245): the name of the profile it differs from only by case, or the file to rename. */
-function renameHint(name: string, env: Env): string | undefined {
-  const variant = listInstanceNames(env).find((known) => known.toLowerCase() === name.toLowerCase());
-  if (variant !== undefined) return `the profile is "${variant}": a name matches its file exactly`;
+/**
+ * The hint for a name no entry has exactly (FIX-245): the name of the profile it differs from only by case, or the file
+ * the user renames. `use` takes names in lower case, so for it a profile whose file has capitals is one to rename.
+ */
+function renameHint(name: string, env: Env, lowerCaseOnly = false): string | undefined {
   const dir = instancesDir(env);
+  const variant = listInstanceNames(env).find((known) => known.toLowerCase() === name.toLowerCase());
+  if (variant !== undefined && !lowerCaseOnly) return `the profile is "${variant}": a name matches its file exactly`;
+  if (variant !== undefined) return `the user renames the file ${variant}.env in ${dir} to ${name}.env: use takes names in lower case`;
   if (!existsSync(path.join(dir, `${name}.env`))) return undefined;
-  return `a file of ${dir} opens as ${name}.env but is not named so, and only a file named exactly ${name}.env is a profile: rename it`;
+  return `a file of ${dir} opens as ${name}.env but is not named so, and only a file named exactly ${name}.env is a profile: the user renames it`;
 }
 
 /**
@@ -577,7 +581,7 @@ function keysShared(shared: { first: { name: string; host: string }; second: { n
   const { first, second } = shared;
   return new ConfigError(
     `Instances "${first.name}"${on(first.host)} and "${second.name}"${on(second.host)} point at different hosts that share one instance key, so they would share its history, state and approval keys. No command runs while both are configured`,
-    `point one of the two profiles at another host name of its instance, such as its *.service-now.com name, or remove one of them: ${profileFile(first.name, env)} or ${profileFile(second.name, env)}`,
+    `the user points one of the two profiles at another host name of its instance, such as its *.service-now.com name, or removes one of them: ${profileFile(first.name, env)} or ${profileFile(second.name, env)}`,
   );
 }
 

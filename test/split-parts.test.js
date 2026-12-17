@@ -59,6 +59,7 @@ const SPLITS = {
       "FIX-002's scans stay linear in a log line:",
       "a script or a condition that parses and names a secret is read as code and as a log line",
     ],
+    "test/mask-linear-scans-3.test.js": ["a script line that names a secret has every literal on it masked in time linear"],
   },
   // FIX-222: FIX-112's rows and the never list's runs in a javascript: value are TABLES' rows below.
   "test/analyzer/bypass.test.js": {

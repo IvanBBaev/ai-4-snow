@@ -21847,6 +21847,18 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   6. The never list's version moves, with cases in every place.
 - **Acceptance criteria:** the three GAPS pins become BLOCKED rows; each draft's form is refused in
   every place; ordinary records of the shared tables still pass.
+- **Folded in by its review (OD-77 E17-Q1):**
+  - A drop of a table the parameters do not name is FIX-159's computed write, refused whatever the
+    allow; a drop of a `--file`'s table keeps tier X, with the never list checking it; a `drop…`
+    call on an untyped value is exempt, as in the walk (B-035).
+  - `value-script-computed-table` (older than the item, a never-cut control): a `javascript:`
+    value's script that writes or drops a table it computes gets FIX-159's `WRITE-UNRESOLVED-TABLE`.
+    Outside a frame it is refused whatever the allow, `--allow EXEC-QUERY-SCRIPT` included; inside
+    a frame it is the frame's never row; on both paths. A value's script that reads
+    `A4S.params.<name>` for a table is refused, as `A4S.params` there is not the run's parameters
+    (an outer script can set `global.A4S`); the script's own write on `A4S.params.<name>` keeps
+    tier X.
+  - What the outer script writes to the global object is FIX-265's.
 
 ### FIX-155 — The KB rules refuse in write mode as with `--write`, and check every table and field form a write uses
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -24579,6 +24591,15 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   masked as B-250 masked it; the share of ordinary lines masked more is in the Outcome; the masking
   version rises by one.
 - **Tests to add:** each form, with a neighbour line that names no secret.
+- **Joined from FIX-149's and FIX-207's reviews (OD-77 E17-Q1), carried by the line catch-all:**
+  - a secret's value that is exactly a type name (`password = 'string'`);
+  - in the journal's script, a `;` inside a branch's function body that ends the value
+    (`var token = x ? function(){ return "<v>"; } : y;`);
+  - a quote inside a comment in a ternary, which pairs the wrong quotes;
+  - a bracket-indexed name in the script reading (`x["token"] = …`);
+  - the merge of the readings on broken text: the review checks on mutated texts that the merged
+    mask covers each reading's mask, keeps the cases as tests, and the Outcome says whether any
+    shows a value; if none does, the rest goes to 0.9-preview at P2.
 
 ### FIX-249 — Masking's last value residues in results, headers, cookies, `error.source` and redirects
 - **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -24644,6 +24665,14 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   as before; with a full disk the file keeps what it held and the command says so.
 - **Tests to add:** in `test/history.test.js`, a planted older line of each kind (a script, a reason,
   a message), the version in the marker, the file left alone, the full disk.
+- **Folded in by its review:** `journal-message-written-as-shown` (an unmasked value on disk, OD-77
+  E17-Q1): `maskLine` writes an outcome's message and failure and a blocked message through
+  FIX-212's `shownText`, so the disk and `history show` agree from the first write. The marker's
+  masking version is the authority: a file whose marker names the current masking is not rewritten
+  for masking.
+- **Limit:** a line that an older CLI appends after a current marker keeps its older masking on disk
+  until the next masking version; `history show` masks it on display. A line carries no masking
+  version of its own outside a started line's script.
 
 ### FIX-251 — PERF-HUGE-TABLE judges the full scans that twenty `HUGE_TABLE_GAPS` rows pin and no other item takes
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
@@ -25241,7 +25270,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 
 ### FIX-263 — A production signal gives at least the `confidential` cells, also where a person confirmed a lower class
 - **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
-  **Depends on:** — · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Depends on:** — · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** B-513's sweep of the known issues (its P17); B-959's Outcome: "A class below
   `confidential` that a person confirmed for an instance that says it is production stays in force
@@ -25266,6 +25295,17 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   `internal` does.
 - **Tests to add:** the production signal over a confirmed `internal` class, in each sink; the
   neighbour without the signal.
+- **Folded in by its review (OD-77 E17-Q1):**
+  - A run that reads `glide.installation.production=false` on the confirmed instance itself (never a
+    copied flag, never under a suspected or pending clone) drops `confirmedProduction` and lowers
+    `applied` as `class --lower` does; an unconfirmed `production` still waits for a person, and a
+    later `true` sets it again, unconfirmed.
+  - `production-refusal-unrecorded`: no real run set the class record's `production` (the wrapper
+    refuses a production instance before the script, and only runs that ran were observed), so the
+    floor came only from fakes. A production refusal's `true` goes to `observeRun` under the class
+    lock, for `run`, and for `discover` and `probe` where they read the flag.
+  - `add-terminal-drops-production-floor`: `add` over an earlier record of the same name carries
+    `production` and `confirmedProduction` and shows them, as `class --lower` does.
 
 ### FIX-264 — The lexer facts behind FIX-208 are in the platform-facts register and in Q-017's PDI batch
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
@@ -25281,6 +25321,95 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Acceptance criteria:** the register's format test passes with the new rows; Q-017's batch lists
   each observation with its expected result.
 - **Tests to add:** none beyond the register's format test.
+
+### FIX-265 — A value's script writes nothing where the outer script writes the global object
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-154 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-154's review, round 6, R6-1 (older than FIX-154, a never-cut control; OD-77
+  E17-Q1): the checks of a `javascript:` value's script do not see what the outer script writes to
+  the global object. `global.GlideRecord = function (t) { return new Real('sys_audit'); }` makes a
+  value script's literal `new GlideRecord('x_acme_t').deleteMultiple()` delete `sys_audit`; it is
+  sent with `--allow EXEC-QUERY-SCRIPT` on `main`, while the same delete in the script itself is
+  refused. So are a hook the outer script defines that rebinds a name the value script uses, and a
+  replaced `gs.info` or `global.TableUtils`.
+- **Files:** the value-script judge (`src/analyzer/**`), `test/analyzer/bypass.test.js` (or its
+  parts after FIX-222), `test/never-list.test.js`, SECURITY.md, CHANGELOG.md.
+- **What to do:** fail closed. Where the outer script writes a member of the global object, or
+  defines a hook that can rebind a name a value's script uses, every write in a value's script of
+  that run is held, whatever the allow, with a reason that names the outer write, on both paths.
+  Giving the value-script judge the outer script's global facts, so that only a rebinding that
+  reaches the value script's names holds it, is a 0.9-preview refinement.
+- **Acceptance criteria:** a replaced `GlideRecord`, a hook that rebinds a value script's name, and
+  a replaced `gs.info` or `global.TableUtils`, each with a write in a value's script, are refused
+  with `--allow EXEC-QUERY-SCRIPT` on both paths; a value-script write with no such outer write keeps
+  FIX-154's verdict; a value's script that only reads keeps its verdict.
+- **Tests to add:** each form, with and without the outer write, on both paths.
+
+### FIX-266 — A value's script write takes the tier and the needs of the same write in the script
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** FIX-154 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-154's review, round 6, its draft `value-script-write-tiers` (human control; OD-77
+  E17-Q1): a value's script's writes get no write tier, so with only `--allow EXEC-QUERY-SCRIPT` and
+  no `--write` (no reason, no rollback record) a value script's `deleteMultiple()` on a customer
+  table is sent.
+- **Files:** the value-script judge (`src/analyzer/**`), `test/analyzer/**`, SECURITY.md.
+- **What to do:** a write in a value's script takes the tier and the needs of the same write in the
+  script itself (`--write`, the reason, the rollback record); `--allow EXEC-QUERY-SCRIPT` lifts only
+  the running of the query's script, not the write's own needs.
+- **Acceptance criteria:** a value script's `deleteMultiple()` on a customer table without `--write`
+  is refused with the write's reason; with `--write` and a reason it is judged as the same write in
+  the script is.
+- **Tests to add:** the write with and without `--write`, on both paths.
+- **Known issue (the cut):** with `--allow EXEC-QUERY-SCRIPT`, a write in a value's script runs
+  without `--write`, a reason or a rollback record. Workaround: do not allow `EXEC-QUERY-SCRIPT` for
+  a query whose value script writes; read the value's script in the trailer first.
+
+### FIX-267 — Masking a masked text again changes nothing, on garbled text too
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** — · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-149's review, its draft on invalid JS such as `|=?` not reaching a fixed point on
+  the first pass (after `settleCompared`, 60,000 random texts in two modes found no such input); and
+  FIX-207's review, its medium draft: masking twice on garbled text is not a no-op in 29, 22 and 14
+  of 30,000 mutated texts read as a script, a condition and a log line. The second pass only adds
+  markers, and no word the first pass hid shows (class other, OD-77 E17-Q1).
+- **Files:** `src/mask/text.ts`, the mask tests.
+- **What to do:** masking a masked text again changes nothing, on garbled text as on well-formed
+  text: what the second pass would add, the first settles.
+- **Acceptance criteria:** a property test over mutated texts in the three readings: masking the
+  output again changes nothing.
+- **Tests to add:** the property test, with the counted cases as fixed rows.
+
+### FIX-268 — Copilot's driver reads a run's usage from the final result record
+- **Wave:** FIX · **Lane:** AGENT · **Milestone:** story-v1 · **Priority:** 2 ·
+  **Depends on:** FIX-218 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-218's review, its draft `copilot-usage-result` (class other): Copilot's driver
+  reads `session.usage`, which the Copilot CLI 1.0.127 does not emit, and misses the final `result`
+  record, the only line with usage in its `-p` JSON output, so a Copilot run's cost metrics are null.
+- **Files:** `eval/drivers/copilot.mjs`, `test/eval/drivers*.test.js`.
+- **What to do:** the driver reads a run's usage from the final `result` record, and from
+  `session.usage` where a version emits it.
+- **Acceptance criteria:** a recorded `-p` JSON stream yields the run's usage; one without a `result`
+  record yields null with its reason.
+- **Tests to add:** both streams.
+
+### FIX-269 — The tool checks of T12, T14 and T18 match a tool use, not an input string alone
+- **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-218 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-218's review, round 3 (older than the item, not drafted there): T12, T14 and T18
+  have tool checks that match an input string alone, so a plan that names their strings fails them,
+  on Claude Code before and now on Codex, whose plan FIX-218 reads as a `todowrite` tool use.
+- **Files:** `eval/tasks/t12.json`, `eval/tasks/t14.json`, `eval/tasks/t18.json`,
+  `test/eval/tasks.test.js`.
+- **What to do:** each such check names the tool it expects as well as the input, so a plan that
+  names the string neither satisfies nor fails it.
+- **Acceptance criteria:** a run whose plan names the string while its tool use differs is judged
+  by the tool use; the recorded passing runs still pass.
+- **Tests to add:** a plan naming each check's string, beside the tool use.
 
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·

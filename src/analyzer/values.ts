@@ -19,17 +19,20 @@ export type GlideRecordClass = "GlideRecord" | "GlideRecordSecure" | "GlideAggre
 /**
  * `tagged` marks what a template's tag returned, or `table` called on a variable that holds `A4S`
  * (FIX-089), and what is read from it: the analyzer gives it the type its call has, but does not rely
- * on it ({@link mayBeOther}, FIX-108). `taken` marks, beside it, the record of the helper in a form
- * that holds the unknown value beside it, and what is read from it (FIX-142): that value stands for
- * it, so a union too large to hold both drops it first ({@link union}).
+ * on it ({@link mayBeOther}, FIX-108). Two marks beside it tell a record of the helper that holds the
+ * unknown value beside it, and what is read from it: that value stands for it, so beside it the
+ * unknown value takes no place in a union ({@link union}). `doubted` marks an alias's record where the
+ * script may have replaced the helper (FIX-089), and a tag's where it may have replaced the function
+ * the tag runs (FIX-108); `taken` marks the helper's in a form the analyzer follows from its function
+ * (FIX-142). Past the bound a union drops the taken records first, then the doubted ones (FIX-197).
  */
 export type AbstractValue =
   /** A GlideRecord-like object; `table` is null when it is not a known string. */
-  | { kind: "GR"; class: GlideRecordClass; table: string | null; tagged?: true; taken?: true }
+  | { kind: "GR"; class: GlideRecordClass; table: string | null; tagged?: true; taken?: true; doubted?: true }
   /** A GlideQuery and the methods called on it so far (one run by a tag is marked, {@link tagStep}); the terminal call decides the effect. `tagged`: a tag made the query or ran a step. */
   | { kind: "GQ"; table: string | null; chain: readonly string[]; tagged?: true }
   /** A field of a GR; a dot-walk through a reference extends `path`. `field` is `path` joined by dots. */
-  | { kind: "Element"; table: string | null; field: string; path: readonly string[]; tagged?: true; taken?: true }
+  | { kind: "Element"; table: string | null; field: string; path: readonly string[]; tagged?: true; taken?: true; doubted?: true }
   | { kind: "User"; tagged?: true }
   | { kind: "Session"; tagged?: true }
   /**
@@ -101,6 +104,8 @@ const GLIDE_RECORD_CLASSES = new Set<string>(["GlideRecord", "GlideRecordSecure"
 const TAG_MARK = "``";
 /** The mark of a taken helper's record in {@link describeValue}: it is no value of the same type a tag or an alias gives. */
 const TAKEN_MARK = "``taken:";
+/** The mark of a record in doubt beside the unknown value in {@link describeValue}: it is neither a taken helper's nor one a tag or an alias gives alone. */
+const DOUBTED_MARK = "``doubted:";
 
 /**
  * True for a value whose type holds only if the platform's own function made it, which the script may
@@ -111,6 +116,9 @@ export const mayBeOther = (value: AbstractValue): boolean => "tagged" in value &
 
 /** True for the record of a helper in a form that holds the unknown value beside it, and what is read from it (FIX-142). */
 export const isTaken = (value: AbstractValue): boolean => "taken" in value && value.taken === true;
+
+/** True for an alias's or a tag's record in doubt that holds the unknown value beside it, and what is read from it (FIX-197). */
+export const isDoubted = (value: AbstractValue): boolean => "doubted" in value && value.doubted === true;
 
 /** A value the analyzer cannot type, or whose type it does not rely on. */
 export const isUntyped = (value: AbstractValue): boolean => value.kind === "Unknown" || mayBeOther(value);
@@ -125,7 +133,7 @@ const CONSTRUCTOR_TABLES: ReadonlyMap<string, number> = new Map(
 /** A short, stable rendering, e.g. `GR{GlideRecord,incident}` or `Str{"active=true"}`. */
 export function describeValue(value: AbstractValue): string {
   const table = (t: string | null): string => t ?? "?";
-  const mark = isTaken(value) ? TAKEN_MARK : mayBeOther(value) ? TAG_MARK : "";
+  const mark = isTaken(value) ? TAKEN_MARK : isDoubted(value) ? DOUBTED_MARK : mayBeOther(value) ? TAG_MARK : "";
   switch (value.kind) {
     case "GR":
       return `GR{${mark}${value.class},${table(value.table)}}`;
@@ -147,11 +155,15 @@ export function describeValue(value: AbstractValue): string {
   }
 }
 
-type Mark = { tagged?: true; taken?: true };
+type Mark = { tagged?: true; taken?: true; doubted?: true };
 const TAGGED: Mark = { tagged: true };
 const TAKEN: Mark = { tagged: true, taken: true };
-/** The mark of a value, for what is read from it; a tag's too keeps the mark of a helper's record (FIX-142). */
-const markOf = (value: AbstractValue): Mark => (isTaken(value) ? TAKEN : mayBeOther(value) ? TAGGED : {});
+const DOUBTED: Mark = { tagged: true, doubted: true };
+/** The mark of a value, for what is read from it; a tag's too keeps the mark of a helper's record (FIX-142, FIX-197). */
+const markOf = (value: AbstractValue): Mark => (isTaken(value) ? TAKEN : isDoubted(value) ? DOUBTED : mayBeOther(value) ? TAGGED : {});
+/** A record or a field of a tag in doubt, marked so that the unknown value beside it takes no place in a union (FIX-197). */
+const markedInDoubt = (value: AbstractValue): AbstractValue =>
+  (value.kind === "GR" || value.kind === "Element") && !isTaken(value) && !isDoubted(value) ? { ...value, ...DOUBTED } : value;
 
 /** The step of a chain that a tag runs: what it filters is not read, so it is not the step its call is (FIX-108). */
 const tagStep = (method: string): string => `${method}${TAG_MARK}`;
@@ -174,6 +186,7 @@ function extendsValue(value: AbstractValue, of: AbstractValue): boolean {
       value.table === of.table &&
       value.tagged === of.tagged &&
       value.taken === of.taken &&
+      value.doubted === of.doubted &&
       value.path.length > of.path.length &&
       of.path.every((name, i) => name === value.path[i])
     );
@@ -181,22 +194,37 @@ function extendsValue(value: AbstractValue, of: AbstractValue): boolean {
   return false;
 }
 
+/** True for a record of the helper that holds the unknown value beside it, which stands for it ({@link shed}). */
+const standsBeside = (value: AbstractValue): boolean => isTaken(value) || isDoubted(value);
+
 /**
- * `values`, more than `room`, cut to it in their order: the last records of a taken helper go
- * (FIX-142), and the unknown value that stands for them stays. Undefined when the others do not fit.
+ * `values`, more than `room`, cut to it in their order. Beside the records of the helper that hold the
+ * unknown value, that value stands for them and takes none of their places, so they fit as many as
+ * records of any other form do (FIX-197). Past the bound a taken form's records go first (FIX-142),
+ * then an alias's or a tag's in doubt, and no other value goes. Undefined where none is such a record,
+ * or the others fill the bound: then none of those records stays, so the unknown value takes a place
+ * again, and the union is it alone, where it was before.
  */
 function shed(values: readonly AbstractValue[], room: number): AbstractValue[] | undefined {
-  const unknown = values.some((value) => value.kind === "Unknown");
-  const others = values.filter((value) => !isTaken(value)).length + (unknown ? 0 : 1);
-  if (others > room) return undefined;
-  let kept = room - others;
-  const out = values.filter((value) => !isTaken(value) || kept-- > 0);
-  return unknown ? out : [...out, UNKNOWN];
+  if (!values.some(standsBeside)) return undefined;
+  const others = values.filter((value) => !standsBeside(value) && value.kind !== "Unknown").length;
+  if (others >= room) return undefined;
+  let left = room - others;
+  const kept = new Set<AbstractValue>();
+  for (const first of [isDoubted, isTaken])
+    for (const value of values)
+      if (left > 0 && first(value) && !kept.has(value)) {
+        kept.add(value);
+        left--;
+      }
+  const out = values.filter((value) => !standsBeside(value) || kept.has(value));
+  return out.some((value) => value.kind === "Unknown") ? out : [...out, UNKNOWN];
 }
 
 /**
  * Union of value sets, deduplicated, in first-seen order; collapses to `Unknown` past {@link MAX_UNION},
- * where it cannot first drop the records of a taken helper ({@link shed}).
+ * where it cannot first drop the records of the helper that hold the unknown value beside them
+ * ({@link shed}: that value takes no place beside them).
  */
 export function union(...sets: ValueSet[]): ValueSet {
   const seen = new Map<string, AbstractValue>();
@@ -207,6 +235,9 @@ export function union(...sets: ValueSet[]): ValueSet {
     }
   // The doubt beside a record takes no record's place, and the unknown value holds it (FIX-141).
   if (seen.has("?") && seen.has("?helper")) seen.delete("?helper");
+  // A record in doubt beside the same record marked only as one that may be another value is that record:
+  // it takes one place, as before the mark, and the unknown value beside it still holds the doubt (FIX-197).
+  for (const [key, value] of [...seen]) if (isDoubted(value) && seen.has(key.replace(DOUBTED_MARK, TAG_MARK))) seen.delete(key);
   if (seen.size === 0) return [UNKNOWN];
   const doubt = seen.has("?helper") ? 1 : 0;
   // Past the bound the unknown value `shed` keeps stands for the doubt too.
@@ -454,13 +485,20 @@ export function createValues(scopes: ScopeAnalysis, options: ValuesOptions = {})
     const receiver = globalName(callee.object, scopes);
     // The wrapper's helper A4S.table(name) returns a GlideRecord on that table (B-614). Through a
     // variable that holds A4S it does too, marked as a value that may be another one, and beside the
-    // unknown value where the script may have replaced the helper (FIX-089). On A4S itself it gives
-    // its record beside DOUBT where the helper may not be the wrapper's, and so does an alias with
-    // `--raw` (FIX-141).
+    // unknown value where the script may have replaced the helper (FIX-089), marked `doubted` there: the
+    // unknown value takes no place beside them, and past a union's bound a taken form's records go first
+    // (FIX-197). On A4S itself it gives its record beside DOUBT where the helper may not be the
+    // wrapper's, and so does an alias with `--raw` (FIX-141).
     if (method === "table" && (receiver === "A4S" || isHelper(callee.object, scopes))) {
       const ofAlias = receiver !== "A4S";
-      const records = tablesIn(argument).map((table): AbstractValue => ({ kind: "GR", class: "GlideRecord", table, ...(ofAlias ? TAGGED : mark) }));
-      if (ofAlias) return union(records, mayReplaceTable(scopes) ? [UNKNOWN] : options.raw ? [DOUBT] : []);
+      const doubted = ofAlias && mayReplaceTable(scopes);
+      const records = tablesIn(argument).map((table): AbstractValue => ({
+        kind: "GR",
+        class: "GlideRecord",
+        table,
+        ...(doubted ? DOUBTED : ofAlias ? TAGGED : mark),
+      }));
+      if (ofAlias) return union(records, doubted ? [UNKNOWN] : options.raw ? [DOUBT] : []);
       return union(records, helperInDoubt() ? [DOUBT] : []);
     }
     // GlideQuery.parse(table, encodedQuery) is a GlideQuery on that table (FIX-006).
@@ -477,7 +515,7 @@ export function createValues(scopes: ScopeAnalysis, options: ValuesOptions = {})
       helperValue(node),
       ...object.map((value): ValueSet => {
         if (value.kind === "GQ") return queryStep(value, method, !call);
-        const marked = call || isTaken(value) ? markOf(value) : TAGGED;
+        const marked = call || isTaken(value) || isDoubted(value) ? markOf(value) : TAGGED;
         if (value.kind === "GR" && method === "getElement") {
           const fields = argument && stringsIn(argument);
           if (!fields) return [UNKNOWN];
@@ -524,12 +562,15 @@ export function createValues(scopes: ScopeAnalysis, options: ValuesOptions = {})
   const orUnknown = (values: ValueSet): ValueSet => (values.length > 0 ? union(values) : [UNKNOWN]);
 
   let replaced: boolean | undefined;
-  /** What a tag returns is in doubt where the script may have replaced the function it runs. */
+  /**
+   * What a tag returns is in doubt where the script may have replaced the function it runs: beside the
+   * unknown value, its records and fields are marked `doubted`, as an alias's are (FIX-197).
+   */
   const tagValue = (node: CallNode): ValueSet => {
     const value = evaluateCall(node);
     if (node.type === "CallExpression" || value.every((v) => v.kind === "Unknown")) return value;
     replaced ??= replacesMembers(scopes);
-    return replaced ? union(value, [UNKNOWN]) : value;
+    return replaced ? union(value.map(markedInDoubt), [UNKNOWN]) : value;
   };
 
   // The rules ask for every step of a chain of calls by itself, so a step's value is kept once it

@@ -31,6 +31,7 @@ import { HOT_TABLES, hotTable, matchesTable } from "../api.js";
 import { calledMember, isFunction, staticPropertyName, type CallNode } from "../ast.js";
 import hotTablesData from "../data/hot-tables.json" with { type: "json" };
 import { ENCODED_QUERY_OPERATORS } from "../encoded-query.js";
+import { TABLE_HELPER } from "../helper-runs.js";
 import { HEAVY_RULE, type PolicyFinding, type RuleDef } from "../policy/prerun.js";
 import type { Binding, Definition } from "../scope.js";
 import type { Source } from "../source.js";
@@ -732,12 +733,14 @@ function oneWriteTables(definition: Definition, args: TableArgs, ctx: FinishCont
   const value = unwrap(definition.value);
   const records = ctx.valueOf(value).filter((v) => v.kind === "GR");
   for (const v of records) if (v.table !== null) tables.add(v.table);
-  if (records.some((v) => v.table === null) && (value.type === "NewExpression" || value.type === "CallExpression")) {
-    // The helper's table is its own argument, wherever the call puts it (`A4S.table.call(A4S, t)`), or one
-    // `.bind` may have given where the analyzer cannot read what it bound (FIX-142).
-    const run = ctx.values.helperRun(value);
+  if (value.type !== "NewExpression" && value.type !== "CallExpression") return [...tables];
+  // The helper's table is its own argument, wherever the call puts it (`A4S.table.call(A4S, t)`), or one
+  // `.bind` may have given where the analyzer cannot read what it bound (FIX-142). It is read for every
+  // run of the helper, not only beside a record with no table: past what a union holds, the run's
+  // records may be fewer than the tables it names (FIX-197).
+  const run = ctx.values.helperRun(value);
+  if ((run !== undefined && (run.helpers & TABLE_HELPER) !== 0) || records.some((v) => v.table === null))
     for (const arg of run ? [run.args[0], ...(run.unbound ?? [])] : [value.arguments[0]]) for (const table of args.tables(arg, ctx)) tables.add(table);
-  }
   return [...tables];
 }
 

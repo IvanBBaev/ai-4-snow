@@ -51,6 +51,34 @@ test("union types: unions above MAX_UNION collapse to ?", () => {
   assert.deepEqual(valueOfLast(`var t; ${branches} t`), ["?"]);
 });
 
+test("union types: beside the helper's records in doubt or taken the unknown value takes no place, and past the bound a taken form's go first (FIX-142, FIX-197)", () => {
+  const choice = (n) => Array.from({ length: n }, (_, i) => `'t${i}'`).reduceRight((rest, table, i) => `c${i} ? ${table} : ${rest}`);
+  const records = (mark, n) => [...Array.from({ length: n }, (_, i) => `GR{\`\`${mark}:GlideRecord,t${i}}`), "?"];
+  assert.deepEqual(valueOfLast(`var t = A4S.table; t(${choice(MAX_UNION)})`), records("taken", MAX_UNION));
+  assert.deepEqual(valueOfLast(`var api = A4S; var self = this; api.table(${choice(MAX_UNION)})`), records("doubted", MAX_UNION));
+  const tags = Array.from({ length: MAX_UNION }, (_, i) => `A4S.table\`t${i}\``).reduceRight((rest, tag, i) => `c${i} ? ${tag} : ${rest}`);
+  assert.deepEqual(valueOfLast(`h[k] = function () {}; ${tags}`).sort(), records("doubted", MAX_UNION).sort());
+  const calls = (n, last = "") =>
+    [...Array.from({ length: n }, (_, i) => `t('t${i}')`), ...(last ? [last] : [])].reduceRight((rest, call, i) => `c${i} ? ${call} : ${rest}`);
+  assert.deepEqual(valueOfLast(`var t = A4S.table; ${calls(MAX_UNION + 1)}`).sort(), records("taken", MAX_UNION).sort());
+  const kept = valueOfLast(`var api = A4S; var self = this; var t = A4S.table; ${calls(MAX_UNION, "api.table('syslog')")}`);
+  assert.deepEqual(kept.sort(), [...records("taken", MAX_UNION - 1), "GR{``doubted:GlideRecord,syslog}"].sort());
+  // Without such a record the unknown value takes its place, as before.
+  assert.deepEqual(valueOfLast(`c ? A4S.table(${choice(MAX_UNION)}) : f()`), ["?"]);
+  // A choice of more records of any other form than a union holds is the unknown value, no record: a known
+  // gap of PERF and the correctness rules (FIX-242).
+  const made = Array.from({ length: MAX_UNION + 1 }, (_, i) => `new GlideRecord('x_kg_t${i}')`);
+  assert.deepEqual(valueOfLast(made.reduceRight((rest, record, i) => `c${i} ? ${record} : ${rest}`)), ["?"]);
+  // A doubted record beside the same record marked only as one that may be another value is that record (review round 2).
+  assert.deepEqual(valueOfLast("var hooks = {}; hooks[k] = function () {}; var api = A4S; c ? api.table('t0') : A4S.table`t0`"), ["GR{``GlideRecord,t0}", "?"]);
+  // Where the other values fill the bound, a taken helper's records go and the unknown value takes a place again:
+  // the union collapses where it did before the marks, and the first records come back beside it (review round 2).
+  const long = Array.from({ length: 18 }, (_, i) => (i === 2 ? `t('t${i}')` : `api.table('t${i}')`)).reduceRight(
+    (rest, call, i) => `c${i} ? ${call} : ${rest}`,
+  );
+  assert.deepEqual(valueOfLast(`var api = A4S; var t = A4S.table; ${long}`), ["GR{``GlideRecord,t0}", "?"]);
+});
+
 test("GQ: the chain of calls on a GlideQuery", () => {
   assert.deepEqual(valueOfLast("new GlideQuery('incident')"), ["GQ{incident}"]);
   assert.deepEqual(valueOfLast("new GlideQuery('incident').where('active', true).deleteMultiple()"), ["GQ{incident.where.deleteMultiple}"]);
@@ -101,7 +129,8 @@ test("GQ: a step run by a tag keeps the table and is marked, as its filter is no
 test("a tag's value stays partly unknown where the script may have changed what the tag returns (FIX-108)", () => {
   const typed = ["GR{``GlideRecord,incident}"];
   const helper = "A4S.table`incident`";
-  // The script puts a value of its own in a member, or reaches a function that can.
+  // The script puts a value of its own in a member, or reaches a function that can: the record is in
+  // doubt beside the unknown value (FIX-197).
   for (const before of [
     "A4S.table = f;",
     "A4S['table'] = f;",
@@ -171,7 +200,7 @@ test("a tag's value stays partly unknown where the script may have changed what 
     "function GlideQuery() {}",
     "var gs = f;",
   ])
-    assert.deepEqual(valueOfLast(`${before} ${helper}`), [...typed, "?"], before);
+    assert.deepEqual(valueOfLast(`${before} ${helper}`), ["GR{``doubted:GlideRecord,incident}", "?"], before);
   // An ordinary script changes nothing a tag returns.
   for (const before of [
     "var out = {}; out.n = f(); out['m'] = f();",
@@ -301,9 +330,9 @@ test("A4S.table itself gives its record beside the helper's doubt where the help
   assert.deepEqual(valueOfLast("A4S.table('incident')"), ["GR{GlideRecord,incident}"]);
   assert.deepEqual(valueOfLast("A4S.kg = 1; A4S.table('incident')"), ["GR{GlideRecord,incident}"]);
   assert.deepEqual(valueOfLast("A4S.kg = f; A4S.table('incident')"), either);
-  assert.deepEqual(valueOfLast("var api = A4S; api.kg = 1; api.table('incident')"), ["GR{``GlideRecord,incident}", "?"]);
+  assert.deepEqual(valueOfLast("var api = A4S; api.kg = 1; api.table('incident')"), ["GR{``doubted:GlideRecord,incident}", "?"]);
   assert.deepEqual(valueOfLast("new A4S.table('incident')"), ["GR{``taken:GlideRecord,incident}", "?"]);
-  assert.deepEqual(valueOfLast("var api = A4S; f(api); api.table('incident')"), ["GR{``GlideRecord,incident}", "?"]);
+  assert.deepEqual(valueOfLast("var api = A4S; f(api); api.table('incident')"), ["GR{``doubted:GlideRecord,incident}", "?"]);
   assert.deepEqual(valueOfLast("var api = A4S; api.table('incident')", { raw: true }), ["GR{``GlideRecord,incident}", "?helper"]);
   // The doubt takes no record's place in a union.
   const tables = Array.from({ length: MAX_UNION }, (_, i) => `'t${i}'`).reduceRight((rest, table) => `x ? ${table} : ${rest}`);
@@ -311,13 +340,12 @@ test("A4S.table itself gives its record beside the helper's doubt where the help
 });
 
 test("a tag on an alias of A4S gives what it gives on A4S (FIX-089, FIX-108)", () => {
-  const marked = "GR{``GlideRecord,incident}";
-  assert.deepEqual(valueOfLast("var a = A4S; var b = a; b.table`incident`"), [marked]);
-  assert.deepEqual(valueOfLast("var a = A4S; a.table = f; a.table`incident`"), [marked, "?"]);
+  assert.deepEqual(valueOfLast("var a = A4S; var b = a; b.table`incident`"), ["GR{``GlideRecord,incident}"]);
+  assert.deepEqual(valueOfLast("var a = A4S; a.table = f; a.table`incident`"), ["GR{``doubted:GlideRecord,incident}", "?"]);
 });
 
-test("a helper the script may have replaced gives a record or anything else through an alias (FIX-089)", () => {
-  const either = ["GR{``GlideRecord,incident}", "?"];
+test("a helper the script may have replaced gives a record or anything else through an alias (FIX-089), marked in doubt (FIX-197)", () => {
+  const either = ["GR{``doubted:GlideRecord,incident}", "?"];
   for (const script of [
     "var api = A4S; api.table = f; api.table('incident')",
     "var api = A4S; x.table = f; api.table('incident')",
@@ -378,7 +406,7 @@ test("a helper the script may have replaced gives a record or anything else thro
     "var api = A4S; x.y.parse = f; api.table('incident')",
     "var api = A4S; new GlideRecord('x'); x instanceof GlideRecord; api.table('incident')",
   ])
-    assert.deepEqual(valueOfLast(script), either.slice(0, 1), script);
+    assert.deepEqual(valueOfLast(script), ["GR{``GlideRecord,incident}"], script);
 });
 
 test("A4S.count(table, query) is the wrapper's GlideAggregate with the query as its encoded query (B-253)", () => {

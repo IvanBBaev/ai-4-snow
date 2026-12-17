@@ -1770,22 +1770,28 @@ test("a huge table .bind may have given the helper in a choice is refused on a c
 });
 // A record of a table the script names keeps its rules beside however many tables a taken helper may
 // make instead: past what a union holds, the helper's records go first, as the unknown value beside
-// them stands for them, and those that fit are still judged.
+// them stands for them, and those that fit are still judged. An alias's records where the script may
+// have replaced the helper are marked as a taken helper's (FIX-197).
 const kgfixTables = (n, first = "x_kg_t1") => {
   let tables = `'x_kg_t${n}'`;
   for (let i = n - 1; i >= 2; i--) tables = `A4S.params.kgfix_c${i} ? 'x_kg_t${i}' : ${tables}`;
   return `A4S.params.kgfix_c1 ? '${first}' : ${tables}`;
 };
-for (const [name, written] of [
-  ["15 tables", `if (A4S.params.kgfix_pick) kgfixRec = kgfixTable(${kgfixTables(15)});`],
-  ["15 tables after new", `if (A4S.params.kgfix_pick) kgfixRec = new kgfixTable(${kgfixTables(15)});`],
+for (const [name, written, helper = "var kgfixTable = A4S.table;"] of [
+  ["15 tables of a taken helper", `if (A4S.params.kgfix_pick) kgfixRec = kgfixTable(${kgfixTables(15)});`],
+  ["15 tables after new of a taken helper", `if (A4S.params.kgfix_pick) kgfixRec = new kgfixTable(${kgfixTables(15)});`],
   [
-    "two calls of 15 tables",
+    "two calls of 15 tables of a taken helper",
     `if (A4S.params.kgfix_pick) kgfixRec = kgfixTable(${kgfixTables(15)});\nif (A4S.params.kgfix_other) kgfixRec = kgfixTable(${kgfixTables(15).replaceAll("x_kg_t", "x_kg_u")});`,
   ],
+  [
+    "15 tables of a helper called on an alias the script may have replaced",
+    `if (A4S.params.kgfix_pick) kgfixRec = kgfixApi.table(${kgfixTables(15)});`,
+    "var kgfixApi = A4S;\nvar kgfixSelf = this;",
+  ],
 ]) {
-  test(`a record of a table the script names keeps its rules beside ${name} of a taken helper`, () => {
-    const beside = (table, body) => `var kgfixRec = new GlideRecord('${table}');\nvar kgfixTable = A4S.table;\n${written}\n${body}`;
+  test(`a record of a table the script names keeps its rules beside ${name}`, () => {
+    const beside = (table, body) => `var kgfixRec = new GlideRecord('${table}');\n${helper}\n${written}\n${body}`;
     const secret = judgeTaken(
       beside("sys_user", "kgfixRec.get(A4S.params.kgfix_id);\nreturn kgfixRec.user_password + '';"),
       { allowProtected: true, allowHeavy: true, reason: "approved" },
@@ -1810,30 +1816,174 @@ test("the tables of a taken helper that fit beside a record of a table the scrip
   );
   assert.deepEqual([refused(verdict), rulesAt(verdict, "PERF-HUGE-TABLE")], [true, 1]);
 });
+// FIX-197: a taken helper's records, and an alias's where the script may have replaced the helper, stand
+// beside the unknown value, which takes no place in a union: 16 of them fit, as 16 records of the direct
+// form do, from one call, a choice of calls or tags, and through a copy. Past what a union holds, PERF reads
+// each run's own argument and what `.bind` may have given. Each is refused as the direct form is, also
+// with --force on a confirmed protected run.
+const KGFIX_HELPER_FORMS = [
+  ["taken", "var kgfixTable = A4S.table;\n", (tables) => `kgfixTable(${tables})`, (table) => `kgfixTable\`${table}\``],
+  [
+    "called on an alias the script may have replaced",
+    "var kgfixApi = A4S;\nvar kgfixSelf = this;\n",
+    (tables) => `kgfixApi.table(${tables})`,
+    (table) => `kgfixApi.table\`${table}\``,
+  ],
+];
+const kgfixChoiceOf = (n, make) => {
+  let choice = make("syslog");
+  for (let i = n - 1; i >= 1; i--) choice = `A4S.params.kgfix_c${i} ? ${make(`x_kg_t${i}`)} : ${choice}`;
+  return choice;
+};
+const refusedAsDirect = (...scripts) => {
+  for (const over of [{}, { force: true }]) {
+    const confirmed = { allowProtected: true, reason: "approved", ...over };
+    for (const script of scripts) {
+      const verdict = judgeTaken(script, confirmed, true);
+      assert.deepEqual([refused(verdict), rulesAt(verdict, "PERF-HUGE-TABLE")], [true, 1], `${JSON.stringify(over)}\n${script}`);
+    }
+  }
+};
+for (const [name, before, call, tag] of KGFIX_HELPER_FORMS) {
+  for (const n of [15, 16, 17]) {
+    test(`a full scan of syslog named last of ${n} tables in a choice of the helper ${name} is refused as the direct form's, also with --force`, () => {
+      const tables = kgfixTables(n).replace(`'x_kg_t${n}'`, "'syslog'");
+      refusedAsDirect(`${before}var kgfixLogs = ${call(tables)};\n${KGFIX_SCAN}`, `var kgfixLogs = A4S.table(${tables});\n${KGFIX_SCAN}`);
+    });
+  }
+  for (const n of [15, 16]) {
+    test(`a full scan of syslog made by the last of ${n} calls or tags of the helper ${name} in a choice is refused as the direct form's`, () => {
+      for (const make of [(table) => call(`'${table}'`), tag]) {
+        const direct = kgfixChoiceOf(n, (table) => `A4S.table('${table}')`);
+        refusedAsDirect(`${before}var kgfixLogs = ${kgfixChoiceOf(n, make)};\n${KGFIX_SCAN}`, `var kgfixLogs = ${direct};\n${KGFIX_SCAN}`);
+      }
+    });
+  }
+  test(`a record of 16 tables the helper ${name} makes, copied into the variable that scans syslog, is refused as the direct form's`, () => {
+    const tables = kgfixTables(16).replace("'x_kg_t16'", "'syslog'");
+    const copied = (made) => `var kgfixMade = ${made};\nvar kgfixLogs = kgfixMade;\n${KGFIX_SCAN}`;
+    refusedAsDirect(`${before}${copied(call(tables))}`, copied(`A4S.table(${tables})`));
+  });
+}
+test("a huge table .bind may have given the helper beside more tables than a union holds is refused", () => {
+  const bound = kgfixTables(10).replace("'x_kg_t10'", "'syslog'");
+  const own = kgfixTables(10).replaceAll("x_kg_t", "x_kg_u");
+  refusedAsDirect(`var kgfixTable = A4S.params.kgfix_pick ? A4S.table.bind(null, ${bound}) : A4S.table;\nvar kgfixLogs = kgfixTable(${own});\n${KGFIX_SCAN}`);
+});
+// An alias's records where the script may have replaced the helper are in doubt, not taken: past a union's
+// bound, and past the bound on the tables a parameter is followed to, a taken form's records go before
+// them, so the alias's record keeps its table's rules wherever it stands (FIX-197, review round 1).
+const KGFIX_DOUBTED = "var kgfixSelf = this;\nvar kgfixApi = A4S;\nvar kgfixTake = A4S.table;\n";
+const kgfixPick = (items) => items.reduceRight((rest, item, i) => `A4S.params.kgfix_k == ${i} ? ${item} : ${rest}`);
+const KGFIX_INSERT = "kgfixLogs.initialize();\nkgfixLogs.setValue('name', A4S.params.kgfix_name);\nkgfixLogs.insert();\nreturn 1;";
+const KGFIX_WRITES = [
+  ["sys_user_has_role", "WRITE-SECURITY-TABLE"],
+  ["sys_script_include", "WRITE-CODE"],
+];
+const writeRefused = (script, rule) => {
+  for (const allow of [[], ["WRITE-UNRESOLVED-TABLE"]]) {
+    const verdict = judgeTaken(script, { write: true, allow, reason: "approved write" });
+    assert.deepEqual([verdict.decision, rulesAt(verdict, rule) > 0], ["block", true], `${allow.join()}\n${script}`);
+  }
+};
+for (const taken of [15, 16]) {
+  for (const at of ["last", "first"]) {
+    test(`the record of an alias the script may have replaced, ${at} in a choice beside ${taken} calls of a taken helper, keeps its table's rules`, () => {
+      const made = (table) => {
+        const takes = Array.from({ length: taken }, (_, i) => `kgfixTake('x_kg_t${i}')`);
+        const alias = `kgfixApi.table('${table}')`;
+        return kgfixPick(at === "last" ? [...takes, alias] : [alias, ...takes]);
+      };
+      refusedAsDirect(`${KGFIX_DOUBTED}var kgfixLogs = ${made("syslog")};\n${KGFIX_SCAN}`);
+      for (const [table, rule] of KGFIX_WRITES) writeRefused(`${KGFIX_DOUBTED}var kgfixLogs = ${made(table)};\n${KGFIX_INSERT}`, rule);
+    });
+  }
+}
+for (const calls of [5, 6]) {
+  for (const at of ["last", "first"]) {
+    test(`the record of an alias the script may have replaced, handed to a function ${at} beside ${calls} calls of a taken helper on 15 tables each, keeps its table's rule`, () => {
+      for (const [table, rule] of KGFIX_WRITES) {
+        const takes = Array.from({ length: calls }, (_, c) => `kgfixPut(kgfixTake(${kgfixTables(15).replaceAll("x_kg_t", `x_kg_c${c}_t`)}));`);
+        const alias = `kgfixPut(kgfixApi.table('${table}'));`;
+        const handed = (at === "last" ? [...takes, alias] : [alias, ...takes]).join("\n");
+        writeRefused(`${KGFIX_DOUBTED}function kgfixPut(r) {\n  r.initialize();\n  r.insert();\n}\n${handed}\nreturn 1;`, rule);
+      }
+    });
+  }
+}
+// A tag's records where the script may have replaced what a tag runs (FIX-108) are in doubt beside the
+// unknown value, as an alias's are: 16 of them fit. Past 16 the last one's table is not judged, as of any
+// choice of more than 16 records, and the query is judged as one on a table the analyzer cannot tell.
+for (const [name, before, make] of [
+  ["A4S.table", "", (table) => `A4S.table\`${table}\``],
+  ["an alias of A4S", "var kgfixApi = A4S;\n", (table) => `kgfixApi.table\`${table}\``],
+]) {
+  const scan = (n, last = "syslog") =>
+    `var kgfixHooks = {};\nkgfixHooks[A4S.params.kgfix_name] = function () {};\n${before}var kgfixLogs = ${kgfixPick(
+      Array.from({ length: n }, (_, i) => make(i === n - 1 ? last : `x_kg_t${i}`)),
+    )};\n${KGFIX_SCAN}`;
+  for (const n of [15, 16]) {
+    test(`a full scan of syslog by the last of ${n} tags on ${name} in a choice, where the script may have replaced what a tag runs, is refused`, () => {
+      refusedAsDirect(scan(n));
+    });
+  }
+  test(`a full scan by 17 tags on ${name} in a choice, where the script may have replaced what a tag runs, is judged as unbounded`, () => {
+    const verdict = judgeTaken(scan(17, "x_kg_t16"), { allowProtected: true, reason: "approved" }, true);
+    assert.deepEqual([refused(verdict), rulesAt(verdict, "PERF-UNBOUNDED-QUERY") > 0], [true, true]);
+  });
+}
+// A doubted tag's record and the same table's record from an alias not in doubt are one record, in one
+// place: beside them a union holds as many of a taken helper's records as before the mark (FIX-197,
+// review round 2).
+const kgfixPairs = (table) => {
+  const pairs = ["x_kg_p0", "x_kg_p1"].flatMap((name) => [`kgfixApi.table('${name}')`, `A4S.table\`${name}\``]);
+  const takes = [...Array.from({ length: 12 }, (_, i) => `kgfixTake('x_kg_t${i}')`), `kgfixTake('${table}')`];
+  return `var kgfixHooks = {};\nkgfixHooks[A4S.params.kgfix_name] = function () {};\nvar kgfixApi = A4S;\nvar kgfixTake = A4S.table;\nvar kgfixLogs = ${kgfixPick([...pairs, ...takes])};\n`;
+};
+test("a taken helper's table keeps its rules beside a doubted tag's record and the same table's from an alias not in doubt", () => {
+  refusedAsDirect(`${kgfixPairs("syslog")}${KGFIX_SCAN}`);
+  writeRefused(`${kgfixPairs("sys_user_has_role")}${KGFIX_INSERT}`, "WRITE-SECURITY-TABLE");
+});
+// Where the other values fill a union's bound, the records of a taken helper go and the unknown value takes a
+// place again, so a long choice collapses where it did before the mark, and its first records come back
+// beside the unknown value: the query is judged as unbounded, as before (FIX-197, review round 2).
+test("a choice of 18 records of an alias not in doubt, one of them a taken helper's, is judged as unbounded", () => {
+  const items = Array.from({ length: 18 }, (_, i) => (i === 2 ? `kgfixTake('x_kg_t${i}')` : `kgfixApi.table('x_kg_t${i}')`));
+  const script = `var kgfixApi = A4S;\nvar kgfixTake = A4S.table;\nvar kgfixLogs = ${kgfixPick(items)};\n${KGFIX_SCAN}`;
+  const verdict = judgeTaken(script, { allowProtected: true, reason: "approved" }, true);
+  assert.deepEqual([refused(verdict), rulesAt(verdict, "PERF-UNBOUNDED-QUERY") > 0], [true, true]);
+  assert.equal(rulesAt(judgeTaken(script, {}), "PERF-UNBOUNDED-QUERY") > 0, true);
+});
 // A record of a role table handed to a function of the script keeps its table's rule beside however many
 // tables a taken helper's records handed in with it name: FIX-140's bound on the tables a parameter is
-// followed to counts those apart, and they go first past it, as in a union. The write is also on a table
-// the run's parameters do not name: its WRITE-UNRESOLVED-TABLE is refused whatever the allow (FIX-159).
+// followed to counts those apart, and they go first past it, as in a union; an alias's too where the
+// script may have replaced the helper (FIX-197). The write is also on a table the run's parameters do
+// not name: its WRITE-UNRESOLVED-TABLE is refused whatever the allow (FIX-159).
 const KGFIX_SAVE = "function kgfixSave(r) {\n  r.initialize();\n  r.insert();\n}\nvar kgfixTable = A4S.table;\n";
-for (const calls of [5, 6]) {
-  test(`a role record handed to a function beside ${calls} calls of a taken helper on 15 tables each keeps its table's rule`, () => {
-    const handed = Array.from({ length: calls }, (_, call) => `kgfixSave(kgfixTable(${kgfixTables(15).replaceAll("x_kg_t", `x_kg_c${call}_t`)}));\n`);
-    const script = `${KGFIX_SAVE}kgfixSave(new GlideRecord('sys_user_has_role'));\n${handed.join("")}return 1;`;
-    for (const allow of [[], ["WRITE-UNRESOLVED-TABLE"]]) {
-      const verdict = judgeScript(script, {
-        flags: flags({ write: true, allow, reason: "approved write" }),
-        context: { protected: false },
-        includeInfo: true,
-        target: ES2021,
-      });
-      const actions = (rule) => verdict.findings.filter((f) => f.rule === rule).map((f) => [f.action, f.resolve]);
-      assert.deepEqual(
-        [verdict.decision, actions("WRITE-SECURITY-TABLE"), actions("WRITE-UNRESOLVED-TABLE")],
-        ["block", [["block", "approve"]], [["block", "none"]]],
-        allow.join(),
-      );
-    }
-  });
+for (const [helper, made, prefix = ""] of [
+  ["a taken helper", (tables) => `kgfixTable(${tables})`],
+  ["a helper called on an alias the script may have replaced", (tables) => `kgfixApi.table(${tables})`, "var kgfixApi = A4S;\nvar kgfixSelf = this;\n"],
+]) {
+  for (const calls of [5, 6]) {
+    test(`a role record handed to a function beside ${calls} calls of ${helper} on 15 tables each keeps its table's rule`, () => {
+      const handed = Array.from({ length: calls }, (_, call) => `kgfixSave(${made(kgfixTables(15).replaceAll("x_kg_t", `x_kg_c${call}_t`))});\n`);
+      const script = `${KGFIX_SAVE}${prefix}kgfixSave(new GlideRecord('sys_user_has_role'));\n${handed.join("")}return 1;`;
+      for (const allow of [[], ["WRITE-UNRESOLVED-TABLE"]]) {
+        const verdict = judgeScript(script, {
+          flags: flags({ write: true, allow, reason: "approved write" }),
+          context: { protected: false },
+          includeInfo: true,
+          target: ES2021,
+        });
+        const actions = (rule) => verdict.findings.filter((f) => f.rule === rule).map((f) => [f.action, f.resolve]);
+        assert.deepEqual(
+          [verdict.decision, actions("WRITE-SECURITY-TABLE"), actions("WRITE-UNRESOLVED-TABLE")],
+          ["block", [["block", "approve"]], [["block", "none"]]],
+          allow.join(),
+        );
+      }
+    });
+  }
 }
 test("a taken helper's record on a role table handed to a function of the script keeps its table's rule", () => {
   const verdict = judgeScript(`${KGFIX_SAVE}kgfixSave(kgfixTable('sys_user_has_role'));\nreturn 1;`, {

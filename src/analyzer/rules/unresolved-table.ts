@@ -89,7 +89,7 @@ import { CODE_FROM_STRING, holdsQueryScript, paramsTrust } from "../params-trust
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import { isScriptFunction, type Binding } from "../scope.js";
 import type { Finding, Position } from "../types.js";
-import { aliasedGlobalName, globalName, isTaken, isUntyped, mayBeOther, UNKNOWN, type AbstractValue } from "../values.js";
+import { aliasedGlobalName, globalName, isDoubted, isTaken, isUntyped, mayBeOther, UNKNOWN, type AbstractValue } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import { NEVER_OPS, type NeverOp } from "../../never/index.js";
 import { CALLED_FACT, TIER_X, tableMessage } from "./dangerous.js";
@@ -106,8 +106,16 @@ export const UNRESOLVED_TABLE_RULES: readonly RuleDef[] = [{ id: UNRESOLVED_TABL
 /** Variables and parameters followed from one record to where it is created, at most: past it the table is not resolved. */
 export const MAX_RECORD_STEPS = 16;
 
-/** Tables one record is followed to, at most: past it the table is not resolved. A taken helper's tables count apart (FIX-142). */
+/** Tables one record is followed to, at most: past it the table is not resolved. A helper's tables beside the unknown value count apart (FIX-142, FIX-197). */
 export const MAX_RECORD_TABLES = 64;
+
+/**
+ * How only a record of the helper beside the unknown value gives a table, by which goes first past
+ * MAX_RECORD_TABLES: a taken form's (FIX-142), then an alias's or a tag's in doubt (FIX-197).
+ */
+const DOUBTED_TABLE = 1;
+const TAKEN_TABLE = 2;
+type Beside = typeof DOUBTED_TABLE | typeof TAKEN_TABLE;
 
 const FIX = "Name the table as a literal where the record is created, such as new GlideRecord('x_acme_request'), so the analyzer can check the write.";
 
@@ -218,10 +226,11 @@ type TableRules = ReadonlyMap<string, { table: string; entry: TableEntry; more: 
 interface RecordTables {
   readonly tables: ReadonlySet<string>;
   /**
-   * The tables among `tables` that only a taken helper's record gives (values.ts `isTaken`, FIX-142):
-   * the unknown value beside it stands for them, so past MAX_RECORD_TABLES they go first, as in a union.
+   * The tables among `tables` that only a record of the helper beside the unknown value gives, and how
+   * (values.ts `isDoubted`, `isTaken`): that value stands for them, so past MAX_RECORD_TABLES they go,
+   * as in a union, a taken form's before an alias's or a tag's in doubt (FIX-142, FIX-197).
    */
-  readonly taken?: ReadonlySet<string>;
+  readonly beside?: ReadonlyMap<string, Beside>;
   /** The record may be another value as well (the module comment's three things): the write is WRITE-UNRESOLVED-TABLE beside the tables' rules. */
   readonly open: boolean;
   /** Why, in part: a name on the way may change through the global object or code the analyzer does not see, so the fix is to declare it. */
@@ -754,15 +763,20 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
   const tablesHere = (node: AnyNode, ctx: Pick<FinishContext, "valueOf">): Set<string> =>
     new Set(ctx.valueOf(unwrap(node)).flatMap((value) => ((value.kind === "GR" || value.kind === "GQ") && value.table !== null ? [value.table] : [])));
 
-  /** The tables among `tablesHere` that only a taken helper's record gives there (values.ts `isTaken`, FIX-142). */
-  const takenHere = (node: AnyNode, ctx: Pick<FinishContext, "valueOf">): ReadonlySet<string> | undefined => {
+  /** The tables among `tablesHere` that only a record of the helper beside the unknown value gives there, and how, the surer way where both do. */
+  const besideHere = (node: AnyNode, ctx: Pick<FinishContext, "valueOf">): ReadonlyMap<string, Beside> | undefined => {
     const values = ctx.valueOf(unwrap(node));
-    if (!values.some(isTaken)) return undefined;
-    const taken = new Set<string>();
+    if (!values.some((value) => isTaken(value) || isDoubted(value))) return undefined;
+    const beside = new Map<string, Beside>();
     const sure = new Set<string>();
-    for (const value of values) if ((value.kind === "GR" || value.kind === "GQ") && value.table !== null) (isTaken(value) ? taken : sure).add(value.table);
-    for (const table of sure) taken.delete(table);
-    return taken.size > 0 ? taken : undefined;
+    for (const value of values) {
+      if ((value.kind !== "GR" && value.kind !== "GQ") || value.table === null) continue;
+      const how = isTaken(value) ? TAKEN_TABLE : isDoubted(value) ? DOUBTED_TABLE : undefined;
+      if (how === undefined) sure.add(value.table);
+      else beside.set(value.table, Math.min(how, beside.get(value.table) ?? how) as Beside);
+    }
+    for (const table of sure) beside.delete(table);
+    return beside.size > 0 ? beside : undefined;
   };
 
   /**
@@ -777,19 +791,23 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
     const global = globals.mayChange(node, ctx);
     const tables = tablesHere(node, ctx);
     if (ctx.valueOf(node).every((value) => (value.kind === "GR" || value.kind === "GQ") && value.table !== null)) return { tables, open: global, global };
-    const taken = takenHere(node, ctx);
+    const beside = besideHere(node, ctx);
     const followed = node.type === "Identifier" && steps < MAX_RECORD_STEPS ? bindingTables(node, ctx, steps) : undefined;
     // A record beside a value of no known type keeps its tables' rules; the write stays unresolved too.
-    if (!followed) return tables.size > 0 ? { tables, ...(taken ? { taken } : {}), open: true, global } : undefined;
+    if (!followed) return tables.size > 0 ? { tables, ...(beside ? { beside } : {}), open: true, global } : undefined;
     const all = tables.size > 0 ? new Set([...followed.tables, ...tables]) : followed.tables;
-    // Only a taken helper's where neither side gives it otherwise.
-    const onlyTaken =
-      taken || followed.taken
-        ? [...all].filter((table) => (!followed.tables.has(table) || followed.taken?.has(table) === true) && (!tables.has(table) || taken?.has(table) === true))
-        : [];
+    // Only beside the unknown value where neither side gives it otherwise, the surer way of the two.
+    const merged = new Map<string, Beside>();
+    if (beside || followed.beside)
+      for (const table of all) {
+        const here = tables.has(table) ? (beside?.get(table) ?? 0) : Infinity;
+        const there = followed.tables.has(table) ? (followed.beside?.get(table) ?? 0) : Infinity;
+        const how = Math.min(here, there);
+        if (how > 0) merged.set(table, how as Beside);
+      }
     return {
       tables: all,
-      ...(onlyTaken.length > 0 ? { taken: new Set(onlyTaken) } : {}),
+      ...(merged.size > 0 ? { beside: merged } : {}),
       open: followed.open || global,
       global: followed.global || global,
     };
@@ -815,8 +833,9 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
    * whose arguments are not the parameters in place (`.call`, `.apply`, `forEach`, a spread), one
    * nobody sees through the global object, `arguments` read in the function, and a way into it the
    * analyzer does not see, leave it open; undefined when no call gives a table, or past MAX_RECORD_TABLES.
-   * The tables only a taken helper's record gives count apart: they are kept while they fit, the
-   * unknown value beside such a record standing for the rest (values.ts `shed`, FIX-142).
+   * The tables only a record of the helper beside the unknown value gives count apart: they are kept
+   * while they fit, an alias's or a tag's in doubt before a taken form's, the unknown value beside such
+   * a record standing for the rest (values.ts `shed`, FIX-142, FIX-197).
    */
   const parameterTables = (fn: AnyNode, target: AnyNode, ctx: FinishContext, steps: number): RecordTables | undefined => {
     if (!isFunction(fn)) return undefined;
@@ -825,7 +844,7 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
     if (index < 0) return undefined;
     const every = entered.entries(fn, ctx);
     const tables = new Set<string>();
-    const taken = new Set<string>();
+    const pools: Record<Beside, Set<string>> = { [DOUBTED_TABLE]: new Set(), [TAKEN_TABLE]: new Set() };
     let open = every === undefined || readsArguments.has(fn);
     let global = false;
     for (const { call, iterated } of every ?? entered.seenEntries(fn, ctx)) {
@@ -841,19 +860,25 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
         continue;
       }
       for (const table of given.tables) {
-        if (given.taken?.has(table) !== true) tables.add(table);
-        else if (taken.size < MAX_RECORD_TABLES) taken.add(table);
+        const how = given.beside?.get(table);
+        if (how === undefined) tables.add(table);
+        else if (pools[how].size < MAX_RECORD_TABLES) pools[how].add(table);
         else open = true;
       }
       if (tables.size > MAX_RECORD_TABLES) return undefined;
       open ||= given.open;
       global ||= given.global;
     }
-    const extra = [...taken].filter((table) => !tables.has(table));
-    const kept = extra.slice(0, MAX_RECORD_TABLES - tables.size);
-    for (const table of kept) tables.add(table);
-    if (kept.length < extra.length) open = true;
-    return open && tables.size === 0 ? undefined : { tables, ...(kept.length > 0 ? { taken: new Set(kept) } : {}), open, global };
+    const beside = new Map<string, Beside>();
+    for (const how of [DOUBTED_TABLE, TAKEN_TABLE] as const)
+      for (const table of pools[how]) {
+        if (tables.has(table)) continue;
+        if (tables.size < MAX_RECORD_TABLES) {
+          tables.add(table);
+          beside.set(table, how);
+        } else open = true;
+      }
+    return open && tables.size === 0 ? undefined : { tables, ...(beside.size > 0 ? { beside } : {}), open, global };
   };
 
   const spreads = new Map<CallExpression, number>();

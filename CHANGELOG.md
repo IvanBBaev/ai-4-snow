@@ -1411,6 +1411,21 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
   (in such a form, where the script may have replaced it, or through an undeclared name that holds
   `A4S` and may hold another value, FIX-140) is no read in place either: a write of a table the
   analyzer cannot resolve beside it is refused as one of a property (`WRITE-POLICY-PROPERTY`).
+- The wrapper's `table` helper in a form whose record stands beside a value of no known type (taken as
+  a value, destructured, run after `new` or by `.call`, `.apply` or `.bind`, through an alias where
+  the script may have replaced the helper, or as a tag where it may have replaced what a tag runs)
+  keeps as many records as the direct form: 16 of them fit beside that value, and past that PERF reads
+  each call's own table and those `.bind` may have given (FIX-197). So a full scan of a huge table
+  named sixteenth, in one call's choice, in a choice of calls or tags, or through a copy, gets
+  `PERF-HUGE-TABLE` as through `A4S.table` itself, on a protected profile too, also with `--force`;
+  before, it got none, so with `--force` on a confirmed protected run it was a warning, and through
+  such an alias or tags it passed. Where more of these records meet than a choice holds, or than the
+  64 tables a record handed to a function is followed to, a taken form's go before an alias's or a
+  tag's, so such a record beside a taken form's keeps its table's rules wherever it stands. Through
+  such an alias, a record of a table the script names beside 15 or more of the alias's tables keeps
+  its rules too (`DATA-SECRET-FIELD`, `WRITE-SECURITY-TABLE`, on a record handed to a function beside
+  more than 64 such tables as well): before, a read of `user_password` there passed, and a role grant
+  there had no `WRITE-SECURITY-TABLE`.
 - A method that reads a secret field or property is judged as its call when it is the tag of a
   template or runs through `.call`, `.apply`, `.bind` or `Reflect.apply`, in parentheses and an
   optional chain, under a joined name, and through variables the method is kept in: it gets

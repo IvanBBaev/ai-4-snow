@@ -1,0 +1,7 @@
+{
+  "$comment": [
+    "List prices for the eval's cost and spend (B-414; OD-61 E1-B-414: list-price USD per solved task; OD-55 I4-Q19 and OD-61 E1-SF-2: the spend by tier), read by eval/gate.mjs. Format: eval/README.md (\"Gates\").",
+    "A model's entry is the one whose `match` is the longest prefix of the model's name, as the run's `--model` or its harness names it. `usdPerMTok`: USD per million tokens of uncached input, cached input, cache writes and output. `tier`: `standard` or `top` (OD-55's advice: about $250 per release candidate at the standard tier, about $300 once for a top-tier final candidate). A run of a model without an entry has no list price: its cost is not known, and `--budget` starts no run that the cap could cut after it."
+  ],
+  "models": []
+}

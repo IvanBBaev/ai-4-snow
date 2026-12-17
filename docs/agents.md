@@ -25,7 +25,9 @@ Agents: `claude-code`, `copilot-vscode`, `copilot-cli`, `copilot-coding-agent`, 
   B-432 runs the gates for the 1.0 release candidate: it follows the vendor documentation, but
   nobody has recorded whether each rule prompts, approves or blocks as intended. The eval
   harness ([eval/README.md](../eval/README.md)) has drivers for Claude Code, Codex and Copilot
-  CLI and a manual mode for the others.
+  CLI and a manual mode for the others. The gates are the profiles of `eval/gates.json`, which
+  `npm run eval -- gate` grades (B-414): the first-run bar (`first-run`), the rungs (`rung-4`,
+  `0.9-preview`, `story-0.9`) and the release candidate's (`rc`), which B-432 runs.
 - The GitHub Copilot coding agent (cloud) is **unsupported** (R-24).
 
 ## Supported environments

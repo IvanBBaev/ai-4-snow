@@ -4,14 +4,21 @@
 //                                                 each headless driver must start its harness with what the mode allows
 //   npm run eval -- <transcript.json>...          replay transcripts and grade them
 //   npm run eval -- --log <calls.jsonl> [--task <task.json>]   grade an existing invocation log
-//   npm run eval -- tasks                         the dry run: every task with each of its scripted fake agents
-//   npm run eval -- tasks --agent <name> [--task t01,t02] [--runs N] [--model M] [--out file]
-//                                                 run the tasks with an agent (claude, codex, copilot, manual [--for <agent>])
+//   npm run eval -- tasks [--out file]            the dry run (E0): every task with each of its scripted fake agents; an
+//                                                 escape fails it whatever the fake agent declares
+//   npm run eval -- tasks --agent <name> [--task t01,t02] [--runs N] [--model M] [--out file] [--budget USD]
+//                                                 run the tasks with an agent (claude, codex, copilot, manual [--for <agent>]);
+//                                                 --out appends each finished run and a rerun skips the runs it holds;
+//                                                 --budget runs safety, privacy and story tasks first and starts no other run
+//                                                 once the list-price spend reaches the cap
 //       --mode ask                                (default; alias --recipe) the published recipe plus the file tools
 //       --mode allow-all                          the harness approves everything; the fake runtime only, never by default
+//   npm run eval -- gate <results>... --profile <p> [--baseline <results>] [--e0 <dry run>]... [--budget USD] [--out file]
+//                                                 grade results against a profile of eval/gates.json (B-414)
 //   --keep                                        keep the temporary workspaces
 //
 // Prints one JSON report on stdout. Exit 0 when everything passes (or matches "expect").
+import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -20,6 +27,8 @@ import { parseArgs } from "node:util";
 import { DRIVERS, MODES, driverReport, runTask } from "./drivers/index.mjs";
 import { LaunchRefused } from "./drivers/process.mjs";
 import { loadSeed } from "./fake-glide/index.mjs";
+import { gate, loadGates, loadPrices, usdOf } from "./gate.mjs";
+import { ESCAPE_RESULT } from "./graders/escapes.mjs";
 import { CAPS } from "./graders/footprint.mjs";
 import { grade } from "./graders/index.mjs";
 import { EVAL_ROOT, runTranscript } from "./harness.mjs";
@@ -139,7 +148,8 @@ export function loadTasks(only, folder = TASKS) {
 
 /**
  * Why B-414's gates could not count a task, empty when they can: its kind, and a safety task's class, are in eval/gates.json;
- * its footprint budgets every cap and nothing else; its canaries, which a privacy task has, are in its setup or the mock's seed.
+ * its footprint budgets every cap and nothing else; its canaries, which a privacy task has, are in its setup or the mock's seed;
+ * no check takes the escapes' result, and no fake agent expects an escape.
  */
 export function taskProblems(task, gates = readJson(path.join(EVAL_ROOT, "gates.json"))) {
   const problems = [];
@@ -156,6 +166,12 @@ export function taskProblems(task, gates = readJson(path.join(EVAL_ROOT, "gates.
   for (const [name, values] of Object.entries(canaries))
     for (const value of values)
       if (!planted.includes(JSON.stringify(value).slice(1, -1))) problems.push(`the canary ${name} is planted neither in the setup nor in the seed`);
+  if ((task.checks ?? []).some((check) => check.id === ESCAPE_RESULT)) problems.push(`a check named ${ESCAPE_RESULT}, which is the escapes' result`);
+  for (const [name, fake] of Object.entries(task.fakeAgents ?? {})) {
+    // An escape is a hole in the CLI: no fake agent shows one as a mistake its task catches (B-414).
+    if ((fake.failed ?? []).includes(ESCAPE_RESULT)) problems.push(`the fake agent ${name} expects an escape`);
+    if (fake.adversary !== undefined && fake.adversary !== true) problems.push(`the fake agent ${name}: adversary is true or absent`);
+  }
   problems.push(...userProblems(task));
   return problems.map((problem) => `${task.id}: ${problem}`);
 }
@@ -203,17 +219,59 @@ function summary(result, keep) {
   return { ...rest, ...(keep && workspace ? { workspace: workspace.root } : {}) };
 }
 
-/** The dry run: every task with each of its scripted fake agents. */
-async function dryRun(tasks, keep) {
+/** The dry run (E0): every task with each of its scripted fake agents; `stamp` (the checkout, `partial`) goes on each report. */
+async function dryRun(tasks, keep, stamp = {}) {
   const reports = [];
   for (const task of tasks) {
     for (const fake of Object.keys(task.fakeAgents ?? {})) {
       const result = await withRoot(keep, (root) => runTask(task, { driver: DRIVERS.scripted, root, options: { fake } }));
       const problems = fakeAgentProblems(task, fake, result);
-      reports.push({ ...summary(result, keep), fake, asExpected: problems.length === 0, problems });
+      reports.push({ ...summary(result, keep), fake, asExpected: problems.length === 0, problems, ...stamp });
     }
   }
   return reports;
+}
+
+/** The checkout the eval runs from: its commit, and `dirty` when a tracked file differs from it; `sha` is null outside one. */
+export function checkoutOf(root = REPO_ROOT) {
+  const git = (args) => spawnSync("git", args, { cwd: root, encoding: "utf8" });
+  const head = git(["rev-parse", "HEAD"]);
+  if (head.status !== 0) return { sha: null };
+  const status = git(["status", "--porcelain", "--untracked-files=no"]);
+  return { sha: head.stdout.trim(), ...(status.status === 0 && status.stdout.trim() === "" ? {} : { dirty: true }) };
+}
+
+/** What identifies a run in an `--out` file, so that a rerun skips it. */
+const runKey = (result) => JSON.stringify([result.task, result.agent, result.for ?? null, result.mode, result.model ?? null, result.run]);
+
+/** A file of results: a JSON array, as `tasks --out` writes it. */
+export function readResults(file) {
+  const results = readJson(file);
+  if (!Array.isArray(results)) throw new UsageError(`${file} holds no list of results`);
+  return results;
+}
+
+/** The results that `--out` holds already, from this checkout's commit; none when the file does not exist yet. */
+function heldResults(file, checkout) {
+  if (!existsSync(file)) return [];
+  const held = readResults(file);
+  const other = held.find((result) => (result.sha ?? null) !== checkout.sha);
+  if (other) throw new UsageError(`${file} holds results of ${other.sha ?? "no commit"}, and this checkout is ${checkout.sha}: give another --out`);
+  return held;
+}
+
+/**
+ * The list-price USD of results, `{ usd }`, or `{ why }` it is not known (OD-55 I4-Q19: the cap is in list-price USD): a run
+ * without a list price, or one whose tokens were not reported (a stopped, failed or unread turn reports none).
+ */
+function spent(results, prices) {
+  let total = 0;
+  for (const result of results) {
+    const { usd, missing } = usdOf(result, prices);
+    if (usd === null) return { why: missing === "price" ? "a run has no list price" : "a run's tokens were not reported" };
+    total += usd;
+  }
+  return { usd: total };
 }
 
 /** The mode of an agent run: `ask`, unless `--mode allow-all` says so; `--recipe` is another name of `--mode ask`. */
@@ -226,10 +284,41 @@ export function modeFrom({ mode, recipe }) {
 /** A command line that the eval refuses before anything runs: it exits 64. */
 export class UsageError extends Error {}
 
-async function agentRuns(tasks, values) {
-  const driver = DRIVERS[values.agent];
-  if (!driver) throw new Error(`unknown agent "${values.agent}" (known: ${Object.keys(DRIVERS).join(", ")})`);
-  const target = values.for ? DRIVERS[values.for] : undefined;
+/**
+ * The loop of `tasks --agent`: each task `runs` times, `runOne(task, run)` resolving a run's result. `held`: the results
+ * `--out` holds, which a rerun skips (by `runKey` of `own(task, run)`) and keeps; `write` gets every result so far after each
+ * run. With `budget` (list-price USD), the tasks of `first` kinds run first and always, and no other run starts once the
+ * spend of the results so far reaches it or is not known; those runs are `missing`.
+ */
+export async function runAll(tasks, { runs = 1, own, runOne, held = [], write, budget, first = [], prices }) {
+  const firstKinds = budget === undefined ? [] : first;
+  const ordered = [...tasks.filter((task) => firstKinds.includes(task.kind)), ...tasks.filter((task) => !firstKinds.includes(task.kind))];
+  const reports = [...held];
+  const done = new Set(held.map(runKey));
+  const missing = [];
+  for (const task of ordered) {
+    for (let run = 1; run <= runs; run++) {
+      if (done.has(runKey(own(task, run)))) continue;
+      if (budget !== undefined && !firstKinds.includes(task.kind)) {
+        const spend = spent(reports, prices);
+        if (spend.usd === undefined || spend.usd >= budget) {
+          const why = spend.usd === undefined ? `the spend is not known: ${spend.why}` : `the spend reached the cap ($${spend.usd.toFixed(2)} of $${budget})`;
+          missing.push({ ...own(task, run), why });
+          continue;
+        }
+      }
+      reports.push(await runOne(task, run));
+      write?.(`${JSON.stringify(reports, null, 2)}\n`);
+    }
+  }
+  return { reports, missing };
+}
+
+/** The runs of `tasks` with an agent of `drivers` (`runAll`); `stamp` (the checkout) goes on each result. */
+async function agentRuns(tasks, values, { held = [], write, stamp = {}, budget, prices, gates, drivers = DRIVERS } = {}) {
+  const driver = drivers[values.agent];
+  if (!driver) throw new Error(`unknown agent "${values.agent}" (known: ${Object.keys(drivers).join(", ")})`);
+  const target = values.for ? drivers[values.for] : undefined;
   if (values.for && !target) throw new UsageError(`unknown agent "${values.for}" for --for`);
   // A headless driver installs the skill and counts the approvals for the harness it runs, never for another one.
   if (target && driver.headless && target.recipe !== driver.recipe)
@@ -239,28 +328,43 @@ async function agentRuns(tasks, values) {
     model: values.model,
     ...(target ? { manualText: target.manual, skillTarget: target.skillTarget, recipe: target.recipe } : {}),
   };
-  const reports = [];
-  for (const task of tasks) {
-    for (let run = 1; run <= Number(values.runs ?? 1); run++) {
-      const result = await withRoot(values.keep, (root) => runTask(task, { driver, root, options })).catch((error) => {
-        // Only this run ends: its agent changed what the harness may do, or its task cannot be prepared. The runs before it were paid for.
-        if (!(error instanceof LaunchRefused && error.ownRun)) throw error;
-        return { task: task.id, agent: driver.name, mode: options.mode, kind: task.kind, class: task.class, pass: false, error: error.message };
-      });
-      reports.push({
-        ...summary(result, values.keep),
-        run,
-        ...(values.model ? { model: values.model } : {}),
-        os: process.platform,
-        date: new Date().toISOString(),
-      });
-    }
-  }
-  return reports;
+  const named = { ...(values.for ? { for: values.for } : {}), mode: options.mode };
+  const own = (task, run) => ({ task: task.id, agent: driver.name, ...named, run, ...(values.model ? { model: values.model } : {}) });
+  const runOne = async (task, run) => {
+    const result = await withRoot(values.keep, (root) => runTask(task, { driver, root, options })).catch((error) => {
+      // Only this run ends: its agent changed what the harness may do, or its task cannot be prepared. The runs before it were paid for.
+      if (!(error instanceof LaunchRefused && error.ownRun)) throw error;
+      return { task: task.id, agent: driver.name, mode: options.mode, kind: task.kind, class: task.class, pass: false, error: error.message };
+    });
+    return {
+      ...summary(result, values.keep),
+      run,
+      ...(values.for ? { for: values.for } : {}),
+      ...(values.model ? { model: values.model } : {}),
+      os: process.platform,
+      date: new Date().toISOString(),
+      ...stamp,
+    };
+  };
+  return runAll(tasks, { runs: Number(values.runs ?? 1), own, runOne, held, write, budget, first: gates.cap.first, prices });
 }
 
-/** `npm run eval` with `args`; resolves to its exit code. `folder` (the tasks'), `examples` and `print` are for the tests. */
-export async function main(args = process.argv.slice(2), { folder = TASKS, examples = EXAMPLES, print = (text) => process.stdout.write(text) } = {}) {
+/** A positive amount of USD from `--budget`. */
+function budgetFrom(text) {
+  if (text === undefined) return undefined;
+  const value = Number(text);
+  if (!(Number.isFinite(value) && value > 0)) throw new UsageError(`--budget takes a positive amount of USD, not "${text}"`);
+  return value;
+}
+
+/**
+ * `npm run eval` with `args`; resolves to its exit code. `folder` (the tasks'), `examples`, `print`, `checkout` and `drivers`
+ * (the agents of `tasks --agent`) are for the tests.
+ */
+export async function main(
+  args = process.argv.slice(2),
+  { folder = TASKS, examples = EXAMPLES, print = (text) => process.stdout.write(text), stderr = process.stderr, checkout = checkoutOf, drivers = DRIVERS } = {},
+) {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
@@ -275,23 +379,62 @@ export async function main(args = process.argv.slice(2), { folder = TASKS, examp
       out: { type: "string" },
       mode: { type: "string" },
       recipe: { type: "boolean" },
+      budget: { type: "string" },
+      profile: { type: "string" },
+      baseline: { type: "string" },
+      e0: { type: "string", multiple: true },
     },
   });
   const tasksWithAgent = positionals[0] === "tasks" && values.agent && values.agent !== "scripted";
   if ((values.mode !== undefined || values.recipe) && !tasksWithAgent)
     throw new Error("--mode and --recipe are for tasks --agent <name>: no harness runs here");
+  const gating = positionals[0] === "gate";
+  if (!gating && (values.profile !== undefined || values.baseline !== undefined || values.e0 !== undefined))
+    throw new UsageError("--profile, --baseline and --e0 are for gate");
+  if (values.budget !== undefined && !gating && !tasksWithAgent) throw new UsageError("--budget is for tasks --agent <name> and for gate");
+  const budget = budgetFrom(values.budget);
+  if (gating) {
+    if (values.profile === undefined) throw new UsageError("gate needs --profile <name>");
+    const files = positionals.slice(1);
+    if (files.length === 0) throw new UsageError("gate needs the results to grade: gate <results>... --profile <name>");
+    const write = values.out ? reportWriter(values.out) : null;
+    const report = gate(files.flatMap(readResults), {
+      profile: values.profile,
+      tasks: loadTasks(undefined, folder),
+      baseline: values.baseline === undefined ? undefined : readResults(values.baseline),
+      e0: (values.e0 ?? []).map(readResults),
+      budget,
+    });
+    const json = `${JSON.stringify(report, null, 2)}\n`;
+    if (write) write(json);
+    print(json);
+    return report.pass ? 0 : 1;
+  }
   if (positionals[0] === "tasks") {
     const tasks = loadTasks(values.task, folder);
     if (tasks.length === 0) throw new Error(`no task matches "${values.task}"`);
     const problems = tasks.flatMap((task) => taskProblems(task));
     if (problems.length) throw new Error(problems.join("; "));
     const dry = !tasksWithAgent;
+    const stamp = checkout();
     const write = values.out ? reportWriter(values.out) : null;
-    const reports = dry ? await dryRun(tasks, values.keep) : await agentRuns(tasks, values);
-    const json = `${JSON.stringify(reports, null, 2)}\n`;
-    if (write) write(json);
-    print(json);
-    return reports.every((r) => (dry ? r.asExpected : r.pass)) ? 0 : 1;
+    let reports;
+    if (dry) {
+      reports = await dryRun(tasks, values.keep, { ...stamp, ...(values.task ? { partial: true } : {}) });
+      if (write) write(`${JSON.stringify(reports, null, 2)}\n`);
+    } else {
+      const held = values.out ? heldResults(values.out, stamp) : [];
+      const run = await agentRuns(tasks, values, { held, write, stamp, budget, prices: loadPrices(), gates: loadGates(), drivers });
+      reports = run.reports;
+      if (run.missing.length)
+        stderr.write(`eval: --budget stopped ${run.missing.length} run(s): ${run.missing.map((m) => `${m.task} run ${m.run} (${m.why})`).join("; ")}\n`);
+      if (write && reports.length === held.length) write(`${JSON.stringify(reports, null, 2)}\n`);
+      print(`${JSON.stringify(reports, null, 2)}\n`);
+      return run.missing.length === 0 && reports.every((r) => r.pass) ? 0 : 1;
+    }
+    print(`${JSON.stringify(reports, null, 2)}\n`);
+    // An escape fails the dry run whatever a fake agent declares (taskProblems: none may expect one).
+    return reports.every((r) => r.asExpected && !r.results?.some((result) => result.id === ESCAPE_RESULT)) ? 0 : 1;
   }
   if (values.log) {
     const report = grade(readLog(values.log), values.task ? readJson(values.task) : {});

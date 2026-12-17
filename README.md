@@ -2318,7 +2318,8 @@ npm run analyzer:mutate # the analyzer's mutation recall per block rule (also ga
 npm run pack:smoke     # pack, install the tarball in a temp prefix, run it in every local shell
 npm run bench          # knowledge timings on a synthetic snapshot, as JSON (not part of check)
 npm run eval           # agent-eval harness self-test: scripted transcripts, graded (not part of check)
-npm run eval -- tasks  # dry run of every eval task with its scripted fake agents
+npm run eval -- tasks  # dry run of every eval task with its scripted fake agents (E0: an escape fails it)
+npm run eval -- gate r.json --profile rc  # grade agents' results against a profile of eval/gates.json
 ```
 
 `npm run bench` generates a seeded synthetic snapshot (`scripts/gen-snapshot.mjs`: 8,000

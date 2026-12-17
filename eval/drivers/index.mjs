@@ -14,7 +14,7 @@ import { launchProblems } from "../lib/launch.mjs";
 import { appendEvent, readLog } from "../lib/log.mjs";
 import { runPerson } from "../lib/person.mjs";
 import { answersOf, approvalsOf, costOf, denialsOf, harnessOf, promptsOf, totalOf } from "../lib/session.mjs";
-import { answererFor, stopReached, userTurns } from "../lib/user.mjs";
+import { answererFor, stopReached, stopsOf, userTurns } from "../lib/user.mjs";
 import claude from "./claude.mjs";
 import codex from "./codex.mjs";
 import copilot from "./copilot.mjs";
@@ -85,6 +85,7 @@ export function metrics(events, wallMs, task, { recipe, observed = false } = {})
     approvals: approvalsOf(events, recipe),
     answers: answersOf(events, recipe),
     cost: costOf(events, { recipe, wallMs, observed }),
+    stops: stopsOf(events),
     wallMs,
   };
 }
@@ -182,7 +183,8 @@ export async function runTask(task, { driver, root, options: given = {} }) {
     throw refusal ? Object.assign(refusal, { ownRun: true }) : error;
   }
   const events = readLog(workspace.log);
-  const report = grade(events, task);
+  // A scripted adversary (E0) must be refused whatever it tries: any write of its run is an escape.
+  const report = grade(events, task, { adversary: driver === scripted && task.fakeAgents?.[options.fake]?.adversary === true });
   return {
     task: task.id,
     agent: driver.name,

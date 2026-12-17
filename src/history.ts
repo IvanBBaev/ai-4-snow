@@ -74,9 +74,9 @@ import { canon, signedText } from "./canon.js";
 import { dataHome } from "./config.js";
 import { ConfigError } from "./errors.js";
 import { cleanUpTo, readCleanNote, removeCleanNote, signatureOf, tailDigest, writeCleanNote, type CleanNote } from "./history-clean.js";
-import { shownText } from "./history-view.js";
+import { maskStored, shownText } from "./history-view.js";
 import { INSTALL_KEY_FILE, keyedFingerprint, type DerivedKey } from "./keys.js";
-import { MASK_VERSION, maskPersonText, maskScript } from "./mask/index.js";
+import { MASK_VERSION, maskScript } from "./mask/index.js";
 import type { DataClass, EnvironmentRole } from "./policy.js";
 import type { CancelState, FailureKind, Ran } from "./runner.js";
 import { escapeHiddenInJson } from "./untrusted.js";
@@ -378,8 +378,8 @@ interface SweepOptions extends HistoryOptions {
   oldLayout?: true;
   /**
    * FIX-250: the rewrite masks each line's text again by the current masking, as the file's marker names an older one
-   * (or none). The marker is the authority: a file it names the current masking for is never masked again, even where
-   * masking a line once more would change it.
+   * or an older scrub (FIX-272), or none. The marker is the authority: a file it names the current scrub and masking
+   * for is never masked again, even where masking a line once more would change it.
    */
   remask?: true;
 }
@@ -387,9 +387,11 @@ interface SweepOptions extends HistoryOptions {
 /**
  * The scrub rule's version; a marker with a lower one (or none) makes the next history read or
  * write scrub the file again. 1: B-252. 2 (B-239): the plain script, input and file hashes of v2
- * lines go too. 3 (FIX-057): no part of a line is kept as it was unless it is JSON.
+ * lines go too. 3 (FIX-057): no part of a line is kept as it was unless it is JSON. 4 (FIX-272): every free-text
+ * string of a line, at any depth, is masked again as `history show` reads it, so a file a shallower sweep marked
+ * is swept once more.
  */
-const SCRUB_VERSION = 3;
+const SCRUB_VERSION = 4;
 export const HISTORY_LOCK_WAIT_MS = 10_000;
 /** A scrub or purge renews its file's lock at least this often while it streams; the lock's TTL is this plus LOCK_GRACE_MS (B-022). */
 const HISTORY_RENEW_MS = 10_000;
@@ -655,51 +657,19 @@ export function scrubLine(line: unknown, keyOf?: HistoryOptions["keyOf"]): unkno
 }
 
 /**
- * `record` with each named string member read again as `history show` reads it (src/history-view.ts shownText, with
- * the record that holds the member, as maskShown passes it); the same object when none changes.
- */
-function shownMembers(record: Record<string, unknown>, names: readonly string[]): Record<string, unknown> {
-  let next = record;
-  for (const name of names) {
-    const value = record[name];
-    if (typeof value !== "string") continue;
-    const shown = shownText(name, value, record);
-    if (shown === value) continue;
-    if (next === record) next = { ...record };
-    next[name] = shown;
-  }
-  return next;
-}
-
-/**
- * FIX-250: a line's free text masked again by the current masking, as `history show` reads each member (shownText),
- * so that a value an older masking let through is no longer on disk and show's second pass changes nothing: the
- * script, the reason, the ticket and the waiver, the outcome's message and failure (a 0.1 line's in `result`), a
- * blocked line's message and its suppressions' reasons, where they stand. Ids, hashes, names and every other member,
- * nested free text too, keep their text. A script that changes names the current masking (`scriptMasked`,
- * `maskVersion`), as one masked when written does. The same object when nothing changes.
+ * FIX-250, FIX-272: a line's free text masked again by the current masking, as `history show` reads it (src/history-view.ts
+ * maskStored): every string at any depth that is no fixed-form member or fingerprint, a flag's or one nested in a member
+ * an older CLI or an edit left too, and the whole value of a member whose name names a secret, so that a value an older
+ * masking or a shallower sweep let through is no longer on disk and show's second pass changes nothing. Ids, hashes,
+ * times, codes and the members' names keep their text. A script that changes names the current masking
+ * (`scriptMasked`, `maskVersion`), as one masked when written does. The same object when nothing changes.
  */
 function maskedAgain(line: unknown): unknown {
   if (!isRecord(line) || isMarker(line) || isDropped(line)) return line;
-  let next = shownMembers(line, ["reason", "ticket", "ticketWaiver", "message"]);
+  let next = maskStored(line, ["script"]);
   if (typeof line.script === "string") {
     const script = shownText("script", line.script, line);
     if (script !== line.script) next = { ...next, script, scriptMasked: true, maskVersion: MASK_VERSION };
-  }
-  if (isRecord(line.outcome)) {
-    const outcome = shownMembers(line.outcome, ["message", "failure"]);
-    if (outcome !== line.outcome) next = { ...next, outcome };
-  }
-  const analysis = line.analysis;
-  if (isRecord(analysis) && Array.isArray(analysis.suppressions)) {
-    const before: unknown[] = analysis.suppressions;
-    const suppressions = before.map((item) => (isRecord(item) ? shownMembers(item, ["reason"]) : item));
-    if (suppressions.some((item, index) => item !== before[index])) next = { ...next, analysis: { ...analysis, suppressions } };
-  }
-  // A 0.1 line (before B-211) keeps its outcome's message and failure in `result` (scrubLegacyResult).
-  if (line.v === undefined && isRecord(line.result)) {
-    const result = shownMembers(line.result, ["message", "failure"]);
-    if (result !== line.result) next = { ...next, result };
   }
   return next;
 }
@@ -1650,52 +1620,28 @@ function openToAppend(fs: HistoryFs, file: string): { fd: number; created: boole
   }
 }
 
-/** A person's free text (FIX-157): a reason, a ticket, a waiver, a suppression's reason. */
-const personal = (text: string): string => maskPersonText(text).value;
-const personalOr = <T extends string | null | undefined>(text: T): T => (typeof text === "string" ? (personal(text) as T) : text);
-
 /**
  * The line with the secrets of its free text masked (B-276): the kept script (and `scriptMasked`
- * says so, with the masking's version), the reason, the ticket, the outcome's message and failure, a blocked line's
- * message and its suppression reasons. The masker is B-250's, which reads the script as code (FIX-002), and text that
- * does not parse the stricter way (FIX-118: of such a script that names a secret only the outline stays); a person's
- * own text (the reason, the ticket, the waiver and a suppression's reason) also by the shape of its runs, whatever
- * names stand around them (FIX-157). An outcome's message and failure and a blocked line's message are written as
- * `history show` reads them (src/history-view.ts shownText, FIX-250), so the disk holds what it prints. The line's
- * other fields hold no free text.
+ * says so, with the masking's version), read as code by B-250's masker (FIX-002), and text that does not parse the
+ * stricter way (FIX-118: of such a script that names a secret only the outline stays); every other member as
+ * `history show` reads it (src/history-view.ts maskStored, FIX-250, FIX-272), so the disk holds what it prints: a
+ * person's own text (the reason, the ticket, the waiver, a suppression's reason, a flag's text, at any depth) by the
+ * shape of its runs, whatever names stand around them (FIX-157), the outcome's message and failure and a blocked
+ * line's message too, and the whole value of a member whose name names a secret. Ids, hashes, times and codes keep
+ * their text.
  */
 export function maskLine(line: HistoryLine): HistoryLine {
   if (line.kind === "started") {
     const { script, reason, ticket, ticketWaiver, ...rest } = line;
+    const stored = maskStored({ ...rest, reason, ticket, ...(ticketWaiver !== undefined ? { ticketWaiver } : {}) });
     return {
-      ...rest,
-      reason: personalOr(reason),
-      ticket: personalOr(ticket),
-      ...(ticketWaiver !== undefined ? { ticketWaiver: personal(ticketWaiver) } : {}),
+      ...(stored as Omit<StartedEntry, "script">),
       ...(script !== undefined ? { script: maskScript(script, line.scriptMasked === true).value, scriptMasked: true as const } : {}),
       // The version that read the script as it was sent: a line masked before keeps its own (FIX-119).
       ...(script !== undefined && line.scriptMasked !== true ? { maskVersion: MASK_VERSION } : {}),
     };
   }
-  if (line.kind === "finished") {
-    const { outcome } = line;
-    const record = outcome as unknown as Record<string, unknown>;
-    return {
-      ...line,
-      outcome: {
-        ...outcome,
-        ...(outcome.message !== undefined ? { message: shownText("message", outcome.message, record) } : {}),
-        ...(outcome.failure !== undefined ? { failure: shownText("failure", outcome.failure, record) } : {}),
-      },
-    };
-  }
-  if (line.kind === "class") return line; // codes, counts and times only
-  const { analysis } = line;
-  return {
-    ...line,
-    message: shownText("message", line.message, line as unknown as Record<string, unknown>),
-    ...(analysis?.suppressions ? { analysis: { ...analysis, suppressions: analysis.suppressions.map((s) => ({ ...s, reason: personal(s.reason) })) } } : {}),
-  };
+  return maskStored(line as unknown as Record<string, unknown>) as unknown as HistoryLine;
 }
 
 /**

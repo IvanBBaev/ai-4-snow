@@ -1593,11 +1593,12 @@ its id, time and outcome, and the file then starts with a `{"kind":"scrubbed","s
 (a file that cannot be scrubbed yet gives a warning and is tried again next time; so does what is
 no regular file, such as a pipe or a link, which the sweep leaves alone, FIX-058: the instance's
 next entry, or `history purge --before`, still puts a scrubbed copy in a link's place); `history
-show` never prints an old value either. The scrub is at version 3 (FIX-057; version 2 is
-B-239's, which drops the plain hashes above): a file that version 1 (B-252) or 2 marked, and the
-old layout's folder, are scrubbed once more, with both rules in one rewrite, and a file version 3
-marked is rewritten again only when a line in it needs the scrub (one an older CLI added, or an
-append cut short) or when its marker names an older masking, or none (FIX-250). Version 3 keeps no part of a line as it was unless it is JSON, and
+show` never prints an old value either. The scrub is at version 4 (FIX-272, which masks every
+free-text string of a line again at any depth; version 3 is FIX-057's, version 2 B-239's, which drops
+the plain hashes above): a file that version 1 (B-252), 2 or 3 marked, and the old layout's folder,
+are scrubbed once more, with every rule in one rewrite, and a file version 4 marked is rewritten again
+only when a line in it needs the scrub (one an older CLI added, or an append cut short) or when its
+marker names an older masking, or none (FIX-250). Since version 3 no part of a line is kept as it was unless it is JSON, and
 B-239's rule holds in every line it keeps or writes. A part it cannot parse becomes what
 `history` shows of it: the placeholder above, or, of a line over 64 MiB that holds no result, its
 leading members that are plain values or objects of plain values and of lists of them (so its
@@ -1633,10 +1634,10 @@ the data folder can edit the journal, and it holds the instance's messages), wit
 by the current rules when it is printed ([Secret redaction](#secret-redaction)), also in a line from
 before the journal was masked or under an older masking (a kept script that names a secret is
 read both as code and as a log line, and what either hides stays hidden); the sweep before every
-history read or write also masks such a line again on disk, its script, reason, ticket, waiver,
-messages and failure, once for each masking version (the journal's marker names the masking; a line
-written now holds what `history show` prints, and one an older CLI appends keeps its text until the
-next, FIX-250), and
+history read or write also masks such a line again on disk, its script and every free-text string
+at any depth (a reason, a ticket, a waiver, a message, a failure, a flag's note), once for each
+masking and scrub version (the journal's marker names both; a line written now holds what `history
+show` prints, and one an older CLI appends keeps its text until the next, FIX-250, FIX-272), and
 checked by the tripwire; they stay within the stdout budget as printed (`AI4SNOW_MAX_STDOUT`, else 16 KB; with
 `--pretty` and `--ascii` too): a longer document has its strings cut to their first characters
 plus `…(<n> bytes)`, its long arrays and objects to their first members and its deep levels to a

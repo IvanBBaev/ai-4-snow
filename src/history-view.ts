@@ -1,5 +1,6 @@
-// What `history show` and `history list` print of the journal, masked when it is printed (FIX-119).
-// Pure: no I/O, and the journal on disk keeps the line as it is.
+// What `history show` and `history list` print of the journal, masked when it is printed (FIX-119), and the same
+// reading of a line's free text for the journal on disk (maskStored, FIX-272). Pure: no I/O; printing leaves the
+// journal on disk as it is.
 //
 // A line is masked when it is written (src/history.ts maskLine, B-276), by the rules of that day. A line
 // older than that masking, one an older masking wrote, what readers show of an oversized line, and a line
@@ -114,4 +115,61 @@ export function maskShown(value: unknown, depth = 0, name = "", line: Record<str
       isSecretName(key) && holdsValue(item) ? MARKER : maskShown(item, depth + 1, key, record),
     ]),
   );
+}
+
+/**
+ * FIX-272: an entry's free text as `history show` prints it, for the journal on disk (src/history.ts's write and
+ * sweep), so the file holds what the view prints: every string at any depth by its member (shownText), and the whole
+ * value of a member whose name names a secret, as maskShown reads them. A member the CLI writes in a fixed form and a
+ * fingerprint keep their text, as do the members' names and order: readers read them back, and the current masking
+ * leaves every value the CLI writes there as it is. The top-level members `skip` names are the caller's (the script).
+ * The same object when nothing changes, so a line without such text stays byte for byte.
+ */
+export function maskStored(line: Record<string, unknown>, skip: readonly string[] = []): Record<string, unknown> {
+  return storedRecord(line, 0, new Set(skip));
+}
+
+/** True when `value` holds a string or a member's name anywhere; read without recursion, as it can be nested deep. */
+function holdsText(value: unknown): boolean {
+  const stack: unknown[] = [value];
+  while (stack.length > 0) {
+    const item = stack.pop();
+    if (typeof item === "string") return true;
+    if (item === null || typeof item !== "object") continue;
+    if (!Array.isArray(item)) {
+      if (Object.keys(item).length > 0) return true;
+      continue;
+    }
+    for (const child of item) stack.push(child);
+  }
+  return false;
+}
+
+function storedRecord(record: Record<string, unknown>, depth: number, skip?: ReadonlySet<string>): Record<string, unknown> {
+  let next: Record<string, unknown> | undefined;
+  for (const [key, item] of Object.entries(record)) {
+    if (skip?.has(key)) continue;
+    const stored = isSecretName(key) && !FIXED_FORM.has(key) && holdsValue(item) ? MARKER : storedValue(item, key, record, depth + 1);
+    if (stored === item) continue;
+    next ??= { ...record };
+    // An own data property, so a "__proto__" member stays a plain one.
+    Object.defineProperty(next, key, { value: stored, enumerable: true, writable: true, configurable: true });
+  }
+  return next ?? record;
+}
+
+function storedValue(value: unknown, name: string, record: Record<string, unknown>, depth: number): unknown {
+  if (typeof value === "string") {
+    if (FIXED_FORM.has(name) || (FINGERPRINTS.has(name) && FINGERPRINT.test(value))) return value;
+    return shownText(name, value, record);
+  }
+  if (value === null || typeof value !== "object") return value;
+  // Deeper than the view walks, which prints it masked whole: so is it stored, when it holds any text to mask.
+  if (depth >= MAX_DEPTH) return holdsText(value) ? MARKER : value;
+  // A string in a list is read by the member the list stands in.
+  if (Array.isArray(value)) {
+    const items = value.map((item) => storedValue(item, name, record, depth + 1));
+    return items.some((item, index) => item !== value[index]) ? items : value;
+  }
+  return storedRecord(value as Record<string, unknown>, depth);
 }

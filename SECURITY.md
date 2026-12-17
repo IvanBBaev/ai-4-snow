@@ -533,12 +533,14 @@ These hold today, on `main`:
   reasons, tickets and messages are masked when a line is written (since B-276) and again when
   `history show` and `list` print it (FIX-119), a reason, a ticket, a waiver and a suppression's
   reason also by the shape of their runs (FIX-157); on disk, the sweep before every history read or
-  write masks them again, as `history show` reads them, with a waiver, an outcome's failure (a 0.1
-  line's too) and a suppression's reason, in a journal whose marker names an older masking, once for
-  each masking version. A line this CLI writes holds its messages and failure as `history show` reads
-  them from the first write. The marker is the authority, so until the next masking version a line an
-  older CLI appends keeps its text. A string nested deeper (a flag's note) is never masked again on
-  disk, at any masking version. `history show` masks both when it prints them (FIX-250). The names of the current update set and application
+  write masks them again, as `history show` reads them, every free-text string of a line at any depth
+  (a waiver, an outcome's failure, a 0.1 line's too, a suppression's reason, a flag's note, a string an
+  older CLI nested in another member) and the whole value of a member whose name names a secret, in a
+  journal whose marker names an older masking or an older scrub, once for each (FIX-250, FIX-272); a
+  member the CLI writes in a fixed form (an id, a time, a code, a fingerprint) and the members' names
+  keep their text. A line this CLI writes holds its free text as `history show` reads it from the first
+  write. The marker is the authority, so until the next masking or scrub version a line an older CLI
+  appends keeps its text, which `history show` masks when it prints it (FIX-250). The names of the current update set and application
   in `capture`, the `excerpt` of a page ai-4-snow does not recognise, the address a page redirects to and
   the script's lines in `error.source` are masked as a log line is, and the names of a result's keys as
   its strings are (B-241). `test/data-canary.test.js` plants one secret per masking family in every column `discover`
@@ -1736,7 +1738,7 @@ reviewed repository code).
   note in a nested object, not only the reason, the ticket and the waiver (FIX-212); a member the CLI
   writes in a fixed form (an id, a time, a version, a host, a rule's name, a fingerprint) keeps its
   log-line reading, and printing leaves the file as written (the sweep masks a line an older
-  masking wrote again on disk, its listed free text only, FIX-250). Masking version 17 (FIX-212) reads a secret assigned
+  masking wrote again on disk, FIX-250, every free-text string of it at any depth, FIX-272). Masking version 17 (FIX-212) reads a secret assigned
   through a quoted property name in brackets (`x['password'] = '<value>'`, either quote or a backtick)
   in a log line and in a condition as one assigned through a dotted name is; of 196,942 distinct ordinary
   lines (the fixtures, golden files, eval tasks, skills, docs, src and test) 8 (0.004%) are masked more,

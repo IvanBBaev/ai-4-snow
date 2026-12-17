@@ -14,7 +14,7 @@ import { tempDir } from "./support/tmp.mjs";
 const M = MARKER;
 const AT = "2026-01-02T00:00:00.000Z";
 // The marker of a file the current masking judged (FIX-250): the sweep leaves its lines as they were written.
-const SCRUBBED = JSON.stringify({ v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 3, mask: MASK_VERSION });
+const SCRUBBED = JSON.stringify({ v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 4, mask: MASK_VERSION });
 
 // Planted values, each put together here so that no committed line looks like a credential. A value next to a
 // secret's name, and one that only its own shape gives away.

@@ -2092,16 +2092,32 @@ function unclosed(text: string): boolean {
 const NAME_LITERAL = /^[A-Za-z_$][\w$.-]{0,63}$/;
 
 /**
+ * Tracks the brackets of a line as it is read: `true` for a brace of an object, `false` for any other, and for a brace a
+ * ternary's branch opens (`? {`). A key stays only in an object that is no branch's, so that a branch's literals are masked.
+ */
+function trackBracket(text: string, at: number, stack: boolean[]): void {
+  const c = text[at];
+  if (c === "{") {
+    let before = at - 1;
+    while (before >= 0 && (text[before] === " " || text[before] === "\t")) before--;
+    const prior = text[before];
+    stack.push(keysStay(stack) && prior !== "?");
+  } else if (c === "[" || c === "(") stack.push(false);
+  else if ((c === "}" || c === "]" || c === ")") && stack.length > 0) stack.pop();
+}
+const keysStay = (stack: boolean[]): boolean => stack.length === 0 || stack[stack.length - 1] === true;
+
+/**
  * Where a quote that opens at `at` (before `end`) closes, or `end` where the line never closes it; the literal's contents,
  * `[at + 1, stop)`, go to `spans` unless they are nothing or masked already. A name in the place of a name (`x['token']`,
  * `getValue('u_token')`, `{ token: … }`) stays, so that the line still says what it is about.
  */
-function lineLiteral(text: string, at: number, end: number, spans: Array<[number, number]>): number {
+function lineLiteral(text: string, at: number, end: number, spans: Array<[number, number]>, keys: boolean): number {
   const close = literalEnd(text, at, end);
   const stop = close < 0 ? end : close;
   const content = text.slice(at + 1, stop);
   if (content === "" || keptValue(content)) return stop;
-  if (close >= 0 && NAME_LITERAL.test(content) && isSecretName(content)) {
+  if (close >= 0 && NAME_LITERAL.test(content)) {
     let before = at - 1;
     while (before >= 0 && (text[before] === " " || text[before] === "\t")) before--;
     let after = close + 1;
@@ -2109,10 +2125,11 @@ function lineLiteral(text: string, at: number, end: number, spans: Array<[number
     // What a mask took of a call's start (`gs.getProperty(`) leaves its name behind a marker: it stays as it stood behind the `(`.
     const opener = text[before] === "]" && endsInMarker(text, before + 1) ? "(" : text[before];
     const next = text[after];
+    // An object's key (`{"rows": …`) stays as it stood, whatever it is; a secret's name stays in a list or a call's argument too.
     if (
       next === ":"
-        ? opener === "{" || opener === "," || opener === undefined || opener === "\n"
-        : (opener === "[" || opener === "(") && (next === "]" || next === ")" || next === ",")
+        ? keys && (opener === "{" || opener === "," || opener === undefined || opener === "\n")
+        : isSecretName(content) && (opener === "[" || opener === "(") && (next === "]" || next === ")" || next === ",")
     )
       return close;
   }
@@ -2144,16 +2161,20 @@ function lineLiterals(text: string): string {
     let end = text.indexOf("\n", start);
     if (end < 0) end = text.length;
     if (end > start && lineNames(text.slice(start, end))) {
+      let stack: boolean[] = [];
       for (let i = start; i < end; i++) {
-        if (quoteAt(text, i)) i = lineLiteral(text, i, end, spans);
+        if (quoteAt(text, i)) i = lineLiteral(text, i, end, spans, keysStay(stack));
+        else trackBracket(text, i, stack);
       }
+      stack = [];
       for (let i = start; i < end; i++) {
         const c = text[i] as string;
-        if (quoteAt(text, i)) i = lineLiteral(text, i, end, spans);
+        if (quoteAt(text, i)) i = lineLiteral(text, i, end, spans, keysStay(stack));
         else if (c === "/" && text[i + 1] === "*") {
           const close = text.indexOf("*/", i + 2);
           i = close < 0 || close >= end ? end : close + 1;
         } else if (c === "/" && text[i + 1] === "/") i = end;
+        else trackBracket(text, i, stack);
       }
     }
     start = end + 1;
@@ -4081,8 +4102,8 @@ function withoutLineRead<T>(run: () => T): T {
  * 10's. `read(text, compound, first)`: the text read by version 10 or by FIX-145's rules; `first` for the text as given,
  * else for text masked already (a journal script read again, FIX-119).
  */
-function additive(text: string, read: (text: string, compound: boolean, first: boolean) => Masked, shapes = false): Masked {
-  const before = read(text, false, true);
+function additive(text: string, read: (text: string, compound: boolean, first: boolean) => Masked, shapes = false, given = true): Masked {
+  const before = read(text, false, given);
   // FIX-148's, FIX-149's and FIX-207's readings, which only add: a secret's value after a group or a call; a literal compared in a secret's value; a ternary's branches; in a condition or a log line, a literal's shape too.
   const readingsOf = [
     ...(shapeRead ? [secretShapes, ...(shapes ? [literalShapes] : [])] : []),
@@ -4096,12 +4117,13 @@ function additive(text: string, read: (text: string, compound: boolean, first: b
   const compound = compoundShapes(text);
   if (!compound && extra.length === 0) return compareRead ? settleCompared(before) : before;
   const readings: Merged[] = [{ value: before.value, again: (current) => read(current, false, false).value, settled: true }];
-  if (compound) readings.push({ value: read(text, true, true).value, again: (current) => read(current, true, false).value, settled: true });
+  if (compound) readings.push({ value: read(text, true, given).value, again: (current) => read(current, true, false).value, settled: true });
   for (const { reading, value } of extra) readings.push({ value, again: reading, settled: true });
   // FIX-248: the line readings move the quotes that the others pair, so what version 18's merge hides of the text is a reading of the merge too.
   if (lineRead && extra.some((e) => LINE_READINGS.has(e.reading))) {
-    const legacy = (current: string): string => withoutLineRead(() => additive(current, read, shapes).value);
-    readings.push({ value: legacy(text), again: legacy, settled: true });
+    // A text that the merge reads again is masked already, as a journal script read again is (FIX-119).
+    const legacy = (current: string, given: boolean): string => withoutLineRead(() => additive(current, read, shapes, given).value);
+    readings.push({ value: legacy(text, given), again: (current) => legacy(current, false), settled: true });
   }
   const merged = mergeReadings(text, readings);
   return compareRead ? settleCompared(merged) : merged;

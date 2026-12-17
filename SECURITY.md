@@ -1775,12 +1775,13 @@ reviewed repository code).
   backslash escape and whatever its length, up to its term's `^`, a quote or the line's end. A name behind white space, or more than three closing brackets, before
   its `:`, and a name with more than four digits after a masked value (`pwd12345: <value>`) are found. On broken text
   the merge hides every character that any one reading hides and at least what version 19's merge hides (a property test over mutated texts finds one condition,
-  doubly mutated, in which a bare number shows). Over-masking: of 211,260 distinct ordinary lines (the tracked text
-  files) 2,203 (1.04%) gain a marker in one of the three readings: a condition 1.00%, a log line 1.03%, a script
-  0.29%; a line that names a secret loses the text of its quoted strings (prose that names a secret, a JSON key on a
-  JSON line that names one, a secret-named literal, a regular expression holding a quote). Still shown: a value on a line
+  doubly mutated, in which a bare number shows). Over-masking: of 228,812 distinct ordinary lines (the tracked text
+  files) 2,253 (0.98%) gain a marker in one of the three readings: a condition 0.95%, a log line 0.97%, a script
+  0.28%; a line that names a secret loses the text of its quoted values (prose that names a secret, a secret-named
+  literal that is no key, a regular expression holding a quote); an object's key stays readable on such a line
+  (`{"password":"<value>","rows":[`), as before version 20, except in a brace a ternary's `?` opens. Still shown: a value on a line
   whose only secret word is inside a value literal, a secret-named literal kept in a key's place
-  (`password = String('password')`, a word only) and a bare number in a doubly mutated condition. Also still shown: a line comment with a quote followed by the value on the
+  (`password = String('password')`, a word only), and an object's key that is itself a planted value (`{"<value>": 1}` on a line that names a secret, unmasked value: only a key shown, as at version 18, and no other mask covers it). Also still shown: a line comment with a quote followed by the value on the
   next line (`var password = 'x' // '` and then `foo('<value>')`); a lower-case-only value on a secret-named line whose quotes
   do not pair (`password = 'don't' + '<value>'`, as at version 18); and, in broken text with an even count of quotes that
   does not parse, a bare number or a lower-case value after a double mutation: the merge hides all that any one reading

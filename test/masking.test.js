@@ -190,7 +190,7 @@ const TEXTS = [
     `gr.addQuery('u_token', '=', '${secret(token(12))}'); gr.addQuery('u_client_secret', '${secret(token(12))}');`,
     `gr.addQuery('u_token', '${M}', '${M}'); gr.addQuery('u_client_secret', '${M}');`,
   ],
-  ["text", `{"client_secret": "${secret(token(16))}", "user": "bob"}`, `{"client_secret": "${M}", "${M}": "${M}"}`],
+  ["text", `{"client_secret": "${secret(token(16))}", "user": "bob"}`, `{"client_secret": "${M}", "user": "${M}"}`],
   [
     "text",
     `DefaultEndpointsProtocol=https;AccountName=acme;AccountKey=${secret(token(40))}==;EndpointSuffix=core.windows.net`,
@@ -652,7 +652,7 @@ var x = 1;`,
   ["text", `u = 'client_secret=' += "${s()}";`, `u = '${M}' += "${M}";`],
   ["text", `gs.info('client_secret=', token, "${s()}");`, `gs.info('${M}', token, "${M}");`],
   // An object's key after a label that ends in a secret name is a name: its value is masked, the key stays.
-  ["text", `var body = {"label": "Password:", "password": "${s()}"};`, `var body = {"${M}": "${M}", "password": "${M}"};`],
+  ["text", `var body = {"label": "Password:", "password": "${s()}"};`, `var body = {"label": "${M}", "password": "${M}"};`],
   ["query", `javascript:'https://api.example.com/x?api_key=' + key + '&f=' + "${s()}"`, `javascript:'${M}' + key + '${M}' + "${M}"`],
   // What the released masking left after its marker on `==` is still masked as a compared value (and `token = ab\'…'`,
   // above, still masks on its second pass).
@@ -738,7 +738,7 @@ const FIX_LOGS = [
   [`gs.info("API token: " + t); // log it\nvar password = "${s()}";`, `gs.info("${M}" + t); // log it\nvar password = "${M}";`],
   // An object's key after a label that ends in a secret name is a name, its value masked; a literal after a `,` that a
   // `:` follows but that is no secret name is a later argument's value.
-  [`{"error":"Invalid client_secret:","client_secret":"${s()}"}`, `{"${M}":"${M}","client_secret":"${M}"}`],
+  [`{"error":"Invalid client_secret:","client_secret":"${s()}"}`, `{"error":"${M}","client_secret":"${M}"}`],
   [`"API token: ", "${s()}": rejected`, `"${M}", "${M}": rejected`],
   [`note: the \` key; x = "https://api.example.com/key/${s(6)}u_token=${s(6)}"; current.u_token = "${s()}";`, `note: the \`${M}`],
   [`/* 'x */ y = 1 // ${M} == '/${s()}'`, `/* 'x */ y = 1 // ${M} == '${M}'`],
@@ -894,7 +894,7 @@ const LOGS = [
   [`x_acme.access.key: ${secret(token(14))}`, `x_acme.access.key: ${M}`],
   [`token:\n  ${secret(token(14))}`, `token:\n  ${M}`],
   // A JSON body inside a JSON string, and a JSON-escaped URL.
-  [`{"body":"{\\"client_secret\\":\\"${secret(token(18))}\\",\\"user\\":\\"bob\\"}"}`, `{"${M}":"${M}"}`],
+  [`{"body":"{\\"client_secret\\":\\"${secret(token(18))}\\",\\"user\\":\\"bob\\"}"}`, `{"body":"${M}"}`],
   [`fetch https:\\/\\/admin:${secret("hunter2-d")}@host.example.com\\/a ok`, `fetch https:\\/\\/${M}@host.example.com\\/a ok`],
   // In a log line a value is data: one shaped like code is masked too (only a member of a script object, `current.x`, is code there).
   [`password=${secret("Summer.of_2024")}`, `password=${M}`],
@@ -946,7 +946,7 @@ test("conditions: the literal after a secret-named identifier, vendor tokens and
 test("run logs: comparisons, credentials in URLs, webhook paths and vendor tokens are masked; result strings keep name=value pairs (B-216)", () => {
   const { value, redactions } = redactLogs([...LOGS.map(([input]) => input), ...LOG_NEGATIVES]);
   assert.deepEqual(value, [...LOGS.map(([, expected]) => expected), ...LOG_NEGATIVES]);
-  assert.equal(redactions, 25);
+  assert.equal(redactions, 24);
   const result = redactValue({ note: `key ${AKIA}${chars(UPPER, 16)}`, text: "password=x is shown", url: "https://u:p@api.example.com/x?sig=abc&page=2" });
   assert.deepEqual(result.value, { note: `key ${M}`, text: "password=x is shown", url: `https://${M}@api.example.com/x?sig=${M}&page=2` });
 });
@@ -1300,7 +1300,7 @@ test("property: a masked literal is replaced whole, the marker never sits next t
     const named = !quotedName || /^[ \t]*[=!<>:]/.test(operator);
     const keyOfObject = operator.startsWith(":") && (before === "" || before.endsWith(", "));
     const nameShown = quotedName && named && !keyOfObject ? `${quote}${M}${quote}` : shownName;
-    const expected = `${named && before === '{"a": 1, ' ? `{"${M}": 1, ` : before}${nameShown}${operator}${quote}${M}${quote}${after}`;
+    const expected = `${before}${nameShown}${operator}${quote}${M}${quote}${after}`;
     assertCondition(maskText(input), expected, input);
     // In a log line an unquoted value is data: it runs over `)` too.
     const logged = !quote && after === ")" ? expected.slice(0, -1) : expected;
@@ -1584,7 +1584,7 @@ const PINNED = {
   },
   20: {
     data: "af868c0b150d5b2ec94fdce9e4e8af0216c895f47830e8b1272bbe1070f09462",
-    engine: "67896517b1601260d01d25f24b11f301ac572973e586bff07f3425afe01857d8",
+    engine: "a0b6ecc66d2d2aec1cea2710c5c8853c96fab8d391b0853168d35343be67dcef",
   },
 };
 
@@ -2186,4 +2186,17 @@ test("version 19 hides on stray-quote text what version 18 hid, and a name writt
     maskLogLine(`p\\u0061ssword = '${V}'`).value,
   ])
     assert.ok(!out.includes(V), out);
+});
+
+test("an object key stays readable on a line that names a secret, every value is masked, and a bracket-led script stays parseable (FIX-248)", () => {
+  const V = "Zq7vK2mQx9";
+  const marker = `{"password":"${V}","rows":[`;
+  assert.equal(maskText(marker), `{"password":"${MARKER}","rows":[`);
+  assert.equal(maskLogLine(marker).value, `{"password":"${MARKER}","rows":[`);
+  assert.equal(maskText(`{"password":"${V}","n":1}`), `{"password":"${MARKER}","n":1}`);
+  assert.equal(maskText(`{"token":"${V}","user":"bob"}`), `{"token":"${MARKER}","user":"${MARKER}"}`);
+  assert.ok(!maskText(`token = x ? y, "a" : "${V}"`).includes(V));
+  const script = maskJournalLine({ kind: "started", script: "var o = [{ hasPassword: !!('a'), n: rowTotal }];\nreturn o;" }).script;
+  assert.ok(script.includes("hasPassword") && script.includes("rowTotal"), script);
+  assert.equal(maskText(`{"user":"bob","n":1}`), `{"user":"bob","n":1}`);
 });

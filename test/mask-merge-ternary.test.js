@@ -49,6 +49,6 @@ test("the ternary branches and joined literals in a secret's value show in no re
 });
 
 const TERNARY_MARKERS = {
-  "the older families": { "the journal's script": 690, "a condition": 1258, "a log line": 1329 },
-  "the ternary family": { "the journal's script": 3104, "a condition": 3408, "a log line": 3224 },
+  "the older families": { "the journal's script": 627, "a condition": 1258, "a log line": 1329 },
+  "the ternary family": { "the journal's script": 2959, "a condition": 3408, "a log line": 3224 },
 };

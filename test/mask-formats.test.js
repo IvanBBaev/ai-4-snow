@@ -271,10 +271,11 @@ test("B-240: a cookie header's value ends where the header does: code, the next 
   }
   for (const name of ["AWS SigV4 header", "Azure SAS token", "S3 presigned URL", "GCS signed URL", "Authorization: a scheme of its own", "session token"]) {
     const text = JSON.stringify({ inner: JSON.stringify({ a: FORMATS[name].join(""), next: "kept" }) });
-    // A line that names a secret has every literal on it masked whole (FIX-248): the object stays JSON, and where its keys stay the next field does.
+    // A line that names a secret has every value literal on it masked whole (FIX-248): the object stays JSON, its key stays, and the value is the JSON with the next field or masked whole.
     for (const { value } of [maskLogLine(text), maskResultString(text)]) {
       const read = JSON.parse(value);
-      if ("inner" in read) assert.equal(JSON.parse(read.inner).next, "kept", `${name}: ${value}`);
+      assert.ok("inner" in read, value);
+      if (read.inner !== M) assert.equal(JSON.parse(read.inner).next, "kept", `${name}: ${value}`);
     }
   }
   const line = "Cookie: sid=abc; lang=en, status=500, durationMs=12, user=svc.bob";

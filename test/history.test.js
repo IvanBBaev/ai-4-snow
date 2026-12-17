@@ -2643,25 +2643,33 @@ const lines250 = () => [
   {
     ...started(uuid(250), "2026-01-02T00:00:00.000Z"),
     reason: `deploy: password=${planted(1)}`,
+    ticket: `CHG0001 password=${planted(6)}`,
+    ticketWaiver: `waived: password=${planted(7)}`,
     script: `var password = "${planted(2)}";\nreturn 1;`,
     scriptMasked: true,
     maskVersion: 9,
   },
   {
     ...finishedLine(uuid(250), "2026-01-02T00:00:01.000Z"),
-    outcome: { ok: false, ran: "yes", failure: "script", message: `The instance said: password=${planted(3)}` },
+    outcome: { ok: false, ran: "yes", failure: `script: password=${planted(8)}`, message: `The instance said: password=${planted(3)}` },
   },
-  { ...blockedLine(uuid(251), "2026-01-02T00:00:02.000Z"), message: `refused: password=${planted(4)}` },
+  {
+    ...blockedLine(uuid(251), "2026-01-02T00:00:02.000Z"),
+    message: `refused: password=${planted(4)}`,
+    analysis: { engine: "e", decision: "block", findings: [], suppressions: [{ rule: "PERF-LIMIT", line: 1, reason: `why: password=${planted(9)}` }] },
+  },
   // Before B-276: a script kept as it was sent.
   { ...started(uuid(252), "2026-01-02T00:00:03.000Z"), script: `var password = "${planted(5)}";\nreturn 2;` },
 ];
+/** The values lines250 plants. */
+const PLANTED_250 = 9;
 
 test("FIX-250: the sweep masks again a script, a reason and a message an older masking wrote; the marker keeps its time and names the masking; history show prints the same", () => {
   const lines = lines250();
   const { home, file } = journal(`${MARKER_NO_MASK}\n${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
   readHistory("dev", home, { now: RESCRUB_AT });
   const text = readFileSync(file, "utf8");
-  for (let n = 1; n <= 5; n++) assert.ok(!text.includes(planted(n)), `value ${n} is not on disk`);
+  for (let n = 1; n <= PLANTED_250; n++) assert.ok(!text.includes(planted(n)), `value ${n} is not on disk`);
   const [marker, ...after] = text
     .trim()
     .split("\n")
@@ -2692,7 +2700,7 @@ test("FIX-250: the marker's masking is the authority: a file at the current mask
   const older = journal(`${markerOf(MASK_VERSION - 1)}\n${clean}`);
   readHistory("dev", older.home, { now: RESCRUB_AT });
   assert.equal(readFileSync(older.file, "utf8"), `${MARKER}\n${clean}`, "only the marker changes, and it keeps its time");
-  const unmasked = `${JSON.stringify({ ...blockedLine(uuid(254), "2026-01-04T00:00:00.000Z"), message: `refused: password=${planted(6)}` })}\n`;
+  const unmasked = `${JSON.stringify({ ...blockedLine(uuid(254), "2026-01-04T00:00:00.000Z"), message: `refused: password=${planted(10)}` })}\n`;
   const newer = journal(`${markerOf(MASK_VERSION + 1)}\n${clean}${unmasked}`);
   readHistory("dev", newer.home, { now: RESCRUB_AT });
   assert.equal(readFileSync(newer.file, "utf8"), `${markerOf(MASK_VERSION + 1)}\n${clean}${unmasked}`, "a newer masking's file is that version's to judge");
@@ -2727,5 +2735,5 @@ test("FIX-250: a full disk leaves the journal as it was and says so; the next co
   );
   assert.match(warnings.join("\n"), /not scrubbed yet \(tried again next time\): ENOSPC/);
   readHistory("dev", home, { now: RESCRUB_AT });
-  for (let n = 1; n <= 5; n++) assert.ok(!readFileSync(file, "utf8").includes(planted(n)), `value ${n}`);
+  for (let n = 1; n <= PLANTED_250; n++) assert.ok(!readFileSync(file, "utf8").includes(planted(n)), `value ${n}`);
 });

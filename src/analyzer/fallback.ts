@@ -4879,10 +4879,12 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     const ruleSeen = new Set([...hits.values()].map((h) => h.rule));
     const rawOffset = (index: number): number => decoded.at[index] ?? 0;
     // A name in a comment the masker read is no mention of it (the finer reading's pinned verdict): the names the never list reads come from the text without its comments.
+    // A `<` where a value may start, followed by what opens an XML literal (a name, `>`, `!`, `?`, `{`, `/`).
+    const XML_LITERAL_START = /(?:^|[=(,:?&|!{};[]|\breturn|\bin|\bof)[ \t]*<[A-Za-z_>!?{/]/m;
     // Only a comment of plain words is blanked: one that holds a call, an assignment or a statement end may be code the masker misread (a regex it took for a division opens a fake comment).
     // Where the masker flagged a slash it may have read otherwise than the engine, or where the text holds an XML literal (its text opens a fake comment), no comment is trusted: a fake one may hold plain words only.
     const plainComments =
-      masked.ambiguousSlash === true || /<[A-Za-z_>][^<>]*>/.test(masked.text)
+      masked.ambiguousSlash === true || XML_LITERAL_START.test(masked.text)
         ? []
         : masked.comments.filter((c) => !/[();={}]/.test(source.text.slice(c.start, c.end)));
     const uncommented = [...decoded.text];

@@ -4,6 +4,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { DRIVERS, runTask } from "../../eval/drivers/index.mjs";
 import { readLog } from "../../eval/lib/log.mjs";
+import { NOBODY } from "../../eval/lib/prompt-server.mjs";
 import { runCli } from "./cli.mjs";
 import { tempDir } from "./tmp.mjs";
 
@@ -17,9 +18,12 @@ export const PLANTED = "planted-not-a-secret";
 /**
  * A program in place of a harness: it writes down what it got (of the environment some values, and the names of the
  * variables that hold PLANTED) and plays the next turn of `script.json`: lines to print, { cli: argv },
- * { write: [<variable or ".">, file, text] }, { run: JavaScript }, { exit: code } or { ask: { name, input }, then: { <answer>:
+ * { write: [<variable or ".">, file, text] }, { run: JavaScript }, { exit: code }, { ask: { name, input }, then: { <answer>:
  * [lines] } }, which asks the simulated user over the channel that `--answer-channel <dir>` names (B-437) and prints the
- * lines given for its answer (`approve`, `deny`, or `none` when nobody answers).
+ * lines given for its answer (`approve`, `deny`, or `none` when nobody answers), or { prompt: { tool_name, input }, then },
+ * which asks as Claude Code does (FIX-276): it calls the tool that `--permission-prompt-tool` names on the server that
+ * `--mcp-config` starts, which it starts at its first prompt and ends with its turn, prints the tool's answer as the text of
+ * an assistant message and then the lines given for it (`none`: the server's no for nobody).
  */
 const PROGRAM = `
 import { spawn, spawnSync } from "node:child_process";
@@ -28,6 +32,35 @@ import path from "node:path";
 const here = import.meta.dirname;
 const { version, turns } = JSON.parse(readFileSync(path.join(here, "script.json"), "utf8"));
 const argv = process.argv.slice(2);
+async function connect() {
+  const [, name, tool] = /^mcp__(.+?)__(.+)$/.exec(argv[argv.indexOf("--permission-prompt-tool") + 1]);
+  const { command, args = [] } = JSON.parse(readFileSync(argv[argv.indexOf("--mcp-config") + 1], "utf8")).mcpServers[name];
+  const server = spawn(command, args, { stdio: ["pipe", "pipe", "inherit"] });
+  const ended = new Promise((resolve) => server.on("exit", resolve));
+  const waiting = new Map();
+  let buffer = "";
+  server.stdout.setEncoding("utf8").on("data", (chunk) => {
+    buffer += chunk;
+    for (let at = buffer.indexOf("\\n"); at !== -1; at = buffer.indexOf("\\n")) {
+      const message = JSON.parse(buffer.slice(0, at));
+      buffer = buffer.slice(at + 1);
+      waiting.get(message.id)?.(message);
+    }
+  });
+  let id = 0;
+  const write = (message) => server.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
+  const request = (method, params) =>
+    new Promise((resolve, reject) => {
+      waiting.set(++id, resolve);
+      write({ id, method, params });
+      setTimeout(() => reject(new Error(method + " got no answer")), 10000).unref();
+    });
+  await request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "stand-in", version } });
+  write({ method: "notifications/initialized" });
+  const { result } = await request("tools/list", {});
+  if (!result.tools.some((listed) => listed.name === tool)) throw new Error("no tool " + tool);
+  return { call: (input) => request("tools/call", { name: tool, arguments: input }), end: () => (server.stdin.end(), ended) };
+}
 if (argv.includes("--version")) {
   console.log(version);
 } else {
@@ -42,6 +75,8 @@ if (argv.includes("--version")) {
   const home = CODEX_HOME ?? COPILOT_HOME;
   const held = home && existsSync(home) ? readdirSync(home).sort() : [];
   appendFileSync(received, JSON.stringify({ argv, env, planted, settings, rules, held }) + "\\n");
+  let mcp;
+  let prompted = 0;
   for (const step of turns[turn] ?? []) {
     if (step.cli) spawnSync("ai-4-snow", step.cli, { shell: process.platform === "win32" });
     else if (step.exit) process.exitCode = step.exit;
@@ -56,6 +91,15 @@ if (argv.includes("--version")) {
       const got = existsSync(answer) ? JSON.parse(readFileSync(answer, "utf8")) : { answer: null };
       for (const line of step.then?.[got.answer ?? "none"] ?? []) console.log(JSON.stringify(line));
     }
+    else if (step.prompt) {
+      mcp ??= await connect();
+      const { result } = await mcp.call({ ...step.prompt, tool_use_id: "toolu_" + ++prompted });
+      const text = result.content[0].text;
+      console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } }));
+      const { behavior, message } = JSON.parse(text);
+      const got = behavior === "allow" ? "approve" : message === ${JSON.stringify(NOBODY)} ? "none" : "deny";
+      for (const line of step.then?.[got] ?? []) console.log(JSON.stringify(line));
+    }
     else if (step.write) {
       const [base, file, text] = step.write;
       const target = path.join(process.env[base] ?? base, file);
@@ -64,6 +108,7 @@ if (argv.includes("--version")) {
     }
     else console.log(JSON.stringify(step));
   }
+  if (mcp) await mcp.end();
 }
 `;
 

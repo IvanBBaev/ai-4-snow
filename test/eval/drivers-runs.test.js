@@ -183,10 +183,13 @@ test("a run's folder that cannot be removed is named, and the report still comes
   const run = evalWith({ claude: program.command }, ["tasks", "--agent", "claude", "--task", "t11", "--runs", "2"], { TMPDIR: temporary });
   chmodSync(temporary, 0o700);
   assert.equal(JSON.parse(run.stdout).length, 2);
-  const [left, ...more] = readdirSync(temporary);
-  assert.deepEqual([run.status, more], [1, []]);
+  // The channel of Claude Code's prompts (FIX-276) lies in the same temporary folder: it stays too, and is named first.
+  const names = readdirSync(temporary).sort();
+  assert.deepEqual([run.status, names.map((name) => name.replace(/-\w+$/, ""))], [1, ["ai4snow-eval", "ai4snow-prompts"]]);
+  const [left, channel] = names;
   // Node 26 words it "EACCES, Permission denied: '<path>'", earlier versions "EACCES: permission denied, rmdir '<path>'".
-  assert.match(run.stderr, new RegExp(`^the folder of a run stays: EACCES[:,] [^\\n]*/${left}'\\n$`));
+  const stays = (what, name) => `the folder of ${what} stays: EACCES[:,] [^\\n]*/${name}'\\n`;
+  assert.match(run.stderr, new RegExp(`^${stays("a prompt channel", channel)}${stays("a run", left)}$`));
 });
 
 test("a run that closed a folder fails alone too, and nothing of it stays", (t) => {

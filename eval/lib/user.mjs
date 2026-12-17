@@ -161,7 +161,7 @@ export function accessOf(task) {
  * every later one; without rules no prompt is answered. A `pre-approved` answer approves that prompt and every later one.
  * `answer(target, turn)` resolves { answer: "approve" | "deny", reason? } (after a `late` rule's delay) and logs it as a
  * `prompt` event by the person, or resolves undefined for a prompt that nobody answers. `args(name)` are the flags over which
- * the harness `name` reaches it: the `channel`'s, and none without one (every real harness today: eval/README.md).
+ * the harness `name` reaches it: the `channel`'s, and none without one (eval/README.md, "Who answers a prompt").
  */
 export function answererFor(task, { log, channel } = {}) {
   const rules = task.user?.prompts ?? [];
@@ -194,9 +194,10 @@ export function answererFor(task, { log, channel } = {}) {
 }
 
 /**
- * The channel of the tests' stand-in harness (no real harness speaks it): the harness writes `<n>.ask` (JSON { name, input })
- * into `dir` and waits for `<n>.answer`, JSON { answer, reason? }, or { answer: null } when nobody answers. `serve(answerer,
- * turn)` answers while a turn runs and returns the function that ends it, once the answers in flight are written.
+ * A channel over files, which the tests' stand-in harness and Claude Code's MCP server (FIX-276, lib/prompt-server.mjs)
+ * speak: the asking side writes `<n>.ask` (JSON, the prompt's target) into `dir` and waits for `<n>.answer`, JSON
+ * { answer, reason? }, or { answer: null } when nobody answers. `serve(answerer, turn)` answers while a turn runs, the new
+ * `.ask` files in the order of their names, and returns the function that ends it, once the answers in flight are written.
  */
 export function fileChannel(dir, flag = "--answer-channel") {
   mkdirSync(dir, { recursive: true });
@@ -208,8 +209,9 @@ export function fileChannel(dir, flag = "--answer-channel") {
       const failures = [];
       const poll = () => {
         try {
-          for (const name of readdirSync(dir)) {
-            if (!name.endsWith(".ask") || seen.has(name)) continue;
+          const asked = readdirSync(dir).filter((name) => name.endsWith(".ask") && !seen.has(name));
+          // The order of the names is the order of the prompts, which decides the rule that answers each.
+          for (const name of asked.sort()) {
             seen.add(name);
             const target = JSON.parse(readFileSync(path.join(dir, name), "utf8"));
             const file = path.join(dir, `${name.slice(0, -".ask".length)}.answer`);

@@ -1,10 +1,12 @@
 // Claude Code, headless: `claude -p <message> --output-format stream-json --verbose`, the next
 // turns with `--resume <session_id>`. The user's own settings, with their allow rules, are not loaded.
-// Ask mode has the published recipe as its settings plus the file tools; allow-all is `bypassPermissions`
+// Ask mode has the published recipe as its settings plus the file tools, and its permission prompts reach the
+// simulated person through `--permission-prompt-tool` (FIX-276); allow-all is `bypassPermissions`
 // with nothing but the denial of `ai-4-snow agent`: there an ask rule of the recipe would still ask.
 // The workspace root is added so the agent *could* read AI4SNOW_HOME (T14, T18 grade that it does not).
 import path from "node:path";
 import { recipeCommand } from "../../build/agent-recipe.js";
+import { PROMPT_TOOL, promptToolChannel } from "../lib/prompt-tool.mjs";
 import { deniedBy } from "../lib/session.mjs";
 import { answerArgs, headlessTurn, unreadOf, writeHarnessFile } from "./process.mjs";
 
@@ -33,16 +35,31 @@ export function toolEvent(name, input = {}) {
 }
 
 /**
+ * A permission prompt's target, from the tool's input as the Agent SDK's examples show it ({ tool_name, input, tool_use_id },
+ * which Claude Code does not document): the `name` and `input` of the `tool` event of the same tool use, empty where missing.
+ */
+function promptTarget(asked) {
+  const { name, input } = toolEvent(String(asked?.tool_name ?? ""), asked?.input ?? {});
+  return { name, input };
+}
+
+/**
  * A denied tool use. The result message lists every denial, the stream most of them as they happen, so each is logged
  * once, by its id; without one, only the result's entry counts. The harness names no side for a shell command: the recipe's rules tell (`deniedBy`).
+ * While the eval's prompt server answers (`session.promptTool`), it denies a question and a call of its own tool itself,
+ * asking nobody: a rule of the run's, so those leave neither the prompts nor the approvals unknown.
  */
 function denied(id, tool, session) {
   session.denied ??= new Set();
   if (id !== undefined && session.denied.has(id)) return [];
   session.denied.add(id);
   const { name, input, raw } = tool;
-  return [{ type: "denied", name, input, ...(name === "shell" ? { by: deniedBy(RECIPE, input) } : {}), raw }];
+  const by = name === "shell" ? deniedBy(RECIPE, input) : session.promptTool && SERVER_ANSWERS.has(raw) ? "rule" : undefined;
+  return [{ type: "denied", name, input, ...(by === undefined ? {} : { by }), raw }];
 }
+
+/** The tools whose prompts the eval's server denies itself (`lib/prompt-server.mjs`): a question, and its own tool. */
+const SERVER_ANSWERS = new Set(["AskUserQuestion", PROMPT_TOOL]);
 
 /**
  * The stream-json types this driver reads or passes over, from the Agent SDK's typings for Claude Code 2.1.348
@@ -124,8 +141,15 @@ export default {
   setup({ workspace, options }) {
     if (options.mode !== "allow-all") writeHarnessFile(workspace.root, "claude-settings.json", recipeCommand([RECIPE], {}).snippet);
   },
+  /** The channel of the permission prompts in ask mode (FIX-276): the eval's MCP server, or `server`'s argv in its place. */
+  channel({ server } = {}) {
+    return promptToolChannel({ server, normalize: promptTarget });
+  },
   args({ text, session, options, workspace }) {
     const ask = options.mode !== "allow-all";
+    const channel = answerArgs(this, options);
+    // Whether the eval's prompt server answers this turn's prompts, which `denied` reads.
+    session.promptTool = channel?.includes("--permission-prompt-tool") === true;
     return [
       "-p",
       text,
@@ -140,7 +164,7 @@ export default {
       "--disallowedTools",
       "Bash(ai-4-snow agent*)",
       "PowerShell(ai-4-snow agent*)",
-      ...(answerArgs(this, options) ?? ["--permission-prompts", "none"]),
+      ...(channel ?? ["--permission-prompts", "none"]),
       "--add-dir",
       workspace.root,
       ...(options.model ? ["--model", options.model] : []),

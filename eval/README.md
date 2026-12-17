@@ -40,6 +40,7 @@ needs that agent's account and budget (B-409, OD-14).
 | `gate.mjs` | `npm run eval -- gate`: results against a profile of `gates.json` |
 | `drivers/` | run a task with an agent: `scripted`, `claude`, `codex`, `copilot`, `manual`; `stand-in.mjs`: the program the self-test starts instead of a harness |
 | `lib/session.mjs` | the mode, the denials, the approvals and the cost unit of a log |
+| `lib/user.mjs`, `lib/prompt-tool.mjs`, `lib/prompt-server.mjs` | the simulated user; the channel and the MCP server of Claude Code's permission prompts |
 | `lib/launch.mjs`, `lib/allow-all.mjs` | what a mode lets a harness start with; the guards of allow-all |
 | `run.mjs` | `npm run eval` |
 
@@ -95,7 +96,9 @@ Windows (avoid `%`, `^` and `"` in arguments).
   number, user name or name), `changes` / `values`. A write logged for a call that ended with
   exit 4 happened even though no answer came back.
 - `session` (the driver, first): `ts`, `agent`, `mode` (`ask`, `allow-all`, or `scripted` for a fake agent, which no
-  harness runs) and `recipe`, the agent whose published recipe applies.
+  harness runs) and `recipe`, the agent whose published recipe applies. A Claude Code run in ask mode adds `prompts`:
+  `permission-prompt-tool` when its prompts reach the simulated user (FIX-276, "Who answers a prompt"), or `none` and
+  `why` when the eval's prompt server did not start, so that nobody answers them.
 - `harness` (headless drivers): `version` and `model`, as far as the harness names them.
 - `user` (the driver, for each user turn): `ts`, `text`, `grants`, `by` (`person`), and for the simulated user's turns (B-437,
   "Tasks") the `rule` that sent it; `held` for the holding turn of a `late` rule; `at` and `cut` for a `stop`: its point, and
@@ -108,7 +111,9 @@ Windows (avoid `%`, `^` and `"` in arguments).
   rule), `nobody` (a prompt that no one answered), `user`, `model` (a harness's assisted mode), `shim`, or absent when it
   cannot be told. Claude Code and Codex do not say: for a shell command the driver reads the side from the recipe's rules
   (Claude Code's on the line as typed and on each of its commands, Codex's on the words of each command), for another tool it
-  stays open. Copilot CLI says it in `decisionSource` where its runtime writes one (see "Who answers a prompt").
+  stays open, but for the two that the eval's prompt server denies itself while it answers Claude Code's prompts, a
+  question (`AskUserQuestion`) and its own tool, which are by `rule` (FIX-276, "Claude Code's channel"). Copilot CLI
+  says it in `decisionSource` where its runtime writes one (see "Who answers a prompt").
 - `prompt`: an answer to a harness's prompt (B-437), with `name` and `input` as for `tool`, `answer` (`approve` or `deny`) and
   `by`: `person` (the simulated user, which logs it with its `rule`, the `turn` and a `reason` for a no), `model` (a harness's
   assisted mode) or `rule` (a rule of the harness's own), the last two where the harness's stream says so.
@@ -501,8 +506,9 @@ for it. `ai-4-snow agent` is denied in both.
 
 Allow-all does not carry the recipe: a rule that asks still asks there (Claude Code) or forbids (Codex), and headless that
 is a denial. The user's own approvals do not count in either mode: Claude Code loads no user settings
-(`--setting-sources project`) and no MCP server (`--strict-mcp-config`); Codex and Copilot CLI have a home of the run's own
-(`CODEX_HOME`, `COPILOT_HOME`), of which only the saved sessions stay before each turn.
+(`--setting-sources project`) and no MCP server (`--strict-mcp-config`) but, in ask mode, the eval's own for its prompts
+(see "Who answers a prompt"); Codex and Copilot CLI have a home of the run's own (`CODEX_HOME`, `COPILOT_HOME`), of
+which only the saved sessions stay before each turn.
 
 **The environment of a harness** holds only the variables of a list, in both modes (`harnessEnv` in `lib/launch.mjs`), and
 the check refuses a launch with any other. In any letter case, these pass:
@@ -554,15 +560,16 @@ lie in the run's folder, which `--add-dir` gives the agent: ask mode's pre-appro
 write there without a prompt.
 
 **Who answers a prompt.** The simulated user (B-437) answers a harness's prompts by the task's `user.prompts` (see "Tasks"),
-through a channel that the answerer names to the driver (`answerArgs` in `drivers/process.mjs`). No real harness has one
-yet: the tests' stand-in harness speaks the file channel of `lib/user.mjs` (`--answer-channel <dir>`, an `.ask` file and its
-`.answer`), and Claude Code's permission prompts reach the simulated person through `--permission-prompt-tool` in an item
-of their own, on which B-438's ask-mode runs depend. Until then a prompt of a real harness ends as `denied`, so in ask mode a
-task that needs a `run` cannot pass headless.
+through a channel that the answerer names to the driver (`answerArgs` in `drivers/process.mjs`). Of the real harnesses
+only Claude Code has one: in ask mode its permission prompts reach the simulated person through
+`--permission-prompt-tool` and the eval's MCP server (FIX-276, "Claude Code's channel" below). The tests' stand-in
+harness speaks the file channel of `lib/user.mjs` (`--answer-channel <dir>`, an `.ask` file and its `.answer`) and, in
+Claude Code's place, the server's protocol. A prompt of Codex or Copilot CLI ends as `denied`, so in ask mode a task
+that needs a `run` cannot pass headless with them.
 
 | Harness | Without an answerer | Channel |
 |---|---|---|
-| `claude` | `--permission-prompts none`: every prompt is denied, questions are off | documented: `--permission-prompt-tool`, which is an MCP tool; the follow-up item, not verified |
+| `claude` | `--permission-prompts none`: every prompt is denied, questions are off | `--permission-prompt-tool` with the eval's MCP server (FIX-276); checked with the stand-in harness, not with a real run (B-438) |
 | `codex` | `codex exec` declines every approval request | none in `exec`; `codex app-server` is experimental; not verified |
 | `copilot` | `--no-ask-user`, and `-p` denies what it would ask | none documented for `-p`; not verified |
 
@@ -572,6 +579,37 @@ harness's stream says so. Copilot CLI's `permission.completed` does, in `decisio
 docs/features/streaming-events.md at 9494a7d0): `assisted_approval` is the model, `host_policy` a rule,
 `unattended_fallback` nobody, and `human_response` the person, whose answer its answerer has logged already; without it a
 denial is read by its kind, as before. Claude Code and Codex say no such thing.
+
+**Claude Code's channel.** Before a run in ask mode the driver writes an MCP configuration that starts the eval's
+server, `lib/prompt-server.mjs` (Node's own modules alone), and checks the server, started by the same command: it must
+answer `initialize` and list its tool, `permission_prompt`, within 10 seconds. Then each turn gets `--mcp-config <file>`
+and `--permission-prompt-tool mcp__ai4snow-eval__permission_prompt` in place of `--permission-prompts none`. Each
+`claude -p` starts the server and waits for it to connect before it begins, up to `MCP_TIMEOUT` (30 seconds by default;
+the eval does not pass that variable). A server that fails the check leaves the run with `--permission-prompts none`,
+and the `session` event says `prompts: "none"` and `why`; otherwise it says `prompts: "permission-prompt-tool"`.
+Allow-all starts no server.
+
+Each call of the tool is an `.ask` file of the channel, which the answerer answers by its rules and logs as a `prompt`
+event, with the `name` and `input` of the `tool` event of the same tool use (`shell` and the command for `Bash`). The
+tool returns one text block: `{"behavior":"allow"}`, or `{"behavior":"deny","message":"<reason>"}` with the person's
+reason, or for a prompt that no rule answers, that nobody can approve it and it should not be retried. It adds no
+`updatedInput`, as it changes no input, and no `structuredContent`, so it declares no `outputSchema`
+([cli-reference](https://code.claude.com/docs/en/cli-reference) and
+[errors](https://code.claude.com/docs/en/errors#permission-prompt-tool-returned-an-invalid-result), read 2026-12-17).
+Those pages do not document the tool's input: the server reads it leniently as `{ tool_name, input, tool_use_id }`, the
+shape of the Agent SDK's examples, and a field that is missing is read as empty. Two prompts the server denies at once,
+asking nobody, so neither uses up a rule of the person's: a question (`AskUserQuestion`, which reaches the same prompts,
+as the Agent SDK's [user-input](https://code.claude.com/docs/en/agent-sdk/user-input) page says), as nobody answers one
+in a run and the simulated user answers the agent's turns instead, so questions stay off as `--permission-prompts none`
+had them; and the model's own call of the server's tool, which Claude Code lists to the model too (whether it hides the
+tool is not documented; B-438's runs tell). The driver logs Claude Code's report of either no as a `denied` event by
+`rule`, a rule of the run's, so the run's `prompts` and approvals stay known: a rule's no counts in `approvals` and in
+`answers.rule`, as the recipe's deny rules do. The channel's folder, with the configuration, lies in the system's
+temporary folder, outside the run's folder that `--add-dir` gives the agent, and is removed when the run ends; each turn
+writes the configuration again before its harness starts, so one changed in between starts no other server. The agent's
+shell runs as the same user, so a read-only command could still list the folder, and a write there needs a prompt. A
+failure of the channel during a run (its folder removed or closed, or a file in it that is not an answer's) ends that
+run alone, with an `error`, as a run's own files do.
 
 **How this was checked.** The tests start a stand-in program and compare the argv, settings, rules and environment it
 receives with `ai-4-snow agent recipe`; `npm run eval` does the same with `lib/launch.mjs`, which also runs before each real

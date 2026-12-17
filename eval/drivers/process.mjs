@@ -217,9 +217,10 @@ export function refusalOf(error, what) {
 }
 
 /**
- * The place of B-437, which is not built: `options.answerer.args(<driver name>)` gives the flags of the channel over which
- * it answers this harness's prompts and questions, or undefined where it cannot. Without an answerer (every run today) a
- * driver tells its harness that nobody answers, and a prompt ends as `denied`.
+ * The flags of the channel over which the simulated person (B-437) answers this harness's prompts and questions:
+ * `options.answerer.args(<driver name>)`, or undefined where it has none. Claude Code's is `--permission-prompt-tool` with
+ * the eval's MCP server, while that is up (FIX-276); Codex and Copilot CLI have none. Without a channel a driver tells its
+ * harness that nobody answers, and a prompt ends as `denied`.
  */
 export function answerArgs(driver, options) {
   return options.answerer?.args(driver.name);

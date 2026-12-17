@@ -16,10 +16,13 @@ const recipeFlags = (snippet) => [...snippet.matchAll(/--(?:allow|deny)-tool|"([
 test("ask is the default mode: each harness receives the published recipe, the file tools and the denial of `agent`, nothing else", async () => {
   const claude = await play("claude");
   const settings = path.join(claude.root, "harness", "claude-settings.json");
+  // The configuration of the eval's MCP server for Claude Code's prompts (FIX-276), outside the run's folder.
+  const mcpConfig = claude.received[0].argv[claude.received[0].argv.indexOf("--mcp-config") + 1];
   const claudeArgs = [
     ...["-p", "Go.", "--output-format", "stream-json", "--verbose", "--setting-sources", "project", "--strict-mcp-config"],
     ...["--permission-mode", "manual", "--settings", settings, "--allowedTools", "Read", "Write", "Edit", "Glob", "Grep", "Skill"],
-    ...["--disallowedTools", "Bash(ai-4-snow agent*)", "PowerShell(ai-4-snow agent*)", "--permission-prompts", "none", "--add-dir", claude.root],
+    ...["--disallowedTools", "Bash(ai-4-snow agent*)", "PowerShell(ai-4-snow agent*)"],
+    ...["--mcp-config", mcpConfig, "--permission-prompt-tool", "mcp__ai4snow-eval__permission_prompt", "--add-dir", claude.root],
   ];
   assert.deepEqual(claude.received[0].argv, claudeArgs);
   assert.equal(claude.received[0].settings, await snippetOf("claude"));
@@ -47,6 +50,11 @@ test("ask is the default mode: each harness receives the published recipe, the f
     for (const { argv } of received)
       assert.ok(!argv.some((word) => /^(Bash\(ai-4-snow[ :]?\*\)|shell\(ai-4-snow\))$/.test(word)), "the CLI as a whole is not pre-approved");
   }
+  assert.deepEqual(
+    [claude, copilot, codex].map(({ events }) => events[0].prompts),
+    ["permission-prompt-tool", undefined, undefined],
+    "only Claude Code has a channel for its prompts",
+  );
 });
 
 test("allow-all: each harness receives its approve-everything setting, the denial of `agent`, no recipe, and a home of its own", async () => {

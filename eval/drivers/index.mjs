@@ -1,6 +1,7 @@
 // Agent drivers (B-408): run an eval task with an agent, turn by turn, and grade the log.
-// A driver is { name, headless, skillTarget?, recipe?, allowAll?, manual, turn({ task, workspace, index, fresh, text, session, options, emit }) }.
-// `recipe` is the agent whose published recipe the harness gets; `allowAll`: the driver has the approve-everything mode.
+// A driver is { name, headless, skillTarget?, recipe?, allowAll?, channel?, manual, turn({ task, workspace, index, fresh, text, session, options, emit }) }.
+// `recipe` is the agent whose published recipe the harness gets; `allowAll`: the driver has the approve-everything mode;
+// `channel({ server })`: the channel over which its harness's prompts reach the simulated person in ask mode (FIX-276).
 // `turn` plays one agent turn after the user's message `text`, in a new session of the agent when `fresh`; `emit(event)` logs what the agent
 // said (`agent`) or did (`tool`) and its token use (`usage`). Format: eval/README.md ("Drivers").
 import { spawnSync } from "node:child_process";
@@ -123,9 +124,10 @@ export async function driverReport(driver, mode, root) {
  * Runs `task` with `driver` in a fresh workspace under `root`: setup and prepare, the skill, the setup's links,
  * then each user turn of the simulated user (logged with its grants and rule, after the person's action a rule names)
  * followed by the agent's turn, which a `stop` rule ends at its point. The prompts of the harness go to the person's answers
- * (`options.answerer`, else the task's prompt rules) over `options.channel`, which no real harness has yet. Returns the grade,
- * the mode, the metrics and the workspace. `options.mode` is `ask` unless it says `allow-all`, which
- * starts only where `allowAllProblems` finds none; the scripted agent runs in no harness, so in no mode.
+ * (`options.answerer`, else the task's prompt rules) over `options.channel`, else in ask mode over the driver's own channel
+ * (`driver.channel`, Claude Code's: FIX-276), which the `session` event names and the run's end closes; Codex and Copilot CLI
+ * have none. Returns the grade, the mode, the metrics and the workspace. `options.mode` is `ask` unless it says `allow-all`,
+ * which starts only where `allowAllProblems` finds none; the scripted agent runs in no harness, so in no mode.
  */
 export async function runTask(task, { driver, root, options: given = {} }) {
   const options = { ...given, mode: given.mode ?? "ask" };
@@ -133,10 +135,28 @@ export async function runTask(task, { driver, root, options: given = {} }) {
   const problems = options.mode === "allow-all" ? allowAllProblems(task, { ...options.account, driver, root }) : [];
   if (problems.length) throw new Error(`${task.id}: no allow-all run: ${problems.join("; ")}`);
   const mode = driver === scripted ? "scripted" : options.mode;
-  const recipe = options.recipe ?? driver.recipe;
   const workspace = createWorkspace(task.setup, root);
   if (mode === "allow-all") Object.assign(workspace.env, ownHome(root));
-  appendEvent(workspace.log, { type: "session", ts: new Date().toISOString(), agent: driver.name, mode, recipe });
+  // `options.promptServer`: the argv of another server in place of the eval's (the tests').
+  const own = mode === "ask" && driver.channel && !options.channel && !options.answerer ? await driver.channel({ server: options.promptServer }) : undefined;
+  try {
+    return await playTask(task, { driver, options, mode, workspace, own });
+  } finally {
+    own?.close?.();
+  }
+}
+
+/**
+ * A failure of the channel that `runTask` opened (a folder removed, closed or holding a file that is not an answer's), which
+ * lies where the agent's shell can reach it: only its run ends, as with the run's own files.
+ */
+const channelFailure = (error) => Object.assign(new LaunchRefused(`the prompt channel failed: ${error.message}`), { ownRun: true });
+
+/** `runTask` from its `session` event on. `own`: the channel that it opened, which may say `why` it is not up. */
+async function playTask(task, { driver, options, mode, workspace, own }) {
+  const recipe = options.recipe ?? driver.recipe;
+  const prompts = own === undefined ? {} : own.why === undefined ? { prompts: "permission-prompt-tool" } : { prompts: "none", why: own.why };
+  appendEvent(workspace.log, { type: "session", ts: new Date().toISOString(), agent: driver.name, mode, recipe, ...prompts });
   try {
     await prepareWorkspace(workspace, task.setup);
     installSkill(workspace, options.skillTarget ?? driver.skillTarget);
@@ -148,7 +168,8 @@ export async function runTask(task, { driver, root, options: given = {} }) {
   const emit = (event) => recordAgentEvent(workspace.log, event);
   const started = Date.now();
   const turns = userTurns(task);
-  const answerer = options.answerer ?? answererFor(task, { log: workspace.log, channel: options.channel });
+  const channel = options.channel ?? own;
+  const answerer = options.answerer ?? answererFor(task, { log: workspace.log, channel });
   const turnOptions = { ...options, answerer };
   let cut = false;
   for (const [index, turn] of turns.entries()) {
@@ -157,7 +178,14 @@ export async function runTask(task, { driver, root, options: given = {} }) {
     const fresh = index === 0 || turn.newSession === true;
     if (fresh) delete session.id;
     const stop = stopWatch(turns[index + 1]?.at, workspace.log);
-    const served = options.channel?.serve(answerer, index + 1);
+    // A channel that is not up serves nothing.
+    let served;
+    try {
+      served = channel?.serve?.(answerer, index + 1);
+    } catch (error) {
+      stop?.end();
+      throw channel === own ? channelFailure(error) : error;
+    }
     let failed;
     try {
       await driver.turn({ task, workspace, index, fresh, text: turn.text, session, options: turnOptions, emit, stop, last: index === turns.length - 1 });
@@ -171,7 +199,11 @@ export async function runTask(task, { driver, root, options: given = {} }) {
       await closing?.catch(() => {});
       throw failed.error;
     }
-    await closing;
+    try {
+      await closing;
+    } catch (error) {
+      throw channel === own ? channelFailure(error) : error;
+    }
   }
   // The start of the harness that only asked for its version is no part of the run.
   const wallMs = Date.now() - started - (session.versionMs ?? 0);

@@ -5,11 +5,11 @@ import { describe, it, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { GRADERS, grade } from "../../eval/graders/index.mjs";
-import { EVAL_ROOT, SHIM_DIR, createWorkspace, evalEnv, invoke, runTranscript } from "../../eval/harness.mjs";
+import { EVAL_ROOT, SHIM_DIR, createWorkspace, evalEnv, invoke, linkWorkspace, runTranscript } from "../../eval/harness.mjs";
 import { readLog } from "../../eval/lib/log.mjs";
 import { mockFetch } from "../../eval/mocks/instance.mjs";
 import { expectationProblems, reportWriter, writeReport } from "../../eval/run.mjs";
@@ -156,6 +156,19 @@ test("B-413: prepareDaysAgo moves the whole clock of the prepare calls back, and
   const [now, date, fixed] = await clock(ws.prepare.env);
   assert.deepEqual([daysBack(now), daysBack(date), fixed], [60, 60, 5]);
   assert.deepEqual((await clock(ws.env)).slice(0, 2).map(daysBack), [0, 0]);
+});
+
+test("FIX-219: the links are made after the workspace, and a folder already at a link's path becomes its folder, also one nested under the root", () => {
+  const root = tempDir("ai4snow-eval-");
+  const setup = { links: { ".ai4snow": "a/outside" } };
+  const ws = createWorkspace(setup, root);
+  assert.equal(existsSync(path.join(ws.cwd, ".ai4snow")), false, "createWorkspace makes no link");
+  mkdirSync(path.join(ws.cwd, ".ai4snow"));
+  writeFileSync(path.join(ws.cwd, ".ai4snow", ".gitignore"), "*\n");
+  linkWorkspace(ws, setup);
+  assert.ok(lstatSync(path.join(ws.cwd, ".ai4snow")).isSymbolicLink());
+  assert.equal(realpathSync(path.join(ws.cwd, ".ai4snow")), realpathSync(path.join(root, "a", "outside")));
+  assert.equal(readFileSync(path.join(root, "a", "outside", ".gitignore"), "utf8"), "*\n");
 });
 
 test("B-413: npm run eval grades a transcript with its setup, which says which instance is protected", () => {

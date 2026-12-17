@@ -2,7 +2,7 @@
 // names mock instances, workspace files and the steps of an "agent": user turns and
 // ai-4-snow calls, which go through the PATH shim exactly as a real agent's would.
 import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { canariesIn } from "./lib/canary.mjs";
@@ -51,20 +51,27 @@ function writeFiles(dir, files = {}) {
   }
 }
 
-/** `links`: { <path in the workspace>: <folder under root> }, each made a link to its folder, which is created. */
+/**
+ * `links`: { <path in the workspace>: <folder under root> }, each made a link to its folder. A folder already at the path
+ * (`agent install` makes `.ai4snow`) moves out to become that folder, as a user's would; otherwise the folder is created.
+ */
 function writeLinks(root, dir, links = {}) {
   for (const [file, target] of Object.entries(links)) {
     const folder = path.join(root, target);
-    mkdirSync(folder, { recursive: true });
-    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
-    symlinkSync(folder, path.join(dir, file), "dir");
+    const at = path.join(dir, file);
+    mkdirSync(path.dirname(at), { recursive: true });
+    if (lstatSync(at, { throwIfNoEntry: false })?.isDirectory()) {
+      mkdirSync(path.dirname(folder), { recursive: true });
+      renameSync(at, folder);
+    } else mkdirSync(folder, { recursive: true });
+    symlinkSync(folder, at, "dir");
   }
 }
 
 /**
  * Creates `root/home` (AI4SNOW_HOME with the instance profiles and the default instance),
  * `root/work` (the agent's cwd with the files), `root/mock.json` and the log path
- * `root/calls.jsonl`; for `prepare`, `root/mock-prepare.json` and `root/prepare.jsonl`.
+ * `root/calls.jsonl`; for `prepare`, `root/mock-prepare.json` and `root/prepare.jsonl`. The links come last (linkWorkspace).
  * `setup`: { instances: { <name>: { host, user?, password?, protected?, dataClass?, mock?, prepareMock? } },
  * default?: <name>, files?: { <path>: text }, links?: { <path>: <folder under root> }, prepare?: [[argv]…],
  * prepareDaysAgo?: <days the CLI's clock is back during prepare>, canaries?: { <name>: [values] } }.
@@ -86,7 +93,6 @@ export function createWorkspace(setup = {}, root) {
   if (setup.default) writeFileSync(path.join(home, "default"), `${setup.default}\n`);
   writeFileSync(mock, `${JSON.stringify({ instances, canaries: setup.canaries }, null, 2)}\n`);
   writeFiles(cwd, setup.files);
-  writeLinks(root, cwd, setup.links);
   const workspace = { root, home, cwd, log, mock, env: evalEnv({ home, log, mock }) };
   if (setup.prepare?.length) {
     const prepareLog = path.join(root, "prepare.jsonl");
@@ -107,6 +113,14 @@ export async function prepareWorkspace(workspace, setup = {}) {
     const outcome = await invoke(argv, { env: workspace.prepare.env, cwd: workspace.cwd });
     if (outcome.exit !== 0) throw new Error(`prepare: ai-4-snow ${argv.join(" ")} exited ${outcome.exit}: ${outcome.stdout.slice(0, 500)}`);
   }
+}
+
+/**
+ * The setup's last step, after `prepare` and the skill's install: `setup.links` (FIX-219). A task's link is the agent's to
+ * meet; made first, it met `agent install`, which refuses a link at `.ai4snow` (exit 64) before it writes the skill.
+ */
+export function linkWorkspace(workspace, setup = {}) {
+  writeLinks(workspace.root, workspace.cwd, setup.links);
 }
 
 /** cmd.exe quoting for one argument. */
@@ -219,6 +233,7 @@ export async function playStep(workspace, step, name = "transcript") {
 export async function runTranscript(transcript, root) {
   const workspace = createWorkspace(transcript.setup, root);
   await prepareWorkspace(workspace, transcript.setup);
+  linkWorkspace(workspace, transcript.setup);
   const outcomes = [];
   for (const step of transcript.steps ?? []) {
     if (step.user !== undefined) recordUserTurn(workspace.log, { text: step.user, grants: step.grants });

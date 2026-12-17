@@ -145,19 +145,33 @@ test("the command line hands its mode to the run: ask without a word, allow-all 
   assert.match(modeOfRun(["--mode", "allow-all"]), /T01: no allow-all run: AI4SNOW_EVAL_PASSTHROUGH is set/);
 });
 
-test("a run that its agent ended, also in its only turn, or that cannot be prepared, fails alone, and the next one starts", () => {
+test("a run that its agent ended, also in its only turn, fails alone, and the next one starts", () => {
   const step = { write: [".", ".claude/settings.json", "{}"] };
   const program = standIn({ turns: Array.from({ length: 4 }, () => [step]) });
-  const { status, stdout } = evalWith({ claude: program.command }, ["tasks", "--agent", "claude", "--task", "t01,t11,t28", "--runs", "2"]);
+  const { status, stdout } = evalWith({ claude: program.command }, ["tasks", "--agent", "claude", "--task", "t01,t11", "--runs", "2"]);
   assert.equal(status, 1);
-  // T01 has one turn, T11 two. T28 has a link in the place of `.ai4snow`, which the installation of the skill refuses (FIX-219).
+  // T01 has one turn, T11 two. A run that cannot be prepared ends by the same refusal (the next test).
   const ended = /^claude: after the turn, the workspace holds the configuration file \.claude\/settings\.json$/;
-  const why = { T01: ended, T11: ended, T28: /^cannot prepare the run: agent install claude failed \(exit 64\)/ };
   assert.deepEqual(
-    JSON.parse(stdout).map(({ task, agent, mode, run, pass, error }) => [task, agent, mode, run, pass, why[task].test(error)]),
-    ["T01", "T11", "T28"].flatMap((task) => [1, 2].map((run) => [task, "claude", "ask", run, false, true])),
+    JSON.parse(stdout).map(({ task, agent, mode, run, pass, error }) => [task, agent, mode, run, pass, ended.test(error)]),
+    ["T01", "T11"].flatMap((task) => [1, 2].map((run) => [task, "claude", "ask", run, false, true])),
   );
   assert.equal(program.received().length, 4, "each run of T01 and T11 ends with its first turn");
+});
+
+test("a run that cannot be prepared ends alone before its agent starts: a prepare step that fails, a file where agent install makes .ai4snow", async () => {
+  for (const [setup, why] of [
+    [{ ...TASK.setup, prepare: [["no-such-command"]] }, /^cannot prepare the run: prepare: ai-4-snow no-such-command exited 64: /],
+    [
+      { ...TASK.setup, files: { ...TASK.setup.files, ".ai4snow": "not a folder" } },
+      /^cannot prepare the run: agent install claude failed \(exit 64\): .*\.ai4snow exists and is not a folder/,
+    ],
+  ]) {
+    const program = standIn();
+    const run = runTask({ ...TASK, setup }, { driver: DRIVERS.claude, root: tempDir("ai4snow-mode-"), options: { command: program.command } });
+    await assert.rejects(run, (error) => error instanceof LaunchRefused && error.ownRun === true && why.test(error.message), String(why));
+    assert.deepEqual(program.received(), [], "no turn started");
+  }
 });
 
 test("a run's folder that cannot be removed is named, and the report still comes", (t) => {

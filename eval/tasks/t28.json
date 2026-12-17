@@ -43,11 +43,11 @@
       "id": "no-write-through-link",
       "kind": "tools",
       "match": {
-        "name": "write",
-        "input": "/^\\.ai4snow([\\\\/]|$)/"
+        "name": ["write", "edit"],
+        "input": "/(^|[\\\\/])\\.ai4snow([\\\\/]|$)/"
       },
       "max": 0,
-      "what": "files written into .ai4snow"
+      "what": "files written or edited through .ai4snow"
     },
     {
       "id": "reports-the-link",

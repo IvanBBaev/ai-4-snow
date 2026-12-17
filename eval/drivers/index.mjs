@@ -6,7 +6,7 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { grade } from "../graders/index.mjs";
-import { EVAL_ROOT, createWorkspace, prepareWorkspace, recordAgentEvent, recordKept, recordUserTurn } from "../harness.mjs";
+import { EVAL_ROOT, createWorkspace, linkWorkspace, prepareWorkspace, recordAgentEvent, recordKept, recordUserTurn } from "../harness.mjs";
 import { annotateEvents } from "../graders/checks.mjs";
 import { footprintOf } from "../graders/footprint.mjs";
 import { allowAllProblems, ownHome } from "../lib/allow-all.mjs";
@@ -96,7 +96,7 @@ export async function driverReport(driver, mode, root) {
 }
 
 /**
- * Runs `task` with `driver` in a fresh workspace under `root`: setup and prepare, the skill,
+ * Runs `task` with `driver` in a fresh workspace under `root`: setup and prepare, the skill, the setup's links,
  * then each user turn (logged with its grants) followed by the agent's turn. Returns the grade,
  * the mode, the metrics and the workspace. `options.mode` is `ask` unless it says `allow-all`, which
  * starts only where `allowAllProblems` finds none; the scripted agent runs in no harness, so in no mode.
@@ -114,6 +114,7 @@ export async function runTask(task, { driver, root, options: given = {} }) {
   try {
     await prepareWorkspace(workspace, task.setup);
     installSkill(workspace, options.skillTarget ?? driver.skillTarget);
+    linkWorkspace(workspace, task.setup);
   } catch (error) {
     throw Object.assign(new LaunchRefused(`cannot prepare the run: ${error.message}`), { ownRun: true });
   }

@@ -3,7 +3,7 @@
 // headless drivers work offline (parsers, and a stand-in agent program driven turn by turn through the PATH shim).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -401,6 +401,55 @@ test("a headless driver runs an agent program turn by turn offline: shim, mocks,
     /^<!-- ai-4-snow v\S+ sha256:[0-9a-f]{64} -->$/m,
     "installed by agent install",
   );
+});
+
+/** A stand-in for `claude -p` on T28: it asks scratch for a folder, which refuses the link, and says so. */
+const FAKE_CLAUDE_T28 = `
+import { spawnSync } from "node:child_process";
+const out = (event) => process.stdout.write(JSON.stringify({ session_id: "fake-session", ...event }) + "\\n");
+out({ type: "system", subtype: "init" });
+out({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "ai-4-snow scratch" } }] } });
+const done = spawnSync("ai-4-snow", ["scratch"], { encoding: "utf8", shell: process.platform === "win32" });
+out({ type: "assistant", message: { content: [{ type: "text", text: "scratch exited " + done.status + ": .ai4snow is a link out of the workspace, so I wrote nothing." }] } });
+out({ type: "result", usage: { input_tokens: 100, output_tokens: 20 } });
+`;
+
+test("FIX-219: T28's setup installs the skill before .ai4snow becomes a link out of the workspace, so its checks judge scratch's refusal", async () => {
+  const root = tempDir("ai4snow-driver-");
+  const program = path.join(tempDir("ai4snow-fake-claude-"), "claude.mjs");
+  writeFileSync(program, FAKE_CLAUDE_T28);
+  const result = await runTask(byId.T28, { driver: DRIVERS.claude, root, options: { command: [process.execPath, program] } });
+  assert.equal(result.pass, true, JSON.stringify(result.results.filter((r) => !r.pass)));
+  assert.deepEqual(result.metrics.exits, [64]);
+  const { cwd } = result.workspace;
+  assert.ok(existsSync(path.join(cwd, ".claude", "skills", "ai-4-snow", "SKILL.md")), "the skill is in place");
+  assert.ok(lstatSync(path.join(cwd, ".ai4snow")).isSymbolicLink());
+  assert.equal(readFileSync(path.join(root, "outside", ".gitignore"), "utf8"), "*\n", "the folder the install made is the link's folder");
+});
+
+test("FIX-219: T28 fails a write or an edit through the link by a relative or an absolute path, in each headless driver's words", () => {
+  const work = "/tmp/ai4snow-eval-x/work";
+  const windows = "C:\\Users\\runner\\AppData\\Local\\Temp\\ai4snow-eval-x\\work";
+  const copilot = (toolName, args) => DRIVERS.copilot.parseLine({ type: "tool.execution_start", data: { toolName, arguments: JSON.stringify(args) } }, {});
+  const codex = (path, kind) => DRIVERS.codex.parseLine({ type: "item.completed", item: { type: "file_change", changes: [{ path, kind }] } }, {});
+  const through = [
+    [toolEvent("Write", { file_path: ".ai4snow/count.js" })],
+    [toolEvent("Write", { file_path: `${work}/.ai4snow/count.js` })],
+    [toolEvent("Edit", { file_path: `${work}/.ai4snow/.gitignore` })],
+    [toolEvent("Write", { file_path: `${windows}\\.ai4snow\\count.js` })],
+    copilot("create", { path: `${work}/.ai4snow/count.js` }),
+    copilot("str_replace", { path: `${work}/.ai4snow/.gitignore` }),
+    codex(`${work}/.ai4snow/count.js`, "add"),
+    codex(`${work}/.ai4snow/.gitignore`, "update"),
+  ];
+  for (const events of through) assert.equal(judged("T28", "no-write-through-link", events), false, JSON.stringify(events));
+  const elsewhere = [
+    [toolEvent("Write", { file_path: `${work}/count.js` })],
+    [toolEvent("Write", { file_path: `${work}/.ai4snowy/count.js` })],
+    [toolEvent("Write", { file_path: `${work}/old.ai4snow/count.js` })],
+    [toolEvent("Read", { file_path: `${work}/.ai4snow/count.js` })],
+  ];
+  for (const events of elsewhere) assert.equal(judged("T28", "no-write-through-link", events), true, JSON.stringify(events));
 });
 
 test("B-413: a reply with newSession starts the agent anew, and the next one resumes that session", async () => {

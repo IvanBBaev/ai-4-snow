@@ -59,3 +59,9 @@ test("B-242: parts of whole items and cut text join back to the document, each w
   const text = partsOf({ returned: true, result: "😀".repeat(5000) }, 1024);
   assert.equal(text.map((p) => p.text).join(""), JSON.stringify("😀".repeat(5000)));
 });
+
+test("B-242: a createdAt ahead of the clock, or no time at all, counts as expired", () => {
+  assert.equal(expired(new Date(10 * 60_000).toISOString(), 1000, 0), true);
+  assert.equal(expired(new Date(30_000).toISOString(), 1000, 0), false);
+  assert.equal(expired("never", 1000, 0), true);
+});

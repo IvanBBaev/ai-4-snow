@@ -94,13 +94,18 @@ export function readObject(home: string, instance: string, kind: ObjectKind, nam
   }
 }
 
+/** A `createdAt` this far ahead of the clock (or not a time) is not one a write made: the object counts as expired. */
+const CLOCK_SLACK_MS = 60_000;
+
 /** Whether an object made at `createdAt` is past `maxAgeMs` (null: never) at `now`: at exactly the limit it still reads. */
 export function expired(createdAt: string, maxAgeMs: number | null, now: number): boolean {
-  return maxAgeMs !== null && now - Date.parse(createdAt) > maxAgeMs;
+  if (maxAgeMs === null) return false;
+  const made = Date.parse(createdAt);
+  return !Number.isFinite(made) || made - now > CLOCK_SLACK_MS || now - made > maxAgeMs;
 }
 
 /**
- * Deletes the instance's expired objects of `kind` (no daemon: `run` and `history` call it first); a file that does not
+ * Deletes the instance's expired objects of `kind` (no daemon: `history` commands and a run that spills call it); a file that does not
  * parse is judged by its modification time. Returns how many were removed. A failure to list or remove is skipped.
  */
 export function sweepExpired(home: string, instance: string, kind: ObjectKind, maxAgeMs: number | null, now: number): number {

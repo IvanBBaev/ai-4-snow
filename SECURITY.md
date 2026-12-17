@@ -2563,7 +2563,7 @@ masked text; only a file named with `--out` keeps the document as the run printe
 an HMAC of its content under a key derived for the instance, is checked against its name when read, is
 printed by `history show <object> --part <n>` marked untrusted and masked again when an older masking wrote it,
 and goes with a raise of the class or `forget`; it is deleted once older than its class keeps spill files, when
-a command next runs, and a part of one that is gone exits 64. Every `--out` file is a new file, and its write
+a `history` command or a run that spills next runs (an expired object is refused on read before that), and a part of one that is gone exits 64. Every `--out` file is a new file, and its write
 goes through no link below the folder you run in or at the file's own folder (B-238). On
 `confidential`, `--out` takes only a name in the form that the store registry knows as the
 instance's, so that a raise removes it, and a link in place of `<data>/out/` takes nothing. Whether a

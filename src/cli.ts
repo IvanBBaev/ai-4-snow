@@ -630,7 +630,7 @@ function historyPart(ctx: Context, name: string, object: string, budget: number)
   if (found === "absent" || found === "invalid") throw gone();
   const maxAgeMs = outProfileOf(ctx, name).policy.sinks.spill.maxAgeMs;
   if (expired(found.createdAt, maxAgeMs, ctx.deps.now())) throw gone();
-  const content = (found.maskVersion < MASK_VERSION ? maskedRun(found.content as RunOutput, "") : found.content) as {
+  const content = (found.maskVersion !== MASK_VERSION ? maskedRun(found.content as RunOutput, "") : found.content) as {
     result?: unknown;
     returned?: boolean;
     logs?: unknown;

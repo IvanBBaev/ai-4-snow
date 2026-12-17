@@ -1007,11 +1007,16 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   which reports it. `add` now writes a host without a dot (a custom domain such as
   `https://intranet`, an IPv6 address) with its `https://`, so every command reads it back as that
   host: it wrote `intranet`, which every command read as `intranet.service-now.com`, another
-  instance, where the first `probe` or `run` sent the password. Known issue: a profile that an older
-  `add --custom-domain` wrote for such a host cannot be told from a profile of the instance it names,
-  so it still points at `<host>.service-now.com`. Check `SN_INSTANCE` in each profile with
-  `SN_CUSTOM_DOMAIN=true`; where it has no dot, remove the profile and add it again with the full URL
-  (`--host https://<host> --custom-domain`), or write that URL into `SN_INSTANCE` (FIX-245).
+  instance, where the first `probe` or `run` sent the password. A profile is exactly a file named
+  `<name>.env` in the profiles folder: another file that the file system opens by that path
+  (`b.ENV`, or a name with a Kelvin sign as `K.env`) is no profile, and `-i b` is refused with the
+  hint to rename it; a name that differs from its file's only by case (`-i DEV` for `dev.env`) is
+  refused on macOS and Windows too, as it was on Linux, with the hint to the profile's name. Known
+  issue: a profile that an older `add --custom-domain` wrote for a host without a dot cannot be told
+  from a profile of the instance it names, so it still points at `<host>.service-now.com`. Check
+  `SN_INSTANCE` in each profile with `SN_CUSTOM_DOMAIN=true`; where it has no dot, remove the profile
+  and add it again with the full URL (`--host https://<host> --custom-domain`), or write that URL
+  into `SN_INSTANCE` (FIX-245).
 - A record the analyzer cannot be sure of (one a template's tag gives, or one that `table` gives
   through a variable that holds `A4S`, declared or not) counts as a value of no known type for the
   namespace rule and the never list's checks of a field set: a member of it whose name says it runs

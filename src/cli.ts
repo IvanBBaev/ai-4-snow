@@ -3835,9 +3835,9 @@ const CLASS_SYNC: ReadonlySet<string> = new Set([...ASKING_COMMANDS].filter((nam
 const BINARY_NAME = "ai-4-snow";
 
 /**
- * The marker of a package runner in `env`, if any (FIX-085): `npm exec` and npx set `npm_command=exec` (npx also
- * `npm_lifecycle_event=npx`), npm, pnpm, yarn and bun name themselves in `npm_config_user_agent` for what they run, and
- * set `npm_execpath`. Only the variable is named, never its value.
+ * The marker of a package runner in `env`, if any (FIX-085): npx and `npm exec` set `npm_command=exec` and
+ * `npm_lifecycle_event=npx`; npm, pnpm, yarn and bun name themselves in `npm_config_user_agent`, which their
+ * configuration can change, and npm sets `npm_execpath` too. Only the variable is named, never its value.
  */
 function packageRunner(env: Env): string | undefined {
   if (env.npm_command === "exec") return "npm_command=exec";

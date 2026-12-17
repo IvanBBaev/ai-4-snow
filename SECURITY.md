@@ -2270,16 +2270,24 @@ protected profile (R-24):
   it, so the CLI refuses them itself (exit 64, nothing sent; FIX-085) in two forms that reach the
   binary past that rule. One is another name than exactly `ai-4-snow`: another case of it or a
   letter the file system folds (`AI-4-SNOW`, `ai-4-ſnow`), which a case-insensitive file system
-  runs as the binary. The other is a package runner: `npx`, `npm exec`, `pnpm dlx`, `yarn dlx`,
-  `bunx`, or a script that npm, pnpm, yarn or bun runs, seen by the variables they set
-  (`npm_command=exec`, `npm_lifecycle_event=npx`, `npm_config_user_agent`, `npm_execpath`). The
-  gaps that remain: on Windows another case of the name, because the `.cmd` and `.ps1` shims run
-  `node …\build\bin.js` and hide the name typed; a start by `node` itself (`node build/bin.js`, or
-  `node -e` importing it); a runner that sets
-  none of those variables; and the forms the shell normalises before the CLI sees them (shell
-  quoting, extra spaces or a tab, a path to the binary, a variable before the command). The
-  guard in front of the CLI (B-142) and the approval key's terminal rule (B-913) are to cover
-  them.
+  runs as the binary where the command is a link to it, as npm installs it on macOS and Linux.
+  The other is a package runner: `npx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bunx`, or a script
+  that npm, pnpm, yarn or bun runs, seen by the variables they set (`npm_command=exec`,
+  `npm_lifecycle_event=npx`, `npm_config_user_agent`, `npm_execpath`). The guard in front of the
+  CLI (B-142) and the approval key's terminal rule (B-913) are to cover the gaps that remain,
+  which include:
+  - another case of the name or a folded letter wherever a launcher between the shell and node
+    hides the name typed: npm's `.cmd` and `.ps1` shims on Windows and pnpm's command shims on
+    every system start `node …/build/bin.js`, and a version manager's shim (asdf's) starts the
+    binary by its exact name;
+  - a start by `node` itself: `node build/bin.js`, a script that sets `process.argv` before it
+    imports `bin.js`, and `node --run` of a package script;
+  - a runner that sets none of those variables, or is configured not to (the user agent is a
+    setting);
+  - a program or shell construct that runs the binary (`env`, `timeout`, `nice`, `xargs`,
+    `sh -c '…'`, `eval`, a function or an alias);
+  - the forms the shell normalises before the CLI sees them (shell quoting, extra spaces or a
+    tab, a path to the binary, a variable before the command).
 
 ## For instance owners
 

@@ -249,11 +249,12 @@ test("the checker fails on a planted form that parses as another verb, and on ev
 });
 
 /**
- * Harness-side gaps: the shell hands the CLI the canonical argv, and starts the binary by its exact name or as its
+ * Harness-side gaps: the shell hands the CLI the canonical argv, and the binary starts by its exact name or as its
  * build/bin.js (`invokedAs`, as bin.ts reads it), so the person's command is reached, but the command line the harness
  * matches is not the canonical prefix. B-142 (GUARD-SHIM: one parse in front of the CLI) and B-913's terminal rule (the
  * passphrase only from the controlling terminal) are to cover them; each row must still be a gap, so that a recipe or
- * guard that closes one moves it out of this table.
+ * guard that closes one moves it out of this table. A launcher between the shell and node hides the name typed: a shim
+ * that starts build/bin.js (npm's on Windows, pnpm's on every system) or the binary by its exact name (asdf's).
  */
 const SHIM = { name: "bin.js", ownBin: true };
 const GAPS = [
@@ -269,9 +270,23 @@ const GAPS = [
     line: "AI-4-SNOW story approve demo-story",
     argv: ["story", "approve", "demo-story"],
     invokedAs: SHIM,
-    why: "another case of the name on Windows, whose shims run build/bin.js",
+    why: "another case of the name where a shim starts build/bin.js (npm's on Windows, pnpm's on every system)",
+  },
+  {
+    line: "ai-4-\u017fnow story frame demo-story open",
+    argv: ["story", "frame", "demo-story", "open"],
+    invokedAs: SHIM,
+    why: "a letter the file system folds where a shim starts build/bin.js",
+  },
+  {
+    line: "Ai-4-Snow approval-key init",
+    argv: ["approval-key", "init"],
+    why: "another case of the name where a shim starts the binary by its exact name (asdf's)",
   },
   { line: "AI4SNOW_X=1 ai-4-snow story approve demo-story", argv: ["story", "approve", "demo-story"], why: "a variable before the command" },
+  { line: "env ai-4-snow story approve demo-story", argv: ["story", "approve", "demo-story"], why: "a program before the name" },
+  { line: "timeout 60 ai-4-snow approval-key init", argv: ["approval-key", "init"], why: "a program before the name" },
+  { line: "sh -c 'ai-4-snow story frame demo-story open'", argv: ["story", "frame", "demo-story", "open"], why: "a shell construct" },
 ];
 
 test("the GAPS are still gaps: the CLI reaches the person's command, and some recipe that can deny does not deny the line", async () => {
@@ -285,12 +300,12 @@ test("the GAPS are still gaps: the CLI reaches the person's command, and some re
   }
 });
 
-/** Variables npx sets for what it runs (npm 10); `npm exec` sets the same but `npm_lifecycle_event=exec`. */
+/** Variables npx and `npm exec` set for what they run (npm 10.9: `npm_lifecycle_event` is `npx` for both). */
 const NPX = {
   npm_command: "exec",
   npm_lifecycle_event: "npx",
-  npm_config_user_agent: "npm/10.9.2 node/v22.22.2 darwin arm64 workspaces/false",
-  npm_execpath: "/usr/local/lib/node_modules/npm/bin/npx-cli.js",
+  npm_config_user_agent: "npm/10.9.7 node/v22.22.2 darwin arm64 workspaces/false",
+  npm_execpath: "/usr/local/lib/node_modules/npm/bin/npm-cli.js",
 };
 /** A user agent a package manager sets for what it runs. */
 const agentOf = (runner) => ({ npm_config_user_agent: `${runner} npm/? node/v22.22.2 linux x64` });
@@ -305,7 +320,7 @@ const CLOSED = [
   { line: "ai-4-\u017fnow story frame demo-story open", argv: ["story", "frame", "demo-story", "open"], invokedAs: { name: "ai-4-\u017fnow", ownBin: false } },
   { line: "npx ai-4-snow story approve demo-story", argv: ["story", "approve", "demo-story"], vars: NPX },
   { line: "npx ai-4-snow approval-key init", argv: ["approval-key", "init"], vars: NPX },
-  { line: "npm exec -- ai-4-snow story frame demo-story open", argv: ["story", "frame", "demo-story", "open"], vars: { ...NPX, npm_lifecycle_event: "exec" } },
+  { line: "npm exec -- ai-4-snow story frame demo-story open", argv: ["story", "frame", "demo-story", "open"], vars: NPX },
   { line: "pnpm dlx ai-4-snow story approve demo-story", argv: ["story", "approve", "demo-story"], vars: agentOf("pnpm/9.15.0") },
   { line: "yarn dlx ai-4-snow approval-key init", argv: ["approval-key", "init"], vars: agentOf("yarn/4.5.3") },
   { line: "bunx ai-4-snow story frame demo-story open", argv: ["story", "frame", "demo-story", "open"], vars: agentOf("bun/1.1.38") },

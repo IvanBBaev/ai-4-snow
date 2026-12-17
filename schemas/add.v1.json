@@ -43,7 +43,7 @@
       "items": {
         "type": "string"
       },
-      "description": "B-271: the class was not given, or an earlier profile of the name was confirmed with a higher one; or confidential stays in force over the chosen class, as an earlier profile of the name met an instance that says it is production (FIX-263)."
+      "description": "B-271: the class was not given, or an earlier profile of the name was confirmed with a higher one; or confidential stays in force over the chosen class, as an earlier profile of the name met an instance that says it is production (FIX-263), met a suspected clone or left a class record that is not usable (FIX-270)."
     },
     "next": {
       "type": "string"

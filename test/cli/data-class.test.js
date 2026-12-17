@@ -796,7 +796,7 @@ test("FIX-270: at a terminal, add over a record that holds a suspected clone sho
   assert.equal((await shown(env, "qa")).dataClass, "confidential");
 });
 
-test("FIX-270: add without a terminal over a record that holds a suspected clone keeps it with its marks and says so, so class --lower shows it", async () => {
+test("FIX-270: add without a terminal over a record that holds a suspected clone keeps it with its marks, and its warning names what keeps the class, so class --lower shows the clone", async () => {
   const env = testEnv();
   const marks = { instanceName: "acme", instanceId: "a".repeat(32) };
   const clone = { at: "2026-01-01T00:00:00.000Z", signals: ["instance-id"], marks: { instanceName: "acme", instanceId: "b".repeat(32) } };
@@ -820,6 +820,36 @@ test("FIX-270: add without a terminal over a record that holds a suspected clone
   assert.equal(lowered.exit, 0, lowered.stderr);
   assert.match(lowered.stderr, /qa: a suspected clone: it is not the instance whose class was confirmed/);
   assert.deepEqual([recordOf(env, "qa").clone, recordOf(env, "qa").marks], [undefined, clone.marks]);
+  // The warning names what keeps the class for the production flag and a record that cannot be read too.
+  for (const [leave, why] of [
+    [
+      (other) =>
+        writeClassRecord(dataDir(other), "qa", {
+          v: 1,
+          dataClass: "synthetic",
+          role: "undeclared",
+          confirmedAt: "x",
+          confirmedBy: "add",
+          applied: "synthetic",
+          production: "x",
+        }),
+      "met an instance that says it is production",
+    ],
+    [
+      (other) => {
+        mkdirSync(path.dirname(classFile(dataDir(other), "qa")), { recursive: true, mode: 0o700 });
+        writeFileSync(classFile(dataDir(other), "qa"), "{", { mode: 0o600 });
+      },
+      "left a class record that is not usable",
+    ],
+  ]) {
+    const other = testEnv();
+    leave(other);
+    const { json: out } = await add(other, OTHER, ["--data-class", "synthetic"]);
+    assert.deepEqual(out.warnings, [
+      `an earlier profile "qa" ${why}, so the class is confidential, which stays: a person lowers it with ai-4-snow class -i qa --lower`,
+    ]);
+  }
 });
 
 test("a class that is lowered before its raise was carried out still has the sweep of the class it is lowered to", async () => {

@@ -106,9 +106,10 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
     name: check (ubuntu-latest, Node ${{ needs.plan.outputs.floor }})
     runs-on: ubuntu-latest
-    # 25 minutes (OD-77, E17-Q3): on 2026-12-16 the coverage step took 7 to 12.5 minutes in the
-    # gates, and one gate ran out of time at 15.
-    timeout-minutes: 25
+    # 35 minutes (CHORE-009; OD-77, E17-Q3): on 2026-12-16 the coverage step took 7 to 12.5 minutes in the
+    # gates, and one gate ran out of time at 15; since then it has taken up to 22.5 of 25, until FIX-222
+    # and FIX-248 bring every test file under 120 s.
+    timeout-minutes: 35
     env:
       # Whether the identifier gate's deny-list secret is set, without its value: `if:` cannot
       # read the secrets context (B-504).
@@ -180,8 +181,8 @@ jobs:
     # Running time: 45 minutes for a macOS leg that runs `check`, as in the full tier and the nightly
     # (OD-77, E17-Q3: a macOS leg that runs `check` takes 16 to 24 minutes), 25 for
     # a Windows leg (OD-75, E15-Q14: on 2026-12-16 two 22.13.0 legs ran out of time at 15 with every
-    # test passing so far), 15 for the rest, a macOS `test:unit` leg included.
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && matrix.script == 'check' && 45 || matrix.os == 'windows-latest' && 25 || 15 }}
+    # test passing so far; CHORE-009 raises it to 35 after a leg was cancelled at 25), 15 for the rest, a macOS `test:unit` leg included.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && matrix.script == 'check' && 45 || matrix.os == 'windows-latest' && 35 || 15 }}
     env:
       DENYLIST_SET: ${{ secrets.AI4SNOW_DENYLIST != '' }}
     steps:

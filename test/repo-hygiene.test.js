@@ -77,12 +77,12 @@ test("CI runs on work branches before merge, runs on main are never cancelled, a
   // OD-71: the nightly also runs every 4 hours exactly while macOS is off the branch gates.
   assert.equal(/^ {4}- cron: '\d+ \*\/4 \* \* \*'$/m.test(nightly), !BRANCH_MACOS, "the 4-hourly nightly and BRANCH_MACOS change together (OD-71)");
   // The limits of OD-71 as OD-75 (E15-Q14) and OD-77 (E17-Q3) amend them: 45 minutes for a macOS leg that runs `check`,
-  // 25 for a Windows leg, 15 for every other leg, a macOS `test:unit` leg included; 25 for the check job.
+  // 35 for a Windows leg, 15 for every other leg, a macOS `test:unit` leg included; 35 for the check job (CHORE-009).
   assert.equal(
     jobField(ciJobs.get("test"), "timeout-minutes"),
-    "${{ matrix.os == 'macos-latest' && matrix.script == 'check' && 45 || matrix.os == 'windows-latest' && 25 || 15 }}",
+    "${{ matrix.os == 'macos-latest' && matrix.script == 'check' && 45 || matrix.os == 'windows-latest' && 35 || 15 }}",
   );
-  assert.equal(jobField(ciJobs.get("check"), "timeout-minutes"), "25");
+  assert.equal(jobField(ciJobs.get("check"), "timeout-minutes"), "35", "CHORE-009: the check job's limit");
   // The 45 follows the leg's script, so the plan must keep giving every full-tier macOS leg `check` and a branch's `test:unit`.
   const macosScripts = (plan) => [...new Set(plan.test.filter((leg) => leg.os === "macos-latest").map((leg) => leg.script))];
   assert.deepEqual(macosScripts(legs({ tier: "full" })), ["check"]);
@@ -148,8 +148,8 @@ test("the legs of each tier: ci.yml takes its matrices and floor from the plan a
   assert.equal(jobField(nightlyJobs.get("check-macos"), "timeout-minutes"), "45", "OD-71's limit for a macOS leg, kept after the cut (OD-77, E17-Q3)");
   assert.equal(
     jobField(nightlyJobs.get("check"), "timeout-minutes"),
-    "${{ matrix.os == 'windows-latest' && 40 || 25 }}",
-    "CHORE-007: 40 for a Windows leg, 25 for Linux, as the check job runs coverage and perf (OD-77, E17-Q3)",
+    "${{ matrix.os == 'windows-latest' && 50 || 35 }}",
+    "CHORE-009 (after CHORE-007): 50 for a Windows leg, 35 for Linux, as the check job runs coverage and perf (OD-77, E17-Q3)",
   );
   assert.match(nightlyJobs.get("check-macos"), /^ {4}env: \*check-env\n {4}steps: \*check-steps\n?$/m);
   assert.equal(jobField(nightlyJobs.get("check-macos"), "name"), jobField(nightlyJobs.get("check"), "name"));

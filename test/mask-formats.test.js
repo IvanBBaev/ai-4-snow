@@ -640,6 +640,9 @@ test("FIX-283: a braced password with quotes or glued text, and a cookie list af
         assert.ok(out.includes(M), text);
       }
     for (const text of ["note={a'b} tail", "Server=db;Port={1;2};User=x", `{"a": 1} tail`]) assert.equal(read(text).value, text, text);
+    assert.equal(read(`Server=h;Password={a;b}cd;U=1`).value, `Server=h;Password=${M};U=1`);
+    // A stray quote makes a log line over-mask the rest (FIX-248); the value never shows.
+    assert.ok(!/a'b|cd/.test(read(`Server=h;Password={a'b}cd;U=1`).value));
     assert.equal(read("Cookie: a=b, sid=V9x2k").value, `Cookie: ${M}, ${M}`);
     assert.equal(read(`{"Cookie": "a=b", sid=V9x2k}`).value, `{"Cookie": "${M}", ${M}}`);
     for (const text of ["Cookie: a=b, x=1", `"Cookie": "a=b", status=500`]) assert.ok(read(text).value.endsWith(text.slice(text.lastIndexOf(","))), text);

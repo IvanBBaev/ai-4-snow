@@ -1590,6 +1590,10 @@ const PINNED = {
     data: "e017e375b1966e378f8d5a5ac434f2af2a8f1007edc2f4943f49d0c1e9f659be",
     engine: "703f7c9f8dfa597dfd02da919d659f269481d4ef8eaee33270f22e6d0cef8cc7",
   },
+  22: {
+    data: "43cab6ececa54fde2ffc71cfdc35faa5d7a2f0cdd772751aaa4bd853708eb6e7",
+    engine: "278ab94a3c811e7867e1bb0cfd2351bba415b0aa048c38bcc77f5be1287b0108",
+  },
 };
 
 /** The tokens of a module, without comments and white space. */

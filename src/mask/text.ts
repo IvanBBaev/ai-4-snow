@@ -4025,33 +4025,57 @@ function mergeReadings(text: string, readings: readonly Merged[]): Masked {
   return { value: MARKER, count: total + 1 };
 }
 
+/** The readings of one masking call, by what makes them differ and then by text: a merge reads a text again that two of its readings read (FIX-248). */
+let memo: Map<string, Map<string, Masked>> | undefined;
+const contextIds = new WeakMap<object, number>();
+let contexts = 0;
+
+/** `read` for the text, once per call and reading: a reading is a function of the text, the context and the flags, which the call holds. */
+function remembered(context: MaskContext, kind: string, text: string, read: () => Masked): Masked {
+  if (memo === undefined) return read();
+  let id = contextIds.get(context);
+  if (id === undefined) contextIds.set(context, (id = ++contexts));
+  const key = `${kind}|${id}`;
+  let known = memo.get(key);
+  if (known === undefined) memo.set(key, (known = new Map()));
+  let masked = known.get(text);
+  if (masked === undefined) known.set(text, (masked = read()));
+  return masked;
+}
+
 /** Free text read as code, as a condition is (FIX-002), or as data, as a log line is (B-250): maskText's two readings. */
 function textAs(text: string, mode: "text" | "query", context: MaskContext, reading: "code" | "data", queries = false, compound = false): Masked {
-  return stable(
-    text,
-    (value, count) => maskLoose(value, count, (whole) => maskFreeText(whole, mode, { ...context, drop: true }, count, reading)),
-    queries,
-    compound,
+  return remembered(context, `text|${mode}|${reading}|${queries}|${compound}`, text, () =>
+    stable(
+      text,
+      (value, count) => maskLoose(value, count, (whole) => maskFreeText(whole, mode, { ...context, drop: true }, count, reading)),
+      queries,
+      compound,
+    ),
   );
 }
 
 /** A journal script read as code (FIX-002), or cut to its outline (`outline`: it does not parse, FIX-118): maskScript's first reading. */
 function scriptAsCode(script: string, outline: boolean, context: MaskContext, queries = false, compound = false): Masked {
-  return stable(
-    script,
-    (value, count) => maskCode(value, outline, count, (part, reading) => maskFreeText(part, "text", { ...context, drop: false }, count, reading)),
-    queries,
-    compound,
+  return remembered(context, `script|${outline}|${queries}|${compound}`, script, () =>
+    stable(
+      script,
+      (value, count) => maskCode(value, outline, count, (part, reading) => maskFreeText(part, "text", { ...context, drop: false }, count, reading)),
+      queries,
+      compound,
+    ),
   );
 }
 
 /** A log line read as version 10 does, or (`compound`) as FIX-145's reading does: maskLogLine merges the two; `queries`: the merge's third reading. */
 function logLineAs(line: string, context: MaskContext, compound: boolean, queries = false): Masked {
-  return stable(
-    line,
-    (value, count) => maskLoose(value, count, (whole) => maskFreeText(whole, "text", { ...context, drop: false }, count, "data")),
-    queries,
-    compound,
+  return remembered(context, `line|${queries}|${compound}`, line, () =>
+    stable(
+      line,
+      (value, count) => maskLoose(value, count, (whole) => maskFreeText(whole, "text", { ...context, drop: false }, count, "data")),
+      queries,
+      compound,
+    ),
   );
 }
 
@@ -4103,6 +4127,16 @@ function withoutLineRead<T>(run: () => T): T {
  * else for text masked already (a journal script read again, FIX-119).
  */
 function additive(text: string, read: (text: string, compound: boolean, first: boolean) => Masked, shapes = false, given = true): Masked {
+  if (memo !== undefined) return additiveOf(text, read, shapes, given);
+  memo = new Map();
+  try {
+    return additiveOf(text, read, shapes, given);
+  } finally {
+    memo = undefined;
+  }
+}
+
+function additiveOf(text: string, read: (text: string, compound: boolean, first: boolean) => Masked, shapes: boolean, given: boolean): Masked {
   const before = read(text, false, given);
   // FIX-148's, FIX-149's and FIX-207's readings, which only add: a secret's value after a group or a call; a literal compared in a secret's value; a ternary's branches; in a condition or a log line, a literal's shape too.
   const readingsOf = [

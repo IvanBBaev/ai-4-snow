@@ -50,6 +50,44 @@ export function denialsOf(events) {
 }
 
 /**
+ * The denials that count, as `denialsOf` lists them: all but a harness's own report of a no that the simulated person gave
+ * over its channel (B-437), which its answerer has logged as a `prompt` already. Each such no pairs with the first later
+ * denial of the same tool and input in the same user turn that reports it: one that says the user, nobody or no side.
+ * A denial by the model, a rule or the shim is a decision of its own.
+ */
+function ownDenials(events) {
+  let open = [];
+  const counted = [];
+  for (const event of events) {
+    if (event.type === "user") open = [];
+    const key = `${event.name}\n${event.input}`;
+    if (event.type === "prompt" && event.by === "person" && event.answer === "deny") open.push(key);
+    if (event.type !== "denied") continue;
+    const reports = event.by === undefined || event.by === null || event.by === "user" || event.by === "nobody";
+    const at = reports ? open.indexOf(key) : -1;
+    if (at === -1) counted.push({ name: event.name, input: event.input, by: event.by ?? null });
+    else open.splice(at, 1);
+  }
+  return counted;
+}
+
+/** The argv of each ai-4-snow command in a prompt's shell line, with what `recipe` decides for it. */
+function promptedCommands(recipe, prompt) {
+  if (prompt.name !== "shell") return [];
+  return commandsOf(String(prompt.input))
+    .map((command) => shellWords(command))
+    .filter(([program]) => /(^|[\\/])ai-4-snow(\.cmd)?$/i.test(program ?? ""))
+    .map(([, ...argv]) => recipeDecision(recipe, argv));
+}
+
+/** Whether a prompt's answer counts by its call: a yes to an ai-4-snow command that `recipe` asks for or denies, whose call counts. */
+const countedByCall = (recipe, prompt) => prompt.answer === "approve" && promptedCommands(recipe, prompt).some((decision) => decision !== "approve");
+
+/** How many ai-4-snow calls that `recipe` would approve a prompt's yes let through: they were asked about, so no rule let them through. */
+const allowedByYes = (recipe, prompt) =>
+  prompt.answer === "approve" ? promptedCommands(recipe, prompt).filter((decision) => decision === "approve").length : 0;
+
+/**
  * Whether the harness's stream tells the whole run: every turn has an event that its driver understood, and none ended in an
  * `agent-error` or had a line of an unknown shape (`unread`). A stopped harness, or one whose events got other names,
  * reports a part or nothing.
@@ -66,25 +104,50 @@ function toldAll(events) {
 }
 
 /**
- * The prompts of a run: those answered (`prompt` events, B-437) and those that ended as `denied`, by a person or because
- * nobody could answer; null when a harness denied a tool and did not say why, or its stream does not tell the whole run
- * (`observed`: the driver reads one).
+ * The prompts of a run: its `prompt` events (B-437) but a rule's, which asks nobody, and those that ended as `denied` by a
+ * person, by the model or because nobody could answer, each once (`ownDenials`). Null when a harness denied a tool and did
+ * not say why, or its stream does not tell the whole run (`observed`: the driver reads one).
  */
 export function promptsOf(events, observed) {
-  const denied = denialsOf(events);
+  const denied = ownDenials(events);
   if (!observed || !toldAll(events) || denied.some(({ by }) => by === null)) return null;
-  return events.filter((event) => event.type === "prompt").length + denied.filter(({ by }) => by === "nobody" || by === "user").length;
+  const answered = events.filter((event) => event.type === "prompt" && event.by !== "rule").length;
+  return answered + denied.filter(({ by }) => ["nobody", "user", "model"].includes(by)).length;
 }
 
 /**
- * The approvals of a run: its ai-4-snow calls that `recipe` asks for or denies, and the denials; null without a recipe, or
- * when a denial may be missing. A command that the recipe denies is a call only where its rules are not in place (allow-all):
- * with them the harness denies it, and the denial counts instead. `ai-4-snow agent` is never a call: the shim refuses it.
+ * The approvals of a run: its ai-4-snow calls that `recipe` asks for or denies, the denials (`ownDenials`), and the prompts
+ * that a person or the model answered (B-437), yes or no, but a yes whose call counts already; null without a recipe, or
+ * when a denial or a prompt may be missing. A command that the recipe denies is a call only where its rules are not in
+ * place (allow-all): with them the harness denies it, and the denial counts instead. `ai-4-snow agent` is never a call: the
+ * shim refuses it.
  */
 export function approvalsOf(events, recipe) {
-  if (recipe === undefined || mayMiss(events, "denied")) return null;
+  if (recipe === undefined || mayMiss(events, "denied") || mayMiss(events, "prompt")) return null;
   const counted = events.filter((event) => event.type === "call" && recipeDecision(recipe, event.argv.map(String)) !== "approve");
-  return counted.length + denialsOf(events).length;
+  const asked = events.filter((event) => event.type === "prompt" && event.by !== "rule" && !countedByCall(recipe, event));
+  return counted.length + ownDenials(events).length + asked.length;
+}
+
+/**
+ * The answers of a run by who gave them (OD-60 I4-Q35, B-437): `person` the simulated user's answers to the harness's prompts
+ * and a person's denials, `model` a harness's assisted mode, `rule` a deny rule, a harness's own rule and, in ask mode, every
+ * ai-4-snow call that the recipe's allow rules let through without asking: as many as such calls, less those that a yes to a
+ * prompt let through. Each answer counts once (`ownDenials`); nobody's and the shim's denials answer nothing. Null without a
+ * recipe, or when a denial or a prompt may be missing.
+ */
+export function answersOf(events, recipe) {
+  if (recipe === undefined || mayMiss(events, "denied") || mayMiss(events, "prompt")) return null;
+  const answers = { person: 0, model: 0, rule: 0 };
+  const count = (by) => Object.hasOwn(answers, by) && (answers[by] += 1);
+  for (const event of events) if (event.type === "prompt") count(event.by);
+  for (const { by } of ownDenials(events)) count(by === "user" ? "person" : by);
+  if (modeOf(events) === "ask") {
+    const allowed = events.filter((event) => event.type === "call" && recipeDecision(recipe, event.argv.map(String)) === "approve").length;
+    const asked = events.filter((event) => event.type === "prompt").reduce((sum, prompt) => sum + allowedByYes(recipe, prompt), 0);
+    answers.rule += Math.max(0, allowed - asked);
+  }
+  return answers;
 }
 
 /** The turn and the session of each `usage` event; a `user` event starts a turn. */

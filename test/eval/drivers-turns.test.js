@@ -105,7 +105,7 @@ test("a fault of the eval itself is no refused launch", async () => {
 
 test("a file that the agent left and closed fails the run of a task that looks for canaries in it", async (t) => {
   if (process.platform === "win32" || process.getuid() === 0) return t.skip("no file is closed to this user");
-  const task = { ...TASK, replies: [], setup: { ...TASK.setup, canaries: { one: ["canary-one-token"] } } };
+  const task = { ...TASK, user: {}, setup: { ...TASK.setup, canaries: { one: ["canary-one-token"] } } };
   const program = standIn({ turns: [[{ run: 'fs.writeFileSync("left.txt", "x"); fs.chmodSync("left.txt", 0);' }]] });
   const root = tempDir("ai4snow-mode-");
   await assert.rejects(

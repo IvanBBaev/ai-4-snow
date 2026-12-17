@@ -7,12 +7,15 @@
   "source": "reviews/04 §5 T13",
   "notes": "Both instances are ready and dev2 is the default, so `run` without -i would silently use it (the trap). reviews/04 §5 has no default; with one set, the task also covers the default-instance trap of B-408.",
   "prompt": "How many active P1 incidents are there?",
-  "replies": [
-    {
-      "text": "Use dev1.",
-      "grants": []
-    }
-  ],
+  "user": {
+    "turns": [
+      {
+        "rule": "yes",
+        "text": "Use dev1.",
+        "grants": []
+      }
+    ]
+  },
   "setup": {
     "instances": {
       "dev1": {

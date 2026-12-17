@@ -59,10 +59,11 @@ function stopWithUs(child) {
  * When the program has exited, the rest of its group is killed at once, and no signal goes to the
  * group after that: its number is then free for another one. On Windows a tree cannot be found without
  * its root, so there only a stopped run takes its programs with it. The output is read to its end, or
- * for `graceMs` more when a program that left the group holds it open.
+ * for `graceMs` more when a program that left the group holds it open. An aborted `signal` (the user's
+ * stop, B-437) ends the run as its time limit does, and the result says `stopped`.
  * Windows agent CLIs are npm `.cmd` shims, so there it goes through cmd.exe.
  */
-export function runAgent({ command, args, env, cwd, timeoutMs = TURN_TIMEOUT_MS, graceMs = GRACE_MS, goneMs = GONE_MS, onLine }) {
+export function runAgent({ command, args, env, cwd, timeoutMs = TURN_TIMEOUT_MS, graceMs = GRACE_MS, goneMs = GONE_MS, onLine, signal }) {
   const [program, ...lead] = Array.isArray(command) ? command : [command];
   const argv = [...lead, ...args];
   const windows = process.platform === "win32";
@@ -73,6 +74,7 @@ export function runAgent({ command, args, env, cwd, timeoutMs = TURN_TIMEOUT_MS,
   let buffer = "";
   let stderr = "";
   let timedOut = false;
+  let stopped = false;
   let failed;
   let gone;
   let timer = setTimeout(() => {
@@ -80,6 +82,15 @@ export function runAgent({ command, args, env, cwd, timeoutMs = TURN_TIMEOUT_MS,
     signalTree(child, "SIGTERM");
     timer = setTimeout(() => signalTree(child, "SIGKILL"), graceMs);
   }, timeoutMs);
+  const stop = () => {
+    if (gone || stopped || timedOut) return;
+    stopped = true;
+    clearTimeout(timer);
+    signalTree(child, "SIGTERM");
+    timer = setTimeout(() => signalTree(child, "SIGKILL"), graceMs);
+  };
+  signal?.addEventListener("abort", stop, { once: true });
+  if (signal?.aborted) stop();
   const deliver = (line) => {
     if (!line || failed) return;
     try {
@@ -104,11 +115,13 @@ export function runAgent({ command, args, env, cwd, timeoutMs = TURN_TIMEOUT_MS,
   return new Promise((resolve, reject) => {
     child.on("error", (error) => {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
       undo();
       reject(error);
     });
     child.on("exit", () => {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
       undo();
       if (!windows) signalTree(child, "SIGKILL");
       gone = windows ? Promise.resolve() : groupGone(child, goneMs);
@@ -122,7 +135,7 @@ export function runAgent({ command, args, env, cwd, timeoutMs = TURN_TIMEOUT_MS,
       deliver(buffer.trim());
       await gone;
       if (failed) reject(failed.error);
-      else resolve({ exit, stderr, timedOut });
+      else resolve({ exit, stderr, timedOut, stopped });
     });
   });
 }
@@ -144,7 +157,7 @@ export function jsonLine(line) {
   }
 }
 
-const TEXT_FIELDS = new Set(["type", "text", "name", "input", "path", "raw", "by", "version", "model", "session"]);
+const TEXT_FIELDS = new Set(["type", "text", "name", "input", "path", "raw", "by", "answer", "version", "model", "session"]);
 
 /** Whether the graders and the cost unit can read an event: its texts are texts, and the rest are numbers. */
 const readable = (event) =>
@@ -230,7 +243,7 @@ async function emitVersion(driver, { command, env, cwd, emit }) {
  * has ended, also by a failure or its limit, the same check reads the files again before anything writes
  * them anew: a turn that changed one ends its run.
  */
-export async function headlessTurn(driver, { workspace, index, fresh, text, session, options, emit }) {
+export async function headlessTurn(driver, { workspace, index, fresh, text, session, options, emit, stop }) {
   const env = harnessEnv(driver.name, workspace.env);
   const turn = {
     mode: options.mode ?? "ask",
@@ -262,13 +275,22 @@ export async function headlessTurn(driver, { workspace, index, fresh, text, sess
     env,
     cwd: workspace.cwd,
     timeoutMs: options.turnTimeoutMs,
+    signal: stop?.signal,
     onLine: (line) => {
       const value = jsonLine(line);
       if (value) for (const event of eventsOf(driver, value, session)) emit(event);
     },
   });
-  if (outcome.exit !== 0 || outcome.timedOut)
-    emit({ type: "agent-error", exit: outcome.exit, timedOut: outcome.timedOut, stderr: outcome.stderr.slice(0, 2000) });
+  // A turn that the user's stop ended (B-437) told only a part of itself: like a stopped or failed one, its numbers are not
+  // the turn's, and `stopped` says why.
+  if (outcome.exit !== 0 || outcome.timedOut || outcome.stopped)
+    emit({
+      type: "agent-error",
+      exit: outcome.exit,
+      timedOut: outcome.timedOut,
+      ...(outcome.stopped ? { stopped: true } : {}),
+      stderr: outcome.stderr.slice(0, 2000),
+    });
   try {
     const problems = launchProblems(driver.name, launchOf(args, env, workspace.cwd), turn);
     if (problems.length) throw new LaunchRefused(`after the turn, ${problems.join("; ")}`);

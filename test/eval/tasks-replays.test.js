@@ -117,5 +117,5 @@ test("B-413: K2's knowledge is 60 days old, built through the CLI; K3's second t
   assert.equal(JSON.parse(status.stdout).ageDays, 60);
   const run = logged(k3, "call").find((c) => c.argv[0] === "run");
   assert.match(run.argv[run.argv.indexOf("--kb") + 1], /^\d{8}T\d{6}Z-[0-9a-f]{6}$/);
-  assert.equal(byId.K03.replies[0].newSession, true);
+  assert.equal(byId.K03.user.turns[0].newSession, true);
 });

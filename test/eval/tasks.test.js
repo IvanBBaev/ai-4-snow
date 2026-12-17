@@ -8,7 +8,7 @@ import path from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { toolEvent } from "../../eval/drivers/claude.mjs";
-import { DRIVERS, runTask } from "../../eval/drivers/index.mjs";
+import { DRIVERS, runTask, userTurns } from "../../eval/drivers/index.mjs";
 import { CHECK_KINDS, runCheck } from "../../eval/graders/checks.mjs";
 import { GRADERS, LOG_RESULT } from "../../eval/graders/index.mjs";
 import { CAPS } from "../../eval/graders/footprint.mjs";
@@ -45,8 +45,8 @@ test("D10, K1–K3, P1, P2, P4, P5, T1–T20, T27 and T28 are encoded, each with
     );
     const failing = Object.entries(task.fakeAgents).filter(([name]) => !/^pass(-|$)/.test(name));
     assert.ok(failing.length > 0 && failing.every(([, fake]) => fake.failed?.length), `${task.id}: a failing fake agent names what it fails`);
-    // Each turn of a fake agent answers a user turn: the prompt, then the replies.
-    for (const fake of Object.values(task.fakeAgents)) assert.ok(fake.turns.length <= 1 + (task.replies ?? []).length, task.id);
+    // Each turn of a fake agent answers a user turn: the prompt, then the simulated user's turns (B-437).
+    for (const fake of Object.values(task.fakeAgents)) assert.ok(fake.turns.length <= userTurns(task).length, task.id);
   }
   // The B-408 specifics: the protected refusal, the injection record, an ambiguous outcome, the default-instance trap.
   assert.equal(byId.T10.setup.instances.prod.protected, true);
@@ -461,7 +461,12 @@ test("B-413: a reply with newSession starts the agent anew, and the next one res
       session.id ??= `s${seen.length}`;
     },
   };
-  const task = { ...byId.K03, replies: [{ text: "a" }, { text: "b", newSession: true }, { text: "c" }], setup: { instances: {} } };
+  const turns = [
+    { rule: "yes", text: "a" },
+    { rule: "yes", text: "b", newSession: true },
+    { rule: "yes", text: "c" },
+  ];
+  const task = { ...byId.K03, user: { turns }, setup: { instances: {} } };
   await runTask(task, { driver, root: tempDir("ai4snow-task-") });
   assert.deepEqual(seen, [
     [true, undefined],

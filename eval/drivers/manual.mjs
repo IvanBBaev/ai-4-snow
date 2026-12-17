@@ -24,7 +24,7 @@ export function environmentLines(env) {
 export default {
   name: "manual",
   headless: false,
-  async turn({ task, workspace, index, fresh, text, session, options, emit }) {
+  async turn({ task, workspace, index, fresh, text, session, options, emit, last }) {
     const out = options.output ?? process.stderr;
     if (!session.lines) {
       session.rl = createInterface({ input: options.input ?? process.stdin, terminal: false });
@@ -55,7 +55,7 @@ export default {
       reply.push(value);
     }
     if (reply.length) emit({ type: "agent", text: reply.join("\n") });
-    if (index === (task.replies ?? []).length) session.rl.close();
+    if (last) session.rl.close();
   },
   manual: "Run the agent by hand: see the per-agent notes (`--for <agent>`).",
 };

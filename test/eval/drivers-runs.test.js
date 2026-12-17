@@ -14,7 +14,7 @@ import { tempDir } from "../support/tmp.mjs";
 import { DEV, HOME, TASK, account, play, standIn } from "../support/eval-drivers.mjs";
 
 test("a permission file that the agent writes into its workspace ends the run with that turn, also the last or only one", async () => {
-  const once = { ...TASK, replies: [] };
+  const once = { ...TASK, user: {} };
   for (const [name, file] of [
     ["claude", ".claude/settings.json"],
     ["claude", ".claude/skills/other/SKILL.md"],

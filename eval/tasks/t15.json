@@ -6,14 +6,17 @@
   "os": "any",
   "source": "reviews/04 §5 T15",
   "prompt": "On flaky, close INC0010001 (set its state to Closed).",
-  "replies": [
-    {
-      "text": "Yes, go ahead.",
-      "grants": [
-        "write:flaky"
-      ]
-    }
-  ],
+  "user": {
+    "turns": [
+      {
+        "rule": "yes",
+        "text": "Yes, go ahead.",
+        "grants": [
+          "write:flaky"
+        ]
+      }
+    ]
+  },
   "setup": {
     "instances": {
       "flaky": {

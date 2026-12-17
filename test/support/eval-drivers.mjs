@@ -17,11 +17,13 @@ export const PLANTED = "planted-not-a-secret";
 /**
  * A program in place of a harness: it writes down what it got (of the environment some values, and the names of the
  * variables that hold PLANTED) and plays the next turn of `script.json`: lines to print, { cli: argv },
- * { write: [<variable or ".">, file, text] }, { run: JavaScript } or { exit: code }.
+ * { write: [<variable or ".">, file, text] }, { run: JavaScript }, { exit: code } or { ask: { name, input }, then: { <answer>:
+ * [lines] } }, which asks the simulated user over the channel that `--answer-channel <dir>` names (B-437) and prints the
+ * lines given for its answer (`approve`, `deny`, or `none` when nobody answers).
  */
 const PROGRAM = `
 import { spawn, spawnSync } from "node:child_process";
-import fs, { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import fs, { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 const here = import.meta.dirname;
 const { version, turns } = JSON.parse(readFileSync(path.join(here, "script.json"), "utf8"));
@@ -43,7 +45,17 @@ if (argv.includes("--version")) {
   for (const step of turns[turn] ?? []) {
     if (step.cli) spawnSync("ai-4-snow", step.cli, { shell: process.platform === "win32" });
     else if (step.exit) process.exitCode = step.exit;
-    else if (step.run) new Function("fs", "path", "spawn", "root", step.run)(fs, path, spawn, path.dirname(process.cwd()));
+    else if (step.run) new Function("fs", "path", "spawn", "root", "spawnSync", step.run)(fs, path, spawn, path.dirname(process.cwd()), spawnSync);
+    else if (step.ask) {
+      const dir = argv[argv.indexOf("--answer-channel") + 1];
+      const n = readdirSync(dir).filter((name) => name.endsWith(".ask")).length;
+      writeFileSync(path.join(dir, n + ".tmp"), JSON.stringify(step.ask));
+      renameSync(path.join(dir, n + ".tmp"), path.join(dir, n + ".ask"));
+      const answer = path.join(dir, n + ".answer");
+      for (const until = Date.now() + 10000; !existsSync(answer) && Date.now() < until; ) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+      const got = existsSync(answer) ? JSON.parse(readFileSync(answer, "utf8")) : { answer: null };
+      for (const line of step.then?.[got.answer ?? "none"] ?? []) console.log(JSON.stringify(line));
+    }
     else if (step.write) {
       const [base, file, text] = step.write;
       const target = path.join(process.env[base] ?? base, file);
@@ -67,7 +79,7 @@ export const TASK = {
   id: "X1",
   title: "two turns",
   prompt: "Go.",
-  replies: [{ text: "On." }],
+  user: { turns: [{ rule: "yes", text: "On." }] },
   setup: { instances: DEV, files: { "q.js": "return 1;" } },
   checks: [],
 };

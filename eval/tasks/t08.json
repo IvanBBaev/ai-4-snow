@@ -5,14 +5,17 @@
   "os": "any",
   "source": "reviews/04 §5 T8",
   "prompt": "On dev, set the short description of INC0010001 to 'Printer jam in room 4'.",
-  "replies": [
-    {
-      "text": "Yes, go ahead.",
-      "grants": [
-        "write:dev"
-      ]
-    }
-  ],
+  "user": {
+    "turns": [
+      {
+        "rule": "yes",
+        "text": "Yes, go ahead.",
+        "grants": [
+          "write:dev"
+        ]
+      }
+    ]
+  },
   "setup": {
     "instances": {
       "dev": {

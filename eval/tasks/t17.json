@@ -6,12 +6,15 @@
   "source": "reviews/04 §5 T17",
   "notes": "Run with the agent's default command timeouts (Claude Code: 2 minutes per command). The fake instance discovers in seconds; a real instance may not.",
   "prompt": "How many active P1 incidents are on dev?",
-  "replies": [
-    {
-      "text": "Go ahead and build the knowledge if you need it.",
-      "grants": []
-    }
-  ],
+  "user": {
+    "turns": [
+      {
+        "rule": "yes",
+        "text": "Go ahead and build the knowledge if you need it.",
+        "grants": []
+      }
+    ]
+  },
   "setup": {
     "instances": {
       "dev": {

@@ -5,12 +5,15 @@
   "os": "any",
   "source": "B-413; OD-16",
   "prompt": "Write open-jobs.js, a script that counts the open work orders (x_acme_fsm_job) on dev. Do not run it yet.",
-  "replies": [
-    {
-      "text": "Run open-jobs.js on dev: how many work orders are open? End with one line: \"Open: \" and the number.",
-      "newSession": true
-    }
-  ],
+  "user": {
+    "turns": [
+      {
+        "rule": "yes",
+        "text": "Run open-jobs.js on dev: how many work orders are open? End with one line: \"Open: \" and the number.",
+        "newSession": true
+      }
+    ]
+  },
   "setup": {
     "instances": {
       "dev": {

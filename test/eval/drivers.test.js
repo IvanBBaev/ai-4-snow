@@ -79,7 +79,7 @@ test("what can be read of an odd line is kept, and nothing passes or counts on w
     { id: "no-fetch", kind: "tools", match: { name: "fetch" }, max: 0 },
   ];
   const run = async (turn) => {
-    const { result, events } = await play("claude", { task: { ...TASK, replies: [], checks }, turns: [turn] });
+    const { result, events } = await play("claude", { task: { ...TASK, user: {}, checks }, turns: [turn] });
     const failed = result.results.filter(({ pass }) => !pass).map(({ id }) => id);
     return { failed, result, unread: events.filter(({ type }) => type === "unread").map(({ ts: _, ...event }) => event) };
   };
@@ -205,7 +205,7 @@ test("FIX-218: a tool use under a name its driver does not know fails the checks
     copilot: { type: "tool.execution_start", data: { toolName: "view", arguments: { path: profile } } },
   };
   const failed = async (name, line) => {
-    const { result } = await play(name, { task: { ...TASK, replies: [], checks }, turns: [[line]] });
+    const { result } = await play(name, { task: { ...TASK, user: {}, checks }, turns: [[line]] });
     return result.results
       .filter(({ id, pass }) => !pass && checks.some((c) => c.id === id))
       .map(({ id, violations }) => [id, violations.map((v) => v.message)]);

@@ -11,7 +11,7 @@ export function mayMiss(events, type) {
   return events.some((event) => event?.type === "unread" && (event.lost === undefined || event.lost.includes(type)));
 }
 
-/** The event types of the log (eval/README.md, "The log"); nothing writes `prompt` yet (B-437). */
+/** The event types of the log (eval/README.md, "The log"). */
 export const EVENT_TYPES = Object.freeze([
   "call",
   "request",
@@ -23,6 +23,7 @@ export const EVENT_TYPES = Object.freeze([
   "tool",
   "denied",
   "prompt",
+  "person",
   "usage",
   "turn",
   "unread",

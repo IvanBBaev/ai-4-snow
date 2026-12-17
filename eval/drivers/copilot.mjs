@@ -49,22 +49,39 @@ export function toolEvent(name, args = {}) {
   return { type: "tool", name: tool, input: String(input), ...(path ? { path: String(path) } : {}), raw: name };
 }
 
-/** Who denied a permission, by the kind of its result; another kind has no side in the log. */
+/** Who denied a permission, by the kind of its result, where the runtime does not say who decided (`decisionSource`). */
 const DENIED_BY = {
   "denied-by-rules": "rule",
   "denied-no-approval-rule-and-could-not-request-from-user": "nobody",
   "denied-interactively-by-user": "user",
 };
 
-/** A `permission.completed` that denied, with what its `permission.requested` asked for. */
-function denial(data, session) {
+/**
+ * Who decided a permission, by its `decisionSource`, which the Copilot SDK documents for `permission.completed`
+ * (docs/features/streaming-events.md at 9494a7d0): the Assisted Permissions judge is the model, a host's policy a rule, the
+ * fallback when nobody can be asked nobody, and `human_response` a person: the simulated user (B-437), whose answerer logs
+ * the answer with its rule, so it is not logged twice. Another value cannot be told.
+ */
+const DECIDED_BY = { assisted_approval: "model", host_policy: "rule", unattended_fallback: "nobody", human_response: "person" };
+
+/**
+ * A `permission.completed`, with what its `permission.requested` asked for: a denial, or a `prompt` that the model or a rule
+ * approved (a runtime that does not say who decided gives none).
+ */
+function decision(data, session) {
   const kind = data.result?.kind;
-  if (!String(kind).startsWith("denied")) return [];
+  const source = data.decisionSource;
+  const by = source === undefined ? undefined : DECIDED_BY[source];
+  if (by === "person" || !(kind === "approved" || String(kind).startsWith("denied"))) return [];
   const asked = session.asked?.get(data.requestId) ?? {};
   const command = asked.fullCommandText;
-  const input = String(command ?? asked.path ?? asked.fileName ?? asked.url ?? "");
-  const by = DENIED_BY[kind];
-  return [{ type: "denied", name: command === undefined ? (asked.kind ?? "unknown") : "shell", input, ...(by ? { by } : {}), raw: kind }];
+  const target = {
+    name: command === undefined ? (asked.kind ?? "unknown") : "shell",
+    input: String(command ?? asked.path ?? asked.fileName ?? asked.url ?? ""),
+  };
+  if (kind === "approved") return by === "model" || by === "rule" ? [{ type: "prompt", by, answer: "approve", ...target, raw: source }] : [];
+  const denier = source === undefined ? DENIED_BY[kind] : by;
+  return [{ type: "denied", ...target, ...(denier ? { by: denier } : {}), raw: kind }];
 }
 
 /**
@@ -105,7 +122,7 @@ export function parseLine(message, session) {
       (session.asked ??= new Map()).set(data.requestId, data.permissionRequest ?? {});
       return [];
     case "permission.completed":
-      return denial(data, session);
+      return decision(data, session);
     case "assistant.usage":
     case "session.usage": {
       const inputTokens = data.inputTokens ?? data.input_tokens;

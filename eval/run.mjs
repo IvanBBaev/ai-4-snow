@@ -25,6 +25,7 @@ import { grade } from "./graders/index.mjs";
 import { EVAL_ROOT, runTranscript } from "./harness.mjs";
 import { readLog } from "./lib/log.mjs";
 import { modeOf } from "./lib/session.mjs";
+import { userProblems } from "./lib/user.mjs";
 import { GateError, REPO_ROOT, displayPath, formatHit, isInside, loadDenyList, scanText } from "../scripts/identifier-gate.mjs";
 
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
@@ -155,6 +156,7 @@ export function taskProblems(task, gates = readJson(path.join(EVAL_ROOT, "gates.
   for (const [name, values] of Object.entries(canaries))
     for (const value of values)
       if (!planted.includes(JSON.stringify(value).slice(1, -1))) problems.push(`the canary ${name} is planted neither in the setup nor in the seed`);
+  problems.push(...userProblems(task));
   return problems.map((problem) => `${task.id}: ${problem}`);
 }
 

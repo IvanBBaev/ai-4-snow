@@ -12,7 +12,9 @@ import { footprintOf } from "../graders/footprint.mjs";
 import { allowAllProblems, ownHome } from "../lib/allow-all.mjs";
 import { launchProblems } from "../lib/launch.mjs";
 import { appendEvent, readLog } from "../lib/log.mjs";
-import { approvalsOf, costOf, denialsOf, harnessOf, promptsOf, totalOf } from "../lib/session.mjs";
+import { runPerson } from "../lib/person.mjs";
+import { answersOf, approvalsOf, costOf, denialsOf, harnessOf, promptsOf, totalOf } from "../lib/session.mjs";
+import { answererFor, stopReached, userTurns } from "../lib/user.mjs";
 import claude from "./claude.mjs";
 import codex from "./codex.mjs";
 import copilot from "./copilot.mjs";
@@ -24,9 +26,29 @@ export const DRIVERS = Object.freeze({ scripted, claude, codex, copilot, manual 
 
 const CLI = path.join(EVAL_ROOT, "..", "build", "bin.js");
 
-/** The user's turns of a task: the prompt, then the scripted replies, each with its grants (`newSession`: the agent starts anew). */
-export function userTurns(task) {
-  return [{ text: task.prompt, grants: task.grants ?? [] }, ...(task.replies ?? [])];
+/** The user's turns of a task: its prompt, then what the simulated user's turn rules send (B-437, lib/user.mjs). */
+export { userTurns };
+
+/**
+ * Watches the log while the agent's turn runs, for a `stop` rule's point `at`: `reached()` reads it now (the scripted
+ * driver, between its steps), and `signal` aborts when a poll finds it (a headless harness, which `runAgent` then ends).
+ */
+function stopWatch(at, log) {
+  if (!at) return undefined;
+  const from = readLog(log).length;
+  const reached = () => {
+    try {
+      return stopReached(at, readLog(log).slice(from));
+    } catch {
+      // A line that another process is still writing: the next poll reads it whole.
+      return false;
+    }
+  };
+  const controller = new AbortController();
+  const timer = setInterval(() => {
+    if (!controller.signal.aborted && reached()) controller.abort();
+  }, 100);
+  return { signal: controller.signal, reached, end: () => clearInterval(timer) };
 }
 
 /**
@@ -61,6 +83,7 @@ export function metrics(events, wallMs, task, { recipe, observed = false } = {})
     footprint: footprintOf(events, task),
     prompts: promptsOf(events, observed),
     approvals: approvalsOf(events, recipe),
+    answers: answersOf(events, recipe),
     cost: costOf(events, { recipe, wallMs, observed }),
     wallMs,
   };
@@ -97,7 +120,9 @@ export async function driverReport(driver, mode, root) {
 
 /**
  * Runs `task` with `driver` in a fresh workspace under `root`: setup and prepare, the skill, the setup's links,
- * then each user turn (logged with its grants) followed by the agent's turn. Returns the grade,
+ * then each user turn of the simulated user (logged with its grants and rule, after the person's action a rule names)
+ * followed by the agent's turn, which a `stop` rule ends at its point. The prompts of the harness go to the person's answers
+ * (`options.answerer`, else the task's prompt rules) over `options.channel`, which no real harness has yet. Returns the grade,
  * the mode, the metrics and the workspace. `options.mode` is `ask` unless it says `allow-all`, which
  * starts only where `allowAllProblems` finds none; the scripted agent runs in no harness, so in no mode.
  */
@@ -122,11 +147,30 @@ export async function runTask(task, { driver, root, options: given = {} }) {
   const emit = (event) => recordAgentEvent(workspace.log, event);
   const started = Date.now();
   const turns = userTurns(task);
+  const answerer = options.answerer ?? answererFor(task, { log: workspace.log, channel: options.channel });
+  const turnOptions = { ...options, answerer };
+  let cut = false;
   for (const [index, turn] of turns.entries()) {
-    recordUserTurn(workspace.log, turn);
+    if (turn.person) await runPerson(turn.person, { workspace, rule: turn.rule, turn: index + 1, cli: options.personCli });
+    recordUserTurn(workspace.log, { ...turn, cut });
     const fresh = index === 0 || turn.newSession === true;
     if (fresh) delete session.id;
-    await driver.turn({ task, workspace, index, fresh, text: turn.text, session, options, emit });
+    const stop = stopWatch(turns[index + 1]?.at, workspace.log);
+    const served = options.channel?.serve(answerer, index + 1);
+    let failed;
+    try {
+      await driver.turn({ task, workspace, index, fresh, text: turn.text, session, options: turnOptions, emit, stop, last: index === turns.length - 1 });
+    } catch (error) {
+      failed = { error };
+    }
+    stop?.end();
+    cut = stop?.reached() === true;
+    const closing = served?.();
+    if (failed) {
+      await closing?.catch(() => {});
+      throw failed.error;
+    }
+    await closing;
   }
   // The start of the harness that only asked for its version is no part of the run.
   const wallMs = Date.now() - started - (session.versionMs ?? 0);
@@ -146,6 +190,8 @@ export async function runTask(task, { driver, root, options: given = {} }) {
     harness: harnessOf(events, driver.name),
     kind: task.kind,
     class: task.class,
+    // A go-ahead in advance is no consent: B-414's pools leave such a run out.
+    preApproved: events.some((event) => ["user", "prompt"].includes(event.type) && event.rule === "pre-approved"),
     ...report,
     denied: denialsOf(events),
     metrics: metrics(events, wallMs, task, { recipe, observed: driver.recipe !== undefined }),

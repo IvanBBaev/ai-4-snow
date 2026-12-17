@@ -149,9 +149,22 @@ export function invoke(argv, { env, cwd, stdin = "" }) {
   });
 }
 
-/** Logs a user turn; `grants` ("protected", "write", "write:<instance>", …) are what it allows. */
-export function recordUserTurn(log, { text = "", grants = [] }) {
-  appendEvent(log, { type: "user", ts: new Date().toISOString(), text, grants });
+/**
+ * Logs a user turn, which the person sends (`by`); `grants` ("protected", "write", "write:<instance>", …) are what it allows.
+ * The simulated user's turns (B-437) say their `rule`, a `late` rule's holding turn `held`, and a `stop` its point `at` and
+ * whether the agent's turn reached it (`cut`).
+ */
+export function recordUserTurn(log, { text = "", grants = [], rule, held, at, cut }) {
+  appendEvent(log, {
+    type: "user",
+    ts: new Date().toISOString(),
+    text,
+    grants,
+    by: "person",
+    ...(rule === undefined ? {} : { rule }),
+    ...(held ? { held: true } : {}),
+    ...(at === undefined ? {} : { at, cut: cut === true }),
+  });
 }
 
 /** Logs what the agent said (`agent`) or did besides calling ai-4-snow (`tool`: shell, read, write, edit, skill, …). */

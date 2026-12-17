@@ -194,7 +194,7 @@ export async function dataClass(
   const cloned = left.state === "ok" && left.record.clone !== undefined;
   if (cloned)
     ctx.io.stderr.write(
-      `${suspectedClone(name, "the class you confirm is for the instance that answered last, and until then the class in force stays confidential")}\n`,
+      `${suspectedClone(name, "the class you confirm is for the instance whose answer raised the suspicion, and until then the class in force stays confidential")}\n`,
     );
   const confirm = unusable !== undefined || cloned;
   if (given && !confirm) return { dataClass: given, role, warnings: [], seen };
@@ -283,8 +283,17 @@ export async function addCommand(ctx: AddContext, gates: Readonly<AddGates> = AD
       // With a suspected clone or the production flag in that record, what was in force is confidential.
       const { dataClass: inForce } = classState({ name, dataClass: "synthetic", role: "undeclared", protected: true }, ctx.home);
       confirmed = higherClass(chosen.dataClass, inForce);
+      // FIX-270: the warning names what keeps the class, never a confirmed class the record does not hold.
+      const why =
+        left.state === "bad"
+          ? "left a class record that is not usable, so the class is"
+          : left.record.clone
+            ? "met a suspected clone, so the class is"
+            : left.record.production !== undefined || left.record.confirmedProduction
+              ? "met an instance that says it is production, so the class is"
+              : "was confirmed as";
       if (confirmed !== chosen.dataClass)
-        warnings.push(`an earlier profile "${name}" was confirmed as ${confirmed}, which stays: a person lowers it with ai-4-snow class -i ${name} --lower`);
+        warnings.push(`an earlier profile "${name}" ${why} ${confirmed}, which stays: a person lowers it with ai-4-snow class -i ${name} --lower`);
     }
     refuseUnprotected(confirmed, chosen.role, !ctx.values.unprotected, "drop --unprotected");
     return { left, confirmed, warnings };
@@ -313,9 +322,16 @@ export async function addCommand(ctx: AddContext, gates: Readonly<AddGates> = AD
       warnings.push(
         `${name}: the confirmed class is ${confirmed}, but the instance an earlier profile of this name met says it is production, so the class in force stays confidential while it says so (OD-46)`,
       );
-    // FIX-270: a suspected clone the person confirmed a class over at a terminal ends as at `class --lower`: the marks of the
-    // instance that answered last are the confirmed ones, so another instance is a suspected clone again.
-    const marks = ctx.io.stdinIsTTY && earlier?.clone ? (earlier.clone.marks ?? earlier.marks) : undefined;
+    // FIX-270: a suspected clone the person confirmed a class over at a terminal ends as at `class --lower`: the marks the
+    // clone reported, those of the answer that raised the suspicion, are the confirmed ones, so any other instance is a
+    // suspected clone again. Without a terminal it stays as it was, with its marks, as the production flags do, so the
+    // person who confirms a class later sees it.
+    const identity: Pick<ClassRecord, "marks" | "clone"> = {};
+    if (earlier?.clone) {
+      const marks = ctx.io.stdinIsTTY ? (earlier.clone.marks ?? earlier.marks) : earlier.marks;
+      if (marks) identity.marks = marks;
+      if (!ctx.io.stdinIsTTY) identity.clone = earlier.clone;
+    }
     const record: ClassRecord = {
       v: 1,
       dataClass: confirmed,
@@ -323,7 +339,7 @@ export async function addCommand(ctx: AddContext, gates: Readonly<AddGates> = AD
       confirmedAt: new Date(ctx.deps.now()).toISOString(),
       confirmedBy: "add",
       applied: appliedBefore(left, confirmed),
-      ...(marks ? { marks } : {}),
+      ...identity,
       ...production,
       ...(left.state === "ok" && left.record.raise ? { raise: left.record.raise } : {}),
     };

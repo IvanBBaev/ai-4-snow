@@ -757,8 +757,9 @@ test("FIX-270: at a terminal, add over a class record that cannot be read shows 
 });
 
 test("FIX-270: at a terminal, add over a record that holds a suspected clone shows it before the question and ends it only once the profile's name is typed, as class --lower does", async () => {
+  // Confirmed for A, then B's answer raised the suspicion: a later answer of A changes nothing of it.
   const confirmed = { instanceName: "acme", instanceId: "a".repeat(32) };
-  const answered = { instanceName: "acme", instanceId: "b".repeat(32) };
+  const suspected = { instanceName: "acme", instanceId: "b".repeat(32) };
   const left = () => {
     const env = testEnv();
     writeClassRecord(dataDir(env), "qa", {
@@ -769,12 +770,12 @@ test("FIX-270: at a terminal, add over a record that holds a suspected clone sho
       confirmedBy: "add",
       applied: "synthetic",
       marks: confirmed,
-      clone: { at: "2026-01-01T00:00:00.000Z", signals: ["instance-id"], marks: answered },
+      clone: { at: "2026-01-01T00:00:00.000Z", signals: ["instance-id"], marks: suspected },
     });
     return env;
   };
   const line =
-    /qa: a suspected clone: it is not the instance whose class was confirmed: the class you confirm is for the instance that answered last, .*\n.*Type the profile's name to confirm:/;
+    /qa: a suspected clone: it is not the instance whose class was confirmed: the class you confirm is for the instance whose answer raised the suspicion, .*\n.*Type the profile's name to confirm:/;
   // A wrong name changes nothing: the suspicion stays, and the class in force with it.
   const refused = left();
   const before = readFileSync(classFile(dataDir(refused), "qa"), "utf8");
@@ -783,16 +784,42 @@ test("FIX-270: at a terminal, add over a record that holds a suspected clone sho
   assert.match(wrong.stderr, line);
   assert.equal(readFileSync(classFile(dataDir(refused), "qa"), "utf8"), before);
   assert.equal(existsSync(path.join(refused.AI4SNOW_HOME, "instances", "qa.env")), false);
-  // Typed: the person's class, and the marks of the instance that answered last are the confirmed ones.
+  // Typed: the person's class, and the marks the clone reported, of the answer that raised the suspicion, are the confirmed ones.
   const env = left();
   const { exit, json, stderr } = await add(env, OTHER, ["--data-class", "synthetic"], { ...TTY, stdin: "qa\n" });
   assert.equal(exit, 0, stderr);
   assert.match(stderr, line);
-  assert.deepEqual([json.dataClass, recordOf(env, "qa").clone, recordOf(env, "qa").marks], ["synthetic", undefined, answered]);
+  assert.deepEqual([json.dataClass, recordOf(env, "qa").clone, recordOf(env, "qa").marks], ["synthetic", undefined, suspected]);
   // So the instance confirmed before is another one now: a suspected clone again, and the class in force confidential.
   observeInstance(dataDir(env), "qa", OTHER, confirmed, Date.now());
   assert.deepEqual(recordOf(env, "qa").clone?.signals, ["instance-id"]);
   assert.equal((await shown(env, "qa")).dataClass, "confidential");
+});
+
+test("FIX-270: add without a terminal over a record that holds a suspected clone keeps it with its marks and says so, so class --lower shows it", async () => {
+  const env = testEnv();
+  const marks = { instanceName: "acme", instanceId: "a".repeat(32) };
+  const clone = { at: "2026-01-01T00:00:00.000Z", signals: ["instance-id"], marks: { instanceName: "acme", instanceId: "b".repeat(32) } };
+  writeClassRecord(dataDir(env), "qa", {
+    v: 1,
+    dataClass: "synthetic",
+    role: "undeclared",
+    confirmedAt: "x",
+    confirmedBy: "add",
+    applied: "synthetic",
+    marks,
+    clone,
+  });
+  const { exit, json } = await add(env, OTHER, ["--data-class", "synthetic"]);
+  assert.equal(exit, 0);
+  assert.deepEqual([json.dataClass, recordOf(env, "qa").clone, recordOf(env, "qa").marks], ["confidential", clone, marks]);
+  assert.deepEqual(json.warnings, [
+    'an earlier profile "qa" met a suspected clone, so the class is confidential, which stays: a person lowers it with ai-4-snow class -i qa --lower',
+  ]);
+  const lowered = await runCli(["class", "-i", "qa", "--lower", "--data-class", "synthetic"], { env, ...TTY, stdin: "qa\n" });
+  assert.equal(lowered.exit, 0, lowered.stderr);
+  assert.match(lowered.stderr, /qa: a suspected clone: it is not the instance whose class was confirmed/);
+  assert.deepEqual([recordOf(env, "qa").clone, recordOf(env, "qa").marks], [undefined, clone.marks]);
 });
 
 test("a class that is lowered before its raise was carried out still has the sweep of the class it is lowered to", async () => {

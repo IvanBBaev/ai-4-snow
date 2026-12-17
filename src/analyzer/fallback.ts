@@ -166,13 +166,15 @@ import {
   neverUnseenPropertyEffect,
   isTableDrop,
   dropsExtensions,
+  isPlatformGlobal,
+  type DataTrust,
   type NameSource,
   type UnseenName,
 } from "./rules/never.js";
 import { aroundText, holdsLineContinuation, queryBodyJudge, type QueryBodyJudge } from "./query-body.js";
 import { QUERY_METHODS, QUERY_SCRIPT_RULE, QUERY_SCRIPT_WHY, reachesDefiner, RECORD_GETTERS, shownScript } from "./rules/query-script.js";
 import { UNRESOLVED_TABLE_RULE, unresolvedTableEffect } from "./rules/unresolved-table.js";
-import { A4S_MEMBERS } from "./params-trust.js";
+import { A4S_MEMBERS, runsCode } from "./params-trust.js";
 import { JAVA_CLASS_MEMBER, JAVA_ROOTS } from "./java-roots.js";
 import { unfollowedClass } from "./scan-class-object.js";
 import { unloadedWrites } from "./scan-loads.js";
@@ -1784,18 +1786,41 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
    * `Proxy` nor a writer of members, and has no `with` (FIX-159 review round 1, params-trust.ts's
    * test as far as the text tells: the scan cannot tell a function's own `arguments`).
    */
-  /** `this` or `global` used otherwise than for a member of it: any value may then be the global object. */
-  const passesGlobal =
-    /(?<![\w$.])(?:this|global|globalThis)(?:\s*\??\.\s*global(?:This)?)*(?![\w$])(?!\s*(?:\??\.|\[))/.test(m) ||
-    strings.some((s) => /^global(?:This)?$/.test(s.value) && m[back(s.start - 1)] === "[");
-  let scanTrust: { calls: boolean; json: boolean; params: boolean; records: boolean } | undefined;
-  function trustOfScan(): { calls: boolean; json: boolean; params: boolean; records: boolean } {
+  /** `this` or `global` used otherwise than for a member of it: any value may then be the global object. Where it is first, or -1 (FIX-265). */
+  const passesGlobalAt =
+    /(?<![\w$.])(?:this|global|globalThis)(?:\s*\??\.\s*global(?:This)?)*(?![\w$])(?!\s*(?:\??\.|\[))/.exec(m)?.index ??
+    strings.find((s) => /^global(?:This)?$/.test(s.value) && m[back(s.start - 1)] === "[")?.start ??
+    -1;
+  const passesGlobal = passesGlobalAt >= 0;
+  let scanTrust: DataTrust | undefined;
+  function trustOfScan(): DataTrust {
     if (scanTrust) return scanTrust;
+    // FIX-265: where the global object or a platform global may change first (the earliest offset of a change
+    // below), which a held write of a query's script value names.
+    let firstChange = -1;
+    /** Notes a change at `index`, keeping the first; true, for the flag it sets. */
+    const noted = (index: number): true => {
+      if (index >= 0 && (firstChange < 0 || index < firstChange)) firstChange = index;
+      return true;
+    };
+    /** The offset of the first match of `pattern`, or -1. */
+    const firstMatch = (pattern: RegExp): number => new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, "")).exec(m)?.index ?? -1;
     // A record class's name written (`this.GlideRecord = f`, `GlideRecord = f`): the type is no proof (review round 2).
     // Declared too (`function GlideRecord() {}`): the scan's set of declared names holds the assigned and written ones (review round 3).
-    let recordClassWritten = [...RECORD_CLASS_NAMES].some((name) => assignedAt.has(name) || writtenOtherwise.has(name) || declared.has(name));
-    let replaced = hasWith || /(?<![\w$])(?:defineProperty|defineProperties|setPrototypeOf|__defineGetter__|__defineSetter__)(?![\w$])/.test(m);
-    replaced ||= /(?<![\w$.])(?:Object\s*\.\s*assign|Reflect\s*\.\s*set)(?![\w$])/.test(m);
+    let recordClassWritten = false;
+    for (const name of RECORD_CLASS_NAMES) {
+      if (assignedAt.has(name)) recordClassWritten = noted(Math.min(...assignedAt.get(name)!));
+      else if (declared.has(name)) recordClassWritten = noted(firstMatch(new RegExp(`(?<![\\w$.])${name}(?![\\w$])`)));
+    }
+    let replaced = false;
+    if (hasWith) replaced = noted(firstMatch(/(?<![\w$.])with\s*\(/));
+    for (const writer of [
+      /(?<![\w$])(?:defineProperty|defineProperties|setPrototypeOf|__defineGetter__|__defineSetter__)(?![\w$])/,
+      /(?<![\w$.])(?:Object\s*\.\s*assign|Reflect\s*\.\s*set)(?![\w$])/,
+    ]) {
+      const at = firstMatch(writer);
+      if (at >= 0) replaced = noted(at);
+    }
     const writes = (end: number): boolean => {
       WRITES_NAME.lastIndex = end;
       PLAIN_ASSIGN.lastIndex = end;
@@ -1807,11 +1832,74 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     // so may what reaches them past a write (params-trust.ts): the script's own `arguments`, the wrapper's
     // function, a direct `eval`, a writer of members, `with`.
     let params = !declared.has("A4S") && !hasWith && !PARAMS_REACH.test(decodeEscapes(m)) && !strings.some((s) => PARAMS_REACH_KEY.test(s.value));
+    // FIX-265: what may change the global object or a platform global, before a query's script value runs.
+    // The names the script declares, by a keyword or as a parameter: its own (the scan tells no scope).
+    const ownNames = new Set<string>();
+    let firstOwn = -1;
+    for (const match of m.matchAll(DECLARATION)) {
+      ownNames.add(match[1]!);
+      if (firstOwn < 0) firstOwn = match.index;
+    }
+    for (const pattern of OTHER_WRITES.slice(2, 6)) {
+      for (const match of m.matchAll(pattern)) {
+        for (const group of match.slice(1)) for (const name of bindingNames(group ?? "")) ownNames.add(name);
+        if (firstOwn < 0 || match.index < firstOwn) firstOwn = match.index;
+      }
+    }
+    /**
+     * The names the scripts of the script's `javascript:` values name (review round 1): the scan tells no
+     * scope, so a name declared somewhere may still be a global one of them reads or calls, and an
+     * assignment to it, or to a member of it, may change what it reads, whatever the declarations.
+     */
+    const valueNames = new Set<string>();
+    for (const text of [
+      ...strings.filter((s) => hasKeyword(s.value)).map((s) => s.value),
+      ...templates.flatMap((t) => (t.quasis.some(hasKeyword) ? t.quasis : [])),
+      ...regexes.filter((r) => hasKeyword(r.pattern)).map((r) => r.pattern),
+    ])
+      for (const word of text.matchAll(FREE_WORD)) valueNames.add(decodeEscapes(word[0]));
+    /** A name the script writes or gives a member to that may be the global object's: not its own, or with `--raw` any. */
+    const notOwn = (name: string): boolean => options.raw === true || !ownNames.has(name) || isPlatformGlobal(name);
+    /** True when the name at `index` is declared there (`var x = …`): the wrapper's function's own, or with `--raw` an own name above. */
+    const declaredThere = (index: number): boolean => /(?<![\w$.])(?:var|let|const)\s+$/.test(m.slice(Math.max(0, index - 12), index));
+    /** True when the value that starts at `k` is a function: `function …`, an arrow, `async` either. */
+    const functionAt = (k: number): boolean => {
+      const at = wordAt(k) === "async" ? skip(k + 5) : k;
+      const word = wordAt(at);
+      if (word === "function") return true;
+      if (m[at] === "(") return closeOf[at] !== undefined && m.startsWith("=>", skip(closeOf[at]! + 1));
+      return word !== undefined && m.startsWith("=>", skip(at + word.length));
+    };
+    let globalsChanged = false;
+    if (passesGlobal) globalsChanged = noted(passesGlobalAt);
+    if (hasPattern) globalsChanged = noted([...m.matchAll(/[\]}]/g)].find((match) => isPattern(match.index))?.index ?? -1);
+    if (options.raw === true && ownNames.size > 0) globalsChanged = noted(firstOwn);
+    for (const match of m.matchAll(ASSIGNMENT)) {
+      const name = match[1]!;
+      // A name that may be the global object's, one a value's script names, or a function given to a name
+      // that is not declared right there (review round 1): a hook a value's script may call.
+      const value = skip(m.indexOf("=", match.index + name.length) + 1);
+      if (notOwn(name) || (!declaredThere(match.index) && (valueNames.has(name) || functionAt(value)))) globalsChanged = noted(match.index);
+    }
+    // A compound write, `++`, `--` or a loop's name, of a name that may be the global object's or that a value's script names.
+    for (const pattern of [OTHER_WRITES[0]!, OTHER_WRITES[1]!, OTHER_WRITES[6]!]) {
+      for (const match of m.matchAll(pattern)) {
+        const declaring = /\b(?:var|let|const)\s/.test(match[0]);
+        for (const group of match.slice(1))
+          for (const name of bindingNames(group ?? ""))
+            if ((!ownNames.has(name) && notOwn(name)) || (!declaring && valueNames.has(name))) globalsChanged = noted(match.index);
+      }
+    }
+    /** A member written on what may be the global object, a global, a value the scan cannot tell, or a name a value's script names. */
+    const globalReceiver = (receiver: string | undefined): boolean =>
+      receiver === undefined || mayBeGlobal(receiver) || notOwn(receiver.split(".")[0]!) || valueNames.has(receiver.split(".")[0]!);
     for (const match of m.matchAll(MEMBER_WORD)) {
+      if (runsCode(decodeEscapes(match[1]!))) globalsChanged = noted(match.index);
       if (!writes(match.index + match[0].length)) continue;
       const receiver = owner(receiverBefore(match.index));
-      if (DATA_ROOT_NAMES.has(decodeEscapes(match[1]!)) || (receiver !== undefined && DATA_OWNERS.has(receiver.split(".")[0]!))) replaced = true;
-      if (RECORD_CLASS_NAMES.has(decodeEscapes(match[1]!))) recordClassWritten = true;
+      if (globalReceiver(receiver)) globalsChanged = noted(match.index);
+      if (DATA_ROOT_NAMES.has(decodeEscapes(match[1]!)) || (receiver !== undefined && DATA_OWNERS.has(receiver.split(".")[0]!))) replaced = noted(match.index);
+      if (RECORD_CLASS_NAMES.has(decodeEscapes(match[1]!))) recordClassWritten = noted(match.index);
       if (receiver === undefined || receiver.split(".")[0] === "A4S") params = false;
     }
     for (let close = m.indexOf("]"); close !== -1; close = m.indexOf("]", close + 1)) {
@@ -1822,18 +1910,23 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       const named = key && skip(key.end) === close ? key.value : NUMBER_KEY.test(m.slice(open + 1, close).trim()) ? "" : undefined;
       // A name the scan cannot read, on what may be the global object: any value the scan cannot type
       // (review round 2), so all but a local written only with an object or array literal or `new`.
-      if (named !== undefined ? DATA_ROOT_NAMES.has(named) : mayBeGlobal(receiver) || passesGlobal || !literalLocal(receiver)) replaced = true;
-      if (named !== undefined && RECORD_CLASS_NAMES.has(named)) recordClassWritten = true;
-      if (receiver !== undefined && DATA_OWNERS.has(receiver.split(".")[0]!)) replaced = true;
+      if (named !== undefined ? DATA_ROOT_NAMES.has(named) : mayBeGlobal(receiver) || passesGlobal || !literalLocal(receiver)) replaced = noted(open);
+      if (named !== undefined && RECORD_CLASS_NAMES.has(named)) recordClassWritten = noted(open);
+      if (receiver !== undefined && DATA_OWNERS.has(receiver.split(".")[0]!)) replaced = noted(open);
       if (receiver === undefined || receiver.split(".")[0] === "A4S") params = false;
+      if (globalReceiver(receiver) || (named !== undefined && runsCode(named))) globalsChanged = noted(open);
     }
     for (const match of m.matchAll(FREE_WORD)) {
       const name = decodeEscapes(match[0]);
+      // FIX-265: a platform global handed on may get a member written where the scan does not see it, and a
+      // name that runs code from a string may write anything.
+      if (runsCode(name)) globalsChanged = noted(match.index);
+      if (isPlatformGlobal(name) && !ownNames.has(name) && handedOn(match.index, match.index + match[0].length)) globalsChanged = noted(match.index);
       if (name !== "A4S" && !DATA_OWNERS.has(name)) continue;
       const after = m[skip(match.index + match[0].length)];
       const read = (after === "." && m[skip(match.index + match[0].length) + 1] !== ".") || after === "[";
       // `gs` and `JSON` handed on may get a member written where the scan does not see it.
-      if (DATA_OWNERS.has(name) && !read && !declared.has(name)) replaced = true;
+      if (DATA_OWNERS.has(name) && !read && !declared.has(name)) replaced = noted(match.index);
       if (name !== "A4S" || !params) continue;
       const chain = chainFrom(match.index, "A4S", match.index + match[0].length);
       // A call or a tag of a member of `A4S.params`, which has no methods of its own, or of `A4S` but the wrapper's own.
@@ -1844,7 +1937,27 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
         if ((next !== "." && next !== "[") || writes(chain.ends[chain.names.length - 1]!) || called(2)) params = false;
       } else if (!A4S_MEMBERS.has(chain.names[1]!) && called(1)) params = false;
     }
-    return (scanTrust = { calls: !replaced, json: !replaced && !declared.has("JSON"), params, records: !replaced && !recordClassWritten });
+    const globals = !replaced && !recordClassWritten && !globalsChanged;
+    const first = globals || firstChange < 0 ? undefined : source.positionAt(firstChange);
+    return (scanTrust = {
+      calls: !replaced,
+      json: !replaced && !declared.has("JSON"),
+      params,
+      records: !replaced && !recordClassWritten,
+      globals,
+      ...(first ? { globalsAt: { ...first, snippet: source.snippet(first.line, first.column) } } : {}),
+    });
+  }
+  /**
+   * True when the word at `start`…`end` goes on as a value (FIX-265): not followed by a member, a
+   * call, a tag or a comparison, nor after `new`, `typeof`, `instanceof` or a member's `.`.
+   */
+  function handedOn(start: number, end: number): boolean {
+    const after = skip(end);
+    if (m[after] === "." || m[after] === "[" || m[after] === "(" || m[after] === "`" || (m[after] === "?" && m[after + 1] === ".")) return false;
+    if ((m[after] === "=" || m[after] === "!") && m[after + 1] === "=") return false;
+    if (m[after] === "=" && m[after + 1] !== ">") return false;
+    return !/(?:(?<![\w$])(?:new|typeof|instanceof)\s*|\.\s*)$/.test(m.slice(Math.max(0, start - 12), start));
   }
   /**
    * True when `name` is a local written only with an object or array literal or a `new` call, each

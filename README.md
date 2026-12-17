@@ -914,7 +914,10 @@ do not stop the run; they come back in `analysis`.
   on a protected instance. The never list judges such a value's script as code of the script, up
   to the first text built at run time (FIX-113): in a script that parses, a never-list write in it
   is refused on every profile whatever the flags, and so is a write or a drop on a table it
-  computes (FIX-159's `WRITE-UNRESOLVED-TABLE`, FIX-154), and a script there that does not parse
+  computes (FIX-159's `WRITE-UNRESOLVED-TABLE`, FIX-154), any write of it where the script, or
+  another such value's script, may change the global object or a platform global first (a member of
+  one written, a name not declared assigned, one handed on, a writer of members or code from a
+  string run, a `with`; FIX-265), and a script there that does not parse
   where the instance may run it (at a value's start, after a `,` or an `@` of an operator that has
   such parts or that the analyzer cannot tell, in no value B-018's parser reads, prose and markup
   too; an `ANALYZER-INTERNAL` that names no flag). In a script that does not parse, the text scan

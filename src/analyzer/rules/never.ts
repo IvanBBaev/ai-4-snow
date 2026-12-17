@@ -89,7 +89,7 @@ import { parseEncodedQuery, type EncodedQuery, type QueryTerm } from "../encoded
 import { UNTYPED_METHODS, frameRow } from "../frame-list.js";
 import { argumentsFrom, memberNameOf, methodRuns, takenFlow, takenMethod, type Argument } from "../invocations.js";
 import { JAVA_ROOTS } from "../java-roots.js";
-import { paramsTrust } from "../params-trust.js";
+import { paramsTrust, runsCode } from "../params-trust.js";
 import { POLICY_PROPERTY_RULE, type PolicyFinding, type RuleDef } from "../policy/prerun.js";
 import { isScriptFunction, onlyCalledIn, type Binding, type Definition, type ScopeAnalysis } from "../scope.js";
 import type { AnalyzeOptions, Confidence, Position } from "../types.js";
@@ -1390,10 +1390,67 @@ export interface DataTrust {
   json: boolean;
   params: boolean;
   records: boolean;
+  /**
+   * The global names the script's `javascript:` values' scripts read are the platform's (FIX-265):
+   * the script writes no member of what may be the global object nor of a platform global, assigns
+   * no name it does not declare (with `--raw`, gives none a value at its top), hands neither on,
+   * runs no writer of members and no code from a string, and has no `with`. Where it may have, a
+   * write of such a value's script is held (query-body.ts).
+   */
+  globals: boolean;
+  /** Where `globals` is false: the first change in the script's order, by its place and its line's excerpt, which a held write names (FIX-265). */
+  globalsAt?: Position & { snippet: string };
 }
 
 /** Nothing trusted: a `javascript:` value's script whose script around it no walk read (FIX-113). */
-export const NO_DATA_TRUST: DataTrust = { calls: false, json: false, params: false, records: false };
+export const NO_DATA_TRUST: DataTrust = { calls: false, json: false, params: false, records: false, globals: false };
+
+/** The names of the global object itself. */
+const GLOBAL_OBJECT_NAMES: ReadonlySet<string> = new Set(["global", "globalThis"]);
+
+/**
+ * True for a global of the platform (or the global object): one a catalogue names that ECMAScript
+ * does not (FIX-265). Its members are the platform's functions a query's script value reads.
+ */
+export const isPlatformGlobal = (name: string): boolean =>
+  GLOBAL_OBJECT_NAMES.has(name) ||
+  knownClass(name) !== undefined ||
+  (serverGlobal(name) !== undefined && serverGlobal(name)?.id !== "ecmascript") ||
+  CATALOGUE.globals.some((entry) => entry.name === name || entry.name.startsWith(`${name}.`));
+
+/**
+ * True when a reference to a global goes on as a value (FIX-265): anywhere but as a member's object,
+ * a call's, a `new`'s or a tag's callee, an operand of `typeof`, `instanceof`, a comparison or
+ * arithmetic, a test, a template's part or a statement of its own.
+ */
+const handsOn = (parent: AnyNode | undefined, key: string): boolean => {
+  switch (parent?.type) {
+    case "MemberExpression":
+      return key !== "object";
+    case "CallExpression":
+    case "NewExpression":
+      return key !== "callee";
+    case "TaggedTemplateExpression":
+      return key !== "tag";
+    case "UnaryExpression":
+      return parent.operator === "delete";
+    case "IfStatement":
+    case "WhileStatement":
+    case "DoWhileStatement":
+    case "ForStatement":
+    case "ConditionalExpression":
+    case "SwitchCase":
+      return key !== "test";
+    case "SwitchStatement":
+      return key !== "discriminant";
+    case "BinaryExpression":
+    case "TemplateLiteral":
+    case "ExpressionStatement":
+      return false;
+    default:
+      return true;
+  }
+};
 
 /** Where the never rule leaves its fields: set in `finish`, when the walk ran to its end. */
 export interface NeverFieldsSink {
@@ -3422,6 +3479,41 @@ export function neverRule(
     if (dataTrust) return dataTrust;
     let replaced = false;
     let recordClassWritten = false;
+    /** The global object or a platform global may have changed (FIX-265): {@link DataTrust.globals}. */
+    let globalsChanged = false;
+    /** FIX-265: the first node, in the script's order, after which the global object may have changed, which a held write names. */
+    let firstChange: AnyNode | undefined;
+    /** Notes `node` as such a change, keeping the first; true, for the flag it sets. */
+    const noted = (node: AnyNode): true => {
+      if (firstChange === undefined || node.start < firstChange.start) firstChange = node;
+      return true;
+    };
+    /**
+     * A name the script does not declare, or with `--raw` one at its top: a member of the global object.
+     * A `javascript:` value's script runs at the top (`raw`), so every name it gives a value there, and
+     * every one it does not declare, may be another such script's: that holds the other's write
+     * (query-body.ts), not its own, which its own walk judges by name (FIX-154).
+     */
+    const onGlobalObject = (id: Extract<AnyNode, { type: "Identifier" }>): boolean => {
+      const binding = ctx.scopes.resolve(id);
+      return !binding || binding.kind === "implicit" || (options.raw === true && binding.scope === ctx.scopes.program);
+    };
+    /** The names a declaration's pattern binds. */
+    const boundIds = (pattern: AnyNode): Array<Extract<AnyNode, { type: "Identifier" }>> => {
+      const ids: Array<Extract<AnyNode, { type: "Identifier" }>> = [];
+      const stack: AnyNode[] = [pattern];
+      while (stack.length > 0) {
+        const at = stack.pop()!;
+        if (at.type === "Identifier") ids.push(at);
+        else if (at.type === "ObjectPattern") {
+          for (const p of at.properties) stack.push(p.type === "Property" ? p.value : p.argument);
+        } else if (at.type === "ArrayPattern") {
+          for (const e of at.elements) if (e) stack.push(e);
+        } else if (at.type === "AssignmentPattern") stack.push(at.left);
+        else if (at.type === "RestElement") stack.push(at.argument);
+      }
+      return ids;
+    };
     const global = (node: AnyNode): string | undefined => {
       const at = unwrap(node);
       const name = globalName(at, ctx.scopes) ?? aliasedGlobalName(at, ctx.scopes);
@@ -3431,14 +3523,18 @@ export function neverRule(
       if (!node) return;
       const at = unwrap(node);
       // A record class's name written, on the global object or as a global (review round 2).
-      if (at.type === "Identifier" && RECORD_CLASS_NAMES.has(at.name)) recordClassWritten = true;
+      if (at.type === "Identifier" && RECORD_CLASS_NAMES.has(at.name)) recordClassWritten = noted(at);
+      // FIX-265: a name the script does not declare is the global object's.
+      if (at.type === "Identifier" && onGlobalObject(at)) globalsChanged = noted(at);
       if (at.type !== "MemberExpression") return;
       const name = memberName(at, ctx);
-      if (name !== undefined && RECORD_CLASS_NAMES.has(name)) recordClassWritten = true;
+      if (name !== undefined && RECORD_CLASS_NAMES.has(name)) recordClassWritten = noted(at);
       const owner = global(at.object);
       const object = unwrap(at.object);
-      if (name !== undefined && DATA_ROOT_NAMES.has(name)) replaced = true;
-      if (owner !== undefined && DATA_OWNERS.has(owner)) replaced = true;
+      // FIX-265: a member, by any name, of what may be the global object or of a global (`gs.info = f`).
+      if (object.type === "ThisExpression" || owner !== undefined) globalsChanged = noted(at);
+      if (name !== undefined && DATA_ROOT_NAMES.has(name)) replaced = noted(at);
+      if (owner !== undefined && DATA_OWNERS.has(owner)) replaced = noted(at);
       // A name the analyzer cannot read, on what may be the global object: any value it cannot type (review round 2).
       if (
         name === undefined &&
@@ -3448,7 +3544,7 @@ export function neverRule(
           namespaceLike(object, ctx) ||
           ctx.values.valueOf(object).some(isUntyped))
       )
-        replaced = true;
+        replaced = noted(at);
     };
     const stack: Array<{ node: AnyNode; parent: AnyNode | undefined; key: string }> = [{ node: ctx.program, parent: undefined, key: "" }];
     while (stack.length > 0) {
@@ -3480,30 +3576,72 @@ export function neverRule(
           target(node.argument);
           break;
         case "WithStatement":
-          replaced = true;
+          replaced = noted(node);
+          break;
+        // FIX-265: with `--raw`, and in a value's script, a top-level name given a value is the global object's.
+        case "VariableDeclarator":
+          if (options.raw === true && node.init && boundIds(node.id).some(onGlobalObject)) globalsChanged = noted(node);
+          break;
+        case "FunctionDeclaration":
+        case "ClassDeclaration":
+          if (options.raw === true && node.id && onGlobalObject(node.id)) globalsChanged = noted(node);
+          break;
+        // FIX-265: `this` handed on may be the global object, which code the analyzer does not follow may then write.
+        case "ThisExpression":
+          if (handsOn(parent, key)) globalsChanged = noted(node);
+          break;
+        case "Literal":
+          // FIX-265: a member named by a string that runs code from a string (`gs['include'](n)`).
+          if (typeof node.value === "string" && parent?.type === "MemberExpression" && key === "property" && runsCode(node.value)) globalsChanged = noted(node);
           break;
         case "CallExpression": {
           const callee = unwrap(node.callee);
           const name = globalName(callee, ctx.scopes);
-          if (name !== undefined && REFLECTIVE_WRITERS.has(stripGlobal(name))) replaced = true;
+          if (name !== undefined && REFLECTIVE_WRITERS.has(stripGlobal(name))) replaced = noted(node);
           const method = callee.type === "MemberExpression" ? memberName(callee, ctx) : undefined;
-          if (method === "__defineGetter__" || method === "__defineSetter__") replaced = true;
+          if (method === "__defineGetter__" || method === "__defineSetter__") replaced = noted(node);
           break;
         }
         case "Identifier":
           if (parent && isVariableName(parent, key) && !ctx.scopes.resolve(node)) {
             const read = parent.type === "MemberExpression" && parent.object === node && memberName(parent, ctx) !== undefined;
             // `gs` and `JSON` handed on may get a member written where the analyzer does not see it.
-            if (DATA_OWNERS.has(node.name) && !read) replaced = true;
+            if (DATA_OWNERS.has(node.name) && !read) replaced = noted(node);
           }
+          // FIX-265: the global object or a platform global (or an alias of one) handed on may get a member
+          // written where the analyzer does not see it, and a name that runs code from a string, as a
+          // variable, a member or a key, may write anything.
+          if (parent && isVariableName(parent, key) && handsOn(parent, key)) {
+            const named = ctx.scopes.resolve(node) ? aliasedGlobalName(node, ctx.scopes) : node.name;
+            if (named !== undefined && isPlatformGlobal(stripGlobal(named).split(".")[0]!)) globalsChanged = noted(node);
+          }
+          if (runsCode(node.name)) globalsChanged = noted(node);
           break;
       }
       for (const child of childrenOf(node)) stack.push({ node: child.node, parent: node, key: child.key });
     }
-    const own: DataTrust = { calls: !replaced, json: !replaced, params: paramsTrust(ctx).params, records: !replaced && !recordClassWritten };
+    const first = firstChange === undefined ? undefined : positionOf(firstChange);
+    const own: DataTrust = {
+      calls: !replaced,
+      json: !replaced,
+      params: paramsTrust(ctx).params,
+      records: !replaced && !recordClassWritten,
+      globals: !replaced && !recordClassWritten && !globalsChanged,
+      ...(first ? { globalsAt: { ...first, snippet: ctx.source?.snippet(first.line, first.column) ?? "" } } : {}),
+    };
     const outer = options.trust?.();
     // The script of a `javascript:` value: what the script around it may have replaced runs first (FIX-113).
-    return (dataTrust = outer ? { calls: own.calls && outer.calls, json: own.json && outer.json, params: false, records: own.records && outer.records } : own);
+    const globalsAt = outer && !outer.globals ? outer.globalsAt : own.globalsAt;
+    return (dataTrust = outer
+      ? {
+          calls: own.calls && outer.calls,
+          json: own.json && outer.json,
+          params: false,
+          records: own.records && outer.records,
+          globals: own.globals && outer.globals,
+          ...(globalsAt ? { globalsAt } : {}),
+        }
+      : own);
   };
 
   /**

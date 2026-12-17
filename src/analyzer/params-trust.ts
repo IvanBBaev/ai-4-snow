@@ -86,6 +86,24 @@ const CODE_NAMES: ReadonlySet<string> = new Set([...JAVA_ROOTS, "evaluateString"
  */
 export const holdsQueryScript = (text: string): boolean => hasKeyword(text) || isKeywordPiece(text) || endsWithKeywordStart(text) || startsWithKeywordEnd(text);
 
+const codeNames = new Map<string, boolean>();
+/**
+ * True for a name that runs code from a string the analyzer does not read: a global or a method whose
+ * rule is one of {@link CODE_FROM_STRING}, or one of {@link CODE_NAMES} (FIX-159 review rounds 2 and 3;
+ * FIX-265, for what may change the global object before a query's script value runs).
+ */
+export function runsCode(name: string): boolean {
+  let answer = codeNames.get(name);
+  if (answer === undefined) {
+    answer =
+      CODE_NAMES.has(name) ||
+      lookupGlobal(name).some((entry) => CODE_FROM_STRING.has(entry.rule)) ||
+      methodsNamed(name).some((entry) => CODE_FROM_STRING.has(entry.rule));
+    codeNames.set(name, answer);
+  }
+  return answer;
+}
+
 /** Variables a number is followed through, and operators deep, at most: past them it is no number. */
 const MAX_NUMBER_STEPS = 32;
 
@@ -126,19 +144,6 @@ export function paramsTrust(ctx: TrustContext): ParamsTrust {
     let at = unwrap(node);
     while (at.type === "MemberExpression" || at.type === "CallExpression") at = unwrap(at.type === "MemberExpression" ? at.object : at.callee);
     return at;
-  };
-  const coded = new Map<string, boolean>();
-  /** A name that runs code from a string the analyzer does not read: a global or a method whose rule is one of {@link CODE_FROM_STRING}, or one of {@link CODE_NAMES}. */
-  const runsCode = (name: string): boolean => {
-    let answer = coded.get(name);
-    if (answer === undefined) {
-      answer =
-        CODE_NAMES.has(name) ||
-        lookupGlobal(name).some((entry) => CODE_FROM_STRING.has(entry.rule)) ||
-        methodsNamed(name).some((entry) => CODE_FROM_STRING.has(entry.rule));
-      coded.set(name, answer);
-    }
-    return answer;
   };
   /** A text that may be a query's script value: code the platform runs from it. */
   const text = (value: string | undefined): void => {

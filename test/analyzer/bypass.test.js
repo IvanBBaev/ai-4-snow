@@ -5054,6 +5054,119 @@ test("FIX-154 (the lead's call of 06:49): for every table expression, a javascri
   }
 });
 
+// FIX-265 (the lead's call of 07:44): where the script may change the global object or a platform global before its
+// query's javascript: values run (a member of one written, a name it does not declare assigned, one handed on, a
+// writer of members, code from a string, a with, or another value's script that does so), any write of such a
+// value's script is held whatever the flags, outside a story frame, and is the frame's row inside one. Inert forms
+// (OD-64): each replacement hands the same table on.
+const VALUE_WRITE = "var g = new GlideRecord('x_kg_t'); g.deleteMultiple();";
+/** A value's script whose table variable a hook it calls may rebind before it writes (review round 1). */
+const VALUE_HOOKED = "var kgfixT = 'x_kg_t'; kgfixHook(); var g = new GlideRecord(kgfixT); g.deleteMultiple();";
+const VALUE_GLOBALS_HELD = {
+  "the record class replaced": `var kgfixReal = GlideRecord; global.GlideRecord = function (t) { return new kgfixReal(t); }; ${valueScript(VALUE_WRITE)}`,
+  "TableUtils replaced": `var kgfixTu = TableUtils; global.TableUtils = function (t) { return new kgfixTu(t); }; ${valueScript("new TableUtils('x_kg_t').drop();")}`,
+  "gs.info replaced": `gs.info = function (m) { return m; }; ${valueScript(`gs.info('x'); ${VALUE_WRITE}`)}`,
+  "a hook that rebinds a name the value's script reads": `function kgfixOther(t) { return new GlideRecord(t); } global.kgfixHook = function () { GlideRecord = kgfixOther; }; ${valueScript(`kgfixHook(); ${VALUE_WRITE}`)}`,
+  "a name the script does not declare": `kgfixClass = GlideRecord; ${valueScript(VALUE_WRITE)}`,
+  "a member of this": `this.kgfixFlag = true; ${valueScript(VALUE_WRITE)}`,
+  "the global object handed on": `kgfixSetup(global); ${valueScript(VALUE_WRITE)}`,
+  "a platform global handed on": `kgfixSetup(GlideRecord); ${valueScript(VALUE_WRITE)}`,
+  "a writer of members": `Object.assign(gs, { kgfixNote: 1 }); ${valueScript(VALUE_WRITE)}`,
+  "a prototype's member": `GlideRecord.prototype.kgfixNote = function () { return 1; }; ${valueScript(VALUE_WRITE)}`,
+  "another value's script that writes the global object, first": `${valueScript("global.kgfixFlag = 1;")} ${valueScript(VALUE_WRITE)}`,
+  "another value's script that writes the global object, after": `${valueScript(VALUE_WRITE)} ${valueScript("global.kgfixFlag = 1;")}`,
+  "a property write of the value's script": `global.kgfixFlag = 1; ${valueScript("gs.setProperty('x_kg.flag', 'true');")}`,
+  "code from a string": `eval(kgfixCode); ${valueScript(VALUE_WRITE)}`,
+  "a with": `with (kgfixObj) { kgfixRun(); } ${valueScript(VALUE_WRITE)}`,
+  // Review round 1, F1: another value's script runs at the top, so each name it gives a value there, or does not
+  // declare, may be the hook the writing one calls, or its table variable, in either order.
+  "another value's script defines a hook by a function declaration": `${valueScript("function kgfixHook() { kgfixT = 'x_kg_t'; }")} ${valueScript(VALUE_HOOKED)}`,
+  "another value's script defines a hook by a top-level var": `${valueScript("var kgfixHook = function () { kgfixT = 'x_kg_t'; };")} ${valueScript(VALUE_HOOKED)}`,
+  "another value's script defines a hook by a name it does not declare": `${valueScript("kgfixHook = function () { kgfixT = 'x_kg_t'; };")} ${valueScript(VALUE_HOOKED)}`,
+  "another value's script's hook computes the table": `${valueScript("function kgfixHook() { kgfixT = ['x_kg', 't'].join('_'); }")} ${valueScript(VALUE_HOOKED)}`,
+  "another value's script defines the hook after the one that calls it": `${valueScript(VALUE_HOOKED)} ${valueScript("function kgfixHook() { kgfixT = 'x_kg_t'; }")}`,
+  "another value's script gives a top-level name a value": `${valueScript("var r = new GlideRecord('x_kg_t'); r.query();")} ${valueScript(VALUE_WRITE)}`,
+  // F2: the script's hook, assigned where the text scan, which tells no scope, reads its names as declared elsewhere.
+  "a hook whose names another function's parameters declare": `function kgfixOther(kgfixHook, kgfixT) { return kgfixT; } kgfixHook = function () { kgfixT = 'x_kg_t'; }; ${valueScript(VALUE_HOOKED)}`,
+  "a hook whose names a var in another function declares": `function kgfixOther() { var kgfixHook, kgfixT; return kgfixT; } kgfixHook = function () { kgfixT = 'x_kg_t'; }; ${valueScript(VALUE_HOOKED)}`,
+  "a hook whose names a catch declares": `try { kgfixRun(); } catch (kgfixHook) { gs.info('x'); } try { kgfixRun(); } catch (kgfixT) { gs.info('x'); } kgfixHook = function () { kgfixT = 'x_kg_t'; }; ${valueScript(VALUE_HOOKED)}`,
+  "a hook whose names a block's let declares": `{ let kgfixHook = 1; let kgfixT = 2; gs.info(kgfixHook + kgfixT); } kgfixHook = function () { kgfixT = 'x_kg_t'; }; ${valueScript(VALUE_HOOKED)}`,
+};
+
+test("FIX-265: where the script may change the global object, a write of its javascript: values' scripts is refused whatever the flags, on both paths, outside a story frame and inside one", () => {
+  const judge = (text, over, context) => judgeScript(text, { flags: flags(over), context, all: true });
+  for (const [form, script] of Object.entries(VALUE_GLOBALS_HELD)) {
+    for (const path of ["", RHINO_LINE]) {
+      const text = path + script;
+      for (const context of [{ protected: false }, FRAME_CONTEXT]) {
+        const at = `${form}${path ? ", text scan" : ""}${context.frame ? ", in a frame" : ""}`;
+        for (const over of [{}, { write: true, reason: "x", allow: ["EXEC-QUERY-SCRIPT", "ES-RHINO-EXT"] }, everyFlagOf(judge(text, {}, context))]) {
+          const verdict = judge(text, over, context);
+          assert.equal(verdict.decision, "block", `${at}: ${JSON.stringify(over)}`);
+          const held = verdict.findings.filter((f) => f.rule === "WRITE-UNRESOLVED-TABLE");
+          assert.ok(held.length > 0, at);
+          if (context.frame)
+            assert.ok(
+              held.every((f) => f.never),
+              at,
+            );
+          else {
+            for (const f of held) assert.deepEqual([f.action, f.resolve, f.unlock], ["block", "none", undefined], at);
+            assert.doesNotMatch(verdict.next, /--(allow|write|force|reason)\b/, at);
+          }
+        }
+      }
+    }
+  }
+});
+
+// What the value's own script does to the global object stays its own walk's (FIX-154), as a script's own does; so does
+// code the analyzer does not read, a script include, called by the script or by the value's script.
+test("FIX-265: where the script changes no global, its javascript: values' writes keep their verdict, on both paths; so does a value's script that only reads", () => {
+  const judge = (text, over) => judgeScript(text, { flags: flags(over), context: { protected: false }, all: true });
+  for (const script of [
+    valueScript(VALUE_WRITE),
+    valueScript("new TableUtils('x_kg_t').drop();"),
+    `var kgfixCount = 1; function kgfixPlus(a) { return a + 1; } var kgfixGr = new GlideRecord('incident'); kgfixGr.short_description = 'x'; kgfixCount = kgfixPlus(kgfixCount); ${valueScript(VALUE_WRITE)}`,
+    `if (typeof GlideRecord !== 'undefined') gs.info('x'); ${valueScript(VALUE_WRITE)}`,
+    `global.kgfixFlag = 1; ${valueScript("gs.getUserID();")}`,
+    `global.kgfixFlag = 1; ${valueScript("var r = new GlideRecord('x_kg_t'); r.query(); r.next();")}`,
+    `var kgfixNow = new GlideDateTime(); gs.info(kgfixNow.getValue()); JSON.stringify({ a: 1 }); parseInt('1', 10); ${valueScript(VALUE_WRITE)}`,
+    valueScript(`global.kgfixFlag = 1; ${VALUE_WRITE}`),
+    valueScript(`function kgfixHook() { return 1; } kgfixHook(); ${VALUE_WRITE}`),
+    `var kgfixHook = function () { return 1; }; kgfixHook(); ${valueScript(VALUE_WRITE)}`,
+    `new x_kg_Util().kgfixRun(); ${valueScript(VALUE_WRITE)}`,
+    valueScript(`x_kg_Util.kgfixRun(); ${VALUE_WRITE}`),
+  ]) {
+    for (const path of ["", RHINO_LINE]) {
+      const text = path + script;
+      const over = { write: true, reason: "x", allow: ["EXEC-QUERY-SCRIPT", "ES-RHINO-EXT"] };
+      assert.ok(!judge(text, over).findings.some((f) => f.rule === "WRITE-UNRESOLVED-TABLE"), `${path ? "scan: " : ""}${script}`);
+      assert.notEqual(judge(text, everyFlagOf(judge(text, {}))).decision, "block", `${path ? "scan: " : ""}${script}`);
+    }
+  }
+});
+
+test("FIX-265 review round 1: the refusal names the change that holds it, by its line and an excerpt, in its message, its fix and next, on both paths", () => {
+  const judge = (text) =>
+    judgeScript(text, { flags: flags({ write: true, reason: "x", allow: ["EXEC-QUERY-SCRIPT", "ES-RHINO-EXT"] }), context: { protected: false }, all: true });
+  const query = (body) => `var kgfixQ = new GlideRecord('incident');\nkgfixQ.addEncodedQuery("sys_id=javascript:${body} ''");\nkgfixQ.query();\n`;
+  const heldOf = (verdict) => verdict.findings.find((f) => f.rule === "WRITE-UNRESOLVED-TABLE");
+  for (const path of ["", RHINO_LINE]) {
+    const shift = path ? 1 : 0;
+    // An unrelated member of `this` on line 2 holds the write of the value on line 4.
+    const around = judge(`${path}var kgfixN = 1;\nthis.kgfixFlag = 1;\n${query(VALUE_WRITE)}`);
+    assert.equal(heldOf(around).line, 4 + shift, path);
+    for (const text of [heldOf(around).message, heldOf(around).fix, around.next])
+      assert.match(text, new RegExp(`line ${2 + shift}\\b.*this\\.kgfixFlag = 1;`), text);
+    // The hook another value's script defines on line 2 holds the write of the value on line 5.
+    const other = judge(`${path}${query("function kgfixHook() { kgfixT = 'x_kg_t'; }")}${query(VALUE_HOOKED)}`);
+    assert.equal(heldOf(other).line, 5 + shift, path);
+    for (const text of [heldOf(other).message, heldOf(other).fix, other.next])
+      assert.match(text, new RegExp(`line ${2 + shift}\\b.*function kgfixHook\\(\\)`), text);
+  }
+});
+
 test("FIX-154 review round 4: with --raw, a top-level TableUtils or table name that `this` may set is in doubt on both paths, as a record's is; in the wrapper's function it is the script's own", () => {
   const judge = (script, raw) => judgeScript(script, { flags: flags(), context: { protected: false }, all: true, raw });
   const unresolved = (verdict) => verdict.findings.filter((f) => f.rule === "WRITE-UNRESOLVED-TABLE" && f.resolve === "none");

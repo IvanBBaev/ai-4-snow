@@ -32,12 +32,14 @@
 // engine reads otherwise is refused there too, and, in a script whose string literal holds a line
 // continuation, every value's script the never list reads (the lead's call of 01:10, 2026-12-17).
 
-import { parse as acornParse, type Comment, type Options } from "../../vendor/acorn/acorn.mjs";
-import { countAround } from "./api.js";
+import { parse as acornParse, type AnyNode, type Comment, type Options } from "../../vendor/acorn/acorn.mjs";
+import { countAround, lookupGlobal, methodsNamed } from "./api.js";
+import { childrenOf } from "./ast.js";
 import { keywordMatches, queryScriptVerdict, MAX_QUERY_SCRIPTS, type QueryBody } from "./encoded-query.js";
 import { PARSE_ECMA_VERSION } from "./parse.js";
 import { lineContinuationFinding, valueScriptFinding } from "./rules/hidden.js";
-import { NO_DATA_TRUST, neverRule, type DataTrust } from "./rules/never.js";
+import { NEVER_FIX, NO_DATA_TRUST, neverRule, type DataTrust } from "./rules/never.js";
+import { runsCode } from "./params-trust.js";
 import { mergeTargets, targetsRule, type TargetsSink } from "./rules/targets.js";
 import { UNRESOLVED_TABLE_RULE, unresolvedTableRules } from "./rules/unresolved-table.js";
 import { createSource } from "./source.js";
@@ -68,6 +70,72 @@ export const QUERY_SCAN_FIX =
 /** The fix of a value B-018 stopped following, past its depth or its alternatives (review round 3); `next` knows it too. */
 export const QUERY_UNFOLLOWED_FIX = "Build the query's value with fewer nested calls, variables, parts or alternatives, so the analyzer can follow it.";
 
+/** How the fix of a write in a `javascript:` value's script after the global object may have changed starts (FIX-265). */
+const VALUE_GLOBALS_FIX_START = "Leave the global object and the platform's globals as they are";
+
+/**
+ * The fix of a write in a `javascript:` value's script after the script, or another value's script
+ * of it, may have changed the global object (FIX-265), with where it changes it first; `next`
+ * knows the finding by {@link isValueGlobalsFix} and repeats it.
+ */
+export const valueGlobalsFix = (where: string): string =>
+  `${VALUE_GLOBALS_FIX_START} (${where}): write no member of them, assign no name the script does not declare and hand none on, or make the write in the script itself rather than in a javascript: value's script.`;
+
+/** True for the fix of such a write (FIX-265). */
+export const isValueGlobalsFix = (fix: string | undefined): boolean => fix?.startsWith(VALUE_GLOBALS_FIX_START) === true;
+
+/** The effects of a write a value's script may make (FIX-265): a record's, a query's, a drop's, a property's, a preference's, an update set's, an attachment's, a job run's, a flow's. */
+const WRITE_EFFECTS: ReadonlySet<string> = new Set([
+  "WRITE-DML",
+  "WRITE-BULK",
+  "WRITE-SCHEMA",
+  "WRITE-PROPERTY",
+  "WRITE-PREFERENCE",
+  "WRITE-UPDATESET",
+  "WRITE-UPDATESET-ADD",
+  "EXEC-ASYNC-JOB",
+  "SIDE-ATTACHMENT",
+  "SIDE-FLOW",
+]);
+
+const writeNames = new Map<string, boolean>();
+/** A name of a write method or a writing global, or one that runs code from a string, which may write anything (FIX-265). */
+const isWriteName = (name: string): boolean => {
+  let known = writeNames.get(name);
+  if (known === undefined) {
+    known =
+      methodsNamed(name).some((entry) => entry.dml || WRITE_EFFECTS.has(entry.rule ?? "")) ||
+      lookupGlobal(name).some((entry) => WRITE_EFFECTS.has(entry.rule ?? "")) ||
+      runsCode(name);
+    writeNames.set(name, known);
+  }
+  return known;
+};
+
+/**
+ * True when a value's script may write (FIX-265), as the analyzer reads its names whatever they
+ * stand for: it names a write method or a writing global anywhere (as a variable, a member or a
+ * key, by a string too), or calls a member by a name computed at run time.
+ */
+function mayWrite(program: AnyNode): boolean {
+  const stack: AnyNode[] = [program];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (node.type === "Identifier" && isWriteName(node.name)) return true;
+    if (node.type === "MemberExpression" && node.computed) {
+      const key = node.property;
+      if (key.type === "Literal" && typeof key.value === "string" && isWriteName(key.value)) return true;
+    }
+    if (node.type === "Property" && node.key.type === "Literal" && typeof node.key.value === "string" && isWriteName(node.key.value)) return true;
+    const callee = node.type === "CallExpression" ? node.callee : node.type === "TaggedTemplateExpression" ? node.tag : undefined;
+    let at = callee;
+    while (at && (at.type === "ChainExpression" || at.type === "ParenthesizedExpression")) at = at.expression;
+    if (at?.type === "MemberExpression" && at.computed && at.property.type !== "Literal") return true;
+    for (const child of childrenOf(node)) stack.push(child.node);
+  }
+  return false;
+}
+
 /** The parser's error for a script nested deeper than the stack allows (acorn's `catchStackOverflow`): no syntax error. */
 const STACK_SPACE = /^Not enough stack space to parse input\b/;
 
@@ -77,6 +145,12 @@ const SHOWN = 80;
 const shown = (body: string): string => {
   const flat = body.replace(/\s+/g, " ").trim();
   return `\`javascript:${flat.length > SHOWN ? `${flat.slice(0, SHOWN - 1)}…` : flat}\``;
+};
+
+/** A line's excerpt (a finding's snippet, secrets masked) in a message, cut as `shown` cuts a script (FIX-265). */
+const excerpt = (snippet: string): string => {
+  const flat = snippet.replace(/\s+/g, " ").trim();
+  return `\`${flat.length > SHOWN ? `${flat.slice(0, SHOWN - 1)}…` : flat}\``;
 };
 
 const errorMessage = (error: unknown): string => {
@@ -166,7 +240,17 @@ export interface QuerySite extends Position {
  * literal write targets, or why it could not read it (`failed`: not a syntax error, a failure of
  * the parser or of the walk, refused wherever the script stands).
  */
-type Judged = ({ findings: Finding[]; targets?: WriteTargets } | { unread: string; failed: boolean }) & {
+type Judged = (
+  | {
+      findings: Finding[];
+      targets?: WriteTargets;
+      /** FIX-265: the script may write; it may change the global object, first where `changesAt` says (its own line). */
+      writes: boolean;
+      changesGlobals: boolean;
+      changesAt?: Position & { snippet: string };
+    }
+  | { unread: string; failed: boolean }
+) & {
   /** FIX-208: META-HIDDEN-CHAR's finding for the script (`valueScriptFinding`), at its own line 1. */
   hidden?: Finding;
 };
@@ -186,6 +270,37 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
   const judged = new Map<string, Judged>();
   let text = 0;
   const sink: TargetsSink = {};
+  /** What the script around the values lets the never rule trust: nothing where no walk read it. */
+  const trust = (): DataTrust => (options.trust ?? (() => NO_DATA_TRUST))();
+  /**
+   * FIX-265: the values' scripts judged so far that may change the global object (the line of their
+   * string, and their first change's excerpt), and those that may write (the line of their string),
+   * by their text. Each holds another, whichever comes first, as the instance runs them when it runs
+   * their queries, in an order the analyzer does not follow; a script judged again (another string,
+   * another site) is no other script.
+   */
+  const changing = new Map<string, { line: number; excerpt: string }>();
+  const writing = new Map<string, number>();
+  const another = <T>(scripts: ReadonlyMap<string, T>, body: string): T | undefined => {
+    for (const [text, value] of scripts) if (text !== body) return value;
+    return undefined;
+  };
+  /**
+   * The refusal of a write in a value's script where the script, or another value's script of it,
+   * may have changed the global object (FIX-265): FIX-159's write on a table the analyzer cannot
+   * resolve, held whatever the flags, and the frame's row in a story frame. `where` names the change.
+   */
+  const globalsHold = (message: string, where: string): Finding => ({
+    rule: UNRESOLVED_TABLE_RULE,
+    action: "block",
+    resolve: options.frame ? "approve" : "none",
+    line: 1,
+    column: 0,
+    snippet: "",
+    message,
+    fix: options.frame ? NEVER_FIX : valueGlobalsFix(where),
+    ...(options.frame ? { unlock: `--allow ${UNRESOLVED_TABLE_RULE}` } : {}),
+  });
 
   /** FIX-208: META-HIDDEN-CHAR over the script, parsed (from `createSource(body).text`) or, without `program`, as the text scan reads it. */
   const hiddenOf = (body: string, program?: ReturnType<typeof acornParse>, comments: Comment[] = []): Pick<Judged, "hidden"> => {
@@ -221,7 +336,7 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
             ...(options.files ? { files: options.files } : {}),
             ...(options.script !== undefined ? { around: options.script } : {}),
             raw: true,
-            trust: options.trust ?? (() => NO_DATA_TRUST),
+            trust,
           },
           own,
         ),
@@ -231,7 +346,11 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
         ...unresolvedTableRules({ raw: true, ...(options.frame ? { frame: true } : {}) }),
       ];
       const findings = walk(program, rules, { source, raw: true }).findings.filter((f) => f.never === true || f.rule === UNRESOLVED_TABLE_RULE);
-      return own.targets ? { findings, targets: own.targets, ...hidden } : { findings, ...hidden };
+      // FIX-265: what the script may write, and whether it may itself change the global object, which another such script reads.
+      const valueTrust = own.dataTrust?.() ?? NO_DATA_TRUST;
+      const changesGlobals = trust().globals && !valueTrust.globals;
+      const facts = { writes: mayWrite(program), changesGlobals, ...(changesGlobals && valueTrust.globalsAt ? { changesAt: valueTrust.globalsAt } : {}) };
+      return own.targets ? { findings, targets: own.targets, ...facts, ...hidden } : { findings, ...facts, ...hidden };
     } catch (error) {
       return { unread: `the never list failed on it (${errorMessage(error)}; a bug in ai-4-snow)`, failed: true, ...hidden };
     }
@@ -314,7 +433,45 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
           }
           continue;
         }
-        for (const f of result.findings) {
+        const held: Finding[] = [];
+        // FIX-265: where the script, or another value's script of it, may have changed the global object first, named
+        // by its line. What the value's own script does to it stays its own walk's, as a script's own does (FIX-154).
+        const around = trust();
+        const changer = around.globals ? another(changing, body) : undefined;
+        const writer = another(writing, body);
+        const ownChange = result.changesAt ? excerpt(result.changesAt.snippet) : shown(body);
+        if (result.writes && (!around.globals || changer)) {
+          // Who changes it first, and where: the script around it (its line and excerpt), or another value's script (its string's line).
+          const [who, where] = changer
+            ? [
+                `the javascript: value's script at line ${changer.line} (${changer.excerpt})`,
+                `the javascript: value's script at line ${changer.line} changes them: ${changer.excerpt}`,
+              ]
+            : around.globalsAt
+              ? [
+                  `the script around it, at line ${around.globalsAt.line} (${excerpt(around.globalsAt.snippet)}),`,
+                  `the script changes them first at line ${around.globalsAt.line}: ${excerpt(around.globalsAt.snippet)}`,
+                ]
+              : ["the script around it, which the analyzer did not read,", "the analyzer did not read the script around it"];
+          held.push(
+            globalsHold(
+              `it writes, and ${who} may change the global object or a platform global before the query runs, ` +
+                "so a name it reads may stand for another, and the analyzer cannot tell which table its write changes.",
+              where,
+            ),
+          );
+        } else if (result.changesGlobals && writer !== undefined) {
+          held.push(
+            globalsHold(
+              `it may change the global object or a platform global (${ownChange}), which the javascript: value's script at line ${writer} reads before it writes, ` +
+                "so the analyzer cannot tell which table that write changes.",
+              `this javascript: value's script changes them: ${ownChange}`,
+            ),
+          );
+        }
+        if (result.changesGlobals && !changing.has(body)) changing.set(body, { line: site.line, excerpt: ownChange });
+        if (result.writes && !writing.has(body)) writing.set(body, site.line);
+        for (const f of [...result.findings, ...held]) {
           const { binding: _binding, ...finding } = f as Finding & { binding?: unknown };
           out.push({
             ...finding,

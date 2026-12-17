@@ -32,7 +32,7 @@ import { QUERY_SCRIPT_RULES } from "./rules/query-script.js";
 import { TRAILER_RULES } from "./rules/trailer.js";
 import { UNRESOLVED_TABLE_RULE, UNRESOLVED_TABLE_RULES } from "./rules/unresolved-table.js";
 import { WRITE_TIER_RULES } from "./rules/write.js";
-import { QUERY_BODY_FIX, QUERY_SCAN_FIX, QUERY_TEXT_FIX, QUERY_UNFOLLOWED_FIX } from "./query-body.js";
+import { QUERY_BODY_FIX, QUERY_SCAN_FIX, QUERY_TEXT_FIX, QUERY_UNFOLLOWED_FIX, isValueGlobalsFix } from "./query-body.js";
 import { parseSuppressions, SUPPRESS_RULES, unusedSuppressions } from "./suppress.js";
 import type { Analysis, EsLevel, Finding, WriteTargets } from "./types.js";
 import { quoteInstance } from "../untrusted.js";
@@ -101,6 +101,13 @@ const QUERY_BODY_NEXTS: ReadonlyMap<string, string> = new Map([
   [QUERY_SCAN_FIX, QUERY_SCAN_NEXT],
   [QUERY_UNFOLLOWED_FIX, QUERY_UNFOLLOWED_NEXT],
 ]);
+
+/**
+ * What `next` says for a write in a `javascript:` value's script after the script may have changed the
+ * global object (FIX-265): no flag sends it, so it names none, only the fixes, each with the change it names.
+ */
+const VALUE_GLOBALS_NEXT =
+  "A javascript: value's script of this script writes after the script may have changed the global object or a platform global, so the analyzer cannot tell which table it writes, and no flag sends the script.";
 
 /** An ANALYZER-INTERNAL of the analyzer's own failure, not of a `javascript:` value's script it cannot read (FIX-113). */
 export const analyzerFailed = (f: Pick<Finding, "rule" | "fix">): boolean => f.rule === ANALYZER_INTERNAL && !QUERY_BODY_NEXTS.has(f.fix ?? "");
@@ -335,7 +342,15 @@ export function nextStep(
   const approve = failed || computed ? [] : blocks.filter((f) => f.resolve === "approve" && f.unlock);
   const parts: string[] = failed ? [ANALYZER_FAILED] : [];
   if (fix.length) parts.push(`Fix the ${fix.length} finding(s) with resolve=fix and run again.`);
-  if (computed) parts.push(computedTableNext(unparsed, force.raw === true));
+  if (computed) {
+    // FIX-265: where each such write is a value's script's after the global object may have changed, its own fixes.
+    const held = findings.filter((f) => f.action === "block" && f.rule === UNRESOLVED_TABLE_RULE && f.resolve === "none");
+    parts.push(
+      held.every((f) => isValueGlobalsFix(f.fix))
+        ? [VALUE_GLOBALS_NEXT, ...new Set(held.map((f) => f.fix!))].join(" ")
+        : computedTableNext(unparsed, force.raw === true),
+    );
+  }
   // FIX-113: no flag sends a script with a javascript: value's script the never list cannot read, so `next` names none.
   const unread = blocks.filter(queryBodyUnread);
   if (unread.length > 0) return [...parts, ...[...QUERY_BODY_NEXTS].filter(([fix]) => unread.some((f) => f.fix === fix)).map(([, next]) => next)].join(" ");

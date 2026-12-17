@@ -907,6 +907,18 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
 
 ### Security
 
+- A write in the script of a `javascript:` value in a query, which the instance runs when the query
+  runs, is refused whatever the flags (`WRITE-UNRESOLVED-TABLE` with `resolve: "none"`, the frame's
+  row in a story frame) where the script, or another such value's script of it, may change the
+  global object or a platform global first: a member of what may be the global object or of a
+  platform global written (a prototype's too), a name the script does not declare assigned (with
+  `--raw`, and in another such value's script, any top-level name given a value), the global object
+  or a platform global handed on, a writer of members or code from a string run, or a `with`. The
+  value's script may then read a name the script rebound, so the analyzer cannot tell which table
+  its write changes; before, `--allow EXEC-QUERY-SCRIPT` sent it. What the value's own script does
+  to the global object stays its own walk's, as a script's own does. The refusal names the first
+  such change by its line and an excerpt, and `next` names no flag, only the fixes: leave the global
+  object and the platform's globals as they are, or make the write in the script itself (FIX-265).
 - The never list (version 7) refuses more of what turns its controls off, on every profile under
   every flag (FIX-154). `NEVER-CONTROL` now refuses a write of a control's named records in tables
   that also hold ordinary data: a group, a membership, a role grant or containment, an ACL or its

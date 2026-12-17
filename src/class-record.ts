@@ -290,6 +290,11 @@ export function unusableRecord(name: string, why: string, how: string): string {
   return `${name}: the record of its confirmed class is not usable (${why}), so the class is confidential, and what is stored was kept under a class nobody knows: ${how}, and the next run, probe or discover then removes what is stored, unless the class is synthetic`;
 }
 
+/** The line that names a suspected clone a record holds (B-271), with what ends it (`how`); `add` at a terminal shows it too (FIX-270). */
+export function suspectedClone(name: string, how: string): string {
+  return `${name}: a suspected clone: it is not the instance whose class was confirmed: ${how}`;
+}
+
 /** The class, role and policy in force for a profile at `now`, from its file and its record. Reads only. */
 export function classState(declared: DeclaredClass, dataDir: string, now: () => number = Date.now): ClassState {
   const read = readClassRecord(dataDir, declared.name);
@@ -325,9 +330,8 @@ export function classState(declared: DeclaredClass, dataDir: string, now: () => 
     },
   });
   warnings.push(...policy.warnings.filter((warning) => policy.raisedBy.length > 0 && !/authorisation record/.test(warning)));
-  const unconfirmed = (what: string): string => `${name}: ${what}: a person confirms the class and role again with ${confirm}`;
   // On a class that is confidential anyway these raise nothing, but the confirmation is not about this instance.
-  if (record?.clone && !policy.raisedBy.length) warnings.push(unconfirmed("a suspected clone: it is not the instance whose class was confirmed"));
+  if (record?.clone && !policy.raisedBy.length) warnings.push(suspectedClone(name, `a person confirms the class and role again with ${confirm}`));
   const signals = [
     ...(record?.production !== undefined && !policy.raisedBy.length ? [`${name}: the instance says it is production`] : []),
     ...(record?.production === undefined && record?.confirmedProduction

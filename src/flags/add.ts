@@ -38,6 +38,7 @@ import {
   type RaiseRecord,
   type RaiseResult,
   type ReadRecord,
+  suspectedClone,
   unusableRecord,
 } from "../class-record.js";
 import { CliError, ConfigError, EXIT, UsageError } from "../errors.js";
@@ -188,7 +189,15 @@ export async function dataClass(
     ctx.io.stderr.write(
       `${unusableRecord(name, unusable, "the class you confirm replaces it, with anything it held, such as a production flag or a suspected clone")}\n`,
     );
-  if (given && unusable === undefined) return { dataClass: given, role, warnings: [], seen };
+  // FIX-270 (folds FIX-NEW-add-terminal-clone-unshown): so does a suspected clone the record holds, which the confirmation
+  // ends as `class --lower` does.
+  const cloned = left.state === "ok" && left.record.clone !== undefined;
+  if (cloned)
+    ctx.io.stderr.write(
+      `${suspectedClone(name, "the class you confirm is for the instance that answered last, and until then the class in force stays confidential")}\n`,
+    );
+  const confirm = unusable !== undefined || cloned;
+  if (given && !confirm) return { dataClass: given, role, warnings: [], seen };
   const reader = lineReader(ctx.io);
   try {
     let chosen = given;
@@ -198,7 +207,7 @@ export async function dataClass(
       const why = copied ? `, as its role is ${role}` : isPdiHost(host) ? ", a personal developer instance" : "";
       chosen = await askClass(reader.ask, DATA_CLASSES, proposal, why);
     }
-    if (unusable !== undefined) {
+    if (confirm) {
       const change = chosen === "confidential" ? "stays confidential" : `goes from confidential down to ${chosen} (${CLASS_DEFINITIONS[chosen]})`;
       const typed = await reader.ask(`${name} (${host}): the class ${change}, the role is ${role}. Type the profile's name to confirm:`);
       if (typed.toLowerCase() !== name.toLowerCase()) throw new UsageError("the name does not match: nothing was changed");
@@ -261,11 +270,12 @@ export async function addCommand(ctx: AddContext, gates: Readonly<AddGates> = AD
   classFlag(ctx.values);
   // The host as every loader reads the profile back (FIX-245): the class proposal judges that one.
   const chosen = await dataClass(ctx, name, new URL(normalizeBaseUrl(host, { customDomain, label: "--host" })).host);
-  const decide = (): { left: ReadRecord; confirmed: DataClass; warnings: string[] } => {
+  const decide = (locked: boolean): { left: ReadRecord; confirmed: DataClass; warnings: string[] } => {
     // A record an earlier profile of this name left: without a person at a terminal its higher class stays.
     const left = readClassRecord(ctx.home, name);
-    // FIX-270: at a terminal the person confirmed a class over the record they were shown: one that changed since is not it.
-    if (chosen.seen !== undefined && JSON.stringify(left) !== chosen.seen)
+    // FIX-270: at a terminal the person confirmed a class over the record they were shown. Under the lock, one that changed
+    // since, while they answered or while this waited for the lock, is not it.
+    if (locked && chosen.seen !== undefined && JSON.stringify(left) !== chosen.seen)
       throw new CliError(`the class record of "${name}" changed meanwhile: nothing was changed`, EXIT.usage, "config", "run the add again");
     const warnings = [...chosen.warnings];
     let confirmed = chosen.dataClass;
@@ -280,7 +290,7 @@ export async function addCommand(ctx: AddContext, gates: Readonly<AddGates> = AD
     return { left, confirmed, warnings };
   };
   const added = (): AddOutput => {
-    const { left, confirmed, warnings } = decide();
+    const { left, confirmed, warnings } = decide(true);
     // Protected unless the user explicitly opts out (R-08).
     const file = addInstance(name, host, user, !ctx.values.unprotected, ctx.deps.env, {
       customDomain,
@@ -303,6 +313,9 @@ export async function addCommand(ctx: AddContext, gates: Readonly<AddGates> = AD
       warnings.push(
         `${name}: the confirmed class is ${confirmed}, but the instance an earlier profile of this name met says it is production, so the class in force stays confidential while it says so (OD-46)`,
       );
+    // FIX-270: a suspected clone the person confirmed a class over at a terminal ends as at `class --lower`: the marks of the
+    // instance that answered last are the confirmed ones, so another instance is a suspected clone again.
+    const marks = ctx.io.stdinIsTTY && earlier?.clone ? (earlier.clone.marks ?? earlier.marks) : undefined;
     const record: ClassRecord = {
       v: 1,
       dataClass: confirmed,
@@ -310,6 +323,7 @@ export async function addCommand(ctx: AddContext, gates: Readonly<AddGates> = AD
       confirmedAt: new Date(ctx.deps.now()).toISOString(),
       confirmedBy: "add",
       applied: appliedBefore(left, confirmed),
+      ...(marks ? { marks } : {}),
       ...production,
       ...(left.state === "ok" && left.record.raise ? { raise: left.record.raise } : {}),
     };
@@ -333,7 +347,7 @@ export async function addCommand(ctx: AddContext, gates: Readonly<AddGates> = AD
     };
   };
   // What is refused is refused before the lock leaves a folder for the name.
-  decide();
+  decide(false);
   try {
     return withClassLock(ctx.home, name, added);
   } catch (error) {

@@ -1011,9 +1011,13 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
   class question, as `class --lower` does, and replaces it only once the person types the profile's
   name, which `class --lower` asks too: until then its fail-closed `confidential` stays in force, with
   anything it held, such as a production flag, a suspected clone or an open raise. A lower class
-  confirmed so runs the sweep a lowering runs, at the next asking command. At a terminal `add` also
-  changes nothing when the record it showed changed while the person answered. Until now it overwrote
-  such a record without a word, and a `synthetic` answer then swept nothing (FIX-270).
+  confirmed so runs the sweep a lowering runs, at the next asking command. Over a record that holds a
+  suspected clone, `add` at a terminal shows it and asks for the name too, and the confirmation ends
+  it as `class --lower` does: the marks of the instance that answered last become the confirmed
+  ones, so another instance is a suspected clone again. At a terminal `add` changes nothing when the
+  record it showed changed before it was written. Until now it overwrote such a record without a
+  word, dropping the suspected clone and its marks, and a `synthetic` answer then swept nothing
+  (FIX-270).
 - `META-HIDDEN-CHAR` refuses where the instance's script engine reads as code what the analyzer
   reads as text or a comment. A character above U+FFFF where the engine reads it otherwise than it
   shows: in code and in comments, one whose low 16 bits are one of its characters or a space

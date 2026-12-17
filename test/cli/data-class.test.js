@@ -741,6 +741,58 @@ test("FIX-270: at a terminal, add over a class record that cannot be read shows 
   assert.match(changed.json.message, /^the class record of "qa" changed meanwhile: nothing was changed$/);
   assert.equal(recordOf(raced, "qa").production, "2026-01-01T00:00:00.000Z");
   assert.equal(existsSync(profile(raced)), false);
+  // From a record that can be read too: one that gained a production flag while the person answered was not shown it.
+  const readable = testEnv();
+  await add(readable, OTHER, ["--data-class", "internal"]);
+  rmSync(profile(readable));
+  async function* answered() {
+    writeClassRecord(dataDir(readable), "qa", { ...recordOf(readable, "qa"), production: "2026-01-01T00:00:00.000Z" });
+    yield "internal\n";
+  }
+  const gained = await add(readable, OTHER, [], { ...TTY, stdin: answered() });
+  assert.equal(gained.exit, 64);
+  assert.match(gained.json.message, /^the class record of "qa" changed meanwhile: nothing was changed$/);
+  assert.deepEqual([recordOf(readable, "qa").production, recordOf(readable, "qa").confirmedProduction], ["2026-01-01T00:00:00.000Z", undefined]);
+  assert.equal(existsSync(profile(readable)), false);
+});
+
+test("FIX-270: at a terminal, add over a record that holds a suspected clone shows it before the question and ends it only once the profile's name is typed, as class --lower does", async () => {
+  const confirmed = { instanceName: "acme", instanceId: "a".repeat(32) };
+  const answered = { instanceName: "acme", instanceId: "b".repeat(32) };
+  const left = () => {
+    const env = testEnv();
+    writeClassRecord(dataDir(env), "qa", {
+      v: 1,
+      dataClass: "synthetic",
+      role: "undeclared",
+      confirmedAt: "x",
+      confirmedBy: "add",
+      applied: "synthetic",
+      marks: confirmed,
+      clone: { at: "2026-01-01T00:00:00.000Z", signals: ["instance-id"], marks: answered },
+    });
+    return env;
+  };
+  const line =
+    /qa: a suspected clone: it is not the instance whose class was confirmed: the class you confirm is for the instance that answered last, .*\n.*Type the profile's name to confirm:/;
+  // A wrong name changes nothing: the suspicion stays, and the class in force with it.
+  const refused = left();
+  const before = readFileSync(classFile(dataDir(refused), "qa"), "utf8");
+  const wrong = await add(refused, OTHER, ["--data-class", "synthetic"], { ...TTY, stdin: "qb\n" });
+  assert.equal(wrong.exit, 64);
+  assert.match(wrong.stderr, line);
+  assert.equal(readFileSync(classFile(dataDir(refused), "qa"), "utf8"), before);
+  assert.equal(existsSync(path.join(refused.AI4SNOW_HOME, "instances", "qa.env")), false);
+  // Typed: the person's class, and the marks of the instance that answered last are the confirmed ones.
+  const env = left();
+  const { exit, json, stderr } = await add(env, OTHER, ["--data-class", "synthetic"], { ...TTY, stdin: "qa\n" });
+  assert.equal(exit, 0, stderr);
+  assert.match(stderr, line);
+  assert.deepEqual([json.dataClass, recordOf(env, "qa").clone, recordOf(env, "qa").marks], ["synthetic", undefined, answered]);
+  // So the instance confirmed before is another one now: a suspected clone again, and the class in force confidential.
+  observeInstance(dataDir(env), "qa", OTHER, confirmed, Date.now());
+  assert.deepEqual(recordOf(env, "qa").clone?.signals, ["instance-id"]);
+  assert.equal((await shown(env, "qa")).dataClass, "confidential");
 });
 
 test("a class that is lowered before its raise was carried out still has the sweep of the class it is lowered to", async () => {

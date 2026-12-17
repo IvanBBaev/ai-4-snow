@@ -450,9 +450,10 @@ These hold today, on `main`:
   class raised in the profile is confirmed by the next command that asks the instance; only a
   person at a terminal lowers it (`class -i <name> --lower`, typing the profile's name), a record
   that cannot be read counts as `confidential` until a person confirms a class knowing it
-  (`class --lower`, or `add` at a terminal, which shows it first and asks for the profile's name,
-  FIX-270), and raising it removes what the new class does not allow. An instance that says it is
-  production gives at least `confidential` while it says so, also
+  (`class --lower`, or `add` at a terminal, which shows it first and asks for the profile's name, as
+  it does over a record that holds a suspected clone, FIX-270), and raising it removes what the new
+  class does not allow. An instance that says it is production gives at least `confidential` while
+  it says so, also
   over a lower class a person confirmed (OD-46, FIX-263): the confirmation only spares the warning at
   each run, and only the confirmed instance's own run that reads `false` lets the confirmed class
   count again. A run, a `probe --capabilities` or a `discover` that the wrapper refuses as

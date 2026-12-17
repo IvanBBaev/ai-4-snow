@@ -1622,7 +1622,8 @@ reviewed repository code).
   `history show` and `list` read every free-text string of a line that way, a message, a failure or a
   note in a nested object, not only the reason, the ticket and the waiver (FIX-212); a member the CLI
   writes in a fixed form (an id, a time, a version, a host, a rule's name, a fingerprint) keeps its
-  log-line reading, and the file stays as written. Masking version 17 (FIX-212) reads a secret assigned
+  log-line reading, and printing leaves the file as written (the journal's sweep masks it again on
+  disk, FIX-250). Masking version 17 (FIX-212) reads a secret assigned
   through a quoted property name in brackets (`x['password'] = '<value>'`, either quote or a backtick)
   in a log line and in a condition as one assigned through a dotted name is; of 196,942 distinct ordinary
   lines (the fixtures, golden files, eval tasks, skills, docs, src and test) 8 (0.004%) are masked more,

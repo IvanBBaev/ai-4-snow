@@ -14,7 +14,8 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 - `history show` and `history list` read every free-text string of an old line (a message, a failure, a
   note in a nested object) as a person's text, so a bare secret in it is masked; fixed-form members (ids,
-  times, versions, hosts, rule names, fingerprints) print as before, and the file stays as written. The
+  times, versions, hosts, rule names, fingerprints) print as before, and printing leaves the file as
+  written (the journal's sweep masks it again on disk, FIX-250). The
   masking, now version 17, reads a secret assigned through a quoted property name in brackets
   (`x['password'] = '<value>'`) in `error.source` and in a log line as it reads a dotted name (FIX-212).
 - `run --raw` runs only where the last wrapped run on the instance read `glide.installation.production`

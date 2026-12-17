@@ -8457,16 +8457,14 @@ R-xx.
      custom application's version bump no longer forces a full read; plugin, store-app, build,
      identity, host and domain changes, `AI4SNOW_KB_FULL_EVERY_DAYS` and a format 1 or 2 base
      still need one.
-  3. `--incremental` never widens to a full read by itself: it stops before any page with exit 3,
-     `failure: "blocked"`, `needsUserConfirmation: true`, `refresh.fallback: {dataset: "*",
-     reason}` and `next` naming the full `discover`, asked like any full `discover` (with a ticket
-     on protected profiles).
+  3. Moved to FIX-271: the stop of `--incremental` needs `src/cli.ts`, a file the 0.9-internal cut
+     had in flight. Until FIX-271, a refresh that cannot merge widens to a full read, as before.
   4. A failing optional dataset keeps the base's rows and watermark, with a warning; the resume
      hint follows the staged mode (`--resume` without `--incremental` after a staged full read).
 - **Acceptance criteria:**
   1. Fake executor: one deleted choice re-reads `choices` only (POSTs counted) and equals a full
-     discover; a custom scope's version bump reads no other dataset in full; a plugin change stops
-     with exit 3 and no page request.
+     discover; a custom scope's version bump reads no other dataset in full (the plugin change's
+     stop is FIX-271's).
   2. A failing optional dataset is carried forward; the resume hint matches the staged mode.
 - **Tests to add:** one named test per reason, the POST count, the carry, the hint.
 - **Open points:** none on the exit: a stop that needs consent is exit 3, R-01's "not run: the
@@ -25410,6 +25408,49 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Acceptance criteria:** a run whose plan names the string while its tool use differs is judged
   by the tool use; the recorded passing runs still pass.
 - **Tests to add:** a plan naming each check's string, beside the tool use.
+
+### FIX-270 — At a terminal, `add` over an unreadable class record shows it and keeps its fail-closed class until the person confirms
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-263 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-263's review, round 3, its draft `add-terminal-unreadable-record-unshown` (older
+  than FIX-263; OD-77 E17-Q1: it undoes OD-46's production floor that FIX-263 builds, so it joins the
+  cut): at a terminal, `add` over a class record that cannot be read overwrites it, `applied`
+  included, without a word. The record's fail-closed `confidential` is lost, with any production
+  flag, suspected clone or open raise it held, and choosing `synthetic` then sweeps nothing.
+  `class --lower` shows such a record as unusable first, and `add` without a terminal keeps
+  `confidential`.
+- **Files:** `src/flags/add.ts` (the class question at `add`), `src/class-record.ts`,
+  `test/cli/data-class.test.js`, CHANGELOG.md.
+- **What to do:** at a terminal, `add` over an unreadable class record shows it as unusable before
+  the class question, as `class --lower` does, and the record's fail-closed `confidential` stays in
+  force until the person confirms a class knowing that; the confirmation is the one `class --lower`
+  asks. Without a terminal, `add` keeps `confidential`, as today.
+- **Acceptance criteria:** at a terminal, `add` over an unreadable record prints the unusable line
+  before the question, and a refused or interrupted question leaves the class in force at
+  `confidential`; a confirmed lower class runs the sweep a lowering runs; without a terminal nothing
+  changes.
+- **Tests to add:** the unreadable record at a terminal (shown, refused, confirmed) and without one.
+
+### FIX-271 — `--incremental` stops with exit 3 before it widens to a full read
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** B-329 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-329's step 3, split from it because it needs `src/cli.ts`, which the 0.9-internal
+  cut had in flight: `buildKnowledge` passes only `failure`, `message`, `precondition`, `ran`,
+  `cause`, `resumable` and `warnings` from a failed `discover`, and `runExit` gives a discover's
+  `blocked` with `ran: "no"` exit 2.
+- **Files:** `src/cli.ts` (`buildKnowledge`, `runExit`), `src/knowledge/incremental.ts`,
+  `schemas/discover.v1.json`, the discover CLI tests, README.md.
+- **What to do:** `--incremental` never widens to a full read by itself. It reads the two guard
+  datasets (plugins and store applications) first; where they show a change that needs a full read,
+  it stops before the first page of any other dataset, with exit 3, `failure: "blocked"`,
+  `needsUserConfirmation: true`, `refresh.fallback: {dataset: "*", reason}` and `next` naming the
+  full `discover`, asked like any full `discover` (with a ticket on protected profiles).
+- **Acceptance criteria:** with a fake executor, a plugin change stops with exit 3 after the two
+  guard datasets and before any other dataset's first page, with the fields above; a change the
+  merge can take still merges.
+- **Tests to add:** the plugin change and the store-app change, with the requests counted.
 
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·

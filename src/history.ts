@@ -74,6 +74,7 @@ import { canon, signedText } from "./canon.js";
 import { dataHome } from "./config.js";
 import { ConfigError } from "./errors.js";
 import { cleanUpTo, readCleanNote, removeCleanNote, signatureOf, tailDigest, writeCleanNote, type CleanNote } from "./history-clean.js";
+import { shownText } from "./history-view.js";
 import { INSTALL_KEY_FILE, keyedFingerprint, type DerivedKey } from "./keys.js";
 import { MASK_VERSION, maskLogLine, maskPersonText, maskScript } from "./mask/index.js";
 import type { DataClass, EnvironmentRole } from "./policy.js";
@@ -654,27 +655,15 @@ export function scrubLine(line: unknown, keyOf?: HistoryOptions["keyOf"]): unkno
 }
 
 /**
- * `history show`'s reading of one member (src/history-view.ts maskShown): a script as code, read as masked once the
- * masking that wrote it outlines (version 8 on), a person's free text by its shapes too, anything else as a log line.
- * A stand-in for the export FIX-212 adds (`shownText`), which replaces it, so that the scrub and `history show` read
- * every member alike and show's second pass changes nothing.
+ * `record` with each named string member read again as `history show` reads it (src/history-view.ts shownText, with
+ * the record that holds the member, as maskShown passes it); the same object when none changes.
  */
-function shownText(name: string, value: string, line: Record<string, unknown>): string {
-  if (name === "script") {
-    const judged = line.scriptMasked === true && typeof line.maskVersion === "number" && line.maskVersion >= 8;
-    return maskScript(value, judged).value;
-  }
-  if (name === "reason" || name === "ticket" || name === "ticketWaiver") return maskPersonText(value).value;
-  return maskLogLine(value).value;
-}
-
-/** `record` with each named string member read again by shownText; the same object when none changes. */
-function shownMembers(record: Record<string, unknown>, names: readonly string[], line: Record<string, unknown>): Record<string, unknown> {
+function shownMembers(record: Record<string, unknown>, names: readonly string[]): Record<string, unknown> {
   let next = record;
   for (const name of names) {
     const value = record[name];
     if (typeof value !== "string") continue;
-    const shown = shownText(name, value, line);
+    const shown = shownText(name, value, record);
     if (shown === value) continue;
     if (next === record) next = { ...record };
     next[name] = shown;
@@ -692,19 +681,19 @@ function shownMembers(record: Record<string, unknown>, names: readonly string[],
  */
 function maskedAgain(line: unknown): unknown {
   if (!isRecord(line) || isMarker(line) || isDropped(line)) return line;
-  let next = shownMembers(line, ["reason", "ticket", "ticketWaiver", "message"], line);
+  let next = shownMembers(line, ["reason", "ticket", "ticketWaiver", "message"]);
   if (typeof line.script === "string") {
     const script = shownText("script", line.script, line);
     if (script !== line.script) next = { ...next, script, scriptMasked: true, maskVersion: MASK_VERSION };
   }
   if (isRecord(line.outcome)) {
-    const outcome = shownMembers(line.outcome, ["message", "failure"], line);
+    const outcome = shownMembers(line.outcome, ["message", "failure"]);
     if (outcome !== line.outcome) next = { ...next, outcome };
   }
   const analysis = line.analysis;
   if (isRecord(analysis) && Array.isArray(analysis.suppressions)) {
     const before: unknown[] = analysis.suppressions;
-    const suppressions = before.map((item) => (isRecord(item) ? shownMembers(item, ["reason"], line) : item));
+    const suppressions = before.map((item) => (isRecord(item) ? shownMembers(item, ["reason"]) : item));
     if (suppressions.some((item, index) => item !== before[index])) next = { ...next, analysis: { ...analysis, suppressions } };
   }
   return next;

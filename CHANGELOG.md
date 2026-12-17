@@ -1925,6 +1925,17 @@ EXEC-DYNAMIC-MEMBER` alone sent it, with no `--write`, no reason and no rollback
   names the current build. The current build and a kept build of the current masking still serve,
   and a build the check accepted serves the whole run, also when a discover publishes another
   meanwhile (FIX-040).
+- The knowledge the analyzer reads masks a field's reference qualifier, and the labels, names and
+  values it may show (a table's, a field's and a choice's label, a choice's value, a scope's name
+  and vendor), again while the current build is of an older masking version, as `kb` masks what it
+  shows; a domain's name is masked again wherever it is shown. Until a discover replaced such a
+  build, a qualifier, or a name, label or value (such as a choice's label or value in
+  KB-CHOICE-VALUE's fix, or a run's domain name) stored before a masking upgrade, reached the
+  analyzer or the output without the current masking. The names the analyzer looks up or matches
+  (tables, fields, scope namespaces, script includes) are read as stored. A test plants a secret in
+  every free-text column of such a build, and in every label and name but those keys and the
+  identifiers, and pins that none reaches the analyzer, a run's domain or its staleness check
+  unmasked (FIX-060).
 - A write-mode run (`--write`, or a write or tier-X operation the analyzer found) never posts
   without a durable `started` line, on any profile: the line is appended under the journal's lock
   and flushed to disk (fsync; on creation its folder too, except on Windows) before the POST.

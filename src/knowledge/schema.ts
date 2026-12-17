@@ -6,10 +6,22 @@
 // built on first use. When the build has a usable SQLite index (index.db, B-602) the same
 // lookups are answered from it instead, and `backend` is "sqlite"; close() releases the file.
 
+import { maskColumn } from "../mask/index.js";
 import { assessStaleness, readLive, type Staleness } from "./identity.js";
 import { IndexDb } from "./index-db.js";
 import { RowIndex, type IndexedRow } from "./row-index.js";
-import { knowledgeDir, readCurrent, readIdentity, readMeta, readTsv, type KnowledgeMeta, type Row, type Snapshot } from "./store.js";
+import {
+  knowledgeDir,
+  maskedByOlder,
+  readCurrent,
+  readIdentity,
+  readMeta,
+  readTsv,
+  STORED_RULES,
+  type KnowledgeMeta,
+  type Row,
+  type Snapshot,
+} from "./store.js";
 
 export interface TableDef {
   name: string;
@@ -43,10 +55,21 @@ export interface FieldDef {
   dependentOnField: string;
   /** simple / dynamic / advanced when a reference qualifier is set, else "" (also in builds before B-606). */
   qualifierKind: string;
-  /** The qualifier (condition or script), whole and masked by discover (OD-17, B-250). */
+  /**
+   * The qualifier (condition or script), whole and masked by discover (OD-17, B-250), and masked
+   * again when an older masking version stored it (FIX-060): the only free-text column a reader
+   * of the build takes.
+   */
   referenceQual: string;
   dynamicRefQual: string;
 }
+
+/**
+ * A stored value as a reader of the Schema gets it: the value of `column` in `file`, masked again by
+ * its column's rule (STORED_RULES) when an older masking version stored the build, as `kb grep`
+ * masks every hit; as stored otherwise (FIX-060).
+ */
+type Again = (file: string, column: string, value: string) => string;
 
 export interface ChoiceDef {
   /** The table the choice list is stored on (the table asked for or one of its ancestors). */
@@ -89,11 +112,11 @@ export interface StalenessOptions {
 
 const flag = (value: string | undefined): boolean => value === "true";
 
-function fieldDef(row: IndexedRow): FieldDef {
+function fieldDef(row: IndexedRow, again: Again): FieldDef {
   return {
     table: row.table ?? "",
     field: row.field ?? "",
-    label: row.label ?? "",
+    label: again("fields", "label", row.label ?? ""),
     type: row.type ?? "",
     reference: row.reference ?? "",
     maxLength: Number(row.max_length) || 0,
@@ -104,7 +127,7 @@ function fieldDef(row: IndexedRow): FieldDef {
     scope: row.scope ?? "",
     dependentOnField: row.dependent_on_field ?? "",
     qualifierKind: row.use_reference_qualifier ?? "",
-    referenceQual: row.reference_qual ?? "",
+    referenceQual: again("fields", "reference_qual", row.reference_qual ?? ""),
     dynamicRefQual: row.dynamic_ref_qual ?? "",
   };
 }
@@ -131,6 +154,14 @@ export class Schema {
   private db: IndexDb | undefined;
   /** A rebuilt row index is written back to the build (false: kept in memory only). */
   private readonly persist: boolean;
+  /**
+   * What a reader shows of the build that may hold instance text, as it gets it (FIX-060): a table's,
+   * a field's and a choice's label, a choice's value (compared in memory only), a scope's name and
+   * vendor, and a field's reference qualifier. The names readers look rows up or match by (tables and
+   * fields, which the row indexes and index.db key on, scope namespaces and script includes, which
+   * the analyzer matches the script's names with) are read as stored.
+   */
+  private readonly again: Again;
 
   constructor(instance: string, build: Snapshot, meta: KnowledgeMeta, home?: string, db?: IndexDb, persist = true) {
     this.instance = instance;
@@ -140,12 +171,16 @@ export class Schema {
     this.db = db;
     this.persist = persist;
     this.backend = db ? "sqlite" : "tsv";
+    const context = { host: meta.host };
+    this.again = maskedByOlder(meta)
+      ? (file, column, value) => (value ? maskColumn(STORED_RULES[file]?.[column] ?? "text", value, context) : value)
+      : (_file, _column, value) => value;
     this.tableRows = new Map(
       (db ? db.all("tables") : readTsv(instance, "tables", home, build)).map((row: Row) => [
         row.name ?? "",
         {
           name: row.name ?? "",
-          label: row.label ?? "",
+          label: this.again("tables", "label", row.label ?? ""),
           parent: row.parent ?? "",
           scope: row.scope ?? "",
           extendable: flag(row.extendable),
@@ -205,7 +240,7 @@ export class Schema {
   ownFields(table: string): FieldDef[] {
     let fields = this.ownCache.get(table);
     if (!fields) {
-      fields = this.rows("fields", table).map(fieldDef);
+      fields = this.rows("fields", table).map((row) => fieldDef(row, this.again));
       this.ownCache.set(table, fields);
     }
     return fields;
@@ -277,8 +312,8 @@ export class Schema {
       list = this.rows("choices", table).map((row) => ({
         table: row.table ?? "",
         field: row.field ?? "",
-        value: row.value ?? "",
-        label: row.label ?? "",
+        value: this.again("choices", "value", row.value ?? ""),
+        label: this.again("choices", "label", row.label ?? ""),
         sequence: row.sequence ?? "",
       }));
       this.choiceCache.set(table, list);
@@ -290,9 +325,9 @@ export class Schema {
     this.scopeRows ??= readTsv(this.instance, "scopes", this.home, this.build).map((row) => ({
       sysId: row.sys_id ?? "",
       scope: row.scope ?? "",
-      name: row.name ?? "",
+      name: this.again("scopes", "name", row.name ?? ""),
       version: row.version ?? "",
-      vendor: row.vendor ?? "",
+      vendor: this.again("scopes", "vendor", row.vendor ?? ""),
       class: row.class ?? "",
       jsLevel: row.js_level ?? "",
       active: flag(row.active),

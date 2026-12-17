@@ -384,8 +384,11 @@ function buildMasking(dir: string): number | undefined {
   }
 }
 
+/** True when `meta` names an older masking version than this one: one that is no number reads as 1 (before B-250 recorded it), as buildMasking reads it; a newer version's build is left alone. */
+export const maskedByOlder = (meta: { masking?: unknown }): boolean => (typeof meta.masking === "number" ? meta.masking : 1) < MASK_VERSION;
+
 /** True when the build in `dir` was masked by an older masking version than this one; a newer version's build is left alone. */
-const olderMasking = (dir: string): boolean => (buildMasking(dir) ?? 1) < MASK_VERSION;
+const olderMasking = (dir: string): boolean => maskedByOlder({ masking: buildMasking(dir) });
 
 /**
  * Deletes the build folder `dir`, best effort: an open handle (Windows) leaves it for the next try.

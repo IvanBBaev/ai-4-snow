@@ -8,14 +8,16 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { FIXED_NOW, runCli, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptOutput, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
-import { fakeSysId, keysetPage, pageRequest, plausible, sameKnowledge } from "./support/knowledge.mjs";
+import { fakeSysId, keysetPage, knowledgeFixture, pageRequest, plausible, sameKnowledge } from "./support/knowledge.mjs";
 import { tempDir } from "./support/tmp.mjs";
 import { DATASETS, extract, pageScript, redactRows } from "../build/knowledge/extract.js";
 import { discover, DISCOVER_LOCK_TTL_MS } from "../build/knowledge/discover.js";
 import { acquireLock, LOCK_GRACE_MS } from "../build/lock.js";
-import { indexNotice, sqliteStatus } from "../build/knowledge/index-db.js";
+import { indexNotice, sqliteStatus, writeIndexDb } from "../build/knowledge/index-db.js";
 import { LIVE_FILE, STALE_FILE } from "../build/knowledge/identity.js";
 import { LINEAGE_FILE, readLineage } from "../build/knowledge/lineage.js";
+import { writeRowIndex } from "../build/knowledge/row-index.js";
+import { openSchema } from "../build/knowledge/schema.js";
 import { CHECKPOINT_FILE, Staging, STAGING_DIR } from "../build/knowledge/staging.js";
 import { MASK_VERSION } from "../build/mask/index.js";
 import {
@@ -28,6 +30,7 @@ import {
   purgeReplacedBuilds,
   readMeta,
   readTsv,
+  STORED_RULES,
   unescapeTsv,
   writeKnowledge,
 } from "../build/knowledge/store.js";
@@ -2003,6 +2006,212 @@ test("run --kb keeps the build its check accepted for the whole run: a build pub
   assert.equal(json.kb.stale?.reason, "build", "kb.stale is the accepted build's verdict, not the new build's");
   assert.equal(json.analysis?.knowledge?.build, accepted, "the analyzer judged the script against the accepted build");
   assert.equal(json.analysis.findings.find((finding) => finding.rule === "KB-UNKNOWN-FIELD")?.line, 2);
+});
+
+/** A value the current masking masks, by a free-text column's rule, around `word` (FIX-060); a query's value holds a space, which only the `query` rule masks whole. */
+const PLANTED = {
+  query: (word) => `u_password=${word} ${word}^active=true`,
+  text: (word) => `password=${word}`,
+  url: (word) => `https://admin:${word}@api.example.com/v1?token=${word}`,
+  code: (word) => `var password = "${word}";`,
+};
+const PLANTED_WORD = /zq7planted\d+x/g;
+/**
+ * The name columns FIX-060 reads as stored: the names readers look rows up or match by (tables and fields, scope
+ * namespaces, script includes, a view's table), and identifiers and enumerations, which the current masking leaves as
+ * they are; a column named here in any file, or in its file's list. Every other name column, a label or a name a person
+ * writes, may hold instance text: the Schema masks it again when it shows it, and the pin plants a token in it.
+ */
+const KEPT = new Set([
+  ...["table", "field", "parent", "scope", "kind", "type", "reference", "dependent_on_field", "use_reference_qualifier"],
+  ...["dynamic_ref_qual", "base_table", "target", "qualifier_kind", "version", "class", "js_level", "api_name", "access"],
+  ...["when", "ui_type", "domain_path", "status", "run_as", "applies_to", "queries_from", "trigger_type"],
+  ...["trigger_definition", "http_method", "authentication_type", "view", "prefix", "operation"],
+]);
+const KEPT_IN = { tables: ["name"], script_includes: ["name"], db_views: ["name"], acls: ["name"] };
+/** A column the pin plants a secret in: free text by its rule (a column STORED_RULES does not name is free text), or a name or label that is not KEPT. */
+const plantable = (file, column, rule) =>
+  !["id", "name", "flag", "number", "date"].includes(rule) || (rule === "name" && !KEPT.has(column) && !(KEPT_IN[file] ?? []).includes(column));
+/** A name's plant is a token by its own shape, which the current masking masks in a name too: a name keeps `name=value` pairs. */
+const plantedLabel = (value, word) => `${value || "Planted"} ghp_${`${word}${"A".repeat(36)}`.slice(0, 36)}`;
+/** The column of an added row that points at another file's row, and that file's column it holds. */
+const LINKS = {
+  flow_triggers: { flow: ["flows", "sys_id"] },
+  rest_resources: { api: ["rest_apis", "sys_id"] },
+  rest_functions: { rest_message: ["rest_messages", "sys_id"] },
+  ui_policy_actions: { policy: ["ui_policies", "sys_id"] },
+  data_policy_rules: { policy: ["data_policies", "sys_id"] },
+  db_view_tables: { view: ["db_views", "name"] },
+};
+
+/**
+ * Puts a planted secret in every plantable column of every stored file of the build in `dir`, as an older masking version
+ * may have left one. Every file without a row, or without its file, gets one row, on incident's caller_id (a dictionary
+ * override's base table task; a relationship applies to and queries from incident), with its own sys_id, and a column
+ * that points at another file's row holds that file's first row (LINKS; a view named incident; a link to a file not yet
+ * read fails), so a reader that looks rows up by table or field, or joins them on that column, meets the secret; incident
+ * gets a string field `u_planted_choice` with two choices. Rebuilds the row indexes and index.db from the files. Returns
+ * the file and column of each planted word.
+ */
+function plantSecrets(dir) {
+  const keys = { table: "incident", field: "caller_id", base_table: "task", scope: "global", applies_to: "incident", queries_from: "incident" };
+  const own = { db_views: { name: "incident" } };
+  const plain = { flag: "true", number: "1", date: "2026-01-01 00:00:00" };
+  const added = {
+    fields: [{ table: "incident", field: "u_planted_choice", label: "Planted choice", type: "string", max_length: "40", active: "true", scope: "global" }],
+    choices: [
+      { table: "incident", field: "u_planted_choice", value: "1", label: "New", sequence: "100" },
+      { table: "incident", field: "u_planted_choice", value: "2", label: "Closed", sequence: "200" },
+    ],
+  };
+  const planted = new Map();
+  const word = (file, column) => {
+    const next = `zq7planted${planted.size}x`;
+    planted.set(next, `${file}.${column}`);
+    return next;
+  };
+  const first = {};
+  let ids = 0;
+  for (const [file, rules] of Object.entries(STORED_RULES)) {
+    const tsv = path.join(dir, `${file}.tsv`);
+    const lines = existsSync(tsv) ? readFileSync(tsv, "utf8").split("\n").filter(Boolean) : [Object.keys(rules).join("\t")];
+    const header = (lines[0] ?? "").split("\t");
+    const ruleOf = (column) => rules[column] ?? "text";
+    const rows = lines.slice(1).map((line) => line.split("\t").map(unescapeTsv));
+    const linked = (column) => {
+      const [target, held] = LINKS[file]?.[column] ?? [];
+      if (!target) return undefined;
+      assert.ok(first[target], `${file}.${column} points at ${target}, which STORED_RULES lists before ${file}`);
+      return first[target][held];
+    };
+    for (const row of added[file] ?? []) rows.push(header.map((column) => row[column] ?? plain[ruleOf(column)] ?? ""));
+    if (!rows.length) {
+      rows.push(
+        header.map(
+          (column) =>
+            own[file]?.[column] ??
+            keys[column] ??
+            linked(column) ??
+            plain[ruleOf(column)] ??
+            (ruleOf(column) === "id" ? fakeSysId(0xf0600 + ids++) : `planted_${column}`),
+        ),
+      );
+    }
+    first[file] = Object.fromEntries(header.map((column, at) => [column, rows[0][at]]));
+    for (const row of rows) {
+      header.forEach((column, at) => {
+        const rule = ruleOf(column);
+        if (!plantable(file, column, rule)) return;
+        row[at] = rule === "name" ? plantedLabel(row[at], word(file, column)) : PLANTED[rule](word(file, column));
+      });
+    }
+    writeFileSync(tsv, `${[header.join("\t"), ...rows.map((row) => row.map(escapeTsv).join("\t"))].join("\n")}\n`);
+  }
+  for (const dataset of ["fields", "choices"]) writeRowIndex(dir, dataset);
+  writeIndexDb(dir);
+  return planted;
+}
+
+/** Every planted word in `text`, by the file and column it was planted in. */
+const leaked = (text, planted) => [...new Set(text.match(PLANTED_WORD) ?? [])].map((word) => planted.get(word) ?? word);
+
+test("FIX-060: a current build of an older masking gives the analyzer, the run's domain and the staleness check no free-text column, and no label or name but the keys they look up, unmasked; the Schema masks them again", async () => {
+  const env = { AI4SNOW_HOME: process.env.AI4SNOW_HOME };
+  // B-340: a synthetic profile keeps and shows the domains' names, so the run's domain names one.
+  writeInstance(env, "ds", { dataClass: "synthetic" });
+  const fixture = { ...knowledgeFixture("acme-ds"), domainNames: true };
+  const [, , beta] = fixture.datasets.domains.map(([sysId]) => sysId);
+  // Built before the run's clock, so the platform build the run reports judges it.
+  writeKnowledge("ds", "ds1.service-now.com", fixture, 1, undefined, { now: () => new Date(FIXED_NOW - 86_400_000) });
+  const build = currentBuild("ds");
+  const planted = plantSecrets(build.dir);
+  const covered = Object.entries(STORED_RULES).flatMap(([file, rules]) =>
+    Object.entries(rules)
+      .filter(([column, rule]) => plantable(file, column, rule))
+      .map(([column]) => `${file}.${column}`),
+  );
+  for (const column of ["choices.value", "choices.label", "tables.label", "scopes.vendor", "domains.name", "business_rules.name", "db_views.label"]) {
+    assert.ok(covered.includes(column), `${column} is plantable`);
+  }
+  assert.deepEqual(
+    covered.filter((column) => ![...planted.values()].includes(column)),
+    [],
+    "every free-text column, and every label and name but the keys, holds a planted secret",
+  );
+  // The masking upgrade: the current build is of an older version until a discover replaces it: the version before, one
+  // from before B-250 recorded none, or a meta.json whose version is no number (read as 1).
+  const metaFile = path.join(build.dir, "meta.json");
+  const { masking: _masking, ...unstamped } = JSON.parse(readFileSync(metaFile, "utf8"));
+  const stamp = (masking) => writeFileSync(metaFile, JSON.stringify(masking === undefined ? unstamped : { ...unstamped, masking }));
+
+  // The analyzer's knowledge: every lookup of the Schema, through index.db where it is usable and through the TSV files.
+  const backends = [];
+  for (const withDb of sqliteStatus().sqlite ? [true, false] : [false]) {
+    if (!withDb) rmSync(path.join(build.dir, "index.db"), { force: true });
+    for (const masking of [MASK_VERSION - 1, undefined, "x"]) {
+      stamp(masking);
+      const schema = openSchema("ds");
+      const what = `${schema.backend}, masking ${masking}`;
+      try {
+        backends.push(schema.backend);
+        const seen = [schema.tableNames(), schema.scopes(), [...(schema.scriptIncludeNames() ?? [])], schema.staleness(), schema.describe()];
+        for (const table of schema.tableNames()) {
+          seen.push(schema.table(table), schema.ancestors(table), schema.descendants(table), schema.fields(table));
+          for (const { field } of schema.ownFields(table)) {
+            seen.push(schema.field(table, field), schema.walk(table, field), schema.choices(table, field), schema.definedBelow(table, field));
+          }
+        }
+        for (const scope of schema.scopes()) seen.push(schema.scope(scope.sysId), schema.scope(scope.scope));
+        assert.deepEqual(leaked(JSON.stringify(seen), planted), [], what);
+        // The qualifier, the labels and the choices' values stay, masked again by their columns' rules.
+        assert.equal(schema.field("incident", "caller_id").referenceQual, "u_password=[REDACTED:secret]^active=true", what);
+        assert.deepEqual(
+          schema.choices("incident", "u_planted_choice").map(({ value, label }) => [value, label]),
+          [
+            ["1 [REDACTED:secret]", "New [REDACTED:secret]"],
+            ["2 [REDACTED:secret]", "Closed [REDACTED:secret]"],
+          ],
+          what,
+        );
+        assert.equal(schema.field("incident", "u_planted_choice").label, "Planted choice [REDACTED:secret]", what);
+        assert.match(schema.table("incident").label, / \[REDACTED:secret\]$/, what);
+      } finally {
+        schema.close();
+      }
+    }
+  }
+  assert.deepEqual(backends, sqliteStatus().sqlite ? ["sqlite", "sqlite", "sqlite", "tsv", "tsv", "tsv"] : ["tsv", "tsv", "tsv"]);
+  stamp(MASK_VERSION - 1);
+
+  // A run: the analyzer judges the script by this build, lists the choices of a value no choice holds, names the
+  // session's domain from it, and finds the build stale by the platform build the instance reports; STALE.md says why.
+  // `check` judges it too, without a run.
+  const script = path.join(tempDir("ai4snow-kb-"), "q.js");
+  writeFileSync(
+    script,
+    "var gr = new GlideRecord('incident');\ngr.addQuery('caller_id.u_value', 'x');\ngr.addQuery('u_missing', 'x');\ngr.addQuery('u_planted_choice', 'zzz');\ngr.setLimit(5);\ngr.query();\nreturn gr.getRowCount();\n",
+  );
+  const live = { capture: {}, sessionDomain: beta, build: "glide-planted-other" };
+  const fake = fakeFetch(scriptsBackground(scriptOutput((m) => [`${m.result}1`, `${m.meta}${JSON.stringify(live)}`])));
+  const run = await runCli(["run", script, "-i", "ds"], { env, fetchImpl: fake.fetchImpl });
+  assert.equal(run.exit, 0, run.stdout);
+  assert.equal(run.json.analysis?.knowledge?.build, build.id, "the analyzer read this build");
+  assert.equal(run.json.analysis.findings.find((finding) => finding.rule === "KB-UNKNOWN-FIELD")?.line, 3);
+  const choice = run.json.analysis.findings.find((finding) => finding.rule === "KB-CHOICE-VALUE");
+  assert.equal(choice?.line, 4);
+  assert.equal(choice.fix, "Use a stored value: 1 [REDACTED:secret] (New [REDACTED:secret]), 2 [REDACTED:secret] (Closed [REDACTED:secret]).");
+  assert.deepEqual(run.json.domain, { sysId: beta, name: "ACME Beta [REDACTED:secret]" });
+  assert.equal(run.json.kb?.stale?.reason, "build");
+  const stale = readFileSync(path.join(knowledgeDir("ds"), STALE_FILE), "utf8");
+  const checked = await runCli(["check", script, "-i", "ds"], { env });
+  assert.equal(checked.exit, 0, checked.stdout);
+  for (const [what, text] of [
+    ["run", `${run.stdout}${run.stderr}`],
+    ["STALE.md", stale],
+    ["check", `${checked.stdout}${checked.stderr}`],
+  ]) {
+    assert.deepEqual(leaked(text, planted), [], what);
+  }
 });
 
 test(

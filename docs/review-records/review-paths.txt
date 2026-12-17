@@ -58,6 +58,9 @@ src/node-guard.ts                                                      security
 # what withholds the names of domains a build did not keep or may not show (B-340)
 src/knowledge/{grep,view,domains}.ts                                   security
 src/knowledge/pages/{core,mermaid,flow,objects,policies,table}.ts      security
+# The knowledge the analyzer reads, which masks a reference qualifier and the labels, names and
+# values it may show again when an older masking version stored them (FIX-060)
+src/knowledge/schema.ts                                                security
 # The approval of a write outside a story (B-931): the binding, and the flag file that checks it
 # before any request
 src/approve-hash.ts                                                    security
@@ -84,6 +87,8 @@ src/{protocol,page,script-input,output,untrusted,errors,runner,bin}.ts contract
 src/reason.ts                                                          contract
 schemas/**                                                             contract
 src/knowledge/{store,index-db,staging}.ts                              contract
+# The row indexes the analyzer's knowledge (src/knowledge/schema.ts) reads fields and choices through (FIX-060)
+src/knowledge/row-index.ts                                             contract
 # The only ways `run` and `probe` reach the runner, with the single flight around a POST (B-233, B-023)
 src/flags/timeout.ts                                                   contract
 # OD-38 (C16): doctor, incremental discover, the goldens, the skill and the coverage floors (B-130)

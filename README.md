@@ -2069,7 +2069,12 @@ holds waits for a later command. `kb`, `check` and `doctor` never delete it; `do
 waits. Every such deletion, also by a discover's rotation, is recorded in `deleted-builds.json`
 (the build id, the reason `older-masked`, the masking version and the time). `run --kb` refuses
 such a build, deleted or still kept, says why and names the current one (B-250, OD-36, OD-62,
-FIX-040). A newer ai-4-snow's builds and staged rows are left alone:
+FIX-040). The current build is read whatever its masking until a discover replaces it: `kb` masks
+what it shows again, the knowledge the analyzer reads masks a field's reference qualifier (the only
+free-text column that the analyzer, a run's domain and its staleness check take from it) and the
+labels, names and values it may show (a table's, a field's and a choice's label, a choice's
+value, a scope's name and vendor) again, and a domain's name is masked again wherever it is shown (FIX-060). A newer
+ai-4-snow's builds and staged rows are left alone:
 `kb` warns, and `--resume` of its rows exits 2 before
 anything is sent. A discover holds the instance's `lock` file: a second `discover` of the same
 instance exits 2 with `failure: "busy"` and the `startedAt` of the running one, and sends

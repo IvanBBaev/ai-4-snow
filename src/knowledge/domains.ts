@@ -6,6 +6,7 @@
 // Knowledge of an instance that is not domain separated has neither: every helper here then
 // leaves its rows as they are.
 
+import { maskColumn } from "../mask/index.js";
 import type { Row } from "./store.js";
 
 /** sys_domain value of records in the global domain. */
@@ -20,12 +21,16 @@ export interface DomainRef {
 /**
  * Domain names by sys_id, from domains.tsv rows; the global domain is always known. With `kept`
  * false (a build that did not keep names, or one made before B-340 on any class) no other name
- * is read, so every view shows the sys_id.
+ * is read, so every view shows the sys_id. Each name is masked again by its column's rule, whatever
+ * masking version stored it (FIX-060), without the instance's host, which discover's masking had: one
+ * the current version stored masks to itself, save a sys_id in a URL on the instance's own host,
+ * which this masks too. It only masks more; a build of an older version shows the name masked.
  */
 export function domainNames(rows: Row[], kept = true): Map<string, string> {
   const names = new Map<string, string>([[GLOBAL_DOMAIN, GLOBAL_DOMAIN]]);
   if (!kept) return names;
-  for (const row of rows) if (row.sys_id && row.name) names.set(row.sys_id, row.name);
+  // `name`: the rule of domains.tsv's name in STORED_RULES (store.ts, which imports this module).
+  for (const row of rows) if (row.sys_id && row.name) names.set(row.sys_id, maskColumn("name", row.name));
   return names;
 }
 

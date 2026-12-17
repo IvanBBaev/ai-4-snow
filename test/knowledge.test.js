@@ -1958,8 +1958,11 @@ test("an open handle on the current build's files does not stop the next builds"
   }
 });
 
+/** The host discover stores for profile dev (writeInstance's): a command compares it with the profile's, a host without a dot as it is (FIX-245). */
+const DEV_HOST = "dev1.service-now.com";
+
 test("the old flat layout moves into a build on first read", async () => {
-  writeKnowledge("dev", "dev1", extracted, 10);
+  writeKnowledge("dev", DEV_HOST, extracted, 10);
   const root = knowledgeDir("dev");
   const build = currentBuild("dev").dir;
   // Flat layouts predate instance.json (B-301), the row indexes (B-313) and index.db (B-602).
@@ -2020,8 +2023,8 @@ async function pausedAcrossTwoSwaps(paused, read) {
   fs.readFileSync = function (file, ...rest) {
     if (!swapped && file === meta) {
       swapped = true;
-      writeKnowledge("dev", "dev1", next, 11);
-      writeKnowledge("dev", "dev1", next, 12);
+      writeKnowledge("dev", DEV_HOST, next, 11);
+      writeKnowledge("dev", DEV_HOST, next, 12);
     }
     return realRead.call(this, file, ...rest);
   };
@@ -2041,7 +2044,7 @@ async function pausedAcrossTwoSwaps(paused, read) {
 }
 
 test("a reader paused between resolving the current build and reading its meta.json while two builds are published reads the new one", async () => {
-  writeKnowledge("dev", "dev1", extracted, 10);
+  writeKnowledge("dev", DEV_HOST, extracted, 10);
   const meta = await pausedAcrossTwoSwaps(currentBuild("dev"), () => readMeta("dev"));
   assert.ok(meta, "the knowledge was reported missing");
   assert.equal(meta.buildId, pointer());
@@ -2058,7 +2061,7 @@ test("a reader paused between resolving the current build and reading its meta.j
 });
 
 test("kb status points at the current build's folder", async () => {
-  writeKnowledge("dev", "dev1", extracted, 10);
+  writeKnowledge("dev", DEV_HOST, extracted, 10);
   writeInstance({ AI4SNOW_HOME: process.env.AI4SNOW_HOME }, "dev");
   const { json } = await runCli(["kb", "status", "-i", "dev"], { env: { AI4SNOW_HOME: process.env.AI4SNOW_HOME } });
   assert.equal(json.dir, currentBuild("dev").dir);

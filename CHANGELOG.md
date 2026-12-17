@@ -1006,7 +1006,7 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   folder that exists but cannot be listed is refused the same way by every command but `doctor`,
   which reports it. `add` now writes a host without a dot (a custom domain such as
   `https://intranet`, an IPv6 address) with its `https://`, so every command reads it back as that
-  host: it wrote `intranet`, which every command read as `intranet.service-now.com`, another
+  host: it wrote `intranet`, which every command read as `intranet` under service-now.com, another
   instance, where the first `probe` or `run` sent the password. A profile is exactly a file named
   `<name>.env` in the profiles folder: another file that the file system opens by that path
   (`b.ENV`, or a name with a Kelvin sign as `K.env`) is no profile, and `-i b` is refused with the

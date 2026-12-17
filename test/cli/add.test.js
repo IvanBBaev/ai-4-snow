@@ -218,7 +218,7 @@ test("add proposes a class for the host every loader reads back: a dotless custo
 test("a profile that names a custom domain without a dot or a scheme, as an older add wrote it, makes every command but doctor refuse; doctor reports it; the value never shows", async () => {
   const env = testEnv();
   writeInstance(env, "a", { host: "dev.example.com", customDomain: true });
-  // What an older `add --custom-domain --host https://s3cretvalue` wrote: every reader took it as s3cretvalue.service-now.com.
+  // What an older `add --custom-domain --host https://s3cretvalue` wrote: every reader took it as the instance s3cretvalue under service-now.com.
   writeInstance(env, "old", { host: "s3cretvalue", customDomain: true });
   for (const name of commandNames()) {
     const out = await runCli([...name.split(" "), ...(/^agent (un)?install$/.test(name) ? ["--dry-run"] : [])], { env });

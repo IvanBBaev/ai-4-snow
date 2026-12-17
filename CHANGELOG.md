@@ -999,6 +999,19 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   table the parameters name, a story frame's refusals), and a test pins that the catalogue and the
   server globals name the same set. The names past `Packages`, `java`, `javax` and `JavaImporter`
   are standard Rhino, not yet observed on the platform (`verified: false`) (FIX-159).
+- Two profiles whose hosts differ but map to one instance key (`dev.example.com` and
+  `dev-example.com`, `https://[2001:db8::1]` and `https://[2001:db8:1::]`) no longer share its
+  history, state and approval keys: `add` refuses the second, naming both, and a pair written by hand
+  makes every command exit 64 (`config`), naming both, before it reads or writes a store. A profiles
+  folder that exists but cannot be listed is refused the same way by every command but `doctor`,
+  which reports it. `add` now writes a host without a dot (a custom domain such as
+  `https://intranet`, an IPv6 address) with its `https://`, so every command reads it back as that
+  host: it wrote `intranet`, which every command read as `intranet.service-now.com`, another
+  instance, where the first `probe` or `run` sent the password. Known issue: a profile that an older
+  `add --custom-domain` wrote for such a host cannot be told from a profile of the instance it names,
+  so it still points at `<host>.service-now.com`. Check `SN_INSTANCE` in each profile with
+  `SN_CUSTOM_DOMAIN=true`; where it has no dot, remove the profile and add it again with the full URL
+  (`--host https://<host> --custom-domain`), or write that URL into `SN_INSTANCE` (FIX-245).
 - A record the analyzer cannot be sure of (one a template's tag gives, or one that `table` gives
   through a variable that holds `A4S`, declared or not) counts as a value of no known type for the
   namespace rule and the never list's checks of a field set: a member of it whose name says it runs

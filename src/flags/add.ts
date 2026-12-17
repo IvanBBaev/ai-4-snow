@@ -9,7 +9,17 @@
 
 import { lstatSync, rmSync } from "node:fs";
 import path from "node:path";
-import { addInstance, instancesDir, listInstanceNames, loadProfileFlags, profileHost, resolveInstanceName, setProfileClass, type Env } from "../config.js";
+import {
+  addInstance,
+  instancesDir,
+  listInstanceNames,
+  loadProfileFlags,
+  normalizeBaseUrl,
+  profileHost,
+  resolveInstanceName,
+  setProfileClass,
+  type Env,
+} from "../config.js";
 import {
   classRank,
   classState,
@@ -218,7 +228,8 @@ export async function addCommand(ctx: AddContext, gates: Readonly<AddGates> = AD
   // Everything that can be refused is, before a person is asked anything.
   addInstance(name, host, user, true, ctx.deps.env, { customDomain, check: true });
   classFlag(ctx.values);
-  const chosen = await dataClass(ctx, name, shownHostOf(host));
+  // The host as every loader reads the profile back (FIX-245): the class proposal judges that one.
+  const chosen = await dataClass(ctx, name, new URL(normalizeBaseUrl(host, { customDomain, label: "--host" })).host);
   const decide = (): { left: ReadRecord; confirmed: DataClass; warnings: string[] } => {
     // A record an earlier profile of this name left: without a person at a terminal its higher class stays.
     const left = readClassRecord(ctx.home, name);
@@ -289,16 +300,6 @@ function appliedBefore(read: ReadRecord, dataClass: DataClass): DataClass {
   if (read.state === "absent") return dataClass;
   const applied = read.state === "ok" ? read.record.applied : "synthetic";
   return classRank(applied) < classRank(dataClass) ? applied : dataClass;
-}
-
-/** The host as the policy compares it: what `--host` names, in lower case, a bare label under service-now.com. */
-function shownHostOf(host: string): string {
-  const bare = host
-    .trim()
-    .toLowerCase()
-    .replace(/^https:\/\//, "")
-    .replace(/\/+$/, "");
-  return bare.includes(".") ? bare : `${bare}.service-now.com`;
 }
 
 /** What `class` reads of the CLI's Context. */

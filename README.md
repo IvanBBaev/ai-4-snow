@@ -234,15 +234,18 @@ SN_PROTECTED=false
   parsed host name, and only a plain dotted one (a value that is itself a dotted host name
   shows); `instances` shows it empty, with the `problem`.
   A host outside `*.service-now.com` / `*.servicenowservices.com` needs `add --custom-domain`,
-  which stores `SN_CUSTOM_DOMAIN=true`; `instances` shows it as `customDomain`.
+  which stores `SN_CUSTOM_DOMAIN=true`; `instances` shows it as `customDomain`. A bare name without
+  a dot is read as `<name>.service-now.com`, so `add` writes a host without a dot (a custom domain
+  such as `https://intranet`, an IPv6 address) with its `https://`, and every command reads it back
+  as that host (FIX-245).
 - Instance names are lower-cased by `add` and `use`, may not be Windows device names (`con`,
   `nul`, `com1`, …) and may not differ from an existing name only by case.
 - Two profiles may point at one host, in any case, with `:443` or a trailing dot, and then share its
   stores. Two hosts that differ but map to one instance key (`dev.example.com` and `dev-example.com`,
   `https://[2001:db8::1]` and `https://[2001:db8:1::]`) would share the history, the state and the
   approval keys: `add` refuses the second, and a pair written by hand makes every command exit 64,
-  naming both profiles, before it reads or writes a store (FIX-245). A profiles folder the CLI
-  cannot list is not checked; `doctor` fails it.
+  naming both profiles, before it reads or writes a store (FIX-245). A profiles folder that exists
+  but cannot be listed makes every command but `doctor` exit 64 the same way.
 - `AI4SNOW_INSTANCE` overrides the default instance.
 
 ### The authorisation record

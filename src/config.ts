@@ -407,15 +407,11 @@ export function addInstance(
     );
   }
   if (clash || existsSync(file)) throw new ConfigError(`Instance "${name}" already exists: ${file}`);
-  const stored = new URL(baseUrl).host;
-  // The host as every loader reads the profile back; one it does not read is checked as given.
-  let readBack: string | undefined;
-  try {
-    readBack = hostOf({ SN_INSTANCE: stored, ...(customDomain ? { SN_CUSTOM_DOMAIN: "true" } : {}) });
-  } catch (error) {
-    if (!(error instanceof ConfigError)) throw error;
-  }
-  const shared = sharedKey([...profileHosts(env), { name, host: readBack ?? stored }]);
+  const parsedHost = new URL(baseUrl).host;
+  // Written so that every loader reads it back as this host: one without a dot (a dotless custom domain, an
+  // IPv6 literal) keeps its scheme, as a loader reads a bare name as `<name>.service-now.com`.
+  const stored = readsBackAs(parsedHost, customDomain) === parsedHost ? parsedHost : baseUrl;
+  const shared = sharedKey([...profileHosts(env), { name, host: parsedHost }]);
   if (shared?.second.name === name) {
     throw new ConfigError(
       `Instance "${name}"${on(shared.second.host)} would share its instance key with instance "${shared.first.name}"${on(shared.first.host)}, a different host, and so its history, state and approval keys. The profile was not written`,
@@ -491,6 +487,16 @@ function hostOf(values: Record<string, string>): string {
   return new URL(normalizeBaseUrl(values.SN_INSTANCE ?? "", { customDomain: customDomainFlag(values) })).host;
 }
 
+/** The host every loader reads from an SN_INSTANCE value, or undefined when it reads none. */
+function readsBackAs(value: string, customDomain: boolean): string | undefined {
+  try {
+    return hostOf({ SN_INSTANCE: value, ...(customDomain ? { SN_CUSTOM_DOMAIN: "true" } : {}) });
+  } catch (error) {
+    if (error instanceof ConfigError) return undefined;
+    throw error;
+  }
+}
+
 const profileFile = (name: string, env: Env): string => path.join(instancesDir(env), `${name}.env`);
 
 /** ` on <host>` for a message, or nothing when the host is not a plain DNS name (FIX-014). */
@@ -504,18 +510,26 @@ function on(host: string): string {
  * ends in `.env` in any case counts, read by the path the loaders open (`<name>.env`, which a
  * case-insensitive file system also finds as `<name>.ENV`). A profile whose file cannot be read, does
  * not parse or names a host the CLI refuses is left out: every loader refuses it too. A folder that
- * cannot be listed is not checked: doctor fails it (FIX-018). Any other error is thrown, as the
- * profiles cannot be checked then.
+ * exists but cannot be listed is refused, as a loader may still open a profile in it by its name (search
+ * without read access), unless `unlisted` is "skip": doctor runs on to report it (FIX-018). Any other
+ * error is thrown, as the profiles cannot be checked then.
  */
-function profileHosts(env: Env): { name: string; host: string }[] {
+function profileHosts(env: Env, options: { unlisted?: "skip" } = {}): { name: string; host: string }[] {
   const systemError = (error: unknown): boolean => typeof (error as NodeJS.ErrnoException | undefined)?.syscall === "string";
   const dir = instancesDir(env);
   let entries: string[];
   try {
-    entries = existsSync(dir) ? readdirSync(dir).sort() : [];
+    entries = readdirSync(dir).sort();
   } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    // No folder there: no loader opens a profile.
+    if (code === "ENOENT" || code === "ENOTDIR") return [];
     if (!systemError(error)) throw error;
-    return [];
+    if (options.unlisted === "skip") return [];
+    throw new ConfigError(
+      `The profiles folder ${dir} cannot be listed (${code}), so no command can check that two of its profiles never share an instance key`,
+      "give the folder back its owner's read and search access (mode 0700); ai-4-snow doctor reports what else it finds",
+    );
   }
   const hosts: { name: string; host: string }[] = [];
   for (const entry of entries) {
@@ -541,11 +555,12 @@ function keysShared(shared: { first: { name: string; host: string }; second: { n
 /**
  * FIX-245: the profile loader's check, which the CLI runs at start, before any command reads or
  * writes a store. Two profiles whose hosts differ but share an instance key are refused, as every
- * store keyed by it (the history, the state folder, the approval keys) would mix the two instances.
+ * store keyed by it (the history, the state folder, the approval keys) would mix the two instances,
+ * and so is a profiles folder that cannot be listed, unless `unlisted` is "skip" (doctor's).
  * The same host in two profiles, written in another case, with the port or a trailing dot, shares its stores as before.
  */
-export function assertKeysApart(env: Env = process.env): void {
-  const shared = sharedKey(profileHosts(env));
+export function assertKeysApart(env: Env = process.env, options: { unlisted?: "skip" } = {}): void {
+  const shared = sharedKey(profileHosts(env, options));
   if (shared) throw keysShared(shared, env);
 }
 

@@ -3827,8 +3827,9 @@ async function dispatch(argv: string[], io: CliIo, deps: ResolvedDeps, called: {
     return EXIT.ok;
   }
   if (subcommand !== undefined) called.command = `${name} ${subcommand}`;
-  // FIX-245: two profiles whose hosts share an instance key are refused before anything reads or writes a store.
-  assertKeysApart(deps.env);
+  // FIX-245: two profiles whose hosts share an instance key are refused before anything reads or writes a store, and so
+  // is a profiles folder that cannot be listed, but by doctor, which reports it (FIX-018).
+  assertKeysApart(deps.env, command.name === "doctor" ? { unlisted: "skip" } : {});
   if (["run", "probe", "discover"].includes(command.name)) {
     const insecure = insecureTlsProblem(deps.env);
     if (insecure) throw new ConfigError(insecure, "unset NODE_TLS_REJECT_UNAUTHORIZED; to trust a corporate CA, set NODE_EXTRA_CA_CERTS to its PEM file");

@@ -535,10 +535,11 @@ These hold today, on `main`:
   reason also by the shape of their runs (FIX-157); on disk, the sweep before every history read or
   write masks them again, as `history show` reads them, every free-text string of a line at any depth
   (a waiver, an outcome's failure, a 0.1 line's too, a suppression's reason, a flag's note, a string an
-  older CLI nested in another member) and the whole value of a member whose name names a secret, in a
-  journal whose marker names an older masking or an older scrub, once for each (FIX-250, FIX-272); a
-  member the CLI writes in a fixed form (an id, a time, a code, a fingerprint) and the members' names
-  keep their text. A line this CLI writes holds its free text as `history show` reads it from the first
+  older CLI nested under another member's name) and the whole value of a member whose name names a
+  secret, in a journal whose marker names an older masking or an older scrub, once for each (FIX-250,
+  FIX-272); a string under a name the CLI writes in a fixed form (an id, a time, a code, a fingerprint),
+  at any depth, and the members' names keep their text on disk, where no CLI writes free text, and
+  `history show` reads them as log lines when it prints them. A line this CLI writes holds its free text as `history show` reads it from the first
   write. The marker is the authority, so until the next masking or scrub version a line an older CLI
   appends keeps its text, which `history show` masks when it prints it (FIX-250). The names of the current update set and application
   in `capture`, the `excerpt` of a page ai-4-snow does not recognise, the address a page redirects to and

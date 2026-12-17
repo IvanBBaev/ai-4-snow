@@ -120,9 +120,10 @@ export function maskShown(value: unknown, depth = 0, name = "", line: Record<str
 /**
  * FIX-272: an entry's free text as `history show` prints it, for the journal on disk (src/history.ts's write and
  * sweep), so the file holds what the view prints: every string at any depth by its member (shownText), and the whole
- * value of a member whose name names a secret, as maskShown reads them. A member the CLI writes in a fixed form and a
- * fingerprint keep their text, as do the members' names and order: readers read them back, and the current masking
- * leaves every value the CLI writes there as it is. The top-level members `skip` names are the caller's (the script).
+ * value of a member whose name names a secret, as maskShown reads them. A string under a name the CLI writes in a fixed
+ * form (FIXED_FORM, at any depth) and a fingerprint keep their text, as do the members' names and order: readers read
+ * them back, no CLI writes free text there, and the current masking leaves every value the CLI writes there as it is.
+ * A value more than MAX_DEPTH levels deep becomes the marker when it holds any text. The top-level members `skip` names are the caller's (the script).
  * The same object when nothing changes, so a line without such text stays byte for byte.
  */
 export function maskStored(line: Record<string, unknown>, skip: readonly string[] = []): Record<string, unknown> {
@@ -164,7 +165,7 @@ function storedValue(value: unknown, name: string, record: Record<string, unknow
     return shownText(name, value, record);
   }
   if (value === null || typeof value !== "object") return value;
-  // Deeper than the view walks, which prints it masked whole: so is it stored, when it holds any text to mask.
+  // Deeper than MAX_DEPTH, which the view prints masked whole: so is it stored, when it holds any text to mask.
   if (depth >= MAX_DEPTH) return holdsText(value) ? MARKER : value;
   // A string in a list is read by the member the list stands in.
   if (Array.isArray(value)) {

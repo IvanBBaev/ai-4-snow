@@ -1077,11 +1077,12 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
   script masked again naming the masking (`scriptMasked`, `maskVersion`); a full disk leaves the file
   as it was and the command says so (FIX-250).
 - The history sweep masks every free-text string of a journal line again, at any depth, as `history
-  show` reads it: a flag's note, a string an older CLI or an edit nested in another member, a list of
-  them, and the whole value of a member whose name names a secret; a value nested deeper than `history
-  show` walks becomes its marker when it holds any text. Members the CLI writes in a fixed form (ids,
-  times, codes, fingerprints) and the members' names keep their text. A line this CLI writes holds the
-  same from its first write. The scrub is now version 4, so a journal the previous scrub marked, also at
+  show` reads it: a flag's note, a string an older CLI or an edit nested under any other member's name,
+  a list of them, and the whole value of a member whose name names a secret; a value nested more than 64
+  levels deep becomes its marker when it holds any text. A string under a name the CLI writes in a fixed
+  form (an id, a time, a code, a fingerprint), at any depth, and the members' names keep their text on
+  disk, which `history show` reads as a log line when it prints it; no CLI writes free text there. A
+  line this CLI writes holds the same from its first write. The scrub is now version 4, so a journal the previous scrub marked, also at
   the current masking, is swept once more; a line without such text stays byte for byte, and `history
   show` prints the same text. Until now a string nested deeper than the members FIX-250 listed kept its
   text on disk, readable by any process of the user (FIX-272).

@@ -1589,7 +1589,7 @@ scrubbed by the next history read or write, which checks every file of the histo
 restored from a backup later too) and, until it is done, of the old layout's (`history` in
 `~/.config/ai-4-snow` or `AI4SNOW_HOME`): an old file loses its result values and plain result
 hashes, its shapes become maps, a line cut short by a crash that could hold a result keeps only
-its id, time and outcome, and the file then starts with a `{"kind":"scrubbed","scrub":3}` line
+its id, time and outcome, and the file then starts with a `{"kind":"scrubbed","scrub":4}` line
 (a file that cannot be scrubbed yet gives a warning and is tried again next time; so does what is
 no regular file, such as a pipe or a link, which the sweep leaves alone, FIX-058: the instance's
 next entry, or `history purge --before`, still puts a scrubbed copy in a link's place); `history

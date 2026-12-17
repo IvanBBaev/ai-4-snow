@@ -824,7 +824,7 @@ export class Database {
     }
   }
 
-  /** A table and its dictionary rows go; a table that others extend stays. Logged as a schema write. */
+  /** A table and its dictionary rows go (its documentation too); a table that others extend stays. Logged as a schema write. */
   dropTable(name) {
     if (!this.hasTable(name) || this.family(name).length > 1) return false;
     this.beforeWrite();
@@ -835,6 +835,7 @@ export class Database {
       ["sys_db_object", "name"],
       ["sys_dictionary", "name"],
       ["sys_choice", "name"],
+      ["sys_documentation", "name"],
     ]) {
       const rows = this.tables.get(table).rows;
       for (let i = rows.length - 1; i >= 0; i--) if (rows[i][key] === name) rows.splice(i, 1);
@@ -852,8 +853,10 @@ export class Database {
     own.delete(field);
     this.cache.fields.clear();
     for (const row of this.tables.get(table).rows) delete row[field];
-    const rows = this.tables.get("sys_dictionary").rows;
-    for (let i = rows.length - 1; i >= 0; i--) if (rows[i].name === table && rows[i].element === field) rows.splice(i, 1);
+    for (const described of ["sys_dictionary", "sys_documentation"]) {
+      const rows = this.tables.get(described).rows;
+      for (let i = rows.length - 1; i >= 0; i--) if (rows[i].name === table && rows[i].element === field) rows.splice(i, 1);
+    }
     this.recordWrite({ op: "dropColumn", table, field, schema: true });
     this.note({ op: "dropColumn", table, field });
     return true;

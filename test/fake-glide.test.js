@@ -639,6 +639,13 @@ test("TableUtils drops are schema writes", () => {
     runtime.rows("sys_dictionary").some((r) => r.name === "x_test_order" && r.element === "item"),
     false,
   );
+  // B-905: their documentation goes with them, so a column added back writes its own again.
+  const documented = runtime.rows("sys_documentation");
+  assert.equal(
+    documented.some((r) => r.name === "x_acme_story_note" || (r.name === "x_test_order" && r.element === "item")),
+    false,
+  );
+  assert.ok(documented.some((r) => r.name === "x_test_order" && r.element !== "item"));
 });
 
 test("booleans read as true/false, or as 1/0 when the seed's booleanForm is digit", () => {

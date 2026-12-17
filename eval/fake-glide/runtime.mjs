@@ -205,8 +205,8 @@ export function createRuntime({ seed = loadSeed(), now = DEFAULT_NOW, timeoutMs 
         useUpdateSet: (name, options) => api.useUpdateSet(name, { user: userName, ...options }),
       }),
     /**
-     * B-905: the next run that writes hangs at its first write past `writes`: that write and every later one do not
-     * happen, and its POST waits for cancel(). A run that writes `writes` times or fewer ends as usual and uses it up.
+     * B-905: the next run hangs at its first write past `writes`: that write and every later one do not happen, and its
+     * POST waits for cancel(). The next run uses it up either way: one that writes `writes` times or fewer ends as usual.
      */
     hangAfter(writes = 0) {
       hang = { after: Math.max(0, Number(writes) || 0) };

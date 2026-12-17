@@ -1571,7 +1571,7 @@ show` never prints an old value either. The scrub is at version 3 (FIX-057; vers
 B-239's, which drops the plain hashes above): a file that version 1 (B-252) or 2 marked, and the
 old layout's folder, are scrubbed once more, with both rules in one rewrite, and a file version 3
 marked is rewritten again only when a line in it needs the scrub (one an older CLI added, or an
-append cut short). Version 3 keeps no part of a line as it was unless it is JSON, and
+append cut short) or when its marker names an older masking, or none (FIX-250). Version 3 keeps no part of a line as it was unless it is JSON, and
 B-239's rule holds in every line it keeps or writes. A part it cannot parse becomes what
 `history` shows of it: the placeholder above, or, of a line over 64 MiB that holds no result, its
 leading members that are plain values or objects of plain values and of lists of them (so its

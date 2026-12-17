@@ -1,6 +1,6 @@
 // FIX-065's growth forms, part 1 of 2: a listed table's name split in two that reaches a table argument through a
 // variable that grows, judged for every listed table of every row (FIX-154 split them out of test/never-list.test.js
-// byte-identically, as its rows multiply them; test/never-list-growth-parts.test.js checks that each form runs once).
+// byte-identically, as its rows multiply them; test/split-parts.test.js checks that each form runs once).
 import { test } from "node:test";
 import { neverRows } from "../build/never/index.js";
 import { BODY, RHINO, assertRefused, fieldOf, judge, nameOf } from "./never-list-places.mjs";

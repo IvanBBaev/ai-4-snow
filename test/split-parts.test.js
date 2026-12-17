@@ -1,11 +1,12 @@
 // A test file split into parts runs each of its tests once (FIX-246). Each part is loaded with node:test replaced by a
 // recorder (test/support/test-titles.mjs), so no test runs here: no title stands in two parts of a file, each test the
 // file held at the split is in its part once and not skipped, and each part is a file that the runner's
-// test/**/*.test.js takes.
+// test/**/*.test.js takes. A row table that parts run a share of each (FIX-222) runs each row's test as often as the
+// table holds the row, across its parts, none skipped, and each part runs some of it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -55,17 +56,100 @@ const SPLITS = {
       "a script or a condition that parses and names a secret is read as code and as a log line",
     ],
   },
+  // FIX-222: FIX-112's rows and the never list's runs in a javascript: value are TABLES' rows below.
+  "test/analyzer/bypass.test.js": {
+    "test/analyzer/bypass.test.js": [
+      "known gaps: at least 10 are documented (SEC-R-04)",
+      "text scan: table drop by its bare name inside `with` is refused under --force --write",
+    ],
+    "test/analyzer/bypass-cannot-exclude-1.test.js": [
+      "the walk fails on the bypass suite's padding, so the scan judges the rows built on it",
+      "what the analysis cannot complete or resolve is refused on every profile: code nested past the stack",
+      "what the analysis cannot complete or resolve is refused on every profile: on a --raw run, a member it only prints passes",
+      "what the analysis cannot complete or resolve is refused on every profile: a neighbour passes, the values of an object literal",
+    ],
+    "test/analyzer/bypass-cannot-exclude-2.test.js": [
+      "what the analysis cannot complete or resolve is refused on every profile: each path's table holds the forms",
+    ],
+    "test/analyzer/bypass-2.test.js": [
+      "bypass blocked: META-WRAPPER-INTERNAL, a computed name: name built by ",
+      "unloaded write reported: alias",
+      "a member that says it runs tests, of what a template's tag gives, in a",
+      "the knowledge judges a record of A4S.table: A4S itself",
+      "a guard exempts no table the knowledge lacks with --write: isValid() r",
+      "label refused with --write: addQuery",
+      "EXEC-ATF is a write: tier W, not suppressible (B-026)",
+      "the never list refuses a property set through what A4S.table gives ins",
+    ],
+  },
+  "test/never-list-body.test.js": {
+    "test/never-list-body.test.js": ["every registered place reads a javascript: value's script, with a refused case and a neighbour per row (FIX-113)"],
+    "test/never-list-body-2.test.js": ["FIX-265: in each form a query takes a javascript: value"],
+  },
 };
 
-/** The tests that `part` defines under `base`, each `{ title, kind }`, read without running one. The child's stderr (a
- * deprecation warning on some Node versions) stays out of the runner's output; a part that fails to load throws with it. */
+/**
+ * Each row table that parts run a share of each (FIX-222): its parts, and the titles of its rows' tests, which `titles`
+ * builds from the whole table as the parts' loops title them. FIX-065's growth forms were checked so by
+ * test/never-list-growth-parts.test.js (FIX-154).
+ */
+const TABLES = {
+  "FIX-065's growth forms": {
+    parts: ["test/never-list-growth-1.test.js", "test/never-list-growth-2.test.js"],
+    titles: async () =>
+      Object.keys((await import("./support/never-growth.mjs")).GROWTH).map(
+        (form) => `a listed table name split over ${form} is refused as its row on both paths, on every profile, under every flag (FIX-065)`,
+      ),
+  },
+  "FIX-112's tables": {
+    parts: ["test/analyzer/bypass-cannot-exclude-1.test.js", "test/analyzer/bypass-cannot-exclude-2.test.js"],
+    titles: async () =>
+      (await import("./support/cannot-exclude.mjs")).CANNOT_EXCLUDE_TABLES.flatMap(([where, cases]) =>
+        cases.map(([how]) => `what the analysis cannot complete or resolve is refused on every profile: ${where}, ${how}`),
+      ),
+  },
+  "the never list's runs in a javascript: value": {
+    parts: ["test/never-list-body.test.js", "test/never-list-body-2.test.js"],
+    titles: async () =>
+      (await import("./support/never-body.mjs")).BODY_RUNS.map(
+        ([row, matcher, place]) =>
+          `${row.id} (${matcher.id}) at the ${place}, in a javascript: value's script: refused whatever the flags, and its neighbour passes (FIX-113)`,
+      ),
+  },
+};
+
+const listed = new Map();
+/**
+ * The tests that `part` defines under `base`, each `{ title, kind }`, read without running one (once per part and base).
+ * The recorder writes them to a file, as a long list on stdout through a pipe is cut on macOS. The child's stderr (a
+ * deprecation warning on some Node versions) stays out of the runner's output; a part that fails to load throws with it.
+ */
 function testsOf(part, base) {
-  const out = execFileSync(process.execPath, [...IMPORTS, part], { cwd: base, env: uninstrumentedEnv(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  return JSON.parse(out.trim().split("\n").at(-1));
+  const key = `${base}\n${part}`;
+  if (!listed.has(key)) {
+    const dir = mkdtempSync(path.join(tmpdir(), "ai4snow-titles-"));
+    try {
+      const out = path.join(dir, "tests.json");
+      execFileSync(process.execPath, [...IMPORTS, part], {
+        cwd: base,
+        env: { ...uninstrumentedEnv(), TEST_TITLES_OUT: out },
+        stdio: ["ignore", "ignore", "pipe"],
+      });
+      listed.set(key, JSON.parse(readFileSync(out, "utf8")));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  return listed.get(key);
 }
 
-/** What keeps a test of `splits` from running once across its parts, read under `base`: a finding for each. */
-function splitFindings(splits, base = root) {
+/**
+ * What keeps a test of `splits` from running once across its parts, read under `base`: a finding for each. A title that a
+ * part holds more than once is the file's own (bypass.test.js had five such at its split); one in two parts is the split's.
+ * A row of a table that parts share (`rows`: each row's title with its table's parts) is `tableFindings`' to count in those
+ * parts, and a finding in any other part of a split.
+ */
+function splitFindings(splits, base = root, rows = new Map()) {
   const findings = [];
   for (const [file, parts] of Object.entries(splits)) {
     const where = new Map();
@@ -74,7 +158,11 @@ function splitFindings(splits, base = root) {
       const tests = testsOf(part, base);
       if (tests.length === 0) findings.push(`${part}: defines no test`);
       for (const { title } of tests) {
-        if (where.has(title)) findings.push(`${file}: "${title}" is in ${where.get(title)} and in ${part}`);
+        if (rows.has(title)) {
+          if (!rows.get(title).has(part)) findings.push(`${part}: "${title}" is a row of a table that ${[...rows.get(title)].join(" and ")} run`);
+          continue;
+        }
+        if (where.has(title) && where.get(title) !== part) findings.push(`${file}: "${title}" is in ${where.get(title)} and in ${part}`);
         else where.set(title, part);
       }
       for (const start of moved) {
@@ -87,8 +175,40 @@ function splitFindings(splits, base = root) {
   return findings;
 }
 
-test("every test of a split file runs once across its parts: in one part only, each one it held in its part and not skipped, each part a file the runner takes (FIX-246)", () => {
-  assert.deepEqual(splitFindings(SPLITS), []);
+/** What keeps a row of `tables` from running as often as its table holds it across its parts, read under `base`. */
+async function tableFindings(tables, base = root) {
+  const findings = [];
+  for (const [name, { parts, titles }] of Object.entries(tables)) {
+    const want = new Map();
+    for (const title of await titles()) want.set(title, (want.get(title) ?? 0) + 1);
+    const ran = new Map();
+    for (const part of parts) {
+      const rows = testsOf(part, base).filter(({ title }) => want.has(title));
+      if (rows.length === 0) findings.push(`${part}: runs no row of ${name}`);
+      for (const { title, kind } of rows) {
+        if (kind !== "test") findings.push(`${part}: the row "${title}" is ${kind}`);
+        ran.set(title, (ran.get(title) ?? 0) + 1);
+      }
+    }
+    for (const [title, times] of want)
+      if ((ran.get(title) ?? 0) !== times) findings.push(`${name}: "${title}" runs ${ran.get(title) ?? 0} times, not ${times}`);
+  }
+  return findings;
+}
+
+/** The title of each row of `tables`, with the parts of its table. */
+async function rowTitles(tables) {
+  const rows = new Map();
+  for (const { parts, titles } of Object.values(tables)) for (const title of await titles()) rows.set(title, new Set(parts));
+  return rows;
+}
+
+test("every test of a split file runs once across its parts: in one part only, each one it held in its part and not skipped, each part a file the runner takes (FIX-246)", async () => {
+  assert.deepEqual(splitFindings(SPLITS, root, await rowTitles(TABLES)), []);
+});
+
+test("every row of a table that parts share runs as often as the table holds it across them, none skipped, and each part runs some (FIX-222)", async () => {
+  assert.deepEqual(await tableFindings(TABLES), []);
 });
 
 test("the guard finds a test in two parts, a listed test that is missing, twice or skipped, a part with no test and one the runner does not take (FIX-246)", () => {
@@ -96,10 +216,15 @@ test("the guard finds a test in two parts, a listed test that is missing, twice 
   try {
     mkdirSync(path.join(base, "test"));
     const part = (name, body) => writeFileSync(path.join(base, "test", name), `import { test } from "node:test";\n${body}\n`);
-    part("a.test.js", 'test("one", () => {});\ntest("two", () => {});');
+    // "eight" twice in one part is the file's own (FIX-222); "nine", in two parts, is a row of a table they share, and "ten"
+    // a row of a table that a-2 alone runs.
+    part(
+      "a.test.js",
+      'test("one", () => {});\ntest("two", () => {});\ntest("eight", () => {});\ntest("eight", () => {});\ntest("nine", () => {});\ntest("ten", () => {});',
+    );
     part(
       "a-2.test.js",
-      'test("two", () => {});\ntest.skip("three", () => {});\ntest("four", { todo: true });\ntest("seven a", () => {});\ntest("seven b", () => {});',
+      'test("two", () => {});\ntest.skip("three", () => {});\ntest("four", { todo: true });\ntest("seven a", () => {});\ntest("seven b", () => {});\ntest("nine", () => {});\ntest("ten", () => {});',
     );
     part("a-3.spec.js", 'test("five", () => {});');
     part("a-4.test.js", "");
@@ -111,7 +236,12 @@ test("the guard finds a test in two parts, a listed test that is missing, twice 
         "test/a-4.test.js": [],
       },
     };
-    assert.deepEqual(splitFindings(splits, base), [
+    const rows = new Map([
+      ["nine", new Set(["test/a.test.js", "test/a-2.test.js"])],
+      ["ten", new Set(["test/a-2.test.js"])],
+    ]);
+    assert.deepEqual(splitFindings(splits, base, rows), [
+      'test/a.test.js: "ten" is a row of a table that test/a-2.test.js run',
       'test/a.test.js: "two" is in test/a.test.js and in test/a-2.test.js',
       'test/a-2.test.js: "three…" is skip',
       'test/a-2.test.js: "four…" is todo',
@@ -119,6 +249,31 @@ test("the guard finds a test in two parts, a listed test that is missing, twice 
       'test/a-2.test.js: "seven…" is in it 2 times',
       "test/a-3.spec.js: not a file that test/**/*.test.js takes",
       "test/a-4.test.js: defines no test",
+    ]);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("the table check finds a row that runs too often or not at all, a skipped row and a part that runs none; a row the table holds twice runs twice (FIX-222)", async () => {
+  const base = mkdtempSync(path.join(tmpdir(), "ai4snow-split-"));
+  try {
+    mkdirSync(path.join(base, "test"));
+    const part = (name, body) => writeFileSync(path.join(base, "test", name), `import { test } from "node:test";\n${body}\n`);
+    part("t-1.test.js", 'test("row a", () => {});\ntest("row b", () => {});\ntest("row b", () => {});\ntest("row r", () => {});\ntest("other", () => {});');
+    part("t-2.test.js", 'test.skip("row c", () => {});\ntest("row r", () => {});');
+    part("t-3.test.js", 'test("other", () => {});');
+    const tables = {
+      "a table": {
+        parts: ["test/t-1.test.js", "test/t-2.test.js", "test/t-3.test.js"],
+        titles: async () => ["row a", "row b", "row c", "row d", "row r", "row r"],
+      },
+    };
+    assert.deepEqual(await tableFindings(tables, base), [
+      'test/t-2.test.js: the row "row c" is skip',
+      "test/t-3.test.js: runs no row of a table",
+      'a table: "row b" runs 2 times, not 1',
+      'a table: "row d" runs 0 times, not 1',
     ]);
   } finally {
     rmSync(base, { recursive: true, force: true });

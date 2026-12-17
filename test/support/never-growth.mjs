@@ -1,5 +1,5 @@
 // FIX-065's growth forms (FIX-154 moved them here from test/never-list.test.js so that two files, each with half of
-// them, keep within Node 22's per-file test time; test/never-list-growth-parts.test.js checks that each runs once).
+// them, keep within Node 22's per-file test time; test/split-parts.test.js checks that each runs once).
 /** The ways a listed name split in two reaches a table argument through a variable that grows (FIX-065). */
 const GROWTH = {
   "an earlier value and `+=` of an unknown part": (head) => `var t = '${head}';\nt += kind;\n`,

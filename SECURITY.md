@@ -1361,7 +1361,7 @@ The findings carry `resolve: "none"` and no `unlock`. No `--write`, `--allow`, `
 queries, return the result, and let the CLI write through the change set. The rule refuses reads
 too: `test/analyzer/frame-read-strict-report.json` counts and lists the corpus's read scripts it
 refuses, and it stays on in frames whatever that count (OD-53). Its limits, each pinned in
-`test/analyzer/bypass.test.js`:
+`test/analyzer/bypass-2.test.js`:
 
 - A listed read still runs the instance's own read-time scripts: query business rules, ACL scripts
   (GlideRecordSecure), calculated fields and the stored script of a literal query's `DYNAMIC`

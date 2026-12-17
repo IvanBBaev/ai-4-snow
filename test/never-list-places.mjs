@@ -1,6 +1,6 @@
 // The never list's rows × places (B-019): the places that enforce the list, their checks, and
 // each matcher's refused cases and neighbours at each place. test/never-list.test.js judges them
-// as scripts, and test/never-list-body.test.js as the scripts of `javascript:` values (FIX-113).
+// as scripts, and test/never-list-body.test.js and -2.test.js as the scripts of `javascript:` values (FIX-113).
 import assert from "node:assert/strict";
 import { createRuntime } from "../eval/fake-glide/index.mjs";
 import { judgeScript } from "../build/analyzer/verdict.js";

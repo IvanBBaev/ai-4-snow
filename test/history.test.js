@@ -2682,7 +2682,7 @@ test("FIX-250: the sweep masks again a script, a reason and a message an older m
   assert.deepEqual([statSync(file, { bigint: true }).ino, statSync(file, { bigint: true }).mtimeNs], [stat.ino, stat.mtimeNs]);
 });
 
-test("FIX-250: a file at the current masking is not rewritten; one whose marker names an older masking is, once, keeping its time; a newer masking's is that version's; a line an older CLI appends is masked again", () => {
+test("FIX-250: the marker's masking is the authority: a file at the current masking is not rewritten, even for a line masking again would change; one whose marker names an older masking is, once, keeping its time; a newer masking's is that version's", () => {
   const clean = `${JSON.stringify(started(uuid(253), "2026-01-03T00:00:00.000Z"))}\n${JSON.stringify(finishedLine(uuid(253), "2026-01-03T00:00:01.000Z"))}\n`;
   const current = journal(`${MARKER}\n${clean}`);
   const stat = statSync(current.file, { bigint: true });
@@ -2696,11 +2696,11 @@ test("FIX-250: a file at the current masking is not rewritten; one whose marker 
   const newer = journal(`${markerOf(MASK_VERSION + 1)}\n${clean}${unmasked}`);
   readHistory("dev", newer.home, { now: RESCRUB_AT });
   assert.equal(readFileSync(newer.file, "utf8"), `${markerOf(MASK_VERSION + 1)}\n${clean}${unmasked}`, "a newer masking's file is that version's to judge");
+  // A line an older CLI appended after the current masking's marker keeps its text: masking is not run again under a
+  // marker that names the current masking (the lead's rule), and history show masks it when it prints it.
   const appended = journal(`${MARKER}\n${clean}${unmasked}`);
   readHistory("dev", appended.home, { now: RESCRUB_AT });
-  const text = readFileSync(appended.file, "utf8");
-  assert.ok(text.startsWith(`${MARKER}\n${clean}`), "the marker and the clean lines stay");
-  assert.ok(!text.includes(planted(6)), "an older CLI's appended line is masked again");
+  assert.equal(readFileSync(appended.file, "utf8"), `${MARKER}\n${clean}${unmasked}`);
 });
 
 test("FIX-250: a full disk leaves the journal as it was and says so; the next command masks it again", () => {

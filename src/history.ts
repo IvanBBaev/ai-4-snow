@@ -375,6 +375,12 @@ export interface HistoryOptions {
 /** What the sweep passes down: `oldLayout` in the old layout's folder, where this version writes nothing but a scrub. */
 interface SweepOptions extends HistoryOptions {
   oldLayout?: true;
+  /**
+   * FIX-250: the rewrite masks each line's text again by the current masking, as the file's marker names an older one
+   * (or none). The marker is the authority: a file it names the current masking for is never masked again, even where
+   * masking a line once more would change it.
+   */
+  remask?: true;
 }
 
 /**
@@ -1144,16 +1150,17 @@ function lineText(json: string, maxLine = MAX_LINE_BYTES): string {
  * line) becomes its dropped line, which holds no hash. B-239's blanking of the plain hashes of a
  * torn line kept as text has no text left to act on.
  */
-function scrubPiece(piece: Piece, { keyOf, maxLine }: HistoryOptions): { text: string; value: unknown } | null {
+function scrubPiece(piece: Piece, { keyOf, maxLine, remask }: SweepOptions): { text: string; value: unknown } | null {
+  const scrubbed = (line: unknown): unknown => (remask ? maskedAgain(scrubLine(line, keyOf)) : scrubLine(line, keyOf));
   if ("text" in piece && piece.parsed !== undefined) {
     const { text, parsed } = piece;
     if (isMarker(parsed)) return null;
-    const value = maskedAgain(scrubLine(parsed, keyOf));
+    const value = scrubbed(parsed);
     if (value === parsed || JSON.stringify(value) === JSON.stringify(parsed)) return { text: lineText(text, maxLine), value };
     return { text: lineText(JSON.stringify(value), maxLine), value };
   }
   const shown = pieceValue(piece);
-  const value = shown === undefined || isMarker(shown) || isDropped(shown) ? droppedLine(pieceHead(piece), piece.bytes) : maskedAgain(scrubLine(shown, keyOf));
+  const value = shown === undefined || isMarker(shown) || isDropped(shown) ? droppedLine(pieceHead(piece), piece.bytes) : scrubbed(shown);
   return { text: lineText(JSON.stringify(value), maxLine), value };
 }
 
@@ -1162,7 +1169,7 @@ function scrubPiece(piece: Piece, { keyOf, maxLine }: HistoryOptions): { text: s
  * own (FIX-022); `keep` picks the pieces to write by the value readers take from each. Null when
  * nothing is left of it.
  */
-function scrubFileLine(line: FileLine, options: HistoryOptions, keep: (value: unknown) => boolean = () => true): string | null {
+function scrubFileLine(line: FileLine, options: SweepOptions, keep: (value: unknown) => boolean = () => true): string | null {
   const texts: string[] = [];
   for (const piece of linePieces(line, options.maxPieces ?? MAX_LINE_PIECES)) {
     const scrubbed = scrubPiece(piece, options);
@@ -1290,7 +1297,7 @@ function noteClean(file: string, fd: number, stat: BigIntStats, offset: number, 
     CLEAN.delete(file);
     return;
   }
-  const note: CleanNote = { scrub: SCRUB_VERSION, mask: MASK_VERSION, signature: signatureOf(stat), inode: String(stat.ino), offset, tail };
+  const note: CleanNote = { scrub: SCRUB_VERSION, signature: signatureOf(stat), inode: String(stat.ino), offset, tail };
   CLEAN.set(file, note);
   if (keep && !options.oldLayout) writeCleanNote(file, note);
 }
@@ -1310,7 +1317,7 @@ function noteRewritten(file: string, written: number, options: SweepOptions): vo
 function noteAppended(file: string, before: number, after: number, options: SweepOptions): void {
   const note = CLEAN.get(file);
   if (note === undefined) return;
-  if (note.scrub !== SCRUB_VERSION || note.mask !== MASK_VERSION) CLEAN.delete(file);
+  if (note.scrub !== SCRUB_VERSION) CLEAN.delete(file);
   else if (note.offset === before)
     withFile(file, (fd, stat) => {
       if (Number(stat.size) === after) noteClean(file, fd, stat, after, options, false);
@@ -1319,7 +1326,7 @@ function noteAppended(file: string, before: number, after: number, options: Swee
 
 /** True when the rewrite would change nothing of a line. */
 function isClean(line: FileLine, options: SweepOptions): boolean {
-  return "text" in line && scrubFileLine(line, options) === line.text;
+  return "text" in line && scrubFileLine(line, { ...options, remask: undefined }) === line.text;
 }
 
 /**
@@ -1339,18 +1346,17 @@ function isScrubbed(file: string, options: SweepOptions): boolean {
     const version = markerVersion(first) ?? 0;
     if (version < SCRUB_VERSION) return false;
     if (isNewerMarker(first)) {
-      CLEAN.set(file, { scrub: version, mask: markerMask(first), signature, inode: "", offset: 0, tail: "" });
+      CLEAN.set(file, { scrub: version, signature, inode: "", offset: 0, tail: "" });
       return true;
     }
     // A marker of an older masking (FIX-250): its text is masked again once.
     if (markerMask(first) < MASK_VERSION) return false;
     const size = Number(stat.size);
-    const current = { scrub: SCRUB_VERSION, mask: MASK_VERSION };
-    let from = cleanUpTo(note, current, fd, stat);
+    let from = cleanUpTo(note, SCRUB_VERSION, fd, stat);
     if (from === 0 && !options.oldLayout) {
       // Not known to this process, or rewritten since by another one.
       note = readCleanNote(file);
-      from = cleanUpTo(note, current, fd, stat);
+      from = cleanUpTo(note, SCRUB_VERSION, fd, stat);
     }
     if (from === size) {
       CLEAN.set(file, note as CleanNote);
@@ -1446,10 +1452,11 @@ function scrubLocked(file: string, options: SweepOptions, lock: Lock): void {
   if (isScrubbed(file, options)) return;
   // A file this scrub marked before keeps its marker, as under `history purge --before`.
   const first = firstLine(file);
+  const lineOptions: SweepOptions = isCurrentMarker(first) ? options : { ...options, remask: true };
   const written = rewriteFile(
     file,
     nextMarker(first, options.now ?? Date.now()),
-    (line) => scrubFileLine(line, options),
+    (line) => scrubFileLine(line, lineOptions),
     options.maxLine ?? MAX_LINE_BYTES,
     lock,
   );
@@ -2179,6 +2186,7 @@ function purgeLocked(instance: string, home: string, before: number | undefined,
       return { removed, kept: 0 };
     }
     const first = firstLine(file);
+    const lineOptions: SweepOptions = isCurrentMarker(first) ? options : { ...options, remask: true };
     let removed = 0;
     let kept = 0;
     const written = rewriteFile(
@@ -2186,7 +2194,7 @@ function purgeLocked(instance: string, home: string, before: number | undefined,
       nextMarker(first, options.now ?? Date.now()),
       // Each piece of a glued line by its own time (FIX-022).
       (line) =>
-        scrubFileLine(line, options, (value) => {
+        scrubFileLine(line, lineOptions, (value) => {
           if (lineTime(value) < before) {
             removed++;
             return false;

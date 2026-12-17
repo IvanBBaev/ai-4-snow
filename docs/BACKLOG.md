@@ -11563,8 +11563,10 @@ R-xx.
        already says scrub 3; members past a line's first 64 KiB, members nested deeper than the
        view takes, entries glued after the first, and an oversized v2 started line's script
        fingerprint stay lost (`history` never showed them);
-     - a stale identity (E15-Q4): a run the cut build makes in a stale identity window carries no
-       mark until FIX-161 lands;
+     - a stale identity (E15-Q4): since FIX-161, a run whose identity check fails records it on its
+       `finished` line; a run that a build before FIX-161 made in a stale identity window, a run whose
+       identity check throws and a run killed before its `finished` line carry no mark (FIX-161's
+       residual, a documented limit);
      - the items OD-77 (E17-Q1) moved to 0.9-preview, each with its spec's known-issue line:
        FIX-197, FIX-198, FIX-201, FIX-206 and FIX-216 (FIX-200's steps 2–4), and the residuals of
        human control filed by the same rule since: FIX-224, FIX-228, FIX-229, FIX-230, FIX-231,
@@ -11587,14 +11589,17 @@ R-xx.
   6. `backlog.mjs cut 0.9-internal` (FIX-215) passes on the finished checklist and prints the
      cut's `main` SHA, which the checklist records. There is no tag and no tarball.
   7. OD-71 does not lapse at the cut (OD-73 E13-Q1), and the CI limits go by what a leg runs
-     (OD-77 E17-Q3): FIX-215 sets them before the cut (a macOS leg that runs `check` keeps 45
-     minutes, a macOS `test:unit` leg gets 15, Windows keeps 25, the `check` job 25 and the
-     nightly's `check-macos` 45) and rewords the comments and the test that said the cut brings
-     macOS back, so the cut's commit changes no CI file.
-  8. The schedule: the cut candidate, the SHA on which every line holds, is fixed by Wednesday
-     2026-12-16 08:00 at the latest, so that its full tier and its nightly, whose macOS legs may
-     need re-runs (OD-71; OD-73 E13-Q10), finish before 12:00. If a line does not hold by then,
-     the date moves, never a line (OD-68; OD-73 E13-Q5).
+     (OD-77 E17-Q3, as amended for CHORE-007 and CHORE-009): FIX-215, CHORE-007 and CHORE-009 set
+     them before the cut (a macOS leg that runs `check` keeps 45 minutes, a macOS `test:unit` leg gets
+     15, `ci.yml`'s `check` job and a Windows test leg 35, the nightly's check job 35 on Linux and 50
+     on Windows, Node's per-file limit 300 s), and FIX-215 rewords the comments and the test that
+     said the cut brings macOS back, so the cut's commit changes no CI file.
+  8. The schedule: the cut candidate is the SHA on which every line holds, once every other cut
+     item is done; its full tier and its nightly, whose macOS legs may need re-runs (OD-71; OD-73
+     E13-Q10), run on it before the cut is recorded. The date has moved from Wednesday 2026-12-16
+     (this step's first date) and Thursday 2026-12-17 (OD-77 E17-Q3) to Friday 2026-12-18 (the
+     lead's call of 00:50, 2026-12-18); if a line does not hold, the date moves again, never a line
+     (OD-68; OD-73 E13-Q5).
   9. The owner's step after the cut: before he configures GUARD-SHIM (B-142, guard 1.2.0) for the
      cut build, he re-hashes that build with `node tools/guard/guard.mjs --hashes` and puts the
      hashes it prints (`node`, `build`) in the configuration. The guard runs nothing on another
@@ -19471,7 +19476,9 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   `name-columns-older-masking` (class other): from masking version 9 names and labels may be masked
   as text, while a build of an older masking still shows them as stored (a choice's label in
   KB-CHOICE-VALUE's fix, a run's domain name).
-- **Files:** `src/knowledge/store.ts`, `src/knowledge/schema.ts`, `test/knowledge.test.js`.
+- **Files:** `src/knowledge/store.ts`, `src/knowledge/schema.ts`, `src/knowledge/domains.ts`
+  (`domainNames` masks a domain's name), `test/knowledge.test.js`, `docs/review-records/review-paths.txt`
+  (`schema.ts` joins as `security`, and `row-index.ts` as `contract`, by FIX-137's rule).
 - **What to do:** the readers mask again what they read from a build of an older masking, and a test
   pins it: the Schema masks `referenceQual` again and keeps it, and names and labels read from such a
   build (a choice's label, a domain's name) are masked as text. The test plants a secret in every
@@ -26069,7 +26076,9 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   the readings' fallbacks still say "cannot tell", or keep a list's literals, rather than "any text",
   so about 20 kinds of own-code route, character-code reading, list change and write target pass the
   walk with no flag, most of them the scan too; and own text put in through an alias the scan does not
-  follow escapes as well. The detail stays in the private record (OD-64).
+  follow escapes as well. The detail stays in the private record (OD-64). Also the form FIX-152's
+  round 10 moved here by the lead's call of 00:25, 2026-12-18 (step 4): round 9 never-blocked it on the
+  walk, and round 10 gives it `main`'s verdict.
 - **Files:** `src/analyzer/**`, `test/analyzer/**` (the parts after FIX-222), the never list's tests,
   SECURITY.md, CHANGELOG.md.
 - **What to do:** the reviewer's structural fix, on each path:
@@ -26081,13 +26090,19 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      own text (any text, by FIX-152's ruling (A)) otherwise.
   3. Writes through aliases, parameters and callback arrays count as fills of the container they
      reach.
+  4. A literal that alone spells a whole never-list name is the script's own text naming its target,
+     whatever run-time part fills it (an own template filled at run time) or is joined to it with `+`:
+     kept in a container that is handed on, it is never-blocked. The straddle ruling covers only a name
+     that is whole only with its run-time part.
   A run-time value that reaches a container through an alias the scan does not follow, with no own
   text, stays a documented limit (human control) in SECURITY.md, in words. Where FIX-285's step 3 is
   the same class, the item that lands second keeps the other's rows.
 - **Acceptance criteria:** each route of round 9's blockers 1 and 2 is never-blocked where its own
   text can name a never-list target, on both paths, with rows; a run-time value alone keeps FIX-152's
-  verdict (X, by the straddle ruling); the developer negative corpus keeps 0 blocks, or the Outcome
-  lists each new false block with its workaround; nothing is weaker than `main` in the differential.
+  verdict (X, by the straddle ruling); step 4's template and `+` forms are never-blocked on both paths,
+  each beside its neighbour whose name is whole only with the run-time part (X); the developer negative
+  corpus keeps 0 blocks, or the Outcome lists each new false block with its workaround; nothing is
+  weaker than `main` in the differential.
 - **Tests to add:** a row per route kind on both paths, and the run-time neighbour of each.
 
 ### FIX-293 — On the text scan, a write the E4X masker hides keeps its write tier
@@ -26126,6 +26141,95 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Acceptance criteria:** a spilled run's `finished` line names its object; `history show <run-id>
   --part n` prints the part, as by the object's name; a smaller budget gives more parts.
 - **Tests to add:** the three cases.
+
+### FIX-295 — The four forms masking version 21 leaves beside a secret's name are masked where a narrow rule keeps its neighbour printing
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-284 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-284's Outcome, its four drafts and its review's low finding (round 1); the lead's call
+  of 00:10, 2026-12-18: documented limits (D1) of the cut by OD-77 E17-Q1, as each form shows at
+  version 20 too (none is a regression) and SECURITY.md names each with the neighbour a rule would mask.
+  The forms, each in a secret's value:
+  1. a quoted literal in a `//` comment on its own line inside a ternary, in the journal's script, a
+     condition and a log line (the review: a narrow rule probably exists);
+  2. in garbled text, a value that a `/` swallows on the line after the one that opens the value, in a
+     condition and a log line (on one line it is masked);
+  3. a key after `{` in a ternary's branch, kept as a name where the branch is a value;
+  4. a bare value of one to three characters after a group, where the value starts the next line (on one
+     line FIX-284 masks it).
+- **Files:** `src/mask/text.ts`, `src/mask/masking.json`, `test/mask-residue.test.js`, SECURITY.md,
+  CHANGELOG.md.
+- **What to do:** for each form, try the narrowest rule inside a secret's value: (1) a line that starts
+  with `//` after text that ends in `?` or `:` has its quoted literals masked; (2) the reading that masks a
+  literal a `/` swallows on one line also holds where the literal is on the next line; (3) a `{` that
+  opens a ternary's branch reads its keys as values; (4) a line that starts with an operator after a line
+  that ends in a group continues the value, so the one-to-three character rule reads it. Measure each
+  rule as FIX-284 did: over-masking against the version before it on the tracked text files, each line
+  read three ways. A rule that adds 2 % or more, or that masks its form's named neighbour, is not taken,
+  and its form stays a D1 limit with the figure that ruled it out.
+- **Acceptance criteria:** each form taken is masked in the readings where it showed, its neighbour in
+  SECURITY.md still prints, and masking twice changes nothing; a form not taken keeps its D1 row with
+  its figure; the masking version rises once and relaxes nothing.
+- **Tests to add:** each form and its neighbour in the three readings; the over-masking check.
+
+### FIX-296 — FIX-032's purge leaves a build of a newer masking alone, and a test pins it
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-032 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-060's review, round 2, its draft `purge-newer-masking-pin` (older than FIX-060; class
+  other by the lead's call of 00:28, 2026-12-18: no control, value, instance or cut line is at stake).
+  Nothing pins that FIX-032's purge leaves alone a replaced build stamped with a newer masking than the
+  running CLI's: the purge's comparison written as "not equal" instead of "older" passes every knowledge
+  test, so such a change would delete a newer CLI's builds.
+- **Files:** the purge's older-masking comparison in `src/knowledge/store.ts` (`purgeReplacedBuilds`),
+  `test/knowledge.test.js`.
+- **What to do:** a test plants two replaced builds past the hour, one stamped with an older masking and
+  one with a newer; the purge deletes and records only the older.
+- **Acceptance criteria:** the newer build survives the purge, with no record; the older is deleted and
+  recorded as before; the "not equal" mutant fails the test.
+- **Tests to add:** the two builds; the mutant is checked once and named in the Outcome.
+
+### FIX-297 — The `--reason` flag help names `discover --all-domains`
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-193 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-193's review, round 1, its draft `reason-help-all-domains` (older than FIX-193, from
+  B-340; class other by the lead's call of 00:28, 2026-12-18: help wording only). The `--reason` line of
+  the flag help in `src/cli.ts` says a reason is required with `--write` and on protected instances,
+  and does not name `discover --all-domains`, which requires one too.
+- **Files:** `src/cli.ts` (the flag help), the flag help's test.
+- **What to do:** the line names `discover --all-domains` among the uses that require a reason. An
+  earlier item that edits the line may fold this in and close this item.
+- **Acceptance criteria:** the `--reason` help line names `discover --all-domains`, and a test pins it.
+- **Tests to add:** the help line.
+
+### FIX-298 — The ordinary scripts FIX-152 never-blocks that FIX-243 and FIX-292 leave are narrowed where the reader can tell what text they give
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-292 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-152's Limits (rounds 8 to 10, under its ruling (A)) and the analyzer lane's list of
+  00:16, 2026-12-18; the lead's call of 00:25: documented false blocks of the cut (D3, fail closed;
+  OD-77 E17-Q4), class other. Against `main`, FIX-152 refuses these ordinary scripts whatever the
+  flags, each named in its Limits with a workaround, none in the developer negative corpus:
+  1. a token picked from the script's own character set by a random index, on the walk (common in real
+     scripts; workaround: `Math.random().toString(36)` or the platform's GUID);
+  2. letters or an alphabet built from character codes the reader cannot fold (workaround: literal
+     letters, or a pick from a literal list);
+  3. a label from character codes shifted by a number, on the scan;
+  4. words from `String.fromCharCode.apply` of a list;
+  5. an own template filled from the script's own object by a callback, by three or more chained
+     replacements or by a loop of replacements (workaround: build it with `+` or a template literal).
+  FIX-243 narrows the decoded literal kept in a container, and FIX-292 the field list kept by another
+  variable and the run-time value pushed through an alias.
+- **Files:** FIX-152's readings (`src/analyzer/**`), `test/analyzer/**`, SECURITY.md, CHANGELOG.md.
+- **What to do:** for each form that FIX-292's Outcome still lists as a false block, in the order above,
+  the reader narrows the verdict where it can tell what text the form can give from the script's own
+  literals and constants; a form it cannot narrow stays never-blocked, with its row and workaround in
+  the Limits.
+- **Acceptance criteria:** each narrowed form gets the verdict of the text it can give, on both paths,
+  and a neighbour of each whose own text names a never-list target stays never-blocked; nothing is
+  weaker than `main` in the differential; the developer negative corpus keeps 0 blocks.
+- **Tests to add:** each narrowed form and its never-list neighbour, on both paths.
 
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·

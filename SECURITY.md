@@ -1786,6 +1786,30 @@ reviewed repository code).
   do not pair (`password = 'don't' + '<value>'`, as at version 18); and, in broken text with an even count of quotes that
   does not parse, a bare number or a lower-case value after a double mutation: the merge hides all that any one reading
   hides only where a quote or comment is never closed. A name written with a JSON `\u` escape (`p\u0061ssword`) names its line.
+  Masking version 21 (FIX-284) masks four more forms, in the journal's script, conditions and log lines: a literal that starts a
+  line after a line that ends in `?` or `:` is a ternary's branch, not an object's key (`var x = cond ?` and then
+  `"<value>" : fn(password);`; a key after `{` or `,` stays); an apostrophe in a contraction (`don't`) in an earlier
+  literal of a line that names a secret no longer leaves its quotes unpaired (`password = 'don't' + '<value>'`); a literal
+  compared with `<`, `>`, `<=` or `>=` in a secret's value that goes on over lines (`var password = ok &&` and then `limit < '<value>'`);
+  and a bare value of one to three characters after a group in a secret's value (`token = f(a) + <value>`;
+  a name or a number there is masked too, so `token = f(a) + n` loses `n`; the same line under a name that is no secret's
+  prints as written). Of 228,808 distinct ordinary lines (the tracked text files) 4 (0.002%) gain a marker, all in the journal's script.
+  FIX-149's comparison with `<`, `>` and in a `case` on one line, and FIX-207's branch in a block comment, a template's text and a
+  literal joined by `+` before the first masked one, are masked by version 20 already (the catch-all for a line that names
+  a secret); `test/mask-residue.test.js` pins each. **Limits (D1: a form no rule masks without masking plain words), each
+  with the neighbour a rule would mask:** (1) a value of a name's shape used as an object's key (`password = {"<value>": 1}`) shows,
+  also after a bracket in a comment or after a stray closing bracket, since a key is kept as a name (a rule would mask `"rows":` in
+  a result's marker and every key of a JSON line that names a secret); (2) a value on a line that names no secret
+  (`var y = '<value>'`, `foo('<value>')` after a line comment with a quote) shows unless its shape gives it away (a rule
+  would mask every literal of every script: `var y = 'ok'`); (3) a value on a line whose only secret word is inside a value
+  literal (`var x = 'my password is'; y = '<value>'`) shows (a rule would mask `label = 'Name'` after `'enter your password'`);
+  (4) in a script over 256 KB, a value after two words with no stray sign, and in a condition or a log line a value after
+  `password is`, shows (a rule would mask `the password is required`); (5) in a doubly garbled condition a bare number or a lower-case value
+  shows (a full merge masked `)` and `^active=true`); (6) a single-digit number in a ternary's branch shows (an index or a
+  flag, `var count = ok ? 7 : 3`); (7) the prefix of a random run that starts with a field and an operator word
+  (`abcIN` of `abcINxK7q2…`) shows in a condition and a log line (a rule would mask the field of every encoded query,
+  `stateINnew,open`); (8) a ternary's branch after `//` on its own line, and a value that a `/` swallows in garbled text, show (a rule would
+  mask a comment that explains a branch, and a division `x ? 6 / 3 : 'z'`).
   Every value, stored or shown,
   is masked again until masking it again changes nothing (three passes at most; text that a third
   pass still changes, such as

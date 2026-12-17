@@ -22,6 +22,10 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   of it at any depth, FIX-272). The
   masking, now version 17, reads a secret assigned through a quoted property name in brackets
   (`x['password'] = '<value>'`) in `error.source` and in a log line as it reads a dotted name (FIX-212).
+- The masking, now version 21, masks a literal that starts a line after `?` or `:` as a ternary's branch, a literal of a
+  line that names a secret whose quotes a contraction's apostrophe leaves unpaired, a literal compared with `<` or `>`
+  in a secret's value that goes on over lines, and a bare value of one to three characters after a group in a
+  secret's value; the forms no rule masks without masking plain words are named in SECURITY.md (FIX-284).
 - The masking, now version 19, closes the last value residues of B-240: two URLs glued by `|`, an unquoted
   `Digest` or `Token` credential in `addHeader`, `Password={a;b}`, `"Basic " + base64Encode("user:password")`,
   an AWS `Credential=` scope, a cookie value ending at `}`, `]` or a backslash, a value after a `"Cookie":`

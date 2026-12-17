@@ -631,11 +631,20 @@ export function runExit(result: RunLike): number {
  * becomes a warning on the output and one stderr line; it never changes the outcome.
  */
 /** A refusal of production is kept for `--raw` (FIX-162); a failed write only warns. */
+/**
+ * A production refusal (B-268): the instance says it is production, which live.json keeps for `--raw` (FIX-139) and the
+ * class record keeps for OD-46's floor (FIX-263); the refusal proves the flag though nothing ran, so it is all it gives.
+ */
 function keepProduction(ctx: Context, profile: InstanceProfile, output: { warnings?: string[] }): void {
+  const host = new URL(profile.baseUrl).host;
   afterRun(ctx, output, "production not recorded", () => {
     const root = knowledgeDir(profile.name, ctx.home);
     mkdirSync(root, { recursive: true, mode: 0o700 });
-    recordProduction(root, new URL(profile.baseUrl).host, ctx.deps.now());
+    recordProduction(root, host, ctx.deps.now());
+  });
+  afterRun(ctx, output, "class record not written", () => {
+    const raised = observeRun(profile.name, host, { production: "true" }, ctx.deps.env, { dataDir: ctx.home, now: ctx.deps.now });
+    if (raised.length) output.warnings = [...(output.warnings ?? []), ...raised];
   });
 }
 
@@ -3632,10 +3641,15 @@ const COMMANDS: readonly Command[] = [
         });
       // B-271: an identity or a production flag other than the confirmed one raises the class, until a person confirms it again.
       const reported = { ...result.live, production: observedProduction };
-      let observed = result.ran === "no";
+      // FIX-263: a production refusal proves the flag though nothing ran (B-268), so the class record takes it, and only it.
+      const refusedAsProduction = result.ran === "no" && observedProduction === "true";
+      let observed = result.ran === "no" && !refusedAsProduction;
       if (!observed)
         afterRun(ctx, output, "class record not written", () => {
-          const raised = observeRun(profile.name, host, reported, ctx.deps.env, { dataDir: ctx.home, now: ctx.deps.now });
+          const raised = observeRun(profile.name, host, refusedAsProduction ? { production: "true" } : reported, ctx.deps.env, {
+            dataDir: ctx.home,
+            now: ctx.deps.now,
+          });
           if (raised.length) output.warnings = [...(output.warnings ?? []), ...raised];
           observed = true;
         });

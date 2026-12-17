@@ -10,7 +10,7 @@ import { addCommand, syncClasses } from "../../build/flags/add.js";
 import { readHistory } from "../../build/history.js";
 import { lockFile, writeKnowledge } from "../../build/knowledge/store.js";
 import { acquireLock } from "../../build/lock.js";
-import { createRuntime, scriptsPageAnswer } from "../../eval/fake-glide/index.mjs";
+import { createRuntime, loadSeed, scriptsPageAnswer } from "../../eval/fake-glide/index.mjs";
 import { authLines, dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptOutput, scriptsBackground } from "../support/fake-fetch.mjs";
 import { knowledgeFixture } from "../support/knowledge.mjs";
@@ -558,6 +558,8 @@ test("FIX-263: the confirmed instance's own run that reads false lets the confir
   await runOn(env, "dev", { ...live, production: "false" });
   assert.equal(recordOf(env, "dev").confirmedProduction, undefined);
   assert.deepEqual(await shown(env, "dev"), { dataClass: "internal", role: "undeclared", warnings: [] });
+  // What is kept under it meanwhile goes when the floor comes back: a raise, as from any lower class.
+  learn(env);
   // Production again: the floor is back, unconfirmed, and says so at each run until a person confirms again.
   await runOn(env, "dev", { ...live, production: "true" });
   const again = await shown(env, "dev");
@@ -566,6 +568,71 @@ test("FIX-263: the confirmed instance's own run that reads false lets the confir
     again.warnings.some((warning) => warning.includes("the instance says it is production, so the class is confidential (declared internal)")),
     again.warnings.join("\n"),
   );
+  await runCli(["use", "dev"], { env });
+  assert.equal(await knows(env), false, "the knowledge kept under internal is removed");
+  const raises = readHistory("dev", dataDir(env)).filter(({ command }) => command === "class");
+  assert.deepEqual([raises.at(-1).class.from, raises.at(-1).class.to, raises.at(-1).class.why], ["internal", "confidential", ["production"]]);
+});
+
+test("FIX-263: the confirmed instance's false ends only a floor a person confirmed: an unconfirmed flag waits for a person, and a record that holds a clone keeps it", async () => {
+  const live = { instanceName: "dev1", instanceId: "a".repeat(32) };
+  const env = testEnv();
+  stored(env, "internal");
+  await runOn(env, "dev", { ...live, production: "true" });
+  await runOn(env, "dev", { ...live, production: "false" });
+  assert.equal(typeof recordOf(env, "dev").production, "string", "the unconfirmed flag stays");
+  const kept = await shown(env, "dev");
+  assert.equal(kept.dataClass, "confidential");
+  assert.ok(
+    kept.warnings.some((warning) => warning.includes("the instance says it is production, so the class is confidential")),
+    kept.warnings.join("\n"),
+  );
+  const cloned = testEnv();
+  stored(cloned, "internal", { marks: live, confirmedProduction: true, ...CLONE });
+  await runOn(cloned, "dev", { ...live, production: "false" });
+  assert.equal(recordOf(cloned, "dev").confirmedProduction, true, "under a clone the confirmation stays");
+});
+
+test("FIX-263: a run, a probe --capabilities or a discover the wrapper refuses as production makes the class record take the flag, and the next command starts from confidential", async () => {
+  const seed = loadSeed();
+  const production = { ...seed, properties: { ...seed.properties, "glide.installation.production": true } };
+  for (const argv of [
+    ["run", "-", "-i", "dev"],
+    // probe reads the flag where it posts a script.
+    ["probe", "--capabilities", "-i", "dev"],
+    ["discover", "-i", "dev"],
+  ]) {
+    const env = testEnv();
+    stored(env, "internal");
+    const fetchImpl = fakeFetch(scriptsBackground(scriptsPageAnswer(createRuntime({ seed: production })))).fetchImpl;
+    // A refused probe's and discover's documents are outside their schemas, as FIX-080's Outcome names.
+    const refused = await runCli(argv, { env, stdin: "return 1;", fetchImpl, now: () => Date.now(), validate: argv[0] === "run" });
+    assert.deepEqual([refused.exit, refused.json.failure], [3, "precondition"], argv[0]);
+    assert.equal(typeof recordOf(env, "dev").production, "string", `${argv[0]}: the record takes the refusal's flag`);
+    assert.equal((await shown(env, "dev")).dataClass, "confidential", argv[0]);
+    await runCli(["use", "dev"], { env });
+    assert.equal(await knows(env), false, `${argv[0]}: the next asking command raises the stores`);
+  }
+});
+
+test("FIX-263: add over the record an earlier profile of the name left keeps its production flag: shown and confirmed at a terminal, as it was without one", async () => {
+  const left = { v: 1, dataClass: "internal", role: "dev", confirmedAt: "x", confirmedBy: "add", applied: "internal", production: "2026-01-01T00:00:00.000Z" };
+  const env = testEnv();
+  writeClassRecord(dataDir(env), "qa", left);
+  const person = await add(env, OTHER, ["--data-class", "internal"], TTY);
+  assert.equal(person.exit, 0, person.stdout);
+  assert.match(
+    person.stderr,
+    /qa: an earlier profile of this name met an instance that says it is production; while it says so, the class in force stays at least confidential/,
+  );
+  assert.match(person.json.warnings.join("\n"), /the confirmed class is internal, but the instance an earlier profile of this name met says it is production/);
+  assert.deepEqual([recordOf(env, "qa").dataClass, recordOf(env, "qa").confirmedProduction], ["internal", true]);
+  assert.equal((await shown(env, "qa")).dataClass, "confidential");
+  const script = testEnv();
+  writeClassRecord(dataDir(script), "qa", left);
+  assert.equal((await add(script, OTHER, ["--data-class", "internal"])).exit, 0);
+  assert.deepEqual([recordOf(script, "qa").production, recordOf(script, "qa").confirmedProduction], [left.production, undefined]);
+  assert.equal((await shown(script, "qa")).dataClass, "confidential");
 });
 
 test("what was stored under a record that cannot be read is swept once a class above synthetic is confirmed", async () => {

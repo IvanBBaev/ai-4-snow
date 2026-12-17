@@ -22,7 +22,7 @@
         "internal",
         "confidential"
       ],
-      "description": "B-271: the class a person confirmed; it is in force from now on."
+      "description": "B-271: the class a person confirmed; it is in force from now on, unless the instance says it is production: then confidential stays in force while it says so (OD-46, FIX-263), as warnings says."
     },
     "role": {
       "enum": [
@@ -68,7 +68,7 @@
       "items": {
         "type": "string"
       },
-      "description": "The class is changed, but a journal line could not be written."
+      "description": "The class is changed, but a journal line could not be written; or confidential stays in force over the confirmed class while the instance says it is production (FIX-263)."
     }
   },
   "required": [

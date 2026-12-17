@@ -452,7 +452,9 @@ These hold today, on `main`:
   allow. An instance that says it is production gives at least `confidential` while it says so, also
   over a lower class a person confirmed (OD-46, FIX-263): the confirmation only spares the warning at
   each run, and only the confirmed instance's own run that reads `false` lets the confirmed class
-  count again. It is an accident guard like the rest: any process running as you can edit the profile
+  count again. A run, a `probe --capabilities` or a `discover` that the wrapper refuses as
+  production records the flag, and `add` over the record an earlier profile of the name left keeps
+  it. It is an accident guard like the rest: any process running as you can edit the profile
   and `<data>/state/<name>/class.json`, and the role is a person's word, never verified. A suspected
   clone is seen only by the `instance_name` and `instance_id` that the instance reports, so a copy
   that kept both, or that nothing has run on yet, is not.

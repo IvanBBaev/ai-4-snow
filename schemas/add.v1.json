@@ -25,7 +25,7 @@
         "internal",
         "confidential"
       ],
-      "description": "B-271: the data class in force: the higher of the one the profile declares (SN_DATA_CLASS, confidential when missing) and the one a person confirmed, raised to confidential by a suspected clone or the production flag."
+      "description": "B-271: the data class in force: the higher of the one the profile declares (SN_DATA_CLASS, confidential when missing) and the one a person confirmed, raised to confidential by a suspected clone or the production flag; at a terminal, over the record of an earlier profile of the name that met an instance that says it is production, the class a person chose, with confidential in force while the instance says so (FIX-263), as warnings says."
     },
     "role": {
       "enum": [
@@ -43,7 +43,7 @@
       "items": {
         "type": "string"
       },
-      "description": "B-271: the class was not given, or an earlier profile of the name was confirmed with a higher one."
+      "description": "B-271: the class was not given, or an earlier profile of the name was confirmed with a higher one; or confidential stays in force over the chosen class, as an earlier profile of the name met an instance that says it is production (FIX-263)."
     },
     "next": {
       "type": "string"

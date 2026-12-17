@@ -159,6 +159,14 @@ async function askClass(
 export async function dataClass(ctx: AddContext, name: string, host: string): Promise<{ dataClass: DataClass; role: EnvironmentRole; warnings: string[] }> {
   const role = roleFlag(ctx.values) ?? "undeclared";
   const given = classFlag(ctx.values);
+  // FIX-263: the production flag an earlier profile of this name met stays (OD-46): a person sees it before choosing.
+  if (ctx.io.stdinIsTTY) {
+    const left = readClassRecord(ctx.home, name);
+    if (left.state === "ok" && (left.record.production !== undefined || left.record.confirmedProduction))
+      ctx.io.stderr.write(
+        `${name}: an earlier profile of this name met an instance that says it is production; while it says so, the class in force stays at least confidential\n`,
+      );
+  }
   if (given) return { dataClass: given, role, warnings: [] };
   if (ctx.io.stdinIsTTY) {
     const copied = role === "uat" || role === "staging" || role === "clone";
@@ -254,6 +262,21 @@ export async function addCommand(ctx: AddContext, gates: Readonly<AddGates> = AD
       role: chosen.role,
       ...(writes ? { writes } : {}),
     });
+    const earlier = left.state === "ok" ? left.record : undefined;
+    // FIX-263: the production flag an earlier profile of this name met stays (OD-46): at a terminal the person saw it, so
+    // it is confirmed with the class, as `class --lower` does; without one it stays as it was.
+    const production: Pick<ClassRecord, "production" | "confirmedProduction"> = {};
+    if (earlier && (earlier.production !== undefined || earlier.confirmedProduction)) {
+      if (ctx.io.stdinIsTTY) production.confirmedProduction = true;
+      else {
+        if (earlier.production !== undefined) production.production = earlier.production;
+        if (earlier.confirmedProduction) production.confirmedProduction = true;
+      }
+    }
+    if (production.confirmedProduction && classRank(confirmed) < classRank("confidential"))
+      warnings.push(
+        `${name}: the confirmed class is ${confirmed}, but the instance an earlier profile of this name met says it is production, so the class in force stays confidential while it says so (OD-46)`,
+      );
     const record: ClassRecord = {
       v: 1,
       dataClass: confirmed,
@@ -261,6 +284,7 @@ export async function addCommand(ctx: AddContext, gates: Readonly<AddGates> = AD
       confirmedAt: new Date(ctx.deps.now()).toISOString(),
       confirmedBy: "add",
       applied: appliedBefore(left, confirmed),
+      ...production,
       ...(left.state === "ok" && left.record.raise ? { raise: left.record.raise } : {}),
     };
     try {

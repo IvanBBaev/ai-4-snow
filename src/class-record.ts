@@ -402,8 +402,12 @@ export function observeInstance(dataDir: string, profile: string, host: string, 
   else if (!decision.suspected && !record.clone) next.marks = { ...marks, ...record.marks };
   if (live.production === "true" && record.production === undefined && !record.confirmedProduction) next.production = at;
   // FIX-263: the confirmed instance's own run that reads `false` ends the floor its confirmation kept, so the confirmed class
-  // counts again; an unconfirmed flag still waits for a person (B-271), and another instance's answer ends nothing.
-  if (live.production === "false" && record.confirmedProduction && !decision.suspected && !record.clone) delete next.confirmedProduction;
+  // counts again; an unconfirmed flag still waits for a person (B-271), and another instance's answer ends nothing. The
+  // stores count as swept for that class only, as after `class --lower`, so the floor's return is a raise again.
+  if (live.production === "false" && record.confirmedProduction && !decision.suspected && !record.clone) {
+    delete next.confirmedProduction;
+    next.applied = lowerClass(record.applied, record.dataClass);
+  }
   if (JSON.stringify(next) === JSON.stringify(record)) return undefined;
   if (!dryRun) writeClassRecord(dataDir, profile, next);
   return next;

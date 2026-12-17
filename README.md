@@ -118,9 +118,11 @@ SN_PROTECTED=false
   (`<data>/state/<name>/class.json`). Raise it by editing `SN_DATA_CLASS`: the next command of the
   list below confirms the higher class. A hand edit never lowers it (a warning says so). When a
   run or a discover meets another `instance_name` or `instance_id` than the confirmed one (a
-  suspected clone), or the instance says that it is production, the class is `confidential` until
-  a person confirms the class and role again; a class confirmed for an instance that says it is
-  production stays. A record that cannot be read makes the class `confidential` too.
+  suspected clone), the class is `confidential` until a person confirms the class and role again.
+  While the instance says that it is production (a run, a `probe --capabilities` or a `discover`
+  that the wrapper refuses as production says it too), the class is at least `confidential`, also
+  over a lower class a person confirmed, until a run of the confirmed instance reads that it is not
+  (FIX-263). A record that cannot be read makes the class `confidential` too.
 - `ai-4-snow class -i <name> --lower [--data-class <class>] [--env <role>]` lowers the class,
   changes the role, or confirms both after a suspected clone. It is for a person: only at a
   terminal (else exit 64), after typing the profile's name. Every agent recipe that can deny a

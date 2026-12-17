@@ -256,7 +256,9 @@ const BEFORE_CASES = {
     // FIX-154: the stems of these names are the MFA family's, so the neighbours are names outside it.
     neighbour: [table("user_multi", ["update"]), table("sys_user_multi", ["delete"]), table("sys_user_public_cred", ["insert"])],
   },
-  // FIX-274: the Users table's MFA field, by a part of its name, until FIX-187's run names it.
+  // FIX-274: the Users table's MFA field, by a part of its name, until FIX-187's run names it. FIX-287:
+  // the part multi_factor, and the tables that extend sys_user, which a target's ancestors show by the
+  // run's knowledge; a target without them is of a table whose hierarchy the run does not know.
   "control-mfa-user-field": {
     refused: [
       table("sys_user", ["update"], { fields: ["u_mfa_enabled"] }),
@@ -265,13 +267,22 @@ const BEFORE_CASES = {
       table("sys_user", ["insert", "update", "delete"], { fields: ["name", "U_MultiFactor_Y"] }),
       table("sys_user", ["insert"], { fieldsUnknown: true }),
       table("sys_user", [], { fields: ["u_mfa_enabled"] }),
+      table("sys_user", ["update"], { fields: ["u_Multi_Factor_on"] }),
+      table("customer_contact", ["update"], { fields: ["email", "u_multi_factor"], ancestors: ["sys_user"] }),
+      table("x_acme_vip", ["insert"], { fieldsUnknown: true, ancestors: ["customer_contact", " SYS_User "] }),
+      table("incident", ["update"], { fields: ["u_mfa_note"] }),
+      table("kgfix_contact", ["insert", "delete"], { fields: ["MULTIFACTOR_x"] }),
     ],
-    // Its ops are an insert and an update that set such a field: other fields, a delete, another table's field.
+    // Its ops are an insert and an update that set such a field: other fields, a delete, a table the
+    // knowledge holds outside sys_user's hierarchy, and a field named at run time on one whose hierarchy it does not know.
     neighbour: [
       table("sys_user", ["insert", "update"], { fields: ["name", "email", "active", "locked_out"] }),
       table("sys_user", ["delete"], { fields: ["u_mfa_enabled"], fieldsUnknown: true }),
-      table("incident", ["update"], { fields: ["u_mfa_note"] }),
-      table("sys_users", ["update"], { fields: ["u_mfa_enabled"] }),
+      table("customer_contact", ["insert", "update"], { fields: ["email"], ancestors: ["sys_user"] }),
+      table("customer_contact", ["delete"], { fields: ["u_mfa_enabled"], fieldsUnknown: true, ancestors: ["sys_user"] }),
+      table("incident", ["update"], { fields: ["u_mfa_note"], ancestors: ["task"] }),
+      table("sys_users", ["update"], { fields: ["u_multi_factor"], ancestors: [] }),
+      table("kgfix_contact", ["update"], { fields: ["email"], fieldsUnknown: true }),
     ],
   },
   "control-ip-restriction": { refused: [table("ip_access", ["insert"]), table("ip_access", ["delete"])], neighbour: [table("ip_accessx", ["update"])] },
@@ -797,7 +808,11 @@ const CASES = {
   // FIX-274: an insert or update of a user that sets a field whose name holds mfa or multifactor, in
   // any case, or a field the analyzer cannot name, fails closed until FIX-187's run names the Users
   // table's MFA field. Other writes of sys_user, its deletes and reads keep their own rules
-  // (WRITE-SECURITY-TABLE), and so does another table's field so named.
+  // (WRITE-SECURITY-TABLE). FIX-287: multi_factor too, and a table whose hierarchy the run does not
+  // know (here, without the knowledge, every table but sys_user) that the script sets such a field
+  // on by its name, or one it cannot name in a script whose names or strings hold a part (review
+  // round 1); a field named at run time there in a script without one, or another field, keeps its
+  // verdict.
   "control-mfa-user-field": {
     analyzer: {
       refused: [
@@ -822,6 +837,17 @@ const CASES = {
         "var u = new GlideRecord('sys_user');\nu.addQuery('active', true);\nu.setValue('u_mfa_enabled', false);\nu.updateMultiple();",
         "var m = new GlideMultipleUpdate('sys_user');\nm.addQuery('active', true);\nm.setValue('u_multifactor_y', false);\nm.execute();",
         "function kgfixOff(r) {\n  r.setValue('u_mfa_enabled', false);\n  r.update();\n}\nvar u = new GlideRecord('sys_user');\nif (u.get('kgfix1')) kgfixOff(u);",
+        // FIX-287: multi_factor; a table whose hierarchy the run does not know, one the analyzer cannot resolve too.
+        "var u = new GlideRecord('sys_user');\nif (u.get('kgfix1')) {\n  u.setValue('u_Multi_Factor_on', 'false');\n  u.update();\n}",
+        "var c = new GlideRecord('customer_contact');\nif (c.get('kgfix1')) {\n  c.u_multi_factor = false;\n  c.update();\n}",
+        "new GlideQuery('x_acme_vip_contact').insert({ user_name: 'kgfix', U_MFA_Enabled: false });",
+        "var i = new GlideRecord('incident');\nif (i.get('kgfix1')) {\n  i.u_mfa_note = 'x';\n  i.update();\n}",
+        "var c = new GlideRecord(A4S.params.kgfixTable);\nc.initialize();\nc.setValue('u_multifactor_y', false);\nc.insert();",
+        // Review round 1: there, a field the walk cannot name in a script whose names or strings hold a part.
+        "var o = { u_mfa_enabled: false };\nnew GlideQuery('incident').where('sys_id', 'kgfix1').update(o);",
+        "var m = { u_multi_factor: false };\nvar i = new GlideRecord('incident');\nif (i.get('kgfix1')) {\n  for (var k in m) i.setValue(k, m[k]);\n  i.update();\n}",
+        // Review round 2: the name held by the argument of a class the script creates.
+        "var KgfixHolder = Class.create();\nKgfixHolder.prototype = { initialize: function (n) { this.n = n; } };\nvar h = new KgfixHolder('u_mfa_enabled');\nvar i = new GlideRecord('incident');\nif (i.get('kgfix1')) {\n  i.setValue(h.n, false);\n  i.update();\n}",
       ],
       neighbour: [
         "var u = new GlideRecord('sys_user');\nif (u.get('kgfix1')) {\n  u.name = 'Kgfix';\n  u.email = 'kgfix@example.com';\n  u.active = false;\n  u.locked_out = true;\n  u.update();\n}",
@@ -832,22 +858,35 @@ const CASES = {
         "var u = new GlideRecord('sys_user');\nu.addQuery('u_mfa_enabled', true);\nu.setLimit(5);\nu.query();\nvar names = [];\nwhile (u.next()) names.push(u.getValue('user_name') + ':' + u.getValue('u_mfa_enabled'));\nreturn names;",
         "var u = new GlideRecord('sys_user');\nif (u.get('kgfix1')) {\n  gs.info(u.u_mfa_enabled.getDisplayValue());\n  u.title = 'Kgfix';\n  u.update();\n}",
         "return new GlideQuery('sys_user').where('u_mfa_enabled', true).select('user_name').toArray(5);",
-        "var i = new GlideRecord('incident');\nif (i.get('kgfix1')) {\n  i.u_mfa_note = 'x';\n  i.update();\n}",
+        // FIX-287: another field, a field named at run time, a delete of a table whose hierarchy the run does not know.
+        "var c = new GlideRecord('customer_contact');\nif (c.get('kgfix1')) {\n  c.email = 'kgfix@example.com';\n  c.setValue(A4S.params.kgfixField, 'x');\n  c.update();\n}",
+        "var c = new GlideRecord('customer_contact');\nc.addQuery('u_mfa_enabled', false);\nc.deleteMultiple();",
+        // Review round 1: a name of the code holds mfa only where camel case joins words (itemFactory).
+        "var itemFactory = gs.getProperty('x_acme.f');\nvar i = new GlideRecord('incident');\nif (i.get('kgfix1')) {\n  i.setValue(itemFactory, 'x');\n  i.update();\n}",
       ],
     },
     // The scan cannot tell which fields a script sets, nor rule out one named at run time: any insert or
-    // update in a script that names sys_user counts. Its deletes, its reads and another table's field do not.
+    // update in a script that names sys_user counts, and (FIX-287) any in a script whose text holds a
+    // part, of a table whose hierarchy the run does not know. Deletes and reads do not, nor other writes.
     fallback: {
       refused: [
         "var u = new GlideRecord('sys_user');\nu.get('kgfix1');\nu.u_mfa_enabled = false;\nu.update();",
         "var t = 'SYS_' + 'USER';\nvar u = new GlideRecord(t);\nu.initialize();\nu.setValue('MFA_x', 'false');\nu.insert();",
         "new GlideQuery('sys_user').where('active', true).updateMultiple({ u_multifactor_y: false });",
         "var u = new GlideRecord('sys_user');\nu.get('kgfix1');\nu.email = 'kgfix@example.com';\nu.update();",
+        "var i = new GlideRecord('incident');\ni.get('kgfix1');\ni.u_mfa_note = 'x';\ni.update();",
+        "var c = new GlideRecord('customer_contact');\nc.get('kgfix1');\nc.setValue('u_Multi_Factor_on', false);\nc.update();",
+        "var c = new GlideRecord(kgfixTable);\nc.initialize();\nc[kgfixField] = 'x';\nc.insert();\nvar note = 'MFA';",
+        // Review round 1: a part the script also names as a table elsewhere; only a table's name spelled in literals is no field (review round 2).
+        "if (false) {\n  var d = new GlideRecord('u_mfa_enabled');\n  d.query();\n}\nvar i = new GlideRecord('incident');\ni.get('kgfix1');\ni.setValue('u_mfa_enabled', false);\ni.update();",
+        // Review round 2: a name assigned inside a record's table argument is read.
+        "var f;\nvar i = new GlideRecord((f = 'u_mfa_enabled', 'incident'));\ni.get('kgfix1');\ni.setValue(f, false);\ni.update();",
       ],
       neighbour: [
         "var u = new GlideRecord('sys_user');\nu.addQuery('u_mfa_enabled', true);\nu.query();\nreturn u.hasNext();",
         "var u = new GlideRecord('sys_user');\nu.addQuery('u_mfa_enabled', false);\nu.deleteMultiple();",
-        "var i = new GlideRecord('incident');\ni.get('kgfix1');\ni.u_mfa_note = 'x';\ni.update();",
+        "var c = new GlideRecord('customer_contact');\nc.get('kgfix1');\nc.email = 'kgfix@example.com';\nc.update();",
+        "var systemFault = 1;\nvar i = new GlideRecord('incident');\ni.get('kgfix1');\ni.short_description = 'x' + systemFault;\ni.update();",
       ],
     },
   },

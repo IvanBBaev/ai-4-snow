@@ -9,7 +9,7 @@
       "decision": "block",
       "engine": "0.1.0",
       "neverList": {
-        "version": 8
+        "version": 9
       },
       "target": {
         "scope": "global",

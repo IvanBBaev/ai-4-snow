@@ -14,7 +14,7 @@ import { knowledgeDir, readCurrent, readIdentity, readMeta, readTsv, type Knowle
 export interface TableDef {
   name: string;
   label: string;
-  /** "" for a root table. */
+  /** "" for a root table; a parent the build does not hold is its sys_id (FIX-287 review round 1). */
   parent: string;
   scope: string;
   extendable: boolean;
@@ -174,7 +174,7 @@ export class Schema {
     return [...this.tableRows.keys()];
   }
 
-  /** The table itself, then its parent, up to the root; [] for an unknown table. */
+  /** The table itself, then its parent, up to the root or a parent the build does not hold; [] for an unknown table. */
   ancestors(name: string): string[] {
     const chain: string[] = [];
     for (

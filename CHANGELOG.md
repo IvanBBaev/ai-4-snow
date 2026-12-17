@@ -1083,6 +1083,35 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
   `filter(Boolean)`, `map(Number)`, a field returned
   as a value and `'' + gr.field`. `GlideSession.getCurrentDomainID`, which ai-4-snow's own discovery reads, is a
   catalogued read (FIX-152).
+- The never list (version 9) refuses the Users table's MFA field by the platform's spelling
+  `multi_factor` too, and on the tables that extend `sys_user`, which inherit the field, as
+  `NEVER-CONTROL` on every profile under every flag, inside a story frame too (FIX-287). With the
+  run's knowledge of the instance's tables, an insert or update of a table that extends `sys_user`
+  (the CSM contact table, say) that sets a field whose name holds `mfa`, `multifactor` or
+  `multi_factor`, or a field the analyzer cannot name, is refused as one of `sys_user` is, and so is
+  its drop. Without that knowledge, or for a table it does not hold (or not its parents up to a
+  root) or the analyzer cannot resolve, any table may extend `sys_user`: an insert, update or drop
+  of it in a script that sets a field whose name holds one of the parts is refused, and so is one
+  that sets a field the analyzer cannot name (a name it cannot read, an object it cannot read whole,
+  a `--file`'s name) in a script whose names or strings, or a `--file`, hold one of the parts; such
+  a field in a script without one is not. The one text not read for the parts is a table's name
+  spelled in string literals as the first argument of a platform record class (`GlideRecord`,
+  `GlideQuery`, `TableUtils` and the like) or of `A4S.table` or `A4S.count`; the argument of a
+  script's own class or of one it may put in a platform class's place, and anything assigned or
+  called inside a table argument, is read. A table the knowledge holds outside that hierarchy keeps
+  its verdict, and so do other fields, deletes and reads. Before, `--write` sent such a write of a
+  table other than `sys_user`. In a script only the text scan judges, any insert or update of a
+  table whose hierarchy the run does not know is refused where the script's text or a `--file` holds
+  one of the parts outside such a table's name (a name in the code read with its camel-case words
+  apart, so `systemFault` holds no `mfa`), and, with the knowledge, of a table that extends
+  `sys_user`. `before()` gets a target's ancestors where the knowledge holds its table and they
+  decide the row, and refuses as the analyzer does. A knowledge build now keeps a parent it does not
+  hold named by its `sys_id`, rather than as no parent, so a table whose parents a partial build
+  lacks counts as one whose hierarchy the run does not know; a build from before shows it as a root
+  until `ai-4-snow discover` builds the instance's knowledge again. A table matcher of the list may
+  now take the tables that extend its own, `extensions`, which the loader refuses unless it is true
+  or false, and, when true, on a matcher without `fieldsContaining`, with `except` or with a prefix
+  pattern.
 - The person's commands `story frame`, `story approve` and `approval-key` exit 64, with nothing
   sent, unless the binary was invoked by its exact name `ai-4-snow` (or as its own
   `build/bin.js`, which the Windows shims and `node build/bin.js` run) and outside a package

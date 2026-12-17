@@ -19,7 +19,10 @@
 // no catalogue of the place names, and writes of named control `records` in tables that also hold
 // ordinary data. A table matcher's `except` leaves the documented tables of other data that a
 // family's pattern matches to the others (FIX-154), and a TableUtils drop of a listed table is
-// every write of it (`neverDropHits`).
+// every write of it (`neverDropHits`). A matcher with `extensions` also takes the tables that
+// extend its own, by the run's knowledge of the instance's hierarchy (`NeverPlace.hierarchy`), and
+// a write of a table whose hierarchy the place does not know that sets a field whose name holds
+// one of its parts, or one named at run time in a script whose text holds one (FIX-287).
 
 import neverData from "./never-v1.json" with { type: "json" };
 
@@ -57,6 +60,14 @@ export interface NeverTableMatcher extends MatcherBase {
    * matcher whatever `except` holds (fail closed).
    */
   readonly except?: readonly string[];
+  /**
+   * The matcher also takes the tables that extend one of `tables` (FIX-287: NEVER-CONTROL's
+   * `sys_user`, whose fields they inherit), by the instance's table hierarchy as the place knows it
+   * (`NeverPlace.hierarchy`). A write of a table whose hierarchy the place does not know counts
+   * where it sets a field whose name holds one of `fieldsContaining`, or one named at run time in
+   * a script whose text holds one (FIX-287 review round 1).
+   */
+  readonly extensions?: boolean;
 }
 
 /**
@@ -140,11 +151,40 @@ export interface NeverHit<M extends NeverMatcher = NeverMatcher> {
   readonly row: NeverRow;
   readonly matcher: M;
   readonly pattern: string;
+  /** The table the hit is for where the place's hierarchy has it extend `pattern`, an `extensions` matcher's table (FIX-287). */
+  readonly via?: string;
 }
 
 /** Outside a story frame only the `everywhere` rows apply; inside one, every row. */
 export interface NeverPlace {
   frame?: boolean;
+  /**
+   * The instance's table hierarchy as the place knows it, for the matchers with `extensions`
+   * (FIX-287): the run's knowledge, read by {@link neverHierarchy}. Without it the place knows no
+   * table's hierarchy.
+   */
+  hierarchy?: NeverHierarchy;
+}
+
+/** The tables that extend an `extensions` matcher's tables, as a knowledge build holds them (FIX-287). */
+export interface NeverHierarchy {
+  /** A table (normalized) that extends one of those tables, directly or not → that table. */
+  readonly extending: ReadonlyMap<string, string>;
+  /** True when the knowledge holds the table and reads its ancestors up to a root, so that its hierarchy is known. */
+  holds(table: string): boolean;
+  /** The tables `table` extends, nearest first (normalized), where the knowledge holds it and reads them up to a root; else undefined. */
+  ancestors(table: string): readonly string[] | undefined;
+}
+
+/** What {@link neverHierarchy} reads of a knowledge build: the access layer's Schema has it. */
+export interface NeverTableTree {
+  hasTable(name: string): boolean;
+  /** A table's row: its parent is "" for a root, and stays named where the build does not hold it (FIX-287 review round 1). */
+  table(name: string): { readonly parent: string } | undefined;
+  /** The table and the tables it extends, nearest first, up to a root or a parent the build does not hold. */
+  ancestors(name: string): string[];
+  /** The tables that extend `name`, directly or not. */
+  descendants(name: string): string[];
 }
 
 // ---------------------------------------------------------------------------------------
@@ -168,6 +208,7 @@ const MATCHER_KEYS: ReadonlySet<string> = new Set([
   "fields",
   "fieldsContaining",
   "fieldNamedAtRunTime",
+  "extensions",
   "properties",
   "unresolvedTable",
   "calls",
@@ -184,7 +225,7 @@ const MATCHER_KEYS: ReadonlySet<string> = new Set([
 const KINDS = ["tables", "properties", "unresolvedTable", "calls", "preferences", "classWords", "records"] as const;
 /** The keys only a matcher of one kind may have. */
 const KIND_KEYS: Readonly<Record<(typeof KINDS)[number], readonly string[]>> = {
-  tables: ["ops", "fields", "fieldsContaining", "fieldNamedAtRunTime"],
+  tables: ["ops", "fields", "fieldsContaining", "fieldNamedAtRunTime", "extensions"],
   properties: [],
   unresolvedTable: [],
   calls: ["except"],
@@ -332,6 +373,17 @@ function matcherProblems(matcher: unknown, at: string, ids: Set<string>): string
     if (typeof matcher.fieldNamedAtRunTime !== "boolean") problems.push(`${at}.fieldNamedAtRunTime must be true or false`);
     else if (!("fields" in matcher) && !("fieldsContaining" in matcher)) problems.push(`${at}.fieldNamedAtRunTime needs fields or fieldsContaining`);
   }
+  if ("extensions" in matcher) {
+    // FIX-287: a table whose hierarchy a place does not know counts by the parts of a field's name
+    // only, so the matcher needs them; it names whole tables, whose descendants the knowledge lists.
+    if (typeof matcher.extensions !== "boolean") problems.push(`${at}.extensions must be true or false`);
+    else if (matcher.extensions) {
+      if (!("fieldsContaining" in matcher)) problems.push(`${at}.extensions needs fieldsContaining`);
+      if ("except" in matcher) problems.push(`${at}.extensions cannot be combined with except`);
+      if (Array.isArray(matcher.tables) && matcher.tables.some((p) => typeof p === "string" && p.endsWith("*")))
+        problems.push(`${at}.extensions needs whole table names, not a prefix`);
+    }
+  }
   return problems;
 }
 
@@ -469,11 +521,70 @@ export function matchesNeverPattern(pattern: string, name: string): boolean {
 
 /**
  * The pattern of a table matcher that takes the table `name` (normalized): one of its `tables`
- * matches it and none of its `except` does (FIX-154), or undefined.
+ * matches it and none of its `except` does (FIX-154), or, for a matcher with `extensions`, the
+ * place's hierarchy has it extend one of them (FIX-287: that table); else undefined.
  */
-function tablePattern(matcher: NeverTableMatcher, name: string): string | undefined {
+function tablePattern(matcher: NeverTableMatcher, name: string, place: NeverPlace = {}): string | undefined {
   const pattern = matcher.tables.find((p) => matchesNormalized(p, name));
-  return pattern === undefined || matcher.except?.some((p) => matchesNormalized(p, name)) ? undefined : pattern;
+  if (pattern !== undefined) return matcher.except?.some((p) => matchesNormalized(p, name)) ? undefined : pattern;
+  const extended = matcher.extensions === true ? place.hierarchy?.extending.get(name) : undefined;
+  return extended !== undefined && matcher.tables.includes(extended) ? extended : undefined;
+}
+
+/** A table matcher's hit on the table `name` (normalized), with `via` where it takes the table as one that extends its own (FIX-287). */
+function tableHit<M extends NeverTableMatcher>(row: NeverRow, matcher: M, name: string, place: NeverPlace): NeverHit<M> | undefined {
+  const pattern = tablePattern(matcher, name, place);
+  if (pattern === undefined) return undefined;
+  return matchesNormalized(pattern, name) ? { row, matcher, pattern } : { row, matcher, pattern, via: name };
+}
+
+/**
+ * The tables an `extensions` matcher's tables are extended by in a knowledge build, and the
+ * ancestors of a table it holds (FIX-287): the place's hierarchy for a run with that knowledge;
+ * undefined where the build cannot be read, and a table whose ancestors it cannot read is one it
+ * does not hold (fail closed). So is one whose ancestors stop short of a root, at a parent the
+ * build does not hold or in a loop (review round 1): a partial build does not show that it
+ * extends none of the matcher's tables.
+ */
+export function neverHierarchy(tree: NeverTableTree): NeverHierarchy | undefined {
+  const extending = new Map<string, string>();
+  try {
+    for (const { matcher } of IN_FRAME.tables) {
+      if (matcher.extensions !== true) continue;
+      for (const table of matcher.tables) {
+        if (!tree.hasTable(table)) continue;
+        for (const child of tree.descendants(table)) {
+          const name = normalizeNeverName(child);
+          if (!extending.has(name)) extending.set(name, table);
+        }
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  const read = new Map<string, readonly string[] | undefined>();
+  const ancestors = (table: string): readonly string[] | undefined => {
+    const name = normalizeNeverName(table);
+    if (!read.has(name)) {
+      let chain: readonly string[] | undefined;
+      try {
+        const own = tree.hasTable(name) ? tree.ancestors(name) : [];
+        const root = own[own.length - 1];
+        chain = root !== undefined && tree.table(root)?.parent === "" ? own.slice(1).map(normalizeNeverName) : undefined;
+      } catch {
+        chain = undefined;
+      }
+      read.set(name, chain);
+    }
+    return read.get(name);
+  };
+  return { extending, holds: (table) => ancestors(table) !== undefined, ancestors };
+}
+
+/** The place of a run with a knowledge build's tables (FIX-287); without them, or where they cannot be read, one that knows no table's hierarchy. */
+export function neverKnowledgePlace(tree: NeverTableTree | undefined): NeverPlace {
+  const hierarchy = tree ? neverHierarchy(tree) : undefined;
+  return hierarchy ? { hierarchy } : {};
 }
 
 /** The pattern of a table matcher that takes `table`, whatever the write's op and fields, or undefined: for a place that sees tables only (the frame's validator). */
@@ -490,8 +601,28 @@ export function neverTableHits(table: string, op: NeverOp, place: NeverPlace = {
   const out: NeverHit<NeverTableMatcher>[] = [];
   for (const { row, matcher } of at(place).tables) {
     if (!matcher.ops.includes(op)) continue;
-    const pattern = tablePattern(matcher, name);
-    if (pattern !== undefined) out.push({ row, matcher, pattern });
+    const hit = tableHit(row, matcher, name, place);
+    if (hit) out.push(hit);
+  }
+  return out;
+}
+
+/**
+ * The `extensions` matchers whose hierarchy rule takes a record write of `op` on `table` because
+ * the place does not know the table's hierarchy (FIX-287): it has no knowledge, the knowledge does
+ * not hold the table, or not its parents up to a root, or the place cannot resolve it (`null`).
+ * Such a matcher takes the write only where it sets a field whose name holds one of its
+ * `fieldsContaining` (`neverPartsTaken`), or one named at run time in a script whose text holds
+ * one (`neverExtensionPartInScript`, review round 1): the caller checks that. A table the matcher
+ * takes itself is `neverTableHits`'s.
+ */
+export function neverHierarchyUnknownHits(table: string | null, op: NeverOp, place: NeverPlace = {}): NeverHit<NeverTableMatcher>[] {
+  const name = table === null ? null : normalizeNeverName(table);
+  const out: NeverHit<NeverTableMatcher>[] = [];
+  for (const { row, matcher } of at(place).tables) {
+    if (matcher.extensions !== true || !matcher.ops.includes(op)) continue;
+    if (name !== null && (tablePattern(matcher, name, place) !== undefined || place.hierarchy?.holds(name) === true)) continue;
+    out.push({ row, matcher, pattern: matcher.tables[0]! });
   }
   return out;
 }
@@ -556,7 +687,7 @@ export const isFieldMatcher = (matcher: NeverTableMatcher): boolean => matcher.f
 /** True when a write on `table` counts only with the fields it sets (a matcher with `fields` or `fieldsContaining`). */
 export function isNeverFieldTable(table: string, place: NeverPlace = {}): boolean {
   const name = normalizeNeverName(table);
-  return at(place).tables.some(({ matcher }) => isFieldMatcher(matcher) && tablePattern(matcher, name) !== undefined);
+  return at(place).tables.some(({ matcher }) => isFieldMatcher(matcher) && tablePattern(matcher, name, place) !== undefined);
 }
 
 /**
@@ -569,6 +700,35 @@ export function neverFieldsTaken(matcher: NeverTableMatcher, set: ReadonlySet<st
   const parts = matcher.fieldsContaining;
   if (parts) for (const field of set) if (!taken.includes(field) && parts.some((part) => field.includes(part))) taken.push(field);
   return taken;
+}
+
+/** The fields of `set` (normalized names) whose names hold one of a matcher's `fieldsContaining` (FIX-287's rule for a table whose hierarchy is unknown). */
+export function neverPartsTaken(matcher: NeverTableMatcher, set: Iterable<string>): string[] {
+  const parts = matcher.fieldsContaining ?? [];
+  return [...new Set(set)].filter((field) => parts.some((part) => field.includes(part)));
+}
+
+/** The first of the `extensions` matchers' `fieldsContaining` that `text` holds, in any case, or undefined (FIX-287). */
+export function neverExtensionPartIn(text: string, place: NeverPlace = {}): string | undefined {
+  const lower = text.toLowerCase();
+  for (const { matcher } of at(place).tables) {
+    if (matcher.extensions !== true) continue;
+    const part = matcher.fieldsContaining?.find((p) => lower.includes(p));
+    if (part !== undefined) return part;
+  }
+  return undefined;
+}
+
+/**
+ * The first of the `extensions` matchers' `fieldsContaining` that a script holds (FIX-287 review
+ * round 1): in `code`, its names, each word without a `_` split where a lower-case letter or a
+ * digit meets a capital (a script names its own values in camel case, `systemFault` or
+ * `formFactor`, and a field in lower snake case; `multiFactor` still reads `multi_factor`), or in
+ * `texts`, its strings and a --file, as written; in any case.
+ */
+export function neverExtensionPartInScript(code: Iterable<string>, texts: Iterable<string>, place: NeverPlace = {}): string | undefined {
+  const words = [...code].map((text) => text.replace(/[\w$]+/g, (word) => (word.includes("_") ? word : word.replace(/([a-z0-9])(?=[A-Z])/g, "$1_"))));
+  return neverExtensionPartIn([...words, ...texts].join("\n"), place);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -717,7 +877,8 @@ export function neverNamesIn(texts: Iterable<string>, place: NeverPlace = {}): N
     // A word a family's `except` takes is no name of the matcher (FIX-154).
     const except = matcher.except;
     const pattern = names(tableWords, matcher.tables, except ? (word) => !except.some((p) => matchesNormalized(p, word)) : undefined);
-    if (pattern !== undefined) tables.push({ row, matcher, pattern });
+    const hit = pattern !== undefined ? { row, matcher, pattern } : extendedIn(row, matcher, tableWords, place);
+    if (hit) tables.push(hit);
   }
   const properties = new Map<NeverPropertyMatcher, NeverHit<NeverPropertyMatcher>>();
   for (const word of propertyWords) {
@@ -766,11 +927,26 @@ export function neverSpelledTableHits(mayMatch: (pattern: string) => boolean, pl
     let pattern = matcher.tables.find(mayMatch);
     if (pattern !== undefined && matcher.except && split) {
       partly ??= split.partly();
-      pattern = matcher.tables.find(partly) ?? split.whole.map((name) => tablePattern(matcher, normalizeNeverName(name))).find((p) => p !== undefined);
+      pattern = matcher.tables.find(partly) ?? split.whole.map((name) => tablePattern(matcher, normalizeNeverName(name), place)).find((p) => p !== undefined);
     }
     if (pattern !== undefined) out.push({ row, matcher, pattern });
+    // FIX-287: a name that may spell a table the place's hierarchy has extend one of the matcher's.
+    else if (matcher.extensions === true) {
+      const hit = extendedIn(row, matcher, [...(place.hierarchy?.extending.keys() ?? [])].filter(mayMatch), place);
+      if (hit) out.push(hit);
+    }
   }
   return out;
+}
+
+/** An `extensions` matcher's hit on the first of `names` (normalized) that the place's hierarchy has extend one of its tables (FIX-287), or undefined. */
+function extendedIn(row: NeverRow, matcher: NeverTableMatcher, names: Iterable<string>, place: NeverPlace): NeverHit<NeverTableMatcher> | undefined {
+  if (matcher.extensions !== true || !place.hierarchy) return undefined;
+  for (const name of names) {
+    const extended = place.hierarchy.extending.get(name);
+    if (extended !== undefined && matcher.tables.includes(extended)) return { row, matcher, pattern: extended, via: name };
+  }
+  return undefined;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -856,8 +1032,8 @@ export function neverDropHits(table: string, place: NeverPlace = {}): NeverHit[]
   const { rows, tables, records, preferences, properties } = at(place);
   for (const row of rows) {
     for (const { matcher } of tables.filter((t) => t.row === row)) {
-      const pattern = tablePattern(matcher, name);
-      if (pattern !== undefined) out.push({ row, matcher, pattern });
+      const hit = tableHit(row, matcher, name, place);
+      if (hit) out.push(hit);
     }
     for (const { matcher } of records.filter((r) => r.row === row)) {
       const pattern = matcher.recordTables.find((p) => matchesNormalized(p, name));

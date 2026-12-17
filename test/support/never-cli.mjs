@@ -66,7 +66,7 @@ export function assertRefused(rule, { exit, json, instance }, at) {
   assert.deepEqual([finding?.action, finding?.resolve, finding?.unlock, finding?.never], ["block", "none", undefined, true], at);
   assert.match(json.next, /No flag unlocks this\./, at);
   assert.ok(json.next.includes(rule) && !json.next.includes("--"), `${at}: ${json.next}`);
-  assert.equal(json.analysis.neverList.version, 8, at);
+  assert.equal(json.analysis.neverList.version, 9, at);
   assert.equal(json.needsUserConfirmation, undefined, at);
 }
 

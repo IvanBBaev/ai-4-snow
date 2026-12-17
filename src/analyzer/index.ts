@@ -59,7 +59,7 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
     const bodySink: TargetsSink = {};
     // A text scan that fails leaves, beside the parse error, an ANALYZER-INTERNAL that no flag
     // lowers (B-259 review round 7).
-    const scan = parsed.ok ? undefined : scanOrRefuse(source, { raw: options.raw, files: options.files, frame: options.frame });
+    const scan = parsed.ok ? undefined : scanOrRefuse(source, { raw: options.raw, files: options.files, frame: options.frame, knowledge: options.knowledge });
     const kb: KbSink = {};
     // A write the parameters name through `.trim()` holds where code from a string runs (FIX-159, holdTrimmed).
     const findings = parsed.ok
@@ -76,6 +76,7 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
               queryScriptRule({
                 ...(options.files ? { files: options.files } : {}),
                 ...(options.frame ? { frame: true } : {}),
+                ...(options.knowledge ? { knowledge: options.knowledge } : {}),
                 targets: bodySink,
                 trust: () => sink.dataTrust?.() ?? NO_DATA_TRUST,
               }),
@@ -87,7 +88,7 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
               // Outside a frame a form the analyzer does not model is X, never-blocked where the text can name a never-list target (FIX-152); in one the frame refuses it.
               ...(options.frame ? [frameRule()] : [unmodeledRule({ raw: options.raw, files: options.files })]),
               // After the never rule: its `finish` leaves in the sink the fields this one reads.
-              targetsRule(sink),
+              targetsRule(sink, options.knowledge),
             ],
             { source, raw: options.raw === true },
           ).findings,

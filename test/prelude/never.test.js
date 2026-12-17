@@ -199,6 +199,35 @@ test("a target without ops counts as every op; a run without targets runs", () =
   assert.equal(runIn(runtime, INSERT, { write: true }).result, "ran");
 });
 
+test("FIX-287: a target whose ancestors hold sys_user is the MFA row's as sys_user's; one whose ancestors do not, not; one without them, where a field's name holds a part", () => {
+  const runtime = createRuntime();
+  const refused = (target) => {
+    const out = runIn(runtime, INSERT, { write: true, targets: { tables: [target], properties: [] } });
+    return out.refusal ? `${out.refusal.detail.row} ${out.refusal.detail.op} ${out.refusal.detail.target}` : out.result;
+  };
+  assert.equal(
+    refused({ table: "customer_contact", ops: ["update"], fieldsUnknown: true, ancestors: ["sys_user"] }),
+    "NEVER-CONTROL update customer_contact.<a field named at run time>",
+  );
+  assert.equal(
+    refused({ table: "x_acme_vip", ops: ["insert"], fields: ["email", "u_mfa_on"], ancestors: ["customer_contact", " SYS_User "] }),
+    "NEVER-CONTROL insert x_acme_vip.u_mfa_on",
+  );
+  assert.equal(
+    refused({ table: "kgfix_contact", ops: ["delete", "update"], fields: ["U_Multi_Factor_x"] }),
+    "NEVER-CONTROL update kgfix_contact.u_multi_factor_x",
+  );
+  // Other fields, a delete, a table the knowledge holds elsewhere, a field named at run time on one whose hierarchy the run does not know.
+  for (const target of [
+    { table: "customer_contact", ops: ["update"], fields: ["email"], ancestors: ["sys_user"] },
+    { table: "customer_contact", ops: ["delete"], fields: ["u_mfa_x"], fieldsUnknown: true, ancestors: ["sys_user"] },
+    { table: "incident", ops: ["update"], fields: ["u_mfa_note"], ancestors: ["task"] },
+    { table: "sys_users", ops: ["insert"], fields: ["u_multifactor"], ancestors: [] },
+    { table: "kgfix_contact", ops: ["update"], fields: ["email"], fieldsUnknown: true },
+  ])
+    assert.equal(refused(target), "ran", JSON.stringify(target));
+});
+
 // The CLI's side: the analyzer's literal targets reach P.targets in write mode only.
 const flags = { write: true, allow: [], force: false, allowProtected: false };
 const targetsOf = (script) => judgeScript(script, { flags, context: { protected: false } }).writeTargets;

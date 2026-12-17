@@ -111,8 +111,12 @@ export type WriteOp = "insert" | "update" | "delete";
  * write the analyzer cannot resolve to a literal is not here; its own rules judge it.
  */
 export interface WriteTargets {
-  /** A table written: the ops the script runs on its records, the fields it sets on them. */
-  tables: Array<{ table: string; ops: WriteOp[]; fields?: string[]; fieldsUnknown?: true }>;
+  /**
+   * A table written: the ops the script runs on its records, the fields it sets on them, and, where
+   * the run's knowledge holds the table and they decide the MFA row's hierarchy rule, its ancestors
+   * (FIX-287).
+   */
+  tables: Array<{ table: string; ops: WriteOp[]; fields?: string[]; fieldsUnknown?: true; ancestors?: string[] }>;
   /** System properties the script sets by a literal name. */
   properties: string[];
 }

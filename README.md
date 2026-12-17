@@ -722,7 +722,9 @@ do not stop the run; they come back in `analysis`.
   Scripting Governance job, in a script that names them; FIX-154), a user's MFA field (an insert or
   update of `sys_user` that sets a field whose name holds `mfa` or `multifactor`, in any case, or
   one the analyzer cannot name, until FIX-187's run names the field; other `sys_user` writes keep
-  their rules; FIX-274), any record of the platform's
+  their rules; FIX-274; the spelling `multi_factor` too, and a table the run's knowledge shows to
+  extend `sys_user`, or without that knowledge any table that sets a field so named, or one the
+  analyzer cannot name in a script whose text holds such a part; FIX-287), any record of the platform's
   application tables or the access fields of `sys_db_object`, drops a listed table through
   `TableUtils` (with its extensions, where the knowledge does not show that no listed table
   extends it), switches the update set or the application (`GlideUpdateSet.set`, a

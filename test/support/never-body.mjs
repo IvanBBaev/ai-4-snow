@@ -103,9 +103,12 @@ export const BODY_PLACES = {
     },
   },
   before: {
+    // A value's script is judged without the run's knowledge here, so its targets carry no ancestors (FIX-287): the cases that need them are the before place's.
     cases: (matcher) => ({
-      refused: BEFORE_CASES[matcher.id].refused.filter((t) => t.properties.length > 0 || t.tables.some((entry) => entry.ops.length > 0)),
-      neighbour: BEFORE_CASES[matcher.id].neighbour,
+      refused: BEFORE_CASES[matcher.id].refused.filter(
+        (t) => (t.properties.length > 0 || t.tables.some((entry) => entry.ops.length > 0)) && !t.tables.some((entry) => entry.ancestors),
+      ),
+      neighbour: BEFORE_CASES[matcher.id].neighbour.filter((t) => !t.tables.some((entry) => entry.ancestors)),
     }),
     refuses: (row, targets, form) => PLACES.before.refuses(row, bodyTargets(row, targets, form)),
     passes: (row, targets, form) => PLACES.before.passes(row, bodyTargets(row, targets, form)),

@@ -403,7 +403,7 @@ function insideString(parent: AnyNode | undefined): boolean {
   return (parent?.type === "BinaryExpression" && parent.operator === "+") || parent?.type === "TemplateLiteral";
 }
 
-export interface QueryScriptOptions extends Pick<AnalyzeOptions, "files" | "frame"> {
+export interface QueryScriptOptions extends Pick<AnalyzeOptions, "files" | "frame" | "knowledge"> {
   /** Where the literal write targets of the `javascript:` values' scripts go, for `before()` (FIX-113). */
   targets?: TargetsSink;
   /** What the script lets the never rule trust (FIX-110), which its values' scripts trust no further (FIX-113). */
@@ -1420,6 +1420,7 @@ export function queryScriptRule(config: QueryScriptOptions = {}): WalkRule {
           ...(config.files ? { files: config.files } : {}),
           ...(config.frame ? { frame: true } : {}),
           ...(config.trust ? { trust: config.trust } : {}),
+          ...(config.knowledge ? { knowledge: config.knowledge } : {}),
         }));
       };
       const neverReported = new Set<string>();

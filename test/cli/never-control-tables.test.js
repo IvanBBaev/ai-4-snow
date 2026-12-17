@@ -5,8 +5,10 @@
 // "no", zero requests, the finding `never: true` without unlock, a `next` that says no flag unlocks
 // it, and the list's version. A read of each table is sent. Every combination of the flags at the
 // policy, per form, is test/never-list.test.js's; test/cli/never-list.test.js holds each row's
-// forms. FIX-274 adds the Users table's MFA field, whose other writes keep their verdict. A file
-// of its own, so that file's run stays within the per-file timeout under coverage.
+// forms. FIX-274 adds the Users table's MFA field, whose other writes keep their verdict; FIX-287
+// its spelling multi_factor, on a table that may extend sys_user (these runs have no knowledge of
+// the instance's tables). A file of its own, so that file's run stays within the per-file timeout
+// under coverage.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
@@ -59,6 +61,11 @@ const CONTROL_TABLES = {
     "var u = new GlideRecord('sys_user');\nif (u.get('abc')) {\n  u.u_mfa_enabled = false;\n  u.update();\n}\nreturn 1;",
     "var u = new GlideRecord('sys_user');\nu.addQuery('u_mfa_enabled', false);\nu.setLimit(5);\nu.query();\nreturn u.hasNext();",
   ],
+  // FIX-287: without the run's knowledge, a table that may extend sys_user; a read of the field is sent.
+  "customer_contact, a field whose name holds multi_factor": [
+    "var c = new GlideRecord('customer_contact');\nif (c.get('abc')) {\n  c.u_multi_factor = false;\n  c.update();\n}\nreturn 1;",
+    "var c = new GlideRecord('customer_contact');\nc.addQuery('u_multi_factor', false);\nc.setLimit(5);\nc.query();\nreturn c.hasNext();",
+  ],
   "sys_user, a field named at run time": [
     "var f = gs.getProperty('x_acme.user_field');\nvar u = new GlideRecord('sys_user');\nu.initialize();\nu.user_name = 'kgfix';\nu.setValue(f, 'x');\nu.insert();\nreturn 1;",
     "var u = new GlideRecord('sys_user');\nu.addQuery('active', true);\nu.setLimit(5);\nu.query();\nreturn u.hasNext() ? u.getValue('u_multifactor_y') : '';",
@@ -92,7 +99,7 @@ function assertRefused({ exit, json, instance }, at) {
   assert.deepEqual([finding?.action, finding?.resolve, finding?.unlock, finding?.never], ["block", "none", undefined, true], at);
   assert.match(json.next, /NEVER-CONTROL.*No flag unlocks this\./, at);
   assert.ok(!json.next.includes("--"), `${at}: ${json.next}`);
-  assert.equal(json.analysis.neverList.version, 8, at);
+  assert.equal(json.analysis.neverList.version, 9, at);
 }
 
 test("FIX-062: a write of each control table is refused on every profile with every consent flag and a comment, also with --approve and its own hash, nothing sent; a read of it is sent", async () => {
@@ -128,4 +135,15 @@ test("FIX-274: another sys_user write keeps its verdict at the CLI: its dry run 
   assert.match(dry.json.approveHash ?? "", /^[0-9a-f]{64}$/, dry.stdout);
   assert.ok(!(dry.json.analysis?.findings ?? []).some((f) => f.never), dry.stdout);
   assert.deepEqual(dry.instance.calls, []);
+});
+
+test("FIX-287: a write of another field, or of one named at run time, on a table that may extend sys_user keeps its verdict at the CLI: its dry run with --write exits 0 with its approveHash, no never finding, nothing sent", async () => {
+  for (const set of ["c.email = 'kgfix@example.com';", "c.setValue(gs.getProperty('x_acme.contact_field'), 'x');"]) {
+    const write = `var c = new GlideRecord('customer_contact');\nif (c.get('abc')) {\n  ${set}\n  c.update();\n}\nreturn 1;`;
+    const dry = await run(["--write", "--reason", "x", "--dry-run"], write, PROFILES.unprotected);
+    assert.equal(dry.exit, 0, `${set}: ${dry.stdout}`);
+    assert.match(dry.json.approveHash ?? "", /^[0-9a-f]{64}$/, dry.stdout);
+    assert.ok(!(dry.json.analysis?.findings ?? []).some((f) => f.never), dry.stdout);
+    assert.deepEqual(dry.instance.calls, []);
+  }
 });

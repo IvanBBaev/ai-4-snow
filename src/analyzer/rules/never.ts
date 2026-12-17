@@ -113,8 +113,13 @@ import {
   neverDropHits,
   neverEveryReceiverCallHits,
   neverEveryTableHits,
+  neverExtensionPartIn,
+  neverExtensionPartInScript,
   neverFieldsTaken,
+  neverHierarchyUnknownHits,
+  neverKnowledgePlace,
   neverNamesIn,
+  neverPartsTaken,
   neverPreferenceHit,
   neverPreferenceRunTimeHits,
   neverPropertyHit,
@@ -132,6 +137,7 @@ import {
   type NeverClassMatcher,
   type NeverHit,
   type NeverOp,
+  type NeverPlace,
   type NeverPreferenceMatcher,
   type NeverPropertyMatcher,
   type NeverRecordMatcher,
@@ -230,6 +236,7 @@ export function verbOf(ops: readonly NeverOp[]): string {
 /** The list's pattern a name matched, never the name the script built: `the table sys_app`, `a property matching glide.rollback.*`. */
 function described(hit: NeverHit): string {
   const kind = "tables" in hit.matcher ? "table" : "preferences" in hit.matcher ? "preference" : "property";
+  if (hit.via !== undefined) return `the ${kind} ${hit.via}, which extends ${hit.pattern}`;
   return hit.pattern.endsWith("*") ? `a ${kind} matching ${hit.pattern}` : `the ${kind} ${hit.pattern}`;
 }
 
@@ -425,6 +432,34 @@ export function neverTableEffect(ops: readonly NeverOp[], table: string, rule: s
   return `${verbOf(ops)} ${table}, ${rowWhat(rule)}${fields}; ${LISTED}`;
 }
 
+/**
+ * A write of a table whose hierarchy the run does not know, in a script that sets a field whose
+ * name holds a part of an `extensions` matcher's (FIX-287): `table` null where the analyzer cannot
+ * resolve it. With `part`, the script sets a field the analyzer cannot name, and its text holds
+ * that part (review round 1).
+ */
+export function neverHierarchyMessage(
+  what: string,
+  ops: readonly NeverOp[],
+  table: string | null,
+  hit: NeverHit<NeverTableMatcher>,
+  sets: string,
+  part?: string,
+): string {
+  const script = part === undefined ? `a script that sets ${sets}` : `a script that sets a field the analyzer cannot name and whose text holds ${part}`;
+  const doubt =
+    table === null
+      ? `a table the analyzer cannot determine, in ${script}; the table may extend ${hit.pattern}`
+      : `${table} in ${script}; the analyzer does not know whether ${table} extends ${hit.pattern} (the instance's knowledge tells it)`;
+  return `${what} ${verbOf(ops)} ${doubt}, so the field may be ${rowWhat(hit.row.rule)}: ${LISTED}.`;
+}
+
+/** The text scan's effect phrase for such a write: `part` is the part the script's text holds (FIX-287). */
+export function neverHierarchyEffect(ops: readonly NeverOp[], table: string | null, hit: NeverHit<NeverTableMatcher>, part: string): string {
+  const where = table ?? "a table the scan cannot tell";
+  return `${verbOf(ops)} ${where} in a script whose text holds ${part}; the scan cannot tell which fields the script sets, nor whether the table extends ${hit.pattern}, so a field may be ${rowWhat(hit.row.rule)}; ${LISTED}`;
+}
+
 export function neverPropertyEffect(hit: NeverHit<NeverPropertyMatcher>): string {
   if (hit.row.rule === POLICY_PROPERTY_RULE) return "writes the property ai4snow.policy, which is reserved for the instance owner; no flag unlocks that";
   return `writes ${described(hit)}, ${rowWhat(hit.row.rule)}; ${LISTED}`;
@@ -586,17 +621,22 @@ const ERROR_CLASSES: ReadonlySet<string> = new Set([
 const QUERY_READS: ReadonlySet<string> = new Set(["select", "selectOne", "get", "getBy", "count", "sum", "avg", "min", "max"]);
 /** The classes whose first argument is a record's table. */
 const TABLE_CLASSES: ReadonlySet<string> = new Set([...RECORD_CLASSES, "GlideMultipleUpdate", "GlideMultipleDelete"]);
+/** The platform's classes whose constructor's first argument can only be a table's name (FIX-287 review round 2). */
+const NAMED_TABLE_CLASSES: ReadonlySet<string> = new Set([...TABLE_CLASSES, "TableUtils"]);
+/** A name of {@link NAMED_TABLE_CLASSES} as a whole word of a text. */
+const CLASS_WORDS = new RegExp(`(?<![\\w$])(?:${[...NAMED_TABLE_CLASSES].join("|")})(?![\\w$])`, "g");
 
 /**
- * A record whose fields matter for a row narrowed to fields: one of such a table, or of a table
- * the analyzer cannot resolve, or a GlideMultipleUpdate (its table is not kept).
+ * A record whose fields matter for a row narrowed to fields: one of such a table (at `place`, whose
+ * hierarchy adds the tables that extend one, FIX-287), or of a table the analyzer cannot resolve,
+ * or a GlideMultipleUpdate (its table is not kept).
  */
-const isFieldRecord = (v: AbstractValue): boolean =>
-  ((v.kind === "GR" || v.kind === "GQ") && (v.table === null || isNeverFieldTable(v.table))) ||
+const isFieldRecordAt = (v: AbstractValue, place: NeverPlace): boolean =>
+  ((v.kind === "GR" || v.kind === "GQ") && (v.table === null || isNeverFieldTable(v.table, place))) ||
   (v.kind === "Class" && Object.hasOwn(GLOBAL_OPS, stripGlobal(v.name)));
 
-const isFieldElement = (v: AbstractValue): v is Extract<AbstractValue, { kind: "Element" }> =>
-  v.kind === "Element" && (v.table === null || isNeverFieldTable(v.table));
+const isFieldElementAt = (v: AbstractValue, place: NeverPlace): v is Extract<AbstractValue, { kind: "Element" }> =>
+  v.kind === "Element" && (v.table === null || isNeverFieldTable(v.table, place));
 
 /** A name a method may have: what a string handed to code the analyzer does not see may name (FIX-112). */
 const METHOD_NAME = /^[A-Za-z_$][\w$]*$/;
@@ -1480,6 +1520,10 @@ export function neverRule(
 ): WalkRule {
   /** The `--file` texts, read as strings of the script for a write it cannot tie to a name (FIX-064). */
   const files = Object.values(options.files ?? {});
+  /** The instance's table hierarchy as the run's knowledge holds it, for the MFA row's tables (FIX-287); none without it. */
+  const place: NeverPlace = neverKnowledgePlace(options.knowledge?.schema);
+  const isFieldRecord = (v: AbstractValue): boolean => isFieldRecordAt(v, place);
+  const isFieldElement = (v: AbstractValue): v is Extract<AbstractValue, { kind: "Element" }> => isFieldElementAt(v, place);
   /**
    * The text of the script around the code judged, when the code is the script of a `javascript:`
    * value of that script (FIX-113): read as strings of the code, for the names it checks script-wide.
@@ -1496,6 +1540,34 @@ export function neverRule(
   /** The strings that name `sys_properties` whole. */
   const tableMentions = new Map<AnyNode, TableMention>();
   const fieldSites: FieldSite[] = [];
+  /**
+   * Writes of a table whose hierarchy the run does not know, with an `extensions` matcher they may
+   * meet (FIX-287): counted where the script sets a field whose name holds one of its parts, or one
+   * the analyzer cannot name in a script whose text holds one (review round 1).
+   */
+  const hierarchySites: FieldSite[] = [];
+  /**
+   * The fields whose names hold a part of an `extensions` matcher, set on a typed record or element,
+   * by its table (FIX-287); those set on a value the analyzer cannot type or on a record of a table
+   * it cannot resolve are `setFields`' too.
+   */
+  const partFields = new Map<string, Set<string>>();
+  /**
+   * The tables of typed records on which the script sets a field the analyzer cannot name (FIX-287
+   * review round 1): a setter's name it cannot read, a GlideQuery write's object or an encoded query
+   * it cannot read whole, a template, a method chosen at run time, the record handed to code the
+   * walk does not see. Such a value it cannot type or of a table it cannot resolve is `unnamedField`'s.
+   */
+  const unnamedTables = new Set<string>();
+  /** The script's names, read for the parts of an `extensions` matcher where a write sets a field the analyzer cannot name (review round 1). */
+  const codeNames: Identifier[] = [];
+  /**
+   * The literal spellings of table arguments, the only text that part test leaves out (review round 2),
+   * each with the platform class it names a table of: see {@link noteTableNameLiterals}.
+   */
+  const tableNameLiterals = new Map<AnyNode, string>();
+  /** The platform classes of {@link NAMED_TABLE_CLASSES} the script names otherwise than by `new X(…)` or `new global.X(…)`: it may re-point one (review round 2). */
+  const touchedClasses = new Set<string>();
   /** Writes of a record whose table the analyzer cannot resolve. */
   const unresolvedSites: WriteSite[] = [];
   /** Drops of a table built in parts and its extensions, and the expressions the table is spelled by (review round 3). */
@@ -1625,6 +1697,35 @@ export function neverRule(
     else setFields.add(normalizeNeverName(name));
   };
 
+  /**
+   * `names` set on `values` (an element's own field on an element): those that hold a part of an
+   * `extensions` matcher, by the value's table (FIX-287), and the table where a name is one the
+   * analyzer cannot tell (`undefined`, review round 1).
+   */
+  const noteParts = (values: readonly AbstractValue[], names: ReadonlyArray<string | undefined>): void => {
+    for (const v of values) {
+      if ((v.kind !== "GR" && v.kind !== "GQ" && v.kind !== "Element" && v.kind !== "Class") || typeof v.table !== "string") continue;
+      const table = normalizeNeverName(v.table);
+      for (const name of v.kind === "Element" ? v.path : names) {
+        if (name === undefined) unnamedTables.add(table);
+        if (name === undefined || neverExtensionPartIn(name, place) === undefined) continue;
+        const fields = partFields.get(table) ?? new Set<string>();
+        fields.add(normalizeNeverName(name));
+        partFields.set(table, fields);
+      }
+    }
+  };
+
+  /**
+   * The fields a query setter sets, for {@link noteParts}: an encoded query's, and `undefined` for a
+   * template or a query the analyzer cannot read whole (FIX-287 review round 1).
+   */
+  const queryNames = (name: string, text: string | undefined): Array<string | undefined> => {
+    if (name !== "applyEncodedQuery" || text === undefined) return [undefined];
+    const query = parseEncodedQuery(text);
+    return [...query.fields.map((field) => field.path[0]), ...(query.errors.length > 0 || query.labels.length > 0 ? [undefined] : [])];
+  };
+
   /** The one string a call's first argument (or a tag's template) is, if the analyzer can tell. */
   const firstText = (first: FirstName, ctx: WalkContext): string | undefined =>
     "text" in first ? first.text : first.node && first.node.type !== "SpreadElement" ? ctx.values.stringOf(first.node) : undefined;
@@ -1642,10 +1743,12 @@ export function neverRule(
         continue;
       }
       for (const op of ops) {
-        for (const hit of neverTableHits(table, op)) {
+        for (const hit of neverTableHits(table, op, place)) {
           if (isFieldMatcher(hit.matcher)) fieldSites.push({ ...site, ops, table, hit });
           else report(ctx, hit.row.rule, neverTableMessage(site.what, ops, table, hit.row.rule), site.position, undefined, table);
         }
+        // A table whose hierarchy the run does not know may extend the MFA row's sys_user (FIX-287).
+        for (const hit of neverHierarchyUnknownHits(table, op, place)) hierarchySites.push({ ...site, ops, table, hit });
       }
       // A table that also holds a control's named records: the script's names decide (FIX-154).
       const seen = new Set<NeverRecordMatcher>();
@@ -1707,7 +1810,10 @@ export function neverRule(
       }
       const dropped = [table, ...(extensions && schema?.hasTable(table) ? schema.descendants(table) : [])];
       for (const name of dropped) {
-        for (const hit of neverDropHits(name)) report(ctx, hit.row.rule, neverDropMessage(site.what, name, hit, table), site.position, undefined, name);
+        for (const hit of neverDropHits(name, place)) report(ctx, hit.row.rule, neverDropMessage(site.what, name, hit, table), site.position, undefined, name);
+        // Every op of a table whose hierarchy the run does not know (FIX-287), as a write of it.
+        for (const op of NEVER_OPS)
+          for (const hit of neverHierarchyUnknownHits(name, op, place)) hierarchySites.push({ ...site, ops: NEVER_OPS, table: name, hit });
       }
     }
   };
@@ -2594,6 +2700,25 @@ export function neverRule(
   };
 
   /**
+   * The keys an object literal names (FIX-287): a computed one the analyzer reads; `undefined` for
+   * one it cannot read, a spread, or a value that is no object literal (review round 1).
+   */
+  const objectKeys = (arg: AnyNode, ctx: WalkContext): Array<string | undefined> => {
+    const object = unwrap(arg);
+    if (object.type !== "ObjectExpression") return [undefined];
+    return object.properties.map((property) => {
+      if (property.type === "SpreadElement") return undefined;
+      return property.computed
+        ? ctx.values.stringOf(property.key)
+        : property.key.type === "Identifier"
+          ? property.key.name
+          : property.key.type === "Literal"
+            ? String(property.key.value)
+            : undefined;
+    });
+  };
+
+  /**
    * The never rows of a call's catalogue matches. `args` are what the method gets: a call's
    * arguments, or a tag's template, whose first argument is the array of its strings.
    */
@@ -2651,10 +2776,15 @@ export function neverRule(
       const tables: Array<string | null> = [...match.tables];
       // The wrapper's helpers on an untyped receiver (`api.mustInsert(gr)`): the record is an argument.
       if (entry.class === "A4S") for (const record of records) tables.push(...argumentTables(record, ctx.values));
-      if (entry.class === "GlideQuery" && tables.some((t) => t === null || isNeverFieldTable(t))) {
+      if (entry.class === "GlideQuery" && tables.some((t) => t === null || isNeverFieldTable(t, place))) {
         if ("node" in first) objectFields(first.node && first.node.type !== "SpreadElement" ? first.node : undefined, ctx);
         else unnamedField = true;
       }
+      if (entry.class === "GlideQuery" && !("node" in first && first.node === undefined) && neverMethodOps(entry.method).some((op) => op !== "delete"))
+        noteParts(
+          tables.flatMap((table) => (table === null ? [] : [{ kind: "GQ" as const, table, chain: [] }])),
+          "node" in first && first.node && first.node.type !== "SpreadElement" ? objectKeys(first.node, ctx) : [undefined],
+        );
       const record = entry.class === "A4S" ? call?.args[0] : call?.record;
       // A GlideQuery write's object may set the preference's name (B-259).
       const namedByObject =
@@ -2683,6 +2813,7 @@ export function neverRule(
     const values = ctx.values.valueOf(member.object);
     const firstName = firstText(first, ctx);
     if (QUERY_SETTERS.has(name)) {
+      noteParts(values, queryNames(name, firstName));
       if (!values.some((v) => isFieldRecord(v) || isUntyped(v))) return;
       if (name === "applyTemplate" || firstName === undefined) {
         unnamedField = true;
@@ -2694,6 +2825,7 @@ export function neverRule(
       for (const field of query.fields) noteField(field.path[0]);
       return;
     }
+    noteParts(values, [firstName]);
     for (const value of values) {
       if (isFieldElement(value)) value.path.forEach(noteField);
       else if (isFieldRecord(value)) noteField(firstName);
@@ -2729,11 +2861,15 @@ export function neverRule(
     const sets = (nonSetters: ReadonlySet<string>, objectWrites: boolean): boolean =>
       names.some((v) => v.kind !== "Str" || !nonSetters.has(v.value) || (objectWrites && GLIDE_QUERY_WRITES.has(v.value)));
     for (const value of ctx.values.valueOf(object)) {
+      const element = value.kind === "Element";
       if (isFieldElement(value)) {
         if (sets(ELEMENT_NON_SETTERS, false)) value.path.forEach(noteField);
       } else if (isFieldRecord(value) || isUntyped(value)) {
         // A GlideQuery's writes take the object of the fields they set; a value the analyzer cannot type may be one.
         if (sets(RECORD_NON_SETTERS, value.kind === "GQ" || isUntyped(value))) noteField(undefined);
+      } else if (element ? sets(ELEMENT_NON_SETTERS, false) : sets(RECORD_NON_SETTERS, value.kind === "GQ")) {
+        // Another table's element (its own field) or record (a field the analyzer cannot name), for the MFA row's hierarchy rule (FIX-287 review round 1).
+        noteParts([value], element ? [] : [undefined]);
       }
     }
   };
@@ -2873,7 +3009,12 @@ export function neverRule(
    * parameter that may hold such a record or element, its field, or any field.
    */
   const noteHandedFields = (node: AnyNode, ctx: FinishContext): void => {
-    for (const v of ctx.values.valueOf(node.type === "SpreadElement" ? node.argument : node)) if (isFieldElement(v)) v.path.forEach(noteField);
+    const handed = ctx.values.valueOf(node.type === "SpreadElement" ? node.argument : node);
+    noteParts(
+      handed.filter((v) => v.kind === "Element"),
+      [],
+    );
+    for (const v of handed) if (isFieldElement(v)) v.path.forEach(noteField);
     const { held } = fieldHoldersOf(ctx);
     for (const { root, names } of memberChains(node, ctx)) {
       if (isHeld(root, held, ctx.scopes)) (names.length === 0 ? [undefined] : names).forEach(noteField);
@@ -4723,6 +4864,7 @@ export function neverRule(
         const field = args && args.length >= 2 && args[0]!.type !== "SpreadElement" ? ctx.values.stringOf(args[0]!) : undefined;
         if (field === undefined || normalizeNeverName(field) !== PREFERENCE_NAME_FIELD) markLoadedOtherwise(object, ctx);
       }
+      if (FIELD_SETTERS.has(name)) noteParts(values, [firstText(first, ctx)]);
       if (FIELD_SETTERS.has(name) && values.some((v) => isFieldRecord(v) || isUntyped(v))) {
         noteField(firstText(first, ctx));
         // On a value the analyzer cannot type, which may be an element, a one-argument setter's field has no name here (review round 3).
@@ -4730,6 +4872,7 @@ export function neverRule(
       }
       // `with (d.audit) { setValue(false); }`: an element's setter sets its own field (review round 4).
       if (FIELD_SETTERS.has(name)) for (const v of values) if (isFieldElement(v)) v.path.forEach(noteField);
+      if (QUERY_SETTERS.has(name)) noteParts(values, queryNames(name, firstText(first, ctx)));
       if (QUERY_SETTERS.has(name) && values.some((v) => isFieldRecord(v) || isUntyped(v))) {
         const text = firstText(first, ctx);
         const query = name === "applyEncodedQuery" && text !== undefined ? parseEncodedQuery(text) : undefined;
@@ -5011,6 +5154,66 @@ export function neverRule(
     if (arg) tableArgs.push(arg.type === "SpreadElement" ? arg.argument : arg);
   };
 
+  /** The platform class whose first argument `new <callee>(…)` surely takes as a table's name, if any (FIX-287 review round 2). */
+  const tableClassNamed = (callee: AnyNode, ctx: WalkContext): string | undefined => {
+    const name = globalName(callee, ctx.scopes) ?? aliasedGlobalName(callee, ctx.scopes);
+    const bare = name === undefined ? undefined : stripGlobal(name);
+    return bare !== undefined && NAMED_TABLE_CLASSES.has(bare) ? bare : undefined;
+  };
+
+  /**
+   * The class the wrapper's own `A4S.table(name)` or `A4S.count(name)` makes its record with, whose
+   * first argument can only be a table's name (FIX-287 review round 2); none where the helper may
+   * not be the wrapper's.
+   */
+  const tableNamingHelper = (node: CallNode, ctx: WalkContext): string | undefined => {
+    const callee = calledMember(node);
+    const name = callee ? memberName(callee, ctx) : undefined;
+    if (!callee || (name !== "table" && name !== "count") || ctx.values.helperInDoubt()) return undefined;
+    if ((globalName(callee.object, ctx.scopes) ?? aliasedGlobalName(callee.object, ctx.scopes)) !== "A4S") return undefined;
+    return name === "table" ? "GlideRecord" : "GlideAggregate";
+  };
+
+  /**
+   * Notes the literal spelling of such a table argument of the class `of` (FIX-287 review round 2):
+   * its string literals and templates without a value, joined by `+`, and the branches of `?:`, `||`,
+   * `&&` and `??`. Nothing inside an assignment, a sequence, a call, an object or another value is
+   * noted, nor the test of a choice: their text may be anything, a field's name too.
+   */
+  const noteTableNameLiterals = (arg: AnyNode | undefined, of: string): void => {
+    if (!arg || arg.type === "SpreadElement") return;
+    const node = unwrap(arg);
+    if ((node.type === "Literal" && typeof node.value === "string") || (node.type === "TemplateLiteral" && node.expressions.length === 0)) {
+      tableNameLiterals.set(node, of);
+    } else if (node.type === "BinaryExpression" && node.operator === "+") {
+      tableNameLiterals.set(node, of);
+      noteTableNameLiterals(node.left, of);
+      noteTableNameLiterals(node.right, of);
+    } else if (node.type === "LogicalExpression") {
+      noteTableNameLiterals(node.left, of);
+      noteTableNameLiterals(node.right, of);
+    } else if (node.type === "ConditionalExpression") {
+      noteTableNameLiterals(node.consequent, of);
+      noteTableNameLiterals(node.alternate, of);
+    }
+  };
+
+  /**
+   * Notes a name of {@link NAMED_TABLE_CLASSES} used otherwise than as `new X(…)` or
+   * `new global.X(…)` (FIX-287 review round 2): declared, written, read, handed on or a key, the
+   * script may put its own class in the platform's place, and that class's argument may be anything.
+   */
+  const noteClassName = (node: Identifier, ctx: WalkContext): void => {
+    if (!NAMED_TABLE_CLASSES.has(node.name)) return;
+    const parent = ctx.parent;
+    if (parent?.type === "NewExpression" && ctx.key === "callee") return;
+    if (parent?.type === "MemberExpression" && ctx.key === "property" && !parent.computed) {
+      const above = ctx.ancestors[ctx.ancestors.length - 2];
+      if (above?.type === "NewExpression" && unwrap(above.callee) === parent && globalName(parent.object, ctx.scopes) === "global") return;
+    }
+    touchedClasses.add(node.name);
+  };
+
   /**
    * A write method a call runs on a record other than the method's own (`gr.deleteRecord.call(other)`,
    * a bound or stored one, `Reflect.apply`) writes that record's table (FIX-106).
@@ -5047,6 +5250,8 @@ export function neverRule(
     detachedRuns(node, ctx);
     handedByName(node, ctx);
     if (isTableHelper(node, ctx)) noteTableArgument(node.arguments[0]);
+    const helperClass = tableNamingHelper(node, ctx);
+    if (helperClass) noteTableNameLiterals(node.arguments[0], helperClass);
     const callee = unwrap(node.callee);
     const first: FirstName = { node: node.arguments[0] };
     if (callee.type === "Identifier") {
@@ -5119,6 +5324,8 @@ export function neverRule(
   const visitTagged = (node: TaggedTemplateExpression, ctx: WalkContext): void => {
     detachedRuns(node, ctx);
     if (isTableHelper(node, ctx)) noteTableArgument(node.quasi);
+    const helperClass = tableNamingHelper(node, ctx);
+    if (helperClass) noteTableNameLiterals(node.quasi, helperClass);
     // A tag gets the template's values as its arguments (B-259 review round 8, FIX-062 review round 3).
     if (node.quasi.expressions.length > 0) calls.push(node);
     handedByName(node, ctx);
@@ -5309,6 +5516,8 @@ export function neverRule(
     visitGlobal(node, ctx);
     detached(node, ctx);
     const name = memberName(node, ctx);
+    // `global['Glide' + 'Record']`: a class named by a key (FIX-287 review round 2).
+    if (node.computed && name !== undefined && NAMED_TABLE_CLASSES.has(name)) touchedClasses.add(name);
     const site = { position: positionOf(node.property), what: memberWhat(node, name, ctx), receiver: node.object };
     callReference(ctx, node.object, name, site);
     if (name === undefined && node.computed && mayBeMethod(node, ctx)) {
@@ -5333,6 +5542,7 @@ export function neverRule(
     if (!isAssignTarget(node, ctx)) return;
     const values = ctx.values.valueOf(node.object);
     preferenceAssignment(node, name, values, ctx);
+    noteParts(values, [name]);
     if (!values.some((v) => isFieldRecord(v) || isFieldElement(v) || isUntyped(v))) return;
     noteField(name);
     for (const value of values) if (isFieldElement(value)) value.path.forEach(noteField);
@@ -5388,6 +5598,38 @@ export function neverRule(
 
   /** The texts of all the script's strings (B-287's check reads them all), and the script around the code. */
   const stringValues = (ctx: FinishContext): string[] => [...strings.flatMap((node) => runsOf(partsOf(node, ctx))), ...surrounding];
+
+  /**
+   * The first part of an `extensions` matcher that the script holds, or a --file holds: its names
+   * and strings, but the literal spelling of a platform class's table argument where the script
+   * cannot have put its own class in that class's place (a table's name is none of its fields;
+   * review round 2), and the script around a value's script; the text scan's test (FIX-287 review
+   * round 1), read once. The class is the platform's where the script names it only to construct
+   * it, no string or --file names it, and the script may have replaced no record class (FIX-110's
+   * {@link DataTrust.records}: no key it cannot read written on what may be the global object, no
+   * writer of members, no `with`).
+   */
+  let partHeld: string | null | undefined;
+  const heldPart = (ctx: FinishContext): string | undefined => {
+    if (partHeld === undefined) {
+      const trusted = tableNameLiterals.size > 0 && walked !== undefined && trustOf(walked).records;
+      // A string that names a class may reach it by a key (`global['GlideRecord'] = …`).
+      const spelled = new Set<string>();
+      if (trusted) for (const text of [...stringValues(ctx), ...files]) for (const match of text.matchAll(CLASS_WORDS)) spelled.add(match[0]);
+      const tableName = (node: AnyNode): boolean => {
+        const of = tableNameLiterals.get(node);
+        return of !== undefined && trusted && !touchedClasses.has(of) && !spelled.has(of);
+      };
+      const texts = strings.filter((node) => !tableName(node)).flatMap((node) => runsOf(partsOf(node, ctx)));
+      partHeld =
+        neverExtensionPartInScript(
+          codeNames.map((id) => id.name),
+          [...texts, ...surrounding, ...files],
+          place,
+        ) ?? null;
+    }
+    return partHeld ?? undefined;
+  };
 
   /**
    * The table arguments as the script spells them (FIX-065): literals, templates and `+` as their
@@ -5614,9 +5856,9 @@ export function neverRule(
     const add = (hits: Iterable<NeverHit<NeverTableMatcher>>, from: NameSource): void => {
       for (const hit of hits) if (!named.some((known) => known.hit.matcher === hit.matcher)) named.push({ hit, from });
     };
-    add(neverNamesIn(texts).tables, "script");
-    add(neverSpelledTableHits(maySpell, {}, split), "argument");
-    add(neverNamesIn(files).tables, "file");
+    add(neverNamesIn(texts, place).tables, "script");
+    add(neverSpelledTableHits(maySpell, place, split), "argument");
+    add(neverNamesIn(files, place).tables, "file");
     // The tables of a control's named records, for a drop's (FIX-154 review round 1).
     const records: Array<{ hit: NeverHit<NeverRecordMatcher>; from: NameSource }> = [];
     const addRecords = (hits: Iterable<NeverHit<NeverRecordMatcher>>, from: NameSource): void => {
@@ -5670,6 +5912,8 @@ export function neverRule(
         if (mayCreateRecord(unwrap(node.callee), ctx)) noteTableArgument(node.arguments[0]);
         // A TableUtils's table, which its drops drop, is a table argument too (FIX-154 review round 2).
         else if (ctx.values.valueOf(node).some((v) => v.kind === "Class" && stripGlobal(v.name) === "TableUtils")) noteTableArgument(node.arguments[0]);
+        const tableClass = tableClassNamed(unwrap(node.callee), ctx);
+        if (tableClass) noteTableNameLiterals(node.arguments[0], tableClass);
       },
       TaggedTemplateExpression: visitTagged,
       Identifier(node, ctx) {
@@ -5684,6 +5928,8 @@ export function neverRule(
           }
         }
         identifiers.add(node.name.toLowerCase());
+        codeNames.push(node);
+        noteClassName(node, ctx);
         walked ??= ctx;
         if (withObjects.length > 0 && isVariableName(ctx.parent, ctx.key) && unbound(node, ctx) && withObjects.some((object) => mayHoldFields(object, ctx)))
           withValues.add(node);
@@ -5730,6 +5976,7 @@ export function neverRule(
         }
         // `with (record) { create_access = 'x'; }`: a name the script does not bind may be a field.
         if (withObjects.length === 0 || !unbound(node.left, ctx)) return;
+        for (const object of withObjects) noteParts(ctx.values.valueOf(object), [(node.left as { name: string }).name]);
         if (withObjects.some((object) => mayHoldFields(object, ctx))) noteField((node.left as { name: string }).name);
         // `with (preference) { name = 'sys_update_set'; }` (B-259).
         const left = (node.left as { name: string }).name;
@@ -5847,6 +6094,10 @@ export function neverRule(
             report(ctx, hit.row.rule, neverUnresolvedPropertyMessage(site.what, hit, inFiles), site.position, "medium");
           }
         }
+      }
+      // FIX-287: a table the analyzer cannot resolve has a hierarchy the run does not know, whatever the script names.
+      for (const site of unresolvedSites) {
+        for (const op of site.ops) for (const hit of neverHierarchyUnknownHits(null, op, place)) hierarchySites.push({ ...site, table: null, hit });
       }
       // A drop of a table built in parts and its extensions (review round 3): of every listed table,
       // unless every name its parts may spell starts with the customer's prefix (`'x_acme_' + s`).
@@ -6040,14 +6291,24 @@ export function neverRule(
       const countFields = (): void => {
         if (counted) return;
         counted = true;
-        for (const call of calls) if (unseenCall(call, ctx)) for (const arg of argumentsOf(call).args) noteHandedFields(arg, ctx);
+        for (const call of calls) {
+          if (!unseenCall(call, ctx)) continue;
+          for (const arg of argumentsOf(call).args) {
+            noteHandedFields(arg, ctx);
+            // Another table's record handed over: a field the analyzer cannot name there (FIX-287 review round 1).
+            noteParts(
+              ctx.values.valueOf(arg.type === "SpreadElement" ? arg.argument : arg).filter((v) => v.kind === "GR" || v.kind === "GQ"),
+              [undefined],
+            );
+          }
+        }
         for (const node of escapes) noteHandedFields(node, ctx);
         // A direct `eval` runs code the walk does not see with the script's own variables in reach (review round 3).
         if (calls.some((call) => isDirectEval(call, ctx.scopes))) unnamedField = true;
         if (fieldHoldersOf(ctx).lost) unnamedField = true;
         if (!unnamedField) unnamedField = calls.some((call) => handedOver(call, ctx)) || escapes.some((node) => holdsFieldRecord(node, ctx));
       };
-      if (fieldSites.length > 0) countFields();
+      if (fieldSites.length + hierarchySites.length > 0) countFields();
       sink.dataTrust = () => (walked ? trustOf(walked) : NO_DATA_TRUST);
       sink.neverFields = {
         names: () => {
@@ -6070,9 +6331,27 @@ export function neverRule(
           from === "file"
             ? `that sets ${sets}, ${namedBy(site.hit, from)}`
             : `${namedBy(site.hit, from)} and ${from === "argument" ? "that " : ""}sets ${sets}`;
-        const where = site.table === null ? `a table the analyzer cannot determine, in a script ${by}` : `${site.table} in a script that sets ${sets}`;
+        // FIX-287: a table the run's knowledge has extend the matcher's own.
+        const extended = site.table !== null && site.hit.via !== undefined ? `, which extends ${site.hit.pattern},` : "";
+        const where =
+          site.table === null ? `a table the analyzer cannot determine, in a script ${by}` : `${site.table}${extended} in a script that sets ${sets}`;
         const message = `${site.what} ${verbOf(site.ops)} ${where}, ${rowWhat(site.hit.row.rule)}: ${LISTED}.`;
         report(ctx, site.hit.row.rule, message, site.position, named.length > 0 && site.table !== null ? undefined : "medium");
+      }
+      // FIX-287: a write of a table whose hierarchy the run does not know counts where the script sets
+      // a field whose name holds a part of the matcher's, on a record of that table, of a table the
+      // analyzer cannot resolve or on a value it cannot type; or, in a script whose text or a --file
+      // holds such a part (the text scan's test), a field the analyzer cannot name there (review
+      // round 1). A field named at run time in a script without one is not taken.
+      for (const site of hierarchySites) {
+        const table = site.table === null ? null : normalizeNeverName(site.table);
+        const own = table === null ? [...partFields.values()].flatMap((fields) => [...fields]) : [...(partFields.get(table) ?? [])];
+        const named = neverPartsTaken(site.hit.matcher, [...setFields, ...own]);
+        const unnamed = named.length === 0 && (unnamedField || (table === null ? unnamedTables.size > 0 : unnamedTables.has(table)));
+        const part = unnamed ? heldPart(ctx) : undefined;
+        if (named.length === 0 && part === undefined) continue;
+        const message = neverHierarchyMessage(site.what, site.ops, site.table, site.hit, named.join(" and "), part);
+        report(ctx, site.hit.row.rule, message, site.position, site.table === null || named.length === 0 ? "medium" : undefined);
       }
     },
   };

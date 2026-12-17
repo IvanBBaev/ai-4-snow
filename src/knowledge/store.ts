@@ -1131,7 +1131,8 @@ function writeFiles(source: KnowledgeSource, dir: string, host: string): Written
     for (const r of tables) {
       const name = r[1] ?? "";
       names.push(name);
-      tableFile.add([name, r[2] ?? "", tableName.get(r[3] ?? "") ?? "", scopeOf(r[4]), bool(r[5]), kindOf(name)]);
+      // A parent the build does not hold stays named (its sys_id), as a scope does: "" is a root's only (FIX-287 review round 1).
+      tableFile.add([name, r[2] ?? "", tableOf(r[3]), scopeOf(r[4]), bool(r[5]), kindOf(name)]);
     }
     const known = new Set(names);
     for (const [, name = "", label = "", scope = ""] of views) {

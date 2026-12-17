@@ -23,7 +23,11 @@ export function neverCopy(list: Pick<NeverList, "version"> & { rows: readonly Ne
 // when the table and one of its ops do, and none of the matcher's `except` (FIX-154), and, for a
 // matcher narrowed to fields, when the run sets one of them, or a field whose name holds one of
 // its `fieldsContaining` as a part (FIX-274), or, with `fieldNamedAtRunTime`, a field the analysis
-// could not name. A target without ops counts as every op (fail closed); a TableUtils drop's
+// could not name. A matcher with `extensions` (FIX-287) also matches a target whose ancestors, by
+// the run's knowledge, hold one of its tables, as it matches that table; a target whose ancestors
+// hold none of them it does not match; and a target without ancestors, whose hierarchy the run does
+// not know, it matches where the run sets a field whose name holds one of its parts.
+// A target without ops counts as every op (fail closed); a TableUtils drop's
 // target has every op and a field the analysis could not name (FIX-154). A property is taken by
 // the first matcher, in file order, that matches it, so `ai4snow.policy` is
 // WRITE-POLICY-PROPERTY. The record matchers (FIX-154), like B-259's calls, preferences and class
@@ -33,7 +37,9 @@ const CHECK = [
   "function neverIn(list, n) { var i, p; for (i = 0; i < list.length; i++) { p = list[i]; if (p.charAt(p.length - 1) === '*' ? n.indexOf(p.substring(0, p.length - 1)) === 0 : n === p) { return true; } } return false; }",
   "function neverHas(list, n) { var i; for (i = 0; i < list.length; i++) { if (n.indexOf(list[i]) !== -1) { return true; } } return false; }",
   "function neverField(w, m) { var f = w.fields || [], i, n; if (!m.fields && !m.fieldsContaining) { return ''; } for (i = 0; i < f.length; i++) { n = neverName(f[i]); if ((m.fields && neverIn(m.fields, n)) || (m.fieldsContaining && neverHas(m.fieldsContaining, n))) { return '.' + n; } } return m.fieldNamedAtRunTime && w.fieldsUnknown === true ? '.<a field named at run time>' : null; }",
-  "function neverTable(w) { var n = neverName(w.table), ops = w.ops && w.ops.length ? w.ops : ['insert', 'update', 'delete'], rows = NEVER_LIST.rows, r, k, j, m, f; for (r = 0; r < rows.length; r++) { for (k = 0; k < rows[r].match.length; k++) { m = rows[r].match[k]; if (!m.tables || !neverIn(m.tables, n) || (m.except && neverIn(m.except, n))) { continue; } for (j = 0; j < ops.length; j++) { if (neverIn(m.ops, neverName(ops[j]))) { f = neverField(w, m); if (f !== null) { return { row: rows[r].id, target: n + f, op: neverName(ops[j]) }; } } } } } return null; }",
+  "function neverPart(w, m) { var f = w.fields || [], i, n; for (i = 0; i < f.length; i++) { n = neverName(f[i]); if (neverHas(m.fieldsContaining || [], n)) { return '.' + n; } } return null; }",
+  "function neverOn(w, m, n) { var a = w.ancestors, i; if (!m.tables) { return null; } if (neverIn(m.tables, n)) { return m.except && neverIn(m.except, n) ? null : neverField(w, m); } if (!m.extensions) { return null; } if (!a) { return neverPart(w, m); } for (i = 0; i < a.length; i++) { if (neverIn(m.tables, neverName(a[i]))) { return neverField(w, m); } } return null; }",
+  "function neverTable(w) { var n = neverName(w.table), ops = w.ops && w.ops.length ? w.ops : ['insert', 'update', 'delete'], rows = NEVER_LIST.rows, r, k, j, m, f; for (r = 0; r < rows.length; r++) { for (k = 0; k < rows[r].match.length; k++) { m = rows[r].match[k]; f = neverOn(w, m, n); if (f === null) { continue; } for (j = 0; j < ops.length; j++) { if (neverIn(m.ops, neverName(ops[j]))) { return { row: rows[r].id, target: n + f, op: neverName(ops[j]) }; } } } } return null; }",
   "function neverProperty(name) { var n = neverName(name), rows = NEVER_LIST.rows, r, k, m; for (r = 0; r < rows.length; r++) { for (k = 0; k < rows[r].match.length; k++) { m = rows[r].match[k]; if (m.properties && neverIn(m.properties, n)) { return { row: rows[r].id, target: n }; } } } return null; }",
   "function neverCheck(t) { var tables = (t && t.tables) || [], props = (t && t.properties) || [], hit = null, i; for (i = 0; i < tables.length && !hit; i++) { hit = neverTable(tables[i]); } for (i = 0; i < props.length && !hit; i++) { hit = neverProperty(props[i]); } return hit; }",
 ];

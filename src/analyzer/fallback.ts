@@ -101,6 +101,9 @@ import {
   neverEveryReceiverCallHits,
   neverDropHits,
   neverEveryTableHits,
+  neverExtensionPartInScript,
+  neverHierarchyUnknownHits,
+  neverKnowledgePlace,
   neverNamesIn,
   neverRecordMentions,
   neverRecordTablesNamedIn,
@@ -118,7 +121,9 @@ import {
   type NeverHit,
   type NeverOp,
   type NeverMatcher,
+  type NeverPlace,
   type NeverRecordMatcher,
+  type NeverTableMatcher,
 } from "../never/index.js";
 import { HEAVY_RULE, POLICY_PROPERTY_RULE, type PolicyFinding, type RuleDef } from "./policy/prerun.js";
 import { hugeTableTextFinding } from "./rules/perf.js";
@@ -164,6 +169,7 @@ import {
   neverRecordEffect,
   neverDropEffect,
   neverDropRecordsEffect,
+  neverHierarchyEffect,
   neverDropUnknownEffect,
   neverTableEffect,
   neverUnseenPropertyEffect,
@@ -748,6 +754,17 @@ const RECORD_CLASSES: ReadonlySet<string> = new Set([
   "GlideMultipleUpdate",
   "GlideMultipleDelete",
 ]);
+/** The platform's classes whose constructor's first argument can only be a table's name (FIX-287 review round 2). */
+const NAMED_TABLE_CLASSES: ReadonlySet<string> = new Set([...RECORD_CLASSES, "TableUtils"]);
+/** The wrapper's helpers whose first argument can only be a table's name, up to the call's `(`, and the class each makes its record with (FIX-287 review round 2). */
+const A4S_TABLE_NAMING = /(?<![\w$.])A4S\s*\.\s*(table|count)\s*\(/g;
+const A4S_NAMING_CLASS: Readonly<Record<string, string>> = { table: "GlideRecord", count: "GlideAggregate" };
+/** `this`, `global` or `globalThis` given first to a call that writes its members by keys it is given (FIX-287 review round 2). */
+const GLOBAL_WRITERS = /(?<![\w$])(?:assign|defineProperty|defineProperties|set)\s*\(\s*(?:this|global|globalThis)(?![\w$])/;
+/** The `]` of a member written by a bracket, by any assignment but a pattern's default (FIX-287 review round 2). */
+const BRACKET_WRITE = /\]\s*(?:[-+*/%&|^]|\*\*|<<|>>>?|&&|\|\||\?\?)?=(?![=>])/g;
+/** An assignment, compound or not, but no comparison and no arrow (FIX-287 review round 2). */
+const ASSIGNS = /(?<![=!<>])=(?![=>])/;
 /** The classes whose instances have record-write methods, and the calls that return one. */
 const WRITABLE_CLASSES: ReadonlySet<string> = new Set(["GlideRecord", "GlideRecordSecure", "GlideQuery"]);
 const WRITABLE_CALLS: ReadonlySet<string> = new Set(["A4S.table", "GlideQuery.parse"]);
@@ -791,7 +808,7 @@ interface Hit {
 }
 
 /** The safety findings of an unparseable script, in source order. */
-export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "raw" | "files" | "frame"> = {}): Finding[] {
+export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "raw" | "files" | "frame" | "knowledge"> = {}): Finding[] {
   const masked = maskSource(source.text);
   const { text: m, strings, templates, regexes } = masked;
   const templateAt = new Map(templates.map((t) => [t.start, t]));
@@ -824,6 +841,19 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
   };
   /** Property-write methods too common to match on any receiver (`set`): on one the scan cannot type, their name is checked anyway. */
   const untypedPropertyMethods = new Set(CATALOGUE.methods.filter((e) => !e.bare && e.rule === "WRITE-PROPERTY").map((e) => e.method));
+
+  // FIX-287: the instance's table hierarchy as the run's knowledge holds it, for the MFA row's tables.
+  const place: NeverPlace = neverKnowledgePlace(options.knowledge?.schema);
+  /** Record writes of a table whose hierarchy the run does not know, judged once the scan has read the text (FIX-287). */
+  const hierarchyWrites: Array<{ offset: number; what: string; ops: readonly NeverOp[]; table: string; h: NeverHit<NeverTableMatcher> }> = [];
+  /** Record writes the scan ties to a table, and those it ties to none on some receiver: the MFA row's coarse check reads the rest (FIX-287). */
+  const typedAt = new Set<number>();
+  const untypedAt = new Set<number>();
+  let held: string | null | undefined;
+  /** The starts of the literals that can only be a table's name, read once (FIX-287 review round 2). */
+  let nameLiterals: ReadonlySet<number> | undefined;
+  let keyedGlobal: boolean | undefined;
+  const constructedOnly = new Map<string, boolean>();
 
   // Receivers typed by assignments: `gr = new GlideRecord('incident')`. Any other assignment
   // makes the variable untyped too.
@@ -1465,7 +1495,13 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     if (tied?.includes(null)) tied = undefined;
     if (tied && !tables) tables = tied as string[];
     else if (tied) tables = [...new Set([...tables!, ...(tied as string[])])];
-    if (tables) for (const table of tables) for (const h of neverDropHits(table)) hit(offset, h.row.rule, `${what} on ${table}`, neverDropEffect(table, h));
+    if (tables)
+      for (const table of tables) for (const h of neverDropHits(table, place)) hit(offset, h.row.rule, `${what} on ${table}`, neverDropEffect(table, h));
+    // FIX-287: every op of a table whose hierarchy the run does not know, as a write of it; one the scan does not tie, the coarse check's.
+    for (const table of tables ?? [])
+      for (const op of NEVER_OPS)
+        for (const h of neverHierarchyUnknownHits(table, op, place)) hierarchyWrites.push({ offset, what: `${what} on ${table}`, ops: NEVER_OPS, table, h });
+    if (tied) typedAt.add(offset);
     if (!tied && !prefix) {
       hit(offset, UNRESOLVED_TABLE_RULE, what, unresolvedTableEffect(NEVER_OPS));
       untiedDrops.push({ offset, what });
@@ -1538,8 +1574,15 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
 
   /** The never list's rows for a record write the scan found (B-019). */
   function neverWrite(offset: number, what: string, ops: readonly NeverOp[], table: string): void {
+    typedAt.add(offset);
     for (const op of ops) {
-      for (const h of neverTableHits(table, op)) hit(offset, h.row.rule, what, neverTableEffect(ops, table, h.row.rule, isFieldMatcher(h.matcher)), table);
+      for (const h of neverTableHits(table, op, place)) {
+        // FIX-287: a table the run's knowledge has extend the matcher's own.
+        const shown = h.via !== undefined ? `${table}, which extends ${h.pattern}` : table;
+        hit(offset, h.row.rule, what, neverTableEffect(ops, shown, h.row.rule, isFieldMatcher(h.matcher)), table);
+      }
+      // FIX-287: a table whose hierarchy the run does not know.
+      for (const h of neverHierarchyUnknownHits(table, op, place)) hierarchyWrites.push({ offset, what, ops, table, h });
     }
     if (normalizeNeverName(table) === "sys_properties") {
       propertyWrites.push({ offset, what });
@@ -3671,6 +3714,7 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
           const tables = through ? undefined : entry.class !== "A4S" ? receiverTables(dot) : receiver === "A4S" ? argumentTables(paren) : undefined;
           tableWrite(offset, `${method}()`, neverMethodOps(entry.method), tables);
         }
+        if (entry.dml && r.table === null) untypedAt.add(offset);
         if (!entry.dml || r.table === null) continue;
         for (const t of tableEffects(r.table)) for (const rule of t.rules) hit(offset, rule, `${method}() on ${r.table}`, t.effect, r.table);
         neverWrite(offset, `${method}() on ${r.table}`, neverMethodOps(entry.method), r.table);
@@ -3999,6 +4043,7 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
         const paren = entry.tableArg === 0 ? skip(ends[len - 1]!) : -1;
         const table = paren >= 0 && m[paren] === "(" ? literalsAt(skip(paren + 1)) : undefined;
         if (table !== undefined) neverWrite(start, `${full} on ${table}`, neverGlobalOps(full), table);
+        else if (entry.tableArg !== undefined) untypedAt.add(start);
         if (entry.tableArg !== undefined)
           tableWrite(
             start,
@@ -4825,7 +4870,7 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       .flatMap((at) => spellExpression(at, 0).spellings)
       .filter((sp) => sp.every((part) => part !== null && TABLE_NAME_PART.test(part)));
     const texts = [m, ...strings.map((s) => s.value), ...templates.flatMap((t) => t.quasis), ...joinedStrings(), ...spelledTables.map((sp) => sp.join(""))];
-    const named = neverNamesIn(texts);
+    const named = neverNamesIn(texts, place);
     const sources = new Map<NeverMatcher, NameSource>();
     const roots = everyTable ? [UNREAD_NAME] : scannedNames(masked, tableArgs);
     const maySpell = spelledNameTest(roots);
@@ -4834,12 +4879,12 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       partly: () => spelledNameTest(roots.filter((root) => root.kind !== "text")),
       whole: roots.flatMap((root) => (root.kind === "text" ? [root.text] : [])),
     };
-    for (const h of neverSpelledTableHits(maySpell, {}, split)) {
+    for (const h of neverSpelledTableHits(maySpell, place, split)) {
       if (named.tables.some((known) => known.matcher === h.matcher)) continue;
       named.tables.push(h);
       sources.set(h.matcher, "argument");
     }
-    const inFiles = neverNamesIn(Object.values(options.files ?? {}));
+    const inFiles = neverNamesIn(Object.values(options.files ?? {}), place);
     for (const h of inFiles.tables) {
       if (named.tables.some((known) => known.matcher === h.matcher)) continue;
       named.tables.push(h);
@@ -4933,6 +4978,24 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       const found = hits.get(`${offset}|${POLICY_PROPERTY_RULE}`);
       if (found) found.fix = unseen === "row" || unseen === "table" ? PROPERTY_ROW_FIX : PROPERTY_NAME_FIX;
     }
+    // FIX-287: a record write of a table whose hierarchy the run does not know, or that the scan ties
+    // to no table, in a script whose text or a --file holds a part of the MFA row's; where another
+    // reason refuses the line already, that one stands.
+    const part = heldPart();
+    if (part !== undefined) {
+      for (const w of hierarchyWrites) {
+        const key = `${source.positionAt(w.offset).line}|${w.h.row.rule}`;
+        if (lines.has(key)) continue;
+        lines.add(key);
+        hit(w.offset, w.h.row.rule, w.what, neverHierarchyEffect(w.ops, w.table, w.h, part), w.table);
+      }
+      for (const write of writes) {
+        if (typedAt.has(write.offset) && !untypedAt.has(write.offset)) continue;
+        for (const op of write.ops ?? [])
+          for (const h of neverHierarchyUnknownHits(null, op, place))
+            coarse(write.offset, h.row.rule, write.what, neverHierarchyEffect(write.ops!, null, h, part));
+      }
+    }
   }
   // A drop of a table and its extensions that the scan cannot show to be the customer's own: every
   // listed table may extend it (FIX-154).
@@ -4953,6 +5016,211 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       if (joined) out.push({ start: first.start, end: strings[i]!.end, value });
     }
     return out;
+  }
+
+  /**
+   * The first part of the MFA row's (FIX-287) that the script's code, strings, templates and joined
+   * literals hold, but the literals that can only be a table's name (a table's name is none of its
+   * fields; review round 2), or a --file holds whole (review round 1); in any case, a word of the code
+   * split where camel case joins words: read once, after the scan's pass.
+   */
+  function heldPart(): string | undefined {
+    if (held === undefined) {
+      const names = tableNameLiterals();
+      const index = new Map(strings.map((s, i) => [s.start, i]));
+      // Literals joined by `+` count unless each is a table's name.
+      const named = (lit: StringLiteral): boolean => {
+        const first = index.get(lit.start);
+        if (first === undefined) return false;
+        for (let i = first; i < strings.length && strings[i]!.end <= lit.end; i++) if (!names.has(strings[i]!.start)) return false;
+        return true;
+      };
+      held =
+        neverExtensionPartInScript(
+          [m],
+          [
+            ...strings.filter((s) => !names.has(s.start)).map((s) => s.value),
+            ...templates.filter((t) => !names.has(t.start)).flatMap((t) => t.quasis),
+            ...joinedLiterals()
+              .filter((lit) => !named(lit))
+              .map((lit) => lit.value),
+            ...Object.values(options.files ?? {}),
+          ],
+          place,
+        ) ?? null;
+    }
+    return held ?? undefined;
+  }
+
+  /**
+   * The starts of the string literals and templates without a value that can only be a table's
+   * name (FIX-287 review round 2): the literal spelling of the first argument of `new` of a platform
+   * class whose constructor takes a table (GlideRecord, GlideRecordSecure, GlideAggregate,
+   * GlideQuery, GlideMultipleUpdate, GlideMultipleDelete, TableUtils), where the script only
+   * constructs that class, and of the wrapper's own `A4S.table(…)` and `A4S.count(…)`. A script's own
+   * or an unknown class's argument, and a bare call named `table` or `count`, are none.
+   */
+  function tableNameLiterals(): ReadonlySet<number> {
+    if (nameLiterals) return nameLiterals;
+    const out = new Set<number>();
+    const argumentAt = (paren: number): void => {
+      if (m[paren] === "(") for (const start of literalSpelling(skip(paren + 1))) out.add(start);
+    };
+    for (const match of m.matchAll(NEW_AT)) {
+      const names: string[] = [];
+      let at = match.index + match[0].length;
+      for (let steps = 0; steps < MAX_CHAIN; steps++) {
+        const word = wordAt(at);
+        if (word === undefined) break;
+        names.push(decodeEscapes(word));
+        at = skip(at + word.length);
+        if (m[at] !== ".") break;
+        at = skip(at + 1);
+      }
+      const name = stripGlobal(names.join("."));
+      if (NAMED_TABLE_CLASSES.has(name) && onlyConstructed(name)) argumentAt(at);
+    }
+    if (!helperUses().handedOut)
+      for (const match of m.matchAll(A4S_TABLE_NAMING)) if (onlyConstructed(A4S_NAMING_CLASS[match[1]!]!)) argumentAt(match.index + match[0].length - 1);
+    return (nameLiterals = out);
+  }
+
+  /**
+   * Whether the script only constructs the platform class `name` (`new X(…)`, `new global.X(…)`): it
+   * does not declare, write, hand on or name it otherwise, in its code, a string or a --file, nor
+   * write the global object by a key it may not read (FIX-287 review round 2).
+   */
+  function onlyConstructed(name: string): boolean {
+    let only = constructedOnly.get(name);
+    if (only === undefined) constructedOnly.set(name, (only = readOnlyConstructed(name)));
+    return only;
+  }
+
+  function readOnlyConstructed(name: string): boolean {
+    // A name spelled with an escape (`Glide\u0052ecord`) is none the search below reads.
+    if (declared.has(name) || globalKeyed() || m.includes("\\u")) return false;
+    const word = new RegExp(`(?<![\\w$])${name}(?![\\w$])`, "g");
+    const texts = [...strings.map((s) => s.value), ...templates.flatMap((t) => t.quasis), ...joinedStrings(), ...Object.values(options.files ?? {})];
+    if (texts.some((text) => text.search(word) >= 0)) return false;
+    for (const match of m.matchAll(word)) {
+      const before = m.slice(Math.max(0, match.index - 32), match.index);
+      if (!/(?<![\w$.])new\s+(?:global\s*\.\s*)?$/.test(before) || !/^\s*\(/.test(m.slice(match.index + name.length, match.index + name.length + 16)))
+        return false;
+    }
+    return true;
+  }
+
+  /**
+   * Whether the script may write the global object by a key the scan may not read (FIX-287 review
+   * round 2): a bracket written on anything but a variable that only ever holds a record
+   * (`this[k] = …`, `g[k] = …` where `g` may hold the global object, a parameter's), or `this`,
+   * `global` or `globalThis` given first to `assign`, `defineProperty`, `defineProperties` or `set`.
+   * Read once.
+   */
+  function globalKeyed(): boolean {
+    if (keyedGlobal !== undefined) return keyedGlobal;
+    if (GLOBAL_WRITERS.test(m)) return (keyedGlobal = true);
+    for (const match of m.matchAll(BRACKET_WRITE)) {
+      let open = -1;
+      for (let k = match.index - 1, depth = 0; k >= 0 && match.index - k <= MAX_OPERAND; k--) {
+        if (m[k] === "]") depth++;
+        else if (m[k] === "[" && depth-- === 0) {
+          open = k;
+          break;
+        }
+      }
+      const name = open < 0 ? undefined : receiverBefore(open);
+      const holds = name === undefined || name.includes(".") ? undefined : variables.get(name);
+      if (!holds || ![...holds.values()].every((r) => r.name !== undefined && (RECORD_CLASSES.has(r.name) || WRITABLE_CLASSES.has(r.name))))
+        return (keyedGlobal = true);
+    }
+    return (keyedGlobal = false);
+  }
+
+  /**
+   * The starts of the literals the table argument at `k` spells a table's name with (FIX-287 review
+   * round 2): its string literals and templates without a value, joined by `+`, the branches of
+   * `?:`, `||`, `&&` and `??`, and parentheses, where the argument is that up to its end. None of a
+   * literal that a member, a key, a call or a tag goes on with, of a choice's test, or of the text of
+   * an assignment, a sequence, a call, an object or another value; none at all where the argument
+   * assigns, which takes what follows into its value.
+   */
+  function literalSpelling(k: number): number[] {
+    let broken = false;
+    const operand = (at: number, into: number[], depth: number): number => {
+      const template = templateAt.get(at);
+      const literal = stringAt.get(at) ?? (template?.holes.length === 0 ? template : undefined);
+      if (literal) {
+        const after = m[skip(literal.end)];
+        if (after === undefined || !".[(`".includes(after)) {
+          into.push(literal.start);
+          return literal.end;
+        }
+      } else if (m[at] === "(" && depth < MAX_SPELL_DEPTH) {
+        const inner: number[] = [];
+        const close = skip(expression(skip(at + 1), inner, depth + 1));
+        if (m[close] === ")") {
+          into.push(...inner);
+          return close + 1;
+        }
+      }
+      const end = operandEnd(at);
+      if (ASSIGNS.test(m.slice(at, end))) broken = true;
+      return end;
+    };
+    const sum = (at: number, into: number[], depth: number): number => {
+      for (let from = at; ;) {
+        const end = operand(from, into, depth);
+        const next = skip(end);
+        if (m[next] !== "+" || m[next + 1] === "+" || m[next + 1] === "=" || next <= from) return end;
+        from = skip(next + 1);
+      }
+    };
+    const logical = (at: number, into: number[], depth: number): number => {
+      for (let from = at; ;) {
+        const end = sum(from, into, depth);
+        const next = skip(end);
+        const pair = m.slice(next, next + 2);
+        if ((pair !== "||" && pair !== "&&" && pair !== "??") || m[next + 2] === "=" || next <= from) return end;
+        from = skip(next + 2);
+      }
+    };
+    const expression = (at: number, into: number[], depth: number): number => {
+      const test: number[] = [];
+      const end = logical(at, test, depth);
+      const next = skip(end);
+      if (m[next] !== "?" || m[next + 1] === "?" || m[next + 1] === ".") {
+        into.push(...test);
+        return end;
+      }
+      // A choice's test is no name, its branches are.
+      if (depth >= MAX_SPELL_DEPTH) broken = true;
+      const colon = skip(expression(skip(next + 1), into, depth + 1));
+      if (m[colon] !== ":" || broken) {
+        broken = true;
+        return colon;
+      }
+      return expression(skip(colon + 1), into, depth + 1);
+    };
+    const out: number[] = [];
+    const end = skip(expression(k, out, 0));
+    return !broken && (m[end] === "," || m[end] === ")") ? out : [];
+  }
+
+  /**
+   * `chars`, each a character of the text at the offset `at` gives (in order), as spaces where they
+   * stand within a literal that can only be a table's name (FIX-287 review round 2).
+   */
+  function blankTableNames(chars: readonly string[], at: (index: number) => number): string[] {
+    const spans = [...tableNameLiterals()]
+      .map((start) => [start, (stringAt.get(start) ?? templateAt.get(start))?.end ?? start] as const)
+      .sort((a, b) => a[0] - b[0]);
+    let span = 0;
+    return chars.map((c, i) => {
+      const offset = at(i);
+      while (span < spans.length && spans[span]![1] <= offset) span++;
+      return span < spans.length && spans[span]![0] <= offset ? " " : c;
+    });
   }
 
   /** The values of string literals joined by `+` (`'sys_' + 'audit'`), wherever they stand. */
@@ -5140,6 +5408,7 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       ...(continued ? { continued: source.positionAt(continued.start).line } : {}),
       ...(options.files ? { files: options.files } : {}),
       ...(options.frame ? { frame: true } : {}),
+      ...(options.knowledge ? { knowledge: options.knowledge } : {}),
       confidence: "medium",
       // What the script lets the scan trust (FIX-110), which a value's script trusts no further.
       trust: trustOfScan,
@@ -5352,7 +5621,7 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       const switchHit = neverCallHit(undefined, word);
       if (switchHit) add(offset, switchHit.row.rule, `${word} (named)`, neverCallEffect(switchHit, "its name stands in the text, in some decoding"));
     }
-    const named = neverNamesIn(wordTexts);
+    const named = neverNamesIn(wordTexts, place);
     for (const h of named.calls) {
       const cls = h.pattern.slice(0, h.pattern.lastIndexOf("."));
       for (const [word, offset] of switchWords) {
@@ -5365,6 +5634,16 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     if (writeOps.size > 0) {
       const at = writeAt ?? 0;
       for (const h of named.tables) if (h.matcher.ops.some((op) => writeOps.has(op))) add(at, h.row.rule, "a write method (named)", neverNamedEffect(h));
+      // FIX-287: a part of the MFA row's the finer reading's text does not hold, found in a decoding.
+      let part: string | undefined;
+      if (heldPart() === undefined) {
+        const blanked = blankTableNames(uncommented, rawOffset).join("");
+        part = neverExtensionPartInScript([blanked, joinLiterals(blanked)], [], place);
+      }
+      if (part !== undefined)
+        for (const op of writeOps)
+          for (const h of neverHierarchyUnknownHits(null, op, place))
+            add(at, h.row.rule, "a write method (named)", neverHierarchyEffect([...writeOps], null, h, part));
       for (const h of named.properties) add(at, h.row.rule, "a write method (named)", neverNamedEffect(h));
       for (const h of named.preferences) add(at, h.row.rule, "a write method (named)", neverNamedEffect(h));
     }
@@ -5502,7 +5781,10 @@ export function scanFailedFinding(scanError: unknown, analyzerError?: unknown): 
 }
 
 /** The text scan's findings; when the scan itself fails, an ANALYZER-INTERNAL that no flag lowers in their place (B-259 review round 7). */
-export function scanOrRefuse(source: Source, options: Pick<AnalyzeOptions, "raw" | "files" | "frame"> = {}): { findings: Finding[]; error?: unknown } {
+export function scanOrRefuse(
+  source: Source,
+  options: Pick<AnalyzeOptions, "raw" | "files" | "frame" | "knowledge"> = {},
+): { findings: Finding[]; error?: unknown } {
   try {
     return { findings: fallbackFindings(source, options) };
   } catch (error) {
@@ -5528,7 +5810,7 @@ export function analyzeFailClosed(source: Source, options: AnalyzeOptions, analy
   try {
     return analyze();
   } catch (error) {
-    const scan = scanOrRefuse(source, { raw: options.raw, files: options.files, frame: options.frame });
+    const scan = scanOrRefuse(source, { raw: options.raw, files: options.files, frame: options.frame, knowledge: options.knowledge });
     return {
       engine: ENGINE_VERSION,
       target: { es: options.es ?? DEFAULT_ES_LEVEL },

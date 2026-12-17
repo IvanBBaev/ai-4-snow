@@ -11,7 +11,10 @@
 // fields the never rule counts as set anywhere in the script, and a field it cannot name, as the
 // rule judged them (FIX-062 review round 1): a method chosen at run time, a setter taken without a
 // call, a record handed over. A TableUtils drop is every op on its table, with a field the analysis
-// cannot name (FIX-154).
+// cannot name (FIX-154). With the run's knowledge, a table that extends the MFA row's `sys_user`
+// is such a table too, and a target carries its ancestors where they decide what `before()` does
+// with the row's parts: a table that extends one, or one that sets a field whose name holds a part
+// (FIX-287); a target without them is one whose hierarchy the run does not know.
 
 import type { AnyNode, AssignmentExpression, CallExpression, MemberExpression } from "../../../vendor/acorn/acorn.mjs";
 import { effectsAt, stripGlobal } from "../api.js";
@@ -20,7 +23,8 @@ import { parseEncodedQuery } from "../encoded-query.js";
 import type { WriteOp, WriteTargets } from "../types.js";
 import { aliasedGlobalName, globalName, type AbstractValue } from "../values.js";
 import type { WalkContext, WalkRule } from "../walk.js";
-import { isNeverFieldTable, neverDropHits, normalizeNeverName } from "../../never/index.js";
+import { isNeverFieldTable, neverDropHits, neverExtensionPartIn, neverKnowledgePlace, normalizeNeverName, type NeverPlace } from "../../never/index.js";
+import type { AnalyzerKnowledge } from "./kb.js";
 import { isNeverMethod, isTableDrop, neverGlobalOps, neverMethodOps, unlistedDropTables, type NeverFieldsSink } from "./never.js";
 
 /** Where the rule leaves its result: set in `finish`, when the walk ran to its end; the never rule leaves its fields beside it. */
@@ -43,6 +47,8 @@ interface TableTargets {
   ops: Set<WriteOp>;
   fields: Set<string>;
   fieldsUnknown: boolean;
+  /** The table's ancestors, by the run's knowledge, where they decide `before()`'s hierarchy rule (FIX-287). */
+  ancestors?: string[];
 }
 
 /** The targets of two pieces of code as one: the script's and those of its `javascript:` values' scripts (FIX-113). */
@@ -54,25 +60,29 @@ export function mergeTargets(a: WriteTargets | undefined, b: WriteTargets | unde
     for (const op of target.ops) entry.ops.add(op);
     for (const field of target.fields ?? []) entry.fields.add(field);
     entry.fieldsUnknown ||= target.fieldsUnknown === true;
+    if (target.ancestors) entry.ancestors = target.ancestors;
     tables.set(target.table, entry);
   }
   return {
-    tables: [...tables.entries()]
-      .sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))
-      .map(([table, entry]) => ({
-        table,
-        ops: OP_ORDER.filter((op) => entry.ops.has(op)),
-        ...(entry.fields.size > 0 ? { fields: [...entry.fields].sort() } : {}),
-        ...(entry.fieldsUnknown ? { fieldsUnknown: true as const } : {}),
-      })),
+    tables: [...tables.entries()].sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)).map(([table, entry]) => targetOf(table, entry)),
     properties: [...new Set([...a.properties, ...b.properties])].sort(),
   };
 }
 
-/** The literal write targets of a script, as one rule of the shared walk. */
-export function targetsRule(sink: TargetsSink): WalkRule {
+/** One table's target as `before()` reads it. */
+const targetOf = (table: string, entry: TableTargets): WriteTargets["tables"][number] => ({
+  table,
+  ops: OP_ORDER.filter((op) => entry.ops.has(op)),
+  ...(entry.fields.size > 0 ? { fields: [...entry.fields].sort() } : {}),
+  ...(entry.fieldsUnknown ? { fieldsUnknown: true as const } : {}),
+  ...(entry.ancestors ? { ancestors: entry.ancestors } : {}),
+});
+
+/** The literal write targets of a script, as one rule of the shared walk; `knowledge`: the run's, for the instance's table hierarchy (FIX-287). */
+export function targetsRule(sink: TargetsSink, knowledge?: AnalyzerKnowledge): WalkRule {
   const tables = new Map<string, TableTargets>();
   const properties = new Set<string>();
+  const place: NeverPlace = neverKnowledgePlace(knowledge?.schema);
 
   const tableOf = (table: string): TableTargets => {
     const name = normalizeNeverName(table);
@@ -270,7 +280,13 @@ export function targetsRule(sink: TargetsSink): WalkRule {
     finish() {
       const never = sink.neverFields;
       for (const [table, entry] of tables) {
-        if (entry.ops.size === 0 || !isNeverFieldTable(table)) continue;
+        if (entry.ops.size === 0) continue;
+        // The ancestors of a table the knowledge has extend the MFA row's, or one that sets a field whose name holds a part (FIX-287).
+        const hierarchy = place.hierarchy;
+        const chain = hierarchy?.ancestors(table);
+        if (chain && (hierarchy?.extending.has(table) || [...entry.fields].some((field) => neverExtensionPartIn(field) !== undefined)))
+          entry.ancestors = [...chain];
+        if (!isNeverFieldTable(table, place)) continue;
         for (const name of never?.names() ?? []) entry.fields.add(name);
         // Without the never rule's fields, any field may be set: fail closed.
         if (!never || never.unnamed()) entry.fieldsUnknown = true;
@@ -278,12 +294,7 @@ export function targetsRule(sink: TargetsSink): WalkRule {
       const written = [...tables.entries()]
         .filter(([, entry]) => entry.ops.size > 0)
         .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-        .map(([table, entry]) => ({
-          table,
-          ops: OP_ORDER.filter((op) => entry.ops.has(op)),
-          ...(entry.fields.size > 0 ? { fields: [...entry.fields].sort() } : {}),
-          ...(entry.fieldsUnknown ? { fieldsUnknown: true as const } : {}),
-        }));
+        .map(([table, entry]) => targetOf(table, entry));
       if (written.length > 0 || properties.size > 0) sink.targets = { tables: written, properties: [...properties].sort() };
     },
   };

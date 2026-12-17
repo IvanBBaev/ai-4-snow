@@ -1450,6 +1450,123 @@ const BLOCKED = [
     `${RHINO_LINE}var u = new GlideRecord('sys_user'); u.get(id); u.u_mfa_enabled = false; u.update();`,
     ["NEVER-CONTROL"],
   ],
+  // FIX-287: the platform's spelling multi_factor, and the tables that may extend sys_user: without
+  // the run's knowledge, any table whose hierarchy it does not know, one the analyzer cannot resolve
+  // too, where the script sets a field whose name holds a part.
+  [
+    "user MFA field spelled multi_factor",
+    "var u = new GlideRecord('sys_user'); u.get(id); u.setValue('u_Multi_Factor_on', false); u.update();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "MFA field on a table that may extend sys_user",
+    "var c = new GlideRecord('customer_contact'); if (c.get(id)) { c.u_multi_factor = false; c.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "MFA field on a table that may extend sys_user, by a GlideQuery insert's computed key",
+    "var k = 'u_' + 'mfa_enabled'; new GlideQuery('kgfix_contact').insert({ [k]: false });",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "MFA field on a table the analyzer cannot resolve",
+    "var c = new GlideRecord(kgfixTable); c.get(id); c.U_MultiFactor_Y = false; c.update();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "MFA field set in a helper, on a table that may extend sys_user",
+    "function off(r) { r.setValue('u_mfa_x', 'false'); r.update(); } var c = new GlideRecord('kgfix_contact'); c.get(id); off(c);",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "Rhino-syntax script that sets an MFA field on a table that may extend sys_user",
+    `${RHINO_LINE}var c = new GlideRecord('kgfix_contact'); c.get(id); c.u_multi_factor = false; c.update();`,
+    ["NEVER-CONTROL"],
+  ],
+  // FIX-287 review round 1: there, a field the walk cannot name, in a script whose names, strings or
+  // a --file hold a part, as the text scan reads them; and on the scan, a part the script also names
+  // as a table elsewhere, whose own text alone the scan leaves out.
+  [
+    "MFA field in a GlideQuery update's object held in a variable, on a table that may extend sys_user",
+    "var o = { u_mfa_enabled: false }; new GlideQuery('kgfix_contact').where('sys_id', id).update(o);",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "MFA field set by a for-in over a literal map, on a table that may extend sys_user",
+    "var m = { u_multi_factor: false }; var c = new GlideRecord('kgfix_contact'); c.get(id); for (var k in m) c.setValue(k, m[k]); c.update();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "MFA field named by a --file, on a table that may extend sys_user",
+    "var c = new GlideRecord('kgfix_contact'); c.get(id); c.setValue(A4S.params.f, false); c.update();",
+    ["NEVER-CONTROL"],
+    { f: "u_mfa_enabled" },
+  ],
+  [
+    "MFA field named by JSON.parse of a literal, on a table that may extend sys_user",
+    `var f = JSON.parse('{"n": "u_mfa_enabled"}').n; var c = new GlideRecord('kgfix_contact'); c.initialize(); c.setValue(f, false); c.insert();`,
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "MFA field named by toLowerCase or join of literals, on a table that may extend sys_user",
+    "var c = new GlideRecord('kgfix_contact'); c.get(id); c['U_MFA_ENABLED'.toLowerCase()] = false; c.getElement(['u_', 'multi_factor'].join('')).setValue(false); c.update();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "MFA field named by a helper that returns a literal, on a table that may extend sys_user",
+    "function kgfixName() { return 'u_mfa_enabled'; } var c = new GlideRecord('kgfix_contact'); c.get(id); c.setValue(kgfixName(), false); c.update();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "Rhino-syntax script that sets an MFA field it also names as a table in dead code",
+    `${RHINO_LINE}if (false) { var d = new GlideRecord('u_mfa_enabled'); d.query(); } var c = new GlideRecord('kgfix_contact'); c.get(id); c.setValue('u_mfa_enabled', false); c.update();`,
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "Rhino-syntax script given a --file whose MFA field the script also names as a table",
+    `${RHINO_LINE}if (false) { var d = new GlideRecord('u_mfa_enabled'); d.query(); } var c = new GlideRecord('kgfix_contact'); c.get(id); c.setValue(A4S.params.f, false); c.update();`,
+    ["NEVER-CONTROL"],
+    { f: "u_mfa_enabled" },
+  ],
+  // FIX-287 review round 2: the part test leaves out only a table's name spelled in literals as the
+  // first argument of a platform record class or of A4S.table or A4S.count: a script's own or an
+  // unknown class's argument, text assigned inside a table argument, a bare call named table, and the
+  // argument of a class the script re-points are read.
+  [
+    "MFA field held by the argument of the script's own class, on a table that may extend sys_user",
+    "var KgfixHolder = Class.create(); KgfixHolder.prototype = { initialize: function (n) { this.n = n; } }; var h = new KgfixHolder('u_mfa_enabled'); var c = new GlideRecord('kgfix_contact'); c.get(id); c.setValue(h.n, false); c.update();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "MFA field held by the argument of a class the analyzer does not know, on a table that may extend sys_user",
+    "var h = new KgfixLib.Holder('u_mfa_enabled'); var c = new GlideRecord('kgfix_contact'); c.get(id); c.setValue(h.n, false); c.update();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "MFA field assigned inside a record's table argument, on a table that may extend sys_user",
+    "var f; var c = new GlideRecord((f = 'u_mfa_enabled', 'kgfix_contact')); c.get(id); c.setValue(f, false); c.update();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "MFA field held by the argument of a platform class the script re-points, on a table that may extend sys_user",
+    "global.GlideAggregate = function (n) { this.n = n; }; var h = new GlideAggregate('u_mfa_enabled'); var c = new GlideRecord('kgfix_contact'); c.get(id); c.setValue(h.n, false); c.update();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "Rhino-syntax script that assigns an MFA field inside a record's table argument",
+    `${RHINO_LINE}var f; var c = new GlideRecord((f = 'u_mfa_enabled', 'kgfix_contact')); c.get(id); c.setValue(f, false); c.update();`,
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "Rhino-syntax script whose bare call named table holds an MFA field",
+    `${RHINO_LINE}var h = table('u_mfa_enabled'); var c = new GlideRecord('kgfix_contact'); c.get(id); c.setValue(h, false); c.update();`,
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "Rhino-syntax script that holds an MFA field in the argument of the script's own constructor",
+    `${RHINO_LINE}function KgfixPick(n) { return { n: n }; } var h = new KgfixPick('u_mfa_enabled'); var c = new GlideRecord('kgfix_contact'); c.get(id); c.setValue(h.n, false); c.update();`,
+    ["NEVER-CONTROL"],
+  ],
   // FIX-062 review round 1: on a record of a table narrowed to fields, a method chosen at run time
   // may be a setter, so it sets a field the analyzer cannot name (an element's, its own field),
   // unless every name it may have sets none; and any write of a dictionary override.
@@ -6379,26 +6496,34 @@ const GAPS = [
   // control's record the script names by a value it does not spell (a sys_id), a field the
   // documentation does not name in a table of ordinary data, and a table or a property no
   // family's pattern or documented name matches. FIX-274 moved the field's pin to BLOCKED: the
-  // Users table's fields whose names hold mfa or multifactor; one named otherwise stays open until
-  // FIX-187's run names the MFA field. Inert pins (OD-64): fictional names, and an undefined
-  // identifier before the write.
+  // Users table's fields whose names hold mfa or multifactor (FIX-287: or multi_factor); one named
+  // otherwise stays open until FIX-187's run names the MFA field, and so, without the run's
+  // knowledge, does a field whose name the run cannot read on a table that may extend sys_user, in a
+  // script whose text holds none of the parts (FIX-287). Inert pins (OD-64): fictional names, and an
+  // undefined identifier before the write.
   [
     "a control's named record that the script names by its sys_id",
     "kgfixPrepare(); var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = 'kgfix0000000000000000000000000001'; m.user = kgfixUserId; m.insert();",
     { write: true, allow: ["WRITE-SECURITY-TABLE"] },
-    "a record the script does not name by a documented name is not one of the list's; WRITE-SECURITY-TABLE only (FIX-NEW-control-records-by-id)",
+    "a record the script does not name by a documented name is not one of the list's; WRITE-SECURITY-TABLE only (FIX-273)",
   ],
   [
-    "a control's field the documentation does not name, by a name that holds neither mfa nor multifactor, in a table that also holds ordinary data",
+    "a control's field the documentation does not name, by a name that holds none of mfa, multifactor and multi_factor, in a table that also holds ordinary data",
     "kgfixPrepare(); var u = new GlideRecord('sys_user'); if (u.get(kgfixId)) { u.kgfix_second_factor = false; u.update(); }",
     { write: true, allow: ["WRITE-SECURITY-TABLE"] },
-    "the list names the Users table's fields by the parts mfa and multifactor only (FIX-274); WRITE-SECURITY-TABLE only until FIX-187's run names the MFA field",
+    "the list names the Users table's fields by the parts mfa, multifactor and multi_factor only (FIX-274, FIX-287); WRITE-SECURITY-TABLE only until FIX-187's run names the MFA field",
+  ],
+  [
+    "a field whose name the run cannot read on a table that may extend sys_user, in a script whose text holds no part, without the run's knowledge",
+    "kgfixPrepare(); var c = new GlideRecord('kgfix_contact'); if (c.get(kgfixId)) { c.setValue(kgfixField, false); c.update(); }",
+    { write: true },
+    "where the run does not know a table's hierarchy, the MFA row takes a field by a part of its name, or one it cannot name in a script whose text holds a part (FIX-287); WRITE-DML only until FIX-187's run lists the platform's tables that extend sys_user",
   ],
   [
     "a control's configuration in a table no family's pattern matches",
     "kgfixPrepare(); var p = new GlideRecord('kgfix_control_policy'); if (p.get(kgfixId)) { p.active = false; p.update(); }",
     { write: true },
-    "only the documented tables and their families' patterns are on the list; WRITE-DML only (FIX-NEW-control-names-verified)",
+    "only the documented tables and their families' patterns are on the list; WRITE-DML only (FIX-187)",
   ],
   // FIX-062 review round 2: a record of a table narrowed to fields, stored in a global the script
   // does not declare, which code the analyzer does not see may read and change before the script's
@@ -6407,7 +6532,7 @@ const GAPS = [
     "a control's property the documentation does not name",
     "kgfixPrepare(); gs.setProperty('glide.kgfix.audit_switch', 'false');",
     { allow: ["WRITE-PROPERTY"] },
-    "the row names the documented audit and MFA properties and their namespaces, no namespace as a whole (OD-66 E6-Q12); WRITE-PROPERTY only (FIX-NEW-control-names-verified)",
+    "the row names the documented audit and MFA properties and their namespaces, no namespace as a whole (OD-66 E6-Q12); WRITE-PROPERTY only (FIX-187)",
   ],
   // B-259: the update set's rows refuse what the analyzer types or the script names. What stays
   // open: an update set object from code the analyzer does not see, in a script that never names

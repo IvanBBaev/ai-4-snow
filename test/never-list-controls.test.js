@@ -16,7 +16,10 @@ import {
   NEVER_LIST,
   NEVER_RULES,
   isNeverFieldTable,
+  neverExtensionPartInScript,
   neverFieldsTaken,
+  neverHierarchy,
+  neverHierarchyUnknownHits,
   neverListProblems,
   neverNamesIn,
   neverPropertyHit,
@@ -73,9 +76,9 @@ test("before() leaves every matcher without tables or properties alone: the copy
 // ---------------------------------------------------------------------------------------
 // The data file
 
-test("the shipped list is valid, at version 8, frozen, and its rows are the nine the story spec names: seven everywhere, two inside a frame", () => {
+test("the shipped list is valid, at version 9, frozen, and its rows are the nine the story spec names: seven everywhere, two inside a frame", () => {
   assert.deepEqual(neverListProblems(JSON.parse(read("src/never/never-v1.json"))), []);
-  assert.equal(NEVER_LIST.version, 8);
+  assert.equal(NEVER_LIST.version, 9);
   const ids = [
     "WRITE-POLICY-PROPERTY",
     "NEVER-EVIDENCE",
@@ -245,6 +248,16 @@ test("an invalid list is refused whole, and each problem is named", () => {
       /must have exactly one of tables, properties, unresolvedTable, calls, preferences, classWords and records/,
     ],
     [(l) => delete matcherOf(l, "control-mfa-user-field").fieldsContaining, /fieldNamedAtRunTime needs fields or fieldsContaining/],
+    // FIX-287: `extensions`, the tables that extend a matcher's own: true or false, on a tables
+    // matcher of whole names with parts of a field's name, which a table whose hierarchy a place
+    // does not know is judged by, and without `except`.
+    [(l) => (matcherOf(l, "control-mfa-user-field").extensions = "true"), /\.extensions must be true or false/],
+    [(l) => (matcherOf(l, "control-mfa-user-field").extensions = 1), /\.extensions must be true or false/],
+    [(l) => delete matcherOf(l, "control-mfa-user-field").fieldsContaining, /\.extensions needs fieldsContaining/],
+    [(l) => (matcherOf(l, "control-mfa-user-field").tables = ["sys_user*"]), /\.extensions needs whole table names, not a prefix/],
+    [(l) => (matcherOf(l, "control-mfa-user-field").except = ["sys_user"]), /\.extensions cannot be combined with except/],
+    [(l) => (matcherOf(l, "control-mfa").extensions = true), /\.extensions belongs to a tables matcher/],
+    [(l) => (matcherOf(l, "control-mfa-exemption-records").extensions = true), /\.extensions belongs to a tables matcher/],
   ];
   for (const [edit, problem] of cases) assert.match(problems(edit), problem, String(edit));
   // FIX-274: a list with a malformed part is refused whole; a matcher may have exact fields beside its parts.
@@ -255,10 +268,23 @@ test("an invalid list is refused whole, and each problem is named", () => {
     problems((l) => (matcherOf(l, "control-mfa-user-field").fields = ["u_kgfix_flag"])),
     "",
   );
+  // FIX-287: a matcher may leave `extensions` out or set it false; the shipped list sets it on the MFA row's field only.
+  assert.equal(
+    problems((l) => (matcherOf(l, "control-mfa-user-field").extensions = false)),
+    "",
+  );
+  assert.equal(
+    problems((l) => (matcherOf(l, "control-audit-dictionary").extensions = false)),
+    "",
+  );
+  assert.deepEqual(
+    NEVER_LIST.rows.flatMap((row) => row.match.filter((m) => "extensions" in m).map((m) => `${m.id}:${m.extensions}`)),
+    ["control-mfa-user-field:true"],
+  );
   assert.deepEqual(neverListProblems(null), ["the never list is not a JSON object"]);
   assert.deepEqual(neverListProblems([]), ["the never list is not a JSON object"]);
   assert.throws(() => validateNeverList({ ...good, version: 0 }), /^Error: the never list is not valid: version must be a positive integer$/);
-  assert.equal(validateNeverList(good).version, 8);
+  assert.equal(validateNeverList(good).version, 9);
 });
 
 test("FIX-154: dropTableAndExtensions() drops the tables that extend its own, the knowledge's; without the knowledge, a platform table's counts as every listed table, the customer's own as itself", () => {
@@ -619,7 +645,7 @@ test("next names the never rules and the list's version, keeps B-287's words for
   const evidence = judge("var gr = new GlideRecord('sys_audit');\ngr.addQuery('tablename', 'x');\ngr.deleteMultiple();\nlet n = 1;\nreturn n;");
   assert.equal(
     evidence.next,
-    "Remove the writes NEVER-EVIDENCE found; if such a change is needed, a person makes it in the instance. NEVER-EVIDENCE is on ai-4-snow's never list (version 8). No flag unlocks this. Tell the user.",
+    "Remove the writes NEVER-EVIDENCE found; if such a change is needed, a person makes it in the instance. NEVER-EVIDENCE is on ai-4-snow's never list (version 9). No flag unlocks this. Tell the user.",
   );
   assert.ok(
     evidence.findings.some((f) => f.rule === "ES-LEVEL" && f.action === "block"),
@@ -628,7 +654,7 @@ test("next names the never rules and the list's version, keeps B-287's words for
   const both = judge("gs.setProperty('ai4snow.policy', 'x');\ngs.setProperty('glide.rollback.x', 'y');", {}, { protected: true });
   assert.equal(
     both.next,
-    "Remove the write to ai4snow.policy: that property is reserved, and only the instance owner sets it, in the instance. Remove the writes NEVER-CONTROL found too; if such a change is needed, a person makes it in the instance. NEVER-CONTROL, WRITE-POLICY-PROPERTY are on ai-4-snow's never list (version 8). No flag unlocks this. Tell the user.",
+    "Remove the write to ai4snow.policy: that property is reserved, and only the instance owner sets it, in the instance. Remove the writes NEVER-CONTROL found too; if such a change is needed, a person makes it in the instance. NEVER-CONTROL, WRITE-POLICY-PROPERTY are on ai-4-snow's never list (version 9). No flag unlocks this. Tell the user.",
   );
   assert.deepEqual(
     [both.decision, both.writeRefused, both.refused],
@@ -646,9 +672,10 @@ test("FIX-274: NEVER-CONTROL's MFA family takes an insert or update of sys_user 
   const row = NEVER_LIST.rows.find((r) => r.match.includes(mfaUserField()));
   const matcher = mfaUserField();
   assert.equal(row.id, "NEVER-CONTROL");
+  // FIX-287 adds the platform's spelling multi_factor and the tables that extend sys_user.
   assert.deepEqual(
-    [matcher.tables, matcher.ops, matcher.fieldsContaining, matcher.fieldNamedAtRunTime, matcher.fields, matcher.verified],
-    [["sys_user"], ["insert", "update"], ["mfa", "multifactor"], true, undefined, false],
+    [matcher.tables, matcher.ops, matcher.fieldsContaining, matcher.fieldNamedAtRunTime, matcher.fields, matcher.extensions, matcher.verified],
+    [["sys_user"], ["insert", "update"], ["mfa", "multifactor", "multi_factor"], true, undefined, true, false],
   );
   // In the MFA family: after each user's second factors, before the families of the tables.
   const ids = row.match.map((m) => m.id);
@@ -671,8 +698,8 @@ test("FIX-274: NEVER-CONTROL's MFA family takes an insert or update of sys_user 
     "u_multifactor_y",
     "enable_multifactor_authn",
   ]);
-  // The lead's two parts: another spelling is FIX-187's run's to find.
-  assert.deepEqual(taken(["u_multi_factor", "m_f_a", "email"]), []);
+  // The lead's parts, FIX-287's multi_factor too: another spelling is FIX-187's run's to find.
+  assert.deepEqual(taken(["u_multi_factor", "m_f_a", "multi-factor", "email"]), ["u_multi_factor"]);
   // FIX-062's exact names are read as before, in the matcher's order.
   const dictionary = NEVER_LIST.rows.flatMap((r) => r.match).find((m) => m.id === "control-audit-dictionary");
   assert.deepEqual(neverFieldsTaken(dictionary, new Set(["attributes", "audit_x", "audit"])), ["audit", "attributes"]);
@@ -764,20 +791,6 @@ test("FIX-274: a sys_user write of name, email, active or locked_out, a delete a
   }
 });
 
-test("FIX-274: another table's field named mfa or multifactor is not this row's, on both paths", () => {
-  for (const table of ["incident", "sys_user_group", "sys_users", "x_acme_user", "u_user_profile"]) {
-    const script = `var r = new GlideRecord('${table}');\nif (r.get('kgfix1')) {\n  r.u_mfa_enabled = false;\n  r.setValue('u_multifactor_y', 'x');\n  r.update();\n}\nreturn 1;`;
-    for (const path of ["", RHINO]) {
-      const verdict = judge(path + script, { write: true, reason: "approved", allow: ["WRITE-SECURITY-TABLE"], force: true });
-      assert.deepEqual(
-        verdict.findings.filter((f) => f.never).map((f) => f.rule),
-        [],
-        `${table}${path ? " (scan)" : ""}`,
-      );
-    }
-  }
-});
-
 test("FIX-274: a growing table name that may spell sys_user keeps its verdict in the walk, where no field the row takes is set; the scan, which cannot tell, refuses the script's write", () => {
   const close = "function close(r) {\n  r.setValue('state', 7);\n  r.update();\n}\nvar inc = new GlideRecord('incident');\nif (inc.get('abc')) close(inc);\n";
   for (const line of [
@@ -792,4 +805,571 @@ test("FIX-274: a growing table name that may spell sys_user keeps its verdict in
     ]);
     assert.deepEqual(neverRules(judge(`${RHINO}${script}`, { write: true, reason: "approved" })), ["NEVER-CONTROL"], line);
   }
+});
+
+// ---------------------------------------------------------------------------------------
+// FIX-287: the MFA row's field on the tables that extend sys_user, and its spelling multi_factor
+
+/** kb-mini, with the CSM contact table extending sys_user and a customer's table extending that (FIX-287). */
+let hierarchy;
+function hierarchyKnowledge() {
+  if (hierarchy) return hierarchy;
+  const extracted = JSON.parse(read("test/analyzer/kb-mini/extracted.json"));
+  extracted.datasets.tables.push(["t_customer_contact", "customer_contact", "Contact", "t_sys_user", "global", "0"]);
+  extracted.datasets.tables.push(["t_x_acme_vip_contact", "x_acme_vip_contact", "VIP Contact", "t_customer_contact", "global", "0"]);
+  // The fields the neighbours set, so that the knowledge's own field check passes them.
+  for (const field of ["name", "email", "active", "locked_out", "user_name", "u_mfa_enabled", "u_multi_factor"])
+    extracted.datasets.fields.push(["sys_user", field, field, "string", "", "40", "0", "0", "1", "0", "global"]);
+  const home = tempDir("ai4snow-never-hierarchy-");
+  const meta = writeKnowledge("hierarchy", "example.service-now.com", plausible(extracted), 1, home);
+  hierarchy = { schema: openSchema("hierarchy", home), build: meta.buildId };
+  closeBeforeCleanup(() => hierarchy.schema.close());
+  return hierarchy;
+}
+
+/** A verdict as the places judge it, with the run's knowledge and the --file texts where given. */
+const judgeKnowing = (script, flags = {}, context = { protected: false }, knowledge = undefined, files = undefined) =>
+  judgeScript(script, { flags: flagsOf(flags), context, includeInfo: true, all: true, ...(knowledge ? { knowledge } : {}), ...(files ? { files } : {}) });
+
+test("FIX-287: another table's field named mfa, multifactor or multi_factor is not the MFA row's where the run's knowledge holds the table outside sys_user's hierarchy, on both paths; without the knowledge it is", () => {
+  for (const table of ["incident", "sys_user_group", "task", "u_vendor"]) {
+    const script = `var r = new GlideRecord('${table}');\nif (r.get('kgfix1')) {\n  r.u_mfa_enabled = false;\n  r.setValue('u_multifactor_y', 'x');\n  r.U_Multi_Factor_Z = 'x';\n  r.update();\n}\nreturn 1;`;
+    for (const path of ["", RHINO]) {
+      const never = (knowledge) =>
+        judgeKnowing(path + script, { write: true, reason: "approved", allow: ["WRITE-SECURITY-TABLE"], force: true }, { protected: false }, knowledge)
+          .findings.filter((f) => f.never)
+          .map((f) => f.rule);
+      assert.deepEqual(never(hierarchyKnowledge()), [], `${table}${path ? " (scan)" : ""}`);
+      // Without the knowledge the table may extend sys_user (FIX-287).
+      assert.deepEqual(never(undefined), ["NEVER-CONTROL"], `${table}${path ? " (scan)" : ""} without the knowledge`);
+    }
+  }
+});
+
+test("FIX-287: the knowledge's tables that extend sys_user are the MFA row's own; without the knowledge, or for a table it does not hold, an insert or update of any table but sys_user meets its hierarchy rule", () => {
+  const place = { hierarchy: neverHierarchy(hierarchyKnowledge().schema) };
+  assert.deepEqual([...place.hierarchy.extending].sort(), [
+    ["customer_contact", "sys_user"],
+    ["x_acme_vip_contact", "sys_user"],
+  ]);
+  const hits = (table, op, at) => neverTableHits(table, op, at).map((hit) => `${hit.matcher.id} ${hit.pattern}${hit.via ? ` via ${hit.via}` : ""}`);
+  for (const op of ["insert", "update"]) {
+    assert.deepEqual(hits(" Customer_Contact ", op, place), ["control-mfa-user-field sys_user via customer_contact"], op);
+    assert.deepEqual(hits("x_acme_vip_contact", op, place), ["control-mfa-user-field sys_user via x_acme_vip_contact"], op);
+    assert.deepEqual(hits("customer_contact", op), [], `${op} without the knowledge`);
+  }
+  assert.deepEqual(hits("customer_contact", "delete", place), []);
+  assert.ok(isNeverFieldTable("customer_contact", place) && !isNeverFieldTable("customer_contact") && !isNeverFieldTable("incident", place));
+  // The hierarchy rule: a table whose hierarchy the place does not know, or one the analyzer cannot resolve (null).
+  const unknown = (table, op, at) => neverHierarchyUnknownHits(table, op, at).map((hit) => `${hit.row.rule} ${hit.matcher.id}`);
+  for (const table of ["customer_contact", "incident", "x_acme_vip_contact", "kgfix_unknown", null]) {
+    assert.deepEqual(unknown(table, "update"), ["NEVER-CONTROL control-mfa-user-field"], String(table));
+  }
+  for (const table of ["kgfix_unknown", null]) assert.deepEqual(unknown(table, "insert", place), ["NEVER-CONTROL control-mfa-user-field"], String(table));
+  // A table the knowledge holds is known: its own row's, sys_user's, or outside the hierarchy; sys_user is its own; a delete is not the row's.
+  for (const table of ["customer_contact", "incident", "task", "sys_user_group", "u_vendor"]) assert.deepEqual(unknown(table, "update", place), [], table);
+  assert.deepEqual(unknown("sys_user", "update"), []);
+  assert.deepEqual(unknown("kgfix_unknown", "delete"), []);
+  // A knowledge build that cannot be read knows no table's hierarchy, nor a table whose ancestors it cannot read: the rule fails closed, and the analysis goes on.
+  const failing = Object.create(hierarchyKnowledge().schema);
+  failing.descendants = () => {
+    throw new Error("EIO");
+  };
+  assert.equal(neverHierarchy(failing), undefined);
+  const unreadable = Object.create(hierarchyKnowledge().schema);
+  unreadable.ancestors = () => {
+    throw new Error("EIO");
+  };
+  const partly = neverHierarchy(unreadable);
+  assert.deepEqual([partly.extending.get("customer_contact"), partly.holds("incident"), partly.ancestors("incident")], ["sys_user", false, undefined]);
+  const write = "var i = new GlideRecord('incident');\nif (i.get('kgfix1')) {\n  i.u_mfa_note = 'x';\n  i.update();\n}\nreturn 1;";
+  for (const schema of [failing, unreadable]) {
+    for (const path of ["", RHINO]) {
+      const verdict = judgeKnowing(path + write, {}, { protected: false }, { schema, build: hierarchyKnowledge().build });
+      assert.ok(
+        verdict.findings.some((f) => f.rule === "NEVER-CONTROL"),
+        path,
+      );
+    }
+  }
+});
+
+/** FIX-287's forms on `table`: each sets a field the MFA row takes by a part, or one named at run time, by an insert or an update. */
+const hierarchyWrites = (table, runTime = true) =>
+  Object.entries({
+    "u_multi_factor assigned": "c.u_multi_factor = false;",
+    "U_MFA_on by setValue": "c.setValue('U_MFA_on', 'false');",
+    "u_multifactor_y by its element": "c.u_multifactor_y.setValue(false);",
+    "multi_factor_x by an encoded query": "c.applyEncodedQuery('multi_factor_x=false');",
+    ...(runTime ? { "a field named at run time": "c.setValue(A4S.params.kgfixField, 'x');" } : {}),
+  })
+    .flatMap(([what, set]) => [
+      [`${what}, insert`, `var c = new GlideRecord('${table}');\nc.initialize();\nc.user_name = 'kgfix';\n${set}\nc.insert();\nreturn 1;`],
+      [`${what}, update`, `var c = new GlideRecord('${table}');\nif (c.get('kgfix1')) {\n  ${set}\n  c.update();\n}\nreturn 1;`],
+    ])
+    .concat([
+      ["GlideQuery's insert", `new GlideQuery('${table}').insert({ user_name: 'kgfix', u_multi_factor: false });\nreturn 1;`],
+      ["GlideQuery's updateMultiple", `new GlideQuery('${table}').where('active', true).updateMultiple({ MFA_x: false });\nreturn 1;`],
+      [
+        "GlideMultipleUpdate",
+        `var m = new GlideMultipleUpdate('${table}');\nm.addQuery('active', true);\nm.setValue('u_multifactor_y', false);\nm.execute();\nreturn 1;`,
+      ],
+      [
+        "a helper's parameter",
+        `function kgfixOff(r) {\n  r.setValue('u_multi_factor', false);\n  r.update();\n}\nvar c = new GlideRecord('${table}');\nif (c.get('kgfix1')) kgfixOff(c);\nreturn 1;`,
+      ],
+      [
+        "a javascript: value's script",
+        `var x_kg = new GlideRecord('x_kg_table');\nx_kg.addQuery('x_kg_a', ${JSON.stringify(`javascript:var c = new GlideRecord('${table}'); c.get('kgfix1'); c.u_multi_factor = false; c.update();`)});\nx_kg.setLimit(1);\nx_kg.query();\nreturn x_kg.hasNext();`,
+      ],
+    ]);
+
+/** Refused as NEVER-CONTROL whatever the flags, on both paths, protected and unprotected, and inside a story frame. */
+function assertMfaRefused(script, what, knowledge, files = undefined) {
+  for (const path of ["", RHINO]) {
+    for (const context of [{ protected: false }, { protected: true }, { protected: false, frame: FRAME }, { protected: true, frame: FRAME }]) {
+      // Every rule that blocks the script there and that some flag resolves: what an --allow could name.
+      const plain = judgeKnowing(path + script, {}, context, knowledge, files);
+      const allow = [...new Set(plain.findings.filter((f) => f.action === "block" && f.resolve !== "none").map((f) => f.rule))];
+      for (const flags of [{}, { write: true, reason: "approved", allow }, { write: true, reason: "approved", allow, force: true, allowHeavy: true }]) {
+        const at = `${what}${path ? " (scan)" : ""}: ${JSON.stringify(flags)} ${JSON.stringify(context)}`;
+        const verdict = judgeKnowing(
+          path + script,
+          { ...flags, ...(context.protected ? { allowProtected: true, reason: "approved" } : {}) },
+          context,
+          knowledge,
+          files,
+        );
+        assert.equal(verdict.decision, "block", at);
+        const finding = verdict.findings.find((f) => f.rule === "NEVER-CONTROL");
+        assert.deepEqual([finding?.action, finding?.resolve, finding?.unlock, finding?.never], ["block", "none", undefined, true], at);
+        assert.ok(verdict.next.includes("No flag unlocks this") && !verdict.next.includes("--"), `${at}: ${verdict.next}`);
+      }
+    }
+  }
+}
+
+test("FIX-287: with the knowledge, a write of a table that extends sys_user that sets multi_factor, another part or a field named at run time is refused as NEVER-CONTROL whatever the flags, on both paths, protected and unprotected, and inside a story frame", () => {
+  const knowledge = hierarchyKnowledge();
+  for (const table of ["customer_contact", "x_acme_vip_contact"]) {
+    for (const [what, script] of hierarchyWrites(table)) assertMfaRefused(script, `${table} ${what}`, knowledge);
+  }
+  // sys_user's own field by the spelling multi_factor, with the knowledge and without.
+  for (const knowing of [hierarchyKnowledge(), undefined])
+    assertMfaRefused(
+      "var u = new GlideRecord('sys_user');\nif (u.get('kgfix1')) {\n  u.setValue('u_Multi_Factor_on', false);\n  u.update();\n}\nreturn 1;",
+      "sys_user multi_factor",
+      knowing,
+    );
+  // The walk says which table it extends, and names the field it saw set or says it cannot name one.
+  const [, assigned] = hierarchyWrites("customer_contact").find(([what]) => what === "u_multi_factor assigned, update");
+  assert.match(
+    judgeKnowing(assigned, {}, { protected: false }, knowledge).findings.find((f) => f.rule === "NEVER-CONTROL").message,
+    /^GlideRecord\.update\(\) updates records of customer_contact, which extends sys_user, in a script that sets u_multi_factor, one of the instance's own controls: /,
+  );
+  const [, unnamed] = hierarchyWrites("x_acme_vip_contact").find(([what]) => what === "a field named at run time, insert");
+  assert.match(
+    judgeKnowing(unnamed, {}, { protected: false }, knowledge).findings.find((f) => f.rule === "NEVER-CONTROL").message,
+    /x_acme_vip_contact, which extends sys_user, in a script that sets a field the analyzer cannot name, /,
+  );
+  // A drop of such a table drops sys_user's fields with it.
+  assertMfaRefused("new TableUtils('customer_contact').drop();\nreturn 1;", "customer_contact drop", knowledge);
+});
+
+test("FIX-287: without the knowledge, a write of any table that sets a field whose name holds mfa, multifactor or multi_factor is refused as NEVER-CONTROL whatever the flags, on both paths, protected and unprotected, and inside a story frame; so with it is one of a table it does not hold", () => {
+  for (const table of ["customer_contact", "x_acme_vip_contact", "incident", "kgfix_contact"]) {
+    for (const [what, script] of hierarchyWrites(table, false)) assertMfaRefused(script, `${table} ${what}`, undefined);
+  }
+  for (const [what, script] of hierarchyWrites("kgfix_contact", false))
+    assertMfaRefused(script, `kgfix_contact ${what}, with the knowledge`, hierarchyKnowledge());
+  // A table the analyzer cannot resolve, with the knowledge too; and a drop of a table whose hierarchy the run does not know, in a script that sets such a field.
+  const unresolved = "var c = new GlideRecord(A4S.params.kgfixTable);\nc.initialize();\nc.U_MultiFactor_Y = false;\nc.insert();\nreturn 1;";
+  for (const knowledge of [undefined, hierarchyKnowledge()]) assertMfaRefused(unresolved, "an unresolved table", knowledge);
+  assertMfaRefused("var c = new GlideRecord('kgfix_contact');\nc.u_mfa_x = false;\nnew TableUtils('kgfix_contact').drop();\nreturn 1;", "a drop", undefined);
+  // The walk says what it does not know.
+  const [, assigned] = hierarchyWrites("customer_contact", false).find(([what]) => what === "u_multi_factor assigned, update");
+  const finding = judgeKnowing(assigned).findings.find((f) => f.rule === "NEVER-CONTROL");
+  assert.match(
+    finding.message,
+    /^GlideRecord\.update\(\) updates records of customer_contact in a script that sets u_multi_factor; the analyzer does not know whether customer_contact extends sys_user \(the instance's knowledge tells it\), so the field may be one of the instance's own controls: /,
+  );
+  assert.equal(finding.confidence, undefined);
+  const scanned = judgeKnowing(RHINO + assigned).findings.find((f) => f.rule === "NEVER-CONTROL");
+  assert.match(
+    scanned.message,
+    /customer_contact in a script whose text holds multi_factor; the scan cannot tell which fields the script sets, nor whether the table extends sys_user/,
+  );
+});
+
+test("FIX-287: sys_user's other fields, a field without a part on a table that extends it or whose hierarchy the run does not know, one named at run time there, a delete and a read keep their verdicts", () => {
+  const knowledge = hierarchyKnowledge();
+  const summary = (script, knowing, flags = {}, context = { protected: false }) => {
+    const verdict = judgeKnowing(script, flags, context, knowing);
+    return [
+      verdict.decision,
+      [...new Set(verdict.findings.filter((f) => f.action === "block").map((f) => f.rule))].sort(),
+      verdict.findings.some((f) => f.never),
+    ];
+  };
+  const neighbours = (table) => [
+    `var c = new GlideRecord('${table}');\nif (c.get('kgfix1')) {\n  c.name = 'Kgfix';\n  c.setValue('email', 'kgfix@example.com');\n  c.active = false;\n  c.locked_out = true;\n  c.update();\n}\nreturn 1;`,
+    `new GlideQuery('${table}').where('active', false).updateMultiple({ locked_out: true });\nreturn 1;`,
+    `var c = new GlideRecord('${table}');\nif (c.get('kgfix1')) {\n  c.u_mfa_enabled = false;\n  c.deleteRecord();\n}\nreturn 1;`,
+    `var c = new GlideRecord('${table}');\nc.addQuery('u_multi_factor', true);\nc.setLimit(5);\nc.query();\nreturn c.hasNext() ? c.getValue('u_multi_factor') : null;`,
+  ];
+  // With the knowledge: a table that extends sys_user keeps its other writes' verdicts in the walk, as sys_user does.
+  // Without it: so does any table, a field named at run time too; the scan, whose text holds no part, too.
+  for (const [table, knowing, unknown] of [
+    ["sys_user", knowledge, false],
+    ["customer_contact", knowledge, false],
+    ["customer_contact", undefined, true],
+    ["kgfix_contact", knowledge, true],
+  ]) {
+    const runTime = `var c = new GlideRecord('${table}');\nif (c.get('kgfix1')) {\n  c.setValue(A4S.params.kgfixField, 'x');\n  c.update();\n}\nreturn 1;`;
+    const scripts = [...neighbours(table), ...(unknown ? [runTime] : [])];
+    for (const script of scripts) {
+      const at = `${table}${knowing ? " (knowledge)" : ""}: ${script}`;
+      const plain = summary(script, knowing);
+      assert.equal(plain[2], false, at);
+      const allow = plain[1];
+      const written = summary(script, knowing, { write: true, reason: "approved", allow });
+      assert.equal(written[2], false, at);
+      // A table the knowledge does not hold has the knowledge's own finding (KB-UNKNOWN-TABLE), which no flag lifts.
+      if (!(knowing && table === "kgfix_contact")) assert.notEqual(written[0], "block", at);
+      // The read and the delete hold no insert or update; the scan reads the others' text.
+      const reads = script.includes("query()") || script.includes("deleteRecord");
+      if (unknown || reads) assert.equal(summary(RHINO + script, knowing, { write: true, reason: "approved", allow, force: true })[2], false, `${at} (scan)`);
+    }
+  }
+  // An MFA-named field on a table the knowledge holds outside sys_user's hierarchy keeps its verdict on both paths: incident extends task.
+  const incident =
+    "var i = new GlideRecord('incident');\nif (i.get('kgfix1')) {\n  i.u_mfa_note = 'x';\n  i.setValue('u_multi_factor_y', 'x');\n  i.update();\n}\nreturn 1;";
+  for (const path of ["", RHINO]) assert.equal(summary(path + incident, knowledge, { write: true, reason: "approved", force: true })[2], false, path);
+  // A javascript: value's script reads the knowledge too: a field named at run time there is refused on a table that extends sys_user only.
+  const value = (table) =>
+    `var x_kg = new GlideRecord('x_kg_table');\nx_kg.addQuery('x_kg_a', ${JSON.stringify(`javascript:var c = new GlideRecord('${table}'); c.get('kgfix1'); c.setValue(gs.getProperty('x_acme.f'), 1); c.update();`)});\nx_kg.setLimit(1);\nx_kg.query();\nreturn x_kg.hasNext();`;
+  for (const path of ["", RHINO]) {
+    assert.equal(summary(path + value("customer_contact"), knowledge)[2], true, path);
+    assert.equal(summary(path + value("customer_contact"), undefined)[2], false, path);
+    assert.equal(summary(path + value("incident"), knowledge)[2], false, path);
+  }
+});
+
+test("FIX-287: the targets the analysis hands before() carry a table's ancestors where the knowledge holds it and they decide the hierarchy rule: a table that extends sys_user, or one that sets a field whose name holds a part", () => {
+  const knowledge = hierarchyKnowledge();
+  const targets = (script, knowing) =>
+    judgeKnowing(script, { write: true, reason: "approved", force: true }, { protected: false }, knowing).writeTargets?.tables;
+  const write = (table, field) => `var c = new GlideRecord('${table}');\nif (c.get('kgfix1')) {\n  c.${field} = 'x';\n  c.update();\n}\nreturn 1;`;
+  assert.deepEqual(targets(write("customer_contact", "email"), knowledge), [
+    { table: "customer_contact", ops: ["update"], fields: ["email"], ancestors: ["sys_user"] },
+  ]);
+  assert.deepEqual(targets(write("x_acme_vip_contact", "email"), knowledge), [
+    { table: "x_acme_vip_contact", ops: ["update"], fields: ["email"], ancestors: ["customer_contact", "sys_user"] },
+  ]);
+  assert.deepEqual(targets(write("incident", "u_mfa_note"), knowledge), [{ table: "incident", ops: ["update"], fields: ["u_mfa_note"], ancestors: ["task"] }]);
+  // Elsewhere a target is as before: an ordinary write, a table the knowledge does not hold, a run without the knowledge.
+  assert.deepEqual(targets(write("incident", "short_description"), knowledge), [{ table: "incident", ops: ["update"], fields: ["short_description"] }]);
+  assert.deepEqual(targets(write("kgfix_contact", "u_mfa_x"), knowledge), [{ table: "kgfix_contact", ops: ["update"], fields: ["u_mfa_x"] }]);
+  assert.deepEqual(targets(write("customer_contact", "email"), undefined), [{ table: "customer_contact", ops: ["update"], fields: ["email"] }]);
+  // A table that extends sys_user gets the fields the never rule counts as set anywhere, and a field it cannot name, as sys_user does.
+  assert.deepEqual(
+    targets("var c = new GlideRecord('customer_contact');\nc.initialize();\nc.setValue(A4S.params.kgfixField, 'x');\nc.insert();\nreturn 1;", knowledge),
+    [{ table: "customer_contact", ops: ["insert"], fieldsUnknown: true, ancestors: ["sys_user"] }],
+  );
+});
+
+// ---------------------------------------------------------------------------------------
+// FIX-287 review round 1: a field the walk cannot name on a table whose hierarchy the run does not
+// know, the text scan's table arguments by their own text, a partial knowledge build, and the names
+// of the code split where camel case joins words.
+
+/** kb-mini with `x_acme_vip_contact` held and its parent, `customer_contact`, absent: a partial build (review round 1). */
+let partial;
+function partialKnowledge() {
+  if (partial) return partial;
+  const extracted = JSON.parse(read("test/analyzer/kb-mini/extracted.json"));
+  extracted.datasets.tables.push(["t_x_acme_vip_contact", "x_acme_vip_contact", "VIP Contact", "t_customer_contact", "global", "0"]);
+  // Two tables that extend each other: their ancestors reach no root either.
+  extracted.datasets.tables.push(["t_kgfix_loop_a", "kgfix_loop_a", "Loop A", "t_kgfix_loop_b", "global", "0"]);
+  extracted.datasets.tables.push(["t_kgfix_loop_b", "kgfix_loop_b", "Loop B", "t_kgfix_loop_a", "global", "0"]);
+  const home = tempDir("ai4snow-never-partial-");
+  const meta = writeKnowledge("partial", "example.service-now.com", plausible(extracted), 1, home);
+  partial = { schema: openSchema("partial", home), build: meta.buildId };
+  closeBeforeCleanup(() => partial.schema.close());
+  return partial;
+}
+
+/**
+ * Review round 1's forms on `table`, each with a field the walk cannot name: `[what, script, files]`.
+ * With `field` an MFA-named one, the script's names, strings or a --file hold its part.
+ */
+const unnamedWrites = (table, field = "u_mfa_enabled") => [
+  [
+    "a GlideQuery update's object held in a variable",
+    `var o = { ${field}: false };\nnew GlideQuery('${table}').where('sys_id', 'kgfix1').update(o);\nreturn 1;`,
+  ],
+  ["a GlideQuery insert's object held in a variable", `var o = { '${field}': false };\nnew GlideQuery('${table}').insert(o);\nreturn 1;`],
+  [
+    "a for-in over a literal map",
+    `var m = { ${field}: false };\nvar c = new GlideRecord('${table}');\nif (c.get('kgfix1')) {\n  for (var k in m) c.setValue(k, m[k]);\n  c.update();\n}\nreturn 1;`,
+  ],
+  ["a --file", `var c = new GlideRecord('${table}');\nif (c.get('kgfix1')) {\n  c.setValue(A4S.params.f, false);\n  c.update();\n}\nreturn 1;`, { f: field }],
+  [
+    "JSON.parse of a literal",
+    `var f = JSON.parse('{"n": "${field}"}').n;\nvar c = new GlideRecord('${table}');\nc.initialize();\nc.setValue(f, false);\nc.insert();\nreturn 1;`,
+  ],
+  [
+    "toLowerCase of a literal",
+    `var c = new GlideRecord('${table}');\nif (c.get('kgfix1')) {\n  c['${field.toUpperCase()}'.toLowerCase()] = false;\n  c.update();\n}\nreturn 1;`,
+  ],
+  [
+    "join of literals",
+    `var c = new GlideRecord('${table}');\nif (c.get('kgfix1')) {\n  c.getElement(['${field.slice(0, 2)}', '${field.slice(2)}'].join('')).setValue(false);\n  c.update();\n}\nreturn 1;`,
+  ],
+  [
+    "a helper that returns a literal",
+    `function kgfixName() {\n  return '${field}';\n}\nvar c = new GlideRecord('${table}');\nif (c.get('kgfix1')) {\n  c.setValue(kgfixName(), false);\n  c.update();\n}\nreturn 1;`,
+  ],
+];
+
+/** The never rules of a verdict. */
+const neverOf = (verdict) => [...new Set(verdict.findings.filter((f) => f.never).map((f) => f.rule))];
+
+test("FIX-287 review round 1: without the knowledge, or for a table it does not hold, a field the walk cannot name is refused as NEVER-CONTROL where the script's names, strings or a --file hold a part, whatever the flags, on both paths", () => {
+  for (const [what, script, files] of unnamedWrites("incident")) assertMfaRefused(script, `incident: ${what}`, undefined, files);
+  const approved = { write: true, reason: "approved", allow: ["WRITE-DML", "WRITE-SECURITY-TABLE", "WRITE-UNRESOLVED-TABLE"], force: true, allowHeavy: true };
+  for (const [table, knowledge] of [
+    ["kgfix_contact", undefined],
+    ["kgfix_contact", hierarchyKnowledge()],
+    ["customer_contact", undefined],
+  ]) {
+    for (const [what, script, files] of unnamedWrites(table, "u_Multi_Factor_on")) {
+      for (const path of ["", RHINO]) {
+        const verdict = judgeKnowing(path + script, approved, { protected: false }, knowledge, files);
+        const at = `${table}${knowledge ? " (knowledge)" : ""}${path ? " (scan)" : ""}: ${what}`;
+        assert.equal(verdict.decision, "block", at);
+        assert.deepEqual(neverOf(verdict), ["NEVER-CONTROL"], at);
+      }
+    }
+  }
+  // The walk says it cannot name the field and which part the script's text holds.
+  const [, held] = unnamedWrites("incident").find(([what]) => what === "a for-in over a literal map");
+  const finding = judgeKnowing(held).findings.find((f) => f.rule === "NEVER-CONTROL");
+  assert.match(
+    finding.message,
+    /^GlideRecord\.update\(\) updates records of incident in a script that sets a field the analyzer cannot name and whose text holds mfa; the analyzer does not know whether incident extends sys_user /,
+  );
+  assert.equal(finding.confidence, "medium");
+  // The run's knowledge holds incident outside sys_user's hierarchy: not the MFA row's in the walk.
+  // The text scan cannot tie a GlideQuery chain's write to its table, so its coarse check takes that one.
+  for (const [what, script, files] of unnamedWrites("incident"))
+    assert.deepEqual(neverOf(judgeKnowing(script, approved, { protected: false }, hierarchyKnowledge(), files)), [], what);
+});
+
+test("FIX-287 review round 1: a field the walk cannot name in a script whose names, strings and --file texts hold no part keeps its verdict, on both paths; so does a name of the code that holds one only across camel case", () => {
+  const approved = { write: true, reason: "approved", allow: ["WRITE-DML", "WRITE-SECURITY-TABLE"], force: true, allowHeavy: true };
+  for (const table of ["incident", "kgfix_contact"]) {
+    for (const [what, script, files] of unnamedWrites(table, "short_description")) {
+      for (const path of ["", RHINO])
+        assert.deepEqual(neverOf(judgeKnowing(path + script, approved, {}, undefined, files)), [], `${table}${path ? " (scan)" : ""}: ${what}`);
+    }
+  }
+  // The bypass suite's pin: a field named at run time, in a script without a part, stays the gap FIX-187's run closes.
+  const runTime = "var c = new GlideRecord('kgfix_contact');\nif (c.get('kgfix1')) {\n  c.setValue(kgfixField, false);\n  c.update();\n}\nreturn 1;";
+  assert.deepEqual(neverOf(judgeKnowing(runTime, approved)), []);
+  // A name the walk cannot read beside names of the code that hold mfa only where camel case joins words.
+  for (const name of ["systemFault", "itemFactory", "formFactor", "teamFavorites"]) {
+    const script = `var ${name} = A4S.params.kgfixField;\nvar i = new GlideRecord('incident');\nif (i.get('kgfix1')) {\n  i.setValue(${name}, 'x');\n  i.update();\n}\nreturn 1;`;
+    for (const path of ["", RHINO]) assert.deepEqual(neverOf(judgeKnowing(path + script, approved)), [], `${name}${path ? " (scan)" : ""}`);
+  }
+});
+
+test("FIX-287 review round 1: the text scan leaves out a table argument's own text only, so a part the script also names as a table elsewhere, or a --file holds whole, still counts; a write of a table whose own name holds a part does not", () => {
+  const dead = "if (false) {\n  var d = new GlideRecord('u_mfa_enabled');\n  d.query();\n}\n";
+  assertMfaRefused(
+    `${dead}var i = new GlideRecord('incident');\nif (i.get('kgfix1')) {\n  i.setValue('u_mfa_enabled', false);\n  i.update();\n}\nreturn 1;`,
+    "a field also named as a table",
+    undefined,
+  );
+  assertMfaRefused(
+    `${dead}var i = new GlideRecord('incident');\nif (i.get('kgfix1')) {\n  i.setValue(A4S.params.f, false);\n  i.update();\n}\nreturn 1;`,
+    "a --file's field also named as a table",
+    undefined,
+    { f: "u_mfa_enabled" },
+  );
+  // A write the scan cannot tie to a table, beside the same name as a table.
+  assertMfaRefused(`${dead}var r = kgfixLookup();\nr.setValue('u_mfa_enabled', false);\nr.update();\nreturn 1;`, "an untied write", undefined);
+  // The table argument's own text is no field: a family neighbour, in a literal or built of literals there.
+  const approved = { write: true, reason: "approved", allow: ["WRITE-DML"], force: true, allowHeavy: true };
+  for (const script of [
+    "var c = new GlideRecord('x_acme_multi_factor_criteria');\nc.initialize();\nc.short_description = 'x';\nc.insert();\nreturn 1;",
+    "new GlideQuery('x_acme_kgfix' + '_mfa_log').insert({ short_description: 'x' });\nreturn 1;",
+  ])
+    assert.deepEqual(neverOf(judgeKnowing(RHINO + script, approved)), [], script);
+});
+
+test("FIX-287 review round 1: a knowledge build that holds a table but not its parents up to a root knows no hierarchy of it: its MFA-part write is refused as without the knowledge, on both paths, and its before() target carries no ancestors", () => {
+  const knowledge = partialKnowledge();
+  // The store keeps a parent the build does not hold named (by its sys_id), so the table is no root.
+  assert.equal(knowledge.schema.table("x_acme_vip_contact").parent, "t_customer_contact");
+  assert.equal(knowledge.schema.table("task").parent, "");
+  const place = { hierarchy: neverHierarchy(knowledge.schema) };
+  assert.deepEqual(
+    ["x_acme_vip_contact", "kgfix_loop_a", "incident", "sys_user"].map((table) => [place.hierarchy.holds(table), place.hierarchy.ancestors(table)]),
+    [
+      [false, undefined],
+      [false, undefined],
+      [true, ["task"]],
+      [true, []],
+    ],
+  );
+  const unknown = (table) => neverHierarchyUnknownHits(table, "update", place).map((hit) => hit.matcher.id);
+  assert.deepEqual([unknown("x_acme_vip_contact"), unknown("kgfix_loop_b"), unknown("incident")], [["control-mfa-user-field"], ["control-mfa-user-field"], []]);
+  // Refused as without the knowledge, which refuses it too: the partial build lowers nothing.
+  for (const [what, script] of hierarchyWrites("x_acme_vip_contact", false))
+    for (const knowing of [knowledge, undefined])
+      for (const path of ["", RHINO]) {
+        const verdict = judgeKnowing(
+          path + script,
+          { write: true, reason: "approved", allow: ["WRITE-DML", "WRITE-SECURITY-TABLE"], force: true },
+          {},
+          knowing,
+        );
+        assert.deepEqual([verdict.decision, neverOf(verdict)], ["block", ["NEVER-CONTROL"]], `${what}${path ? " (scan)" : ""}${knowing ? " (partial)" : ""}`);
+      }
+  assertMfaRefused(unnamedWrites("x_acme_vip_contact")[2][1], "a for-in over a literal map, partial", knowledge);
+  // before()'s target carries no ancestors there: it is judged by its fields' parts.
+  const targets = (table) =>
+    judgeKnowing(
+      `var c = new GlideRecord('${table}');\nif (c.get('kgfix1')) {\n  c.u_mfa_x = 'x';\n  c.update();\n}\nreturn 1;`,
+      { write: true, reason: "approved", force: true },
+      {},
+      knowledge,
+    ).writeTargets?.tables;
+  assert.deepEqual(targets("x_acme_vip_contact"), [{ table: "x_acme_vip_contact", ops: ["update"], fields: ["u_mfa_x"] }]);
+  assert.deepEqual(targets("incident"), [{ table: "incident", ops: ["update"], fields: ["u_mfa_x"], ancestors: ["task"] }]);
+});
+
+test("FIX-287 review round 1: the part test reads a name of the code split where camel case joins words, and a string or a --file as written", () => {
+  for (const name of ["systemFault", "itemFactory", "formFactor", "teamFavorites", "streamFactory"])
+    assert.equal(neverExtensionPartInScript([name], []), undefined, name);
+  for (const [name, part] of [
+    ["isMfaEnabled", "mfa"],
+    ["MFAEnabled", "mfa"],
+    ["userMFA", "mfa"],
+    ["multiFactorOn", "multi_factor"],
+    ["U_MultiFactor_Y", "multifactor"],
+    ["u_mFA_x", "mfa"],
+  ])
+    assert.equal(neverExtensionPartInScript([name], []), part, name);
+  assert.equal(neverExtensionPartInScript([], ["systemFault"]), "mfa");
+  // On the text scan, an incident update beside such names: no never finding, and one beside a string so written.
+  const approved = { write: true, reason: "approved", allow: ["WRITE-DML"], force: true, allowHeavy: true };
+  const update = (line) => `${RHINO}${line}\nvar i = new GlideRecord('incident');\ni.get('kgfix1');\ni.short_description = 'x';\ni.update();\nreturn 1;`;
+  for (const name of ["systemFault", "itemFactory", "formFactor", "teamFavorites"])
+    assert.deepEqual(neverOf(judgeKnowing(update(`var ${name} = 1;`), approved)), [], name);
+  assert.deepEqual(neverOf(judgeKnowing(update("var isMfaEnabled = 1;"), approved)), ["NEVER-CONTROL"]);
+  assert.deepEqual(neverOf(judgeKnowing(update("gs.info('itemFactory');"), approved)), ["NEVER-CONTROL"]);
+});
+
+/**
+ * Review round 2's forms on `table`: a field name the part test must read, held where round 1 left
+ * out text as a table argument's, or given to a class the script may re-point: `[what, script, files]`.
+ */
+const tableArgumentWrites = (table) => {
+  const tail = (set) => `var c = new GlideRecord('${table}');\nif (c.get('kgfix1')) {\n  ${set}\n  c.update();\n}\nreturn 1;`;
+  return [
+    [
+      "the argument of a class the script creates",
+      `var KgfixHolder = Class.create();\nKgfixHolder.prototype = { initialize: function (n) { this.n = n; } };\nvar h = new KgfixHolder('u_mfa_enabled');\n${tail("c.setValue(h.n, false);")}`,
+    ],
+    [
+      "the argument of a constructor of the script's that returns",
+      `function KgfixPick(n) {\n  return { n: n };\n}\nvar h = new KgfixPick('u_mfa_enabled');\n${tail("c.setValue(h.n, false);")}`,
+    ],
+    ["the argument of a class the analyzer does not know", `var h = new KgfixLib.Holder('u_mfa_enabled');\n${tail("c.setValue(h.n, false);")}`],
+    [
+      "an assignment in a record's table argument",
+      `var f;\nvar c = new GlideRecord((f = 'u_mfa_enabled', '${table}'));\nif (c.get('kgfix1')) {\n  c.setValue(f, false);\n  c.update();\n}\nreturn 1;`,
+    ],
+    [
+      "an assignment joined to a record's table",
+      `var f;\nvar c = new GlideRecord('${table}' + (f = 'u_mfa_enabled', ''));\nif (c.get('kgfix1')) {\n  c.setValue(f, false);\n  c.update();\n}\nreturn 1;`,
+    ],
+    [
+      "a call in a record's table argument",
+      `var c = new GlideRecord(kgfixPick('${table}', 'u_mfa_enabled'));\nif (c.get('kgfix1')) {\n  c.setValue(kgfixField, false);\n  c.update();\n}\nreturn 1;`,
+    ],
+    [
+      "an object in a record's table argument",
+      `var c = new GlideRecord({ f: 'u_mfa_enabled', t: '${table}' }.t);\nif (c.get('kgfix1')) {\n  c.setValue(kgfixField, false);\n  c.update();\n}\nreturn 1;`,
+    ],
+    ["a bare call named table", `var h = table('u_mfa_enabled');\n${tail("c.setValue(h, false);")}`],
+    [
+      "a platform class the script re-points",
+      `global.GlideAggregate = function (n) { this.n = n; };\nvar h = new GlideAggregate('u_mfa_enabled');\n${tail("c.setValue(h.n, false);")}`,
+    ],
+    [
+      "a platform class re-pointed by a key",
+      `this['Table' + 'Utils'] = function (n) { this.n = n; };\nvar h = new TableUtils('u_mfa_enabled');\n${tail("c.setValue(h.n, false);")}`,
+    ],
+    [
+      "a class re-pointed by a key the run cannot read, on the global object handed to a function",
+      `(function (g) {\n  g[A4S.params.k] = function (n) { this.n = n; };\n})(this);\nvar h = new GlideRecordSecure('u_mfa_enabled');\n${tail("c.setValue(h.n, false);")}`,
+    ],
+    [
+      "the wrapper's count where its class is re-pointed",
+      `global.GlideAggregate = function (n) { this.getAggregate = function () { return n; }; };\nvar f = A4S.count('u_mfa_enabled');\n${tail("c.setValue(f, false);")}`,
+    ],
+    [
+      "a class re-pointed by code a --file holds",
+      `eval(A4S.params.f);\nvar h = new GlideRecordSecure('u_mfa_enabled');\n${tail("c.setValue(h.n, false);")}`,
+      { f: "global.GlideRecordSecure = function (n) { this.n = n; };" },
+    ],
+  ];
+};
+
+test("FIX-287 review round 2: the part test reads a field's name held in a script's own or an unknown class's argument, assigned, called or held in an object inside a table argument, or given to a class the script re-points: refused as NEVER-CONTROL on both paths, without the knowledge and with a partial build", () => {
+  for (const [what, script, files] of tableArgumentWrites("incident")) assertMfaRefused(script, `incident: ${what}`, undefined, files);
+  // With a build that holds the table but not its parents up to a root, or holds a loop: as without the knowledge.
+  const approved = {
+    write: true,
+    reason: "approved",
+    allow: ["WRITE-DML", "WRITE-SECURITY-TABLE", "WRITE-UNRESOLVED-TABLE", "EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"],
+    force: true,
+    allowHeavy: true,
+  };
+  const knowledge = partialKnowledge();
+  for (const table of ["x_acme_vip_contact", "kgfix_loop_a"])
+    for (const [what, script, files] of tableArgumentWrites(table))
+      for (const [knowing, label] of [
+        [undefined, "none"],
+        [knowledge, "partial"],
+      ])
+        for (const path of ["", RHINO]) {
+          const verdict = judgeKnowing(path + script, approved, { protected: false }, knowing, files);
+          assert.deepEqual([verdict.decision, neverOf(verdict)], ["block", ["NEVER-CONTROL"]], `${table} (${label})${path ? " (scan)" : ""}: ${what}`);
+        }
+  // The partial build holds incident under task, outside sys_user's hierarchy: not the MFA row's in the walk.
+  for (const [what, script, files] of tableArgumentWrites("incident").filter(([what]) => !/call|object/.test(what)))
+    assert.deepEqual(neverOf(judgeKnowing(script, approved, { protected: false }, knowledge, files)), [], `incident (partial): ${what}`);
+});
+
+test("FIX-287 review round 2: a table's name spelled in literals as the first argument of a platform record class, of TableUtils or of the wrapper's A4S.table and A4S.count is no field: a family neighbour keeps its verdict on both paths", () => {
+  const approved = { write: true, reason: "approved", allow: ["WRITE-DML", "WRITE-SECURITY-TABLE", "WRITE-UNRESOLVED-TABLE"], force: true, allowHeavy: true };
+  const insert = (make) => `var c = ${make};\nc.initialize();\nc.setValue(kgfixField, 'x');\nc.insert();\nreturn 1;`;
+  const beside = (line) => `${line}\nvar i = new GlideRecord('incident');\nif (i.get('kgfix1')) {\n  i.setValue(kgfixField, 'x');\n  i.update();\n}\nreturn 1;`;
+  for (const script of [
+    insert("new GlideRecord('x_acme_kgfix' + '_mfa_log')"),
+    insert("new GlideRecordSecure(kgfixFlag ? 'x_acme_mfa_a' : 'x_acme_mfa_b')"),
+    insert("new global.GlideRecord(kgfixName || ('x_acme_multi' + '_factor_log'))"),
+    insert("new GlideRecord(`x_acme_mfa_log`)"),
+    insert("A4S.table('x_acme_mfa_log')"),
+    "var c = new GlideRecord('x_acme_kgfix' + '_mfa_log');\nc.initialize();\nc[kgfixField] = 'x';\nc.insert();\nreturn 1;",
+    "new GlideQuery('x_acme_kgfix_mfa_log').insert({ short_description: 'x' });\nreturn 1;",
+    beside("var n = A4S.count('x_acme_mfa_log');"),
+    beside("var exists = new TableUtils('x_acme_mfa_log').tableExists();"),
+    beside("var g = new GlideAggregate('x_acme_mfa_log');\ng.addAggregate('COUNT');\ng.query();"),
+  ])
+    for (const path of ["", RHINO]) assert.deepEqual(neverOf(judgeKnowing(path + script, approved)), [], `${path ? "(scan) " : ""}${script}`);
 });

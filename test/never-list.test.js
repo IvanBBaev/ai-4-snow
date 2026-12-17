@@ -1174,8 +1174,14 @@ test("a listed table named only in a --file: each row's writes are refused on ev
                 assertRefused(row, verdict, at);
                 assert.match(verdict.findings.find((f) => f.rule === row.rule).message, / given a --file that names (the|a) table /, at);
               }
-              // The file alone makes the difference: one that names an ordinary table, and none, report no never rule.
-              for (const other of [{ t: "incident" }, undefined]) assert.deepEqual(neverOf(judgeFiles(other, path + script, APPROVED)), [], at);
+              // The file alone makes the difference: one that names an ordinary table, and none, report no never rule;
+              // but the MFA row's field, whose part counts on a table whose hierarchy the run does not know (FIX-287).
+              for (const other of [{ t: "incident" }, undefined])
+                assert.deepEqual(
+                  [...new Set(neverOf(judgeFiles(other, path + script, APPROVED)).map((f) => f.rule))],
+                  matcher.extensions ? [row.rule] : [],
+                  at,
+                );
             }
           }
         }
@@ -1208,17 +1214,19 @@ test("the access fields of sys_db_object need a script that sets one, also when 
   assert.deepEqual(rule("create_access", "sys_db_object_x"), []);
 });
 
-test("sys_user's fields whose names hold mfa or multifactor need a script that sets one, also when a --file names the table, its JSON too (FIX-274, FIX-064)", () => {
+test("sys_user's fields whose names hold mfa, multifactor or multi_factor need a script that sets one, also when a --file names the table, its JSON too (FIX-274, FIX-287, FIX-064)", () => {
   const rule = (field, text, op = "update") => neverOf(judgeFiles({ t: text }, PARAM_WRITES[op](field), APPROVED)).map((f) => f.rule);
   for (const text of ["sys_user", ' {"table": "SYS_USER"}\n']) {
-    for (const field of ["u_mfa_enabled", "MFA_x", "U_MultiFactor_Y"]) {
+    for (const field of ["u_mfa_enabled", "MFA_x", "U_MultiFactor_Y", "u_Multi_Factor_z"]) {
       assert.deepEqual(rule(field, text), ["NEVER-CONTROL"], `${field} ${text}`);
       assert.deepEqual(rule(field, text, "insert"), ["NEVER-CONTROL"], `${field} ${text}`);
     }
     for (const field of ["name", "email", "active", "locked_out"]) assert.deepEqual(rule(field, text), [], `${field} ${text}`);
     assert.deepEqual(rule(undefined, text, "delete"), [], text);
   }
-  assert.deepEqual(rule("u_mfa_enabled", "sys_users"), []);
+  // FIX-287: a table the run cannot tell, whose hierarchy it does not know, may extend sys_user; another field there is not the row's.
+  assert.deepEqual(rule("u_mfa_enabled", "sys_users"), ["NEVER-CONTROL"]);
+  assert.deepEqual(rule("email", "customer_contact"), []);
   // A field's name the script reads from a --file's JSON is one the analyzer cannot name.
   const fromJson = "var u = new GlideRecord('sys_user');\nif (u.get('kgfix1')) {\n  u.setValue(JSON.parse(A4S.params.f).field, 'x');\n  u.update();\n}\n";
   assert.deepEqual(

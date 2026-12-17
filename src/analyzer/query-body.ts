@@ -41,6 +41,7 @@ import { childrenOf } from "./ast.js";
 import { keywordMatches, queryScriptVerdict, MAX_QUERY_SCRIPTS, type QueryBody } from "./encoded-query.js";
 import { PARSE_ECMA_VERSION } from "./parse.js";
 import { lineContinuationFinding, valueScriptFinding } from "./rules/hidden.js";
+import type { AnalyzerKnowledge } from "./rules/kb.js";
 import { NEVER_FIX, NO_DATA_TRUST, neverRule, type DataTrust } from "./rules/never.js";
 import { runsCode } from "./params-trust.js";
 import { mergeTargets, targetsRule, type TargetsSink } from "./rules/targets.js";
@@ -209,6 +210,8 @@ export interface QueryBodyOptions {
   frame?: boolean;
   /** The confidence of every finding: `medium` on the text scan, which cannot see the text around a string. */
   confidence?: Confidence;
+  /** The run's knowledge: the instance's table hierarchy, for the MFA row's tables (FIX-287). */
+  knowledge?: AnalyzerKnowledge;
   /**
    * What the script around the values lets the never rule trust (never.ts `NeverFieldsSink.dataTrust`,
    * the text scan's own): a value's script trusts a data function, `JSON.parse` or a record's type
@@ -339,12 +342,13 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
           {
             ...(options.files ? { files: options.files } : {}),
             ...(options.script !== undefined ? { around: options.script } : {}),
+            ...(options.knowledge ? { knowledge: options.knowledge } : {}),
             raw: true,
             trust,
           },
           own,
         ),
-        targetsRule(own),
+        targetsRule(own, options.knowledge),
         // A write or a drop on a table the value's script computes is FIX-159's, refused whatever the flags: `--allow
         // EXEC-QUERY-SCRIPT` lifts B-018's finding only (FIX-154). With no wrapper around it, no `A4S.params` names one.
         ...unresolvedTableRules({ raw: true, ...(options.frame ? { frame: true } : {}) }),

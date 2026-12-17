@@ -2,19 +2,45 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/IvanBBaev/ai-4-snow/schemas/approval-key.v1.json",
   "title": "approval-key.v1",
-  "description": "The public record of the person's approval key, pinned per instance. The private half is never in this record.",
+  "description": "The person's approval key as its file holds it (B-913): the public record, which an instance policy pins, and the private half only sealed, its PKCS#8 under AES-256-GCM with a key that scrypt derives from the passphrase. The AAD binds every field but the iv, the tag and the ciphertext. The private half is never in clear in this file.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["v", "keyFp", "publicKey", "createdAt", "reserved"],
+  "required": ["v", "keyFp", "publicKey", "createdAt", "reserved", "sealed"],
   "properties": {
     "v": { "const": 1 },
     "keyFp": { "type": "string", "pattern": "^[A-Za-z0-9:+/=_-]{8,128}$" },
     "publicKey": { "type": "string", "pattern": "^[A-Za-z0-9+/=_-]+$", "maxLength": 512 },
-    "createdAt": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{3})?Z$" },
+    "createdAt": { "type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{3})?Z$" },
     "reserved": {
       "type": "object",
       "additionalProperties": false,
       "properties": { "hardware": { "type": "null" } }
+    },
+    "sealed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kdf", "cipher", "iv", "tag", "ciphertext"],
+      "properties": {
+        "kdf": {
+          "description": "scrypt's one parameter set that unlock knows (OD-53 I4-U9), and the key's salt",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "N", "r", "p", "maxmem", "keylen", "salt"],
+          "properties": {
+            "name": { "const": "scrypt" },
+            "N": { "const": 131072 },
+            "r": { "const": 8 },
+            "p": { "const": 1 },
+            "maxmem": { "const": 268435456 },
+            "keylen": { "const": 32 },
+            "salt": { "type": "string", "pattern": "^[A-Za-z0-9+/]{21}[AQgw]==$" }
+          }
+        },
+        "cipher": { "const": "aes-256-gcm" },
+        "iv": { "type": "string", "pattern": "^[A-Za-z0-9+/]{16}$" },
+        "tag": { "type": "string", "pattern": "^[A-Za-z0-9+/]{21}[AQgw]==$" },
+        "ciphertext": { "description": "The Ed25519 key's PKCS#8 DER, sealed", "type": "string", "pattern": "^[A-Za-z0-9+/]{64}$" }
+      }
     }
   }
 }

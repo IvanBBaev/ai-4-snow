@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/IvanBBaev/ai-4-snow/schemas/approval-key-show.v1.json",
+  "title": "ai-4-snow approval-key show output, v1",
+  "description": "The approval key's public facts: its fingerprint, when it was made, and NEW KEY while it is under 24 hours old.",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "command": {
+      "const": "approval-key show"
+    },
+    "ok": {
+      "const": true
+    },
+    "keyFp": {
+      "type": "string",
+      "pattern": "^SHA256:[A-Za-z0-9_-]{43}$",
+      "description": "SHA256: and the base64url SHA-256 of the public key's DER SPKI"
+    },
+    "createdAt": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{3})?Z$"
+    },
+    "newKey": {
+      "type": "boolean",
+      "description": "NEW KEY: made in the last 24 hours"
+    }
+  },
+  "required": ["v", "command", "ok", "keyFp", "createdAt", "newKey"],
+  "additionalProperties": false
+}

@@ -81,9 +81,11 @@ build/analyzer/verdict.js
 build/analyzer/walk.js
 build/approval/approve.js
 build/approval/cli.js
+build/approval/key-file.js
 build/approval/key.js
 build/approval/passphrase.js
 build/approval/sign.js
+build/approval/terminal.js
 build/approve-hash.js
 build/bin.js
 build/canon.js
@@ -261,6 +263,8 @@ schemas/add.v1.json
 schemas/agent-install.v1.json
 schemas/agent-recipe.v1.json
 schemas/agent-uninstall.v1.json
+schemas/approval-key-init.v1.json
+schemas/approval-key-show.v1.json
 schemas/approval-key.v1.json
 schemas/approval.v1.json
 schemas/card.v1.json

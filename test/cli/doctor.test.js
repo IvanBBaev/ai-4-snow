@@ -99,6 +99,7 @@ test("a clean setup passes every check offline, with zero requests and nothing w
       "layout",
       "permissions",
       "keys",
+      "approval-key",
       "tls",
       "ca",
       "proxy",
@@ -697,7 +698,9 @@ test("a file in place of the instances folder, and a default that is a folder, f
 
 test("a fault of doctor itself is no file-system error: it is thrown, not reported as one (FIX-018)", async () => {
   const { env, cwd } = setup();
-  const inputs = { env, platform: process.platform, cwd, nodeVersion: process.versions.node, now: () => FIXED_NOW, home: dataDir(env) };
+  // The approval key's folder as tests give it, never the person's pinned one (B-913).
+  const approvalKeyDir = path.join(tempDir("ai4snow-key-"), "approval");
+  const inputs = { env, platform: process.platform, cwd, nodeVersion: process.versions.node, now: () => FIXED_NOW, home: dataDir(env), approvalKeyDir };
   assert.equal((await runDoctor(inputs)).command, "doctor");
   await assert.rejects(runDoctor({ ...inputs, cwd: 5 }), { code: "ERR_INVALID_ARG_TYPE" });
   assert.throws(() => foldersCheck({ AI4SNOW_HOME: path.join(tempDir("ai4snow-home-"), "a\0b") }, process.platform, process.cwd()), {

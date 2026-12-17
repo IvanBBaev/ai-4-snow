@@ -327,6 +327,9 @@ SN_AUTH_CLEANUP_DATE=<YYYY-MM-DD, the day it was done>
 | `AI4SNOW_HOME=<dir>` | `<dir>` | `<dir>/data` |
 
 `AI4SNOW_CONFIG` and `AI4SNOW_DATA` override each folder on its own. Nothing roams on Windows.
+The person's approval key (`ai-4-snow approval-key init`, B-913) is the one exception: its folder is
+pinned to `.config/ai-4-snow/approval` under the account's home as the system records it, and no
+variable moves it (`AI4SNOW_*`, `XDG_*` and `HOME` included). Story-v1 makes no key on Windows.
 Earlier versions kept everything in `~/.config/ai-4-snow` (or `AI4SNOW_HOME`): commands then warn,
 and `ai-4-snow migrate` moves knowledge, history and spill files (and, on Windows, the profiles)
 to the new folders. It never overwrites and can be run again. `instances` and `run` warn when a
@@ -362,7 +365,9 @@ command line, an `ai-4-snow` program in the working folder that a shell would ru
 a file with an extension that cmd.exe runs, elsewhere an executable one when `PATH` names the folder
 before the installed program's), the
 installed skill copies (user level and the working folder, with its `AGENTS.md` block: changed after
-install, a recomputed hash (for every version), a version other than the installed one that is not a released copy, or not written by ai-4-snow fails; a released older version warns), the default
+install, a recomputed hash (for every version), a version other than the installed one that is not a released copy, or not written by ai-4-snow fails; a released older version warns), the
+person's approval key (`approval-key`: none yet is no problem; its fingerprint, and NEW KEY in its
+first 24 hours; a key file that is refused warns), the default
 instance, and per profile the host, protection (with the ticket waiver, if any) and credentials
 (present or empty, never the value), a recent failed sign-in and the knowledge's staleness. A profile,
 folder or skill file that cannot be read fails its check with the error code; knowledge that cannot be
@@ -2266,8 +2271,8 @@ in VS Code get a smoke test.
 
 ## Story commands (not available yet)
 
-Supervised stories (story-v1) make one signed change at a time. Their commands exist but are not
-built yet: each one refuses before anything is sent or written, with exit 3 and one document
+Supervised stories (story-v1) make one signed change at a time. Their `story` verbs and `history
+resolve` exist but are not built yet: each one refuses before anything is sent or written, with exit 3 and one document
 ([`schemas/not-built.v1.json`](schemas/not-built.v1.json)) that names the item that builds it
 and says what to do next:
 
@@ -2288,6 +2293,18 @@ and says what to do next:
   `node build/bin.js`, another case of the name where a shim hides it (pnpm's, a version
   manager's, or npm's on Windows), a runner configured not to mark itself, a path to the binary, a
   variable or a program before the command, and shell quoting.
+- `approval-key init` (B-913) makes the person's approval key, with which `story approve` and
+  `story frame` are to sign: an Ed25519 key whose private half is kept only sealed, under
+  AES-256-GCM with a key that scrypt derives from the passphrase (at least 16 characters, or one it
+  generates and shows once), in `approval-key.v1.json`, 0600 in a 0700 folder. The passphrase comes
+  only from the controlling terminal (`/dev/tty`, echo off), never from an argument, a variable or
+  stdin: `init` refuses, asking and writing nothing, with stdin piped, without a controlling
+  terminal, under `CI` or `GITHUB_ACTIONS`, and on Windows (use WSL; B-992 adds the Windows
+  console), and it warns when a known agent harness's marker (`CLAUDECODE`) is set. These are
+  accident guards: the passphrase is the only factor ([SECURITY.md](SECURITY.md)). It refuses
+  while a key exists: a lost key is removed by hand and made again (there is no `rotate`).
+  `approval-key show` prints the fingerprint, the creation time and NEW KEY in the key's first 24
+  hours.
 - Once built, `story new`, `story status`, `story report` and `story stop` make no request, and
   `story preview`, `story apply` and `story verify` post one script each; `history resolve
   <runId>` settles an unknown outcome (it first resolves the instance: without `-i` and a default instance it exits 64). `ai-4-snow story --help` lists the verbs with their tiers and the items that build

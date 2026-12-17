@@ -1,5 +1,13 @@
-// The approval's own command line, run in the person's terminal (B-902 stub; B-913 fills it).
-import { notBuilt } from "../story/types.js";
+// The approval's own command line, run in the person's terminal (B-913; OD-52 I4-Q7: `approval-key init|show`, no
+// `rotate`; OD-53 I4-U9). The CLI's row (B-919's) hands it the person's terminal reader and the key's folder. Tests
+// inject both; with no reader, `init` refuses as it does without a terminal, writes nothing and never opens a terminal
+// reader of its own.
+import { randomBytes } from "node:crypto";
+import path from "node:path";
+import { ConfigError, InputError, UsageError } from "../errors.js";
+import { create, KEY_FILE, load, MIN_PASSPHRASE } from "./key.js";
+import { defaultKeyDir, instantOf, isNewKey, keyExists } from "./key-file.js";
+import { markerWarnings, terminalProblem } from "./terminal.js";
 
 /** What the CLI's `approval-key` row hands the verb (B-919's seams): the person's terminal and the key's folder. */
 export interface ApprovalCliContext {
@@ -26,4 +34,80 @@ export interface ApprovalCliApi {
   runApproval(argv: readonly string[], context?: ApprovalCliContext): Promise<number>;
 }
 
-export const runApproval: ApprovalCliApi["runApproval"] = () => notBuilt("B-913");
+/** Crockford's base32 in lower case: no i, l, o or u to misread. */
+const ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
+const GROUPS = 5;
+const GROUP = 4;
+
+/** A generated passphrase: 100 random bits as 20 characters in groups of four, joined by "-". */
+export function generatePassphrase(bytes: Uint8Array = randomBytes(13)): string {
+  let bits = 0;
+  let value = 0;
+  let out = "";
+  for (const byte of bytes) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5 && out.length < GROUPS * GROUP) {
+      bits -= 5;
+      out += ALPHABET[(value >> bits) & 31];
+    }
+    value &= (1 << bits) - 1;
+  }
+  if (out.length < GROUPS * GROUP) throw new InputError("generatePassphrase: too few random bytes");
+  return out.match(new RegExp(`.{${GROUP}}`, "g"))!.join("-");
+}
+
+const AGAIN = "the person runs `ai-4-snow approval-key init` again, in their own terminal";
+
+async function init(dir: string, context: ApprovalCliContext): Promise<number> {
+  const problem = terminalProblem(context);
+  if (problem) throw new UsageError(`approval-key init is refused: ${problem}; nothing was written`);
+  if (keyExists(dir))
+    throw new ConfigError(
+      `an approval key exists already: ${path.join(dir, KEY_FILE)}`,
+      "a lost key is removed by hand, then `ai-4-snow approval-key init` runs again (v1 has no rotate)",
+    );
+  for (const line of markerWarnings(context.env)) context.stderr.write(`ai-4-snow: warning: ${line}\n`);
+  const read = context.readSecret!;
+  const first = await read(`New approval passphrase (at least ${MIN_PASSPHRASE} characters; Enter alone generates one): `);
+  let passphrase: string;
+  if (first === "") {
+    const generated = generatePassphrase();
+    const typed = await read(`Your generated passphrase, shown this once:\n\n    ${generated}\n\nKeep it where only you can read it, then type it here: `);
+    if (typed !== generated) throw new InputError("the passphrase typed is not the generated one: no key was made", AGAIN);
+    passphrase = generated;
+  } else {
+    if ([...first].length < MIN_PASSPHRASE) throw new InputError(`the passphrase has fewer than ${MIN_PASSPHRASE} characters: no key was made`, AGAIN);
+    if ((await read("Type the passphrase again: ")) !== first) throw new InputError("the two passphrases differ: no key was made", AGAIN);
+    passphrase = first;
+  }
+  const record = await create(dir, passphrase, context.now());
+  context.print({
+    v: 1,
+    command: "approval-key init",
+    ok: true,
+    keyFp: record.keyFp,
+    createdAt: record.createdAt,
+    newKey: true,
+    file: path.join(dir, KEY_FILE),
+  });
+  return 0;
+}
+
+async function show(dir: string, context: ApprovalCliContext): Promise<number> {
+  const record = await load(dir);
+  if (!record) throw new ConfigError("no approval key yet", "the person runs `ai-4-snow approval-key init` in their own terminal");
+  const newKey = isNewKey(instantOf(record.createdAt)!, context.now());
+  if (newKey) context.stderr.write("ai-4-snow: NEW KEY: this approval key was made in the last 24 hours; check that you made it\n");
+  context.print({ v: 1, command: "approval-key show", ok: true, keyFp: record.keyFp, createdAt: record.createdAt, newKey });
+  return 0;
+}
+
+export const runApproval: ApprovalCliApi["runApproval"] = async (argv, context) => {
+  if (!context) throw new UsageError("approval-key runs only through the CLI, in the person's own terminal");
+  const [action, ...rest] = argv;
+  if (rest.length || (action !== "init" && action !== "show"))
+    throw new UsageError("usage: approval-key init|show, run by the person in their own terminal", "ai-4-snow approval-key --help");
+  const dir = context.approvalKeyDir ?? defaultKeyDir(context.platform as NodeJS.Platform);
+  return action === "init" ? init(dir, context) : show(dir, context);
+};

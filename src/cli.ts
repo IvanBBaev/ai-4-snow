@@ -2577,7 +2577,7 @@ const COMMANDS: readonly Command[] = [
   {
     name: "approval-key",
     usage: "approval-key init|show",
-    summary: "The person's approval key (not available yet): init creates it, show prints its fingerprint; only in the person's own terminal",
+    summary: "The person's approval key: init creates it, show prints its fingerprint; only in the person's own terminal",
     maxArgs: 0,
     options: [],
     raw: true,
@@ -2647,6 +2647,7 @@ const COMMANDS: readonly Command[] = [
         nodeVersion: process.versions.node,
         now: ctx.deps.now,
         home: ctx.home,
+        ...(ctx.deps.approvalKeyDir !== undefined ? { approvalKeyDir: ctx.deps.approvalKeyDir } : {}),
         ...(ctx.values.instance !== undefined ? { instance: ctx.values.instance } : {}),
         ...(online
           ? {
@@ -3820,8 +3821,9 @@ function selectedInstanceUrl(explicit: string | undefined, env: Env): URL | unde
  * The asking commands (OD-62, E2-Q1): `run`, `probe` and `discover`, and a person's commands
  * (`add`, `use`, `class`, `migrate`, `history purge`). At its start each deletes, and records, every
  * instance's replaced builds of an older masking version that are due (FIX-032). Never `kb`,
- * `check`, `doctor` or another auto-approved command (R-09). The asking `story` verbs and the
- * person's story and approval commands join when they are built (B-919, B-913).
+ * `check`, `doctor` or another auto-approved command (R-09). The asking `story` verbs and the person's story
+ * commands join when they are built (B-919). The person's `approval-key` (B-913) does not: it writes nothing but its
+ * key, and nothing at all when it refuses.
  */
 const ASKING_COMMANDS: ReadonlySet<string> = new Set(["run", "probe", "discover", "add", "use", "class", "migrate", "history purge"]);
 

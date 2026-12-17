@@ -192,13 +192,20 @@ export const journalEvent = {
   keyFp: "SHA256:abcdefghijklmnop",
 };
 
-/** @type {import("../../../src/approval/key.js").ApprovalKeyRecord} */
+/** @type {import("../../../src/approval/key.js").ApprovalKeyFile} */
 export const approvalKey = {
   v: 1,
   keyFp: "SHA256:abcdefghijklmnop",
   publicKey: "cHVibGljLWtleQ==",
   createdAt: "2030-01-01T00:00:00.000Z",
   reserved: { hardware: null },
+  sealed: {
+    kdf: { name: "scrypt", N: 131072, r: 8, p: 1, maxmem: 268435456, keylen: 32, salt: "AAECAwQFBgcICQoLDA0ODw==" },
+    cipher: "aes-256-gcm",
+    iv: "AAECAwQFBgcICQoL",
+    tag: "AAECAwQFBgcICQoLDA0ODw==",
+    ciphertext: "c2VhbGVkLXByaXZhdGUta2V5LXNlYWxlZC1wcml2YXRlLWtleS1zZWFsZWQtcHJp",
+  },
 };
 
 /** @type {import("../../../src/history-resolve.js").HistoryResolveResult} */

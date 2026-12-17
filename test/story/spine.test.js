@@ -34,6 +34,8 @@ const MODULES = {
   "story/render": "B-912",
   "story/labels": "B-912",
   "approval/key": "B-913",
+  "approval/key-file": "B-913",
+  "approval/terminal": "B-913",
   "approval/passphrase": "B-913",
   "approval/sign": "B-913",
   "approval/cli": "B-913",

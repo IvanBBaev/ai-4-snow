@@ -85,9 +85,11 @@ those variables or is configured not to. Shell quoting such as
 (all but Codex's), although the shell hands the CLI the same command. Such a form gets the
 recipe's other rules (Claude Code asks for `ai-4-snow.cmd` and global flags before the command)
 or, where none matches it, the harness's mode, and a mode that approves everything, or Claude
-Code's default `auto` mode through its classifier, may run it without a prompt. A guard in front
-of the CLI (B-142) and the approval key's terminal rule (B-913: the passphrase only from the
-controlling terminal) are to close that gap; neither is built yet.
+Code's default `auto` mode through its classifier, may run it without a prompt. The approval
+key's terminal rule (B-913) narrows that gap: the passphrase comes only from the controlling
+terminal, and `approval-key init`, and the unlock that `story approve` and `story frame` are to
+use, refuse with stdin piped, without a controlling terminal or under `CI`, so a command that
+slips past a recipe still needs the person's passphrase, the only factor. A guard in front of the CLI (B-142), not built yet, is to close the rest.
 
 **`run` is never auto-approved.** The analyzer is an accident guard, not a security boundary
 ([SECURITY.md](../SECURITY.md#analyzer-limits)): an injected agent can write through a script

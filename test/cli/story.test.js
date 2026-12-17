@@ -237,14 +237,10 @@ test("story report --md ends with ## Next holding the JSON form's next and await
   );
 });
 
-test("approval-key and history resolve dispatch lazily and refuse not-built (B-913, B-921) with zero requests and no file written, with the story envelope's next and await (AC 4)", async () => {
+test("history resolve dispatches lazily and refuses not-built (B-921) with zero requests and no file written, with the story envelope's next and await (AC 4); a wrong form of approval-key (built by B-913) or history resolve exits 64", async () => {
   const env = testEnv();
   writeInstance(env, "dev");
-  const cases = [
-    [["approval-key", "init"], "approval-key", "B-913"],
-    [["approval-key", "show", "--pretty"], "approval-key", "B-913"],
-    [["history", "resolve", "run-1", "-i", "dev"], "history resolve", "B-921"],
-  ];
+  const cases = [[["history", "resolve", "run-1", "-i", "dev"], "history resolve", "B-921"]];
   // One document wherever the refusal comes from: the keys in the order of a story verb's, which has `story` too.
   const keys = Object.keys((await story(["story", "status"], { env })).json).filter((key) => key !== "story");
   for (const seam of [undefined, trapSeam().seam]) {

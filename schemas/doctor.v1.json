@@ -58,6 +58,7 @@
               "layout",
               "permissions",
               "keys",
+              "approval-key",
               "tls",
               "ca",
               "proxy",

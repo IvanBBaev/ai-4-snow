@@ -111,7 +111,7 @@ const STEPS = {
     await go(["agent", "install", "--project", cwd, "--dry-run"]);
     await go(["agent", "uninstall", "--project", cwd, "--dry-run"]);
     await go(["story", "status"], { exit: 3 });
-    await go(["approval-key", "show"], { exit: 3 });
+    await go(["approval-key", "show"], { exit: 64 });
     assert.ok(storyKey(dataDir(env), "dev1", "story-1"), "a story's key, as its creation makes it (B-907)");
   },
   discover: async ({ go, dev }) => {

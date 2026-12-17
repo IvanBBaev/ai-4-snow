@@ -9,6 +9,8 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AclReader } from "./acl.js";
+// Type only: build/cli.js reaches doctor.js statically and approval/ only at the point of use (B-919).
+import type * as ApprovalKeyFile from "./approval/key-file.js";
 import {
   AGENT_TARGETS,
   BLOCK_BODY,
@@ -115,6 +117,8 @@ export interface DoctorInputs {
   instance?: string;
   /** Windows ACL reader for the permission check (tests inject it). */
   readAcl?: AclReader;
+  /** The approval key's folder (CliDeps.approvalKeyDir, tests only); absent: its pinned OS default (B-913). */
+  approvalKeyDir?: string;
   /** Node's own command line (`process.execArgv`), judged with NODE_OPTIONS (FIX-017); absent: none. */
   execArgv?: readonly string[];
   /**
@@ -413,6 +417,33 @@ export function keysCheck(env: Env, platform: NodeJS.Platform, home: string): Do
         ? "chmod 600 the installation key (history.key in the config folder)"
         : "the user checks history.key in the config folder and state/<key>/keys.salt and stories/<key>/<story>/story.key in the data folder: a link or a second hard link to it, or a changed file, is what makes it unusable; restore it from a backup, or remove it only to start over (what it keyed then reads unknown)",
   );
+}
+
+/**
+ * The person's approval key (B-913): whether one exists, its fingerprint and NEW KEY. No key is no
+ * problem (only `story approve` and `story frame` need one); a key file outside approval-key.v1, or open to others, warns.
+ */
+export function approvalKeyCheck(
+  keys: typeof ApprovalKeyFile,
+  dir: string | undefined,
+  platform: NodeJS.Platform,
+  nowMs: number,
+  readAcl?: AclReader,
+): DoctorCheck {
+  const { defaultKeyDir, instantOf, isNewKey, readKeyRecord } = keys;
+  const init = "the person runs `ai-4-snow approval-key init` in their own terminal";
+  let record;
+  try {
+    record = readKeyRecord(dir ?? defaultKeyDir(platform), readAcl ? { readAcl } : {});
+  } catch (error) {
+    // A key file that is refused, or a folder that cannot be found or read, warns; a fault of ai-4-snow is thrown.
+    if (!(error instanceof CliError)) throw error;
+    return warn("approval-key", `the approval key: ${error.message}`, error.hint ?? init);
+  }
+  if (!record) return ok("approval-key", `no approval key yet (${init} once a story needs one)`);
+  const created = instantOf(record.createdAt) ?? nowMs;
+  const fresh = isNewKey(created, nowMs) ? "; NEW KEY: made in the last 24 hours, check that the person made it" : "";
+  return ok("approval-key", `the approval key ${record.keyFp}, made ${record.createdAt}${fresh}`);
 }
 
 /**
@@ -1078,6 +1109,7 @@ export async function runDoctor(inputs: DoctorInputs): Promise<DoctorOutput> {
   if (inputs.instance !== undefined) resolveInstanceName(inputs.instance, env);
   const tls = tlsCheck(env);
   const execArgv = inputs.execArgv ?? [];
+  const approvalKeys = await import("./approval/key-file.js");
   const local: [string, () => DoctorCheck | DoctorCheck[]][] = [
     ["node", () => nodeCheck(nodeVersion, platform)],
     ["node-options", () => nodeOptionsCheck(env, execArgv)],
@@ -1085,6 +1117,7 @@ export async function runDoctor(inputs: DoctorInputs): Promise<DoctorOutput> {
     ["layout", () => layoutCheck(env, platform)],
     ["permissions", () => permissionsCheck(env, platform, inputs.readAcl)],
     ["keys", () => keysCheck(env, platform, home)],
+    ["approval-key", () => approvalKeyCheck(approvalKeys, inputs.approvalKeyDir, platform, now(), inputs.readAcl)],
     ["tls", () => tls],
     ["ca", () => caCheck(env, { platform, execArgv })],
     ["proxy", () => proxyCheck(env)],

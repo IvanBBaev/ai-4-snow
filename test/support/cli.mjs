@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { tmpdir } from "node:os";
 import { Readable } from "node:stream";
 import { main } from "../../build/cli.js";
 import { dataHome } from "../../build/config.js";
@@ -14,6 +15,9 @@ import { nonceTag } from "../../build/protocol.js";
 import { assertOutcome } from "./outcome-invariants.mjs";
 import { assertSchema } from "./schema.mjs";
 import { tempDir } from "./tmp.mjs";
+
+/** Numbers the key folders that runCli names and never makes. */
+let keylessRuns = 0;
 
 export const FIXED_NOW = Date.parse("2026-01-02T03:04:05.000Z");
 
@@ -191,12 +195,15 @@ async function runOnce(
   // execArgv: node's own flags as bin.ts passes them; none unless a test gives some (never the runner's).
   // story and seams: the CliDeps seams only tests inject (B-919), e.g. { story: { transport, signer, person, clock } }.
   // invokedAs: as bin.ts sets it when the shell runs `ai-4-snow …` (FIX-085); a test gives another through seams.
+  // approvalKeyDir: a folder that is not there, so that no test reads the person's pinned key folder (B-913); a test
+  // gives its own through seams.
   const deps = {
     fetchImpl: recording,
     now,
     env,
     platform,
     invokedAs: { name: "ai-4-snow", ownBin: false },
+    approvalKeyDir: path.join(tmpdir(), `ai4snow-no-approval-key-${process.pid}-${++keylessRuns}`),
     ...(cwd ? { cwd } : {}),
     ...(execArgv ? { execArgv } : {}),
     ...(story ? { story } : {}),

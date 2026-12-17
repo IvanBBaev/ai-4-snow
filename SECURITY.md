@@ -2582,9 +2582,9 @@ protected profile (R-24):
   `npm_lifecycle_event=npx`, `npm_config_user_agent`, `npm_execpath`). The person's commands run
   from a terminal by their name, not through `npm run` or `npm test`: an agent can add a script to
   `package.json` that runs one, which is refused unless the script clears those variables itself
-  (a variable before the command, among the gaps below). The guard in front of the
-  CLI (B-142) and the approval key's terminal rule (B-913) are to cover the gaps that remain,
-  which include:
+  (a variable before the command, among the gaps below). The approval key's terminal rule
+  (B-913, [below](#the-approval-key-and-its-passphrase)) narrows the gaps that remain, and the
+  guard in front of the CLI (B-142, not built yet) is to cover them; they include:
   - another case of the name or a folded letter wherever a launcher between the shell and node
     hides the name typed: npm's `.cmd` and `.ps1` shims on Windows and pnpm's command shims on
     every system start `node …/build/bin.js`, and a version manager's shim (asdf's) starts the
@@ -2597,6 +2597,41 @@ protected profile (R-24):
     `sh -c '…'`, `eval`, a function or an alias);
   - the forms the shell normalises before the CLI sees them (shell quoting, extra spaces or a
     tab, a path to the binary, a variable before the command).
+
+### The approval key and its passphrase
+
+The person's approval key (B-913) is what a story's signatures are to be made with: a frame, an
+approval, a decision. `ai-4-snow approval-key init` makes it, in the person's own terminal.
+
+- **What is stored.** An Ed25519 key pair whose private half is kept only sealed: its PKCS#8 under
+  AES-256-GCM, with a key that scrypt derives from the passphrase (N = 2^17, r = 8, p = 1,
+  `maxmem` 256 MiB; the salt and the parameters are stored, and only that parameter set is
+  accepted). The GCM tag binds every public field and parameter, and the public key of the
+  opened private key must equal the stored one, so a changed file opens nothing. The file,
+  `approval-key.v1.json`, is 0600 in a 0700 folder, pinned to `.config/ai-4-snow/approval` under
+  the account's home as the system records it: no variable moves it. A key file or folder that
+  other users can open, another account's, a link, or a file outside its schema (a `createdAt`
+  that names no real instant included) is refused.
+- **The passphrase is the only factor.** Whoever has it and the file signs as the person. It has
+  at least 16 characters, or the CLI generates one (100 random bits) and shows it once, in the
+  terminal prompt, never on stdout or stderr. There is no rotation and no recovery in story-v1:
+  a lost key is removed by hand and made again, and NEW KEY shows on `approval-key show` (and on
+  a story's cards) for the key's first 24 hours, so a key nobody made is seen.
+- **The terminal rule and the marker warning are accident guards, not a boundary.** The
+  passphrase comes only from the controlling terminal (`/dev/tty`, echo off), never from an
+  argument, a variable or stdin. `init`, and the unlock that `story approve` and `story frame` are
+  to use, refuse, asking and writing nothing, with stdin piped, without a controlling terminal,
+  and under `CI` or `GITHUB_ACTIONS`; a known agent
+  harness's marker in the environment (`CLAUDECODE`) only warns. A harness that runs commands in
+  a terminal reaches the prompt: the agent still needs the passphrase, and a person who types it
+  into a prompt an agent started signs for that agent.
+- **Three wrong passphrases** in one sitting of that unlock pause every open frame (B-920's
+  path, once those verbs are built); a resume is the person's signed `story frame resume`.
+- **Windows.** Story-v1 reads the passphrase on macOS and Linux only: on Windows `init` and an
+  unlock refuse, naming WSL and B-992, which adds the Windows console (`CONIN$`).
+- **Memory.** The buffers the CLI holds (the line typed, the derived key, the private key's
+  bytes) are zeroed once used; the passphrase as a JavaScript string cannot be, and may stay in
+  the process's memory until it ends.
 
 ## For instance owners
 

@@ -1564,8 +1564,11 @@ const OPERATOR_CHARS = "=!<>+-*/%|&^?:";
 const GROUP_MAX = 1024;
 const NAME_BACK = 128;
 const BARE_VALUE = /[A-Za-z0-9]/;
-/** A bare value that reads as one: digits and lower-case letters, or letters of both cases with a digit. */
-const bareValue = (run: string): boolean => run.length >= 4 && (!/[A-Z]/.test(run) || (/[a-z]/.test(run) && /[0-9]/.test(run)));
+/** False while maskAsVersion20 and earlier read: the readings of FIX-284 are then left out. */
+let residueRead = true;
+/** A bare value that reads as one: digits and lower-case letters, or letters of both cases with a digit; since FIX-284 a short one (1 to 3 characters) too. */
+const bareValue = (run: string): boolean =>
+  (run.length >= 4 || (residueRead && run.length >= 1)) && (!/[A-Z]/.test(run) || (/[a-z]/.test(run) && /[0-9]/.test(run)));
 const IDENT_CHAR = /[\w$]/;
 /** A run of 20 or more characters url.highEntropy judges, as FIX-157 reads a person's text (person.ts). */
 const HIGH_ENTROPY_RUN = /[A-Za-z0-9_-]{20,}={0,2}/g;
@@ -1709,6 +1712,8 @@ function secretShapes(text: string): string {
 /** False while maskAsVersion15 and earlier read: the reading of FIX-149 (comparedLiterals) is then left out. */
 let compareRead = true;
 const COMPARISON = /^(?:===|!==|==|!=)/;
+/** An ordering comparison (FIX-284): `<`, `>`, `<=`, `>=` as the whole run of operator characters. */
+const ORDERING = /^(?:<=|>=|<|>)$/;
 /** What may continue a value on the next line: an operator, a call or a member, not a new statement. */
 const CONTINUES = /[?:&|+.=!<>*/%^,]/;
 /** What `typeof` gives back: a literal that is one of these names a type, not a value (and `typeof` itself is masked as it is, so the text cannot say which). */
@@ -1740,7 +1745,10 @@ function comparedLiterals(text: string): string {
     if (c === "\n") {
       let next = i + 1;
       while (next < text.length && /\s/.test(text[next] as string)) next++;
-      if (inValue && !CONTINUES.test(text[next] ?? "")) inValue = false;
+      let last = i - 1;
+      while (last >= 0 && /\s/.test(text[last] as string)) last--;
+      // A line that ends in an operator goes on (FIX-284: `var token = ok &&\n limit < '<value>'`).
+      if (inValue && !CONTINUES.test(text[next] ?? "") && !(residueRead && /[&|+?<>]/.test(text[last] ?? ""))) inValue = false;
       i = next - 1;
       continue;
     }
@@ -1801,7 +1809,7 @@ function comparedLiterals(text: string): string {
         if (before !== undefined && before[1] === nameEnd) before = undefined;
       }
     }
-    if (COMPARISON.test(run) && inValue) {
+    if ((COMPARISON.test(run) || (residueRead && ORDERING.test(run))) && inValue) {
       if (before !== undefined && !keptLiteral(text.slice(before[0], before[1]))) spans.push(before);
       compared = true;
     } else compared = false;
@@ -2112,8 +2120,8 @@ const keysStay = (stack: boolean[]): boolean => stack.length === 0 || stack[stac
  * `[at + 1, stop)`, go to `spans` unless they are nothing or masked already. A name in the place of a name (`x['token']`,
  * `getValue('u_token')`, `{ token: … }`) stays, so that the line still says what it is about.
  */
-function lineLiteral(text: string, at: number, end: number, spans: Array<[number, number]>, keys: boolean): number {
-  const close = literalEnd(text, at, end);
+function lineLiteral(text: string, at: number, end: number, spans: Array<[number, number]>, keys: boolean, apostrophes = false): number {
+  const close = apostrophes ? apostropheEnd(text, at, end) : literalEnd(text, at, end);
   const stop = close < 0 ? end : close;
   const content = text.slice(at + 1, stop);
   if (content === "" || keptValue(content)) return stop;
@@ -2128,7 +2136,7 @@ function lineLiteral(text: string, at: number, end: number, spans: Array<[number
     // An object's key (`{"rows": …`) stays as it stood, whatever it is; a secret's name stays in a list or a call's argument too.
     if (
       next === ":"
-        ? keys && (opener === "{" || opener === "," || opener === undefined || opener === "\n")
+        ? keys && (opener === "{" || opener === "," || opener === undefined || (opener === "\n" && !branchStart(text, before)))
         : isSecretName(content) && (opener === "[" || opener === "(") && (next === "]" || next === ")" || next === ",")
     )
       return close;
@@ -2137,8 +2145,27 @@ function lineLiteral(text: string, at: number, end: number, spans: Array<[number
   return stop;
 }
 
+/** True where the text before a line's start ends in `?` or `:`: a literal that starts the line is then a ternary's branch, not an object's key (FIX-284). */
+function branchStart(text: string, lineStart: number): boolean {
+  if (!residueRead) return false;
+  let i = lineStart;
+  while (i >= 0 && /\s/.test(text[i] as string)) i--;
+  return text[i] === "?" || text[i] === ":";
+}
+
+/** literalEnd, where a `'` that is an apostrophe (`don't`) closes no literal (FIX-284: an odd quote leaves the others unpaired). */
+function apostropheEnd(text: string, at: number, limit: number): number {
+  const quote = text[at];
+  for (let i = at + 1; i < limit; i++) {
+    if (text[i] === "\\") i++;
+    else if (text[i] === quote && !(quote === "'" && /[A-Za-z]/.test(text[i - 1] as string) && APOSTROPHE.test(text.slice(i, i + 4)))) return i;
+  }
+  return -1;
+}
+
 /** A `'` between a letter and a contraction's ending (`don't`, `token's`) is an apostrophe: it opens no literal. */
 const APOSTROPHE = /^'(?:s|t|d|m|re|ve|ll)(?![\w$])/;
+const APOSTROPHE_IN_LINE = /[A-Za-z]'(?:s|t|d|m|re|ve|ll)(?![\w$])/;
 const MARKER_END = /\[REDACTED:[a-z]+\]$/;
 const endsInMarker = (text: string, to: number): boolean => MARKER_END.test(text.slice(Math.max(0, to - 24), to));
 const quoteAt = (text: string, at: number): boolean => {
@@ -2175,6 +2202,14 @@ function lineLiterals(text: string): string {
           i = close < 0 || close >= end ? end : close + 1;
         } else if (c === "/" && text[i + 1] === "/") i = end;
         else trackBracket(text, i, stack);
+      }
+      // FIX-284: a contraction's apostrophe (`it's`) in an earlier literal leaves the quotes unpaired; read the line once more with it as none.
+      if (residueRead && APOSTROPHE_IN_LINE.test(text.slice(start, end))) {
+        stack = [];
+        for (let i = start; i < end; i++) {
+          if (quoteAt(text, i)) i = lineLiteral(text, i, end, spans, keysStay(stack), true);
+          else trackBracket(text, i, stack);
+        }
       }
     }
     start = end + 1;
@@ -4393,12 +4428,22 @@ export function maskAsVersion19(text: string, kind: "script" | "text" | "query" 
   lineRead = false;
   setWideNames(false);
   try {
+    return maskAsVersion20(text, kind, context);
+  } finally {
+    lineRead = true;
+    setWideNames(true);
+  }
+}
+
+/** For the tests: what version 20 (FIX-248) makes of a text, which FIX-284's readings only add to. */
+export function maskAsVersion20(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
+  residueRead = false;
+  try {
     if (kind === "script") return maskScript(text, false, context).value;
     if (kind === "log") return maskLogLine(text, context).value;
     return maskText(text, kind, context);
   } finally {
-    lineRead = true;
-    setWideNames(true);
+    residueRead = true;
   }
 }
 

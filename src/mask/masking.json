@@ -86,6 +86,11 @@
       "version": 20,
       "relaxes": false,
       "what": "FIX-248: a script line, a condition or a log line that names a secret has every literal on it masked whole (a name behind `^=`, a JSON `\\u` escape, a comment after `new` or an escaped operator in a regular expression; a function body, a quote in a comment or a bracket-indexed name in a ternary; a value that is a type name); the rest of a line after a stray sign in a script over 256 KB; the value after CONTAINS, DOES NOT CONTAIN, SAMEAS or NSAMEAS on a secret's field; a name behind white space or more than three closing brackets before its colon, and a name with more than four digits after a masked value; and the merge on broken text hides every char any single reading hides"
+    },
+    {
+      "version": 21,
+      "relaxes": false,
+      "what": "FIX-284: a literal at the start of a line after `?` or `:` is a ternary's branch, not an object's key; a contraction's apostrophe in an earlier literal no longer leaves a line's quotes unpaired; a literal compared with `<` or `>` in a secret's value that goes on over lines; a bare value of one to three characters after a group in a secret's value."
     }
   ],
   "fieldNames": [

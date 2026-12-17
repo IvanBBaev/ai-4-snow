@@ -1,7 +1,8 @@
 // FIX-144: what the readings of a journal script or a condition hide of the text stays hidden when they are merged
 // (src/mask/text.ts mergeReadings), and the merged text masks to itself. Offline. The generators
 // (test/support/mask-corpus.mjs) are seeded: one seed always draws the same texts. The merge's examples, pinned counts and
-// classes are in test/mask-merge.test.js.
+// classes are in test/mask-merge-readings.test.js (FIX-144), and in test/mask-merge.test.js and the files it names (FIX-146
+// to FIX-149).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { namesSecret, parsesAsCode } from "../build/mask/broken.js";

@@ -9,22 +9,10 @@
   "version": 1,
   "helpers": [
     { "name": "gs.daysAgo", "kind": "date", "args": ["number"], "source": "GlideSystem date helper (OD-22 Q2)", "verified": false },
-    {
-      "name": "gs.daysAgoStart",
-      "kind": "date",
-      "args": ["number"],
-      "source": "GlideSystem date helper (OD-22 Q2); B-018's acceptance criterion, the negative corpus and the Glide reference use it",
-      "verified": false
-    },
+    { "name": "gs.daysAgoStart", "kind": "date", "args": ["number"], "source": "GlideSystem date helper (OD-22 Q2); B-018's acceptance criterion, the negative corpus and the Glide reference use it", "verified": false },
     { "name": "gs.daysAgoEnd", "kind": "date", "args": ["number"], "source": "GlideSystem date helper (OD-22 Q2)", "verified": false },
     { "name": "gs.hoursAgo", "kind": "date", "args": ["number"], "source": "GlideSystem date helper (OD-22 Q2)", "verified": false },
-    {
-      "name": "gs.hoursAgoStart",
-      "kind": "date",
-      "args": ["number"],
-      "source": "GlideSystem date helper (OD-22 Q2); PERF-HUGE-TABLE's fix suggests it (src/analyzer/rules/perf.ts)",
-      "verified": false
-    },
+    { "name": "gs.hoursAgoStart", "kind": "date", "args": ["number"], "source": "GlideSystem date helper (OD-22 Q2); PERF-HUGE-TABLE's fix suggests it (src/analyzer/rules/perf.ts)", "verified": false },
     { "name": "gs.hoursAgoEnd", "kind": "date", "args": ["number"], "source": "GlideSystem date helper (OD-22 Q2)", "verified": false },
     { "name": "gs.minutesAgo", "kind": "date", "args": ["number"], "source": "GlideSystem date helper (OD-22 Q2)", "verified": false },
     { "name": "gs.minutesAgoStart", "kind": "date", "args": ["number"], "source": "GlideSystem date helper (OD-22 Q2)", "verified": false },
@@ -66,27 +54,9 @@
     { "name": "gs.endOfLastYear", "kind": "date", "args": [], "source": "GlideSystem date helper (OD-22 Q2)", "verified": false },
     { "name": "gs.beginningOfNextYear", "kind": "date", "args": [], "source": "GlideSystem date helper (OD-22 Q2)", "verified": false },
     { "name": "gs.endOfNextYear", "kind": "date", "args": [], "source": "GlideSystem date helper (OD-22 Q2)", "verified": false },
-    {
-      "name": "gs.beginningOfLast30Days",
-      "kind": "date",
-      "args": [],
-      "source": "GlideSystem date helper; the Glide reference named it before B-018",
-      "verified": false
-    },
-    {
-      "name": "gs.dateGenerate",
-      "kind": "date",
-      "args": ["string", "string"],
-      "source": "GlideSystem date helper (OD-22 Q2): a date and a time given as strings",
-      "verified": false
-    },
-    {
-      "name": "gs.getUserID",
-      "kind": "user",
-      "args": [],
-      "source": "GlideSystem user helper (OD-22 Q2): the session user's sys_id; the Glide reference uses it",
-      "verified": false
-    },
+    { "name": "gs.beginningOfLast30Days", "kind": "date", "args": [], "source": "GlideSystem date helper; the Glide reference named it before B-018", "verified": false },
+    { "name": "gs.dateGenerate", "kind": "date", "args": ["string", "string"], "source": "GlideSystem date helper (OD-22 Q2): a date and a time given as strings", "verified": false },
+    { "name": "gs.getUserID", "kind": "user", "args": [], "source": "GlideSystem user helper (OD-22 Q2): the session user's sys_id; the Glide reference uses it", "verified": false },
     { "name": "getMyGroups", "kind": "user", "args": [], "source": "global function of the platform (OD-22 Q2): the session user's groups", "verified": false }
   ]
 }

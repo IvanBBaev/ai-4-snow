@@ -106,20 +106,20 @@ test("(b) FIX-149's comparisons with `<`, `>` and in a `case`, and FIX-207's com
   }
 });
 
+test("a braced object under a secret's name is masked whole, its keys too (FIX-283; a limit of FIX-284)", () => {
+  for (const text of [`password = {"${V}": 1}`, `/* } */ password = {"${V}": 1}`]) hidden(text);
+});
+
 test("(c) the forms that stay as limits show as measured, each beside the neighbour a rule would mask (SECURITY.md)", () => {
   const all = ["the journal's script", "a condition", "a log line"];
   const text = ["a condition", "a log line"];
   const limits = [
-    // Form 2: a key after a bracket in a comment (an unbalanced one reads the same); the neighbour is a JSON line that opens with a closer.
-    [`/* } */ password = {"${V}": 1}`, V, all, `  }, {"rows": 1, "count": 2}`, all],
     // Form 4: a line comment with a quote, the value on the next line; the neighbour is a call after a secret's line.
     [`var password = 'x' // '\nfoo('${V}')`, V, all, `foo('ok')`, all],
     // Form 6: a value on a line whose only secret word is inside a value literal; the neighbour is a message.
     [`var x = 'my password is'; y = '${V}'`, V, all, `var msg = 'enter your password'; label = 'Name'`, all],
     // A doubly garbled condition (a full merge masked `)` and `^active=true`): a lower-case value no reading pairs; the neighbour is a sentence.
     [`password is ${V}`, V, text, `the password is required`, text],
-    // A value of a name's shape used as an object's key; the neighbour is a result's marker.
-    [`password = {"${V}": 1}`, V, all, `{"rows": [], "count": 3}`, all],
     // A value on a line that names no secret, masked by its shape only; the neighbour is an ordinary assignment.
     [`var y = '${V}'`, V, all, `var y = 'ok'`, all],
     // A single-digit number in a ternary's branch (an index or a flag).

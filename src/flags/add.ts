@@ -484,6 +484,9 @@ export async function classCommand(ctx: ClassContext, steps: ClassSteps): Promis
     );
   const reader = lineReader(ctx.io);
   let to: DataClass;
+  // OD-46 (FIX-263): below `confidential`, the class a person confirms for an instance that says it is production is
+  // not the class in force while it says so; both are shown.
+  let floor = false;
   try {
     for (const warning of [...before.warnings, ...before.signals]) ctx.io.stderr.write(`${warning}\n`);
     if (before.record?.clone && shown.declared.authorisation)
@@ -493,7 +496,9 @@ export async function classCommand(ctx: ClassContext, steps: ClassSteps): Promis
     const proposal = before.record && classRank(before.record.dataClass) < classRank(before.dataClass) ? before.record.dataClass : undefined;
     to = given ?? (await askClass(reader.ask, offered, proposal, ", as confirmed before"));
     refuseUnprotected(to, role, shown.declared.protected, `set SN_PROTECTED=true in the profile (${instancesDir(env)}) first`);
-    const what = `${name} (${shown.host}): the class ${before.dataClass === to ? `stays ${to}` : `goes from ${before.dataClass} down to ${to} (${CLASS_DEFINITIONS[to]})`}, the role is ${role}`;
+    floor = classRank(to) < classRank("confidential") && (before.record?.production !== undefined || before.record?.confirmedProduction === true);
+    const inForce = floor ? "; while the instance says it is production, the class in force stays confidential" : "";
+    const what = `${name} (${shown.host}): the class ${before.dataClass === to ? `stays ${to}` : `goes from ${before.dataClass} down to ${to} (${CLASS_DEFINITIONS[to]})`}${inForce}, the role is ${role}`;
     const typed = await reader.ask(`${what}. Type the profile's name to confirm:`);
     if (typed.toLowerCase() !== name.toLowerCase()) throw new UsageError("the name does not match: nothing was changed");
   } finally {
@@ -510,6 +515,10 @@ export async function classCommand(ctx: ClassContext, steps: ClassSteps): Promis
         `run it again: ai-4-snow class -i ${name} --lower`,
       );
     const warnings: string[] = [];
+    if (floor)
+      warnings.push(
+        `${name}: the confirmed class is ${to}, but the instance says it is production, so the class in force stays confidential while it says so (OD-46): ${to} counts once a run of it reads that it is not`,
+      );
     const journal = (line: ClassEntry): void => {
       try {
         steps.journal(name, line);

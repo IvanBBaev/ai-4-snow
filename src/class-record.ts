@@ -5,8 +5,10 @@
 //
 // The profile's SN_DATA_CLASS is what a person declares; a hand edit cannot lower it: the class in
 // force is the higher of the declared and the confirmed one, raised to `confidential` by a suspected
-// clone (the instance's identity marks differ from the confirmed ones) or a production flag, until a
-// person confirms the class and role again (`class -i <name> --lower`). A profile that has no record
+// clone (the instance's identity marks differ from the confirmed ones) until a person confirms the class
+// and role again (`class -i <name> --lower`), and by a production flag while the confirmed instance says
+// it is production, also over a lower class a person confirmed (OD-46, FIX-263): the confirmation only
+// spares the warning at each run. A profile that has no record
 // yet (one from before B-271, or written by hand) gets its declared class recorded by the next asking
 // command, and a class that a person raised in the profile is the confirmed one from the next asking
 // command on.
@@ -102,7 +104,11 @@ export interface ClassRecord {
   clone?: CloneRecord;
   /** When a run read the production property as true, which a person has not confirmed since. */
   production?: string;
-  /** A person confirmed the class of an instance that says it is production: later runs that read it again raise nothing. */
+  /**
+   * A person confirmed the class of an instance that says it is production: later runs that read it again warn of
+   * nothing, but the class in force stays at least `confidential` (OD-46, FIX-263) until a run of the confirmed
+   * instance reads `false`, which drops this.
+   */
   confirmedProduction?: true;
   raise?: RaiseRecord;
 }
@@ -307,7 +313,12 @@ export function classState(declared: DeclaredClass, dataDir: string, now: () => 
     protected: declared.protected,
     role,
     ...authorised,
-    signals: { clone: record?.clone !== undefined, production: (record?.production !== undefined) as Signal },
+    signals: {
+      clone: record?.clone !== undefined,
+      // OD-46 (FIX-263): a production signal gives at least `confidential`, also over a lower class a person confirmed.
+      production: (record?.production !== undefined || record?.confirmedProduction === true) as Signal,
+      ...(record?.production === undefined && record?.confirmedProduction ? { productionConfirmed: true } : {}),
+    },
   });
   warnings.push(...policy.warnings.filter((warning) => policy.raisedBy.length > 0 && !/authorisation record/.test(warning)));
   const unconfirmed = (what: string): string => `${name}: ${what}: a person confirms the class and role again with ${confirm}`;
@@ -316,7 +327,9 @@ export function classState(declared: DeclaredClass, dataDir: string, now: () => 
   const signals = [
     ...(record?.production !== undefined && !policy.raisedBy.length ? [`${name}: the instance says it is production`] : []),
     ...(record?.production === undefined && record?.confirmedProduction
-      ? [`${name}: the instance says it is production, which was shown when the class was confirmed last`]
+      ? [
+          `${name}: the instance says it is production, which was shown when the class was confirmed last; while it says so, the class in force is at least confidential`,
+        ]
       : []),
   ];
   const due = record !== undefined && (record.raise !== undefined || classRank(policy.dataClass) > classRank(record.applied));
@@ -372,7 +385,8 @@ export function reportedFloors(record: ClassRecord | undefined, confirmed: Ident
 
 /**
  * Keeps what a run reported: the first marks after a confirmation are the confirmed instance's; later ones
- * that differ are a suspected clone, which stays until a person confirms again, as a production flag does.
+ * that differ are a suspected clone, which stays until a person confirms again, as a production flag does; the confirmed
+ * instance's own run that reads `false` drops a production flag a person confirmed (FIX-263).
  * Returns the record when it changed. The caller holds the record's lock, but for `dryRun`, which writes nothing.
  */
 export function observeInstance(dataDir: string, profile: string, host: string, live: Observed, now: number, dryRun = false): ClassRecord | undefined {
@@ -387,6 +401,9 @@ export function observeInstance(dataDir: string, profile: string, host: string, 
   // A mark the confirmation did not have yet is added, never one that differs.
   else if (!decision.suspected && !record.clone) next.marks = { ...marks, ...record.marks };
   if (live.production === "true" && record.production === undefined && !record.confirmedProduction) next.production = at;
+  // FIX-263: the confirmed instance's own run that reads `false` ends the floor its confirmation kept, so the confirmed class
+  // counts again; an unconfirmed flag still waits for a person (B-271), and another instance's answer ends nothing.
+  if (live.production === "false" && record.confirmedProduction && !decision.suspected && !record.clone) delete next.confirmedProduction;
   if (JSON.stringify(next) === JSON.stringify(record)) return undefined;
   if (!dryRun) writeClassRecord(dataDir, profile, next);
   return next;
@@ -445,7 +462,7 @@ export function raiseStores(state: ClassState, profile: string, options: RaiseOp
   const at = new Date(options.now()).toISOString();
   const why: RaiseReason[] = [
     ...(record.clone ? (["clone"] as const) : []),
-    ...(record.production !== undefined ? (["production"] as const) : []),
+    ...(record.production !== undefined || record.confirmedProduction ? (["production"] as const) : []),
     ...(classRank(higherClass(state.declared, record.dataClass)) > classRank(record.applied) ? (["profile"] as const) : []),
   ];
   if (classRank(state.declared) > classRank(record.dataClass)) save({ ...record, dataClass: state.declared, confirmedAt: at, confirmedBy: "profile" });

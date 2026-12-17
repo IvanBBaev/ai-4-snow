@@ -929,6 +929,15 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   its table, and so is a condition of one in a form FIX-142 does not follow, except a `query()` or
   `_query()` without three arguments and an operator that negates, and a null condition (FIX-198).
   Reads and writes of one row keep their verdict (FIX-155).
+- On an instance that says it is production the class in force is at least `confidential`, also
+  where a person confirmed a lower class, `synthetic` included (OD-46): output is redacted by default,
+  the journal and the story artefacts hold no values, `--out` outside the store is refused and a spill
+  never goes into the working folder. The confirmation still spares the warning at each run, `class`
+  shows the confirmed class and the class in force, and the step up runs as any raise does, so what the
+  lower class kept is removed. The confirmed instance's own run that reads `false` lets the confirmed
+  class count again, another instance's answer never does, and a later `true` raises it again,
+  unconfirmed. Until now a lower class a person confirmed there stayed in force (B-959's behaviour,
+  reversed) (FIX-263).
 - `META-HIDDEN-CHAR` refuses where the instance's script engine reads as code what the analyzer
   reads as text or a comment. A character above U+FFFF where the engine reads it otherwise than it
   shows: in code and in comments, one whose low 16 bits are one of its characters or a space

@@ -57,6 +57,11 @@ export interface LiveSignals {
   clone?: boolean;
   /** `glide.installation.production` (C13). */
   production?: Signal;
+  /**
+   * A person confirmed the class while the instance said it is production (B-271): its floor holds all the same (OD-46,
+   * FIX-263), and the warnings no longer say so at every run, since the person has seen it.
+   */
+  productionConfirmed?: boolean;
   /** Domain separation, by `glide.sys.domain.partitioning` (Q4). */
   domainSeparated?: Signal;
   /** `glide.email.smtp.active` (C13). */
@@ -389,11 +394,13 @@ export function dataPolicy(input: PolicyInput, gates: Readonly<Gates> = GATES): 
   const allDomains = remote("allDomains", true, () => (confidential ? withRecord("allDomains", true, "domains=") : ON));
   const domainNames = confidential ? byClass("domainNames") : ON; // names only on synthetic and internal (OD-31 Q4)
 
-  const warnings: string[] = raisedBy.map((floor) =>
-    floor === "clone"
-      ? `${profile}: a suspected clone makes the class confidential (declared ${declared}) until a person confirms the class and role again`
-      : `${profile}: ${FLOOR_TEXT[floor]}, so the class is confidential (declared ${declared})`,
-  );
+  const warnings: string[] = raisedBy
+    .filter((floor) => !(floor === "production" && signals.productionConfirmed === true))
+    .map((floor) =>
+      floor === "clone"
+        ? `${profile}: a suspected clone makes the class confidential (declared ${declared}) until a person confirms the class and role again`
+        : `${profile}: ${FLOOR_TEXT[floor]}, so the class is confidential (declared ${declared})`,
+    );
   if (confidential && !recordValid && record !== "expired") {
     const why = record === "void" ? "voided by a suspected clone" : record === "invalid" ? authorisation.why : "none";
     warnings.push(`${profile} is confidential and has no valid authorisation record (${why}): discover and the opt-ins are refused`);

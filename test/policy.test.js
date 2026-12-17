@@ -197,10 +197,17 @@ test("B-959 (AC 2, AC 3): the spill, history and production cells through dataPo
   assert.deepEqual(sinks("internal", { gate: true }).spill, { maxAgeMs: null, workingFolder: true }, "OD-15: until a person purges it");
   for (const gate of [false, true]) assert.deepEqual(sinks("confidential", { gate }).spill, { maxAgeMs: DAY, workingFolder: false });
   assert.equal(sinks("synthetic", { protected: true }).historyValues, "masked");
-  // A production signal, a suspected clone and domain separation give the confidential cells, also behind a passed gate.
-  for (const signals of [{ production: true }, { clone: true }, { domainSeparated: true }])
+  // A production signal, a suspected clone and domain separation give the confidential cells, also behind a passed gate;
+  // a production signal also where a person confirmed a lower class (OD-46, FIX-263).
+  for (const signals of [{ production: true }, { production: true, productionConfirmed: true }, { clone: true }, { domainSeparated: true }])
     for (const dataClass of DATA_CLASSES)
       for (const gate of [false, true]) assert.deepEqual(sinks(dataClass, { gate, signals }), SINK_ROWS.get("confidential no no"), JSON.stringify(signals));
+  // The confirmation spares only the word at each run: the floor raises the class all the same.
+  const base = { profile: "dev", dataClass: "internal", protected: false, role: "dev", record: "missing" };
+  const confirmedOver = dataPolicy({ ...base, signals: { production: true, productionConfirmed: true } });
+  assert.deepEqual([confirmedOver.dataClass, confirmedOver.raisedBy], ["confidential", ["production"]]);
+  assert.ok(!confirmedOver.warnings.some((warning) => warning.includes("says it is production")));
+  assert.ok(dataPolicy({ ...base, signals: { production: true } }).warnings.some((warning) => warning.includes("says it is production")));
   for (const production of [false, "unknown"])
     assert.deepEqual(sinks("synthetic", { signals: { production } }), SINK_ROWS.get("synthetic no no"), "the profile decides");
 });

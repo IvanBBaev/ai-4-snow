@@ -1410,8 +1410,9 @@ parent is refused with exit 64 before any request, as is a path that cannot be l
 that is too long, a folder you may not enter). If a file appears in between, it is kept and
 the document goes to `./.ai4snow/out/` with a warning naming both paths.
 
-Where the class in force is `confidential` (also for a profile without `SN_DATA_CLASS`, and after a
-suspected clone or an instance that says it is production, until a person confirms the class), a run's
+Where the class in force is `confidential` (also for a profile without `SN_DATA_CLASS`, after a
+suspected clone until a person confirms the class, and while the instance says it is production, also
+over a lower class a person confirmed, FIX-263), a run's
 document goes only into the store, which today is `<data>/out/` (B-959). `--out` with any other path
 exits 64 before any request, a dry run's too, and
 the hint names the alternative: leave `--out` out, so that a document above the stdout budget goes

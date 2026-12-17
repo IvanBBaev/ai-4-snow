@@ -224,6 +224,15 @@ test("B-959 (AC 2, AC 3): where the class in force is confidential, --out outsid
     protected: [{ dataClass: "confidential", protected: true }, undefined, confirmed],
     "a damaged class record": [{}, damaged],
     "a production signal": [{}, met({ instanceName: "dev1", production: "true" })],
+    // FIX-263: also where a person confirmed a lower class since (OD-46).
+    "a production signal over a lower class a person confirmed": [
+      { dataClass: "internal" },
+      async (ctx) => {
+        await met({ instanceName: "dev1", production: "true" })(ctx);
+        const lowered = await runCli(["class", "-i", "dev", "--lower", "--data-class", "internal"], { env: ctx.env, stdinIsTTY: true, stdin: "dev\n" });
+        assert.deepEqual([lowered.exit, lowered.json.dataClass], [0, "internal"]);
+      },
+    ],
     "a suspected clone": [{ dataClass: "internal" }, met({ instanceName: "acmeprod" })],
   };
   for (const [label, [profile, before, flags = []]] of Object.entries(cases)) {

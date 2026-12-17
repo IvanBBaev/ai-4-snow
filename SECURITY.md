@@ -449,7 +449,10 @@ These hold today, on `main`:
   class raised in the profile is confirmed by the next command that asks the instance; only a
   person at a terminal lowers it (`class -i <name> --lower`, typing the profile's name), a record
   that cannot be read counts as `confidential`, and raising it removes what the new class does not
-  allow. It is an accident guard like the rest: any process running as you can edit the profile
+  allow. An instance that says it is production gives at least `confidential` while it says so, also
+  over a lower class a person confirmed (OD-46, FIX-263): the confirmation only spares the warning at
+  each run, and only the confirmed instance's own run that reads `false` lets the confirmed class
+  count again. It is an accident guard like the rest: any process running as you can edit the profile
   and `<data>/state/<name>/class.json`, and the role is a person's word, never verified. A suspected
   clone is seen only by the `instance_name` and `instance_id` that the instance reports, so a copy
   that kept both, or that nothing has run on yet, is not.

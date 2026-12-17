@@ -518,18 +518,54 @@ test("class changes nothing when the profile, its host or what a run saw changed
   }
 });
 
-test("the class a person confirms for an instance that says it is production lasts over the next runs", async () => {
+test("FIX-263: on an instance that says it is production the class in force stays confidential, also over a lower class a person confirmed; class shows both, and the runs after it say nothing of it", async () => {
   const env = testEnv();
   stored(env, "internal");
   const production = { instanceName: "dev1", instanceId: "a".repeat(32), production: "true" };
   await runOn(env, "dev", production);
   assert.equal((await shown(env, "dev")).dataClass, "confidential");
-  assert.equal((await lower(env, ["--data-class", "internal"])).exit, 0);
+  const lowered = await lower(env, ["--data-class", "internal"]);
+  assert.equal(lowered.exit, 0);
+  assert.match(
+    lowered.stderr,
+    /goes from confidential down to internal .*; while the instance says it is production, the class in force stays confidential, the role is/,
+  );
+  assert.equal(lowered.json.dataClass, "internal");
+  assert.match(
+    lowered.json.warnings.join("\n"),
+    /the confirmed class is internal, but the instance says it is production, so the class in force stays confidential/,
+  );
+  assert.equal(recordOf(env, "dev").dataClass, "internal");
   await runOn(env, "dev", production);
-  assert.deepEqual(await shown(env, "dev"), { dataClass: "internal", role: "undeclared", warnings: [] });
-  // Another instance that says so is a suspected clone all the same.
-  await runOn(env, "dev", { ...production, instanceId: "b".repeat(32) });
+  assert.deepEqual(await shown(env, "dev"), { dataClass: "confidential", role: "undeclared", warnings: [] });
+  // The step up ran as any raise does, at the start of that run, for the production flag.
+  const raised = readHistory("dev", dataDir(env)).filter(({ command }) => command === "class");
+  assert.deepEqual([raised.at(-1).class.to, raised.at(-1).class.why], ["confidential", ["production"]]);
+  // Another instance's answer ends nothing: it is a suspected clone, and the confirmed instance's flag stays.
+  await runOn(env, "dev", { ...production, instanceId: "b".repeat(32), production: "false" });
+  assert.equal(recordOf(env, "dev").confirmedProduction, true);
   assert.equal((await shown(env, "dev")).dataClass, "confidential");
+});
+
+test("FIX-263: the confirmed instance's own run that reads false lets the confirmed class count again; a later true raises it again, unconfirmed", async () => {
+  const env = testEnv();
+  stored(env, "internal");
+  const live = { instanceName: "dev1", instanceId: "a".repeat(32) };
+  await runOn(env, "dev", { ...live, production: "true" });
+  assert.equal((await lower(env, ["--data-class", "internal"])).exit, 0);
+  assert.equal((await shown(env, "dev")).dataClass, "confidential");
+  // A clone its admin set to false: the person's confirmed class counts again.
+  await runOn(env, "dev", { ...live, production: "false" });
+  assert.equal(recordOf(env, "dev").confirmedProduction, undefined);
+  assert.deepEqual(await shown(env, "dev"), { dataClass: "internal", role: "undeclared", warnings: [] });
+  // Production again: the floor is back, unconfirmed, and says so at each run until a person confirms again.
+  await runOn(env, "dev", { ...live, production: "true" });
+  const again = await shown(env, "dev");
+  assert.equal(again.dataClass, "confidential");
+  assert.ok(
+    again.warnings.some((warning) => warning.includes("the instance says it is production, so the class is confidential (declared internal)")),
+    again.warnings.join("\n"),
+  );
 });
 
 test("what was stored under a record that cannot be read is swept once a class above synthetic is confirmed", async () => {
@@ -780,7 +816,7 @@ test("a dry run has the sweep's notice in its warnings", async () => {
   assert.ok(json.warnings.some((warning) => /went up from synthetic to confidential/.test(warning)));
 });
 
-test("production that a person confirmed is shown at every later confirmation, and stays confirmed", async () => {
+test("production that a person confirmed is shown at every later confirmation, stays confirmed, and keeps the class in force confidential (FIX-263)", async () => {
   const env = testEnv();
   stored(env, "confidential", { production: "2026-01-01T00:00:00.000Z" });
   assert.equal((await lower(env, ["--data-class", "confidential"])).exit, 0);
@@ -790,7 +826,8 @@ test("production that a person confirmed is shown at every later confirmation, a
     assert.match(stderr, /dev: the instance says it is production, which was shown when the class was confirmed last/);
   }
   await runOn(env, "dev", { instanceName: "dev1", instanceId: "a".repeat(32), production: "true" });
-  assert.equal((await shown(env, "dev")).dataClass, "synthetic");
+  // OD-46: the confirmed class is synthetic, the class in force confidential while the instance says it is production.
+  assert.deepEqual([recordOf(env, "dev").dataClass, (await shown(env, "dev")).dataClass], ["synthetic", "confidential"]);
 });
 
 test("a long raise keeps the instance's and the record's lock renewed", (t) => {

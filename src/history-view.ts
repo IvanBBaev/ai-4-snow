@@ -26,8 +26,8 @@ function shownScript(line: Record<string, unknown>, script: string): string {
   return maskScript(script, judged).value;
 }
 
-/** A fingerprint as the journal writes it (src/keys.ts keyedFingerprint), in the members that hold one: eight digits and a long run read as a vendor's token. */
-const FINGERPRINT = /^[0-9a-f]{8}:[0-9a-f]{64}$/;
+/** A fingerprint as the journal writes it (src/keys.ts keyedFingerprint), or as a layout before the key id wrote it (a bare run), in the members that hold one: eight digits and a long run read as a vendor's token. */
+const FINGERPRINT = /^([0-9a-f]{8}:)?[0-9a-f]{64}$/;
 const FINGERPRINTS = new Set(["scriptHmac", "inputHmac", "hmac"]);
 
 /**

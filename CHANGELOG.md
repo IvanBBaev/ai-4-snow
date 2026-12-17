@@ -19,6 +19,11 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   FIX-250). The
   masking, now version 17, reads a secret assigned through a quoted property name in brackets
   (`x['password'] = '<value>'`) in `error.source` and in a log line as it reads a dotted name (FIX-212).
+- The masking, now version 18, closes the last value residues of B-240: two URLs glued by `|`, an unquoted
+  `Digest` or `Token` credential in `addHeader`, `Password={a;b}`, `"Basic " + base64Encode("user:password")`,
+  an AWS `Credential=` scope, a cookie value ending at `}`, `]` or a backslash, a value after a `"Cookie":`
+  pair and a bare comma, the user info of `//user:…@host`, and a secret over several lines of `error.source`
+  (FIX-249).
 - `run --raw` runs only where the last wrapped run on the instance read `glide.installation.production`
   as `false` (kept in `live.json` with its time). With `true`, an unreadable answer or no run yet it
   is refused with zero requests: exit 3, kind `production` or `production-unknown`. `probe

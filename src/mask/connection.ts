@@ -35,6 +35,17 @@ function stringAround(text: string, from: number, to: number): string {
   return text.slice(start, end);
 }
 
+/** Where the value in braces that starts at `from` ends (after its `}`); -1 when it does not close before a `;`, a quote, a line break or the end, within AROUND characters. */
+function braceEnd(text: string, from: number): number {
+  const stop = Math.min(text.length, from + AROUND);
+  for (let p = from + 1; p < stop; p++) {
+    if (text.charAt(p) !== "}") continue;
+    if (text.charAt(p + 1) === "}") p++;
+    else return p + 1 >= text.length || /[;"'`\s\\]/.test(text.charAt(p + 1)) ? p + 1 : -1;
+  }
+  return -1;
+}
+
 /** `text` with the secrets of the connection strings in it masked; `query`: it is an encoded query, whose terms end a value. */
 export function maskConnections(text: string, count: { n: number }, query = false): string {
   let out = "";
@@ -53,6 +64,9 @@ export function maskConnections(text: string, count: { n: number }, query = fals
       // A value in quotes of its own may hold a `;`.
       start = from + 1;
       end = close;
+    } else if (quote === "{" && braceEnd(text, from) > 0) {
+      // A value in braces (`Password={a;b}`) may hold a `;` too; `}}` is a `}` in it.
+      end = braceEnd(text, from);
     } else {
       // Keys split by `;`: the value runs to the next one, white space too. Split by white space or `&`: to that.
       const stop = around.includes(";") ? /[;"'`\r\n]/ : /[\s;&"'`]/;

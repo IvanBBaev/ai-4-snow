@@ -545,3 +545,61 @@ test("FIX-212: a secret assigned through a quoted property name in brackets is m
     assert.equal(maskLogLine(text).value, text, text);
   }
 });
+
+test("FIX-249: the last value residues of B-240 are masked in a result, a log line and a text, and the neighbours that name no secret stay", () => {
+  const v = () => key(12);
+  const shows = (text, value) => {
+    for (const read of [(t) => maskResultString(t).value, (t) => maskLogLine(t).value]) assert.ok(!read(text).includes(value), text);
+  };
+  let value = v();
+  shows(`https://a.example/x?q=1|https://b.example/y?api_key=${value}&z=1`, value);
+  value = v();
+  shows(`addHeader("Authorization", Token ${value})`, value);
+  value = v();
+  shows(`x.addHeader("Authorization", Digest username="u", response="${value}")`, value);
+  value = v();
+  shows(`Server=db;Password={${value.slice(0, 5)};${value.slice(5)}};User=x`, value.slice(5));
+  value = v();
+  shows(`var h = "Basic " + base64Encode("user:${value}");`, value);
+  value = v();
+  shows(`Credential=AKIA${hex(12).toUpperCase()}/20130524/us-east-1/s3/aws4_request,${value}`, value);
+  for (const text of [
+    (x) => `Cookie: a=b}${x}; sid=${x}2`,
+    (x) => `Cookie: a=b]${x}; sid=${x}2`,
+    (x) => `{"Cookie":"a=b\\${x}; other=${x}2"}`,
+    (x) => `sysparm_query=nameLIKEx^"Cookie":"a=b", ${x}`,
+    (x) => `Location: //user:${x}@host.example/path`,
+    (x) => `r.setBasicAuth("svc" /* u, p */, "${x}")`,
+    (x) => `r.setBasicAuth("svc" // u, p\n, "${x}")`,
+  ]) {
+    value = v();
+    shows(text(value), value);
+    shows(text(`${value}`).replace(value, `${value}`), value);
+  }
+  // Neighbours that name no secret.
+  for (const text of [
+    `https://a.example/x?q=1|https://b.example/y?page=2`,
+    `addHeader("Accept", "json")`,
+    `addHeader("X-Trace", abc)`,
+    `Server=db;Port={1;2};User=x`,
+    `var label = "Basic " + name;`,
+    `var t = "Basic " + base64Encode(user + ":" + pw);`,
+    `Credential=ab`,
+    `// see docs at //example.com/path`,
+    `r.setBasicAuth(user /* u, p */, pw)`,
+  ]) {
+    assert.equal(maskResultString(text).value, text, text);
+  }
+});
+
+test("FIX-249: a secret over several lines of error.source is masked from the line that names or shows it to the literal's end", () => {
+  const body = `${key(30)}${key(30)}`;
+  const run = (source) => redactRun({ returned: false, logs: [], error: { message: "boom", source } }).error.source;
+  const named = run(["var secret = `line one", `plain ${body} words`, `more ${body}`, "`;", "gs.info(1);"]);
+  assert.deepEqual(named, [`var secret = \`${M}`, M, M, `${M}\`;`, "gs.info(1);"]);
+  const pem = run(["var cfg = {", "  pem: `-----BEGIN PRIVATE KEY-----", `  ${body}`, `  ${body}`, "  -----END PRIVATE KEY-----`,", "  user: 1", "};"]);
+  assert.ok(!pem.join("\n").includes(body));
+  assert.equal(pem[5], "  user: 1");
+  const plain = ["var note = `line one", "plain words", "`;"];
+  assert.deepEqual(run(plain), plain);
+});

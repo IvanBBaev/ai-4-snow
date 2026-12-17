@@ -78,6 +78,9 @@ export const FORMATS = [
   within("bearer", "Bearer ", key(24)),
   within("basic", "Basic ", `${Buffer.from(`svc:${key(12)}`).toString("base64")}`),
   plant("jwt", `${prefix("ey", "J")}${key(20)}.${key(40)}.${key(30)}`),
+  within("aws-credential-scope", `Credential=${key(20)}/20260101/eu-west-1/s3/aws4_request,`, key(24)),
+  within("basic-concatenation", 'var h = "Basic " + base64Encode("svc:', key(12), '");'),
+  within("cookie-pair-comma", 'sysparm_query=nameLIKEx^"Cookie":"a=b", ', key(16)),
 ];
 
 /** What else goes in every text: the credential of a connection string, of a call and of a URL. */

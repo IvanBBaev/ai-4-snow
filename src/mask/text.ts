@@ -800,6 +800,11 @@ function maskUrlsIn(text: string, options: UrlOptions, count: Count, named?: Map
       }
       end++;
     }
+    // A second URL glued by `|` (`https://a/x|https://b/y?key=…`) is a URL of its own (FIX-249).
+    if (!slashes) {
+      const glue = /\|(?=[A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/)/.exec(text.slice(at + 3, end));
+      if (glue !== null) end = at + 3 + glue.index;
+    }
     // A `:` or `(` that ends a URL (a name glued to its last segment, `…/key/<value>password: '…'`, a call's start
     // `…/key/<value>g_form.setValue('u_password', '…')`, or prose) is no part of it: the tokenizer reads it after the
     // masked URL, as an operator or a call.
@@ -810,7 +815,16 @@ function maskUrlsIn(text: string, options: UrlOptions, count: Count, named?: Map
     copied = end;
     from = end;
   }
-  return copied === 0 ? text : out + text.slice(copied);
+  const done = copied === 0 ? text : out + text.slice(copied);
+  return done.includes("//") ? maskSchemeRelative(done, count) : done;
+}
+
+/** The authority of an address without a scheme (`//user:…@host/…`, a redirect's `Location`): its user info goes as it does with a scheme (FIX-249). */
+function maskSchemeRelative(text: string, count: Count): string {
+  return text.replace(
+    /(?<![:\w/\\.-])\/\/([^\s/"'`<>^?#]{1,300}@[^\s/"'`<>^?#]{0,300})/g,
+    (whole, authority: string) => `//${maskAuthority(authority, count).text}`,
+  );
 }
 
 // --- text: the tokenizer ----------------------------------------------------------------------
@@ -1409,6 +1423,9 @@ function schemeValueEnd(text: string, at: number, p: number, end: number, stop: 
   return AFTER_SCHEME.test(text.slice(from, Math.min(run, from + 256))) ? run : p;
 }
 
+/** A value in braces that holds a `;` and ends at a `;`, white space or the end (`{a;b}`). */
+const BRACED_VALUE = /^\{(?:[^{}"'`\r\n;]|\}\}){0,512};(?:[^{}"'`\r\n]|\}\}){0,512}\}(?=[;\s]|$)/;
+
 /** The value after an operator at `at`: its span (without delimiters), and where scanning goes on. */
 function valueAt(text: string, at: number, end: number, mode: ValueMode): { start: number; end: number; next: number; quoted: boolean } | undefined {
   if (at >= end) return undefined;
@@ -1425,6 +1442,9 @@ function valueAt(text: string, at: number, end: number, mode: ValueMode): { star
   // Already masked: the whole marker, though `]` ends an unquoted value in code.
   const marker = MARKER_AT.exec(text.slice(at, Math.min(end, at + 32)))?.[0];
   if (marker) return { start: at, end: at + marker.length, next: at + marker.length, quoted: false };
+  // A connection string's value in braces holds the `;` that ends other values (`Password={a;b}`, FIX-249).
+  const braced = text[at] === "{" ? BRACED_VALUE.exec(text.slice(at, Math.min(end, at + 1030)))?.[0] : undefined;
+  if (braced !== undefined) return { start: at, end: at + braced.length, next: at + braced.length, quoted: false };
   const stop = mode === "code" ? CODE_VALUE_END : DATA_VALUE_END;
   let p = at;
   while (p < end && !stop.test(text[p] as string)) p++;
@@ -2382,6 +2402,15 @@ function callArgument(text: string, open: number, end: number, index: number): n
         const quoted = literalAt(text, p, stop, delimiter);
         if (!quoted) return undefined;
         p = quoted.end + delimiter.length - 1;
+      } else if (c === "/" && text[p + 1] === "*") {
+        // A comment holds no argument, whatever commas it has (`"svc" /* u, p */`; FIX-249).
+        const close = text.indexOf("*/", p + 2);
+        if (close < 0 || close >= stop) return undefined;
+        p = close + 1;
+      } else if (c === "/" && text[p + 1] === "/" && /\s/.test(text[p - 1] ?? " ")) {
+        const eol = text.slice(p, stop).search(/[\r\n]/);
+        if (eol < 0) return undefined;
+        p += eol;
       } else if (c === "(" || c === "[" || c === "{") depth++;
       else if (c === ")" || c === "]" || c === "}") {
         if (depth === 0) return undefined;

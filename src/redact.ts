@@ -14,7 +14,7 @@
 // src/mask/ too, with its stricter URL rule (OD-21 P9).
 
 import { SECRET_REDACTION_RULE } from "./analyzer/policy/prerun.js";
-import { isCredentialKey, MARKER, maskLogLine, maskResultString, type MaskContext } from "./mask/index.js";
+import { isCredentialKey, MARKER, maskLogLine, maskResultString, maskSourceLines, type MaskContext } from "./mask/index.js";
 import { isSecretFieldName, secretTextPatterns, secretValueKind } from "./mask/names.js";
 import type { CappedResult, CaptureContext, PlatformMessages, RecordRef, ScriptError } from "./protocol.js";
 
@@ -361,7 +361,7 @@ function mapRunText(run: RunText, line: (text: string) => string, shape: (value:
             ...error,
             message: line(error.message),
             ...(error.stack !== undefined ? { stack: line(error.stack) } : {}),
-            ...(error.source ? { source: error.source.map(line) } : {}),
+            ...(error.source ? { source: maskSourceLines(error.source, line) } : {}),
           },
         }
       : {}),

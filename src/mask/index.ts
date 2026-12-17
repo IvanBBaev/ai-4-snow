@@ -7,7 +7,7 @@ import { maskSource } from "./code.js";
 import { MARKER } from "./marker.js";
 import { maskPlain, maskText, maskUrl, type MaskContext } from "./text.js";
 
-export { maskSource, type MaskedSource, type SourceContext, type SourceLevel } from "./code.js";
+export { maskSource, maskSourceLines, type MaskedSource, type SourceContext, type SourceLevel } from "./code.js";
 export { MARKER } from "./marker.js";
 export { maskPersonText } from "./person.js";
 export {

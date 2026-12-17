@@ -639,3 +639,61 @@ export function maskSource(source: string, { level = "latest", ...context }: Sou
     return { ok: false, reason: "the source could not be masked" };
   }
 }
+
+// --- error.source: a secret over several lines (FIX-249) ---
+
+/** The index of the first backtick of `text` that no backslash escapes; -1 when there is none. */
+function backtick(text: string): number {
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "\\") i++;
+    else if (text[i] === "`") return i;
+  }
+  return -1;
+}
+
+/** True when `text` opens a template literal that it does not close: an odd number of unescaped backticks. */
+function opens(text: string): boolean {
+  let open = false;
+  for (let rest = text, at = backtick(rest); at >= 0; at = backtick(rest)) {
+    open = !open;
+    rest = rest.slice(at + 1);
+  }
+  return open;
+}
+
+/**
+ * `lines` each through `line` (a log line's masking). A line that line masks and that opens a template literal, or a line
+ * that starts a PEM block, takes the lines after it to the literal's (or the block's) end as one secret: their text is
+ * the marker, and what follows the end goes through `line` again.
+ */
+export function maskSourceLines(lines: readonly string[], line: (text: string) => string): string[] {
+  const out: string[] = [];
+  let inside: "literal" | "pem" | undefined;
+  for (const text of lines) {
+    if (inside === "pem") {
+      if (!/-----END /.test(text)) {
+        out.push(MARKER);
+        continue;
+      }
+      inside = undefined;
+      out.push(line(text));
+      continue;
+    }
+    if (inside === "literal") {
+      const close = backtick(text);
+      if (close < 0) {
+        out.push(MARKER);
+        continue;
+      }
+      const rest = text.slice(close);
+      out.push(MARKER + line(rest));
+      inside = opens(rest.slice(1)) ? "literal" : undefined;
+      continue;
+    }
+    const masked = line(text);
+    out.push(masked);
+    if (/-----BEGIN [A-Z ]{0,40}-----/.test(text) && !/-----END /.test(text)) inside = "pem";
+    else if (masked !== text && opens(text)) inside = "literal";
+  }
+  return out;
+}

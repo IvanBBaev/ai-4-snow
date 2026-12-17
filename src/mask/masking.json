@@ -76,6 +76,11 @@
       "version": 18,
       "relaxes": false,
       "what": "FIX-207: in every reading, a ternary's branches in a secret's value, or whose condition names a secret, are read whatever the condition holds (a `/` as division or as a regular expression too): a literal, a number of two digits or more and a call's literal argument there are masked, and a literal joined by `+` to a masked one is masked whole, added to what version 16 hides."
+    },
+    {
+      "version": 19,
+      "relaxes": false,
+      "what": "FIX-249: a second URL glued by `|` is read apart; an unquoted `Digest`/`Token` credential in an `addHeader` call, a connection string's `Password={a;b}`, `\"Basic \" + base64Encode(\"user:password\")` under any name, an AWS `Credential=` scope and what is glued after it, the rest of a cookie after a `}`, `]` or backslash, a value after a `\"Cookie\":` pair and a bare comma, a scheme-less redirect's user info, and a secret over several lines of `error.source` are masked, added to what version 18 hides."
     }
   ],
   "fieldNames": [
@@ -106,8 +111,8 @@
     { "name": "setBasicAuth", "argument": 2 },
     { "name": "encrypt", "argument": 1 }
   ],
-  "namedCalls": ["setRequestHeader", "setStringParameter", "setStringParameterNoEscape", "setValue", "setProperty"],
-  "cookies": "(?:[A-Za-z0-9_.-]{1,64};[ \\t]{0,4}){0,8}[A-Za-z0-9_.-]{1,64}=(?:[A-Z][a-z]{2,8}, [0-9]{1,2}[ -][A-Z][a-z]{2}[ -][0-9]{2,4} [0-9:]{8} GMT|\\\\{0,3}\"[^\"\\r\\n]{0,4096}\"|(?:\\[REDACTED:secret\\]|[^\\s\"'`\\\\;,}\\]]){0,4096})(?:;[ \\t]{0,4}[A-Za-z0-9_.-]{1,64}(?:=(?:[A-Z][a-z]{2,8}, [0-9]{1,2}[ -][A-Z][a-z]{2}[ -][0-9]{2,4} [0-9:]{8} GMT|\\\\{0,3}\"[^\"\\r\\n]{0,4096}\"|(?:\\[REDACTED:secret\\]|[^\\s\"'`\\\\;,}\\]]){0,4096})|(?=[ \\t]{0,4}(?:[;,}\\]\"'\\\\\\r\\n]|$)))|,[ \\t]{0,4}[A-Za-z0-9_.-]{1,64}=(?:[A-Z][a-z]{2,8}, [0-9]{1,2}[ -][A-Z][a-z]{2}[ -][0-9]{2,4} [0-9:]{8} GMT|\\\\{0,3}\"[^\"\\r\\n]{0,4096}\"|(?:\\[REDACTED:secret\\]|[^\\s\"'`\\\\;,}\\]]){0,4096})(?=[ \\t]{0,4};)|,(?![A-Za-z0-9_.-]{1,64}[ \\t]{0,4}[:=])(?:\\[REDACTED:secret\\]|[^\\s\"'`\\\\;,=}\\]]){1,4096})*",
+  "namedCalls": ["setRequestHeader", "addHeader", "setStringParameter", "setStringParameterNoEscape", "setValue", "setProperty"],
+  "cookies": "(?:[A-Za-z0-9_.-]{1,64};[ \\t]{0,4}){0,8}[A-Za-z0-9_.-]{1,64}=(?:[A-Z][a-z]{2,8}, [0-9]{1,2}[ -][A-Z][a-z]{2}[ -][0-9]{2,4} [0-9:]{8} GMT|\\\\{0,3}\"[^\"\\r\\n]{0,4096}\"|(?:\\[REDACTED:secret\\]|[^\\s\"'`\\\\;,}\\]]|[}\\]](?=[\\w.~+/=-])|\\\\(?![nrt])(?=[\\w.~+/=-])){0,4096})(?:;[ \\t]{0,4}[A-Za-z0-9_.-]{1,64}(?:=(?:[A-Z][a-z]{2,8}, [0-9]{1,2}[ -][A-Z][a-z]{2}[ -][0-9]{2,4} [0-9:]{8} GMT|\\\\{0,3}\"[^\"\\r\\n]{0,4096}\"|(?:\\[REDACTED:secret\\]|[^\\s\"'`\\\\;,}\\]]|[}\\]](?=[\\w.~+/=-])|\\\\(?![nrt])(?=[\\w.~+/=-])){0,4096})|(?=[ \\t]{0,4}(?:[;,}\\]\"'\\\\\\r\\n]|$)))|,[ \\t]{0,4}[A-Za-z0-9_.-]{1,64}=(?:[A-Z][a-z]{2,8}, [0-9]{1,2}[ -][A-Z][a-z]{2}[ -][0-9]{2,4} [0-9:]{8} GMT|\\\\{0,3}\"[^\"\\r\\n]{0,4096}\"|(?:\\[REDACTED:secret\\]|[^\\s\"'`\\\\;,}\\]]|[}\\]](?=[\\w.~+/=-])|\\\\(?![nrt])(?=[\\w.~+/=-])){0,4096})(?=[ \\t]{0,4};)|,(?![A-Za-z0-9_.-]{1,64}[ \\t]{0,4}[:=])(?:\\[REDACTED:secret\\]|[^\\s\"'`\\\\;,=}\\]]){1,4096})*",
   "sameArgument": ["String", "btoa", "atob", "escape", "encodeURIComponent", "encodeURI", "base64Encode", "base64Decode", "urlEncode", "stringify"],
   "credentialKeys": {
     "pattern": "^(?:(?:proxy-)?authorization|(?:set-)?cookie|jsessionid|glide_user_session|glide_session_store|g_ck|sysparm_ck|x-usertoken|x-auth-key|x-functions-key|x-hub-signature(?:-256)?|ocp-apim-subscription-key|dd-application-key)$",
@@ -199,6 +204,18 @@
     },
     { "id": "azure-sas-token", "pattern": "\\bSharedAccessSignature[\\s=]{1,4}s[a-z]{1,2}=[^\\s\"'`\\\\;|^]+", "flags": "" },
     {
+      "id": "basic-concatenation",
+      "pattern": "(\\\\{0,3}[\"'`]Basic\\s{1,4}\\\\{0,3}[\"'`]\\s{0,4}\\+\\s{0,4}(?:[A-Za-z_$][\\w$.]{0,40}\\(\\s{0,4})?\\\\{0,3}[\"'`])(?!\\[REDACTED:|\\$\\{)[^\"'`\\\\\\r\\n]{3,256}",
+      "flags": "",
+      "keep": true
+    },
+    {
+      "id": "aws-credential-scope",
+      "pattern": "(\\bCredential=)(?:[A-Za-z0-9]{8,}|\\[REDACTED:secret\\])/[0-9]{8}/[\\w-]{1,32}/[\\w-]{1,32}/aws4_request(?:,\\s{0,4}(?:[A-Za-z]{1,32}=)?[^\\s,;\"\\'`\\\\|^&=]{1,4096})*",
+      "flags": "",
+      "keep": true
+    },
+    {
       "id": "authorization-digest",
       "pattern": "(\\bAuthorization(?:[\"'\\\\\\]]{0,4}\\s{0,4}[:=]\\s{0,4}(?:[\"'\\\\]|\\[(?!REDACTED:)){0,4}|\\\\{0,3}[\"']\\s{0,4},\\s{0,4}\\\\{0,3}[\"'])Digest\\s{1,4})[a-z]{1,32}=(?:\\\\{0,3}\"[^\"\\r\\n]{0,4096}\"|[^\\s\"'`\\\\,;]{1,4096})(?:(?:,\\s{0,4}|[ \\t]{1,4})[a-z]{1,32}=(?:\\\\{0,3}\"[^\"\\r\\n]{0,4096}\"|[^\\s\"'`\\\\,;]{1,4096}))*",
       "flags": "i",
@@ -213,6 +230,12 @@
     {
       "id": "cookie-header",
       "pattern": "(\\b(?:Set-)?Cookie(?:[\"'\\\\\\]]{0,4}[ \\t]{0,4}:[ \\t]{0,4}(?:[\"'\\\\]|\\[(?!REDACTED:)){0,4}|=\\[(?!REDACTED:)|\\\\{0,3}[\"']\\s{0,4},\\s{0,4}\\\\{0,3}[\"']))<cookies>",
+      "flags": "i",
+      "keep": true
+    },
+    {
+      "id": "cookie-pair-comma",
+      "pattern": "(\\bCookie[\"'\\\\]{0,4}\\s{0,4}:\\s{0,4}\\\\{0,3}\"[^\"\\r\\n]{0,4096}\"\\s{0,4},\\s{0,4})(?![\\w.-]{1,64}\\s{0,4}[:=])(?!\\[REDACTED:|\\$\\{)[^\\s\"'`\\\\;,}\\]=]{4,4096}",
       "flags": "i",
       "keep": true
     }

@@ -165,6 +165,16 @@
       "type": "string",
       "description": "B-275, in a spilled summary: what to do with the full document in out. A run's: \"Narrow the query, aggregate, or read the file in parts.\" (before B-275 the summary's hint, which now is the run's own). A dry run's: \"The dry run is in full in the out file, the posted text included: read it there, or raise --max-stdout to print it.\", without \"the posted text included\" when --show-wrapped or --verbose did not show it, and without \", or raise --max-stdout to print it\" with --out, which writes the file at any budget."
     },
+    "object": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "B-242, in a spilled summary: the masked copy of the document, an object of the instance's spill store; read it with history show <object> --part <n>."
+    },
+    "parts": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "B-242: the number of parts of the object at the stdout budget of this run."
+    },
     "result": {
       "description": "The value the script returned."
     },

@@ -118,17 +118,18 @@ export function writeSpill(dir: string, instance: string, at: number, text: stri
  * file, else a spill file in the data folder's out/, else in ./.ai4snow/out/ where the class lets the
  * working folder have one. The script already ran, so a failed write is a warning: `warnings` say what
  * was not written, and `file` is undefined when nothing was. `profile` is read after the run, which may
- * have raised the class: an --out path that was free before it is then not written.
+ * have raised the class: an --out path that was free before it is then not written. `full` is what --out keeps
+ * (unmasked after `--allow DATA-SECRET-FIELD`); a spill file holds `masked`, as the spill object does (B-242).
  */
-export function writeRunFile(ctx: OutContext, profile: OutProfile, full: string): { file?: string; warnings: string[] } {
-  const { file, chosen, warnings } = writeDocument(ctx, profile, full);
+export function writeRunFile(ctx: OutContext, profile: OutProfile, full: string, masked: string = full): { file?: string; warnings: string[] } {
+  const { file, chosen, warnings } = writeDocument(ctx, profile, full, masked);
   if (file && profile.swept && (!chosen || inStore(ctx, profile.name, file)))
     warnings.push(`a later command may remove ${file}, because the class went up: read it first`);
   return { ...(file ? { file } : {}), warnings };
 }
 
 /** writeRunFile's file; `chosen`: it is the one --out names. */
-function writeDocument(ctx: OutContext, profile: OutProfile, full: string): { file?: string; chosen?: boolean; warnings: string[] } {
+function writeDocument(ctx: OutContext, profile: OutProfile, full: string, masked: string): { file?: string; chosen?: boolean; warnings: string[] } {
   const warnings: string[] = [];
   let file: string | undefined;
   const at = ctx.deps.now();
@@ -142,7 +143,7 @@ function writeDocument(ctx: OutContext, profile: OutProfile, full: string): { fi
       mkdirSync(primary, { recursive: true, mode: 0o700 });
       refuseLinks(ctx.home, primary);
     }
-    return writeSpill(primary, instance, at, full);
+    return writeSpill(primary, instance, at, masked);
   };
   if (ctx.values.out) {
     try {
@@ -159,7 +160,7 @@ function writeDocument(ctx: OutContext, profile: OutProfile, full: string): { fi
       if ((error as { code?: string }).code === "EEXIST") {
         // A file appeared since the check: it stays, and the document goes to the local spill folder, or the store.
         try {
-          file = workingFolder ? spillLocal(ctx, instance, at, full) : spillStore();
+          file = workingFolder ? spillLocal(ctx, instance, at, masked) : spillStore();
           warnings.push(`--out ${ctx.values.out} appeared meanwhile and was kept; the document is at ${file}`);
         } catch (again) {
           warnings.push(`--out not written: it exists, and the spill failed (${(again as { code?: string }).code ?? String(again)})`);
@@ -179,7 +180,7 @@ function writeDocument(ctx: OutContext, profile: OutProfile, full: string): { fi
       try {
         const fallback = path.join(cwdOf(ctx), ".ai4snow", "out");
         warnings.push(`${why}; spilled to ${fallback}`);
-        file = spillLocal(ctx, instance, at, full);
+        file = spillLocal(ctx, instance, at, masked);
       } catch (again) {
         warnings.push(`spill not written: ${(again as { code?: string }).code ?? String(again)}`);
       }

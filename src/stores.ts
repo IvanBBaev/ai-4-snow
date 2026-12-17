@@ -81,7 +81,13 @@ const REGISTRY: Record<StoreId, StoreDefinition> = {
     },
     forget: SWEEP,
   },
-  spill: { id: "spill", title: "spill files (out/, and .ai4snow/out in a working folder)", locations: ["data", "working"], raise: SWEEP, forget: SWEEP },
+  spill: {
+    id: "spill",
+    title: "spill files (out/, and .ai4snow/out in a working folder) and spill objects (history/<instance>/objects/spill/)",
+    locations: ["data", "working"],
+    raise: SWEEP,
+    forget: SWEEP,
+  },
   pages: { id: "pages", title: "the page cache of every build (pages/)", locations: ["data"], raise: SWEEP, forget: SWEEP },
   raw: { id: "raw", title: "the rows of every build as discover read them (raw/)", locations: ["data"], raise: SWEEP, forget: SWEEP },
   "index-db": { id: "index-db", title: "the SQLite index of every build (index.db)", locations: ["data"], raise: SWEEP, forget: SWEEP },
@@ -205,8 +211,21 @@ const folder = (instance?: string): Ownership => (instance === undefined ? { con
 /** `name`, or `name` with a writer's temporary suffix. */
 const named = (entry: string, name: string): boolean => entry === name || (entry.startsWith(`${name}.tmp-`) && TEMP.test(entry));
 
+/** `history/<instance>/objects/<kind>/<name>.json` (B-242, src/store/cas.ts), and an object's temporary file. */
+const OBJECT_FILE = /^(?:[0-9a-f]{64}\.json|\.[0-9a-f]{64}\.json\.[0-9a-f]{16}\.tmp)$/;
+
+function objectsOwner(instance: string, [objects, kind, file, ...rest]: string[]): Ownership | undefined {
+  if (objects === undefined) return folder(instance);
+  if (objects !== "objects" || rest.length) return undefined;
+  if (kind === undefined) return folder(instance);
+  if (kind !== "spill") return undefined;
+  if (file === undefined) return folder(instance);
+  return OBJECT_FILE.test(file) ? own("spill", instance) : undefined;
+}
+
 function historyOwner([name, ...rest]: string[]): Ownership | undefined {
   if (name === undefined) return folder();
+  if (!name.includes(".")) return objectsOwner(name, rest);
   if (rest.length) return undefined;
   if (name === ".legacy-scrubbed") return own("journal");
   // How far a journal is known clean (src/history-clean.ts), and that note's temporary file (src/fs/atomic.ts).

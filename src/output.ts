@@ -229,6 +229,9 @@ export interface RunSummaryOutput extends VerboseFields {
   preview?: unknown;
   /** What to do with the file: a run's SPILL_HINT, a dry run's dryRunSpillHint (B-275). */
   spillHint: string;
+  /** B-242: the masked copy of the document as an object of the instance's spill store (64 hex digits), and its number of parts at this budget. */
+  object?: string;
+  parts?: number;
   /** Secrets redacted in the full document (B-216). */
   redactions?: number;
   error?: ScriptError;
@@ -436,6 +439,21 @@ export interface HistoryShowOutput {
   untrusted?: string[];
   /** B-239: strings, arrays or objects of `entry` were cut to fit the stdout budget (fitHistory). */
   truncated?: true;
+  warnings?: string[];
+}
+
+/** B-242: one part of a spill object, read with `history show <object> --part <n>`. */
+export interface HistoryPartOutput {
+  v: 1;
+  command: "history show";
+  ok: true;
+  instance: string;
+  object: string;
+  part: number;
+  parts: number;
+  /** The part: `section` ("result" or "logs"), then its whole `items`, or a piece of the JSON `text` (`cut`). */
+  content: { section: "result" | "logs"; items?: unknown[]; text?: string; cut?: true };
+  untrusted: string[];
   warnings?: string[];
 }
 
@@ -671,6 +689,7 @@ export type Output =
   | MigrateOutput
   | HistoryListOutput
   | HistoryShowOutput
+  | HistoryPartOutput
   | HistoryPurgeOutput
   | ProbeOutput
   | DiscoverOutput
@@ -715,6 +734,8 @@ export const KEY_ORDER = [
   "resultShape",
   "preview",
   "spillHint",
+  "object",
+  "parts",
   "result",
   "redactions",
   "error",

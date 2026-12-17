@@ -8,7 +8,12 @@
   ],
   "rangeKeys": ["sys_created_on"],
   "tables": [
-    { "table": "task", "descendants": true, "selectiveKeys": ["sys_id", "number", "active", "assigned_to", "assignment_group", "parent", "sys_updated_on"], "verified": false },
+    {
+      "table": "task",
+      "descendants": true,
+      "selectiveKeys": ["sys_id", "number", "active", "assigned_to", "assignment_group", "parent", "sys_updated_on"],
+      "verified": false
+    },
     { "table": "cmdb_ci*", "selectiveKeys": ["sys_id", "name", "serial_number"], "verified": false },
     { "table": "cmdb_rel_ci", "selectiveKeys": ["sys_id", "parent", "child"], "verified": false },
     { "table": "sys_audit", "selectiveKeys": ["documentkey"], "verified": true },

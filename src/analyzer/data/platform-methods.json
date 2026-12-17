@@ -14,8 +14,16 @@
       "group": "platform",
       "source": "ServiceNow API reference, GlideSystem (server, global)",
       "methods": [
-        { "method": "addErrorMessage", "effect": "read", "note": "queues a message in the session of the run's own sign-in: output, which no rule counts as an effect" },
-        { "method": "addInfoMessage", "effect": "read", "note": "queues a message in the session of the run's own sign-in: output, which no rule counts as an effect" },
+        {
+          "method": "addErrorMessage",
+          "effect": "read",
+          "note": "queues a message in the session of the run's own sign-in: output, which no rule counts as an effect"
+        },
+        {
+          "method": "addInfoMessage",
+          "effect": "read",
+          "note": "queues a message in the session of the run's own sign-in: output, which no rule counts as an effect"
+        },
         { "method": "base64Decode", "effect": "read" },
         { "method": "base64Encode", "effect": "read" },
         { "method": "beginningOfLastMonth", "effect": "read" },
@@ -57,7 +65,11 @@
         { "method": "eventQueue", "effect": "SIDE-EVENT" },
         { "method": "eventQueueScheduled", "effect": "SIDE-EVENT" },
         { "method": "executeNow", "effect": "EXEC-ASYNC-JOB" },
-        { "method": "flushMessages", "effect": "read", "note": "clears the messages of the session of the run's own sign-in: output, which no rule counts as an effect" },
+        {
+          "method": "flushMessages",
+          "effect": "read",
+          "note": "clears the messages of the session of the run's own sign-in: output, which no rule counts as an effect"
+        },
         { "method": "generateGUID", "effect": "read" },
         { "method": "getCallerScopeName", "effect": "read" },
         { "method": "getCssCacheVersionString", "effect": "read" },
@@ -80,7 +92,11 @@
         { "method": "getScriptError", "effect": "read" },
         { "method": "getSession", "effect": "read" },
         { "method": "getSessionID", "effect": "read" },
-        { "method": "getSessionToken", "effect": "read", "note": "returns the token of the session of the run's own sign-in, which the CLI signs out after the run" },
+        {
+          "method": "getSessionToken",
+          "effect": "read",
+          "note": "returns the token of the session of the run's own sign-in, which the CLI signs out after the run"
+        },
         { "method": "getStyle", "effect": "read" },
         { "method": "getTimeZoneName", "effect": "read" },
         { "method": "getUrlOnStack", "effect": "read" },
@@ -96,7 +112,11 @@
         { "method": "hoursAgo", "effect": "read" },
         { "method": "hoursAgoEnd", "effect": "read" },
         { "method": "hoursAgoStart", "effect": "read" },
-        { "method": "include", "effect": "EXEC-DYNAMIC", "note": "with a name built at run time; a literal name loads a script include, whose code the analyzer does not see: an unknown effect (CALL-SCRIPT-INCLUDE's class, B-274)" },
+        {
+          "method": "include",
+          "effect": "EXEC-DYNAMIC",
+          "note": "with a name built at run time; a literal name loads a script include, whose code the analyzer does not see: an unknown effect (CALL-SCRIPT-INCLUDE's class, B-274)"
+        },
         { "method": "info", "effect": "read", "note": "writes a log row: output, which no rule counts as an effect (OD-47)" },
         { "method": "isDebugging", "effect": "read" },
         { "method": "isFirstDayOfMonth", "effect": "read" },
@@ -557,7 +577,11 @@
         { "method": "getLanguage", "effect": "read" },
         { "method": "getProperty", "effect": "read" },
         { "method": "getRoles", "effect": "read" },
-        { "method": "getSessionToken", "effect": "read", "note": "returns the token of the session of the run's own sign-in, which the CLI signs out after the run" },
+        {
+          "method": "getSessionToken",
+          "effect": "read",
+          "note": "returns the token of the session of the run's own sign-in, which the CLI signs out after the run"
+        },
         { "method": "getTimeZoneName", "effect": "read" },
         { "method": "getUrlOnStack", "effect": "read" },
         { "method": "impersonate", "effect": "SEC-IMPERSONATE", "documented": false },
@@ -612,8 +636,16 @@
       "group": "platform",
       "source": "ServiceNow API reference, GlideFilter (server, global)",
       "methods": [
-        { "method": "checkRecord", "effect": "read", "note": "evaluates a condition against a record in memory; a javascript: script in the condition is EXEC-QUERY-SCRIPT's (B-018)" },
-        { "method": "match", "effect": "read", "note": "evaluates the condition it was built with against a record in memory; a javascript: script in it is EXEC-QUERY-SCRIPT's (B-018)" },
+        {
+          "method": "checkRecord",
+          "effect": "read",
+          "note": "evaluates a condition against a record in memory; a javascript: script in the condition is EXEC-QUERY-SCRIPT's (B-018)"
+        },
+        {
+          "method": "match",
+          "effect": "read",
+          "note": "evaluates the condition it was built with against a record in memory; a javascript: script in it is EXEC-QUERY-SCRIPT's (B-018)"
+        },
         { "method": "setCaseSensitive", "effect": "read" },
         { "method": "setEnforceSecurity", "effect": "read" }
       ]
@@ -763,7 +795,12 @@
       "group": "platform",
       "source": "ServiceNow API reference, GlidePluginManager (server, global)",
       "methods": [
-        { "method": "activate*", "effect": "WRITE-SCHEMA", "documented": false, "note": "a prefix row: activatePlugin and every method whose name starts with activate" },
+        {
+          "method": "activate*",
+          "effect": "WRITE-SCHEMA",
+          "documented": false,
+          "note": "a prefix row: activatePlugin and every method whose name starts with activate"
+        },
         { "method": "isActive", "effect": "read" }
       ]
     },
@@ -845,7 +882,11 @@
       "group": "platform",
       "source": "ServiceNow API reference, GlideappCalculationHelper (server, global)",
       "methods": [
-        { "method": "addItemToExistingRequest", "effect": "WRITE-DML", "note": "adds a requested item to an existing request (records of sc_req_item and sc_request)" },
+        {
+          "method": "addItemToExistingRequest",
+          "effect": "WRITE-DML",
+          "note": "adds a requested item to an existing request (records of sc_req_item and sc_request)"
+        },
         { "method": "rebalanceRequest", "effect": "WRITE-DML", "note": "recalculates a request's items and totals and saves them" }
       ]
     },
@@ -1066,9 +1107,7 @@
       "name": "Class",
       "group": "platform",
       "source": "ServiceNow API reference, Class (server, global)",
-      "methods": [
-        { "method": "create", "effect": "read", "note": "makes a class of the script's own code" }
-      ]
+      "methods": [{ "method": "create", "effect": "read", "note": "makes a class of the script's own code" }]
     },
     {
       "name": "AbstractAjaxProcessor",
@@ -1152,9 +1191,7 @@
       "source": "No ServiceNow API reference page: an internal class, available in Scripts - Background (server-globals.json, verified: false); its methods are the catalogue's rows (glide-api.json)",
       "documented": false,
       "reference": "WRITE-BULK",
-      "methods": [
-        { "method": "execute", "effect": "WRITE-BULK", "documented": false }
-      ]
+      "methods": [{ "method": "execute", "effect": "WRITE-BULK", "documented": false }]
     },
     {
       "name": "GlideMultipleDelete",
@@ -1162,9 +1199,7 @@
       "source": "No ServiceNow API reference page: an internal class, available in Scripts - Background (server-globals.json, verified: false); its methods are the catalogue's rows (glide-api.json)",
       "documented": false,
       "reference": "WRITE-BULK",
-      "methods": [
-        { "method": "execute", "effect": "WRITE-BULK", "documented": false }
-      ]
+      "methods": [{ "method": "execute", "effect": "WRITE-BULK", "documented": false }]
     },
     {
       "name": "GlideTableCreator",
@@ -1212,18 +1247,14 @@
       "source": "No ServiceNow API reference page: an internal class, available in Scripts - Background (server-globals.json, verified: false); its methods are the catalogue's rows (glide-api.json)",
       "documented": false,
       "reference": "SEC-IMPERSONATE",
-      "methods": [
-        { "method": "onlineImpersonate", "effect": "SEC-IMPERSONATE", "documented": false }
-      ]
+      "methods": [{ "method": "onlineImpersonate", "effect": "SEC-IMPERSONATE", "documented": false }]
     },
     {
       "name": "GlideCacheManager",
       "group": "platform-internal",
       "source": "No ServiceNow API reference page: an internal class, available in Scripts - Background (server-globals.json, verified: false); its methods are the catalogue's rows (glide-api.json)",
       "documented": false,
-      "methods": [
-        { "method": "flush*", "effect": "SEC-CACHE-FLUSH", "documented": false, "note": "a prefix row: every method whose name starts with flush" }
-      ]
+      "methods": [{ "method": "flush*", "effect": "SEC-CACHE-FLUSH", "documented": false, "note": "a prefix row: every method whose name starts with flush" }]
     },
     {
       "name": "GlideHTTPRequest",
@@ -1264,18 +1295,14 @@
       "group": "platform-internal",
       "source": "No ServiceNow API reference page: an internal class, available in Scripts - Background (server-globals.json, verified: false); its methods are the catalogue's rows (glide-api.json)",
       "documented": false,
-      "methods": [
-        { "method": "saveRecord", "effect": "WRITE-UPDATESET-ADD", "documented": false }
-      ]
+      "methods": [{ "method": "saveRecord", "effect": "WRITE-UPDATESET-ADD", "documented": false }]
     },
     {
       "name": "GlideProperties",
       "group": "platform-internal",
       "source": "No ServiceNow API reference page: an internal class, available in Scripts - Background (server-globals.json, verified: false); its methods are the catalogue's rows (glide-api.json)",
       "documented": false,
-      "methods": [
-        { "method": "set", "effect": "WRITE-PROPERTY", "documented": false }
-      ]
+      "methods": [{ "method": "set", "effect": "WRITE-PROPERTY", "documented": false }]
     },
     {
       "name": "GlideController",
@@ -1297,9 +1324,7 @@
       "group": "platform-internal",
       "source": "No ServiceNow API reference page: an internal class, available in Scripts - Background (server-globals.json, verified: false); its methods are the catalogue's rows (glide-api.json)",
       "documented": false,
-      "methods": [
-        { "method": "executeNow", "effect": "EXEC-ASYNC-JOB", "documented": false }
-      ]
+      "methods": [{ "method": "executeNow", "effect": "EXEC-ASYNC-JOB", "documented": false }]
     },
     {
       "name": "ScheduleOnce",

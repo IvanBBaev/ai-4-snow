@@ -23,7 +23,13 @@
     { "name": "GlideMultipleUpdate", "verified": false },
     { "name": "GlideMultipleDelete", "verified": false },
     { "name": "A4S", "verified": true },
-    { "name": "TableUtils", "open": true, "tableArg": 0, "source": "https://www.servicenow.com/docs/r/australia/api-reference/server-api-reference/c_TableUtilsAPI.html", "verified": true },
+    {
+      "name": "TableUtils",
+      "open": true,
+      "tableArg": 0,
+      "source": "https://www.servicenow.com/docs/r/australia/api-reference/server-api-reference/c_TableUtilsAPI.html",
+      "verified": true
+    },
     { "name": "Class", "verified": true },
     { "name": "Object", "verified": true }
   ],
@@ -31,44 +37,194 @@
     { "class": "GlideRecord", "method": "insert", "rule": "WRITE-DML", "dml": true, "effect": "inserts a record", "verified": true },
     { "class": "GlideRecord", "method": "update", "rule": "WRITE-DML", "dml": true, "effect": "updates the current record", "verified": true },
     { "class": "GlideRecord", "method": "deleteRecord", "rule": "WRITE-DML", "dml": true, "effect": "deletes the current record", "verified": true },
-    { "class": "GlideRecord", "method": "insertWithReferences", "rule": "WRITE-DML", "dml": true, "effect": "inserts a record and the referenced records it creates", "verified": true },
-    { "class": "GlideRecord", "method": "updateWithReferences", "rule": "WRITE-DML", "dml": true, "effect": "updates the current record and the referenced records", "verified": true },
-    { "class": "GlideRecord", "method": "applyTemplate", "rule": null, "effect": "fills fields from a template in memory; the insert() or update() after it writes them (WRITE-DML)", "verified": true },
-    { "class": "GlideRecord", "method": "updateMultiple", "rule": "WRITE-BULK", "dml": true, "effect": "updates every record that matches the query", "verified": true },
-    { "class": "GlideRecord", "method": "deleteMultiple", "rule": "WRITE-BULK", "dml": true, "effect": "deletes every record that matches the query", "verified": true },
-    { "class": "GlideRecord", "method": "setWorkflow", "when": { "arg": 0, "equals": false }, "rule": "WRITE-NO-WORKFLOW", "effect": "skips business rules, audit and notifications on later writes", "verified": true },
-    { "class": "GlideRecord", "method": "setUseEngines", "when": { "arg": 0, "equals": false }, "rule": "WRITE-NO-WORKFLOW", "effect": "skips the data policy and other engines on later writes", "verified": false },
-    { "class": "GlideRecord", "method": "autoSysFields", "when": { "arg": 0, "equals": false }, "rule": "WRITE-AUTOSYSFIELDS", "effect": "stops sys_updated_by/sys_updated_on and the other system fields from being set", "verified": true },
-    { "class": "GlideRecord", "method": "setForceUpdate", "when": { "arg": 0, "equals": true }, "rule": "WRITE-AUTOSYSFIELDS", "effect": "writes the record even when no field changed", "verified": true },
+    {
+      "class": "GlideRecord",
+      "method": "insertWithReferences",
+      "rule": "WRITE-DML",
+      "dml": true,
+      "effect": "inserts a record and the referenced records it creates",
+      "verified": true
+    },
+    {
+      "class": "GlideRecord",
+      "method": "updateWithReferences",
+      "rule": "WRITE-DML",
+      "dml": true,
+      "effect": "updates the current record and the referenced records",
+      "verified": true
+    },
+    {
+      "class": "GlideRecord",
+      "method": "applyTemplate",
+      "rule": null,
+      "effect": "fills fields from a template in memory; the insert() or update() after it writes them (WRITE-DML)",
+      "verified": true
+    },
+    {
+      "class": "GlideRecord",
+      "method": "updateMultiple",
+      "rule": "WRITE-BULK",
+      "dml": true,
+      "effect": "updates every record that matches the query",
+      "verified": true
+    },
+    {
+      "class": "GlideRecord",
+      "method": "deleteMultiple",
+      "rule": "WRITE-BULK",
+      "dml": true,
+      "effect": "deletes every record that matches the query",
+      "verified": true
+    },
+    {
+      "class": "GlideRecord",
+      "method": "setWorkflow",
+      "when": { "arg": 0, "equals": false },
+      "rule": "WRITE-NO-WORKFLOW",
+      "effect": "skips business rules, audit and notifications on later writes",
+      "verified": true
+    },
+    {
+      "class": "GlideRecord",
+      "method": "setUseEngines",
+      "when": { "arg": 0, "equals": false },
+      "rule": "WRITE-NO-WORKFLOW",
+      "effect": "skips the data policy and other engines on later writes",
+      "verified": false
+    },
+    {
+      "class": "GlideRecord",
+      "method": "autoSysFields",
+      "when": { "arg": 0, "equals": false },
+      "rule": "WRITE-AUTOSYSFIELDS",
+      "effect": "stops sys_updated_by/sys_updated_on and the other system fields from being set",
+      "verified": true
+    },
+    {
+      "class": "GlideRecord",
+      "method": "setForceUpdate",
+      "when": { "arg": 0, "equals": true },
+      "rule": "WRITE-AUTOSYSFIELDS",
+      "effect": "writes the record even when no field changed",
+      "verified": true
+    },
     { "class": "GlideMultipleUpdate", "method": "execute", "rule": "WRITE-BULK", "effect": "updates every record that matches the query", "verified": false },
     { "class": "GlideMultipleDelete", "method": "execute", "rule": "WRITE-BULK", "effect": "deletes every record that matches the query", "verified": false },
     { "class": "GlideQuery", "method": "insert", "rule": "WRITE-DML", "dml": true, "effect": "inserts a record", "verified": true },
     { "class": "GlideQuery", "method": "update", "rule": "WRITE-DML", "dml": true, "effect": "updates the record the query selects", "verified": true },
     { "class": "GlideQuery", "method": "insertOrUpdate", "rule": "WRITE-DML", "dml": true, "effect": "inserts or updates a record", "verified": true },
-    { "class": "GlideQuery", "method": "updateMultiple", "rule": "WRITE-BULK", "dml": true, "effect": "updates every record that matches the query", "verified": true },
-    { "class": "GlideQuery", "method": "deleteMultiple", "rule": "WRITE-BULK", "dml": true, "effect": "deletes every record that matches the query", "verified": true },
-    { "class": "GlideQuery", "method": "disableWorkflow", "rule": "WRITE-NO-WORKFLOW", "effect": "skips business rules, audit and notifications on the write", "verified": true },
-    { "class": "GlideQuery", "method": "disableAutoSysFields", "rule": "WRITE-AUTOSYSFIELDS", "effect": "stops the system fields from being set on the write", "verified": true },
-    { "class": "GlideQuery", "method": "forceUpdate", "rule": "WRITE-AUTOSYSFIELDS", "effect": "writes the record even when no field changed", "verified": true },
-    { "class": "GlideElement", "method": "getDecryptedValue", "rule": "SEC-DECRYPT", "effect": "returns the clear text of an encrypted field", "verified": true },
+    {
+      "class": "GlideQuery",
+      "method": "updateMultiple",
+      "rule": "WRITE-BULK",
+      "dml": true,
+      "effect": "updates every record that matches the query",
+      "verified": true
+    },
+    {
+      "class": "GlideQuery",
+      "method": "deleteMultiple",
+      "rule": "WRITE-BULK",
+      "dml": true,
+      "effect": "deletes every record that matches the query",
+      "verified": true
+    },
+    {
+      "class": "GlideQuery",
+      "method": "disableWorkflow",
+      "rule": "WRITE-NO-WORKFLOW",
+      "effect": "skips business rules, audit and notifications on the write",
+      "verified": true
+    },
+    {
+      "class": "GlideQuery",
+      "method": "disableAutoSysFields",
+      "rule": "WRITE-AUTOSYSFIELDS",
+      "effect": "stops the system fields from being set on the write",
+      "verified": true
+    },
+    {
+      "class": "GlideQuery",
+      "method": "forceUpdate",
+      "rule": "WRITE-AUTOSYSFIELDS",
+      "effect": "writes the record even when no field changed",
+      "verified": true
+    },
+    {
+      "class": "GlideElement",
+      "method": "getDecryptedValue",
+      "rule": "SEC-DECRYPT",
+      "effect": "returns the clear text of an encrypted field",
+      "verified": true
+    },
     { "class": "GlideUser", "method": "savePreference", "rule": "WRITE-PREFERENCE", "effect": "saves a user preference record", "verified": true },
     { "class": "GlideUser", "method": "setPreference", "rule": "WRITE-PREFERENCE", "effect": "changes a user preference", "verified": false },
     { "class": "GlideSession", "method": "impersonate", "rule": "SEC-IMPERSONATE", "effect": "switches the session to another user", "verified": false },
     { "class": "GlideSession", "method": "loadUserBy*", "rule": "SEC-IMPERSONATE", "effect": "loads another user into the session", "verified": false },
     { "class": "GlideSession", "method": "putProperty", "rule": "SEC-SESSION-MUTATION", "effect": "stores a value in the user's session", "verified": true },
-    { "class": "GlideSession", "method": "putClientData", "rule": "SEC-SESSION-MUTATION", "effect": "stores client data in the user's session", "verified": true },
-    { "class": "GlideSession", "method": "clearClientData", "rule": "SEC-SESSION-MUTATION", "effect": "removes client data from the user's session", "verified": true },
-    { "class": "GlideSession", "method": "setStrictQuery", "rule": "SEC-SESSION-MUTATION", "effect": "changes how the session treats invalid queries", "verified": false },
+    {
+      "class": "GlideSession",
+      "method": "putClientData",
+      "rule": "SEC-SESSION-MUTATION",
+      "effect": "stores client data in the user's session",
+      "verified": true
+    },
+    {
+      "class": "GlideSession",
+      "method": "clearClientData",
+      "rule": "SEC-SESSION-MUTATION",
+      "effect": "removes client data from the user's session",
+      "verified": true
+    },
+    {
+      "class": "GlideSession",
+      "method": "setStrictQuery",
+      "rule": "SEC-SESSION-MUTATION",
+      "effect": "changes how the session treats invalid queries",
+      "verified": false
+    },
     { "class": "GlideSession", "method": "setLanguage", "rule": "SEC-SESSION-MUTATION", "effect": "changes the session language", "verified": false },
     { "class": "GlideSession", "method": "getCurrentDomainID", "rule": null, "effect": "reads the sys_id of the session's current domain, as ai-4-snow's own discovery and run prelude do (ARCH-09)", "verified": false },
     { "class": "gs", "method": "setProperty", "rule": "WRITE-PROPERTY", "effect": "changes a system property for the whole instance", "verified": true },
-    { "class": "GlideProperties", "method": "set", "rule": "WRITE-PROPERTY", "bare": false, "effect": "changes a system property for the whole instance", "verified": false },
-    { "class": "gs", "method": "eventQueue", "rule": "SIDE-EVENT", "effect": "queues an event that can trigger notifications and script actions", "verified": true },
-    { "class": "gs", "method": "eventQueueScheduled", "rule": "SIDE-EVENT", "effect": "schedules an event that can trigger notifications and script actions", "verified": true },
-    { "class": "gs", "method": "include", "when": { "arg": 0, "constant": false }, "rule": "EXEC-DYNAMIC", "effect": "loads a script include whose name is computed at run time", "verified": true },
+    {
+      "class": "GlideProperties",
+      "method": "set",
+      "rule": "WRITE-PROPERTY",
+      "bare": false,
+      "effect": "changes a system property for the whole instance",
+      "verified": false
+    },
+    {
+      "class": "gs",
+      "method": "eventQueue",
+      "rule": "SIDE-EVENT",
+      "effect": "queues an event that can trigger notifications and script actions",
+      "verified": true
+    },
+    {
+      "class": "gs",
+      "method": "eventQueueScheduled",
+      "rule": "SIDE-EVENT",
+      "effect": "schedules an event that can trigger notifications and script actions",
+      "verified": true
+    },
+    {
+      "class": "gs",
+      "method": "include",
+      "when": { "arg": 0, "constant": false },
+      "rule": "EXEC-DYNAMIC",
+      "effect": "loads a script include whose name is computed at run time",
+      "verified": true
+    },
     { "class": "gs", "method": "executeNow", "rule": "EXEC-ASYNC-JOB", "effect": "runs a scheduled job after the script returns", "verified": false },
     { "class": "gs", "method": "cacheFlush", "rule": "SEC-CACHE-FLUSH", "effect": "flushes the instance caches", "verified": false },
-    { "class": "gs", "method": "setCurrentApplicationId", "rule": "SEC-SESSION-MUTATION", "effect": "switches the user's current application", "verified": false },
+    {
+      "class": "gs",
+      "method": "setCurrentApplicationId",
+      "rule": "SEC-SESSION-MUTATION",
+      "effect": "switches the user's current application",
+      "verified": false
+    },
     { "class": "GlideSysAttachment", "method": "write", "rule": "SIDE-ATTACHMENT", "effect": "attaches a file to a record", "verified": true },
     { "class": "GlideSysAttachment", "method": "writeBase64", "rule": "SIDE-ATTACHMENT", "effect": "attaches a file to a record", "verified": true },
     { "class": "GlideSysAttachment", "method": "writeContentStream", "rule": "SIDE-ATTACHMENT", "effect": "attaches a file to a record", "verified": true },
@@ -80,31 +236,106 @@
     { "class": "GlideSysAttachment", "method": "getContentStream", "rule": null, "effect": "reads an attachment", "verified": true },
     { "class": "sn_fd.FlowAPI", "method": "startFlow", "rule": "SIDE-FLOW", "effect": "starts a flow that runs after the script returns", "verified": true },
     { "class": "sn_fd.FlowAPI", "method": "executeFlow", "rule": "SIDE-FLOW", "effect": "runs a flow and its actions", "verified": true },
-    { "class": "sn_fd.FlowAPI", "method": "startSubflow", "rule": "SIDE-FLOW", "effect": "starts a subflow that runs after the script returns", "verified": true },
+    {
+      "class": "sn_fd.FlowAPI",
+      "method": "startSubflow",
+      "rule": "SIDE-FLOW",
+      "effect": "starts a subflow that runs after the script returns",
+      "verified": true
+    },
     { "class": "sn_fd.FlowAPI", "method": "executeSubflow", "rule": "SIDE-FLOW", "effect": "runs a subflow and its actions", "verified": true },
-    { "class": "sn_fd.FlowAPI", "method": "startAction", "rule": "SIDE-FLOW", "effect": "starts an action that runs after the script returns", "verified": true },
+    {
+      "class": "sn_fd.FlowAPI",
+      "method": "startAction",
+      "rule": "SIDE-FLOW",
+      "effect": "starts an action that runs after the script returns",
+      "verified": true
+    },
     { "class": "sn_fd.FlowAPI", "method": "executeAction", "rule": "SIDE-FLOW", "effect": "runs an action", "verified": true },
     { "class": "sn_fd.FlowAPI", "method": "getRunner", "rule": "SIDE-FLOW", "effect": "builds a flow, subflow or action run", "verified": true },
     { "class": "Workflow", "method": "startFlow", "rule": "SIDE-FLOW", "effect": "starts a legacy workflow", "verified": true },
     { "class": "sn_ws.RESTMessageV2", "method": "execute", "rule": "SIDE-OUTBOUND", "effect": "sends an HTTP request to an external system", "verified": true },
-    { "class": "sn_ws.RESTMessageV2", "method": "executeAsync", "rule": "SIDE-OUTBOUND", "effect": "sends an HTTP request to an external system", "verified": true },
+    {
+      "class": "sn_ws.RESTMessageV2",
+      "method": "executeAsync",
+      "rule": "SIDE-OUTBOUND",
+      "effect": "sends an HTTP request to an external system",
+      "verified": true
+    },
     { "class": "sn_ws.SOAPMessageV2", "method": "execute", "rule": "SIDE-OUTBOUND", "effect": "sends a SOAP request to an external system", "verified": true },
-    { "class": "sn_ws.SOAPMessageV2", "method": "executeAsync", "rule": "SIDE-OUTBOUND", "effect": "sends a SOAP request to an external system", "verified": true },
+    {
+      "class": "sn_ws.SOAPMessageV2",
+      "method": "executeAsync",
+      "rule": "SIDE-OUTBOUND",
+      "effect": "sends a SOAP request to an external system",
+      "verified": true
+    },
     { "class": "GlideEncrypter", "method": "decrypt", "rule": "SEC-DECRYPT", "effect": "decrypts a value", "verified": true },
     { "class": "GlideEncrypter", "method": "encrypt", "rule": "SEC-DECRYPT", "effect": "encrypts a value with the instance key", "verified": true },
-    { "class": "GlideImpersonate", "method": "onlineImpersonate", "rule": "SEC-IMPERSONATE", "effect": "switches the session to another user", "verified": false },
+    {
+      "class": "GlideImpersonate",
+      "method": "onlineImpersonate",
+      "rule": "SEC-IMPERSONATE",
+      "effect": "switches the session to another user",
+      "verified": false
+    },
     { "class": "GlideCacheManager", "method": "flush*", "rule": "SEC-CACHE-FLUSH", "effect": "flushes instance caches", "verified": false },
-    { "class": "SncTriggerSynchronizer", "method": "executeNow", "rule": "EXEC-ASYNC-JOB", "effect": "runs a scheduled job after the script returns", "verified": false },
+    {
+      "class": "SncTriggerSynchronizer",
+      "method": "executeNow",
+      "rule": "EXEC-ASYNC-JOB",
+      "effect": "runs a scheduled job after the script returns",
+      "verified": false
+    },
     { "class": "GlideUpdateSet", "method": "set", "rule": "WRITE-UPDATESET", "effect": "switches the user's current update set", "verified": false },
     { "class": "GlideUpdateSet", "method": "create", "rule": "WRITE-UPDATESET", "effect": "creates an update set", "verified": false },
-    { "class": "GlideUpdateManager2", "method": "saveRecord", "rule": "WRITE-UPDATESET-ADD", "effect": "writes a record into the current update set, to be promoted with it", "verified": false },
+    {
+      "class": "GlideUpdateManager2",
+      "method": "saveRecord",
+      "rule": "WRITE-UPDATESET-ADD",
+      "effect": "writes a record into the current update set, to be promoted with it",
+      "verified": false
+    },
     { "class": "GlidePluginManager", "method": "activate*", "rule": "WRITE-SCHEMA", "effect": "activates a plugin, which cannot be undone", "verified": false },
-    { "class": "TableUtils", "method": "drop", "rule": "WRITE-SCHEMA", "tableArg": 0, "effect": "permanently deletes the table and its data; no rollback context covers DDL", "verified": true },
-    { "class": "TableUtils", "method": "dropAndClean", "rule": "WRITE-SCHEMA", "tableArg": 0, "effect": "permanently deletes the table and its data, and removes the references to it; no rollback context covers DDL", "verified": true },
-    { "class": "TableUtils", "method": "dropTableAndExtensions", "rule": "WRITE-SCHEMA", "tableArg": 0, "effect": "permanently deletes the table, every table that extends it and their data, and removes the references to them; no rollback context covers DDL", "verified": true },
-    { "class": "TableUtils", "method": "drop*", "rule": "WRITE-SCHEMA", "effect": "permanently deletes the table and its data; no rollback context covers DDL", "verified": false },
+    {
+      "class": "TableUtils",
+      "method": "drop",
+      "rule": "WRITE-SCHEMA",
+      "tableArg": 0,
+      "effect": "permanently deletes the table and its data; no rollback context covers DDL",
+      "verified": true
+    },
+    {
+      "class": "TableUtils",
+      "method": "dropAndClean",
+      "rule": "WRITE-SCHEMA",
+      "tableArg": 0,
+      "effect": "permanently deletes the table and its data, and removes the references to it; no rollback context covers DDL",
+      "verified": true
+    },
+    {
+      "class": "TableUtils",
+      "method": "dropTableAndExtensions",
+      "rule": "WRITE-SCHEMA",
+      "tableArg": 0,
+      "effect": "permanently deletes the table, every table that extends it and their data, and removes the references to them; no rollback context covers DDL",
+      "verified": true
+    },
+    {
+      "class": "TableUtils",
+      "method": "drop*",
+      "rule": "WRITE-SCHEMA",
+      "effect": "permanently deletes the table and its data; no rollback context covers DDL",
+      "verified": false
+    },
     { "class": "TableUtils", "method": "getAbsoluteBase", "rule": null, "effect": "reads the base table the table extends", "verified": true },
-    { "class": "TableUtils", "method": "getAllExtensions", "rule": null, "effect": "reads the tables that extend the table, the table included", "verified": true },
+    {
+      "class": "TableUtils",
+      "method": "getAllExtensions",
+      "rule": null,
+      "effect": "reads the tables that extend the table, the table included",
+      "verified": true
+    },
     { "class": "TableUtils", "method": "getHierarchy", "rule": null, "effect": "reads the tables of the table's hierarchy", "verified": true },
     { "class": "TableUtils", "method": "getTables", "rule": null, "effect": "reads the table and the tables it extends", "verified": true },
     { "class": "TableUtils", "method": "getTableExtensions", "rule": null, "effect": "reads the tables that extend the table", "verified": true },
@@ -115,43 +346,205 @@
     { "class": "java.lang.Class", "method": "forName", "rule": "EXEC-JAVA", "effect": "loads a Java class by name", "verified": true },
     { "class": "A4S", "method": "mustInsert", "rule": "WRITE-DML", "dml": true, "effect": "inserts the record it is given", "verified": true },
     { "class": "A4S", "method": "mustUpdate", "rule": "WRITE-DML", "dml": true, "effect": "updates the record it is given", "verified": true },
-    { "class": "gs", "method": "setRedirect", "rule": "SEC-SESSION-MUTATION", "effect": "changes where the transaction that runs the script sends the browser", "verified": true },
-    { "class": "gs", "method": "setReturn", "rule": "SEC-SESSION-MUTATION", "effect": "changes the page the transaction that runs the script returns to", "verified": true },
-    { "class": "gs", "method": "workflowFlush", "rule": "EXEC-ASYNC-JOB", "effect": "deletes the open scheduled jobs (sys_trigger) of a record", "verified": true },
-    { "class": "GlideCertificateEncryption", "method": "generateMac", "rule": "SEC-DECRYPT", "effect": "computes a MAC with a key the instance keeps", "verified": true },
-    { "class": "GlideCertificateEncryption", "method": "sign", "rule": "SEC-DECRYPT", "bare": false, "effect": "signs data with a key the instance keeps", "verified": true },
-    { "class": "GlideEmailOutbound", "method": "save", "rule": "SIDE-EMAIL", "bare": false, "effect": "creates the e-mail record, which the instance sends", "verified": true },
-    { "class": "GlideOAuthClient", "method": "getToken", "rule": "SEC-DECRYPT", "bare": false, "effect": "returns a stored OAuth token in clear text", "verified": true },
-    { "class": "GlideOAuthClient", "method": "requestToken", "rule": "SIDE-OUTBOUND", "effect": "asks an OAuth provider for a token and stores it", "verified": true },
-    { "class": "GlideOAuthClient", "method": "requestTokenByRequest", "rule": "SIDE-OUTBOUND", "effect": "asks an OAuth provider for a token and stores it", "verified": true },
+    {
+      "class": "gs",
+      "method": "setRedirect",
+      "rule": "SEC-SESSION-MUTATION",
+      "effect": "changes where the transaction that runs the script sends the browser",
+      "verified": true
+    },
+    {
+      "class": "gs",
+      "method": "setReturn",
+      "rule": "SEC-SESSION-MUTATION",
+      "effect": "changes the page the transaction that runs the script returns to",
+      "verified": true
+    },
+    {
+      "class": "gs",
+      "method": "workflowFlush",
+      "rule": "EXEC-ASYNC-JOB",
+      "effect": "deletes the open scheduled jobs (sys_trigger) of a record",
+      "verified": true
+    },
+    {
+      "class": "GlideCertificateEncryption",
+      "method": "generateMac",
+      "rule": "SEC-DECRYPT",
+      "effect": "computes a MAC with a key the instance keeps",
+      "verified": true
+    },
+    {
+      "class": "GlideCertificateEncryption",
+      "method": "sign",
+      "rule": "SEC-DECRYPT",
+      "bare": false,
+      "effect": "signs data with a key the instance keeps",
+      "verified": true
+    },
+    {
+      "class": "GlideEmailOutbound",
+      "method": "save",
+      "rule": "SIDE-EMAIL",
+      "bare": false,
+      "effect": "creates the e-mail record, which the instance sends",
+      "verified": true
+    },
+    {
+      "class": "GlideOAuthClient",
+      "method": "getToken",
+      "rule": "SEC-DECRYPT",
+      "bare": false,
+      "effect": "returns a stored OAuth token in clear text",
+      "verified": true
+    },
+    {
+      "class": "GlideOAuthClient",
+      "method": "requestToken",
+      "rule": "SIDE-OUTBOUND",
+      "effect": "asks an OAuth provider for a token and stores it",
+      "verified": true
+    },
+    {
+      "class": "GlideOAuthClient",
+      "method": "requestTokenByRequest",
+      "rule": "SIDE-OUTBOUND",
+      "effect": "asks an OAuth provider for a token and stores it",
+      "verified": true
+    },
     { "class": "GlideOAuthClient", "method": "revokeToken", "rule": "SIDE-OUTBOUND", "effect": "asks an OAuth provider to revoke a token", "verified": true },
-    { "class": "GlideScopedEvaluator", "method": "evaluateScript", "rule": "EXEC-DYNAMIC", "effect": "runs the script a field of a record holds", "verified": true },
-    { "class": "GlideScriptedProcessor", "method": "redirect", "rule": "SEC-SESSION-MUTATION", "bare": false, "effect": "changes the response of the transaction that runs the script", "verified": true },
-    { "class": "GlideScriptedProcessor", "method": "writeJSON", "rule": "SEC-SESSION-MUTATION", "bare": false, "effect": "writes the response of the transaction that runs the script", "verified": true },
-    { "class": "GlideScriptedProcessor", "method": "writeOutput", "rule": "SEC-SESSION-MUTATION", "bare": false, "effect": "writes the response of the transaction that runs the script", "verified": true },
-    { "class": "GlideServletResponse", "method": "setContentType", "rule": "SEC-SESSION-MUTATION", "bare": false, "effect": "changes the response of the transaction that runs the script", "verified": true },
-    { "class": "GlideServletResponse", "method": "setHeader", "rule": "SEC-SESSION-MUTATION", "bare": false, "effect": "changes the response of the transaction that runs the script", "verified": true },
-    { "class": "GlideServletResponse", "method": "setStatus", "rule": "SEC-SESSION-MUTATION", "bare": false, "effect": "changes the response of the transaction that runs the script", "verified": true },
-    { "class": "GlideappCalculationHelper", "method": "addItemToExistingRequest", "rule": "WRITE-DML", "effect": "adds a requested item to an existing request", "verified": true },
-    { "class": "GlideappCalculationHelper", "method": "rebalanceRequest", "rule": "WRITE-DML", "effect": "recalculates the items and totals of a request and saves them", "verified": true },
+    {
+      "class": "GlideScopedEvaluator",
+      "method": "evaluateScript",
+      "rule": "EXEC-DYNAMIC",
+      "effect": "runs the script a field of a record holds",
+      "verified": true
+    },
+    {
+      "class": "GlideScriptedProcessor",
+      "method": "redirect",
+      "rule": "SEC-SESSION-MUTATION",
+      "bare": false,
+      "effect": "changes the response of the transaction that runs the script",
+      "verified": true
+    },
+    {
+      "class": "GlideScriptedProcessor",
+      "method": "writeJSON",
+      "rule": "SEC-SESSION-MUTATION",
+      "bare": false,
+      "effect": "writes the response of the transaction that runs the script",
+      "verified": true
+    },
+    {
+      "class": "GlideScriptedProcessor",
+      "method": "writeOutput",
+      "rule": "SEC-SESSION-MUTATION",
+      "bare": false,
+      "effect": "writes the response of the transaction that runs the script",
+      "verified": true
+    },
+    {
+      "class": "GlideServletResponse",
+      "method": "setContentType",
+      "rule": "SEC-SESSION-MUTATION",
+      "bare": false,
+      "effect": "changes the response of the transaction that runs the script",
+      "verified": true
+    },
+    {
+      "class": "GlideServletResponse",
+      "method": "setHeader",
+      "rule": "SEC-SESSION-MUTATION",
+      "bare": false,
+      "effect": "changes the response of the transaction that runs the script",
+      "verified": true
+    },
+    {
+      "class": "GlideServletResponse",
+      "method": "setStatus",
+      "rule": "SEC-SESSION-MUTATION",
+      "bare": false,
+      "effect": "changes the response of the transaction that runs the script",
+      "verified": true
+    },
+    {
+      "class": "GlideappCalculationHelper",
+      "method": "addItemToExistingRequest",
+      "rule": "WRITE-DML",
+      "effect": "adds a requested item to an existing request",
+      "verified": true
+    },
+    {
+      "class": "GlideappCalculationHelper",
+      "method": "rebalanceRequest",
+      "rule": "WRITE-DML",
+      "effect": "recalculates the items and totals of a request and saves them",
+      "verified": true
+    },
     { "class": "Workflow", "method": "broadcastEvent", "rule": "SIDE-FLOW", "effect": "sends an event to a running legacy workflow", "verified": true },
-    { "class": "Workflow", "method": "cancel", "rule": "SIDE-FLOW", "bare": false, "effect": "cancels every running legacy workflow of a record", "verified": true },
+    {
+      "class": "Workflow",
+      "method": "cancel",
+      "rule": "SIDE-FLOW",
+      "bare": false,
+      "effect": "cancels every running legacy workflow of a record",
+      "verified": true
+    },
     { "class": "Workflow", "method": "cancelContext", "rule": "SIDE-FLOW", "effect": "cancels a running legacy workflow", "verified": true },
     { "class": "Workflow", "method": "deleteWorkflow", "rule": "SIDE-FLOW", "effect": "deletes the legacy workflows of a record", "verified": true },
-    { "class": "Workflow", "method": "fireEvent", "rule": "SIDE-FLOW", "effect": "fires an event in the running legacy workflows of a record", "verified": true },
-    { "class": "Workflow", "method": "fireEventById", "rule": "SIDE-FLOW", "effect": "fires an event in the running legacy workflows of a record", "verified": true },
+    {
+      "class": "Workflow",
+      "method": "fireEvent",
+      "rule": "SIDE-FLOW",
+      "effect": "fires an event in the running legacy workflows of a record",
+      "verified": true
+    },
+    {
+      "class": "Workflow",
+      "method": "fireEventById",
+      "rule": "SIDE-FLOW",
+      "effect": "fires an event in the running legacy workflows of a record",
+      "verified": true
+    },
     { "class": "Workflow", "method": "restartWorkflow", "rule": "SIDE-FLOW", "effect": "restarts the legacy workflows of a record", "verified": true },
     { "class": "Workflow", "method": "runFlows", "rule": "SIDE-FLOW", "effect": "runs the legacy workflows of a record for an operation", "verified": true },
     { "class": "Workflow", "method": "startFlowFromContextInsert", "rule": "SIDE-FLOW", "effect": "starts a legacy workflow", "verified": true },
-    { "class": "Workflow", "method": "startFlowRetroactive", "rule": "SIDE-FLOW", "effect": "starts a legacy workflow as if it had started earlier", "verified": true },
+    {
+      "class": "Workflow",
+      "method": "startFlowRetroactive",
+      "rule": "SIDE-FLOW",
+      "effect": "starts a legacy workflow as if it had started earlier",
+      "verified": true
+    },
     { "class": "RESTMessageV2", "method": "execute", "rule": "SIDE-OUTBOUND", "effect": "sends an HTTP request to an external system", "verified": true },
     { "class": "RESTMessageV2", "method": "executeAsync", "rule": "SIDE-OUTBOUND", "effect": "sends an HTTP request to an external system", "verified": true },
-    { "class": "RESTMessageV2", "method": "saveResponseBodyAsAttachment", "rule": "SIDE-ATTACHMENT", "effect": "saves the response as an attachment of a record", "verified": true },
+    {
+      "class": "RESTMessageV2",
+      "method": "saveResponseBodyAsAttachment",
+      "rule": "SIDE-ATTACHMENT",
+      "effect": "saves the response as an attachment of a record",
+      "verified": true
+    },
     { "class": "SOAPMessageV2", "method": "execute", "rule": "SIDE-OUTBOUND", "effect": "sends a SOAP request to an external system", "verified": true },
     { "class": "SOAPMessageV2", "method": "executeAsync", "rule": "SIDE-OUTBOUND", "effect": "sends a SOAP request to an external system", "verified": true },
-    { "class": "sn_atf.ScheduledRunsExecutor", "method": "start", "rule": "EXEC-ATF", "bare": false, "effect": "starts the scheduled run of automated test suites (ATF)", "verified": true },
+    {
+      "class": "sn_atf.ScheduledRunsExecutor",
+      "method": "start",
+      "rule": "EXEC-ATF",
+      "bare": false,
+      "effect": "starts the scheduled run of automated test suites (ATF)",
+      "verified": true
+    },
     { "class": "sn_atf.ScheduledRunsExecutor", "method": "setScheduleSysId", "rule": null, "effect": "names the schedule the run starts", "verified": true },
-    { "class": "sn_atf.ExecuteUserTest", "method": "start", "rule": "EXEC-ATF", "bare": false, "effect": "starts an automated test (ATF) as a user", "verified": false }
+    {
+      "class": "sn_atf.ExecuteUserTest",
+      "method": "start",
+      "rule": "EXEC-ATF",
+      "bare": false,
+      "effect": "starts an automated test (ATF) as a user",
+      "verified": false
+    }
   ],
   "globals": [
     { "name": "GlideMultipleUpdate", "rule": "WRITE-BULK", "tableArg": 0, "effect": "updates every record that matches the query", "verified": false },
@@ -189,20 +582,46 @@
     { "name": "importPackage", "rule": "EXEC-JAVA", "effect": "imports Java packages", "verified": false },
     { "name": "GlideRunScriptJob", "rule": "EXEC-ASYNC-JOB", "effect": "runs a script after the script returns", "verified": false },
     { "name": "ScheduleOnce", "rule": "EXEC-ASYNC-JOB", "effect": "schedules a script to run later", "verified": false },
-    { "name": "JavascriptProbe", "rule": "EXEC-REMOTE-MID", "effect": "builds a probe that runs JavaScript on a MID server: its create() inserts into ecc_queue", "verified": false },
+    {
+      "name": "JavascriptProbe",
+      "rule": "EXEC-REMOTE-MID",
+      "effect": "builds a probe that runs JavaScript on a MID server: its create() inserts into ecc_queue",
+      "verified": false
+    },
     { "name": "GlideCertificateEncryption", "rule": "SEC-DECRYPT", "effect": "signs or encrypts with instance certificates", "verified": true },
     { "name": "sn_kmf_ns", "prefix": true, "rule": "SEC-DECRYPT", "effect": "uses the key management framework", "verified": true },
     { "name": "GlideImpersonate", "rule": "SEC-IMPERSONATE", "effect": "switches the session to another user", "verified": false },
-    { "name": "sn_atf.ScheduledRunsExecutor", "rule": "EXEC-ATF", "effect": "builds a run of scheduled automated test suites (ATF), which start() starts", "verified": true },
-    { "name": "sn_atf.ExecuteUserTest", "rule": "EXEC-ATF", "effect": "builds a run of an automated test (ATF) as a user, which start() starts", "verified": false }
+    {
+      "name": "sn_atf.ScheduledRunsExecutor",
+      "rule": "EXEC-ATF",
+      "effect": "builds a run of scheduled automated test suites (ATF), which start() starts",
+      "verified": true
+    },
+    {
+      "name": "sn_atf.ExecuteUserTest",
+      "rule": "EXEC-ATF",
+      "effect": "builds a run of an automated test (ATF) as a user, which start() starts",
+      "verified": false
+    }
   ],
   "tables": [
     { "table": "sys_user_has_role", "rules": ["WRITE-SECURITY-TABLE"], "effect": "grants or revokes a role", "verified": true },
     { "table": "sys_user_grmember", "rules": ["WRITE-SECURITY-TABLE"], "effect": "changes group membership and the roles it grants", "verified": true },
     { "table": "sys_user_role*", "rules": ["WRITE-SECURITY-TABLE"], "effect": "changes role definitions", "verified": true },
     { "table": "sys_security_acl*", "rules": ["WRITE-SECURITY-TABLE"], "effect": "changes access controls", "verified": true },
-    { "table": "sys_user", "fields": ["user_password", "locked_out", "active"], "rules": ["WRITE-SECURITY-TABLE"], "effect": "changes user accounts", "verified": true },
-    { "table": "sys_properties", "rules": ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"], "effect": "changes a system property for the whole instance", "verified": true },
+    {
+      "table": "sys_user",
+      "fields": ["user_password", "locked_out", "active"],
+      "rules": ["WRITE-SECURITY-TABLE"],
+      "effect": "changes user accounts",
+      "verified": true
+    },
+    {
+      "table": "sys_properties",
+      "rules": ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"],
+      "effect": "changes a system property for the whole instance",
+      "verified": true
+    },
     { "table": "sys_db_object", "rules": ["WRITE-SCHEMA"], "effect": "changes table definitions", "verified": true },
     { "table": "sys_dictionary*", "rules": ["WRITE-SCHEMA"], "effect": "changes field definitions", "verified": true },
     { "table": "sys_scope*", "rules": ["WRITE-SECURITY-TABLE"], "effect": "changes application scopes", "verified": true },
@@ -210,7 +629,14 @@
     { "table": "sys_auth_profile*", "rules": ["WRITE-SECURITY-TABLE"], "effect": "changes stored credentials", "verified": true },
     { "table": "oauth_*", "rules": ["WRITE-SECURITY-TABLE"], "effect": "changes OAuth clients and tokens", "verified": true },
     { "table": "sys_certificate", "rules": ["WRITE-SECURITY-TABLE"], "effect": "changes certificates", "verified": true },
-    { "table": "sys_*", "except": ["sys_user_preference"], "fallback": true, "rules": ["WRITE-SECURITY-TABLE"], "effect": "changes platform configuration", "verified": true },
+    {
+      "table": "sys_*",
+      "except": ["sys_user_preference"],
+      "fallback": true,
+      "rules": ["WRITE-SECURITY-TABLE"],
+      "effect": "changes platform configuration",
+      "verified": true
+    },
     { "table": "sys_update_set", "rules": ["WRITE-UPDATESET"], "effect": "changes update sets", "verified": true },
     { "table": "sys_update_xml", "rules": ["WRITE-UPDATESET"], "effect": "changes captured customer updates", "verified": true },
     { "table": "sys_email", "rules": ["SIDE-EMAIL"], "effect": "creates or changes e-mail that the instance may send", "verified": true },
@@ -223,7 +649,25 @@
     {
       "prefix": "sn_atf",
       "rule": "EXEC-ATF",
-      "words": ["start", "run", "exec", "launch", "trigger", "schedul", "queue", "submit", "invoke", "resume", "retry", "kick", "fire", "begin", "dispatch", "spawn", "process"],
+      "words": [
+        "start",
+        "run",
+        "exec",
+        "launch",
+        "trigger",
+        "schedul",
+        "queue",
+        "submit",
+        "invoke",
+        "resume",
+        "retry",
+        "kick",
+        "fire",
+        "begin",
+        "dispatch",
+        "spawn",
+        "process"
+      ],
       "effect": "may start or run automated tests (ATF)",
       "verified": false
     }

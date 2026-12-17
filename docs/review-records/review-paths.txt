@@ -29,6 +29,8 @@ src/knowledge/extract.ts                                               security
 # src/knowledge/identity.ts), signatures (src/approval) and the never list (B-019)
 src/policy.ts                                                          security
 src/stores.ts                                                          security
+src/store/cas.ts                                                       security
+src/store/spill.ts                                                     security
 src/mask*.ts                                                           security
 src/masking.json                                                       security
 src/mask/**                                                            security

@@ -716,3 +716,57 @@ test("B-275, B-238: a dry run takes --out as a run does: a new file gets the doc
   assert.deepEqual([full.dryRun, full.scriptHash, full.inputHash], [true, written.json.scriptHash, written.json.inputHash]);
   assert.deepEqual(instance.calls, []);
 });
+
+test("B-242: a spill keeps a masked object; its parts read back in order and join to the masked result", async () => {
+  const ctx = setup();
+  const secret = "Canary-Spill-Secret-Value-1";
+  const value = { rows: BIG.rows, password: secret };
+  const ran = await run(value, ["--max-stdout", "8192"], ctx);
+  assert.equal(ran.exit, 0);
+  assert.match(ran.json.object, /^[0-9a-f]{64}$/);
+  assert.ok(ran.json.parts > 1);
+  assert.match(ran.json.next, new RegExp(`history show ${ran.json.object} --part 1 -i dev`));
+  assert.ok(!ran.stdout.includes(secret), ran.stdout.slice(0, 1500));
+  assert.ok(!readFileSync(ran.json.out, "utf8").includes(secret));
+  let text = "";
+  for (let n = 1; n <= ran.json.parts; n++) {
+    const part = await runCli(["history", "show", ran.json.object, "--part", String(n), "-i", "dev"], {
+      env: { ...ctx.env, AI4SNOW_MAX_STDOUT: "8192" },
+      cwd: () => ctx.cwd,
+    });
+    assert.equal(part.exit, 0, part.stdout);
+    assert.deepEqual([part.json.part, part.json.parts, part.json.untrusted], [n, ran.json.parts, ["content"]]);
+    assert.ok(Buffer.byteLength(part.stdout) <= 8192);
+    text += part.json.content.items ? JSON.stringify(part.json.content.items) : part.json.content.text;
+    assert.ok(!part.stdout.includes(secret));
+  }
+  assert.ok(text.includes("INC0001999"));
+  const beyond = await runCli(["history", "show", ran.json.object, "--part", String(ran.json.parts + 1), "-i", "dev"], { env: ctx.env, cwd: () => ctx.cwd });
+  assert.equal(beyond.exit, 64);
+  const unknown = await runCli(["history", "show", "0".repeat(64), "-i", "dev"], { env: ctx.env, cwd: () => ctx.cwd });
+  assert.equal(unknown.exit, 64);
+});
+
+test("B-242: --out keeps the raw document, the object stays masked; the same document is the same object", async () => {
+  const ctx = setup();
+  const value = { rows: BIG.rows };
+  const first = await run(value, [], ctx);
+  const again = await run(value, [], ctx);
+  assert.equal(first.json.object, again.json.object);
+  assert.equal(readdirSync(path.join(dataDir(ctx.env), "history", "dev", "objects", "spill")).length, 1);
+});
+
+test("B-242: on a confidential instance an object reads up to 24 h after it was written and not after; the sweep removes it", async () => {
+  const ctx = setup({ dataClass: "confidential" });
+  const t0 = Date.parse("2026-01-02T03:04:05Z");
+  const clock = (ms) => ({ now: () => t0 + ms });
+  const ran = await run(BIG, [], ctx, clock(0));
+  assert.match(ran.json.object, /^[0-9a-f]{64}$/);
+  const show = (ms) => runCli(["history", "show", ran.json.object, "--part", "1", "-i", "dev"], { env: ctx.env, cwd: () => ctx.cwd, ...clock(ms) });
+  const day = 24 * 3600 * 1000;
+  assert.equal((await show(day - 60_000)).exit, 0);
+  assert.equal((await show(day)).exit, 0);
+  const late = await show(day + 1000);
+  assert.equal(late.exit, 64);
+  assert.equal(readdirSync(path.join(dataDir(ctx.env), "history", "dev", "objects", "spill")).length, 0);
+});

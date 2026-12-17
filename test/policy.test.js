@@ -792,7 +792,7 @@ test("raising the class sweeps knowledge, spill files and markers, and keeps the
       "locks",
     ],
   );
-  const kept = new Set(["journal", "deleted-builds", "live", "attempts", "auth-backoff", "data-class", "locks"]);
+  const kept = new Set(["journal", "deleted-builds", "live", "attempts", "auth-backoff", "data-class", "locks", "instance-salt"]);
   assert.deepEqual(
     filesOf(copy.dataDir, "dev"),
     before.filter((line) => kept.has(line.split(" ")[0])),
@@ -1189,7 +1189,8 @@ test("a spill file in a working folder belongs to the spill store and is swept w
   assert.deepEqual(ownerOf("working", relative), { store: "spill", instance: "dev" });
   for (const { relative: entry } of listTree(path.join(cwd, ".ai4snow"), () => false, ".ai4snow")) assert.ok(ownerOf("working", entry), entry);
   const receipt = sweepInstance("dev", { ...pathsFor(env), cwd, reason: "raise" });
-  assert.deepEqual([receipt.swept.find(({ store }) => store === "spill").files, receipt.complete], [1, true]);
+  assert.deepEqual([receipt.swept.find(({ store }) => store === "spill").files, receipt.complete], [2, true]);
+  // The file and, since B-242, the masked object beside it.
   assert.equal(existsSync(json.out), false);
   assert.equal(ownerOf("working", "big.js"), undefined);
 });
@@ -1571,7 +1572,9 @@ test("the receipt counts what was removed, not what was planned (FIX-046)", asyn
   assert.ok(files.length > 0);
   const count = (receipt) => receipt.swept.find(({ store }) => store === "spill");
   const planned = count(sweepInstance("dev", { ...copy, reason: "forget", dryRun: true }));
-  assert.equal(planned.files, files.length);
+  // The spill store also owns the masked objects of the instance (B-242).
+  const objects = readdirSync(path.join(copy.dataDir, "history", "dev", "objects", "spill")).length;
+  assert.equal(planned.files, files.length + objects);
   // One file is gone before its turn, as another command's clean-up would leave it, and one has grown.
   const gone = path.join(spill, files[0]);
   const size = statSync(gone).size;

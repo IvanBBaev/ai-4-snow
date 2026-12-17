@@ -10,6 +10,14 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ## [Unreleased]
 
+### Added
+
+- A spilled run document keeps its masked `result` and `logs` as an object of the instance's content-addressed
+  store, named by a keyed hash of its content; the summary gains `object` and `parts`, and
+  `history show <object> --part <n>` reads one part within the stdout budget, marked untrusted. The default spill
+  file holds the masked document, also after `--allow DATA-SECRET-FIELD`; the objects belong to the spill store
+  and follow its expiry (B-242).
+
 ### Changed
 
 - A run whose identity check fails (`stale=identity`) records `staleIdentity` on its `finished` line, and the

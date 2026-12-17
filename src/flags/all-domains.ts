@@ -15,7 +15,7 @@ import type { Env } from "../config.js";
 import { UsageError } from "../errors.js";
 import type { DomainReading } from "../knowledge/extract.js";
 import type { DataPolicy } from "../policy.js";
-import { sanitiseReason } from "../protocol.js";
+import { hasReasonText, sanitiseReason } from "../protocol.js";
 import { classOf, policyRefusal } from "./add.js";
 import { mandateNext } from "./mandate.js";
 
@@ -31,8 +31,10 @@ export interface DomainChoice {
 
 /**
  * The domain reading of a discover from its flags and its profile's policy. Throws a UsageError for
- * `--all-domains` without a reason, and the policy's refusal (exit 3, `needsUserConfirmation:
- * false`) when the class or the protection does not allow it; both before anything is read or sent.
+ * `--all-domains` without a reason that holds a letter or a digit once cleaned (FIX-104's rule,
+ * FIX-193: blank glyphs, marks, punctuation or symbols alone are none), and the policy's refusal
+ * (exit 3, `needsUserConfirmation: false`) when the class or the protection does not allow it; both
+ * before anything is read or sent.
  */
 export function domainChoice(
   values: { "all-domains"?: boolean | undefined; reason?: string | undefined },
@@ -41,8 +43,8 @@ export function domainChoice(
 ): DomainChoice {
   const names = policy.domainNames.on;
   if (!values["all-domains"]) return { reading: { scope: "session", names } };
+  if (!hasReasonText(values.reason)) throw new UsageError('discover --all-domains reads every domain and needs --reason "<why every domain is needed>"');
   const reason = sanitiseReason(values.reason ?? "");
-  if (!reason) throw new UsageError('discover --all-domains reads every domain and needs --reason "<why every domain is needed>"');
   const cell = policy.allDomains;
   if (!cell.on) throw policyRefusal(cell.refusal, name, policy.discover.on ? NEXT : `drop --all-domains, and ${mandateNext(policy)}`);
   return { reading: { scope: "all", names }, reason };

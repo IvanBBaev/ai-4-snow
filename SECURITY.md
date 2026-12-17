@@ -139,7 +139,8 @@ These hold today, on `main`:
   `waived`; a sentence or a look-alike letter exits 64. Reasons and tickets reach the trailer and
   the history after NFKC and without `META-HIDDEN-CHAR`'s set (the Hangul fillers and the
   variation selectors among them) or any other format character, so a reason made only of them is
-  no reason. A reason meets the requirement of `--write` or of the protected confirmation only
+  no reason. A reason meets the requirement of `--write`, of the protected confirmation or of
+  `discover --all-domains` (FIX-193) only
   when, cleaned, it holds a letter or a digit (FIX-104): a blank glyph such as U+2800 BRAILLE
   PATTERN BLANK, marks, punctuation or symbols alone exit 64 before any request. Only a person waives the ticket, by
   writing `SN_TICKET_WAIVER="<who, why>"` into the profile (`add` refuses control characters in

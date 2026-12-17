@@ -2153,7 +2153,9 @@ reads every domain (`queryNoDomain()`); the opt-in is recorded in the build's `m
 the trailer of every script the discover posts (`domains=all`). It is refused, with exit 3 and
 nothing sent, on a protected profile (no flag unlocks it) and on a `confidential` one, including a
 profile without `SN_DATA_CLASS`, unless its [authorisation record](#the-authorisation-record) has
-`domains=`. `discover` and `kb status` report `domainScope` (`session` or
+`domains=`. Its reason, cleaned, must hold a letter or a digit, as `--write`'s must: a blank glyph
+such as U+2800, marks, punctuation or symbols alone exit 64 before anything is read (FIX-193).
+`discover` and `kb status` report `domainScope` (`session` or
 `all`), and every `kb` Markdown output's tag line carries `domains=session` or `domains=all`;
 the scope is part of each domain dataset's spec, so switching it re-reads those datasets in full,
 also with `--incremental`. UI policies, data policies and ACLs are stored without domain columns,

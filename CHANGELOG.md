@@ -718,6 +718,10 @@ missing}`, `ran: "no"`, exit 1, and never `writesMayHaveCommitted`. `error.kind`
   discover that takes a stale lock over and the message of a discover that lost the lock name it too:
   after a purge `--resume` continues, after a change of the class the staged pages may be gone
   (FIX-054).
+- `discover --all-domains` takes a `--reason` only when, cleaned, it holds a letter or a digit, as
+  `--write` and the protected confirmation do since FIX-104: a blank glyph such as U+2800, marks,
+  punctuation or symbols alone exit 64 before anything is read. It took any reason that was not
+  empty once cleaned (FIX-193).
 - `history show` keeps the `flags` and a blocked line's `analysis` of a history line over 64 MiB, without
   plain hashes (FIX-059). It showed only plain values and objects of plain values.
 - A hidden character (a bidi control, a zero-width character and the others `META-HIDDEN-CHAR` refuses)

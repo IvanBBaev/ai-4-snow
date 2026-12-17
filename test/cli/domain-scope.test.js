@@ -234,6 +234,69 @@ test("--all-domains without a reason is a usage error before anything is sent", 
   }
 });
 
+// FIX-193: the reason of `--all-domains` takes FIX-104's rule: once cleaned, it holds a letter or a digit.
+test("FIX-193: --all-domains with a --reason of blank glyphs, marks, punctuation or symbols only exits 64 with zero requests", async () => {
+  for (const reason of ["\u2800", "\u2800\u2800", "\u2800.", "!!! ---", "\u0301", "$%&", "\u2800 \u2800", "\u2192\u2605", "\u2026", "\u200b\u2800"]) {
+    const { env, cli, fake } = tenants();
+    const { exit, json } = await cli(["discover", "-i", "dev", "--all-domains", "--reason", reason]);
+    assert.deepEqual([exit, json.failure], [64, "usage"], JSON.stringify(reason));
+    assert.match(json.message, /--all-domains reads every domain and needs --reason/, JSON.stringify(reason));
+    assert.deepEqual(fake.calls, [], JSON.stringify(reason));
+    assert.equal(existsSync(historyFile("dev", dataDir(env))), false, `${JSON.stringify(reason)}: nothing is journaled`);
+  }
+});
+
+test("FIX-193: --all-domains takes a one-letter reason, and a reason that is only a secret is masked to a marker with letters and taken", async () => {
+  const secret = `ghp_${"a1B2".repeat(9)}`;
+  for (const [given, kept] of [
+    ["x", "x"],
+    ["7", "7"],
+    [secret, "[REDACTED:secret]"],
+  ]) {
+    const { env, cli, posted } = tenants({ dataClass: "internal" });
+    const { exit, json } = await cli(["discover", "-i", "dev", "--all-domains", "--reason", given]);
+    assert.equal(exit, 0, `${given}: ${JSON.stringify(json)}`);
+    assert.deepEqual([json.domainScope, meta(env).domainScope, meta(env).domainScopeReason], ["all", "all", kept], given);
+    const [started] = history(env);
+    assert.equal(started.reason, kept, given);
+    assert.equal(trailers(posted()).filter((line) => line.includes(`reason: ${kept} `) || line.endsWith(`reason: ${kept}`)).length, 1, given);
+    assert.ok(!JSON.stringify([json, meta(env), history(env), posted()]).includes(secret), `${given}: the secret is stored and sent nowhere`);
+  }
+});
+
+test("FIX-193: the rule judges the reason once cleaned: a letter that cleaning drops (a Hangul filler, one past the 120-character cut) is none", async () => {
+  for (const reason of ["\u3164", "\u3164\u3164", `${"!".repeat(120)}a`]) {
+    const { env, cli, fake } = tenants();
+    const { exit, json } = await cli(["discover", "-i", "dev", "--all-domains", "--reason", reason]);
+    assert.deepEqual([exit, json.failure], [64, "usage"], JSON.stringify(reason));
+    assert.match(json.message, /--all-domains reads every domain and needs --reason/, JSON.stringify(reason));
+    assert.deepEqual(fake.calls, [], JSON.stringify(reason));
+    assert.equal(existsSync(historyFile("dev", dataDir(env))), false, `${JSON.stringify(reason)}: nothing is journaled`);
+  }
+});
+
+test("FIX-193: on a protected or confidential profile a missing or blank --all-domains reason exits 64 before the policy's refusal, with zero requests and nothing journaled", async () => {
+  const profiles = [
+    { protected: true, dataClass: "synthetic" },
+    { protected: true, dataClass: "confidential" },
+    { dataClass: "confidential" },
+    { dataClass: "none" },
+  ];
+  for (const profile of profiles) {
+    for (const reason of [[], ["--reason", "\u2800"]]) {
+      for (const extra of [[], ["--resume"], ["--incremental"]]) {
+        const { env, cli, fake } = tenants(profile);
+        const label = `${JSON.stringify(profile)} ${JSON.stringify(reason)} ${extra.join(" ")}`;
+        const { exit, json } = await cli(["discover", "-i", "dev", "--all-domains", ...reason, ...extra]);
+        assert.deepEqual([exit, json.failure], [64, "usage"], label);
+        assert.match(json.message, /--all-domains reads every domain and needs --reason/, label);
+        assert.deepEqual(fake.calls, [], label);
+        assert.equal(existsSync(historyFile("dev", dataDir(env))), false, `${label}: nothing is journaled`);
+      }
+    }
+  }
+});
+
 test("a scope switch re-reads the domain datasets in full; the others stay incremental", async () => {
   const { env, cli, bodies } = tenants();
   assert.equal((await cli(["discover", "-i", "dev"])).exit, 0);

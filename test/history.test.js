@@ -2910,23 +2910,31 @@ const lines272 = () => [
   started(uuid(274), "2026-01-05T00:00:02.000Z"),
 ];
 
-test("FIX-272: the sweep masks every free-text string of a line at any depth, a flag's and one an older CLI nested, also in a file the previous scrub marked; history show prints the same, a second sweep changes nothing, and a line without such text stays byte for byte", () => {
-  const lines = lines272();
-  const texts = lines.map((line) => JSON.stringify(line));
-  const { home, file } = journal(`${MARKER_SCRUB3}\n${texts.join("\n")}\n`);
-  readHistory("dev", home, { now: RESCRUB_AT });
-  const text = readFileSync(file, "utf8");
-  for (const secret of [planted(30), planted(31), "hunter2", shapeOnly(30), shapeOnly(31)]) assert.ok(!text.includes(secret), `${secret} is not on disk`);
-  const [marker, ...after] = text.trim().split("\n");
-  assert.deepEqual(JSON.parse(marker), { v: 3, kind: "scrubbed", at: new Date(RESCRUB_AT).toISOString(), scrub: 4, mask: MASK_VERSION });
-  const parsed = after.map((line) => JSON.parse(line));
-  assert.deepEqual(parsed.map(printed), lines.map(printed), "history show prints the same text");
-  assert.deepEqual([parsed[0].flags.out, parsed[1].flags.password], ["out.json", REDACTED]);
-  assert.equal(after[2], texts[2], "a line without such text stays byte for byte");
-  // The sweep run once more over what it wrote changes nothing of the lines.
-  writeFileSync(file, `${MARKER_SCRUB3}\n${after.join("\n")}\n`);
-  readHistory("dev", home, { now: RESCRUB_AT });
-  assert.equal(readFileSync(file, "utf8"), text, "a second sweep changes nothing");
+test("FIX-272: the sweep masks every free-text string of a line at any depth, a flag's and one an older CLI nested, under an older masking's marker and in a file the previous scrub marked; history show prints the same, a second sweep changes nothing, and a line without such text stays byte for byte", () => {
+  const olderMasking = JSON.stringify({ v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 4, mask: MASK_VERSION - 1 });
+  for (const [before, at] of [
+    // The masking is older: the marker keeps its time (FIX-250).
+    [olderMasking, "2026-01-01T00:00:00.000Z"],
+    // The masking is current, the scrub older (FIX-250's): a new marker.
+    [MARKER_SCRUB3, new Date(RESCRUB_AT).toISOString()],
+  ]) {
+    const lines = lines272();
+    const texts = lines.map((line) => JSON.stringify(line));
+    const { home, file } = journal(`${before}\n${texts.join("\n")}\n`);
+    readHistory("dev", home, { now: RESCRUB_AT });
+    const text = readFileSync(file, "utf8");
+    for (const secret of [planted(30), planted(31), "hunter2", shapeOnly(30), shapeOnly(31)]) assert.ok(!text.includes(secret), `${secret} is not on disk`);
+    const [marker, ...after] = text.trim().split("\n");
+    assert.deepEqual(JSON.parse(marker), { v: 3, kind: "scrubbed", at, scrub: 4, mask: MASK_VERSION }, before);
+    const parsed = after.map((line) => JSON.parse(line));
+    assert.deepEqual(parsed.map(printed), lines.map(printed), "history show prints the same text");
+    assert.deepEqual([parsed[0].flags.out, parsed[1].flags.password], ["out.json", REDACTED]);
+    assert.equal(after[2], texts[2], "a line without such text stays byte for byte");
+    // The sweep run once more over what it wrote changes nothing of the lines.
+    writeFileSync(file, `${before}\n${after.join("\n")}\n`);
+    readHistory("dev", home, { now: RESCRUB_AT });
+    assert.equal(readFileSync(file, "utf8"), text, "a second sweep changes nothing");
+  }
 });
 
 test("FIX-272: a line this CLI writes masks the free text of its flags as history show reads it, and a value under a secret's name, so neither reaches the disk", () => {

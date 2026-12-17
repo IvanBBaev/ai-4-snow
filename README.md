@@ -1562,7 +1562,14 @@ whole: nothing of its script was sent), is written in full to a file (mode 0600)
 data folder is not writable (sandboxed agents; not on `confidential`, below). Stdout then carries a summary: `truncated:
 true`, `out`, `bytes`, `resultShape` (e.g. `{"rows":"array(500) of {number,state}"}`),
 `preview` (the first 5 items) and `spillHint`, "Narrow the query, aggregate, or read the file in
-parts." The document of `run --dry-run` goes the same way, its `wrapped` (with every
+parts." A run that returned a result also keeps its masked `result` and `logs` as an object of the instance's
+store (`<data>/history/<instance>/objects/spill/<name>.json`, named by a keyed hash of its content, so the same
+result is one object): the summary names it in `object` and `parts`, and `next` gives
+`ai-4-snow history show <object> --part <n> -i <name>`, which prints one part within the stdout budget, marked
+untrusted. The object is masked also after `--allow DATA-SECRET-FIELD` (the spill file in the data folder holds
+the masked document too; a file you name with `--out` keeps the run's document as before), belongs to the spill
+store (a class raise and `forget` remove it) and is deleted once older than the class keeps spill files (24
+hours on `confidential`); a part of a gone object exits 64. The document of `run --dry-run` goes the same way, its `wrapped` (with every
 `--file` in it) counted when `--show-wrapped` or `--verbose` shows it, and its `spillHint`
 is its own: "The dry run is in full in the out file, the posted text included: read it
 there, or raise --max-stdout to print it." (without "the posted text included" when it was

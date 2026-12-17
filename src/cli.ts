@@ -87,6 +87,8 @@ import {
   type JournalFile,
 } from "./history.js";
 import { maskShown } from "./history-view.js";
+import { expired, OBJECT_NAME, putObject, readObject, sweepExpired } from "./store/cas.js";
+import { maskedRun, partsOf } from "./store/spill.js";
 import { takenOverText, type LockOptions } from "./lock.js";
 import {
   agentStderr,
@@ -101,6 +103,7 @@ import {
   type AgentStderr,
   type DiscoverOutput,
   type HistoryListOutput,
+  type HistoryPartOutput,
   type HistoryShowOutput,
   type IdentityOutput,
   type KbCheck,
@@ -623,6 +626,46 @@ function printHistory<T extends HistoryShowOutput | HistoryListOutput>(ctx: Cont
   const options = { pretty: ctx.values.pretty, verbose: ctx.values.verbose, ascii: ctx.values.ascii };
   const fitted = fitHistory(document, field, budget, (shown) => Buffer.byteLength(render(marked(shown), options)));
   print(ctx, marked(fitted));
+}
+
+/**
+ * B-242: `history show <object> --part <n>`: one part of a spill object, within the stdout budget. An object that is gone
+ * (expired by its class, or purged) or not the store's own is an input error, the same for both. An object masked under an
+ * older engine is masked again before it is shown; what it holds is marked untrusted and scanned by the tripwire.
+ */
+function historyPart(ctx: Context, name: string, object: string, budget: number): number {
+  const wanted = ctx.values.part === undefined ? 1 : Number(ctx.values.part);
+  if (!Number.isInteger(wanted) || wanted < 1) throw new UsageError("--part takes a part number from 1: history show <object> --part <n>");
+  const gone = (): InputError => new InputError(`no spill object "${object}" for "${name}": it expired or was removed`, `ai-4-snow history list -i ${name}`);
+  const key = spillKeyOf(ctx, name);
+  if (!key) throw gone();
+  const found = readObject(ctx.home, name, "spill", object, key);
+  if (found === "absent" || found === "invalid") throw gone();
+  const maxAgeMs = outProfileOf(ctx, name).policy.sinks.spill.maxAgeMs;
+  if (expired(found.createdAt, maxAgeMs, ctx.deps.now())) throw gone();
+  const content = (found.maskVersion < MASK_VERSION ? maskedRun(found.content as RunOutput, "") : found.content) as {
+    result?: unknown;
+    returned?: boolean;
+    logs?: unknown;
+  };
+  const parts = partsOf(content, budget);
+  if (wanted > parts.length) throw new UsageError(`the object has ${parts.length} part${parts.length === 1 ? "" : "s"}: --part 1 to ${parts.length}`);
+  const shown: HistoryPartOutput = {
+    v: 1,
+    command: "history show",
+    ok: true,
+    instance: name,
+    object,
+    part: wanted,
+    parts: parts.length,
+    content: parts[wanted - 1]!,
+    untrusted: [],
+  };
+  const marked = markUntrusted(shown, ["content"]);
+  if (looksLikeInstructions(shown.content) && !marked.warnings?.includes(tripped("content")))
+    marked.warnings = [...(marked.warnings ?? []), tripped("content")];
+  print(ctx, marked);
+  return EXIT.ok;
 }
 
 /** Exit code of a run/probe/discover result, plus its stderr line when it failed. */
@@ -1459,6 +1502,55 @@ function notStartedNext(result: { precondition?: Precondition }): string {
 }
 
 /**
+ * B-242: the masked document of a spill as an object of the instance's store, and what the summary says of it: its name,
+ * the number of parts at `limit`, and how to read one (after the run's own `next`). The object is a copy for reading
+ * back in parts: a store that cannot be written is a warning, and the file stays as it is.
+ */
+function keepSpillObject(
+  ctx: Context,
+  profile: OutProfile,
+  maskedText: string,
+  limit: number,
+  runNext: string | undefined,
+): { object?: string; parts?: number; next?: string; warnings: string[] } {
+  try {
+    const key = spillKeyOf(ctx, profile.name);
+    if (!key) return { warnings: [`the spill object of "${profile.name}" was not written: its key cannot be read or made`] };
+    // Only what is read back in parts, so the same result and logs are the same object whatever the run's timing.
+    const document = JSON.parse(maskedText) as { result?: unknown; returned?: boolean; logs?: unknown };
+    const content = { returned: document.returned === true, result: document.result, ...(document.logs ? { logs: document.logs } : {}) };
+    const object = putObject({ home: ctx.home, instance: profile.name, kind: "spill", key, maskVersion: MASK_VERSION, now: ctx.deps.now() }, content);
+    const read = `ai-4-snow history show ${object} --part 1 -i ${profile.name}`;
+    return {
+      object,
+      parts: partsOf(content, limit).length,
+      next: `${runNext ? `${runNext} ` : ""}Read the document in parts: ${read} (then --part 2 and on).`,
+      warnings: [],
+    };
+  } catch (error) {
+    return { warnings: [`the spill object was not written (${(error as { code?: string }).code ?? (error as Error).message})`] };
+  }
+}
+
+/** B-242: the objects of the instance's spill store that its class keeps for a limited time are deleted once older than it. Never fails the command. */
+function sweepSpillObjects(ctx: Context, name: string): void {
+  try {
+    sweepExpired(ctx.home, name, "spill", outProfileOf(ctx, name).policy.sinks.spill.maxAgeMs, ctx.deps.now());
+  } catch {
+    // an object that cannot be removed stays; the next command tries again
+  }
+}
+
+/** The key that names the spill objects of an instance: derived for its profile name, so `forget` ends it with the instance's salt. */
+function spillKeyOf(ctx: { home: string; deps: Pick<CliDeps, "env" | "platform"> }, name: string): Buffer | undefined {
+  try {
+    return deriveKey("spill", name.toLowerCase(), { configDir: pathsFor(ctx.deps.env, ctx.deps.platform).configDir, dataDir: ctx.home })?.key;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Prints a run document, or spills it: above the stdout budget, or with --out, the full
  * document goes to a file and stdout gets a summary (shape, first items, path) that keeps what
  * decides the next step (B-275). A dry run's document goes the same way. The script already ran,
@@ -1470,11 +1562,16 @@ function printRun(ctx: Context, output: RunOutput, limit: number, profile = outP
   const bytes = Buffer.byteLength(render(output, { verbose }));
   if (!ctx.values.out && bytes <= limit) return print(ctx, output);
   const full = render(output, { verbose: true });
-  const { file, warnings } = writeRunFile(ctx, profile, full);
+  const masked = maskedRun(output, output.host ?? "");
+  const maskedText = render(masked, { verbose: true });
+  const { file, warnings } = writeRunFile(ctx, profile, full, maskedText);
   if (!file) {
     output.warnings = [...(output.warnings ?? []), ...warnings];
     return print(ctx, output);
   }
+  sweepSpillObjects(ctx, profile.name);
+  const kept = output.ok && output.returned ? keepSpillObject(ctx, profile, maskedText, limit, output.next) : { warnings: [] };
+  warnings.push(...kept.warnings);
   for (const warning of warnings) write(ctx.io.stderr, `ai-4-snow: warning: ${warning}\n`);
   const summary: RunSummaryOutput = {
     v: 1,
@@ -1484,7 +1581,7 @@ function printRun(ctx: Context, output: RunOutput, limit: number, profile = outP
     ...(output.reason ? { reason: output.reason } : {}),
     ...(output.message ? { message: output.message } : {}),
     // A failed write's instruction never stays behind in the file (B-255), nor a dry run's (B-275).
-    ...(output.next ? { next: output.next } : {}),
+    ...((kept.next ?? output.next) ? { next: kept.next ?? output.next } : {}),
     ...(output.writesMayHaveCommitted ? { writesMayHaveCommitted: true as const } : {}),
     ...(output.stopRetrying ? { stopRetrying: true as const } : {}),
     ...(output.needsUserConfirmation === false ? { needsUserConfirmation: false as const } : {}),
@@ -1498,6 +1595,7 @@ function printRun(ctx: Context, output: RunOutput, limit: number, profile = outP
     returned: output.returned,
     truncated: true,
     out: file,
+    ...(kept.object ? { object: kept.object, parts: kept.parts } : {}),
     bytes: Buffer.byteLength(full),
     ...(output.returned ? { resultShape: resultShape(output.result) } : {}),
     // A dry run's file is no result to narrow: it holds the whole dry run, with the posted text when it was shown; --out
@@ -3235,7 +3333,7 @@ const COMMANDS: readonly Command[] = [
     summary: "The local journal of runs and discovers on an instance (JSON); resolve settles an unknown outcome (not available yet)",
     moreHelp: async () => UNRESOLVED_HELP,
     maxArgs: 2,
-    options: ["instance", "limit", "before"],
+    options: ["instance", "limit", "before", "part"],
     handler: (ctx) => {
       const [sub, arg] = ctx.args;
       const name = resolveInstanceName(ctx.values.instance, ctx.deps.env);
@@ -3243,6 +3341,7 @@ const COMMANDS: readonly Command[] = [
       // B-239: the journal holds instance messages and can be edited by anyone with the data folder: what
       // list and show print is marked untrusted, scanned by the tripwire, and cut to the stdout budget.
       const budget = maxStdout(ctx);
+      sweepSpillObjects(ctx, name);
       if (sub === "list" && !arg) {
         const limit = ctx.values.limit === undefined ? 20 : Number(ctx.values.limit);
         if (!Number.isInteger(limit) || limit < 1 || limit > HISTORY_LIST_MAX)
@@ -3256,6 +3355,9 @@ const COMMANDS: readonly Command[] = [
         printHistory(ctx, listed, "entries", budget);
         return EXIT.ok;
       }
+      if (ctx.values.part !== undefined && !(sub === "show" && arg && OBJECT_NAME.test(arg)))
+        throw new UsageError("--part reads a part of a spill object: history show <object> --part <n>");
+      if (sub === "show" && arg && OBJECT_NAME.test(arg)) return historyPart(ctx, name, arg, budget);
       if (sub === "show" && arg) {
         const record = readHistory(name, ctx.home, historyOptions(ctx)).find((r) => r.id === arg);
         if (!record) throw new InputError(`no history entry "${arg}" for "${name}"`, `ai-4-snow history list -i ${name}`);

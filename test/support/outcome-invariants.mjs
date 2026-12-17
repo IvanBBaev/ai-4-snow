@@ -62,6 +62,8 @@ export function violations({ argv, exit, json, posts = [], journal }) {
       "--approve",
       "--dry-run",
       "--show-wrapped",
+      // B-242: a spill's next names the part reader of the masked object; it reads, it unlocks nothing.
+      "--part",
       ...(approval ? ["--out", "--max-stdout"] : []),
       // FIX-159: beside a write on a table the run's parameters do not name, which no flag sends, next names
       // --file as the way to pass the table; it unlocks nothing. Not on a protected profile, nor for the

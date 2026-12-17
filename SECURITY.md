@@ -2992,7 +2992,14 @@ The class governs values and protection governs writes: protection changes the f
 | Change journal of the knowledge                                     | names, sys_ids, HMACs | the same                               | the same                                | the same                                                                                                   | nothing is written yet (B-326)                                 |
 
 So on every class a spill file stays until you delete it or a raise of the class removes it, and personal
-data reaches the agent and the spill file unmasked. Every `--out` file is a new file, and its write
+data reaches the agent unmasked. Since B-242 a run that returned a result also keeps its `result` and `logs`
+masked, also after `--allow DATA-SECRET-FIELD`, as an object of the spill store
+(`<data>/history/<instance>/objects/spill/`, 0600 in 0700 folders), and the default spill file holds that
+masked text; only a file named with `--out` keeps the document as the run printed it. An object is named by
+an HMAC of its content under a key derived for the instance, is checked against its name when read, is
+printed by `history show <object> --part <n>` marked untrusted and masked again when an older masking wrote it,
+and goes with a raise of the class or `forget`; it is deleted once older than its class keeps spill files, when
+a command next runs, and a part of one that is gone exits 64. Every `--out` file is a new file, and its write
 goes through no link below the folder you run in or at the file's own folder (B-238). On
 `confidential`, `--out` takes only a name in the form that the store registry knows as the
 instance's, so that a raise removes it, and a link in place of `<data>/out/` takes nothing. Whether a

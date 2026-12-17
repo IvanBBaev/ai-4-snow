@@ -837,7 +837,8 @@ export class Database {
       ["sys_choice", "name"],
       ["sys_documentation", "name"],
     ]) {
-      const rows = this.tables.get(table).rows;
+      // A drop of one of these tables itself has taken it away already.
+      const rows = this.tables.get(table)?.rows ?? [];
       for (let i = rows.length - 1; i >= 0; i--) if (rows[i][key] === name) rows.splice(i, 1);
     }
     this.recordWrite({ op: "dropTable", table: name, schema: true });
@@ -854,7 +855,7 @@ export class Database {
     this.cache.fields.clear();
     for (const row of this.tables.get(table).rows) delete row[field];
     for (const described of ["sys_dictionary", "sys_documentation"]) {
-      const rows = this.tables.get(described).rows;
+      const rows = this.tables.get(described)?.rows ?? [];
       for (let i = rows.length - 1; i >= 0; i--) if (rows[i].name === table && rows[i].element === field) rows.splice(i, 1);
     }
     this.recordWrite({ op: "dropColumn", table, field, schema: true });

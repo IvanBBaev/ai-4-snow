@@ -646,6 +646,15 @@ test("TableUtils drops are schema writes", () => {
     false,
   );
   assert.ok(documented.some((r) => r.name === "x_test_order" && r.element !== "item"));
+  // A drop of a table the cleanup reads leaves the later drops working (review round 3).
+  const bare = createRuntime();
+  assert.deepEqual(
+    result(
+      "return [new TableUtils('sys_documentation').drop(), new TableUtils('x_test_order').dropColumn('item'), gs.tableExists('sys_documentation')];",
+      bare,
+    ),
+    [true, true, false],
+  );
 });
 
 test("booleans read as true/false, or as 1/0 when the seed's booleanForm is digit", () => {

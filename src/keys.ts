@@ -366,6 +366,12 @@ const BINDING_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 /** An instance_id as the binding keeps it: printable ASCII without spaces, at most 128 characters. */
 const INSTANCE_ID = /^[\x21-\x7e]{1,128}$/;
 
+/** The instance_id a run reported, trimmed, when it is an id (printable, 1 to 128 characters); undefined otherwise. */
+export function instanceIdOf(value: unknown): string | undefined {
+  const given = typeof value === "string" ? value.trim() : "";
+  return INSTANCE_ID.test(given) ? given : undefined;
+}
+
 const hostOf = (host: string): string => host.trim().toLowerCase().replace(/:\d*$/, "").replace(/\.+$/, "");
 
 const sameId = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
@@ -435,6 +441,21 @@ export function journalKey(folders: KeyFolders, host: string): DerivedKey | unde
   const binding = readBinding(folders.dataDir, key);
   if (!binding || binding.host !== hostOf(host)) return undefined;
   return deriveKey("history", key, folders, false);
+}
+
+/**
+ * FIX-161: when the instance key of `host` was bound (identity.json's `at`), only while that binding reads and names this host;
+ * undefined otherwise. A sweep's `scriptHmac` of a line older than this is not vouched for by the binding.
+ */
+export function journalBoundAt(folders: KeyFolders, host: string): string | undefined {
+  try {
+    const key = instanceKey(host);
+    checkKey(key);
+    const binding = readBinding(folders.dataDir, key);
+    return binding && binding.host === hostOf(host) ? binding.at : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export interface Sighting {

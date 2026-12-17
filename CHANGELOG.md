@@ -12,6 +12,9 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Changed
 
+- A run whose identity check fails (`stale=identity`) records `staleIdentity` on its `finished` line, and the
+  fingerprints of its `started` line, like a `v: 2` line's `scriptHmac` older than its key's binding, read
+  `unknown` in `history show`, `list` and every comparer (FIX-161); nothing on disk is rewritten.
 - `history show` and `history list` read every free-text string of an old line (a message, a failure, a
   note in a nested object) as a person's text, so a bare secret in it is masked; fixed-form members (ids,
   times, versions, hosts, rule names, fingerprints) print as before, and printing leaves the file as

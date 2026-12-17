@@ -1571,7 +1571,7 @@ printed), written by the first command that writes such a line, after it binds t
 to the profile's host. The same result on two instances gets unrelated fingerprints; two
 fingerprints under different key ids, and the per-profile ones written before B-025, compare as
 unknown, never as changed. Without the installation key or the salt a line has no fingerprint,
-and deleting either only makes earlier fingerprints incomparable. History written by B-025 and
+and deleting either only makes earlier fingerprints incomparable. A run whose identity check fails (`stale=identity`: the instance key's stores belong to another instance) records `staleIdentity` on its `finished` line, with the `instance_id` it reported, and every reader then takes that run's `started`-line fingerprints (script, input, each file) as `unknown`; so does a `v: 2` line's `scriptHmac` that the sweep made under a binding younger than the line. It is decided when the line is read and no byte on disk changes; a run made in a stale window before this carries no mark (FIX-161). History written by B-025 and
 earlier (`v: 2`) loses its plain hashes in one more rewrite of each file: a `started` line's
 `scriptSha256` becomes `scriptHmac` from the script it keeps, when that is the script as sent (not
 masked) and its host's key exists and is bound to that host, and goes otherwise, as it does from

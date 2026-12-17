@@ -59,6 +59,7 @@ const FIXED_FORM = new Set([
   "historyExpiresSource",
   "t0",
   "t1",
+  "instanceId",
   "decision",
   "engine",
   "action",

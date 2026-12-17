@@ -2947,3 +2947,39 @@ test("FIX-272: a line this CLI writes masks the free text of its flags as histor
   assert.deepEqual(printed(written), printed(line), "history show prints the same text");
   assert.deepEqual([written.flags.scope, written.flags.write, written.flags.token], ["global", true, REDACTED]);
 });
+
+test("FIX-161: a v2 line's scriptHmac reads unknown when the key was bound after the line, and the file stays as written", () => {
+  const home = tempDir("ai4snow-hbound-");
+  const hmac = `abcd1234:${"a".repeat(64)}`;
+  const old = { ...started("old", "2026-01-01T00:00:00.000Z"), scriptHmac: hmac, flags: { files: [{ name: "f", bytes: 1, hmac }] } };
+  const late = { ...started("late", "2026-03-01T00:00:00.000Z"), scriptHmac: hmac };
+  const v3 = { ...started("v3", "2026-01-01T00:00:00.000Z"), v: 3, scriptHmac: hmac };
+  for (const line of [old, late, v3]) appendHistory("dev", line, home, { now: Date.parse("2026-03-02T00:00:00Z") });
+  const file = historyFile("dev", home);
+  const before = readFileSync(file, "utf8");
+  const bound = (at) => ({ boundAt: (host) => (host === "dev1.service-now.com" ? at : undefined) });
+  const read = (options) => Object.fromEntries(readHistory("dev", home, options).map((record) => [record.id, record]));
+  const judged = read(bound("2026-02-01T00:00:00.000Z"));
+  assert.equal(judged.old.scriptHmac, undefined, "older than its binding");
+  assert.equal("scriptHmac" in judged.old.started, false);
+  assert.deepEqual(judged.old.started.flags.files, [{ name: "f", bytes: 1 }], "each file's fingerprint too");
+  assert.equal(judged.late.scriptHmac, hmac, "newer than the binding");
+  assert.equal(judged.v3.scriptHmac, hmac, "a v3 line was keyed as it was written");
+  assert.equal(read(bound(undefined)).late.scriptHmac, undefined, "no binding to name: unknown");
+  assert.equal(read({}).old.scriptHmac, hmac, "no binding lookup given: not judged");
+  assert.equal(readFileSync(file, "utf8"), before, "no byte on disk changes");
+});
+
+test("FIX-161: a finished line that says staleIdentity makes its run's started-line fingerprints unknown", () => {
+  const home = tempDir("ai4snow-hstale-");
+  const hmac = `abcd1234:${"b".repeat(64)}`;
+  appendHistory("dev", { ...started("r1", "2026-01-02T00:00:00.000Z"), v: 3, scriptHmac: hmac, inputHmac: hmac }, home);
+  appendHistory("dev", { ...started("r2", "2026-01-03T00:00:00.000Z"), v: 3, scriptHmac: hmac, inputHmac: hmac }, home);
+  appendHistory("dev", { ...finishedLine("r2", "2026-01-03T00:00:01.000Z"), staleIdentity: { instanceId: "id-2" } }, home);
+  const records = Object.fromEntries(readHistory("dev", home).map((record) => [record.id, record]));
+  assert.equal(records.r1.scriptHmac, hmac);
+  assert.equal(records.r2.scriptHmac, undefined);
+  assert.equal(compareFingerprints(records.r1.scriptHmac, records.r2.started.scriptHmac), "unknown");
+  assert.equal("inputHmac" in records.r2.started, false);
+  assert.deepEqual(records.r2.finished.staleIdentity, { instanceId: "id-2" }, "the member survives the sweep and the masking");
+});

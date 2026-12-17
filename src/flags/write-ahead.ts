@@ -8,7 +8,7 @@ import path from "node:path";
 import { pathsFor, type Env, type InstanceProfile } from "../config.js";
 import { isBrokenPipe, UsageError } from "../errors.js";
 import { appendHistory, historyFile, HistoryLockedError, type HistoryFs, type HistoryLine, type HistoryOptions } from "../history.js";
-import { journalKey } from "../keys.js";
+import { journalBoundAt, journalKey } from "../keys.js";
 import { LockLostError, type LockOptions } from "../lock.js";
 import type { IoDetail } from "../output.js";
 
@@ -57,6 +57,7 @@ export function historyOptions(ctx: Pick<HistoryContext, "io" | "deps" | "home">
     legacy: path.join(paths.legacyDir, "history"),
     // B-239: the sweep's scriptHmac of an old started line, under its host's key when that key exists and is bound to the host.
     keyOf: (host) => journalKey({ configDir: paths.configDir, dataDir: ctx.home }, host),
+    boundAt: (host) => journalBoundAt({ configDir: paths.configDir, dataDir: ctx.home }, host),
     now: ctx.deps.now(),
     warn: (message) => {
       warnings?.push(message);

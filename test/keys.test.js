@@ -24,7 +24,7 @@ import {
   storyKey,
   storyKeyFile,
 } from "../build/keys.js";
-import { historyFile } from "../build/history.js";
+import { historyFile, readHistory } from "../build/history.js";
 import { configHome } from "../build/config.js";
 import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptOutput, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
@@ -624,4 +624,22 @@ test("a deleted identity record never carries the old salt over to the instance 
   assert.notEqual(after, before);
   assert.equal(seen("id-2").notes, undefined, "once bound, nothing more is replaced");
   assert.equal(deriveKey("history", "dev1", dirs).id, after);
+});
+
+test("FIX-161: a run reporting another instance_id records staleIdentity with it, and reads unknown in both its lines", async () => {
+  const { env, script } = cliSetup({ dataClass: "none", auth: {} });
+  const run = (id) => runCli(["run", script, "-i", "a"], { env, fetchImpl: instance(1, { instanceId: id }).fetchImpl });
+  await run("id-1");
+  await run("id-2");
+  const [own, clone] = readHistory("a", dataDir(env));
+  assert.match(own.started.scriptHmac, /^[0-9a-f]{8}:[0-9a-f]{64}$/);
+  assert.equal(own.finished.staleIdentity, undefined);
+  assert.deepEqual(clone.finished.staleIdentity, { instanceId: "id-2" });
+  assert.equal(clone.started.scriptHmac, undefined);
+  assert.equal(clone.scriptHmac, undefined);
+  assert.equal(compareFingerprints(own.started.scriptHmac, clone.started.scriptHmac), "unknown");
+  const raw = readFileSync(historyFile("a", dataDir(env)), "utf8");
+  assert.match(raw, /"scriptHmac":"[0-9a-f]{8}:[0-9a-f]{64}"/, "the clone's started line keeps its fingerprint on disk");
+  const shown = await runCli(["history", "show", clone.id, "-i", "a"], { env });
+  assert.equal(JSON.stringify(shown.json).includes("scriptHmac"), false);
 });

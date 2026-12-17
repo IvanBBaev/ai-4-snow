@@ -212,6 +212,12 @@ export interface FinishedEntry {
    * marker), UTC `YYYY-MM-DD HH:MM:SS`; a time the wrapper could not read is absent. Never the skew.
    */
   instanceTime?: { t0?: string; t1?: string };
+  /**
+   * FIX-161: the run's identity check failed (`stale=identity`): the instance key's stores belong to another instance. The
+   * run's started-line fingerprints then read `unknown` (`unknownFingerprints`). `instanceId` is the one the run reported,
+   * when it reported one that is an id.
+   */
+  staleIdentity?: { instanceId?: string };
 }
 
 /**
@@ -234,6 +240,7 @@ export const JOURNAL_FIELDS: Readonly<Record<keyof FinishedEntry, readonly strin
   historyExpires: ["B-298"],
   historyExpiresSource: ["B-298"],
   instanceTime: ["history show", "B-921", "B-918", "B-907", "B-320"],
+  staleIdentity: ["history show", "history list", "B-964"],
 };
 
 export interface BlockedEntry {
@@ -371,6 +378,12 @@ export interface HistoryOptions {
    * the CLI passes keys.ts journalKey). Without one, the plain hash is dropped and nothing replaces it.
    */
   keyOf?: (host: string) => DerivedKey | undefined;
+  /**
+   * FIX-161: when the instance key of a host was bound (keys.ts journalBoundAt), an ISO time; undefined when it has no readable
+   * binding to that host. A v2 line's `scriptHmac` was written by the sweep, under the binding of the time of the sweep: a line
+   * older than the binding (or one with no binding to name) reads without it, as `unknown`. Not given: no line is judged so.
+   */
+  boundAt?: (host: string) => string | undefined;
 }
 
 /** What the sweep passes down: `oldLayout` in the old layout's folder, where this version writes nothing but a scrub. */
@@ -1993,6 +2006,34 @@ function lineTime(line: unknown): number {
   return typeof at === "string" ? Date.parse(at) : Number.NaN;
 }
 
+/**
+ * FIX-161: a started line without the fingerprints that compare (`scriptHmac`, `inputHmac`, each file's `hmac`), as a line
+ * written without a key has none, so every comparer reads them `unknown`. A copy; nothing on disk changes.
+ */
+function unknownFingerprints(started: StartedEntry): StartedEntry {
+  const { scriptHmac: _script, inputHmac: _input, ...rest } = started;
+  const flags = rest.flags as Record<string, unknown> | undefined;
+  if (!isRecord(flags) || !Array.isArray(flags.files)) return rest as StartedEntry;
+  const files = flags.files.map((file) =>
+    isRecord(file) && "hmac" in file ? Object.fromEntries(Object.entries(file).filter(([name]) => name !== "hmac")) : file,
+  );
+  return { ...rest, flags: { ...flags, files } } as StartedEntry;
+}
+
+/** FIX-161: a v2 line's `scriptHmac` is the sweep's, made under the binding of its time; a line older than the binding, or with none to name, was never vouched for by it. */
+function keyedAfterLine(line: StartedEntry, boundAt: HistoryOptions["boundAt"]): boolean {
+  if (!boundAt || line.v !== 2 || typeof line.scriptHmac !== "string" || typeof line.host !== "string") return false;
+  let bound: string | undefined;
+  try {
+    bound = boundAt(line.host);
+  } catch {
+    bound = undefined;
+  }
+  const bindingTime = bound === undefined ? Number.NaN : Date.parse(bound);
+  const lineAt = Date.parse(line.at);
+  return !(lineAt >= bindingTime);
+}
+
 /** Every run of an instance, oldest first, with started and finished lines merged; old lines scrubbed. */
 export function readHistory(instance: string, home: string = dataHome(), options: HistoryOptions = {}): HistoryRecord[] {
   sweepHistory(home, options);
@@ -2021,7 +2062,7 @@ export function readHistory(instance: string, home: string = dataHome(), options
       return;
     }
     if (entry.kind === "started") {
-      const started = entry as StartedEntry;
+      const started = keyedAfterLine(entry as StartedEntry, options.boundAt) ? unknownFingerprints(entry as StartedEntry) : (entry as StartedEntry);
       // Until a finished line arrives, nothing says whether the POST was sent: unknown.
       const record: HistoryRecord = {
         id: started.id,
@@ -2050,6 +2091,10 @@ export function readHistory(instance: string, home: string = dataHome(), options
       const outcome: Partial<Outcome> = finished.outcome ?? {};
       record.status = "finished";
       record.finished = finished;
+      if (isRecord(finished.staleIdentity) && record.started) {
+        record.started = unknownFingerprints(record.started);
+        delete record.scriptHmac;
+      }
       if (outcome.ok !== undefined) record.ok = outcome.ok;
       if (outcome.failure) record.failure = outcome.failure;
       if (outcome.ran) record.ran = outcome.ran;

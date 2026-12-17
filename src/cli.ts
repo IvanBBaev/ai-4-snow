@@ -73,7 +73,7 @@ import {
   preconditionExit,
   toEnvelope,
 } from "./errors.js";
-import { bindIdentity, deriveKey, keyedFingerprint, storeKey, type DerivedKey } from "./keys.js";
+import { bindIdentity, deriveKey, instanceIdOf, keyedFingerprint, storeKey, type DerivedKey } from "./keys.js";
 import {
   appendHistory,
   HISTORY_VERSION,
@@ -1240,10 +1240,12 @@ function checkStoreIdentity(
   instanceId: string | undefined,
   output: { warnings?: string[]; kb?: { stale?: Staleness } },
   rebind = false,
+  onStale?: () => void,
 ): boolean {
   const key = storeKey(profile);
   const seen = bindIdentity(ctx.home, key, { host: new URL(profile.baseUrl).host, instanceId, profile: profile.name, now: ctx.deps.now, rebind });
   const warnings = [...(seen.notes ?? [])];
+  if (seen.stale) onStale?.();
   if (seen.rebound) warnings.push(`this full discover bound the stores of instance key "${key}" to the instance it read, under a new fingerprint key`);
   if (seen.stale && !(output.kb?.stale && output.kb.stale.reason === "identity"))
     warnings.push(`stale=identity: ${seen.stale.detail}; ${staleAdvice("identity", profile.name)}`);
@@ -3637,9 +3639,12 @@ const COMMANDS: readonly Command[] = [
       // B-025: a result is fingerprinted only under a key whose stores are this instance's own; a run that
       // never reached the instance (ran no) has no result, and binds nothing.
       let ownStores = false;
+      let staleIdentity = false;
       if (result.ran !== "no")
         afterRun(ctx, output, "identity record not written", () => {
-          ownStores = checkStoreIdentity(ctx, profile, result.live?.instanceId, output);
+          ownStores = checkStoreIdentity(ctx, profile, result.live?.instanceId, output, false, () => {
+            staleIdentity = true;
+          });
         });
       // B-271: an identity or a production flag other than the confirmed one raises the class, until a person confirms it again.
       const reported = { ...result.live, production: observedProduction };
@@ -3688,6 +3693,10 @@ const COMMANDS: readonly Command[] = [
               durationMs: result.durationMs,
               ...(result.historyId ? { historyId: result.historyId } : {}),
               ...(handles ? handleFields(handles) : {}),
+              // FIX-161: a run whose identity check failed says so, with the instance_id it reported: its fingerprints read unknown.
+              ...(staleIdentity
+                ? { staleIdentity: { ...(instanceIdOf(result.live?.instanceId) ? { instanceId: instanceIdOf(result.live?.instanceId) } : {}) } }
+                : {}),
               // B-350: the line keeps the instance's times, never the skew (the local clock's, of this one answer).
               ...(result.instanceTime && (result.instanceTime.t0 || result.instanceTime.t1)
                 ? {

@@ -158,6 +158,16 @@
                 "family-default"
               ]
             },
+            "staleIdentity": {
+              "type": "object",
+              "description": "FIX-161: the run's identity check failed (stale=identity): the instance key's stores belong to another instance, and the run's started-line fingerprints read unknown. instanceId is the one the run reported, when it reported an id.",
+              "properties": {
+                "instanceId": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
             "instanceTime": {
               "type": "object",
               "description": "B-350: the instance's time at the run's start (t0, the wrapper's before()) and end (t1, its meta marker), UTC YYYY-MM-DD HH:MM:SS; a time the wrapper could not read is absent. The skew is not kept.",

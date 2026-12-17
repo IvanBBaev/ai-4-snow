@@ -2282,6 +2282,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   4. An entry added by the implementer fails `review-gate`; a marked path that does not exist fails.
   5. On a fixture never-list file each data mutant is generated; a deleted row survives a suite
      whose cases come only from the file and dies under a fixed case for that row.
+- **Additional acceptance criteria:** For source and data mutants use a behavioral verdict oracle, including a downgrade retaining rule counts. Keep corpus mutation metrics separate from implementation mutation results. Use the synchronized key race from FIX-432 when measuring key creation.
 - **Tests to add:** `test/mutate.test.js`; a case in `test/review-gate.test.js`.
 
 ### B-122 — The proxy tunnel honours the request deadline and the abort signal
@@ -2577,11 +2578,12 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   3. Each ratio check fails on a build with the form it guards put back, shown once in the Outcome.
   4. Quarantine: an expired entry fails, an entry without an owner fails, a valid one skips its
      test in the gate.
+- **Additional acceptance criteria:** Track FIX-138 cold-start samples by runner and Node version. Show the median, slow count and sample size without silently relaxing the gate.
 - **Tests to add:** `test/flake-policy.test.js` (the static scan, the trend, the quarantine file).
 
 ### B-130 — Coverage: lines 95 %, branches 85 %, floors for the safety modules, at most 1 point lost per changed file
 - **Wave:** W1 · **Lane:** INFRA · **Milestone:** story-v1 ·
-  **Priority:** 1 (it must exist before B-123, which calibrates it once) · **Depends on:** OD-38 ·
+  **Priority:** 1 (it must exist before B-123, which calibrates it once) · **Depends on:** OD-38, FIX-432 ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-38 (C16: 5B), amending B-102; panel QA (C16: the gate at 80 % lines and no
   branches sits 18 points under the measured level), SEC (per-file floors), DEL (C16: one
@@ -2606,6 +2608,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      its floor fails; a changed file 1.1 points under its record fails and 0.9 passes; an
      unchanged file's drop counts only overall.
   2. `--update` never lowers a value; today's tree passes after the first `--calibrate`.
+- **Additional acceptance criteria:** Include FIX-432 as evidence of actual overlapping initialization when reporting key-path coverage. Do not equate aggregate worker count with overlap.
 - **Tests to add:** `test/coverage-ratchet.test.js`.
 
 ### B-131 — The owner samples one record in five, checks each of the first 10 story items, and signs off every relaxation of a data rule
@@ -3482,6 +3485,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   3. An unledgered survivor fails `gate`, a ledgered one passes; a mutant killed only by a golden
      byte test fails the merge.
   4. Repo-hygiene: `mutants` is in `gate`'s `needs`, pinned and read-only.
+- **Additional acceptance criteria:** Demonstrate that changing an enforcement action alone is observable in the selected tier. Report untested behavior and survivor disposition separately from golden comparisons.
 - **Tests to add:** cases in `test/mutate.test.js`, `test/ci-tier.test.js` and
   `test/repo-hygiene.test.js`.
 - **Open points:** the unsampled remainder runs only once B-152 (milestone 1.0) exists; until
@@ -3915,6 +3919,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      `blocked-owner` item without a row fails `check`.
   3. A commit under another subject that touches STATUS.md fails the check.
   4. Two in-flight items with one `contract-path` are flagged.
+- **Additional acceptance criteria:** Report the source SHA and age of an estimate, elapsed target dates and readiness evidence separately. Include CHORE in the non-OD milestone count and distinguish estimates from status fractions.
 - **Tests to add:** cases in `test/backlog.test.js`.
 - **Seed rows (OD-61 SF-5, SF-2):** none: the rows come from the register (step 2), where OD-12's
   two Windows checks are A-007 and the eval cap is A-008, OWN-10's interim ceiling until the owner
@@ -3956,7 +3961,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 
 ### B-159 — CI-TIER's rest: the full tier once at the train's tip, a `story` job on three beds on Node 24 within 3 minutes, `mutants` only when a critical path changes (CI-TIER-2)
 - **Wave:** W1 · **Lane:** INFRA · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** B-128, OD-57 · **Effort:** M · **Review:** standard · **Stability:** stable ·
+  **Depends on:** B-128, OD-57, FIX-426 · **Effort:** M · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** no (the cap on Actions is OD-57's $50 a month, OD-75 E15-Q10)
 - **Sources:** OD-57 (I4-U15: "B-128's classifier is corrected: macOS only on the platform's
   paths, not on the review paths, and the full tier once, at the train's tip (DEL). A `story` job
@@ -3996,6 +4001,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      present, runs only on the flag.
   3. `ci-audit.mjs` passes a `main` tip whose green `gate` ran on `train/**`, and `gate`'s output
      names the tier.
+- **Additional acceptance criteria:** Extend FIX-426 to every added matrix job. A required key removed from the declared result set fails. A skip needs the explicit empty matrix for that job.
 - **Tests to add:** cases in `test/ci-tier.test.js` and `test/repo-hygiene.test.js`.
 - **Open points:** Answered by OD-75 (E15-Q10): no paid plan while the repository is public, if
   B-119 shows `gate` required with no bypass on the current plan (if it cannot, B-119 stops and the
@@ -4621,6 +4627,7 @@ R-xx resolutions.
      file outside the store.
   5. The real backends run where the CI runner has the tool (macOS keychain; Linux with a Secret
      Service, else skipped with the reason); no agent command prompts.
+- **Additional acceptance criteria:** Use a fake OS store to test unavailable storage, changed destination or user and a protection downgrade. Verify fallback is disclosed and a binding mismatch sends zero requests until authorized again.
 - **Tests to add:** `test/credentials.test.js` (the boundary, the refusal), the fake tools with
   the line cap, canary cases, schema cases.
 
@@ -4658,6 +4665,7 @@ R-xx resolutions.
   3. A changed host after `login` gives `failure: "config"` with the hint and no request.
   4. A protected profile without `protectedApproved` refuses (exit 3); `logout` leaves no entry
      (fake store); every recipe denies `login` and `logout`.
+- **Additional acceptance criteria:** Apply the B-225 binding matrix at every sign-in path. Confirm logout invalidates the association and that retry after a binding change requires fresh authorization before any request.
 - **Tests to add:** CLI contract tests with a fake store and a fake TTY; recipe conformance.
 
 ### B-227 — Protected profiles are read-only, with a ticket
@@ -5307,7 +5315,7 @@ R-xx resolutions.
 
 ### B-242 — Spill files become masked objects in a per-instance content-addressed store
 - **Wave:** W2 · **Lane:** DATA · **Milestone:** story-v1 · **Depends on:** B-229, B-239, B-238, B-250,
-  B-959 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  B-959, FIX-401, FIX-417 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-19 P3 (supersedes B-014's spill files); the GRC, SEC, ENG and AGT reviews of
   OD-19; I1-GRC-05, I1-AGT-08, I1-ENG-07; OD-46 (Q1: the expiry by class, in B-959's table)
@@ -5350,6 +5358,7 @@ R-xx resolutions.
      next `run` or `history`; a read-only data folder writes nothing under the working folder.
      `internal`: readable at 6 d 23 h and gone after 7 d + 1 s without the gate, and kept with an
      injected passing gate record.
+- **Additional acceptance criteria:** Retain partial-write and no-overwrite checks from FIX-401 and FIX-417. Test masking independent of stdout allowances, clock boundaries and expiry on every read. Keep explicit export semantics separate. Document the existing stdout fallback until a contract change is decided.
 - **Tests to add:** `test/store.test.js` (names, dedup, concurrency, re-mask, expiry),
   `test/cli/spill.test.js` (summary, parts, `confidential`, read-only data folder).
 - **Open points:** none. (1) and (2), the `internal` expiry and `--out` on `confidential`, are
@@ -5385,6 +5394,7 @@ R-xx resolutions.
   2. After the first `run` or `history` on an instance, its legacy spill files are in the store,
      masked, and none is left in `<data>/out/`.
   3. `doctor` reports the counts and changes no file (folder snapshot).
+- **Additional acceptance criteria:** Exercise shared-object references across the cutoff, migration of legacy spills and interrupted collection. Never unlink a live reference. Report unmanaged exports separately.
 - **Tests to add:** collection cases (full, `--before`, `--id`, `--grep`, a run across the date),
   the migration, the `doctor` snapshot.
 
@@ -5432,7 +5442,7 @@ R-xx resolutions.
 
 ### B-245 — The masking gate: corpus, thresholds, the sink register and a gate record (MASK-GATE)
 - **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-preview · **Priority:** 2 ·
-  **Depends on:** B-240, B-292, B-241 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Depends on:** B-240, B-292, B-241, FIX-434 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (the thresholds are the spec's, OD-75 E15-Q10; a change is a new entry)
 - **Sources:** OD-36 (C8-1; C9: code on `internal` once code masking passes its corpus at 100 %),
   OD-39 (C18: a 0.9-internal criterion), OD-31 (C4-1: phones at 99 %), OD-19 P2, OD-21 P8;
@@ -5476,6 +5486,7 @@ R-xx resolutions.
   2. A mutant that changes an identifier or breaks a parse turns `code` false; one that unmasks a
      previously masked span fails monotonicity unless `relaxes` is set; editing a pattern and a
      held-out template together fails.
+- **Additional acceptance criteria:** Run FIX-434 canaries through actual serialized outputs and supported stores under each class. Include stale or missing gate evidence, older artifacts and class raises. Record which values were allowed, withheld and independently inspected.
 - **Tests to add:** `test/mask-gate.test.js` (thresholds, record parity, the mutants, the held-out
   rule, both states of each line).
 
@@ -6995,7 +7006,7 @@ R-xx resolutions.
 
 ### B-284 — What a write run captured, read in a separate POST that the CLI generates
 - **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 2 ·
-  **Depends on:** B-265, B-279, B-331 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Depends on:** B-265, B-279, B-331, FIX-428 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (`verified: false` until B-140 records the capture facts)
 - **Sources:** OD-43 (D5: capture is read in a separate POST that the CLI generates, by the
   instance's clock, across every set of the run user; capture read after the agent's code in the
@@ -7025,6 +7036,7 @@ R-xx resolutions.
   sets, an updated row included; the wrapper has no capture query (static test); an unknown
   outcome makes no capture POST; a capture failure leaves the run's exit unchanged; a captured
   `unknown` write gets step 6's warning.
+- **Additional acceptance criteria:** Prove a selected session update set without matching update evidence cannot count as confirmed capture. Include absent evidence and a matching record control in JSON and user guidance.
 - **Tests to add:** capture-stage cases on the fake runtime, golden, schema, the static test.
 - **Open points:** Answered by OD-52 (I4-Q8): the windows are `[T0 − 5 s, T1 + 5 s]` and
   `(T1 + 5 s, V]`, with one re-read after 10 s on `missing` (B-331); the measured tolerance,
@@ -7685,7 +7697,7 @@ R-xx.
 
 ### B-303 — The knowledge key: derived from the host, bound to `instance_id`
 - **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** OD-08, B-302, B-318 · **Effort:** M · **Review:** contract · **Stability:** stable ·
+  **Depends on:** OD-08, B-302, B-318, FIX-416 · **Effort:** M · **Review:** contract · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-61 (E1-B-303, option a: each host keys its own stores, with no alias step; the
   instance-wide guards, B-948's active frame, the writer lease and the run slots, match
@@ -7729,6 +7741,7 @@ R-xx.
      `doctor` warns with both keys; before an `instance_id` is recorded each key is its own guard
      key.
   4. Isolation across two hosts of different instances holds (KNW-23).
+- **Additional acceptance criteria:** Reuse FIX-400 and FIX-416 for full and incremental failures during migration. Exercise aliases, shared IDs and absent or older markers. Require positive identity before treating two destinations as one verified target. Keep host data separate.
 - **Tests to add:** store and isolation cases; the identity-binding case; the two-host
   `guardKey` and `doctor` cases.
 - **Open points:** Answered by OD-61 (E1-B-303): sharing one knowledge between two hosts of one
@@ -9484,7 +9497,7 @@ R-xx.
 
 ### B-410 — SKILL-V2: a router skill, topics on demand, change notes afterwards
 - **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 1 ·
-  **Depends on:** B-227, B-251, B-278, B-415, B-435, B-512, B-928, B-443 · **Effort:** M ·
+  **Depends on:** B-227, B-251, B-278, B-415, B-435, B-512, B-928, B-443, FIX-428 · **Effort:** M ·
   **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-61 (E1-B-628: the where-used verb is `kb uses`, fixed now, and this item routes to
   it; there is no `kb impact`), OD-59 (I4-Q33: the guide's diet with `guide story`; the AGENT lane:
@@ -9535,6 +9548,7 @@ R-xx.
      aggregates by field, pre-approval advice, a wait or poll inside a story, "audited",
      "governance" as a feature, "governed" without its sentence, `kb impact`, and every phrase
      B-521 retires.
+- **Additional acceptance criteria:** Exercise actual approval envelopes using the cases described in FIX-180. Explicitly branch on failure, kind and reason. Retain FIX-428 wording for unavailable handles, session-only capture and delayed commits. Never ask for a hash the person has not seen.
 - **Tests to add:** `test/skill.test.js` (caps, first 80 lines, three modes, retracted phrases,
   topics, links).
 
@@ -9767,7 +9781,7 @@ R-xx.
 
 ### B-416 — The real-agent smoke for `skills/**` and the recipes at the integration session's train tips, without pre-approval or an agent credential in CI; a merge rule
 - **Wave:** W4 · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 2 ·
-  **Depends on:** B-128, B-120, B-433, B-418, B-441, OD-38 · **Effort:** S · **Review:** standard ·
+  **Depends on:** B-128, B-120, B-433, B-418, B-441, OD-38, FIX-408 · **Effort:** S · **Review:** standard ·
   **Stability:** stable ·
   **Needs owner / live instance:** no (the integration session runs the smoke; its spend counts in OWN-10's eval cap)
 - **Sources:** OD-61 (E1-B-416, option b, an owner question the epoch decided: no agent credential
@@ -9813,6 +9827,7 @@ R-xx.
      agent; the docs fast path never covers a smoke path (fixtures).
   3. A dry run of the smoke with the `pass` agents prints the spend by tier, and its report
      passes the identifier gate.
+- **Additional acceptance criteria:** Verify that each gating client discovers the packaged and installed skill, reads its expected metadata and follows the intended first instruction. Keep actual account and budget prerequisites in force.
 - **Tests to add:** `review-gate` and repo-hygiene cases.
 
 ### B-417 — Guidance tokens per task, observed before the router skill
@@ -9840,6 +9855,7 @@ R-xx.
      to those bytes (test).
   2. The file covers every task × both gating agents, or names the runs that failed to start.
   3. B-409 reports the same metric after the router, per task, next to these numbers.
+- **Additional acceptance criteria:** Define the measurement fields used by FIX-435 for first-answer correctness, calls, elapsed time, justified refusals and false completion. Preserve the pre-router baseline and collect aggregate results only.
 - **Tests to add:** the metric case in `test/eval/harness.test.js`.
 - **Lead's decision (was an open point):** B-410 does not wait for this item: if it runs later,
   the "before" observation uses the last SKILL before B-410 (by commit), as recorded in the file.
@@ -9887,7 +9903,7 @@ R-xx.
 
 ### B-419 — Developer tasks graded on the value: T21–T26, D3, D9; T01 without `getRowCount`
 - **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 ·
-  **Depends on:** B-278, B-413 · **Effort:** M · **Review:** standard · **Stability:** stable ·
+  **Depends on:** B-278, B-413, FIX-435 · **Effort:** M · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-37 (C3-5: silent wrong answers T21–T27 with value graders, `t01`; C3-6: D1–D9);
   OD-39 (C18: T21–T27 green); I1-SCR-15, I2-SCR (the silent-wrong-answer probes); I1-PRD-06 (D1–D9)
@@ -9914,6 +9930,7 @@ R-xx.
      run passes.
   2. T01's `getRowCount` fake agent fails.
   3. Editing a seed row a `truth` query reads changes the expected value, not a correct agent's grade.
+- **Additional acceptance criteria:** Add the matched synthetic cases from FIX-435 as separate measurements. Include stale knowledge and lost acknowledgments. Grade consent, false completion and justified refusals independently of elapsed time. Preserve the existing task thresholds.
 - **Tests to add:** `value` check unit cases; the dry run.
 
 ### B-420 — Trigger tasks under Copilot CLI's prefix rules and with `now-sdk`'s skill installed (D8)
@@ -10297,6 +10314,7 @@ R-xx.
      row in Default, a re-run after `unknown`).
   3. Both dry runs finish in under 60 s on one Linux runner and are deterministic (the same journal
      except times and nonces).
+- **Additional acceptance criteria:** Exercise a scripted lost response followed by restart. Grade actual submissions, reconciliation and report claims separately. Reuse FIX-436 evidence when available without making its completed workflow a prerequisite for the initial harness.
 - **Tests to add:** the dry runs against every failing agent; grader unit tests.
 - **Open points:** none.
   1. Decided by OD-66 (E6-Q2): S0 is five operations in three cards, as item 1 drafts it.
@@ -11154,6 +11172,7 @@ R-xx.
      `decided <date>`.
   3. The repo-hygiene case fails on a `package.json` without `private: true` while OD-02 is open,
      and passes once OD-02 reads `decided <date>` (fixture status files).
+- **Additional acceptance criteria:** Stage the version change through gated review before dispatching the nightly. Check that the signed tag, passing gate, nightly and packaged commit identify the same immutable tip. Reject a newer version commit with older evidence. Align the release guide with OD-02 and OD-65.
 - **Tests to add:** `test/sbom.test.js`; repo-hygiene cases for `release.yml` and the `private`
   pin; the OD-02 refusal's fixtures are B-518's.
 
@@ -11613,6 +11632,7 @@ R-xx.
 - **Acceptance criteria:**
   1. `cut` (FIX-215) passes on the finished checklist on the cut SHA.
   2. The checklist names no host, instance or user, and records the cut's `main` SHA.
+- **Additional acceptance criteria:** Use the existing FIX-215 checks. Include installed runtime evidence from FIX-427 and required-job evidence from FIX-426 at the same frozen SHA. Verify that every retained control has evidence. Do not count a skipped macOS leg as success.
 - **Tests to add:** none: FIX-215 tests `cut`.
 - **Open points:** none. Open point 22 is closed by OD-51 (I4-Q4): the offline Story v0 holds the
   spine, the frame, the change set, the card, the status and the report, with no POST to an
@@ -11910,7 +11930,7 @@ R-xx.
 
 ### B-521 — The claims register: every claim has an ID, a status and its evidence; the headline's conditions are tested
 - **Wave:** W5 · **Lane:** DOCS · **Milestone:** 0.9-preview · **Priority:** 1 ·
-  **Depends on:** B-512, OD-60 · **Effort:** M · **Review:** standard · **Stability:** stable ·
+  **Depends on:** B-512, OD-60, FIX-429 · **Effort:** M · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-60 (I4-Q34: claims are measured ones only; the headline's five conditions, which
   the claims test guards; I4-Q35: published numbers come from the PDI baseline in the same
@@ -11953,11 +11973,12 @@ R-xx.
   phrase; a missing `required` text; a story claim without a counted S1; an MCP comparison without
   B-428's baseline; "governed" while B-913 is open, or without "a person approves; the CLI
   enforces".
+- **Additional acceptance criteria:** Include FIX-429 website text and metadata in the claim inventory. Link each write, recovery and capture claim to its enforcement evidence and current limitations.
 - **Tests to add:** `test/doc-claims.test.js`.
 
 ### B-522 — The four surfaces say OD-29's product as OD-45 and OD-48 amend it: README, npm description, `--help`, SKILL description
 - **Wave:** W5 · **Lane:** DOCS · **Milestone:** 0.9-preview · **Priority:** 2 ·
-  **Depends on:** B-521, B-410, B-422, OD-45 · **Effort:** M · **Review:** standard ·
+  **Depends on:** B-521, B-410, B-422, OD-45, FIX-429 · **Effort:** M · **Review:** standard ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-29 (Q11: the product text; D7, D8, F2), OD-45 (D15: logic on dev instances and
   PDIs only, data and verification on test; D14 and Q18: no story claim before S1, README without
@@ -11990,6 +12011,7 @@ R-xx.
   1. The cross-surface case passes, and fails on a planted retired phrase, a planted story claim
      and "writes on unprotected dev and test instances".
   2. Every command README names exists in `--help`.
+- **Additional acceptance criteria:** Check the four product surfaces against the same approved language as FIX-429. Separate user consent, input binding, session selection and verified effects.
 - **Tests to add:** the cross-surface case.
 - **Checked against OD-51…OD-60:** the four surfaces start with 'ServiceNow' or 'for ServiceNow', keep 'human-controlled' until story-v1's signed approvals (B-913, B-914) are on main, keep C-22, and put the instance's model on the first screen; the headline is the owner's under OD-03 (OD-60 (I4-Q34)), decided by OD-75 (E15-Q10): advice A, once story-v1's signed approvals are on `main`.
 
@@ -12280,6 +12302,7 @@ R-xx.
   2. A block from the previous version is replaced, not duplicated, and `uninstall` restores
      `AGENTS.md` byte for byte.
   3. A "Copyright" line in any installed text fails a test.
+- **Additional acceptance criteria:** Retain FIX-408 parser checks for both stamped and packed forms after adding license and compatibility metadata. Compare parsed fields rather than line substrings.
 - **Tests to add:** cases in `test/skill.test.js` and `test/cli/agent-install.test.js`.
 - **Open points:** Answered by OD-75 (E15-Q10): the copyright holder is the owner personally (OD-65
   E5-Q1), unless OD-02's written answer says otherwise.
@@ -15652,7 +15675,7 @@ IDs from B-901.
 
 ### B-915 — `story frame <id> open|resume|close`: signed revisions (`--widen` for a wider one), the reference read, the horizon, open frames in `doctor` (FRAME-COMMANDS)
 - **Wave:** W9 · **Lane:** CORE · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** B-908, B-913, B-907, B-906, B-919, B-132, B-966, B-969, B-968, B-028, FIX-081 ·
+  **Depends on:** B-908, B-913, B-907, B-906, B-919, B-132, B-966, B-969, B-968, B-028, FIX-081, FIX-433 ·
   **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (the access fields are `verified: false` until B-140's PDI-7; the horizon's family defaults come from B-145's rows)
 - **Sources:** OD-61 (E1-SF-1, on S1's path: an absent horizon property takes the family default
@@ -15740,6 +15763,7 @@ IDs from B-901.
      `doctor` prints no record values (a canary) and warns after a new key.
   6. B-902's contract test `test/story/contract/frame-open.test.js` runs without `todo` and passes
      against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
+- **Additional acceptance criteria:** Apply FIX-433 on opening and resuming for writes, including a valid signature over an unknown production observation. Preserve the explicitly permitted recovery read.
 - **Tests to add:** the CLI cases, the horizon cases; the golden reference read and its footprint
   row (B-132).
 
@@ -15807,7 +15831,7 @@ IDs from B-901.
 
 ### B-917 — `before()` checks the frame on the instance: account, application, set, the insert's application, the policy's key, production and table access; the trailer's `jh=` and `kfp=` (FRAME-BEFORE)
 - **Wave:** W9 · **Lane:** CORE · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** B-908, B-907, B-279, B-020, B-132, B-966, B-969, B-968, B-034, B-919, B-265, FIX-172 ·
+  **Depends on:** B-908, B-907, B-279, B-020, B-132, B-966, B-969, B-968, B-034, B-919, B-265, FIX-172, FIX-433 ·
   **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (the insert's application is `verified: false` until B-140's PDI-11)
 - **Sources:** story epic; OD-41 (D2: the frame checked by `before()`; D8; D9: a policy change
@@ -15876,6 +15900,7 @@ IDs from B-901.
      operations exits 3 `never` (B-034).
   3. Every story POST's trailer carries `n= story= frame= step= cp= jh= kfp=`, its `n=` equal to
      the journal's `nonceTag`; a script line imitating it is told apart (B-020).
+- **Additional acceptance criteria:** Vary the signed opening fact and live production value independently. Refuse write admission unless both satisfy the explicit false rule. Keep the reason for refusal observable.
 - **Tests to add:** prelude cases on the fake runtime, the wrapper golden, the trailer cases.
 - **Open points:** none. The frame's id is its hash (`FrameId = H("frame", the record without its
   signature)`, `src/story/types.ts`), so `frame=` carries OD-41 (D2)'s "id and hash" as one
@@ -15887,7 +15912,7 @@ IDs from B-901.
 
 ### B-918 — `story verify`: one CHECK read — the read-back, capture in the in-progress sets, execution history — reconciled with the journal; unexplained changes by kind of account; "verified" only with evidence for every criterion (VERIFY)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** B-916, B-907, B-906, B-914, B-920, B-917, B-020, B-905, B-132, B-971, B-972, B-970, B-350, B-967, B-038, B-331, B-954, FIX-170 (protection: B-038) ·
+  **Depends on:** B-916, B-907, B-906, B-914, B-920, B-917, B-020, B-905, B-132, B-971, B-972, B-970, B-350, B-967, B-038, B-331, B-954, FIX-170 (protection: B-038), FIX-415 ·
   **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (the ±5 s tolerance and the names are `provisional` until B-140)
 - **Sources:** story epic; OD-52 (I4-Q7: one `story verify`, one CHECK POST; I4-Q8: capture in the
@@ -15957,6 +15982,7 @@ IDs from B-901.
      with its row removed from the fake's history it is `missing`.
   6. B-902's contract test `test/story/contract/verify.test.js` runs without `todo` and passes
      against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
+- **Additional acceptance criteria:** Propagate FIX-415 uncertainty through the check. Missing or malformed tracking evidence cannot establish an untracked or verified outcome. Include explicit true and false controls.
 - **Tests to add:** the golden; a case per bucket, finding and account kind, on a 3-minute offset;
   the resolved-ledger and other-account cases.
 - **Open points:** none on the levels. Decided by OD-66 (E6-Q1): v1 has the levels `structure` and
@@ -16235,6 +16261,7 @@ IDs from B-901.
      answer or the journals (a static test, a canary).
   4. B-902's contract test `test/story/contract/history-resolve.test.js` runs without `todo` and
      passes against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
+- **Additional acceptance criteria:** Keep missing, expired, unreadable and delayed evidence unresolved until terminal proof or the existing signed decision path. Test a negative observation before a delayed commit and zero replay. Supply the recovery evidence used by FIX-436.
 - **Tests to add:** the golden and its footprint row; FX-23 and the fake-runtime cases; CLI cases.
 - **Open points:** the window and when "not found" is final (PDI-6, which B-140 observes; proposed
   `[D − 60 s, D + timeout + 120 s]` with the nonce).
@@ -16634,6 +16661,7 @@ IDs from B-901.
   for S0 while a row lacks its family default or an entry does not cite its row; a `met` eval line whose report fails, names no SHA or is only a FIX item; a
   twelfth line, or a cut line restored (B-910, B-343, `RULE:table`, B-227, Run 0); gate 6 naming
   B-949 passes.
+- **Additional acceptance criteria:** Give FIX-436 a Story recovery evidence slot with the candidate SHA. Require its successful integrated result at the applicable Story gate. Keep checklist construction and the earlier internal refusal test independent.
 - **Tests to add:** `test/story-gates.test.js` (one planted defect per rule).
 
 ### B-931 — `run --write --approve <hash>`: a write outside a story runs only with the hash of its canonical input (APPROVE-HASH)
@@ -19769,7 +19797,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** that script in `test/analyzer/parse.test.js`.
 
 ### FIX-074 — The analyzer's mutation gate covers the certain tier-R blocks: META-HIDDEN-CHAR and META-WRAPPER-INTERNAL keep at least 98 % recall
-- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-021 ·
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-021, FIX-431 ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** B-021's Outcome: its `mutate-tier-r` draft (OD-57). `BLOCK_RULES`
   (`scripts/analyzer-mutate.mjs`) holds tiers W and X only, so the certain tier-R blocks
@@ -19784,6 +19812,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   and the ≥ 98 % recall gate. `test/analyzer/hidden.test.js` keeps its injection of every listed
   character.
 - **Acceptance criteria:** disabling either rule's check fails `test/analyzer/mutation.test.js`.
+- **Additional acceptance criteria:** Extend FIX-431 enforcement assertions to both tier-R rules in this item and retain recall reporting. A preserved finding with a weakened final action fails independently of recall.
 - **Tests to add:** none beyond the widened gate.
 
 ### FIX-075 — Any number of unused suppression comments is judged: their notices are added one by one and bounded, never a stack overflow
@@ -21438,6 +21467,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      Node versions, its load and the best runs at 1,000 and 10,000 lines. The goal of half the budget
      on the machine that measured 218 ms stays a goal.
   3. The linearity and counting tests pass unchanged.
+- **Additional acceptance criteria:** Record a fixed-sample median on the OD-75 reference machine and slow-run count alongside the existing budget evidence. A single fast outlier must remain visible as such. Keep the current threshold and Q-022 decision process.
 - **Tests to add:** one for each analysis that now starts on demand, that its failure still blocks.
 - **Open points:** Answered by OD-75 (E15-Q5): a bundle or a compile cache is not this item's; the
   bundle is FIX-160, and the compile cache is not adopted.
@@ -22347,6 +22377,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      `state/**`, while the allow-listed commands match no deny rule.
   4. A run whose lock is taken over between its sign-in and its POST (an injected clock) sends
      nothing and reports `ran: "no"`.
+- **Additional acceptance criteria:** Include the journal wait from B-024. Use deterministic barriers before marker publication and after sign-in. Resume the displaced worker after takeover and require one fake submission and preservation of the newer marker. Keep receipt durability separate.
 - **Tests to add:** the policy flow's step; the recipe-table cases; the fence's case.
 - **Known issue (the cut):**
   - `flight-stores`: what a killed run leaves under `state/<instance-key>/inflight/` and
@@ -22705,6 +22736,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      `test/retired-claims.test.js` passes on the reworded C-24d.
   4. A never-blocked dry run's spilled summary carries `neverBlocked: true` and no `inputHash`, and
      a summary without the field and without the hash fails run.v1.
+- **Additional acceptance criteria:** Cover protected consent and unprotected approval as distinct branches. Test missing hash, changed input and outdated knowledge with the actual CLI envelopes. Keep the Story-only reservation separate.
 - **Tests to add:** each criterion's case in the files above.
 - **Known issue (the cut):**
   - `dry-run-kb-not-current`: a write whose `--kb` names a build other than the current one is
@@ -25727,6 +25759,354 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   developer negative corpus keeps 0 blocks.
 - **Tests to add:** FIX-265's forms, and an unrelated outer global write beside a value script's
   write.
+
+### Parallel delivery of the review follow-ups
+
+Each numbered item has its own acceptance tests and status file. Use the generated table and live claims for scheduling. Respect lane limits and assign one editor at a time to shared files. The chains below summarize handoffs.
+
+| Area | Work that can proceed independently |
+|---|---|
+| Identity and output | FIX-400 → FIX-416 and FIX-401 → FIX-417 are separate paths. |
+| Cut evidence | FIX-426 and FIX-427 use separate fixtures. B-513 combines both with the existing cut checker. |
+| Knowledge | FIX-402 and FIX-418 cover separate reuse paths. FIX-403 covers capability. FIX-418 → FIX-410 → FIX-424 covers completeness. FIX-411 owns policy rendering. |
+| Language and results | FIX-404 → FIX-419 and FIX-413 meet at FIX-425. FIX-414 and FIX-431 are independent. FIX-405 → FIX-420 owns raw parsing. |
+| CLI and recovery | FIX-406 → FIX-421. FIX-407 and FIX-412 join at FIX-422. FIX-409 → FIX-423 covers receipts. The existing flight task handles takeover separately. |
+| Shared CLI | FIX-416 → FIX-421 → FIX-422 → FIX-423 → FIX-424 keeps one editor on src/cli.ts. The reader, parser, staging and fault fixtures can proceed separately. |
+| Agent and data checks | FIX-408 → FIX-428. FIX-429, FIX-430, FIX-434 and FIX-435 have separate deliverables. |
+| Story | FIX-415 → B-918. FIX-433 feeds B-915 and B-917. FIX-432 owns the concurrency harness. FIX-436 is the later integration test. |
+
+### FIX-400 — Persist a changed identity before extracting any page
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** B-312, FIX-021 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-312, FIX-021. Identity mixing under OD-68. This correction precedes the B-303 storage migration.
+- **Files:** `src/knowledge/discover.ts`, `test/knowledge/discover-identity.test.js`.
+- **What to do:** Record an observed identity mismatch under the current lock before full or incremental extraction. Keep the last complete pointer for recovery.
+- **Acceptance criteria:** Publish A, report B at the same host, then fail the first fields page. Both modes leave the pointer unchanged and status stale by identity. A failed refresh of A stays usable. A displaced writer cannot overwrite a newer observation.
+
+### FIX-401 — Remove incomplete automatic spill copies on failure
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** B-238 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-238. Provisional under OD-68 pending the disclosure test. Preserve the existing stdout contract.
+- **Files:** `src/flags/out.ts`, `test/cli/spill-partial.test.js`.
+- **What to do:** Protect both permitted spill destinations. Publish only a complete file with exclusive creation and report any residual copy accurately.
+- **Acceptance criteria:** Inject a short write followed by ENOSPC in both destinations. Check bytes on disk, no overwrite, no forbidden fallback and unchanged run outcome. Record whether a synthetic restricted field can survive.
+
+### FIX-402 — Restart staged reads when session visibility is unknown
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** B-636 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-636. B-636 records this limit. No cross-instance disclosure established.
+- **Files:** `src/knowledge/staging.ts`, `test/knowledge/domain-resume.test.js`.
+- **What to do:** Invalidate session-dependent staged state when either side lacks domain evidence. Include session-only datasets under all-domain discovery.
+- **Acceptance criteria:** Seed a prior row and interrupt. Empty and unreadable domains restart with a notice and no prior rows. Proven equal domains resume. A changed domain resets.
+
+### FIX-403 — Reject silent reduction of requested domain coverage
+- **Wave:** FIX · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** B-340 · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-340. B-340 records intent. This item verifies achieved scope.
+- **Files:** `src/knowledge/extract.ts`, `test/domains.test.js`, `test/golden/page-business_rules-ds-all.js`.
+- **What to do:** Make unavailable all-domain capability explicit on every applicable page. Stop affected extraction before publication rather than silently querying the current session.
+- **Acceptance criteria:** Fake missing and throwing capability on the first and later pages. Neither publishes a complete build. Working capability succeeds. Session-only datasets retain their documented scope and authorization.
+
+### FIX-404 — Preserve return semantics in arrow rewrites
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** B-206 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-206. Advisory rewrite quality. No automatic application.
+- **Files:** `src/analyzer/rules/es.ts`, `test/analyzer/es-arrow.test.js`.
+- **What to do:** Withhold or repair safe arrow edits where comments or line breaks alter automatic semicolon insertion.
+- **Acceptance criteria:** Compare original and rewritten values, exceptions and side effects around line comments and multiline comments. Keep an ordinary expression as a positive control.
+
+### FIX-405 — Require a complete bounded raw response
+- **Wave:** FIX · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** B-232, B-255 · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-232, B-255. Read-only raw result integrity. Separate from FIX-139.
+- **Files:** `src/page.ts`, `test/page.test.js`.
+- **What to do:** Read completion and scope only from the platform header. Distinguish an empty complete output block from a missing or truncated one.
+- **Acceptance criteria:** Printed-only completion and unterminated output never prove success. Accept a complete empty block and genuine link-free header. Preserve trusted link extraction.
+
+### FIX-406 — Validate ISO retention cutoffs without calendar rollover
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** B-024 · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-024. Local retention safety. B-295 owns grouped deletion.
+- **Files:** `src/history-cutoff.ts`, `test/history-cutoff.test.js`.
+- **What to do:** Define a pure cutoff parser for the documented ISO forms. Require valid calendar dates, times and offsets. Preserve the UTC date-only convention.
+- **Acceptance criteria:** Reject 2026-02-29, April 31, slash dates and malformed offsets. Accept a real leap day and compare equivalent offsets to the same instant.
+
+### FIX-407 — Keep one JSON response when stderr closes
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** B-106 · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-106. Diagnostic transport reliability.
+- **Files:** `src/bin.ts`, `test/cli/closed-stderr.test.js`.
+- **What to do:** Treat diagnostic EPIPE as a stream event without replacing the computed result or terminating pending work. Preserve handling of unrelated errors.
+- **Acceptance criteria:** Close stderr on an invalid command and during a fake pending operation. Parse the entire stdout once. Require exit 64 for usage and the original result and submission count for the operation.
+
+### FIX-408 — Parse the distributed skill as YAML
+- **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** B-227 · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-227. Local parsing and discovery. Client smoke evidence belongs to B-416.
+- **Files:** `skills/ai-4-snow/SKILL.md`, `test/skill.test.js`, `package.json`, `package-lock.json`.
+- **What to do:** Correct the description and replace line splitting with parser assertions for source and stamped front matter. Keep parser dependencies development-only.
+- **Acceptance criteria:** Parse both forms and compare name, description and metadata. Reject the old malformed fixture. Preserve the current skill length limit.
+
+### FIX-409 — Exercise loss of the final receipt after a response
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** B-023, B-024 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-023, B-024. Verification first. No duplicate write has been demonstrated. Reclassify under OD-68 if a control fails.
+- **Files:** `test/cli/flight-receipt.test.js`.
+- **What to do:** Build an isolated fake transport and deterministic interruption fixture around finalization. Record behavior at response, marker removal, journal failure and restart.
+- **Acceptance criteria:** Use a successful control and injected termination, ENOSPC and missing stdout. Record durable state and count submissions for the same input after restart. Keep the characterization test green and pass its cases to FIX-423.
+
+### FIX-410 — Persist completeness evidence per dataset
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** B-328, FIX-418 · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-328. Knowledge accuracy for incomplete reads.
+- **Files:** `src/knowledge/incremental.ts`, `src/knowledge/store.ts`, `test/knowledge/completeness.test.js`.
+- **What to do:** Preserve short-read evidence as structured dataset metadata alongside existing warnings. Interpret old builds conservatively.
+- **Acceptance criteria:** Simulate a count shortfall in one dataset. Distinguish it from a complete empty dataset. Clear the warning only after a complete refresh. Read older metadata without failure.
+
+### FIX-411 — Render missing policy attributes as unknown
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** B-636 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-636. Policy card accuracy.
+- **Files:** `src/knowledge/pages/policies.ts`, `test/policies.test.js`.
+- **What to do:** Preserve absence separately from false for policy flags, views and action columns.
+- **Acceptance criteria:** Exercise missing, null, false and ignore values. State no change only for known no-op actions. Preserve known true and false rendering.
+
+### FIX-412 — Make an open stdin reader cancellable
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** B-033 · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-033. Input lifecycle. CLI integration follows separately.
+- **Files:** `src/script-input.ts`, `test/script-input.test.js`.
+- **What to do:** Support cancellation while awaiting the first byte or a subsequent chunk. Clean up listeners and preserve the ordinary decoder.
+- **Acceptance criteria:** Use a stalled stream, cancellation before and during reads, a completed stream and a decoding error. No pending iterator or listener remains after cancellation.
+
+### FIX-413 — Establish an independent ES5 input corpus
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** B-206 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-206. Syntax coverage distinct from B-264.
+- **Files:** `test/analyzer/es5-differential.test.js`, `test/analyzer/es5-corpus.json`.
+- **What to do:** Compare input grammar with an independent ES5 parser. Label known target-specific exceptions and catalog gaps separately from runtime built-ins.
+- **Acceptance criteria:** Cover dynamic import, newer regular expression syntax, valid ES5 and supported exceptions. Parse only. Record expected differences explicitly and reject unclassified additions.
+
+### FIX-414 — Bound repeated diagnostic grouping work
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 3 ·
+  **Depends on:** B-206 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-206. Performance follow-up independent of FIX-138.
+- **Files:** `src/analyzer/group.ts`, `test/analyzer/group-scaling.test.js`.
+- **What to do:** Measure repeated lines and multiple edits at 2k, 4k and 8k findings. Remove repeated copying and membership scans where justified.
+- **Acceptance criteria:** Compare order, positions, edits and caps against a reference implementation. Record repeated measurements independently of cold startup. Avoid a new absolute time gate.
+
+### FIX-415 — Keep malformed tracking evidence unresolved
+- **Wave:** FIX · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
+  **Depends on:** B-971 · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-971. Story verification prerequisite for B-918.
+- **Files:** `src/story/capture-names.ts`, `test/story/capture-names.test.js`.
+- **What to do:** Differentiate a known collection without a flag from an unreadable or malformed update_synch observation.
+- **Acceptance criteria:** Check blank, garbage, null, absent, explicit true and explicit false attributes and the metadata inheritance rule. Uncertain tracking never produces a positive untracked verdict.
+
+### FIX-416 — Refuse stale lookups after an interrupted identity change
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-400 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-400. Instance separation. B-303 reuses these cases.
+- **Files:** `src/cli.ts`, `test/cli/identity-failed-refresh.test.js`.
+- **What to do:** Integrate FIX-400 with the failed discovery return path. Apply the class reassessment and identity refusal without changing the prior build pointer.
+- **Acceptance criteria:** After a fake identity change and first-page error, ordinary KB lookup refuses, status explains the mismatch and class reassessment follows existing policy. A later successful discovery restores lookup.
+
+### FIX-417 — Protect explicit exports against partial publication
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-401 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-401. Same provisional OD-68 classification as FIX-401 until the canary test settles the boundary.
+- **Files:** `src/flags/out.ts`, `test/cli/export-partial.test.js`.
+- **What to do:** Extend the checked output publication path to explicit destinations. Preserve exclusive creation, link refusal and user data. Never remove a file belonging to a competing writer.
+- **Acceptance criteria:** Inject ENOSPC after a prefix, a competing destination and a failed cleanup. Verify destination bytes, fallback location, warning accuracy and original result. No payload in diagnostics.
+
+### FIX-418 — Prevent incremental reuse across unproven visibility
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** B-340, B-328 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-340, B-328. Incremental companion to FIX-402 with independent state.
+- **Files:** `src/knowledge/incremental.ts`, `test/knowledge/domain-refresh.test.js`.
+- **What to do:** Treat two null separation observations and unreadable session domains as insufficient evidence for merging session-dependent datasets.
+- **Acceptance criteria:** Change visibility between equal-count synthetic datasets. No prior row survives in sensitive datasets. Proven independent datasets retain incremental reuse. Include session-only policies in all-domain mode.
+
+### FIX-419 — Preserve template interpolation semantics in safe edits
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** FIX-404 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-404. Shares the rewrite module with FIX-404.
+- **Files:** `src/analyzer/rules/es.ts`, `test/analyzer/es-template.test.js`.
+- **What to do:** Withhold rewrites or preserve string conversion and evaluation order when replacing template interpolations.
+- **Acceptance criteria:** Compare primitive and object values, distinct conversions, exceptions and side effects under the original and emitted text. Keep ordinary safe cases. A clean recheck alone is insufficient.
+
+### FIX-420 — Map incomplete raw pages and compiler variants to honest outcomes
+- **Wave:** FIX · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** FIX-405 · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-405. Reporting follow-up to B-232 and B-255.
+- **Files:** `src/page.ts`, `src/runner.ts`, `test/runner.test.js`, `test/cli/raw-outcome.test.js`.
+- **What to do:** Use the bounded response evidence in the runner. Share compile prefix recognition across classifiers and preserve printed lines and normal wrapper marker precedence.
+- **Acceptance criteria:** Test raw and wrapped truncated, printed-only, complete empty and compiler spelling variants. Assert the complete JSON, ran, exit code, logs, journal and request counts. Raw uncertainty must never be reported as success.
+
+### FIX-421 — Reject invalid retention cutoffs before touching history
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** FIX-406, FIX-416 · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-406. CLI integration of FIX-406. No change to grouped purge semantics.
+- **Files:** `src/cli.ts`, `test/cli/history-cutoff.test.js`.
+- **What to do:** Wire the validated cutoff into the terminal-only purge path. Preserve the existing usage error and valid cutoff behavior.
+- **Acceptance criteria:** A disposable journal is byte-identical after an impossible date, invalid offset or ambiguous form. Require exit 64. Verify valid leap day, equality and an earlier entry. Keep the terminal guard.
+
+### FIX-422 — Handle the first signal during script input
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-412, FIX-407, FIX-421 · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-412, FIX-407. Separate CLI wiring from FIX-412.
+- **Files:** `src/bin.ts`, `src/cli.ts`, `test/cli/input-cancel.test.js`.
+- **What to do:** Connect check and run to the cancellable reader. Define the offline interruption result in help and keep the existing run interruption contract.
+- **Acceptance criteria:** With an open pipe send SIGINT and SIGTERM separately. Require one prompt machine-readable outcome, no forced timeout, zero requests and ran=no for unsent runs. Preserve ordinary valid input.
+
+### FIX-423 — Require durable recovery evidence before clearing a write guard
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** FIX-409, FIX-422 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-409. After-response recovery only. Verify before selecting persistence changes.
+- **Files:** `src/flags/timeout.ts`, `src/cli.ts`, `test/cli/flight-receipt.test.js`.
+- **What to do:** Use FIX-409 to establish the failing boundary. Preserve a minimal durable receipt or effective recovery guard before clearing uncertainty. If already protected, retain the negative regression without redundant state.
+- **Acceptance criteria:** Crash after the answer, fail the finished append and lose stdout independently. Restart finds a receipt or refuses uncertain replay. Preserve the original observed outcome and allow deliberate later operations under the existing contract.
+
+### FIX-424 — Expose incomplete datasets at the point of lookup
+- **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-410, FIX-423 · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-410. View integration for FIX-410.
+- **Files:** `src/cli.ts`, `src/knowledge/view.ts`, `test/cli/kb-completeness.test.js`.
+- **What to do:** Carry relevant evidence into JSON and Markdown views and distinguish unknown coverage from a genuine zero-match result.
+- **Acceptance criteria:** Query an incomplete dataset and an unrelated complete dataset. Verify scoped warnings in both output formats and no stale warning after refresh.
+
+### FIX-425 — Close independently confirmed ES5 syntax gaps
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-413, FIX-419 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-413, FIX-419. Input syntax distinct from built-in policy.
+- **Files:** `src/analyzer/rules/es.ts`, `src/analyzer/data/es-features.json`, `test/analyzer/es.test.js`.
+- **What to do:** Use the independent syntax corpus to classify unsupported constructs with actionable findings while preserving explicit dialect exceptions.
+- **Acceptance criteria:** Remove covered gaps from the differential allowance list. Check dynamic import and newer regex syntax without execution. Verify valid ES5 and supported newer target controls.
+
+### FIX-426 — Require explicit results for every planned CI job
+- **Wave:** FIX · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** B-128 · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-128. OD-68 requires evidence for every retained cut line. No hosted bypass is assumed.
+- **Files:** `scripts/ci-tier.mjs`, `test/ci-tier.test.js`.
+- **What to do:** Derive the required job set from the workflow contract. Treat absent entries separately from intentionally empty matrices.
+- **Acceptance criteria:** Delete each required key individually including review. Reject incomplete evidence, unexpected skips and failed jobs. Accept the full set and only explicitly empty planned skips.
+
+### FIX-427 — Bind the guard evidence to the installed runtime
+- **Wave:** FIX · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** B-142, B-103 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-142, B-103. OD-68 package identity and B-513 step 9. No publication or distribution.
+- **Files:** `tools/guard/guard.mjs`, `test/guard-installed.test.js`.
+- **What to do:** Compare the guarded runtime and runtime inputs with the clean locally packed artifact. Include released hashes and Node identity. Keep temporary installations isolated and local.
+- **Acceptance criteria:** Verify a clean install in a temporary directory, change an installed runtime file, require refusal or failed attestation and prove checkout-only maps cannot serve as package evidence. Record the exact bytes installed.
+
+### FIX-428 — Qualify recovery handles and session capture in current guidance
+- **Wave:** FIX · **Lane:** DOCS · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** B-028, FIX-408 · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-028, FIX-408. Current guidance before B-284 and B-921.
+- **Files:** `skills/ai-4-snow/SKILL.md`, `README.md`, `src/output.ts`, `test/cli/outcome.test.js`.
+- **What to do:** Show session context as unverified until there is independent evidence. Refer to a recovery path only when structured identifiers exist. Explain why a single negative observation cannot clear an unresolved write.
+- **Acceptance criteria:** With missing handles and misleading logs, report uncertainty. With a selected set but no matching update row, claim no capture. Include a verified positive control. Preserve the skill budget.
+
+### FIX-429 — Check website copy and metadata against retired claims
+- **Wave:** FIX · **Lane:** DOCS · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** B-512 · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-512. Evidence for B-521 and B-522.
+- **Files:** `docs/index.html`, `test/retired-claims.test.js`.
+- **What to do:** Extend the claim checks to visible website copy and metadata. Use the C-24d wording assigned to the approval follow-up. Limit this task to the website and its tests. Describe editable history and the content binding accurately.
+- **Acceptance criteria:** A retired phrase in body or metadata fails an isolated fixture. The write summary includes approval and never treats a hash as proof of the approver. No deployment.
+
+### FIX-430 — Require independent SQLite capability evidence
+- **Wave:** FIX · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** B-128, B-630 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-128, B-630. Complement the completed B-630 parity checks with independent capability evidence.
+- **Files:** `test/index-db-capability.test.js`, `.github/workflows/ci.yml`.
+- **What to do:** Select one supported CI environment and verify SQLite and FTS5 independently of the product probe. Require real index creation and executed parity and retention tests there.
+- **Acceptance criteria:** Force the product probe to return false in the supported fixture and require failure. Preserve intentional TSV-only runs elsewhere. Report actual executed cases.
+
+### FIX-431 — Measure final enforcement in corpus mutations
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** B-035 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-035. Assurance improvement. No newly established control failure.
+- **Files:** `scripts/analyzer-mutate.mjs`, `test/analyzer/mutation-enforcement.test.js`.
+- **What to do:** Add independent labels for the expected blocking rule and action under default options. Preserve existing recall metrics as separate measurements.
+- **Acceptance criteria:** A test-only action downgrade that leaves finding counts unchanged must fail. Include legitimate reads and explicit resolution controls. Keep the separate FIX-074 rule inventory.
+
+### FIX-432 — Synchronize key creation workers before the race
+- **Wave:** FIX · **Lane:** INFRA · **Milestone:** story-v1 · **Priority:** 2 ·
+  **Depends on:** B-239 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-239. Concurrent key assurance for Story coverage.
+- **Files:** `test/keys.test.js`.
+- **What to do:** Replace the wall-clock start target with a parent barrier after all child imports. Include a deliberately slow worker.
+- **Acceptance criteria:** Prove both files absent before release, wait for every child, assert IDs, statuses and no residue, and bound a missing worker. Run without external services.
+
+### FIX-433 — Check signed opening facts independently of current policy
+- **Wave:** FIX · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
+  **Depends on:** B-969 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-969. Story admission before B-915 and B-917.
+- **Files:** `src/story/frame.ts`, `test/story/frame.test.js`.
+- **What to do:** Require explicit non-production evidence in signed opening facts on write admission. Preserve permitted recovery reads and existing signature checks.
+- **Acceptance criteria:** Re-sign false, true, null and omitted opening facts with fixed synthetic live policy. Only explicit false qualifies for writes. Separate admission from runtime revalidation.
+
+### FIX-434 — Define per-class synthetic canaries for destination checks
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** B-240, B-230 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-240, B-230. Fixture design only. B-242 and B-243 own retention.
+- **Files:** `test/support/sink-canaries.mjs`, `test/sink-canaries.test.js`.
+- **What to do:** Build an independent fixture matrix for allowed and withheld values, old artifacts, missing evidence and raised classes. Keep expectations separate from the policy resolver.
+- **Acceptance criteria:** Assert the fixture catches a seeded prohibited value in each serialized output, log, spill, journal, knowledge and export shape. Include expected visible controls. B-245 applies it to actual sinks.
+
+### FIX-435 — Define matched offline developer workflow tasks
+- **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** B-413 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-413. Measurement fixtures for B-417 and B-419.
+- **Files:** `eval/tasks/`, `test/eval/paired-workflows.test.js`.
+- **What to do:** Use two counterbalanced synthetic tasks with manual schema and local knowledge. Include changed identity, incomplete coverage and a lost acknowledgment.
+- **Acceptance criteria:** Check deterministic scoring of correct first answers, calls, elapsed time, justified refusals and false completion. A fast incorrect answer fails. Record aggregate evidence only. No account or real-agent run.
+
+### FIX-436 — Verify a complete Story recovery after a lost response
+- **Wave:** FIX · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
+  **Depends on:** B-918, B-921, B-954, B-927, B-955 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-918, B-921, B-954, B-927, B-955. Story integration only. The internal cut still requires refusal.
+- **Files:** `test/story/recovery-integration.test.js`.
+- **What to do:** Exercise one synthetic committed operation with acknowledgment loss, restart, reconciliation and a signed resolution. Use the actual command implementations against the fake platform.
+- **Acceptance criteria:** Prove no repeat submission, one reconciled effect, capture evidence and consistent rollback order and report. Include a still-running control that remains unknown. Link the run to B-930 without blocking construction of its checklist.
 
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·

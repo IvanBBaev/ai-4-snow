@@ -241,7 +241,8 @@ SN_PROTECTED=false
   stores. Two hosts that differ but map to one instance key (`dev.example.com` and `dev-example.com`,
   `https://[2001:db8::1]` and `https://[2001:db8:1::]`) would share the history, the state and the
   approval keys: `add` refuses the second, and a pair written by hand makes every command exit 64,
-  naming both profiles, before it reads or writes a store (FIX-245).
+  naming both profiles, before it reads or writes a store (FIX-245). A profiles folder the CLI
+  cannot list is not checked; `doctor` fails it.
 - `AI4SNOW_INSTANCE` overrides the default instance.
 
 ### The authorisation record

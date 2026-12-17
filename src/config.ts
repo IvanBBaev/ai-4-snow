@@ -407,10 +407,18 @@ export function addInstance(
     );
   }
   if (clash || existsSync(file)) throw new ConfigError(`Instance "${name}" already exists: ${file}`);
-  const shared = sharedKey([...profileHosts(env), { name, host: new URL(baseUrl).host }]);
+  const stored = new URL(baseUrl).host;
+  // The host as every loader reads the profile back; one it does not read is checked as given.
+  let readBack: string | undefined;
+  try {
+    readBack = hostOf({ SN_INSTANCE: stored, ...(customDomain ? { SN_CUSTOM_DOMAIN: "true" } : {}) });
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+  }
+  const shared = sharedKey([...profileHosts(env), { name, host: readBack ?? stored }]);
   if (shared?.second.name === name) {
     throw new ConfigError(
-      `Instance "${name}"${on(shared.second.host)} would share its instance key with instance "${shared.first.name}"${on(shared.first.host)}, a different host, and so its history, state and approval keys. Nothing was written`,
+      `Instance "${name}"${on(shared.second.host)} would share its instance key with instance "${shared.first.name}"${on(shared.first.host)}, a different host, and so its history, state and approval keys. The profile was not written`,
       `use another host name of that instance, such as its *.service-now.com name, or remove instance "${shared.first.name}" first (${profileFile(shared.first.name, env)})`,
     );
   }
@@ -418,7 +426,7 @@ export function addInstance(
   if (options.check) return file;
   mkdirSync(instancesDir(env), { recursive: true, mode: 0o700 });
   const body =
-    `SN_INSTANCE=${new URL(baseUrl).host}\n` +
+    `SN_INSTANCE=${stored}\n` +
     `SN_USER=${user}\n` +
     `SN_PASSWORD=\n` +
     `SN_PROTECTED=${isProtected ? "true" : "false"}\n` +
@@ -492,22 +500,27 @@ function on(host: string): string {
 }
 
 /**
- * The profiles with their hosts as `instances` shows them, for FIX-245's check. A profile whose file
- * cannot be read, does not parse or names a host the CLI refuses is left out: no command can use it.
- * A folder that cannot be listed is not checked, as no command lists it: doctor fails it (FIX-018).
- * Any other error is thrown, as the profiles cannot be checked then.
+ * The profiles with their hosts as `instances` shows them, for FIX-245's check. Every entry whose name
+ * ends in `.env` in any case counts, read by the path the loaders open (`<name>.env`, which a
+ * case-insensitive file system also finds as `<name>.ENV`). A profile whose file cannot be read, does
+ * not parse or names a host the CLI refuses is left out: every loader refuses it too. A folder that
+ * cannot be listed is not checked: doctor fails it (FIX-018). Any other error is thrown, as the
+ * profiles cannot be checked then.
  */
 function profileHosts(env: Env): { name: string; host: string }[] {
-  const systemError = (error: unknown): boolean => typeof (error as NodeJS.ErrnoException | undefined)?.code === "string";
-  let names: string[];
+  const systemError = (error: unknown): boolean => typeof (error as NodeJS.ErrnoException | undefined)?.syscall === "string";
+  const dir = instancesDir(env);
+  let entries: string[];
   try {
-    names = listInstanceNames(env);
+    entries = existsSync(dir) ? readdirSync(dir).sort() : [];
   } catch (error) {
     if (!systemError(error)) throw error;
     return [];
   }
   const hosts: { name: string; host: string }[] = [];
-  for (const name of names) {
+  for (const entry of entries) {
+    const name = /^(.+)\.env$/i.exec(entry)?.[1];
+    if (name === undefined || !isValidName(name)) continue;
     try {
       hosts.push({ name, host: hostOf(readInstanceFile(profileFile(name, env))) });
     } catch (error) {

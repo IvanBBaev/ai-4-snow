@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { commandNames } from "../../build/cli.js";
 import { dataDir, runCli, testEnv, writeInstance } from "../support/cli.mjs";
@@ -85,4 +85,35 @@ test("the same host in two profiles, written in another case, with the port or a
   );
   const added = await runCli(["add", "c", "--host", "Dev.Example.COM", "--user", "admin", "--custom-domain"], { env });
   assert.equal(added.exit, 0, added.stderr);
+});
+
+/** True when the file system under `dir` finds `x.ENV` as `x.env`, as macOS and Windows do by default. */
+function caseInsensitive(dir) {
+  const probe = path.join(dir, "case-probe.ENV");
+  writeFileSync(probe, "");
+  try {
+    return existsSync(path.join(dir, "case-probe.env"));
+  } finally {
+    rmSync(probe);
+  }
+}
+
+test("a profile file whose extension is in another case, which the loaders open on a case-insensitive file system, counts too (review round 1)", async (t) => {
+  const env = testEnv();
+  mkdirSync(env.AI4SNOW_HOME, { recursive: true });
+  if (!caseInsensitive(env.AI4SNOW_HOME)) return t.skip("a case-sensitive file system loads no b.ENV as profile b");
+  writeInstance(env, "a", { host: "dev.example.com", customDomain: true });
+  writeInstance(env, "b", { host: "dev-example.com", customDomain: true });
+  const dir = path.join(env.AI4SNOW_HOME, "instances");
+  renameSync(path.join(dir, "b.env"), path.join(dir, "b.ENV"));
+  for (const argv of [["use", "b"], ["kb", "status", "-i", "b"], ["instances"]]) {
+    const out = await runCli(argv, { env });
+    assert.equal(out.exit, 64, argv.join(" "));
+    assert.match(out.json.message, /^Instances "a" on dev\.example\.com and "b" on dev-example\.com point at different hosts/, argv.join(" "));
+  }
+  rmSync(path.join(dir, "a.env"));
+  const added = await runCli(["add", "c", "--host", "dev.example.com", "--user", "admin", "--custom-domain"], { env });
+  assert.equal(added.exit, 64, added.stderr);
+  assert.match(added.json.message, /^Instance "c" on dev\.example\.com would share its instance key with instance "b" on dev-example\.com/);
+  assert.equal(existsSync(path.join(dir, "c.env")), false);
 });

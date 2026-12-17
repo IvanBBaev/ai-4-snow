@@ -957,6 +957,13 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   refused in a script whose string literal holds a line continuation, whose line break the engine
   may keep in the value where the analyzer drops it; not observed on an instance, it is refused
   until it is (FIX-208).
+- The journal's text on disk is masked again by the current masking: the sweep before every history
+  read or write rewrites, once for each masking version, a journal whose marker names an older
+  masking, and every line an older CLI appends since, with the script, the reason, the ticket, the
+  waiver, the messages and the outcome's failure masked as `history show` reads them, so a value an
+  older masking let through no longer stays on disk, readable by any process of the user. The marker
+  keeps its time and names the masking (`mask`); `history show` prints what it printed; a full disk
+  leaves the file as it was and the command says so (FIX-250).
 - A write on a table the run's parameters do not name is refused whatever the allow, on every
   profile (OD-75 E15-Q6). Before, `--write --allow WRITE-UNRESOLVED-TABLE` sent a write on a table the
   analyzer could not resolve to a literal name on a profile that is not protected: a name read from a

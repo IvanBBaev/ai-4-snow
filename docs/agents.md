@@ -69,13 +69,15 @@ another case of the name (`AI-4-SNOW`) or a letter the file system folds (`ai-4-
 case-insensitive file system (macOS, Windows) runs as the binary, where the command is a link to
 the binary, as npm installs it on macOS and Linux; and a package runner (`npx`, `npm exec`,
 `pnpm dlx`, `yarn dlx`, `bunx`, or a script one of them runs) that sets the variables it reads.
-Other forms still escape every one of the deny rules: `ai-4-snow.cmd …`; another case of the name
-or a folded letter where a launcher hides the name typed (npm's `.cmd` and `.ps1` shims on
-Windows and pnpm's command shims on every system run `node …/build/bin.js`, and a version
-manager's shim, such as asdf's, runs the binary by its exact name); `node build/bin.js` and
-`node --run`; a path to the binary; a variable before the command; a program or shell construct
-that runs the binary (`env`, `timeout`, `xargs`, `sh -c '…'`, `eval`, a function or an alias);
-and a runner that sets none of those variables or is configured not to. Shell quoting such as
+The person runs them from a terminal by their name, not through `npm run` or `npm test`, as an
+agent can add a script to `package.json` that runs one. Other forms still escape every one of
+the deny rules: `ai-4-snow.cmd …`; another case of the name or a folded letter where a launcher
+hides the name typed (npm's `.cmd` and `.ps1` shims on Windows and pnpm's command shims on every
+system run `node …/build/bin.js`, and a version manager's shim, such as asdf's, runs the binary
+by its exact name); `node build/bin.js` and `node --run`; a path to the binary; a variable
+before the command; a program or shell construct that runs the binary (`env`, `timeout`,
+`xargs`, `sh -c '…'`, `eval`, a function or an alias); and a runner that sets none of those
+variables or is configured not to. Shell quoting such as
 `ai-4-snow "story" approve` or a second space escapes those that match text rather than words
 (all but Codex's), although the shell hands the CLI the same command. Such a form gets the
 recipe's other rules (Claude Code asks for `ai-4-snow.cmd` and global flags before the command)

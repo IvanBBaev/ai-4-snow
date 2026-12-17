@@ -309,6 +309,8 @@ const NPX = {
 };
 /** A user agent a package manager sets for what it runs. */
 const agentOf = (runner) => ({ npm_config_user_agent: `${runner} npm/? node/v22.22.2 linux x64` });
+/** Variables npm sets for a `package.json` script it runs (`npm run <name>`, `npm test`): its user agent and path stay. */
+const npmScript = (command, event) => ({ ...NPX, npm_command: command, npm_lifecycle_event: event });
 
 /**
  * The forms FIX-085 closes, as the shell starts them: by another name than exactly ai-4-snow (on a case-insensitive file
@@ -324,6 +326,9 @@ const CLOSED = [
   { line: "pnpm dlx ai-4-snow story approve demo-story", argv: ["story", "approve", "demo-story"], vars: agentOf("pnpm/9.15.0") },
   { line: "yarn dlx ai-4-snow approval-key init", argv: ["approval-key", "init"], vars: agentOf("yarn/4.5.3") },
   { line: "bunx ai-4-snow story frame demo-story open", argv: ["story", "frame", "demo-story", "open"], vars: agentOf("bun/1.1.38") },
+  // A script an agent adds to package.json: the person's commands run from a terminal by their name, not through npm.
+  { line: "npm run approve (ai-4-snow story approve demo-story)", argv: ["story", "approve", "demo-story"], vars: npmScript("run-script", "approve") },
+  { line: "npm test (ai-4-snow approval-key init)", argv: ["approval-key", "init"], vars: npmScript("test", "test") },
 ];
 
 test("the forms FIX-085 closes exit 64 with zero requests, naming the person's command and why; a non-person command started so is reached", async () => {

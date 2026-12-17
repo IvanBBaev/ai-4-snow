@@ -2260,11 +2260,13 @@ and says what to do next:
   no order of the arguments slips past a recipe's prefix rule. They exit 64 too when the binary
   was invoked by another name than exactly `ai-4-snow` or its own `build/bin.js` (`AI-4-SNOW`,
   which a case-insensitive file system runs as the binary where the command is a link to it) or
-  under a package runner (`npx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bunx`) (FIX-085). Among the
-  forms that still slip past ([SECURITY.md](SECURITY.md), [docs/agents.md](docs/agents.md)):
-  `ai-4-snow.cmd`, `node build/bin.js`, another case of the name where a shim hides it (pnpm's, a
-  version manager's, or npm's on Windows), a runner configured not to mark itself, a path to the
-  binary, a variable or a program before the command, and shell quoting.
+  under a package runner (`npx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bunx`, or a script one of
+  them runs, `npm run` and `npm test` included) (FIX-085): the person runs them from a terminal by
+  their name. Among the forms that still slip past ([SECURITY.md](SECURITY.md),
+  [docs/agents.md](docs/agents.md)): `ai-4-snow.cmd`, `node build/bin.js`, another case of the
+  name where a shim hides it (pnpm's, a version manager's, or npm's on Windows), a runner
+  configured not to mark itself, a path to the binary, a variable or a program before the command,
+  and shell quoting.
 - Once built, `story new`, `story status`, `story report` and `story stop` make no request, and
   `story preview`, `story apply` and `story verify` post one script each; `history resolve
   <runId>` settles an unknown outcome (it first resolves the instance: without `-i` and a default instance it exits 64). `ai-4-snow story --help` lists the verbs with their tiers and the items that build

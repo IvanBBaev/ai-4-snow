@@ -144,7 +144,8 @@ These hold today, on `main`:
   PATTERN BLANK, marks, punctuation or symbols alone exit 64 before any request. Only a person waives the ticket, by
   writing `SN_TICKET_WAIVER="<who, why>"` into the profile (`add` refuses control characters in
   `--host` and `--user`, so it cannot write that key); the waiver shows in `instances`, `doctor`,
-  the command's `target`, its history line and the trailer (`ticket: waived`). Its PERF escalations
+  the command's `target`, its history line and the trailer (`ticket: waived`), so the person writes
+  who and why in the waiver, never a secret (FIX-213). Its PERF escalations
   stay forceable and suppressible until B-273.
 - **No accidental write.** Every `run` is analysed before anything is sent (B-210): writes
   (tier W) need `--write --reason "<why>"`; dangerous operations (tier X: outbound calls, system
@@ -351,7 +352,9 @@ These hold today, on `main`:
   (in a URL, its host and path can go with it). That masks a full 40-hex commit id as well (a token
   can have that shape), and a name whose short pieces a digit parts (`getUserById2Name`) or that
   holds a date (`release-2026-12-16-hotfix-notes`); a value shaped like a GUID or a sys_id (32
-  lower-case hex digits), and one of letters that reads as words or is of one case, still show. A static test checks that every call that posts a script passes the trailer. Requests
+  lower-case hex digits), and one of letters that reads as words or is of one case, still show, so
+  the guide's hard rule on secrets says that a reason and a ticket never hold a secret, a token or a
+  password and that a ticket is named by its number (FIX-213). A static test checks that every call that posts a script passes the trailer. Requests
   carry the User-Agent `ai-4-snow/<version> (node/<version>; <platform>)`. The instance keeps
   every script the CLI posts, its trailer included, and its result (L-04; see
   [For instance owners](#for-instance-owners)).
@@ -1538,6 +1541,10 @@ reviewed repository code).
   field and table names, sys_ids, GUIDs, dates) only the commit id changes. What still shows there:
   a value shaped like a GUID or a sys_id (32 lower-case hex digits), as the platform's own ids are,
   and a value of letters that reads as words or is of one case, which has no shape to be found by.
+  So the guide's hard rule on secrets (`skills/ai-4-snow/SKILL.md`, FIX-213) says that a reason, a
+  ticket and a suppression's reason never hold a secret, a token or a password and that a ticket is
+  named by its number, and the `--reason` and `--ticket` help says so too. Keep secrets out of a
+  profile's `SN_TICKET_WAIVER` as well: a person writes it, and the guide speaks only to the agent.
   Every value, stored or shown,
   is masked again until masking it again changes nothing (three passes at most; text that a third
   pass still changes, such as

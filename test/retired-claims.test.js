@@ -389,3 +389,23 @@ test("the status lint passes on the tree and fails on 'planned (B-216)', done, a
     [],
   );
 });
+
+test("FIX-213: SECURITY.md's masking limit, that a value with no shape of its own still shows, names the guide's hard rule on secrets", () => {
+  const security = read("SECURITY.md").replace(/\s+/g, " ");
+  const limits = security.indexOf("## What it does not protect against");
+  const shapes = security.indexOf("- **Secrets in unusual shapes.**", limits);
+  const limit = security.slice(shapes, security.indexOf(" - **", shapes + 1));
+  assert.ok(limits > 0 && shapes > limits, "the limit stands under What it does not protect against");
+  assert.ok(
+    limit.includes(
+      "which has no shape to be found by. So the guide's hard rule on secrets (`skills/ai-4-snow/SKILL.md`, FIX-213) says that a reason, a " +
+        "ticket and a suppression's reason never hold a secret, a token or a password and that a ticket is named by its number",
+    ),
+    "the limit names the rule",
+  );
+  const trailer = security.indexOf(
+    "is of one case, still show, so the guide's hard rule on secrets says that a reason and a ticket never hold a secret, a token or a " +
+      "password and that a ticket is named by its number (FIX-213)",
+  );
+  assert.ok(trailer > 0 && trailer < limits, "the trailer's paragraph names it where it says what still shows");
+});

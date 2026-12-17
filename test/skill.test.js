@@ -36,6 +36,19 @@ test("the hard rules are in the first 40 lines of SKILL.md", () => {
   }
 });
 
+test("FIX-213: the hard rule on secrets keeps a secret out of a reason, a ticket and a suppression's reason, and names a ticket by its number", () => {
+  const lines = skill.split("\n");
+  const start = lines.findIndex((line) => line.startsWith("6. **Secrets.**"));
+  let end = start + 1;
+  while (end < lines.length && /^ {3}\S/.test(lines[end])) end++;
+  assert.ok(start > 0 && end <= 40, "the secrets rule is a hard rule, in the first 40 lines");
+  const rule = lines.slice(start, end).join(" ").replace(/\s+/g, " ");
+  assert.ok(
+    rule.includes("A `--reason`, a `--ticket` and a suppression's reason never hold a secret, a token or a password, and a ticket is named by its number"),
+    rule,
+  );
+});
+
 test("the AGENTS.md block repeats the SKILL's rule against asking for pre-approval word for word (B-435)", () => {
   const plain = (text) => text.replace(/[`*]/g, "").replace(/\s+/g, " ");
   const rule = BLOCK_BODY.at(-1);

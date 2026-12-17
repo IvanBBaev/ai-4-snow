@@ -219,7 +219,9 @@ SN_PROTECTED=false
   no flag or command sets it (`add` refuses line breaks and other control characters in `--host`
   and `--user`). The waiver shows in `instances` (`ticketWaiver`), `doctor`, the
   command's `target`, its history line and the trailer of every script it posts
-  (`ticket: waived`); a `--ticket` given anyway is used instead.
+  (`ticket: waived`); a `--ticket` given anyway is used instead. The waiver holds who and why,
+  never a secret: the agent reads it, and masking finds a secret there only by its name or shape
+  (FIX-213).
 - Protection is an **accident guard, not a security boundary**: anyone who can edit the file or
   type the flag gets through, and read-only is the analyzer's verdict: a call whose effect it
   cannot see (a script include method such as `new x_acme_app.Cleanup().purgeAll()`,
@@ -580,8 +582,8 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 | `--es es5\|es2021` | Target ES level of the analysis (`run`, `check`); `es2021` in the global scope is refused (exit 64) unless `probe --capabilities` proved it on this instance |
 | `--max-result <KB>` | A result whose JSON is longer stays on the instance (default 1024); see [Large results](#large-results-and-compile-errors) |
 | `--write` | The script writes; needs `--reason`; sent only with `--approve` ([Writes outside a story](#writes-outside-a-story---approve)) and only once its `started` line is flushed to the journal, and always records rollback ([Analyzer gate](#analyzer-gate), B-024) |
-| `--reason <text>` | Why the write or protected run is done (required with `--write` and `--allow-protected`; kept in history and in the trailer of every script the command posts) |
-| `--ticket <id>` | The change or incident the `run`, `discover`, `probe` or `doctor --online` belongs to: one or more ticket IDs, comma-separated (see [Instances](#instances)); required with `--allow-protected` unless the profile waives it (`SN_TICKET_WAIVER`), optional elsewhere; kept in history and in the trailer of every script the command posts |
+| `--reason <text>` | Why the write or protected run is done (required with `--write` and `--allow-protected`; kept in history and in the trailer of every script the command posts); never a secret, a token or a password |
+| `--ticket <id>` | The change or incident the `run`, `discover`, `probe` or `doctor --online` belongs to: one or more ticket IDs, comma-separated (see [Instances](#instances)); required with `--allow-protected` unless the profile waives it (`SN_TICKET_WAIVER`), optional elsewhere; kept in history and in the trailer of every script the command posts; its number only, never a secret, a token or a password |
 | `--no-rollback` | Refused with `--write`, exit 64 before the script is read and before any request: `--write` always records its rollback context (B-024). Without `--write` it changes nothing: a tier-X write the analyzer found without `--write` records none unless `--rollback` is given |
 | `--rollback` | Record data changes for rollback (implied by `--write`) |
 | `--allow <rules>` | Comma-separated analyzer rules (X tier) the user approved for this run |
@@ -1607,7 +1609,9 @@ masked in the trailer and the history by name and shape, as a log line's are, an
 shape of every run, whatever names stand around it (FIX-157): a bare value with no name before it
 (`deploy fix <value>`, `--ticket CHG0001,<value>`) goes too, and so does a full 40-hex commit id; a
 value shaped like a GUID or a sys_id, or of letters that read as words or are of one case, stays
-([SECURITY.md](SECURITY.md#what-it-does-not-protect-against)).
+([SECURITY.md](SECURITY.md#what-it-does-not-protect-against)), so the guide's hard rule on secrets
+says that a reason and a ticket never hold a secret, a token or a password and that a ticket is
+named by its number (FIX-213).
 Requests carry the User-Agent
 `ai-4-snow/<version> (node/<version>; <platform>)`. `--allow-protected` without `--reason`, or
 without `--ticket` on a protected instance whose profile does not waive it, exits 64 on `run`,

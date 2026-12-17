@@ -1253,6 +1253,12 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   parts and one that holds a date; a value shaped like a GUID or a sys_id, or of letters that read
   as words or are of one case, still shows. The masking version is 12, so the next `discover` reads
   everything again.
+- The guide's hard rule on secrets says that a `--reason`, a `--ticket` and a suppression's reason
+  never hold a secret, a token or a password, and that a ticket is named by its number, and the
+  `--reason` and `--ticket` help of `check`, `run`, `probe`, `discover` and `doctor` says so too:
+  masking cannot find a secret with no shape of its own (one shaped like a GUID or a sys_id, or of
+  letters that read as words or are of one case) without masking the platform's ids and plain words
+  (FIX-213).
 - A literal that is the first argument of a call in a secret's value and reads as a log line's
   text, a secret's name with `:` or `=` or a JSON object (`token = gs.info('pwd: <value>')`,
   `u_token=gs.info('{"u_token":"<value>"}')`), is masked in the journal's script, written and

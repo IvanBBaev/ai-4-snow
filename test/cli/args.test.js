@@ -55,6 +55,16 @@ test("<command> --help lists only that command's options", async () => {
   assert.doesNotMatch(add.stdout, /--timeout/);
 });
 
+test("FIX-213: the --reason and --ticket help of every command that takes them says they never hold a secret, and a ticket is its number", async () => {
+  for (const command of ["check", "run", "probe", "discover", "doctor"]) {
+    const { exit, stdout } = await runCli([command, "--help"]);
+    assert.equal(exit, 0, command);
+    const line = (flag) => stdout.split("\n").find((text) => text.startsWith(`  ${flag} `)) ?? "";
+    assert.match(line("--reason <text>"), /; never a secret, a token or a password$/, command);
+    assert.match(line("--ticket <id>"), /; its number only, never a secret, a token or a password$/, command);
+  }
+});
+
 test("guide starts with the version marker", async () => {
   const { stdout } = await runCli(["guide"]);
   assert.equal(stdout.split("\n")[0], `<!-- ai-4-snow v${VERSION} -->`);

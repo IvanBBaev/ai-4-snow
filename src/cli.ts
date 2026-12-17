@@ -380,10 +380,10 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   limit: ["--limit <n>", "kb find: results (default 10); history list: newest runs (default 20)"],
   before: ["--before <date>", "Only remove runs started before this date (ISO 8601)"],
   write: ["--write", "The script may change data (the user approved it); needs --reason; journaled to disk first; records rollback"],
-  reason: ["--reason <text>", "Why the run is needed (required with --write and on protected instances)"],
+  reason: ["--reason <text>", "Why the run is needed (required with --write and on protected instances); never a secret, a token or a password"],
   ticket: [
     "--ticket <id>",
-    "The change or incident the run belongs to; required on a protected instance unless its profile waives it; kept in history and the script trailer",
+    "The change or incident the run belongs to; required on a protected instance unless its profile waives it; kept in history and the script trailer; its number only, never a secret, a token or a password",
   ],
   allow: ["--allow <RULE,…>", "Allow these tier-X operations (the user approved them); never a rule of the never list"],
   force: [

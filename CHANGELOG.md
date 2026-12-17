@@ -19,7 +19,7 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   FIX-250). The
   masking, now version 17, reads a secret assigned through a quoted property name in brackets
   (`x['password'] = '<value>'`) in `error.source` and in a log line as it reads a dotted name (FIX-212).
-- The masking, now version 18, closes the last value residues of B-240: two URLs glued by `|`, an unquoted
+- The masking, now version 19, closes the last value residues of B-240: two URLs glued by `|`, an unquoted
   `Digest` or `Token` credential in `addHeader`, `Password={a;b}`, `"Basic " + base64Encode("user:password")`,
   an AWS `Credential=` scope, a cookie value ending at `}`, `]` or a backslash, a value after a `"Cookie":`
   pair and a bare comma, the user info of `//user:…@host`, and a secret over several lines of `error.source`
@@ -1001,7 +1001,7 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
   refuses as production now records the flag with the identity its answer reported, which no run
   there did before, so the floor applies from
   the next command, whose raise keeps `live.json` (identity and production answer only), so `run
-  --raw` still refuses as `production`; `add` over the record an earlier profile of the name left
+--raw` still refuses as `production`; `add` over the record an earlier profile of the name left
   keeps it, shown and confirmed at a terminal. The confirmation still spares the warning at each run,
   and `class` shows the confirmed class and the class in force. The confirmed instance's own run that
   reads `false` lets the confirmed class count again, another instance's answer never does, and a

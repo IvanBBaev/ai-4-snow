@@ -47,7 +47,7 @@ const GOLDEN = [
   "generated_at: 2026-12-12T01:01:34Z",
   "release: xanadu-patch1",
   "template: table@1",
-  "source_hash: sha1:5e18d5dacc34a227b5259ff31a4187ecb59071e7",
+  "source_hash: sha1:37e4c24efa3c67c293d53da445ae9e47af60f40c",
   "content_hash: sha1:2debe49a54228a0b7aced0237205ecc1f8d202fe",
   "scope: global",
   "parts: [fields]",

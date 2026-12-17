@@ -4882,11 +4882,14 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     // A `<` followed by what opens an XML literal (a name, `>`, `!`, `?`, `{`, `/`), wherever a value may start: no context is trusted.
     const XML_LITERAL_START = /<[A-Za-z_>!?{/]/;
     // Only a comment of plain words is blanked: one that holds a call, an assignment or a statement end may be code the masker misread (a regex it took for a division opens a fake comment).
+    // A comment counts as one only where it starts its line (a fake one a misread opens starts inside a regular expression, after its `[`, `\\` or the like).
     // Where the masker flagged a slash it may have read otherwise than the engine, or where the text holds an XML literal (its text opens a fake comment), no comment is trusted: a fake one may hold plain words only.
     const plainComments =
       masked.ambiguousSlash === true || XML_LITERAL_START.test(masked.text)
         ? []
-        : masked.comments.filter((c) => !/[();={}]/.test(source.text.slice(c.start, c.end)));
+        : masked.comments.filter(
+            (c) => /(?:^|\n)[ \t]*$/.test(source.text.slice(Math.max(0, c.start - 200), c.start)) && !/[();={}]/.test(source.text.slice(c.start, c.end)),
+          );
     const uncommented = [...decoded.text];
     {
       let c = 0;

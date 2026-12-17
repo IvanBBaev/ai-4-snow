@@ -4,11 +4,31 @@
 // the seed brings their rows, so `discover` builds knowledge from the same data.
 
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { capturable, expectedNames } from "../../build/story/capture-names.js";
 
 /** A deterministic 32-hex sys_id from its parts. */
 export function hashId(...parts) {
   return createHash("sha256").update(parts.map(String).join("\u0000")).digest("hex").slice(0, 32);
 }
+
+const readJson = (file) => JSON.parse(readFileSync(new URL(file, import.meta.url), "utf8"));
+// B-905: the tables a fresh dictionary marks `update_synch` (the analyzer's capture list), and B-971's name map.
+const UPDATE_CAPTURE = readJson("../../build/analyzer/data/update-capture.json");
+const NAME_MAP = readJson("../../build/story/data/capture-names.v1.json");
+/** The update-set and history tables themselves: never tracked, whatever the capture list's prefixes match. */
+const BOOKKEEPING = new Set(["sys_update_set", "sys_remote_update_set", "sys_update_xml", "sys_update_version", "sys_script_execution_history"]);
+/** No script reads a capture's payload (OD-54: the response never carries it). */
+const SEALED = new Set(["sys_update_xml", "sys_update_version"]);
+const HISTORY = "sys_script_execution_history";
+const RETENTION_PROPERTY = "glide.script_execution_history.retention_days";
+const DEFAULT_RETENTION_DAYS = 7;
+const DAY = 86_400_000;
+/** Effects that happen after the transaction, which a rollback cannot take back. */
+const NOT_REVERSIBLE = { event: "deferred", dropTable: "schema", dropColumn: "schema" };
+
+const escapeXml = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const placeholders = (template) => [...template.matchAll(/\{(\w+)\}/g)].map((match) => match[1]);
 
 const SYS_FIELDS = {
   sys_id: { type: "GUID", label: "Sys ID", maxLength: 32 },
@@ -28,13 +48,39 @@ const int = { type: "integer" };
 const PLATFORM_TABLES = {
   sys_scope: { label: "Application", display: "name", key: "scope", fields: { scope: {}, name: {}, version: {}, vendor: {}, js_level: {}, active: bool } },
   sys_update_set: { label: "Update Set", display: "name", key: "name", fields: { name: {}, state: {}, application: ref("sys_scope"), is_default: bool } },
-  // B-323: what a commit leaves behind beside the rows it brings. The payload of a sys_update_xml row is not modelled.
+  // B-323: what a commit leaves behind beside the rows it brings. B-905: a capture's application and its payload, which no
+  // script reads.
   sys_remote_update_set: { label: "Retrieved Update Set", display: "name", key: "name", fields: { name: {}, state: {}, application: ref("sys_scope") } },
   sys_update_xml: {
     label: "Customer Update",
     display: "name",
-    fields: { name: {}, type: {}, action: {}, update_set: ref("sys_update_set"), remote_update_set: ref("sys_remote_update_set") },
+    fields: {
+      name: {},
+      type: {},
+      action: {},
+      application: ref("sys_scope"),
+      update_set: ref("sys_update_set"),
+      remote_update_set: ref("sys_remote_update_set"),
+      payload: { maxLength: 65000 },
+    },
   },
+  // B-905: one row per captured change; the newest of a name is `current`, the ones before it `previous`.
+  sys_update_version: {
+    label: "Update Version",
+    display: "name",
+    fields: {
+      name: {},
+      type: {},
+      action: {},
+      application: ref("sys_scope"),
+      source_table: {},
+      source: {},
+      state: {},
+      payload: { maxLength: 65000 },
+    },
+  },
+  // B-905: a dictionary entry's documentation, the companion B-971's map names.
+  sys_documentation: { label: "Field Label", display: "label", fields: { name: {}, element: {}, label: {}, language: {} } },
   // The access fields (access, read_access, create_access, update_access, delete_access) are named provisionally (PDI-7, B-904).
   sys_db_object: {
     label: "Table",
@@ -68,12 +114,15 @@ const PLATFORM_TABLES = {
       active: bool,
       display: bool,
       sys_scope: ref("sys_scope"),
+      // B-905: a collection's attributes as the platform stores them (`update_synch=true`).
+      attributes: { maxLength: 1000 },
     },
   },
   sys_script_execution_history: {
     label: "Script Execution History",
     display: "sys_id",
-    fields: { script: {}, result: {}, started: {}, finished: {}, executed_by: {}, rollback_context: {}, transaction: {} },
+    // B-905: `state` is complete, running (a run that hangs) or cancelled; the field's name is the fake's (P13).
+    fields: { script: {}, result: {}, started: {}, finished: {}, executed_by: {}, rollback_context: {}, transaction: {}, state: {} },
   },
   sys_choice: { label: "Choice", display: "label", fields: { name: {}, element: {}, value: {}, label: {}, sequence: int, inactive: bool, language: {} } },
   sys_script_include: {
@@ -169,6 +218,14 @@ export class Database {
     this.cache = { fields: new Map(), family: new Map() };
     this.writes = [];
     this.run = 0;
+    // B-905: rollback contexts by id (the one of the run in progress too), the write a hanging run stops at, and the
+    // number of capture versions so far.
+    this.contexts = new Map();
+    this.context = null;
+    this.haltAt = undefined;
+    this.halted = false;
+    this.versions = 0;
+    this.collections = null;
     if (seed.policy)
       this.properties["ai4snow.policy"] = Object.entries(seed.policy)
         .map(([k, v]) => `${k}=${v}`)
@@ -303,6 +360,7 @@ export class Database {
       numberPrefix: def.numberPrefix,
       scope: def.scope,
       access: def.access,
+      attributes: def.attributes,
       fields: new Map(Object.entries(def.fields ?? {}).map(([f, d]) => [f, normaliseField(f, d)])),
       rows: [],
     });
@@ -389,6 +447,9 @@ export class Database {
           internal_type: "collection",
           active: true,
           sys_scope: "global",
+          attributes: Object.entries(this.seedAttributes(table.name))
+            .map(([key, value]) => `${key}=${toValue(value)}`)
+            .join(","),
         });
         // The sys fields belong to the base table of a hierarchy.
         const own = table.parent ? table.fields : new Map([...Object.entries(SYS_FIELDS).map(([f, d]) => [f, normaliseField(f, d)]), ...table.fields]);
@@ -467,6 +528,7 @@ export class Database {
   /** Live rows of a table and of its children (the stored objects, in insertion order). */
   rows(name) {
     if (!this.hasTable(name)) return [];
+    if (name === HISTORY) this.expireHistory();
     const family = this.family(name);
     return family.length === 1 ? this.tables.get(name).rows : family.flatMap((t) => this.tables.get(t).rows);
   }
@@ -490,6 +552,7 @@ export class Database {
     for (let i = 0; i < parts.length; i++) {
       const def = this.field(current.table, parts[i]);
       if (!def) return undefined;
+      if (parts[i] === "payload" && SEALED.has(current.table)) throw new Error(`Security restricted: the payload of ${current.table} cannot be read`);
       if (i === parts.length - 1) return { ...current, field: parts[i], def };
       if (def.type !== "reference") return undefined;
       const id = current.row?.[parts[i]];
@@ -550,7 +613,7 @@ export class Database {
     return row;
   }
 
-  insert(table, values, { workflow = true, aborted = false, rules = true, reason } = {}) {
+  insert(table, values, { workflow = true, aborted = false, rules = true, reason, companion = false, as, external = false } = {}) {
     this.lastError = null;
     this.lastAborted = false;
     const id = values.sys_id || hashId("insert", ++this.inserts);
@@ -559,7 +622,7 @@ export class Database {
     const denied = this.denied(table, "insert");
     if (denied) return this.refuse(denied);
     const number = !values.number ? this.nextNumber(table) : "";
-    const who = this.user?.user_name;
+    const who = as ?? this.user?.user_name;
     const scoped = this.scopeName() !== "global" && !this.field(table, "sys_scope");
     if (scoped) {
       this.tables.get(table).fields.set("sys_scope", normaliseField("sys_scope", { reference: "sys_scope" }));
@@ -571,10 +634,23 @@ export class Database {
       ...(this.field(table, "sys_scope") && !values.sys_scope ? { sys_scope: this.application } : {}),
     };
     if (aborted || (rules && this.applyBefore(table, "insert", candidate))) return this.refuse(null, true);
+    this.beforeWrite();
     this.tick();
     const row = this.complete(table, { ...candidate, sys_created_by: who, sys_updated_by: who }, id);
     this.tables.get(table).rows.push(row);
-    this.recordWrite({ op: "insert", table, sysId: row.sys_id, values: userValues(row), workflow, ...(reason ? { reason } : {}) });
+    this.recordWrite({
+      op: "insert",
+      table,
+      sysId: row.sys_id,
+      values: userValues(row),
+      workflow,
+      ...(reason ? { reason } : {}),
+      ...(companion ? { companion: true } : {}),
+      ...(external ? { run: null, external: true, user: who } : {}),
+    });
+    this.note({ op: "insert", table, sysId: row.sys_id, before: null });
+    this.touched(table);
+    this.captured("insert", row, who, { external });
     if (rules) this.applyAfter(row, "insert", { workflow });
     return row;
   }
@@ -602,6 +678,8 @@ export class Database {
     const diff = {};
     for (const [field, to] of Object.entries(next)) if (row[field] !== to) diff[field] = { from: row[field] ?? "", to };
     if (!Object.keys(diff).length) return row;
+    this.beforeWrite();
+    const before = { ...row };
     Object.assign(row, next);
     const stamp = this.tick();
     if (autoSysFields) {
@@ -619,11 +697,14 @@ export class Database {
       ...(reason ? { reason } : {}),
       ...(rule ? { rule } : {}),
     });
+    this.note({ op: "update", table: row.sys_class_name, sysId: row.sys_id, before });
+    this.touched(row.sys_class_name);
+    this.captured("update", row, this.user?.user_name);
     if (rules) this.applyAfter(row, "update", { workflow });
     return row;
   }
 
-  /** An edit by someone else (or by the run user through the UI) between runs: it logs a write, runs no rules and no script. */
+  /** An edit by someone else (or by the run user through the UI) between runs: it logs a write, runs no rules and no script; it captures as a script's write does. */
   edit(row, changes, { user, ui = false } = {}) {
     const diff = {};
     for (const [field, to] of Object.entries(changes)) if (row[field] !== to) diff[field] = { from: row[field] ?? "", to };
@@ -643,36 +724,62 @@ export class Database {
       user,
       ...(ui ? { ui: true } : {}),
     });
+    this.touched(row.sys_class_name);
+    this.captured("update", row, user, { external: true });
     return row;
   }
 
-  delete(row, { workflow = true, multiple = false, aborted = false } = {}) {
+  delete(row, { workflow = true, multiple = false, aborted = false, companion = false, as, external = false } = {}) {
     this.lastError = null;
     this.lastAborted = false;
     const denied = this.denied(row.sys_class_name, "delete");
     if (denied) return this.refuse(denied) ?? false;
     if (aborted || this.applyBefore(row.sys_class_name, "delete", { ...row })) return this.refuse(null, true) ?? false;
+    this.beforeWrite();
     this.tick();
     const rows = this.tables.get(row.sys_class_name).rows;
     const index = rows.indexOf(row);
     if (index === -1) return false;
     rows.splice(index, 1);
-    this.recordWrite({ op: "delete", table: row.sys_class_name, sysId: row.sys_id, values: userValues(row), workflow, ...(multiple ? { multiple } : {}) });
+    this.recordWrite({
+      op: "delete",
+      table: row.sys_class_name,
+      sysId: row.sys_id,
+      values: userValues(row),
+      workflow,
+      ...(multiple ? { multiple } : {}),
+      ...(companion ? { companion: true } : {}),
+      ...(external ? { run: null, external: true, user: as } : {}),
+    });
+    this.note({ op: "delete", table: row.sys_class_name, sysId: row.sys_id, before: { ...row } });
+    this.touched(row.sys_class_name);
+    this.captured("delete", row, as ?? this.user?.user_name, { external });
     return true;
   }
 
   // --- B-323: writes that keep the times the rows carry. No script makes them: no rules, and each is logged with no run. ---
 
-  /** Writes a row as it is given, sys_updated_on and sys_mod_count included, over the row with its sys_id or as a new one (an XML import). Without times a new row gets the clock's. */
-  importRow(table, values) {
+  /** Writes a row as it is given, sys_updated_on and sys_mod_count included, over the row with its sys_id or as a new one (an XML import). Without times a new row gets the clock's. `tag` joins its log entry. */
+  importRow(table, values, tag = {}) {
     if (!this.hasTable(table)) throw new Error(`importRow: unknown table ${table}`);
     const given = Object.fromEntries(Object.entries(values).map(([field, value]) => [field, toValue(value)]));
     if (!given.sys_id) throw new Error("importRow: a row needs its sys_id");
     const found = this.findById(table, given.sys_id);
     const row = found ? Object.assign(found, given) : this.complete(table, given, given.sys_id);
     if (!found) this.tables.get(table).rows.push(row);
-    this.recordWrite({ op: found ? "update" : "insert", table, sysId: row.sys_id, values: userValues(row), run: null, workflow: true, external: true });
+    this.recordWrite({ op: found ? "update" : "insert", table, sysId: row.sys_id, values: userValues(row), run: null, workflow: true, external: true, ...tag });
+    this.touched(table);
     return row;
+  }
+
+  /** Takes a row out without a script (a rollback's undoing of an insert); logged with no run. */
+  removeRow(table, sysId, tag = {}) {
+    const rows = this.tables.get(table)?.rows ?? [];
+    const index = rows.findIndex((row) => row.sys_id === sysId);
+    if (index < 0) return;
+    const [row] = rows.splice(index, 1);
+    this.recordWrite({ op: "delete", table, sysId, values: userValues(row), run: null, workflow: true, external: true, ...tag });
+    this.touched(table);
   }
 
   /**
@@ -706,18 +813,14 @@ export class Database {
   rollBack(context) {
     for (const { table, sysId, values } of context) {
       if (values) this.importRow(table, values);
-      else {
-        const { rows } = this.tables.get(table);
-        const index = rows.findIndex((row) => row.sys_id === sysId);
-        if (index >= 0)
-          this.recordWrite({ op: "delete", table, sysId, values: userValues(...rows.splice(index, 1)), run: null, workflow: true, external: true });
-      }
+      else this.removeRow(table, sysId);
     }
   }
 
   /** A table and its dictionary rows go; a table that others extend stays. Logged as a schema write. */
   dropTable(name) {
     if (!this.hasTable(name) || this.family(name).length > 1) return false;
+    this.beforeWrite();
     this.tables.delete(name);
     this.cache.fields.clear();
     this.cache.family.clear();
@@ -730,18 +833,255 @@ export class Database {
       for (let i = rows.length - 1; i >= 0; i--) if (rows[i][key] === name) rows.splice(i, 1);
     }
     this.recordWrite({ op: "dropTable", table: name, schema: true });
+    this.note({ op: "dropTable", table: name });
+    this.touched("sys_dictionary");
     return true;
   }
 
   dropColumn(table, field) {
     const own = this.tables.get(table)?.fields;
     if (!own?.has(field)) return false;
+    this.beforeWrite();
     own.delete(field);
     this.cache.fields.clear();
     for (const row of this.tables.get(table).rows) delete row[field];
     const rows = this.tables.get("sys_dictionary").rows;
     for (let i = rows.length - 1; i >= 0; i--) if (rows[i].name === table && rows[i].element === field) rows.splice(i, 1);
     this.recordWrite({ op: "dropColumn", table, field, schema: true });
+    this.note({ op: "dropColumn", table, field });
     return true;
+  }
+
+  // --- B-905: capture by the name map, the execution history's retention, a run that hangs, rollback contexts ---
+
+  /** A table's collection attributes in a fresh dictionary: the seed's, else `update_synch` for a table on the capture list. */
+  seedAttributes(name) {
+    const own = this.tables.get(name)?.attributes;
+    if (own) return own;
+    return this.onCaptureList(name) ? { update_synch: true } : {};
+  }
+
+  /** update-capture.json's tracked list, as its comment reads it: a prefix by `*`, a family by `descendants`, any letter case. */
+  onCaptureList(name) {
+    if (BOOKKEEPING.has(name)) return false;
+    const lower = name.toLowerCase();
+    const chain = [];
+    for (let t = this.tables.get(name); t; t = this.tables.get(t.parent)) chain.push(t.name.toLowerCase());
+    return UPDATE_CAPTURE.tracked.some(({ table, descendants }) => {
+      const entry = table.toLowerCase();
+      if (entry.endsWith("*")) return lower.startsWith(entry.slice(0, -1));
+      return lower === entry || (descendants === true && chain.includes(entry));
+    });
+  }
+
+  /** What B-971's rule reads of a table: its parents, and its collection's attributes as the dictionary holds them now. */
+  captureFacts(table) {
+    const parents = [];
+    for (let t = this.tables.get(this.tables.get(table)?.parent); t; t = this.tables.get(t.parent)) parents.push(t.name);
+    this.collections ??= new Map(
+      this.tables
+        .get("sys_dictionary")
+        .rows.filter((row) => row.element === "")
+        .map((row) => [row.name, row]),
+    );
+    const attributes = {};
+    for (const part of String(this.collections.get(table)?.attributes ?? "").split(",")) {
+      const at = part.indexOf("=");
+      if (at > 0) attributes[part.slice(0, at).trim()] = part.slice(at + 1).trim();
+    }
+    return { table, parents, attributes };
+  }
+
+  /** The index of collection rows goes stale when the dictionary changes. */
+  touched(table) {
+    if (table === "sys_dictionary") this.collections = null;
+  }
+
+  /** The application a record belongs to: its `sys_scope`, else its table's. */
+  recordApplication(row) {
+    return row.sys_scope || this.findBy("sys_db_object", "name", row.sys_class_name)?.sys_scope || "global";
+  }
+
+  /**
+   * A write to a tracked table, as B-971's rule decides it from the table's facts, upserts its capture under B-971's name
+   * in the writer's current set of the record's application (an insert's: the session's), and writes the map's companions.
+   */
+  captured(op, row, user = this.user?.user_name ?? "admin", { external = false } = {}) {
+    const table = row.sys_class_name;
+    if (BOOKKEEPING.has(table) || !this.hasTable(table)) return;
+    const facts = this.captureFacts(table);
+    if (capturable(facts).result !== "capturable") return;
+    const fields = Object.fromEntries(Object.entries(row).filter(([, value]) => typeof value === "string"));
+    const names = expectedNames([{ op: op === "delete" ? "remove" : op, table, sysId: row.sys_id, fields }], [facts]);
+    const own = names.expected.find((name) => !name.companion);
+    if (own) {
+      const application = op === "insert" ? this.session(user).application : this.recordApplication(row);
+      const set = this.updateSetFor(application, this.session(user));
+      this.upsertCapture(own.name, { table, action: op === "delete" ? "DELETE" : "INSERT_OR_UPDATE", row, application, set, user });
+    }
+    this.writeCompanions(op, row, user, external);
+  }
+
+  /** One sys_update_xml row per name and set, updated in place by a later change in that set; a version per change. */
+  upsertCapture(name, { table, action, row, application, set, user }) {
+    const stamp = formatTime(this.now);
+    const type = this.tables.get(table)?.label ?? table;
+    const fields = Object.entries(userValues(row)).map(([field, value]) => `<${field}>${escapeXml(value)}</${field}>`);
+    const payload = `<?xml version="1.0" encoding="UTF-8"?><record_update table="${table}"><${table} action="${action}">${fields.join("")}</${table}></record_update>`;
+    const updates = this.tables.get("sys_update_xml").rows;
+    const found = updates.find((other) => other.name === name && other.update_set === set);
+    if (found)
+      Object.assign(found, {
+        type,
+        action,
+        application,
+        payload,
+        sys_updated_on: stamp,
+        sys_updated_by: user,
+        sys_mod_count: String(Number(found.sys_mod_count || 0) + 1),
+      });
+    else {
+      const values = {
+        name,
+        type,
+        action,
+        application,
+        update_set: set,
+        payload,
+        sys_created_on: stamp,
+        sys_updated_on: stamp,
+        sys_created_by: user,
+        sys_updated_by: user,
+      };
+      updates.push(this.complete("sys_update_xml", values, hashId("sys_update_xml", name, set)));
+    }
+    const versions = this.tables.get("sys_update_version").rows;
+    for (const version of versions) if (version.name === name && version.state === "current") version.state = "previous";
+    const version = { name, type, action, application, source_table: "sys_update_set", source: set, state: "current", payload };
+    const stamps = { sys_created_on: stamp, sys_updated_on: stamp, sys_created_by: user, sys_updated_by: user };
+    versions.push(this.complete("sys_update_version", { ...version, ...stamps }, hashId("sys_update_version", name, ++this.versions)));
+  }
+
+  /** B-971's companion records of a written record (a dictionary entry's documentation): each is written, and captures itself. */
+  writeCompanions(op, row, user, external) {
+    const mapped = NAME_MAP.rows.find((entry) => entry.table === row.sys_class_name);
+    for (const companion of mapped?.companions ?? []) {
+      if (!this.hasTable(companion.table)) continue;
+      const keys = placeholders(companion.name).filter((key) => key !== "table" && key !== "sys_id");
+      const values = Object.fromEntries(keys.map((key) => [key, key in row ? row[key] : toValue(companion.defaults?.[key])]));
+      const found = this.rows(companion.table).find((other) => keys.every((key) => other[key] === values[key]));
+      const options = { companion: true, as: user, external };
+      if (op === "delete") {
+        if (found) this.delete(found, options);
+      } else if (found) this.captured("update", found, user, { external });
+      else this.insert(companion.table, values, { ...options, rules: false });
+    }
+  }
+
+  /** Rows of the execution history past its retention (the property's days, else 7) are gone. */
+  expireHistory() {
+    const table = this.tables.get(HISTORY);
+    if (!table) return;
+    const days = Number(this.properties[RETENTION_PROPERTY]);
+    const horizon = formatTime(this.now - (Number.isFinite(days) && days > 0 ? days : DEFAULT_RETENTION_DAYS) * DAY);
+    for (let i = table.rows.length - 1; i >= 0; i--) if ((table.rows[i].started || table.rows[i].sys_created_on) < horizon) table.rows.splice(i, 1);
+  }
+
+  /** A run that hangs (runtime.hangAfter) makes no write past its point: its transaction stops there until a cancel. */
+  beforeWrite() {
+    if (this.haltAt === undefined || this.writes.length < this.haltAt) return;
+    this.halted = true;
+    throw new Error("the transaction hangs here until it is cancelled");
+  }
+
+  /** A property write, which a rollback context restores. */
+  setProperty(name, to) {
+    this.beforeWrite();
+    const from = this.properties[name] ?? null;
+    this.recordWrite({ op: "setProperty", name, from, to });
+    this.note({ op: "setProperty", name, from });
+    this.properties[name] = to;
+  }
+
+  /** A queued event: an effect after the transaction, which a rollback cannot take back. */
+  queueEvent({ name, table, sysId, parm1, parm2 }) {
+    this.beforeWrite();
+    this.recordWrite({ op: "event", name, table, sysId, parm1, parm2 });
+    this.note({ op: "event", name, table, sysId });
+  }
+
+  /** A run that records for rollback keeps its writes' before-images in a context. */
+  openContext(id) {
+    this.context = { id, entries: [] };
+    this.contexts.set(id, this.context);
+  }
+
+  /** At the run's end, each record's state, to tell a later change from the run's own. */
+  closeContext() {
+    const context = this.context;
+    if (!context) return;
+    this.context = null;
+    context.finals = new Map();
+    for (const entry of context.entries) {
+      const key = this.contextKey(entry);
+      if (key && !context.finals.has(key)) context.finals.set(key, { entry, state: this.stateOf(entry) });
+    }
+  }
+
+  note(entry) {
+    this.context?.entries.push(entry);
+  }
+
+  contextKey(entry) {
+    if (NOT_REVERSIBLE[entry.op]) return undefined;
+    return entry.op === "setProperty" ? `property ${entry.name}` : `${entry.table} ${entry.sysId}`;
+  }
+
+  stateOf(entry) {
+    if (entry.op === "setProperty") return JSON.stringify(this.properties[entry.name] ?? null);
+    return JSON.stringify(this.tables.get(entry.table)?.rows.find((row) => row.sys_id === entry.sysId) ?? null);
+  }
+
+  /**
+   * Restores a run's rollback context, newest write first: a row comes back as it was before the run (an inserted one
+   * goes), and a property takes its value again. A record or property changed after the run is skipped whole (P7), and
+   * what a rollback cannot take back (an event, a schema write) is listed. Its writes are logged with no run.
+   */
+  rollback(id) {
+    const context = this.contexts.get(id);
+    if (!context?.finals) throw new Error(`rollback: no finished rollback context ${id}`);
+    if (context.rolledBack) throw new Error(`rollback: the context ${id} was rolled back already`);
+    context.rolledBack = true;
+    const report = { restored: [], skipped: [], notReversible: [] };
+    const skipped = new Set();
+    for (const [key, { entry, state }] of context.finals) {
+      if (this.stateOf(entry) === state) continue;
+      skipped.add(key);
+      report.skipped.push(entry.op === "setProperty" ? { property: entry.name } : { table: entry.table, sysId: entry.sysId });
+    }
+    const tag = { rollback: id };
+    for (const entry of [...context.entries].reverse()) {
+      const where = Object.fromEntries(["name", "table", "sysId", "field"].filter((key) => entry[key]).map((key) => [key, entry[key]]));
+      const reason = NOT_REVERSIBLE[entry.op] ?? (entry.op !== "setProperty" && !this.hasTable(entry.table) ? "schema" : undefined);
+      if (reason) report.notReversible.push({ op: entry.op, ...where, reason });
+      else if (!skipped.has(this.contextKey(entry))) {
+        if (entry.op === "setProperty") {
+          this.recordWrite({
+            op: "setProperty",
+            name: entry.name,
+            from: this.properties[entry.name] ?? null,
+            to: entry.from,
+            run: null,
+            external: true,
+            ...tag,
+          });
+          if (entry.from === null) delete this.properties[entry.name];
+          else this.properties[entry.name] = entry.from;
+        } else if (entry.before) this.importRow(entry.table, entry.before, tag);
+        else this.removeRow(entry.table, entry.sysId, tag);
+        report.restored.push({ op: entry.op, ...where });
+      }
+    }
+    return report;
   }
 }

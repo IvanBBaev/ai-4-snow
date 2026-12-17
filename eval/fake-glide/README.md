@@ -25,7 +25,9 @@ runtime.rows("incident");                              // current rows, for a gr
 | `runtime.run(script)` | Evaluates one posted script: `{ run, lines, output, writes, warnings, compileError?, error?, timedOut? }`. `lines` carry the `*** Script: ` prefix. |
 | `runtime.writes` | Every write so far, each with the `run` it happened in: `insert` (`values`), `update` (`changes: {field: {from, to}}`), `delete` (`values`), `setProperty` (`name`, `from`, `to`), `event` (`gs.eventQueue`). `workflow: false` marks `setWorkflow(false)`, `multiple: true` marks `updateMultiple`/`deleteMultiple`. |
 | `runtime.rows(table)`, `runtime.property(name)`, `runtime.runs` | Copies of the current rows (the table and its children), a property value, every evaluated script. |
-| `scriptsPageAnswer(runtime)` | A fake-fetch answer for `POST sys.scripts.do`: runs the posted `script` field and answers the page. |
+| `scriptsPageAnswer(runtime)` | A fake-fetch answer for `POST sys.scripts.do`: runs the posted `script` field and answers the page; a run that hangs answers once it is cancelled. |
+| `loginPageAnswer(runtime)`, `cancelPageAnswer(runtime)` | Fake-fetch answers for `POST login.do` (a session, or the locked account's login page) and `GET cancel_my_transaction.do` (cancels the run that hangs) (B-905). |
+| `runtime.runOutOfBand(script)`, `runtime.hangAfter(n)`, `runtime.cancel()`, `runtime.lockAccount(on)`, `runtime.rollback(contextId)`, `runtime.advanceClock(ms)` | A run outside the CLI, a run that hangs and its cancel, a locked account, a rollback context restored, the clock moved on (B-905; see the story behaviours). |
 | `renderScriptsPage(result, script)`, `loadSeed(file)`, `Database`, `hashId` | The page renderer, the seed loader and the table store, for other mocks (B-406). |
 
 ## What it evaluates
@@ -69,9 +71,9 @@ runtime and timeout lines is provisional (B-219). Not modelled: ACLs, business r
 (except the rules a test seeds), transactions and rollback; applications and table access only as
 the story behaviours below.
 
-## Story behaviours (B-904)
+## Story behaviours (B-904, B-905)
 
-What FAKE-D8 v0 (1) adds for the story epic. Every row names its source and its status:
+What FAKE-D8 v0 (1) and v0 (2) add for the story epic. Every row names its source and its status:
 `documented` (the platform's published behaviour), `provisional` (a name or a form invented here
 until B-973 calibrates it on an instance; PDI-7) or `invented` (a test device with no platform
 counterpart).
@@ -116,10 +118,23 @@ counterpart).
 | `db.commitUpdateSet(name, rows)`: the rows keep the times they carry; `sys_remote_update_set` (`committed`), `sys_update_set` (`complete`) and one `sys_update_xml` per row get the time of the commit | OD-33 (Q1-B); B-139 observes it | provisional |
 | `db.recorded(write)` and `db.rollBack(context)`: a rollback puts the rows back as they were, their older times and `sys_mod_count` included; a deleted row comes back at the end of its table | OD-44 (Q6); B-145 observes it | provisional |
 | Seed option `sysIdOrder: "caseless"`: a query orders and compares `sys_id` without regard to case | B-323 | invented |
+| A write to a tracked table, a script's or a UI edit, upserts one `sys_update_xml` row per update name and set: B-971's name, `type` (the table's label), `action` (`INSERT_OR_UPDATE` or `DELETE`), `application`, `update_set`, `sys_updated_by`, `sys_updated_on`; a later change in that set updates the row in place (`sys_mod_count` +1). Capture rows are no write of the run (`runtime.writes`) | OD-54 (I4-U8: capture rows by the names' pattern, a row from the UI by the same account; I4-U11); B-971; B-905 | provisional |
+| The set is the writer's current set of the record's application (its `sys_scope`, else its table's); an insert's is the session's application's | OD-54 (I4-U11, I4-U12); B-905 | provisional |
+| A table is tracked as B-971's rule reads its facts: a map row, a `sys_metadata` child, or `update_synch` in its collection's `attributes` (`sys_dictionary`, element empty), never its kind. A fresh dictionary sets `update_synch=true` on the tables `src/analyzer/data/update-capture.json` tracks, never on the update-set and execution-history tables; a seed table's `attributes` sets its own (`x_acme_story_tracked` beside the untracked `x_acme_story_item`). A table the map leaves unmapped captures nothing | OD-51 (I4-Q2), OD-43 (D5), OD-54 (I4-U11); B-971 | provisional |
+| B-971's companion records are written with their record and capture under their own names: a dictionary entry's `sys_documentation` (its `name`, `element`, language `en`); the write is logged with `companion: true` | OD-54 (I4-U11: FAKE-D8 writes the companion records); B-971 | provisional |
+| Each captured change adds a `sys_update_version` row (`source_table` `sys_update_set`, `source` the set); the newest of a name is `current`, the ones before it `previous` | B-905 | provisional |
+| A capture's `payload`, and a version's, holds the record's values; a script that reads it or queries by it fails with `Security restricted` | OD-54 (I4-U11: the response never carries `payload`) | invented |
+| Every POST adds a `sys_script_execution_history` row: `script` as posted (the CLI's trailer in it), `result` (the page's lines), `started`, `finished`, `executed_by`, `rollback_context`, and `state` (`complete`, `running`, `cancelled`; the fake's field) | OD-54 (I4-U8: a row in execution history for every POST); B-028 | provisional |
+| `runtime.runOutOfBand(script)`: the run user's account runs a script outside the CLI; its row has no trailer of the CLI's | OD-54 (I4-U8: a row in execution history outside the frame) | invented |
+| Execution-history rows that started before the retention are gone: `glide.script_execution_history.retention_days` days when set, else 7; `runtime.advanceClock(ms)` moves the clock | OD-54 (I4-U8: the history's expiry by the clock) | provisional |
+| `runtime.hangAfter(n)`: the next run hangs once it has made `n` writes; no later write happens, its row stays `running` and its POST waits. `runtime.cancel()` (`cancelPageAnswer` answers `GET cancel_my_transaction.do` with it) keeps the writes so far, marks the row `cancelled` and answers the POST with its page and no line; an aborted request fails as fetch does | OD-54 (I4-U8: the effect of a cancel); P13 | provisional |
+| `runtime.lockAccount()` fails every sign-in (`loginPageAnswer` answers `POST login.do`: the login page saying the account is locked); `lockAccount(false)` unlocks it | OD-54 (I4-U8: a switch that locks the account) | provisional |
+| A run that records for rollback keeps a context with its writes' before-images; `runtime.rollback(contextId)` restores them newest first (an inserted row goes, a deleted one comes back at the end of its table, a property takes its value again), skips a record changed after the run, and lists an event (deferred) and a schema write as not reversible; its writes are logged with no run and `rollback` | OD-54 (I4-U8: a rollback); P7 | provisional |
 
-Not modelled in v0 (1): `GlideFilter`, `GlideDigest` and the REST facade (OD-54), the execution
-history of a POST that is not a script run, capture rows, a cancel, a locked account, the history's expiry and
-rollback (B-905).
+Not modelled in v0 (2): `GlideFilter`, `GlideDigest` and the REST facade (OD-54); the execution
+history of a POST that is not a script run; what a rollback leaves in capture, and whether it
+captures an undone insert as a delete (P5); a rollback context's expiry; a capture under a name the
+map cannot fill (a name field missing).
 
 ## The default seed (`seed.json`)
 
@@ -159,7 +174,8 @@ rollback (B-905).
 ```
 
 Field definitions take `type`, `label`, `reference`, `choices`, `default`, `maxLength`,
-`mandatory`; undeclared row keys become string fields. A reference value in a seed row may be the
-referenced row's `key` (or display) value instead of its sys_id. Rows without a `sys_id` get a
-deterministic one. Seed data must pass the fixture guard: no real hosts, `example.com` e-mail
-only.
+`mandatory`; undeclared row keys become string fields. A table definition may give its
+collection's `attributes` (`{ "update_synch": true }`), which decide its capture (B-905). A
+reference value in a seed row may be the referenced row's `key` (or display) value instead of its
+sys_id. Rows without a `sys_id` get a deterministic one. Seed data must pass the fixture guard: no
+real hosts, `example.com` e-mail only.

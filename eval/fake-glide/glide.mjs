@@ -696,9 +696,7 @@ export function createGlideApi({ db, print, realm, warnings }) {
       return Object.hasOwn(db.properties, name) ? db.properties[name] : fallback === undefined ? null : fallback;
     },
     setProperty(name, value) {
-      const to = toValue(value);
-      db.recordWrite({ op: "setProperty", name: String(name), from: db.properties[name] ?? null, to });
-      db.properties[name] = to;
+      db.setProperty(String(name), toValue(value));
     },
     getUserName: () => db.user.user_name,
     getUserID: () => db.user.sys_id,
@@ -738,8 +736,7 @@ export function createGlideApi({ db, print, realm, warnings }) {
     isInteractive: () => false,
     eventQueue(name, record, parm1, parm2) {
       const isRecord = record && typeof record.getTableName === "function" && typeof record.getUniqueValue === "function";
-      db.recordWrite({
-        op: "event",
+      db.queueEvent({
         name: String(name),
         table: isRecord ? record.getTableName() : "",
         sysId: isRecord ? (record.getUniqueValue() ?? "") : "",

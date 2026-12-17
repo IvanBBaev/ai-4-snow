@@ -7,10 +7,11 @@ import { DATASETS, pageScript } from "../build/knowledge/extract.js";
 import { discover } from "../build/knowledge/discover.js";
 import { readTsv } from "../build/knowledge/store.js";
 import { analyzeScript } from "../build/analyzer/index.js";
-import { parseOutput, wrapScript } from "../build/protocol.js";
-import { createRuntime, DEFAULT_SEED_FILE, loadSeed, scriptsPageAnswer } from "../eval/fake-glide/index.mjs";
+import { findTrailer, nonceTag, parseOutput, wrapScript } from "../build/protocol.js";
+import { expectedNames } from "../build/story/capture-names.js";
+import { cancelPageAnswer, createRuntime, DEFAULT_SEED_FILE, loadSeed, loginPageAnswer, scriptsPageAnswer } from "../eval/fake-glide/index.mjs";
 import { runCli, testEnv, writeInstance } from "./support/cli.mjs";
-import { fakeFetch, scriptsBackground } from "./support/fake-fetch.mjs";
+import { fakeFetch, nonceOf, scriptsBackground } from "./support/fake-fetch.mjs";
 import { scanFile } from "./support/fixture-guard.mjs";
 import { tempDir } from "./support/tmp.mjs";
 
@@ -767,9 +768,305 @@ for (const name of ["glide.rollback.expiration_days_scripts_bg", "glide.script_e
   });
 }
 
+// ---------------------------------------------------------------------------------------------
+// B-905: capture by B-971's names, execution history, a cancel, a locked account, the history's expiry, rollback
+
+const DAY = 86_400_000;
+
+/** A runtime whose run user works in x_acme_story with story-1 as its current set; that set's sys_id. */
+function inStory() {
+  const runtime = createRuntime();
+  runtime.useApplication("x_acme_story");
+  runtime.useUpdateSet("story-1");
+  const scope = runtime.rows("sys_scope").find((row) => row.scope === "x_acme_story").sys_id;
+  const set = runtime.rows("sys_update_set").find((row) => row.name === "story-1" && row.application === scope).sys_id;
+  return { runtime, scope, set };
+}
+
+const captures = (runtime) => runtime.rows("sys_update_xml").map((row) => row.name);
+
+test("capture (OD-54 I4-U8, I4-U11; B-971's map): three sys_choice inserts for one field give one coalesced row in the user's set, updated in place, and a version per change", () => {
+  const { runtime, scope, set } = inStory();
+  for (const value of ["a", "b", "c"])
+    result(
+      `var c = new GlideRecord('sys_choice'); c.name = 'x_acme_story_item'; c.element = 'state'; c.value = '${value}'; c.label = '${value}'; return c.insert() !== null;`,
+      runtime,
+    );
+  const name = "sys_choice_set_x_acme_story_item_state";
+  assert.deepEqual(
+    runtime.rows("sys_update_xml").map((row) => [row.name, row.type, row.action, row.application, row.update_set, row.sys_updated_by, row.sys_mod_count]),
+    [[name, "Choice", "INSERT_OR_UPDATE", scope, set, "admin", "2"]],
+  );
+  const versions = runtime.rows("sys_update_version").filter((row) => row.name === name);
+  assert.deepEqual(
+    versions.map((row) => [row.state, row.source_table, row.source]),
+    [
+      ["previous", "sys_update_set", set],
+      ["previous", "sys_update_set", set],
+      ["current", "sys_update_set", set],
+    ],
+  );
+  // A delete captures in place too, as DELETE.
+  result("var c = new GlideRecord('sys_choice'); c.get('value', 'b'); return c.deleteRecord();", runtime);
+  assert.deepEqual(
+    runtime.rows("sys_update_xml").map((row) => [row.name, row.action, row.sys_mod_count]),
+    [[name, "DELETE", "3"]],
+  );
+});
+
+test("a sys_dictionary insert writes its documentation companion, and each captures under B-971's names (OD-54 I4-U11: FAKE-D8 writes the companions)", () => {
+  const { runtime } = inStory();
+  const id = result(
+    "var d = new GlideRecord('sys_dictionary'); d.name = 'x_acme_story_item'; d.element = 'u_extra'; d.column_label = 'Extra'; d.internal_type = 'string'; return d.insert();",
+    runtime,
+  );
+  assert.deepEqual(
+    runtime.rows("sys_documentation").map((row) => [row.name, row.element, row.language]),
+    [["x_acme_story_item", "u_extra", "en"]],
+  );
+  const expected = expectedNames(
+    [{ op: "insert", table: "sys_dictionary", sysId: id, fields: { name: "x_acme_story_item", element: "u_extra" } }],
+    [{ table: "sys_dictionary" }],
+  );
+  assert.deepEqual(
+    captures(runtime),
+    expected.expected.map((entry) => entry.name),
+  );
+  assert.deepEqual(captures(runtime), ["sys_dictionary_x_acme_story_item_u_extra", "sys_documentation_x_acme_story_item_u_extra_en"]);
+  assert.deepEqual(
+    runtime.writes.map((write) => [write.op, write.table, write.companion ?? false]),
+    [
+      ["insert", "sys_dictionary", false],
+      ["insert", "sys_documentation", true],
+    ],
+  );
+});
+
+test("a table is tracked by its collection's attributes, never by its kind (OD-51 I4-Q2, OD-43 D5): x_acme_story_item captures nothing, x_acme_story_tracked (update_synch) captures as <table>_<sys_id>", () => {
+  const { runtime, set } = inStory();
+  const id = result(
+    "var a = new GlideRecord('x_acme_story_item'); a.short_description = 'data'; a.insert(); var t = new GlideRecord('x_acme_story_tracked'); t.name = 'one'; return t.insert();",
+    runtime,
+  );
+  assert.deepEqual(captures(runtime), [`x_acme_story_tracked_${id}`]);
+  assert.equal(runtime.rows("sys_update_xml")[0].update_set, set);
+  // The attributes are the dictionary's, as a script reads them: seeded from update-capture.json for the platform's
+  // tables, never for the update-set and history tables themselves.
+  assert.equal(
+    result(
+      "var out = []; var d = new GlideRecord('sys_dictionary'); d.addQuery('element', ''); d.addQuery('name', 'IN', 'x_acme_story_item,x_acme_story_tracked,sys_script,sys_update_xml,sys_script_execution_history'); d.orderBy('name'); d.query(); while (d.next()) out.push(d.getValue('name') + '=' + d.getValue('attributes')); return out.join(' ');",
+      runtime,
+    ),
+    "sys_script=update_synch=true sys_script_execution_history=null sys_update_xml=null x_acme_story_item=null x_acme_story_tracked=update_synch=true",
+  );
+  const seed = loadSeed();
+  seed.tables.x_acme_story_tracked.attributes = { update_synch: false };
+  const off = createRuntime({ seed });
+  off.useApplication("x_acme_story");
+  result("var t = new GlideRecord('x_acme_story_tracked'); t.name = 'two'; return t.insert() !== null;", off);
+  assert.deepEqual(captures(off), []);
+});
+
+test("a UI edit captures like a script's write, in the editor's current set (OD-54 I4-U8: a row from the UI by the same account)", () => {
+  const { runtime, scope, set } = inStory();
+  const id = result("var t = new GlideRecord('x_acme_story_tracked'); t.name = 'one'; return t.insert();", runtime);
+  const name = `x_acme_story_tracked_${id}`;
+  runtime.editInUi("x_acme_story_tracked", id, { value: "edited in the form" });
+  const [row] = runtime.rows("sys_update_xml");
+  assert.deepEqual([row.name, row.update_set, row.sys_updated_by, row.sys_mod_count], [name, set, "admin", "1"]);
+  assert.equal(runtime.rows("sys_update_version").filter((version) => version.name === name).length, 2);
+  // Another user's edit lands in that user's current set of the record's application: a second row of the same name.
+  runtime.editAsOtherUser("x_acme_story_tracked", id, { value: "edited by beth" }, { user: "beth.anglin" });
+  const other = runtime.rows("sys_update_set").find((candidate) => candidate.application === scope && candidate.is_default === "true").sys_id;
+  assert.deepEqual(
+    runtime.rows("sys_update_xml").map((candidate) => [candidate.name, candidate.update_set, candidate.sys_updated_by]),
+    [
+      [name, set, "admin"],
+      [name, other, "beth.anglin"],
+    ],
+  );
+});
+
+test("no script reads a capture's payload, nor queries by it (OD-54: the response never carries payload)", () => {
+  const { runtime } = inStory();
+  result("var t = new GlideRecord('x_acme_story_tracked'); t.name = 'one'; return t.insert() !== null;", runtime);
+  assert.match(runtime.rows("sys_update_xml")[0].payload, /<x_acme_story_tracked action="INSERT_OR_UPDATE">.*<name>one<\/name>/);
+  for (const body of [
+    "var u = new GlideRecord('sys_update_xml'); u.query(); u.next(); return u.getValue('payload');",
+    "var u = new GlideRecord('sys_update_xml'); u.query(); u.next(); return String(u.payload);",
+    "var u = new GlideRecord('sys_update_xml'); u.addQuery('payload', 'CONTAINS', 'one'); u.query(); return u.getRowCount();",
+    "var v = new GlideRecord('sys_update_version'); v.query(); v.next(); return v.getValue('payload');",
+  ]) {
+    const out = evaluate(body, runtime);
+    assert.equal(out.result, undefined, body);
+    assert.match(out.error.message, /^Security restricted: the payload of sys_update_(xml|version) cannot be read$/, body);
+  }
+  assert.equal(result("var u = new GlideRecord('sys_update_xml'); u.query(); u.next(); return u.getValue('name');", runtime), captures(runtime)[0]);
+});
+
+test("every POST leaves an execution-history row with its trailer, result, start and end; runOutOfBand one without a trailer (OD-54 I4-U8)", async () => {
+  const runtime = createRuntime();
+  const { cli, file } = instance(runtime, "gs.print('hello'); return 1;");
+  const { exit, json } = await cli(["run", file, "-i", "dev"]);
+  assert.equal(exit, 0, JSON.stringify(json));
+  const posted = runtime.rows("sys_script_execution_history");
+  assert.deepEqual(
+    posted.map((row) => row.script),
+    runtime.runs.map((run) => run.script),
+  );
+  for (const row of posted) {
+    assert.ok(findTrailer(row.script, nonceTag(nonceOf(row.script))), "the CLI's trailer is in the posted script");
+    assert.deepEqual([row.executed_by, row.state, row.rollback_context, row.started <= row.finished], ["admin", "complete", "", true]);
+    assert.match(row.started, /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/);
+  }
+  const row = posted.find((candidate) => /hello/.test(candidate.result));
+  assert.ok(row, posted.map((candidate) => candidate.result).join(" | "));
+
+  const byHand = "gs.print('by hand');";
+  runtime.runOutOfBand(byHand);
+  const outside = runtime.rows("sys_script_execution_history").at(-1);
+  assert.deepEqual([outside.script, outside.executed_by, outside.result], [byHand, "admin", "*** Script: by hand"]);
+  assert.equal(findTrailer(outside.script, nonceTag(nonceOf(row.script))), undefined);
+  assert.deepEqual(runtime.runs.at(-1), { run: posted.length + 1, script: byHand, outOfBand: true });
+});
+
+test("execution-history rows past the retention are gone: 7 days (provisional), or the property's days when set (OD-54 I4-U8: the history's expiry by the clock)", () => {
+  const runtime = createRuntime();
+  const count = () => runtime.rows("sys_script_execution_history").length;
+  runtime.run("gs.print(1);");
+  runtime.advanceClock(7 * DAY);
+  assert.equal(count(), 1, "a row exactly at the retention stays");
+  runtime.advanceClock(1000);
+  assert.equal(count(), 0);
+  runtime.setProperty("glide.script_execution_history.retention_days", "30");
+  runtime.run("gs.print(2);");
+  runtime.db.now += 29 * DAY;
+  assert.equal(
+    result("var h = new GlideRecord('sys_script_execution_history'); h.query(); return h.getRowCount();", runtime),
+    1,
+    "a script's query sees it too",
+  );
+  runtime.db.now += 2 * DAY;
+  assert.equal(count(), 1, "only the row of the script that counted them");
+});
+
+test("a cancel during a hanging POST keeps the writes so far and marks its row cancelled (OD-54 I4-U8; P13, provisional)", async () => {
+  const runtime = createRuntime();
+  const answer = scriptsPageAnswer(runtime);
+  const body = (bodyText) => new URLSearchParams({ script: wrapScript(bodyText, NONCE) });
+  const twoInserts = body(
+    "var a = new GlideRecord('incident'); a.short_description = 'first'; a.insert(); var b = new GlideRecord('incident'); b.short_description = 'second'; b.insert(); return 1;",
+  );
+  const written = () =>
+    runtime
+      .rows("incident")
+      .filter((row) => ["first", "second"].includes(row.short_description))
+      .map((row) => row.short_description);
+  const history = () => runtime.rows("sys_script_execution_history").at(-1);
+
+  runtime.hangAfter(1);
+  const pending = answer({ body: twoInserts });
+  let settled = false;
+  pending.then(() => (settled = true));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(settled, false, "the POST hangs");
+  assert.deepEqual([history().state, history().finished], ["running", ""]);
+  assert.deepEqual(written(), ["first"]);
+  assert.equal(cancelPageAnswer(runtime)().status, 200);
+  const page = await pending;
+  assert.equal(page.status, 200);
+  assert.doesNotMatch(page.body, /\*\*\* Script/);
+  assert.equal(history().state, "cancelled");
+  assert.match(history().finished, /^\d{4}-/);
+  assert.deepEqual(written(), ["first"], "the cancel kept the first write, and the second never happened");
+  assert.equal(runtime.cancel(), false, "nothing hangs any more");
+
+  // hangAfter arms one run; an aborted request fails as fetch does, and its run hangs until a cancel.
+  assert.equal(runtime.run(wrapScript("return 2;", NONCE)).hung, undefined);
+  runtime.hangAfter(0);
+  const controller = new AbortController();
+  const aborted = answer({
+    body: body("var c = new GlideRecord('incident'); c.short_description = 'third'; c.insert(); return 3;"),
+    signal: controller.signal,
+  });
+  controller.abort();
+  await assert.rejects(aborted, { name: "AbortError" });
+  assert.equal(history().state, "running");
+  assert.equal(runtime.cancel(), true);
+  assert.deepEqual(written(), ["first"]);
+});
+
+test("a locked account fails every sign-in; the CLI reads it as locked and posts nothing (OD-54 I4-U8: a switch that locks the account)", async () => {
+  const runtime = createRuntime();
+  const signIn = async () => {
+    const env = testEnv();
+    writeInstance(env, "dev");
+    const file = path.join(tempDir("ai4snow-fake-glide-"), "query.js");
+    writeFileSync(file, "return 1;");
+    const fake = fakeFetch({ ...scriptsBackground(scriptsPageAnswer(runtime)), "POST login.do": loginPageAnswer(runtime) });
+    return { ...(await runCli(["run", file, "-i", "dev"], { env, fetchImpl: fake.fetchImpl })), log: fake.log() };
+  };
+  runtime.lockAccount();
+  const locked = await signIn();
+  assert.deepEqual([locked.json.failure, locked.json.reason], ["auth", "locked"], JSON.stringify(locked.json));
+  assert.ok(!locked.log.includes("POST sys.scripts.do"), locked.log.join(", "));
+  assert.equal(runtime.runs.length, 0);
+  runtime.lockAccount(false);
+  const open = await signIn();
+  assert.equal(open.exit, 0, JSON.stringify(open.json));
+  assert.equal(runtime.runs.length, 1);
+});
+
+test("rollback restores a run's context newest first, skips a record changed later, and lists what it cannot take back (OD-54 I4-U8; P7)", () => {
+  const runtime = createRuntime();
+  const [one, two] = runtime.rows("incident");
+  const out = runtime.run(
+    wrapScript(
+      `var x = new GlideRecord('incident'); x.get('${one.sys_id}'); x.priority = 5; x.update(); ` +
+        `var y = new GlideRecord('incident'); y.get('${two.sys_id}'); y.priority = 5; y.update(); ` +
+        "var n = new GlideRecord('incident'); n.short_description = 'put in'; var added = n.insert(); " +
+        "gs.eventQueue('x.event', x); gs.setProperty('x.flag', 'on'); return added;",
+      NONCE,
+    ),
+    { rollback: true },
+  );
+  const added = parseOutput(out.output, NONCE).result;
+  const context = runtime.rows("sys_script_execution_history").at(-1).rollback_context;
+  assert.match(context, /^[0-9a-f]{32}$/);
+  runtime.editInUi("incident", two.sys_id, { priority: 1 });
+  const writes = runtime.writes.length;
+
+  assert.deepEqual(runtime.rollback(context), {
+    restored: [
+      { op: "setProperty", name: "x.flag" },
+      { op: "insert", table: "incident", sysId: added },
+      { op: "update", table: "incident", sysId: one.sys_id },
+    ],
+    skipped: [{ table: "incident", sysId: two.sys_id }],
+    notReversible: [{ op: "event", name: "x.event", table: "incident", sysId: one.sys_id, reason: "deferred" }],
+  });
+  const read = (id) => runtime.rows("incident").find((row) => row.sys_id === id);
+  assert.deepEqual(read(one.sys_id), one, "back as it was, its time and sys_mod_count included");
+  assert.equal(read(two.sys_id).priority, "1", "the later edit stays");
+  assert.equal(read(added), undefined);
+  assert.equal(runtime.property("x.flag"), null);
+  assert.deepEqual(
+    runtime.writes.slice(writes).map((write) => [write.op, write.run, write.rollback]),
+    [
+      ["setProperty", null, context],
+      ["delete", null, context],
+      ["update", null, context],
+    ],
+  );
+  assert.throws(() => runtime.rollback(context), /was rolled back already/);
+  const plain = runtime.run(wrapScript("return 1;", NONCE));
+  assert.equal(runtime.rows("sys_script_execution_history").find((row) => row.sys_id === plain.history).rollback_context, "");
+  assert.throws(() => runtime.rollback("f".repeat(32)), /no finished rollback context/);
+});
+
 test("every row of the README's behaviour table has a source and a status", () => {
   const readme = readFileSync(path.join(root, "eval", "fake-glide", "README.md"), "utf8");
-  const section = readme.split("## Story behaviours (B-904)")[1]?.split(/\n## /)[0] ?? "";
+  const section = readme.split("## Story behaviours (B-904, B-905)")[1]?.split(/\n## /)[0] ?? "";
   const rows = section
     .split("\n")
     .filter((line) => line.startsWith("|") && !/^\|[-| ]+\|$/.test(line))

@@ -11,7 +11,7 @@
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { parse } from "../../vendor/acorn/acorn.mjs";
-import { Database, hashId, toValue } from "./db.mjs";
+import { Database, formatTime, hashId, toValue } from "./db.mjs";
 import { createGlideApi } from "./glide.mjs";
 
 export const DEFAULT_SEED_FILE = new URL("./seed.json", import.meta.url);
@@ -94,6 +94,10 @@ const SETUP = `(function (global, now, es5Only, check) {
 export function createRuntime({ seed = loadSeed(), now = DEFAULT_NOW, timeoutMs = 5000, es5Builtins = true, ecmaVersion = 5 } = {}) {
   const db = new Database(seed, { now });
   const runs = [];
+  // B-905: the next run's hang (hangAfter), the run that hangs now and its waiting POSTs, and a locked account.
+  let hang = null;
+  let hanging = null;
+  let locked = false;
 
   /** Evaluates one posted script. Returns the printed lines and what went wrong, if anything. */
   function run(script, asUserName, options = {}) {
@@ -106,22 +110,44 @@ export function createRuntime({ seed = loadSeed(), now = DEFAULT_NOW, timeoutMs 
     }
   }
 
-  function evaluate(script, { rollback = false } = {}) {
+  function evaluate(script, { rollback = false, outOfBand = false } = {}) {
     db.run += 1;
+    const started = formatTime(db.now);
     const firstWrite = db.writes.length;
     const result = { run: db.run, lines: [], warnings: [] };
+    if (hang) {
+      db.haltAt = firstWrite + hang.after;
+      hang = null;
+    }
+    if (rollback) db.openContext(hashId("rollback", result.run));
     const finish = () => {
+      const hung = db.halted;
+      db.haltAt = undefined;
+      db.halted = false;
+      db.closeContext();
       result.writes = db.writes.slice(firstWrite);
+      if (hung) {
+        // Its page does not come back: what it printed and threw after its point is lost with it.
+        result.hung = true;
+        result.lines = [];
+        delete result.error;
+      }
       result.output = result.lines.join("\n");
-      // B-028: the execution-history row of the run; a run that recorded for rollback has a context (PF-a-16, PF-a-26).
+      // B-028, B-905: the execution-history row of every POST: the script as posted (the CLI's trailer in it), its
+      // result, start and end, and a rollback context when the run recorded for rollback (PF-a-16, PF-a-26).
       const history = db.place("sys_script_execution_history", {
         sys_id: hashId("history", result.run),
         script,
+        result: hung ? "" : outputLines(result, script).join("\n"),
+        started,
+        finished: hung ? "" : formatTime(db.now),
         executed_by: db.user.user_name,
         rollback_context: rollback ? hashId("rollback", result.run) : "",
+        state: hung ? "running" : "complete",
       });
       result.history = history.sys_id;
-      runs.push({ run: result.run, script });
+      runs.push({ run: result.run, script, ...(outOfBand ? { outOfBand: true } : {}) });
+      if (hung) hanging = { history: history.sys_id, waiters: [] };
       return result;
     };
     try {
@@ -168,13 +194,48 @@ export function createRuntime({ seed = loadSeed(), now = DEFAULT_NOW, timeoutMs 
   const api = {
     db,
     run: (script, options) => run(script, undefined, options),
+    /** B-905: a script the run user's own account runs outside the CLI (the UI's Scripts - Background): no trailer of the CLI's. */
+    runOutOfBand: (script) => run(script, undefined, { outOfBand: true }),
     /** The same instance with scripts running as another user (its own application and update set). */
     asUser: (userName) =>
       Object.assign(Object.create(api), {
         run: (script, options) => run(script, userName, options),
+        runOutOfBand: (script) => run(script, userName, { outOfBand: true }),
         useApplication: (scope, options) => api.useApplication(scope, { user: userName, ...options }),
         useUpdateSet: (name, options) => api.useUpdateSet(name, { user: userName, ...options }),
       }),
+    /** B-905: the next run hangs once it has made `writes` writes: it writes nothing more, and its POST waits for cancel(). */
+    hangAfter(writes = 0) {
+      hang = { after: Math.max(0, Number(writes) || 0) };
+    },
+    /** B-905: cancels the run that hangs (cancel_my_transaction.do): its writes so far stay, and its history row is marked cancelled. */
+    cancel() {
+      if (!hanging) return false;
+      const { history, waiters } = hanging;
+      hanging = null;
+      const row = db.tables.get("sys_script_execution_history")?.rows.find((other) => other.sys_id === history);
+      if (row) Object.assign(row, { state: "cancelled", finished: formatTime(db.now) });
+      for (const waiter of waiters) waiter();
+      return true;
+    },
+    /** Calls `done` once the run that hangs is cancelled (at once when none hangs). */
+    onCancel(done) {
+      if (hanging) hanging.waiters.push(done);
+      else done();
+    },
+    /** B-905: locks the run user's account (or unlocks it, false): every sign-in fails (loginPageAnswer). */
+    lockAccount(on = true) {
+      locked = Boolean(on);
+    },
+    get locked() {
+      return locked;
+    },
+    /** B-905: restores the rollback context of a run that recorded for rollback; see Database.rollback. */
+    rollback: (contextId) => db.rollback(contextId),
+    /** Moves the instance's clock on (the execution history's retention reads it). */
+    advanceClock(ms) {
+      db.now += Number(ms);
+    },
     /** Someone else's edit of a record between runs: a write by that user, no script, no rules. */
     editAsOtherUser(table, sysId, changes, { user = db.rows("sys_user").find((row) => row.user_name !== db.user.user_name)?.user_name } = {}) {
       return { ...db.edit(rowOf(table, sysId), values(changes), { user }) };
@@ -237,14 +298,8 @@ function escapeHtml(text) {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-/**
- * The Scripts - Background answer page for a run, in the shape the CLI reads
- * (src/page.ts) and the recorded fixtures have: the completion line and the execution
- * history link (the platform's status header), then the output in a <pre>, one line per
- * <BR/>. A compilation error is reported with the echoed script, as the platform does. The
- * platform's wording of compilation, runtime and timeout errors is provisional (B-219).
- */
-export function renderScriptsPage(result, script) {
+/** The lines of a run's answer page, in order; its execution-history row keeps them as its result. */
+function outputLines(result, script) {
   const lines = [];
   if (result.compileError) {
     lines.push(`Script compilation error: ${result.compileError.message} (null.null.script; line ${result.compileError.line})`, ...script.split("\n"));
@@ -254,7 +309,20 @@ export function renderScriptsPage(result, script) {
       lines.push(`Evaluator: org.mozilla.javascript.EcmaError: ${result.error.message}${result.error.line ? ` (script; line ${result.error.line})` : ""}`);
     if (result.timedOut) lines.push("Evaluator: script execution stopped by the fake-glide time limit");
   }
-  const pre = lines.map((line) => escapeHtml(line).replace(/\r?\n/g, "<BR/>")).join("<BR/>");
+  return lines;
+}
+
+/**
+ * The Scripts - Background answer page for a run, in the shape the CLI reads
+ * (src/page.ts) and the recorded fixtures have: the completion line and the execution
+ * history link (the platform's status header), then the output in a <pre>, one line per
+ * <BR/>. A compilation error is reported with the echoed script, as the platform does. The
+ * platform's wording of compilation, runtime and timeout errors is provisional (B-219).
+ */
+export function renderScriptsPage(result, script) {
+  const pre = outputLines(result, script)
+    .map((line) => escapeHtml(line).replace(/\r?\n/g, "<BR/>"))
+    .join("<BR/>");
   return (
     "<HTML><BODY>Script completed in scope global: script<HR/>" +
     `<a href="sys_script_execution_history.do?sys_id=${hashId("history", result.run)}">Script execution history</a>` +
@@ -262,15 +330,47 @@ export function renderScriptsPage(result, script) {
   );
 }
 
+const HTML = { "content-type": "text/html;charset=UTF-8" };
+
 /**
  * A fake-fetch answer for "POST sys.scripts.do" (test/support/fake-fetch.mjs): runs
- * the posted `script` form field on `runtime` and answers the rendered page.
+ * the posted `script` form field on `runtime` and answers the rendered page. A run that
+ * hangs (B-905) answers once it is cancelled, with its page and no line, as after a
+ * cancelled transaction; an aborted request fails as fetch fails.
  */
 export function scriptsPageAnswer(runtime) {
   return (call) => {
     const form = call.body instanceof URLSearchParams ? call.body : new URLSearchParams(String(call.body ?? ""));
     const script = form.get("script") ?? "";
     const rollback = form.get("record_for_rollback") === "on";
-    return { status: 200, headers: { "content-type": "text/html;charset=UTF-8" }, body: renderScriptsPage(runtime.run(script, { rollback }), script) };
+    const result = runtime.run(script, { rollback });
+    const answer = (shown) => ({ status: 200, headers: HTML, body: renderScriptsPage(shown, script) });
+    if (!result.hung) return answer(result);
+    return new Promise((resolve, reject) => {
+      if (call.signal?.aborted) return reject(call.signal.reason);
+      call.signal?.addEventListener("abort", () => reject(call.signal.reason), { once: true });
+      runtime.onCancel(() => resolve(answer({ run: result.run, lines: [] })));
+    });
+  };
+}
+
+/** The login page after a sign-in to a locked account (the shape of test/fixtures/synthetic/login-locked). */
+const LOCKED_LOGIN_PAGE =
+  '<html><body><form action="login.do" method="post" name="login">\n<div class="outputmsg_error">User account is locked. Contact your administrator.</div>\n' +
+  '<input type="text" name="user_name">\n<input type="password" name="user_password">\n<input type="submit" value="Log in">\n</form></body></html>';
+
+/** B-905: a fake-fetch answer for "POST login.do": a session, or the locked account's login page once runtime.lockAccount() ran. */
+export function loginPageAnswer(runtime) {
+  return () =>
+    runtime.locked
+      ? { status: 200, headers: HTML, body: LOCKED_LOGIN_PAGE }
+      : { status: 302, body: "", headers: { "set-cookie": "JSESSIONID=fakeglide; Path=/; HttpOnly", location: "welcome.do" } };
+}
+
+/** B-905: a fake-fetch answer for "GET cancel_my_transaction.do": cancels the run that hangs, if any. */
+export function cancelPageAnswer(runtime) {
+  return () => {
+    runtime.cancel();
+    return { status: 200, headers: HTML, body: "<html><body></body></html>" };
   };
 }

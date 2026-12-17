@@ -523,9 +523,12 @@ These hold today, on `main`:
   reasons, tickets and messages are masked when a line is written (since B-276) and again when
   `history show` and `list` print it (FIX-119), a reason, a ticket, a waiver and a suppression's
   reason also by the shape of their runs (FIX-157); on disk, the sweep before every history read or
-  write masks them again, as `history show` reads them, in a journal whose marker names an older
-  masking, once for each masking version; a line an older CLI appends under a marker of the current
-  masking keeps its text until the next one (FIX-250). The names of the current update set and application
+  write masks them again, as `history show` reads them, with a waiver, an outcome's failure (a 0.1
+  line's too) and a suppression's reason, in a journal whose marker names an older masking, once for
+  each masking version. The marker is the authority, so until the next masking version a line an
+  older CLI appends keeps its text, a line this CLI writes keeps its write-time reading (a message as
+  a log line) and a string nested deeper (a flag's note) is never masked again on disk; `history
+  show` masks each when it prints it (FIX-250). The names of the current update set and application
   in `capture`, the `excerpt` of a page ai-4-snow does not recognise, the address a page redirects to and
   the script's lines in `error.source` are masked as a log line is, and the names of a result's keys as
   its strings are (B-241). `test/data-canary.test.js` plants one secret per masking family in every column `discover`
@@ -1622,8 +1625,8 @@ reviewed repository code).
   `history show` and `list` read every free-text string of a line that way, a message, a failure or a
   note in a nested object, not only the reason, the ticket and the waiver (FIX-212); a member the CLI
   writes in a fixed form (an id, a time, a version, a host, a rule's name, a fingerprint) keeps its
-  log-line reading, and printing leaves the file as written (the journal's sweep masks it again on
-  disk, FIX-250). Masking version 17 (FIX-212) reads a secret assigned
+  log-line reading, and printing leaves the file as written (the sweep masks a line an older
+  masking wrote again on disk, its listed free text only, FIX-250). Masking version 17 (FIX-212) reads a secret assigned
   through a quoted property name in brackets (`x['password'] = '<value>'`, either quote or a backtick)
   in a log line and in a condition as one assigned through a dotted name is; of 196,942 distinct ordinary
   lines (the fixtures, golden files, eval tasks, skills, docs, src and test) 8 (0.004%) are masked more,

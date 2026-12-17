@@ -22,7 +22,7 @@ import {
 } from "../build/history.js";
 import { compareFingerprints } from "../build/keys.js";
 import { acquireLock, LockLostError } from "../build/lock.js";
-import { maskShown } from "../build/history-view.js";
+import { maskShown, shownText } from "../build/history-view.js";
 import { MASK_VERSION } from "../build/mask/index.js";
 import { configHome } from "../build/config.js";
 import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
@@ -2631,6 +2631,8 @@ test("FIX-072: a raw hidden character in a journal an earlier version wrote is e
 
 /** A value of a secret's name, put together here so that no committed line looks like a credential. */
 const planted = (n) => ["canary", "Pw", String(n), "x7Q"].join("");
+/** A value only its shape gives away (FIX-157): a person's text reading masks it, a log line's keeps it. */
+const shapeOnly = (n) => ["kq8mz3vx", "0p2rt9w4", "y6b1n5c", String(n)].join("");
 /** A marker FIX-131's version wrote: it names no masking, so its file's text was masked by an older one. */
 const MARKER_NO_MASK = JSON.stringify({ v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 3 });
 /** What `history show` prints of a line, without the members that name the masking. */
@@ -2660,23 +2662,38 @@ const lines250 = () => [
   },
   // Before B-276: a script kept as it was sent.
   { ...started(uuid(252), "2026-01-02T00:00:03.000Z"), script: `var password = "${planted(5)}";\nreturn 2;` },
+  // A 0.1 line (before B-211): its outcome in `result`, as the scrub keeps it.
+  {
+    at: "2026-01-02T00:00:04.000Z",
+    options: { scope: "global" },
+    script: "return 1;",
+    result: { ok: false, failure: `script: password=${planted(10)}`, ran: "yes", message: `said: password=${planted(11)}`, returned: false },
+  },
+  // Before B-276, a script that does not parse and names a secret: only its outline stays.
+  { ...started(uuid(258), "2026-01-02T00:00:05.000Z"), script: `var password = "${planted(12)}";\nvar x = (` },
+  // Values only their shape gives away, in an outcome's message and failure.
+  {
+    ...finishedLine(uuid(258), "2026-01-02T00:00:06.000Z"),
+    outcome: { ok: false, ran: "yes", failure: `bad ${shapeOnly(8)}`, message: `Evaluator: ${shapeOnly(7)} is invalid` },
+  },
 ];
 /** The values lines250 plants. */
-const PLANTED_250 = 9;
+const secrets250 = () => [...Array.from({ length: 12 }, (_, i) => planted(i + 1)), shapeOnly(7), shapeOnly(8)];
 
 test("FIX-250: the sweep masks again a script, a reason and a message an older masking wrote; the marker keeps its time and names the masking; history show prints the same", () => {
   const lines = lines250();
   const { home, file } = journal(`${MARKER_NO_MASK}\n${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
   readHistory("dev", home, { now: RESCRUB_AT });
   const text = readFileSync(file, "utf8");
-  for (let n = 1; n <= PLANTED_250; n++) assert.ok(!text.includes(planted(n)), `value ${n} is not on disk`);
+  for (const secret of secrets250()) assert.ok(!text.includes(secret), `${secret} is not on disk`);
   const [marker, ...after] = text
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line));
   assert.deepEqual(marker, { v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 3, mask: MASK_VERSION });
-  for (const index of [0, 3])
+  for (const index of [0, 3, 5])
     assert.deepEqual([after[index].scriptMasked, after[index].maskVersion], [true, MASK_VERSION], "a script masked again names the masking");
+  assert.equal(after[5].script, shownText("script", lines[5].script, lines[5]), "a script that does not parse keeps only its outline");
   assert.deepEqual(after.map(printed), lines.map(printed), "history show prints the same text");
   assert.deepEqual(
     after.map((line) => maskShown(line)),
@@ -2700,7 +2717,7 @@ test("FIX-250: the marker's masking is the authority: a file at the current mask
   const older = journal(`${markerOf(MASK_VERSION - 1)}\n${clean}`);
   readHistory("dev", older.home, { now: RESCRUB_AT });
   assert.equal(readFileSync(older.file, "utf8"), `${MARKER}\n${clean}`, "only the marker changes, and it keeps its time");
-  const unmasked = `${JSON.stringify({ ...blockedLine(uuid(254), "2026-01-04T00:00:00.000Z"), message: `refused: password=${planted(10)}` })}\n`;
+  const unmasked = `${JSON.stringify({ ...blockedLine(uuid(254), "2026-01-04T00:00:00.000Z"), message: `refused: password=${planted(20)}` })}\n`;
   const newer = journal(`${markerOf(MASK_VERSION + 1)}\n${clean}${unmasked}`);
   readHistory("dev", newer.home, { now: RESCRUB_AT });
   assert.equal(readFileSync(newer.file, "utf8"), `${markerOf(MASK_VERSION + 1)}\n${clean}${unmasked}`, "a newer masking's file is that version's to judge");
@@ -2735,5 +2752,82 @@ test("FIX-250: a full disk leaves the journal as it was and says so; the next co
   );
   assert.match(warnings.join("\n"), /not scrubbed yet \(tried again next time\): ENOSPC/);
   readHistory("dev", home, { now: RESCRUB_AT });
-  for (let n = 1; n <= PLANTED_250; n++) assert.ok(!readFileSync(file, "utf8").includes(planted(n)), `value ${n}`);
+  for (const secret of secrets250()) assert.ok(!readFileSync(file, "utf8").includes(secret), secret);
+});
+
+test("FIX-250: a 0.1 line cut short keeps its start as its placeholder, whose script is masked again", () => {
+  const head = { at: "2026-01-02T00:00:00.000Z", options: { scope: "global" }, script: `var password = "${planted(13)}";\nreturn 1;` };
+  const legacy = JSON.stringify({ ...head, result: { ok: true, result: [{ n: 1 }] } });
+  const torn = legacy.slice(0, legacy.indexOf('"result":{') + 12);
+  const next = finishedLine(uuid(259), "2026-01-03T00:00:00.000Z");
+  const { home, file } = journal(`${MARKER_NO_MASK}\n${glue(torn, next)}\n`);
+  readHistory("dev", home, { now: RESCRUB_AT });
+  const text = readFileSync(file, "utf8");
+  assert.ok(!text.includes(planted(13)));
+  const [, placeholder, after] = text
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.deepEqual(placeholder.result, { unreadable: Buffer.byteLength(torn) });
+  assert.equal(placeholder.script, shownText("script", head.script, head));
+  assert.deepEqual(after, next);
+});
+
+test("FIX-250: the old layout's folder, swept for an older masking, is swept once more and its text masked again", () => {
+  const home = tempDir("ai4snow-hlegacy250-");
+  const legacy = path.join(tempDir("ai4snow-hold250-"), "history");
+  mkdirSync(legacy, { recursive: true });
+  mkdirSync(path.join(home, "history"), { recursive: true });
+  const swept = path.join(home, "history", ".legacy-scrubbed");
+  writeFileSync(swept, `${JSON.stringify({ scrub: 3, at: "2026-01-01T00:00:00.000Z" })}\n`);
+  const old = path.join(legacy, "dev.jsonl");
+  writeFileSync(
+    old,
+    `${MARKER_NO_MASK}\n${JSON.stringify({ ...started(uuid(260), "2026-01-02T00:00:00.000Z"), reason: `deploy: password=${planted(14)}` })}\n`,
+  );
+  readHistory("prod", home, { legacy, now: RESCRUB_AT });
+  const text = readFileSync(old, "utf8");
+  assert.ok(!text.includes(planted(14)));
+  assert.deepEqual(JSON.parse(text.split("\n")[0]), { v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 3, mask: MASK_VERSION });
+  assert.deepEqual(JSON.parse(readFileSync(swept, "utf8")), { scrub: 3, mask: MASK_VERSION, at: new Date(RESCRUB_AT).toISOString() });
+});
+
+test("FIX-250: a purge whose sweep could not take the lock masks the text again in its own rewrite", () => {
+  const lines = lines250();
+  const { home, file } = journal(`${MARKER_NO_MASK}\n${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+  // The sweep's lock fails once (FIX-057), so the purge's rewrite is the first one of the file.
+  let failed = false;
+  const flaky = {
+    ...nodeFs,
+    openSync: (name, flags, mode) => {
+      if (name === `${file}.lock` && !failed) {
+        failed = true;
+        throw Object.assign(new Error("i/o error"), { code: "EIO" });
+      }
+      return nodeFs.openSync(name, flags, mode);
+    },
+  };
+  const warnings = [];
+  const counts = purgeHistory("dev", home, Date.parse("2026-01-01T00:00:00.000Z"), {
+    now: RESCRUB_AT,
+    lock: { fs: flaky },
+    warn: (message) => warnings.push(message),
+  });
+  assert.ok(failed, "the sweep's lock failed");
+  assert.match(warnings.join("\n"), /not scrubbed yet \(tried again next time\)/);
+  assert.deepEqual(counts, { removed: 0, kept: lines.length });
+  const text = readFileSync(file, "utf8");
+  for (const secret of secrets250()) assert.ok(!text.includes(secret), secret);
+  assert.deepEqual(JSON.parse(text.split("\n")[0]), { v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 3, mask: MASK_VERSION });
+});
+
+test("FIX-250: under a marker of the current masking, the rewrite FIX-131 needs (a plain hash) masks nothing again: an unmasked line stays as written", () => {
+  const hashed = JSON.stringify(v2Started(uuid(261), "2026-01-03T00:00:00.000Z"));
+  const unmasked = JSON.stringify({ ...blockedLine(uuid(262), "2026-01-03T00:00:01.000Z"), message: `refused: password=${planted(15)}` });
+  const { home, file } = journal(`${MARKER}\n${hashed}\n${unmasked}\n`);
+  readHistory("dev", home, { now: RESCRUB_AT });
+  const [marker, first, second] = readFileSync(file, "utf8").split("\n");
+  assert.equal(marker, MARKER, "the marker stays");
+  assert.notEqual(first, hashed, "FIX-131's rewrite ran");
+  assert.equal(second, unmasked, "the unmasked line stays as it was written");
 });

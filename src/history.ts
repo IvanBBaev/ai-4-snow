@@ -674,10 +674,10 @@ function shownMembers(record: Record<string, unknown>, names: readonly string[])
 /**
  * FIX-250: a line's free text masked again by the current masking, as `history show` reads each member (shownText),
  * so that a value an older masking let through is no longer on disk and show's second pass changes nothing: the
- * script, the reason, the ticket and the waiver, the outcome's message and failure, a blocked line's message and its
- * suppressions' reasons, where they stand. Ids, hashes, names and every other member keep their text. A script that
- * changes names the current masking (`scriptMasked`, `maskVersion`), as one masked when written does. The same object
- * when nothing changes.
+ * script, the reason, the ticket and the waiver, the outcome's message and failure (a 0.1 line's in `result`), a
+ * blocked line's message and its suppressions' reasons, where they stand. Ids, hashes, names and every other member,
+ * nested free text too, keep their text. A script that changes names the current masking (`scriptMasked`,
+ * `maskVersion`), as one masked when written does. The same object when nothing changes.
  */
 function maskedAgain(line: unknown): unknown {
   if (!isRecord(line) || isMarker(line) || isDropped(line)) return line;
@@ -695,6 +695,11 @@ function maskedAgain(line: unknown): unknown {
     const before: unknown[] = analysis.suppressions;
     const suppressions = before.map((item) => (isRecord(item) ? shownMembers(item, ["reason"]) : item));
     if (suppressions.some((item, index) => item !== before[index])) next = { ...next, analysis: { ...analysis, suppressions } };
+  }
+  // A 0.1 line (before B-211) keeps its outcome's message and failure in `result` (scrubLegacyResult).
+  if (line.v === undefined && isRecord(line.result)) {
+    const result = shownMembers(line.result, ["message", "failure"]);
+    if (result !== line.result) next = { ...next, result };
   }
   return next;
 }

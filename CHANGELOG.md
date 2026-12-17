@@ -15,7 +15,8 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 - `history show` and `history list` read every free-text string of an old line (a message, a failure, a
   note in a nested object) as a person's text, so a bare secret in it is masked; fixed-form members (ids,
   times, versions, hosts, rule names, fingerprints) print as before, and printing leaves the file as
-  written (the journal's sweep masks it again on disk, FIX-250). The
+  written (the sweep masks a line an older masking wrote again on disk, its listed free text only,
+  FIX-250). The
   masking, now version 17, reads a secret assigned through a quoted property name in brackets
   (`x['password'] = '<value>'`) in `error.source` and in a log line as it reads a dotted name (FIX-212).
 - `run --raw` runs only where the last wrapped run on the instance read `glide.installation.production`
@@ -960,13 +961,16 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   until it is (FIX-208).
 - The journal's text on disk is masked again by the current masking: the sweep before every history
   read or write rewrites, once for each masking version, a journal whose marker names an older
-  masking (or none), with the script, the reason, the ticket, the waiver, the messages and the
-  outcome's failure masked as `history show` reads them, so a value an older masking let through no
-  longer stays on disk, readable by any process of the user. The marker keeps its time and names the
-  masking (`mask`), and is the authority: a journal it names the current masking for is not masked
-  again, and a line an older CLI appends to it keeps its text until the next masking version
-  (`history show` masks it when it prints it). `history show` prints what it printed; a full disk
-  leaves the file as it was and the command says so (FIX-250).
+  masking (or none), with the script, the reason, the ticket, the waiver, the messages, the outcome's
+  failure (a 0.1 line's in its result) and a suppression's reason masked as `history show` reads
+  them, so a value an older masking let through no longer stays on disk, readable by any process of
+  the user. The marker keeps its time and names the masking (`mask`), and is the authority: a
+  journal it names the current masking for is not masked again. So until the next masking version a
+  line an older CLI appends keeps its text, a line this CLI writes keeps its write-time reading (a
+  message as a log line) and a string nested deeper (a flag's note) is never masked again on disk;
+  `history show` masks each when it prints it. `history show` prints the same text, a script masked
+  again naming the masking (`scriptMasked`, `maskVersion`); a full disk leaves the file as it was and
+  the command says so (FIX-250).
 - A write on a table the run's parameters do not name is refused whatever the allow, on every
   profile (OD-75 E15-Q6). Before, `--write --allow WRITE-UNRESOLVED-TABLE` sent a write on a table the
   analyzer could not resolve to a literal name on a profile that is not protected: a name read from a

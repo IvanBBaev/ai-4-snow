@@ -1022,6 +1022,16 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   namespace rule and the never list's checks of a field set: a member of it whose name says it runs
   tests, in a script that names `sn_atf`, is `EXEC-ATF`, which a protected profile refuses whatever
   the flags, and a method named at run time on it may set a field the never list guards (FIX-200).
+- A `discover` drops the `false` that its host's `live.json` record holds for `run --raw` right after its first read of
+  the instance, unless that read shows the same instance: the same `instance_id` on both sides and no other
+  `instance_name`. So after a clone or a reset on the same host, whether the discover then publishes, stops at the
+  clone, fails or is still reading, `run --raw` is refused with zero requests (`production-unknown`) until a wrapped run
+  reads the flag on the new instance. A `true` stays. Where the instance reports no `instance_id`, each discover drops
+  the `false`, and the next `--raw` waits for a wrapped run. Before, the earlier instance's `false` stayed after a
+  publish, a failed discover and a clone stop before the first build, and while a discover read; where the clone raised
+  no class, `--raw` went by it. An unknown read that a busy lock left as a mark (FIX-211) no longer makes the host's
+  older record look newer than a build discovered after it, which had `kb` and `run --kb` refuse that build as stale
+  (FIX-221).
 - The wrapper's table helper is no longer trusted where the script may not be calling the wrapper's
   own: where it shows a way to replace a helper, hands `A4S` or its value to code the analyzer does
   not see, or re-points the `GlideRecord` the helper makes its record with, `A4S.table(…)` and

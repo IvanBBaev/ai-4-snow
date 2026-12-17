@@ -54,7 +54,7 @@ import {
 } from "./extract.js";
 import { voidCapability } from "./capabilities.js";
 import type { InstanceIdentity } from "./identity.js";
-import { assessStaleness, DEFAULT_KB_FULL_EVERY_DAYS, instanceKey, liveRecord, recordLive, staleMarkdown } from "./identity.js";
+import { assessStaleness, DEFAULT_KB_FULL_EVERY_DAYS, dropCopiedFalse, instanceKey, liveRecord, recordLive, staleMarkdown } from "./identity.js";
 import {
   codeMetadataRead,
   incrementalSpecs,
@@ -325,6 +325,9 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       } catch (error) {
         notes.push(`capability record not voided: ${errorText(error)}`);
       }
+      // FIX-221: at once too, so that however this discover ends, --raw never goes by a `false` this reading does not show
+      // to be of this instance.
+      dropCopiedProduction(root, host, info, (now ?? Date.now)(), notes);
       // FIX-021: before any page, rows another instance staged on this host (a clone or reset) stop the resume.
       if (resuming && stagedByAnother(root, host, info)) return { another: true as const, info };
       // A domain-separated instance reads the domain columns and the domains (B-611), in the
@@ -501,8 +504,9 @@ function carryForward(
  * build of another host: assessStaleness ignores such a record, and writing it would delete the
  * STALE.md of a clone recorded for the build's own host. Best effort, as after a run: a failure
  * is a note, never another outcome. With `keepProduction` (a discover that published nothing), the
- * production flag `--raw` goes by stays as live.json holds it, as a discover that publishes leaves it:
- * discover's own reading of it is kept only as a refusal (FIX-162).
+ * production flag `--raw` goes by stays as live.json holds it, but for a `false` this reading does not
+ * show to be of the same instance, which the info read dropped already (FIX-221): discover's own reading
+ * of the flag is kept only as a refusal (FIX-162).
  */
 function recordLiveIdentity(
   instance: string,
@@ -524,6 +528,23 @@ function recordLiveIdentity(
     recordLive(knowledgeDir(instance, home), live, text, current.meta.host, keepProduction);
   } catch (error) {
     notes.push(`knowledge marker not written: ${errorText(error)}`);
+  }
+}
+
+/**
+ * After a discover's info read (FIX-221): a `false` that the host's record holds and this reading does not show to be of
+ * the same instance goes, stamped with the time of the reading, so `--raw` is refused until a wrapped run reads the flag
+ * on this instance. Best effort, as FIX-005's voiding beside it: a failure is a note that says so, never another outcome.
+ */
+function dropCopiedProduction(root: string, host: string, info: InstanceInfo, at: number, notes: string[]): void {
+  const live = liveRecord(host, at, info.build, { instanceName: info.instanceName, instanceId: info.instanceId });
+  if (!live) return;
+  try {
+    dropCopiedFalse(root, live);
+  } catch (error) {
+    notes.push(
+      `a production flag read on another instance may still be in live.json (${errorText(error)}): before run --raw, run a wrapped script on this instance`,
+    );
   }
 }
 

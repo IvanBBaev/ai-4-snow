@@ -87,8 +87,10 @@ test("B-330: a record that read no flag keeps the stored one with its read time:
   const discovered = liveRecord(HOST, at(20), "build-1", { instanceName: "dev1", instanceId: "id-1" });
   for (const [production, identity, readAt, kept] of [
     ["false", { instanceName: "dev1", instanceId: "id-1" }, at(1), "false"],
-    ["false", { instanceName: " DEV1" }, at(1), "false"],
-    ["false", undefined, undefined, "false"],
+    ["false", { instanceName: " DEV1", instanceId: "ID-1 " }, at(1), "false"],
+    // FIX-221: only the same instance_id shows the same instance, so a record without one keeps no false.
+    ["false", { instanceName: " DEV1" }, at(1), undefined],
+    ["false", undefined, undefined, undefined],
     ["false", { instanceName: "dev1-clone", instanceId: "id-1" }, at(1), undefined],
     ["false", { instanceName: "dev1", instanceId: "id-2" }, at(1), undefined],
     ["true", { instanceName: "dev1-clone", instanceId: "id-2" }, at(1), "true"],

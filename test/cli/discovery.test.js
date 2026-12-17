@@ -440,18 +440,20 @@ test("a discover that publishes nothing keeps the production flag --raw goes by:
   const production = createRuntime();
   production.setProperty("glide.installation.production", "true");
   let refuses = false;
+  // Both readings name the instance_id, which shows them to be of one instance (FIX-221).
+  const identity = { instanceName: KNOWLEDGE.info.instanceName, instanceId: "id-1" };
   const instance = fakeFetch(
     scriptsBackground((call) => {
       const posted = call.body.get("script");
       // A raw script has no wrapper, so no markers come back.
       if (!posted.includes('"nonce":"')) return { body: "Script completed in scope global: script<PRE>*** Script: x<BR/></PRE>" };
       if (refuses) return scriptsPageAnswer(production)(call);
-      if (posted.includes("glide.sys.default.tz")) return scriptResult(KNOWLEDGE.info)(call);
+      if (posted.includes("glide.sys.default.tz")) return scriptResult({ ...KNOWLEDGE.info, ...identity })(call);
       if (/var T = "/.test(bodyOf(posted))) {
         const { file } = DATASETS.find((d) => d.table === pageRequest(posted).table);
         return scriptResult(keysetPage(KNOWLEDGE.datasets[file] ?? [], posted, { updated: "2026-11-01 10:00:00" }))(call);
       }
-      const meta = { capture: {}, production: "false", instanceName: KNOWLEDGE.info.instanceName, build: KNOWLEDGE.info.build };
+      const meta = { capture: {}, production: "false", build: KNOWLEDGE.info.build, ...identity };
       return scriptOutput((markers) => [`${markers.result}1`, `${markers.meta}${JSON.stringify(meta)}`])(call);
     }),
   );

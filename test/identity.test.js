@@ -1,6 +1,6 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import fs, { copyFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, copyFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { runCli, writeInstance } from "./support/cli.mjs";
@@ -13,20 +13,27 @@ import { DATASETS } from "../build/knowledge/extract.js";
 import {
   IDENTITY_FILE,
   LIVE_FILE,
+  LIVE_LOCK_FILE,
   STALE_FILE,
   assessStaleness,
   buildIdentity,
+  dropCopiedFalse,
   identityHint,
   instanceKey,
   kbFullEveryDays,
   kbMaxAgeWarning,
   nextFullReadAt,
+  liveFor,
   liveRecord,
   parseIdentity,
   readLive,
   recordLive,
+  recordProduction,
+  saveLive,
   staleMarkdown,
 } from "../build/knowledge/identity.js";
+import { acquireLock } from "../build/lock.js";
+import { rawProductionRefusal } from "../build/raw-gate.js";
 import { LINEAGE_FILE } from "../build/knowledge/lineage.js";
 import { BUILDS_DIR, CURRENT_FILE, currentBuild, knowledgeDir, readIdentity, readMeta, writeKnowledge } from "../build/knowledge/store.js";
 
@@ -484,4 +491,156 @@ test("a discover clears STALE.md: a fresh build matches the instance it was read
   writeKnowledge("acme", "acme1.service-now.com", extracted, 1);
   assert.equal(readdirSync(root).includes(STALE_FILE), false);
   assert.match(readFileSync(path.join(currentBuild("acme").dir, "INDEX.md"), "utf8"), /If `STALE\.md` exists in the instance folder/);
+});
+
+test("FIX-221: a discover's reading drops the host's false unless it shows the same instance: the same instance_id, no other instance_name", () => {
+  const HOST = "dev1.service-now.com";
+  const at = (seconds) => Date.parse("2026-01-01T10:00:00Z") + seconds * 1000;
+  const dev1 = { instanceName: "dev1", instanceId: "id-1" };
+  const clone = { instanceName: "dev1-clone", instanceId: "id-2" };
+  // What a wrapped run read before, and what a discover's info read reads after it.
+  const stored = (production, identity) => liveRecord(HOST, at(9), "glide-a", identity, production, at(8));
+  const read = (identity) => liveRecord(HOST, at(20), "glide-b", identity);
+  const kind = (root) => rawProductionRefusal(readLive(root), HOST, "dev")?.details?.precondition?.kind;
+  for (const [label, before, reading, drops] of [
+    ["another instance_name", stored("false", dev1), read({ ...dev1, instanceName: "dev1-clone" }), true],
+    ["another instance_id", stored("false", dev1), read({ ...dev1, instanceId: "id-2" }), true],
+    ["a reading without instance_id", stored("false", dev1), read({ instanceName: "dev1" }), true],
+    ["a record without instance_id", stored("false", { instanceName: "dev1" }), read(dev1), true],
+    ["a record that names no instance", stored("false", undefined), read(dev1), true],
+    ["the same instance, spelled another way", stored("false", dev1), read({ instanceName: " DEV1", instanceId: "ID-1 " }), false],
+    ["the same instance_id, and no instance_name read", stored("false", dev1), read({ instanceId: "id-1" }), false],
+    ["a true of another instance", stored("true", dev1), read(clone), false],
+    ["a true with no instance_id on either side", stored("true", { instanceName: "dev1" }), read({ instanceName: "dev1" }), false],
+    ["no flag", stored(undefined, dev1), read(clone), false],
+  ]) {
+    const root = tempDir("ai4snow-copied-");
+    saveLive(root, before);
+    saveLive(root, liveRecord("dev2.service-now.com", at(10), "glide-a", dev1, "false", at(10)));
+    const file = readFileSync(path.join(root, LIVE_FILE), "utf8");
+    const files = readdirSync(root).sort();
+    assert.equal(dropCopiedFalse(root, reading), drops, label);
+    const live = readLive(root);
+    assert.equal(liveFor(live, "dev2.service-now.com")?.production, "false", `${label}: another host's record stays`);
+    if (!drops) {
+      assert.equal(readFileSync(path.join(root, LIVE_FILE), "utf8"), file, label);
+      assert.deepEqual(readdirSync(root).sort(), files, `${label}: no lock is taken`);
+      continue;
+    }
+    const { others: _others, ...own } = liveFor(live, HOST);
+    assert.deepEqual(own, reading, label);
+    assert.equal(kind(root), "production-unknown", label);
+  }
+
+  // Wrapped runs that read false on the instance before, and write after the drop, give way to it (FIX-195), every one of
+  // them: the one that gave way leaves the drop's time, under the lock and through a mark alike.
+  for (const path_ of ["the lock", "a mark"]) {
+    const root = tempDir("ai4snow-copied-");
+    saveLive(root, stored("false", dev1));
+    if (path_ === "the lock") assert.equal(dropCopiedFalse(root, read(clone)), true);
+    else {
+      const busy = acquireLock(path.join(root, LIVE_LOCK_FILE));
+      try {
+        assert.equal(dropCopiedFalse(root, read(clone), { waitMs: 0 }), true);
+      } finally {
+        busy.release();
+      }
+    }
+    saveLive(root, liveRecord(HOST, at(15), "glide-a", dev1, "false", at(14)));
+    assert.equal(kind(root), "production-unknown", path_);
+    saveLive(root, liveRecord(HOST, at(17), "glide-a", dev1, "false", at(16)));
+    assert.equal(kind(root), "production-unknown", `${path_}: a second one gives way too`);
+    // An unknown read answered before the drop, merged later as a mark, and a writer that read no flag, dated before it,
+    // keep the drop's time too.
+    const busy = acquireLock(path.join(root, LIVE_LOCK_FILE));
+    try {
+      assert.throws(() => saveLive(root, liveRecord(HOST, at(17), "glide-a", dev1, undefined), { waitMs: 0 }), /left as a mark/);
+    } finally {
+      busy.release();
+    }
+    saveLive(root, liveRecord(HOST, at(19), "glide-a", dev1, "false", at(18)));
+    assert.equal(kind(root), "production-unknown", `${path_}: after an older unknown mark`);
+    saveLive(root, liveRecord(HOST, at(16), "glide-a", dev1, undefined));
+    saveLive(root, liveRecord(HOST, at(22), "glide-a", dev1, "false", at(19)));
+    assert.equal(kind(root), "production-unknown", `${path_}: after a writer that read no flag`);
+    // A refusal answered before the drop and left as a mark keeps the drop's time: a false sent before it gives way.
+    const refusing = acquireLock(path.join(root, LIVE_LOCK_FILE));
+    try {
+      assert.throws(() => recordProduction(root, HOST, at(17), { waitMs: 0 }), /left as a mark/);
+    } finally {
+      refusing.release();
+    }
+    saveLive(root, liveRecord(HOST, at(23), "glide-a", dev1, "false", at(18)));
+    assert.equal(kind(root), "production", `${path_}: after a refusal left as a mark`);
+    saveLive(root, liveRecord(HOST, at(31), "glide-b", clone, "false", at(30)));
+    assert.equal(kind(root), undefined, `${path_}: a wrapped run on the clone reads false`);
+  }
+
+  // The lock holder looks again: a refusal that lands between the first look and the lock stays (FIX-162).
+  const raced = tempDir("ai4snow-copied-");
+  saveLive(raced, stored("false", dev1));
+  let landed = false;
+  const between = () => {
+    if (landed) return;
+    landed = true;
+    recordProduction(raced, HOST, at(19));
+  };
+  assert.equal(dropCopiedFalse(raced, read(clone), { afterJudging: between }), false);
+  assert.equal(landed, true);
+  assert.equal(kind(raced), "production");
+
+  // A refusal that arrives as a mark between the first look and the lock is written in, never removed with the mark (FIX-211).
+  const marks = (root) => readdirSync(root).filter((name) => name.startsWith("live.json.mark-"));
+  const merged = tempDir("ai4snow-copied-");
+  saveLive(merged, stored("false", dev1));
+  let left = false;
+  const leaveTrue = () => {
+    if (left) return;
+    left = true;
+    const busy = acquireLock(path.join(merged, LIVE_LOCK_FILE));
+    try {
+      assert.throws(() => recordProduction(merged, HOST, at(19), { waitMs: 0 }), /left as a mark/);
+    } finally {
+      busy.release();
+    }
+  };
+  assert.equal(dropCopiedFalse(merged, read(clone), { afterJudging: leaveTrue }), false);
+  assert.equal(left, true);
+  assert.deepEqual(marks(merged), []);
+  assert.equal(JSON.parse(readFileSync(path.join(merged, LIVE_FILE), "utf8")).production, "true");
+
+  // No live.json: nothing is written, no lock is taken. A held lock: the drop is left as an unknown mark that --raw honors,
+  // live.json waits for the next writer, which merges it.
+  const none = tempDir("ai4snow-copied-");
+  assert.equal(dropCopiedFalse(none, read(clone)), false);
+  assert.deepEqual(readdirSync(none), []);
+  const held = tempDir("ai4snow-copied-");
+  saveLive(held, stored("false", dev1));
+  const file = readFileSync(path.join(held, LIVE_FILE), "utf8");
+  const lock = acquireLock(path.join(held, LIVE_LOCK_FILE));
+  try {
+    assert.equal(dropCopiedFalse(held, read(clone), { waitMs: 0 }), true);
+  } finally {
+    lock.release();
+  }
+  assert.equal(readFileSync(path.join(held, LIVE_FILE), "utf8"), file);
+  assert.equal(marks(held).length, 1);
+  assert.equal(kind(held), "production-unknown");
+  saveLive(held, liveRecord(HOST, at(15), "glide-a", dev1, "false", at(14)));
+  assert.equal(kind(held), "production-unknown", "a false of the earlier instance, sent before the reading, gives way to the mark");
+  assert.deepEqual(marks(held), []);
+  saveLive(held, liveRecord(HOST, at(31), "glide-b", clone, "false", at(30)));
+  assert.equal(kind(held), undefined, "a wrapped run on the clone reads false");
+
+  // A live.json that is there but cannot be read is not taken for none: the drop throws (the discover gives a note).
+  if (process.platform !== "win32" && process.getuid?.() !== 0) {
+    const unreadable = tempDir("ai4snow-copied-");
+    saveLive(unreadable, stored("false", dev1));
+    chmodSync(path.join(unreadable, LIVE_FILE), 0);
+    try {
+      assert.throws(() => dropCopiedFalse(unreadable, read(clone)), { code: "EACCES" });
+    } finally {
+      chmodSync(path.join(unreadable, LIVE_FILE), 0o600);
+    }
+  }
 });

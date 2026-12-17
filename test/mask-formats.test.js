@@ -669,6 +669,9 @@ test("FIX-283: a braced password is masked whole in the free-text reading too, a
   for (const [text, expected] of [
     ["password={abc}def and more", `password=${M} and more`],
     ["password={pa{ss}word} end", `password=${M} end`],
+    ["password={pa}}ssWORD} end", `password=${M} end`],
+    ["password={a;b}}SECRET} end", `password=${M} end`],
+    [`password={"k":{"x":"SECRET1"}} tail`, `password=${M} tail`],
     [`password: {"a": 1, "b": 2} next`, `password: ${M} next`],
     ["password={abc} tail", `password=${M} tail`],
     [`password: {"hint": "x"} tail`, `password: ${M} tail`],

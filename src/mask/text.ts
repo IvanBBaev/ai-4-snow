@@ -1432,7 +1432,7 @@ function bracedEnd(text: string, at: number, end: number): number | undefined {
     if (c === "\n" || c === "\r") return undefined;
     if (c === "{") depth++;
     else if (c === "}") {
-      if (depth > 1 && text[p + 1] === "}" && p + 1 < stop && depth === 2) p++;
+      if (depth === 1 && text[p + 1] === "}" && p + 1 < stop) p++;
       else if (--depth === 0) return p + 1;
     }
   }

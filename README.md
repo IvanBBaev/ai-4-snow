@@ -1608,8 +1608,9 @@ by the current rules when it is printed ([Secret redaction](#secret-redaction)),
 before the journal was masked or under an older masking (a kept script that names a secret is
 read both as code and as a log line, and what either hides stays hidden); the sweep before every
 history read or write also masks such a line again on disk, its script, reason, ticket, waiver,
-messages and failure, once for each masking version (the journal's marker names the masking, and a
-line written under the current one keeps its write-time reading until the next, FIX-250), and
+messages and failure, once for each masking version (the journal's marker names the masking; a line
+written now holds what `history show` prints, and one an older CLI appends keeps its text until the
+next, FIX-250), and
 checked by the tripwire; they stay within the stdout budget as printed (`AI4SNOW_MAX_STDOUT`, else 16 KB; with
 `--pretty` and `--ascii` too): a longer document has its strings cut to their first characters
 plus `…(<n> bytes)`, its long arrays and objects to their first members and its deep levels to a

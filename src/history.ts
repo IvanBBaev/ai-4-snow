@@ -76,7 +76,7 @@ import { ConfigError } from "./errors.js";
 import { cleanUpTo, readCleanNote, removeCleanNote, signatureOf, tailDigest, writeCleanNote, type CleanNote } from "./history-clean.js";
 import { shownText } from "./history-view.js";
 import { INSTALL_KEY_FILE, keyedFingerprint, type DerivedKey } from "./keys.js";
-import { MASK_VERSION, maskLogLine, maskPersonText, maskScript } from "./mask/index.js";
+import { MASK_VERSION, maskPersonText, maskScript } from "./mask/index.js";
 import type { DataClass, EnvironmentRole } from "./policy.js";
 import type { CancelState, FailureKind, Ran } from "./runner.js";
 import { escapeHiddenInJson } from "./untrusted.js";
@@ -1650,19 +1650,19 @@ function openToAppend(fs: HistoryFs, file: string): { fd: number; created: boole
   }
 }
 
-const masked = (text: string): string => maskLogLine(text).value;
 /** A person's free text (FIX-157): a reason, a ticket, a waiver, a suppression's reason. */
 const personal = (text: string): string => maskPersonText(text).value;
 const personalOr = <T extends string | null | undefined>(text: T): T => (typeof text === "string" ? (personal(text) as T) : text);
 
 /**
  * The line with the secrets of its free text masked (B-276): the kept script (and `scriptMasked`
- * says so, with the masking's version), the reason, the ticket, the outcome's message, a blocked line's message and its
- * suppression reasons. The masker is B-250's, which reads the script as code (FIX-002) and the rest as
- * log lines, and text that does not parse the stricter way (FIX-118: of such a script that names a
- * secret only the outline stays); a person's own text (the reason, the ticket, the waiver and a
- * suppression's reason) also by the shape of its runs, whatever names stand around them (FIX-157). The
- * line's other fields hold no free text.
+ * says so, with the masking's version), the reason, the ticket, the outcome's message and failure, a blocked line's
+ * message and its suppression reasons. The masker is B-250's, which reads the script as code (FIX-002), and text that
+ * does not parse the stricter way (FIX-118: of such a script that names a secret only the outline stays); a person's
+ * own text (the reason, the ticket, the waiver and a suppression's reason) also by the shape of its runs, whatever
+ * names stand around them (FIX-157). An outcome's message and failure and a blocked line's message are written as
+ * `history show` reads them (src/history-view.ts shownText, FIX-250), so the disk holds what it prints. The line's
+ * other fields hold no free text.
  */
 export function maskLine(line: HistoryLine): HistoryLine {
   if (line.kind === "started") {
@@ -1679,12 +1679,13 @@ export function maskLine(line: HistoryLine): HistoryLine {
   }
   if (line.kind === "finished") {
     const { outcome } = line;
+    const record = outcome as unknown as Record<string, unknown>;
     return {
       ...line,
       outcome: {
         ...outcome,
-        ...(outcome.message !== undefined ? { message: masked(outcome.message) } : {}),
-        ...(outcome.failure !== undefined ? { failure: masked(outcome.failure) } : {}),
+        ...(outcome.message !== undefined ? { message: shownText("message", outcome.message, record) } : {}),
+        ...(outcome.failure !== undefined ? { failure: shownText("failure", outcome.failure, record) } : {}),
       },
     };
   }
@@ -1692,7 +1693,7 @@ export function maskLine(line: HistoryLine): HistoryLine {
   const { analysis } = line;
   return {
     ...line,
-    message: masked(line.message),
+    message: shownText("message", line.message, line as unknown as Record<string, unknown>),
     ...(analysis?.suppressions ? { analysis: { ...analysis, suppressions: analysis.suppressions.map((s) => ({ ...s, reason: personal(s.reason) })) } } : {}),
   };
 }

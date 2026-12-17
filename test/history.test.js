@@ -2831,3 +2831,21 @@ test("FIX-250: under a marker of the current masking, the rewrite FIX-131 needs 
   assert.notEqual(first, hashed, "FIX-131's rewrite ran");
   assert.equal(second, unmasked, "the unmasked line stays as it was written");
 });
+
+test("FIX-250: a line this CLI writes reads its messages and its failure as history show does, so a value only its shape gives away never reaches the disk", () => {
+  const { home, file } = journal(`${MARKER}\n`);
+  const outcome = { ok: false, ran: "yes", failure: `bad ${shapeOnly(1)}`, message: `Evaluator: ${shapeOnly(2)} is invalid` };
+  const blocked = { ...blockedLine(uuid(266), "2026-01-03T00:00:01.000Z"), message: `refused ${shapeOnly(3)}` };
+  appendHistory("dev", { ...finishedLine(uuid(265), "2026-01-03T00:00:00.000Z"), outcome }, home);
+  appendHistory("dev", blocked, home);
+  const text = readFileSync(file, "utf8");
+  for (const n of [1, 2, 3]) assert.ok(!text.includes(shapeOnly(n)), shapeOnly(n));
+  const [marker, finished, refused] = text
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.deepEqual(marker, JSON.parse(MARKER), "under the current masking's marker");
+  assert.equal(finished.outcome.failure, shownText("failure", outcome.failure, outcome));
+  assert.equal(finished.outcome.message, shownText("message", outcome.message, outcome));
+  assert.equal(refused.message, shownText("message", blocked.message, blocked));
+});

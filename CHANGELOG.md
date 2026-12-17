@@ -960,17 +960,17 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   may keep in the value where the analyzer drops it; not observed on an instance, it is refused
   until it is (FIX-208).
 - The journal's text on disk is masked again by the current masking: the sweep before every history
-  read or write rewrites, once for each masking version, a journal whose marker names an older
-  masking (or none), with the script, the reason, the ticket, the waiver, the messages, the outcome's
-  failure (a 0.1 line's in its result) and a suppression's reason masked as `history show` reads
-  them, so a value an older masking let through no longer stays on disk, readable by any process of
-  the user. The marker keeps its time and names the masking (`mask`), and is the authority: a
-  journal it names the current masking for is not masked again. So until the next masking version a
-  line an older CLI appends keeps its text, a line this CLI writes keeps its write-time reading (a
-  message as a log line) and a string nested deeper (a flag's note) is never masked again on disk;
-  `history show` masks each when it prints it. `history show` prints the same text, a script masked
-  again naming the masking (`scriptMasked`, `maskVersion`); a full disk leaves the file as it was and
-  the command says so (FIX-250).
+  read or write rewrites, once for each masking version, a journal whose marker names an older masking
+  (or none), with the script, the reason, the ticket, the waiver, the messages, the outcome's failure
+  (a 0.1 line's in its result) and a suppression's reason masked as `history show` reads them, so a
+  value an older masking let through no longer stays on disk, readable by any process of the user. The
+  marker keeps its time and names the masking (`mask`), and is the authority: a journal it names the
+  current masking for is not masked again. A line this CLI writes holds its messages and failure as
+  `history show` reads them from the first write. Until the next masking version a line an older CLI
+  appends keeps its text. A string nested deeper (a flag's note) is never masked again on disk, at any
+  masking version. `history show` masks both when it prints them, and it prints the same text, a
+  script masked again naming the masking (`scriptMasked`, `maskVersion`); a full disk leaves the file
+  as it was and the command says so (FIX-250).
 - A write on a table the run's parameters do not name is refused whatever the allow, on every
   profile (OD-75 E15-Q6). Before, `--write --allow WRITE-UNRESOLVED-TABLE` sent a write on a table the
   analyzer could not resolve to a literal name on a profile that is not protected: a name read from a

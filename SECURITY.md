@@ -525,10 +525,10 @@ These hold today, on `main`:
   reason also by the shape of their runs (FIX-157); on disk, the sweep before every history read or
   write masks them again, as `history show` reads them, with a waiver, an outcome's failure (a 0.1
   line's too) and a suppression's reason, in a journal whose marker names an older masking, once for
-  each masking version. The marker is the authority, so until the next masking version a line an
-  older CLI appends keeps its text, a line this CLI writes keeps its write-time reading (a message as
-  a log line) and a string nested deeper (a flag's note) is never masked again on disk; `history
-  show` masks each when it prints it (FIX-250). The names of the current update set and application
+  each masking version. A line this CLI writes holds its messages and failure as `history show` reads
+  them from the first write. The marker is the authority, so until the next masking version a line an
+  older CLI appends keeps its text. A string nested deeper (a flag's note) is never masked again on
+  disk, at any masking version. `history show` masks both when it prints them (FIX-250). The names of the current update set and application
   in `capture`, the `excerpt` of a page ai-4-snow does not recognise, the address a page redirects to and
   the script's lines in `error.source` are masked as a log line is, and the names of a result's keys as
   its strings are (B-241). `test/data-canary.test.js` plants one secret per masking family in every column `discover`

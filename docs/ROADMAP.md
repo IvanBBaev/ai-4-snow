@@ -956,7 +956,7 @@ How the table works:
 | CHORE-006 | The review patch-id ignores context lines, so a context-only rebase keeps it | CHORE | INFRA | 0.9-preview | 2 | — | todo | [spec](BACKLOG.md#chore-006--the-review-patch-id-ignores-context-lines-so-a-context-only-rebase-keeps-it) |
 | CHORE-007 | The nightly's Linux and Windows check legs get limits that fit the `check` they run: 25 and 40 minutes | CHORE | INFRA | 0.9-internal | 1 | — | done d008866c | [spec](BACKLOG.md#chore-007--the-nightlys-linux-and-windows-check-legs-get-limits-that-fit-the-check-they-run-25-and-40-minutes) |
 | CHORE-008 | A coverage gate whose tests all passed fails only on coverage that was measured, not on data lost | CHORE | INFRA | 0.9-preview | 2 | — | todo | [spec](BACKLOG.md#chore-008--a-coverage-gate-whose-tests-all-passed-fails-only-on-coverage-that-was-measured-not-on-data-lost) |
-| CHORE-009 | Node's per-file test limit is 300 s, and the gates' job limits fit the suite until FIX-222 and FIX-248 bring every file under 120 s | CHORE | INFRA | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#chore-009--nodes-per-file-test-limit-is-300-s-and-the-gates-job-limits-fit-the-suite-until-fix-222-and-fix-248-bring-every-file-under-120-s) |
+| CHORE-009 | Node's per-file test limit is 300 s, and the gates' job limits fit the suite until FIX-222 and FIX-248 bring every file under 120 s | CHORE | INFRA | 0.9-internal | 1 | — | done e0df8a0f | [spec](BACKLOG.md#chore-009--nodes-per-file-test-limit-is-300-s-and-the-gates-job-limits-fit-the-suite-until-fix-222-and-fix-248-bring-every-file-under-120-s) |
 <!-- backlog:table:end -->
 
 ---

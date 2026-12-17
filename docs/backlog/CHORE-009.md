@@ -1,7 +1,7 @@
 ---
 id: CHORE-009
 title: Node's per-file test limit is 300 s, and the gates' job limits fit the suite until FIX-222 and FIX-248 bring every file under 120 s
-status: todo
+status: done e0df8a0f
 wave: CHORE
 lane: INFRA
 milestone: 0.9-internal

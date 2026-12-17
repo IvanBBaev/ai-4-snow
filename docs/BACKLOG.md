@@ -15125,8 +15125,9 @@ IDs from B-901.
 - **What to do:**
   1. One journal per story, `<data>/stories/<instanceKey>/<storyId>/journal.jsonl` (B-025's key);
      lines `{v, seq, at, epoch, type, …, prev, h}`, `h = H("ai4snow/journal-line/v1", prev, line)`;
-     each append fsynced under B-022's append lock; a torn last line is truncated and a
-     `repaired` line records it; a stale epoch is refused.
+     each append fsynced under B-022's append lock (`appendDurableLine`, src/history.ts, FIX-173:
+     the run journal's durable append without its scrub; B-987 later moves both onto `appendLine`); a
+     torn last line is truncated and a `repaired` line records it; a stale epoch is refused.
   2. The types are B-975's event families (frame revisions, preview, card, approval, `intent`,
      `posting`, outcome and ledger, `void`, resolve, verify, refresh, stop, pause, resume, decide,
      budget, report, a key-replaced note); no line holds a value on any class: ids, counts,

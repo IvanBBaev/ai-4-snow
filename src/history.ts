@@ -1706,7 +1706,7 @@ export function maskLine(line: HistoryLine): HistoryLine {
  * append comes between that read and the write. Returns whether this call created the file, and
  * its size before the write and after it.
  */
-function appendLine(fs: HistoryFs, file: string, line: HistoryLine, maxLine?: number): { created: boolean; before: number; after: number } {
+function appendLine(fs: HistoryFs, file: string, line: object, maxLine?: number): { created: boolean; before: number; after: number } {
   const { fd, created } = openToAppend(fs, file);
   let before: number;
   let after: number;
@@ -1770,13 +1770,29 @@ function createdFolders(first: string, dir: string): string[] {
  * may have replaced the file without it).
  */
 function appendDurably(file: string, line: HistoryLine, options: HistoryOptions): void {
+  appendUnderLock(file, line, options, true);
+}
+
+/**
+ * FIX-173: the same durable append for a file that is not a run journal (the story journal, B-907):
+ * the folder (0700), the file's lock taken for the append alone, a newline first where the file
+ * lacks one, the mode 0600, the flush, and `held()` checked after it. The file is never scrubbed by
+ * the history's rules, and nothing is noted in the history's cache of clean files; the caller masks
+ * the line it passes, and a line over `options.maxLine` is cut as a history line is. Throws as
+ * `appendDurably` does, `LockLostError` included.
+ */
+export function appendDurableLine(file: string, line: object, options: HistoryOptions = {}): void {
+  appendUnderLock(file, line, options, false);
+}
+
+function appendUnderLock(file: string, line: object, options: HistoryOptions, scrub: boolean): void {
   const fs = options.fs ?? NODE_FS;
   const dir = path.dirname(file);
   const first = fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const lock = lockHistory(file, options);
   let created = false;
   try {
-    if (!isScrubbed(file, options)) {
+    if (scrub && !isScrubbed(file, options)) {
       created = !existsSync(file);
       scrubLocked(file, options, lock);
     }
@@ -1784,7 +1800,7 @@ function appendDurably(file: string, line: HistoryLine, options: HistoryOptions)
     if (appended.created) created = true;
     // Still this append's lock: no rewrite started before the line was on disk, so the next one keeps it.
     if (!lock.held()) throw new LockLostError(lock.file, lock.epoch);
-    noteAppended(file, appended.before, appended.after, options);
+    if (scrub) noteAppended(file, appended.before, appended.after, options);
   } finally {
     lock.release();
   }

@@ -9,6 +9,7 @@ import { hostname } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
+  appendDurableLine,
   appendHistory,
   canonicalResult,
   HISTORY_KEY_FILE,
@@ -2848,4 +2849,42 @@ test("FIX-250: a line this CLI writes reads its messages and its failure as hist
   assert.equal(finished.outcome.failure, shownText("failure", outcome.failure, outcome));
   assert.equal(finished.outcome.message, shownText("message", outcome.message, outcome));
   assert.equal(refused.message, shownText("message", blocked.message, blocked));
+});
+
+test("FIX-173: appendDurableLine appends under the file's lock, a newline first, mode 0600, and scrubs nothing", () => {
+  const home = tempDir("ai4snow-hdur-");
+  const file = path.join(home, "story", "journal.jsonl");
+  // Text the run journal would scrub on disk, and a last line without its newline.
+  const text = `{"k":"v","script":"var a = '${CANARY}'"}`;
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, text);
+  appendDurableLine(file, { id: "e2", message: `${NAME} wrote ${EMAIL}` });
+  const raw = readFileSync(file, "utf8");
+  assert.equal(raw.split("\n")[0], text, "the file is as it was written");
+  assert.deepEqual(JSON.parse(raw.split("\n")[1]), { id: "e2", message: `${NAME} wrote ${EMAIL}` }, "the line is as passed");
+  assert.ok(raw.endsWith("\n"));
+  if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
+  const fresh = path.join(home, "a", "b", "j.jsonl");
+  appendDurableLine(fresh, { id: "e1" });
+  assert.equal(readFileSync(fresh, "utf8"), '{"id":"e1"}\n');
+  if (process.platform !== "win32") assert.equal(statSync(path.dirname(fresh)).mode & 0o777, 0o700);
+});
+
+test("FIX-173: appendDurableLine flushes the file before it returns, and a lock lost before the flush throws LockLostError", () => {
+  const home = tempDir("ai4snow-hdur-");
+  const file = path.join(home, "j.jsonl");
+  const log = [];
+  appendDurableLine(file, { id: "e1" }, { fs: recordingFs(log) });
+  assert.ok(log.some((entry) => entry.call === "fsync" && entry.file === file));
+  let taker;
+  const racing = {
+    ...nodeFs,
+    writeSync: (fd, ...rest) => {
+      taker ??= acquireLock(`${file}.lock`, { now: () => Date.now() + HISTORY_LOCK_TTL_MS + 1000, pid: process.ppid });
+      return nodeFs.writeSync(fd, ...rest);
+    },
+  };
+  assert.throws(() => appendDurableLine(file, { id: "e2" }, { fs: racing }), LockLostError);
+  assert.equal(taker.held(), true);
+  taker.release();
 });

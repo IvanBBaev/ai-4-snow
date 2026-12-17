@@ -40,6 +40,8 @@ const SPLITS = {
     ],
     "test/mask-merge-groups.test.js": ["the shapes after a group show in no reading over generated texts"],
     "test/mask-merge-comparisons.test.js": ["the comparisons in a secret's value show in no reading over generated texts"],
+    "test/mask-merge-families.test.js": ["FIX-002's glued families over generated texts show in no reading what version 15 hid"],
+    "test/mask-merge-queries.test.js": ["FIX-002's query and group families over generated texts show in no reading what version 15 hid"],
     "test/mask-merge-ternary.test.js": ["the ternary branches and joined literals in a secret's value show in no reading over generated texts"],
     "test/mask-merge-lines.test.js": [
       "the merge on mutated and broken text shows no value that any single reading hides but one",

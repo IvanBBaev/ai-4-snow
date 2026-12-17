@@ -2,7 +2,10 @@
 // Executable entry: Node version guard, then the CLI. The CLI is imported only
 // after the guard passes, so an old Node gets a clear message instead of a crash.
 
+import { realpathSync } from "node:fs";
+import path from "node:path";
 import { isatty } from "node:tty";
+import { fileURLToPath } from "node:url";
 import { checkNodeFlags, checkNodeVersion, checkWatchMode } from "./node-guard.js";
 
 // The emergency envelopes below are always pure ASCII (\uXXXX escapes, lossless for JSON):
@@ -23,6 +26,23 @@ function stderrLine(message: string): string {
     return code.length > 4 ? "\\u{" + code + "}" : "\\u" + code.padStart(4, "0");
   });
   return "ai-4-snow: " + visible + "\n";
+}
+
+// How the shell started this process (FIX-085): the name of the file it ran, and whether that file is this build/bin.js,
+// which the Windows .cmd and .ps1 shims and `node build/bin.js` run. Links are resolved in the folder only: resolved in
+// the name too, another case of it or a letter the file system folds would lead through the link to this file.
+function invokedAs(script: string | undefined): { name: string; ownBin: boolean } {
+  if (!script) return { name: "", ownBin: false };
+  const name = path.basename(script);
+  let folder = path.dirname(path.resolve(script));
+  try {
+    folder = realpathSync(folder);
+  } catch (ignored) {
+    /* compared as given */
+  }
+  const given = path.join(folder, name);
+  const own = fileURLToPath(import.meta.url);
+  return { name: name, ownBin: process.platform === "win32" ? given.toLowerCase() === own.toLowerCase() : given === own };
 }
 
 // Anything that escapes main() is a bug: report it with the internal envelope (70).
@@ -99,6 +119,8 @@ if (tooOld) {
         execArgv: process.execArgv,
         // The terminal reader (B-913's; its stub refuses not-built until B-913 fills it), loaded on first use, never at start-up.
         readSecret: (prompt) => import("./approval/passphrase.js").then(({ readPassphrase }) => readPassphrase(prompt)),
+        // The name the person's commands must have been invoked by (FIX-085), from the file the shell ran alone.
+        invokedAs: invokedAs(process.argv[1]),
       },
     ).then((code) => {
       process.exitCode = code;

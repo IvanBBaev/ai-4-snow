@@ -58,22 +58,26 @@ nothing, reads the knowledge without writing a cache, and quotes only that scrip
 | `run`, `probe`, `discover` | ask, always | They sign in to an instance. |
 | `history`, `migrate`, `agent` | ask | They read the local journal or change local files. |
 | `add`, `use`, `class` | deny | Instance profiles and their data class are set up by a person in their own terminal. |
-| `story frame`, `story approve`, `approval-key` | deny where the harness can (Claude Code, Codex, Gemini CLI; Copilot CLI's deny patterns are in its snippet but unverified); never auto-approved in VS Code, Cursor and Copilot CLI | The person's own commands (OD-52), run in their own terminal; not available yet. The CLI refuses anything before them (exit 64), so no order of the arguments slips past a prefix rule (but see below). |
+| `story frame`, `story approve`, `approval-key` | deny where the harness can (Claude Code, Codex, Gemini CLI; Copilot CLI's deny patterns are in its snippet but unverified); never auto-approved in VS Code, Cursor and Copilot CLI | The person's own commands (OD-52), run in their own terminal; not available yet. The CLI refuses anything before them (exit 64), so no order of the arguments slips past a prefix rule, and refuses them by another name than exactly `ai-4-snow` or under a package runner (FIX-085; but see below). |
 | any command with an unquoted `--write`, `--force` or `--allow…` | ask, always | Write and override flags (R-09); the `--allow` prefix also covers the protected-instance override. |
 | reads of the `instances/` and `history/` folders and of `history.key`, edits of the config folder | deny where the harness can | The profiles hold credentials (SEC-R-03); the history key keeps result fingerprints from confirming guessed values (B-252). |
 | `npx ai-4-snow …`, `ai-4-snow.cmd …`, global flags before the command, a path to the binary, `npm exec`, `pnpm dlx`, `bunx`, `env`, `sh -c '…'` | Claude Code's `ask` rules match the name `ai-4-snow` wherever it stands before `run`, `probe`, `discover`, `history`, `migrate`, `agent`, a `check` path with `..` or a write flag (its `npx`, `ai-4-snow.cmd` and global-flag rules match every command), and its `deny` rules deny `add`, `use` and `class` in these forms with the command word right after the name; elsewhere the harness's mode decides them, and Claude Code's `auto` mode sends an unmatched form to its classifier | Invoke exactly as `ai-4-snow <command>`. A form that hides the name or the command word (a variable that holds either, text built inside `sh -c`), shell quoting of the command word or of a flag, a tab and, in the Bash tool, another letter case escape every rule (see the Claude Code limits). |
 
-The deny rules for the person's commands match the command as the agent writes it.
-`npx ai-4-snow …`, `ai-4-snow.cmd …`, a path to the binary, a variable before the command and,
-on a case-insensitive file system (macOS, Windows), another case of the name (`AI-4-SNOW`) or a
-letter the file system folds (`ai-4-ſnow`) escape every one of them; shell quoting such as
-`ai-4-snow "story" approve` or a second space escapes those that match text rather than words
-(all but Codex's), although the shell hands the CLI the same command. Such a form gets the
-recipe's other rules (Claude Code asks for `npx`, `ai-4-snow.cmd` and global flags before the
-command) or, where none matches it, the harness's mode, and a mode that approves everything, or
-Claude Code's default `auto` mode through its classifier, may run it without a prompt. A guard in
-front of the CLI (B-142) and the approval key's terminal rule (B-913: the passphrase only from
-the controlling terminal) are to close that gap; neither is built yet.
+The deny rules for the person's commands match the command as the agent writes it. The CLI
+itself refuses the forms it can tell from how it was started (exit 64, nothing sent; FIX-085): on
+a case-insensitive file system another case of the name (`AI-4-SNOW`) or a letter the file
+system folds (`ai-4-ſnow`), which the shell runs as the binary, and a package runner (`npx`,
+`npm exec`, `pnpm dlx`, `yarn dlx`, `bunx`, or a script one of them runs). `ai-4-snow.cmd …`, on
+Windows another case of the name (the `.cmd` and `.ps1` shims run `node …\build\bin.js` and hide
+the name typed), `node build/bin.js`, a path to the binary and a variable before the command
+still escape every one of the deny rules; shell quoting such as `ai-4-snow "story" approve` or a
+second space escapes those that match text rather than words (all but Codex's), although the
+shell hands the CLI the same command. Such a form gets the recipe's other rules (Claude Code asks
+for `npx`, `ai-4-snow.cmd` and global flags before the command) or, where none matches it, the
+harness's mode, and a mode that approves everything, or Claude Code's default `auto` mode through
+its classifier, may run it without a prompt. A guard in front of the CLI (B-142) and the approval
+key's terminal rule (B-913: the passphrase only from the controlling terminal) are to close that
+gap; neither is built yet.
 
 **`run` is never auto-approved.** The analyzer is an accident guard, not a security boundary
 ([SECURITY.md](../SECURITY.md#analyzer-limits)): an injected agent can write through a script

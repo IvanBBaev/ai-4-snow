@@ -1,7 +1,8 @@
 // B-919 (STORY-CLI), the CLI's seams and rows besides the story ones: CliDeps' test seams (no
-// variable or option reaches them; bin.ts wires, of them, only the terminal reader), `guide
-// <topic>` over the topic files of skills/ai-4-snow/, `help <command>`, the kb row's flags and
-// usage lines from their page module, and the run guard's call (B-948's seam).
+// variable or option reaches them; bin.ts wires, of them, only the terminal reader and the invoked
+// name, read from process.argv[1] alone (FIX-085)), `guide <topic>` over the topic files of
+// skills/ai-4-snow/, `help <command>`, the kb row's flags and usage lines from their page module,
+// and the run guard's call (B-948's seam).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -56,7 +57,19 @@ function constant(source, name) {
 /** The property names of an object literal. */
 const keys = (literal) => literal.properties.map((p) => p.name?.text ?? p.name?.getText());
 
-const SEAMS = ["story", "readSecret", "now", "sleep", "fs", "processAlive", "approvalKeyDir", "observeApproval", "observeInvocation", "historyLock"];
+const SEAMS = [
+  "story",
+  "readSecret",
+  "now",
+  "sleep",
+  "fs",
+  "processAlive",
+  "approvalKeyDir",
+  "observeApproval",
+  "observeInvocation",
+  "historyLock",
+  "invokedAs",
+];
 /** A name as an option or variable might spell a seam's: case, dashes and underscores aside. */
 const squash = (name) => name.replace(/[-_]/g, "").toLowerCase();
 
@@ -244,7 +257,7 @@ test("kb takes its views' flags and usage lines from their page module: --diagra
 // ---------------------------------------------------------------------------------------------
 // CliDeps' seams
 
-test("no environment variable or option reaches CliDeps' seams, and bin.ts wires, of them, only the terminal reader", () => {
+test("no environment variable or option reaches CliDeps' seams, and bin.ts wires, of them, only the terminal reader and the invoked name", () => {
   const cli = parse("src/cli.ts");
   const deps = new Map();
   visit(cli, (node) => {
@@ -284,20 +297,26 @@ test("no environment variable or option reaches CliDeps' seams, and bin.ts wires
   assert.deepEqual(writes, []);
   assert.deepEqual(tainted, []);
 
-  // bin.ts: the deps it hands main() are exactly these; the only seam among them is the terminal reader.
+  // bin.ts: the deps it hands main() are exactly these; the seams among them are the terminal reader and the invoked name.
   let given;
+  let invoked;
   visit(parse("src/bin.ts"), (node) => {
     if (ts.isCallExpression(node) && node.expression.getText() === "main") given = node.arguments[2];
+    if (ts.isFunctionDeclaration(node) && node.name?.text === "invokedAs") invoked = node;
   });
   assert.ok(given && ts.isObjectLiteralExpression(given), "bin.ts calls main() with an object literal");
   const wired = new Map(given.properties.map((p) => [p.name.getText(), p.initializer.getText()]));
-  assert.deepEqual([...wired.keys()].sort(), ["env", "execArgv", "fetchImpl", "platform", "readSecret", "signal"]);
+  assert.deepEqual([...wired.keys()].sort(), ["env", "execArgv", "fetchImpl", "invokedAs", "platform", "readSecret", "signal"]);
   assert.match(wired.get("fetchImpl"), /^process\.env\.AI4SNOW_TRANSPORT === "fetch" \?/);
   assert.deepEqual(
     ["env", "platform", "signal", "execArgv"].map((key) => wired.get(key)),
     ["process.env", "process.platform", "interrupt.signal", "process.execArgv"],
   );
   assert.equal(wired.get("readSecret"), '(prompt) => import("./approval/passphrase.js").then(({ readPassphrase }) => readPassphrase(prompt))');
+  // FIX-085: the invoked name comes from the file the shell ran, never from a variable.
+  assert.equal(wired.get("invokedAs"), "invokedAs(process.argv[1])");
+  assert.ok(invoked, "bin.ts declares invokedAs");
+  assert.doesNotMatch(invoked.getText(), /\benv\b|process\.(argv|env|execArgv)/, "invokedAs reads only its argument and its own file");
   // Loaded on first use only: neither bin.js nor cli.js imports the story or approval modules at start-up.
   for (const file of ["build/bin.js", "build/cli.js"]) assert.doesNotMatch(read(file), /^import [^;]*from "\.\/(story|approval)\//m, file);
 });

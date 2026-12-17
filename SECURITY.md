@@ -2266,6 +2266,20 @@ protected profile (R-24):
   the agent reads does: the knowledge `discover` kept counts as approved for that export, by the
   profile's data class and its authorisation record (OD-37). The recipes per harness are in
   [docs/agents.md](docs/agents.md) and printed by `ai-4-snow agent recipe <agent>`.
+- A recipe's deny of the person's three commands matches the command line as the agent writes
+  it, so the CLI refuses them itself (exit 64, nothing sent; FIX-085) in two forms that reach the
+  binary past that rule. One is another name than exactly `ai-4-snow`: another case of it or a
+  letter the file system folds (`AI-4-SNOW`, `ai-4-ſnow`), which a case-insensitive file system
+  runs as the binary. The other is a package runner: `npx`, `npm exec`, `pnpm dlx`, `yarn dlx`,
+  `bunx`, or a script that npm, pnpm, yarn or bun runs, seen by the variables they set
+  (`npm_command=exec`, `npm_lifecycle_event=npx`, `npm_config_user_agent`, `npm_execpath`). The
+  gaps that remain: on Windows another case of the name, because the `.cmd` and `.ps1` shims run
+  `node …\build\bin.js` and hide the name typed; a start by `node` itself (`node build/bin.js`, or
+  `node -e` importing it); a runner that sets
+  none of those variables; and the forms the shell normalises before the CLI sees them (shell
+  quoting, extra spaces or a tab, a path to the binary, a variable before the command). The
+  guard in front of the CLI (B-142) and the approval key's terminal rule (B-913) are to cover
+  them.
 
 ## For instance owners
 

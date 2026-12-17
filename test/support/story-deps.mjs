@@ -229,6 +229,8 @@ export async function createHarness() {
         sleep: (ms) => clock.sleep(ms),
         cwd: () => cwd,
         approvalKeyDir: keyDir,
+        // As bin.ts sets it when the person types `ai-4-snow …` (FIX-085).
+        invokedAs: { name: "ai-4-snow", ownBin: false },
         ...(withSeam ? { story: seam } : {}),
       };
       const exit = await main([...argv], io, deps);

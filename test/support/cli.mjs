@@ -190,7 +190,18 @@ async function runOnce(
   };
   // execArgv: node's own flags as bin.ts passes them; none unless a test gives some (never the runner's).
   // story and seams: the CliDeps seams only tests inject (B-919), e.g. { story: { transport, signer, person, clock } }.
-  const deps = { fetchImpl: recording, now, env, platform, ...(cwd ? { cwd } : {}), ...(execArgv ? { execArgv } : {}), ...(story ? { story } : {}), ...seams };
+  // invokedAs: as bin.ts sets it when the shell runs `ai-4-snow …` (FIX-085); a test gives another through seams.
+  const deps = {
+    fetchImpl: recording,
+    now,
+    env,
+    platform,
+    invokedAs: { name: "ai-4-snow", ownBin: false },
+    ...(cwd ? { cwd } : {}),
+    ...(execArgv ? { execArgv } : {}),
+    ...(story ? { story } : {}),
+    ...seams,
+  };
   // entry: another build's main (B-241's mutants).
   const exit = await entry(argv, io, deps);
   let json;

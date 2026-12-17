@@ -264,6 +264,13 @@ export interface CliDeps {
    * only observes, so a change to the copy changes nothing. No variable or option reaches it.
    */
   observeInvocation?: (invocation: Invocation) => void;
+  /**
+   * How the shell started this process (FIX-085): the name of the file it ran (`path.basename(process.argv[1])`), and
+   * whether that file is this package's own `build/bin.js`, which the Windows `.cmd` and `.ps1` shims and `node
+   * build/bin.js` run. bin.ts sets it from `process.argv[1]`; no variable or option reaches it. Absent, the person's
+   * commands refuse.
+   */
+  invokedAs?: { name: string; ownBin: boolean };
 }
 
 /**
@@ -3824,6 +3831,37 @@ const ASKING_COMMANDS: ReadonlySet<string> = new Set(["run", "probe", "discover"
  */
 const CLASS_SYNC: ReadonlySet<string> = new Set([...ASKING_COMMANDS].filter((name) => name !== "migrate" && name !== "class"));
 
+/** The name the person's commands must be invoked by (FIX-085). */
+const BINARY_NAME = "ai-4-snow";
+
+/**
+ * The marker of a package runner in `env`, if any (FIX-085): `npm exec` and npx set `npm_command=exec` (npx also
+ * `npm_lifecycle_event=npx`), npm, pnpm, yarn and bun name themselves in `npm_config_user_agent` for what they run, and
+ * set `npm_execpath`. Only the variable is named, never its value.
+ */
+function packageRunner(env: Env): string | undefined {
+  if (env.npm_command === "exec") return "npm_command=exec";
+  if (env.npm_lifecycle_event === "npx") return "npm_lifecycle_event=npx";
+  const agent = /^(npm|pnpm|yarn|bun)\//.exec(env.npm_config_user_agent ?? "");
+  if (agent) return `npm_config_user_agent names ${agent[1]}`;
+  return env.npm_execpath ? "npm_execpath is set" : undefined;
+}
+
+/**
+ * Why a person's command may not run as it was started (FIX-085), or undefined when it may: the binary invoked by its
+ * exact name, or as this package's build/bin.js, and no package runner between. On a case-insensitive file system the
+ * shell runs the binary for another case of its name or a letter the file system folds, and a runner runs it for
+ * `npx ai-4-snow …`; a recipe's prefix rule for `ai-4-snow …` matches none of them.
+ */
+function personInvocationProblem(deps: CliDeps): string | undefined {
+  const invoked = deps.invokedAs;
+  if (!invoked) return "this process was not started as the ai-4-snow binary";
+  if (invoked.name !== BINARY_NAME && !invoked.ownBin)
+    return `the binary was not invoked by its exact name "${BINARY_NAME}" (another case of it, a letter the file system folds, or a link)`;
+  const runner = packageRunner(deps.env);
+  return runner ? `it runs under a package runner (${runner})` : undefined;
+}
+
 async function dispatch(argv: string[], io: CliIo, deps: ResolvedDeps, called: { command: string }, stderr: AgentStderr): Promise<number> {
   // The one parse (B-142): the guard shim and the eval's graders read argv through invocationOf too.
   let invocation: Invocation;
@@ -3848,6 +3886,16 @@ async function dispatch(argv: string[], io: CliIo, deps: ResolvedDeps, called: {
   if (values.help) {
     write(io.stdout, `${commandHelp(command)}${command.moreHelp ? await command.moreHelp() : ""}`);
     return EXIT.ok;
+  }
+  // FIX-085: a person's command runs only when the shell ran the binary by its exact name, with no package runner between.
+  const person = name === "approval-key" ? name : name === "story" && (args[0] === "frame" || args[0] === "approve") ? `story ${args[0]}` : undefined;
+  const problem = person ? personInvocationProblem(deps) : undefined;
+  if (person && problem) {
+    called.command = person;
+    throw new UsageError(
+      `"${person}" is the person's command and runs only as "${BINARY_NAME} ${person} …", typed in their own terminal; ${problem}: nothing was run`,
+      `${BINARY_NAME} ${name} --help`,
+    );
   }
   if (subcommand !== undefined) called.command = `${name} ${subcommand}`;
   // FIX-245: two profiles whose hosts share an instance key are refused before anything reads or writes a store, and so are

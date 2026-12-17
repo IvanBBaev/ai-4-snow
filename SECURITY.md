@@ -453,7 +453,8 @@ These hold today, on `main`:
   over a lower class a person confirmed (OD-46, FIX-263): the confirmation only spares the warning at
   each run, and only the confirmed instance's own run that reads `false` lets the confirmed class
   count again. A run, a `probe --capabilities` or a `discover` that the wrapper refuses as
-  production records the flag, and `add` over the record an earlier profile of the name left keeps
+  production records the flag with the identity its answer reported, so another instance's later
+  `false` is a suspected clone, and `add` over the record an earlier profile of the name left keeps
   it. It is an accident guard like the rest: any process running as you can edit the profile
   and `<data>/state/<name>/class.json`, and the role is a person's word, never verified. A suspected
   clone is seen only by the `instance_name` and `instance_id` that the instance reports, so a copy
@@ -2048,7 +2049,7 @@ What raising the data class removes, and what it keeps (the registry is `src/sto
 
 | Removed | Kept |
 | --- | --- |
-| knowledge builds, the current and the one before, with raw rows, pages and the index; the list of published builds (`builds.jsonl`) and `confirmed.json`; discover's staging; `capabilities.json`, `STALE.md`; spill files in the data folder and in the `.ai4snow/out` of the working folder the command runs in | `live.json`, the identity and the production answer the last runs reported, which hold no instance data and the signal a raise rests on (FIX-263); the journal (no line holds a result's value, but the scripts, reasons and messages stay: `history purge` removes them); the list of deleted builds; the two guards' files (blocked attempts, failed sign-in); keys, salts and the identity binding; the confirmed class; the profile; locks |
+| knowledge builds, the current and the one before, with raw rows, pages and the index; the list of published builds (`builds.jsonl`) and `confirmed.json`; discover's staging; `capabilities.json`, `STALE.md`; spill files in the data folder and in the `.ai4snow/out` of the working folder the command runs in | `live.json`, the identity and the production answer the last runs reported, which hold no instance data and the signal a raise rests on (FIX-263; a `false` copied from another instance goes at the next discover's info read, FIX-221); the journal (no line holds a result's value, but the scripts, reasons and messages stay: `history purge` removes them); the list of deleted builds; the two guards' files (blocked attempts, failed sign-in); keys, salts and the identity binding; the confirmed class; the profile; locks |
 
 A link is removed but never followed. A path in the instance's own folders that no store
 owns, or one that cannot be removed, keeps the raise open and is named in a warning at every next

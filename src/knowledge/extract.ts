@@ -17,7 +17,7 @@
 import { gunzipSync } from "node:zlib";
 import { maskColumn, maskLogLine, type MaskContext, type MaskRule } from "../mask/index.js";
 import type { ScriptExecutor } from "../runner.js";
-import { attributionTrailer, freshAttribution, type Attribution } from "../protocol.js";
+import { attributionTrailer, freshAttribution, type Attribution, type LiveIdentity } from "../protocol.js";
 
 export interface DatasetSpec {
   /** Output file name (without extension). */
@@ -756,11 +756,14 @@ export class ExtractError extends Error {}
 
 /** The instance says it is production (B-268): no discover mode or capabilities probe reads a dataset page. */
 export class ProductionRefused extends ExtractError {
-  constructor() {
+  /** The identity the refused answer reported, which the class record keeps with the flag (FIX-263). */
+  readonly live: LiveIdentity | undefined;
+  constructor(live?: LiveIdentity) {
     super(
       "The instance says it is production (glide.installation.production is true). No flag unlocks this. Nothing was read beyond that property; " +
         "the CLI never sets it: the person sets it to false in the instance UI.",
     );
+    this.live = live;
   }
 }
 
@@ -928,9 +931,9 @@ async function extractDataset(
 /** Runs the instance info script and checks its answer. */
 export async function instanceInfo(executor: ScriptExecutor, attribution: Attribution): Promise<InstanceInfo> {
   const infoRun = await executor.exec(INSTANCE_SCRIPT, { trailer: infoTrailer(attribution) });
-  if (!infoRun.ok && infoRun.precondition?.kind === "production") throw new ProductionRefused();
+  if (!infoRun.ok && infoRun.precondition?.kind === "production") throw new ProductionRefused(infoRun.live);
   if (!infoRun.ok) throw new ExtractError(`instance info: ${describe(infoRun)}`);
-  if (isRecord(infoRun.result) && infoRun.result.production === "true") throw new ProductionRefused();
+  if (isRecord(infoRun.result) && infoRun.result.production === "true") throw new ProductionRefused(infoRun.live);
   const info = checkInfo(infoRun.result);
   if (typeof info === "string") throw new ExtractError(`instance info is malformed: ${info}`);
   return info;

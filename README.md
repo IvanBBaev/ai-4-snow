@@ -129,9 +129,9 @@ SN_PROTECTED=false
   command denies it; those of VS Code and Cursor cannot, and only keep it from being approved.
 - **Raising the class** removes from this machine what the instance kept under the lower one: at
   the next `run`, `probe`, `discover`, `add`, `use` or `history purge`, the knowledge builds with
-  their pages, raw rows and index and the list of builds, the spill files, `live.json` and
-  `capabilities.json`. The
-  journal's lines, the keys and the profile stay ([SECURITY.md](SECURITY.md#data-handling)). The
+  their pages, raw rows and index and the list of builds, the spill files and `capabilities.json`.
+  The journal's lines, the keys, the profile and `live.json`, the identity and production answer
+  the last runs reported, stay ([SECURITY.md](SECURITY.md#data-handling)). The
   journal gets a `class` line with the count per store (`history show <id>`), and stderr says what
   was removed, as do the `warnings` of a run, a dry run, a probe and a discover. It happens before
   the command reads its own arguments, so also when it is then refused, whose document does not say

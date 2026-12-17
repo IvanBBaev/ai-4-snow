@@ -25,7 +25,7 @@ import { acquireLock, LOCK_GRACE_MS, LockBusyError, LockLostError, namedHolder, 
 import { sentLine } from "../flags/timeout.js";
 import { MASK_VERSION } from "../mask/index.js";
 import type { NetworkCause } from "../net-errors.js";
-import { freshAttribution, type Attribution, type Precondition } from "../protocol.js";
+import { freshAttribution, type Attribution, type LiveIdentity, type Precondition } from "../protocol.js";
 import {
   failureDetail,
   HOOK_FAILURES,
@@ -126,6 +126,8 @@ export type DiscoverResult =
       message: string;
       /** precondition: the refusal that stopped it before any page (B-268). */
       precondition?: Precondition;
+      /** A production refusal's: the identity its answer reported, for the class record (FIX-263). Not printed. */
+      live?: LiveIdentity;
       /** Only with a precondition or a POST hook's refusal (FIX-080): "unknown" once a script of the session was sent. */
       ran?: Ran;
       cause?: NetworkCause;
@@ -376,7 +378,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       }
       return { info, staging, read, plan, refresh, resumedAt, warnings: [...warnings, ...shortReads(staging, read)] };
     } catch (error) {
-      if (error instanceof ProductionRefused) return { production: error.message };
+      if (error instanceof ProductionRefused) return { production: error.message, ...(error.live ? { live: error.live } : {}) };
       if (error instanceof ExtractError) return { error: error.message };
       // Carried out of the session (which would read it as a session failure) and reported by discover().
       if (error instanceof LockLostError) return { lost: error };
@@ -411,6 +413,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       ran: "no",
       message: outcome.value.production ?? "",
       precondition: { kind: "production", message: outcome.value.production ?? "" },
+      ...("live" in outcome.value && outcome.value.live ? { live: outcome.value.live } : {}),
     });
   }
   if ("error" in outcome.value) return failed({ ok: false, failure: "extract", message: outcome.value.error ?? "" });

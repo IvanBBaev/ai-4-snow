@@ -595,7 +595,8 @@ test("FIX-263: the confirmed instance's false ends only a floor a person confirm
 
 test("FIX-263: a run, a probe --capabilities or a discover the wrapper refuses as production makes the class record take the flag, and the next command starts from confidential", async () => {
   const seed = loadSeed();
-  const production = { ...seed, properties: { ...seed.properties, "glide.installation.production": true } };
+  const marks = { instanceName: "fakeglide", instanceId: "a".repeat(32) };
+  const production = { ...seed, properties: { ...seed.properties, instance_id: marks.instanceId, "glide.installation.production": true } };
   for (const argv of [
     ["run", "-", "-i", "dev"],
     // probe reads the flag where it posts a script.
@@ -609,9 +610,36 @@ test("FIX-263: a run, a probe --capabilities or a discover the wrapper refuses a
     const refused = await runCli(argv, { env, stdin: "return 1;", fetchImpl, now: () => Date.now(), validate: argv[0] === "run" });
     assert.deepEqual([refused.exit, refused.json.failure], [3, "precondition"], argv[0]);
     assert.equal(typeof recordOf(env, "dev").production, "string", `${argv[0]}: the record takes the refusal's flag`);
+    assert.deepEqual(recordOf(env, "dev").marks, marks, `${argv[0]}: and the identity the refusal reported`);
+    if (argv[0] === "discover") assert.equal(refused.json.live, undefined, "discover's document does not print it");
     assert.equal((await shown(env, "dev")).dataClass, "confidential", argv[0]);
     await runCli(["use", "dev"], { env });
     assert.equal(await knows(env), false, `${argv[0]}: the next asking command raises the stores`);
+  }
+});
+
+test("FIX-263: over a floor that only a refusal recorded, a person's confirmation ends only at the refused instance's own false: another instance's is a suspected clone", async () => {
+  const seed = loadSeed();
+  const marks = { instanceName: "fakeglide", instanceId: "a".repeat(32) };
+  const production = { ...seed, properties: { ...seed.properties, instance_id: marks.instanceId, "glide.installation.production": true } };
+  for (const [answer, ends] of [
+    [{ instanceName: "otherinst", instanceId: "c".repeat(32) }, false],
+    [marks, true],
+  ]) {
+    const env = testEnv();
+    stored(env, "internal");
+    const fetchImpl = fakeFetch(scriptsBackground(scriptsPageAnswer(createRuntime({ seed: production })))).fetchImpl;
+    assert.equal((await runCli(["run", "-", "-i", "dev"], { env, stdin: "return 1;", fetchImpl, now: () => Date.now() })).exit, 3);
+    assert.equal((await lower(env, ["--data-class", "internal"])).exit, 0);
+    assert.deepEqual([recordOf(env, "dev").confirmedProduction, recordOf(env, "dev").marks], [true, marks]);
+    await runOn(env, "dev", { ...answer, production: "false" });
+    const record = recordOf(env, "dev");
+    assert.deepEqual(
+      [record.confirmedProduction, record.clone?.signals],
+      ends ? [undefined, undefined] : [true, ["instance-name", "instance-id"]],
+      answer.instanceName,
+    );
+    assert.equal((await shown(env, "dev")).dataClass, ends ? "internal" : "confidential", answer.instanceName);
   }
 });
 

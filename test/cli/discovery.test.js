@@ -438,12 +438,15 @@ test("a discover that publishes nothing keeps the production flag --raw goes by:
   writeInstance(env, "dev", { dataClass: "confidential", auth: {} });
   const script = path.join(tempDir("ai4snow-disc-"), "print.js");
   writeFileSync(script, "gs.print('x');");
-  // On an instance that says it is production, the wrapper refuses every script before its first line.
-  const production = createRuntime();
-  production.setProperty("glide.installation.production", "true");
-  let refuses = false;
   // Both readings name the instance_id, which shows them to be of one instance (FIX-221).
   const identity = { instanceName: KNOWLEDGE.info.instanceName, instanceId: "id-1" };
+  // On an instance that says it is production, the wrapper refuses every script before its first line. Its refusal reports
+  // the same instance, whose identity the class record keeps with the flag (FIX-263).
+  const production = createRuntime();
+  production.setProperty("glide.installation.production", "true");
+  production.setProperty("instance_name", identity.instanceName);
+  production.setProperty("instance_id", identity.instanceId);
+  let refuses = false;
   const instance = fakeFetch(
     scriptsBackground((call) => {
       const posted = call.body.get("script");

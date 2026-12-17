@@ -933,7 +933,8 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   a person confirmed a lower class, `synthetic` included (OD-46): `--out` outside the store is
   refused, a spill never goes into the working folder, and the step up runs as any raise does, so what
   the lower class kept is removed. A run, a `probe --capabilities` or a `discover` that the wrapper
-  refuses as production now records the flag, which no run there did before, so the floor applies from
+  refuses as production now records the flag with the identity its answer reported, which no run
+  there did before, so the floor applies from
   the next command, whose raise keeps `live.json` (identity and production answer only), so `run
   --raw` still refuses as `production`; `add` over the record an earlier profile of the name left
   keeps it, shown and confirmed at a terminal. The confirmation still spares the warning at each run,

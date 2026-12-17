@@ -633,9 +633,10 @@ export function runExit(result: RunLike): number {
 /** A refusal of production is kept for `--raw` (FIX-162); a failed write only warns. */
 /**
  * A production refusal (B-268): the instance says it is production, which live.json keeps for `--raw` (FIX-139) and the
- * class record keeps for OD-46's floor (FIX-263); the refusal proves the flag though nothing ran, so it is all it gives.
+ * class record keeps for OD-46's floor (FIX-263); the refusal proves the flag though nothing ran, so it is all it gives,
+ * with the identity its answer reported, which tells the instance's own later `false` from another's.
  */
-function keepProduction(ctx: Context, profile: InstanceProfile, output: { warnings?: string[] }): void {
+function keepProduction(ctx: Context, profile: InstanceProfile, output: { warnings?: string[] }, live: LiveIdentity | undefined): void {
   const host = new URL(profile.baseUrl).host;
   afterRun(ctx, output, "production not recorded", () => {
     const root = knowledgeDir(profile.name, ctx.home);
@@ -643,7 +644,8 @@ function keepProduction(ctx: Context, profile: InstanceProfile, output: { warnin
     recordProduction(root, host, ctx.deps.now());
   });
   afterRun(ctx, output, "class record not written", () => {
-    const raised = observeRun(profile.name, host, { production: "true" }, ctx.deps.env, { dataDir: ctx.home, now: ctx.deps.now });
+    const reported = { instanceName: live?.instanceName, instanceId: live?.instanceId, production: "true" as const };
+    const raised = observeRun(profile.name, host, reported, ctx.deps.env, { dataDir: ctx.home, now: ctx.deps.now });
     if (raised.length) output.warnings = [...(output.warnings ?? []), ...raised];
   });
 }
@@ -855,7 +857,7 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile, attributio
   const renamed = ctx.values.incremental ? kbMaxAgeWarning(ctx.deps.env) : undefined;
   if (renamed) result.warnings = [renamed, ...(result.warnings ?? [])];
   for (const warning of result.warnings ?? []) write(stderr, `ai-4-snow: warning: ${warning}\n`);
-  if (!result.ok && result.precondition?.kind === "production") keepProduction(ctx, profile, result);
+  if (!result.ok && result.precondition?.kind === "production") keepProduction(ctx, profile, result, result.live);
   if (!result.ok) {
     return {
       ok: false,
@@ -2316,7 +2318,7 @@ async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promis
   const probed: ProbeOutput = { v: 1, command: "probe", ...result, ...shown, host };
   addClassWarnings(ctx, probed);
   if (exec?.failure === "precondition" && exec.precondition) {
-    if (exec.precondition.kind === "production") keepProduction(ctx, profile, probed);
+    if (exec.precondition.kind === "production") keepProduction(ctx, profile, probed, exec.live);
     // FIX-139: the wrapper refused the compile test before its first line (production): nothing ran, and no flag changes that.
     Object.assign(probed, {
       ok: false,
@@ -3641,15 +3643,13 @@ const COMMANDS: readonly Command[] = [
         });
       // B-271: an identity or a production flag other than the confirmed one raises the class, until a person confirms it again.
       const reported = { ...result.live, production: observedProduction };
-      // FIX-263: a production refusal proves the flag though nothing ran (B-268), so the class record takes it, and only it.
+      // FIX-263: a production refusal proves the flag though nothing ran (B-268), so the class record takes it with the
+      // identity the refusal reported, as from a run: without those marks another instance's later `false` could end the floor.
       const refusedAsProduction = result.ran === "no" && observedProduction === "true";
       let observed = result.ran === "no" && !refusedAsProduction;
       if (!observed)
         afterRun(ctx, output, "class record not written", () => {
-          const raised = observeRun(profile.name, host, refusedAsProduction ? { production: "true" } : reported, ctx.deps.env, {
-            dataDir: ctx.home,
-            now: ctx.deps.now,
-          });
+          const raised = observeRun(profile.name, host, reported, ctx.deps.env, { dataDir: ctx.home, now: ctx.deps.now });
           if (raised.length) output.warnings = [...(output.warnings ?? []), ...raised];
           observed = true;
         });

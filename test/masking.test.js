@@ -15,7 +15,7 @@ import path from "node:path";
 import { isSecretFieldName, secretTextPatterns, secretValueKind } from "../build/analyzer/api.js";
 import { MARKER, MASK_VERSION, maskColumn, maskLogLine, maskText, maskUrl } from "../build/mask/index.js";
 import { namesSecret, parsesAsCode } from "../build/mask/broken.js";
-import { maskAsVersion18, readingsOf } from "../build/mask/text.js";
+import { maskAsVersion19, readingsOf } from "../build/mask/text.js";
 import { redactLogs, redactValue } from "../build/redact.js";
 import { maskLine as maskJournalLine } from "../build/history.js";
 import { sanitiseReason } from "../build/protocol.js";
@@ -1583,8 +1583,8 @@ const PINNED = {
     engine: "b55551438f6d7eb8f4f8677a25b35edd343da6305ed666b0385d0b9d788e4ca5",
   },
   20: {
-    data: "af868c0b150d5b2ec94fdce9e4e8af0216c895f47830e8b1272bbe1070f09462",
-    engine: "a0b6ecc66d2d2aec1cea2710c5c8853c96fab8d391b0853168d35343be67dcef",
+    data: "b30cab79890129f9bb7d23fe8c5153cc1efc6a56a2a4f0ad6da6100192ea4d32",
+    engine: "65f9db04f289e76286046b1ef478dc4d89816a0763c6a00521307268936b861b",
   },
 };
 
@@ -2172,13 +2172,13 @@ test("the value after a word operator on a secret's field is masked after white 
   }
 });
 
-test("version 19 hides on stray-quote text what version 18 hid, and a name written with a JSON escape names the line (FIX-248)", () => {
+test("version 20 hides on stray-quote text what version 19 hid, and a name written with a JSON escape names the line (FIX-248)", () => {
   const text = `this.secret=x + (a.b != null && typeof x === 'striaL") : 'a1ec2899dbe4c9ad8f' : 'qzvabnejtknw');ng' ? opts.value ? fn("Zq7apyfx8J`;
   for (const value of ["a1ec2899dbe4c9ad8f", "qzvabnejtknw", "Zq7apyfx8J"]) {
     assert.ok(!maskText(text).includes(value), `condition shows ${value}`);
     assert.ok(!maskLogLine(text).value.includes(value), `log line shows ${value}`);
   }
-  assert.ok(!maskAsVersion18(text, "text").includes("qzvabnejtknw"));
+  assert.ok(!maskAsVersion19(text, "text").includes("qzvabnejtknw"));
   const V = "Zq7vK2mQx9";
   for (const out of [
     maskJournalLine({ kind: "started", script: `p\\u0061ssword = '${V}'\ngs.info('incident list');` }).script,

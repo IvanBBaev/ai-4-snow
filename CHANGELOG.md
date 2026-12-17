@@ -1591,9 +1591,9 @@ EXEC-DYNAMIC-MEMBER` alone sent it, with no `--write`, no reason and no rollback
   `NSAMEAS` (also `STARTSWITH`, `ENDSWITH`, `LIKE`) on a secret's field is masked, after white space too and whatever its length, in a condition, a log line and a JSON line's string; a name behind white
   space or more than three closing brackets before its `:`, and a name with more than four digits after a masked
   value, is found; on broken text the merge hides every character that any one reading hides (FIX-248); before, these
-  showed; an object's key stays readable on such a line, as before (a gate failure of the first cut, which masked keys). It only adds to what version 18 hides. Measured: of 228,812 distinct ordinary lines of the repository's
-  text files 0.98% gain a marker in at least one of the three readings (script 0.28%, condition 0.95%, log line
-  0.97%). The masking version is 19, so the next `discover` reads everything again.
+  showed; an object's key stays readable on such a line, as before (a gate failure of the first cut, which masked keys). It only adds to what version 19 hides. Measured: of 229,856 distinct ordinary lines of the repository's
+  text files 0.99% gain a marker in at least one of the three readings (script 0.28%, condition 0.95%, log line
+  0.98%). The masking version is 20, so the next `discover` reads everything again.
 - A result value written before B-252 could stay on disk in a part of a history line that the
   scrub kept as it was: a finished line glued onto a `started` or `blocked` line in a file the
   scrub had already marked, an entry glued where a value starts, a line past the 1,024-piece cap

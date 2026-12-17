@@ -256,7 +256,7 @@ const SUFFIX_WIDE = suffix(16);
 const CLOSERS = "[\"'`)\\]]{0,3}";
 const CLOSERS_WIDE = "(?:[ \\t]{0,3}[\"'`)\\]]){0,16}";
 let wideNames = true;
-/** For the tests: version 18 reads names as `wide` says not (FIX-248). */
+/** For the tests: version 19 reads names as `wide` says not (FIX-248). */
 export function setWideNames(on: boolean): void {
   wideNames = on;
 }

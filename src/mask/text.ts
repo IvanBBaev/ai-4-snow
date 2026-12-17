@@ -1813,7 +1813,7 @@ function comparedLiterals(text: string): string {
 
 /** False while maskAsVersion16 reads (version 17 and earlier): the readings of FIX-207 (ternaryLiterals, joinedLiterals) are then left out. */
 let ternaryRead = true;
-/** False while maskAsVersion18 reads (version 18 and earlier): the readings of FIX-248 are then left out. */
+/** False while maskAsVersion19 reads (version 19 and earlier): the readings of FIX-248 are then left out. */
 let lineRead = true;
 /** Words after which a `/` starts a regular expression, not a division. */
 const BEFORE_REGEX = new Set(["return", "typeof", "in", "of", "case", "void", "delete", "throw", "new", "else", "do", "instanceof"]);
@@ -4086,7 +4086,7 @@ function compoundShapes(text: string): boolean {
 
 const LINE_READINGS = new Set<(text: string) => string>([lineLiterals, operatorValues, strayRests]);
 
-/** Runs `run` with FIX-248's line readings off, as version 18 reads. */
+/** Runs `run` with FIX-248's line readings off, as version 19 reads. */
 function withoutLineRead<T>(run: () => T): T {
   lineRead = false;
   try {
@@ -4119,7 +4119,7 @@ function additive(text: string, read: (text: string, compound: boolean, first: b
   const readings: Merged[] = [{ value: before.value, again: (current) => read(current, false, false).value, settled: true }];
   if (compound) readings.push({ value: read(text, true, given).value, again: (current) => read(current, true, false).value, settled: true });
   for (const { reading, value } of extra) readings.push({ value, again: reading, settled: true });
-  // FIX-248: the line readings move the quotes that the others pair, so what version 18's merge hides of the text is a reading of the merge too.
+  // FIX-248: the line readings move the quotes that the others pair, so what version 19's merge hides of the text is a reading of the merge too.
   if (lineRead && extra.some((e) => LINE_READINGS.has(e.reading))) {
     // A text that the merge reads again is masked already, as a journal script read again is (FIX-119).
     const legacy = (current: string, given: boolean): string => withoutLineRead(() => additive(current, read, shapes, given).value);
@@ -4348,14 +4348,14 @@ export function maskAsVersion15(text: string, kind: "script" | "text" | "query" 
 export function maskAsVersion16(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
   ternaryRead = false;
   try {
-    return maskAsVersion18(text, kind, context);
+    return maskAsVersion19(text, kind, context);
   } finally {
     ternaryRead = true;
   }
 }
 
-/** For the tests: what version 18 (FIX-207) makes of a text, which FIX-248's readings only add to. */
-export function maskAsVersion18(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
+/** For the tests: what version 19 (FIX-249) makes of a text, which FIX-248's readings only add to. */
+export function maskAsVersion19(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
   lineRead = false;
   setWideNames(false);
   try {

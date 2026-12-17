@@ -1,5 +1,5 @@
-// FIX-248: the merge hides what any reading hides, also on text that is mutated or broken, and version 19 hides what version 18
-// hid over generated texts, masks them to themselves, and shows no value that version 18 hid. In a file of its own by its time
+// FIX-248: the merge hides what any reading hides, also on text that is mutated or broken, and version 20 hides what version 19
+// hid over generated texts, masks them to themselves, and shows no value that version 19 hid. In a file of its own by its time
 // (FIX-246); the merge's other test files are named in test/mask-merge.test.js. Offline. The generators
 // (test/support/mask-corpus.mjs) are seeded: one seed always draws the same texts.
 import { test } from "node:test";
@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { maskLogLine, maskScript, maskText } from "../build/mask/index.js";
 import { readingsOf, unionOf } from "../build/mask/text.js";
 import { afterGroup, comparedLiteral, gluedPieces, mulberry32, queryArguments, showing, ternarySecrets } from "./support/mask-corpus.mjs";
-import { readNow, readV18 } from "./support/mask-merge.mjs";
+import { readNow, readV19 } from "./support/mask-merge.mjs";
 
 const families = () => [
   ...[1, 2].flatMap((seed) => ["gluedfrag", "glued14", "gluedlog"].map((family) => gluedPieces(seed, family))),
@@ -80,7 +80,7 @@ test("the merge on mutated and broken text shows no value that any single readin
   assert.equal(delimiters.length, 986);
 });
 
-test("version 19 hides what version 18 hid over generated and mutated texts, shows no planted value that version 18 hid, and masks to itself (FIX-248)", () => {
+test("version 20 hides what version 19 hid over generated and mutated texts, shows no planted value that version 19 hid, and masks to itself (FIX-248)", () => {
   const random = mulberry32(2480);
   const lost = [];
   const changed = [];
@@ -95,7 +95,7 @@ test("version 19 hides what version 18 hid over generated and mutated texts, sho
         planted += values.length;
         for (const [reading, mask] of Object.entries(readNow)) {
           const now = mask(text);
-          const before = readV18[reading](text);
+          const before = readV19[reading](text);
           if (unionOf(text, [now, before]).value !== unionOf(text, [now]).value) hiddenLess.push(`${reading}: ${text} => ${now} (${before})`);
           for (const value of showing(now, values)) if (!before.includes(value)) lost.push(`${reading}: ${value} in ${text} => ${now}`);
           const again = reading === "the journal's script" ? maskScript(now, true).value : reading === "a log line" ? maskLogLine(now).value : maskText(now);

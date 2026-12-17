@@ -1,7 +1,7 @@
 // The readings that more than one of the merge's test files reads (FIX-246): test/mask-merge.test.js,
 // test/mask-merge-groups.test.js and test/mask-merge-comparisons.test.js.
 import { maskLogLine, maskScript, maskText } from "../../build/mask/index.js";
-import { maskAsVersion14, maskAsVersion15, maskAsVersion16, maskAsVersion18 } from "../../build/mask/text.js";
+import { maskAsVersion14, maskAsVersion15, maskAsVersion16, maskAsVersion19 } from "../../build/mask/text.js";
 
 export const readNow = {
   "the journal's script": (text) => maskScript(text).value,
@@ -23,8 +23,8 @@ export const readV16 = {
   "a condition": (text) => maskAsVersion16(text, "text"),
   "a log line": (text) => maskAsVersion16(text, "log"),
 };
-export const readV18 = {
-  "the journal's script": (text) => maskAsVersion18(text, "script"),
-  "a condition": (text) => maskAsVersion18(text, "text"),
-  "a log line": (text) => maskAsVersion18(text, "log"),
+export const readV19 = {
+  "the journal's script": (text) => maskAsVersion19(text, "script"),
+  "a condition": (text) => maskAsVersion19(text, "text"),
+  "a log line": (text) => maskAsVersion19(text, "log"),
 };

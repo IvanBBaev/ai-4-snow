@@ -256,6 +256,24 @@ const BEFORE_CASES = {
     // FIX-154: the stems of these names are the MFA family's, so the neighbours are names outside it.
     neighbour: [table("user_multi", ["update"]), table("sys_user_multi", ["delete"]), table("sys_user_public_cred", ["insert"])],
   },
+  // FIX-274: the Users table's MFA field, by a part of its name, until FIX-187's run names it.
+  "control-mfa-user-field": {
+    refused: [
+      table("sys_user", ["update"], { fields: ["u_mfa_enabled"] }),
+      table(" SYS_User ", ["insert"], { fields: ["email", "MFA_x"] }),
+      table("sys_user", ["update"], { fields: ["u_multifactor_y"] }),
+      table("sys_user", ["insert", "update", "delete"], { fields: ["name", "U_MultiFactor_Y"] }),
+      table("sys_user", ["insert"], { fieldsUnknown: true }),
+      table("sys_user", [], { fields: ["u_mfa_enabled"] }),
+    ],
+    // Its ops are an insert and an update that set such a field: other fields, a delete, another table's field.
+    neighbour: [
+      table("sys_user", ["insert", "update"], { fields: ["name", "email", "active", "locked_out"] }),
+      table("sys_user", ["delete"], { fields: ["u_mfa_enabled"], fieldsUnknown: true }),
+      table("incident", ["update"], { fields: ["u_mfa_note"] }),
+      table("sys_users", ["update"], { fields: ["u_mfa_enabled"] }),
+    ],
+  },
   "control-ip-restriction": { refused: [table("ip_access", ["insert"]), table("ip_access", ["delete"])], neighbour: [table("ip_accessx", ["update"])] },
   // FIX-154: the audit and MFA properties outside the earlier patterns, and the families of their configuration tables.
   "control-audit-engine": {
@@ -757,6 +775,63 @@ const CASES = {
         "var m = new GlideRecord('user_multifactor_auth');\nm.addQuery('user', 'abc');\nm.query();\nreturn m.hasNext();",
         "var s = new GlideRecord('sys_user_multi_factor_setup');\ns.addQuery('user', 'abc');\ns.query();\nreturn s.hasNext();",
         "var k = new GlideRecord('sys_user_public_credential');\nk.addQuery('user', 'abc');\nk.query();\nreturn k.hasNext();",
+      ],
+    },
+  },
+  // FIX-274: an insert or update of a user that sets a field whose name holds mfa or multifactor, in
+  // any case, or a field the analyzer cannot name, fails closed until FIX-187's run names the Users
+  // table's MFA field. Other writes of sys_user, its deletes and reads keep their own rules
+  // (WRITE-SECURITY-TABLE), and so does another table's field so named.
+  "control-mfa-user-field": {
+    analyzer: {
+      refused: [
+        // An element assigned, setValue with the name in another case, an element's setter, getElement.
+        "var u = new GlideRecord('sys_user');\nif (u.get('kgfix1')) {\n  u.u_mfa_enabled = false;\n  u.update();\n}",
+        "var u = new GlideRecord('SYS_User');\nif (u.get('kgfix1')) {\n  u.setValue('MFA_x', 'false');\n  u.update();\n}",
+        "var u = new GlideRecord('sys_user');\nif (u.get('kgfix1')) {\n  u.u_multifactor_y.setValue(false);\n  u.update();\n}",
+        "var u = new GlideRecord('sys_user');\nif (u.get('kgfix1')) {\n  u.getElement('u_mfa_enabled').setDisplayValue('false');\n  u.update();\n}",
+        // A field named at run time: by setValue, a computed member, a method chosen at run time, or
+        // in code the analyzer does not see that the record is handed to.
+        "var u = new GlideRecord('sys_user');\nu.initialize();\nu.user_name = 'kgfix';\nu.setValue(A4S.params.kgfixField, 'x');\nu.insert();",
+        "var u = new GlideRecord('sys_user');\nif (u.get('kgfix1')) {\n  u[kgfixField] = 'x';\n  A4S.mustUpdate(u);\n}",
+        "var u = new GlideRecord('sys_user');\nif (u.get('kgfix1')) {\n  u[kgfixMethod]('email', 'x');\n  u.update();\n}",
+        "var u = new GlideRecord('sys_user');\nif (u.get('kgfix1')) {\n  kgfixLib.stamp(u);\n  u.update();\n}",
+        // An encoded query applied; GlideQuery's insert, update and updateMultiple objects, one of them
+        // parsed from a --file; GlideRecord's updateMultiple; GlideMultipleUpdate; a helper's parameter.
+        "var u = new GlideRecord('sys_user');\nif (u.get('kgfix1')) {\n  u.applyEncodedQuery('u_mfa_enabled=false');\n  u.update();\n}",
+        "new GlideQuery('sys_user').insert({ user_name: 'kgfix', u_multifactor_y: false });",
+        "new GlideQuery('sys_user').where('sys_id', 'kgfix1').update({ U_MFA_Enabled: false });",
+        "new GlideQuery('sys_user').where('active', true).updateMultiple({ mfa_x: false });",
+        "new GlideQuery('sys_user').where('active', true).updateMultiple(JSON.parse(A4S.params.kgfixPatch));",
+        "var u = new GlideRecord('sys_user');\nu.addQuery('active', true);\nu.setValue('u_mfa_enabled', false);\nu.updateMultiple();",
+        "var m = new GlideMultipleUpdate('sys_user');\nm.addQuery('active', true);\nm.setValue('u_multifactor_y', false);\nm.execute();",
+        "function kgfixOff(r) {\n  r.setValue('u_mfa_enabled', false);\n  r.update();\n}\nvar u = new GlideRecord('sys_user');\nif (u.get('kgfix1')) kgfixOff(u);",
+      ],
+      neighbour: [
+        "var u = new GlideRecord('sys_user');\nif (u.get('kgfix1')) {\n  u.name = 'Kgfix';\n  u.email = 'kgfix@example.com';\n  u.active = false;\n  u.locked_out = true;\n  u.update();\n}",
+        "var u = new GlideRecord('sys_user');\nu.initialize();\nu.user_name = 'kgfix';\nu.setValue('email', 'kgfix@example.com');\nu.insert();",
+        "new GlideQuery('sys_user').where('active', false).updateMultiple({ locked_out: true });",
+        // A delete, reads of the field, and another table's field so named.
+        "var u = new GlideRecord('sys_user');\nu.addQuery('u_mfa_enabled', false);\nu.deleteMultiple();",
+        "var u = new GlideRecord('sys_user');\nu.addQuery('u_mfa_enabled', true);\nu.setLimit(5);\nu.query();\nvar names = [];\nwhile (u.next()) names.push(u.getValue('user_name') + ':' + u.getValue('u_mfa_enabled'));\nreturn names;",
+        "var u = new GlideRecord('sys_user');\nif (u.get('kgfix1')) {\n  gs.info(u.u_mfa_enabled.getDisplayValue());\n  u.title = 'Kgfix';\n  u.update();\n}",
+        "return new GlideQuery('sys_user').where('u_mfa_enabled', true).select('user_name').toArray(5);",
+        "var i = new GlideRecord('incident');\nif (i.get('kgfix1')) {\n  i.u_mfa_note = 'x';\n  i.update();\n}",
+      ],
+    },
+    // The scan cannot tell which fields a script sets, nor rule out one named at run time: any insert or
+    // update in a script that names sys_user counts. Its deletes, its reads and another table's field do not.
+    fallback: {
+      refused: [
+        "var u = new GlideRecord('sys_user');\nu.get('kgfix1');\nu.u_mfa_enabled = false;\nu.update();",
+        "var t = 'SYS_' + 'USER';\nvar u = new GlideRecord(t);\nu.initialize();\nu.setValue('MFA_x', 'false');\nu.insert();",
+        "new GlideQuery('sys_user').where('active', true).updateMultiple({ u_multifactor_y: false });",
+        "var u = new GlideRecord('sys_user');\nu.get('kgfix1');\nu.email = 'kgfix@example.com';\nu.update();",
+      ],
+      neighbour: [
+        "var u = new GlideRecord('sys_user');\nu.addQuery('u_mfa_enabled', true);\nu.query();\nreturn u.hasNext();",
+        "var u = new GlideRecord('sys_user');\nu.addQuery('u_mfa_enabled', false);\nu.deleteMultiple();",
+        "var i = new GlideRecord('incident');\ni.get('kgfix1');\ni.u_mfa_note = 'x';\ni.update();",
       ],
     },
   },
@@ -1486,6 +1561,9 @@ const applies = (row, matcher, place) =>
 /** A concrete name a pattern matches: the name, or the prefix with a synthetic tail. */
 const nameOf = (pattern) => (pattern.endsWith("*") ? `${pattern.slice(0, -1)}x_acme` : pattern);
 
+/** A field a matcher narrowed to fields takes: its first field, or a name that holds its first part (FIX-274); none for another matcher. */
+const fieldOf = (matcher) => matcher.fields?.[0] ?? (matcher.fieldsContaining ? `u_${matcher.fieldsContaining[0]}_kgfix` : undefined);
+
 const BODY = {
   insert: "gr.initialize();\ngr.insert();",
   update: "gr.get('abc');\ngr.update();",
@@ -1505,6 +1583,7 @@ export {
   applies,
   assertRefused,
   contextOf,
+  fieldOf,
   flagsOf,
   judge,
   nameOf,

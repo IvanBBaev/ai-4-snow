@@ -12,12 +12,14 @@
 // matches by prefix.
 //
 // A matcher names one kind of change (B-019; B-259 added three, FIX-154 the last): record writes on
-// `tables`, writes of system `properties`, API `calls` (`class.method`), writes of user
-// `preferences` (through the preference methods or a `sys_user_preference` record), references to
-// a class whose name holds one of `classWords` that no catalogue of the place names, and writes of
-// named control `records` in tables that also hold ordinary data. A table matcher's `except`
-// leaves the documented tables of other data that a family's pattern matches to the others
-// (FIX-154), and a TableUtils drop of a listed table is every write of it (`neverDropHits`).
+// `tables` (narrowed to a write that sets one of `fields`, by name, or, FIX-274, a field whose
+// name holds one of `fieldsContaining`), writes of system `properties`, API `calls`
+// (`class.method`), writes of user `preferences` (through the preference methods or a
+// `sys_user_preference` record), references to a class whose name holds one of `classWords` that
+// no catalogue of the place names, and writes of named control `records` in tables that also hold
+// ordinary data. A table matcher's `except` leaves the documented tables of other data that a
+// family's pattern matches to the others (FIX-154), and a TableUtils drop of a listed table is
+// every write of it (`neverDropHits`).
 
 import neverData from "./never-v1.json" with { type: "json" };
 
@@ -42,7 +44,12 @@ export interface NeverTableMatcher extends MatcherBase {
   readonly ops: readonly NeverOp[];
   /** Only a write that sets one of these fields matches (NEVER-TABLE-ACCESS's `sys_db_object`, NEVER-CONTROL's `sys_dictionary`). */
   readonly fields?: readonly string[];
-  /** With `fields`: a write that sets a field whose name is known only at run time matches too. */
+  /**
+   * Only a write that sets a field whose name holds one of these, in any case, matches (FIX-274:
+   * NEVER-CONTROL's `sys_user`, whose MFA field the documentation does not name). Lower case.
+   */
+  readonly fieldsContaining?: readonly string[];
+  /** With `fields` or `fieldsContaining`: a write that sets a field whose name is known only at run time matches too. */
   readonly fieldNamedAtRunTime?: boolean;
   /**
    * Tables one of `tables` matches that this matcher leaves to the others, or to none (FIX-154): a
@@ -147,6 +154,8 @@ const RULE_ID = /^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+$/;
 const MATCHER_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const PATTERN = /^[a-z0-9_][a-z0-9_.-]*\*?$/;
 const FIELD = /^[a-z][a-z0-9_]*$/;
+/** A part of a field's name (FIX-274): never empty, which every name would hold. */
+const FIELD_PART = /^[a-z0-9_]+$/;
 /** `class.method`: a dotted lower-case class or `*`, then a method, a method prefix ending in `*`, or `*`. */
 const CALL = /^(?:\*|[a-z_$][a-z0-9_$]*(?:\.[a-z_$][a-z0-9_$]*)*)\.(?:[a-z_$][a-z0-9_$]*\*?|\*)$/;
 const CLASS_WORD = /^[a-z0-9_]+$/;
@@ -157,6 +166,7 @@ const MATCHER_KEYS: ReadonlySet<string> = new Set([
   "tables",
   "ops",
   "fields",
+  "fieldsContaining",
   "fieldNamedAtRunTime",
   "properties",
   "unresolvedTable",
@@ -174,7 +184,7 @@ const MATCHER_KEYS: ReadonlySet<string> = new Set([
 const KINDS = ["tables", "properties", "unresolvedTable", "calls", "preferences", "classWords", "records"] as const;
 /** The keys only a matcher of one kind may have. */
 const KIND_KEYS: Readonly<Record<(typeof KINDS)[number], readonly string[]>> = {
-  tables: ["ops", "fields", "fieldNamedAtRunTime"],
+  tables: ["ops", "fields", "fieldsContaining", "fieldNamedAtRunTime"],
   properties: [],
   unresolvedTable: [],
   calls: ["except"],
@@ -199,7 +209,8 @@ const isText = (value: unknown): value is string => typeof value === "string" &&
 /**
  * Every problem of a never list as data, or none. A list with a problem is refused whole: unknown
  * keys, a scope or op outside the lists, an empty list, a duplicate id, pattern or op, a version
- * that is not a positive integer, a pattern that is not lower case.
+ * that is not a positive integer, a pattern that is not lower case, a part of a field's name that
+ * is empty or not lower case (FIX-274).
  */
 export function neverListProblems(data: unknown): string[] {
   const problems: string[] = [];
@@ -305,9 +316,21 @@ function matcherProblems(matcher: unknown, at: string, ids: Set<string>): string
   if ("fields" in matcher) {
     problems.push(...listProblems(matcher.fields, `${at}.fields`, (field) => (FIELD.test(field) ? undefined : "is not a lower-case field name")));
   }
+  if ("fieldsContaining" in matcher) {
+    const parts = Array.isArray(matcher.fieldsContaining) ? matcher.fieldsContaining.filter((p): p is string => typeof p === "string") : [];
+    problems.push(
+      ...listProblems(matcher.fieldsContaining, `${at}.fieldsContaining`, (part) => {
+        if (part !== part.toLowerCase()) return "is not lower case";
+        if (!FIELD_PART.test(part)) return "is not a part of a field name (lower-case letters, digits and _)";
+        // A part that holds another one matches no name the other does not: it only misleads a reader.
+        const held = parts.find((other) => other !== part && part.includes(other));
+        return held === undefined ? undefined : `holds the matcher's part ${held}, so it adds nothing`;
+      }),
+    );
+  }
   if ("fieldNamedAtRunTime" in matcher) {
     if (typeof matcher.fieldNamedAtRunTime !== "boolean") problems.push(`${at}.fieldNamedAtRunTime must be true or false`);
-    else if (!("fields" in matcher)) problems.push(`${at}.fieldNamedAtRunTime needs fields`);
+    else if (!("fields" in matcher) && !("fieldsContaining" in matcher)) problems.push(`${at}.fieldNamedAtRunTime needs fields or fieldsContaining`);
   }
   return problems;
 }
@@ -460,7 +483,7 @@ export function neverTableTakes(matcher: NeverTableMatcher, table: string): stri
 
 /**
  * The table matchers a record write of `op` on `table` meets, in file order. A matcher with
- * `fields` matches only a write that sets one of them: the caller checks that.
+ * `fields` or `fieldsContaining` matches only a write that sets one of them: the caller checks that.
  */
 export function neverTableHits(table: string, op: NeverOp, place: NeverPlace = {}): NeverHit<NeverTableMatcher>[] {
   const name = normalizeNeverName(table);
@@ -527,10 +550,25 @@ export function neverPropertyMentions(text: string, place: NeverPlace = {}): Nev
   return out;
 }
 
-/** True when a write on `table` counts only with the fields it sets (a matcher with `fields`). */
+/** True for a table matcher that counts a write only with the fields it sets (`fields` or `fieldsContaining`). */
+export const isFieldMatcher = (matcher: NeverTableMatcher): boolean => matcher.fields !== undefined || matcher.fieldsContaining !== undefined;
+
+/** True when a write on `table` counts only with the fields it sets (a matcher with `fields` or `fieldsContaining`). */
 export function isNeverFieldTable(table: string, place: NeverPlace = {}): boolean {
   const name = normalizeNeverName(table);
-  return at(place).tables.some(({ matcher }) => matcher.fields !== undefined && tablePattern(matcher, name) !== undefined);
+  return at(place).tables.some(({ matcher }) => isFieldMatcher(matcher) && tablePattern(matcher, name) !== undefined);
+}
+
+/**
+ * The fields of `set` (normalized names) that a matcher narrowed to fields takes: its `fields`
+ * that `set` holds, in the matcher's order, then each name of `set` that holds one of its
+ * `fieldsContaining` (FIX-274), in the order of `set`.
+ */
+export function neverFieldsTaken(matcher: NeverTableMatcher, set: ReadonlySet<string>): string[] {
+  const taken = (matcher.fields ?? []).filter((field) => set.has(field));
+  const parts = matcher.fieldsContaining;
+  if (parts) for (const field of set) if (!taken.includes(field) && parts.some((part) => field.includes(part))) taken.push(field);
+  return taken;
 }
 
 // ---------------------------------------------------------------------------------------

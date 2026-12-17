@@ -42,6 +42,7 @@ import {
   SCOPED_SHAPES,
   applies,
   assertRefused,
+  fieldOf,
   flagsOf,
   judge,
   nameOf,
@@ -1113,8 +1114,9 @@ test("a growing variable that can spell no listed name, and one that is no table
   const lines = [
     "var t = 'incident';\nt += '_task';\nvar n = new GlideRecord(t);",
     "var t = 'x_acme_';\nt += gs.getUserName();\nvar n = new GlideRecord(t);",
-    "var t = 'sys_user';\nif (inc.active) t += '_group';\nvar n = new GlideRecord(t);",
-    "var t = 'sys_';\nt += 'user';\nvar n = new GlideRecord(t);",
+    // FIX-274 lists sys_user for the fields whose names hold mfa or multifactor: its own test holds these forms of it.
+    "var t = 'sys_choice';\nif (inc.active) t += '_set';\nvar n = new GlideRecord(t);",
+    "var t = 'sys_';\nt += 'choice';\nvar n = new GlideRecord(t);",
     "t = 'incident';\nt += '_task';\nvar n = new GlideRecord(t);",
     "(function () {\n  t = 'incident'\n  if (inc.active) t += '_task'\n  var n = new GlideRecord(t)\n})();",
     "pre = 'x_a_';\npre = 'x_b_';\nvar n = new GlideRecord(pre + 'task');",
@@ -1161,7 +1163,7 @@ test("a listed table named only in a --file: each row's writes are refused on ev
         const name = nameOf(pattern);
         for (const text of [name, ` ${name.toUpperCase()}\r\n`, `incident\n${name}\n`, `{"tables":["incident","${name}"]}`]) {
           for (const op of matcher.ops) {
-            const script = PARAM_WRITES[op](matcher.fields?.[0] ?? "state");
+            const script = PARAM_WRITES[op](fieldOf(matcher) ?? "state");
             for (const path of ["", RHINO]) {
               const at = `${matcher.id} ${op} ${path ? "scan" : "walk"} ${JSON.stringify(text)}`;
               for (const context of [{ protected: false }, { protected: true }]) {
@@ -1201,6 +1203,25 @@ test("the access fields of sys_db_object need a script that sets one, also when 
   assert.deepEqual(rule("create_access", "sys_db_object"), ["NEVER-TABLE-ACCESS"]);
   assert.deepEqual(rule("label", "sys_db_object"), []);
   assert.deepEqual(rule("create_access", "sys_db_object_x"), []);
+});
+
+test("sys_user's fields whose names hold mfa or multifactor need a script that sets one, also when a --file names the table, its JSON too (FIX-274, FIX-064)", () => {
+  const rule = (field, text, op = "update") => neverOf(judgeFiles({ t: text }, PARAM_WRITES[op](field), APPROVED)).map((f) => f.rule);
+  for (const text of ["sys_user", ' {"table": "SYS_USER"}\n']) {
+    for (const field of ["u_mfa_enabled", "MFA_x", "U_MultiFactor_Y"]) {
+      assert.deepEqual(rule(field, text), ["NEVER-CONTROL"], `${field} ${text}`);
+      assert.deepEqual(rule(field, text, "insert"), ["NEVER-CONTROL"], `${field} ${text}`);
+    }
+    for (const field of ["name", "email", "active", "locked_out"]) assert.deepEqual(rule(field, text), [], `${field} ${text}`);
+    assert.deepEqual(rule(undefined, text, "delete"), [], text);
+  }
+  assert.deepEqual(rule("u_mfa_enabled", "sys_users"), []);
+  // A field's name the script reads from a --file's JSON is one the analyzer cannot name.
+  const fromJson = "var u = new GlideRecord('sys_user');\nif (u.get('kgfix1')) {\n  u.setValue(JSON.parse(A4S.params.f).field, 'x');\n  u.update();\n}\n";
+  assert.deepEqual(
+    neverOf(judgeFiles({ f: '{"field":"email"}' }, fromJson, APPROVED)).map((f) => f.rule),
+    ["NEVER-CONTROL"],
+  );
 });
 
 test("a listed property named only in a --file counts as one the script spells, in a write of sys_properties (FIX-064)", () => {

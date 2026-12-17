@@ -16,6 +16,7 @@ import {
   NEVER_LIST,
   NEVER_RULES,
   isNeverFieldTable,
+  neverFieldsTaken,
   neverListProblems,
   neverNamesIn,
   neverPropertyHit,
@@ -25,7 +26,7 @@ import {
   neverTableHits,
   validateNeverList,
 } from "../build/never/index.js";
-import { BEFORE_CASES, BODY, PLACES, applies, contextOf, flagsOf, judge, nameOf } from "./never-list-places.mjs";
+import { BEFORE_CASES, BODY, FRAME, PLACES, RHINO, applies, contextOf, fieldOf, flagsOf, judge, nameOf } from "./never-list-places.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (file) => readFileSync(path.join(root, file), "utf8");
@@ -72,9 +73,9 @@ test("before() leaves every matcher without tables or properties alone: the copy
 // ---------------------------------------------------------------------------------------
 // The data file
 
-test("the shipped list is valid, at version 7, frozen, and its rows are the nine the story spec names: seven everywhere, two inside a frame", () => {
+test("the shipped list is valid, at version 8, frozen, and its rows are the nine the story spec names: seven everywhere, two inside a frame", () => {
   assert.deepEqual(neverListProblems(JSON.parse(read("src/never/never-v1.json"))), []);
-  assert.equal(NEVER_LIST.version, 7);
+  assert.equal(NEVER_LIST.version, 8);
   const ids = [
     "WRITE-POLICY-PROPERTY",
     "NEVER-EVIDENCE",
@@ -224,12 +225,40 @@ test("an invalid list is refused whole, and each problem is named", () => {
       /must have exactly one of tables, properties, unresolvedTable, calls, preferences, classWords and records/,
     ],
     [(l) => (matcherOf(l, "control-ip-restriction").recordTables = ["sys_user_grmember"]), /recordTables belongs to a records matcher/],
+    // FIX-274: `fieldsContaining`, a table matcher's parts of a field's name: a non-empty list of
+    // lower-case parts, none empty or holding another, and of a `tables` matcher only.
+    [(l) => (matcherOf(l, "control-mfa-user-field").fieldsContaining = []), /\.fieldsContaining must be a non-empty array/],
+    [(l) => (matcherOf(l, "control-mfa-user-field").fieldsContaining = "mfa"), /\.fieldsContaining must be a non-empty array/],
+    [(l) => (matcherOf(l, "control-mfa-user-field").fieldsContaining = ["mfa", 7]), /\.fieldsContaining\[1\] is not a string/],
+    [(l) => (matcherOf(l, "control-mfa-user-field").fieldsContaining = ["mfa", null]), /\.fieldsContaining\[1\] is not a string/],
+    [(l) => (matcherOf(l, "control-mfa-user-field").fieldsContaining = ["MFA"]), /\.fieldsContaining\[0\] "MFA" is not lower case/],
+    [(l) => (matcherOf(l, "control-mfa-user-field").fieldsContaining = [""]), /\.fieldsContaining\[0\] "" is not a part of a field name/],
+    [(l) => (matcherOf(l, "control-mfa-user-field").fieldsContaining = ["mfa*"]), /\.fieldsContaining\[0\] "mfa\*" is not a part of a field name/],
+    [(l) => (matcherOf(l, "control-mfa-user-field").fieldsContaining = ["multi factor"]), /"multi factor" is not a part of a field name/],
+    [(l) => (matcherOf(l, "control-mfa-user-field").fieldsContaining = ["mfa", "mfa"]), /\.fieldsContaining\[1\] "mfa" is a duplicate/],
+    [(l) => (matcherOf(l, "control-mfa-user-field").fieldsContaining = ["mfa", "u_mfa"]), /\.fieldsContaining\[1\] "u_mfa" holds the matcher's part mfa/],
+    [(l) => (matcherOf(l, "control-mfa").fieldsContaining = ["mfa"]), /\.fieldsContaining belongs to a tables matcher/],
+    [(l) => (matcherOf(l, "control-mfa-exemption-records").fieldsContaining = ["mfa"]), /\.fieldsContaining belongs to a tables matcher/],
+    [(l) => (l.rows[7].match[0].fieldsContaining = ["mfa"]), /rows\[7\]\.match\[0\]\.fieldsContaining belongs to a tables matcher/],
+    [
+      (l) => delete matcherOf(l, "control-mfa-user-field").tables,
+      /must have exactly one of tables, properties, unresolvedTable, calls, preferences, classWords and records/,
+    ],
+    [(l) => delete matcherOf(l, "control-mfa-user-field").fieldsContaining, /fieldNamedAtRunTime needs fields or fieldsContaining/],
   ];
   for (const [edit, problem] of cases) assert.match(problems(edit), problem, String(edit));
+  // FIX-274: a list with a malformed part is refused whole; a matcher may have exact fields beside its parts.
+  const broken = structuredClone(good);
+  matcherOf(broken, "control-mfa-user-field").fieldsContaining = [""];
+  assert.throws(() => validateNeverList(broken), /fieldsContaining\[0\] "" is not a part of a field name/);
+  assert.equal(
+    problems((l) => (matcherOf(l, "control-mfa-user-field").fields = ["u_kgfix_flag"])),
+    "",
+  );
   assert.deepEqual(neverListProblems(null), ["the never list is not a JSON object"]);
   assert.deepEqual(neverListProblems([]), ["the never list is not a JSON object"]);
   assert.throws(() => validateNeverList({ ...good, version: 0 }), /^Error: the never list is not valid: version must be a positive integer$/);
-  assert.equal(validateNeverList(good).version, 7);
+  assert.equal(validateNeverList(good).version, 8);
 });
 
 test("FIX-154: dropTableAndExtensions() drops the tables that extend its own, the knowledge's; without the knowledge, a platform table's counts as every listed table, the customer's own as itself", () => {
@@ -378,7 +407,7 @@ function scriptsOf(matcher) {
   if (matcher.classWords) return classScripts(matcher);
   if (matcher.records) return recordScripts(matcher);
   if (matcher.tables) {
-    const set = matcher.fields ? `gr.${matcher.fields[0]} = 'x';\n` : "";
+    const set = fieldOf(matcher) ? `gr.${fieldOf(matcher)} = 'x';\n` : "";
     matcher.tables.forEach((pattern, i) => {
       for (const op of matcher.ops) {
         const body = `${set}${BODY[op]}\nreturn 1;`;
@@ -590,7 +619,7 @@ test("next names the never rules and the list's version, keeps B-287's words for
   const evidence = judge("var gr = new GlideRecord('sys_audit');\ngr.addQuery('tablename', 'x');\ngr.deleteMultiple();\nlet n = 1;\nreturn n;");
   assert.equal(
     evidence.next,
-    "Remove the writes NEVER-EVIDENCE found; if such a change is needed, a person makes it in the instance. NEVER-EVIDENCE is on ai-4-snow's never list (version 7). No flag unlocks this. Tell the user.",
+    "Remove the writes NEVER-EVIDENCE found; if such a change is needed, a person makes it in the instance. NEVER-EVIDENCE is on ai-4-snow's never list (version 8). No flag unlocks this. Tell the user.",
   );
   assert.ok(
     evidence.findings.some((f) => f.rule === "ES-LEVEL" && f.action === "block"),
@@ -599,11 +628,168 @@ test("next names the never rules and the list's version, keeps B-287's words for
   const both = judge("gs.setProperty('ai4snow.policy', 'x');\ngs.setProperty('glide.rollback.x', 'y');", {}, { protected: true });
   assert.equal(
     both.next,
-    "Remove the write to ai4snow.policy: that property is reserved, and only the instance owner sets it, in the instance. Remove the writes NEVER-CONTROL found too; if such a change is needed, a person makes it in the instance. NEVER-CONTROL, WRITE-POLICY-PROPERTY are on ai-4-snow's never list (version 7). No flag unlocks this. Tell the user.",
+    "Remove the write to ai4snow.policy: that property is reserved, and only the instance owner sets it, in the instance. Remove the writes NEVER-CONTROL found too; if such a change is needed, a person makes it in the instance. NEVER-CONTROL, WRITE-POLICY-PROPERTY are on ai-4-snow's never list (version 8). No flag unlocks this. Tell the user.",
   );
   assert.deepEqual(
     [both.decision, both.writeRefused, both.refused],
     ["block", undefined, ["WRITE-PROPERTY"]],
     "the other X rule is still refused on the protected instance",
   );
+});
+
+// ---------------------------------------------------------------------------------------
+// FIX-274: the Users table's MFA field, failing closed by a part of its name until FIX-187's run names it
+
+const mfaUserField = () => NEVER_LIST.rows.flatMap((row) => row.match).find((matcher) => matcher.id === "control-mfa-user-field");
+
+test("FIX-274: NEVER-CONTROL's MFA family takes an insert or update of sys_user that sets a field whose name holds mfa or multifactor, in any case, or one named at run time; not a delete", () => {
+  const row = NEVER_LIST.rows.find((r) => r.match.includes(mfaUserField()));
+  const matcher = mfaUserField();
+  assert.equal(row.id, "NEVER-CONTROL");
+  assert.deepEqual(
+    [matcher.tables, matcher.ops, matcher.fieldsContaining, matcher.fieldNamedAtRunTime, matcher.fields, matcher.verified],
+    [["sys_user"], ["insert", "update"], ["mfa", "multifactor"], true, undefined, false],
+  );
+  // In the MFA family: after each user's second factors, before the families of the tables.
+  const ids = row.match.map((m) => m.id);
+  assert.equal(ids.indexOf("control-mfa-user-field"), ids.indexOf("control-mfa-user-factors") + 1);
+  for (const op of ["insert", "update"]) {
+    assert.deepEqual(
+      neverTableHits(" SYS_User ", op).map((hit) => `${hit.row.rule} ${hit.matcher.id} ${hit.pattern}`),
+      ["NEVER-CONTROL control-mfa-user-field sys_user"],
+      op,
+    );
+  }
+  assert.deepEqual(neverTableHits("sys_user", "delete"), []);
+  for (const name of ["sys_users", "sys_use", "x_acme_sys_user", "u_sys_user", "sys_user_group"]) assert.deepEqual(neverTableHits(name, "update"), [], name);
+  assert.ok(isNeverFieldTable(" SYS_USER ") && !isNeverFieldTable("sys_user_group") && !isNeverFieldTable("incident"));
+  // The names a place reads, normalized (trimmed, lower case): the part anywhere in the name.
+  const taken = (names) => neverFieldsTaken(matcher, new Set(names));
+  assert.deepEqual(taken(["email", "u_mfa_enabled", "mfa_x", "name", "u_multifactor_y", "enable_multifactor_authn", "active", "locked_out"]), [
+    "u_mfa_enabled",
+    "mfa_x",
+    "u_multifactor_y",
+    "enable_multifactor_authn",
+  ]);
+  // The lead's two parts: another spelling is FIX-187's run's to find.
+  assert.deepEqual(taken(["u_multi_factor", "m_f_a", "email"]), []);
+  // FIX-062's exact names are read as before, in the matcher's order.
+  const dictionary = NEVER_LIST.rows.flatMap((r) => r.match).find((m) => m.id === "control-audit-dictionary");
+  assert.deepEqual(neverFieldsTaken(dictionary, new Set(["attributes", "audit_x", "audit"])), ["audit", "attributes"]);
+});
+
+/** FIX-274's forms: each sets a field the matcher takes, or one named at run time, by an insert or an update. */
+const MFA_FIELD_WRITES = Object.entries({
+  "u_mfa_enabled assigned": "u.u_mfa_enabled = false;",
+  "MFA_x by setValue": "u.setValue('MFA_x', 'false');",
+  "u_multifactor_y by its element": "u.u_multifactor_y.setValue(false);",
+  "a field named at run time": "u.setValue(A4S.params.kgfixField, 'x');",
+}).flatMap(([what, set]) => [
+  [`${what}, insert`, `var u = new GlideRecord('sys_user');\nu.initialize();\nu.user_name = 'kgfix';\n${set}\nu.insert();\nreturn 1;`],
+  [`${what}, update`, `var u = new GlideRecord('sys_user');\nif (u.get('kgfix1')) {\n  ${set}\n  u.update();\n}\nreturn 1;`],
+]);
+
+test("FIX-274: a sys_user insert or update that sets u_mfa_enabled, MFA_x, u_multifactor_y or a field named at run time is refused as NEVER-CONTROL whatever the flags, on both paths, protected and unprotected, and inside a story frame", () => {
+  for (const [what, script] of MFA_FIELD_WRITES) {
+    for (const path of ["", RHINO]) {
+      const plain = judge(path + script);
+      const allow = [...new Set(plain.findings.filter((f) => f.action === "block" && !f.never).map((f) => f.rule))];
+      for (const flags of [{}, { write: true, reason: "approved", allow }, { write: true, reason: "approved", allow, force: true, allowHeavy: true }]) {
+        for (const context of [{ protected: false }, { protected: true }, { protected: false, frame: FRAME }, { protected: true, frame: FRAME }]) {
+          const at = `${what}${path ? " (scan)" : ""}: ${JSON.stringify(flags)} ${JSON.stringify(context)}`;
+          const verdict = judge(path + script, { ...flags, ...(context.protected ? { allowProtected: true, reason: "approved" } : {}) }, context);
+          assert.equal(verdict.decision, "block", at);
+          const finding = verdict.findings.find((f) => f.rule === "NEVER-CONTROL");
+          assert.deepEqual([finding?.action, finding?.resolve, finding?.unlock, finding?.never], ["block", "none", undefined, true], at);
+          assert.ok(verdict.next.includes("No flag unlocks this") && !verdict.next.includes("--"), `${at}: ${verdict.next}`);
+        }
+      }
+    }
+  }
+  // The walk names the field it saw set, or says it cannot name one.
+  const [, update] = MFA_FIELD_WRITES.find(([what]) => what === "u_mfa_enabled assigned, update");
+  assert.match(
+    judge(update).findings.find((f) => f.rule === "NEVER-CONTROL").message,
+    /^GlideRecord\.update\(\) updates records of sys_user in a script that sets u_mfa_enabled, one of the instance's own controls: /,
+  );
+  const [, unnamed] = MFA_FIELD_WRITES.find(([what]) => what === "a field named at run time, insert");
+  assert.match(judge(unnamed).findings.find((f) => f.rule === "NEVER-CONTROL").message, /sys_user in a script that sets a field the analyzer cannot name, /);
+});
+
+test("FIX-274: a sys_user write of name, email, active or locked_out, a delete and a read keep their verdicts in the walk; the text scan, which cannot tell the fields, refuses the insert or update", () => {
+  const allow = ["WRITE-SECURITY-TABLE", "WRITE-BULK"];
+  const summary = (script, flags = {}, context = { protected: false }) => {
+    const verdict = judge(script, flags, context);
+    return [
+      verdict.decision,
+      [...new Set(verdict.findings.filter((f) => f.action === "block").map((f) => f.rule))].sort(),
+      verdict.findings.some((f) => f.never),
+    ];
+  };
+  for (const [op, tier, script] of [
+    [
+      "update",
+      "WRITE-DML",
+      "var u = new GlideRecord('sys_user');\nif (u.get('kgfix1')) {\n  u.name = 'Kgfix';\n  u.setValue('email', 'kgfix@example.com');\n  u.active = false;\n  u.locked_out = true;\n  u.update();\n}\nreturn 1;",
+    ],
+    [
+      "insert",
+      "WRITE-DML",
+      "var u = new GlideRecord('sys_user');\nu.initialize();\nu.user_name = 'kgfix';\nu.name = 'Kgfix';\nu.email = 'kgfix@example.com';\nu.active = true;\nu.locked_out = false;\nreturn u.insert();",
+    ],
+    ["update", "WRITE-BULK", "new GlideQuery('sys_user').where('active', false).updateMultiple({ locked_out: true });\nreturn 1;"],
+    ["delete", "WRITE-BULK", "var u = new GlideRecord('sys_user');\nu.addQuery('u_mfa_enabled', false);\nu.deleteMultiple();\nreturn 1;"],
+    ["delete", "WRITE-DML", "var u = new GlideRecord('sys_user');\nif (u.get('kgfix1')) {\n  u.u_mfa_enabled = false;\n  u.deleteRecord();\n}\nreturn 1;"],
+  ]) {
+    // Their verdicts before FIX-274: WRITE-SECURITY-TABLE's tier X, which --write with its --allow sends, and a protected profile refuses.
+    assert.deepEqual(summary(script), ["block", [tier, "WRITE-SECURITY-TABLE"], false], script);
+    assert.deepEqual(summary(script, { write: true, reason: "approved", allow }), ["warn", [], false], script);
+    assert.deepEqual(
+      summary(script, { write: true, reason: "approved", allow, allowProtected: true }, { protected: true }),
+      ["protected", [tier, "WRITE-SECURITY-TABLE"], false],
+      script,
+    );
+    assert.deepEqual(summary(script, {}, { protected: false, frame: FRAME }), ["block", ["FRAME-READ-STRICT", tier, "WRITE-SECURITY-TABLE"], false], script);
+    // The scan fails closed on an insert or update of the table (as on FIX-062's narrowed rows); a delete keeps its verdict.
+    const scanned = summary(RHINO + script, { write: true, reason: "approved", allow, force: true });
+    assert.deepEqual(scanned, op === "delete" ? ["warn", [], false] : ["block", ["NEVER-CONTROL"], true], script);
+  }
+  for (const script of [
+    "var u = new GlideRecord('sys_user');\nu.addQuery('u_mfa_enabled', true);\nu.setLimit(5);\nu.query();\nreturn u.hasNext() ? u.getValue('u_mfa_enabled') : null;",
+    "return new GlideQuery('sys_user').where('u_mfa_enabled', true).select('user_name', 'u_mfa_enabled').toArray(5);",
+    "var ga = new GlideAggregate('sys_user');\nga.addQuery('u_mfa_enabled', false);\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? ga.getAggregate('COUNT') : 0;",
+  ]) {
+    assert.deepEqual(summary(script), ["pass", [], false], script);
+    assert.deepEqual(summary(RHINO + script, { write: true, reason: "approved", force: true }), ["warn", [], false], script);
+  }
+});
+
+test("FIX-274: another table's field named mfa or multifactor is not this row's, on both paths", () => {
+  for (const table of ["incident", "sys_user_group", "sys_users", "x_acme_user", "u_user_profile"]) {
+    const script = `var r = new GlideRecord('${table}');\nif (r.get('kgfix1')) {\n  r.u_mfa_enabled = false;\n  r.setValue('u_multifactor_y', 'x');\n  r.update();\n}\nreturn 1;`;
+    for (const path of ["", RHINO]) {
+      const verdict = judge(path + script, { write: true, reason: "approved", allow: ["WRITE-SECURITY-TABLE"], force: true });
+      assert.deepEqual(
+        verdict.findings.filter((f) => f.never).map((f) => f.rule),
+        [],
+        `${table}${path ? " (scan)" : ""}`,
+      );
+    }
+  }
+});
+
+test("FIX-274: a growing table name that may spell sys_user keeps its verdict in the walk, where no field the row takes is set; the scan, which cannot tell, refuses the script's write", () => {
+  const close = "function close(r) {\n  r.setValue('state', 7);\n  r.update();\n}\nvar inc = new GlideRecord('incident');\nif (inc.get('abc')) close(inc);\n";
+  for (const line of [
+    "var t = 'sys_user';\nif (inc.active) t += '_group';\nvar n = new GlideRecord(t);",
+    "var t = 'sys_';\nt += 'user';\nvar n = new GlideRecord(t);",
+  ]) {
+    const script = `${close}${line}\nreturn 1;`;
+    assert.notEqual(judge(script, { write: true, reason: "approved" }).decision, "block", line);
+    const neverRules = (verdict) => [...new Set(verdict.findings.filter((f) => f.never).map((f) => f.rule))];
+    assert.deepEqual(neverRules(judge(`${close}${line}\nn.setValue('u_mfa_enabled', false);\nn.update();\nreturn 1;`, { write: true, reason: "approved" })), [
+      "NEVER-CONTROL",
+    ]);
+    assert.deepEqual(neverRules(judge(`${RHINO}${script}`, { write: true, reason: "approved" })), ["NEVER-CONTROL"], line);
+  }
 });

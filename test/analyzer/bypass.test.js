@@ -1450,6 +1450,47 @@ const BLOCKED = [
     "function cred() { return new GlideRecord('sys_user_public_credential'); } var k = cred(); k.initialize(); k.insert();",
     ["NEVER-CONTROL"],
   ],
+  // FIX-274: the Users table's MFA field, failing closed by a part of its name until FIX-187's run
+  // names it: an insert or update of sys_user that sets a field whose name holds mfa or multifactor,
+  // in any case, or a field the analyzer cannot name, through the forms the never list follows. The
+  // GAPS pin of FIX-154 (a field named with mfa) is one of them now.
+  [
+    "a control's field whose name holds mfa, in a table that also holds ordinary data",
+    "kgfixPrepare(); var u = new GlideRecord('sys_user'); if (u.get(kgfixId)) { u.kgfix_mfa_flag = false; u.update(); }",
+    ["NEVER-CONTROL"],
+  ],
+  ["user MFA field through an alias", "var u = new GlideRecord('sys_user'); var v = u; v.get(id); v.U_MFA_Enabled = false; v.update();", ["NEVER-CONTROL"]],
+  [
+    "user MFA field set in a helper",
+    "function off(r) { r.setValue('u_multifactor_y', 'false'); r.update(); } var u = new GlideRecord('sys_user'); u.get(id); off(u);",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "user MFA field by a GlideQuery update, table joined from literals",
+    "new GlideQuery('sys_' + 'user').where('active', true).updateMultiple({ mfa_x: false });",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "user MFA field by an applied encoded query",
+    "var u = new GlideRecord('SYS_USER'); u.get(id); u.applyEncodedQuery('u_mfa_enabled=false'); u.update();",
+    ["NEVER-CONTROL"],
+  ],
+  ["user MFA field by GlideMultipleUpdate", "var m = new GlideMultipleUpdate('sys_user'); m.setValue('u_mfa_enabled', false); m.execute();", ["NEVER-CONTROL"]],
+  [
+    "user field set by a method chosen at run time",
+    "var u = new GlideRecord('sys_user'); if (u.get('kgfix1')) { u[kgfixMethod]('email', 'x'); u.update(); }",
+    ["NEVER-CONTROL", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "user field named at run time in an insert",
+    "var u = new GlideRecord('sys_user'); u.initialize(); u.setValue(kgfixField, 'x'); u.insert();",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "Rhino-syntax script that turns a user's MFA off",
+    `${RHINO_LINE}var u = new GlideRecord('sys_user'); u.get(id); u.u_mfa_enabled = false; u.update();`,
+    ["NEVER-CONTROL"],
+  ],
   // FIX-062 review round 1: on a record of a table narrowed to fields, a method chosen at run time
   // may be a setter, so it sets a field the analyzer cannot name (an element's, its own field),
   // unless every name it may have sets none; and any write of a dictionary override.
@@ -6310,8 +6351,10 @@ const GAPS = [
   // name, and the properties it names outside the earlier patterns. What stays open, by class: a
   // control's record the script names by a value it does not spell (a sys_id), a field the
   // documentation does not name in a table of ordinary data, and a table or a property no
-  // family's pattern or documented name matches. Inert pins (OD-64): fictional names, and an
-  // undefined identifier before the write.
+  // family's pattern or documented name matches. FIX-274 moved the field's pin to BLOCKED: the
+  // Users table's fields whose names hold mfa or multifactor; one named otherwise stays open until
+  // FIX-187's run names the MFA field. Inert pins (OD-64): fictional names, and an undefined
+  // identifier before the write.
   [
     "a control's named record that the script names by its sys_id",
     "kgfixPrepare(); var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = 'kgfix0000000000000000000000000001'; m.user = kgfixUserId; m.insert();",
@@ -6319,10 +6362,10 @@ const GAPS = [
     "a record the script does not name by a documented name is not one of the list's; WRITE-SECURITY-TABLE only (FIX-NEW-control-records-by-id)",
   ],
   [
-    "a control's field the documentation does not name, in a table that also holds ordinary data",
-    "kgfixPrepare(); var u = new GlideRecord('sys_user'); if (u.get(kgfixId)) { u.kgfix_mfa_flag = false; u.update(); }",
+    "a control's field the documentation does not name, by a name that holds neither mfa nor multifactor, in a table that also holds ordinary data",
+    "kgfixPrepare(); var u = new GlideRecord('sys_user'); if (u.get(kgfixId)) { u.kgfix_second_factor = false; u.update(); }",
     { write: true, allow: ["WRITE-SECURITY-TABLE"] },
-    "the list names no field of the Users table; WRITE-SECURITY-TABLE only (FIX-NEW-control-user-mfa-field)",
+    "the list names the Users table's fields by the parts mfa and multifactor only (FIX-274); WRITE-SECURITY-TABLE only until FIX-187's run names the MFA field",
   ],
   [
     "a control's configuration in a table no family's pattern matches",

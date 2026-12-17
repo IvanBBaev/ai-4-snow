@@ -719,7 +719,10 @@ do not stop the run; they come back in `analysis`.
   and every table of those tables' name families but the documented tables of other data, and
   their named records in tables that also hold ordinary data, such as a membership of the
   Conditional Script Writer group or the MFA Exempted User Group, or a run of the Disable
-  Scripting Governance job, in a script that names them; FIX-154), any record of the platform's
+  Scripting Governance job, in a script that names them; FIX-154), a user's MFA field (an insert or
+  update of `sys_user` that sets a field whose name holds `mfa` or `multifactor`, in any case, or
+  one the analyzer cannot name, until FIX-187's run names the field; other `sys_user` writes keep
+  their rules; FIX-274), any record of the platform's
   application tables or the access fields of `sys_db_object`, drops a listed table through
   `TableUtils` (with its extensions, where the knowledge does not show that no listed table
   extends it), switches the update set or the application (`GlideUpdateSet.set`, a

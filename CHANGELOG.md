@@ -912,6 +912,20 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
 
 ### Security
 
+- The never list (version 8) refuses an insert or update of a user (`sys_user`) that sets a field
+  whose name holds `mfa` or `multifactor`, in any case, or a field the analyzer cannot name (a name
+  read at run time, a method chosen at run time, the record handed to code it does not see), as
+  `NEVER-CONTROL`, on every profile under every flag, inside a story frame too: the Users table's
+  MFA field, whose element name the documentation does not give, fails closed by that part of its
+  name until FIX-187's run on an instance names it (FIX-274). Before, `--write` with
+  `--allow WRITE-SECURITY-TABLE` sent it. Other writes of `sys_user`, its deletes included, and
+  its reads keep their verdicts, but in a script only the text scan judges, which cannot tell the
+  fields a write sets: there any insert or update in a script that names `sys_user` is refused, as
+  an update in one that names `sys_dictionary` is. A `TableUtils` drop of `sys_user` is refused
+  as every write of it (FIX-154), `before()` refuses a write target that sets such a field, and the
+  frame's validator a frame that names the table. A table matcher of the list may now be narrowed
+  by parts of a field's name, `fieldsContaining`, which the loader refuses when empty, not a list
+  of lower-case strings, or on a matcher without `tables`.
 - A write in the script of a `javascript:` value in a query, which the instance runs when the query
   runs, is refused whatever the flags (`WRITE-UNRESOLVED-TABLE` with `resolve: "none"`, the frame's
   row in a story frame) where the script, or another such value's script of it, may change the

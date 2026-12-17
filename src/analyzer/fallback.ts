@@ -22,7 +22,8 @@
 // typed by such an assignment (a literal table, or literals joined by `+`), a `setProperty` with
 // such a name, a `GlideMultipleUpdate`/`GlideMultipleDelete` of such a table, and a write of
 // `sys_properties` in a script with a string that names a listed property. A row narrowed to
-// fields counts whatever fields the script sets: the scan cannot tell them. And since only this
+// fields (by their names, or by a part of a name: FIX-274's `sys_user`) counts whatever fields the
+// script sets: the scan cannot tell them, nor rule out one named at run time. And since only this
 // scan judges such a script, it fails closed: when the text names a listed table or property
 // anywhere (a whole word, in any case, a prefix pattern too) and the scan sees any write, that row
 // is refused for the ops of the write. A write is the name of a record-write method anywhere
@@ -105,6 +106,7 @@ import {
   neverRecordTablesNamedIn,
   neverSpelledRecordTableHits,
   isCustomerTable,
+  isFieldMatcher,
   normalizeNeverClass,
   neverPreferenceHit,
   neverPreferenceRunTimeHits,
@@ -1529,7 +1531,7 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
   /** The never list's rows for a record write the scan found (B-019). */
   function neverWrite(offset: number, what: string, ops: readonly NeverOp[], table: string): void {
     for (const op of ops) {
-      for (const h of neverTableHits(table, op)) hit(offset, h.row.rule, what, neverTableEffect(ops, table, h.row.rule, h.matcher.fields !== undefined), table);
+      for (const h of neverTableHits(table, op)) hit(offset, h.row.rule, what, neverTableEffect(ops, table, h.row.rule, isFieldMatcher(h.matcher)), table);
     }
     if (normalizeNeverName(table) === "sys_properties") {
       propertyWrites.push({ offset, what });

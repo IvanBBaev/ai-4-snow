@@ -30,18 +30,19 @@
 //     property-rows.ts does not tie to such names, and a write whose table the analyzer cannot
 //     resolve in a script that names `sys_properties` for more than records it keeps to itself;
 //   - a row narrowed to `fields` (NEVER-TABLE-ACCESS's `sys_db_object`, NEVER-CONTROL's
-//     `sys_dictionary`, FIX-062): a listed write in a script that sets one of the fields, or a
-//     field it cannot name, on such a record, on a record of a table it cannot resolve or on a
-//     value it cannot type, or that lets such a record go where it cannot follow it (an argument
-//     of code it does not see, also a tag's substitution, an array, an object, a returned, thrown
-//     or yielded value). A method chosen at run time on such a record or value (`gr[m](…)`, also
-//     as a tag) sets a field it cannot name, unless every name it may have sets none (FIX-062
-//     review round 1). So does an element's setter on a value it cannot trace to its field, such
-//     as a helper's parameter; an element of such a table handed over sets its field; and such a
-//     record or element given to a helper (by a call, `new` or a tag, or as a default value) is
-//     followed from the helper's parameter to the same places (review round 2). A name read inside
-//     `with` on such a record or an untyped value may be its field, `JSON.stringify` runs a
-//     replacer with the record as `this`, and a direct `eval` reaches the script's variables
+//     `sys_dictionary`, FIX-062), or to the fields whose names hold one of `fieldsContaining`
+//     (NEVER-CONTROL's `sys_user`, FIX-274): a listed write in a script that sets one of the
+//     fields, or a field it cannot name, on such a record, on a record of a table it cannot
+//     resolve or on a value it cannot type, or that lets such a record go where it cannot follow
+//     it (an argument of code it does not see, also a tag's substitution, an array, an object, a
+//     returned, thrown or yielded value). A method chosen at run time on such a record or value
+//     (`gr[m](…)`, also as a tag) sets a field it cannot name, unless every name it may have sets
+//     none (FIX-062 review round 1). So does an element's setter on a value it cannot trace to its
+//     field, such as a helper's parameter; an element of such a table handed over sets its field;
+//     and such a record or element given to a helper (by a call, `new` or a tag, or as a default
+//     value) is followed from the helper's parameter to the same places (review round 2). A name
+//     read inside `with` on such a record or an untyped value may be its field, `JSON.stringify`
+//     runs a replacer with the record as `this`, and a direct `eval` reaches the script's variables
 //     (review round 3); so does `JSON.stringify` by a computed key or through `call`, `apply`
 //     or `bind`, an element is set through `with`, and a bare `getElement(k)` there is the
 //     record's element (review round 4). The fields counted, script-wide, are left in the sink for
@@ -103,6 +104,7 @@ import {
   NEVER_PREFERENCE_TABLE,
   NEVER_RULES,
   isCustomerTable,
+  isFieldMatcher,
   isNeverFieldTable,
   neverCallClasses,
   neverCallHit,
@@ -111,6 +113,7 @@ import {
   neverDropHits,
   neverEveryReceiverCallHits,
   neverEveryTableHits,
+  neverFieldsTaken,
   neverNamesIn,
   neverPreferenceHit,
   neverPreferenceRunTimeHits,
@@ -1638,7 +1641,7 @@ export function neverRule(
       }
       for (const op of ops) {
         for (const hit of neverTableHits(table, op)) {
-          if (hit.matcher.fields) fieldSites.push({ ...site, ops, table, hit });
+          if (isFieldMatcher(hit.matcher)) fieldSites.push({ ...site, ops, table, hit });
           else report(ctx, hit.row.rule, neverTableMessage(site.what, ops, table, hit.row.rule), site.position, undefined, table);
         }
       }
@@ -5829,7 +5832,7 @@ export function neverRule(
           for (const { hit, from } of named) {
             if (!hit.matcher.ops.some((op) => site.ops.includes(op))) continue;
             // A drop deletes every field (FIX-154): no field decides it.
-            if (hit.matcher.fields && site.dropped !== true) fieldSites.push({ ...site, table: null, hit, from });
+            if (isFieldMatcher(hit.matcher) && site.dropped !== true) fieldSites.push({ ...site, table: null, hit, from });
             else report(ctx, hit.row.rule, neverUnresolvedMessage(site.what, site.ops, hit, from, site.dropped === true), site.position, "medium");
           }
           // A drop deletes every record of a table of a control's named records the script names, the
@@ -6056,7 +6059,7 @@ export function neverRule(
       };
       for (const site of fieldSites) {
         const matcher = site.hit.matcher;
-        const named = (matcher.fields ?? []).filter((field) => setFields.has(field));
+        const named = neverFieldsTaken(matcher, setFields);
         const unnamed = matcher.fieldNamedAtRunTime === true && unnamedField;
         if (named.length === 0 && !unnamed) continue;
         const sets = [...named, ...(unnamed ? ["a field the analyzer cannot name"] : [])].join(" and ");

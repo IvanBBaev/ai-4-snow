@@ -3,7 +3,7 @@
 // byte-identically, as its rows multiply them; test/never-list-growth-parts.test.js checks that each form runs once).
 import { test } from "node:test";
 import { neverRows } from "../build/never/index.js";
-import { BODY, RHINO, assertRefused, judge, nameOf } from "./never-list-places.mjs";
+import { BODY, RHINO, assertRefused, fieldOf, judge, nameOf } from "./never-list-places.mjs";
 import { growthPart } from "./support/never-growth.mjs";
 
 for (const [form, spell] of growthPart(2, 2)) {
@@ -13,7 +13,7 @@ for (const [form, spell] of growthPart(2, 2)) {
         for (const pattern of matcher.tables) {
           const name = nameOf(pattern);
           const op = matcher.ops[0];
-          const set = matcher.fields ? `gr.${matcher.fields[0]} = 'x';\n` : "";
+          const set = fieldOf(matcher) ? `gr.${fieldOf(matcher)} = 'x';\n` : "";
           const script = `${spell(name.slice(0, 5), name.slice(5))}var gr = new GlideRecord(t);\n${set}${BODY[op]}`;
           for (const path of ["", RHINO]) {
             const plain = judge(path + script);

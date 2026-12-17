@@ -10,7 +10,8 @@
 // STALE.md sits next to current.txt while the knowledge is stale, so readers that bypass the CLI
 // see it too; a run against another host leaves it.
 
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { instanceKey } from "../identity.js";
 import { acquireLock, LockBusyError, retryFs, type LockOptions } from "../lock.js";
@@ -158,6 +159,8 @@ export interface LiveRecord {
   production?: "true" | "false";
   /** ISO time that flag was read (FIX-195); `at` when absent. The newest read wins when two writers meet. */
   productionAt?: string;
+  /** ISO time that read's answer arrived (FIX-211); `productionAt` or `at` when absent. A `false` replaces this read only if its request left after it. */
+  productionAnsweredAt?: string;
   /** The other instances' last records, newest first (FIX-020); only at the top of live.json. */
   others?: LiveRecord[];
 }
@@ -198,7 +201,13 @@ export function liveRecord(
     ...(build ? { build } : {}),
     ...(live?.instanceName ? { instanceName: live.instanceName } : {}),
     ...(live?.instanceId ? { instanceId: live.instanceId } : {}),
-    ...(production ? { production, ...(productionAt === undefined ? {} : { productionAt: new Date(productionAt).toISOString() }) } : {}),
+    ...(production
+      ? {
+          production,
+          ...(productionAt === undefined ? {} : { productionAt: new Date(productionAt).toISOString() }),
+          productionAnsweredAt: new Date(at).toISOString(),
+        }
+      : {}),
   };
 }
 
@@ -321,10 +330,13 @@ function parseLiveRecord(value: unknown): LiveRecord | undefined {
   )
     return undefined;
   for (const key of ["build", "instanceName", "instanceId"]) if (value[key] !== undefined && typeof value[key] !== "string") return undefined;
-  const { others: _others, production, productionAt, ...record } = value;
+  const { others: _others, production, productionAt, productionAnsweredAt, ...record } = value;
   // Any other value reads as none: the record keeps its identity and `--raw` stays refused.
   if (production !== "true" && production !== "false") return record as unknown as LiveRecord;
-  const read = typeof productionAt === "string" && !Number.isNaN(Date.parse(productionAt)) ? { productionAt } : {};
+  const read = {
+    ...(typeof productionAt === "string" && !Number.isNaN(Date.parse(productionAt)) ? { productionAt } : {}),
+    ...(typeof productionAnsweredAt === "string" && !Number.isNaN(Date.parse(productionAnsweredAt)) ? { productionAnsweredAt } : {}),
+  };
   return { ...record, production, ...read } as unknown as LiveRecord;
 }
 
@@ -335,8 +347,8 @@ function parseLiveRecord(value: unknown): LiveRecord | undefined {
  * With `newer` (a run's own record), the file as it reads once `newer` is recorded: `newer` on top,
  * in place of its own instance's record, so a run is judged by its record over the stored ones.
  */
-export function readLive(root: string, newer?: LiveRecord): LiveRecord | undefined {
-  const stored = readStoredLive(root);
+export function readLive(root: string, newer?: LiveRecord, marks?: LiveMark[]): LiveRecord | undefined {
+  const stored = readStoredLive(root, marks);
   if (!newer) return stored;
   const { others: _others, ...last } = newer;
   const records: LiveRecord[] = [last];
@@ -347,7 +359,11 @@ export function readLive(root: string, newer?: LiveRecord): LiveRecord | undefin
   return others.length ? { ...last, others } : last;
 }
 
-function readStoredLive(root: string): LiveRecord | undefined {
+function readStoredLive(root: string, marks: LiveMark[] = readMarks(root)): LiveRecord | undefined {
+  return applyMarks(readStoredFile(root), marks);
+}
+
+function readStoredFile(root: string): LiveRecord | undefined {
   let value: unknown;
   try {
     value = JSON.parse(readFileSync(path.join(root, LIVE_FILE), "utf8"));
@@ -398,37 +414,162 @@ export function writeAtomic(file: string, text: string): void {
 const LIVE_LOCK_WAIT_MS = 3000;
 export const LIVE_LOCK_FILE = "live.json.lock";
 
-/** When `record`'s production flag was read: its own time, or the run's when it carries none. */
-const readAt = (record: LiveRecord): number => Date.parse(record.productionAt ?? record.at);
+/** When the answer of `record`'s production read arrived: its own time, else the time its request left, else the run's. */
+const answeredAt = (record: LiveRecord): number => Date.parse(record.productionAnsweredAt ?? record.productionAt ?? record.at);
 
 /**
- * `live` with the production flag of the newest read (FIX-195), in one direction only: a `false` read before (or at the
- * same time as) the `true` or the unknown on disk gives way to it. A `true` or an unknown always goes in, so a stored
+ * `live` with the production flag of the newest read (FIX-195), in one direction only: a `false` whose request left
+ * before (or at the same time as) the answer of the `true` or the unknown on disk gives way to it (FIX-211). A `true` or an unknown always goes in, so a stored
  * `false`, whatever time it names, never holds a refusal back. A `false` that names no read time (the run had no clock
  * before its request) gives way to any record of its host that reads `true` or unknown.
  */
 function withNewestProduction(live: LiveRecord, stored: LiveRecord | undefined): LiveRecord {
   const prior = stored ? liveFor(stored, live.host) : undefined;
-  if (live.production !== "false" || !prior || prior.production === "false" || readAt(prior) < (live.productionAt ? Date.parse(live.productionAt) : -Infinity))
+  if (
+    live.production !== "false" ||
+    !prior ||
+    prior.production === "false" ||
+    answeredAt(prior) < (live.productionAt ? Date.parse(live.productionAt) : -Infinity)
+  )
     return live;
   const { production: _own, productionAt: _ownAt, ...rest } = live;
-  return { ...rest, ...(prior.production ? { production: prior.production, productionAt: prior.productionAt ?? prior.at } : {}) };
+  return {
+    ...rest,
+    ...(prior.production
+      ? { production: prior.production, productionAt: prior.productionAt ?? prior.at, productionAnsweredAt: new Date(answeredAt(prior)).toISOString() }
+      : {}),
+  };
+}
+
+/**
+ * What a writer that read `true` or `unknown` leaves when it cannot take live.json's lock in time (FIX-211): a file beside
+ * live.json, created whole under a name of its own and never replaced, so it needs no lock. Every reader of live.json
+ * reads the marks as part of it, and the next writer that holds the lock merges them and removes them.
+ */
+interface LiveMark {
+  file: string;
+  /** Undefined for a mark that does not read: it counts as `unknown` for every host. */
+  host?: string;
+  production: "true" | "unknown";
+  at: number;
+  answeredAt: number;
+  requestAt?: number;
+}
+
+const MARK_PREFIX = `${LIVE_FILE}.mark-`;
+const MARK_FILE = /^live\.json\.mark-[0-9a-f]{16}$/;
+
+function parseMark(file: string, text: string): LiveMark {
+  try {
+    const value: unknown = JSON.parse(text);
+    if (
+      isRecordValue(value) &&
+      value.format === LIVE_FORMAT &&
+      typeof value.host === "string" &&
+      (value.production === "true" || value.production === "unknown")
+    ) {
+      const at = typeof value.at === "string" ? Date.parse(value.at) : NaN;
+      const answered = typeof value.productionAnsweredAt === "string" ? Date.parse(value.productionAnsweredAt) : NaN;
+      const sent = typeof value.productionAt === "string" ? Date.parse(value.productionAt) : NaN;
+      if (!Number.isNaN(at))
+        return {
+          file,
+          host: value.host.toLowerCase(),
+          production: value.production,
+          at,
+          answeredAt: Number.isNaN(answered) ? at : answered,
+          ...(Number.isNaN(sent) ? {} : { requestAt: sent }),
+        };
+    }
+  } catch {
+    /* not one this version reads */
+  }
+  return { file, production: "unknown", at: 0, answeredAt: 0 };
+}
+
+/** The marks beside live.json, oldest read first; a mark that cannot be read counts as `unknown` for every host. */
+function readMarks(root: string): LiveMark[] {
+  let names: string[];
+  try {
+    names = readdirSync(root).filter((name) => MARK_FILE.test(name));
+  } catch {
+    return [];
+  }
+  const marks = names.map((name) => {
+    try {
+      return parseMark(name, readFileSync(path.join(root, name), "utf8"));
+    } catch {
+      return parseMark(name, "");
+    }
+  });
+  return marks.sort((a, b) => a.answeredAt - b.answeredAt || a.file.localeCompare(b.file));
+}
+
+/** `record` as one mark changes it: a `true` goes in; an `unknown` clears the flag, as a writer's own unknown does (FIX-195). */
+function withMark(record: LiveRecord, mark: LiveMark): LiveRecord {
+  const { production: _was, productionAt: _at, productionAnsweredAt: _answered, ...rest } = record;
+  if (mark.production === "unknown") return rest;
+  return {
+    ...rest,
+    production: "true",
+    ...(mark.requestAt === undefined ? {} : { productionAt: new Date(mark.requestAt).toISOString() }),
+    productionAnsweredAt: new Date(mark.answeredAt).toISOString(),
+  };
+}
+
+/** live.json's records as they read once `marks` are merged; a mark of a host with no record adds one. */
+function applyMarks(stored: LiveRecord | undefined, marks: LiveMark[]): LiveRecord | undefined {
+  let records = stored ? [{ ...stored, others: undefined }, ...(stored.others ?? [])] : [];
+  for (const mark of marks) {
+    if (mark.host === undefined) {
+      records = records.map((record) => withMark(record, mark));
+      continue;
+    }
+    const at = records.findIndex((record) => sameInstanceHost(record.host, mark.host!));
+    const base = at >= 0 ? records[at]! : { format: LIVE_FORMAT, at: new Date(mark.at).toISOString(), host: mark.host };
+    const merged = withMark(base, mark);
+    records = at >= 0 ? records.map((record, index) => (index === at ? merged : record)) : [merged, ...records].slice(0, LIVE_INSTANCES_MAX);
+  }
+  const [top, ...others] = records.map(({ others: _others, ...record }) => record as LiveRecord);
+  if (!top) return undefined;
+  return others.length ? { ...top, others } : top;
+}
+
+function leaveMark(root: string, host: string, production: "true" | "unknown", at: number, productionAt: string | undefined, answeredAt: number): void {
+  const file = path.join(root, `${MARK_PREFIX}${randomBytes(8).toString("hex")}`);
+  const text = JSON.stringify({
+    format: LIVE_FORMAT,
+    host: host.toLowerCase(),
+    production,
+    at: new Date(at).toISOString(),
+    ...(productionAt ? { productionAt } : {}),
+    productionAnsweredAt: new Date(answeredAt).toISOString(),
+  });
+  writeAtomic(file, `${text}\n`);
 }
 
 /**
  * Runs `change` while holding live.json's lock, which sits beside it and is its own (the discover lock lasts a whole
  * discover). A writer that cannot take the lock in time writes nothing and says so.
  */
-function underLiveLock(root: string, lock: LockOptions | undefined, change: () => void): void {
+function underLiveLock(root: string, lock: LockOptions | undefined, onBusy: () => boolean, change: (marks: LiveMark[]) => void): void {
   let held;
   try {
     held = acquireLock(path.join(root, LIVE_LOCK_FILE), { waitMs: LIVE_LOCK_WAIT_MS, ...lock });
   } catch (error) {
-    if (error instanceof LockBusyError) throw new Error("live.json is being written by another run; nothing was written");
+    if (error instanceof LockBusyError) {
+      throw new Error(
+        onBusy()
+          ? "live.json is being written by another run; the production read was left as a mark that --raw honors and the next writer merges"
+          : "live.json is being written by another run; nothing was written",
+      );
+    }
     throw error;
   }
   try {
-    change();
+    const marks = readMarks(root);
+    change(marks);
+    for (const mark of marks) rmSync(path.join(root, mark.file), { force: true });
   } finally {
     held.release();
   }
@@ -440,9 +581,14 @@ function underLiveLock(root: string, lock: LockOptions | undefined, change: () =
  */
 export function saveLive(root: string, live: LiveRecord | undefined, lock?: LockOptions): void {
   if (!live) return;
-  underLiveLock(root, lock, () => {
-    const merged = withNewestProduction(live, readStoredLive(root));
-    writeAtomic(path.join(root, LIVE_FILE), `${JSON.stringify(readLive(root, merged), null, 2)}\n`);
+  const busy = (): boolean => {
+    if (live.production === "false") return false;
+    leaveMark(root, live.host, live.production ?? "unknown", Date.parse(live.at), live.productionAt, answeredAt(live));
+    return true;
+  };
+  underLiveLock(root, lock, busy, (marks) => {
+    const merged = withNewestProduction(live, readStoredLive(root, marks));
+    writeAtomic(path.join(root, LIVE_FILE), `${JSON.stringify(readLive(root, merged, marks), null, 2)}\n`);
   });
 }
 
@@ -452,10 +598,26 @@ export function saveLive(root: string, live: LiveRecord | undefined, lock?: Lock
  * read under the lock that saveLive takes, so a writer in between is never overwritten with an older flag.
  */
 export function recordProduction(root: string, host: string, at: number, lock?: LockOptions): void {
-  underLiveLock(root, lock, () => {
-    const { others: _others, productionAt: _was, ...base } = liveFor(readStoredLive(root), host) ?? { format: LIVE_FORMAT, at: "", host: host.toLowerCase() };
-    const record = { ...base, at: new Date(at).toISOString(), production: "true" as const, productionAt: new Date(at).toISOString() };
-    writeAtomic(path.join(root, LIVE_FILE), `${JSON.stringify(readLive(root, withNewestProduction(record, readStoredLive(root))), null, 2)}\n`);
+  const busy = (): boolean => {
+    leaveMark(root, host, "true", at, new Date(at).toISOString(), at);
+    return true;
+  };
+  underLiveLock(root, lock, busy, (marks) => {
+    const stored = readStoredLive(root, marks);
+    const {
+      others: _others,
+      productionAt: _was,
+      productionAnsweredAt: _answered,
+      ...base
+    } = liveFor(stored, host) ?? { format: LIVE_FORMAT, at: "", host: host.toLowerCase() };
+    const record = {
+      ...base,
+      at: new Date(at).toISOString(),
+      production: "true" as const,
+      productionAt: new Date(at).toISOString(),
+      productionAnsweredAt: new Date(at).toISOString(),
+    };
+    writeAtomic(path.join(root, LIVE_FILE), `${JSON.stringify(readLive(root, withNewestProduction(record, stored), marks), null, 2)}\n`);
   });
 }
 

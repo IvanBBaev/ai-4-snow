@@ -169,6 +169,8 @@ export const STORE_IDS: readonly StoreId[] = deepFreeze(Object.keys(REGISTRY) as
 /** Who owns a path: a store (an instance's part, or the install's when `instance` is absent), or a folder that only holds stores. */
 export type Ownership = { store: StoreId; instance?: string } | { container: true; instance?: string };
 
+/** A production read left beside live.json while its lock was held, and its temporary file (FIX-211). */
+const LIVE_MARK = /^live\.json\.mark-[0-9a-f]{16}(?:\.tmp-\d+)?$/;
 const TEMP = /\.tmp-\d+$/;
 /** A temporary file of the attempt guard's writers (src/analyzer/attempts.ts, and the sweep below). */
 const ATTEMPTS_TEMP = /^attempts\.json\.\d+\.tmp$/;
@@ -224,6 +226,7 @@ function knowledgeOwner([name, entry, ...rest]: string[]): Ownership | undefined
   if (entry === "staging") return own("builds", name);
   if (rest.length) return undefined;
   if (named(entry, "live.json")) return own("live", name);
+  if (LIVE_MARK.test(entry)) return own("live", name);
   if (entry.startsWith("live.json.lock") && (entry === "live.json.lock" || LOCK_SIBLING.test(entry.slice("live.json.lock".length)))) return own("locks", name);
   if (named(entry, "capabilities.json")) return own("capabilities", name);
   if (entry === "lock" || (entry.startsWith("lock.") && LOCK_SIBLING.test(entry.slice("lock".length)))) return own("locks", name);

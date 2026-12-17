@@ -3,7 +3,7 @@
 // not `true` runs. Run against the fake Glide runtime as posted.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createRuntime, scriptsPageAnswer } from "../../eval/fake-glide/index.mjs";
 import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
@@ -11,6 +11,7 @@ import { fakeFetch, scriptsBackground } from "../support/fake-fetch.mjs";
 import { tempDir } from "../support/tmp.mjs";
 import { INSTANCE_SCRIPT, instanceInfo, ProductionRefused } from "../../build/knowledge/extract.js";
 import { EXIT, preconditionExit } from "../../build/errors.js";
+import { acquireLock } from "../../build/lock.js";
 import { runScript } from "../../build/runner.js";
 import { productionChange } from "../../build/story/production.js";
 import { PRODUCTION_MESSAGE, PRODUCTION_UNKNOWN_MESSAGE } from "../../build/prelude/production.js";
@@ -318,6 +319,46 @@ test("--raw runs only while the last wrapped run read false: true, an unreadable
   // A dry run posts nothing, so the cache does not matter to it.
   const dry = await cli(["run", file, "-i", "dev", "--raw", "--dry-run"]);
   assert.equal(dry.exit, 0, JSON.stringify(dry.json));
+});
+
+function findLive(env) {
+  const files = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) walk(path.join(dir, entry.name));
+      else if (entry.name === "live.json") files.push(path.join(dir, entry.name));
+    }
+  };
+  walk(dataDir(env));
+  assert.equal(files.length, 1);
+  return files[0];
+}
+
+test("FIX-211: a production read that cannot be recorded leaves a mark: --raw is refused with zero requests, and a later run merges it", async () => {
+  const { raw, wrapped, env } = await rawSession();
+  assert.equal((await wrapped("false")).exit, 0);
+  assert.equal((await raw()).exit, 0);
+  const root = path.dirname(findLive(env));
+  const held = acquireLock(path.join(root, "live.json.lock"), { ttlMs: 60_000 });
+  try {
+    // The refused wrapped run reads true and waits out the lock (3 s): its refusal is kept as a mark beside live.json.
+    const refused = await wrapped("true");
+    assert.equal(refused.exit, 3);
+    assert.match(refused.json.warnings?.join(" ") ?? "", /left as a mark/);
+    assert.equal(JSON.parse(readFileSync(path.join(root, "live.json"), "utf8")).production, "false");
+    assert.equal(readdirSync(root).filter((name) => name.startsWith("live.json.mark-")).length, 1);
+    const out = await raw();
+    assert.deepEqual([out.exit, out.json.precondition?.kind, out.sent], [3, "production", 0]);
+  } finally {
+    held.release();
+  }
+  assert.equal((await wrapped("false")).exit, 0);
+  assert.deepEqual(
+    readdirSync(root).filter((name) => name.startsWith("live.json.mark-")),
+    [],
+  );
+  assert.equal(existsSync(path.join(root, "live.json")), true);
+  assert.equal((await raw()).exit, 0);
 });
 
 test("a live.json that holds another value for production reads as none: --raw is refused, the identity is kept", async () => {

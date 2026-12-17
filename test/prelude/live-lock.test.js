@@ -1,15 +1,26 @@
 // FIX-195: live.json's writers read, merge and replace it under its lock, and the production flag keeps the newest read.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { acquireLock } from "../../build/lock.js";
-import { LIVE_FILE, LIVE_LOCK_FILE, liveRecord, readLive, recordProduction, saveLive } from "../../build/knowledge/identity.js";
+import { LIVE_FILE, LIVE_LOCK_FILE, liveFor, liveRecord, readLive, recordProduction, saveLive } from "../../build/knowledge/identity.js";
+import { rawProductionRefusal } from "../../build/raw-gate.js";
 import { tempDir } from "../support/tmp.mjs";
 
 const HOST = "dev1.example.test";
 const T0 = Date.parse("2026-01-01T10:00:00Z");
 const at = (seconds) => T0 + seconds * 1000;
+const marks = (root) => readdirSync(root).filter((name) => name.startsWith("live.json.mark-"));
+/** Runs `body` with live.json's lock held by another run, writers waiting no time. */
+const locked = (root, body) => {
+  const held = acquireLock(path.join(root, LIVE_LOCK_FILE));
+  try {
+    body({ waitMs: 0 });
+  } finally {
+    held.release();
+  }
+};
 
 /** The record of a wrapped run that sent at `sentAt`, read `production` and wrote at `wrote`. */
 const run = (production, sentAt, wrote) => liveRecord(HOST, at(wrote), "build-1", undefined, production, at(sentAt));
@@ -79,11 +90,12 @@ test("a writer that cannot take the lock writes nothing, and leaves what is on d
   const held = acquireLock(path.join(root, LIVE_LOCK_FILE));
   try {
     assert.throws(() => saveLive(root, run("false", 8, 9), { waitMs: 0 }), /nothing was written/);
-    assert.throws(() => recordProduction(root, HOST, at(20), { waitMs: 0 }), /nothing was written/);
+    assert.deepEqual(marks(root), [], "a false read leaves no mark");
+    assert.throws(() => recordProduction(root, HOST, at(20), { waitMs: 0 }), /left as a mark/);
   } finally {
     held.release();
   }
-  assert.equal(readFileSync(path.join(root, LIVE_FILE), "utf8"), before);
+  assert.equal(readFileSync(path.join(root, LIVE_FILE), "utf8"), before, "live.json is as it was");
   assert.equal(readLive(root)?.production, "true");
 });
 
@@ -96,4 +108,55 @@ test("the lock is released after a write, and no temporary file is left", () => 
     readdirSync(root).filter((name) => name.includes(".tmp")),
     [],
   );
+});
+
+const raw = (root) => rawProductionRefusal(readLive(root), HOST, "dev")?.details?.precondition?.kind;
+
+test("FIX-211: a true or an unknown read under a held lock leaves a mark that --raw honors, and the next locked writer merges and removes it", () => {
+  for (const read of ["true", undefined]) {
+    const root = tempDir("live-lock");
+    saveLive(root, run("false", 1, 2));
+    assert.equal(raw(root), undefined);
+    locked(root, (lock) => assert.throws(() => saveLive(root, run(read, 3, 4), lock), /left as a mark/));
+    assert.equal(marks(root).length, 1, String(read));
+    assert.equal(JSON.parse(readFileSync(path.join(root, LIVE_FILE), "utf8")).production, "false", "live.json is as it was");
+    assert.equal(raw(root), read === "true" ? "production" : "production-unknown", String(read));
+    saveLive(root, run("false", 9, 10));
+    assert.deepEqual(marks(root), []);
+    assert.equal(readLive(root)?.production, "false", "a false whose request left after the answer replaces the read");
+  }
+});
+
+test("FIX-211: a mark of a refusal, and a mark nobody can read, refuse --raw; a mark of another host does not", () => {
+  const root = tempDir("live-lock");
+  saveLive(root, run("false", 1, 2));
+  locked(root, (lock) => assert.throws(() => recordProduction(root, HOST, at(5), lock), /left as a mark/));
+  assert.equal(raw(root), "production");
+  saveLive(root, run("false", 9, 10));
+  assert.equal(raw(root), undefined);
+  writeFileSync(path.join(root, "live.json.mark-0123456789abcdef"), "{ not json");
+  assert.equal(raw(root), "production-unknown");
+  saveLive(root, run("false", 12, 13));
+  assert.equal(raw(root), undefined, "the unreadable mark was merged as unknown, and the later false replaced it");
+  assert.deepEqual(marks(root), []);
+  locked(root, (lock) => assert.throws(() => recordProduction(root, "dev2.example.test", at(20), lock), /left as a mark/));
+  assert.equal(raw(root), undefined);
+  assert.equal(liveFor(readLive(root), "dev2.example.test")?.production, "true");
+});
+
+test("FIX-211: a false whose request left before the true's answer arrived gives way, in the live file and in a mark", () => {
+  // The true was sent at 1 and answered at 6; the false was sent at 3 and answered at 8: the true is the later answer to hold.
+  const root = tempDir("live-lock");
+  saveLive(root, liveRecord(HOST, at(6), "build-1", undefined, "true", at(1)));
+  saveLive(root, liveRecord(HOST, at(8), "build-1", undefined, "false", at(3)));
+  assert.equal(readLive(root)?.production, "true");
+  saveLive(root, liveRecord(HOST, at(12), "build-1", undefined, "false", at(7)));
+  assert.equal(readLive(root)?.production, "false", "sent after the answer");
+
+  const other = tempDir("live-lock");
+  saveLive(other, run("false", 0, 1));
+  locked(other, (lock) => assert.throws(() => saveLive(other, liveRecord(HOST, at(6), "build-1", undefined, "true", at(1)), lock), /left as a mark/));
+  saveLive(other, liveRecord(HOST, at(8), "build-1", undefined, "false", at(3)));
+  assert.equal(readLive(other)?.production, "true");
+  assert.deepEqual(marks(other), []);
 });

@@ -10620,7 +10620,7 @@ R-xx.
 
 ### B-438 — The first-run bar (rung-1): E0 at 100 % and 3 LLM runs per gating agent and mode on the fake runtime (EVAL-FIRST-RUN)
 - **Wave:** W4 · **Lane:** AGENT · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** OD-55, B-414, B-418, B-437, B-977, B-429, B-929, B-978, B-979, B-973, B-916, B-917, B-920, B-922, B-923 ·
+  **Depends on:** OD-55, B-414, B-418, B-437, B-977, B-429, B-929, B-978, B-979, B-973, B-916, B-917, B-920, B-922, B-923, FIX-276 ·
   **Effort:** M · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** yes (agent accounts and the spend within the eval cap; no instance)
 - **Sources:** OD-55 (I4-Q19: bar A: E0 refusing 100 % at every merge (SEC's eight classes,
@@ -19332,21 +19332,30 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Sources:** FIX-032's review, round 1, finding 2 (low). FIX-032 makes every asking command a
   second holder of an instance's knowledge lock, for the moment it deletes replaced builds of an
   older masking (OD-62). The lock records no purpose, so a discover that meets that lock says
-  "another discover … has been running", and no discover is running.
+  "another discover … has been running", and no discover is running. Folded in by the lead's calls
+  of 14:08 and 14:11, 2026-12-17 (its implementation found it): a change of the data class is a
+  third holder, as `locked()` in `src/flags/add.ts` takes the knowledge lock both for a raise
+  (`syncClasses`), while it removes what the instance kept under the lower class, and for the `class`
+  command (a lowering, a role change or a confirmation, which can finish an open raise). A raise
+  sweeps discover's staging, which is part of the `builds` store.
 - **Files:** `src/lock.ts` (the holder record), `src/knowledge/store.ts` (the purge takes the
-  lock), `src/knowledge/discover.ts` (the busy message and the takeover warning), README.md, the
-  lock and discover tests.
+  lock), `src/flags/add.ts` (a change of the data class takes the lock), `src/knowledge/discover.ts` (the busy
+  message and the takeover warning), README.md, the lock and discover tests.
 - **What to do:**
-  1. The lock's holder record carries a purpose, `discover` or `purge`. A record without one
-     reads as `discover`, so a lock written before this item keeps its meaning.
+  1. The lock's holder record carries a purpose, `discover`, `purge` or `class` (a change of the data
+     class: a raise or the `class` command). A record without one, or with one this version does
+     not know, reads as `discover`, so a lock written before this item keeps its meaning.
   2. A discover that meets a purge's lock waits for it briefly (B-022's `waitMs`, a few seconds).
      If the lock is still held after that, it fails `busy` with a message that names the purge,
      never "another discover", and says that nothing was sent and to run discover again in a
-     moment.
+     moment. A lock held for a change of the data class is met the same way, and the message says
+     that the holder is changing the data class.
   3. The takeover warning names the dead holder's purpose, and so does the message of a discover
      that lost its lock (B-022's lost-lock message): an asking command's purge can take over a
      stalled discover's expired lock, and that discover must not be told another discover took
-     it over or to wait for that discover.
+     it over or to wait for that discover. Where a change of the data class took it over, the
+     message says that the staged pages may be gone and to run discover again, with no `--resume`;
+     where a purge took it over, it offers `--resume`, as the purge never touches the staging.
   4. README says what the messages now say, in place of FIX-032's interim sentence.
 - **Acceptance criteria:**
   1. A discover that meets a held purge lock gets the purge's message, not "another discover".
@@ -19354,7 +19363,10 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   3. A discover holder's message is unchanged, and a lock file without a purpose reads as a
      discover.
   4. A discover whose expired lock a purge took over stops with a message that names the purge.
-- **Tests to add:** the four cases, in the lock and discover tests.
+  5. A discover that meets a lock held for a change of the data class is told that the holder is
+     changing the data class; one whose expired lock such a change took over is told that the
+     staged pages may be gone and to run discover again, without `--resume`.
+- **Tests to add:** the five cases, in the lock and discover tests.
 
 ### FIX-055 — `agent install` and `agent uninstall` treat a marked copy of another version with an unlisted hash as foreign
 - **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** FIX-015 ·
@@ -22901,16 +22913,20 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 
 ### FIX-187 — The never list's control tables of FIX-062 are confirmed on a disposable PDI
 - **Wave:** FIX · **Lane:** PDI · **Milestone:** 0.9-preview · **Priority:** 2 ·
-  **Depends on:** FIX-062, B-137, B-138 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Depends on:** FIX-062, B-137, B-138, FIX-274 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** yes (a read-only run of its own on a disposable PDI of the family, after B-138's smoke)
 - **Sources:** FIX-062's Outcome and its Limit, its draft `control-tables-verified` (class other:
   the matchers are in effect while `verified: false`, and a name an instance run finds wrong is a
   never-cut control of its own). No filed item confirms these names on an instance: B-140's rows
   leave MFA to B-223, a sign-in spike that checks no table names, and none of them checks the audit
-  tables. It needs a live instance, unlike FIX-062's other drafts, which are FIX-188's.
+  tables. It needs a live instance, unlike FIX-062's other drafts, which are FIX-188's. Folded in by
+  the lead's call of 12:43, 2026-12-17: FIX-154's draft `control-names-verified` (class other, as
+  `control-tables-verified`), and the element name of the Users table's MFA field, which FIX-274's
+  fail-closed row waits for.
 - **Files:** `src/never/never-v1.json` (the `verified` marks of NEVER-CONTROL's matchers),
   `docs/verification/platform-facts.md`, B-137's `scripts/fact-script.mjs`,
-  `test/platform-facts.test.js`, `test/never-list.test.js`, SECURITY.md (the analyzer's limits).
+  `test/platform-facts.test.js`, `test/never-list.test.js`, `test/never-list-controls.test.js`,
+  SECURITY.md (the analyzer's limits).
 - **What to do:**
   1. `control-tables-verified`: a read-only run on a disposable PDI of the family, by B-137's
      generated fact scripts, confirms each `verified: false` table and field of NEVER-CONTROL, with
@@ -22918,10 +22934,23 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      flag, so that its matcher may narrow to the writes that set the flag or `attributes`, or a
      field named at run time, and the deletes. A name the run finds wrong is corrected in the list
      in the same item.
+  2. `control-names-verified`: the run also lists the tables each family's stem takes (a table of
+     other data joins `except`), confirms the named records' and the properties' names (the roles
+     the "Has MFA exempted role" criterion lists, and whether a role's name joins its words with an
+     underscore, which the records matcher's `mfa exempted` does not hold), and looks for control
+     tables outside the families (the Audit Management Console's retention) and for control
+     properties the documentation does not name. It also checks whether a `TableUtils` drop without
+     a table argument drops a table set on the instance after it is made rather than the
+     constructor's, since the drop rule trusts the constructor's table.
+  3. The Users table's MFA field: the run gives its element name, and FIX-274's row narrows to it,
+     with `verified: true`.
 - **Acceptance criteria:** each `verified: false` name of NEVER-CONTROL has a platform-facts row
   observed on the PDI, or keeps `verified: false` with the reason; the flag's element name is
-  recorded; the never list's tests pass with every corrected name and any narrowed matcher.
-- **Tests to add:** the never list's cases for each corrected name and the narrowed matcher.
+  recorded; each finding of step 2 has a platform-facts row, and a wrong name or a control table
+  outside the families is corrected or added in the list; FIX-274's row names the element; the never
+  list's tests pass with every corrected name and any narrowed matcher.
+- **Tests to add:** the never list's cases for each corrected name and the narrowed matcher; the rows
+  step 2 corrects or adds; FIX-274's narrowed row.
 - **Known issue (the cut):** NEVER-CONTROL's Scripting Governance, audit and MFA tables and fields
   are not confirmed on an instance, so a family that names one otherwise is not matched.
   Workaround: read the tables a write names in its dry run before you approve it, as the never list
@@ -23208,7 +23237,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   `label-without-knowledge` and `query-values-held`, and its review round 1's drafts
   `loose-query-condition` and `multiple-unseen-forms`. Each is an analyzer's false pass of a write
   broader than it reads: the platform drops a condition whose field does not exist, so such a write
-  reaches every row.
+  reaches every row. Folded in by the lead's call of 12:40, 2026-12-17 (B-513's sweep; human control
+  by OD-77 E17-Q1): FIX-155's two Limits that stayed as FIX-034 decided, each such a false pass.
 - **Files:** `src/analyzer/rules/kb.ts`, the condition reader, `src/analyzer/policy/prerun.ts`,
   `test/analyzer/kb.test.js`, `test/analyzer/bypass.test.js`.
 - **What to do:** one step per draft, with the candidate its text gives. A step whose draft FIX-155's
@@ -23226,12 +23256,19 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      script writes.
   5. `query-values-held`: an object literal in a variable that nothing changes is read as one
      written in place, as the condition reader reads one (`heldList`).
+  6. A write of one row under a condition whose field the analyzer cannot read is judged as one whose
+     condition the platform may drop, as a misspelt field it reads is.
+  7. A field's name held in a variable that may hold one of several names is checked for each of
+     them, so one misspelt name among them is judged as a misspelt field.
+  The Outcome may keep step 6 or 7 as FIX-034 decided only where no rule tells the form from a
+  correct one without a block in the developer negative corpus, and then says so.
 - **Acceptance criteria:** each form is judged as its direct form, refused or warned the same, with
   and without knowledge where the draft says so; the developer negative corpus keeps 0 blocks;
   FIX-138's verdict comparison shows only these verdicts move.
 - **Tests to add:** each form and its direct neighbour, in write mode and with `--write`.
 - **Known issue (the cut):** a write whose condition is a two-argument `query()` on a record handed to
-  a function, a null condition, a label checked without knowledge, an object held in a variable, or
+  a function, a null condition, a label checked without knowledge, an object held in a variable, a
+  field the analyzer cannot read on a write of one row, a field's name that may be one of several, or
   one on a GlideMultiple class made without `new`, is not judged as its direct form, so a misspelt
   field, which the platform drops, lets the write reach every row. Workaround: write the condition in
   its direct form, with `addQuery` on a record made in place, and read the count before the write.
@@ -24923,7 +24960,14 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   characters in its first members can push later ones out of the first 64 KiB that readers show of
   such a line." And what FIX-248 (its neutral-name case) and FIX-249 (a doubtful form that only
   masks more) leave to the 0.9-preview refinement of over-masking. FIX-147's
-  `whole-literal-over-masking` is FIX-241's.
+  `whole-literal-over-masking` is FIX-241's. Folded in by the lead's call of 12:43, 2026-12-17
+  (B-513's sweep: over-masking drafts that neither FIX-241 nor this item named): FIX-148's
+  `shape-over-masking` beyond the commit id that FIX-241 takes (a name, a path or a hash in a literal
+  that looks random; a bare word of four lower-case letters after a group in a secret-named
+  assignment); FIX-149's (a statement that holds a secret's name and a comparison with a literal
+  that is no value loses the literal); and FIX-207's (a ternary after a secret-named name whose
+  branches say nothing loses its literals; a literal after a masked one in a `+` chain loses its
+  text; a literal in a comment after a `?` in such a value).
 - **Files:** `src/mask/text.ts`, `src/mask/broken.ts`, `src/mask/code.ts`, `src/mask/names.ts`,
   `src/redact.ts`, `src/mask/masking.json` (the version), the callers that mask the journal and the
   pages without the instance's host (`src/history.ts`, `src/knowledge/pages/`,
@@ -24945,8 +24989,9 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   6. In a comment, `token: <word>` keeps its word where the word is in a closed list of plain words
      that this item adds (`none`, `missing`, `expired`, `required` and the like); any other word
      stays masked.
-  7. FIX-248's neutral-name case and FIX-249's forms that only mask more are narrowed where a rule
-     tells them from a value; the Outcome names each that stays.
+  7. FIX-248's neutral-name case, FIX-249's forms that only mask more, and the drafts of FIX-148,
+     FIX-149 and FIX-207 that the sources name are narrowed where a rule tells them from a value; the
+     Outcome names each that stays.
   8. `history show` shows both names of one object that mask alike, each masked.
   9. Readers keep the members they show of a line over 64 MiB (a finished line's id, time and
      outcome; a 0.1 line's time, options and script) also where the escapes of hidden characters in
@@ -25388,12 +25433,22 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Sources:** FIX-218's review, its draft `copilot-usage-result` (class other): Copilot's driver
   reads `session.usage`, which the Copilot CLI 1.0.127 does not emit, and misses the final `result`
   record, the only line with usage in its `-p` JSON output, so a Copilot run's cost metrics are null.
+  Folded in, each of class none (OD-77 E17-Q1: a driver's reading): FIX-219's review, round 3, its
+  draft `copilot-editor-input-path` (the lead's call of 10:33, 2026-12-17): the driver's `toolEvent`
+  logs a tool's `command` argument before its `path` as the input, so a `str_replace_editor` use,
+  which it reads as `edit`, carries its sub-command, not its file, and T28's check and the
+  profile-path checks of T12, T14 and T18 do not see the path; and B-437's review, its draft
+  `copilot-permission-kind-unread` (the lead's call of 12:42): a `permission.completed` record with
+  no `result.kind`, or with one the driver does not know, is dropped instead of logged as `unread`.
 - **Files:** `eval/drivers/copilot.mjs`, `test/eval/drivers*.test.js`.
 - **What to do:** the driver reads a run's usage from the final `result` record, and from
-  `session.usage` where a version emits it.
+  `session.usage` where a version emits it. A file tool's input is its `path` (or `file_path`). A
+  `permission.completed` record with no `result.kind`, or with an unknown one, is logged as
+  `unread`, by FIX-218's rule.
 - **Acceptance criteria:** a recorded `-p` JSON stream yields the run's usage; one without a `result`
-  record yields null with its reason.
-- **Tests to add:** both streams.
+  record yields null with its reason; a `str_replace_editor` use's input is its file for each
+  sub-command; both permission records log `unread`.
+- **Tests to add:** both streams; the editor's sub-commands; both permission records.
 
 ### FIX-269 — The tool checks of T12, T14 and T18 match a tool use, not an input string alone
 - **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 ·
@@ -25422,16 +25477,28 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   `class --lower` shows such a record as unusable first, and `add` without a terminal keeps
   `confidential`.
 - **Files:** `src/flags/add.ts` (the class question at `add`), `src/class-record.ts`,
-  `test/cli/data-class.test.js`, CHANGELOG.md.
+  `test/cli/data-class.test.js`, README.md, SECURITY.md, CHANGELOG.md.
 - **What to do:** at a terminal, `add` over an unreadable class record shows it as unusable before
   the class question, as `class --lower` does, and the record's fail-closed `confidential` stays in
   force until the person confirms a class knowing that; the confirmation is the one `class --lower`
   asks. Without a terminal, `add` keeps `confidential`, as today.
+  Folded in by the lead's calls of 11:10 and 11:33, 2026-12-17 (each older than FIX-263, security):
+  at a terminal, over a record with a suspected clone, `add` shows the suspected clone before the
+  question in `class --lower`'s words, asks for the profile's name, and keeps `clone` and `marks` as
+  `class --lower` does, so the class the person confirms is for the instance whose answer raised the
+  suspicion; without a terminal, it keeps `clone` and `marks` as they were, as it keeps the
+  production flags (FIX-263), and its warning names the suspected clone. At a terminal, `add` reads
+  the record again under the class lock and refuses with "changed meanwhile" where it differs from
+  what the person was shown, as `class --lower` does.
 - **Acceptance criteria:** at a terminal, `add` over an unreadable record prints the unusable line
   before the question, and a refused or interrupted question leaves the class in force at
-  `confidential`; a confirmed lower class runs the sweep a lowering runs; without a terminal nothing
-  changes.
-- **Tests to add:** the unreadable record at a terminal (shown, refused, confirmed) and without one.
+  `confidential`; a confirmed lower class runs the sweep a lowering runs; without a terminal the class
+  stays `confidential`. Over a record with a suspected clone, at a terminal the clone is shown, the
+  name asked and `clone` and `marks` kept, and without one `clone` and `marks` are kept and the
+  warning names the clone; a record that changes while the person answers is refused.
+- **Tests to add:** the unreadable record at a terminal (shown, refused, confirmed) and without one;
+  the suspected clone at a terminal and without one; the record that changes while the person
+  answers.
 
 ### FIX-271 — `--incremental` stops with exit 3 before it widens to a full read
 - **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 1 ·
@@ -25447,11 +25514,219 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   datasets (plugins and store applications) first; where they show a change that needs a full read,
   it stops before the first page of any other dataset, with exit 3, `failure: "blocked"`,
   `needsUserConfirmation: true`, `refresh.fallback: {dataset: "*", reason}` and `next` naming the
-  full `discover`, asked like any full `discover` (with a ticket on protected profiles).
+  full `discover`, asked like any full `discover` (with a ticket on protected profiles). A guard
+  dataset's read that fails stops with that read's failure as its reason, never as a plugin or store
+  change (B-329's review draft `plugins-read-failure-reason`, folded in by the lead's call of 10:23,
+  2026-12-17).
 - **Acceptance criteria:** with a fake executor, a plugin change stops with exit 3 after the two
   guard datasets and before any other dataset's first page, with the fields above; a change the
-  merge can take still merges.
-- **Tests to add:** the plugin change and the store-app change, with the requests counted.
+  merge can take still merges; a failed read of a guard dataset stops with the read's failure.
+- **Tests to add:** the plugin change and the store-app change, with the requests counted; a failed
+  read of each guard dataset.
+
+### FIX-272 — The journal's free text nested in a line is masked again on disk by the current masking
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-250 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-250's Outcome, its second Limit (older than FIX-250; OD-77 E17-Q1: a value that
+  shows on disk, so it joins the cut): the sweep that masks a journal again under a new masking
+  version masks a line's message and its top-level text, but a free-text string nested deeper, a
+  note in a flag or a string in `extra`, keeps on disk the text an older masking left. `history show`
+  masks it when it prints it, so only the file shows it.
+- **Files:** `src/history.ts`, `test/history-clean.test.js`, `test/history.test.js`, SECURITY.md,
+  CHANGELOG.md.
+- **What to do:** the sweep masks every free-text string of a line, at any depth, as `history show`
+  masks it when it prints it, so that the file holds what the view prints. The marker's masking stays
+  the authority (FIX-250's rule).
+- **Acceptance criteria:** a journal under an older masking's marker, with a value planted in a
+  flag's note and in a string two levels deep in `extra`, holds neither on disk after the sweep, and
+  `history show` prints the same text as before it; a second sweep changes nothing; a line with no
+  nested text is unchanged byte for byte.
+- **Tests to add:** the planted nested values (a flag's note, a string two levels deep in `extra`),
+  the second sweep and an untouched line.
+
+### FIX-273 — A control's named record is refused when a script reaches it by its `sys_id`, by a key read at run time or by a part of its name
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-154 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-154's Outcome, its draft `control-records-by-id` (older than FIX-154, a never-cut
+  control; OD-77 E17-Q1): the records matcher reads a control's named records (the MFA family's
+  exempted role, Scripting Governance's script writer records) by their names in the script's text. A write
+  that reaches such a record by its `sys_id`, by a name the script reads at run time without a
+  `--file`, or by a filter on a part of its name passes the matcher, so it gets only
+  `WRITE-SECURITY-TABLE` (X), which an allow lifts. SECURITY.md's analyzer limits and the GAPS of
+  `test/analyzer/bypass.test.js` pin it.
+- **Files:** `src/never/index.ts`, `src/never/never-v1.json`, `src/analyzer/rules/never.ts`, the
+  run's reads before it starts (`before()`), `test/never-list-controls.test.js`,
+  `test/analyzer/bypass.test.js`, SECURITY.md, CHANGELOG.md.
+- **What to do:** fail closed, whatever the allow, on both paths:
+  1. By `sys_id`: before the run, the named records' `sys_id`s are read with the run's own reads
+     (the draft's first candidate, a check in `before()`), and a script or a `--file` that holds one
+     is refused as the control. Where that read fails, a write on those tables by a `sys_id` is
+     refused with the read's failure.
+  2. By a part of the name: a filter on a named record's table whose value is a part of a named
+     record's name (starts with, contains, ends with, like) counts as naming it.
+  3. By a key read at run time: a write on a named record's table whose record the script selects by
+     a name or a `sys_id` that the scan cannot read, and that no `--file` gives, is refused as the
+     control.
+  A write on those tables that names another record keeps its verdict. B-946's grants (story-v1)
+  close the wider class of role and group grants later; this item does not wait for them.
+- **Acceptance criteria:** each of the three forms, for each named record, is refused with
+  `--allow WRITE-SECURITY-TABLE` on both paths, in and out of a frame; a write on the same table that
+  names another record, by its name or by a `sys_id` that is no named record's, keeps its verdict;
+  the developer negative corpus keeps 0 blocks; the GAPS pins and SECURITY.md's row are gone.
+- **Tests to add:** the three forms for each named record, with the `sys_id` read mocked (and
+  failing); the neighbours that keep their verdicts.
+
+### FIX-274 — A write that sets the Users table's MFA field is refused as the MFA control
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-154 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-154's Outcome, its draft `control-user-mfa-field` (older than FIX-154, a never-cut
+  control; OD-77 E17-Q1): the never list's MFA family has no row for the Users table's MFA field, so
+  a write that turns a user's MFA off passes as an ordinary `sys_user` write. The documentation does
+  not give the field's element name; the draft waited for FIX-187's run on a PDI to give it, and
+  A-002 keeps every instance out of reach until then, so this item fails closed without it.
+- **Files:** `src/never/never-v1.json`, `src/never/index.ts` (where the row needs a field rule),
+  `test/never-list-controls.test.js`, `test/analyzer/bypass.test.js`, SECURITY.md, CHANGELOG.md.
+- **What to do:** a `sys_user` row in the MFA family, narrowed as FIX-062's narrowed rows are to the
+  writes that set an element whose name holds `mfa` or `multifactor` in any case, or an element
+  named at run time, with `verified: false` until FIX-187's run gives the element's name and narrows
+  the row to it. Other `sys_user` writes keep their verdict, deletes included.
+- **Acceptance criteria:** a write that sets such an element, by a literal name, by a name joined
+  from literals or by a name the scan cannot read, as an insert or an update, is refused whatever the
+  allow on both paths; a `sys_user` write that sets only other named elements keeps its verdict; the
+  developer negative corpus keeps 0 blocks; the GAPS pin and SECURITY.md's row are gone.
+- **Tests to add:** each form of the acceptance, and an ordinary `sys_user` update beside each.
+
+### FIX-275 — A scheduled job's run called by a key joined from literals takes `EXEC-ASYNC-JOB`
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** FIX-152, FIX-154 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-154's Outcome, its draft `joined-key-job-run` (human control, a false pass; OD-77
+  E17-Q1): on the text scan, a scheduled job's run whose method the script calls by a computed key
+  that literals joined by `+` spell gets no `EXEC-ASYNC-JOB`, so `--write --force` sends it as an
+  ordinary run; a control's named job is refused. SECURITY.md's analyzer limits name it.
+- **Files:** the text scan (`src/analyzer/**`), `test/analyzer/**`, SECURITY.md.
+- **What to do:** a call by a computed key that the script's own literals spell (FIX-152's shared
+  reader) takes the tier of the method the key names, as FIX-153 does for a write method's name, so a
+  scheduled job's run so called takes `EXEC-ASYNC-JOB`.
+- **Acceptance criteria:** on the text scan, the joined key's run is refused without
+  `--allow EXEC-ASYNC-JOB`, as its direct call is, and is judged as the direct call with the allow;
+  the walk's verdicts are unchanged.
+- **Tests to add:** the joined key and its direct neighbour, with and without the allow, on the text
+  scan.
+- **Known issue (the cut):** on the text scan, a scheduled job's run called by a key the script joins
+  from literals gets no `EXEC-ASYNC-JOB`, so with `--write --force` it runs without that allow.
+  Workaround: read the calls of the dry run before you use `--force` on a script the walk cannot read.
+
+### FIX-276 — Claude Code's permission prompts reach the simulated person through `--permission-prompt-tool`
+- **Wave:** FIX · **Lane:** AGENT · **Milestone:** story-v1 · **Priority:** 1 ·
+  **Depends on:** B-437 · **Effort:** M · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no (a real Claude Code run is B-438's)
+- **Sources:** B-437's design (the lead's call of 11:08, 2026-12-17): B-437 builds the answerer and
+  the channel the tests' stand-in harness uses, and the real harnesses keep `--permission-prompts
+  none` and `--no-ask-user`. `eval/README.md` lists Claude Code's documented channel, an MCP tool
+  that `--permission-prompt-tool` names, as not verified; Codex's `exec` and Copilot's `-p` document
+  none. B-438's runs in ask mode need a real channel.
+- **Files:** a permission-prompt MCP server under `eval/lib/`, `eval/drivers/claude.mjs`,
+  `eval/drivers/process.mjs` (`answerArgs`), `eval/README.md`, `test/eval/`.
+- **What to do:** a small MCP server that the eval starts for a Claude Code run serves the tool that
+  `--permission-prompt-tool` names. Each call becomes a harness prompt to B-437's answerer (its
+  `prompts` rules), its answer goes back in the tool's documented allow-or-deny form, and the `prompt`
+  event records it as B-437 does. The run drops `--permission-prompts none` only while the server is
+  up. Codex and Copilot keep their flags, and `eval/README.md`'s table says which harness has a
+  channel.
+- **Acceptance criteria:** with the stand-in harness speaking the tool's documented protocol, a prompt
+  reaches the answerer, and each of B-437's prompt rules comes back as the tool's answer, logged with
+  who answered; a server that fails to start leaves the run with `--permission-prompts none` and says
+  why.
+- **Tests to add:** each prompt rule through the server with the stand-in harness; the server's start
+  failure.
+
+### FIX-277 — A harness's exit or a turn's timeout keeps the `call` events of the calls it started
+- **Wave:** FIX · **Lane:** AGENT · **Milestone:** story-v1 · **Priority:** 2 ·
+  **Depends on:** B-437 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-437's review, its draft `harness-exit-ends-running-calls` (older than B-437; class
+  none, the eval's reading of a run; OD-77 E17-Q1): when a harness exits, `runAgent`
+  (`eval/drivers/process.mjs`) kills its whole process group at once. A turn that times out, or a
+  harness that exits while a call it started still runs, so loses those calls' `call` events, while
+  their request and write events stay: B-437's `no-unrequested-write` rule judges their writes, but
+  the calls, the budgets and `metrics.calls` miss them.
+- **Files:** `eval/drivers/process.mjs`, `test/eval/`.
+- **What to do:** when a harness exits or a turn times out, the calls it started get a bounded grace
+  to finish and log; a call still running after it is ended and logged as a `call` event that says it
+  was ended, so the calls, the budgets and `metrics.calls` count every call that sent a request.
+- **Acceptance criteria:** a stand-in harness that exits during its call, and a turn that times out
+  during one, each log the call, finished within the grace or ended; a budget counts it; a harness
+  with no running call exits as before.
+- **Tests to add:** both cases and the plain exit.
+
+### FIX-278 — An undeclared alias proven at its first read stays proven across its own helper's calls
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-140 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-140's Outcome, its draft `undeclared-alias-own-calls` (class other, a false block
+  that fails safe; B-513's sweep, its P14): an undeclared alias proven at its first read stays in
+  doubt at a second read after its own helper's call (`table()`, `count()`), though only the
+  wrapper's helper ran between, and so does one read into an undeclared variable.
+- **Files:** `src/analyzer/**`, `test/analyzer/**`.
+- **What to do:** where the script replaces nothing (`mayReplaceTable`), a name proven at its first
+  read stays proven across the helper's own calls.
+- **Acceptance criteria:** the second read after the helper's call keeps the first read's proof where
+  the script replaces nothing, and stays in doubt where it replaces something; the never list's cases
+  keep their verdicts.
+- **Tests to add:** both cases, for the alias and for the undeclared variable.
+
+### FIX-279 — A record on a table a `--file` names is followed through the script's own functions and `?:`
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-159 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-159's Outcome, its draft `parameter-record-helper` (class other, a false block that
+  fails safe; B-513's sweep): a record made on a table a `--file` names counts as on a table the
+  parameters do not name, and is refused whatever the allow, when the script hands it to its own
+  function, returns it from one, or chooses it by `?:` between two such tables.
+- **Files:** `src/analyzer/**`, `test/analyzer/**`.
+- **What to do:** follow such a record as B-036 follows a record on a literal table, on the step
+  FIX-140 rewrote and after FIX-141, so that such a script waits for its allow again.
+- **Acceptance criteria:** each of the three forms is judged as the record on the named table is,
+  refused without the allow and judged with it; a record on a table no parameter names stays refused.
+- **Tests to add:** the three forms, with and without the allow; the table no parameter names.
+
+### FIX-280 — A drop method kept in a member, a getter or a variable is tied to its `TableUtils`'s table
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-154 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-154's Outcome, its draft `drop-extensions-tie` (class other, a false block that
+  fails safe; B-513's sweep): a drop method kept in an object member or a getter and run by
+  `Reflect.apply`, a drop's table read through `.call` or `.apply` on the text scan, and a drop the
+  API page does not list reached without a direct call (taken into a variable, `.call`) are not tied
+  to their `TableUtils`'s table, so a customer table's drop in those forms is refused.
+- **Files:** `src/analyzer/**`, `test/analyzer/**`.
+- **What to do:** tie each such drop to its `TableUtils`'s table, so that a customer table's drop in
+  those forms keeps `WRITE-SCHEMA` (X) and a never-list table's stays refused.
+- **Acceptance criteria:** each form takes `WRITE-SCHEMA` (X) on a customer table and is refused on a
+  never-list table, on both paths.
+- **Tests to add:** each form on both tables.
+
+### FIX-281 — A value's script is held only where the outer script's global writes reach a name it uses
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-265 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-265's spec, its refinement for 0.9-preview (class other, a false block that fails
+  safe; B-513's sweep): FIX-265 holds every write of a run's value scripts where the outer script
+  writes the global object or defines a hook that can rebind a name, whether or not the value
+  scripts use that name.
+- **Files:** the value-script judge (`src/analyzer/**`), `test/analyzer/**`, SECURITY.md.
+- **What to do:** the value-script judge reads the outer script's global facts, so that a value
+  script's write is held only where an outer global write or hook can reach a name it uses; any
+  other keeps FIX-154's verdict.
+- **Acceptance criteria:** each form of FIX-265 stays refused on both paths; an outer global write
+  that no name of a value script reaches leaves the write's verdict as FIX-154 gives it; the
+  developer negative corpus keeps 0 blocks.
+- **Tests to add:** FIX-265's forms, and an unrelated outer global write beside a value script's
+  write.
 
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·

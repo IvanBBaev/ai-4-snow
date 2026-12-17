@@ -787,16 +787,13 @@ const captures = (runtime) => runtime.rows("sys_update_xml").map((row) => row.na
 
 test("capture (OD-54 I4-U8, I4-U11; B-971's map): three sys_choice inserts for one field give one coalesced row in the user's set, updated in place, and a version per change", () => {
   const { runtime, scope, set } = inStory();
+  const choice = (value) => `c.name = 'x_acme_story_tracked'; c.element = 'value'; c.value = '${value}'`;
   for (const value of ["a", "b", "c"])
-    result(
-      `var c = new GlideRecord('sys_choice'); c.name = 'x_acme_story_item'; c.element = 'state'; c.value = '${value}'; c.label = '${value}'; return c.insert() !== null;`,
-      runtime,
-    );
-  const name = "sys_choice_set_x_acme_story_item_state";
-  assert.deepEqual(
-    runtime.rows("sys_update_xml").map((row) => [row.name, row.type, row.action, row.application, row.update_set, row.sys_updated_by, row.sys_mod_count]),
-    [[name, "Choice", "INSERT_OR_UPDATE", scope, set, "admin", "2"]],
-  );
+    result(`var c = new GlideRecord('sys_choice'); ${choice(value)}; c.label = '${value}'; return c.insert() !== null;`, runtime);
+  const name = "sys_choice_set_x_acme_story_tracked_value";
+  const capture = () =>
+    runtime.rows("sys_update_xml").map((row) => [row.name, row.type, row.action, row.application, row.update_set, row.sys_updated_by, row.sys_mod_count]);
+  assert.deepEqual(capture(), [[name, "Choice", "INSERT_OR_UPDATE", scope, set, "admin", "2"]]);
   const versions = runtime.rows("sys_update_version").filter((row) => row.name === name);
   assert.deepEqual(
     versions.map((row) => [row.state, row.source_table, row.source]),
@@ -806,12 +803,17 @@ test("capture (OD-54 I4-U8, I4-U11; B-971's map): three sys_choice inserts for o
       ["current", "sys_update_set", set],
     ],
   );
-  // A delete captures in place too, as DELETE.
-  result("var c = new GlideRecord('sys_choice'); c.get('value', 'b'); return c.deleteRecord();", runtime);
-  assert.deepEqual(
-    runtime.rows("sys_update_xml").map((row) => [row.name, row.action, row.sys_mod_count]),
-    [[name, "DELETE", "3"]],
-  );
+  const listed = () => [...runtime.rows("sys_update_xml")[0].payload.matchAll(/<value>(\w+)<\/value>/g)].map((m) => m[1]);
+  assert.deepEqual(listed(), ["a", "b", "c"], "the payload holds every choice of the field");
+  // The name stands for the field's whole list: a delete leaves it INSERT_OR_UPDATE while a choice is left, DELETE once the last goes.
+  const remove = (where) =>
+    `var c = new GlideRecord('sys_choice'); c.addQuery('name', 'x_acme_story_tracked'); c.addQuery('element', 'value'); ${where}c.query(); c.deleteMultiple(); return true;`;
+  result(remove("c.addQuery('value', 'b'); "), runtime);
+  assert.deepEqual(capture(), [[name, "Choice", "INSERT_OR_UPDATE", scope, set, "admin", "3"]]);
+  assert.deepEqual(listed(), ["a", "c"]);
+  result(remove(""), runtime);
+  assert.deepEqual(capture(), [[name, "Choice", "DELETE", scope, set, "admin", "5"]]);
+  assert.equal(runtime.rows("sys_update_version").filter((row) => row.name === name).length, 6, "a version per change: three inserts, three deletes");
 });
 
 test("a sys_dictionary insert writes its documentation companion, and each captures under B-971's names (OD-54 I4-U11: FAKE-D8 writes the companions)", () => {
@@ -820,9 +822,10 @@ test("a sys_dictionary insert writes its documentation companion, and each captu
     "var d = new GlideRecord('sys_dictionary'); d.name = 'x_acme_story_item'; d.element = 'u_extra'; d.column_label = 'Extra'; d.internal_type = 'string'; return d.insert();",
     runtime,
   );
+  const documentation = (element) => runtime.rows("sys_documentation").filter((row) => row.name === "x_acme_story_item" && row.element === element);
   assert.deepEqual(
-    runtime.rows("sys_documentation").map((row) => [row.name, row.element, row.language]),
-    [["x_acme_story_item", "u_extra", "en"]],
+    documentation("u_extra").map((row) => [row.label, row.language]),
+    [["Extra", "en"]],
   );
   const expected = expectedNames(
     [{ op: "insert", table: "sys_dictionary", sysId: id, fields: { name: "x_acme_story_item", element: "u_extra" } }],
@@ -840,6 +843,24 @@ test("a sys_dictionary insert writes its documentation companion, and each captu
       ["insert", "sys_documentation", true],
     ],
   );
+  // An existing field has its documentation already: an update of its entry captures it again and writes nothing more.
+  assert.deepEqual(
+    documentation("short_description").map((row) => [row.label, row.language]),
+    [["Short description", "en"]],
+  );
+  const writes = runtime.writes.length;
+  result(
+    "var d = new GlideRecord('sys_dictionary'); d.addQuery('name', 'x_acme_story_item'); d.addQuery('element', 'short_description'); d.query(); d.next(); d.max_length = 200; return d.update() !== null;",
+    runtime,
+  );
+  assert.deepEqual(
+    runtime.writes.slice(writes).map((write) => [write.op, write.table]),
+    [["update", "sys_dictionary"]],
+  );
+  assert.deepEqual(captures(runtime).slice(2), [
+    "sys_dictionary_x_acme_story_item_short_description",
+    "sys_documentation_x_acme_story_item_short_description_en",
+  ]);
 });
 
 test("a table is tracked by its collection's attributes, never by its kind (OD-51 I4-Q2, OD-43 D5): x_acme_story_item captures nothing, x_acme_story_tracked (update_synch) captures as <table>_<sys_id>", () => {
@@ -981,8 +1002,13 @@ test("a cancel during a hanging POST keeps the writes so far and marks its row c
   assert.deepEqual(written(), ["first"], "the cancel kept the first write, and the second never happened");
   assert.equal(runtime.cancel(), false, "nothing hangs any more");
 
-  // hangAfter arms one run; an aborted request fails as fetch does, and its run hangs until a cancel.
+  // hangAfter arms one run: a run that writes no more than its count ends as usual and uses it up. An aborted request
+  // fails as fetch does, and its run hangs until a cancel.
   assert.equal(runtime.run(wrapScript("return 2;", NONCE)).hung, undefined);
+  runtime.hangAfter(1);
+  const insert = (text) => `var r = new GlideRecord('incident'); r.short_description = '${text}'; r.insert(); `;
+  assert.equal(runtime.run(wrapScript(`${insert("within")}return 4;`, NONCE)).hung, undefined, "one write is not past the point");
+  assert.equal(runtime.run(wrapScript(`${insert("after one")}${insert("after two")}return 5;`, NONCE)).hung, undefined, "the hang was used up");
   runtime.hangAfter(0);
   const controller = new AbortController();
   const aborted = answer({

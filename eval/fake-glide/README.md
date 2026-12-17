@@ -68,8 +68,8 @@ runtime.rows("incident");                              // current rows, for a gr
 Records report `[object GlideRecord]` / `[object GlideElement]`, so the wrapper's replacer
 converts a returned record as it would on the platform. Wording of the platform's compile,
 runtime and timeout lines is provisional (B-219). Not modelled: ACLs, business rules
-(except the rules a test seeds), transactions and rollback; applications and table access only as
-the story behaviours below.
+(except the rules a test seeds), transactions; applications, table access, a run that hangs and
+rollback only as the story behaviours below.
 
 ## Story behaviours (B-904, B-905)
 
@@ -118,23 +118,25 @@ counterpart).
 | `db.commitUpdateSet(name, rows)`: the rows keep the times they carry; `sys_remote_update_set` (`committed`), `sys_update_set` (`complete`) and one `sys_update_xml` per row get the time of the commit | OD-33 (Q1-B); B-139 observes it | provisional |
 | `db.recorded(write)` and `db.rollBack(context)`: a rollback puts the rows back as they were, their older times and `sys_mod_count` included; a deleted row comes back at the end of its table | OD-44 (Q6); B-145 observes it | provisional |
 | Seed option `sysIdOrder: "caseless"`: a query orders and compares `sys_id` without regard to case | B-323 | invented |
-| A write to a tracked table, a script's or a UI edit, upserts one `sys_update_xml` row per update name and set: B-971's name, `type` (the table's label), `action` (`INSERT_OR_UPDATE` or `DELETE`), `application`, `update_set`, `sys_updated_by`, `sys_updated_on`; a later change in that set updates the row in place (`sys_mod_count` +1). Capture rows are no write of the run (`runtime.writes`) | OD-54 (I4-U8: capture rows by the names' pattern, a row from the UI by the same account; I4-U11); B-971; B-905 | provisional |
+| A write to a tracked table, a script's or a UI edit, upserts one `sys_update_xml` row per update name and set: B-971's name, `type` (the table's label), `action` (`INSERT_OR_UPDATE` or `DELETE`), `application`, `update_set`, `sys_updated_by`, `sys_updated_on`; a later change in that set updates the row in place (`sys_mod_count` +1). A coalesced name (a map row with a name and fields of its own: `sys_choice_set_…`, `sys_dictionary_…`, `sys_documentation_…`) stands for every record that gives it: it stays `INSERT_OR_UPDATE` while one of them is left and is `DELETE` once the last goes, and its payload holds them all (B-140). Capture rows are no write of the run (`runtime.writes`) | OD-54 (I4-U8: capture rows by the names' pattern, a row from the UI by the same account; I4-U11; its reason: the types that collect into one record); B-971; B-905 | provisional |
 | The set is the writer's current set of the record's application (its `sys_scope`, else its table's); an insert's is the session's application's | OD-54 (I4-U11, I4-U12); B-905 | provisional |
 | A table is tracked as B-971's rule reads its facts: a map row, a `sys_metadata` child, or `update_synch` in its collection's `attributes` (`sys_dictionary`, element empty), never its kind. A fresh dictionary sets `update_synch=true` on the tables `src/analyzer/data/update-capture.json` tracks, never on the update-set and execution-history tables; a seed table's `attributes` sets its own (`x_acme_story_tracked` beside the untracked `x_acme_story_item`). A table the map leaves unmapped captures nothing | OD-51 (I4-Q2), OD-43 (D5), OD-54 (I4-U11); B-971 | provisional |
-| B-971's companion records are written with their record and capture under their own names: a dictionary entry's `sys_documentation` (its `name`, `element`, language `en`); the write is logged with `companion: true` | OD-54 (I4-U11: FAKE-D8 writes the companion records); B-971 | provisional |
+| Every field has its `sys_documentation` record in a fresh dictionary (its label, language `en`). B-971's companion records are written with their record and capture under their own names: a dictionary entry's insert inserts its documentation (its `name`, `element`, language `en`, label the column label), an update captures it again, a delete deletes it; the write is logged with `companion: true` | OD-54 (I4-U11: FAKE-D8 writes the companion records); B-971 | provisional |
 | Each captured change adds a `sys_update_version` row (`source_table` `sys_update_set`, `source` the set); the newest of a name is `current`, the ones before it `previous` | B-905 | provisional |
 | A capture's `payload`, and a version's, holds the record's values; a script that reads it or queries by it fails with `Security restricted` | OD-54 (I4-U11: the response never carries `payload`) | invented |
 | Every POST adds a `sys_script_execution_history` row: `script` as posted (the CLI's trailer in it), `result` (the page's lines), `started`, `finished`, `executed_by`, `rollback_context`, and `state` (`complete`, `running`, `cancelled`; the fake's field) | OD-54 (I4-U8: a row in execution history for every POST); B-028 | provisional |
 | `runtime.runOutOfBand(script)`: the run user's account runs a script outside the CLI; its row has no trailer of the CLI's | OD-54 (I4-U8: a row in execution history outside the frame) | invented |
 | Execution-history rows that started before the retention are gone: `glide.script_execution_history.retention_days` days when set, else 7; `runtime.advanceClock(ms)` moves the clock | OD-54 (I4-U8: the history's expiry by the clock) | provisional |
-| `runtime.hangAfter(n)`: the next run hangs once it has made `n` writes; no later write happens, its row stays `running` and its POST waits. `runtime.cancel()` (`cancelPageAnswer` answers `GET cancel_my_transaction.do` with it) keeps the writes so far, marks the row `cancelled` and answers the POST with its page and no line; an aborted request fails as fetch does | OD-54 (I4-U8: the effect of a cancel); P13 | provisional |
+| `runtime.hangAfter(n)`: the next run hangs at its first write past `n`: that write and every later one do not happen, its row stays `running`, and its POST waits; a run that writes `n` times or fewer ends as usual and uses it up. `runtime.cancel()` (`cancelPageAnswer` answers `GET cancel_my_transaction.do` with it) keeps the writes so far, marks the row `cancelled` and answers the POST with its page and no line; an aborted request fails as fetch does | OD-54 (I4-U8: the effect of a cancel); P13 | provisional |
 | `runtime.lockAccount()` fails every sign-in (`loginPageAnswer` answers `POST login.do`: the login page saying the account is locked); `lockAccount(false)` unlocks it | OD-54 (I4-U8: a switch that locks the account) | provisional |
 | A run that records for rollback keeps a context with its writes' before-images; `runtime.rollback(contextId)` restores them newest first (an inserted row goes, a deleted one comes back at the end of its table, a property takes its value again), skips a record changed after the run, and lists an event (deferred) and a schema write as not reversible; its writes are logged with no run and `rollback` | OD-54 (I4-U8: a rollback); P7 | provisional |
 
 Not modelled in v0 (2): `GlideFilter`, `GlideDigest` and the REST facade (OD-54); the execution
 history of a POST that is not a script run; what a rollback leaves in capture, and whether it
 captures an undone insert as a delete (P5); a rollback context's expiry; a capture under a name the
-map cannot fill (a name field missing).
+map cannot fill (a name field missing); the capture of a property, as `gs.setProperty` writes the
+property map, not a `sys_properties` row. B-904's `db.recorded` and `db.rollBack` take a capture's
+rows back with the rows they restore (they compare every table), which `runtime.rollback` does not.
 
 ## The default seed (`seed.json`)
 
@@ -151,7 +153,7 @@ map cannot fill (a name field missing).
 | Custom table, label ≠ name | `x_acme_fsm_job` "Work Order": 3 in state `open`, 4 active |
 | Policies and ACLs on `x_acme_order` (B-636; records only, the runtime applies none of them) | UI policy "Cancelled order needs a reason" (two actions: `u_reason` mandatory, `u_approver` read-only), data policy "Reason on import" (`u_reason` mandatory), ACLs `x_acme_order` read and `x_acme_order.u_reason` write |
 
-`sys_db_object`, `sys_dictionary` and `sys_choice` are derived from the table definitions, and
+`sys_db_object`, `sys_dictionary`, `sys_choice` and `sys_documentation` are derived from the table definitions, and
 100 filler tables make the knowledge plausible, so `discover` works against the fake instance.
 
 ### Seed format

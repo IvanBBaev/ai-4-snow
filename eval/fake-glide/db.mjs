@@ -158,7 +158,7 @@ const PLATFORM_TABLES = {
   },
 };
 
-const DERIVED = ["sys_db_object", "sys_dictionary", "sys_choice"];
+const DERIVED = ["sys_db_object", "sys_dictionary", "sys_choice", "sys_documentation"];
 const GUID = /^[0-9a-f]{32}$/;
 const OPERATIONS = { insert: "create", update: "update", delete: "delete" };
 
@@ -469,6 +469,12 @@ export class Database {
             sys_scope: "global",
           });
         }
+      } else if (name === "sys_documentation") {
+        // B-905: every field has its documentation record, as on an instance: its label, in English.
+        const own = table.parent ? table.fields : new Map([...Object.entries(SYS_FIELDS).map(([f, d]) => [f, normaliseField(f, d)]), ...table.fields]);
+        for (const [element, def] of own) {
+          rows.push({ sys_id: hashId("sys_documentation", table.name, element, "en"), name: table.name, element, label: def.label, language: "en" });
+        }
       } else {
         for (const [element, def] of table.fields) {
           Object.entries(def.choices ?? {}).forEach(([value, label], sequence) => {
@@ -610,6 +616,7 @@ export class Database {
     if (this.idTaken(id)) throw new Error(`place: sys_id ${id} is taken`);
     const row = this.complete(table, values, id);
     this.tables.get(table).rows.push(row);
+    this.touched(table);
     return row;
   }
 
@@ -679,7 +686,7 @@ export class Database {
     for (const [field, to] of Object.entries(next)) if (row[field] !== to) diff[field] = { from: row[field] ?? "", to };
     if (!Object.keys(diff).length) return row;
     this.beforeWrite();
-    const before = { ...row };
+    const before = this.context ? { ...row } : null;
     Object.assign(row, next);
     const stamp = this.tick();
     if (autoSysFields) {
@@ -917,17 +924,33 @@ export class Database {
     if (own) {
       const application = op === "insert" ? this.session(user).application : this.recordApplication(row);
       const set = this.updateSetFor(application, this.session(user));
-      this.upsertCapture(own.name, { table, action: op === "delete" ? "DELETE" : "INSERT_OR_UPDATE", row, application, set, user });
+      this.upsertCapture(own.name, { table, ...this.captureState(op, row), application, set, user });
     }
     this.writeCompanions(op, row, user, external);
   }
 
+  /**
+   * A coalesced name (B-971: a map row with a name and fields of its own) stands for every record that gives it: its
+   * capture stays INSERT_OR_UPDATE while one of them is left, DELETE once the last goes, and its payload holds them all.
+   */
+  captureState(op, row) {
+    const table = row.sys_class_name;
+    const mapped = NAME_MAP.rows.find((entry) => entry.table === table);
+    if (!mapped || mapped.name === NAME_MAP.default.name || mapped.fields.length === 0)
+      return { action: op === "delete" ? "DELETE" : "INSERT_OR_UPDATE", records: [row] };
+    const members = this.tables.get(table).rows.filter((other) => mapped.fields.every((field) => other[field] === row[field]));
+    return members.length ? { action: "INSERT_OR_UPDATE", records: members } : { action: "DELETE", records: [row] };
+  }
+
   /** One sys_update_xml row per name and set, updated in place by a later change in that set; a version per change. */
-  upsertCapture(name, { table, action, row, application, set, user }) {
+  upsertCapture(name, { table, action, records, application, set, user }) {
     const stamp = formatTime(this.now);
     const type = this.tables.get(table)?.label ?? table;
-    const fields = Object.entries(userValues(row)).map(([field, value]) => `<${field}>${escapeXml(value)}</${field}>`);
-    const payload = `<?xml version="1.0" encoding="UTF-8"?><record_update table="${table}"><${table} action="${action}">${fields.join("")}</${table}></record_update>`;
+    const body = records.map((record) => {
+      const fields = Object.entries(userValues(record)).map(([field, value]) => `<${field}>${escapeXml(value)}</${field}>`);
+      return `<${table} action="${action}">${fields.join("")}</${table}>`;
+    });
+    const payload = `<?xml version="1.0" encoding="UTF-8"?><record_update table="${table}">${body.join("")}</record_update>`;
     const updates = this.tables.get("sys_update_xml").rows;
     const found = updates.find((other) => other.name === name && other.update_set === set);
     if (found)
@@ -962,7 +985,11 @@ export class Database {
     versions.push(this.complete("sys_update_version", { ...version, ...stamps }, hashId("sys_update_version", name, ++this.versions)));
   }
 
-  /** B-971's companion records of a written record (a dictionary entry's documentation): each is written, and captures itself. */
+  /**
+   * B-971's companion records of a written record (a dictionary entry's documentation): one is inserted with its record
+   * (its label the entry's column label), captured again with its record's update, and deleted with it; each captures
+   * itself.
+   */
   writeCompanions(op, row, user, external) {
     const mapped = NAME_MAP.rows.find((entry) => entry.table === row.sys_class_name);
     for (const companion of mapped?.companions ?? []) {
@@ -974,7 +1001,10 @@ export class Database {
       if (op === "delete") {
         if (found) this.delete(found, options);
       } else if (found) this.captured("update", found, user, { external });
-      else this.insert(companion.table, values, { ...options, rules: false });
+      else if (op === "insert") {
+        const label = companion.table === "sys_documentation" && row.column_label ? { label: row.column_label } : {};
+        this.insert(companion.table, { ...values, ...label }, { ...options, rules: false });
+      }
     }
   }
 
@@ -1022,9 +1052,10 @@ export class Database {
     if (!context) return;
     this.context = null;
     context.finals = new Map();
+    const find = this.lookup();
     for (const entry of context.entries) {
       const key = this.contextKey(entry);
-      if (key && !context.finals.has(key)) context.finals.set(key, { entry, state: this.stateOf(entry) });
+      if (key && !context.finals.has(key)) context.finals.set(key, { entry, state: this.stateOf(entry, find) });
     }
   }
 
@@ -1037,9 +1068,18 @@ export class Database {
     return entry.op === "setProperty" ? `property ${entry.name}` : `${entry.table} ${entry.sysId}`;
   }
 
-  stateOf(entry) {
+  /** Rows by table and sys_id, each table indexed once: a bulk write's context reads many records. */
+  lookup() {
+    const indexes = new Map();
+    return (table, sysId) => {
+      if (!indexes.has(table)) indexes.set(table, new Map((this.tables.get(table)?.rows ?? []).map((row) => [row.sys_id, row])));
+      return indexes.get(table).get(sysId);
+    };
+  }
+
+  stateOf(entry, find) {
     if (entry.op === "setProperty") return JSON.stringify(this.properties[entry.name] ?? null);
-    return JSON.stringify(this.tables.get(entry.table)?.rows.find((row) => row.sys_id === entry.sysId) ?? null);
+    return JSON.stringify(find(entry.table, entry.sysId) ?? null);
   }
 
   /**
@@ -1054,8 +1094,11 @@ export class Database {
     context.rolledBack = true;
     const report = { restored: [], skipped: [], notReversible: [] };
     const skipped = new Set();
+    const find = this.lookup();
     for (const [key, { entry, state }] of context.finals) {
-      if (this.stateOf(entry) === state) continue;
+      // A record of a table dropped since is listed as not reversible below, not as skipped.
+      if (entry.op !== "setProperty" && !this.hasTable(entry.table)) continue;
+      if (this.stateOf(entry, find) === state) continue;
       skipped.add(key);
       report.skipped.push(entry.op === "setProperty" ? { property: entry.name } : { table: entry.table, sysId: entry.sysId });
     }

@@ -3567,11 +3567,29 @@ function additive(text: string, read: (text: string, compound: boolean, first: b
   const readingsOf = [...(shapeRead ? [secretShapes, ...(shapes ? [literalShapes] : [])] : []), ...(compareRead ? [comparedLiterals] : [])];
   const extra = readingsOf.map((reading) => ({ reading, value: reading(text) })).filter((e) => e.value !== text);
   const compound = compoundShapes(text);
-  if (!compound && extra.length === 0) return before;
+  if (!compound && extra.length === 0) return compareRead ? settleCompared(before) : before;
   const readings: Merged[] = [{ value: before.value, again: (current) => read(current, false, false).value, settled: true }];
   if (compound) readings.push({ value: read(text, true, true).value, again: (current) => read(current, true, false).value, settled: true });
   for (const { reading, value } of extra) readings.push({ value, again: reading, settled: true });
-  return mergeReadings(text, readings);
+  const merged = mergeReadings(text, readings);
+  return compareRead ? settleCompared(merged) : merged;
+}
+
+/**
+ * A comparison's literal that follows a marker the other readings put in (`<marker> == '<value>'`) is read only once the
+ * markers are there; one more reading of the merged text, to a fixed point (each pass only adds markers, so it ends), makes
+ * the masking of a text and of its masked text one.
+ */
+function settleCompared(masked: Masked): Masked {
+  let value = masked.value;
+  for (let pass = 0; pass < 4; pass++) {
+    const next = comparedLiterals(value);
+    if (next === value) break;
+    value = next;
+  }
+  if (value === masked.value) return masked;
+  const markers = (text: string): number => text.match(/\[REDACTED:[a-z]+\]/g)?.length ?? 0;
+  return { value, count: masked.count + markers(value) - markers(masked.value) };
 }
 
 /**

@@ -42,9 +42,9 @@ export function markerWarnings(env: Readonly<Record<string, string | undefined>>
 /**
  * Why another process of the account may read what this terminal shows, or null: a multiplexer (its panes can be
  * captured), a terminal whose text another process can read through its own command line, an editor's terminal (its
- * agents read it), a known harness, or a terminal that declares no alternate screen. No passphrase is generated and
- * shown there: the person types one of their own, which is never shown. A terminal read only through its scripting
- * (AppleScript, a Python API that asks first) is not on the list.
+ * agents read it), a known harness, or no TERM (or TERM=dumb), which says nothing of an alternate screen. No passphrase
+ * is generated and shown there: the person types one of their own, which is never shown. A terminal read only through
+ * its scripting (AppleScript, a Python API that asks first) is not on the list, nor is a TERM without an alternate screen.
  */
 export function sharedScreen(env: Readonly<Record<string, string | undefined>>): string | null {
   const set = (name: string) => (env[name] ?? "") !== "";
@@ -58,7 +58,7 @@ export function sharedScreen(env: Readonly<Record<string, string | undefined>>):
   if ((env.TERMINAL_EMULATOR ?? "").startsWith("JetBrains")) return "this is an editor's terminal (a JetBrains TERMINAL_EMULATOR), which its agents can read";
   const marker = HARNESS_MARKERS.find(set);
   if (marker) return `${marker} is set: an agent's harness may be reading this terminal`;
-  if (!set("TERM") || env.TERM === "dumb") return "the terminal declares no alternate screen (TERM is not set, or is dumb)";
+  if (!set("TERM") || env.TERM === "dumb") return "TERM is not set, or is dumb, so no alternate screen is known";
   return null;
 }
 

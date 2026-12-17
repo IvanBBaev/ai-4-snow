@@ -209,8 +209,8 @@ test("no passphrase is generated where another process may read the screen (a mu
     ["Zed", { TERM_PROGRAM: "zed" }, /an editor's terminal \(TERM_PROGRAM is zed\)/],
     ["a JetBrains IDE", { TERMINAL_EMULATOR: "JetBrains-JediTerm" }, /a JetBrains TERMINAL_EMULATOR/],
     ["a harness", { CLAUDECODE: "1" }, /CLAUDECODE is set/],
-    ["no TERM", { TERM: undefined }, /declares no alternate screen/],
-    ["a dumb TERM", { TERM: "dumb" }, /declares no alternate screen/],
+    ["no TERM", { TERM: undefined }, /no alternate screen is known/],
+    ["a dumb TERM", { TERM: "dumb" }, /no alternate screen is known/],
   ]) {
     const env = { ...ownTerminal(), ...extra };
     for (const [name, value] of Object.entries(env)) if (value === undefined) delete env[name];

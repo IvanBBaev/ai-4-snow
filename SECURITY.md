@@ -2623,8 +2623,8 @@ approval, a decision. `ai-4-snow approval-key init` makes it, in the person's ow
   terminal whose text another process can read through its command line (WezTerm
   `WEZTERM_PANE`; kitty `KITTY_WINDOW_ID`, when its remote control is on), in an editor's terminal
   whose agents read it (`TERM_PROGRAM` `vscode`, which VS Code's forks set too, or `zed`; a
-  JetBrains `TERMINAL_EMULATOR`), with a known harness marker, or without a `TERM` that declares
-  an alternate screen. Elsewhere a process that captures the screen while it shows the
+  JetBrains `TERMINAL_EMULATOR`), with a known harness marker, or without a `TERM` (or with
+  `TERM=dumb`). Elsewhere a process that captures the screen while it shows the
   passphrase (a terminal's scripting, such as AppleScript, included), a terminal that logs its
   output, or a terminal without an alternate screen still sees it: a passphrase of the person's
   own, never shown, avoids that.

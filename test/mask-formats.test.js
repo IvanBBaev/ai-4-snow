@@ -12,6 +12,7 @@ import { MARKER, maskColumn, maskLogLine, maskResultString, maskScript, maskSour
 import { redactRun } from "../build/redact.js";
 import { REPO_ROOT } from "../scripts/review-gate.mjs";
 import { importsOf } from "./support/imports.mjs";
+import { maskText } from "../build/mask/text.js";
 import { bracedAndCookieForms, showing } from "./support/mask-corpus.mjs";
 
 const M = MARKER;
@@ -661,5 +662,21 @@ test("FIX-283: the corpus of braced and cookie-list forms shows none of its plan
     const out = maskLogLine(text).value;
     assert.deepEqual(showing(out, values), [], `${seed}: ${text} -> ${out}`);
     assert.equal(maskLogLine(out).value, out, text);
+  }
+});
+
+test("FIX-283: a braced password is masked whole in the free-text reading too, an object under a password's name as well, and masking twice changes nothing", () => {
+  for (const [text, expected] of [
+    ["password={abc}def and more", `password=${M} and more`],
+    ["password={pa{ss}word} end", `password=${M} end`],
+    [`password: {"a": 1, "b": 2} next`, `password: ${M} next`],
+    ["password={abc} tail", `password=${M} tail`],
+    [`password: {"hint": "x"} tail`, `password: ${M} tail`],
+    [`{"a": 1} tail`, `{"a": 1} tail`],
+    ["note={abc}def tail", "note={abc}def tail"],
+  ]) {
+    const once = maskText(text);
+    assert.equal(once, expected, text);
+    assert.equal(maskText(once), once, text);
   }
 });

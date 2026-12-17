@@ -32,7 +32,7 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   pair and a bare comma, the user info of `//user:…@host`, and a secret over several lines of `error.source`
   (FIX-249).
 - The masking, now version 22, masks a cookie's `name=value` after a bare comma that follows a masked pair (header
-  or JSON form), a braced password to its closing brace whatever quotes it holds and the text glued after it, and,
+  or JSON form), a braced password to its balancing brace whatever it holds (an object under its name too) and the text glued after it, and,
   in `error.source`, a PEM body whose header lies outside the window (FIX-283); it only adds to what version 21 hides.
 - `run --raw` runs only where the last wrapped run on the instance read `glide.installation.production`
   as `false` (kept in `live.json` with its time). With `true`, an unreadable answer or no run yet it

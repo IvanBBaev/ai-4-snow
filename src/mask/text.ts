@@ -1423,10 +1423,21 @@ function schemeValueEnd(text: string, at: number, p: number, end: number, stop: 
   return AFTER_SCHEME.test(text.slice(from, Math.min(run, from + 256))) ? run : p;
 }
 
-/** A value in braces (`{a;b}`, `{a"b}`): no inner brace but a doubled `}}`; it ends at the first closing `}`. */
-const BRACED_VALUE = /^\{(?:[^{}\r\n]|\}\}){1,1024}\}/;
-/** A braced value that is an object's first member (`{"a": 1}`), not a password. */
-const BRACED_MEMBER = /^\{\s{0,8}(?:"[^"\\\r\n]{0,64}"|'[^'\\\r\n]{0,64}')\s{0,8}:/;
+/** Where the braced value that starts at `at` ends (after its closing `}`): its braces balance, `}}` inside is one `}`; undefined when it does not close within 1024 characters. */
+function bracedEnd(text: string, at: number, end: number): number | undefined {
+  const stop = Math.min(end, at + 1024);
+  let depth = 0;
+  for (let p = at; p < stop; p++) {
+    const c = text[p];
+    if (c === "\n" || c === "\r") return undefined;
+    if (c === "{") depth++;
+    else if (c === "}") {
+      if (depth > 1 && text[p + 1] === "}" && p + 1 < stop && depth === 2) p++;
+      else if (--depth === 0) return p + 1;
+    }
+  }
+  return undefined;
+}
 
 /** The value after an operator at `at`: its span (without delimiters), and where scanning goes on. */
 function valueAt(text: string, at: number, end: number, mode: ValueMode): { start: number; end: number; next: number; quoted: boolean } | undefined {
@@ -1447,9 +1458,9 @@ function valueAt(text: string, at: number, end: number, mode: ValueMode): { star
   // A connection string's value in braces holds the `;` that ends other values (`Password={a;b}`, FIX-249).
   // It runs to its closing brace whatever quotes it holds, and a text glued after the brace goes with it (FIX-283).
   const stop = mode === "code" ? CODE_VALUE_END : DATA_VALUE_END;
-  const braced = text[at] === "{" ? BRACED_VALUE.exec(text.slice(at, Math.min(end, at + 1030)))?.[0] : undefined;
-  if (braced !== undefined && /["';]/.test(braced) && !BRACED_MEMBER.test(braced)) {
-    let close = at + braced.length;
+  const closed = text[at] === "{" ? bracedEnd(text, at, end) : undefined;
+  if (closed !== undefined) {
+    let close = closed;
     while (close < end && !/[\s;]/.test(text[close] as string) && !stop.test(text[close] as string)) close++;
     return { start: at, end: close, next: close, quoted: false };
   }

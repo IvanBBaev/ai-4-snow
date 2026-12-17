@@ -661,15 +661,27 @@ function opens(text: string): boolean {
   return open;
 }
 
+/** A line of a PEM block's body: base64, 32 characters or more (a block's lines are 64 or 76 wide). */
+const PEM_BODY = /^\s*[A-Za-z0-9+/]{32,}={0,2}\s*$/;
+
 /**
  * `lines` each through `line` (a log line's masking). A line that line masks and that opens a template literal, or a line
  * that starts a PEM block, takes the lines after it to the literal's (or the block's) end as one secret: their text is
- * the marker, and what follows the end goes through `line` again.
+ * the marker, and what follows the end goes through `line` again. A window can start inside a block (FIX-283): an END line
+ * with no BEGIN before it in the window masks the lines from the window's start, and so does a run of PEM-body-shaped
+ * lines at the window's start.
  */
 export function maskSourceLines(lines: readonly string[], line: (text: string) => string): string[] {
   const out: string[] = [];
   let inside: "literal" | "pem" | undefined;
-  for (const text of lines) {
+  let begun = false;
+  let first = 0;
+  while (first < lines.length && PEM_BODY.test(lines[first]!) && /[G-Zg-z+/]/.test(lines[first]!)) first += 1;
+  if (first >= 2) for (let i = 0; i < first; i += 1) out.push(MARKER);
+  else first = 0;
+  for (const text of lines.slice(first)) {
+    const begins = /-----BEGIN [A-Z ]{0,40}-----/.test(text);
+    if (begins) begun = true;
     if (inside === "pem") {
       if (!/-----END /.test(text)) {
         out.push(MARKER);
@@ -690,9 +702,14 @@ export function maskSourceLines(lines: readonly string[], line: (text: string) =
       inside = opens(rest.slice(1)) ? "literal" : undefined;
       continue;
     }
+    if (!begun && /-----END [A-Z ]{0,40}-----/.test(text) && !/-----BEGIN /.test(text)) {
+      out.fill(MARKER);
+      out.push(line(text));
+      continue;
+    }
     const masked = line(text);
     out.push(masked);
-    if (/-----BEGIN [A-Z ]{0,40}-----/.test(text) && !/-----END /.test(text)) inside = "pem";
+    if (begins && !/-----END /.test(text)) inside = "pem";
     else if (masked !== text && opens(text)) inside = "literal";
   }
   return out;

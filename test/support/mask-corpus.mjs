@@ -624,3 +624,25 @@ export function ternarySecrets(seed) {
     return { text: parts.join(pick(["; ", ";\n", "\n"])), values };
   };
 }
+
+/** FIX-283's forms: a braced password with quotes or glued text, and a cookie list after a pair; per seed, a text and its planted values. */
+export function bracedAndCookieForms(seed) {
+  const rnd = mulberry32(seed);
+  const int = (n) => Math.floor(rnd() * n);
+  const pick = (xs) => xs[int(xs.length)];
+  const AL = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ";
+  const word = (n) => Array.from({ length: n }, () => AL[int(AL.length)]).join("");
+  const values = [];
+  const v = () => {
+    const x = `Zq${word(5)}${int(90) + 10}${word(3)}`;
+    values.push(x);
+    return x;
+  };
+  const forms = [
+    () => `${pick(["password", "pwd", "Password"])}={${v()}${pick(["'", '"', ";"])}${v()}}${pick(["", "tail" + word(3)])} ${pick(["", "next=1"])}`,
+    () => `Cookie: ${word(3)}=${v()}, ${word(4)}=${v()}`,
+    () => `{"Cookie": "${word(3)}=${v()}", ${word(4)}=${v()}}`,
+  ];
+  const text = forms[int(forms.length)]();
+  return { text, values };
+}

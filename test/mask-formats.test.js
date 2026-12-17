@@ -12,6 +12,7 @@ import { MARKER, maskColumn, maskLogLine, maskResultString, maskScript, maskSour
 import { redactRun } from "../build/redact.js";
 import { REPO_ROOT } from "../scripts/review-gate.mjs";
 import { importsOf } from "./support/imports.mjs";
+import { bracedAndCookieForms, showing } from "./support/mask-corpus.mjs";
 
 const M = MARKER;
 
@@ -609,4 +610,53 @@ test("FIX-249: a secret over several lines of error.source is masked from the li
   assert.equal(pem[5], "  user: 1");
   const plain = ["var note = `line one", "plain words", "`;"];
   assert.deepEqual(run(plain), plain);
+});
+
+test("FIX-283: a window that starts inside a PEM block masks the lines to its END, and a run of body lines at its start", () => {
+  const body = `${key(30)}${key(30)}`;
+  const run = (source) => redactRun({ returned: false, logs: [], error: { message: "boom", source } }).error.source;
+  const cut = run(["var t = 1;", `  ${body}`, "abc=", "-----END PRIVATE KEY-----", "var u = 2;"]);
+  assert.deepEqual(cut.slice(0, 3), [M, M, M]);
+  assert.equal(cut[3], "-----END PRIVATE KEY-----");
+  assert.equal(cut[4], "var u = 2;");
+  const bare = run([`  ${body}`, `  ${body}`, "var u = 2;"]);
+  assert.deepEqual(bare, [M, M, "var u = 2;"]);
+  // A block that begins in the window is read as before; the lines before it stay, and a lone hash line stays.
+  const whole = run(["var t = 1;", "-----BEGIN PRIVATE KEY-----", `  ${body}`, "-----END PRIVATE KEY-----", "var u = 2;"]);
+  assert.equal(whole[0], "var t = 1;");
+  assert.equal(whole[2], M);
+  assert.equal(whole[4], "var u = 2;");
+  const neighbours = [`  ${body}`, "var u = 2;", "const sha = a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2;"];
+  assert.deepEqual(run(neighbours), neighbours);
+});
+
+test("FIX-283: a braced password with quotes or glued text, and a cookie list after a pair, are masked; their neighbours stay", () => {
+  const readings = [maskResultString, maskLogLine];
+  for (const read of readings) {
+    if (read === maskLogLine)
+      for (const text of ["password={a'b} tail", "password={a'b}cd tail", `Password={a"b;c}d;User=u`, "password={a;b}cd;x=1"]) {
+        const out = read(text).value;
+        assert.ok(!/[a-d]'?b|c}d|}cd/.test(out.replace(/User|tail|x=1/g, "")), `${text} -> ${out}`);
+        assert.ok(out.includes(M), text);
+      }
+    for (const text of ["note={a'b} tail", "Server=db;Port={1;2};User=x", `{"a": 1} tail`]) assert.equal(read(text).value, text, text);
+    assert.equal(read("Cookie: a=b, sid=V9x2k").value, `Cookie: ${M}, ${M}`);
+    assert.equal(read(`{"Cookie": "a=b", sid=V9x2k}`).value, `{"Cookie": "${M}", ${M}}`);
+    for (const text of ["Cookie: a=b, x=1", `"Cookie": "a=b", status=500`]) assert.ok(read(text).value.endsWith(text.slice(text.lastIndexOf(","))), text);
+  }
+  for (const text of ["password={a'b} tail", "Cookie: a=b, sid=V9x2k"]) {
+    const once = maskLogLine(text).value;
+    assert.equal(maskLogLine(once).value, once, text);
+  }
+  const win = redactRun({ returned: false, logs: [], error: { message: "boom", source: ['var c = "password={a\'b}cd";', "var n = 1;"] } }).error.source;
+  assert.ok(!win[0].includes("a'b") && win[1] === "var n = 1;");
+});
+
+test("FIX-283: the corpus of braced and cookie-list forms shows none of its planted values", () => {
+  for (let seed = 1; seed <= 60; seed++) {
+    const { text, values } = bracedAndCookieForms(seed);
+    const out = maskLogLine(text).value;
+    assert.deepEqual(showing(out, values), [], `${seed}: ${text} -> ${out}`);
+    assert.equal(maskLogLine(out).value, out, text);
+  }
 });

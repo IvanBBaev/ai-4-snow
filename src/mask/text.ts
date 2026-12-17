@@ -1423,8 +1423,10 @@ function schemeValueEnd(text: string, at: number, p: number, end: number, stop: 
   return AFTER_SCHEME.test(text.slice(from, Math.min(run, from + 256))) ? run : p;
 }
 
-/** A value in braces that holds a `;` and ends at a `;`, white space or the end (`{a;b}`). */
-const BRACED_VALUE = /^\{(?:[^{}"'`\r\n;]|\}\}){0,512};(?:[^{}"'`\r\n]|\}\}){0,512}\}(?=[;\s]|$)/;
+/** A value in braces (`{a;b}`, `{a"b}`): no inner brace but a doubled `}}`; it ends at the first closing `}`. */
+const BRACED_VALUE = /^\{(?:[^{}\r\n]|\}\}){1,1024}\}/;
+/** A braced value that is an object's first member (`{"a": 1}`), not a password. */
+const BRACED_MEMBER = /^\{\s{0,8}(?:"[^"\\\r\n]{0,64}"|'[^'\\\r\n]{0,64}')\s{0,8}:/;
 
 /** The value after an operator at `at`: its span (without delimiters), and where scanning goes on. */
 function valueAt(text: string, at: number, end: number, mode: ValueMode): { start: number; end: number; next: number; quoted: boolean } | undefined {
@@ -1443,9 +1445,14 @@ function valueAt(text: string, at: number, end: number, mode: ValueMode): { star
   const marker = MARKER_AT.exec(text.slice(at, Math.min(end, at + 32)))?.[0];
   if (marker) return { start: at, end: at + marker.length, next: at + marker.length, quoted: false };
   // A connection string's value in braces holds the `;` that ends other values (`Password={a;b}`, FIX-249).
-  const braced = text[at] === "{" ? BRACED_VALUE.exec(text.slice(at, Math.min(end, at + 1030)))?.[0] : undefined;
-  if (braced !== undefined) return { start: at, end: at + braced.length, next: at + braced.length, quoted: false };
+  // It runs to its closing brace whatever quotes it holds, and a text glued after the brace goes with it (FIX-283).
   const stop = mode === "code" ? CODE_VALUE_END : DATA_VALUE_END;
+  const braced = text[at] === "{" ? BRACED_VALUE.exec(text.slice(at, Math.min(end, at + 1030)))?.[0] : undefined;
+  if (braced !== undefined && /["';]/.test(braced) && !BRACED_MEMBER.test(braced)) {
+    let close = at + braced.length;
+    while (close < end && !/[\s;]/.test(text[close] as string) && !stop.test(text[close] as string)) close++;
+    return { start: at, end: close, next: close, quoted: false };
+  }
   let p = at;
   while (p < end && !stop.test(text[p] as string)) p++;
   p = schemeValueEnd(text, at, p, end, stop);

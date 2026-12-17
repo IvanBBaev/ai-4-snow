@@ -904,6 +904,31 @@ test("a table is tracked by its collection's attributes, never by its kind (OD-5
   assert.deepEqual(captures(off), []);
 });
 
+test("a tracked write after a drop of the dictionary or of a capture table stands, logged, and the table stays gone (review round 4)", () => {
+  for (const dropped of ["sys_dictionary", "sys_update_xml", "sys_update_version"]) {
+    const { runtime } = inStory();
+    const [gone, id, exists] = result(
+      `var gone = new TableUtils('${dropped}').drop(); var t = new GlideRecord('x_acme_story_tracked'); t.name = 'one'; return [gone, t.insert(), gs.tableExists('${dropped}')];`,
+      runtime,
+    );
+    assert.equal(gone, true, dropped);
+    assert.match(id, /^[0-9a-f]{32}$/, dropped);
+    assert.equal(exists, false, dropped);
+    assert.ok(
+      runtime.rows("x_acme_story_tracked").some((row) => row.sys_id === id),
+      dropped,
+    );
+    assert.deepEqual(
+      runtime.writes.map((write) => [write.op, write.table]),
+      [
+        ["dropTable", dropped],
+        ["insert", "x_acme_story_tracked"],
+      ],
+      dropped,
+    );
+  }
+});
+
 test("a UI edit captures like a script's write, in the editor's current set (OD-54 I4-U8: a row from the UI by the same account)", () => {
   const { runtime, scope, set } = inStory();
   const id = result("var t = new GlideRecord('x_acme_story_tracked'); t.name = 'one'; return t.insert();", runtime);

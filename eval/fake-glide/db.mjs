@@ -889,10 +889,10 @@ export class Database {
   captureFacts(table) {
     const parents = [];
     for (let t = this.tables.get(this.tables.get(table)?.parent); t; t = this.tables.get(t.parent)) parents.push(t.name);
+    // rows() reads a dropped dictionary as empty, so a later write to another table still completes (review round 4).
     this.collections ??= new Map(
-      this.tables
-        .get("sys_dictionary")
-        .rows.filter((row) => row.element === "")
+      this.rows("sys_dictionary")
+        .filter((row) => row.element === "")
         .map((row) => [row.name, row]),
     );
     const attributes = {};
@@ -948,6 +948,10 @@ export class Database {
 
   /** One sys_update_xml row per name and set, updated in place by a later change in that set; a version per change. */
   upsertCapture(name, { table, action, records, application, set, user }) {
+    const updates = this.tables.get("sys_update_xml")?.rows;
+    const versions = this.tables.get("sys_update_version")?.rows;
+    // A drop of a capture table itself leaves the capture nowhere to go; the write stands (review round 4).
+    if (!updates || !versions) return;
     const stamp = formatTime(this.now);
     const type = this.tables.get(table)?.label ?? table;
     const body = records.map((record) => {
@@ -955,7 +959,6 @@ export class Database {
       return `<${table} action="${action}">${fields.join("")}</${table}>`;
     });
     const payload = `<?xml version="1.0" encoding="UTF-8"?><record_update table="${table}">${body.join("")}</record_update>`;
-    const updates = this.tables.get("sys_update_xml").rows;
     const found = updates.find((other) => other.name === name && other.update_set === set);
     if (found)
       Object.assign(found, {
@@ -982,7 +985,6 @@ export class Database {
       };
       updates.push(this.complete("sys_update_xml", values, hashId("sys_update_xml", name, set)));
     }
-    const versions = this.tables.get("sys_update_version").rows;
     for (const version of versions) if (version.name === name && version.state === "current") version.state = "previous";
     const version = { name, type, action, application, source_table: "sys_update_set", source: set, state: "current", payload };
     const stamps = { sys_created_on: stamp, sys_updated_on: stamp, sys_created_by: user, sys_updated_by: user };

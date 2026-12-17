@@ -14,7 +14,8 @@
 // file is opened without following a link and judged by its open descriptor (type, owner, mode, size).
 //
 // NEW KEY counts from the later of the createdAt the key's maker wrote and the file's change time, which no unprivileged
-// process sets back: a backdated key, or one copied in, replaced or changed, shows it for 24 hours (readKeyState).
+// process sets back on a local disk (macOS, Linux; a file system the account mounts itself, such as FUSE, reports any):
+// a backdated key, or one copied in, replaced or changed, shows it for 24 hours (readKeyState).
 //
 // The folder is pinned to the OS default under os.userInfo().homedir: no AI4SNOW_* or XDG_* variable moves it, and only
 // tests pass another (CliDeps.approvalKeyDir). create() refuses while a key exists: a lost key is removed by hand and
@@ -291,8 +292,9 @@ export function keyExists(dir: string): boolean {
 export interface KeyState {
   record: ApprovalKeyRecord;
   /**
-   * The later of the createdAt the key's maker wrote and the file's change time, which no unprivileged process sets back:
-   * NEW KEY shows while it is under 24 hours old, so a backdated key, or one copied in, replaced or changed, shows it.
+   * The later of the createdAt the key's maker wrote and the file's change time, which no unprivileged process sets back
+   * on a local disk (macOS, Linux): NEW KEY shows while it is under 24 hours old, so a backdated key, or one copied in,
+   * replaced or changed, shows it.
    * B-912's card takes it as the key's creation time.
    */
   newSince: number;

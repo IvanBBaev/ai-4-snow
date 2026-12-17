@@ -25,9 +25,16 @@
     },
     "newKey": {
       "type": "boolean",
-      "description": "NEW KEY: made in the last 24 hours"
+      "description": "NEW KEY: made or changed in the last 24 hours, by the later of createdAt and the key file's change time"
     }
   },
-  "required": ["v", "command", "ok", "keyFp", "createdAt", "newKey"],
+  "required": [
+    "v",
+    "command",
+    "ok",
+    "keyFp",
+    "createdAt",
+    "newKey"
+  ],
   "additionalProperties": false
 }

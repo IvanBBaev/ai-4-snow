@@ -41,14 +41,21 @@ export function markerWarnings(env: Readonly<Record<string, string | undefined>>
 
 /**
  * Why another process of the account may read what this terminal shows, or null: a multiplexer (its panes can be
- * captured), an editor's terminal (its agents read it), a known harness, or a terminal that declares no alternate screen.
- * No passphrase is generated and shown there: the person types one of their own, which is never shown.
+ * captured), a terminal whose text another process can read through its own command line, an editor's terminal (its
+ * agents read it), a known harness, or a terminal that declares no alternate screen. No passphrase is generated and
+ * shown there: the person types one of their own, which is never shown. A terminal read only through its scripting
+ * (AppleScript, a Python API that asks first) is not on the list.
  */
 export function sharedScreen(env: Readonly<Record<string, string | undefined>>): string | null {
   const set = (name: string) => (env[name] ?? "") !== "";
   if (set("TMUX")) return "tmux runs this terminal (TMUX is set), and another process can capture its pane";
   if (set("STY")) return "GNU screen runs this terminal (STY is set), and another process can capture its window";
-  if (env.TERM_PROGRAM === "vscode") return "this is an editor's terminal (TERM_PROGRAM is vscode), which its agents can read";
+  if (set("ZELLIJ")) return "Zellij runs this terminal (ZELLIJ is set), and another process can dump its pane";
+  if (set("WEZTERM_PANE")) return "this is a WezTerm pane (WEZTERM_PANE is set), whose text another process can read";
+  if (set("KITTY_WINDOW_ID")) return "this is a kitty window (KITTY_WINDOW_ID is set), whose text another process can read when its remote control is on";
+  if (env.TERM_PROGRAM === "vscode" || env.TERM_PROGRAM === "zed")
+    return `this is an editor's terminal (TERM_PROGRAM is ${env.TERM_PROGRAM}), which its agents can read`;
+  if ((env.TERMINAL_EMULATOR ?? "").startsWith("JetBrains")) return "this is an editor's terminal (a JetBrains TERMINAL_EMULATOR), which its agents can read";
   const marker = HARNESS_MARKERS.find(set);
   if (marker) return `${marker} is set: an agent's harness may be reading this terminal`;
   if (!set("TERM") || env.TERM === "dumb") return "the terminal declares no alternate screen (TERM is not set, or is dumb)";

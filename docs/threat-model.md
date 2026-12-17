@@ -147,8 +147,9 @@ human ──TB1──▶ agent ──TB2──▶ ai-4-snow ──TB4──▶ i
     controlling terminal, never from an argument, a variable or stdin, and `approval-key init`, and
     the unlock that `story approve` and `story frame` are to use, refuse with stdin piped, without a
     controlling terminal, under `CI` or `GITHUB_ACTIONS` and on Windows; a known harness marker
-    warns; a generated passphrase is shown once, on the alternate screen, and never under tmux,
-    GNU screen, an editor's terminal or a harness; that unlock's third wrong passphrase, or a
+    warns; a generated passphrase is shown once, on the alternate screen, and never where the CLI
+    knows another process may read the screen (tmux, GNU screen and the other multiplexers,
+    terminals, editors and harnesses SECURITY.md lists); that unlock's third wrong passphrase, or a
     sitting cancelled after a wrong one, pauses every open frame; NEW KEY shows for 24 hours from
     the later of the key's `createdAt` and its file's change time (B-913). The terminal rule, the
     marker warning and the pause are accident guards and an alarm: the passphrase is the only

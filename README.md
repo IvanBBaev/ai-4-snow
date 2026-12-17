@@ -2296,8 +2296,9 @@ and says what to do next:
 - `approval-key init` (B-913) makes the person's approval key, with which `story approve` and
   `story frame` are to sign: an Ed25519 key whose private half is kept only sealed, under
   AES-256-GCM with a key that scrypt derives from the passphrase (at least 16 characters, or one it
-  generates and shows once on the terminal's alternate screen, never under tmux, GNU screen, an
-  editor's terminal or a harness), in `approval-key.v1.json`, 0600 in a 0700 folder. The passphrase comes
+  generates and shows once on the terminal's alternate screen, never where it knows another
+  process may read the screen: tmux, GNU screen and the others [SECURITY.md](SECURITY.md#the-approval-key-and-its-passphrase)
+  lists), in `approval-key.v1.json`, 0600 in a 0700 folder. The passphrase comes
   only from the controlling terminal (`/dev/tty`, echo off), never from an argument, a variable or
   stdin: `init` refuses, asking and writing nothing, with stdin piped, without a controlling
   terminal, under `CI` or `GITHUB_ACTIONS`, and on Windows (use WSL; B-992 adds the Windows

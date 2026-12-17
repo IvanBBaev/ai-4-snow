@@ -2618,15 +2618,20 @@ approval, a decision. `ai-4-snow approval-key init` makes it, in the person's ow
   at least 16 characters (code points), or the CLI generates one (100 random bits) and shows it
   once, never on stdout or stderr: on the terminal's alternate screen, which it clears and leaves
   however the prompt ends, so neither the screen nor its scrollback keeps it. No passphrase is
-  generated where another process of the account is known to read the screen: under tmux
-  (`TMUX`) or GNU screen (`STY`), whose panes can be captured, in an editor's terminal
-  (`TERM_PROGRAM=vscode`), whose agents read it, with a harness marker, or without a `TERM` that
-  declares an alternate screen. Elsewhere a process that captures the screen while it shows the
-  passphrase, a terminal that logs its output, or a terminal without an alternate screen still
-  sees it: a passphrase of the person's own, never shown, avoids that.
+  generated where another process of the account is known to read the screen: under a
+  multiplexer whose panes can be captured (tmux `TMUX`, GNU screen `STY`, Zellij `ZELLIJ`), in a
+  terminal whose text another process can read through its command line (WezTerm
+  `WEZTERM_PANE`; kitty `KITTY_WINDOW_ID`, when its remote control is on), in an editor's terminal
+  whose agents read it (`TERM_PROGRAM` `vscode`, which VS Code's forks set too, or `zed`; a
+  JetBrains `TERMINAL_EMULATOR`), with a known harness marker, or without a `TERM` that declares
+  an alternate screen. Elsewhere a process that captures the screen while it shows the
+  passphrase (a terminal's scripting, such as AppleScript, included), a terminal that logs its
+  output, or a terminal without an alternate screen still sees it: a passphrase of the person's
+  own, never shown, avoids that.
 - **NEW KEY is a 24-hour flag, not a check of who made the key.** `approval-key show`, `doctor`
   (and a story's cards) show it while the later of the key's `createdAt`, which its maker writes,
-  and its file's change time, which no unprivileged process sets back, is under 24 hours old: a
+  and its file's change time, which no unprivileged process sets back on a local disk (macOS,
+  Linux; a file system the account mounts itself, such as FUSE, reports any), is under 24 hours old: a
   key made, backdated, copied in, replaced or changed on this machine shows it, and so does the
   person's own key for a day after a `chmod`. An agent of the same account can make a key of its
   own, as it can call the library that `init` calls, though never one that the person's
@@ -2641,8 +2646,8 @@ approval, a decision. `ai-4-snow approval-key init` makes it, in the person's ow
   (`CLAUDECODE`) only warns. A harness that runs commands in a terminal reaches the prompt: the
   agent still needs the passphrase, and a person who types it into a prompt an agent started
   signs for that agent. The reader skips the terminal's escape sequences and replies (an OSC or
-  DCS string) and refuses bytes that are not UTF-8, so no two different inputs give one
-  passphrase.
+  DCS string), drops control keys other than its editing keys (a Tab among them), and refuses
+  bytes that are not UTF-8, which would otherwise all read as one character.
 - **Three wrong passphrases** in one sitting of that unlock pause every open frame (B-920's
   path, once those verbs are built), and so does a sitting that ends after a wrong one without
   the right one (a cancel, an over-long line, a lost terminal); a resume is the person's signed

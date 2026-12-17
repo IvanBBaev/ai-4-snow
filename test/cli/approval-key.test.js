@@ -198,11 +198,16 @@ test("show without a key refuses (exit 64) and says how the person makes one; it
   assert.match(shown.json.hint, /ai-4-snow approval-key init/);
 });
 
-test("no passphrase is generated where another process may read the screen (tmux, GNU screen, an editor's terminal, a harness, no TERM): Enter alone makes no key", async () => {
+test("no passphrase is generated where another process may read the screen (a multiplexer, WezTerm, kitty, an editor's terminal, a harness, no TERM): Enter alone makes no key", async () => {
   for (const [what, extra, why] of [
     ["tmux", { TMUX: "/tmp/tmux-501/default,1,0" }, /tmux runs this terminal/],
     ["GNU screen", { STY: "1.pts-0.host" }, /GNU screen runs this terminal/],
-    ["VS Code", { TERM_PROGRAM: "vscode" }, /an editor's terminal/],
+    ["Zellij", { ZELLIJ: "0" }, /Zellij runs this terminal/],
+    ["WezTerm", { WEZTERM_PANE: "3" }, /a WezTerm pane/],
+    ["kitty", { KITTY_WINDOW_ID: "1" }, /a kitty window/],
+    ["VS Code", { TERM_PROGRAM: "vscode" }, /an editor's terminal \(TERM_PROGRAM is vscode\)/],
+    ["Zed", { TERM_PROGRAM: "zed" }, /an editor's terminal \(TERM_PROGRAM is zed\)/],
+    ["a JetBrains IDE", { TERMINAL_EMULATOR: "JetBrains-JediTerm" }, /a JetBrains TERMINAL_EMULATOR/],
     ["a harness", { CLAUDECODE: "1" }, /CLAUDECODE is set/],
     ["no TERM", { TERM: undefined }, /declares no alternate screen/],
     ["a dumb TERM", { TERM: "dumb" }, /declares no alternate screen/],

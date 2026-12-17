@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { maskScript } from "../build/mask/index.js";
 import { afterGroup, comparedLiteral, gluedPieces, queryArguments } from "./support/mask-corpus.mjs";
-import { readNow, readV15 } from "./support/mask-merge.mjs";
+import { readNow, readV15, readV16 } from "./support/mask-merge.mjs";
 
 test("the comparisons in a secret's value show in no reading over generated texts, nothing that version 15 hides shows, and the changes are counted (FIX-149)", () => {
   const markers = (text) => (text.match(/\[REDACTED:[a-z]+\]/g) ?? []).length;
@@ -27,7 +27,7 @@ test("the comparisons in a secret's value show in no reading over generated text
       const { text, values } = next();
       texts++;
       for (const reading of Object.keys(readNow)) {
-        const now = readNow[reading](text);
+        const now = readV16[reading](text);
         const before = readV15[reading](text);
         for (const value of values) {
           if (now.includes(value) && !before.includes(value)) lost++;
@@ -37,7 +37,8 @@ test("the comparisons in a secret's value show in no reading over generated text
           }
         }
         extraIn[family][reading] += Math.max(0, markers(now) - markers(before));
-        assert.equal(reading === "the journal's script" ? maskScript(now, true).value : readNow[reading](now), now, `${reading} twice: ${text}`);
+        const current = readNow[reading](text);
+        assert.equal(reading === "the journal's script" ? maskScript(current, true).value : readNow[reading](current), current, `${reading} twice: ${text}`);
       }
     }
   }

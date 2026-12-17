@@ -101,3 +101,28 @@ test("a literal compared in a secret's value is masked in time linear in the tex
     ])
       assertLinear((text) => (mask("x"), mask(text)), input, sizes, 10, `${name} as ${what}`);
 });
+
+test("a ternary's branches in a secret's value and a literal joined to a masked one are masked in time linear in the text, in every reading (FIX-207)", () => {
+  const fill = (unit) => (size) => unit.repeat(Math.ceil(size / unit.length));
+  const shapes = {
+    "ternaries in one value": (size) => `token = ${fill("x ? 'a1b2c3' : ")(size)}z`,
+    "names, each with a ternary": (size) => fill("token = a / b > 2 ? 'ab12' : 'cd34'\n")(size),
+    "nested ternaries": (size) => `token = ${fill("x ? (y ? 91827 : 'a') : ")(size)}0`,
+    "a long `+` chain": (size) => `token = 'u_token=' + ${fill("'a1b2' + ")(size)}'z'`,
+    "long chains, each after a name": (size) => fill("token = 'x' + 'a1b2' + 'c3d4' + 'e5'\n")(size),
+    "divisions in a condition": (size) => `token = ${fill("a / b ? ")(size)}c : d`,
+    "regexes in a condition": (size) => `token = ${fill("/a[/]b/.test(x) ? 'q1' : ")(size)}d`,
+    "slashes that open no regex": (size) => `token = x ? ${fill("/a ")(size)}`,
+    "unclosed quotes after a ternary": (size) => `token = x ? ${fill("'a")(size)}`,
+    "question marks only": (size) => `token = ${fill("? ")(size)}`,
+    "colons only": (size) => `token = x ? ${fill(": ")(size)}`,
+    "closers and openers": (size) => `token = ${fill(") ? (")(size)}`,
+  };
+  for (const [name, input] of Object.entries(shapes))
+    for (const [what, mask, sizes] of [
+      ["the journal's script", (text) => maskScript(text).value, [1 << 12, 1 << 15]],
+      ["a condition", (text) => maskText(text), [1 << 10, 1 << 13]],
+      ["a log line", (text) => maskLogLine(text).value, [1 << 12, 1 << 15]],
+    ])
+      assertLinear((text) => (mask("x"), mask(text)), input, sizes, 10, `${name} as ${what}`);
+});

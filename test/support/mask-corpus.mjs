@@ -556,3 +556,71 @@ export function comparedLiteral(seed) {
     return { text: parts.join(pick(["; ", ";\n", "\n"])), values };
   };
 }
+
+/**
+ * FIX-207's family: a ternary in a secret's value whose branches hold a literal, a call's literal argument or a number, with
+ * a condition that has `/` as a division or a regex or that names a secret or none, and a literal joined by `+` to a
+ * masked one. The values are digits, lower-case letters or mixed, made at run time. `values` are all that a reading must hide.
+ */
+export function ternarySecrets(seed) {
+  const random = mulberry32(seed);
+  const int = (n) => Math.floor(random() * n);
+  const pick = (xs) => xs[int(xs.length)];
+  const LOW = "abcdefghijkmnpqrstuvwxyz";
+  let k = seed * 1000;
+  const value = () => {
+    const n = k++;
+    const kind = pick(["digits", "lower", "mixed"]);
+    if (kind === "digits") return `${918273645 + 7 * n}`;
+    if (kind === "lower") return `qzv${[...Array(5)].map((_, i) => LOW[Math.floor((n + 3 * i) / (i + 1)) % 24]).join("")}k${LOW[n % 24]}`;
+    return `Zq7${n.toString(36)}x${LOW[n % 24].toUpperCase()}w${int(90) + 10}`;
+  };
+  const NAMES = ["token", "pwd", "password", "sessionToken", "api_key", "client_secret", "u_token"];
+  const CONDITIONS = [
+    "current.u_token != ''",
+    "x",
+    "a / b > 2",
+    "a / b > c / d",
+    "/ab+c/.test(x)",
+    "/[/]x/i.test(y) && z",
+    "n++ / 2 > m",
+    "gs.getProperty('x.api_key') == ''",
+    "(a + b) / 2",
+    "x.length > 3 && y",
+    "'a/b'.length / 2",
+  ];
+  const PLAIN = ["hello there", "not ready", "active=true", "fallback"];
+  return () => {
+    const values = [];
+    const q = pick(["'", '"']);
+    const lit = (v) => `${q}${v}${q}`;
+    const secret = () => {
+      const v = value();
+      values.push(v);
+      return v;
+    };
+    const branch = () => {
+      switch (int(5)) {
+        case 0:
+          return lit(secret());
+        case 1:
+          return `fn(${lit(secret())})`;
+        case 2: {
+          const v = secret();
+          return /^\d+$/.test(v) ? v : lit(v);
+        }
+        case 3:
+          return lit(pick(PLAIN));
+        default:
+          return pick(["z", "0", "null", "a.b"]);
+      }
+    };
+    const ternary = () => `${pick(CONDITIONS)} ? ${branch()} : ${int(4) === 0 ? `(${pick(CONDITIONS)} ? ${branch()} : ${lit(secret())})` : branch()}`;
+    const joined = () => `${lit(pick(["u_token=", "https://x?token=", "a"]))} + ${lit(secret())} + ${lit(pick(PLAIN))}`;
+    const one = () =>
+      `${pick(["var ", "", "let "])}${pick(NAMES)}${pick([" = ", "=", ": "])}${int(4) === 0 ? joined() : ternary()}${pick(["", ";", ";\n", " || y"])}`;
+    const parts = [one()];
+    if (int(2) === 0) parts.push(`var label = ready ? ${q}hello there${q} : ${q}not ready${q}; gs.info(${q}done${q})`);
+    return { text: parts.join(pick(["; ", ";\n", "\n"])), values };
+  };
+}

@@ -1791,6 +1791,253 @@ function comparedLiterals(text: string): string {
   return replaceRanges(text, spans);
 }
 
+/** False while maskAsVersion16 reads (version 17 and earlier): the readings of FIX-207 (ternaryLiterals, joinedLiterals) are then left out. */
+let ternaryRead = true;
+/** Words after which a `/` starts a regular expression, not a division. */
+const BEFORE_REGEX = new Set(["return", "typeof", "in", "of", "case", "void", "delete", "throw", "new", "else", "do", "instanceof"]);
+
+/** Where the regular expression that starts at `at` ends (its closing `/`, flags skipped), or -1 where the line holds none. */
+function conditionRegexEnd(text: string, at: number): number {
+  let inClass = false;
+  for (let i = at + 1; i < text.length; i++) {
+    const c = text[i] as string;
+    if (c === "\n") return -1;
+    if (c === "\\") i++;
+    else if (c === "[") inClass = true;
+    else if (c === "]") inClass = false;
+    else if (c === "/" && !inClass) {
+      let end = i + 1;
+      while (end < text.length && /[a-z]/.test(text[end] as string)) end++;
+      return end;
+    }
+  }
+  return -1;
+}
+
+/**
+ * A ternary's branches in a secret's value, or whose condition names a secret (FIX-207): the literals, the numbers of two digits
+ * or more and the literals of a call's arguments after the `?` up to the end of the expression are masked, as markers in place
+ * of their contents, whatever the condition holds (`var token = current.u_token != '' ? '<value>' : z`, `pin = x ? <digits> : 0`,
+ * `token = a / b > 2 ? '<value>' : y`, `token = /a/.test(x) ? fn('<value>') : y`). A `/` is a regular expression where an
+ * operand may start, else a division; one that reads as neither is a division, which leaves the branches read all the same. A `?`
+ * is a ternary's where a `:` follows, as in FIX-145's reading. An object's key stays. One pass over the text; only the text's own
+ * ranges: a reading that merges.
+ */
+function ternaryLiterals(text: string): string {
+  if (!text.includes("?") || !namesSecret(text)) return text;
+  const spans: Array<[number, number]> = [];
+  const unclosed = new Set<string>();
+  const brackets: string[] = [];
+  /** Per depth, whether an operand that names a secret stands in the expression read so far. */
+  const named: boolean[] = [false];
+  let inValue = false;
+  let valueDepth = 0;
+  /** The shallowest depth of a ternary's `?` whose `:` was read, from where its branches are masked, or Infinity. */
+  let active = Infinity;
+  /** A `?` whose `:` is not read yet, with the ranges that its true branch would have masked: kept only if the `:` comes before its expression ends. */
+  let pending: { depth: number; spans: Array<[number, number]> } | undefined;
+  /** True after an operand (a literal, a name, a number or a closing bracket), where `/` divides. */
+  let operand = false;
+  let previous = "";
+  let noRegexTo = -1;
+  const mask = (from: number, to: number): void => {
+    if (active !== Infinity) spans.push([from, to]);
+    else pending?.spans.push([from, to]);
+  };
+  const open = (): void => {
+    if (!inValue) valueDepth = brackets.length;
+    inValue = true;
+  };
+  const end = (): void => {
+    inValue = false;
+    active = Infinity;
+    pending = undefined;
+    named[brackets.length] = false;
+  };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i] as string;
+    if (c === " " || c === "\t" || c === "\r") continue;
+    if (c === "\n") {
+      let next = i + 1;
+      while (next < text.length && /\s/.test(text[next] as string)) next++;
+      if (!CONTINUES.test(text[next] ?? "") && brackets.length <= Math.max(active, pending?.depth ?? 0, valueDepth)) end();
+      i = next - 1;
+      continue;
+    }
+    if (c === '"' || c === "'" || c === "`") {
+      const stop = unclosed.has(c) ? -1 : literalEnd(text, i, text.length);
+      if (stop < 0) {
+        unclosed.add(c);
+        continue;
+      }
+      const content = text.slice(i + 1, stop);
+      let close = stop + 1;
+      while (close < text.length && (text[close] === " " || text[close] === "\t")) close++;
+      const key = brackets.at(-1) === "}" && text[close] === ":" && (previous === "{" || previous === ",");
+      if (!key && !keptLiteral(content)) mask(i + 1, stop);
+      if (isSecretName(content)) {
+        named[brackets.length] = true;
+        let before = i - 1;
+        while (before >= 0 && (text[before] === " " || text[before] === "\t")) before--;
+        if (text[before] === "(" && text[close] === ")") open();
+      }
+      operand = true;
+      previous = c;
+      i = stop;
+      continue;
+    }
+    if (/[\w$]/.test(c)) {
+      let stop = i + 1;
+      while (stop < text.length && /[\w$.]/.test(text[stop] as string)) stop++;
+      const word = text.slice(i, stop);
+      if (c >= "0" && c <= "9") {
+        if (word.length >= 2) mask(i, stop);
+        operand = true;
+      } else {
+        if (isSecretName(word)) named[brackets.length] = true;
+        operand = !BEFORE_REGEX.has(word);
+      }
+      previous = c;
+      i = stop - 1;
+      continue;
+    }
+    if (c === "/" && !operand && text[i + 1] !== "/" && text[i + 1] !== "*" && text[i - 1] !== "/" && i >= noRegexTo) {
+      const stop = conditionRegexEnd(text, i);
+      if (stop >= 0) {
+        operand = true;
+        previous = "/";
+        i = stop - 1;
+        continue;
+      }
+      const lineEnd = text.indexOf("\n", i);
+      noRegexTo = lineEnd < 0 ? text.length : lineEnd;
+    }
+    if (c === ";") {
+      end();
+      operand = false;
+      previous = c;
+      continue;
+    }
+    if (c === "(" || c === "[" || c === "{") {
+      brackets.push(c === "(" ? ")" : c === "[" ? "]" : "}");
+      named[brackets.length] = false;
+      operand = false;
+      previous = c;
+      continue;
+    }
+    if (c === ")" || c === "]" || c === "}") {
+      const depth = brackets.length;
+      if (depth > 0) {
+        if (named[depth]) named[depth - 1] = true;
+        brackets.pop();
+      }
+      if (inValue && depth <= valueDepth) inValue = false;
+      if (depth <= active) active = Infinity;
+      if (depth <= (pending?.depth ?? -1)) pending = undefined;
+      operand = true;
+      previous = c;
+      continue;
+    }
+    if (c === ",") {
+      if (brackets.length === active) active = Infinity;
+      if (brackets.length === pending?.depth) pending = undefined;
+      if (brackets.length === valueDepth) inValue = false;
+      operand = false;
+      previous = c;
+      continue;
+    }
+    if (c === "?" && text[i + 1] !== "?" && !(text[i + 1] === "." && !/\d/.test(text[i + 2] ?? ""))) {
+      if (active === Infinity && pending === undefined && (inValue || named[brackets.length])) pending = { depth: brackets.length, spans: [] };
+      operand = false;
+      previous = c;
+      continue;
+    }
+    // The `:` of a URL's scheme (`https://`) is no ternary's.
+    if (c === ":" && pending !== undefined && pending.depth === brackets.length && !(text[i + 1] === "/" && text[i + 2] === "/")) {
+      spans.push(...pending.spans);
+      active = pending.depth;
+      pending = undefined;
+    }
+    if (!OPERATOR_CHARS.includes(c)) {
+      operand = false;
+      previous = c;
+      continue;
+    }
+    // A `/` ends a run: whether it divides or starts a regular expression is read on its own.
+    let stop = i + 1;
+    if (c === "/") {
+      if (text[stop] === "=") stop++;
+    } else while (stop < text.length && stop - i < 4 && text[stop] !== "/" && OPERATOR_CHARS.includes(text[stop] as string)) stop++;
+    const run = text.slice(i, stop);
+    if (run.endsWith("=") || run.endsWith(":")) {
+      let nameEnd = i;
+      while (nameEnd > 0 && /\s/.test(text[nameEnd - 1] as string)) nameEnd--;
+      if (/["'`]/.test(text[nameEnd - 1] ?? "")) nameEnd--;
+      let nameStart = nameEnd;
+      while (nameStart > 0 && nameEnd - nameStart < NAME_BACK && /[\w$.-]/.test(text[nameStart - 1] as string)) nameStart--;
+      if (nameStart < nameEnd && isSecretName(text.slice(nameStart, nameEnd))) open();
+      else if (run.endsWith("=") && !/^(?:===?|!==?|<=|>=)$/.test(run)) named[brackets.length] = false;
+    }
+    // After `a++` a `/` divides.
+    operand = operand && (run === "++" || run === "--");
+    previous = c;
+    i = stop - 1;
+  }
+  return replaceRanges(text, spans);
+}
+
+/** A literal and `+` that may join literals: the text holds the two, in either order or with a marker for a literal. */
+const JOINABLE = /["'`\]]\s*\+\s*["'`[]/;
+const ANY_MARKER = /\[REDACTED:[a-z]+\]/;
+
+/**
+ * A literal joined by `+` to a masked one (FIX-207, FIX-118's open point): in a chain of literals joined by `+`, every literal
+ * after one that holds a marker (a literal masked) is masked whole, as a
+ * marker in place of its contents, whatever the reading that masked the first (`password="<a>"+"<digits>"` once `"<a>"` is
+ * masked). The literals before it stay: they are the name a value follows (`'https://x?token=' + '<value>'`). One pass; it
+ * reads the text that the other readings leave, for which it is merged in every round.
+ */
+function joinedLiterals(text: string): string {
+  if (!text.includes("[REDACTED:")) return text;
+  const spans: Array<[number, number]> = [];
+  const unclosed = new Set<string>();
+  let masked = false;
+  /** After an element: "after", then "plus" once the `+` of a join was read. */
+  let state: "none" | "after" | "plus" = "none";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i] as string;
+    if (c === " " || c === "\t" || c === "\r" || c === "\n") continue;
+    let element: [number, number] | undefined;
+    let stop = i;
+    if (c === '"' || c === "'" || c === "`") {
+      const end = unclosed.has(c) ? -1 : literalEnd(text, i, text.length);
+      if (end < 0) {
+        unclosed.add(c);
+        masked = false;
+        state = "none";
+        continue;
+      }
+      element = [i + 1, end];
+      stop = end;
+    }
+    if (element !== undefined) {
+      if (state !== "plus") masked = false;
+      const content = text.slice(element[0], element[1]);
+      if (masked && !keptLiteral(content)) spans.push(element);
+      else if (ANY_MARKER.test(content)) masked = true;
+      state = "after";
+      i = stop;
+      continue;
+    }
+    if (c === "+" && state === "after" && text[i + 1] !== "+" && text[i + 1] !== "=") state = "plus";
+    else {
+      masked = false;
+      state = "none";
+    }
+  }
+  return replaceRanges(text, spans);
+}
+
 /** `text` with each of the ranges, which may overlap, one marker. */
 function replaceRanges(text: string, ranges: Array<[number, number]>): string {
   if (ranges.length === 0) return text;
@@ -3568,9 +3815,15 @@ function compoundShapes(text: string): boolean {
  */
 function additive(text: string, read: (text: string, compound: boolean, first: boolean) => Masked, shapes = false): Masked {
   const before = read(text, false, true);
-  // FIX-148's and FIX-149's readings, which only add: a secret's value after a group or a call; a literal compared in a secret's value; in a condition or a log line, a literal's shape too.
-  const readingsOf = [...(shapeRead ? [secretShapes, ...(shapes ? [literalShapes] : [])] : []), ...(compareRead ? [comparedLiterals] : [])];
+  // FIX-148's, FIX-149's and FIX-207's readings, which only add: a secret's value after a group or a call; a literal compared in a secret's value; a ternary's branches; in a condition or a log line, a literal's shape too.
+  const readingsOf = [
+    ...(shapeRead ? [secretShapes, ...(shapes ? [literalShapes] : [])] : []),
+    ...(compareRead ? [comparedLiterals] : []),
+    ...(ternaryRead ? [ternaryLiterals] : []),
+  ];
   const extra = readingsOf.map((reading) => ({ reading, value: reading(text) })).filter((e) => e.value !== text);
+  // A literal joined to a masked one is read on the text that the other readings leave, so it is in every merge where one can stand.
+  if (ternaryRead && JOINABLE.test(text)) extra.push({ reading: joinedLiterals, value: joinedLiterals(text) });
   const compound = compoundShapes(text);
   if (!compound && extra.length === 0) return compareRead ? settleCompared(before) : before;
   const readings: Merged[] = [{ value: before.value, again: (current) => read(current, false, false).value, settled: true }];
@@ -3740,6 +3993,7 @@ export function maskAsVersion10(text: string, kind: "script" | "text" | "query" 
   wholeRead = false;
   shapeRead = false;
   compareRead = false;
+  ternaryRead = false;
   try {
     if (kind === "script") return scriptReading(text, false, context, false).value;
     if (kind === "log") return logLineAs(text, context, false).value;
@@ -3748,6 +4002,7 @@ export function maskAsVersion10(text: string, kind: "script" | "text" | "query" 
     wholeRead = true;
     shapeRead = true;
     compareRead = true;
+    ternaryRead = true;
   }
 }
 
@@ -3785,11 +4040,21 @@ export function maskAsVersion14(text: string, kind: "script" | "text" | "query" 
 export function maskAsVersion15(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
   compareRead = false;
   try {
+    return maskAsVersion16(text, kind, context);
+  } finally {
+    compareRead = true;
+  }
+}
+
+/** For the tests: what version 17 (FIX-212) makes of a text, which FIX-207's readings only add to. */
+export function maskAsVersion16(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
+  ternaryRead = false;
+  try {
     if (kind === "script") return maskScript(text, false, context).value;
     if (kind === "log") return maskLogLine(text, context).value;
     return maskText(text, kind, context);
   } finally {
-    compareRead = true;
+    ternaryRead = true;
   }
 }
 

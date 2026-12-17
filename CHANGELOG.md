@@ -22,7 +22,7 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 - `run --raw` runs only where the last wrapped run on the instance read `glide.installation.production`
   as `false` (kept in `live.json` with its time). With `true`, an unreadable answer or no run yet it
   is refused with zero requests: exit 3, kind `production` or `production-unknown`. `probe
-  --capabilities` on a production instance is refused after the wrapper's check, before any line of
+--capabilities` on a production instance is refused after the wrapper's check, before any line of
   the compile test, with the same kind (FIX-139).
 - A `discover`, full or `--incremental`, that read what the current build already holds publishes
   nothing: the build, its `buildId` and its `discoveredAt` stay, and the output says
@@ -151,7 +151,7 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `KB-UNREAD-CONDITION`, names what it cannot read: the condition's value, operator or field, the
   encoded query, the table of its record, a condition method taken without a call. Before, only a
   literal that the field provably cannot hold was refused (FIX-095), and `addQuery('assigned_to',
-  '!=', A4S.params.user)` before `deleteMultiple()` ran. Read now as well: `addOrCondition`,
+'!=', A4S.params.user)` before `deleteMultiple()` ran. Read now as well: `addOrCondition`,
   `addCondition`, `GlideQuery.parse`, `GlideMultipleUpdate`, `GlideMultipleDelete`, conditions
   added through `.call`, `.apply` and `Reflect.apply` or copied with `getEncodedQuery()`, and
   values in variables, unchanged lists and objects, and `join`. A value the knowledge does not settle (a
@@ -421,7 +421,7 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 - `SECURITY.md` and `docs/threat-model.md` (B-218).
 - Knowledge bound to its host, an instance tag line on `kb` views and code-point ordering
   (B-302); meta v2 with identity, domain-separation detection, `build_id` and `run --kb
-  <build_id>` (B-305); `kb grep` (B-306); `kb find`, `kb field` and a trimmed `kb table` (B-310).
+<build_id>` (B-305); `kb grep` (B-306); `kb find`, `kb field` and a trimmed `kb table` (B-310).
 - Streaming discovery with keyset paging and `discover --resume` (B-308).
 - Dictionary overrides in the knowledge (`overrides.tsv`) and in `kb table` / `kb field`
   (B-311).
@@ -589,7 +589,7 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `precondition.kind: "schema"`): a table or field the script names that the instance lacks no
   longer arrives as `error.kind: "schema"` with `error.missing`; both are removed from
   `run.v1.json`. It is now `failure: "precondition"`, `precondition: {kind: "schema", message,
-  missing}`, `ran: "no"`, exit 1, and never `writesMayHaveCommitted`. `error.kind` is only
+missing}`, `ran: "no"`, exit 1, and never `writesMayHaveCommitted`. `error.kind` is only
   `"compile"` (also `ran: "no"`, proven by the run's nonce). A compile error without the
   wrapper's marker is exit 4 `unknown`. Any other precondition refusal is exit 3; the story's
   refusal values are reserved in the outcome table (B-279).
@@ -866,7 +866,7 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   and publishes nothing; a history scrub or purge leaves the file as it was (B-022).
 - `CORR-UNDEFINED-VAR` no longer reads a class named like the variable that holds its instance as
   a typo of that variable: `var changeRequest = new ChangeRequest(gr)`, `var ciUtils = new
-  CIUtils()` and `var helper = new Helper()` were refused on every profile, with a fix that would
+CIUtils()` and `var helper = new Helper()` were refused on every profile, with a fix that would
   have thrown. A capitalised name read where a name of the same letters with a lower-case first
   letter is declared counts as a class (with knowledge, one the instance does not list is a
   warning), unless the script also declares a capitalised name of those letters; a lower-case case
@@ -1301,7 +1301,7 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   parentheses: it gets the write's own findings (`WRITE-DML`, `WRITE-BULK`, `WRITE-UPDATESET`,
   `WRITE-SECURITY-TABLE`, `WRITE-UNFILTERED-BULK`, the `SIDE-*` rules, `CORR-UPDATE-UNLOADED`)
   beside `EXEC-DYNAMIC-MEMBER`, and counts for `WRITE-NO-ROLLBACK`. Before, `--allow
-  EXEC-DYNAMIC-MEMBER` alone sent it, with no `--write`, no reason and no rollback warning. A
+EXEC-DYNAMIC-MEMBER` alone sent it, with no `--write`, no reason and no rollback warning. A
   method called through an optional chain in parentheses (`(gr?.update)()`) gets them too
   (FIX-070).
 - The names of the current update set and application that `run` shows in `capture`, and the `excerpt`
@@ -1433,6 +1433,18 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   (8,700 texts); over-masking against version 15 in 5,700 texts of the older families: 63 more markers in the
   script, 74 in conditions, 67 in log lines; on 132,554 ordinary lines of the repository's text files one gains
   a marker (0.001%). The masking version is 16, so the next `discover` reads everything again.
+- A ternary's branches in a secret's value are masked whatever the condition, in the journal's script (written,
+  and when `history show` and `list` read it back), in conditions and in log lines: a literal, a literal argument
+  of a call and a number of two or more digits (`var token = current.u_token != '' ? '<value>' : z`,
+  `var token = x ? 'a' : fn('<value>')`, `var token = x ? 918273 : 0`), also with a `/` in the condition as a
+  division or a regular expression, and a condition that cannot be placed masks both branches; and a literal
+  joined by `+` to a masked literal is masked whole, in every reading (`"u_token=" + "<value>" + "^active=true"`)
+  (FIX-207); before, these showed. It only adds to what version 17 hides. Measured with
+  `test/support/mask-corpus.mjs`: the values of the ternary family that version 17 shows (4 seeds of 750 texts,
+  three readings) are 0 and nothing version 17 hides shows (6,300 texts); over-masking against version 17 in 3,300
+  texts of the older families: 44 more markers in the script, 90 in conditions, 94 in log lines; on 152,382
+  ordinary lines of the repository's text files three gain a marker (0.002%). The masking version is 18, so the
+  next `discover` reads everything again.
 - A result value written before B-252 could stay on disk in a part of a history line that the
   scrub kept as it was: a finished line glued onto a `started` or `blocked` line in a file the
   scrub had already marked, an entry glued where a value starts, a line past the 1,024-piece cap
@@ -1597,7 +1609,7 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `--enable-source-maps`, `--max-old-space-size`, `--no-warnings`, `--no-deprecation`,
   `--trace-warnings`, `--trace-deprecation`, `--dns-result-order` and the CA choices
   `--use-system-ca`, `--use-openssl-ca` and `--use-bundled-ca`. Any other exits 64 (`failure:
-  "usage"`) before a file is read, on every command and profile: V8's `--trace` prints every call
+"usage"`) before a file is read, on every command and profile: V8's `--trace` prints every call
   with its arguments, and `doctor`, `instances` and the proxy check of `run`, `probe` and `discover`
   parse the profiles, so `node --trace …/bin.js doctor` printed every profile's password (FIX-017).
   Watch mode (`--watch`, `--watch-path`) exits 64 too: node removes those flags from the process it

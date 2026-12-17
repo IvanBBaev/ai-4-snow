@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { maskLine } from "../build/history.js";
 import { maskShown } from "../build/history-view.js";
 import { MARKER, maskLogLine, maskScript, maskText } from "../build/mask/index.js";
-import { maskAsVersion10 } from "../build/mask/text.js";
+import { maskAsVersion10, maskAsVersion16 } from "../build/mask/text.js";
 import { getterCompare, queryArguments, showing, ternaryBranches } from "./support/mask-corpus.mjs";
 import { assertLinear } from "./support/timing.mjs";
 
@@ -92,12 +92,10 @@ test("in a secret's value, a ternary whose condition holds no secret-named opera
   assert.equal(maskScript(texts[0]).value, `var password = ${M} != null && x != '' ? x : '${M}';`);
   assert.equal(maskScript(texts[12]).value, `token = ${M} && b ? gs.getProperty('${M}', '${M}') : '';`);
   assert.equal(maskLogLine(texts[11]).value, `var token = ${M} ? { "k": "${M}" } : null;`);
-  // A ternary whose condition names a secret is read as version 10 reads it: the tokenizer reads the condition.
+  // A ternary whose condition names a secret was read as version 10 reads it up to version 17: the tokenizer reads the condition.
+  // Since FIX-207 its branches are masked too (a test at the end of test/mask-merge.test.js).
   for (const text of ["var token = current.u_token != '' ? fn('abc') : z;", "token = current.u_api_key == 'abc' ? fn('def') : z;"])
-    for (const kind of ["script", "text", "log"]) {
-      const masked = kind === "script" ? maskScript(text).value : kind === "log" ? maskLogLine(text).value : maskText(text);
-      assert.equal(masked, maskAsVersion10(text, kind), `${kind}: ${text}`);
-    }
+    for (const kind of ["script", "text", "log"]) assert.equal(maskAsVersion16(text, kind), maskAsVersion10(text, kind), `${kind}: ${text}`);
 });
 
 test("what version 10 hides after a compound assignment stays hidden: a value compared with a getter, a query term in a getter's argument, a condition that does not parse (FIX-145)", () => {
@@ -159,8 +157,8 @@ test("differential against version 10: in the compound generator, the getter-com
   assert.deepEqual(lost, []);
   assert.deepEqual(changed, []);
   // What FIX-145 masks beyond version 10 (and since FIX-147 the third reading in a condition that does not parse and in a log
-  // line: 523 and 483 before; since the widening to every literal argument of a call in a secret's value: 653 and 529; since FIX-148's shapes after a group and every literal read by its shape: 689 and 644; since FIX-149's literals compared in a secret's value: 769 and 718 before); a change of a count is a change of the masking, to be looked at and pinned again.
-  assert.deepEqual(added, { "the journal's script": 399, "a condition": 781, "an encoded query": 186, "a log line": 728 });
+  // line: 523 and 483 before; since the widening to every literal argument of a call in a secret's value: 653 and 529; since FIX-148's shapes after a group and every literal read by its shape: 689 and 644; since FIX-149's literals compared in a secret's value: 769 and 718; since FIX-207's ternary branches and joined literals: 781 and 728 before); a change of a count is a change of the masking, to be looked at and pinned again.
+  assert.deepEqual(added, { "the journal's script": 467, "a condition": 876, "an encoded query": 194, "a log line": 813 });
 });
 
 test("FIX-145's reading is linear in the text: compound assignments, typeof, new String and ternaries in a script, a condition and a log line (FIX-145)", () => {

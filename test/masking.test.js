@@ -236,14 +236,14 @@ const TEXTS = [
   ["text", "token: 482913", `token: ${M}`],
   ["text", "pin_token=4821", `pin_token=${M}`],
   ["text", "current.u_password == 123456", `current.u_password == ${M}`],
-  // After a comparison the value ends before `?`, `||` and `??`: the branches stay. After an assignment they are the value.
-  ["text", `current.u_api_key == "${secret(token(18))}" ? "active=true" : "active=false"`, `current.u_api_key == "${M}" ? "active=true" : "active=false"`],
+  // After a comparison the value ends before `?`, `||` and `??`; the branches of a ternary whose condition names a secret are read as the secret's value since FIX-207.
+  ["text", `current.u_api_key == "${secret(token(18))}" ? "active=true" : "active=false"`, `current.u_api_key == "${M}" ? "${M}" : "${M}"`],
   [
     "query",
     `javascript:current.u_api_key == "${secret(token(18))}" ? "active=true" : "active=false"`,
-    `javascript:current.u_api_key == "${M}" ? "active=true" : "active=false"`,
+    `javascript:current.u_api_key == "${M}" ? "${M}" : "${M}"`,
   ],
-  ["text", `current.u_token == '${secret(token(14))}' ? gs.getMessage('Valid') : 'Invalid'`, `current.u_token == '${M}' ? gs.getMessage('Valid') : 'Invalid'`],
+  ["text", `current.u_token == '${secret(token(14))}' ? gs.getMessage('Valid') : 'Invalid'`, `current.u_token == '${M}' ? gs.getMessage('${M}') : '${M}'`],
   ["text", `password = current.u_x ? '${secret(token(14))}' : '${secret(token(14))}'`, `password = current.u_x ? '${M}' : '${M}'`],
   // The rest of a value is read after a kept part too.
   ["text", `password = '' + '${secret(token(14))}'`, `password = '' + '${M}'`],
@@ -1334,7 +1334,7 @@ test("re-masking what the released version stored hides the compared value it le
     assert.equal(maskText(shown, mode), shown, "masking twice changes nothing");
   }
   assert.equal(releasedText(`current.u_token == "${S}"`), `current.u_token =${M} "${S}"`, "the released shape");
-  assert.equal(maskText(`current.u_token =${M} "${S}" ? "a" : "b"`), `current.u_token =${M} "${M}" ? "a" : "b"`, "a compared value");
+  assert.equal(maskText(`current.u_token =${M} "${S}" ? "a" : "b"`), `current.u_token =${M} "${M}" ? "${M}" : "${M}"`, "a compared value");
   // A word after the marker is an identifier: `previous.u_token` stays. Text that reads the same is masked the same at once.
   assert.equal(maskText(`current.u_token =${M} previous.u_token`), `current.u_token =${M} previous.u_token`);
   assert.equal(maskText(`token =${S} "${S}"`), `token =${M} "${M}"`);
@@ -1642,6 +1642,10 @@ const PINNED = {
   17: {
     data: "32416a037fbe5340efc59f43a24f81e90ec5fffe828ac125cc8c555f5bb72d7c",
     engine: "7a57a4a54f069ff7d491b53d4dd293dae1f8a7cc85116b78baca307200df4e29",
+  },
+  18: {
+    data: "080daef134a42084f8f38ff6e8653ec95a013c54b7ee95cb53dd51900036ec28",
+    engine: "64c1bd7cc78ae71071c55b72feb0cde1926a63caae373cfca5b058a3b55106ef",
   },
 };
 
@@ -1984,7 +1988,7 @@ test("planted secrets never reach a stored file (TSV, raw/, index.db, pages) or 
   assert.ok(policies.includes(`Vendor import (password: "${M}")`), policies);
   assert.match(policies, /- u_vendor: mandatory, visible\n/);
   // The comparison's literal is masked; the ternary's branches after it stay.
-  assert.ok(grep.includes(`javascript:current.u_api_key == "${M}" ? "active=true" : "active=false"`), grep);
+  assert.ok(grep.includes(`javascript:current.u_api_key == "${M}" ? "${M}" : "${M}"`), grep);
   assert.match(chat, new RegExp(`endpoint https://hooks\\.slack\\.com/services/${escape(M)} · `));
   // B-240: a 32-hex segment off the instance is a key as far as anyone can tell.
   assert.ok(vendor.includes(`endpoint https://${M}@api.vendor.example.com:8443/v2/orders/${M}?api_key=${M}&page=${M} · `), vendor);
@@ -2004,8 +2008,8 @@ test("planted secrets never reach a stored file (TSV, raw/, index.db, pages) or 
   for (const masked of [
     `u_tokenSTARTSWITH${M}^u_api_keyNOT IN${M},${M}^ORu_password>=${M}^sys_id=${GUID}`,
     `'${M}' == current.u_token || gs.getProperty('x_acme.api_key', '') != '${M}' || current.u_url == '${PROTOCOL}://${M}@api.example.com/token/${M}/x'`,
-    `javascript:'${M}' == gs.getProperty('x_acme.api_key', '') ? 'active=true' : 'active=false'`,
-    `javascript:"u_token=" + "${M}" + "^active=true"`,
+    `javascript:'${M}' == gs.getProperty('x_acme.api_key', '') ? '${M}' : '${M}'`,
+    `javascript:"u_token=" + "${M}" + "${M}"`,
     `addEncodedQuery('u_api_keyIN${M}, ${M}^u_passwordLIKE${M}') && gr.addQuery('u_token', 'CONTAINS', '${M}')`,
     `javascript:'short_descriptionLIKE"urgent"^u_tokenLIKE${M}^active=true'`,
     `gr.addEncodedQuery('u_passwordLIKE${M}^u_api_keyLIKE${M}') && gs.setProperty('x_acme.api_key', '${M}', '${M}')`,

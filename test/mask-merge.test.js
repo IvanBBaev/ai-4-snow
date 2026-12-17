@@ -11,9 +11,9 @@ import assert from "node:assert/strict";
 import { maskLine } from "../build/history.js";
 import { maskShown } from "../build/history-view.js";
 import { MARKER, maskLogLine, maskScript, maskText } from "../build/mask/index.js";
-import { maskAsVersion12, maskAsVersion13, maskAsVersion14, maskAsVersion15 } from "../build/mask/text.js";
+import { maskAsVersion12, maskAsVersion13, maskAsVersion14, maskAsVersion15, maskAsVersion16 } from "../build/mask/text.js";
 import { gluedPieces, queryArguments } from "./support/mask-corpus.mjs";
-import { readNow, readV14, readV15 } from "./support/mask-merge.mjs";
+import { readNow, readV14, readV15, readV16 } from "./support/mask-merge.mjs";
 
 const M = MARKER;
 
@@ -273,4 +273,55 @@ test("a literal compared with any operand in a secret's value is masked in every
   }
   for (const text of [`if (state == 'closed') x = 1`, `var count = n == 'hello'\nif (status != 'ready') go()`])
     for (const place of Object.keys(STAND)) assert.equal(printed(text, place), text, `${place}: ${text}`);
+});
+
+test("a ternary's branches in a secret's value are read whatever the condition, a number in one is masked, and a literal joined to a masked one is masked whole (FIX-207)", () => {
+  for (const [kind, v] of Object.entries(AFTER_KINDS)) {
+    const parses = [
+      `var token = current.u_token != '' ? '${v}' : z`,
+      `var token = x ? 'hello there' : fn('${v}')`,
+      `var apiKey = a / b > 2 ? '${v}' : 'hello there'`,
+      `var apiKey = /ab+c/.test(x) ? '${v}' : 'other'`,
+      `var apiKey = a / b > c / d ? '${v}' : 'q'`,
+      `var token = x ? a : "${v}"`,
+      `password = (x) ? "hello there" : '${v}'`,
+      `token = 'https://x?token=' + '${v}' + 'hello there'`,
+      `javascript:"u_token=" + "${v}" + "hello there"`,
+      `var password = n.length > 1 ? (y ? '${v}' : 'z') : 'w'`,
+    ];
+    const notParsing = [`token = a / b ? '${v}' : (z`, `token = /ab+c/.test(x) ? '${v}' : 'other'] {`, `apiKey = x ? y + '${v}' + 'hello there' : [`];
+    for (const place of Object.keys(STAND)) {
+      for (const text of place === "a condition that does not parse" ? notParsing : [...parses, ...notParsing]) {
+        const masked = printed(text, place);
+        assert.ok(!masked.includes(v), `${kind}, ${place}: ${masked}`);
+        assert.ok(!masked.includes("hello there"), `${kind}, ${place}: a branch shows: ${masked}`);
+        assert.equal(printed(masked, place), masked, `${kind}, ${place} twice: ${text}`);
+      }
+    }
+  }
+  // A number in a branch: the digits a branch holds are masked, a single digit is not.
+  for (const place of Object.keys(STAND)) {
+    for (const text of [`var token = x ? 918273 : 0`, `var token = current.u_token ? 0 : 918273`, `var token = a / b ? 4821 : 1`]) {
+      const masked = printed(text, place);
+      assert.ok(!/\d{3}/.test(masked), `${place}: ${masked}`);
+    }
+    assert.ok(printed(`var token = current.u_token ? 1 : 2`, place).includes("1 : 2"), place);
+  }
+  assert.ok(maskAsVersion16(`var token = x ? 918273 : 0`, "script").includes("918273"), "version 17 showed it");
+  assert.ok(maskAsVersion16(`var token = a / b > 2 ? 'hello there' : 'Zq7Gh2Kx9w'`, "log").includes("hello there"), "version 17 showed it");
+  assert.ok(maskAsVersion16(`javascript:"u_token=" + "Zq7Gh2Kx9w" + "^active=true"`, "text").includes("^active=true"), "version 17 showed it");
+  // Ternaries and joined literals outside a secret's value, and names that are no secret's, stay as they are.
+  for (const text of [
+    `var count = x ? 918273 : 0`,
+    `var label = ready ? 'hello there' : 'not ready'`,
+    `gs.info('Processed ' + n + ' records, ' + (ok ? 'all' : 'some'))`,
+    `var url = 'https://x.example.com/' + 'hello there'`,
+    `var msg = a / b > 2 ? 'big' : 'small'; if (state == 'closed') x = 1`,
+  ]) {
+    for (const place of Object.keys(STAND)) assert.equal(printed(text, place), text, `${place}: ${text}`);
+  }
+  // Nothing a ternary or a join does not touch changes: the readings differ from version 17 only by hiding more.
+  for (const text of [`if (state == 'closed') x = 1`, `token = a == '' ? 1 : 2`, `var token = abc; gs.info('x' + 'y')`]) {
+    for (const reading of Object.keys(readNow)) assert.equal(readNow[reading](text), readV16[reading](text), `${reading}: ${text}`);
+  }
 });

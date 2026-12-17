@@ -320,4 +320,8 @@ test("a change set outside changeset.v1's shape is refused before the card shows
   }
   assert.throws(() => build({ ...base, changeSet: { ...base.changeSet, reserved: { file: "secrets.env" } } }), refused(/reserved/));
   build({ ...base, changeSet: { ...base.changeSet, reserved: { file: null } } });
+  // A string's length counts code points, as changeset.v1's maxLength does (review round 3).
+  const field = Object.keys(update.values)[0];
+  build(withValues(base, 0, { [field]: "\u{1f600}".repeat(2048) }));
+  assert.throws(() => build(withValues(base, 0, { [field]: "x".repeat(2049) })), refused(/does not take/));
 });

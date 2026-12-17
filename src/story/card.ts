@@ -268,7 +268,7 @@ function shapeProblem(changeSet: ChangeSet): string | null {
           value === null ||
           typeof value === "boolean" ||
           Number.isSafeInteger(value) ||
-          (typeof value === "string" && value.length <= 2048) ||
+          (typeof value === "string" && [...value].length <= 2048) ||
           (isPlain(value) && exactly(value, ["ref"]) && isRef(value.ref));
         if (!ok) return `${at} holds a value changeset.v1 does not take`;
       }

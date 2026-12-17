@@ -492,8 +492,9 @@ function readMarks(root: string): LiveMark[] {
   let names: string[];
   try {
     names = readdirSync(root).filter((name) => MARK_FILE.test(name));
-  } catch {
-    return [];
+  } catch (error) {
+    // A folder that cannot be listed may hold marks: every record reads `unknown` (no file of its own to remove).
+    return (error as { code?: unknown }).code === "ENOENT" ? [] : [parseMark("", "")];
   }
   const marks = names.map((name) => {
     try {
@@ -570,7 +571,7 @@ function underLiveLock(root: string, lock: LockOptions | undefined, onBusy: () =
   try {
     const marks = readMarks(root);
     change(marks);
-    for (const mark of marks) rmSync(path.join(root, mark.file), { force: true });
+    for (const mark of marks) if (mark.file) rmSync(path.join(root, mark.file), { force: true });
   } finally {
     held.release();
   }

@@ -1,7 +1,7 @@
 // FIX-195: live.json's writers read, merge and replace it under its lock, and the production flag keeps the newest read.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { acquireLock } from "../../build/lock.js";
 import { LIVE_FILE, LIVE_LOCK_FILE, liveFor, liveRecord, readLive, recordProduction, saveLive } from "../../build/knowledge/identity.js";
@@ -169,4 +169,16 @@ test("FIX-211: a false sent and answered before an unknown read does not replace
   saveLive(root, liveRecord(HOST, at(35), "build-1", undefined, "false", at(30)));
   assert.equal(raw(root), "production-unknown", "the stale false gave way");
   assert.deepEqual(marks(root), []);
+});
+
+test("FIX-211: a folder that cannot be listed reads every record as unknown", { skip: process.platform === "win32" || process.getuid?.() === 0 }, () => {
+  const root = tempDir("live-lock");
+  saveLive(root, run("false", 0, 1));
+  assert.equal(raw(root), undefined);
+  chmodSync(root, 0o300);
+  try {
+    assert.equal(raw(root), "production-unknown");
+  } finally {
+    chmodSync(root, 0o700);
+  }
 });

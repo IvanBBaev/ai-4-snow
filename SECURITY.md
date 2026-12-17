@@ -523,8 +523,9 @@ These hold today, on `main`:
   reasons, tickets and messages are masked when a line is written (since B-276) and again when
   `history show` and `list` print it (FIX-119), a reason, a ticket, a waiver and a suppression's
   reason also by the shape of their runs (FIX-157); on disk, the sweep before every history read or
-  write masks them again in a line an older masking wrote, once for each masking version, as
-  `history show` reads them (FIX-250). The names of the current update set and application
+  write masks them again, as `history show` reads them, in a journal whose marker names an older
+  masking, once for each masking version; a line an older CLI appends under a marker of the current
+  masking keeps its text until the next one (FIX-250). The names of the current update set and application
   in `capture`, the `excerpt` of a page ai-4-snow does not recognise, the address a page redirects to and
   the script's lines in `error.source` are masked as a log line is, and the names of a result's keys as
   its strings are (B-241). `test/data-canary.test.js` plants one secret per masking family in every column `discover`

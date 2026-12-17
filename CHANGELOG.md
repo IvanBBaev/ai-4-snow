@@ -936,9 +936,9 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
   system runs as the binary where the command is a link to it, as npm installs it on macOS and
   Linux (a shim that starts node itself, such as pnpm's, hides the name typed: SECURITY.md lists
   the gaps), and `npx ai-4-snow approval-key init`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bunx` or
-  a script one of them runs. Every other command, and `--help`, runs as before. Before, these
-  forms reached the person's commands past a recipe's deny of `ai-4-snow story approve`
-  (FIX-085).
+  a script one of them runs, by the variables they set as configured by default. Every other
+  command, and `--help`, runs as before. Before, these forms reached the person's commands past a
+  recipe's deny of `ai-4-snow story approve` (FIX-085).
 - The never list (version 8) refuses an insert or update of a user (`sys_user`) that sets a field
   whose name holds `mfa` or `multifactor`, in any case, or a field the analyzer cannot name (a name
   read at run time, a method chosen at run time, the record handed to code it does not see), as

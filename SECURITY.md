@@ -2275,7 +2275,8 @@ protected profile (R-24):
   that npm, pnpm, yarn or bun runs, seen by the variables they set (`npm_command=exec`,
   `npm_lifecycle_event=npx`, `npm_config_user_agent`, `npm_execpath`). The person's commands run
   from a terminal by their name, not through `npm run` or `npm test`: an agent can add a script to
-  `package.json` that runs one. The guard in front of the
+  `package.json` that runs one, which is refused unless the script clears those variables itself
+  (a variable before the command, among the gaps below). The guard in front of the
   CLI (B-142) and the approval key's terminal rule (B-913) are to cover the gaps that remain,
   which include:
   - another case of the name or a folded letter wherever a launcher between the shell and node

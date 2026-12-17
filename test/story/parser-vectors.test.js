@@ -327,8 +327,19 @@ const CLOSED = [
   { line: "yarn dlx ai-4-snow approval-key init", argv: ["approval-key", "init"], vars: agentOf("yarn/4.5.3") },
   { line: "bunx ai-4-snow story frame demo-story open", argv: ["story", "frame", "demo-story", "open"], vars: agentOf("bun/1.1.38") },
   // A script an agent adds to package.json: the person's commands run from a terminal by their name, not through npm.
-  { line: "npm run approve (ai-4-snow story approve demo-story)", argv: ["story", "approve", "demo-story"], vars: npmScript("run-script", "approve") },
-  { line: "npm test (ai-4-snow approval-key init)", argv: ["approval-key", "init"], vars: npmScript("test", "test") },
+  // npm_execpath refuses these too; `marker` pins npm's user agent, the reading kept beyond the spec's npm_command=exec.
+  {
+    line: "npm run approve (ai-4-snow story approve demo-story)",
+    argv: ["story", "approve", "demo-story"],
+    vars: npmScript("run-script", "approve"),
+    marker: "npm_config_user_agent names npm",
+  },
+  {
+    line: "npm test (ai-4-snow approval-key init)",
+    argv: ["approval-key", "init"],
+    vars: npmScript("test", "test"),
+    marker: "npm_config_user_agent names npm",
+  },
 ];
 
 test("the forms FIX-085 closes exit 64 with zero requests, naming the person's command and why; a non-person command started so is reached", async () => {
@@ -341,6 +352,7 @@ test("the forms FIX-085 closes exit 64 with zero requests, naming the person's c
       form.vars ? /; it runs under a package runner \(npm_/ : /; the binary was not invoked by its exact name "ai-4-snow"/,
       form.line,
     );
+    if (form.marker) assert.ok(outcome.message.includes(`package runner (${form.marker})`), `${form.line}: ${outcome.message}`);
     assert.match(outcome.message, /: nothing was run$/, form.line);
   }
   // Each marker alone is enough; the variables a person may set for npm (a registry, a cache) are none.

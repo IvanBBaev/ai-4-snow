@@ -5,9 +5,9 @@
 import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { ConfigError, InputError, UsageError } from "../errors.js";
-import { create, KEY_FILE, load, MIN_PASSPHRASE } from "./key.js";
-import { defaultKeyDir, instantOf, isNewKey, keyExists } from "./key-file.js";
-import { markerWarnings, terminalProblem } from "./terminal.js";
+import { create, KEY_FILE, MIN_PASSPHRASE } from "./key.js";
+import { defaultKeyDir, isNewKey, keyExists, readKeyState } from "./key-file.js";
+import { markerWarnings, sharedScreen, terminalProblem } from "./terminal.js";
 
 /** What the CLI's `approval-key` row hands the verb (B-919's seams): the person's terminal and the key's folder. */
 export interface ApprovalCliContext {
@@ -22,7 +22,7 @@ export interface ApprovalCliContext {
   /** The platform (the Windows ACL check); tests inject it. */
   platform: string;
   /** The terminal reader (CliDeps.readSecret); absent under tests that inject none: B-913 then refuses. */
-  readSecret?: (prompt: string) => Promise<string>;
+  readSecret?: (prompt: string, options?: { alternateScreen?: boolean }) => Promise<string>;
   /** The key's folder (CliDeps.approvalKeyDir, tests only); absent: B-913's pinned OS default. */
   approvalKeyDir?: string;
   /** Milliseconds since the epoch. */
@@ -39,22 +39,27 @@ const ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
 const GROUPS = 5;
 const GROUP = 4;
 
-/** A generated passphrase: 100 random bits as 20 characters in groups of four, joined by "-". */
-export function generatePassphrase(bytes: Uint8Array = randomBytes(13)): string {
-  let bits = 0;
-  let value = 0;
-  let out = "";
-  for (const byte of bytes) {
-    value = (value << 8) | byte;
-    bits += 8;
-    while (bits >= 5 && out.length < GROUPS * GROUP) {
-      bits -= 5;
-      out += ALPHABET[(value >> bits) & 31];
+/** A generated passphrase: 100 random bits as 20 characters in groups of four, joined by "-"; its own random bytes are zeroed. */
+export function generatePassphrase(given?: Uint8Array): string {
+  const bytes = given ?? randomBytes(13);
+  try {
+    let bits = 0;
+    let value = 0;
+    let out = "";
+    for (const byte of bytes) {
+      value = (value << 8) | byte;
+      bits += 8;
+      while (bits >= 5 && out.length < GROUPS * GROUP) {
+        bits -= 5;
+        out += ALPHABET[(value >> bits) & 31];
+      }
+      value &= (1 << bits) - 1;
     }
-    value &= (1 << bits) - 1;
+    if (out.length < GROUPS * GROUP) throw new InputError("generatePassphrase: too few random bytes");
+    return out.match(new RegExp(`.{${GROUP}}`, "g"))!.join("-");
+  } finally {
+    if (!given) bytes.fill(0);
   }
-  if (out.length < GROUPS * GROUP) throw new InputError("generatePassphrase: too few random bytes");
-  return out.match(new RegExp(`.{${GROUP}}`, "g"))!.join("-");
 }
 
 const AGAIN = "the person runs `ai-4-snow approval-key init` again, in their own terminal";
@@ -69,11 +74,20 @@ async function init(dir: string, context: ApprovalCliContext): Promise<number> {
     );
   for (const line of markerWarnings(context.env)) context.stderr.write(`ai-4-snow: warning: ${line}\n`);
   const read = context.readSecret!;
-  const first = await read(`New approval passphrase (at least ${MIN_PASSPHRASE} characters; Enter alone generates one): `);
+  // A generated passphrase is shown, on the alternate screen, only where no other process is known to read the screen.
+  const shared = sharedScreen(context.env);
+  const first = await read(`New approval passphrase (at least ${MIN_PASSPHRASE} characters${shared ? "" : "; Enter alone generates one"}): `);
   let passphrase: string;
   if (first === "") {
+    if (shared)
+      throw new InputError(
+        `no passphrase was typed, and none is generated here: ${shared}; no key was made`,
+        `the person runs \`ai-4-snow approval-key init\` again and types a passphrase of their own, of at least ${MIN_PASSPHRASE} characters`,
+      );
     const generated = generatePassphrase();
-    const typed = await read(`Your generated passphrase, shown this once:\n\n    ${generated}\n\nKeep it where only you can read it, then type it here: `);
+    const typed = await read(`Your generated passphrase, shown this once:\n\n    ${generated}\n\nKeep it where only you can read it, then type it here: `, {
+      alternateScreen: true,
+    });
     if (typed !== generated) throw new InputError("the passphrase typed is not the generated one: no key was made", AGAIN);
     passphrase = generated;
   } else {
@@ -95,10 +109,12 @@ async function init(dir: string, context: ApprovalCliContext): Promise<number> {
 }
 
 async function show(dir: string, context: ApprovalCliContext): Promise<number> {
-  const record = await load(dir);
-  if (!record) throw new ConfigError("no approval key yet", "the person runs `ai-4-snow approval-key init` in their own terminal");
-  const newKey = isNewKey(instantOf(record.createdAt)!, context.now());
-  if (newKey) context.stderr.write("ai-4-snow: NEW KEY: this approval key was made in the last 24 hours; check that you made it\n");
+  const state = readKeyState(dir);
+  if (!state) throw new ConfigError("no approval key yet", "the person runs `ai-4-snow approval-key init` in their own terminal");
+  const { record, newSince } = state;
+  // NEW KEY by the later of the key's createdAt and its file's change time: a backdated key shows it too.
+  const newKey = isNewKey(newSince, context.now());
+  if (newKey) context.stderr.write("ai-4-snow: NEW KEY: this approval key was made or changed in the last 24 hours; check that you made it\n");
   context.print({ v: 1, command: "approval-key show", ok: true, keyFp: record.keyFp, createdAt: record.createdAt, newKey });
   return 0;
 }

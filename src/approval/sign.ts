@@ -23,8 +23,18 @@ const SIGNATURE = /^[A-Za-z0-9+/]{86}==$/;
 
 const isSignedType = (type: unknown): type is SignedType => typeof type === "string" && (SIGNED_TYPES as readonly string[]).includes(type);
 
+/** A private key from base64 PKCS#8 DER; the decoded bytes hold the key and are zeroed once OpenSSL has its own copy. */
+function fromPkcs8(b64: string): KeyObject {
+  const der = Buffer.from(b64, "base64");
+  try {
+    return createPrivateKey({ key: der, format: "der", type: "pkcs8" });
+  } finally {
+    der.fill(0);
+  }
+}
+
 function privateKeyOf(key: KeyObject | string): KeyObject {
-  const object = typeof key === "string" ? createPrivateKey({ key: Buffer.from(key, "base64"), format: "der", type: "pkcs8" }) : key;
+  const object = typeof key === "string" ? fromPkcs8(key) : key;
   if (object.type !== "private" || object.asymmetricKeyType !== "ed25519") throw new InputError("sign: the key is not an Ed25519 private key");
   return object;
 }

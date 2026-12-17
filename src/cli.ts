@@ -234,11 +234,11 @@ export interface CliDeps {
   /** The story seam (B-919; OD-51 I4-Q4): set only by tests and the eval harness; no variable, flag or file reaches it. */
   story?: StoryDeps;
   /**
-   * The terminal reader (B-913: a passphrase from the controlling terminal, echo off): the one seam
-   * bin.ts wires, to src/approval/passphrase.js loaded on first use; tests replace it. No variable
-   * or option reaches it.
+   * The terminal reader (B-913: a passphrase from the controlling terminal, echo off; `alternateScreen`
+   * for a prompt that shows a secret): the one seam bin.ts wires, to src/approval/passphrase.js loaded
+   * on first use; tests replace it. No variable or option reaches it.
    */
-  readSecret?: (prompt: string) => Promise<string>;
+  readSecret?: (prompt: string, options?: { alternateScreen?: boolean }) => Promise<string>;
   /** Waits `ms` milliseconds: a test seam (a fake clock's sleep) that no variable or option reaches. */
   sleep?: (ms: number) => Promise<void>;
   /** The file calls of CliFs (absent: node:fs's own): a test seam for injected faults that no variable or option reaches. */

@@ -19,6 +19,12 @@ contract({
       const record = await api.load(dir);
       return record.keyFp === made.keyFp && record.publicKey === made.publicKey && api.fingerprint(record.publicKey) === record.keyFp;
     },
+    "create and load give the public record only, never the sealed private half": async (api) => {
+      const dir = tempDir("ai4snow-key-contract-");
+      const fields = (record) => Object.keys(record).sort().join(",");
+      const PUBLIC = "createdAt,keyFp,publicKey,reserved,v";
+      return fields(await api.create(dir, PASSPHRASE, NOW)) === PUBLIC && fields(await api.load(dir)) === PUBLIC;
+    },
     "a wrong passphrase opens nothing": async (api) => {
       const dir = tempDir("ai4snow-key-contract-");
       await api.create(dir, PASSPHRASE, NOW);

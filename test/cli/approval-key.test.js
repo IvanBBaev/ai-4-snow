@@ -8,7 +8,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { generatePassphrase } from "../../build/approval/cli.js";
 import { KEY_FILE, unlock } from "../../build/approval/key.js";
-import { FIXED_NOW, runCli, testEnv } from "../support/cli.mjs";
+import { UsageError } from "../../build/errors.js";
+import { runCli, testEnv } from "../support/cli.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -16,17 +17,23 @@ const PASSPHRASE = "the person's own passphrase";
 const HOUR = 3_600_000;
 const posix = process.platform !== "win32";
 
-/** The person at their terminal: the answers they type, in order, and the prompts they were shown. */
+/** The person at their terminal: the answers they type, in order, and the prompts (with the reader's options) they were shown. */
 function person(answers) {
   const prompts = [];
+  const options = [];
   return {
     prompts,
-    async readSecret(prompt) {
+    options,
+    async readSecret(prompt, given) {
       prompts.push(prompt);
+      options.push(given);
       return answers.shift() ?? "";
     },
   };
 }
+
+/** A terminal of the person's own, which no other process is known to read (sharedScreen: null). */
+const ownTerminal = () => testEnv({ TERM: "xterm-256color" });
 
 /** Every file under `dir`, relative. */
 function files(dir) {
@@ -46,51 +53,76 @@ function init(dir, at, options = {}) {
 }
 
 test("init makes the key from a passphrase typed twice: one document with its fingerprint and NEW KEY, the file 0600 in a 0700 folder; show prints it, NEW KEY at 23 h and not at 25 h", async () => {
+  // The real clock: NEW KEY also counts from the key file's change time, which the file system sets.
+  const t0 = Date.now();
   const dir = keyFolder();
   const at = person([PASSPHRASE, PASSPHRASE]);
-  const made = await init(dir, at);
+  const made = await init(dir, at, { now: () => t0 });
   assert.equal(made.exit, 0, made.stdout);
   assert.deepEqual(made.json, {
     v: 1,
     command: "approval-key init",
     ok: true,
     keyFp: made.json.keyFp,
-    createdAt: new Date(FIXED_NOW).toISOString(),
+    createdAt: new Date(t0).toISOString(),
     newKey: true,
     file: path.join(dir, KEY_FILE),
   });
   assert.match(made.json.keyFp, /^SHA256:[A-Za-z0-9_-]{43}$/);
   assert.equal(at.prompts.length, 2);
+  assert.deepEqual(at.options, [undefined, undefined], "a typed passphrase is never shown, so no alternate screen");
   assert.ok(!`${made.stdout}${made.stderr}`.includes(PASSPHRASE), "the passphrase is never printed");
   if (posix) assert.deepEqual([statSync(path.join(dir, KEY_FILE)).mode & 0o777, statSync(dir).mode & 0o777], [0o600, 0o700]);
   for (const [hours, fresh] of [
     [23, true],
     [25, false],
   ]) {
-    const shown = await runCli(["approval-key", "show", "--pretty"], { now: () => FIXED_NOW + hours * HOUR, seams: { approvalKeyDir: dir } });
+    const shown = await runCli(["approval-key", "show", "--pretty"], { now: () => t0 + hours * HOUR, seams: { approvalKeyDir: dir } });
     assert.equal(shown.exit, 0, shown.stdout);
     assert.deepEqual(shown.json, { v: 1, command: "approval-key show", ok: true, keyFp: made.json.keyFp, createdAt: made.json.createdAt, newKey: fresh });
-    assert.equal(shown.stderr, fresh ? "ai-4-snow: NEW KEY: this approval key was made in the last 24 hours; check that you made it\n" : "", `${hours} h`);
+    assert.equal(
+      shown.stderr,
+      fresh ? "ai-4-snow: NEW KEY: this approval key was made or changed in the last 24 hours; check that you made it\n" : "",
+      `${hours} h`,
+    );
   }
   assert.ok(await unlock(dir, PASSPHRASE));
+});
+
+test("a key whose maker wrote a createdAt a week back still shows NEW KEY, in show and in doctor, by its file's change time", async () => {
+  const t0 = Date.now();
+  const dir = keyFolder();
+  assert.equal((await init(dir, person([PASSPHRASE, PASSPHRASE]), { now: () => t0 - 7 * 24 * HOUR })).exit, 0);
+  const shown = await runCli(["approval-key", "show"], { now: () => t0, seams: { approvalKeyDir: dir } });
+  assert.deepEqual([shown.exit, shown.json.createdAt, shown.json.newKey], [0, new Date(t0 - 7 * 24 * HOUR).toISOString(), true]);
+  const doctor = await runCli(["doctor"], { now: () => t0, seams: { approvalKeyDir: dir } });
+  const check = doctor.json.checks.find((c) => c.check === "approval-key");
+  assert.equal(check.status, "ok");
+  assert.match(check.detail, /^the approval key SHA256:\S+, made \S+; NEW KEY: made or changed in the last 24 hours/);
+  const later = await runCli(["approval-key", "show"], { now: () => t0 + 25 * HOUR, seams: { approvalKeyDir: dir } });
+  assert.equal(later.json.newKey, false);
 });
 
 test("Enter alone generates a passphrase, shown once in the reader's own prompt and typed back, never on stdout or stderr; one typed back wrong makes no key", async () => {
   const dir = keyFolder();
   const prompts = [];
+  const given = [];
   const shownIn = (prompt) => /^ {4}(\S+)$/m.exec(prompt)?.[1];
-  const readSecret = async (prompt) => {
+  const readSecret = async (prompt, options) => {
     prompts.push(prompt);
+    given.push(options);
     return prompts.length === 1 ? "" : shownIn(prompt);
   };
-  const made = await init(dir, null, { seams: { readSecret } });
+  const made = await init(dir, null, { env: ownTerminal(), seams: { readSecret } });
   assert.equal(made.exit, 0, made.stdout);
+  assert.match(prompts[0], /Enter alone generates one/);
+  assert.deepEqual(given, [undefined, { alternateScreen: true }], "only the prompt that shows it goes on the alternate screen");
   const generated = shownIn(prompts[1]);
   assert.match(generated, /^[0-9a-hjkmnp-tv-z]{4}(?:-[0-9a-hjkmnp-tv-z]{4}){4}$/);
   assert.ok(!`${made.stdout}${made.stderr}`.includes(generated));
   assert.ok(await unlock(dir, generated));
   const other = keyFolder();
-  const wrong = await init(other, person(["", "not the one shown"]));
+  const wrong = await init(other, person(["", "not the one shown"]), { env: ownTerminal() });
   assert.deepEqual([wrong.exit, wrong.json.failure], [64, "input"]);
   assert.match(wrong.json.message, /not the generated one: no key was made/);
   assert.deepEqual(files(other), []);
@@ -166,6 +198,41 @@ test("show without a key refuses (exit 64) and says how the person makes one; it
   assert.match(shown.json.hint, /ai-4-snow approval-key init/);
 });
 
+test("no passphrase is generated where another process may read the screen (tmux, GNU screen, an editor's terminal, a harness, no TERM): Enter alone makes no key", async () => {
+  for (const [what, extra, why] of [
+    ["tmux", { TMUX: "/tmp/tmux-501/default,1,0" }, /tmux runs this terminal/],
+    ["GNU screen", { STY: "1.pts-0.host" }, /GNU screen runs this terminal/],
+    ["VS Code", { TERM_PROGRAM: "vscode" }, /an editor's terminal/],
+    ["a harness", { CLAUDECODE: "1" }, /CLAUDECODE is set/],
+    ["no TERM", { TERM: undefined }, /declares no alternate screen/],
+    ["a dumb TERM", { TERM: "dumb" }, /declares no alternate screen/],
+  ]) {
+    const env = { ...ownTerminal(), ...extra };
+    for (const [name, value] of Object.entries(env)) if (value === undefined) delete env[name];
+    const dir = keyFolder();
+    const at = person([""]);
+    const refused = await init(dir, at, { env });
+    assert.deepEqual([refused.exit, refused.json.failure], [64, "input"], what);
+    assert.match(refused.json.message, /^no passphrase was typed, and none is generated here: /, what);
+    assert.match(refused.json.message, why, what);
+    assert.match(refused.json.hint, /types a passphrase of their own, of at least 16 characters/, what);
+    assert.equal(at.prompts.length, 1, what);
+    assert.doesNotMatch(at.prompts[0], /generates/, `${what}: generation is not offered`);
+    assert.equal(existsSync(dir), false, what);
+  }
+});
+
+test("init with a reader that finds no controlling terminal refuses (exit 64) before anything is written", async () => {
+  const dir = keyFolder();
+  const readSecret = async () => {
+    throw new UsageError("no controlling terminal: the passphrase is read only from the person's own terminal");
+  };
+  const refused = await init(dir, null, { seams: { readSecret } });
+  assert.deepEqual([refused.exit, refused.json.failure], [64, "usage"]);
+  assert.match(refused.json.message, /no controlling terminal/);
+  assert.equal(existsSync(dir), false);
+});
+
 test("a static test: no flag or variable reaches the reader or the key's folder", () => {
   const read = (file) => readFileSync(path.join(root, file), "utf8");
   // The code, without its comments, which may name what the code never reads.
@@ -179,7 +246,7 @@ test("a static test: no flag or variable reaches the reader or the key's folder"
   const bin = read("src/bin.ts");
   assert.deepEqual(
     [...bin.matchAll(/readSecret[^\n]*/g)].map(([line]) => line),
-    ['readSecret: (prompt) => import("./approval/passphrase.js").then(({ readPassphrase }) => readPassphrase(prompt)),'],
+    ['readSecret: (prompt, options) => import("./approval/passphrase.js").then(({ readPassphrase }) => readPassphrase(prompt, options)),'],
     "bin.ts wires the reader once, to the terminal reader",
   );
   assert.doesNotMatch(bin, /approvalKeyDir/, "only tests give the key's folder");
@@ -188,5 +255,5 @@ test("a static test: no flag or variable reaches the reader or the key's folder"
   assert.match(row, /maxArgs: 0,\s+options: \[\],\s+raw: true,/);
   assert.doesNotMatch(row, /values\.|process\./);
   const pinned = /export function defaultKeyDir[\s\S]*?\n}\n/.exec(read("src/approval/key-file.ts"))[0];
-  assert.doesNotMatch(pinned, /env|XDG|AI4SNOW_/);
+  assert.doesNotMatch(pinned, /env|XDG|AI4SNOW_|homedir\(/);
 });

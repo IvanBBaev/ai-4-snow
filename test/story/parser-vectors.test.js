@@ -130,9 +130,16 @@ const CORPUS = [
 /** The item each reachable command names while it is not built (with the seam injected). */
 const ITEMS = {
   ...Object.fromEntries(VERBS.map((row) => [`story ${row.verb}`, row.item])),
-  "approval-key": "B-913",
+  // Built by B-913: no item to name.
+  "approval-key": null,
   "history resolve": "B-921",
 };
+
+/**
+ * A form that reaches the built `approval-key` gets the verb's own answer, here a refusal (exit 64): `init` finds no
+ * terminal (stdin is piped and no reader is injected), and `show` no key in the harness's key folder, which is not there.
+ */
+const APPROVAL_KEY_ANSWERS = /^(?:approval-key init is refused: stdin is not a terminal|no approval key yet$)/;
 
 /** A complete story seam whose every method fails: no verb may use it before its item fills it. */
 const SEAM = Object.fromEntries(
@@ -155,7 +162,8 @@ const env = testEnv();
 writeInstance(env, "dev");
 
 /**
- * What one argv form does: { kind: "usage", command, message } | { kind: "help" } | { kind: "reached", command, notBuilt };
+ * What one argv form does: { kind: "usage", command, message } | { kind: "help" } | { kind: "reached", command, notBuilt }
+ * (notBuilt null for the built `approval-key`, recognised by its own answer);
  * never a request. `invokedAs` is what bin.ts reads from the file the shell ran, the exact name unless given, none for
  * null (FIX-085); `vars` are variables a package runner adds.
  */
@@ -168,6 +176,8 @@ async function outcomeOf(argv, { invokedAs, vars } = {}) {
   const seams = invokedAs === undefined ? {} : { invokedAs: invokedAs ?? undefined };
   const { exit, json, stdout } = await runCli(argv, { env: vars ? { ...env, ...vars } : env, fetchImpl, story: SEAM, seams });
   assert.deepEqual(requests, [], `${JSON.stringify(argv)}: no request`);
+  if (exit === 64 && json?.command === "approval-key" && APPROVAL_KEY_ANSWERS.test(json.message ?? ""))
+    return { kind: "reached", command: "approval-key", notBuilt: null };
   if (exit === 64) return { kind: "usage", command: json?.command, message: json?.message };
   if (exit === 0 && json === undefined) {
     assert.match(stdout, /Usage/, `${JSON.stringify(argv)}: help text`);
@@ -251,10 +261,11 @@ test("the checker fails on a planted form that parses as another verb, and on ev
 /**
  * Harness-side gaps: the shell hands the CLI the canonical argv, and the binary starts by its exact name or as its
  * build/bin.js (`invokedAs`, as bin.ts reads it), so the person's command is reached, but the command line the harness
- * matches is not the canonical prefix. B-142 (GUARD-SHIM: one parse in front of the CLI) and B-913's terminal rule (the
- * passphrase only from the controlling terminal) are to cover them; each row must still be a gap, so that a recipe or
- * guard that closes one moves it out of this table. A launcher between the shell and node hides the name typed: a shim
- * that starts build/bin.js (npm's on Windows, pnpm's on every system) or the binary by its exact name (asdf's).
+ * matches is not the canonical prefix. B-913's terminal rule (built: the passphrase only from the controlling terminal)
+ * narrows them, and B-142 (GUARD-SHIM: one parse in front of the CLI) is to cover them; each row must still be a gap,
+ * so that a recipe or guard that closes one moves it out of this table. A launcher between the shell and node hides the
+ * name typed: a shim that starts build/bin.js (npm's on Windows, pnpm's on every system) or the binary by its exact name
+ * (asdf's).
  */
 const SHIM = { name: "bin.js", ownBin: true };
 const GAPS = [

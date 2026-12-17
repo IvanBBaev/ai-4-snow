@@ -366,8 +366,8 @@ a file with an extension that cmd.exe runs, elsewhere an executable one when `PA
 before the installed program's), the
 installed skill copies (user level and the working folder, with its `AGENTS.md` block: changed after
 install, a recomputed hash (for every version), a version other than the installed one that is not a released copy, or not written by ai-4-snow fails; a released older version warns), the
-person's approval key (`approval-key`: none yet is no problem; its fingerprint, and NEW KEY in its
-first 24 hours; a key file that is refused warns), the default
+person's approval key (`approval-key`: none yet is no problem; its fingerprint, and NEW KEY while it
+or its file is under 24 hours old; a key file that is refused warns), the default
 instance, and per profile the host, protection (with the ticket waiver, if any) and credentials
 (present or empty, never the value), a recent failed sign-in and the knowledge's staleness. A profile,
 folder or skill file that cannot be read fails its check with the error code; knowledge that cannot be
@@ -2296,15 +2296,16 @@ and says what to do next:
 - `approval-key init` (B-913) makes the person's approval key, with which `story approve` and
   `story frame` are to sign: an Ed25519 key whose private half is kept only sealed, under
   AES-256-GCM with a key that scrypt derives from the passphrase (at least 16 characters, or one it
-  generates and shows once), in `approval-key.v1.json`, 0600 in a 0700 folder. The passphrase comes
+  generates and shows once on the terminal's alternate screen, never under tmux, GNU screen, an
+  editor's terminal or a harness), in `approval-key.v1.json`, 0600 in a 0700 folder. The passphrase comes
   only from the controlling terminal (`/dev/tty`, echo off), never from an argument, a variable or
   stdin: `init` refuses, asking and writing nothing, with stdin piped, without a controlling
   terminal, under `CI` or `GITHUB_ACTIONS`, and on Windows (use WSL; B-992 adds the Windows
   console), and it warns when a known agent harness's marker (`CLAUDECODE`) is set. These are
   accident guards: the passphrase is the only factor ([SECURITY.md](SECURITY.md)). It refuses
   while a key exists: a lost key is removed by hand and made again (there is no `rotate`).
-  `approval-key show` prints the fingerprint, the creation time and NEW KEY in the key's first 24
-  hours.
+  `approval-key show` prints the fingerprint, the creation time and NEW KEY for 24 hours from the
+  later of the key's creation time and its file's change time.
 - Once built, `story new`, `story status`, `story report` and `story stop` make no request, and
   `story preview`, `story apply` and `story verify` post one script each; `history resolve
   <runId>` settles an unknown outcome (it first resolves the instance: without `-i` and a default instance it exits 64). `ai-4-snow story --help` lists the verbs with their tiers and the items that build

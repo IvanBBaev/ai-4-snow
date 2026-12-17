@@ -309,7 +309,7 @@ export const COMMANDS = {
   "agent uninstall": { none: "files of the package" },
   "agent recipe": { none: "text of the package" },
   story: { none: "each verb refuses until its item builds it (B-906 and on)" },
-  "approval-key": { none: "not built: it refuses (B-913)" },
+  "approval-key": { none: "the person's key: its fingerprint, creation time and file; no instance data (B-913)" },
 };
 
 /** Every store of src/stores.ts: `proof` and `none` as for a command. Every store is written, then each of its files is read. */

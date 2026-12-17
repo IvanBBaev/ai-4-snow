@@ -1,7 +1,8 @@
 // The person's terminal, for a passphrase (B-913; OD-53 I4-U9, OD-77 E17-Q8): the refusals before any prompt (Windows,
 // CI, stdin that is no terminal, no reader), the harness markers that only warn, and the unlock of a sitting: three
-// passphrases at most, the third wrong one pausing every open frame (B-920's path). These are accident guards: the
-// passphrase is the only factor.
+// passphrases at most, the third wrong one pausing every open frame (B-920's path), as a sitting that ends after a wrong
+// one does; and whether a generated passphrase may be shown (sharedScreen). These are accident guards: the passphrase is
+// the only factor, and the pause is an alarm, not a limit on guessing.
 import type { KeyObject } from "node:crypto";
 import { ConfigError, InputError, UsageError } from "../errors.js";
 import type { PauseReason } from "../story/types.js";
@@ -13,7 +14,7 @@ export interface TerminalFacts {
   env: Readonly<Record<string, string | undefined>>;
   platform: string;
   stdinIsTTY: boolean;
-  readSecret?: (prompt: string) => Promise<string>;
+  readSecret?: (prompt: string, options?: { alternateScreen?: boolean }) => Promise<string>;
 }
 
 /** Story-v1 reads the passphrase on POSIX terminals only (OD-77 E17-Q8). */
@@ -38,6 +39,22 @@ export function markerWarnings(env: Readonly<Record<string, string | undefined>>
   );
 }
 
+/**
+ * Why another process of the account may read what this terminal shows, or null: a multiplexer (its panes can be
+ * captured), an editor's terminal (its agents read it), a known harness, or a terminal that declares no alternate screen.
+ * No passphrase is generated and shown there: the person types one of their own, which is never shown.
+ */
+export function sharedScreen(env: Readonly<Record<string, string | undefined>>): string | null {
+  const set = (name: string) => (env[name] ?? "") !== "";
+  if (set("TMUX")) return "tmux runs this terminal (TMUX is set), and another process can capture its pane";
+  if (set("STY")) return "GNU screen runs this terminal (STY is set), and another process can capture its window";
+  if (env.TERM_PROGRAM === "vscode") return "this is an editor's terminal (TERM_PROGRAM is vscode), which its agents can read";
+  const marker = HARNESS_MARKERS.find(set);
+  if (marker) return `${marker} is set: an agent's harness may be reading this terminal`;
+  if (!set("TERM") || env.TERM === "dumb") return "the terminal declares no alternate screen (TERM is not set, or is dumb)";
+  return null;
+}
+
 /** How many wrong passphrases a sitting allows before every open frame pauses. */
 export const MAX_TRIES = 3;
 
@@ -45,7 +62,10 @@ export interface UnlockAtTerminal extends TerminalFacts {
   dir: string;
   /** Prints one warning line (stderr). */
   warn(line: string): void;
-  /** B-920's path: pauses every open frame with this reason, journaled; called once, after the last wrong passphrase. */
+  /**
+   * B-920's path: pauses every open frame with this reason, journaled; called once, after the third wrong passphrase or
+   * when a sitting ends without the right one after a wrong one.
+   */
   pause(reason: PauseReason): Promise<void>;
   /** Files' rules (tests only). */
   privacy?: PrivacyOptions;
@@ -53,18 +73,26 @@ export interface UnlockAtTerminal extends TerminalFacts {
 
 /**
  * The unlock of a sitting: the person's terminal only, up to three passphrases; the third wrong one pauses every open
- * frame and refuses. A refusal before the first prompt writes nothing.
+ * frame and refuses. A sitting that ends after a wrong passphrase without the right one (a cancel, an over-long line, a
+ * lost terminal) pauses too, so a cancel never starts the count again. A refusal before the first prompt writes nothing.
  */
 export async function unlockAtTerminal(at: UnlockAtTerminal): Promise<KeyObject> {
   const problem = terminalProblem(at);
   if (problem) throw new UsageError(`the approval key is not unlocked: ${problem}`);
   if (!(await loadKey(at.dir, at.privacy))) throw new ConfigError("no approval key yet", "the person runs `ai-4-snow approval-key init` in their own terminal");
   for (const line of markerWarnings(at.env)) at.warn(line);
-  for (let tries = 1; tries <= MAX_TRIES; tries++) {
-    const passphrase = await at.readSecret!("Approval passphrase: ");
-    const key = await unlockKey(at.dir, passphrase, at.privacy);
-    if (key) return key;
-    if (tries < MAX_TRIES) at.warn(`wrong passphrase (${tries} of ${MAX_TRIES})`);
+  let wrong = 0;
+  try {
+    while (wrong < MAX_TRIES) {
+      const passphrase = await at.readSecret!("Approval passphrase: ");
+      const key = await unlockKey(at.dir, passphrase, at.privacy);
+      if (key) return key;
+      wrong += 1;
+      if (wrong < MAX_TRIES) at.warn(`wrong passphrase (${wrong} of ${MAX_TRIES})`);
+    }
+  } catch (error) {
+    if (wrong > 0) await at.pause("passphrase");
+    throw error;
   }
   await at.pause("passphrase");
   throw new InputError(`${MAX_TRIES} wrong passphrases: every open frame is paused`, "the person resumes it with a signed `ai-4-snow story frame resume`");

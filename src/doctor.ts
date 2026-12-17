@@ -420,7 +420,8 @@ export function keysCheck(env: Env, platform: NodeJS.Platform, home: string): Do
 }
 
 /**
- * The person's approval key (B-913): whether one exists, its fingerprint and NEW KEY. No key is no
+ * The person's approval key (B-913): whether one exists, its fingerprint and NEW KEY (by the key's createdAt and its
+ * file's change time). No key is no
  * problem (only `story approve` and `story frame` need one); a key file outside approval-key.v1, or open to others, warns.
  */
 export function approvalKeyCheck(
@@ -430,19 +431,19 @@ export function approvalKeyCheck(
   nowMs: number,
   readAcl?: AclReader,
 ): DoctorCheck {
-  const { defaultKeyDir, instantOf, isNewKey, readKeyRecord } = keys;
+  const { defaultKeyDir, isNewKey, readKeyState } = keys;
   const init = "the person runs `ai-4-snow approval-key init` in their own terminal";
-  let record;
+  let state;
   try {
-    record = readKeyRecord(dir ?? defaultKeyDir(platform), readAcl ? { readAcl } : {});
+    state = readKeyState(dir ?? defaultKeyDir(platform), readAcl ? { readAcl } : {});
   } catch (error) {
     // A key file that is refused, or a folder that cannot be found or read, warns; a fault of ai-4-snow is thrown.
     if (!(error instanceof CliError)) throw error;
     return warn("approval-key", `the approval key: ${error.message}`, error.hint ?? init);
   }
-  if (!record) return ok("approval-key", `no approval key yet (${init} once a story needs one)`);
-  const created = instantOf(record.createdAt) ?? nowMs;
-  const fresh = isNewKey(created, nowMs) ? "; NEW KEY: made in the last 24 hours, check that the person made it" : "";
+  if (!state) return ok("approval-key", `no approval key yet (${init} once a story needs one)`);
+  const { record, newSince } = state;
+  const fresh = isNewKey(newSince, nowMs) ? "; NEW KEY: made or changed in the last 24 hours, check that the person made it" : "";
   return ok("approval-key", `the approval key ${record.keyFp}, made ${record.createdAt}${fresh}`);
 }
 

@@ -10,15 +10,20 @@
 //
 // The AAD is signedText("approval-key", the file without its iv, tag and ciphertext): every public field and every
 // parameter, so a changed one fails the unlock as a wrong passphrase does, and the public key of the opened private key
-// must equal the stored one. A file outside the schema, or whose createdAt names no real instant, is refused at load.
+// must equal the stored one. A file outside the schema, or whose createdAt names no real instant, is refused at load. The
+// file is opened without following a link and judged by its open descriptor (type, owner, mode, size).
+//
+// NEW KEY counts from the later of the createdAt the key's maker wrote and the file's change time, which no unprivileged
+// process sets back: a backdated key, or one copied in, replaced or changed, shows it for 24 hours (readKeyState).
 //
 // The folder is pinned to the OS default under os.userInfo().homedir: no AI4SNOW_* or XDG_* variable moves it, and only
 // tests pass another (CliDeps.approvalKeyDir). create() refuses while a key exists: a lost key is removed by hand and
-// made again (B-915 journals `key-replaced`); v1 has no `rotate`. Every buffer that held the passphrase, the derived key
-// or the private key is zeroed once used.
+// made again (B-915 journals `key-replaced`); v1 has no `rotate`. Every buffer of the CLI's that holds the passphrase,
+// the derived key or the private key's bytes is zeroed once used, a failed unlock's too; the passphrase as a string and the
+// opened KeyObject cannot be.
 import { createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, scrypt } from "node:crypto";
 import type { KeyObject } from "node:crypto";
-import { closeSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync } from "node:fs";
 import type { Stats } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -183,57 +188,90 @@ export interface PrivacyOptions {
   readAcl?: AclReader;
 }
 
-/** Why the folder or the file is open to someone other than the person, or null (POSIX: owner, mode, no link; Windows: ACL). */
-export function privacyProblem(dir: string, file: string | null, options: PrivacyOptions = {}): string | null {
-  const platform = options.platform ?? process.platform;
-  const entries: [string, string, Stats][] = [];
-  const folder = statOf(dir);
-  if (!folder) return null;
-  entries.push(["the folder", dir, folder]);
-  if (file) {
-    const stats = statOf(file);
-    if (stats) entries.push(["the file", file, stats]);
-  }
-  for (const [label, at, stats] of entries) {
-    if (stats.isSymbolicLink()) return `${label} ${at} is a link`;
-    if (label === "the folder" ? !stats.isDirectory() : !stats.isFile()) return `${label} ${at} is not a ${label === "the folder" ? "folder" : "file"}`;
-    if (platform === "win32") {
-      try {
-        if (grantsBroadAccess((options.readAcl ?? systemAclReader)(at)))
-          return `${label} ${at} can be read by other users of this machine (its ACL grants a broad group)`;
-      } catch {
-        return `the ACL of ${label} ${at} could not be checked`;
-      }
-      continue;
+/** The largest key file read: a real one is under 1 KiB. */
+export const MAX_FILE_BYTES = 64 * 1024;
+const REFUSED_HINT = "the person makes the folder 0700 and the file 0600, owned by them, with no link";
+
+/**
+ * Why one entry, the folder or the file, is open to someone other than the person, or null. POSIX: a link, another type,
+ * another owner, or a group or other bit in its mode (a Linux ACL shows in the group bits; a macOS extended ACL does not,
+ * and is not seen). Windows: an ACL that grants a broad group (B-104's check).
+ */
+function entryProblem(label: "the folder" | "the file", at: string, stats: Stats, options: PrivacyOptions): string | null {
+  if (stats.isSymbolicLink()) return `${label} ${at} is a link`;
+  if (label === "the folder" ? !stats.isDirectory() : !stats.isFile()) return `${label} ${at} is not a ${label === "the folder" ? "folder" : "file"}`;
+  if ((options.platform ?? process.platform) === "win32") {
+    try {
+      if (grantsBroadAccess((options.readAcl ?? systemAclReader)(at)))
+        return `${label} ${at} can be read by other users of this machine (its ACL grants a broad group)`;
+    } catch {
+      return `the ACL of ${label} ${at} could not be checked`;
     }
-    const uid = process.getuid?.();
-    if (uid !== undefined && stats.uid !== uid) return `${label} ${at} belongs to another account`;
-    const mode = stats.mode & 0o777;
-    if (mode & 0o077) return `${label} ${at} is open to other users (mode ${mode.toString(8)}); chmod ${label === "the folder" ? "700" : "600"} it`;
+    return null;
   }
+  const uid = process.getuid?.();
+  if (uid !== undefined && stats.uid !== uid) return `${label} ${at} belongs to another account`;
+  const mode = stats.mode & 0o777;
+  if (mode & 0o077) return `${label} ${at} is open to other users (mode ${mode.toString(8)}); chmod ${label === "the folder" ? "700" : "600"} it`;
   return null;
 }
 
-function readFile(dir: string, options: PrivacyOptions): ApprovalKeyFile | null {
-  const file = path.join(dir, KEY_FILE);
-  if (!statOf(file)) return null;
-  const open = privacyProblem(dir, file, options);
-  if (open) throw new ConfigError(`the approval key is refused: ${open}`, "the person makes the folder 0700 and the file 0600, owned by them, with no link");
-  let text: string;
+/** Why the folder or the file is open to someone other than the person, or null (each as it is now, by its path). */
+export function privacyProblem(dir: string, file: string | null, options: PrivacyOptions = {}): string | null {
+  const folder = statOf(dir);
+  if (!folder) return null;
+  const problem = entryProblem("the folder", dir, folder, options);
+  if (problem || !file) return problem;
+  const stats = statOf(file);
+  return stats ? entryProblem("the file", file, stats, options) : null;
+}
+
+/** The key file opened for reading, never through a link and never waiting on a FIFO; null when there is none. */
+function openKeyFile(at: string): number | null {
   try {
-    text = readFileSync(file, "utf8");
+    return openSync(at, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   } catch (error) {
-    throw new ConfigError(`the approval key ${file} cannot be read (${(error as NodeJS.ErrnoException).code ?? "error"})`);
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return null;
+    // O_NOFOLLOW refuses a link with ELOOP (macOS, Linux) or EMLINK (the BSDs).
+    if (code === "ELOOP" || code === "EMLINK") throw new ConfigError(`the approval key is refused: the file ${at} is a link`, REFUSED_HINT);
+    throw new ConfigError(`the approval key's ${at} cannot be read (${code ?? "error"})`);
   }
-  let parsed: unknown;
+}
+
+/** The key file of `dir` and its change time, or null when there is none; a file open to others, or outside approval-key.v1, is refused. */
+function readFile(dir: string, options: PrivacyOptions): { file: ApprovalKeyFile; changedAtMs: number } | null {
+  const at = path.join(dir, KEY_FILE);
+  // Without O_NOFOLLOW (Windows) a link is found by its path first.
+  if (constants.O_NOFOLLOW === undefined && statOf(at)?.isSymbolicLink())
+    throw new ConfigError(`the approval key is refused: the file ${at} is a link`, REFUSED_HINT);
+  const fd = openKeyFile(at);
+  if (fd === null) return null;
   try {
-    parsed = JSON.parse(text);
-  } catch {
-    throw new ConfigError(`the approval key ${file} is not JSON`, AGAIN);
+    const folder = statOf(dir);
+    const stats = fstatSync(fd);
+    const open = folder ? entryProblem("the folder", dir, folder, options) : `the folder ${dir} is gone`;
+    const refused = open ?? entryProblem("the file", at, stats, options);
+    if (refused) throw new ConfigError(`the approval key is refused: ${refused}`, REFUSED_HINT);
+    if (stats.size > MAX_FILE_BYTES) throw new ConfigError(`the approval key ${at} is not approval-key.v1: it is larger than ${MAX_FILE_BYTES} bytes`, AGAIN);
+    let text: string;
+    try {
+      text = readFileSync(fd, "utf8");
+    } catch (error) {
+      throw new ConfigError(`the approval key ${at} cannot be read (${(error as NodeJS.ErrnoException).code ?? "error"})`);
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new ConfigError(`the approval key ${at} is not JSON`, AGAIN);
+    }
+    const problem = fileProblem(parsed);
+    if (problem) throw new ConfigError(`the approval key ${at} is not approval-key.v1: ${problem}`, AGAIN);
+    return { file: parsed as ApprovalKeyFile, changedAtMs: stats.ctimeMs };
+  } finally {
+    closeSync(fd);
   }
-  const problem = fileProblem(parsed);
-  if (problem) throw new ConfigError(`the approval key ${file} is not approval-key.v1: ${problem}`, AGAIN);
-  return parsed as ApprovalKeyFile;
 }
 
 const publicOf = ({ v, keyFp, publicKey, createdAt, reserved }: ApprovalKeyFile): ApprovalKeyRecord => ({
@@ -249,14 +287,26 @@ export function keyExists(dir: string): boolean {
   return statOf(path.join(dir, KEY_FILE)) !== null;
 }
 
-/** The public record of the key in `dir`, or null; synchronous, for doctor's checks. */
-export function readKeyRecord(dir: string, options: PrivacyOptions = {}): ApprovalKeyRecord | null {
-  const file = readFile(dir, options);
-  return file ? publicOf(file) : null;
+/** The key's public record and the instant NEW KEY counts from. */
+export interface KeyState {
+  record: ApprovalKeyRecord;
+  /**
+   * The later of the createdAt the key's maker wrote and the file's change time, which no unprivileged process sets back:
+   * NEW KEY shows while it is under 24 hours old, so a backdated key, or one copied in, replaced or changed, shows it.
+   * B-912's card takes it as the key's creation time.
+   */
+  newSince: number;
+}
+
+/** The key in `dir`, or null; synchronous, for `show` and doctor's check. */
+export function readKeyState(dir: string, options: PrivacyOptions = {}): KeyState | null {
+  const read = readFile(dir, options);
+  if (!read) return null;
+  return { record: publicOf(read.file), newSince: Math.max(instantOf(read.file.createdAt)!, read.changedAtMs) };
 }
 
 export async function loadKey(dir: string, options: PrivacyOptions = {}): Promise<ApprovalKeyRecord | null> {
-  return readKeyRecord(dir, options);
+  return readKeyState(dir, options)?.record ?? null;
 }
 
 /** Writes `text` as `file`, never over one: a private temporary file, linked to its name, then removed. */
@@ -314,28 +364,37 @@ export async function createKey(dir: string, passphrase: string, nowMs: number, 
 }
 
 export async function unlockKey(dir: string, passphrase: string, options: PrivacyOptions = {}): Promise<KeyObject | null> {
-  const file = readFile(dir, options);
-  if (!file) throw new ConfigError("no approval key yet", "the person runs `ai-4-snow approval-key init` in their own terminal");
+  const read = readFile(dir, options);
+  if (!read) throw new ConfigError("no approval key yet", "the person runs `ai-4-snow approval-key init` in their own terminal");
+  const { file } = read;
   const key = await deriveKey(passphrase, Buffer.from(file.sealed.kdf.salt, "base64"));
-  let pkcs8: Buffer | undefined;
+  // GCM decrypts before final() checks the tag, so update()'s output holds the private key whenever the passphrase was
+  // right, a changed tag's included: every buffer of it is zeroed on every path.
+  const parts: Buffer[] = [];
   try {
-    const decipher = createDecipheriv(CIPHER, key, Buffer.from(file.sealed.iv, "base64"), { authTagLength: TAG_BYTES });
-    decipher.setAAD(aadOf(file));
-    decipher.setAuthTag(Buffer.from(file.sealed.tag, "base64"));
-    pkcs8 = Buffer.concat([decipher.update(Buffer.from(file.sealed.ciphertext, "base64")), decipher.final()]);
-  } catch {
-    return null;
+    try {
+      const decipher = createDecipheriv(CIPHER, key, Buffer.from(file.sealed.iv, "base64"), { authTagLength: TAG_BYTES });
+      decipher.setAAD(aadOf(file));
+      decipher.setAuthTag(Buffer.from(file.sealed.tag, "base64"));
+      parts.push(decipher.update(Buffer.from(file.sealed.ciphertext, "base64")));
+      parts.push(decipher.final());
+    } catch {
+      return null;
+    } finally {
+      key.fill(0);
+    }
+    // GCM's final() gives no bytes: update()'s output is the whole PKCS#8, used without a copy.
+    const pkcs8 = parts[1]!.length === 0 ? parts[0]! : Buffer.concat(parts);
+    if (pkcs8 !== parts[0]) parts.push(pkcs8);
+    try {
+      const privateKey = createPrivateKey({ key: pkcs8, format: "der", type: "pkcs8" });
+      const derived = createPublicKey(privateKey).export({ type: "spki", format: "der" }).toString("base64");
+      if (privateKey.asymmetricKeyType !== "ed25519" || derived !== file.publicKey) throw new Error("another key");
+      return privateKey;
+    } catch {
+      throw new ConfigError(`the approval key ${path.join(dir, KEY_FILE)} opens to another key than its public record`, AGAIN);
+    }
   } finally {
-    key.fill(0);
-  }
-  try {
-    const privateKey = createPrivateKey({ key: pkcs8, format: "der", type: "pkcs8" });
-    const derived = createPublicKey(privateKey).export({ type: "spki", format: "der" }).toString("base64");
-    if (privateKey.asymmetricKeyType !== "ed25519" || derived !== file.publicKey) throw new Error("another key");
-    return privateKey;
-  } catch {
-    throw new ConfigError(`the approval key ${path.join(dir, KEY_FILE)} opens to another key than its public record`, AGAIN);
-  } finally {
-    pkcs8.fill(0);
+    for (const part of parts) part.fill(0);
   }
 }

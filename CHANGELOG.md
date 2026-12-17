@@ -308,15 +308,17 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   AES-256-GCM with a key that scrypt derives from the passphrase (N = 2^17, r = 8, p = 1, `maxmem`
   256 MiB, the parameters stored), in `approval-key.v1.json`, 0600 in a 0700 folder pinned to
   `.config/ai-4-snow/approval` under the account's home, which no variable moves. The passphrase
-  has at least 16 characters, or the CLI generates one and shows it once in the prompt; it comes
+  has at least 16 characters, or the CLI generates one and shows it once on the terminal's
+  alternate screen (never under tmux, GNU screen, an editor's terminal or a harness); it comes
   only from the controlling terminal, never from an argument, a variable or stdin, and `init`
   refuses with stdin piped, without a controlling terminal, under `CI` or `GITHUB_ACTIONS`, and on
   Windows (B-992 adds the Windows console), warning on a known harness marker (`CLAUDECODE`).
   `init` refuses while a key exists; `show` prints the fingerprint, the creation time and NEW KEY
-  for the key's first 24 hours, and `doctor` gains an `approval-key` check. Signatures are typed
-  and domain-separated (`frame`, `frame-event`, `approval`, `decision`) with known-answer vectors,
-  and the loader refuses a key file outside the schema, open to others, or whose `createdAt` names
-  no real instant. New output schemas `approval-key-init.v1.json` and `approval-key-show.v1.json`.
+  for 24 hours from the later of that time and the key file's change time, and `doctor` gains an
+  `approval-key` check. Signatures are typed and domain-separated (`frame`, `frame-event`,
+  `approval`, `decision`) with known-answer vectors, and the loader, which never follows a link,
+  refuses a key file outside the schema, open to others, or whose `createdAt` names no real
+  instant. New output schemas `approval-key-init.v1.json` and `approval-key-show.v1.json`.
 
 - The data class is in force (B-271). `add` asks for it at a terminal, proposing `synthetic` for a
   personal developer instance, and takes `--data-class <class>` and the environment's role

@@ -6,40 +6,75 @@ import { ReadStream } from "node:tty";
 import { InputError, UsageError } from "../errors.js";
 import { WINDOWS_REFUSAL } from "./terminal.js";
 
+export interface ReadOptions {
+  /**
+   * The prompt shows a secret (a generated passphrase): it goes on the terminal's alternate screen, which is cleared and
+   * left however the prompt ends, so neither the main screen nor its scrollback keeps it.
+   */
+  alternateScreen?: boolean;
+}
+
 export interface PassphraseApi {
   /** Reads a passphrase from the person's terminal without echo; refuses when there is no terminal. */
-  readPassphrase(prompt: string): Promise<string>;
+  readPassphrase(prompt: string, options?: ReadOptions): Promise<string>;
 }
 
 /** The most a passphrase holds, in bytes. */
 export const MAX_BYTES = 1024;
 
+/** Enters the alternate screen (the cursor saved) and clears it; clears it and leaves it (the cursor restored). */
+export const ENTER_ALTERNATE = "\x1b[?1049h\x1b[H\x1b[2J";
+export const LEAVE_ALTERNATE = "\x1b[H\x1b[2J\x1b[?1049l";
+
 export type LineState = "done" | "cancel" | "too-long" | null;
 
 /**
+ * Where the editor is in an escape sequence: none; after ESC; inside a CSI or SS3 sequence, until its final byte; inside
+ * a string (OSC, DCS, APC, PM, SOS: a terminal's reply to a query), until BEL or ESC \; after ESC inside such a string.
+ */
+type EscapeState = "none" | "escape" | "sequence" | "string" | "string-escape";
+
+/** The bytes after ESC that open a string: ] (OSC), P (DCS), _ (APC), ^ (PM), X (SOS). */
+const STRING_STARTS = new Set([0x5d, 0x50, 0x5f, 0x5e, 0x58]);
+
+/** What follows ESC: a CSI or SS3 sequence, a string, ESC again, or (a two-byte escape such as Alt and a key) no more. */
+const escapeAfter = (byte: number): EscapeState =>
+  byte === 0x5b || byte === 0x4f ? "sequence" : STRING_STARTS.has(byte) ? "string" : byte === 0x1b ? "escape" : "none";
+
+/**
  * One line typed with echo off, edited as a terminal's own line editing would: Enter ends it, Backspace erases a
- * character (all its UTF-8 bytes), Ctrl-U the line, Ctrl-C (or Ctrl-D on an empty line) cancels; other control keys
- * and escape sequences (the arrows) are skipped. Its one buffer is zeroed when taken or dropped.
+ * character (all its UTF-8 bytes), Ctrl-U the line, Ctrl-C (anywhere) or Ctrl-D on an empty line cancels; other control
+ * keys, escape sequences (the arrows) and strings (a reply to a colour or clipboard query) are skipped. The line must be
+ * UTF-8: invalid bytes are refused, never read as U+FFFD. Its one buffer is zeroed when taken or dropped.
  */
 export class LineEditor {
   private readonly bytes = Buffer.alloc(MAX_BYTES);
   private length = 0;
-  /** 1 after ESC; 2 inside a CSI or SS3 sequence, until its final byte. */
-  private escape: 0 | 1 | 2 = 0;
+  private escape: EscapeState = "none";
 
   feed(chunk: Uint8Array): LineState {
     for (const byte of chunk) {
-      if (this.escape === 1) {
-        this.escape = byte === 0x5b || byte === 0x4f ? 2 : 0;
+      if (byte === 0x03) return "cancel";
+      if (this.escape === "string") {
+        if (byte === 0x1b) this.escape = "string-escape";
+        else if (byte === 0x07 || byte === 0x18 || byte === 0x1a) this.escape = "none";
         continue;
       }
-      if (this.escape === 2) {
-        if (byte >= 0x40 && byte <= 0x7e) this.escape = 0;
+      if (this.escape === "string-escape") {
+        this.escape = byte === 0x5c ? "none" : escapeAfter(byte);
         continue;
       }
-      if (byte === 0x1b) this.escape = 1;
+      if (this.escape !== "none") {
+        if (byte >= 0x20) {
+          this.escape = this.escape === "escape" ? escapeAfter(byte) : byte >= 0x40 && byte <= 0x7e ? "none" : "sequence";
+          continue;
+        }
+        // A control key ends an unfinished escape or sequence, and counts as typed.
+        this.escape = "none";
+      }
+      if (byte === 0x1b) this.escape = "escape";
       else if (byte === 0x0d || byte === 0x0a) return "done";
-      else if (byte === 0x03 || (byte === 0x04 && this.length === 0)) return "cancel";
+      else if (byte === 0x04 && this.length === 0) return "cancel";
       else if (byte === 0x7f || byte === 0x08) {
         while (this.length > 0) {
           this.length -= 1;
@@ -56,20 +91,25 @@ export class LineEditor {
     return null;
   }
 
-  /** The line, and the buffer zeroed. */
+  /** The line, and the buffer zeroed; throws for bytes that are not UTF-8. */
   take(): string {
-    const text = this.bytes.subarray(0, this.length).toString("utf8");
-    this.wipe();
-    return text;
+    try {
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(this.bytes.subarray(0, this.length));
+    } catch {
+      throw new InputError("the passphrase is not valid UTF-8: set the terminal to UTF-8 and type it again");
+    } finally {
+      this.wipe();
+    }
   }
 
   wipe(): void {
     this.bytes.fill(0);
     this.length = 0;
+    this.escape = "none";
   }
 }
 
-export const readPassphrase: PassphraseApi["readPassphrase"] = (prompt) => {
+export const readPassphrase: PassphraseApi["readPassphrase"] = (prompt, options = {}) => {
   if (process.platform === "win32") return Promise.reject(new UsageError(WINDOWS_REFUSAL));
   let fd: number;
   try {
@@ -81,6 +121,7 @@ export const readPassphrase: PassphraseApi["readPassphrase"] = (prompt) => {
     const input = new ReadStream(fd);
     const editor = new LineEditor();
     let settled = false;
+    let alternate = false;
     const finish = (error: Error | null): void => {
       if (settled) return;
       settled = true;
@@ -88,7 +129,7 @@ export const readPassphrase: PassphraseApi["readPassphrase"] = (prompt) => {
       input.off("error", onError);
       try {
         input.setRawMode(false);
-        writeSync(fd, "\n");
+        writeSync(fd, alternate ? LEAVE_ALTERNATE : "\n");
       } catch {
         /* the terminal is gone: nothing to restore */
       }
@@ -97,7 +138,13 @@ export const readPassphrase: PassphraseApi["readPassphrase"] = (prompt) => {
       if (error) {
         editor.wipe();
         reject(error);
-      } else resolve(editor.take());
+        return;
+      }
+      try {
+        resolve(editor.take());
+      } catch (refused) {
+        reject(refused as Error);
+      }
     };
     const onData = (chunk: Buffer): void => {
       const state = editor.feed(chunk);
@@ -109,7 +156,8 @@ export const readPassphrase: PassphraseApi["readPassphrase"] = (prompt) => {
     const onError = (error: Error): void => finish(new UsageError(`the terminal could not be read (${error.message})`));
     try {
       input.setRawMode(true);
-      writeSync(fd, prompt);
+      alternate = options.alternateScreen === true;
+      writeSync(fd, alternate ? `${ENTER_ALTERNATE}${prompt}` : prompt);
     } catch (error) {
       finish(new UsageError(`the terminal could not be set up (${(error as Error).message})`));
       return;

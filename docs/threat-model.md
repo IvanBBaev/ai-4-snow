@@ -140,20 +140,26 @@ human ──TB1──▶ agent ──TB2──▶ ai-4-snow ──TB4──▶ i
    closing line, and readers match the tag); `--raw` runs and `discover`'s scripts, which carry
    no tag; and the tag is no secret to whoever reads the posted text.
 10. **Agent approves its own change.** An agent tries to sign a story's step itself: it runs a
-    person's command in a form a recipe's deny misses, or reads the key file. Today: the private
-    key is stored only under AES-256-GCM with a key that scrypt derives from the passphrase
-    (N = 2^17, `maxmem` 256 MiB), in a 0600 file in a 0700 folder at a path no variable moves; the
-    passphrase comes only from the controlling terminal, never from an argument, a variable or
-    stdin, and `approval-key init`, and the unlock that `story approve` and `story frame` are to
-    use, refuse with stdin piped, without a controlling terminal, under `CI` or `GITHUB_ACTIONS`
-    and on Windows; a known harness marker warns; that unlock's third wrong passphrase pauses every
-    open frame; NEW KEY shows for the key's first 24 hours (B-913).
-    The terminal rule and the marker warning are accident guards: the passphrase is the only
+    person's command in a form a recipe's deny misses, reads the key file, or makes a key of its
+    own. Today: the private key is stored only under AES-256-GCM with a key that scrypt derives
+    from the passphrase (N = 2^17, `maxmem` 256 MiB), in a 0600 file in a 0700 folder at a path no
+    variable moves, opened without following a link; the passphrase comes only from the
+    controlling terminal, never from an argument, a variable or stdin, and `approval-key init`, and
+    the unlock that `story approve` and `story frame` are to use, refuse with stdin piped, without a
+    controlling terminal, under `CI` or `GITHUB_ACTIONS` and on Windows; a known harness marker
+    warns; a generated passphrase is shown once, on the alternate screen, and never under tmux,
+    GNU screen, an editor's terminal or a harness; that unlock's third wrong passphrase, or a
+    sitting cancelled after a wrong one, pauses every open frame; NEW KEY shows for 24 hours from
+    the later of the key's `createdAt` and its file's change time (B-913). The terminal rule, the
+    marker warning and the pause are accident guards and an alarm: the passphrase is the only
     factor. Residual: a harness that gives the agent a terminal reaches the prompt, and a person
     who types the passphrase into a prompt an agent started signs for it; whoever learns the
-    passphrase and reads the file signs as the person; the passphrase may stay in the process's
-    memory until it ends (a string cannot be wiped); story-v1 has no rotation and no second factor
-    (OD-52 I4-Q6).
+    passphrase and reads the file signs as the person, and can guess it offline, slowed only by
+    scrypt; a process that captures the screen while a generated passphrase is shown, or a
+    terminal that logs it, sees it; an agent can make a key of its own (never one the person's
+    passphrase opens), which only the fingerprint the instance policy is to pin (`keys`, B-966)
+    tells apart once NEW KEY has gone; the passphrase may stay in the process's memory until it
+    ends (a string cannot be wiped); story-v1 has no rotation and no second factor (OD-52 I4-Q6).
 
 ## Findings and status
 

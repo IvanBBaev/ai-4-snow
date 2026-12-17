@@ -3,9 +3,10 @@
 // of a sitting (the terminal rule, the harness marker, three wrong passphrases) and the reader's line editing.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign as ed25519Sign } from "node:crypto";
-import { chmodSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, readdirSync, readFileSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir, userInfo } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as key from "../../build/approval/key.js";
@@ -348,6 +349,28 @@ test("the reader's line editing: Enter ends, Backspace erases a whole character,
   assert.deepEqual(feed("\x04"), ["cancel", null]);
   assert.deepEqual(feed(`${"x".repeat(MAX_BYTES)}\r`), ["done", "x".repeat(MAX_BYTES)]);
   assert.deepEqual(feed("x".repeat(MAX_BYTES + 1)), ["too-long", null]);
+  // A terminal's reply to a query (an OSC colour or clipboard string, a DCS string) is skipped up to BEL or ESC \.
+  assert.deepEqual(feed("a\x1b]11;rgb:0000/0000/0000\x07b\x1bP1$r0m\x1b\\c\r"), ["done", "abc"]);
+  assert.deepEqual(feed("a\x1b]52;c;c2VjcmV0\x1b\\b\r"), ["done", "ab"]);
+  // Ctrl-C cancels inside a sequence or a string; a control key ends an unfinished sequence and counts as typed.
+  assert.deepEqual(feed("a\x1b[1;\x03"), ["cancel", null]);
+  assert.deepEqual(feed("a\x1b]11;\x03"), ["cancel", null]);
+  assert.deepEqual(feed("ab\x1b[\r"), ["done", "ab"]);
+});
+
+test("the reader refuses bytes that are not UTF-8 (a Latin-1 terminal's é, a stray byte, a cut sequence), never reading them as U+FFFD", () => {
+  for (const bytes of [
+    [0xe9, 0x0d],
+    [0x61, 0xff, 0x0d],
+    [0x61, 0xc3, 0x0d],
+  ]) {
+    const editor = new LineEditor();
+    assert.equal(editor.feed(Uint8Array.from(bytes)), "done", bytes.join(" "));
+    assert.throws(() => editor.take(), /not valid UTF-8/, bytes.join(" "));
+  }
+  const editor = new LineEditor();
+  assert.equal(editor.feed(Buffer.from("\ufeffé\r", "utf8")), "done");
+  assert.equal(editor.take(), "\ufeffé", "a leading U+FEFF is a character, not a mark to drop");
 });
 
 test("the reader refuses without a controlling terminal (a new session has none), and on Windows names WSL and B-992", async () => {
@@ -361,8 +384,79 @@ test("the reader refuses without a controlling terminal (a new session has none)
   else assert.match(out, /^refused: story-v1 reads the approval passphrase on macOS and Linux terminals only: on Windows, run ai-4-snow under WSL; B-992/);
 });
 
-test("the key's folder is pinned under the account's home, whatever the variables", () => {
+test("the key's folder is pinned under the account's home as the system records it: HOME, USERPROFILE, the XDG and AI4SNOW_* variables and LOCALAPPDATA never move it (AC 2)", () => {
   assert.equal(keyFile.defaultKeyDir("linux", "/home/person"), "/home/person/.config/ai-4-snow/approval");
   assert.equal(keyFile.defaultKeyDir("darwin", "/Users/person"), "/Users/person/.config/ai-4-snow/approval");
   assert.equal(keyFile.defaultKeyDir("win32", "C:\\Users\\person"), "C:\\Users\\person\\AppData\\Local\\ai-4-snow\\approval");
+  const names = ["HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "AI4SNOW_HOME", "AI4SNOW_CONFIG", "AI4SNOW_DATA", "LOCALAPPDATA"];
+  const saved = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  const elsewhere = tempDir("ai4snow-elsewhere-");
+  try {
+    for (const name of names) process.env[name] = elsewhere;
+    assert.equal(homedir(), elsewhere, "os.homedir() follows the variable, which the pinned folder never reads");
+    const home = userInfo().homedir;
+    const pinned = posix ? path.posix.join(home, ".config", "ai-4-snow", "approval") : path.win32.join(home, "AppData", "Local", "ai-4-snow", "approval");
+    // Computed, never read: the account's own folder is not touched.
+    assert.equal(keyFile.defaultKeyDir(process.platform), pinned);
+    assert.ok(!pinned.startsWith(elsewhere));
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
 });
+
+test("NEW KEY counts from the later of createdAt and the file's change time: a key whose maker wrote a createdAt a week back shows it for 24 hours from its making", async () => {
+  const dir = tempDir("ai4snow-key-");
+  const before = Date.now();
+  const record = await key.create(dir, PASSPHRASE, before - 7 * 24 * HOUR);
+  const state = keyFile.readKeyState(dir);
+  assert.deepEqual(state.record, record);
+  assert.equal(record.createdAt, new Date(before - 7 * 24 * HOUR).toISOString());
+  assert.ok(state.newSince >= before - 2000, "the file's change time, not the backdated createdAt");
+  assert.equal(keyFile.isNewKey(state.newSince, Date.now()), true);
+  assert.equal(keyFile.isNewKey(state.newSince, state.newSince + 25 * HOUR), false);
+});
+
+test("a sitting cancelled after a wrong passphrase pauses as the third wrong one does; one cancelled before any, or a reader that finds no controlling terminal, asks once and pauses nothing", async () => {
+  const { dir } = await made();
+  const cancel = () => new Error("the passphrase prompt was cancelled: nothing was done");
+  for (const [what, steps, paused] of [
+    ["cancelled after one wrong", ["wrong one, at length", cancel()], ["passphrase"]],
+    ["cancelled after two wrong", ["wrong one, at length", "wrong two, at length", cancel()], ["passphrase"]],
+    ["cancelled at once", [cancel()], []],
+    ["no controlling terminal", [new Error("no controlling terminal: the passphrase is read only from the person's own terminal")], []],
+  ]) {
+    const prompts = [];
+    const pauses = [];
+    const readSecret = async (prompt) => {
+      prompts.push(prompt);
+      const step = steps.shift();
+      if (step instanceof Error) throw step;
+      return step;
+    };
+    await assert.rejects(
+      unlockAtTerminal({ env: {}, platform: "linux", stdinIsTTY: true, readSecret, dir, warn: () => {}, pause: async (reason) => void pauses.push(reason) }),
+      /cancelled|no controlling terminal/,
+      what,
+    );
+    assert.deepEqual(pauses, paused, what);
+    assert.deepEqual(steps, [], what);
+  }
+  assert.deepEqual(readdirSync(dir), [key.KEY_FILE], "nothing written");
+});
+
+test(
+  "POSIX: a FIFO in the key file's place is refused without waiting on it, and a file over 64 KiB is refused",
+  { skip: !posix && "POSIX FIFOs" },
+  async () => {
+    const { dir, file } = await made();
+    unlinkSync(file);
+    execFileSync("mkfifo", ["-m", "600", file]);
+    await assert.rejects(key.load(dir), /the file .* is not a file/);
+    unlinkSync(file);
+    writeFileSync(file, " ".repeat(keyFile.MAX_FILE_BYTES + 1), { mode: 0o600 });
+    await assert.rejects(key.load(dir), /larger than 65536 bytes/);
+  },
+);

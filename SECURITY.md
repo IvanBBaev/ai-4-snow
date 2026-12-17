@@ -2609,29 +2609,52 @@ approval, a decision. `ai-4-snow approval-key init` makes it, in the person's ow
   accepted). The GCM tag binds every public field and parameter, and the public key of the
   opened private key must equal the stored one, so a changed file opens nothing. The file,
   `approval-key.v1.json`, is 0600 in a 0700 folder, pinned to `.config/ai-4-snow/approval` under
-  the account's home as the system records it: no variable moves it. A key file or folder that
-  other users can open, another account's, a link, or a file outside its schema (a `createdAt`
-  that names no real instant included) is refused.
+  the account's home as the system records it: no variable moves it. It is opened without
+  following a link and judged by what was opened: a link, a FIFO or another type, another
+  account's file or folder, group or other bits in a mode, a file over 64 KiB or one outside its
+  schema (a `createdAt` that names no real instant included) is refused. On macOS that check reads
+  the mode bits, so an extended ACL (`chmod +a`) that opens the file to others is not seen.
 - **The passphrase is the only factor.** Whoever has it and the file signs as the person. It has
-  at least 16 characters, or the CLI generates one (100 random bits) and shows it once, in the
-  terminal prompt, never on stdout or stderr. There is no rotation and no recovery in story-v1:
-  a lost key is removed by hand and made again, and NEW KEY shows on `approval-key show` (and on
-  a story's cards) for the key's first 24 hours, so a key nobody made is seen.
+  at least 16 characters (code points), or the CLI generates one (100 random bits) and shows it
+  once, never on stdout or stderr: on the terminal's alternate screen, which it clears and leaves
+  however the prompt ends, so neither the screen nor its scrollback keeps it. No passphrase is
+  generated where another process of the account is known to read the screen: under tmux
+  (`TMUX`) or GNU screen (`STY`), whose panes can be captured, in an editor's terminal
+  (`TERM_PROGRAM=vscode`), whose agents read it, with a harness marker, or without a `TERM` that
+  declares an alternate screen. Elsewhere a process that captures the screen while it shows the
+  passphrase, a terminal that logs its output, or a terminal without an alternate screen still
+  sees it: a passphrase of the person's own, never shown, avoids that.
+- **NEW KEY is a 24-hour flag, not a check of who made the key.** `approval-key show`, `doctor`
+  (and a story's cards) show it while the later of the key's `createdAt`, which its maker writes,
+  and its file's change time, which no unprivileged process sets back, is under 24 hours old: a
+  key made, backdated, copied in, replaced or changed on this machine shows it, and so does the
+  person's own key for a day after a `chmod`. An agent of the same account can make a key of its
+  own, as it can call the library that `init` calls, though never one that the person's
+  passphrase opens; a key made by someone else more than 24 hours ago is seen only by its
+  fingerprint, which the instance policy is to pin (`keys`, B-966). There is no rotation and no
+  recovery in story-v1: a lost key is removed by hand and made again.
 - **The terminal rule and the marker warning are accident guards, not a boundary.** The
   passphrase comes only from the controlling terminal (`/dev/tty`, echo off), never from an
   argument, a variable or stdin. `init`, and the unlock that `story approve` and `story frame` are
   to use, refuse, asking and writing nothing, with stdin piped, without a controlling terminal,
-  and under `CI` or `GITHUB_ACTIONS`; a known agent
-  harness's marker in the environment (`CLAUDECODE`) only warns. A harness that runs commands in
-  a terminal reaches the prompt: the agent still needs the passphrase, and a person who types it
-  into a prompt an agent started signs for that agent.
+  and under `CI` or `GITHUB_ACTIONS`; a known agent harness's marker in the environment
+  (`CLAUDECODE`) only warns. A harness that runs commands in a terminal reaches the prompt: the
+  agent still needs the passphrase, and a person who types it into a prompt an agent started
+  signs for that agent. The reader skips the terminal's escape sequences and replies (an OSC or
+  DCS string) and refuses bytes that are not UTF-8, so no two different inputs give one
+  passphrase.
 - **Three wrong passphrases** in one sitting of that unlock pause every open frame (B-920's
-  path, once those verbs are built); a resume is the person's signed `story frame resume`.
+  path, once those verbs are built), and so does a sitting that ends after a wrong one without
+  the right one (a cancel, an over-long line, a lost terminal); a resume is the person's signed
+  `story frame resume`. The pause is an alarm, not a limit on guessing: a killed process ends its
+  sitting unpaused, and whoever can read the key file can guess offline, slowed only by scrypt's
+  cost.
 - **Windows.** Story-v1 reads the passphrase on macOS and Linux only: on Windows `init` and an
   unlock refuse, naming WSL and B-992, which adds the Windows console (`CONIN$`).
-- **Memory.** The buffers the CLI holds (the line typed, the derived key, the private key's
-  bytes) are zeroed once used; the passphrase as a JavaScript string cannot be, and may stay in
-  the process's memory until it ends.
+- **Memory.** The CLI's own buffers that hold the line typed, the derived key or the private
+  key's bytes are zeroed once used, a failed unlock's included. The passphrase as a JavaScript
+  string, a generated one included, cannot be, and the opened key lives inside OpenSSL until the
+  process ends; both may stay in the process's memory until then.
 
 ## For instance owners
 

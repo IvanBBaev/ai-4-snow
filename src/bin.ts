@@ -118,7 +118,7 @@ if (tooOld) {
         signal: interrupt.signal,
         execArgv: process.execArgv,
         // The terminal reader (B-913): /dev/tty with echo off, loaded on first use, never at start-up.
-        readSecret: (prompt) => import("./approval/passphrase.js").then(({ readPassphrase }) => readPassphrase(prompt)),
+        readSecret: (prompt, options) => import("./approval/passphrase.js").then(({ readPassphrase }) => readPassphrase(prompt, options)),
         // The name the person's commands must have been invoked by (FIX-085), from the file the shell ran alone.
         invokedAs: invokedAs(process.argv[1]),
       },

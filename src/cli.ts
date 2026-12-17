@@ -1283,7 +1283,7 @@ function warnNoDiscover(ctx: Context): void {
   }
 }
 
-/** A stored host in the profile's normal form (older knowledge may hold a bare instance name). */
+/** A stored host in the profile's normal form; a host without a dot is compared as stored (FIX-245): discover stores the full host. */
 function sameHost(stored: string): string {
   try {
     return new URL(normalizeBaseUrl(stored, { customDomain: true })).host;

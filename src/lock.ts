@@ -3,7 +3,8 @@
 // another process (antivirus, indexer, an agent's grep) holds a handle.
 //
 // The lock is a file created with O_EXCL ("wx") holding {pid, host, startedAt, expiresAt, epoch,
-// token}. Beside it, `<lock>.e<n>` claims epoch n: a contender that read epoch n first creates the
+// token}, and the `purpose` of a holder that names one (FIX-054), which its claim names too.
+// Beside it, `<lock>.e<n>` claims epoch n: a contender that read epoch n first creates the
 // claim of n + 1 with O_EXCL, so one contender acts per epoch, and one acting on a stale reading
 // finds the claim taken and reads again. Only the claimant takes a stale holder over (past its
 // expiresAt, or its process gone on this host): it renames the lock to a unique name
@@ -58,7 +59,12 @@ export interface LockInfo {
   startedAt: string;
   expiresAt?: string;
   epoch?: number;
+  /** What the holder holds it for (FIX-054), such as the knowledge lock's `discover`, `purge` or `class`; absent in a lock written before, or by a holder that names none. */
+  purpose?: string;
 }
+
+/** A purpose as a holder's record may name it: a short lower-case word, so a message never prints planted text (FIX-076). */
+const PURPOSE = /^[a-z][a-z-]{0,31}$/;
 
 export interface Lock {
   file: string;
@@ -80,14 +86,15 @@ export interface Lock {
  * What a holder's lock file says in the form this CLI writes: the file may hold anything, and messages print it, so
  * a field of any other form is left out (FIX-076).
  */
-export function namedHolder(holder: LockInfo | undefined): { pid?: number; host?: string; startedAt?: string } {
+export function namedHolder(holder: LockInfo | undefined): { pid?: number; host?: string; startedAt?: string; purpose?: string } {
   if (!holder) return {};
-  const { pid, host, startedAt } = holder;
+  const { pid, host, startedAt, purpose } = holder;
   const at = typeof startedAt === "string" ? Date.parse(startedAt) : NaN;
   return {
     ...(Number.isSafeInteger(pid) && pid > 0 ? { pid } : {}),
     ...(typeof host === "string" && /^[a-z0-9][a-z0-9._-]{0,252}$/i.test(host) ? { host } : {}),
     ...(!Number.isNaN(at) && new Date(at).toISOString() === startedAt ? { startedAt } : {}),
+    ...(typeof purpose === "string" && PURPOSE.test(purpose) ? { purpose } : {}),
   };
 }
 
@@ -157,10 +164,14 @@ export interface LockOptions {
   ttlMs?: number;
   /** How long to wait for another holder before LockBusyError (default 0: at once). */
   waitMs?: number;
+  /** Which holders `waitMs` waits for (default: every one); any other is reported busy at once (FIX-054). */
+  waitsFor?: (holder: LockInfo) => boolean;
   /** The pause between two tries while waiting, about this long (default 20 ms). */
   pollMs?: number;
   /** The data folder: an I/O failure (LocalIoError) names its path relative to it. */
   root?: string;
+  /** What this holder holds the lock for (FIX-054), written in its record so a contender can say what holds it. */
+  purpose?: string;
   /** Milliseconds since the epoch. */
   now?: () => number;
   pid?: number;
@@ -214,6 +225,7 @@ interface Context {
   host: string;
   isAlive: (pid: number) => boolean;
   afterJudging: ((judged: Judged) => void) | undefined;
+  purpose: string | undefined;
 }
 
 /** A lock, claim or mark file as read: its first bytes, and from fstat its size, time and identity. */
@@ -279,7 +291,7 @@ function parseHolder(read: Read): Holder | undefined {
     return undefined;
   }
   if (!value || typeof value !== "object") return undefined;
-  const { pid, host, startedAt, expiresAt, epoch, token } = value as Record<string, unknown>;
+  const { pid, host, startedAt, expiresAt, epoch, token, purpose } = value as Record<string, unknown>;
   if (typeof pid !== "number" || typeof host !== "string" || typeof startedAt !== "string") return undefined;
   return {
     pid,
@@ -288,6 +300,7 @@ function parseHolder(read: Read): Holder | undefined {
     ...(typeof expiresAt === "string" ? { expiresAt } : {}),
     ...(typeof epoch === "number" && Number.isSafeInteger(epoch) && epoch > 0 && epoch <= MAX_EPOCH ? { epoch } : {}),
     ...(typeof token === "string" ? { token } : {}),
+    ...(typeof purpose === "string" && PURPOSE.test(purpose) ? { purpose } : {}),
   };
 }
 
@@ -357,8 +370,9 @@ function claimInProgress(ctx: Context, epoch: number): LockInfo | undefined {
 function parseClaim(read: Read): LockInfo | undefined {
   if (read.size > MAX_FILE_BYTES) return undefined;
   try {
-    const { pid, host, at } = JSON.parse(read.raw) as Record<string, unknown>;
-    return typeof pid === "number" && typeof host === "string" && typeof at === "string" ? { pid, host, startedAt: at } : undefined;
+    const { pid, host, at, purpose } = JSON.parse(read.raw) as Record<string, unknown>;
+    if (typeof pid !== "number" || typeof host !== "string" || typeof at !== "string") return undefined;
+    return { pid, host, startedAt: at, ...(typeof purpose === "string" && PURPOSE.test(purpose) ? { purpose } : {}) };
   } catch {
     return undefined;
   }
@@ -470,7 +484,8 @@ function tryOnce(ctx: Context): Step {
   ctx.afterJudging?.({ epoch: newest, stale: current !== undefined, ...(holder ? { holder: publicInfo(holder) } : {}) });
   const epoch = newest + 1;
   if (epoch > MAX_EPOCH) throw errno("EOVERFLOW");
-  if (!createExclusive(ctx, claimFile(ctx.file, epoch), `${JSON.stringify({ pid: ctx.pid, host: ctx.host, at: iso(ctx.now()) })}\n`)) {
+  const claim = { pid: ctx.pid, host: ctx.host, at: iso(ctx.now()), ...(ctx.purpose ? { purpose: ctx.purpose } : {}) };
+  if (!createExclusive(ctx, claimFile(ctx.file, epoch), `${JSON.stringify(claim)}\n`)) {
     return { again: true };
   }
   let after: Listing | undefined;
@@ -506,7 +521,14 @@ function tryOnce(ctx: Context): Step {
 function createHolder(ctx: Context, epoch: number, tookOver: LockInfo | undefined): Lock | undefined {
   const startedAt = ctx.now();
   const token = hex(16);
-  const info = { pid: ctx.pid, host: ctx.host, startedAt: iso(startedAt), expiresAt: iso(startedAt + ctx.ttlMs), epoch };
+  const info = {
+    pid: ctx.pid,
+    host: ctx.host,
+    startedAt: iso(startedAt),
+    expiresAt: iso(startedAt + ctx.ttlMs),
+    epoch,
+    ...(ctx.purpose ? { purpose: ctx.purpose } : {}),
+  };
   const body = `${JSON.stringify({ ...info, token })}\n`;
   if (!createExclusive(ctx, ctx.file, body)) return undefined;
   return holding(ctx, info, token, body, tookOver);
@@ -604,6 +626,7 @@ function contextOf(file: string, options: LockOptions): Context {
     host: options.host ?? hostname(),
     isAlive: options.isAlive ?? processAlive,
     afterJudging: options.afterJudging,
+    purpose: options.purpose !== undefined && PURPOSE.test(options.purpose) ? options.purpose : undefined,
   };
 }
 
@@ -615,7 +638,7 @@ function contextOf(file: string, options: LockOptions): Context {
  */
 export function acquireLock(file: string, options: LockOptions = {}): Lock {
   const ctx = contextOf(file, options);
-  const { waitMs = 0, pollMs = DEFAULT_POLL_MS, sleep = sleepSync } = options;
+  const { waitMs = 0, pollMs = DEFAULT_POLL_MS, sleep = sleepSync, waitsFor } = options;
   const guarded = <T>(step: () => T): T => {
     try {
       return step();
@@ -634,7 +657,7 @@ export function acquireLock(file: string, options: LockOptions = {}): Lock {
       if ("busy" in step) busy = step.busy;
     }
     busy ??= { pid: 0, host: "?", startedAt: iso(ctx.now()) };
-    if (waited >= waitMs) throw new LockBusyError(file, busy);
+    if (waited >= waitMs || (waitsFor && !waitsFor(busy))) throw new LockBusyError(file, busy);
     const pause = Math.min(waitMs - waited, Math.max(1, Math.round(pollMs * (0.5 + Math.random()))));
     sleep(pause);
     waited += pause;

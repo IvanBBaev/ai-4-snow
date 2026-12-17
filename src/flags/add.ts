@@ -44,7 +44,7 @@ import {
 import { CliError, ConfigError, EXIT, UsageError } from "../errors.js";
 import { HISTORY_VERSION, HistoryLockedError, newRunId, type ClassEntry } from "../history.js";
 import { errnoCode, LocalIoError } from "../fs/errors.js";
-import { lockFile } from "../knowledge/store.js";
+import { lockFile, type KnowledgeLockPurpose } from "../knowledge/store.js";
 import { acquireLock, LockBusyError, LockLostError, namedHolder, type Lock } from "../lock.js";
 import type { AddOutput, ClassOutput } from "../output.js";
 import {
@@ -406,7 +406,7 @@ const RENEW_MS = 5000;
 
 /** Runs `step` under the instance's knowledge lock (no discover runs meanwhile) and its record's lock; `renew` keeps both. */
 function locked<T>(name: string, steps: ClassSteps, step: (renew: () => void) => T): T {
-  const knowledge: Lock = acquireLock(lockFile(name, steps.dataDir), { root: steps.dataDir });
+  const knowledge: Lock = acquireLock(lockFile(name, steps.dataDir), { root: steps.dataDir, purpose: "class" satisfies KnowledgeLockPurpose });
   try {
     return withClassLock(steps.dataDir, name, (record) => {
       let last = Date.now();

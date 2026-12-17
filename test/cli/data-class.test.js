@@ -8,6 +8,7 @@ import path from "node:path";
 import { classFile, observeInstance, readClassRecord, writeClassRecord } from "../../build/class-record.js";
 import { addCommand, syncClasses } from "../../build/flags/add.js";
 import { readHistory } from "../../build/history.js";
+import { discover } from "../../build/knowledge/discover.js";
 import { lockFile, writeKnowledge } from "../../build/knowledge/store.js";
 import { acquireLock } from "../../build/lock.js";
 import { createRuntime, loadSeed, scriptsPageAnswer } from "../../eval/fake-glide/index.mjs";
@@ -1116,6 +1117,41 @@ test("a long raise keeps the instance's and the record's lock renewed", (t) => {
   });
   assert.match(warnings[0], /went up from synthetic to confidential/);
   for (const held of renewed) assert.ok(held > fresh + 60_000, `${held} is no more than ${fresh}`);
+});
+
+test("FIX-054: a discover that meets a raise of the class holding the instance lock waits a few seconds, then is busy with its message and sends nothing", async () => {
+  const env = testEnv();
+  declare(stored(env, "synthetic"), "confidential");
+  const profile = { name: "dev", baseUrl: "https://dev1.service-now.com", user: "admin", password: "pw", protected: false, file: "" };
+  const fake = fakeFetch({});
+  const slept = [];
+  let held;
+  let met;
+  // While the raise journals what it removed, under the lock, a discover starts.
+  const warnings = syncClasses(env, {
+    dataDir: dataDir(env),
+    configDir: env.AI4SNOW_HOME,
+    cwd: () => tempDir("ai4snow-cwd-"),
+    now: () => 0,
+    journal: () => {
+      held = JSON.parse(readFileSync(lockFile("dev", dataDir(env)), "utf8"));
+      met = discover(profile, { home: dataDir(env), fetchImpl: fake.fetchImpl, lock: { sleep: (ms) => slept.push(ms) } });
+    },
+  });
+  assert.match(warnings[0], /went up from synthetic to confidential/);
+  assert.equal(held.purpose, "class");
+  const result = await met;
+  assert.deepEqual([result.ok, result.failure, result.startedAt], [false, "busy", held.startedAt]);
+  assert.equal(
+    result.message,
+    `another ai-4-snow command (process ${process.pid}) has held the knowledge lock of "dev" since ${held.startedAt} and is changing its data class; nothing was sent. Run the discover again in a moment.`,
+  );
+  assert.equal(
+    slept.reduce((sum, ms) => sum + ms, 0),
+    5000,
+    "it waited a few seconds for the raise first",
+  );
+  assert.deepEqual(fake.calls, [], "nothing was sent");
 });
 
 test(

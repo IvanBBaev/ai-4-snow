@@ -2372,6 +2372,146 @@ test("B-022: a discover whose lock was taken over after its TTL stops before its
   taker.release();
 });
 
+test("FIX-054 AC 1: a discover that meets an asking command's purge holding the instance lock waits a few seconds, then is busy with the purge's message and sends nothing", async () => {
+  const root = knowledgeDir("dev");
+  const file = path.join(root, "deleted-builds.json");
+  const before = writeKnowledge("dev", "dev1", extracted, 10).buildId;
+  writeKnowledge("dev", "dev1", next, 10);
+  unstamp(path.join(root, BUILDS_DIR, before, "meta.json"));
+  const past = new Date(Date.now() - 61 * 60_000);
+  utimesSync(path.join(root, CURRENT_FILE), past, past);
+  // While the purge records its deletion under the lock, a discover starts.
+  const fake = fakeFetch({});
+  const slept = [];
+  const { renameSync: realRename } = fs;
+  let held;
+  let met;
+  fs.renameSync = function (from, to, ...rest) {
+    const done = realRename.call(this, from, to, ...rest);
+    if (to === file && !met) {
+      held = JSON.parse(readFileSync(lockFile("dev"), "utf8"));
+      met = discover(PROFILE, { fetchImpl: fake.fetchImpl, lock: { sleep: (ms) => slept.push(ms) } });
+    }
+    return done;
+  };
+  syncBuiltinESMExports();
+  try {
+    assert.deepEqual(purgeReplacedBuilds().deleted, { dev: [before] });
+  } finally {
+    fs.renameSync = realRename;
+    syncBuiltinESMExports();
+  }
+  assert.equal(held.purpose, "purge");
+  const result = await met;
+  assert.deepEqual([result.ok, result.failure, result.startedAt], [false, "busy", held.startedAt]);
+  assert.equal(
+    result.message,
+    `another ai-4-snow command (process ${process.pid}) has held the knowledge lock of "dev" since ${held.startedAt} and is deleting its builds masked by an older version; nothing was sent. Run the discover again in a moment.`,
+  );
+  assert.equal(
+    slept.reduce((sum, ms) => sum + ms, 0),
+    5000,
+    "it waited a few seconds for the purge first",
+  );
+  assert.deepEqual(fake.calls, [], "nothing was sent");
+});
+
+test("FIX-054 AC 2: a discover whose purge releases the instance lock within the wait runs", async () => {
+  writeKnowledge("dev", "dev1", extracted, 10);
+  const purge = acquireLock(lockFile("dev"), { purpose: "purge" });
+  let polls = 0;
+  const result = await discover(PROFILE, { fetchImpl: fakeInstance(next).fetchImpl, lock: { sleep: () => ++polls === 3 && purge.release() } });
+  assert.equal(result.ok, true, result.message);
+  assert.equal(polls, 3);
+  assert.equal(readMeta("dev").info.build, "glide-next");
+  assert.equal(existsSync(lockFile("dev")), false, "the lock is released");
+});
+
+test("FIX-054 AC 3: a discover's lock names its purpose, and another discover is busy at once with the message of before; a lock without a purpose, or with one this version does not know, reads as a discover", async () => {
+  writeKnowledge("dev", "dev1", extracted, 10);
+  const first = gated(fakeInstance(next).fetchImpl);
+  const running = discover(PROFILE, { fetchImpl: first.fetchImpl, datasets: small(25) });
+  const fake = fakeFetch({});
+  const slept = [];
+  const again = () => discover(PROFILE, { fetchImpl: fake.fetchImpl, lock: { sleep: (ms) => slept.push(ms) } });
+  let holder;
+  let busy;
+  try {
+    holder = JSON.parse(readFileSync(lockFile("dev"), "utf8"));
+    busy = await again();
+  } finally {
+    first.open();
+  }
+  assert.equal((await running).ok, true);
+  assert.equal(holder.purpose, "discover");
+  assert.deepEqual([busy.failure, busy.startedAt], ["busy", holder.startedAt]);
+  assert.equal(
+    busy.message,
+    `another discover of "dev" has been running since ${holder.startedAt} (process ${process.pid}); nothing was sent. Wait for it to finish, then check: ai-4-snow kb status -i dev`,
+  );
+  // A lock written before FIX-054 names no purpose; a newer version's may name one this version does not know.
+  for (const named of [{}, { purpose: "migrate" }]) {
+    const startedAt = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 600_000).toISOString();
+    writeFileSync(lockFile("dev"), JSON.stringify({ pid: process.ppid, host: "elsewhere", startedAt, expiresAt, epoch: 1, token: "t", ...named }));
+    const old = await again();
+    assert.equal(
+      old.message,
+      `another discover of "dev" has been running since ${startedAt} (process ${process.ppid}); nothing was sent. Wait for it to finish, then check: ai-4-snow kb status -i dev`,
+      JSON.stringify(named),
+    );
+  }
+  assert.deepEqual(slept, [], "it never waits for a discover");
+  assert.deepEqual(fake.calls, [], "nothing was sent");
+});
+
+/** B-022's case: while a discover waits on the instance, a holder named `purpose`, whose clock is past the discover's TTL, takes its lock over. */
+async function lostTo(purpose) {
+  const previous = writeKnowledge("dev", "dev1", extracted, 10);
+  const first = gated(fakeInstance(next).fetchImpl);
+  const running = discover(PROFILE, { fetchImpl: first.fetchImpl, datasets: small(25) });
+  const taker = acquireLock(lockFile("dev"), { now: () => Date.now() + DISCOVER_LOCK_TTL_MS + 1000, pid: process.ppid, purpose });
+  first.open();
+  const result = await running;
+  assert.deepEqual([result.ok, result.failure, result.startedAt], [false, "busy", taker.info.startedAt]);
+  assert.equal(readMeta("dev").discoveredAt, previous.discoveredAt, "nothing was published");
+  assert.equal(taker.held(), true, "the stopped discover left the new holder's lock alone");
+  taker.release();
+  return { message: result.message, known: `process ${process.ppid}, started ${taker.info.startedAt}` };
+}
+
+test("FIX-054 AC 4: a discover whose expired lock a purge took over stops with a message that names the purge, and offers --resume", async () => {
+  const { message, known } = await lostTo("purge");
+  assert.equal(
+    message,
+    `another ai-4-snow command (${known}) took the knowledge lock of "dev" over to delete builds masked by an older version after this discover held it past its TTL (the process was paused or stalled); this one stopped before its next write and published nothing. Run it again in a moment; --resume continues from the last stored page: ai-4-snow discover -i dev --resume`,
+  );
+});
+
+test("FIX-054: a discover whose expired lock a change of the data class took over says that its staged pages may be gone, and offers no --resume", async () => {
+  const { message, known } = await lostTo("class");
+  assert.equal(
+    message,
+    `another ai-4-snow command (${known}) took the knowledge lock of "dev" over to change its data class after this discover held it past its TTL (the process was paused or stalled); this one stopped before its next write and published nothing, and the pages it staged may be gone with the change. Run the discover again in a moment.`,
+  );
+});
+
+test("FIX-054: the warning of a discover that takes over a stale lock names what held it: a purge, or a change of the data class", async () => {
+  const env = { AI4SNOW_HOME: process.env.AI4SNOW_HOME };
+  writeInstance(env, "dev");
+  mkdirSync(knowledgeDir("dev"), { recursive: true });
+  for (const [purpose, holder] of [
+    ["purge", "a purge of builds masked by an older version"],
+    ["class", "a change of the data class"],
+  ]) {
+    const startedAt = new Date(Date.now() - 3 * 60 * 60_000).toISOString();
+    writeFileSync(lockFile("dev"), JSON.stringify({ pid: process.pid, host: "elsewhere", startedAt, purpose }));
+    const { exit, json } = await runCli(["discover", "-i", "dev"], { env, fetchImpl: fakeInstance(extracted).fetchImpl });
+    assert.equal(exit, 0, json.message);
+    assert.equal(json.warnings[0], `took over a stale lock of ${holder} started ${startedAt} (process ${process.pid} on elsewhere)`);
+  }
+});
+
 test("B-022 AC 3: a discover killed mid-build frees the instance lock at its TTL, not after 2 hours", async () => {
   const env = { AI4SNOW_HOME: process.env.AI4SNOW_HOME };
   writeInstance(env, "dev");

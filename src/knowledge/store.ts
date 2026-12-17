@@ -3,9 +3,10 @@
 //     current.txt            build_id of the current build (written atomically: temp + rename)
 //     live.json, STALE.md    the last live identity a run reported, and the staleness notice
 //                            while the knowledge does not match it (identity.ts, B-312)
-//     lock                   {pid, host, startedAt, expiresAt, epoch, token} while a discover runs,
-//                            or an asking command deletes replaced builds, and beside it the
-//                            claims and marks of its last epochs (src/lock.ts)
+//     lock                   {pid, host, startedAt, expiresAt, epoch, token, purpose} while a
+//                            discover runs (`discover`), an asking command deletes replaced builds
+//                            (`purge`) or the data class changes (`class`, FIX-054), and beside it
+//                            the claims and marks of its last epochs (src/lock.ts)
 //     deleted-builds.json    the builds deleted because an older masking version masked them (FIX-032)
 //     builds.jsonl           one line per published build, also after the build is deleted, and
 //     confirmed.json         the last discover that found the current build unchanged (lineage.ts, B-330)
@@ -170,6 +171,15 @@ export function knowledgeDir(instance: string, home: string = dataHome()): strin
 
 export function lockFile(instance: string, home?: string): string {
   return path.join(knowledgeDir(instance, home), "lock");
+}
+
+/** What holds an instance's knowledge lock (FIX-054): a discover, an asking command's purge of replaced builds, or a change of the data class (a raise, or the `class` command). */
+export type KnowledgeLockPurpose = "discover" | "purge" | "class";
+
+/** The purpose of a knowledge lock's holder; a record without one (written before FIX-054), or with one this version does not know, reads as a discover. */
+export function heldFor(holder: LockInfo | undefined): KnowledgeLockPurpose {
+  const purpose = holder?.purpose;
+  return purpose === "purge" || purpose === "class" ? purpose : "discover";
 }
 
 export const CURRENT_FILE = "current.txt";
@@ -600,7 +610,7 @@ export function purgeReplacedBuilds(home: string = dataHome(), now = Date.now())
     let lock: Lock | undefined;
     try {
       if (!replacedBuilds(instance, home, now).due) continue;
-      lock = acquireLock(lockFile(instance, home), { root: home });
+      lock = acquireLock(lockFile(instance, home), { root: home, purpose: "purge" satisfies KnowledgeLockPurpose });
       if (lock.tookOver) result.tookOver.push({ instance, holder: lock.tookOver });
       const held = lock;
       let stopped: unknown;

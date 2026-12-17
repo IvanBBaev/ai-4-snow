@@ -23,7 +23,7 @@
 
 import path from "node:path";
 import type { InstanceProfile } from "../config.js";
-import { acquireLock, LOCK_GRACE_MS, LockBusyError, LockLostError, namedHolder, takenOverText, type Lock, type LockOptions } from "../lock.js";
+import { acquireLock, LOCK_GRACE_MS, LockBusyError, LockLostError, namedHolder, takenOverText, type Lock, type LockInfo, type LockOptions } from "../lock.js";
 import { sentLine } from "../flags/timeout.js";
 import { MASK_VERSION } from "../mask/index.js";
 import type { NetworkCause } from "../net-errors.js";
@@ -88,12 +88,14 @@ import {
 } from "./staging.js";
 import {
   currentBuild,
+  heldFor,
   knowledgeDir,
   lockFile,
   purgeOtherMasking,
   readIdentity,
   readMeta,
   refreshKnowledgeFrom,
+  type KnowledgeLockPurpose,
   type KnowledgeMeta,
   type Snapshot,
   type WriteHooks,
@@ -211,18 +213,19 @@ export async function discover(profile: InstanceProfile, options: DiscoverOption
   try {
     // The data folder (knowledge/<instance>/lock below it) names the path of an I/O failure.
     const root = path.dirname(path.dirname(knowledgeDir(profile.name, home)));
-    lock = acquireLock(lockFile(profile.name, home), { ttlMs: DISCOVER_LOCK_TTL_MS, root, ...options.lock });
+    lock = acquireLock(lockFile(profile.name, home), {
+      ttlMs: DISCOVER_LOCK_TTL_MS,
+      root,
+      waitMs: BRIEF_HOLD_WAIT_MS,
+      waitsFor: (holder) => heldFor(holder) !== "discover",
+      ...options.lock,
+      purpose: "discover" satisfies KnowledgeLockPurpose,
+    });
   } catch (error) {
     if (!(error instanceof LockBusyError)) throw error;
-    const { startedAt, pid } = namedHolder(error.holder);
-    return {
-      ok: false,
-      failure: "busy",
-      message: `another discover of "${profile.name}" ${startedAt ? `has been running since ${startedAt}` : "is running"}${pid ? ` (process ${pid})` : ""}; nothing was sent. Wait for it to finish, then check: ai-4-snow kb status -i ${profile.name}`,
-      ...(startedAt ? { startedAt } : {}),
-    };
+    return busy(profile.name, error.holder);
   }
-  const warnings = lock.tookOver ? [`took over a stale lock of a discover${takenOverText(lock.tookOver)}`] : [];
+  const warnings = lock.tookOver ? [`took over a stale lock of ${holderNoun(heldFor(lock.tookOver))}${takenOverText(lock.tookOver)}`] : [];
   try {
     const result = await discoverLocked(profile, options, lock);
     return warnings.length ? { ...result, warnings: [...warnings, ...(result.warnings ?? [])] } : result;
@@ -234,19 +237,57 @@ export async function discover(profile: InstanceProfile, options: DiscoverOption
   }
 }
 
+/** How long a discover waits for a purge or a class change to release the instance lock (FIX-054); another discover's lock is busy at once. */
+const BRIEF_HOLD_WAIT_MS = 5000;
+
+/** What a purge or a change of the data class does while it holds the instance lock, as the messages name it (FIX-054). */
+const OTHER_HOLDS: Record<Exclude<KnowledgeLockPurpose, "discover">, { noun: string; doing: string; tookIt: string }> = {
+  purge: {
+    noun: "a purge of builds masked by an older version",
+    doing: "is deleting its builds masked by an older version",
+    tookIt: "to delete builds masked by an older version",
+  },
+  class: { noun: "a change of the data class", doing: "is changing its data class", tookIt: "to change its data class" },
+};
+
+const holderNoun = (purpose: KnowledgeLockPurpose): string => (purpose === "discover" ? "a discover" : OTHER_HOLDS[purpose].noun);
+
+/** A discover that met the instance lock held: by another discover, or by a purge or a change of the data class still holding it after BRIEF_HOLD_WAIT_MS. Nothing was sent. */
+function busy(name: string, holder: LockInfo): DiscoverResult {
+  const { startedAt, pid } = namedHolder(holder);
+  const purpose = heldFor(holder);
+  const held = startedAt ? `has held the knowledge lock of "${name}" since ${startedAt}` : `holds the knowledge lock of "${name}"`;
+  const message =
+    purpose === "discover"
+      ? `another discover of "${name}" ${startedAt ? `has been running since ${startedAt}` : "is running"}${pid ? ` (process ${pid})` : ""}; nothing was sent. Wait for it to finish, then check: ai-4-snow kb status -i ${name}`
+      : `another ai-4-snow command${pid ? ` (process ${pid})` : ""} ${held} and ${OTHER_HOLDS[purpose].doing}; nothing was sent. Run the discover again in a moment.`;
+  return { ok: false, failure: "busy", message, ...(startedAt ? { startedAt } : {}) };
+}
+
 /**
  * A discover whose instance lock expired or was taken over: it stopped before its next write, so
  * nothing of it was published, and the staged pages are left to whoever holds the lock now. The
- * resume it offers follows the rows staged under `knowledge` (B-329), as failed() does.
+ * resume it offers follows the rows staged under `knowledge` (B-329), as failed() does. A purge or
+ * a change of the data class that took the lock over is named as such (FIX-054): neither runs a
+ * discover, so this one is run again; a raise of the class removes the staged pages with the builds,
+ * so after a change of the class no resume is offered.
  */
 function lostLock(name: string, error: LockLostError, warnings: string[], knowledge: string): DiscoverResult {
   const { holder } = error;
   const { startedAt, pid } = namedHolder(holder);
   const known = [...(pid ? [`process ${pid}`] : []), ...(startedAt ? [`started ${startedAt}`] : [])].join(", ");
   const resume = `ai-4-snow discover -i ${name} --resume${stagedMode(knowledge) === "incremental" ? " --incremental" : ""}`;
-  const message = holder
-    ? `another discover of "${name}"${known ? ` (${known})` : ""} took the instance lock over after this discover held it past its TTL; this one stopped before its next write and published nothing. Wait for that discover to finish, then check: ai-4-snow kb status -i ${name}`
-    : `this discover held the instance lock of "${name}" past its TTL (the process was paused or stalled), so it stopped before its next write and published nothing. Run it again; --resume continues from the last stored page: ${resume}`;
+  const purpose = holder ? heldFor(holder) : undefined;
+  const tookIt = (doing: string): string =>
+    `another ai-4-snow command${known ? ` (${known})` : ""} took the knowledge lock of "${name}" over ${doing} after this discover held it past its TTL (the process was paused or stalled); this one stopped before its next write and published nothing`;
+  const message =
+    purpose === undefined
+      ? `this discover held the instance lock of "${name}" past its TTL (the process was paused or stalled), so it stopped before its next write and published nothing. Run it again; --resume continues from the last stored page: ${resume}`
+      : purpose === "discover"
+        ? `another discover of "${name}"${known ? ` (${known})` : ""} took the instance lock over after this discover held it past its TTL; this one stopped before its next write and published nothing. Wait for that discover to finish, then check: ai-4-snow kb status -i ${name}`
+        : purpose === "purge"
+          ? `${tookIt(OTHER_HOLDS.purge.tookIt)}. Run it again in a moment; --resume continues from the last stored page: ${resume}`
+          : `${tookIt(OTHER_HOLDS.class.tookIt)}, and the pages it staged may be gone with the change. Run the discover again in a moment.`;
   return { ok: false, failure: "busy", message, ...(startedAt ? { startedAt } : {}), ...(warnings.length ? { warnings } : {}) };
 }
 

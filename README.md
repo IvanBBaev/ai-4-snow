@@ -2065,19 +2065,31 @@ instance exits 2 with `failure: "busy"` and the `startedAt` of the running one, 
 nothing. The lock expires 31 minutes after the discover last renewed it (its 30-minute session
 deadline plus 60 s), and the discover renews it before each page it stores and before it
 publishes. An asking command that deletes replaced builds holds the same lock for a moment: it
-expires 60 s after its last renewal, renewed before each build deleted and each entry recorded,
-and a discover that meets it is busy too (until FIX-054 its message still says another
-discover): run it again in a moment. A lock left behind by a holder that died is taken over with
-a warning, by the next discover, or by an asking command when it deletes that instance's
-replaced builds: at once when its process is gone from this machine, otherwise once it has
-expired (a lock of a version before B-022: 2 hours after its start). Each new holder first claims
-the next epoch in a file beside the lock (`lock.e<n>`; the claims and the done marks `lock.r<n>`
-of the last 8 epochs stay), so two holders never take the same lock over. A discover that held
-the lock past its expiry (a paused or stalled process) and lost it stops before its next write
-and publishes nothing: exit 2, `busy`. An asking command whose purge lost the lock stops the same
-way, before its next deletion or entry, and leaves the rest to a later asking command; its own
-outcome does not change. A knowledge folder of an older version (files directly in
-`<instance>/`) moves into a build the first time it is read.
+expires 60 s after its last renewal, renewed before each build deleted and each entry recorded.
+A change of the data class holds it too: a raise at the start of a command, while it removes what
+the lower class kept, and the `class` command, while it changes the class; it expires 60 s after
+its last renewal, renewed as files are removed. The lock file names what holds it (`purpose`:
+`discover`, `purge` or `class`); a lock without one, written before FIX-054, or with one this
+version does not know, is a discover's. A discover that meets a purge or a change of the class
+waits up to 5 s for it, then exits 2 with `failure: "busy"` and a message that names it, says
+that nothing was sent, and asks to run the discover again in a moment; another discover's lock is
+busy at once, as above. A lock left behind by a holder that died is taken over at once when its
+process is gone from this machine, otherwise once it has expired (a lock of a version before
+B-022: 2 hours after its start): by the next discover, with a warning that names what held it (a
+discover, a purge of builds masked by an older version, or a change of the data class); by an
+asking command when it deletes that instance's replaced builds, with a warning that names the
+instance and the dead holder's start and process; and by a change of the data class, without a
+warning. Each new holder first claims the next epoch in a file beside the lock (`lock.e<n>`; the
+claims and the done marks `lock.r<n>` of the last 8 epochs stay), so two holders never take the
+same lock over. A discover that held the lock past its expiry (a paused or stalled process) and
+lost it stops before its next write and publishes nothing: exit 2, `busy`. Its message names what
+took the lock over while that one still holds it: another discover (wait for it, then check `kb
+status`), a purge (run it again in a moment; `--resume` continues from the last stored page), or
+a change of the data class (the staged pages may be gone with it: run the discover again in a
+moment). An asking command whose purge lost the lock stops the same way, before its next deletion
+or entry, and leaves the rest to a later asking command; its own outcome does not change. A
+knowledge folder of an older version (files directly in `<instance>/`) moves into a build the
+first time it is read.
 
 `builds.jsonl`, beside `current.txt`, lists every build that was published, one JSON line each, also
 after the build is deleted: its id and the one before it, when and how it was read (the instance's

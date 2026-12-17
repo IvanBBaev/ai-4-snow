@@ -96,6 +96,109 @@ test("waitMs: a contender waits for the holder, polling, and is busy once the wa
   second.release();
 });
 
+test("FIX-054: a holder's lock file and its claim name its purpose, and a contender reads it; anything but a short lower-case word is dropped", () => {
+  const file = lockIn();
+  const purge = acquireLock(file, { purpose: "purge" });
+  assert.deepEqual([contents(file).purpose, purge.info.purpose], ["purge", "purge"]);
+  assert.equal(contents(claimFile(file, 1)).purpose, "purge", "a contender that meets the claim in progress reads it too");
+  assert.throws(
+    () => acquireLock(file),
+    (error) => error instanceof LockBusyError && error.holder.purpose === "purge",
+  );
+  purge.release();
+  // A holder that names none writes none, as every lock before FIX-054.
+  const plain = acquireLock(file);
+  assert.equal("purpose" in contents(file), false);
+  assert.throws(
+    () => acquireLock(file),
+    (error) => error instanceof LockBusyError && !("purpose" in error.holder),
+  );
+  plain.release();
+  const unnamed = acquireLock(file, { purpose: "Purge now" });
+  assert.equal("purpose" in contents(file), false, "a purpose that is no short lower-case word is not written");
+  unnamed.release();
+  for (const purpose of ["Purge", "purge now", "purge\u001b[31m", "", 5, "x".repeat(40)]) {
+    const now = Date.now();
+    writeFileSync(
+      file,
+      JSON.stringify({ pid: process.pid, host: hostname(), startedAt: iso(now), expiresAt: iso(now + 60_000), epoch: 9, token: "t", purpose }),
+    );
+    assert.throws(
+      () => acquireLock(file),
+      (error) => error instanceof LockBusyError && !("purpose" in error.holder),
+      String(purpose),
+    );
+    assert.equal("purpose" in namedHolder({ pid: 1, host: "h", startedAt: iso(T0), purpose }), false, String(purpose));
+  }
+});
+
+test("FIX-054: waitsFor: a contender waits only for the holders it names, and is busy at once for any other", () => {
+  const file = lockIn();
+  const slept = [];
+  const forPurge = { waitMs: 100, pollMs: 20, sleep: (ms) => slept.push(ms), waitsFor: (holder) => holder.purpose === "purge" };
+  const purge = acquireLock(file, { purpose: "purge" });
+  assert.throws(
+    () => acquireLock(file, forPurge),
+    (error) => error instanceof LockBusyError && error.holder.purpose === "purge",
+  );
+  assert.equal(
+    slept.reduce((sum, ms) => sum + ms, 0),
+    100,
+    "it waited the whole wait for the purge",
+  );
+  purge.release();
+  const discover = acquireLock(file, { purpose: "discover" });
+  slept.length = 0;
+  assert.throws(
+    () => acquireLock(file, forPurge),
+    (error) => error instanceof LockBusyError && error.holder.purpose === "discover",
+  );
+  assert.deepEqual(slept, [], "never waits for another holder");
+  discover.release();
+  // A purge that hands the lock on to a discover meanwhile: busy at the next try, without waiting on.
+  const second = acquireLock(file, { purpose: "purge" });
+  let next;
+  const handOver = (ms) => {
+    slept.push(ms);
+    if (next) return;
+    second.release();
+    next = acquireLock(file, { purpose: "discover" });
+  };
+  assert.throws(
+    () => acquireLock(file, { ...forPurge, sleep: handOver }),
+    (error) => error instanceof LockBusyError && error.holder.purpose === "discover",
+  );
+  assert.equal(slept.length, 1);
+  next.release();
+});
+
+test("FIX-054: a claim in progress names its claimant's purpose: a contender reads it and waits for it as for a holder; any other text in it is dropped", () => {
+  const file = lockIn();
+  mkdirSync(path.dirname(file), { recursive: true });
+  // A purge between its claim of epoch 1 and its lock file; its process lives (this test's parent).
+  const claimed = (purpose) => writeFileSync(claimFile(file, 1), `${JSON.stringify({ pid: process.ppid, host: hostname(), at: iso(Date.now()), purpose })}\n`);
+  claimed("purge");
+  const slept = [];
+  assert.throws(
+    () => acquireLock(file, { waitMs: 100, pollMs: 20, sleep: (ms) => slept.push(ms), waitsFor: (holder) => holder.purpose === "purge" }),
+    (error) => error instanceof LockBusyError && error.holder.purpose === "purge" && error.holder.pid === process.ppid,
+  );
+  assert.equal(
+    slept.reduce((sum, ms) => sum + ms, 0),
+    100,
+    "it waited for the purge's claim",
+  );
+  for (const purpose of ["Purge", "purge now", "purge\u001b[31m", "x".repeat(40), 5]) {
+    claimed(purpose);
+    assert.throws(
+      () => acquireLock(file),
+      (error) => error instanceof LockBusyError && !("purpose" in error.holder),
+      String(purpose),
+    );
+  }
+  assert.equal(existsSync(file), false, "no contender went past the claim");
+});
+
 test("a lock whose process is gone on this host is taken over as the next epoch, once", () => {
   const file = lockIn();
   acquireLock(file).release();

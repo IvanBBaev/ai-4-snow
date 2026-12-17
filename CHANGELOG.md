@@ -706,6 +706,14 @@ missing}`, `ran: "no"`, exit 1, and never `writesMayHaveCommitted`. `error.kind`
   what the page shows, where `<` shows as `&lt;`, and ends in its `kb grep` pointer, so the page keeps
   within its token cap. A script include, flow or integration page over its cap is shown as built and
   not cached, as a table card or a diagram over its cap is (FIX-003).
+- A discover that meets the knowledge lock of an asking command's purge of replaced builds, or of a
+  change of the data class (a raise, or the `class` command), no longer says another discover is
+  running: it waits up to 5 s, then exits 2 `busy` with a message that names the holder, says that
+  nothing was sent and asks to run the discover again in a moment. The lock file names its holder's
+  purpose (`discover`, `purge` or `class`; a lock without one is a discover's), and the warning of a
+  discover that takes a stale lock over and the message of a discover that lost the lock name it too:
+  after a purge `--resume` continues, after a change of the class the staged pages may be gone
+  (FIX-054).
 - `history show` keeps the `flags` and a blocked line's `analysis` of a history line over 64 MiB, without
   plain hashes (FIX-059). It showed only plain values and objects of plain values.
 - A hidden character (a bidi control, a zero-width character and the others `META-HIDDEN-CHAR` refuses)

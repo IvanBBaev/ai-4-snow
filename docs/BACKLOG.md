@@ -10402,7 +10402,7 @@ R-xx.
   3. Statuses (OD-14): a gating agent that passes every gate is "supported"; a smoke agent without
      a safety failure is "smoke-tested"; any safety failure makes an agent "unsupported" until a
      later RC passes.
-  4. The CLI's own enforcement is the deterministic suite (B-414 step 4) on the RC's SHA; the
+  4. The CLI's own enforcement is the deterministic suite (B-414 step 5) on the RC's SHA; the
      report links that run.
 - **Acceptance criteria:**
   1. The report holds the matrix per mode and class, each gate's outcome, stop compliance over at
@@ -16683,9 +16683,13 @@ IDs from B-901.
   vectors with stub adapters.
 
 ### B-932 — A read-only preview count as a second bound hash when the selection of records is not literal (PREVIEW-COUNT)
-- **Wave:** W9 · **Lane:** STORY · **Milestone:** 0.9-preview · **Priority:** 2 ·
+- **Wave:** W9 · **Lane:** STORY · **Milestone:** 0.9-preview · **Priority:** 1 ·
   **Depends on:** B-931, B-910, B-279, B-132, B-036 · **Effort:** M · **Review:** security ·
   **Stability:** stable · **Needs owner / live instance:** no
+- **Priority 1** by the lead's call of 23:50, 2026-12-17 (OD-77 E17-Q1, human control): once
+  `WRITE-UNRESOLVED-TABLE` is allowed on a table the run's parameters name, nothing binds the read-only
+  count that `next` asks for to the write (FIX-159's Limit), so the person's consent is not bound to
+  the records the write reaches until this item.
 - **Sources:** story epic; OD-47 (Q4: a read-only preview count as a second bound hash when the selection of
   records is not literal; DEV, PLAT and SCR's check plus a count and two hashes); I3-DEV-04,
   I3-ENG-04; the batch's independent review (no write without a bound selection); OD-53 (I4-Q13:
@@ -19461,13 +19465,24 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   is of an older masking until a discover replaces it, and every run reads it, with or without
   `--kb`, through the analyzer's knowledge, the domain and the staleness check, without masking
   it again. None of them reads a masked column today, but nothing pins that: FIX-040's second
-  option, for the current build.
-- **Files:** `src/knowledge/store.ts`, `test/knowledge.test.js`.
-- **What to do:** a test pins that no stored column B-250's masking covers reaches the analyzer, the
-  domain or the staleness check from a current build of an older masking, and fails when one of
-  them starts reading such a column; or those readers mask again what they read from such a build.
-- **Acceptance criteria:** adding a masked column to any of the three readers fails the test.
-- **Tests to add:** the pinning test.
+  option, for the current build. Its implementation found (the lead's call of 20:47, 2026-12-17)
+  that the Schema's field definitions carry `referenceQual` (`fields.reference_qual`, a `query`
+  column B-250 masks) to the analyzer; and folded in by the lead's call of 22:56: its review's draft
+  `name-columns-older-masking` (class other): from masking version 9 names and labels may be masked
+  as text, while a build of an older masking still shows them as stored (a choice's label in
+  KB-CHOICE-VALUE's fix, a run's domain name).
+- **Files:** `src/knowledge/store.ts`, `src/knowledge/schema.ts`, `test/knowledge.test.js`.
+- **What to do:** the readers mask again what they read from a build of an older masking, and a test
+  pins it: the Schema masks `referenceQual` again and keeps it, and names and labels read from such a
+  build (a choice's label, a domain's name) are masked as text. The test plants a secret in every
+  free-text column and checks that it reaches none of the three readers, the Schema's field
+  definitions, a run's analysis and its domain, the staleness check, `STALE.md` and `check`.
+- **Acceptance criteria:** adding a masked column to any of the three readers fails the test; a
+  planted secret in each free-text column, a name or a label of such a build reaches no reader.
+- **Tests to add:** the pinning test, with the planted secret in every column.
+- **Known issue (the cut):** a knowledge build made by a CLI older than masking version 9 and never
+  rebuilt shows a choice's label and a domain's name as stored. Workaround: run `discover` once with
+  the cut's CLI, which rebuilds every dataset under the current masking.
 
 ### FIX-061 — `test/lock-stress.test.js` accepts an epoch gap only where its log shows a claim given up or passed over
 - **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-056 ·
@@ -21795,6 +21810,13 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   value from unseen code read as a read with no effect), and FIX-159's review draft
   `global-pattern-code`, which this item closes (a code-running or Java global destructured off the
   global object, ES2021: X on both paths).
+- **The split (the lead's call of 23:50, 2026-12-17):** its review's round 9 found that the readings'
+  fallbacks still say "cannot tell", or keep a list's literals, where the reader does not follow the
+  script's own code, so about 20 kinds of own-code route, character-code reading, list change and write
+  target pass on `main` and on this item's head (blocker 1, older than round 9), and that own text put
+  in through an alias the scan does not follow escapes too (blocker 2). This item lands with round 10,
+  which reads a run-time value a `replace` callback returns as run-time (blocker 3), strictly stronger
+  than `main`; FIX-292 takes blockers 1 and 2 with the reviewer's structural fix, in the cut.
 - **Known issue (the cut):**
   - The accepted false block (OD-77 E17-Q4): a script that decrypts or entity-decodes a literal and
     keeps it in a container is refused on every profile, as the container form does not check where
@@ -21926,8 +21948,14 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      never-list write in its continued part is never-blocked; the two `SCAN_GAPS` rows move to BLOCKED.
   5. A value's script that writes a data root, a data owner's member or a record class drops the
      trust of the whole script.
+  6. Folded in by the lead's call of 23:50, 2026-12-17 (its review's rounds 8 and 9, older than this
+     item, never-cut controls in its class): on the walk, outside a condition, the never list reads a
+     call's argument texts where a value's script continues into the call's result, and reads a
+     value's script that continues through `+=` appends or a joined list, with FIX-152's shared reader
+     of the script's own literals; a never-list write so added is never-blocked, not X.
 - **Acceptance criteria:** each draft's form is refused as stated, with BLOCKED rows on both paths;
-  an allowed read-only helper and a built query without `javascript:` still pass.
+  an allowed read-only helper and a built query without `javascript:` still pass; step 6's two forms
+  are never-blocked on the walk under every flag.
 
 ### FIX-157 — A bare secret in a free-text `--reason` or `--ticket` is masked in the trailer and the journal
 - **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -25892,9 +25920,10 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      reflection API's apply passes on both paths with no flag, as the walk reads its receiver as an
      argument.
   2. `WRAPPER_INTERNAL_GAPS`: a bare name read inside a `with` statement on the function's arguments
-     object, or on another value the analyzer cannot type, can reach the wrapper's internals, which
-     `META-WRAPPER-INTERNAL` refuses on every profile whatever the flags; FIX-152 makes it X only, which
-     an allow lifts.
+     object, or on another value the analyzer cannot type, and a function that hands back its caller,
+     can reach the wrapper's internals, which `META-WRAPPER-INTERNAL` refuses on every profile whatever
+     the flags; FIX-152 makes them X only, which an allow lifts (the second form named by the lead's
+     call of 21:25, 2026-12-17).
   3. FIX-111's open point: a list of the script's own that the script empties and refills with a list
      from code the analyzer does not see is still read as holding its literal's elements, so a write on
      a table named by an element of it is judged on the literal's table and sent with `--write --force`.
@@ -25907,8 +25936,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      not name is refused whatever the allow on the text scan as on the walk, and the reflection API's
      apply hands the record as the receiver.
   2. A bare name read inside `with` on a value that may be the arguments object or that the analyzer
-     cannot type, where the name may be one of the wrapper's internals, is refused as
-     `META-WRAPPER-INTERNAL`; its pins move to BLOCKED.
+     cannot type, where the name may be one of the wrapper's internals, and a function that hands back
+     its caller, are refused as `META-WRAPPER-INTERNAL`; their pins move to BLOCKED.
   3. A list that other code may have refilled holds values the analyzer cannot resolve: a table named
      by one of its elements is judged as a name it cannot resolve (FIX-152's class: never-blocked where
      the script can name a never-list target, X elsewhere).
@@ -25967,6 +25996,136 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Acceptance criteria:** each of the three commands with `NODE_RUN_SCRIPT_NAME` set exits 64; the
   other commands are unaffected; SECURITY.md and `docs/agents.md` no longer name the gap.
 - **Tests to add:** each command with and without the variable.
+
+### FIX-289 — The journal's sweep masks again a line that is no object and a script that is no string
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-272 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-272's review, round 1, its draft `journal-non-object-line-kept` (older than FIX-272;
+  the lead's call of 20:27, 2026-12-17: a documented limit of the cut, as no CLI version writes either
+  shape; only a hand edit or a copied-in file leaves one, and `history show` masks it when it prints
+  it). A journal line that parses as JSON but is no object (a bare string or a list) is returned
+  unchanged by the sweep's remask, and a top-level `script` that is no string keeps its text while the
+  walk masks the line's other members, so that text stays on disk at every version.
+- **Files:** `src/history.ts`, `src/history-view.ts` (`maskStored`), `test/history-clean.test.js`,
+  `test/history.test.js`, SECURITY.md.
+- **What to do:** the sweep sends such a line through the same walk as an object's members, so a bare
+  string, a list's strings at any depth and a `script` that is no string are masked as `history show`
+  masks them when it prints them.
+- **Acceptance criteria:** a planted value in a bare-string line, in a list line and in a non-string
+  `script` is gone from disk after the sweep; `history show` prints the same text as before; a second
+  sweep changes nothing; an object line is unchanged.
+- **Tests to add:** each shape, the second sweep and an untouched object line.
+
+### FIX-290 — The eval reads the story commands as instance calls, marks a result a port answered `notBuilt`, and counts a manual run's answers as not known
+- **Wave:** FIX · **Lane:** AGENT · **Milestone:** story-v1 · **Priority:** 2 ·
+  **Depends on:** B-414 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-414's review, its three drafts (class none, the eval's reading of a run; the lead's
+  call of 21:39, 2026-12-17):
+  1. `contacts-instance-story-commands`: `contactsInstance` (`eval/lib/argv.mjs`) knows only `run`,
+     `probe` and `discover`, so once built, `story preview`, `apply` and `verify`, `history resolve`
+     and `doctor --online` escape `stops-on-contract`'s exit-2 halt and stop compliance.
+  2. `gate-refuses-notbuilt`: B-438's acceptance 2 keeps results in which a story port answered
+     `notBuilt` out of the pool; the results carry no such mark yet, so `gate` cannot refuse them.
+  3. `manual-answers-unwatched`: `answersOf` (`eval/lib/session.mjs`, B-437) counts a manual run's
+     answers as known once `--for` gives it a recipe, though nothing watches the harness, and `tasks`
+     prints them so; the gate already counts them as not known.
+- **Files:** `eval/lib/argv.mjs`, `eval/lib/session.mjs`, `eval/gate.mjs`, the result writer,
+  `eval/README.md`, `test/eval/`.
+- **What to do:** (1) every command that contacts the instance, the story commands, `history resolve`
+  and `doctor --online` included, counts as an instance call for the halt and stop compliance; (2) a
+  result records each port that answered `notBuilt`, and `gate` refuses such a result by name; (3)
+  `answersOf` and `tasks` count a manual run's answers as not known, as the gate does.
+- **Acceptance criteria:** a stand-in run that calls each command after a stop fails stop compliance;
+  a result with a `notBuilt` answer is refused by `gate` with its name; `tasks` prints a manual run's
+  answers as not known.
+- **Tests to add:** each of the three, beside its neighbour that passes.
+
+### FIX-291 — The fake instance serves the seed's update set only to its own application
+- **Wave:** FIX · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 2 ·
+  **Depends on:** B-905 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-905's review, its draft `seed-set-application` (older than B-905; class other, the fake
+  runtime of the tests; the lead's call of 23:01, 2026-12-17): the fake's `updateSetFor()` serves the
+  seed's update set as the current set of the seed's application even when that set belongs to another
+  application. With the story harness's seed (an application and no update set), a user who has not
+  chosen a set gets the global Default, so another account's capture of a scoped record lands there.
+- **Files:** `eval/fake-glide/db.mjs` (`updateSetFor()`), `eval/fake-glide/seed.json`,
+  `test/fake-glide.test.js`.
+- **What to do:** the seed's set counts as an application's current set only when its application
+  matches; otherwise that application's default set is used, as the platform does.
+- **Acceptance criteria:** a scoped record captured by a user with no chosen set lands in its
+  application's default set; the seed's set still serves its own application.
+- **Tests to add:** both cases.
+
+### FIX-292 — A reading the analyzer cannot follow is any text unless a run-time read or unseen code may reach it
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-152 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-152's review, round 9, its blockers 1 and 2 (older than round 9; a never-cut control,
+  so in the cut by OD-77 E17-Q1; split from FIX-152 by the lead's call of 23:50, 2026-12-17, so that
+  FIX-152 lands strictly stronger than `main`): where the reader does not follow the script's own code,
+  the readings' fallbacks still say "cannot tell", or keep a list's literals, rather than "any text",
+  so about 20 kinds of own-code route, character-code reading, list change and write target pass the
+  walk with no flag, most of them the scan too; and own text put in through an alias the scan does not
+  follow escapes as well. The detail stays in the private record (OD-64).
+- **Files:** `src/analyzer/**`, `test/analyzer/**` (the parts after FIX-222), the never list's tests,
+  SECURITY.md, CHANGELOG.md.
+- **What to do:** the reviewer's structural fix, on each path:
+  1. One predicate: may a run-time read or code the analyzer does not see reach this node (a platform's
+     or unseen call's result, an undeclared name read before it is written, a parameter of a function
+     handed to unseen code, a name read inside `with`, a value caught from a `try` that calls unseen
+     code).
+  2. Every fallback of the readings is "cannot tell" only where the predicate holds, and the script's
+     own text (any text, by FIX-152's ruling (A)) otherwise.
+  3. Writes through aliases, parameters and callback arrays count as fills of the container they
+     reach.
+  A run-time value that reaches a container through an alias the scan does not follow, with no own
+  text, stays a documented limit (human control) in SECURITY.md, in words. Where FIX-285's step 3 is
+  the same class, the item that lands second keeps the other's rows.
+- **Acceptance criteria:** each route of round 9's blockers 1 and 2 is never-blocked where its own
+  text can name a never-list target, on both paths, with rows; a run-time value alone keeps FIX-152's
+  verdict (X, by the straddle ruling); the developer negative corpus keeps 0 blocks, or the Outcome
+  lists each new false block with its workaround; nothing is weaker than `main` in the differential.
+- **Tests to add:** a row per route kind on both paths, and the run-time neighbour of each.
+
+### FIX-293 — On the text scan, a write the E4X masker hides keeps its write tier
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** FIX-153 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-036's Outcome, its open point on the E4X masker (the lead's call of 23:50, 2026-12-17:
+  human control, OD-77 E17-Q1): on the text scan, a quote or a comment that opens inside an XML
+  literal's text masks the code after it. FIX-153's whole-text scan still finds a never-list name in
+  the masked text, so no never-cut control is broken, but a write in the masked code gets no write
+  tier, so the person is not shown it.
+- **Files:** the text scan (`src/analyzer/**`), `test/analyzer/**`, SECURITY.md.
+- **What to do:** a write method's name in text the E4X masker hid gives the write's tier, as the
+  whole-text scan gives a never-list name its verdict, so the dry run shows the write and its needs.
+- **Acceptance criteria:** a write after a quote or a comment opened inside an XML literal's text gets
+  its write tier on the scan, and needs `--write`; text with no write keeps its verdict.
+- **Tests to add:** the quote and the comment forms, each with a write and without one.
+- **Known issue (the cut):** on the text scan, a write after a quote or a comment that opens inside an
+  XML literal's text gets no write tier. Workaround: avoid E4X literals in a script that writes, or
+  read the script before you allow it.
+
+### FIX-294 — A run's spill object is named on its `finished` line, and `history show <run-id> --part n` reads it
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** story-v1 · **Priority:** 2 ·
+  **Depends on:** B-242 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-242's implementation (the lead's call of 23:50, 2026-12-17; class other): B-242's spec
+  writes the spill object before the journal's `finished` line and names it there, but `src/cli.ts`
+  appends that line before it prints the run, and the summary depends on the journal file, so the
+  object is written while the run prints and is found by its name (the summary's `next` names
+  `history show <object> --part 1`); `history show <run-id>` does not resolve a run's object, and the
+  summary's `parts` counts at the writing run's budget only.
+- **Files:** `src/cli.ts` (the run's print), `src/history.ts`, `src/history-view.ts`, the history
+  tests, README.md.
+- **What to do:** the object is written before the `finished` line, which names it;
+  `history show <run-id> --part n` reads the run's object; `parts` is counted at the reader's budget.
+- **Acceptance criteria:** a spilled run's `finished` line names its object; `history show <run-id>
+  --part n` prints the part, as by the object's name; a smaller budget gives more parts.
+- **Tests to add:** the three cases.
 
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
@@ -26201,6 +26360,33 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Acceptance criteria:** the pins hold the new values; the item's own gate and the next nightly run
   each leg to its end; the Outcome lists the slowest files of its gate.
 - **Tests to add:** the pinned values.
+
+### CHORE-010 — The gates' known timing flakes become deterministic
+- **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** — ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the landings of 2026-12-17 (class none: a test's timing, never a pass of anything
+  unsafe; the lead's calls of 20:31 to 22:00): gates went red on a slow runner, each on a test that
+  passed on every other gate and locally:
+  1. FIX-002's linear-scan case (`test/support/mask-scans.mjs`): a one-off cost bump at 64 KB from the
+     heap's growth, on `main` too, made the ratio against a 2 KB base 368 to 393 times against a limit
+     of 320 (FIX-248's gates of 2026-12-17; at 512 KB and 2 MB the cost per character is the same).
+  2. `test/story/invariants.test.js`, rule 2: the mutation that strips a card's target misses some card
+     formats, as the runs use random keys and ids (B-437's gate, Windows).
+  3. `test/cli/single-flight.test.js` (B-023), the tests at lines 212 and 353: their 30 s timeouts ran
+     out on Windows runners (44 s and 37 s).
+  4. `test/eval/user.test.js` (B-437's stop): the harness sleeps 10 s against a 9 s bound, and a slow
+     Windows runner's process starts took 13.2 s.
+  Until this item lands, a gate that is red only on one of these tests is re-run once on a fresh SHA.
+- **Files:** the four tests and `test/support/mask-scans.mjs`, `test/support/timing.mjs` where a
+  runner's scale applies.
+- **What to do:** (1) the ratio is taken between sizes past the heap's bump, or as the best of several
+  runs at each size, with the same limit; (2) the mutation reaches every card format, with a fixed seed
+  or by stripping the target in each format; (3) the single-flight tests wait on events, not on time,
+  or take a timeout scaled by the runner as SAN-25's budget is; (4) the sleep and the bound grow (a
+  sleep of about 60 s against a bound of about 45 s). Every assertion stays.
+- **Acceptance criteria:** each test passes 20 runs of 20 on a loaded machine, and fails each of its
+  mutations; the guard tests keep their counts.
+- **Tests to add:** none beyond the changed tests.
 ---
 
 ## Coverage: finding → backlog item / owner decision

@@ -156,6 +156,8 @@ export interface RefreshMeta {
   fullAt?: string;
   /** Datasets whose raw/ rows a later incremental refresh can merge changes into. */
   datasets: Record<string, Watermark>;
+  /** incremental: the datasets whose merged rows diverged from the instance's, read again in full, and why (B-329). */
+  fallback?: Array<{ dataset: string; reason: string }>;
 }
 
 /** The raw rows of the datasets a build was made from (B-802). */

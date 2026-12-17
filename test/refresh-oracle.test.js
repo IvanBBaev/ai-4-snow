@@ -1,5 +1,6 @@
-// "Partial = full" (B-323): after any change of the instance, `discover --incremental` gives what a full discover gives, or
-// reads everything and says why. Until B-329 it does that in the same discover; then it stops for consent with the reason.
+// "Partial = full" (B-323): after any change of the instance, `discover --incremental` gives what a full discover gives. A
+// dataset whose merged rows diverge from the instance's is read again in full, alone (B-329); what only a full read can
+// show reads everything and says why, in the same discover until it stops for the consent a full discover asks for.
 // - The oracle: seeded sequences of changes on the fake Glide runtime, each refreshed and compared with a full discover.
 // - The guards of src/knowledge/incremental.ts: one named test each, which fails when the guard is removed.
 // - The named cases that diverge today, as todo with the item that closes them.
@@ -11,9 +12,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import path from "node:path";
 import { discover } from "../build/knowledge/discover.js";
 import { DATASETS, datasetsFor, DOMAIN_SCOPED, extract, SESSION_ONLY } from "../build/knowledge/extract.js";
-import { CODE_METADATA, GUARD_DATASETS, OVERLAP_SECONDS, planIncremental, rawRows, specHash } from "../build/knowledge/incremental.js";
+import { carryFailed, CODE_METADATA, GUARD_DATASETS, OVERLAP_SECONDS, planIncremental, rawRows, specHash } from "../build/knowledge/incremental.js";
 import { readLines, tsvLine } from "../build/knowledge/staging.js";
-import { MIN_TABLES, RAW_DIR, readTsv, REQUIRED_TABLES } from "../build/knowledge/store.js";
+import { FORMAT_VERSION, MIN_TABLES, RAW_DIR, readTsv, REQUIRED_TABLES } from "../build/knowledge/store.js";
 import { MASK_VERSION } from "../build/mask/index.js";
 import { formatTime } from "../eval/fake-glide/db.mjs";
 import { createRuntime, hashId } from "../eval/fake-glide/index.mjs";
@@ -81,6 +82,8 @@ function instance(datasets = [...ALWAYS, "business_rules", "ui_policies"].map(sp
   seed.properties = { instance_name: "dev1", "glide.buildtag": "glide-test-1" };
   // A loaded machine must not stop a script: the fake counts wall time.
   const runtime = createRuntime({ seed: { ...seed, ...options }, timeoutMs: 120_000 });
+  // One application is from the store, so a change of it guards a refresh (B-329); the fake keeps it with the others.
+  runtime.db.rows("sys_scope")[0].sys_class_name = STORE_APP;
   const session = glideSession(runtime);
   const home = tempDir("ai4snow-oracle-");
   const at = {
@@ -106,17 +109,20 @@ function instance(datasets = [...ALWAYS, "business_rules", "ui_policies"].map(sp
       return at;
     },
     /**
-     * Refreshes the knowledge: in part, or in full for `reason` when there is one. A refresh in part names the code
-     * metadata it read in full (B-328). Either way the new build holds the raw rows, from which every other file of a
-     * build is made, that a full read of the instance gives.
+     * Refreshes the knowledge: in part, reading again in full the datasets that `expect.again` names (B-329), or in full
+     * for the reason `expect` when it is one. A refresh in part names the code metadata it read in full (B-328). Either
+     * way the new build holds the raw rows, from which every other file of a build is made, that a full read gives.
      */
-    async refresh(reason) {
+    async refresh(expect) {
       at.last = await at.discover({ incremental: true });
-      const { mode, reason: given = "", readInFull = [] } = at.last.refresh;
-      assert.equal(mode, reason ? "full" : "incremental", reason ? `expected ${reason}` : given);
-      if (reason) assert.match(given, reason);
+      const { mode, reason: given = "", readInFull = [], fallback = [] } = at.last.refresh;
+      const full = expect instanceof RegExp;
+      assert.equal(mode, full ? "full" : "incremental", full ? `expected ${expect}` : given);
+      if (full) assert.match(given, expect);
+      assert.deepEqual(fallback.map(({ dataset }) => dataset).toSorted(), [...(expect?.again ?? [])].toSorted(), "the datasets read again");
+      for (const { reason } of fallback) assert.match(reason, DIVERGED);
       assert.ok(!at.last.meta.warnings.some((warning) => warning.includes("rows were read")), "no dataset was read short");
-      const code = reason ? [] : at.datasets.filter(({ file, table }) => CODE_METADATA.includes(file) && at.db.hasTable(table));
+      const code = full ? [] : at.datasets.filter(({ file, table }) => CODE_METADATA.includes(file) && at.db.hasTable(table));
       assert.deepEqual(
         readInFull.map(({ dataset }) => dataset),
         code.map(({ file }) => file),
@@ -143,10 +149,13 @@ function instance(datasets = [...ALWAYS, "business_rules", "ui_policies"].map(sp
   return at;
 }
 
-const DELETED = (file) => new RegExp(`^${file} has \\d+ rows on the instance and \\d+ after merging the changed ones: rows were deleted`);
-/** What a deletion asks for: everything is read, but code metadata is read in full every time, so its row just goes (B-328). */
-const deletedFrom = (file) => (CODE_METADATA.includes(file) ? undefined : DELETED(file));
-const SCOPES = /^the applications \(sys_scope\) changed$/;
+/** Why a merged dataset is read again in full (B-329): its rows do not match the instance's count. */
+const DIVERGED = /^diverged: \d+ rows on the instance, \d+ after merging the changed ones; rows were deleted, or loaded with older timestamps$/;
+/** What a deletion asks for: its dataset is read again, but code metadata is read in full every time, so its row just goes (B-328). */
+const deletedFrom = (file) => (CODE_METADATA.includes(file) ? undefined : { again: [file] });
+/** The class of a store application's sys_scope row: only these guard a refresh (B-329). */
+const STORE_APP = "sys_store_app";
+const SCOPES = /^the store applications \(sys_scope rows of class sys_store_app\) changed$/;
 const PLUGINS = /^the active plugins changed$/;
 const IDENTITY = /^the instance name or id changed since the current build \(a clone or reset is suspected\)$/;
 const ONE_SIDED = (name) => new RegExp(`only one of them reports an ${name}$`);
@@ -224,13 +233,13 @@ const MUTATIONS = {
     const spec = specOf("fields");
     at.db.delete(someRow(at.db, rand, spec));
     insert(at.db, spec);
-    return DELETED("fields");
+    return { again: ["fields"] };
   },
   "a choice leaves the query"(at, rand) {
     const row = rand.pick(readRows(at, specOf("choices")));
     if (!row) return undefined;
     edit(at.db, row, { inactive: "true" });
-    return DELETED("choices");
+    return { again: ["choices"] };
   },
   "a choice enters the query"(at, rand) {
     const row = rand.pick(at.db.rows("sys_choice").filter(({ inactive }) => inactive === "true"));
@@ -256,19 +265,24 @@ const MUTATIONS = {
   "the session moves to another domain"({ db }) {
     if (db.sessionDomain) db.sessionDomain = db.sessionDomain === ACME ? BETA : ACME;
   },
+  // A custom application's own records come with their own times: no full read (B-329).
   "a scratch application is created"({ db }) {
     if (scratchApp(db)) return undefined;
     createScratchApp(db);
-    return SCOPES;
+    return undefined;
   },
-  "a scratch application is deleted"({ db }) {
-    if (!scratchApp(db)) return undefined;
-    deleteScratchApp(db);
-    return SCOPES;
+  "a scratch application is deleted"(at) {
+    const app = scratchApp(at.db);
+    if (!app) return undefined;
+    // Its tables and their fields go with it: each dataset that had read one of them is read again.
+    const again = ["tables", "fields"].filter((file) => at.db.rows(specOf(file).table).some((row) => row.sys_scope === app.sys_id && isRead(at, file, row)));
+    deleteScratchApp(at.db);
+    return { again };
   },
   "an application is updated"({ db }, rand) {
-    edit(db, someRow(db, rand, specOf("scopes")), { version: `2.${db.now}` });
-    return SCOPES;
+    const row = someRow(db, rand, specOf("scopes"));
+    edit(db, row, { version: `2.${db.now}` });
+    return row.sys_class_name === STORE_APP ? SCOPES : undefined;
   },
   "a plugin is switched"({ db }, rand) {
     const row = someRow(db, rand, specOf("plugins"));
@@ -405,6 +419,7 @@ function plan(change = () => undefined) {
     refresh.datasets[spec.file] = { count: 0, updated: "2026-01-01 10:00:00", spec: specHash(spec) };
   }
   const meta = {
+    format: FORMAT_VERSION,
     host: HOSTS[0],
     platformBuild: info.build,
     masking: MASK_VERSION,
@@ -434,6 +449,11 @@ const REFUSALS = [
   ["a build whose meta.json cannot be read", (input) => (input.meta = undefined), /^there is no knowledge to refresh yet$/],
   ["a build in the flat layout of older versions", (input) => (input.base.id = "legacy"), /^the current build keeps no rows to merge into/],
   ["a build without a refresh record", (input) => delete input.meta.refresh, /^the current build keeps no rows to merge into/],
+  [
+    "a build of an older knowledge format (B-329)",
+    (input) => (input.meta.format = FORMAT_VERSION - 1),
+    new RegExp(`^the current build has an older knowledge format \\(format ${FORMAT_VERSION - 1}, now ${FORMAT_VERSION}\\)$`),
+  ],
   ["another host", (input) => (input.host = HOSTS[1]), HOST],
   ["a build masked before masking versions", (input) => delete input.meta.masking, MASKED],
   ["a build of an older masking version", (input) => (input.meta.masking -= 1), MASKED],
@@ -523,10 +543,51 @@ const without = (key, table, session) => (work) =>
 
 const editRow = (at, file, changes) => edit(at.db, at.db.rows(specOf(file).table).at(-1), changes);
 
-test("guard: a changed application reads everything", async () => {
+test("guard: a changed store application reads everything; a custom application's new version is read as any edit (B-329)", async () => {
   const at = await built();
-  editRow(at, "scopes", { version: "2.0" });
+  const [store, custom] = [STORE_APP, "sys_scope"].map((name) => at.db.rows("sys_scope").find((row) => row.sys_class_name === name));
+  edit(at.db, custom, { version: "2.0" });
+  await at.refresh();
+  edit(at.db, store, { version: "2.0" });
   await at.refresh(SCOPES);
+});
+
+test("guard: applications that the build read with other columns are compared whole, so a store application that went still reads everything (B-329)", async () => {
+  const at = await built();
+  at.datasets = at.datasets.map((spec) => (spec.file === "scopes" ? withoutColumn(spec, "vendor") : spec));
+  edit(
+    at.db,
+    at.db.rows("sys_scope").find((row) => row.sys_class_name === STORE_APP),
+    { sys_class_name: "sys_scope" },
+  );
+  await at.refresh(/^the store applications \(sys_scope rows of class sys_store_app\) changed, or the current build read them in another way$/);
+});
+
+test("guard: a failed optional dataset is carried only as the build read it: with the same spec, in a known session domain, from a checkpoint that tells a table that is gone (B-329)", () => {
+  const dir = tempDir("ai4snow-carry-");
+  mkdirSync(path.join(dir, RAW_DIR));
+  writeFileSync(rawRows({ dir }, "acls"), "");
+  const acls = specOf("acls");
+  /** What carryFailed keeps of `spec`, whose read failed, from a build that read the acls with `built`. */
+  const carried = (spec, built = spec, marksMissing = true) => {
+    const plan = {
+      base: { id: "b1", dir },
+      meta: { refresh: { mode: "full", datasets: { acls: { count: 0, updated: "", spec: specHash(built) } } } },
+      since: {},
+    };
+    const staging = {
+      state: () => ({ pages: 0, rows: 0, cursor: "", skipped: "page 1 is malformed: rows is not an array" }),
+      fallbacks: () => [],
+      marksMissing: () => marksMissing,
+      carry: () => undefined,
+    };
+    return carryFailed(staging, [spec], plan).map(({ dataset }) => dataset);
+  };
+  assert.deepEqual(carried(acls), ["acls"]);
+  assert.deepEqual(carried(acls, { ...acls, query: "active=true" }), [], "read with another query");
+  const unknown = { ...acls, sessionDomain: "" };
+  assert.deepEqual(carried(unknown), [], "read in a session domain that could not be read");
+  assert.deepEqual(carried(acls, acls, false), [], "from a checkpoint staged before B-329");
 });
 
 test("guard: a changed plugin reads everything", async () => {
@@ -535,28 +596,32 @@ test("guard: a changed plugin reads everything", async () => {
   await at.refresh(PLUGINS);
 });
 
-test("guard: a deleted row reads everything", async () => {
+test("guard: a deleted row reads its dataset again in full, and no other (B-329)", async () => {
   const at = await built();
   at.db.delete(at.db.rows("sys_choice")[0]);
-  await at.refresh(DELETED("choices"));
+  await at.refresh({ again: ["choices"] });
 });
 
-test("guard: a deleted row of an optional dataset reads everything", async () => {
+test("guard: a deleted row of an optional dataset reads that dataset again in full, and no other (B-329)", async () => {
   const at = await built([...ALWAYS, "acls"].map(specOf));
   at.db.delete(at.db.rows("sys_security_acl")[0]);
-  await at.refresh(DELETED("acls"));
+  await at.refresh({ again: ["acls"] });
 });
 
-test("guard: a new row with times older than the last update, as an XML import brings it, reads everything", async () => {
+test("guard: a new row with times older than the last update, as an XML import brings it, reads its dataset again in full (B-329)", async () => {
   const at = await built();
   insert(at.db, specOf("choices"), LONG_AGO);
-  await at.refresh(DELETED("choices"));
+  await at.refresh({ again: ["choices"] });
 });
 
-test("guard: a dataset that cannot be counted reads everything", async () => {
+test("guard: a dataset that cannot be counted is read again in full, and no other (B-329)", async () => {
   const at = await built();
-  const { refresh } = await at.discover({ incremental: true, session: without("count", "sys_choice", at.session) });
-  assert.deepEqual(refresh, { mode: "full", reason: "the rows of choices could not be counted" });
+  const { refresh, dir } = await at.discover({ incremental: true, session: without("count", "sys_choice", at.session) });
+  assert.deepEqual(
+    [refresh.mode, refresh.fallback],
+    ["incremental", [{ dataset: "choices", reason: "its rows could not be counted, so the merge could not be checked" }]],
+  );
+  assert.deepEqual(differences(path.join(dir, RAW_DIR), await at.read()), {});
 });
 
 test("guard: a dataset without a row count or a latest update gets no watermark, so the next refresh reads it in full", async () => {

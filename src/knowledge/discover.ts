@@ -12,9 +12,11 @@
 // sent, its progress line (a terminal only, never with --quiet) says so once, with the early
 // line's advice not to start it again (B-023).
 // With `incremental`, only the rows changed since the current build are read and merged into
-// it, and the code metadata is read in full (incremental.ts); anything else that a timestamp
-// cannot show makes it a full discover. Every new build starts its page cache from the previous
-// build's pages (carryPages, KNW-13).
+// it, and the code metadata is read in full (incremental.ts). A dataset whose merged rows then
+// diverge from the instance's is read again in full, alone, and an optional one whose read failed
+// keeps the build's rows (B-329); a change of the store applications, the plugins, the build tag,
+// the identity, the host or domain separation makes it a full discover. Every new build starts its
+// page cache from the previous build's pages (carryPages, KNW-13).
 // A discover, full or not, that read what the current build holds publishes nothing (B-330): the
 // build stays, confirmed.json keeps the time, the last full read and the watermarks, and the
 // identity read is recorded as after a run, so a STALE.md that it contradicts goes.
@@ -47,6 +49,7 @@ import {
   ProductionRefused,
   instanceInfo,
   SESSION_DOMAINS,
+  skippedWarning,
   type DatasetSpec,
   type DomainReading,
   type InstanceInfo,
@@ -56,6 +59,8 @@ import { voidCapability } from "./capabilities.js";
 import type { InstanceIdentity } from "./identity.js";
 import { assessStaleness, DEFAULT_KB_FULL_EVERY_DAYS, dropCopiedFalse, instanceKey, liveRecord, recordLive, staleMarkdown } from "./identity.js";
 import {
+  carriedWarning,
+  carryFailed,
   codeMetadataRead,
   incrementalSpecs,
   mergeIncremental,
@@ -70,7 +75,17 @@ import {
 import { dropOlderNames, readConfirmed, withConfirmed } from "./lineage.js";
 import { carryPages } from "./pages/cache.js";
 import { pageContext } from "./pages/core.js";
-import { discardStaging, hasCheckpoint, maskingReason, purgeStaleStaging, Staging, stagedByAnother, stagedMasking, type ResumePoint } from "./staging.js";
+import {
+  discardStaging,
+  hasCheckpoint,
+  maskingReason,
+  purgeStaleStaging,
+  Staging,
+  stagedByAnother,
+  stagedMasking,
+  stagedMode,
+  type ResumePoint,
+} from "./staging.js";
 import {
   currentBuild,
   knowledgeDir,
@@ -90,10 +105,12 @@ export interface RefreshResult {
   mode: "full" | "incremental";
   /** incremental: the build the changed rows were merged into. */
   base?: string;
-  /** incremental: the changed rows read, without the rows of `readInFull`. */
+  /** incremental: the changed rows read into the datasets that merged, without the rows of `readInFull` and `fallback`. */
   changed?: number;
   /** incremental: the datasets read in full all the same, their rows replaced (B-328). */
   readInFull?: FullRead[];
+  /** incremental: the datasets whose merged rows diverged from the instance's, read again in full, their rows replaced (B-329). */
+  fallback?: FullRead[];
   /** full after --incremental: why the refresh read everything. */
   reason?: string;
 }
@@ -211,7 +228,7 @@ export async function discover(profile: InstanceProfile, options: DiscoverOption
     return warnings.length ? { ...result, warnings: [...warnings, ...(result.warnings ?? [])] } : result;
   } catch (error) {
     if (!(error instanceof LockLostError)) throw error;
-    return lostLock(profile.name, error, warnings);
+    return lostLock(profile.name, error, warnings, knowledgeDir(profile.name, home));
   } finally {
     lock.release();
   }
@@ -219,15 +236,17 @@ export async function discover(profile: InstanceProfile, options: DiscoverOption
 
 /**
  * A discover whose instance lock expired or was taken over: it stopped before its next write, so
- * nothing of it was published, and the staged pages are left to whoever holds the lock now.
+ * nothing of it was published, and the staged pages are left to whoever holds the lock now. The
+ * resume it offers follows the rows staged under `knowledge` (B-329), as failed() does.
  */
-function lostLock(name: string, error: LockLostError, warnings: string[]): DiscoverResult {
+function lostLock(name: string, error: LockLostError, warnings: string[], knowledge: string): DiscoverResult {
   const { holder } = error;
   const { startedAt, pid } = namedHolder(holder);
   const known = [...(pid ? [`process ${pid}`] : []), ...(startedAt ? [`started ${startedAt}`] : [])].join(", ");
+  const resume = `ai-4-snow discover -i ${name} --resume${stagedMode(knowledge) === "incremental" ? " --incremental" : ""}`;
   const message = holder
     ? `another discover of "${name}"${known ? ` (${known})` : ""} took the instance lock over after this discover held it past its TTL; this one stopped before its next write and published nothing. Wait for that discover to finish, then check: ai-4-snow kb status -i ${name}`
-    : `this discover held the instance lock of "${name}" past its TTL (the process was paused or stalled), so it stopped before its next write and published nothing. Run it again; --resume continues from the last stored page: ai-4-snow discover -i ${name} --resume`;
+    : `this discover held the instance lock of "${name}" past its TTL (the process was paused or stalled), so it stopped before its next write and published nothing. Run it again; --resume continues from the last stored page: ${resume}`;
   return { ok: false, failure: "busy", message, ...(startedAt ? { startedAt } : {}), ...(warnings.length ? { warnings } : {}) };
 }
 
@@ -239,11 +258,22 @@ function fencedPages(staging: Staging, lock: Lock): PageTarget {
       lock.renew();
       staging.page(file, rows, state);
     },
-    skip: (file, reason) => {
+    skip: (file, reason, missing) => {
       lock.renew();
-      staging.skip(file, reason);
+      staging.skip(file, reason, missing);
     },
   };
+}
+
+/** The specs with each dataset staged again for a full read (Staging.refill, B-329) read without `since`. */
+function inFull(specs: DatasetSpec[], staging: Staging): DatasetSpec[] {
+  const again = new Set(staging.fallbacks().map(({ dataset }) => dataset));
+  if (!again.size) return specs;
+  return specs.map((spec) => {
+    if (!again.has(spec.file)) return spec;
+    const { since: _since, ...full } = spec;
+    return full;
+  });
 }
 
 /** The session's hooks: the given ones, with `early` before their onPostSent. A throw of one never keeps the other from its call. */
@@ -359,6 +389,8 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       if (opened.resumed) progress(`resuming at ${opened.resumed.dataset} page ${opened.resumed.page}`);
       let staging = opened.staging;
       let resumedAt = opened.resumed;
+      // B-329: a dataset that the interrupted refresh had begun to read again in full is read in full.
+      read = inFull(read, staging);
       let warnings = await extractInto(executor, fencedPages(staging, lock), attribution, progress, read, { host });
       if (plan) {
         const merged = mergeIncremental(staging, read, plan);
@@ -372,8 +404,38 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
           staging = Staging.open(root, { host, info, datasets: read }).staging;
           warnings = await extractInto(executor, fencedPages(staging, lock), attribution, progress, read, { host });
         } else {
+          // B-329: a dataset whose merged rows diverge from the instance's is read again in full, in this discover; no other is.
+          for (const { dataset, reason } of merged.diverged) {
+            progress(`reading ${dataset} again in full (${reason})`);
+            staging.refill(dataset, reason);
+          }
+          if (merged.diverged.length) {
+            read = inFull(read, staging);
+            const again = new Set(merged.diverged.map(({ dataset }) => dataset));
+            lock.renew();
+            const more = await extractInto(
+              executor,
+              fencedPages(staging, lock),
+              attribution,
+              progress,
+              read.filter(({ file }) => again.has(file)),
+              { host },
+            );
+            warnings = [...warnings, ...more];
+          }
+          const base = plan.base.id;
+          for (const { dataset, reason } of carryFailed(staging, read, plan)) {
+            warnings = warnings.map((warning) => (warning === skippedWarning(dataset, reason) ? carriedWarning(dataset, reason, base) : warning));
+          }
           const readInFull = codeMetadataRead(staging, read);
-          refresh = { mode: "incremental", base: plan.base.id, changed: merged.changed, ...(readInFull.length ? { readInFull } : {}) };
+          const fallback = staging.fallbacks();
+          refresh = {
+            mode: "incremental",
+            base,
+            changed: merged.changed,
+            ...(readInFull.length ? { readInFull } : {}),
+            ...(fallback.length ? { fallback } : {}),
+          };
         }
       }
       return { info, staging, read, plan, refresh, resumedAt, warnings: [...warnings, ...shortReads(staging, read)] };
@@ -392,7 +454,8 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
     return withNotes({
       ...result,
       resumable: true,
-      ...(result.hint ? {} : { hint: `ai-4-snow discover -i ${profile.name} --resume${incremental ? " --incremental" : ""}` }),
+      // B-329: as the rows were staged: rows of a full read, also one that --incremental began, resume without it.
+      ...(result.hint ? {} : { hint: `ai-4-snow discover -i ${profile.name} --resume${stagedMode(root) === "incremental" ? " --incremental" : ""}` }),
     });
   };
   if (!outcome.ok)

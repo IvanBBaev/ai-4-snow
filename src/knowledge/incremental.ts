@@ -8,14 +8,20 @@
 // sys_updated_on misses what plugin and store-app loads and most deletions do (ARCH-12), so
 // the refresh falls back to a full discover when:
 // - the current build was masked by another masking version (B-250): no row keeps older masking;
+// - the current build has an older knowledge format (B-329): format 1 now, and 2 once a format 3 ships;
 // - the instance's build tag, name or id (a clone or reset), or its domain separation changed;
 // - only one of the instance and the current build reports an instance_name or instance_id
 //   (FIX-021): nothing then shows that the build is of this instance;
-// - the applications (sys_scope) or the active plugins changed: both are read in full every
-//   time, and loads bring records with package timestamps;
-// - a merged dataset has another row count on the instance than after the merge: rows were deleted
-//   or came with older timestamps;
+// - the store applications (sys_scope rows of class sys_store_app) or the active plugins changed:
+//   both are read in full every time, and loads bring records with package timestamps. A custom
+//   application's version comes with its own edits, so it reads nothing in full (B-329);
 // - the last full discover is older than the full re-read interval, which bounds silent drift.
+// Such a refresh reads everything in the same discover, until it stops for the consent a full
+// discover asks for (OD-33 Q2). A merged dataset that has another row count on the instance than
+// after the merge (rows were deleted or came with older timestamps), or that could not be counted,
+// is read again in full in the same discover, and no other dataset (B-329, OD-44 Q6:
+// `refresh.fallback`). An optional dataset whose read fails keeps the base build's rows and
+// watermark, so the next refresh reads its changes (B-329).
 // The CODE_METADATA datasets (B-328), and datasets without a sys_id column or read in every
 // domain, are read in full every time, and their rows replace the build's. The
 // domain scope (B-340) is part of a dataset's spec hash, so a switch between the session's
@@ -28,14 +34,16 @@ import path from "node:path";
 import { MASK_VERSION } from "../mask/index.js";
 import { lastFullAt } from "./identity.js";
 import { GLIDE_DATE_TIME, type DatasetSpec, type InstanceInfo } from "./extract.js";
-import { readLines, type Staging } from "./staging.js";
-import { RAW_DIR, type KnowledgeMeta, type RefreshMeta, type Snapshot, type Watermark } from "./store.js";
+import { readLines, unescapeTsv, type Staging } from "./staging.js";
+import { FORMAT_VERSION, RAW_DIR, type KnowledgeMeta, type RefreshMeta, type Snapshot, type Watermark } from "./store.js";
 
-/** Read in full by every refresh; any change means an application or plugin load, so everything is read again. */
+/** Read in full by every refresh; a change means an application or plugin load, so everything is read again. */
 export const GUARD_DATASETS: Readonly<Record<string, string>> = {
-  scopes: "the applications (sys_scope) changed",
+  scopes: "the store applications (sys_scope rows of class sys_store_app) changed",
   plugins: "the active plugins changed",
 };
+/** The class of a store application's sys_scope row: only these rows of `scopes` guard a refresh (B-329). */
+const STORE_APP = "sys_store_app";
 /**
  * Read in full by every refresh (OD-33 Q1-C), since a commit, an import or a load may keep older update times: the interim
  * net until the commit guard (B-333) and the fingerprints (B-319) ship. A deleted row is gone without a full discover.
@@ -94,6 +102,7 @@ export function planIncremental({ base, meta, host, info, specs, now, fullEveryD
   if (!base || !meta) return { reason: "there is no knowledge to refresh yet" };
   const refresh = meta.refresh;
   if (base.id === "legacy" || !refresh) return { reason: "the current build keeps no rows to merge into (built by an older version)" };
+  if (meta.format < FORMAT_VERSION) return { reason: `the current build has an older knowledge format (format ${meta.format}, now ${FORMAT_VERSION})` };
   if (meta.host.toLowerCase() !== host.toLowerCase()) return { reason: `the current build is of host ${meta.host}` };
   if (meta.masking !== MASK_VERSION) {
     const older = meta.masking === undefined || meta.masking < MASK_VERSION;
@@ -137,7 +146,7 @@ export function incrementalSpecs(specs: DatasetSpec[], plan: IncrementalPlan): D
   return specs.map((spec) => (Object.hasOwn(plan.since, spec.file) ? { ...spec, since: plan.since[spec.file] as string } : spec));
 }
 
-/** A dataset that an incremental refresh read in full by design, and why. */
+/** A dataset that an incremental refresh read in full, by design (readInFull) or because its rows diverged (fallback), and why. */
 export interface FullRead {
   dataset: string;
   reason: string;
@@ -150,39 +159,98 @@ export function codeMetadataRead(staging: Staging, specs: DatasetSpec[]): FullRe
     .map(({ file }) => ({ dataset: file, reason: CODE_METADATA_REASON }));
 }
 
-/** sha256 of a raw rows file's lines in code-point order ("" for no file): row order does not matter. */
-function linesHash(file: string | undefined): string {
+/**
+ * sha256 of a raw rows file's lines in code-point order, of the lines `keep` takes when given ("" for no file): row
+ * order does not matter.
+ */
+function linesHash(file: string | undefined, keep: (line: string) => boolean = () => true): string {
   if (file === undefined || !existsSync(file)) return "";
-  const lines = [...readLines(file)].filter(Boolean).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const lines = [...readLines(file)].filter((line) => line && keep(line)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   return sha256(lines.join("\n"));
 }
 
+/** The rows of a guard that its comparison takes: of the applications, the store applications only (B-329); of the plugins, all. */
+function guardRows(spec: DatasetSpec): ((line: string) => boolean) | undefined {
+  const at = spec.file === "scopes" ? spec.fields.indexOf("sys_class_name") : -1;
+  return at < 0 ? undefined : (line) => unescapeTsv(line.split("\t", at + 1)[at] ?? "") === STORE_APP;
+}
+
 /**
- * Checks the guards and merges each dataset read from a point in time into the base build's
- * raw rows. Returns the number of changed rows read, or why the refresh must read everything.
+ * Checks the guards and merges each dataset read from a point in time into the base build's raw rows. Returns the
+ * number of changed rows read into the datasets that merged, and the datasets whose merged rows do not match the
+ * instance's count, or could not be counted, with why: they are to be read again in full (B-329). Or why the refresh
+ * must read everything.
  */
-export function mergeIncremental(staging: Staging, specs: DatasetSpec[], plan: IncrementalPlan): { changed: number } | { reason: string } {
+export function mergeIncremental(
+  staging: Staging,
+  specs: DatasetSpec[],
+  plan: IncrementalPlan,
+): { changed: number; diverged: FullRead[] } | { reason: string } {
   for (const [file, reason] of Object.entries(GUARD_DATASETS)) {
-    if (!specs.some((spec) => spec.file === file)) continue;
+    const spec = specs.find((found) => found.file === file);
+    if (!spec) continue;
     const before = rawRows(plan.base, file);
-    if (linesHash(staging.rawFile(file)) !== linesHash(existsSync(before) ? before : undefined)) return { reason };
+    // Only rows of the same columns can be told apart by one: rows read with another spec, or with none recorded, count
+    // whole, as before B-329.
+    const mark = plan.meta.refresh && Object.hasOwn(plan.meta.refresh.datasets, file) ? plan.meta.refresh.datasets[file] : undefined;
+    const keep = mark?.spec === specHash(spec) ? guardRows(spec) : undefined;
+    if (linesHash(staging.rawFile(file), keep) !== linesHash(existsSync(before) ? before : undefined, keep)) {
+      return { reason: mark && mark.spec !== specHash(spec) ? `${reason}, or the current build read them in another way` : reason };
+    }
   }
   let changed = 0;
+  const diverged: FullRead[] = [];
   for (const spec of specs) {
     if (spec.since === undefined) continue;
     const state = staging.state(spec.file);
     if (!state || state.skipped) continue;
-    changed += state.rows;
-    if (state.count === undefined) return { reason: `the rows of ${spec.file} could not be counted` };
+    if (state.count === undefined) {
+      diverged.push({ dataset: spec.file, reason: "its rows could not be counted, so the merge could not be checked" });
+      continue;
+    }
     const merged = staging.merge(spec.file, rawRows(plan.base, spec.file), spec.fields.indexOf("sys_id"));
     if (merged !== state.count) {
-      return {
-        reason: `${spec.file} has ${state.count} rows on the instance and ${merged} after merging the changed ones: rows were deleted (or loaded with older timestamps)`,
-      };
+      diverged.push({
+        dataset: spec.file,
+        reason: `diverged: ${state.count} rows on the instance, ${merged} after merging the changed ones; rows were deleted, or loaded with older timestamps`,
+      });
+      continue;
     }
+    changed += state.rows;
   }
-  return { changed };
+  return { changed, diverged };
 }
+
+/**
+ * The optional datasets whose read failed in an incremental refresh keep the base build's rows and watermark (B-329),
+ * so the next refresh reads their changes from there. Not a guard (one that cannot be read reads everything), nor a
+ * table that is gone (its rows go, as in a full discover), nor a dataset read again after its rows diverged (the base's
+ * are known to differ), nor one read in a session domain that could not be read (nothing shows that the base's rows
+ * are of the same one, as planIncremental says), and only rows read with the same spec. Nothing is carried from a
+ * checkpoint staged before B-329, whose skips do not tell a table that is gone. Returns the datasets carried and why
+ * their read failed.
+ */
+export function carryFailed(staging: Staging, specs: DatasetSpec[], plan: IncrementalPlan): FullRead[] {
+  const carried: FullRead[] = [];
+  if (!staging.marksMissing()) return carried;
+  const refilled = new Set(staging.fallbacks().map(({ dataset }) => dataset));
+  for (const spec of specs) {
+    const state = staging.state(spec.file);
+    if (!spec.optional || state?.skipped === undefined || state.missing || refilled.has(spec.file) || Object.hasOwn(GUARD_DATASETS, spec.file)) continue;
+    if (spec.sessionDomain === "") continue;
+    const marks = plan.meta.refresh?.datasets;
+    const mark = marks && Object.hasOwn(marks, spec.file) ? marks[spec.file] : undefined;
+    const raw = rawRows(plan.base, spec.file);
+    if (!mark || mark.spec !== specHash(spec) || !existsSync(raw)) continue;
+    staging.carry(spec.file, raw, mark);
+    carried.push({ dataset: spec.file, reason: state.skipped });
+  }
+  return carried;
+}
+
+/** The warning for a dataset carried from build `base` (carryFailed): it stands for the warning of its skip. */
+export const carriedWarning = (dataset: string, reason: string, base: string): string =>
+  `${dataset} skipped: ${reason}; its rows from build ${base} are kept, and the next refresh reads what changed since then`;
 
 /**
  * A warning for each dataset read in full with fewer rows than its first page counted (B-328). A merged one has the count
@@ -202,10 +270,15 @@ export function shortReads(staging: Staging, specs: DatasetSpec[]): string[] {
   return warnings;
 }
 
-/** The watermark of every dataset staged with a row count and, unless it is empty, a latest update. */
+/** The watermark of every dataset staged with a row count and, unless it is empty, a latest update; a carried one keeps the base build's. */
 export function watermarks(staging: Staging, specs: DatasetSpec[]): Record<string, Watermark> {
   const marks: Record<string, Watermark> = {};
   for (const spec of specs) {
+    const carried = staging.carriedMark(spec.file);
+    if (carried) {
+      marks[spec.file] = carried;
+      continue;
+    }
     const state = staging.state(spec.file);
     if (!state || state.skipped || state.count === undefined) continue;
     const updated = state.updated ?? "";
@@ -225,15 +298,26 @@ export function rawFiles(staging: Staging, specs: DatasetSpec[]): Record<string,
   return files;
 }
 
-/** The spec hash of every staged dataset but the skipped ones (B-330): a build that lacks one never holds what one with no rows does. */
+/**
+ * The spec hash of every staged dataset but the skipped ones, and of the carried ones (B-330, B-329): a build that lacks
+ * one never holds what one with no rows does.
+ */
 export function readSpecs(staging: Staging, specs: DatasetSpec[]): Record<string, string> {
-  const read = specs.filter(({ file }) => staging.state(file) && staging.state(file)?.skipped === undefined);
-  return Object.fromEntries(read.map((spec) => [spec.file, specHash(spec)]));
+  const held = ({ file }: DatasetSpec): boolean =>
+    staging.carriedMark(file) !== undefined || (staging.state(file) !== undefined && staging.state(file)?.skipped === undefined);
+  return Object.fromEntries(specs.filter(held).map((spec) => [spec.file, specHash(spec)]));
 }
 
 /** The refresh record of a new build. */
 export function refreshMeta(staging: Staging, specs: DatasetSpec[], plan: IncrementalPlan | undefined): RefreshMeta {
   const datasets = watermarks(staging, specs);
   if (!plan) return { mode: "full", datasets };
-  return { mode: "incremental", base: plan.base.id, fullAt: plan.meta.refresh?.fullAt ?? plan.meta.discoveredAt, datasets };
+  const fallback = staging.fallbacks();
+  return {
+    mode: "incremental",
+    base: plan.base.id,
+    fullAt: plan.meta.refresh?.fullAt ?? plan.meta.discoveredAt,
+    datasets,
+    ...(fallback.length ? { fallback } : {}),
+  };
 }

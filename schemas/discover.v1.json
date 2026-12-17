@@ -115,7 +115,7 @@
     },
     "refresh": {
       "type": "object",
-      "description": "Success only (B-802): how the rows were read. incremental: the rows changed since build `base` were read (`changed` of them) and merged into its rows; the datasets in `readInFull`, the applications and the active plugins were read in full, and `changed` does not count their rows. full after --incremental: `reason` says why everything was read (no knowledge yet, a build, identity or domain separation change, an application or plugin change, deleted rows in a merged dataset, or a last full discover longer ago than AI4SNOW_KB_FULL_EVERY_DAYS).",
+      "description": "Success only (B-802): how the rows were read. incremental: the rows changed since build `base` were read (`changed` of them) and merged into its rows; the datasets in `readInFull` and `fallback`, the applications and the active plugins were read in full, and `changed` does not count their rows. full after --incremental: `reason` says why everything was read (no knowledge yet, or of an older version, masking or knowledge format, a build, identity or domain separation change, a store application or plugin change, or a last full discover longer ago than AI4SNOW_KB_FULL_EVERY_DAYS).",
       "properties": {
         "mode": {
           "enum": [
@@ -134,6 +134,26 @@
         "readInFull": {
           "type": "array",
           "description": "B-328, mode incremental only: the code metadata datasets (business_rules, script_includes, client_scripts, ui_actions, flows, flow_triggers) that were read in full, their rows replaced, since a commit or an import may keep older update times; absent when none was read. A dataset that the instance does not have, or that was skipped because its read failed, is not listed.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "dataset": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "dataset",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "fallback": {
+          "type": "array",
+          "description": "B-329, mode incremental only: the datasets whose merged rows did not match the instance's row count (rows were deleted, or loaded with older timestamps) or could not be counted, read again in full in the same discover, each with the reason; absent when none was. Their rows replace the merged ones; an optional one whose read again failed has no rows, and its warning says so. No other dataset is read again for them.",
           "items": {
             "type": "object",
             "properties": {

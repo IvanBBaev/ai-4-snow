@@ -514,10 +514,13 @@ test("the warning of a replaced build whose rows did not change but how they wer
   );
 });
 
-test("the spec hashes of a build are those of the datasets that were read, without the skipped ones", () => {
+test("the spec hashes of a build are those of the datasets that were read, without the skipped ones, and of those carried from the build before (B-329)", () => {
   const [tables, fields, choices] = ["tables", "fields", "choices"].map((file) => DATASETS.find((spec) => spec.file === file));
   const states = { tables: { rows: 1 }, choices: { rows: 0, skipped: "no such table" } };
-  assert.deepEqual(readSpecs({ state: (file) => states[file] }, [tables, fields, choices]), { tables: specHash(tables) });
+  const staging = (carried) => ({ state: (file) => states[file], carriedMark: (file) => (file === carried ? { count: 1, updated: "", spec: "" } : undefined) });
+  assert.deepEqual(readSpecs(staging(), [tables, fields, choices]), { tables: specHash(tables) });
+  // A failed read whose rows the build before keeps: they were read with this spec.
+  assert.deepEqual(readSpecs(staging("choices"), [tables, fields, choices]), { tables: specHash(tables), choices: specHash(choices) });
 });
 
 test("a row that is there twice and then once is a change", () => {

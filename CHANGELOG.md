@@ -57,6 +57,20 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   its first page, with both numbers: rows were deleted during the read, or the read is incomplete.
   A dataset without a count gets no warning: one read in every domain, or one that could not be
   counted (B-328).
+- `discover --incremental` reads again in full, in the same discover, only a merged dataset whose rows
+  do not match the instance's count (rows were deleted, or loaded with older timestamps) or that could
+  not be counted; it used to read everything. `refresh.fallback`, in the output and in `meta.json`,
+  names each with the reason. A custom application's new version no longer makes it read everything:
+  a change of a store application (a `sys_scope` row of class `sys_store_app`) or of a plugin does,
+  as a change of the build tag, the identity, the host or domain separation, a build of an older
+  knowledge format and the full re-read interval do (B-329).
+- An optional dataset whose read fails in `discover --incremental` keeps the current build's rows and
+  latest update, with a warning, so the next refresh reads what changed since then; the new build used
+  to lack it. A table that is gone still goes, and so does a dataset read again after its count
+  differed or read another way than the current build's. A discover that stopped, also one that lost
+  the instance lock, offers `--resume --incremental` only for rows staged to be merged: a refresh that
+  had begun to read everything offered it too, and that resume could start over from the first page,
+  while a refresh that lost its lock offered `--resume` alone, which started over (B-329).
 - **On a `confidential` profile, which one without `SN_DATA_CLASS` is too, `discover` now needs an
   authorisation record** (B-230): the `SN_AUTH_*` lines a person writes into the instance file from
   README's template, with the owner, the approval, the purpose, an expiry at most 12 months after the

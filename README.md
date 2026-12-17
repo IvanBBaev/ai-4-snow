@@ -1957,7 +1957,9 @@ checkpoint after it, so memory stays bounded by one page (under 150 MB for 300k 
 discover fails or is interrupted (network, Ctrl+C, a bad page, a page past its 120 s, which is
 cancelled once and never retried on its own), the output says
 `resumable: true` and `ai-4-snow discover -i <name> --resume` continues at the page where it
-stopped. It resumes only for the same host, instance build tag, discovery version and
+stopped; its `hint`, and the message of a discover that lost the instance lock, add
+`--incremental` only when the staged rows are an incremental refresh's, since rows of a full read,
+also one that `--incremental` began, resume without it (B-329). It resumes only for the same host, instance build tag, discovery version and
 masking version, and only when the checkpoint's `instance_name` and `instance_id` match the
 instance's (a value that only one side reports, or a checkpoint of an older version, does not);
 otherwise it warns and starts over. An instance that reports neither value, at the interrupted
@@ -1979,17 +1981,26 @@ platform behaviour that is still provisional until it is checked on live instanc
 `sys_updated_on`, five minutes back for clock skew) and merges them by `sys_id` into the rows
 that build kept (`raw/` in the build folder), so the result is what a full discover would
 give, but for the changes it can miss (below). The applications (`sys_scope`), the active plugins
-and the code metadata are read in full each time. It
+and the code metadata are read in full each time. A merged dataset that has another row count on
+the instance than after the merge (rows were deleted or came with older timestamps), or that the
+instance could not count, is read again in full in the same discover, and no other dataset
+(`refresh.fallback`, with the reason; B-329). An optional dataset whose read fails keeps the rows
+and the latest update of the current build, with a warning, so the next refresh reads what
+changed since then; not a table that is gone (its rows go, as in a full discover), a dataset read
+again after its count differed, one the current build read with another query, columns or
+session domain, or one read in a session domain that could not be read, which have no rows in
+the new build; nor the active plugins, whose failed read makes the refresh read everything. It
 reads everything instead, and says why in `refresh.reason`, when there is no knowledge yet or
-it is from an older version or was masked by one, the build tag,
+it is from an older version or knowledge format or was masked by one, the build tag,
 `instance_name`/`instance_id` (a clone or reset) or
 domain separation changed, only one of the instance and the current build reports an
-`instance_name` or `instance_id` (FIX-021), an application or plugin changed (loads bring records with old
-timestamps), a merged dataset has another row count on the instance than after the merge (rows were deleted
-or came with older timestamps),
+`instance_name` or `instance_id` (FIX-021), a store application (a `sys_scope` row of class
+`sys_store_app`) or a plugin changed (loads bring records with old timestamps; a custom
+application's new version comes with its own edits),
 or the last full discover was more than `AI4SNOW_KB_FULL_EVERY_DAYS` days ago (default 30). The output
-says `refresh: {mode: "incremental", base, changed, readInFull}` (`readInFull` lists the code
-metadata datasets read, with the reason; `changed` does not count their rows) or
+says `refresh: {mode: "incremental", base, changed, readInFull, fallback}` (`readInFull` lists the code
+metadata datasets read and `fallback` the datasets read again, each with the reason; `changed` does
+not count their rows) or
 `{mode: "full", reason}`. Each build
 records every dataset's row count and latest `sys_updated_on` (`meta.json` `refresh`); reading
 them is provisional until B-219 checks the platform's aggregates on a live instance.
@@ -1998,9 +2009,9 @@ What a refresh reads on the instance, its footprint there, and what only the ful
 
 | Records | What `discover --incremental` reads | What it can miss |
 |---|---|---|
-| Applications, active plugins | every row; any change makes it read everything | — |
+| Applications, active plugins | every row; a change of a store application or a plugin makes it read everything | — |
 | Code metadata: business rules, script includes, client scripts, UI actions, flows, flow triggers | every row, also when nothing changed: a request per 10,000 rows, at least one per dataset; the rows replace the build's, so a deleted record goes | — |
-| Every other dataset | the rows updated since the build, at least one request per dataset; every row of one that is read in every domain or in a session domain that could not be read, whose query, columns or domain scope changed, or for which the build has no row count or latest update | a change with an older `sys_updated_on` that leaves the row count as it was, as an XML import, a direct load, a rollback or an update set commit may bring; edits hidden by a row dated in the future |
+| Every other dataset | the rows updated since the build, at least one request per dataset; every row of one that is read in every domain or in a session domain that could not be read, whose query, columns or domain scope changed, or for which the build has no row count or latest update; every row again of one whose merged rows do not match the instance's count | a change with an older `sys_updated_on` that leaves the row count as it was, as an XML import, a direct load, a rollback or an update set commit may bring; edits hidden by a row dated in the future |
 
 On a domain-separated instance a refresh can also miss that the session's domain moved under
 another parent: outside the code metadata, the records of the former parent may stay. What a refresh

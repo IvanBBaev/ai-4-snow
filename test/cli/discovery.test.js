@@ -254,6 +254,19 @@ test("discover --incremental reports how the rows were read and what became of t
   assert.match(help.stdout, /--incremental\s+Read only the rows changed since the current build, and code metadata in full .*AI4SNOW_KB_FULL_EVERY_DAYS/);
 });
 
+test("discover --incremental names in refresh.fallback, which the schema takes, the dataset it read again because its count diverged (B-329)", async () => {
+  const { env } = setup();
+  const live = (datasets) => pagingInstance(undefined, { updated: "2026-11-01 10:00:00" }, undefined, datasets).fetchImpl;
+  const extra = ["incident", "u_extra", "Extra", "string", "", "40", "0", "0", "1", "0", "global"];
+  const first = await runCli(["discover", "-i", "dev"], { env, fetchImpl: live({ ...KNOWLEDGE.datasets, fields: [...KNOWLEDGE.datasets.fields, extra] }) });
+  assert.equal(first.exit, 0, first.stdout);
+  const next = await runCli(["discover", "-i", "dev", "--incremental"], { env, fetchImpl: live() });
+  assert.equal(next.exit, 0, next.stdout);
+  assert.deepEqual([next.json.refresh.mode, next.json.refresh.fallback?.map(({ dataset }) => dataset)], ["incremental", ["fields"]]);
+  assert.match(next.json.refresh.fallback[0].reason, /^diverged: \d+ rows on the instance, \d+ after merging the changed ones/);
+  assert.equal(next.json.counts.fields, KNOWLEDGE.datasets.fields.length);
+});
+
 test("AI4SNOW_KB_FULL_EVERY_DAYS and its old name set the full re-read interval; the old one warns once; kb status shows the interval and its end (B-328)", async (t) => {
   const { env } = setup();
   const live = () => pagingInstance(undefined, { updated: "2026-11-01 10:00:00" }).fetchImpl;

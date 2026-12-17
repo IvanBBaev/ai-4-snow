@@ -1355,22 +1355,76 @@ test("a dataset read in full with fewer rows than the instance counted is publis
 
   live.remove("fields", (r) => r[0] === "incident" && r[1] === "caller_id");
   const fellBack = await read({ session: short, incremental: true });
-  assert.equal(fellBack.refresh.mode, "full");
-  assert.deepEqual(told(fellBack), [`${warning}the next refresh reads it again`], "a refresh that reads everything says it once");
+  assert.deepEqual([fellBack.refresh.mode, fellBack.refresh.fallback?.map(({ dataset }) => dataset)], ["incremental", ["fields"]]);
+  assert.deepEqual(told(fellBack), [`${warning}the next refresh reads it again`], "a refresh that reads a dataset again says it once");
 });
 
-test("a deleted row fails the count check and the refresh reads everything", async () => {
+/** A session over `live` that lists its page requests: the dataset, a first page or not, and whether it reads every row. */
+function counted(live) {
+  const pages = [];
+  const session = (work) =>
+    live.session(() =>
+      work({
+        ...live.executor,
+        async exec(script, options) {
+          if (!script.includes("glide.sys.default.tz")) {
+            const { table, after } = pageRequest(script);
+            pages.push({ dataset: DATASETS.find((spec) => spec.table === table).file, first: !after, full: !/^var S = "[^"]+";$/m.test(script) });
+          }
+          return live.executor.exec(script, options);
+        },
+      }),
+    );
+  return { session, pages };
+}
+
+test("one deleted choice reads the choices again in full and no other dataset, and the refresh equals a full discover (B-329)", async () => {
   const live = liveInstance(extracted);
   await discover(PROFILE, { session: live.session, datasets: small(25) });
+  // What a refresh that finds nothing new requests (B-330), to compare with.
+  const unchanged = counted(live);
+  const nothing = await discover(PROFILE, { session: unchanged.session, datasets: small(25), incremental: true });
+  assert.deepEqual([nothing.published, nothing.refresh.mode, nothing.refresh.fallback], [false, "incremental", undefined]);
+
+  live.remove("choices", (r) => r[1] === "state" && r[2] === "7");
+  // An edited choice too: read from the watermark, its row is not counted as changed once the choices are read again.
+  live.update(
+    "choices",
+    (r) => r[0] === "task",
+    (r) => (r[3] = "Open v2"),
+  );
+  const before = live.changed.length;
+  const read = counted(live);
+  const refreshed = await discover(PROFILE, { session: read.session, datasets: small(25), incremental: true });
+  assert.equal(refreshed.ok, true, refreshed.message);
+  const left = extracted.datasets.choices.length - 1;
+  const fallback = [
+    {
+      dataset: "choices",
+      reason: `diverged: ${left} rows on the instance, ${left + 1} after merging the changed ones; rows were deleted, or loaded with older timestamps`,
+    },
+  ];
+  assert.deepEqual([refreshed.refresh.mode, refreshed.refresh.fallback, refreshed.meta.refresh.fallback], ["incremental", fallback, fallback]);
+  const since = live.changed.slice(before);
+  assert.ok(
+    since.some((row) => row.startsWith("choices:")),
+    "the edited choice was read from the watermark",
+  );
+  assert.equal(refreshed.refresh.changed, since.filter((row) => !row.startsWith("choices:")).length);
+  assert.equal(new Set(refreshed.meta.warnings).size, refreshed.meta.warnings.length, "no warning twice");
+  // The requests of the refresh that found nothing, and one more: the choices, from their first page, without `since`.
+  assert.deepEqual(read.pages.slice(0, unchanged.pages.length), unchanged.pages);
+  assert.deepEqual(read.pages.slice(unchanged.pages.length), [{ dataset: "choices", first: true, full: true }]);
+  assert.equal(readTsv("dev", "choices").length, left);
+  sameKnowledge(refreshed, await discover({ ...PROFILE, name: "full" }, { session: live.session, datasets: small(25) }));
+
+  // A deleted field, hidden from the instance's count by an inserted one: the fields again, and no other dataset.
   live.remove("fields", (r) => r[0] === "incident" && r[1] === "caller_id");
   live.insert("fields", ["incident", "u_other", "Other", "string", "", "40", "0", "0", "1", "0", "global"], fakeSysId(2));
-  const refreshed = await discover(PROFILE, { session: live.session, datasets: small(25), incremental: true });
-  assert.equal(refreshed.ok, true, refreshed.message);
-  assert.equal(refreshed.refresh.mode, "full");
-  assert.match(refreshed.refresh.reason, /^fields has \d+ rows on the instance and \d+ after merging the changed ones: rows were deleted/);
-  assert.equal(refreshed.meta.refresh.mode, "full");
+  const next = await discover(PROFILE, { session: live.session, datasets: small(25), incremental: true });
+  assert.deepEqual([next.refresh.mode, next.refresh.fallback.map(({ dataset }) => dataset)], ["incremental", ["fields"]]);
   assert.ok(!readTsv("dev", "fields").some((f) => f.field === "caller_id"));
-  sameKnowledge(refreshed, await discover({ ...PROFILE, name: "full" }, { session: live.session, datasets: small(25) }));
+  sameKnowledge(next, await discover({ ...PROFILE, name: "full" }, { session: live.session, datasets: small(25) }));
 });
 
 test("an incremental refresh reads everything when a timestamp cannot show the change", async () => {
@@ -1391,14 +1445,8 @@ test("an incremental refresh reads everything when a timestamp cannot show the c
   assert.match(await reasonOf((live) => (live.info = { ...live.info, build: "glide-next" })), /^the instance build changed \(glide-test → glide-next\)$/);
   assert.match(await reasonOf((live) => (live.info = { ...live.info, instanceName: "other1" })), /clone or reset is suspected/);
   assert.equal(
-    await reasonOf((live) =>
-      live.update(
-        "scopes",
-        (r) => r[1] === "x_app",
-        (r) => (r[3] = "1.1"),
-      ),
-    ),
-    "the applications (sys_scope) changed",
+    await reasonOf((live) => live.insert("scopes", ["", "sn_store_x", "Store X", "1.0", "ServiceNow", "sys_store_app", "es_latest", "1"], fakeSysId(0x5c))),
+    "the store applications (sys_scope rows of class sys_store_app) changed",
   );
 
   process.env.AI4SNOW_HOME = tempDir("ai4snow-kb-");
@@ -1407,6 +1455,176 @@ test("an incremental refresh reads everything when a timestamp cannot show the c
   writeKnowledge("dev", "dev1", extracted, 10);
   const older = await discover(PROFILE, { session: liveInstance(extracted).session, datasets: small(25), incremental: true });
   assert.match(older.refresh.reason, /keeps no rows to merge into/);
+});
+
+test("a custom application's new version is read as any edit, with the same requests; a store application's reads everything (B-329)", async () => {
+  const store = ["s2", "sn_store", "Store", "1.0", "ServiceNow", "sys_store_app", "es_latest", "1"];
+  const live = liveInstance({ ...extracted, datasets: { ...extracted.datasets, scopes: [...extracted.datasets.scopes, store] } });
+  await discover(PROFILE, { session: live.session, datasets: small(25) });
+  const unchanged = counted(live);
+  await discover(PROFILE, { session: unchanged.session, datasets: small(25), incremental: true });
+
+  live.update(
+    "scopes",
+    (r) => r[1] === "x_app",
+    (r) => (r[3] = "1.1"),
+  );
+  const read = counted(live);
+  const refreshed = await discover(PROFILE, { session: read.session, datasets: small(25), incremental: true });
+  assert.equal(refreshed.ok, true, refreshed.message);
+  assert.deepEqual([refreshed.refresh.mode, refreshed.refresh.reason, refreshed.refresh.fallback], ["incremental", undefined, undefined]);
+  assert.deepEqual(read.pages, unchanged.pages, "the guards and the code metadata in full, every other dataset from its last update");
+  assert.equal(readTsv("dev", "scopes").find((s) => s.scope === "x_app").version, "1.1");
+
+  live.update(
+    "scopes",
+    (r) => r[1] === "sn_store",
+    (r) => (r[3] = "1.1"),
+  );
+  const upgraded = await discover(PROFILE, { session: live.session, datasets: small(25), incremental: true });
+  assert.deepEqual(upgraded.refresh, { mode: "full", reason: "the store applications (sys_scope rows of class sys_store_app) changed" });
+});
+
+/** A session over `live` in which a page that `fails` picks out ({ table, after, full }) comes back malformed. */
+const failingWhere = (live, fails) => (work) =>
+  live.session(() =>
+    work({
+      ...live.executor,
+      async exec(script, options) {
+        const page = !script.includes("glide.sys.default.tz") && { ...pageRequest(script), full: !/^var S = "[^"]+";$/m.test(script) };
+        if (page && fails(page)) return { ok: true, result: { rows: "none" }, logs: [] };
+        return live.executor.exec(script, options);
+      },
+    }),
+  );
+
+test("an optional dataset whose read fails keeps the rows and the watermark of the build before, with one warning, and the next refresh reads what changed (B-329)", async () => {
+  const acls = [
+    ["a1", "incident", "read", "record", "1", "1", "global"],
+    ["a2", "incident", "write", "record", "1", "1", "global"],
+  ];
+  const live = liveInstance({ ...extracted, datasets: { ...extracted.datasets, acls } });
+  const first = await discover(PROFILE, { session: live.session, datasets: small(25) });
+  assert.equal(first.ok, true, first.message);
+  const before = readTsv("dev", "acls");
+  assert.equal(before.length, 2);
+  live.update(
+    "acls",
+    (r) => r[0] === "a2",
+    (r) => (r[2] = "delete"),
+  );
+
+  const refreshed = await discover(PROFILE, {
+    session: failingWhere(live, ({ table }) => table === "sys_security_acl"),
+    datasets: small(25),
+    incremental: true,
+  });
+  assert.equal(refreshed.ok, true, refreshed.message);
+  assert.equal(refreshed.refresh.mode, "incremental", refreshed.refresh.reason);
+  assert.deepEqual(readTsv("dev", "acls"), before);
+  assert.deepEqual(refreshed.meta.refresh.datasets.acls, first.meta.refresh.datasets.acls);
+  const told = refreshed.meta.warnings.filter((warning) => warning.startsWith("acls "));
+  assert.deepEqual(told, [
+    `acls skipped: page 1 is malformed: rows is not an array; its rows from build ${first.meta.buildId} are kept, and the next refresh reads what changed since then`,
+  ]);
+
+  const next = await discover(PROFILE, { session: live.session, datasets: small(25), incremental: true });
+  assert.equal(next.refresh.mode, "incremental", next.refresh.reason);
+  assert.equal(readTsv("dev", "acls").find((acl) => acl.sys_id === "a2").operation, "delete");
+  sameKnowledge(next, await discover({ ...PROFILE, name: "full" }, { session: live.session, datasets: small(25) }));
+
+  // A dataset whose full read fails after its merged rows diverged goes, as in a full discover: the build's rows are known to differ.
+  live.remove("acls", (r) => r[0] === "a1");
+  const gone = await discover(PROFILE, {
+    session: failingWhere(live, ({ table, full }) => table === "sys_security_acl" && full),
+    datasets: small(25),
+    incremental: true,
+  });
+  assert.equal(gone.ok, true, gone.message);
+  assert.deepEqual([gone.refresh.mode, gone.refresh.fallback?.map(({ dataset }) => dataset)], ["incremental", ["acls"]]);
+  assert.equal(gone.meta.refresh.datasets.acls, undefined);
+  assert.deepEqual(
+    gone.meta.warnings.filter((warning) => warning.startsWith("acls ")),
+    ["acls skipped: page 1 is malformed: rows is not an array"],
+  );
+});
+
+test("a refresh stopped in its pages offers --resume as its rows were staged: with --incremental only for rows to merge (B-329)", async () => {
+  const live = liveInstance(extracted);
+  await discover(PROFILE, { session: live.session, datasets: small(25) });
+  const fields = (full) => failingWhere(live, (page) => page.table === "sys_dictionary" && page.full === full);
+  const merging = await discover(PROFILE, { session: fields(false), datasets: small(25), incremental: true });
+  assert.deepEqual([merging.ok, merging.resumable, merging.hint], [false, true, "ai-4-snow discover -i dev --resume --incremental"]);
+
+  // A store application came: the refresh reads everything, and those rows resume without --incremental.
+  live.insert("scopes", ["", "sn_store_x", "Store X", "1.0", "ServiceNow", "sys_store_app", "es_latest", "1"], fakeSysId(0x5c));
+  const widened = await discover(PROFILE, { session: fields(true), datasets: small(25), incremental: true });
+  assert.deepEqual([widened.ok, widened.resumable, widened.hint], [false, true, "ai-4-snow discover -i dev --resume"]);
+  const resumed = await discover(PROFILE, { session: live.session, datasets: small(25), resume: true });
+  assert.equal(resumed.ok, true, resumed.message);
+  assert.deepEqual([resumed.refresh.mode, resumed.resumedAt], ["full", { dataset: "fields", page: 1 }]);
+});
+
+test("a refresh that lost the instance lock offers --resume as its rows were staged, as one that stopped does (B-329)", async () => {
+  const live = liveInstance(extracted);
+  await discover(PROFILE, { session: live.session, datasets: small(25) });
+  // [incremental, the resume after it]: rows to merge, a full discover, and an --incremental one that read everything
+  // after a store application came, whose rows are a full read's.
+  const runs = [
+    [true, " --incremental"],
+    [false, ""],
+    [true, ""],
+  ];
+  for (const [run, [incremental, resume]] of runs.entries()) {
+    if (run === 2) live.insert("scopes", ["", "sn_store_x", "Store X", "1.0", "ServiceNow", "sys_store_app", "es_latest", "1"], fakeSysId(0x5c));
+    // Its lock's clock runs past the TTL once the first page of the fields is in (of a full read, in the last run), so
+    // storing that page finds the lock expired; each run starts past the lock that the run before left.
+    let late = false;
+    const skew = run * (DISCOVER_LOCK_TTL_MS + 120_000);
+    const lock = { now: () => Date.now() + skew + (late ? DISCOVER_LOCK_TTL_MS + 60_000 : 0) };
+    const session = (work) =>
+      live.session(() =>
+        work({
+          ...live.executor,
+          async exec(script, options) {
+            const answer = await live.executor.exec(script, options);
+            const fields = !script.includes("glide.sys.default.tz") && pageRequest(script).table === "sys_dictionary";
+            if (fields && (run < 2 || !/^var S = "[^"]+";$/m.test(script))) late = true;
+            return answer;
+          },
+        }),
+      );
+    const stopped = await discover(PROFILE, { session, datasets: small(25), incremental, lock });
+    assert.deepEqual([stopped.ok, stopped.failure], [false, "busy"], stopped.message);
+    assert.ok(
+      stopped.message.endsWith(`--resume continues from the last stored page: ai-4-snow discover -i dev --resume${resume}`),
+      `${run}: ${stopped.message}`,
+    );
+  }
+});
+
+test("a refresh stopped while it reads a diverged dataset again resumes with --incremental and reads the rest of it in full, and nothing else (B-329)", async () => {
+  const live = liveInstance(extracted);
+  // A row a page for the choices: the read again stops after it has stored its first page.
+  const datasets = small(25).map((spec) => (spec.file === "choices" ? { ...spec, pageSize: 1 } : spec));
+  await discover(PROFILE, { session: live.session, datasets });
+  live.remove("choices", (r) => r[1] === "state" && r[2] === "7");
+  const stopped = await discover(PROFILE, {
+    session: failingWhere(live, ({ table, after, full }) => table === "sys_choice" && full && after),
+    datasets,
+    incremental: true,
+  });
+  assert.deepEqual([stopped.ok, stopped.failure, stopped.hint], [false, "extract", "ai-4-snow discover -i dev --resume --incremental"]);
+
+  const read = counted(live);
+  const resumed = await discover(PROFILE, { session: read.session, datasets, incremental: true, resume: true });
+  assert.equal(resumed.ok, true, resumed.message);
+  assert.deepEqual(
+    [resumed.refresh.mode, resumed.refresh.fallback?.map(({ dataset }) => dataset), resumed.resumedAt],
+    ["incremental", ["choices"], { dataset: "choices", page: 2 }],
+  );
+  assert.ok(read.pages.length && read.pages.every((page) => page.dataset === "choices" && page.full && !page.first), JSON.stringify(read.pages));
+  sameKnowledge(resumed, await discover({ ...PROFILE, name: "full" }, { session: live.session, datasets }));
 });
 
 test("an incremental refresh reads everything when an instance_id or instance_name is known on one side only: nothing is merged into the base (FIX-021)", async () => {

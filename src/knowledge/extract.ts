@@ -856,6 +856,8 @@ export interface DatasetState {
   done?: true;
   /** An optional dataset that failed: why. Its rows are dropped. */
   skipped?: string;
+  /** With `skipped`: the table does not exist, so its rows are gone rather than unread (B-329). */
+  missing?: true;
 }
 
 /** Receives every checked page as soon as it arrives. */
@@ -864,8 +866,17 @@ export interface PageTarget {
   state(file: string): DatasetState | undefined;
   /** Stores one page of `file` and records `state`, the dataset's state after it. */
   page(file: string, rows: string[][], state: DatasetState): void;
-  /** An optional dataset failed: drop its stored rows and record why. */
-  skip(file: string, reason: string): void;
+  /** An optional dataset failed: drop its stored rows and record why; `missing` when its table does not exist. */
+  skip(file: string, reason: string, missing?: boolean): void;
+}
+
+/** The warning for an optional dataset that was skipped. */
+export const skippedWarning = (file: string, reason: string): string => `${file} skipped: ${reason}`;
+
+/** Why a dataset could not be read; `missing` when its table does not exist. */
+interface Failure {
+  reason: string;
+  missing?: true;
 }
 
 /** Code-point order, as sys_ids (lower-case hex) are assumed to sort on the instance. Provisional: verify with B-219. */
@@ -893,22 +904,23 @@ async function extractDataset(
   progress: (line: string) => void,
   attribution: Attribution,
   context: MaskContext,
-): Promise<string | undefined> {
+): Promise<Failure | undefined> {
   let state: DatasetState = target.state(spec.file) ?? { pages: 0, rows: 0, cursor: "" };
   if (state.done) return undefined;
   let limit = state.pages === 0 ? MAX_PAGES_UNCOUNTED : pageLimit(state.count, spec.pageSize);
   for (;;) {
     const number = state.pages + 1;
     const run = await executor.exec(pageScript(spec, state.cursor), { trailer: pageTrailer(attribution, spec, number) });
-    if (!run.ok) return describe(run);
+    if (!run.ok) return { reason: describe(run) };
     const page = checkPage(run.result, spec);
-    if ("missing" in page) return `table ${spec.table} does not exist`;
-    if ("malformed" in page) return `page ${number} is malformed: ${page.malformed}`;
+    if ("missing" in page) return { reason: `table ${spec.table} does not exist`, missing: true };
+    if ("malformed" in page) return { reason: `page ${number} is malformed: ${page.malformed}` };
     if (state.pages === 0) limit = pageLimit(page.count, spec.pageSize);
     if (page.rows.length > 0) {
       // Keyset paging: a page must start after the previous page's last row, so no row repeats.
-      if (state.cursor && !after(page.first, state.cursor)) return `page ${number} does not start after sys_id ${state.cursor}; the table ignores the keyset`;
-      if (after(page.first, page.last)) return `page ${number} is not in sys_id order`;
+      if (state.cursor && !after(page.first, state.cursor))
+        return { reason: `page ${number} does not start after sys_id ${state.cursor}; the table ignores the keyset` };
+      if (after(page.first, page.last)) return { reason: `page ${number} is not in sys_id order` };
     }
     const done = page.rows.length < spec.pageSize;
     const count = state.pages === 0 ? page.count : state.count;
@@ -924,7 +936,7 @@ async function extractDataset(
     target.page(spec.file, redactRows(spec, page.rows, context), state);
     progress(`${spec.file}: ${state.rows}`);
     if (done) return undefined;
-    if (number >= limit) return `more than ${limit} pages of ${spec.pageSize} rows; the table keeps growing or ignores paging`;
+    if (number >= limit) return { reason: `more than ${limit} pages of ${spec.pageSize} rows; the table keeps growing or ignores paging` };
   }
 }
 
@@ -956,11 +968,11 @@ export async function extractInto(
   const warnings: string[] = [];
   for (const spec of datasets) {
     const skipped = target.state(spec.file)?.skipped;
-    const failed = skipped ?? (await extractDataset(executor, spec, target, progress, attribution, context));
+    const failed = skipped !== undefined ? { reason: skipped } : await extractDataset(executor, spec, target, progress, attribution, context);
     if (failed === undefined) continue;
-    if (!spec.optional) throw new ExtractError(`${spec.file}: ${failed}`);
-    if (skipped === undefined) target.skip(spec.file, failed);
-    warnings.push(`${spec.file} skipped: ${failed}`);
+    if (!spec.optional) throw new ExtractError(`${spec.file}: ${failed.reason}`);
+    if (skipped === undefined) target.skip(spec.file, failed.reason, failed.missing);
+    warnings.push(skippedWarning(spec.file, failed.reason));
   }
   return warnings;
 }

@@ -14,6 +14,8 @@
 // (purgeStaleStaging, B-250, OD-36).
 // An incremental refresh (B-802) stages the changed rows only, records the build it started
 // from, and merges them into that build's raw rows by sys_id (merge()) once every page is in.
+// A dataset whose merged rows then diverge from the instance's is staged again from its first
+// page and read in full (refill(), B-329); its checkpoint says so, so a resume reads it in full too.
 
 import { createHash } from "node:crypto";
 import {
@@ -35,6 +37,7 @@ import { StringDecoder } from "node:string_decoder";
 import { retryFs } from "../lock.js";
 import { MASK_VERSION } from "../mask/index.js";
 import type { DatasetSpec, DatasetState, InstanceInfo, PageTarget } from "./extract.js";
+import type { Watermark } from "./store.js";
 
 export const STAGING_DIR = "staging";
 export const CHECKPOINT_FILE = "checkpoint.json";
@@ -129,7 +132,12 @@ export class FileWriter {
 interface StagedDataset extends DatasetState {
   /** Length of <dataset>.tsv after the last stored page. */
   bytes: number;
+  /** An incremental refresh reads the dataset again in full, for this reason (B-329): its rows are a full read's. */
+  fallback?: string;
 }
+
+/** The refill mark of a staged dataset, which its later pages and a skip keep. */
+const fallbackOf = (staged: StagedDataset | undefined): { fallback?: string } => (staged?.fallback === undefined ? {} : { fallback: staged.fallback });
 
 interface Checkpoint {
   format: number;
@@ -143,6 +151,8 @@ interface Checkpoint {
   masking?: number;
   /** The build an incremental refresh merges into; absent for a full discover. */
   base?: string;
+  /** Its skips say whether the table is gone (`missing`, B-329); absent in a checkpoint staged before, which carries nothing. */
+  missingMarked?: true;
   startedAt: string;
   datasets: Record<string, StagedDataset>;
 }
@@ -177,6 +187,15 @@ export const stagingDir = (root: string): string => path.join(root, STAGING_DIR)
 /** True when an interrupted discover left a checkpoint that `--resume` can continue. */
 export function hasCheckpoint(root: string): boolean {
   return existsSync(path.join(stagingDir(root), CHECKPOINT_FILE));
+}
+
+/**
+ * What the rows staged under `root` are of: an incremental refresh of a build, or a full read, which `discover --resume`
+ * continues only without `--incremental` (B-329); undefined without a readable checkpoint.
+ */
+export function stagedMode(root: string): "full" | "incremental" | undefined {
+  const found = readCheckpoint(stagingDir(root));
+  return found ? (found.base ? "incremental" : "full") : undefined;
 }
 
 function readCheckpoint(dir: string): Checkpoint | undefined {
@@ -272,6 +291,8 @@ export function discardStaging(root: string): boolean {
 export class Staging implements PageTarget {
   /** Datasets merged into a base build's raw rows: the merged file. */
   private readonly merged = new Map<string, string>();
+  /** Optional datasets whose read failed in an incremental refresh: the base build's raw rows and watermark (B-329). */
+  private readonly carried = new Map<string, { raw: string; mark: Watermark }>();
 
   private constructor(
     readonly dir: string,
@@ -326,6 +347,7 @@ export class Staging implements PageTarget {
       specs,
       masking: MASK_VERSION,
       ...(options.base ? { base: options.base } : {}),
+      missingMarked: true,
       startedAt: (options.now?.() ?? new Date()).toISOString(),
       datasets: {},
     });
@@ -371,29 +393,64 @@ export class Staging implements PageTarget {
   state(file: string): DatasetState | undefined {
     const staged = this.checkpoint.datasets[file];
     if (!staged) return undefined;
-    const { bytes: _bytes, ...state } = staged;
+    const { bytes: _bytes, fallback: _fallback, ...state } = staged;
     return state;
   }
 
   page(file: string, rows: string[][], state: DatasetState): void {
-    const before = this.checkpoint.datasets[file]?.bytes ?? 0;
+    const prior = this.checkpoint.datasets[file];
+    const before = prior?.bytes ?? 0;
     const out = new FileWriter(this.file(file), before === 0 ? "w" : "a");
     try {
       for (const row of rows) out.write(tsvLine(row));
     } finally {
       out.close();
     }
-    this.checkpoint.datasets[file] = { ...state, bytes: before + out.bytes };
+    this.checkpoint.datasets[file] = { ...state, bytes: before + out.bytes, ...fallbackOf(prior) };
     this.save();
   }
 
-  skip(file: string, reason: string): void {
+  skip(file: string, reason: string, missing = false): void {
+    const prior = this.checkpoint.datasets[file];
     rmSync(this.file(file), { force: true });
-    this.checkpoint.datasets[file] = { pages: 0, rows: 0, cursor: "", skipped: reason, bytes: 0 };
+    this.checkpoint.datasets[file] = { pages: 0, rows: 0, cursor: "", skipped: reason, ...(missing ? { missing: true } : {}), bytes: 0, ...fallbackOf(prior) };
     this.save();
   }
 
-  /** The staged rows of a dataset (merged, after merge()); undefined when it was skipped or never paged. */
+  /**
+   * Stages dataset `file` again from its first page, for a full read (B-329): its staged and merged rows go, and the
+   * checkpoint records `reason`, so a resumed refresh reads it in full too.
+   */
+  refill(file: string, reason: string): void {
+    rmSync(this.file(file), { force: true });
+    const merged = this.merged.get(file);
+    if (merged) rmSync(merged, { force: true });
+    this.merged.delete(file);
+    this.checkpoint.datasets[file] = { pages: 0, rows: 0, cursor: "", bytes: 0, fallback: reason };
+    this.save();
+  }
+
+  /** The datasets staged again for a full read (refill), and why. */
+  fallbacks(): Array<{ dataset: string; reason: string }> {
+    return Object.entries(this.checkpoint.datasets).flatMap(([dataset, { fallback }]) => (fallback === undefined ? [] : [{ dataset, reason: fallback }]));
+  }
+
+  /** An optional dataset whose read failed: the rows of the base build stand for it, with their watermark (B-329). */
+  carry(file: string, raw: string, mark: Watermark): void {
+    this.carried.set(file, { raw, mark });
+  }
+
+  /** The watermark of a dataset carried from the base build; undefined for any other. */
+  carriedMark(file: string): Watermark | undefined {
+    return this.carried.get(file)?.mark;
+  }
+
+  /** Whether the skips of this checkpoint say when a table is gone (B-329): false for one staged before. */
+  marksMissing(): boolean {
+    return this.checkpoint.missingMarked === true;
+  }
+
+  /** The staged rows of a dataset (merged, after merge(); the base build's, after carry()); undefined when it was skipped or never paged. */
   rows(file: string): Iterable<string[]> | undefined {
     const name = this.rawFile(file);
     if (name === undefined) return undefined;
@@ -404,8 +461,13 @@ export class Staging implements PageTarget {
     };
   }
 
-  /** The file of a dataset's rows (escaped TSV lines, merged after merge()); undefined when it was skipped or never paged. */
+  /**
+   * The file of a dataset's rows (escaped TSV lines, merged after merge(); the base build's after carry()); undefined when
+   * it was skipped or never paged.
+   */
   rawFile(file: string): string | undefined {
+    const carried = this.carried.get(file);
+    if (carried) return carried.raw;
     const state = this.checkpoint.datasets[file];
     if (!state || state.skipped) return undefined;
     const merged = this.merged.get(file);

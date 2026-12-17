@@ -218,6 +218,8 @@ function wrap(text: string, width: number): string[] {
 // The card
 
 export const check: CardApi["check"] = (changeSet, kindOf) => {
+  const shape = shapeProblem(changeSet);
+  if (shape !== null) refuse(shape);
   if (changeSet.ops.length > MAX_OPERATIONS) throw new CardTooLargeError(`${changeSet.ops.length} operations, at most ${MAX_OPERATIONS}`);
   const kinds = new Set<string>([changeSet.kind]);
   for (const op of changeSet.ops) {
@@ -228,6 +230,52 @@ export const check: CardApi["check"] = (changeSet, kindOf) => {
   }
   if (kinds.size > 1) throw new CardTooLargeError(`${kinds.size} kinds (${[...kinds].sort().join(", ")}), one a card`);
 };
+
+const isPlain = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value) && [Object.prototype, null].includes(Object.getPrototypeOf(value));
+const exactly = (value: Record<string, unknown>, keys: readonly string[]): boolean =>
+  Object.keys(value).length === keys.length && keys.every((key) => key in value);
+const isRef = (value: unknown): boolean => typeof value === "string" && SLUG.test(value);
+
+/** The first way a change set is not changeset.v1's shape, or null: B-909 parses it so, and the card checks it again before it shows anything. */
+function shapeProblem(changeSet: ChangeSet): string | null {
+  if (!isPlain(changeSet) || changeSet.changeset !== 1) return "not a changeset.v1 document";
+  if (!Object.keys(changeSet).every((key) => ["changeset", "story", "phase", "kind", "ops", "reserved"].includes(key))) return "an unknown change set field";
+  const reserved: unknown = changeSet.reserved;
+  if (reserved !== undefined && !(isPlain(reserved) && Object.keys(reserved).every((key) => key === "file") && (reserved.file ?? null) === null))
+    return "a reserved field that is set";
+  if (!Array.isArray(changeSet.ops)) return "no operations";
+  for (const [index, raw] of changeSet.ops.entries()) {
+    const op: unknown = raw;
+    const at = `operation ${index + 1}`;
+    if (!isPlain(op)) return `${at} is no object`;
+    const keys = op.op === "insert" ? ["op", "table", "ref", "values"] : op.op === "update" ? ["op", "table", "target", "values"] : ["op", "table", "target"];
+    if (!OPS.includes(op.op as string) || !exactly(op, keys)) return `${at} has other fields than its op's`;
+    if (op.op === "insert" && !isRef(op.ref)) return `${at}'s ref is no ref`;
+    if (op.op !== "insert") {
+      const target = op.target;
+      if (
+        !isPlain(target) ||
+        !(exactly(target, ["ref"]) ? isRef(target.ref) : exactly(target, ["sysId"]) && typeof target.sysId === "string" && SYS_ID.test(target.sysId))
+      )
+        return `${at}'s target is not exactly {ref} or {sysId}`;
+    }
+    if (op.op !== "remove") {
+      const values = op.values;
+      if (!isPlain(values) || Object.keys(values).length === 0) return `${at} sets no values`;
+      for (const value of Object.values(values)) {
+        const ok =
+          value === null ||
+          typeof value === "boolean" ||
+          Number.isSafeInteger(value) ||
+          (typeof value === "string" && value.length <= 2048) ||
+          (isPlain(value) && exactly(value, ["ref"]) && isRef(value.ref));
+        if (!ok) return `${at} holds a value changeset.v1 does not take`;
+      }
+    }
+  }
+  return null;
+}
 
 const refuse = (why: string): never => {
   throw new InputError(`card: ${why}`);
@@ -256,6 +304,8 @@ function mismatch(record: CardRecord, op: ChangeSet["ops"][number], storyUid: st
 
 export const build: CardApi["build"] = (input) => {
   const { frame, changeSet, records } = input;
+  const shape = shapeProblem(changeSet);
+  if (shape !== null) refuse(shape);
   if (changeSet.ops.length > MAX_OPERATIONS) throw new CardTooLargeError(`${changeSet.ops.length} operations, at most ${MAX_OPERATIONS}`);
   if (changeSet.ops.length === 0) refuse("a change set without operations");
   if (!(KIND_NAMES as readonly string[]).includes(changeSet.kind)) refuse("an unknown kind");

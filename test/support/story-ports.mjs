@@ -81,10 +81,10 @@ function refused(command, story, refusal, message) {
     refusal.kind === "precondition"
       ? { failure: "precondition", precondition: { kind: refusal.reason }, reason: refusal.reason }
       : refusal.kind === "failure"
-      ? { failure: refusal.reason }
-      : refusal.kind === "busy"
-      ? { failure: "busy" }
-      : { failure: refusal.kind, reason: refusal.reason };
+        ? { failure: refusal.reason }
+        : refusal.kind === "busy"
+          ? { failure: "busy" }
+          : { failure: refusal.kind, reason: refusal.reason };
   const wait = stopped ? awaiting("person", cli(`frame ${story} resume`), "the story is stopped") : awaiting("person", null, message);
   const next = stopped ? `the story is stopped: tell the user; only the person resumes it with ${cli(`frame ${story} resume`)}` : `tell the user: ${message}`;
   return { v: 1, command, ok: false, story, message, ...shape, ran: "no", next, await: wait };
@@ -343,7 +343,7 @@ async function resolveOps(story, storyUid, changeSet) {
       Object.entries(op.values ?? {}).map(([field, value]) => [field, value !== null && typeof value === "object" ? known.get(value.ref) : value]),
     );
     if (sysId === undefined || Object.values(values).includes(undefined)) throw new UsageError(`a {ref} of ${op.table} names no insert of this story`);
-    return { op: op.op, table: op.table, ref: op.op === "insert" ? op.ref : op.target.ref ?? op.target.sysId, sysId, values };
+    return { op: op.op, table: op.table, ref: op.op === "insert" ? op.ref : (op.target.ref ?? op.target.sysId), sysId, values };
   });
 }
 
@@ -405,7 +405,7 @@ const previewEngine = {
         application: "Acme Story",
         fields: Object.entries(op.values ?? {}).map(([field, after]) => ({
           field,
-          before: op.op === "insert" ? null : doc.records[index].before[field] ?? null,
+          before: op.op === "insert" ? null : (doc.records[index].before[field] ?? null),
           after,
         })),
         modCount: op.op === "insert" ? null : doc.records[index].mod,

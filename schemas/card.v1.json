@@ -104,6 +104,7 @@
       }
     },
     "lines": {
+      "description": "Printed only through the card's text, which refuses a line with any control or hidden character; the pattern names the common ones.",
       "type": "array",
       "minItems": 1,
       "maxItems": 40,

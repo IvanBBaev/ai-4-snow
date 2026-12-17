@@ -25728,6 +25728,25 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** FIX-265's forms, and an unrelated outer global write beside a value script's
   write.
 
+### FIX-282 — A change of the data class that takes a stale knowledge lock over warns, as a discover and a purge do
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-054 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-054's implementation, its draft `class-takeover-warning` (older than FIX-054;
+  class other, OD-77 E17-Q1: what the person is told, with no control at stake; the lead's call of
+  14:49, 2026-12-17): `locked()` in `src/flags/add.ts` takes a stale knowledge lock over with no
+  warning, while a discover and a purge both warn. A dead discover's staged pages then go with a
+  raise, which sweeps discover's staging with the `builds` store, and nothing says so.
+- **Files:** `src/flags/add.ts`, the class and lock tests, README.md.
+- **What to do:** where a change of the data class (a raise or the `class` command) takes a stale
+  holder over, the command warns as a discover and a purge do, naming the dead holder's purpose
+  (FIX-054), and where a raise then sweeps discover's staging, it says that the staged pages are
+  gone and that the next discover reads from the start.
+- **Acceptance criteria:** a raise and the `class` command over a stale discover's lock each warn,
+  naming the discover and the staged pages; over a stale purge's lock the warning names the purge;
+  a change of the data class that takes no lock over prints no such warning.
+- **Tests to add:** each case, with the stale holder planted.
+
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
@@ -25895,6 +25914,31 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   removed line, whitespace included, changes it; the gate's tests cover both.
 - **Tests to add:** in `test/review-gate.test.js`, a fixture branch rebased onto a base that changes
   only its hunks' context, and one whose added line changes.
+
+### CHORE-007 — The nightly's Linux and Windows check legs get limits that fit the `check` they run: 25 and 40 minutes
+- **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-138's reading of nightly run 10 (on `7408daaa`, 2026-12-17): three check legs were
+  cancelled at their limits while `npm run test:coverage` still ran, Ubuntu on Node 22.13.0 and 26.x
+  at 15 minutes and Windows on Node 22.x at 25, so the cold-start test never ran there; the other
+  legs took 14:11 and 14:20 on Ubuntu and 17:5x to 23:3x on Windows. The nightly's check job runs
+  `npm run check` (typecheck, lint, format, the coverage suite and the perf tests), yet its Linux and
+  Windows legs keep the limits of `ci.yml`'s test job (OD-75 E15-Q14), which runs no coverage. OD-77
+  (E17-Q3) sets the limits by what a leg runs and gave `ci.yml`'s check job 25 minutes, and on
+  FIX-265's gate the Linux coverage suite alone took 15:03. Every nightly fails so, which blocks
+  FIX-138's criterion 2 and the nightly B-513 needs on the cut's SHA, so it joins the cut (the
+  lead's call of 14:58, 2026-12-17). The macOS pack smoke that no runner acquired is OD-73's
+  runner failure (E13-Q10), re-run as that entry says, not a limit.
+- **Files:** `.github/workflows/nightly.yml` (the check job's `timeout-minutes` and its comment),
+  `test/repo-hygiene.test.js` (the limits it pins), docs/DECISIONS.md (OD-77's E17-Q3 line).
+- **What to do:** the nightly's check job gives a Linux leg 25 minutes, as `ci.yml`'s check job, and
+  a Windows leg 40; its comment names this item and OD-77 (E17-Q3). The macOS legs keep 45 (OD-71,
+  OD-73), the pack smoke keeps its limit, and `ci.yml` is unchanged. A later entry may lower a limit
+  on 20 runs of data, as E17-Q3 says.
+- **Acceptance criteria:** `test/repo-hygiene.test.js` pins 25 for a Linux leg and 40 for a Windows
+  leg of the nightly's check job; the first nightly on a SHA that holds this item runs each Linux and
+  Windows check leg to its end, which FIX-138 reads.
+- **Tests to add:** the pinned limits.
 ---
 
 ## Coverage: finding → backlog item / owner decision

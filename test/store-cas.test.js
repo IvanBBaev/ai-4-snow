@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expired, objectsFolder, putObject, readObject, stableJson, sweepExpired } from "../build/store/cas.js";
 import { partsOf } from "../build/store/spill.js";
@@ -64,4 +64,24 @@ test("B-242: a createdAt ahead of the clock, or no time at all, counts as expire
   assert.equal(expired(new Date(10 * 60_000).toISOString(), 1000, 0), true);
   assert.equal(expired(new Date(30_000).toISOString(), 1000, 0), false);
   assert.equal(expired("never", 1000, 0), true);
+});
+
+test("B-242: the sweep deletes what a read refuses: a createdAt ahead of the clock, a number, none", () => {
+  const home = tempDir("ai4snow-cas-");
+  const dir = objectsFolder(home, "dev", "spill");
+  const day = 24 * 3600 * 1000;
+  const names = [
+    { returned: true, result: 1 },
+    { returned: true, result: 2 },
+    { returned: true, result: 3 },
+  ].map((c) => putObject(options(home, 5 * day), c));
+  const set = (name, createdAt) => {
+    const file = path.join(dir, `${name}.json`);
+    const envelope = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ ...envelope, createdAt }));
+  };
+  set(names[0], new Date(50 * day).toISOString());
+  set(names[1], 9e15);
+  set(names[2], undefined);
+  assert.equal(sweepExpired(home, "dev", "spill", day, 5 * day), 3);
 });

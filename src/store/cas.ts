@@ -123,14 +123,13 @@ export function sweepExpired(home: string, instance: string, kind: ObjectKind, m
     const file = path.join(dir, entry);
     const info = lstatOrUndefined(file);
     if (!info?.isFile()) continue;
-    let made: string | number;
+    let made: unknown;
     try {
       made = (JSON.parse(readFileSync(file, "utf8")) as ObjectEnvelope).createdAt;
     } catch {
-      made = info.mtimeMs;
+      made = new Date(info.mtimeMs).toISOString();
     }
-    const at = typeof made === "number" ? made : Date.parse(made);
-    if (Number.isNaN(at) || now - at > maxAgeMs) {
+    if (expired(typeof made === "string" ? made : "", maxAgeMs, now)) {
       try {
         unlinkSync(file);
         removed++;

@@ -240,7 +240,7 @@ export const JOURNAL_FIELDS: Readonly<Record<keyof FinishedEntry, readonly strin
   historyExpires: ["B-298"],
   historyExpiresSource: ["B-298"],
   instanceTime: ["history show", "B-921", "B-918", "B-907", "B-320"],
-  staleIdentity: ["history show", "history list", "B-964"],
+  staleIdentity: ["history show", "B-964"],
 };
 
 export interface BlockedEntry {

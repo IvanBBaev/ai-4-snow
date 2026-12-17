@@ -265,9 +265,7 @@ export function defaultInstanceName(env: Env = process.env): string | undefined 
 export function setDefaultInstance(input: string, env: Env = process.env): void {
   const name = input.toLowerCase();
   assertName(name);
-  if (!existsSync(path.join(instancesDir(env), `${name}.env`))) {
-    throw new ConfigError(`No instance "${name}" in ${instancesDir(env)}`);
-  }
+  if (!listed(name, env)) throw new ConfigError(`No instance "${name}" in ${instancesDir(env)}`, renameHint(name, env));
   mkdirSync(configHome(env), { recursive: true });
   writeFileSync(path.join(configHome(env), "default"), `${name}\n`);
 }
@@ -290,9 +288,9 @@ export function resolveInstanceName(explicit: string | undefined, env: Env = pro
 export function loadInstance(name: string, env: Env = process.env): InstanceProfile {
   assertName(name);
   const file = path.join(instancesDir(env), `${name}.env`);
-  if (!existsSync(file)) {
+  if (!listed(name, env)) {
     const known = listInstanceNames(env);
-    throw new ConfigError(`Unknown instance "${name}".` + (known.length ? ` Known: ${known.join(", ")}` : ""));
+    throw new ConfigError(`Unknown instance "${name}".` + (known.length ? ` Known: ${known.join(", ")}` : ""), renameHint(name, env));
   }
   const values = readInstanceFile(file);
   const isProtected = parseProtected(values.SN_PROTECTED, file);
@@ -475,9 +473,9 @@ export function permissionWarnings(
 /** The host a profile points to, read without needing its password (for `kb`). */
 export function profileHost(name: string, env: Env = process.env): string {
   const file = path.join(instancesDir(env), `${name}.env`);
-  if (!existsSync(file)) {
+  if (!listed(name, env)) {
     const known = listInstanceNames(env);
-    throw new ConfigError(`Unknown instance "${name}".` + (known.length ? ` Known: ${known.join(", ")}` : ""));
+    throw new ConfigError(`Unknown instance "${name}".` + (known.length ? ` Known: ${known.join(", ")}` : ""), renameHint(name, env));
   }
   return hostOf(readInstanceFile(file));
 }
@@ -487,10 +485,10 @@ function hostOf(values: Record<string, string>): string {
   return new URL(normalizeBaseUrl(values.SN_INSTANCE ?? "", { customDomain: customDomainFlag(values) })).host;
 }
 
-/** The host every loader reads from an SN_INSTANCE value, or undefined when it reads none. */
+/** The host every loader reads from an SN_INSTANCE value as `add` writes it, parsed as the file is; undefined when it reads none. */
 function readsBackAs(value: string, customDomain: boolean): string | undefined {
   try {
-    return hostOf({ SN_INSTANCE: value, ...(customDomain ? { SN_CUSTOM_DOMAIN: "true" } : {}) });
+    return hostOf(parseEnvFile(`SN_INSTANCE=${value}\n${customDomain ? "SN_CUSTOM_DOMAIN=true\n" : ""}`));
   } catch (error) {
     if (error instanceof ConfigError) return undefined;
     throw error;
@@ -505,36 +503,67 @@ function on(host: string): string {
   return shown === host ? ` on ${host}` : "";
 }
 
+/** A failure of Node's system calls (it names the call), not a bug's. */
+const systemError = (error: unknown): boolean => typeof (error as NodeJS.ErrnoException | undefined)?.syscall === "string";
+
+/** A profiles folder that exists but cannot be listed (FIX-245). */
+class UnlistedProfilesError extends ConfigError {}
+
 /**
- * The profiles with their hosts as `instances` shows them, for FIX-245's check. Every entry whose name
- * ends in `.env` in any case counts, read by the path the loaders open (`<name>.env`, which a
- * case-insensitive file system also finds as `<name>.ENV`). A profile whose file cannot be read, does
- * not parse or names a host the CLI refuses is left out: every loader refuses it too. A folder that
- * exists but cannot be listed is refused, as a loader may still open a profile in it by its name (search
- * without read access), unless `unlisted` is "skip": doctor runs on to report it (FIX-018). Any other
- * error is thrown, as the profiles cannot be checked then.
+ * The entries of the profiles folder `dir`: none when there is no folder there, as no loader opens a profile then. A
+ * folder that exists but cannot be listed is refused, as a profile in it may still open by its name (search without read
+ * access), so no command could tell which profiles there are (FIX-245).
  */
-function profileHosts(env: Env, options: { unlisted?: "skip" } = {}): { name: string; host: string }[] {
-  const systemError = (error: unknown): boolean => typeof (error as NodeJS.ErrnoException | undefined)?.syscall === "string";
-  const dir = instancesDir(env);
-  let entries: string[];
+function listedEntries(dir: string): string[] {
   try {
-    entries = readdirSync(dir).sort();
+    return readdirSync(dir);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    // No folder there: no loader opens a profile.
     if (code === "ENOENT" || code === "ENOTDIR") return [];
     if (!systemError(error)) throw error;
-    if (options.unlisted === "skip") return [];
-    throw new ConfigError(
-      `The profiles folder ${dir} cannot be listed (${code}), so no command can check that two of its profiles never share an instance key`,
+    throw new UnlistedProfilesError(
+      `The profiles folder ${dir} cannot be listed (${code}), so no command can tell which profiles it holds`,
       "give the folder back its owner's read and search access (mode 0700); ai-4-snow doctor reports what else it finds",
     );
   }
+}
+
+/**
+ * True when the profiles folder holds an entry named exactly `<name>.env` (FIX-245): a profile is exactly such an entry,
+ * so the loaders, the listing and the check of the instance keys see the same files. Another entry that the file system
+ * opens by that path, such as `b.ENV` or `\u212a.env` (a Kelvin sign) as `k.env`, is no profile.
+ */
+function listed(name: string, env: Env): boolean {
+  return listedEntries(instancesDir(env)).includes(`${name}.env`);
+}
+
+/** The hint for a name no entry has exactly (FIX-245): the name of the profile it differs from only by case, or the file to rename. */
+function renameHint(name: string, env: Env): string | undefined {
+  const variant = listInstanceNames(env).find((known) => known.toLowerCase() === name.toLowerCase());
+  if (variant !== undefined) return `the profile is "${variant}": a name matches its file exactly`;
+  const dir = instancesDir(env);
+  if (!existsSync(path.join(dir, `${name}.env`))) return undefined;
+  return `a file of ${dir} opens as ${name}.env but is not named so, and only a file named exactly ${name}.env is a profile: rename it`;
+}
+
+/**
+ * The profiles with their hosts as `instances` shows them, for FIX-245's check: the entries named exactly `<name>.env`,
+ * as the loaders take them. A profile whose file cannot be read, does not parse or names a host the CLI refuses is left
+ * out: every loader refuses it too. A folder that cannot be listed is refused (listedEntries), unless `unlisted` is
+ * "skip": doctor runs on to report it (FIX-018). Any other error is thrown, as the profiles cannot be checked then.
+ */
+function profileHosts(env: Env, options: { unlisted?: "skip" } = {}): { name: string; host: string }[] {
+  let entries: string[];
+  try {
+    entries = listedEntries(instancesDir(env)).sort();
+  } catch (error) {
+    if (options.unlisted === "skip" && error instanceof UnlistedProfilesError) return [];
+    throw error;
+  }
   const hosts: { name: string; host: string }[] = [];
   for (const entry of entries) {
-    const name = /^(.+)\.env$/i.exec(entry)?.[1];
-    if (name === undefined || !isValidName(name)) continue;
+    const name = entry.endsWith(".env") ? entry.slice(0, -".env".length) : "";
+    if (!isValidName(name)) continue;
     try {
       hosts.push({ name, host: hostOf(readInstanceFile(profileFile(name, env))) });
     } catch (error) {
@@ -571,9 +600,9 @@ export function loadProfileFlags(
 ): { protected: boolean; ticketWaiver?: string; dataClass: DataClass; dataClassWarning?: string; role: EnvironmentRole; authorisation?: AuthRecord } {
   assertName(name);
   const file = path.join(instancesDir(env), `${name}.env`);
-  if (!existsSync(file)) {
+  if (!listed(name, env)) {
     const known = listInstanceNames(env);
-    throw new ConfigError(`Unknown instance "${name}".` + (known.length ? ` Known: ${known.join(", ")}` : ""));
+    throw new ConfigError(`Unknown instance "${name}".` + (known.length ? ` Known: ${known.join(", ")}` : ""), renameHint(name, env));
   }
   const values = readInstanceFile(file);
   const isProtected = parseProtected(values.SN_PROTECTED, file);
@@ -598,6 +627,7 @@ export function loadProfileFlags(
 export function setProfileClass(name: string, dataClass: DataClass, role: EnvironmentRole, env: Env = process.env): string {
   assertName(name);
   const file = path.join(instancesDir(env), `${name}.env`);
+  if (!listed(name, env)) throw new ConfigError(`Unknown instance "${name}"`, renameHint(name, env));
   readInstanceFile(file); // a key defined twice is refused before anything changes
   const text = readFileSync(file, "utf8");
   const newline = text.includes("\r\n") ? "\r\n" : "\n";

@@ -99,24 +99,46 @@ function caseInsensitive(dir) {
   }
 }
 
-test("a profile file whose extension is in another case, which the loaders open on a case-insensitive file system, counts too (review round 1)", async (t) => {
+test("a file the file system opens under a profile's name but named otherwise, b.ENV or a Kelvin sign's K.env, is no profile for any command (review round 1)", async (t) => {
   const env = testEnv();
   mkdirSync(env.AI4SNOW_HOME, { recursive: true });
-  if (!caseInsensitive(env.AI4SNOW_HOME)) return t.skip("a case-sensitive file system loads no b.ENV as profile b");
+  if (!caseInsensitive(env.AI4SNOW_HOME)) return t.skip("a case-sensitive file system opens no b.ENV as b.env");
   writeInstance(env, "a", { host: "dev.example.com", customDomain: true });
   writeInstance(env, "b", { host: "dev-example.com", customDomain: true });
+  writeInstance(env, "k", { host: "dev-example.com.", customDomain: true });
   const dir = path.join(env.AI4SNOW_HOME, "instances");
   renameSync(path.join(dir, "b.env"), path.join(dir, "b.ENV"));
-  for (const argv of [["use", "b"], ["kb", "status", "-i", "b"], ["instances"]]) {
-    const out = await runCli(argv, { env });
-    assert.equal(out.exit, 64, argv.join(" "));
-    assert.match(out.json.message, /^Instances "a" on dev\.example\.com and "b" on dev-example\.com point at different hosts/, argv.join(" "));
+  renameSync(path.join(dir, "k.env"), path.join(dir, "\u212a.env"));
+  // Where the file system folds a Kelvin sign as APFS does, its file opens as k.env.
+  const names = ["b", ...(existsSync(path.join(dir, "k.env")) ? ["k"] : [])];
+  const listed = await runCli(["instances"], { env });
+  assert.equal(listed.exit, 0, listed.stderr);
+  assert.deepEqual(
+    listed.json.instances.map(({ name }) => name),
+    ["a"],
+  );
+  for (const name of names) {
+    for (const argv of [
+      ["kb", "status", "-i", name],
+      ["probe", "-i", name],
+      ["use", name],
+    ]) {
+      const out = await runCli(argv, { env });
+      assert.equal(out.exit, 64, argv.join(" "));
+      assert.equal(out.json.failure, "config", argv.join(" "));
+      assert.match(out.json.message, new RegExp(`^(Unknown instance|No instance) "${name}"`), argv.join(" "));
+      assert.match(out.json.hint, new RegExp(`opens as ${name}\\.env but is not named so.*rename it`), argv.join(" "));
+    }
   }
-  rmSync(path.join(dir, "a.env"));
-  const added = await runCli(["add", "c", "--host", "dev.example.com", "--user", "admin", "--custom-domain"], { env });
-  assert.equal(added.exit, 64, added.stderr);
-  assert.match(added.json.message, /^Instance "c" on dev\.example\.com would share its instance key with instance "b" on dev-example\.com/);
-  assert.equal(existsSync(path.join(dir, "c.env")), false);
+});
+
+test("a name that differs from its profile's only by case is refused with the profile's name, on every file system", async () => {
+  const env = testEnv();
+  writeInstance(env, "dev", { host: "dev.example.com", customDomain: true });
+  const out = await runCli(["kb", "status", "-i", "DEV"], { env });
+  assert.equal(out.exit, 64, out.stderr);
+  assert.match(out.json.message, /^Unknown instance "DEV"\. Known: dev/);
+  assert.match(out.json.hint, /the profile is "dev"/);
 });
 
 // Every form of --host that add takes, and the host every loader reads back from the profile it writes.
@@ -132,15 +154,18 @@ const FORMS = [
   ["https://intranet", "intranet", true],
   ["https://[2001:DB8:0::1]", "[2001:db8::1]", true],
   ["[::ffff:192.0.2.1]", "[::ffff:c000:201]", true],
+  // A quote the profile's parser strips around a whole value stays part of the host.
+  ['"dev.example.com"', '"dev.example.com"', true],
+  ["'dev.example.com'", "'dev.example.com'", true],
 ];
 
 test("add writes every host form it takes so that every loader reads it back as the same host, with the port or without (review round 1)", () => {
-  const env = testEnv();
-  let index = 0;
   for (const [given, host, customDomain] of FORMS) {
-    for (const form of [given, given.replace(/(\/?)$/, ":443$1")]) {
+    // A home of its own: two forms of different hosts may share a key, which add refuses (FIX-245).
+    const env = testEnv();
+    for (const [index, form] of [given, given.replace(/(\/?)$/, ":443$1")].entries()) {
       if (form.startsWith("dev1:")) continue; // a bare instance name takes no port
-      const name = `p${++index}`;
+      const name = `p${index}`;
       addInstance(name, form, "admin", false, env, { customDomain });
       assert.equal(profileHost(name, env), host, form);
       const shown = describeInstances(env).find((instance) => instance.name === name);

@@ -1,12 +1,12 @@
 ---
 id: CHORE-007
 title: The nightly's Linux and Windows check legs get limits that fit the `check` they run: 25 and 40 minutes
-status: todo
+status: done d008866c
 wave: CHORE
 lane: INFRA
 milestone: 0.9-internal
 priority: 1
-depends: 
+depends:
 protection:
 decisions: OD-73, OD-75, OD-77
 touches: .github/workflows/nightly.yml, test/repo-hygiene.test.js, docs/DECISIONS.md

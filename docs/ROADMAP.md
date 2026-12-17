@@ -948,7 +948,7 @@ How the table works:
 | CHORE-004 | `backlog.mjs check` refuses a `done <sha>` that HEAD's history lacks, and names the work commit of the same subject | CHORE | INFRA | 0.9-preview | 2 | — | todo | [spec](BACKLOG.md#chore-004--backlogmjs-check-refuses-a-done-sha-that-heads-history-lacks-and-names-the-work-commit-of-the-same-subject) |
 | CHORE-005 | A docs tier without `test:coverage`, with the pinned list of tests that read the docs | CHORE | INFRA | 0.9-preview | 2 | B-513 | todo | [spec](BACKLOG.md#chore-005--a-docs-tier-without-testcoverage-with-the-pinned-list-of-tests-that-read-the-docs) |
 | CHORE-006 | The review patch-id ignores context lines, so a context-only rebase keeps it | CHORE | INFRA | 0.9-preview | 2 | — | todo | [spec](BACKLOG.md#chore-006--the-review-patch-id-ignores-context-lines-so-a-context-only-rebase-keeps-it) |
-| CHORE-007 | The nightly's Linux and Windows check legs get limits that fit the `check` they run: 25 and 40 minutes | CHORE | INFRA | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#chore-007--the-nightlys-linux-and-windows-check-legs-get-limits-that-fit-the-check-they-run-25-and-40-minutes) |
+| CHORE-007 | The nightly's Linux and Windows check legs get limits that fit the `check` they run: 25 and 40 minutes | CHORE | INFRA | 0.9-internal | 1 | — | done d008866c | [spec](BACKLOG.md#chore-007--the-nightlys-linux-and-windows-check-legs-get-limits-that-fit-the-check-they-run-25-and-40-minutes) |
 <!-- backlog:table:end -->
 
 ---

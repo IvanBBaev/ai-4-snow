@@ -24967,7 +24967,9 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   assignment); FIX-149's (a statement that holds a secret's name and a comparison with a literal
   that is no value loses the literal); and FIX-207's (a ternary after a secret-named name whose
   branches say nothing loses its literals; a literal after a masked one in a `+` chain loses its
-  text; a literal in a comment after a `?` in such a value).
+  text; a literal in a comment after a `?` in such a value). Folded in by the lead's call of 15:30,
+  2026-12-17: FIX-249's review's low finding of a quadratic time in a run of glued URLs (the URL end
+  scan is quadratic too), which shows no value.
 - **Files:** `src/mask/text.ts`, `src/mask/broken.ts`, `src/mask/code.ts`, `src/mask/names.ts`,
   `src/redact.ts`, `src/mask/masking.json` (the version), the callers that mask the journal and the
   pages without the instance's host (`src/history.ts`, `src/knowledge/pages/`,
@@ -24985,7 +24987,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   4. After `Authorization:` in prose or a log, a path, a long name or an address is no credential;
      the fields that blanks split after a scheme's word or a digest count as its parameters only in
      the `name=value` form; and an unquoted call under an `Authorization` key keeps its name.
-  5. The `jwt` pattern takes linear time on a long run of `eyJ-eyJ-…`.
+  5. The `jwt` pattern takes linear time on a long run of `eyJ-eyJ-…`, and the URL end scan on a
+     long run of glued URLs.
   6. In a comment, `token: <word>` keeps its word where the word is in a closed list of plain words
      that this item adds (`none`, `missing`, `expired`, `required` and the like); any other word
      stays masked.
@@ -24999,8 +25002,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   10. The masking version rises by one.
 - **Acceptance criteria:** each form of steps 1–7 prints as written where it holds no secret, in
   each reading where it applies, beside a planted value that stays masked; the mask corpus shows
-  none of its planted values; masking twice changes nothing; the `jwt` pattern's time per character
-  is the same at two sizes; `history show` shows both entries of step 8; a planted line over 64 MiB
+  none of its planted values; masking twice changes nothing; the `jwt` pattern's time per character,
+  and the URL end scan's on glued URLs, is the same at two sizes; `history show` shows both entries of step 8; a planted line over 64 MiB
   shows its outcome; the Outcome gives the share of the mask corpus's ordinary lines masked before
   and after.
 - **Tests to add:** each form of steps 1–7 beside a planted value; the two entries of step 8; the
@@ -25730,22 +25733,63 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 
 ### FIX-282 — A change of the data class that takes a stale knowledge lock over warns, as a discover and a purge do
 - **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
-  **Depends on:** FIX-054 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Depends on:** FIX-054 · **Effort:** S · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** FIX-054's implementation, its draft `class-takeover-warning` (older than FIX-054;
   class other, OD-77 E17-Q1: what the person is told, with no control at stake; the lead's call of
   14:49, 2026-12-17): `locked()` in `src/flags/add.ts` takes a stale knowledge lock over with no
   warning, while a discover and a purge both warn. A dead discover's staged pages then go with a
-  raise, which sweeps discover's staging with the `builds` store, and nothing says so.
-- **Files:** `src/flags/add.ts`, the class and lock tests, README.md.
+  raise, which sweeps discover's staging with the `builds` store, and nothing says so. Folded in by
+  the lead's call of 15:19, 2026-12-17: FIX-054's review draft `busy-startedat-holder` (class other):
+  `schemas/discover.v1.json`, `src/output.ts` and `src/knowledge/discover.ts` describe a busy
+  discover's `startedAt` as the start of the discover that holds the lock, while a purge or a change
+  of the data class can hold it.
+- **Files:** `src/flags/add.ts`, `schemas/discover.v1.json`, `src/output.ts`,
+  `src/knowledge/discover.ts`, the class and lock tests, README.md. The review is security, as
+  `src/flags/add.ts` is a security path, and covers the contract paths too (`schemas/**`,
+  `src/output.ts`).
 - **What to do:** where a change of the data class (a raise or the `class` command) takes a stale
   holder over, the command warns as a discover and a purge do, naming the dead holder's purpose
   (FIX-054), and where a raise then sweeps discover's staging, it says that the staged pages are
-  gone and that the next discover reads from the start.
+  gone and that the next discover reads from the start. A busy discover's `startedAt` is described as
+  the start of whatever holds the lock, as FIX-054's purpose names it.
 - **Acceptance criteria:** a raise and the `class` command over a stale discover's lock each warn,
   naming the discover and the staged pages; over a stale purge's lock the warning names the purge;
-  a change of the data class that takes no lock over prints no such warning.
-- **Tests to add:** each case, with the stale holder planted.
+  a change of the data class that takes no lock over prints no such warning; the schema's and the
+  output's descriptions of `startedAt` name the holder, not a discover.
+- **Tests to add:** each case, with the stale holder planted; the schema test of the description.
+
+### FIX-283 — The values FIX-249's review left showing are masked: a cookie's `name=value` after a bare comma, a braced password read in part, a PEM body whose header lies outside the source window
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-248 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-249's review, its low findings that its Outcome left "for the 0.9-preview
+  refinement" (older than FIX-249). Each shows a value, so OD-77 (E17-Q1) puts it in the cut (the
+  lead's call of 15:30, 2026-12-17):
+  1. `"Cookie": "a=b", sid=<value>` keeps the `name=value` after a bare comma;
+  2. a braced password that holds a quote, or a text glued after its `}`, is read in part, so the
+     rest of the password shows;
+  3. in `error.source`, a PEM key whose `BEGIN` line lies outside the source window shows its body
+     lines, as `maskSourceLines` starts a block only at that line.
+  The same review's quadratic time in a run of glued URLs shows no value and goes to FIX-256.
+- **Files:** `src/mask/text.ts`, `src/mask/code.ts` (`maskSourceLines`), `src/mask/masking.json` (the
+  version), `test/mask-formats.test.js`, `test/support/mask-corpus.mjs`, the tests that print masked
+  output (`test/cli/outcome.test.js`, `test/history*.test.js`), SECURITY.md, CHANGELOG.md.
+- **What to do:** fail closed, each form beside a neighbour that names no secret and stays as written:
+  1. After a `Cookie` pair, in a header's form or a JSON pair, a bare comma continues the cookie
+     list, so each `name=value` after it is masked as a cookie's value.
+  2. A braced password is masked to its closing brace whatever quotes it holds, and a text glued
+     after the `}` is masked with it where the value's end is in doubt.
+  3. In `error.source`, the lines from the window's start to an `END` line with no `BEGIN` before it
+     in the window are masked as a PEM body, and so is a run at the window's start of lines in a PEM
+     body's shape.
+  The Outcome may keep a form as a documented limit only where no rule masks it without masking
+  plain words, and names the neighbour that rule would break. The masking version rises by one,
+  after FIX-248's.
+- **Acceptance criteria:** each form's planted value is masked in each reading where it applies (a
+  result string, a log line, a source window); each neighbour prints as written; the mask corpus
+  shows none of its planted values; masking twice changes nothing; the linear-scan tests pass.
+- **Tests to add:** each form and its neighbour, in each reading.
 
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·

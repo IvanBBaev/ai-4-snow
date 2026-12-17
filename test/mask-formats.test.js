@@ -520,3 +520,28 @@ test("B-240 AC3: src/mask/ is a leaf: it imports only its own files and the vend
   for (const name of modules) assert.deepEqual(outside(`src/mask/${name}`, readFileSync(path.join(REPO_ROOT, "src", "mask", name), "utf8")), [], name);
   assert.deepEqual(outside("src/mask/text.ts", 'import { isSecretFieldName } from "../analyzer/api.js";'), ["src/analyzer/api.ts"]);
 });
+
+test("FIX-212: a secret assigned through a quoted property name in brackets is masked in error.source and in a log line, as one assigned through a dotted name is", () => {
+  const value = ["blue", "horse7"].join("");
+  const texts = [
+    `x['password'] = '${value}'`,
+    `x["password"] = "${value}";`,
+    `cfg[ 'api_key' ]='${value}'`,
+    `x[\`token\`] += '${value}'`,
+    `a.b['password'] == '${value}'`,
+    `Error at line 3: user['client_secret'] = '${value}' failed`,
+    `{ ['password']: '${value}' }`,
+  ];
+  for (const text of texts) {
+    const dotted = text.replace(/\[\s*["'`](\w+)["'`]\s*\]/, ".$1");
+    assert.ok(!maskLogLine(dotted).value.includes(value), `a dotted name: ${dotted}`);
+    assert.ok(!maskLogLine(text).value.includes(value), `a log line: ${text}`);
+    const run = redactRun({ returned: false, logs: [text], error: { message: "boom", source: ["var ok = 1;", text, "return ok;"] } });
+    assert.ok(!JSON.stringify(run).includes(value), `error.source: ${text}`);
+    assert.equal(maskLogLine(maskLogLine(text).value).value, maskLogLine(text).value, `twice: ${text}`);
+  }
+  // Indexes that name no secret, and a secret's name in an index of something else, stay as they are.
+  for (const text of [`x['name'] = '${value}'`, `list['password'].length`, `x['password']`, `a['token'] != null`, `b['note'] = 'hello world'`]) {
+    assert.equal(maskLogLine(text).value, text, text);
+  }
+});

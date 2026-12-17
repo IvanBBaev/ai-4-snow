@@ -1616,6 +1616,14 @@ reviewed repository code).
   ticket and a suppression's reason never hold a secret, a token or a password and that a ticket is
   named by its number, and the `--reason` and `--ticket` help says so too. Keep secrets out of a
   profile's `SN_TICKET_WAIVER` as well: a person writes it, and the guide speaks only to the agent.
+  `history show` and `list` read every free-text string of a line that way, a message, a failure or a
+  note in a nested object, not only the reason, the ticket and the waiver (FIX-212); a member the CLI
+  writes in a fixed form (an id, a time, a version, a host, a rule's name, a fingerprint) keeps its
+  log-line reading, and the file stays as written. Masking version 17 (FIX-212) reads a secret assigned
+  through a quoted property name in brackets (`x['password'] = '<value>'`, either quote or a backtick)
+  in a log line and in a condition as one assigned through a dotted name is; of 196,942 distinct ordinary
+  lines (the fixtures, golden files, eval tasks, skills, docs, src and test) 8 (0.004%) are masked more,
+  all of them an assignment or a type through a quoted index (`headers["Proxy-Authorization"] = …`).
   Every value, stored or shown,
   is masked again until masking it again changes nothing (three passes at most; text that a third
   pass still changes, such as

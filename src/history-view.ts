@@ -30,8 +30,50 @@ function shownScript(line: Record<string, unknown>, script: string): string {
 const FINGERPRINT = /^[0-9a-f]{8}:[0-9a-f]{64}$/;
 const FINGERPRINTS = new Set(["scriptHmac", "inputHmac", "hmac"]);
 
-/** The members that hold a person's free text, read as the journal writes them (src/history.ts maskLine, FIX-157), wherever they stand: a line an older version wrote can have them elsewhere. */
-const PERSON_TEXT = new Set(["reason", "ticket", "ticketWaiver"]);
+/**
+ * The members the CLI writes in a fixed form, never as free text: an id, a time, a version, a name the CLI
+ * or the instance gives, a code, a rule's name, a fingerprint. They keep the log-line reading; every other string
+ * of a line is a person's free text, read as FIX-157 reads a reason (FIX-212), wherever it stands.
+ */
+const FIXED_FORM = new Set([
+  "v",
+  "kind",
+  "id",
+  "at",
+  "command",
+  "instance",
+  "host",
+  "user",
+  "cliVersion",
+  "dataClass",
+  "role",
+  "authId",
+  "nonceTag",
+  "historyId",
+  "rollbackContext",
+  "reversible",
+  "rollbackUntil",
+  "rollbackUntilSource",
+  "historyExpires",
+  "historyExpiresSource",
+  "t0",
+  "t1",
+  "decision",
+  "engine",
+  "action",
+  "rule",
+  "store",
+  "from",
+  "to",
+  "why",
+  "ran",
+  "cancel",
+  "version",
+  "name",
+  "step",
+  "generated",
+  "story",
+]);
 
 /** True for a value a secret-named member hides: null, booleans and empty values say nothing. */
 function holdsValue(value: unknown): boolean {
@@ -40,24 +82,36 @@ function holdsValue(value: unknown): boolean {
 }
 
 /**
- * A copy of an entry (or a list of them) with its secrets masked by the current rules: a `script` as code, a
- * reason, a ticket and a waiver as a person's free text (FIX-157), every other string and each member's name
- * as a log line, and the whole value of a member whose name names a secret. A fingerprint the journal wrote
- * stays, as do the order of the members and, under any other name, numbers, booleans and null.
+ * One string member of a line, as `history show` prints it (FIX-212): a `script` as code, a fingerprint as
+ * written, a member the CLI writes in a fixed form as a log line, and every other member as a person's free text
+ * (FIX-157). Only the script's reading looks at `line`. Pure and linear; it masks to itself (its output, read again
+ * as the line would be after the script is masked, is unchanged), which src/history.ts's scrub relies on.
  */
-export function maskShown(value: unknown, depth = 0): unknown {
-  if (typeof value === "string") return maskLogLine(value).value;
+export function shownText(name: string, value: string, line: Record<string, unknown>): string {
+  if (name === "script") return shownScript(line, value);
+  if (FINGERPRINTS.has(name) && FINGERPRINT.test(value)) return value;
+  if (FIXED_FORM.has(name)) return maskLogLine(value).value;
+  return maskPersonText(value).value;
+}
+
+/**
+ * A copy of an entry (or a list of them) with its secrets masked by the current rules: every string by its
+ * member (shownText: a `script` as code, a fixed-form member as a log line, any other as a person's free text),
+ * each member's name as a log line, and the whole value of a member whose name names a secret. A fingerprint the
+ * journal wrote stays, as do the order of the members and, under any other name, numbers, booleans and null.
+ */
+export function maskShown(value: unknown, depth = 0, name = "", line: Record<string, unknown> = {}): unknown {
+  if (typeof value === "string") return name === "" ? maskLogLine(value).value : shownText(name, value, line);
   if (value === null || typeof value !== "object") return value;
   if (depth >= MAX_DEPTH) return MARKER;
-  if (Array.isArray(value)) return value.map((item) => maskShown(item, depth + 1));
+  // A string in a list is read by the member the list stands in.
+  if (Array.isArray(value)) return value.map((item) => maskShown(item, depth + 1, name, line));
   const record = value as Record<string, unknown>;
   // fromEntries defines own properties, so a "__proto__" member stays a plain one.
   return Object.fromEntries(
-    Object.entries(record).map(([name, item]) => {
-      if (name === "script" && typeof item === "string") return [name, shownScript(record, item)];
-      if (FINGERPRINTS.has(name) && typeof item === "string" && FINGERPRINT.test(item)) return [name, item];
-      if (PERSON_TEXT.has(name) && typeof item === "string") return [name, maskPersonText(item).value];
-      return [maskLogLine(name).value, isSecretName(name) && holdsValue(item) ? MARKER : maskShown(item, depth + 1)];
-    }),
+    Object.entries(record).map(([key, item]) => [
+      maskLogLine(key).value,
+      isSecretName(key) && holdsValue(item) ? MARKER : maskShown(item, depth + 1, key, record),
+    ]),
   );
 }

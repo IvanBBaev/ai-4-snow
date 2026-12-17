@@ -2199,6 +2199,11 @@ function operand(text: string, start: number, i: number, j: number, end: number)
   let before = opened - 1;
   while (before >= start && opened - before <= SPACE_MAX && isSpace(text[before])) before--;
   const bracket = before >= start ? text[before] : undefined;
+  // A property named by a quoted index (`x['password'] = '…'`) is read as a dotted one is (FIX-212): its operator follows the `]`.
+  if (bracket === "[") {
+    const close = skipSpace(text, named, end);
+    if (text[close] === "]") return { k: close + 1, quoted };
+  }
   return bracket === "(" ? { k, quoted, comma: "call", call: before } : bracket === "[" ? { k, quoted, comma: "pair" } : { k, quoted };
 }
 

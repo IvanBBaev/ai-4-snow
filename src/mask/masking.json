@@ -58,6 +58,11 @@
       "version": 16,
       "relaxes": false,
       "what": "FIX-149: in a secret's value (after its name and `=`, `:` or any compound assignment), a literal compared with any operand (`==`, `===`, `!=`, `!==`, a getter's call too: `current.getValue('u_token')`), the literal after the operator and the one before it, is masked in every reading, added to what version 15 hides."
+    },
+    {
+      "version": 17,
+      "relaxes": false,
+      "what": "FIX-212: a secret assigned through a quoted property name in brackets (x['password'] = '...', either quote, a backtick too) is masked in a log line and in a condition as one assigned through a dotted name is, added to what version 16 hides."
     }
   ],
   "fieldNames": [

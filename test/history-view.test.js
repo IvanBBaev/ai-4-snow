@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { appendHistory, historyFile, maskLine, readHistory } from "../build/history.js";
-import { maskShown } from "../build/history-view.js";
+import { maskShown, shownText } from "../build/history-view.js";
 import { MARKER, MASK_VERSION, maskLogLine } from "../build/mask/index.js";
 import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
@@ -288,4 +288,101 @@ test("history show and list keep the budget and the tripwire on what is printed"
     listed.json.entries.map((entry) => entry.id),
     ["next", "short", "long"],
   );
+});
+
+// FIX-212: the person-text reading of every free-text member of an old line, and shownText, the one reading of a member.
+const SHAPES = ["Zq7Kw9VQGfbU2xLmP4nR8sT1", "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822c", "kq8mz3vx0p2rt9w4y6b1n5c7"];
+
+test("FIX-212: a bare secret in any free-text member of an old line prints masked in history show and list; the file keeps it, and fixed-form members and a line written now print as written", async () => {
+  const [a, b, c] = SHAPES;
+  const fingerprint = `1a2b3c4d:${"ab".repeat(32)}`;
+  const lines = [
+    started("old", {
+      v: 3,
+      host: "dev1.service-now.com",
+      cliVersion: "1.2.3",
+      inputHmac: fingerprint,
+      flags: { note: `x ${a}`, nested: { text: `y ${b}`, list: [`z ${c}`] } },
+      extra: { message: `m ${a}` },
+    }),
+    finished("old", { ok: false, ran: "unknown", failure: `bad ${b}`, message: `said ${c}` }),
+    {
+      v: 3,
+      kind: "blocked",
+      id: "refused",
+      at: AT,
+      command: "run",
+      instance: "dev",
+      decision: "blocked",
+      failure: "blocked",
+      message: `refused ${a}`,
+      flags: {},
+      analysis: { engine: "e", decision: "block", findings: [{ rule: "PERF-LIMIT", action: "block", line: 1 }] },
+    },
+    { at: AT, message: `legacy ${b}`, result: { ok: true, returned: false } },
+    // Written now: nothing in it for the reading to find.
+    started("now", { reason: "fix the import", ticket: "CHG0030012", flags: { file: "update-set.xml" } }),
+    finished("now", { ok: true, ran: "yes", message: "42 records updated in sys_user_group" }),
+  ];
+  const { env, file } = journal(lines);
+  const before = readFileSync(file, "utf8");
+  for (const secret of SHAPES) assert.ok(before.includes(secret), "planted");
+  for (const format of FORMATS) {
+    const out = [];
+    for (const id of ["old", "refused", "now"]) out.push(await runCli(["history", "show", id, "-i", "dev", ...format], { env }));
+    const listed = await runCli(["history", "list", "-i", "dev", ...format], { env });
+    for (const { exit, stdout, stderr } of [listed, ...out]) {
+      assert.equal(exit, 0, stdout);
+      for (const secret of SHAPES) assert.ok(!stdout.includes(secret) && !stderr.includes(secret), `${format.join(" ") || "plain"}: ${secret} in ${stdout}`);
+    }
+    const [old, refused, now] = out.map((run) => run.json.entry);
+    assert.equal(old.started.flags.note, `x ${M}`);
+    assert.deepEqual(old.started.flags.nested, { text: `y ${M}`, list: [`z ${M}`] });
+    assert.equal(old.started.extra.message, `m ${M}`);
+    assert.equal(old.finished.outcome.failure, `bad ${M}`);
+    assert.equal(old.finished.outcome.message, `said ${M}`);
+    assert.equal(refused.blocked.message, `refused ${M}`);
+    // Fixed forms keep their reading.
+    assert.equal(old.started.host, "dev1.service-now.com");
+    assert.equal(old.started.cliVersion, "1.2.3");
+    assert.equal(old.started.inputHmac, fingerprint);
+    assert.equal(refused.blocked.analysis.findings[0].rule, "PERF-LIMIT");
+    // A line written now prints as it was written.
+    assert.equal(now.started.reason, "fix the import");
+    assert.equal(now.started.ticket, "CHG0030012");
+    assert.equal(now.started.flags.file, "update-set.xml");
+    assert.equal(now.finished.outcome.message, "42 records updated in sys_user_group");
+  }
+  assert.equal(readFileSync(file, "utf8"), before, "the file stays as it was written");
+  const legacy = JSON.stringify(maskShown({ at: AT, message: `legacy ${SHAPES[1]}` }));
+  assert.ok(!legacy.includes(SHAPES[1]));
+});
+
+test("FIX-212: shownText reads each member alike and masks to itself, so that a scrub of the file does not change at every sweep", () => {
+  const [a, b, c] = SHAPES;
+  const script = `var password = "${a}";\nvar other = "${b}";\nreturn 1;`;
+  const members = [
+    ["reason", `deploy fix ${a}`],
+    ["ticket", `CHG0001,${b}`],
+    ["ticketWaiver", `waived by the lead, ${c}`],
+    ["message", `refused ${a} and password=${b}`],
+    ["failure", `bad ${c}`],
+    ["reason", `${a},${b};${c}`],
+    ["message", "a plain message with no secret in it"],
+    ["rule", "PERF-LIMIT"],
+    ["script", script],
+    ["script", `var x = (`],
+  ];
+  for (const [name, value] of members) {
+    for (const line of [{}, { scriptMasked: true, maskVersion: 8 }, { scriptMasked: true }]) {
+      const once = shownText(name, value, line);
+      const again = shownText(name, once, name === "script" ? { ...line, scriptMasked: true, maskVersion: MASK_VERSION } : line);
+      assert.equal(again, once, `${name} twice: ${value}`);
+    }
+  }
+  for (const [name, value] of members.filter(([name]) => name !== "script" && name !== "rule"))
+    assert.ok(![a, b, c].some((secret) => shownText(name, value, {}).includes(secret)), name);
+  assert.equal(shownText("rule", "PERF-LIMIT", {}), "PERF-LIMIT");
+  assert.deepEqual(maskShown({ message: `m ${a}` }), { message: `m ${M}` });
+  assert.equal(maskShown({ script }).script, shownText("script", script, { script }));
 });

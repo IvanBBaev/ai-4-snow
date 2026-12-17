@@ -1936,6 +1936,14 @@ reviewed repository code).
   (`abcIN` of `abcINxK7q2…`) shows in a condition and a log line (a rule would mask the field of every encoded query,
   `stateINnew,open`); (8) a ternary's branch after `//` on its own line, and a value that a `/` swallows in garbled text, show (a rule would
   mask a comment that explains a branch, and a division `x ? 6 / 3 : 'z'`).
+  Masking version 22 (FIX-283) masks what version 19's review left showing: a cookie's `name=value` after a bare comma
+  that follows a masked cookie pair (a header or a JSON member), when its value holds a digit and a letter or is quoted;
+  a braced password (`Password={a'b}`) to its closing brace whatever quotes it holds, with the text glued after the
+  brace (an object's first member `{"a": 1}` stays); and, in `error.source`, a PEM body whose header lies outside the
+  window: the lines from the window's start to an END line that has no BEGIN before it, and a run of two or more
+  base64 lines at its start. Still shown, as a limit: a plain-word value after a comma (`Cookie: a=b, c=hunter`), which no
+  rule tells from `status=500` or `user=svc.bob`, and a JSON object that is the value of a password's name
+  (`password: {"hint": "x"} tail`).
   Every value, stored or shown,
   is masked again until masking it again changes nothing (three passes at most; text that a third
   pass still changes, such as

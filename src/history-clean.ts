@@ -17,6 +17,8 @@ import { NOFOLLOW } from "./fs/ops.js";
 export interface CleanNote {
   /** The scrub whose rules the lines meet. */
   scrub: number;
+  /** The masking whose rules the lines' text meets (FIX-250); a note without one is an older CLI's, and says nothing. */
+  mask?: number;
   /** Device, inode, size, modification and change times then: the same ones mean the same bytes. */
   signature: string;
   inode: string;
@@ -50,10 +52,10 @@ export function tailDigest(fd: number, offset: number): string | undefined {
 /**
  * The byte up to which an open file is known clean by `note`: its whole size when nothing about it
  * changed, the noted byte when the file only grew, and 0 (nothing is known) for anything else: no
- * note, another scrub's, another file, one cut or rewritten, or changed in place with its size kept.
+ * note, another scrub's or masking's, another file, one cut or rewritten, or changed in place with its size kept.
  */
-export function cleanUpTo(note: CleanNote | undefined, scrub: number, fd: number, stat: BigIntStats): number {
-  if (note === undefined || note.scrub !== scrub) return 0;
+export function cleanUpTo(note: CleanNote | undefined, version: { scrub: number; mask: number }, fd: number, stat: BigIntStats): number {
+  if (note === undefined || note.scrub !== version.scrub || note.mask !== version.mask) return 0;
   if (note.signature === signatureOf(stat)) return Number(stat.size);
   if (note.inode !== String(stat.ino) || BigInt(note.offset) >= stat.size) return 0;
   return tailDigest(fd, note.offset) === note.tail ? note.offset : 0;
@@ -61,9 +63,10 @@ export function cleanUpTo(note: CleanNote | undefined, scrub: number, fd: number
 
 function isNote(value: unknown): value is CleanNote {
   if (value === null || typeof value !== "object") return false;
-  const { scrub, signature, inode, offset, tail } = value as Record<string, unknown>;
+  const { scrub, mask, signature, inode, offset, tail } = value as Record<string, unknown>;
   return (
     typeof scrub === "number" &&
+    (mask === undefined || typeof mask === "number") &&
     typeof signature === "string" &&
     typeof inode === "string" &&
     typeof tail === "string" &&

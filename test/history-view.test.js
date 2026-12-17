@@ -13,7 +13,7 @@ import { tempDir } from "./support/tmp.mjs";
 
 const M = MARKER;
 const AT = "2026-01-02T00:00:00.000Z";
-const SCRUBBED = '{"v":3,"kind":"scrubbed","at":"2026-01-01T00:00:00.000Z","scrub":3}';
+const SCRUBBED = JSON.stringify({ v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 3, mask: MASK_VERSION });
 
 // Planted values, each put together here so that no committed line looks like a credential. A value next to a
 // secret's name, and one that only its own shape gives away.
@@ -54,7 +54,7 @@ function journal(lines) {
 
 const FORMATS = [[], ["--pretty"], ["--ascii"], ["--verbose"], ["--pretty", "--ascii"]];
 
-test("lines written before the journal was masked, or under an older masking, print masked in history show and list, and stay as they are on disk", async () => {
+test("lines written before the journal was masked, or under an older masking, print masked in history show and list; the sweep masks their free text on disk once (FIX-250), and printing writes nothing", async () => {
   secrets.length = 0;
   const lines = [
     // Before B-276: nothing of the line was masked.
@@ -93,6 +93,17 @@ test("lines written before the journal was masked, or under an older masking, pr
   const stored = secrets.filter((secret) => before.includes(secret));
   assert.equal(stored.length, secrets.length, "every secret is planted in the journal");
   assert.ok(secrets.length >= 36, `${secrets.length} secrets planted`);
+  // FIX-250: the read's sweep masked again the free text the journal writes (the script, the reason, the ticket, the
+  // waiver, the messages, the outcome's failure, a suppression's reason); a blocked line's failure code and an 0.1
+  // line's result are no such text, and keep what they held.
+  const swept = readFileSync(file, "utf8");
+  const kept = [lines[4].failure, lines[5].result.failure, lines[5].result.message];
+  for (const secret of secrets)
+    assert.equal(
+      swept.includes(secret),
+      kept.some((member) => member.includes(secret)),
+      secret,
+    );
   for (const format of FORMATS) {
     const listed = await runCli(["history", "list", "-i", "dev", ...format], { env });
     const shown = [];
@@ -113,7 +124,7 @@ test("lines written before the journal was masked, or under an older masking, pr
     assert.equal(oversized.started.ticketWaiver, `waiver: password=${M} and ${M} end`);
     assert.equal(listed.json.entries.find((entry) => entry.id === "refused").failure, `blocked: password=${M} and ${M} end`);
   }
-  assert.equal(readFileSync(file, "utf8"), before, "printing writes nothing to the journal");
+  assert.equal(readFileSync(file, "utf8"), swept, "printing writes nothing to the journal");
 });
 
 test("FIX-157: a bare secret in the reason, ticket, waiver or suppression reason of a line written without the reading of a person's text prints masked in history show", async () => {
@@ -150,6 +161,9 @@ test("FIX-157: a bare secret in the reason, ticket, waiver or suppression reason
   );
   const shown = [];
   for (const id of ["older", "refused", "oversized"]) shown.push(await runCli(["history", "show", id, "-i", "dev"], { env }));
+  // FIX-250: the first command's sweep masked them on disk too.
+  const swept = readFileSync(file, "utf8");
+  for (const value of values) assert.ok(!swept.includes(value), `${value} on disk`);
   for (const { exit, stdout } of shown) {
     assert.equal(exit, 0, stdout);
     for (const value of values) assert.ok(!stdout.includes(value), `${value} in ${stdout}`);
@@ -158,15 +172,15 @@ test("FIX-157: a bare secret in the reason, ticket, waiver or suppression reason
   assert.deepEqual([older.started.reason, older.started.ticket, older.started.ticketWaiver], [`deploy fix ${M}`, `CHG0001,${M}`, `waived by the lead, ${M}`]);
   assert.equal(refused.blocked.analysis.suppressions[0].reason, `approved ${M}`);
   assert.deepEqual([oversized.started.reason, oversized.started.ticket], [`see ${M}`, `INC0001:${M}`]);
-  assert.equal(readFileSync(file, "utf8"), before, "printing writes nothing to the journal");
+  assert.equal(readFileSync(file, "utf8"), swept, "printing writes nothing to the journal");
 });
 
-test("a line over the reader's limit shows its leading members masked", () => {
+test("a line over the reader's limit shows its leading members masked, as the sweep wrote them (FIX-250)", () => {
   secrets.length = 0;
   const { env } = journal([{ ...started("big", { reason: text("reason"), ticket: text("CHG1") }), script: `return "${"s".repeat(5000)}";` }]);
   const [record] = readHistory("dev", dataDir(env), { maxLine: 2000 });
   assert.equal(typeof record.started.oversized, "number");
-  assert.ok(secrets.every((secret) => JSON.stringify(record).includes(secret)));
+  assert.ok(!secrets.some((secret) => JSON.stringify(record).includes(secret)), "the sweep masked them on disk");
   const shown = JSON.stringify(maskShown(record));
   for (const secret of secrets) assert.ok(!shown.includes(secret), shown);
 });

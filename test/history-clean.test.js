@@ -10,6 +10,7 @@ import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { appendHistory, historyFile, historyFirstLineReads, purgeHistory, readHistory } from "../build/history.js";
 import { cleanNoteFile } from "../build/history-clean.js";
+import { MASK_VERSION } from "../build/mask/index.js";
 import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
 import { tempDir } from "./support/tmp.mjs";
@@ -18,7 +19,7 @@ const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 const CANARY = "canary-value-131";
 const SCRIPT = "return 2;";
 const PLAIN = [sha256(SCRIPT), sha256("input"), sha256("a,b\n1,2\n"), sha256(CANARY)];
-const MARKER = JSON.stringify({ v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 3 });
+const MARKER = JSON.stringify({ v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 3, mask: MASK_VERSION });
 const AT = "2026-01-03T00:00:00.000Z";
 
 const started = (id, extra = {}) => ({

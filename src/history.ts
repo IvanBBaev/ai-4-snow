@@ -283,6 +283,8 @@ export interface ScrubbedMarker {
   kind: "scrubbed";
   at: string;
   scrub: number;
+  /** FIX-250: the masking that masked the file's text (src/mask); a marker without it is older than every masking. */
+  mask?: number;
 }
 
 /**
@@ -643,6 +645,63 @@ export function scrubLine(line: unknown, keyOf?: HistoryOptions["keyOf"]): unkno
   }
   if (line.v === undefined && isRecord(line.result)) return { ...line, result: scrubLegacyResult(line.result) };
   return line;
+}
+
+/**
+ * `history show`'s reading of one member (src/history-view.ts maskShown): a script as code, read as masked once the
+ * masking that wrote it outlines (version 8 on), a person's free text by its shapes too, anything else as a log line.
+ * A stand-in for the export FIX-212 adds (`shownText`), which replaces it, so that the scrub and `history show` read
+ * every member alike and show's second pass changes nothing.
+ */
+function shownText(name: string, value: string, line: Record<string, unknown>): string {
+  if (name === "script") {
+    const judged = line.scriptMasked === true && typeof line.maskVersion === "number" && line.maskVersion >= 8;
+    return maskScript(value, judged).value;
+  }
+  if (name === "reason" || name === "ticket" || name === "ticketWaiver") return maskPersonText(value).value;
+  return maskLogLine(value).value;
+}
+
+/** `record` with each named string member read again by shownText; the same object when none changes. */
+function shownMembers(record: Record<string, unknown>, names: readonly string[], line: Record<string, unknown>): Record<string, unknown> {
+  let next = record;
+  for (const name of names) {
+    const value = record[name];
+    if (typeof value !== "string") continue;
+    const shown = shownText(name, value, line);
+    if (shown === value) continue;
+    if (next === record) next = { ...record };
+    next[name] = shown;
+  }
+  return next;
+}
+
+/**
+ * FIX-250: a line's free text masked again by the current masking, as `history show` reads each member (shownText),
+ * so that a value an older masking let through is no longer on disk and show's second pass changes nothing: the
+ * script, the reason, the ticket and the waiver, the outcome's message and failure, a blocked line's message and its
+ * suppressions' reasons, where they stand. Ids, hashes, names and every other member keep their text. A script that
+ * changes names the current masking (`scriptMasked`, `maskVersion`), as one masked when written does. The same object
+ * when nothing changes.
+ */
+function maskedAgain(line: unknown): unknown {
+  if (!isRecord(line) || isMarker(line) || isDropped(line)) return line;
+  let next = shownMembers(line, ["reason", "ticket", "ticketWaiver", "message"], line);
+  if (typeof line.script === "string") {
+    const script = shownText("script", line.script, line);
+    if (script !== line.script) next = { ...next, script, scriptMasked: true, maskVersion: MASK_VERSION };
+  }
+  if (isRecord(line.outcome)) {
+    const outcome = shownMembers(line.outcome, ["message", "failure"], line);
+    if (outcome !== line.outcome) next = { ...next, outcome };
+  }
+  const analysis = line.analysis;
+  if (isRecord(analysis) && Array.isArray(analysis.suppressions)) {
+    const before: unknown[] = analysis.suppressions;
+    const suppressions = before.map((item) => (isRecord(item) ? shownMembers(item, ["reason"], line) : item));
+    if (suppressions.some((item, index) => item !== before[index])) next = { ...next, analysis: { ...analysis, suppressions } };
+  }
+  return next;
 }
 
 function isMarker(line: unknown): boolean {
@@ -1089,12 +1148,12 @@ function scrubPiece(piece: Piece, { keyOf, maxLine }: HistoryOptions): { text: s
   if ("text" in piece && piece.parsed !== undefined) {
     const { text, parsed } = piece;
     if (isMarker(parsed)) return null;
-    const value = scrubLine(parsed, keyOf);
+    const value = maskedAgain(scrubLine(parsed, keyOf));
     if (value === parsed || JSON.stringify(value) === JSON.stringify(parsed)) return { text: lineText(text, maxLine), value };
     return { text: lineText(JSON.stringify(value), maxLine), value };
   }
   const shown = pieceValue(piece);
-  const value = shown === undefined || isMarker(shown) || isDropped(shown) ? droppedLine(pieceHead(piece), piece.bytes) : scrubLine(shown, keyOf);
+  const value = shown === undefined || isMarker(shown) || isDropped(shown) ? droppedLine(pieceHead(piece), piece.bytes) : maskedAgain(scrubLine(shown, keyOf));
   return { text: lineText(JSON.stringify(value), maxLine), value };
 }
 
@@ -1112,20 +1171,50 @@ function scrubFileLine(line: FileLine, options: HistoryOptions, keep: (value: un
   return texts.length ? texts.join("\n") : null;
 }
 
-function markerLine(now: number): string {
-  const marker: ScrubbedMarker = { v: HISTORY_VERSION, kind: "scrubbed", at: new Date(now).toISOString(), scrub: SCRUB_VERSION };
+/** A marker line of this version: its time (a time it keeps, or now), the scrub and the masking (FIX-250). */
+function markerLine(at: number | string): string {
+  const time = typeof at === "string" ? at : new Date(at).toISOString();
+  const marker: ScrubbedMarker = { v: HISTORY_VERSION, kind: "scrubbed", at: time, scrub: SCRUB_VERSION, mask: MASK_VERSION };
   return JSON.stringify(marker);
+}
+
+function markerOf(text: string): ScrubbedMarker | undefined {
+  const marker = parseOne(text);
+  return isMarker(marker) ? (marker as ScrubbedMarker) : undefined;
 }
 
 /** The scrub version a marker line names; undefined when the text is no marker. */
 function markerVersion(text: string): number | undefined {
-  const marker = parseOne(text);
-  return isMarker(marker) && typeof (marker as ScrubbedMarker).scrub === "number" ? (marker as ScrubbedMarker).scrub : undefined;
+  const scrub = markerOf(text)?.scrub;
+  return typeof scrub === "number" ? scrub : undefined;
 }
 
-/** A marker line of the current scrub (or a later one). */
+/** The masking a marker line names (FIX-250); 0 for one without, which is older than every masking. */
+function markerMask(text: string): number {
+  const mask = markerOf(text)?.mask;
+  return typeof mask === "number" ? mask : 0;
+}
+
+/** A marker line of the current scrub and masking, or a later one: a later scrub, whatever masking it names. */
 function isCurrentMarker(text: string): boolean {
-  return (markerVersion(text) ?? 0) >= SCRUB_VERSION;
+  const version = markerVersion(text) ?? 0;
+  return version > SCRUB_VERSION || (version === SCRUB_VERSION && markerMask(text) >= MASK_VERSION);
+}
+
+/** A marker line a newer version wrote: a later scrub, or this scrub with a later masking. Its file is that version's to judge. */
+function isNewerMarker(text: string): boolean {
+  const version = markerVersion(text) ?? 0;
+  return version > SCRUB_VERSION || (version === SCRUB_VERSION && markerMask(text) > MASK_VERSION);
+}
+
+/**
+ * The first line a rewrite writes: the file's marker when it is current; one that keeps the time of a marker of this
+ * scrub whose masking alone is older (FIX-250, as FIX-131 keeps a marker's time); else a new one.
+ */
+function nextMarker(first: string, now: number): string {
+  if (isCurrentMarker(first)) return first;
+  const at = markerOf(first)?.at;
+  return markerLine(markerVersion(first) === SCRUB_VERSION && isIsoTime(at) ? at : now);
 }
 
 /** How many first lines were read (a test counts the sweep's reads of one run, B-239). */
@@ -1201,7 +1290,7 @@ function noteClean(file: string, fd: number, stat: BigIntStats, offset: number, 
     CLEAN.delete(file);
     return;
   }
-  const note: CleanNote = { scrub: SCRUB_VERSION, signature: signatureOf(stat), inode: String(stat.ino), offset, tail };
+  const note: CleanNote = { scrub: SCRUB_VERSION, mask: MASK_VERSION, signature: signatureOf(stat), inode: String(stat.ino), offset, tail };
   CLEAN.set(file, note);
   if (keep && !options.oldLayout) writeCleanNote(file, note);
 }
@@ -1221,7 +1310,7 @@ function noteRewritten(file: string, written: number, options: SweepOptions): vo
 function noteAppended(file: string, before: number, after: number, options: SweepOptions): void {
   const note = CLEAN.get(file);
   if (note === undefined) return;
-  if (note.scrub !== SCRUB_VERSION) CLEAN.delete(file);
+  if (note.scrub !== SCRUB_VERSION || note.mask !== MASK_VERSION) CLEAN.delete(file);
   else if (note.offset === before)
     withFile(file, (fd, stat) => {
       if (Number(stat.size) === after) noteClean(file, fd, stat, after, options, false);
@@ -1249,16 +1338,19 @@ function isScrubbed(file: string, options: SweepOptions): boolean {
     const first = firstLineOf(fd);
     const version = markerVersion(first) ?? 0;
     if (version < SCRUB_VERSION) return false;
-    if (version > SCRUB_VERSION) {
-      CLEAN.set(file, { scrub: version, signature, inode: "", offset: 0, tail: "" });
+    if (isNewerMarker(first)) {
+      CLEAN.set(file, { scrub: version, mask: markerMask(first), signature, inode: "", offset: 0, tail: "" });
       return true;
     }
+    // A marker of an older masking (FIX-250): its text is masked again once.
+    if (markerMask(first) < MASK_VERSION) return false;
     const size = Number(stat.size);
-    let from = cleanUpTo(note, SCRUB_VERSION, fd, stat);
+    const current = { scrub: SCRUB_VERSION, mask: MASK_VERSION };
+    let from = cleanUpTo(note, current, fd, stat);
     if (from === 0 && !options.oldLayout) {
       // Not known to this process, or rewritten since by another one.
       note = readCleanNote(file);
-      from = cleanUpTo(note, SCRUB_VERSION, fd, stat);
+      from = cleanUpTo(note, current, fd, stat);
     }
     if (from === size) {
       CLEAN.set(file, note as CleanNote);
@@ -1356,7 +1448,7 @@ function scrubLocked(file: string, options: SweepOptions, lock: Lock): void {
   const first = firstLine(file);
   const written = rewriteFile(
     file,
-    isCurrentMarker(first) ? first : markerLine(options.now ?? Date.now()),
+    nextMarker(first, options.now ?? Date.now()),
     (line) => scrubFileLine(line, options),
     options.maxLine ?? MAX_LINE_BYTES,
     lock,
@@ -1368,8 +1460,10 @@ function sweptAlready(marker: string): boolean {
   let fd: number | undefined;
   try {
     fd = openToRead(marker);
-    const swept = JSON.parse(readFileSync(fd, "utf8")) as { scrub?: unknown };
-    return typeof swept.scrub === "number" && swept.scrub >= SCRUB_VERSION;
+    const swept = JSON.parse(readFileSync(fd, "utf8")) as { scrub?: unknown; mask?: unknown };
+    // A newer scrub swept it for itself; this one, by the masking it names too (FIX-250).
+    if (typeof swept.scrub !== "number" || swept.scrub < SCRUB_VERSION) return false;
+    return swept.scrub > SCRUB_VERSION || (typeof swept.mask === "number" && swept.mask >= MASK_VERSION);
   } catch {
     return false;
   } finally {
@@ -1526,7 +1620,7 @@ export function sweepHistory(home: string, options: HistoryOptions = {}, except?
   try {
     const fd = openSync(marker, O_WRONLY | O_CREAT | O_TRUNC | NONBLOCK, 0o600);
     try {
-      writeFileSync(fd, `${JSON.stringify({ scrub: SCRUB_VERSION, at: new Date(options.now ?? Date.now()).toISOString() })}\n`);
+      writeFileSync(fd, `${JSON.stringify({ scrub: SCRUB_VERSION, mask: MASK_VERSION, at: new Date(options.now ?? Date.now()).toISOString() })}\n`);
     } finally {
       closeSync(fd);
     }
@@ -2089,7 +2183,7 @@ function purgeLocked(instance: string, home: string, before: number | undefined,
     let kept = 0;
     const written = rewriteFile(
       file,
-      isCurrentMarker(first) ? first : markerLine(options.now ?? Date.now()),
+      nextMarker(first, options.now ?? Date.now()),
       // Each piece of a glued line by its own time (FIX-022).
       (line) =>
         scrubFileLine(line, options, (value) => {
@@ -2104,7 +2198,7 @@ function purgeLocked(instance: string, home: string, before: number | undefined,
       lock,
     );
     // What a newer version marked stays its own to judge.
-    if ((markerVersion(first) ?? 0) <= SCRUB_VERSION) noteRewritten(file, written, options);
+    if (!isNewerMarker(first)) noteRewritten(file, written, options);
     return { removed, kept };
   } finally {
     lock.release();

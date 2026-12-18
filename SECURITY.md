@@ -176,7 +176,13 @@ These hold today, on `main`:
   forced only together with `--write`, on an unprotected profile: the scan can miss a write (one a
   script include makes, say), so such a script goes only as a write, with its reason, approval and
   rollback record (FIX-009). A script the analyzer failed on is not forced at all: the walk did not
-  complete, so the never list cannot be excluded (FIX-112). A write needs explicit write flags in a
+  complete, so the never list cannot be excluded (FIX-112). Nor is one whose check of an undeclared
+  name for a typo (`CORR-UNDEFINED-VAR`) passes its work bound (`MAX_TYPO_WORK`): it is refused
+  unread, whatever the flags, never sent with the check skipped (FIX-308). Besides scripts built to
+  defeat the check, the bound refuses a very large script with tens of thousands of undeclared names
+  whose lengths are near those of its declared names, which the analyzer used to judge in some
+  seconds or longer. Analysis as a whole has no time budget: a script the analyzer is slow on keeps
+  the command waiting, with nothing sent meanwhile. A write needs explicit write flags in a
   command the harness shows;
   where the harness asks before it runs a command, the person approving it sees them there.
   Inline suppression comments exist (B-212): `// ai4snow-disable-next-line RULE -- <reason>`

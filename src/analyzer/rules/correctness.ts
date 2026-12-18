@@ -7,7 +7,12 @@
 //
 // Without knowledge, an undeclared name that starts with a capital letter may be a script
 // include, so CORR-UNDEFINED-VAR reports it only when it is a typo of a declared name; with
-// `isScriptInclude` (knowledge script_includes.tsv) every unknown name is reported.
+// `isScriptInclude` (knowledge script_includes.tsv) every unknown name is reported. Its did-you-mean
+// (typoIndex) looks a name up among the declared names of a length within the distance, and in a
+// deletion index once comparing them one by one costs as much, so its work grows with the names, not
+// with their pairs (FIX-308). Every step of it counts: past MAX_TYPO_WORK steps it stops, and the
+// script is refused unread, a certain block listed first among the blocks after the never list's and
+// a frame's, never the check skipped, which would lower a typo's block to a warning.
 // CORR-DOTWALK-UNKNOWN needs the knowledge's dot-walk (`walkPath`) and reports a walk through
 // a field that is not a reference; a field that does not exist at all is KB-UNKNOWN-FIELD's.
 // CORR-RETURN-JAVA is info: wrapper v2's replacer serialises records and elements (B-217).
@@ -308,24 +313,34 @@ function sourceName(node: AnyNode): string {
 /** A name longer than this is never a typo of another: the did-you-mean compares only shorter names. */
 const MAX_TYPO_NAME = 64;
 
+/** The rows {@link editDistance} computes in, reused by every call: a longer name never reaches them. */
+const DISTANCE_ROWS = [0, 1, 2].map(() => new Float64Array(MAX_TYPO_NAME + 2));
+/** The rows the last {@link editDistance} computed: the did-you-mean counts them as its work (FIX-308). */
+let distanceRows = 0;
+
 /**
  * Damerau-Levenshtein distance (optimal string alignment), capped at `max + 1`, which is also the
  * answer when either name is longer than {@link MAX_TYPO_NAME}. It keeps rolling rows (the row
  * before the last too, for a transposition), computes only the cells within `max` of the
- * diagonal and stops at the first row past `max`, so memory and time stay bounded.
+ * diagonal and stops at the first row past `max`, so memory and time stay bounded: a call allocates
+ * nothing, and its time grows with the rows it computes, each `max` cells either side (FIX-308).
  */
 export function editDistance(a: string, b: string, max = 2): number {
+  distanceRows = 0;
   const over = max + 1;
   if (a.length > MAX_TYPO_NAME || b.length > MAX_TYPO_NAME || Math.abs(a.length - b.length) > max) return over;
-  // A cell outside the band is past `max` (its distance is at least |i - j|): it stays `over`.
-  let before = new Array<number>(b.length + 1).fill(over);
-  let previous = Array.from({ length: b.length + 1 }, (_, j) => Math.min(j, over));
-  let current = new Array<number>(b.length + 1);
+  // A cell outside the band is past `max` (its distance is at least |i - j|): it reads as `over`. Of
+  // the cells outside, only the one each side of a row's band is read, by that row and the next.
+  let [before, previous, current] = DISTANCE_ROWS as [Float64Array, Float64Array, Float64Array];
+  for (let j = 0; j <= Math.min(b.length, max + 1); j++) previous[j] = Math.min(j, over);
   for (let i = 1; i <= a.length; i++) {
-    current.fill(over);
+    distanceRows = i;
+    const low = Math.max(1, i - max);
+    const high = Math.min(b.length, i + max);
     let best = Math.min(i, over);
     current[0] = best;
-    for (let j = Math.max(1, i - max); j <= Math.min(b.length, i + max); j++) {
+    if (low > 1) current[low - 1] = over;
+    for (let j = low; j <= high; j++) {
       const cost = a[i - 1] === b[j - 1] ? 0 : 1;
       let v = Math.min(previous[j]! + 1, current[j - 1]! + 1, previous[j - 1]! + cost);
       if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, before[j - 2]! + 1);
@@ -333,10 +348,294 @@ export function editDistance(a: string, b: string, max = 2): number {
       current[j] = cell;
       if (cell < best) best = cell;
     }
+    if (high < b.length) current[high + 1] = over;
     if (best > max) return over;
-    [before, previous, current] = [previous, current, before];
+    const done = before;
+    before = previous;
+    previous = current;
+    current = done;
   }
   return previous[b.length]!;
+}
+
+/**
+ * The steps the did-you-mean may spend on one script (FIX-308), each about the time of one row of a
+ * comparison ({@link editDistance}). Every loop of the check counts: a declared name taken in one, a
+ * comparison one plus a step per row it computes, a lookup's class-like reading one, a key built into a
+ * deletion index {@link KEY_STEPS} (which also bounds the index's memory), a key looked up
+ * {@link PROBE_STEPS}, and each key a lookup's slot holds one. Past it the check stops and the script
+ * is refused unread ({@link TYPO_UNREAD}): a certain CORR-UNDEFINED-VAR block that no flag or comment
+ * lowers. The check is never skipped instead, which would lower a typo's block to a warning.
+ */
+export const MAX_TYPO_WORK = 32_000_000;
+
+/** The did-you-mean's answer once it has spent {@link MAX_TYPO_WORK}: it did not finish, so it cannot tell. */
+export const TYPO_UNREAD: unique symbol = Symbol("typo check past its bound");
+
+/** Whether `finding` is the refusal of a did-you-mean that stopped at {@link MAX_TYPO_WORK}: CORR-UNDEFINED-VAR is certain only there. */
+export const isTypoBound = (finding: { rule: string; certain?: boolean }): boolean => finding.rule === "CORR-UNDEFINED-VAR" && finding.certain === true;
+
+/** The steps of a key built into a deletion index. */
+const KEY_STEPS = 4;
+/** The steps of a key looked up in a deletion index. */
+const PROBE_STEPS = 2;
+/** The leading characters of a name its deletion keys are made of. */
+const TYPO_KEY_LENGTH = 12;
+/** A length with fewer declared names is always compared name by name. */
+const MIN_INDEXED = 16;
+
+/** How many keys {@link deletionKeys} makes for a name of `length` with up to two deletions. */
+const keysOf = (length: number): number => {
+  const n = Math.min(length, TYPO_KEY_LENGTH);
+  return 1 + n + (n * (n - 1)) / 2;
+};
+
+/** The base of the keys' polynomial hash (odd, so that a power of it is never 0 modulo 2^32), and its powers. */
+const KEY_BASE = 0x01000193;
+const KEY_POWERS = ((): Int32Array => {
+  const powers = new Int32Array(TYPO_KEY_LENGTH + 1);
+  powers[0] = 1;
+  for (let k = 1; k < powers.length; k++) powers[k] = Math.imul(powers[k - 1]!, KEY_BASE);
+  return powers;
+})();
+/** Where {@link deletionKeys} works: the hashes of a name's leading and of its trailing characters, and the keys it makes. */
+const KEY_PREFIX = new Int32Array(TYPO_KEY_LENGTH + 1);
+const KEY_SUFFIX = new Int32Array(TYPO_KEY_LENGTH + 1);
+const KEY_SCRATCH = new Uint32Array(keysOf(TYPO_KEY_LENGTH));
+
+/**
+ * The hashes of the strings made from the first {@link TYPO_KEY_LENGTH} characters of `name` by
+ * deleting at most `deletions` of them (the symmetric-delete method), sorted and each once, in the
+ * first places of KEY_SCRATCH; it gives their number. The hash is polynomial modulo 2^32 (Horner:
+ * h·KEY_BASE + c), so a string's leading part, the part between two deletions and its trailing part
+ * combine in a few multiplications. Two names within optimal-string-alignment distance d of each other
+ * have a common subsequence that leaves out at most d characters of either (an edit leaves out at most
+ * one of each); cut to the same number of leading characters, it still leaves out at most d of either
+ * cut. So the cuts share a string made with at most d deletions from each: a name within the distance
+ * always shares a key with the name looked up, and a key that two strings share only by their hashes
+ * gives a name that is compared and found too far.
+ */
+function deletionKeys(name: string, deletions: number): number {
+  const n = Math.min(name.length, TYPO_KEY_LENGTH);
+  for (let i = 0; i < n; i++) KEY_PREFIX[i + 1] = Math.imul(KEY_PREFIX[i]!, KEY_BASE) + name.charCodeAt(i);
+  KEY_SUFFIX[n] = 0;
+  for (let i = n - 1; i >= 0; i--) KEY_SUFFIX[i] = Math.imul(name.charCodeAt(i), KEY_POWERS[n - 1 - i]!) + KEY_SUFFIX[i + 1]!;
+  let count = 0;
+  KEY_SCRATCH[count++] = KEY_PREFIX[n]!;
+  for (let i = 0; i < n && deletions > 0; i++) {
+    KEY_SCRATCH[count++] = Math.imul(KEY_PREFIX[i]!, KEY_POWERS[n - 1 - i]!) + KEY_SUFFIX[i + 1]!;
+    // `middle` is the hash of the characters between the two deletions.
+    for (let j = i + 1, middle = 0; j < n && deletions > 1; j++) {
+      KEY_SCRATCH[count++] = Math.imul(KEY_PREFIX[i]!, KEY_POWERS[n - 2 - i]!) + Math.imul(middle, KEY_POWERS[n - 1 - j]!) + KEY_SUFFIX[j + 1]!;
+      middle = Math.imul(middle, KEY_BASE) + name.charCodeAt(j);
+    }
+  }
+  const keys = KEY_SCRATCH.subarray(0, count).sort();
+  let kept = 0;
+  for (let i = 0; i < count; i++) if (kept === 0 || keys[i] !== keys[kept - 1]) keys[kept++] = keys[i]!;
+  return kept;
+}
+
+/** Where a key's chain is in a deletion index of 2^`bits` slots. */
+export type KeySlot = (hash: number, bits: number) => number;
+
+/** A key's slot by Fibonacci hashing. */
+const slotOf: KeySlot = (hash, bits) => Math.imul(hash, 0x9e3779b1) >>> (32 - bits);
+
+/**
+ * The deletion index of the declared names of one length: their keys chained by slot. A key is put
+ * at the head of its slot's chain, so building the index costs a step per key whatever the keys; a
+ * lookup walks its slot's chain, and each key it meets there, of its hash or another's, counts.
+ */
+interface DeletionIndex {
+  /** Over 2^`bits` slots: one more than the slot's latest key; 0 is empty. */
+  readonly heads: Int32Array;
+  readonly bits: number;
+  /** Each key's hash, its name's place among the names of the length, and one more than the key before it in its slot (0 ends). */
+  readonly hashes: Uint32Array;
+  readonly places: Int32Array;
+  readonly next: Int32Array;
+}
+
+/** The deletion index of `names`, all of one length: their keys with up to two deletions. */
+function deletionIndex(names: readonly string[], slot: KeySlot): DeletionIndex {
+  const most = names.length * keysOf(names[0]!.length);
+  const bits = 32 - Math.clz32(2 * most - 1);
+  const [heads, hashes, places, next] = [new Int32Array(2 ** bits), new Uint32Array(most), new Int32Array(most), new Int32Array(most)];
+  let keys = 0;
+  names.forEach((name, place) => {
+    for (let k = 0, count = deletionKeys(name, 2); k < count; k++) {
+      const at = slot(KEY_SCRATCH[k]!, bits);
+      hashes[keys] = KEY_SCRATCH[k]!;
+      places[keys] = place;
+      next[keys] = heads[at]!;
+      heads[at] = ++keys;
+    }
+  });
+  return { heads, bits, hashes, places, next };
+}
+
+/** The did-you-mean over one script's declared names (FIX-308). */
+export interface TypoIndex {
+  /** The bindings it was made from. */
+  readonly bindings: readonly Binding[];
+  /**
+   * The declared name `name` is most likely a typo of: the nearest within the distance (1 up to 4
+   * characters, 2 above), the first declared of the nearest. A capitalised name read where a name of
+   * the same letters with a lower-case first letter is declared is a class named like its variable
+   * (`var helper = new Helper()`), not a typo of it (FIX-007), unless the script also declares a
+   * capitalised name of those letters, which it then misspells; a name assigned or counted (`Count++`)
+   * is not given that reading (`classLike` false). {@link TYPO_UNREAD} once the check has spent its steps.
+   */
+  closest(name: string, classLike: boolean): string | undefined | typeof TYPO_UNREAD;
+  /** The steps spent so far. */
+  spent(): number;
+  /** The lengths whose names have their deletion index built so far. */
+  indexed(): number[];
+}
+
+/** The declared names of one length. */
+interface TypoBucket {
+  /** Their places among the declared names, in order. */
+  readonly ids: number[];
+  /** The steps spent comparing names with them one by one. */
+  compared: number;
+  index?: DeletionIndex;
+}
+
+/**
+ * The did-you-mean of CORR-UNDEFINED-VAR over `bindings` (FIX-308): the answer comparing a name with
+ * every declared name gives, in work that grows with the names rather than with their pairs, and
+ * every step of it counted. The declared names are grouped by length, and a name is compared only with
+ * those of a length within its distance. Once comparing a length's names one by one has cost what their
+ * deletion index costs, the index is built, and from then on it yields the names to compare: every one
+ * within the distance, and others only where names share their first {@link TYPO_KEY_LENGTH}
+ * characters or a hash. The class-like reading counts the declared names by length and lower-cased
+ * spelling once. Each answer is kept. Past `budget` steps it answers {@link TYPO_UNREAD} from then on.
+ * `slot` places the index's keys; a test may crowd them into one slot.
+ */
+export function typoIndex(bindings: readonly Binding[], budget = MAX_TYPO_WORK, slot: KeySlot = slotOf): TypoIndex {
+  let work = 0;
+  let unread = false;
+  const spend = (steps: number): boolean => {
+    if (work + steps > budget) unread = true;
+    else work += steps;
+    return !unread;
+  };
+  // The names a typo may be of, each once, in the order of their first declaration; a name longer
+  // than MAX_TYPO_NAME is never within the distance.
+  const names: string[] = [];
+  const buckets = new Map<number, TypoBucket>();
+  const declared = new Set<string>();
+  for (const { kind, name } of bindings) {
+    if (kind === "implicit" || name.length > MAX_TYPO_NAME || declared.has(name)) continue;
+    declared.add(name);
+    let bucket = buckets.get(name.length);
+    if (!bucket) buckets.set(name.length, (bucket = { ids: [], compared: 0 }));
+    bucket.ids.push(names.length);
+    names.push(name);
+  }
+  spend(bindings.length);
+  const answers = new Map<string, string | undefined>();
+  // By length and lower-cased spelling: the declared names that start with a lower-case letter, and the others.
+  let cases: Map<string, [number, number]> | undefined;
+  let seen: Int32Array | undefined;
+  let lookups = 0;
+
+  /** Whether the capitalised `name` reads as a class named like a declared variable (FIX-007); undefined past the bound. */
+  const namedLikeVariable = (name: string): boolean | undefined => {
+    if (!cases) {
+      if (!spend(names.length)) return undefined;
+      cases = new Map();
+      for (const other of names) {
+        const key = `${other.length} ${other.toLowerCase()}`;
+        const counts = cases.get(key) ?? [0, 0];
+        counts[/^[a-z]/.test(other) ? 0 : 1]++;
+        cases.set(key, counts);
+      }
+    }
+    if (!spend(1)) return undefined;
+    const [variables, classes] = cases.get(`${name.length} ${name.toLowerCase()}`) ?? [0, 0];
+    // The name itself, when it is declared, is no twin of itself.
+    const self = declared.has(name);
+    const lower = /^[a-z]/.test(name);
+    return variables - (self && lower ? 1 : 0) > 0 && classes - (self && !lower ? 1 : 0) === 0;
+  };
+
+  const find = (name: string, classLike: boolean): string | undefined | typeof TYPO_UNREAD => {
+    if (classLike) {
+      const named = namedLikeVariable(name);
+      if (named === undefined) return TYPO_UNREAD;
+      if (named) return undefined;
+    }
+    const max = name.length <= 4 ? 1 : 2;
+    let best = -1;
+    let bestDistance = max + 1;
+    /** Compares `name` with the declared name `id`: the steps it took, or -1 past the bound. */
+    const compare = (id: number): number => {
+      const other = names[id]!;
+      const distance = other === name ? max + 1 : editDistance(name, other, max);
+      const steps = 1 + (other === name ? 0 : distanceRows);
+      if (!spend(steps)) return -1;
+      if (distance < bestDistance || (distance === bestDistance && distance <= max && id < best)) {
+        best = id;
+        bestDistance = distance;
+      }
+      return steps;
+    };
+    lookups++;
+    let wanted: Uint32Array | undefined;
+    for (let length = name.length - max; length <= name.length + max; length++) {
+      const bucket = buckets.get(length);
+      if (!bucket) continue;
+      const cost = bucket.ids.length * keysOf(length) * KEY_STEPS;
+      if (!bucket.index && bucket.ids.length >= MIN_INDEXED && bucket.compared >= cost) {
+        if (!spend(cost)) return TYPO_UNREAD;
+        bucket.index = deletionIndex(
+          bucket.ids.map((id) => names[id]!),
+          slot,
+        );
+      }
+      const index = bucket.index;
+      if (!index) {
+        for (const id of bucket.ids) {
+          const steps = compare(id);
+          if (steps < 0) return TYPO_UNREAD;
+          bucket.compared += steps;
+        }
+        continue;
+      }
+      wanted ??= KEY_SCRATCH.slice(0, deletionKeys(name, max));
+      seen ??= new Int32Array(names.length);
+      for (const hash of wanted) {
+        if (!spend(PROBE_STEPS)) return TYPO_UNREAD;
+        for (let key = index.heads[slot(hash, index.bits)]!; key !== 0; key = index.next[key - 1]!) {
+          if (!spend(1)) return TYPO_UNREAD;
+          if (index.hashes[key - 1] !== hash) continue;
+          const id = bucket.ids[index.places[key - 1]!]!;
+          if (seen[id] === lookups) continue;
+          seen[id] = lookups;
+          if (compare(id) < 0) return TYPO_UNREAD;
+        }
+      }
+    }
+    return best < 0 ? undefined : names[best];
+  };
+
+  return {
+    bindings,
+    closest(name, classLike) {
+      if (name.length > MAX_TYPO_NAME) return undefined;
+      const asked = `${classLike ? "C" : "c"}${name}`;
+      if (answers.has(asked)) return answers.get(asked);
+      if (unread) return TYPO_UNREAD;
+      const answer = find(name, classLike);
+      if (answer !== TYPO_UNREAD) answers.set(asked, answer);
+      return answer;
+    },
+    spent: () => work,
+    indexed: () => [...buckets].filter(([, bucket]) => bucket.index).map(([length]) => length),
+  };
 }
 
 /** The identifier an element or record expression starts from: `gr` of `gr.a.b`, `gr.getElement('x')`. */
@@ -492,6 +791,9 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
   // the script expects the name to be missing.
   const guarded = new Set<string>();
   const undefinedUses: Array<Reported & { name: string }> = [];
+  // FIX-308: the did-you-mean's index of the script's declared names, and the certain block of a check that stopped at its bound.
+  let typos: TypoIndex | undefined;
+  let typoBound: Reported | undefined;
   let output = false;
   let lastStatement: AnyNode | undefined;
 
@@ -977,7 +1279,12 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
     const wrapperName = options.raw === true && WRAPPER_NAMES.includes(name);
     if (group && !wrapperName) return;
     if (!group && (name.startsWith("Glide") || scopeNamespace(name) || options.isScriptInclude?.(name))) return;
-    const typo = closestDeclared(name, ctx.scopes.bindings, /^[A-Z]/.test(name));
+    const typo = closestDeclared(name, ctx.scopes.bindings, position, /^[A-Z]/.test(name));
+    // Past the check's bound the name is unread: the certain block refuses the script (FIX-308).
+    if (typo === TYPO_UNREAD) {
+      undefinedNames.add(name);
+      return;
+    }
     if (!typo && !wrapperName && !options.isScriptInclude && /^[A-Z]/.test(name)) return;
     undefinedNames.add(name);
     undefinedUses.push(undefinedVar(name, typo, position));
@@ -1001,30 +1308,28 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
   };
 
   /**
-   * The declared name `name` is most likely a typo of. A capitalised name read where a name of the
-   * same letters with a lower-case first letter is declared is a class named like its variable
-   * (`var helper = new Helper()`), not a typo of it (FIX-007), unless the script also declares a
-   * capitalised name of those letters, which it then misspells; a name assigned or counted
-   * (`Count++`) is not given that reading.
+   * The declared name `name` at `position` is most likely a typo of (typoIndex, FIX-007). Once the
+   * check has spent MAX_TYPO_WORK it answers TYPO_UNREAD, and the name it stopped at gets the certain
+   * block that refuses the script unread (FIX-308).
    */
-  const closestDeclared = (name: string, bindings: readonly Binding[], classLike = false): string | undefined => {
-    if (name.length > MAX_TYPO_NAME) return undefined;
-    const max = name.length <= 4 ? 1 : 2;
-    const folded = name.toLowerCase();
-    let best: { name: string; distance: number } | undefined;
-    let variableTwin = false;
-    let classTwin = false;
-    for (const binding of bindings) {
-      if (binding.kind === "implicit" || binding.name === name) continue;
-      if (classLike && binding.name.length === name.length && binding.name.toLowerCase() === folded) {
-        if (/^[a-z]/.test(binding.name)) variableTwin = true;
-        else classTwin = true;
-      }
-      const distance = editDistance(name, binding.name, max);
-      if (distance <= max && (!best || distance < best.distance)) best = { name: binding.name, distance };
-    }
-    return variableTwin && !classTwin ? undefined : best?.name;
+  const closestDeclared = (name: string, bindings: readonly Binding[], position: Position, classLike = false): string | undefined | typeof TYPO_UNREAD => {
+    if (typos?.bindings !== bindings) typos = typoIndex(bindings);
+    const typo = typos.closest(name, classLike);
+    if (typo === TYPO_UNREAD) typoBound ??= typoBoundFinding(name, position);
+    return typo;
   };
+
+  const typoBoundFinding = (name: string, position: Position): Reported => ({
+    rule: "CORR-UNDEFINED-VAR",
+    action: "block",
+    message:
+      `${name} is not declared, and the check of whether an undeclared name is a typo of a declared one stopped here, ` +
+      `at its bound of ${MAX_TYPO_WORK} steps: the script has too many undeclared names to compare with the declared names of a like length. ` +
+      "It cannot tell whether this name or a later one is a typo, so the script is refused unread, whatever the flags.",
+    position,
+    fix: "Split the script into smaller scripts, or declare the names it uses.",
+    certain: true,
+  });
 
   const visitCall = (node: CallExpression, ctx: WalkContext): void => {
     const callee = unwrap(node.callee);
@@ -1263,10 +1568,13 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
       if (binding.kind !== "implicit" || undefinedNames.has(binding.name) || serverGlobal(binding.name)) continue;
       if (!options.raw && WRAPPER_INTERNALS.includes(binding.name)) continue;
       if (!binding.definitions.every((d) => d.kind === "update" || d.kind === "compound")) continue;
-      const typo = closestDeclared(binding.name, ctx.scopes.bindings);
+      const at = positionOf(binding.references[0]!);
+      const typo = closestDeclared(binding.name, ctx.scopes.bindings, at);
       undefinedNames.add(binding.name);
-      undefinedUses.push(undefinedVar(binding.name, typo, positionOf(binding.references[0]!)));
+      if (typo !== TYPO_UNREAD) undefinedUses.push(undefinedVar(binding.name, typo, at));
     }
+    // FIX-308: a check that stopped at its bound refuses the script, whatever guards its names.
+    if (typoBound) report(ctx, typoBound);
     for (const use of undefinedUses) if (!guarded.has(use.name)) report(ctx, use);
     for (const record of tracker.records(ctx)) recordRules(record, ctx);
     for (const finding of unloaded.findings(ctx)) report(ctx, finding);

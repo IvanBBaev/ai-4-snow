@@ -208,6 +208,8 @@ export interface QueryBodyOptions {
   files?: Readonly<Record<string, string>>;
   /** The script runs in a story frame: WRITE-UNRESOLVED-TABLE is a row of the never list there (B-036); outside one it holds. */
   frame?: boolean;
+  /** The run is `--raw`'s: no wrapper's `before()` reads the sys_ids a value's script holds (FIX-273), which the never list then refuses. */
+  raw?: boolean;
   /** The confidence of every finding: `medium` on the text scan, which cannot see the text around a string. */
   confidence?: Confidence;
   /** The run's knowledge: the instance's table hierarchy, for the MFA row's tables (FIX-287). */
@@ -344,6 +346,8 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
             ...(options.script !== undefined ? { around: options.script } : {}),
             ...(options.knowledge ? { knowledge: options.knowledge } : {}),
             raw: true,
+            // It runs inside the run, after the wrapper's before() when there is one (FIX-273).
+            before: options.raw !== true,
             trust,
           },
           own,

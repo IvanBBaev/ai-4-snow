@@ -220,6 +220,8 @@ export interface RecordTracker {
   records(ctx: FinishContext): RecordUse[];
   /** True when the binding is used other than through its members. */
   escaped(binding: Binding): boolean;
+  /** Where the binding is used other than through its members: the identifiers, and the objects of members by names the tracker cannot read. */
+  escapesOf(binding: Binding): readonly AnyNode[];
   /** The arms (see {@link MemberUse.arms}) around a declarator or an assignment, and the function it is in. */
   writeAt(node: AnyNode): { arms: readonly AnyNode[]; fn: AnyNode } | undefined;
   /** The condition of an `addQuery(field, …)` call, read once for all the queries it filters. */
@@ -234,7 +236,12 @@ export interface RecordTracker {
  */
 export function recordTracker(options: { doubted?: boolean } = {}): RecordTracker {
   const members = new Map<Binding, MemberUse[]>();
-  const escapes = new Set<Binding>();
+  const escapes = new Map<Binding, AnyNode[]>();
+  const escape = (binding: Binding, node: AnyNode): void => {
+    const list = escapes.get(binding) ?? [];
+    list.push(node);
+    escapes.set(binding, list);
+  };
   const writes = new Map<AnyNode, { arms: AnyNode[]; fn: AnyNode }>();
   const conditions = new Map<CallExpression, Condition>();
   const conditionOf = (call: CallExpression, ctx: ArgReader): Condition => {
@@ -251,7 +258,7 @@ export function recordTracker(options: { doubted?: boolean } = {}): RecordTracke
         const binding = ctx.binding(node.object);
         if (!binding) return;
         const name = staticPropertyName(node) ?? (node.computed ? ctx.values.stringOf(node.property) : undefined);
-        if (name === undefined) escapes.add(binding);
+        if (name === undefined) escape(binding, node.object);
         const parent = ctx.parent;
         const use: MemberUse = {
           name,
@@ -320,7 +327,7 @@ export function recordTracker(options: { doubted?: boolean } = {}): RecordTracke
         if (parent.type === "AssignmentExpression" && key === "left") return;
         if ((parent.type === "Property" && key === "key" && !parent.computed) || parent.type === "FunctionDeclaration" || parent.type === "FunctionExpression")
           return;
-        escapes.add(binding);
+        escape(binding, node);
       },
     },
   };
@@ -357,7 +364,15 @@ export function recordTracker(options: { doubted?: boolean } = {}): RecordTracke
     return out;
   };
 
-  return { rule, membersOf, records, escaped: (binding) => escapes.has(binding), writeAt: (node) => writes.get(node), conditionOf };
+  return {
+    rule,
+    membersOf,
+    records,
+    escaped: (binding) => escapes.has(binding),
+    escapesOf: (binding) => escapes.get(binding) ?? [],
+    writeAt: (node) => writes.get(node),
+    conditionOf,
+  };
 }
 
 /** True for `new GlideRecord(…)` and `A4S.table(…)`: a record made in place. */

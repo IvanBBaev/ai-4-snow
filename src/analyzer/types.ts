@@ -119,6 +119,12 @@ export interface WriteTargets {
   tables: Array<{ table: string; ops: WriteOp[]; fields?: string[]; fieldsUnknown?: true; ancestors?: string[] }>;
   /** System properties the script sets by a literal name. */
   properties: string[];
+  /**
+   * The sys_ids the script's strings and its `--file` texts may hold, in a script that writes a
+   * table of a control's named records, writes one the analyzer cannot resolve, or runs a scheduled
+   * job (FIX-273): `before()` reads which records they are and refuses one of a control's.
+   */
+  recordKeys?: string[];
 }
 
 export interface Analysis {

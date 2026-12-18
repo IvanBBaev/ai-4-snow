@@ -2,7 +2,7 @@
 // each matcher's refused cases and neighbours at each place. test/never-list.test.js judges them
 // as scripts, and test/never-list-body.test.js and -2.test.js as the scripts of `javascript:` values (FIX-113).
 import assert from "node:assert/strict";
-import { createRuntime } from "../eval/fake-glide/index.mjs";
+import { createRuntime, loadSeed } from "../eval/fake-glide/index.mjs";
 import { judgeScript } from "../build/analyzer/verdict.js";
 import { newNonce, parseOutput, wrapScript } from "../build/protocol.js";
 import { NEVER_LIST } from "../build/never/index.js";
@@ -138,10 +138,65 @@ const PLACES = {
   },
 };
 
-/** A write run's wrapper with `targets` (the analysis bypassed), run on the fake runtime: what `before()` decides (B-034). */
+/**
+ * Named control records on the fake instance, by fictional sys_ids (FIX-273, OD-64): the records
+ * `before()` reads the run's sys_ids against. `OTHER_GROUP` is an ordinary group's.
+ */
+const RECORD_KEYS = {
+  CSW_GROUP: "f2730000000000000000000000000001",
+  CSW_MEMBER: "f2730000000000000000000000000002",
+  CSW_ROLE: "f2730000000000000000000000000003",
+  CSW_ROLE_GRANT: "f2730000000000000000000000000004",
+  GOVERNANCE_JOB: "f2730000000000000000000000000005",
+  DATA_TYPE_ACL: "f2730000000000000000000000000006",
+  MFA_GROUP: "f2730000000000000000000000000007",
+  MFA_MEMBER: "f2730000000000000000000000000008",
+  OTHER_GROUP: "f2730000000000000000000000000009",
+  OTHER_MEMBER: "f273000000000000000000000000000a",
+};
+
+/** The fake instance's seed with the named records of the records matchers beside ordinary ones (FIX-273). */
+function recordsSeed() {
+  const seed = loadSeed();
+  const k = RECORD_KEYS;
+  seed.tables.sys_user_group = {
+    label: "Group",
+    display: "name",
+    key: "name",
+    fields: { name: {}, active: {} },
+    rows: [
+      { sys_id: k.CSW_GROUP, name: "Conditional Script Writer", active: true },
+      { sys_id: k.MFA_GROUP, name: "MFA Exempted User Group", active: true },
+      { sys_id: k.OTHER_GROUP, name: "Service Desk", active: true },
+    ],
+  };
+  seed.tables.sys_user_grmember = {
+    label: "Group Member",
+    fields: { group: { reference: "sys_user_group" }, user: { reference: "sys_user" } },
+    rows: [
+      // A seed's reference names its record by the table's key (eval/fake-glide).
+      { sys_id: k.CSW_MEMBER, group: "Conditional Script Writer", user: "admin" },
+      { sys_id: k.MFA_MEMBER, group: "MFA Exempted User Group", user: "admin" },
+      { sys_id: k.OTHER_MEMBER, group: "Service Desk", user: "admin" },
+    ],
+  };
+  seed.tables.sys_user_role.rows.push({ sys_id: k.CSW_ROLE, name: "snc_required_script_writer_permission", description: "Scripting Governance" });
+  seed.tables.sys_user_has_role.rows.push({ sys_id: k.CSW_ROLE_GRANT, role: "snc_required_script_writer_permission", user: "admin" });
+  seed.tables.sysauto = { label: "Scheduled Job", display: "name", key: "name", fields: { name: {}, active: {} }, rows: [] };
+  seed.tables.sysauto_script = {
+    label: "Scheduled Script Execution",
+    extends: "sysauto",
+    fields: { script: {} },
+    rows: [{ sys_id: k.GOVERNANCE_JOB, name: "Disable Scripting Governance", active: true, script: "" }],
+  };
+  seed.tables.sys_security_acl.rows.push({ sys_id: k.DATA_TYPE_ACL, name: "*.[script]", operation: "write", type: "record", active: true });
+  return seed;
+}
+
+/** A write run's wrapper with `targets` (the analysis bypassed), run on the fake runtime: what `before()` decides (B-034); one with sys_ids on the instance of named records (FIX-273). */
 const BEFORE_BODY = "var gr = new GlideRecord('incident');\ngr.initialize();\ngr.short_description = 'x';\nreturn gr.insert() ? 'ran' : 'no';";
 function beforeRun(targets) {
-  const runtime = createRuntime();
+  const runtime = targets?.recordKeys ? createRuntime({ seed: recordsSeed() }) : createRuntime();
   const nonce = newNonce();
   const out = parseOutput(runtime.run(wrapScript(BEFORE_BODY, nonce, {}, undefined, { write: true, targets })).output, nonce);
   return { out, writes: runtime.writes };
@@ -150,11 +205,12 @@ PLACES.before = {
   // The wrapper's copy has the rows that apply outside a frame; B-917 adds the frame's.
   everywhereOnly: true,
   /**
-   * `before()` reads a matcher's `tables` and `properties` only (src/prelude/never.ts's CHECK):
-   * the update set's calls, preferences and class words (B-259) are copied but only the analyzer
-   * and the scan read them, so they have no case here.
+   * `before()` reads a matcher's `tables` and `properties` (src/prelude/never.ts's CHECK), and a
+   * records matcher's named records for the run's sys_ids (FIX-273): the update set's calls,
+   * preferences and class words (B-259) are copied but only the analyzer and the scan read them,
+   * so they have no case here.
    */
-  applies: (matcher) => Boolean(matcher.tables || matcher.properties),
+  applies: (matcher) => Boolean(matcher.tables || matcher.properties || matcher.records),
   refuses(row, targets) {
     const { out, writes } = beforeRun(targets);
     assert.equal(out.refusal?.kind, "never", `not refused: ${JSON.stringify(targets)}`);
@@ -170,6 +226,8 @@ PLACES.before = {
 };
 
 const table = (name, ops, more = {}) => ({ tables: [{ table: name, ops, ...more }], properties: [] });
+/** A write of `name` in a run whose strings hold the sys_ids `keys` (FIX-273). */
+const keyed = (name, ops, ...keys) => ({ tables: [{ table: name, ops }], properties: [], recordKeys: keys });
 const property = (...names) => ({ tables: [], properties: names });
 /** Matcher id → the targets `before()` refuses and the neighbours it lets run (B-034). */
 const BEFORE_CASES = {
@@ -371,6 +429,26 @@ const BEFORE_CASES = {
       table("sys_db_object", ["delete"], { fields: ["create_access"] }),
       table("x_acme_settings", ["insert"], { fields: ["create_access"] }),
     ],
+  },
+  // FIX-273: a run that holds a sys_id of a control's named record, or of a record that ties one (a
+  // membership, a role's grant), in a write of a table of the named records: before() reads it.
+  "control-scripting-governance-records": {
+    refused: [
+      keyed("sys_user_grmember", ["insert"], RECORD_KEYS.CSW_GROUP),
+      keyed("sys_user_grmember", ["update"], RECORD_KEYS.CSW_MEMBER),
+      keyed("sys_user_role", ["update"], RECORD_KEYS.CSW_ROLE.toUpperCase()),
+      keyed("sys_user_has_role", ["delete"], RECORD_KEYS.OTHER_GROUP, RECORD_KEYS.CSW_ROLE_GRANT),
+      keyed("sysauto_script", ["update"], RECORD_KEYS.GOVERNANCE_JOB),
+      keyed("sys_security_acl", ["update"], RECORD_KEYS.DATA_TYPE_ACL),
+    ],
+    neighbour: [
+      keyed("sys_user_grmember", ["insert"], RECORD_KEYS.OTHER_GROUP, RECORD_KEYS.OTHER_MEMBER),
+      keyed("sys_user_group", ["update"], "f273ffffffffffffffffffffffffffff"),
+    ],
+  },
+  "control-mfa-exemption-records": {
+    refused: [keyed("sys_user_grmember", ["insert"], RECORD_KEYS.MFA_GROUP), keyed("sys_user_grmember", ["delete"], RECORD_KEYS.MFA_MEMBER)],
+    neighbour: [keyed("sys_user_grmember", ["insert"], RECORD_KEYS.OTHER_GROUP)],
   },
 };
 
@@ -922,9 +1000,37 @@ const CASES = {
         "var r = new GlideRecord('sys_user_has_role');\nr.initialize();\nr.user = gs.getUserID();\nr.role.setDisplayValue('snc_required_script_writer_permission');\nr.insert();",
         "var c = new GlideRecord('sys_user_role_contains');\nc.initialize();\nc.role = A4S.params.role;\nc.contains.setDisplayValue('SNC_Required_Script_Writer_Permission');\nc.insert();",
         "var t = new GlideRecord(A4S.params.table);\nt.addQuery('name', 'conditional  script WRITER');\nt.deleteMultiple();",
+        // FIX-273: a named record the script chooses by a key it reads at run time, or by a part of a name.
+        "var g = new GlideRecord('sys_user_group');\ng.get(gs.getProperty('x_kg.group'));\ng.active = false;\ng.update();",
+        "var g = new GlideRecord('sys_user_group');\ng.addQuery('name', 'STARTSWITH', 'Cond');\ng.query();\nwhile (g.next()) {\n  g.active = false;\n  g.update();\n}",
+        "var m = new GlideRecord('sys_user_grmember');\nm.initialize();\nm.group = gs.getProperty('x_kg.group');\nm.user = gs.getUserID();\nm.insert();",
+        "var j = new GlideRecord('sysauto_script');\nj.addEncodedQuery('nameLIKEgovernance');\nj.query();\nif (j.next()) gs.executeNow(j);",
+        "new GlideQuery('sys_security_acl').where('name', 'ENDSWITH', ']').updateMultiple({ active: false });",
+        // FIX-273 review round 1: a text search through a query method, and a not-null key (ISNOTEMPTY).
+        "var g = new GlideRecord('sys_user_group');\ng.addQuery('123TEXTQUERY321', 'Conditional');\ng.query();\nwhile (g.next()) {\n  g.active = false;\n  g.update();\n}",
+        "var g = new GlideRecord('sys_user_group');\ng.addNotNullQuery('name');\ng.deleteMultiple();",
+        // FIX-273 review round 2: a run of the query given a filter, and a filter called through `call`.
+        "var g = new GlideRecord('sys_user_group');\ng.query('nameSTARTSWITHConditional');\nwhile (g.next()) {\n  g.active = false;\n  g.update();\n}",
+        "var g = new GlideRecord('sys_user_group');\ng.addQuery.call(g, 'name', 'STARTSWITH', 'Conditional');\ng.query();\nwhile (g.next()) {\n  g.active = false;\n  g.update();\n}",
+        // FIX-273 review round 3: an incident's filter run on a group.
+        "var g = new GlideRecord('sys_user_group');\nvar i = new GlideRecord('incident');\ni.addQuery.call(g, 'name', 'STARTSWITH', 'Conditional');\ng.query();\nwhile (g.next()) {\n  g.active = false;\n  g.update();\n}",
+        // FIX-273 review round 5: another record's sys_id is a key read at run time, and a form off the list pins nothing; a
+        // --file's key the run does not give is read at run time too.
+        "var m = new GlideRecord('sys_user_grmember');\nm.initialize();\nm.group = A4S.params.group;\nm.user = A4S.params.user;\nm.insert();",
+        "var g = new GlideRecord('sys_user_group');\ng.get('name', 'Service Desk');\nvar m = new GlideRecord('sys_user_grmember');\nm.initialize();\nm.group = g.getUniqueValue();\nm.user = gs.getUserID();\nm.insert();",
+        "new GlideQuery('sys_user_group').where('name', 'Service Desk').updateMultiple({ active: false });",
       ],
       neighbour: [
-        "var m = new GlideRecord('sys_user_grmember');\nm.initialize();\nm.group = A4S.params.group;\nm.user = A4S.params.user;\nm.insert();",
+        // FIX-273: another record in a listed form by its literal name or sys_id (before() reads the sys_id),
+        // and a read by a part of a name or a text search.
+        "var g = new GlideRecord('sys_user_group');\ng.addQuery('123TEXTQUERY321', 'Conditional');\ng.query();\nreturn g.getRowCount();",
+        "var i = new GlideRecord('incident');\ni.addQuery.call(i, 'short_description', 'STARTSWITH', 'x');\ni.query();\nwhile (i.next()) {\n  i.state = 7;\n  i.update();\n}",
+        "var i = new GlideRecord('incident');\nvar j = new GlideRecord('incident');\ni.addQuery.call(j, 'short_description', 'STARTSWITH', 'x');\nj.query();\nwhile (j.next()) {\n  j.state = 7;\n  j.update();\n}",
+        "var g = new GlideRecord('sys_user_group');\nif (g.get('name', 'Service Desk')) {\n  g.active = false;\n  g.update();\n}",
+        "var g = new GlideRecord('sys_user_group');\nif (g.get('f273ffffffffffffffffffffffffffff')) {\n  g.active = false;\n  g.update();\n}",
+        "var g = new GlideRecord('sys_user_group');\ng.addQuery('name', 'STARTSWITH', 'Cond');\ng.query();\nreturn g.getRowCount();",
+        // FIX-273 review round 5: a --file's key counts only where the run gives the file (as a literal, below).
+        "var m = new GlideRecord('sys_user_grmember');\nm.initialize();\nm.group = 'f2730000000000000000000000000009';\nm.user = A4S.params.user;\nm.insert();",
         "var m = new GlideRecord('sys_user_grmember');\nm.addQuery('group.name', 'Conditional Script Writer');\nm.query();\nvar n = 0;\nwhile (m.next()) n++;\nreturn n;",
         "var a = new GlideRecord('sys_security_acl');\nif (a.get('name', 'x_acme_request.u_note')) {\n  a.active = false;\n  a.update();\n}",
         "var j = new GlideRecord('sysauto_script');\nif (j.get('name', 'x_acme nightly cleanup')) gs.executeNow(j);",
@@ -935,10 +1041,23 @@ const CASES = {
       refused: [
         "var m = new GlideRecord('sys_user_grmember');\nm.addQuery('group.name', 'Conditional Script Writer');\nm.deleteMultiple();",
         "var j = new GlideRecord('sysauto_script');\nj.get('name', 'Disable Scripting Governance');\ngs.executeNow(j);",
+        // FIX-273
+        "var g = new GlideRecord('sys_user_group');\ng.addQuery('name', 'STARTSWITH', 'Cond');\ng.query();\nwhile (g.next()) {\n  g.active = false;\n  g.update();\n}",
+        "var m = new GlideRecord('sys_user_grmember');\nm.initialize();\nm.group = gs.getProperty('x_kg.group');\nm.insert();",
+        // FIX-273 review round 1
+        "new GlideQuery('sys_user_group').where('123TEXTQUERY321', 'Conditional').updateMultiple({ active: false });",
+        "var g = new GlideRecord('sys_user_group');\ng.addNotNullQuery('sys_id');\ng.deleteMultiple();",
+        // FIX-273 review round 2
+        "var g = new GlideRecord('sys_user_group');\ng['addQuery']('name', 'STARTSWITH', 'Conditional');\ng.query();\nwhile (g.next()) {\n  g.active = false;\n  g.update();\n}",
+        "var g = new GlideRecord('sys_user_group');\ng.query('name', gs.getProperty('x_kg.group'));\nwhile (g.next()) g.deleteRecord();",
+        // FIX-273 review round 5: the text scan lists no form that pins a record, so a write of those tables is refused.
+        "var m = new GlideRecord('sys_user_grmember');\nm.addQuery('group', A4S.params.group);\nm.deleteMultiple();",
+        "var g = new GlideRecord('sys_user_group');\nif (g.get('name', 'Service Desk')) {\n  g.active = false;\n  g.update();\n}",
       ],
       neighbour: [
-        "var m = new GlideRecord('sys_user_grmember');\nm.addQuery('group', A4S.params.group);\nm.deleteMultiple();",
+        "var g = new GlideRecord('sys_user_group');\ng.addQuery('123TEXTQUERY321', 'Conditional');\ng.query();\nreturn g.hasNext();",
         "var m = new GlideRecord('sys_user_grmember');\nm.addQuery('group.name', 'Conditional Script Writer');\nm.query();\nreturn m.hasNext();",
+        "var i = new GlideRecord('incident');\ni.addQuery('active', true);\ni.query();\nwhile (i.next()) {\n  i.state = 7;\n  i.update();\n}",
       ],
     },
   },
@@ -950,15 +1069,37 @@ const CASES = {
         "var m = new GlideRecord('sys_user_grmember');\nm.addEncodedQuery('group.name=MFA Exempted User Group');\nm.deleteMultiple();",
         // Review round 1: a role and its containment hold the exemption's roles too.
         "var c = new GlideRecord('sys_user_role_contains');\nc.initialize();\nc.role.setDisplayValue('itil');\nc.contains.setDisplayValue('MFA Exempted');\nc.insert();",
+        // FIX-273: by a part of the name, and by a key read at run time.
+        "var m = new GlideRecord('sys_user_grmember');\nm.addQuery('group.name', 'STARTSWITH', 'MFA');\nm.query();\nwhile (m.next()) m.deleteRecord();",
+        "var m = new GlideRecord('sys_user_grmember');\nm.initialize();\nm.group = JSON.parse(gs.getProperty('x_kg.config')).group;\nm.user = gs.getUserID();\nm.insert();",
+        // FIX-273 review round 1: a text search through a query method, and a not-null key (ISNOTEMPTY).
+        "var m = new GlideRecord('sys_user_grmember');\nm.addQuery('IR_AND_OR_QUERY', 'MFA');\nm.query();\nwhile (m.next()) m.deleteRecord();",
+        "new GlideQuery('sys_user_grmember').whereNotNull('group').deleteMultiple();",
+        // FIX-273 review round 2: a filter run through Reflect.apply, and a run of the query given a text search.
+        "var m = new GlideRecord('sys_user_grmember');\nReflect.apply(m.addQuery, m, ['group.name', 'STARTSWITH', 'MFA']);\nm.query();\nwhile (m.next()) m.deleteRecord();",
+        "var m = new GlideRecord('sys_user_grmember');\nm._query('IR_AND_OR_QUERY', 'MFA');\nwhile (m.next()) m.deleteRecord();",
+        // FIX-273 review round 5: a --file's key the run does not give is a key read at run time.
+        "var m = new GlideRecord('sys_user_grmember');\nm.initialize();\nm.group = A4S.params.group;\nm.user = A4S.params.user;\nm.insert();",
       ],
       neighbour: [
+        "var m = new GlideRecord('sys_user_grmember');\nm.initialize();\nm.group = 'f2730000000000000000000000000009';\nm.user = gs.getUserID();\nm.insert();",
         "var m = new GlideRecord('sys_user_grmember');\nm.addQuery('group.name', 'MFA Exempted User Group');\nm.query();\nvar users = [];\nwhile (m.next()) users.push(m.getValue('user'));\nreturn users;",
-        "var m = new GlideRecord('sys_user_grmember');\nm.initialize();\nm.group = A4S.params.group;\nm.user = A4S.params.user;\nm.insert();",
+        // FIX-273 review round 5: a --file's key counts only where the run gives the file (as a literal, below).
+        "var m = new GlideRecord('sys_user_grmember');\nm.initialize();\nm.group = 'f2730000000000000000000000000009';\nm.user = A4S.params.user;\nm.insert();",
       ],
     },
     fallback: {
-      refused: ["var m = new GlideRecord('sys_user_grmember');\nm.initialize();\nm.group.setDisplayValue('MFA Exempted User Group');\nm.insert();"],
-      neighbour: ["var m = new GlideRecord('sys_user_grmember');\nm.initialize();\nm.group = A4S.params.group;\nm.insert();"],
+      refused: [
+        "var m = new GlideRecord('sys_user_grmember');\nm.initialize();\nm.group.setDisplayValue('MFA Exempted User Group');\nm.insert();",
+        "var m = new GlideRecord('sys_user_grmember');\nm.addEncodedQuery('group.nameSTARTSWITHMFA');\nm.deleteMultiple();",
+        // FIX-273 review round 5: the text scan lists no form that pins a record, so a write of those tables is refused.
+        "var m = new GlideRecord('sys_user_grmember');\nm.initialize();\nm.group = A4S.params.group;\nm.insert();",
+        "var m = new GlideRecord('sys_user_grmember');\nm.initialize();\nm.group = 'f2730000000000000000000000000009';\nm.insert();",
+      ],
+      neighbour: [
+        "var m = new GlideRecord('sys_user_grmember');\nm.addQuery('group.name', 'MFA Exempted User Group');\nm.query();\nreturn m.hasNext();",
+        "var i = new GlideRecord('incident');\ni.initialize();\ni.short_description = 'x';\ni.insert();",
+      ],
     },
   },
   // FIX-154: the audit and MFA properties outside the earlier patterns.
@@ -1644,6 +1785,7 @@ export {
   FRAME,
   ORDINARY_WRITES,
   PLACES,
+  RECORD_KEYS,
   READ_IDIOMS,
   RHINO,
   SCOPED_SHAPES,
@@ -1655,5 +1797,6 @@ export {
   flagsOf,
   judge,
   nameOf,
+  recordsSeed,
   table,
 };

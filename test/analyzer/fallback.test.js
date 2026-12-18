@@ -109,7 +109,8 @@ test("every catalogue method and global with a rule is found in an unparseable s
 });
 
 test("typed receivers, tables, argument conditions and plain built-ins", () => {
-  assert.deepEqual(rulesAt("var gr = new GlideRecord('sys_user_has_role');\ngr.insert();"), ["WRITE-DML@2:4", "WRITE-SECURITY-TABLE@2:4"]);
+  // FIX-273 review round 5: the text scan lists no form that pins a record, so a grant's insert is the never list's too.
+  assert.deepEqual(rulesAt("var gr = new GlideRecord('sys_user_has_role');\ngr.insert();"), ["WRITE-DML@2:4", "WRITE-SECURITY-TABLE@2:4", "NEVER-CONTROL@2:4"]);
   // A method of a closed catalogued class that the API reference does not list and no row names is
   // an unknown effect: EXEC-UNMODELED (B-026's draft, FIX-152).
   assert.deepEqual(rulesAt("var gr = new GlideRecord('incident');\ngr.set(1); gs.info('x');"), ["EXEC-UNMODELED@2:1"]);

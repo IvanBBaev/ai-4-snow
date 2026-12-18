@@ -1,4 +1,4 @@
-import { neverRows, NEVER_LIST, type NeverList, type NeverRow } from "../never/index.js";
+import { neverRecordKeyFieldsCopy, neverRows, NEVER_LIST, type NeverList, type NeverRow } from "../never/index.js";
 import type { PreludeSlot } from "./types.js";
 
 /**
@@ -30,8 +30,21 @@ export function neverCopy(list: Pick<NeverList, "version"> & { rows: readonly Ne
 // A target without ops counts as every op (fail closed); a TableUtils drop's
 // target has every op and a field the analysis could not name (FIX-154). A property is taken by
 // the first matcher, in file order, that matches it, so `ai4snow.policy` is
-// WRITE-POLICY-PROPERTY. The record matchers (FIX-154), like B-259's calls, preferences and class
-// words, are copied but not read here: a target names its table, not its records.
+// WRITE-POLICY-PROPERTY. B-259's calls, preferences and class words are copied but not read here.
+// The record matchers (FIX-154) are read for the run's sys_ids (FIX-273): where the analysis hands
+// it the sys_ids the script and its --file texts may hold (`recordKeys`, in a run that writes a
+// table of a control's named records, one the analysis cannot resolve, or runs a scheduled job),
+// `before()` loads each of them from each table of a records matcher, with the run's own reads (no
+// business rule that hides a record from a query, as a script that turns them off reads), and
+// refuses one that is a named record (its display value, or that of one of its references, holds
+// one of the matcher's names, in any case, white space as one space), and refuses the run where a
+// read fails (fail closed: it cannot tell the sys_id from a named record's).
+const RECORD_CHECK = [
+  "function neverRecordText(x) { return neverName(x).replace(/\\s+/g, ' '); }",
+  "function neverKeyHit(m, texts) { var i, j, x; for (i = 0; i < texts.length; i++) { x = neverRecordText(texts[i]); for (j = 0; j < m.records.length; j++) { if (x.indexOf(m.records[j]) >= 0) { return texts[i]; } } } return null; }",
+  "function neverKeys(t) { var keys = (t && t.recordKeys) || [], rows = NEVER_LIST.rows, r, k, m, j, i, f, p, tb, gr, texts, fields, named; if (!keys.length) { return null; } for (r = 0; r < rows.length; r++) { for (k = 0; k < rows[r].match.length; k++) { m = rows[r].match[k]; if (!m.records) { continue; } for (j = 0; j < m.recordTables.length; j++) { p = m.recordTables[j]; tb = p.charAt(p.length - 1) === '*' ? p.substring(0, p.length - 1) : p; fields = NEVER_RECORD_FIELDS[p] || []; for (i = 0; i < keys.length; i++) { try { gr = new GlideRecord(tb); if (!gr.isValid()) { break; } gr.setWorkflow(false); if (!gr.get(str(keys[i]).toLowerCase())) { continue; } texts = [gr.getDisplayValue()]; for (f = 0; f < fields.length; f++) { if (gr.isValidField(fields[f])) { texts.push(gr.getDisplayValue(fields[f])); } } } catch (e) { return { row: rows[r].id, table: tb, failed: str(e && e.message ? e.message : e) }; } named = neverKeyHit(m, texts); if (named !== null) { return { row: rows[r].id, table: tb, key: str(keys[i]).toLowerCase(), record: str(named) }; } } } } } return null; }",
+  "function neverSay(h) { var listed = ' is on the never list (version ' + NEVER_LIST.version + '). No flag unlocks this. Nothing ran; tell the user.'; if (h.failed !== undefined) { return h.row + ': the script or a --file holds a sys_id, and reading which record of ' + h.table + ' it is failed (' + h.failed + '); a write by it may be of a control of the instance, which' + listed; } if (h.key !== undefined) { return h.row + ': the script or a --file holds ' + h.key + ', the sys_id of the ' + h.table + ' record \"' + h.record + '\", a record of a control of the instance: a write of it' + listed; } return h.row + ': ' + (h.op ? (h.op === 'delete' ? 'a ' : 'an ') + h.op + ' of ' + h.target : 'a write of the property ' + h.target) + listed; }",
+];
 const CHECK = [
   "function neverName(x) { return str(x).replace(/^\\s+|\\s+$/g, '').toLowerCase(); }",
   "function neverIn(list, n) { var i, p; for (i = 0; i < list.length; i++) { p = list[i]; if (p.charAt(p.length - 1) === '*' ? n.indexOf(p.substring(0, p.length - 1)) === 0 : n === p) { return true; } } return false; }",
@@ -45,7 +58,7 @@ const CHECK = [
 ];
 
 const REFUSE =
-  "var neverHit = neverCheck(P.targets); if (neverHit) { refuse('never', '{\"message\":' + q(neverHit.row + ': ' + (neverHit.op ? (neverHit.op === 'delete' ? 'a ' : 'an ') + neverHit.op + ' of ' + neverHit.target : 'a write of the property ' + neverHit.target) + \" is on the never list (version \" + NEVER_LIST.version + '). No flag unlocks this. Nothing ran; tell the user.') + ',\"row\":' + q(neverHit.row) + ',\"target\":' + q(neverHit.target) + (neverHit.op ? ',\"op\":' + q(neverHit.op) : '') + ',\"version\":' + NEVER_LIST.version + '}'); }";
+  "var neverHit = neverCheck(P.targets) || neverKeys(P.targets); if (neverHit) { refuse('never', '{\"message\":' + q(neverSay(neverHit)) + ',\"row\":' + q(neverHit.row) + ',\"target\":' + q(neverHit.key !== undefined ? neverHit.table + ' ' + neverHit.key : neverHit.failed !== undefined ? neverHit.table : neverHit.target) + (neverHit.op ? ',\"op\":' + q(neverHit.op) : '') + (neverHit.key !== undefined ? ',\"key\":' + q(neverHit.key) : '') + (neverHit.failed !== undefined ? ',\"failed\":' + q(neverHit.failed) : '') + ',\"version\":' + NEVER_LIST.version + '}'); }";
 
 /**
  * The never slot (B-034): in a write-mode run only, an ES5 literal of the never list's table,
@@ -61,7 +74,9 @@ export const slot: PreludeSlot = ({ write }) =>
           `var NEVER_LIST = ${JSON.stringify(neverCopy())
             .replace(/\u2028/g, "\\u2028")
             .replace(/\u2029/g, "\\u2029")};`,
+          `var NEVER_RECORD_FIELDS = ${JSON.stringify(neverRecordKeyFieldsCopy())};`,
           ...CHECK,
+          ...RECORD_CHECK,
         ],
         first: [REFUSE],
       }

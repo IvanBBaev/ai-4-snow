@@ -19,6 +19,7 @@ import { runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptsBackground } from "../support/fake-fetch.mjs";
 import { GOLDEN_NONCE } from "../support/server-scripts.mjs";
 import { tempDir } from "../support/tmp.mjs";
+import { RECORD_KEYS, recordsSeed } from "../never-list-places.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const NEVER_FILE = JSON.parse(readFileSync(path.join(root, "src", "never", "never-v1.json"), "utf8"));
@@ -583,6 +584,52 @@ test("run: a target the analysis missed exits 3 never, ran no, and writes nothin
   const { exit, json, runtime } = await cliRun(["--write", "--reason", "fix"], {});
   assert.equal(exit, 0, JSON.stringify(json));
   assert.equal(runtime.writes.length, 1);
+});
+
+// FIX-273: the analysis hands before() the sys_ids a script that writes a table of a control's named
+// records holds, in its strings and its --file texts; before() reads which records they are with the
+// run's own reads and refuses a named record's. On the fake instance of never-list-places.mjs.
+test("FIX-273: run: a membership by a named group's sys_id, in the script or a --file, exits 3 never, ran no, writes nothing; another group's runs; an instance without the table runs", async () => {
+  const membership = (group) =>
+    `var m = new GlideRecord('sys_user_grmember');\nm.initialize();\nm.group = ${group};\nm.user = gs.getUserID();\nm.insert();\nreturn 1;`;
+  const run = async (script, { seed = recordsSeed(), files = {} } = {}) => {
+    const env = testEnv();
+    writeInstance(env, "dev");
+    const dir = tempDir("ai4snow-never-keys-");
+    const file = path.join(dir, "q.js");
+    writeFileSync(file, script);
+    const fileArgs = Object.entries(files).flatMap(([name, text]) => {
+      const at = path.join(dir, `${name}.txt`);
+      writeFileSync(at, text);
+      return ["--file", `${name}=${at}`];
+    });
+    const runtime = createRuntime({ seed });
+    const instance = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime)));
+    const argv = ["run", file, "-i", "dev", "--write", "--reason", "fix", "--allow", "WRITE-SECURITY-TABLE", ...fileArgs];
+    return { ...(await runCli(argv, { env, fetchImpl: instance.fetchImpl, approve: true })), runtime };
+  };
+  for (const [script, files] of [
+    [membership(`'${RECORD_KEYS.CSW_GROUP}'`), {}],
+    [membership("A4S.params.group.trim()"), { group: `${RECORD_KEYS.CSW_GROUP}\n` }],
+  ]) {
+    const { exit, json, runtime } = await run(script, { files });
+    assert.equal(exit, 3, JSON.stringify(json));
+    assert.deepEqual([json.failure, json.precondition?.kind, json.ran], ["precondition", "never", "no"]);
+    assert.match(
+      json.precondition.message,
+      /^NEVER-CONTROL: the script or a --file holds f2730000000000000000000000000001, the sys_id of the sys_user_group record "Conditional Script Writer"/,
+    );
+    assert.match(json.precondition.message, /No flag unlocks this/);
+    assert.deepEqual(runtime.writes, []);
+  }
+  const other = await run(membership(`'${RECORD_KEYS.OTHER_GROUP}'`));
+  assert.equal(other.exit, 0, JSON.stringify(other.json));
+  assert.equal(other.runtime.writes.length, 1);
+  // An instance without the groups' table holds no named group to refuse: the run goes.
+  const seed = recordsSeed();
+  delete seed.tables.sys_user_group;
+  const missing = await run(membership(`'${RECORD_KEYS.CSW_GROUP}'`), { seed });
+  assert.equal(missing.exit, 0, JSON.stringify(missing.json));
 });
 
 test("the dry run shows the copy and the targets of a write run, none for a read; check --write binds the same posted text", async () => {

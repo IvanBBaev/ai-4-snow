@@ -97,15 +97,23 @@ import type { AnalyzeOptions, Confidence, Position } from "../types.js";
 import { aliasedGlobalName, globalName, isUntyped, mayBeOther, UNKNOWN, type AbstractValue, type Values } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import { parentOf, thisMayBeGlobal, thisNodeMayBeGlobal } from "./dangerous.js";
+import { composeRules, recordTracker, type MemberUse, type RecordTracker } from "./records.js";
 import { spellsJavascript } from "./frame.js";
 import {
   NEVER_LIST,
   NEVER_OPS,
+  NEVER_NULL_FILTERS,
   NEVER_PREFERENCE_TABLE,
   NEVER_RULES,
+  NEVER_RECORD_KEYS_MAX,
   isCustomerTable,
   isFieldMatcher,
   isNeverFieldTable,
+  isNeverRecordKey,
+  neverRecordOtherKeys,
+  isNeverRecordTable,
+  isNeverTextSearchField,
+  isRecordMatcher,
   neverCallClasses,
   neverCallHit,
   neverClassCallHits,
@@ -125,9 +133,12 @@ import {
   neverPropertyHit,
   neverPropertyMayHit,
   neverPropertyMentions,
+  neverRecordKeyOperator,
+  neverRecordKeys,
   neverRecordMentions,
   neverRecordTablesNamedIn,
   neverRecordTableHits,
+  neverRows,
   neverSpelledRecordTableHits,
   neverSpelledTableHits,
   neverTableHits,
@@ -335,9 +346,110 @@ export function neverRecordMessage(
   return `${what} ${does}, in a script ${recordNamedBy(hit, from)}, a record of ${rowWhat(hit.row.rule)}: ${LISTED}.`;
 }
 
+/**
+ * Whether an encoded query is a listed form's choice of a record of `table` (FIX-273 review round
+ * 5): one or more `field=value` terms joined by `^`, each on a plain field (no dot), with a key term
+ * whose value is not blank: its `sys_id`, or its one other key, or on a table whose row joins two
+ * references (or a trigger) each of them; no OR (`^OR`, `^NQ`), no other operator, no order, no
+ * text search and no `javascript:` value.
+ */
+function listedEncodedQuery(text: string, table: string): boolean {
+  const parsed = parseEncodedQuery(text);
+  if (parsed.errors.length > 0 || parsed.labels.length > 0 || parsed.groups.length !== 1 || parsed.orderBy.length > 0 || parsed.groupBy.length > 0)
+    return false;
+  const keyed = new Set<string>();
+  for (const term of parsed.groups[0]!.terms) {
+    if (term.or || term.kind !== "condition" || term.field === undefined || term.field.path.length !== 1 || term.operator !== "=") return false;
+    const field = term.field.path[0]!;
+    const value = term.value ?? "";
+    if (term.script || term.valueField !== undefined || spellsJavascript(value) || isNeverTextSearchField(field) || !PLAIN_FIELD.test(field)) return false;
+    if (value.trim() !== "" && isNeverRecordKey(table, field)) keyed.add(field);
+  }
+  const others = neverRecordOtherKeys(table);
+  return keyed.has("sys_id") || (others.length > 1 ? others.every((key) => keyed.has(key)) : keyed.size > 0);
+}
+
+/** A field's name as the platform spells it: another spelling (capitals, a space) names no field, and a filter on none may select every record. */
+const PLAIN_FIELD = /^[a-z0-9_]+$/;
+
+/**
+ * Why an encoded query on a record of `tables` (null: one the analyzer cannot type) chooses one by
+ * a part of a key (`part`: an operator but `=` and `IN` on a key, a text search) or by a key the
+ * instance evaluates or that the analyzer cannot read (`runTime`), FIX-273: the first, or undefined.
+ */
+export function recordQueryReason(text: string, tables: ReadonlyArray<string | null>): { kind: "part" | "runTime"; why: string } | undefined {
+  const parsed = parseEncodedQuery(text);
+  if (parsed.errors.length > 0 || parsed.labels.length > 0) return { kind: "runTime", why: "an encoded query the analyzer cannot read" };
+  for (const group of parsed.groups) {
+    for (const term of group.terms) {
+      if (term.kind === "text") return { kind: "part", why: "a text search, which may match a part of a name" };
+      if (term.kind !== "condition" || term.field === undefined) continue;
+      const field = term.field.path.join(".");
+      // The parser reads the pseudo-field in capitals only; the platform's other spellings search too (review round 1).
+      if (isNeverTextSearchField(field)) return { kind: "part", why: `a text search (${field}), which may match a part of a name` };
+      if (!tables.some((table) => isNeverRecordKey(table, field))) continue;
+      const kind = neverRecordKeyOperator(term.operator ?? "");
+      if (kind === "part") return { kind: "part", why: `an encoded query on its ${field} with the operator ${term.operator ?? "(none)"}` };
+      if (kind === "whole" && (term.script || spellsJavascript(term.value ?? "")))
+        return { kind: "runTime", why: `the ${field} it selects it by, a javascript: value the instance evaluates` };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * A write of a table of a control's named records, or a run of a scheduled job, in a script that
+ * chooses such a record by a key it reads at run time or by a part of a key (FIX-273): `g.update()
+ * updates records of sys_user_group, in a script that chooses such a record selected by a filter on
+ * its name with the operator STARTSWITH, so it may be one of the records the list names …`. `how`:
+ * the script's part of the sentence.
+ */
+export function neverRecordKeyMessage(
+  what: string,
+  ops: readonly NeverOp[],
+  table: string | null,
+  hit: NeverHit<NeverRecordMatcher>,
+  how: string,
+  run = false,
+): string {
+  const where = table ?? "a table the analyzer cannot determine";
+  const does = run ? `runs a scheduled job of ${where}` : `${verbOf(ops)} ${where}`;
+  const names = hit.matcher.records.map((record) => `"${record}"`).join(", ");
+  return `${what} ${does}, in a script ${how}, so it may be one of the records the list names (${names}), the records of ${rowWhat(hit.row.rule)}, which the script names by no literal: ${LISTED}.`;
+}
+
 /** The text scan's effect phrase for a write in a script whose text names a control's record. */
 export function neverRecordEffect(hit: NeverHit<NeverRecordMatcher>, from: NameSource = "script"): string {
   return `writes or runs a record in a script ${from === "file" ? "given a --file that names" : "whose text names"} the record "${hit.pattern}", a record of ${rowWhat(hit.row.rule)}, and the scan cannot tell which record it writes; ${LISTED}`;
+}
+
+/**
+ * The refusal of a run whose script and `javascript:` values hold more sys_ids, together, than
+ * `before()` reads (FIX-273): each script holds at most as many, but `before()` reads them all at
+ * once, so it cannot tell whether one of them is a control's named record.
+ */
+export function neverRecordKeysOverFinding(count: number): PolicyFinding {
+  const rule = neverRows().find((row) => row.match.some(isRecordMatcher))?.rule ?? "NEVER-CONTROL";
+  return {
+    rule,
+    action: "block",
+    resolve: "none",
+    line: 1,
+    column: 0,
+    snippet: "",
+    message:
+      `The script and the scripts of its javascript: values hold more sys_ids (${count}) than before() reads (${NEVER_RECORD_KEYS_MAX}) ` +
+      `where they write a table of a control's named records, so it cannot tell whether one of them is such a record: ${LISTED}.`,
+    fix: neverFixOf(rule),
+    never: true,
+    confidence: "medium",
+  };
+}
+
+/** The text scan's effect phrase for a write in a script that chooses a record of a control's named records' tables by a key it reads at run time or by a part of a key (FIX-273). */
+export function neverRecordKeyEffect(hit: NeverHit<NeverRecordMatcher>, how: string): string {
+  const names = hit.matcher.records.map((record) => `"${record}"`).join(", ");
+  return `writes or runs a record in a script ${how}, which may be one of the records the list names (${names}), the records of ${rowWhat(hit.row.rule)}, and the scan cannot tell which record it writes; ${LISTED}`;
 }
 
 /** What a drop of a table deletes that a row lists, by the kind of the matcher that names it. */
@@ -1235,10 +1347,94 @@ const PREFERENCE_METHODS: readonly string[] = ["setpreference", "savepreference"
 const PREFERENCE_NAME_FIELD = "name";
 /** The methods that filter a record or a GlideQuery by a field: `(field, value)`, `(field, op, value)`. */
 const NAME_FILTERS: ReadonlySet<string> = new Set(["addQuery", "addOrCondition", "where", "orWhere"]);
+/** The filters FIX-273 reads a key from: B-259's, and `addCondition` of a join query or a condition (review round 1). */
+const RECORD_KEY_FILTERS: ReadonlySet<string> = new Set([...NAME_FILTERS, "addCondition"]);
+/** A record's runs of its query that take the filter `addQuery` takes: one argument an encoded query, two a field and a value (FIX-273 review round 2). */
+const QUERY_RUNS: ReadonlySet<string> = new Set(["query", "_query", "queryNoDomain"]);
+/** The classes whose prototype's methods are a record's, a query's or a multiple write's (FIX-273 review round 2). */
+const RECORD_KEY_CLASSES: ReadonlySet<string> = new Set([
+  "GlideRecord",
+  "GlideRecordSecure",
+  "GlideAggregate",
+  "GlideQuery",
+  "GlideMultipleUpdate",
+  "GlideMultipleDelete",
+]);
 /** The methods whose argument is an encoded query (applyEncodedQuery also sets the fields it names). */
 const ENCODED_QUERY_METHODS: ReadonlySet<string> = new Set(["addEncodedQuery", "applyEncodedQuery"]);
 /** The GlideQuery writes whose object argument sets fields. */
 const GLIDE_QUERY_WRITES: ReadonlySet<string> = new Set(["insert", "update", "insertOrUpdate", "updateMultiple"]);
+/**
+ * The methods FIX-273 reads a record's key from: its filters, loads, query runs and field sets. Taken
+ * where the walk reads no call of them (`call`, `apply`, `bind`, a variable, an object, `Reflect.apply`,
+ * the prototype, destructuring), their arguments go unread, so the key is one read at run time (review round 2).
+ */
+const RECORD_KEY_METHODS: ReadonlySet<string> = new Set([
+  ...RECORD_KEY_FILTERS,
+  ...NEVER_NULL_FILTERS.keys(),
+  ...ENCODED_QUERY_METHODS,
+  ...QUERY_RUNS,
+  "get",
+  "setValue",
+  "setDisplayValue",
+  "setNewGuidValue",
+  "applyTemplate",
+]);
+/** The classes of the records a listed form pins (FIX-273 review round 5). */
+const LISTED_CLASSES: ReadonlySet<string> = new Set(["GlideRecord", "GlideRecordSecure", "GlideMultipleUpdate", "GlideMultipleDelete"]);
+/** The calls that choose a listed form's record (FIX-273 review round 5). */
+const LISTED_CHOICES: ReadonlySet<string> = new Set(["get", "addQuery", "addEncodedQuery"]);
+/** The writes of a listed form's chosen record (FIX-273 review round 5): a multiple write's `execute()` among them. */
+const LISTED_WRITES: ReadonlySet<string> = new Set(["update", "deleteRecord", "updateMultiple", "deleteMultiple", "execute"]);
+/** The methods of a GlideRecord a listed form takes (FIX-273 review round 5): its choice, its run, its writes, its field sets and reads. */
+const LISTED_RECORD_METHODS: ReadonlySet<string> = new Set([
+  "get",
+  "addQuery",
+  "addEncodedQuery",
+  "query",
+  "next",
+  "hasNext",
+  "update",
+  "deleteRecord",
+  "updateMultiple",
+  "deleteMultiple",
+  "insert",
+  "initialize",
+  "newRecord",
+  "setValue",
+  "setDisplayValue",
+  "getValue",
+  "getDisplayValue",
+  "getUniqueValue",
+  "getRowCount",
+  "isValidRecord",
+  "getTableName",
+  "setWorkflow",
+  "autoSysFields",
+]);
+/** The methods of a multiple write a listed form takes (FIX-273 review round 5). */
+const LISTED_MULTIPLE_METHODS: ReadonlySet<string> = new Set(["addQuery", "addEncodedQuery", "execute", "setValue"]);
+/** An element's methods a listed form's record may call on a field it reads (FIX-273 review round 5): they read it as text (an operator's `valueOf` too, in `PIN_METHODS`). */
+const LISTED_ELEMENT_READS: ReadonlySet<string> = new Set(["toString", "getValue", "getDisplayValue"]);
+/**
+ * The names whose methods or classes a record's pin trusts (FIX-273 review rounds 4 and 5): set or
+ * defined by the script on any object, they may not be the platform's.
+ */
+const PIN_METHODS: ReadonlySet<string> = new Set([
+  ...RECORD_KEY_METHODS,
+  "parse",
+  ...LISTED_RECORD_METHODS,
+  ...LISTED_MULTIPLE_METHODS,
+  ...LISTED_ELEMENT_READS,
+  "valueOf",
+  ...LISTED_CLASSES,
+]);
+/** The classes whose prototype, named, may change a pinned record's methods or its elements' (FIX-273 review rounds 4 and 5). */
+const PIN_CLASSES: ReadonlySet<string> = new Set([...RECORD_KEY_CLASSES, "GlideElement"]);
+/** The calls that give an object's prototype (FIX-273 review round 4). */
+const PROTOTYPE_GETTERS: ReadonlySet<string> = new Set(["Object.getPrototypeOf", "Reflect.getPrototypeOf"]);
+/** The methods that define a member by its name (FIX-273 review round 4). */
+const MEMBER_DEFINERS: ReadonlySet<string> = new Set(["defineProperty", "defineProperties", "__defineGetter__", "__defineSetter__"]);
 /** A fact of a binding: the script names its preference (a name filter, or a name set on it). */
 const PREFERENCE_NAMED = "never.preferenceNamed";
 /** A fact of a binding: a record of it is loaded by another field than its name (`get(sys_id)`), which its name filter does not select (review round 1). */
@@ -1247,6 +1443,15 @@ const PREFERENCE_LOADED_OTHERWISE = "never.preferenceLoadedOtherwise";
 const PREFERENCE_NAME_SET = "never.preferenceNameSet";
 /** The GlideRecord filters that change the record they are called on; GlideQuery's `where` calls return a new query (review round 2). */
 const RECORD_FILTERS: ReadonlySet<string> = new Set(["addQuery", "addOrCondition"]);
+/** How to write a control's table's record the never list lets pass (FIX-273): in a listed form, by a key the analyzer reads. */
+const RECORD_PIN_FIX =
+  "Choose the record by a literal or a --file's key, in a listed form: var g = new GlideRecord('<table>'); then one g.get('<sys_id>'), g.get('<key>', v), g.addQuery('<key>', v) or g.addEncodedQuery('<key>=<value>') of a plain key of the table (name, sys_id, or the reference that joins it), with v a literal or a --file's parameter; then write it straight after, in the same block, or straight inside if (g.get(…)), or after g.query(); inside if (g.next()) or while (g.next()). The never list refuses a record of these tables that a script chooses otherwise, whatever the flags.";
+/** `f(x)` where `x` is defined. */
+const mapDefined = <T, U>(value: T | undefined, f: (value: T) => U): U | undefined => (value === undefined ? undefined : f(value));
+/** The wrapper's helpers that write the record they are given (FIX-273). */
+const HELPER_WRITES: ReadonlySet<string> = new Set(["mustInsert", "mustUpdate"]);
+/** The multiple writes, whose records their filters choose (FIX-273). */
+const MULTIPLE_WRITES: ReadonlySet<string> = new Set(["GlideMultipleUpdate", "GlideMultipleDelete"]);
 /** The OR conditions of a filter: each widens the conditions it joins (review round 1). */
 const OR_FILTERS: ReadonlySet<string> = new Set(["addOrCondition", "orWhere", "orWhereNull", "orWhereNotNull"]);
 /** The calls a chain of joined conditions goes back through: a condition's `addOrCondition`, a GlideQuery's `where` calls. */
@@ -1305,6 +1510,8 @@ interface Site {
   what: string;
   /** The record (or object) the write or call is on, when the analyzer has its node: for the preference rows' names. */
   receiver?: AnyNode;
+  /** The record a multiple write made where it is written writes: the variable that holds it, for the key that pins it (FIX-273). */
+  record?: AnyNode;
 }
 
 /**
@@ -1338,6 +1545,8 @@ interface RecordSite extends WriteSite {
 /** A run of a scheduled job (`gs.executeNow(job)`, FIX-154): the tables its record may be, null for one the analyzer cannot resolve. */
 interface JobRunSite extends Site {
   tables: ReadonlyArray<string | null>;
+  /** The job's record as the call gives it, for whether a literal key pins it (FIX-273). */
+  record?: AnyNode;
 }
 
 interface FieldSite extends WriteSite {
@@ -1500,6 +1709,8 @@ const handsOn = (parent: AnyNode | undefined, key: string): boolean => {
 /** Where the never rule leaves its fields: set in `finish`, when the walk ran to its end. */
 export interface NeverFieldsSink {
   neverFields?: NeverFields;
+  /** The sys_ids `before()` reads, where the script writes a table of a control's named records (FIX-273): set in `finish`. */
+  recordKeys?: string[];
   /** What the script lets the never rule trust (FIX-110), for the scripts of its `javascript:` values (FIX-113): set in `finish`. */
   dataTrust?: () => DataTrust;
 }
@@ -1512,10 +1723,12 @@ export interface NeverFieldsSink {
  * `trust`: for such code, what the script around it lets the analyzer trust, as the value's script
  * runs after what that script may have replaced: the code's own trust holds only where that one
  * does, and `A4S` there is no wrapper's, so no run's parameters (FIX-110). `knowledge`: the tables
- * that extend a table `dropTableAndExtensions()` drops (FIX-154).
+ * that extend a table `dropTableAndExtensions()` drops (FIX-154). `before`: whether a wrapper's
+ * `before()` reads the run's targets, the sys_ids FIX-273 hands it among them: by default unless
+ * `raw`; for a value's script, which runs inside the run, unless the run is `--raw`'s.
  */
 export function neverRule(
-  options: Pick<AnalyzeOptions, "files" | "raw" | "knowledge"> & { around?: string; trust?: () => DataTrust } = {},
+  options: Pick<AnalyzeOptions, "files" | "raw" | "knowledge"> & { around?: string; trust?: () => DataTrust; tracker?: RecordTracker; before?: boolean } = {},
   sink: NeverFieldsSink = {},
 ): WalkRule {
   /** The `--file` texts, read as strings of the script for a write it cannot tie to a name (FIX-064). */
@@ -1651,6 +1864,31 @@ export function neverRule(
   const placed: PlacedMethod[] = [];
   /** The literal names the script gives a record that may be a user preference (filters and sets). */
   const preferenceNames = new Set<string>();
+  /**
+   * FIX-273: why the script chooses a record that may be one of a control's named records by a key
+   * it reads at run time (`recordKeyRunTime`), or by a part of a key (`recordKeyPart`): the first of
+   * each.
+   */
+  let recordKeyRunTime: string | undefined;
+  let recordKeyPart: string | undefined;
+  /** The texts of the keys the script gives such a record as the analyzer reads them (FIX-273): their sys_ids go to `before()` too. */
+  const recordKeyTexts: string[] = [];
+  /** The keys that are a `--file`'s parameter (FIX-273): whole, they pin a record as a literal does, its file read as the script's. */
+  const paramsKeys = new Set<AnyNode>();
+  /** The member uses of the script's variables, for the records a listed form pins (FIX-273): the shared walk's, or the rule's own. */
+  const recordUses = options.tracker ?? recordTracker();
+  /** The script has a `with`, inside which any name may be a member of its object (FIX-273: no record is pinned there). */
+  let withSeen = false;
+  /**
+   * Why a record's own methods may not be the platform's (FIX-273 review rounds 4 and 5): the
+   * script sets or defines a member by the name of a method a listed form relies on, or of a record
+   * class (on any object: it may be a record's, a prototype a record gets, or the global object),
+   * or names a record class's prototype, a record's own or an element's, through which it may set
+   * one by any name. Where so, no record is pinned.
+   */
+  let pinMethodsInDoubt: string | undefined;
+  /** The records the script hands the wrapper's own write helpers (`A4S.mustUpdate(gr)`), which write them and do nothing else, by the helper (FIX-273). */
+  const helperRecords = new Map<AnyNode, string>();
   /** Why a preference name the script gives is known only at run time, if one is. */
   let preferenceRunTime: string | undefined;
   /**
@@ -1846,7 +2084,8 @@ export function neverRule(
   /** A run of a scheduled job (`gs.executeNow(job)`): its record, for the named control records (FIX-154). */
   const jobRun = (ctx: WalkContext, site: Site, first: FirstName): void => {
     const tables = "node" in first ? argumentTables(first.node, ctx.values) : [];
-    jobRuns.push({ ...site, tables: tables.length > 0 ? tables : [null] });
+    const record = "node" in first && first.node && first.node.type !== "SpreadElement" ? first.node : undefined;
+    jobRuns.push({ ...site, tables: tables.length > 0 ? tables : [null], ...(record ? { record } : {}) });
   };
 
   /**
@@ -5249,6 +5488,7 @@ export function neverRule(
     noteArgumentPositions(node, ctx);
     detachedRuns(node, ctx);
     handedByName(node, ctx);
+    notePinMethodCall(node, ctx);
     if (isTableHelper(node, ctx)) noteTableArgument(node.arguments[0]);
     const helperClass = tableNamingHelper(node, ctx);
     if (helperClass) noteTableNameLiterals(node.arguments[0], helperClass);
@@ -5257,8 +5497,12 @@ export function neverRule(
     if (callee.type === "Identifier") {
       callees.add(callee);
       destructuredCall(ctx, callee, { position: positionOf(callee), what: `${callee.name}() (taken by destructuring)` }, first);
-      if (withObjects.length > 0 && unbound(callee, ctx))
+      if (withObjects.length > 0 && unbound(callee, ctx)) {
         withCall(ctx, callee.name, { position: positionOf(callee), what: `${callee.name}() inside with` }, first, node.arguments);
+        // FIX-273 review round 2: a key method of a record that may be one of a control's named records, by its bare name.
+        if (RECORD_KEY_METHODS.has(callee.name) && withObjects.some((object) => keyOwnerTables(object, ctx).length > 0))
+          recordKeyRunTime ??= `the ${callee.name} it calls by its bare name inside with, whose arguments the analyzer does not read`;
+      }
       return;
     }
     if (callee.type !== "MemberExpression") return;
@@ -5309,10 +5553,14 @@ export function neverRule(
     if (name === "set" && isGlideProperties(callee.object, ctx)) propertyWrite(ctx, site, first, node.arguments.length > 0);
     if (FIELD_SETTERS.has(name) || QUERY_SETTERS.has(name)) fieldSetterCall(ctx, callee, name, first, node.arguments.length);
     preferenceCall(node, callee, name, ctx);
+    recordKeyCall(node.arguments, callee, name, ctx);
     if (!isNeverCallName(name)) return;
     const matches = effectsAt(node, ctx);
     if (matches.length === 0) return;
     const owner = globalName(callee.object, ctx.scopes) ?? aliasedGlobalName(callee.object, ctx.scopes);
+    // The wrapper's own write helper writes the record it is given, and does nothing else with it (FIX-273).
+    const helped = node.arguments[0];
+    if (owner === "A4S" && HELPER_WRITES.has(name) && helped && options.raw !== true && !ctx.values.helperInDoubt()) helperRecords.set(helped, name);
     const receiver = owner === "A4S" ? owner : matches[0]!.receiver;
     writeMatches(ctx, matches, { ...site, what: receiver ? `${receiver}.${name}()` : `${name}()` }, first, [node.arguments[0]], {
       record: owner === "A4S" ? node.arguments[0] : callee.object,
@@ -5336,7 +5584,12 @@ export function neverRule(
       callees.add(tag);
       const site = { position: positionOf(tag), what: `${tag.name}\`…\`` };
       destructuredCall(ctx, tag, site, first);
-      if (withObjects.length > 0 && unbound(tag, ctx)) withCall(ctx, tag.name, site, first);
+      if (withObjects.length > 0 && unbound(tag, ctx)) {
+        withCall(ctx, tag.name, site, first);
+        // FIX-273 review round 2: a key method by its bare name inside `with`, as a tag.
+        if (RECORD_KEY_METHODS.has(tag.name) && withObjects.some((object) => keyOwnerTables(object, ctx).length > 0))
+          recordKeyRunTime ??= `the ${tag.name} it runs by its bare name inside with, whose arguments the analyzer does not read`;
+      }
       return;
     }
     if (tag.type !== "MemberExpression") return;
@@ -5356,6 +5609,13 @@ export function neverRule(
     }
     if (name === "set" && isGlideProperties(tag.object, ctx)) propertyWrite(ctx, site, first, true);
     if (FIELD_SETTERS.has(name) || QUERY_SETTERS.has(name)) fieldSetterCall(ctx, tag, name, first, 1);
+    // FIX-273 review round 2: a key method as a tag gets the template's text as its argument (FIX-108); a template
+    // with values gives it the list of its strings, which the analyzer does not read as a key.
+    if (RECORD_KEY_METHODS.has(name) || name === "parse") {
+      if (node.quasi.expressions.length === 0) recordKeyCall([node.quasi], tag, name, ctx);
+      else if (name === "parse" || keyOwnerTables(tag.object, ctx).length > 0)
+        recordKeyRunTime ??= `the ${name} it runs as the tag of a template with values, which the analyzer does not read as a key`;
+    }
     if (!isNeverCallName(name)) return;
     writeMatches(ctx, memberEffects(tag, undefined, ctx), site, first, node.quasi.expressions);
   };
@@ -5365,7 +5625,16 @@ export function neverRule(
     if (ctx.key !== "callee" && ctx.key !== "tag") return;
     for (const match of effectsAt(node, ctx)) {
       if (match.via !== "global" || match.entry.kind !== "global" || match.entry.tableArg === undefined) continue;
-      recordWrite(ctx, { position: positionOf(node), what: match.entry.name }, neverGlobalOps(match.entry.name), match.tables);
+      // The variable the multiple write is made into, whose filters choose its records (FIX-273).
+      const made = ctx.parent;
+      const holder = ctx.ancestors[ctx.ancestors.length - 2];
+      const record =
+        holder?.type === "VariableDeclarator" && holder.init === made && holder.id.type === "Identifier"
+          ? holder.id
+          : holder?.type === "AssignmentExpression" && holder.right === made && holder.operator === "=" && holder.left.type === "Identifier"
+            ? holder.left
+            : made;
+      recordWrite(ctx, { position: positionOf(node), what: match.entry.name, ...(record ? { record } : {}) }, neverGlobalOps(match.entry.name), match.tables);
     }
   };
 
@@ -5472,6 +5741,26 @@ export function neverRule(
           : undefined;
     if (!source) return;
     const values = ctx.values.valueOf(source);
+    // A key method taken by destructuring, or every method by a rest element or a key the analyzer cannot read, from any
+    // record (review round 3): its arguments go unread (FIX-273 review round 2). From a value the analyzer cannot type,
+    // a key method counts where its variable is called.
+    const keyOwner = recordKeyRunTime === undefined ? keyMethodOwner(source, ctx) : undefined;
+    if (keyOwner === "record") {
+      for (const property of node.properties) {
+        const key = property.type === "Property" ? propertyKey(property, ctx) : undefined;
+        if (key === undefined || RECORD_KEY_METHODS.has(key)) {
+          recordKeyRunTime ??= `${key === undefined ? "a method by a key the analyzer cannot read" : `the ${key}`} it takes by destructuring, whose arguments the analyzer does not read`;
+          break;
+        }
+      }
+    } else if (keyOwner === "untyped") {
+      for (const property of node.properties) {
+        if (property.type !== "Property" || !RECORD_KEY_METHODS.has(propertyKey(property, ctx) ?? "")) continue;
+        const target = property.value.type === "AssignmentPattern" ? property.value.left : property.value;
+        const binding = target.type === "Identifier" ? ctx.scopes.resolve(target) : undefined;
+        if (binding) recordKeyHeld.push(binding);
+      }
+    }
     const tables = recordTables(values);
     for (const property of node.properties) {
       if (property.type !== "Property") {
@@ -5512,12 +5801,815 @@ export function neverRule(
     else preferenceRunTime ??= "given a name the analyzer cannot resolve";
   };
 
+  // ---------------------------------------------------------------------------------------
+  // FIX-273: a record of a control's named records' tables chosen by a key the script reads at run
+  // time or by a part of a name, which the script's text does not name (FIX-154 reads its text).
+
+  /**
+   * The tables of a control's named records a value may be a record of (FIX-273): a GlideRecord or a
+   * GlideQuery of such a table, or of one the analyzer cannot resolve (null), a GlideMultipleUpdate
+   * or GlideMultipleDelete, whose table the value does not keep (null), and a value it cannot type
+   * (null, also an element's owner); none when the value is none of them.
+   */
+  const controlTables = (values: readonly AbstractValue[]): Array<string | null> => {
+    const out = new Set<string | null>();
+    for (const v of values) {
+      if (v.kind === "GR" || v.kind === "GQ") {
+        if (v.table === null) out.add(null);
+        else if (isNeverRecordTable(v.table)) out.add(v.table);
+      } else if (isUntyped(v) || (v.kind === "Class" && Object.hasOwn(GLOBAL_OPS, stripGlobal(v.name)))) out.add(null);
+    }
+    return [...out];
+  };
+
+  /**
+   * True for the run's parameter of a `--file` (`A4S.params.<name>`, also trimmed where `trim` is
+   * the platform's own, or a variable whose every write is one), where the script cannot change
+   * what `A4S.params` gives (params-trust.ts): `before()` reads the sys_ids of the file, and the
+   * records matcher its names (FIX-154). Only a --file the run gives, read whole, whose text is
+   * neither blank nor a `javascript:` value (review round 5). None with `--raw`, which posts no
+   * `A4S.params`, nor where the run's files are not known.
+   */
+  const isParamsKey = (value: AnyNode | null | undefined, ctx: WalkContext, depth = 0): boolean => {
+    if (!value || value.type === "SpreadElement" || depth > 8 || options.raw === true || !trustOf(ctx).params) return false;
+    const node = unwrap(value);
+    if (node.type === "CallExpression" && node.arguments.length === 0 && node.callee.type === "MemberExpression") {
+      return staticPropertyName(node.callee) === "trim" && paramsTrust(ctx).trim && isParamsKey(node.callee.object, ctx, depth + 1);
+    }
+    // `A4S.params.<name>` read whole, of a --file the run gives, whose text is a key (review round 5): not one the run does
+    // not give (read from `Object.prototype`), not a member of one (`String.prototype`'s), not blank, not `javascript:`.
+    if (node.type === "MemberExpression") {
+      const name = globalName(node, ctx.scopes) ?? "";
+      const key = name.startsWith("A4S.params.") ? name.slice("A4S.params.".length) : undefined;
+      const text = key !== undefined && !key.includes(".") && options.files && Object.hasOwn(options.files, key) ? options.files[key] : undefined;
+      return text !== undefined && text.trim() !== "" && !spellsJavascript(text);
+    }
+    if (node.type !== "Identifier") return false;
+    const binding = ctx.scopes.resolve(node);
+    if (!binding || binding.kind === "implicit" || binding.definitions.length === 0) return false;
+    return binding.definitions.every((d) => (d.kind === "init" || (d.kind === "assign" && d.operator === "=")) && isParamsKey(d.value, ctx, depth + 1));
+  };
+
+  /** The name of the run's parameter a `--file` key is (`A4S.params.<name>`, through `.trim()` and plain variables); undefined when it may be another. */
+  const paramsName = (value: AnyNode | null | undefined, ctx: WalkContext, depth = 0): string | undefined => {
+    if (!value || value.type === "SpreadElement" || depth > 8) return undefined;
+    const node = unwrap(value);
+    if (node.type === "CallExpression" && node.callee.type === "MemberExpression") return paramsName(node.callee.object, ctx, depth + 1);
+    if (node.type === "MemberExpression") {
+      const name = globalName(node, ctx.scopes) ?? "";
+      return name.startsWith("A4S.params.") && !name.slice("A4S.params.".length).includes(".") ? name.slice("A4S.params.".length) : undefined;
+    }
+    if (node.type !== "Identifier") return undefined;
+    const binding = ctx.scopes.resolve(node);
+    const names = new Set((binding?.definitions ?? []).map((d) => paramsName(d.value, ctx, depth + 1)));
+    return names.size === 1 ? [...names][0] : undefined;
+  };
+
+  /**
+   * A key the script gives a record that may be one of a control's named records (FIX-273): a
+   * literal is known (its name the records matcher reads, a sys_id `before()`), and so is a
+   * `--file`'s parameter; anything else is read at run time, another record's sys_id too (review
+   * round 5), and a `javascript:` value the instance evaluates.
+   */
+  const noteRecordKey = (value: AnyNode | null | undefined, ctx: WalkContext, how: string): void => {
+    if (!value || value.type === "SpreadElement") {
+      recordKeyRunTime ??= `${how}, a value the analyzer cannot read`;
+      return;
+    }
+    // A list of keys (GlideQuery's `where(f, 'IN', [a, b])`): each of them.
+    if (value.type === "ArrayExpression") {
+      for (const element of value.elements) noteRecordKey(element, ctx, how);
+      return;
+    }
+    const texts = stringsOf(value, ctx);
+    if (texts !== undefined) {
+      if (texts.some(spellsJavascript)) recordKeyRunTime ??= `${how}, a javascript: value the instance evaluates`;
+      recordKeyTexts.push(...texts);
+      return;
+    }
+    if (isParamsKey(value, ctx)) {
+      paramsKeys.add(value);
+      return;
+    }
+    recordKeyRunTime ??= how;
+  };
+
+  /** The key terms of an encoded query on such a record (FIX-273): a part of a key, a text search, or a value the instance evaluates. */
+  const noteRecordQueryText = (text: string, tables: ReadonlyArray<string | null>): void => {
+    const reason = recordQueryReason(text, tables);
+    if (reason?.kind === "part") recordKeyPart ??= reason.why;
+    else if (reason?.kind === "runTime") recordKeyRunTime ??= reason.why;
+  };
+
+  /** An encoded query the script gives such a record (FIX-273): each text it may be, or one read at run time; a `--file`'s, its own way. */
+  const noteRecordQuery = (arg: AnyNode | null | undefined, ctx: WalkContext, tables: ReadonlyArray<string | null>): void => {
+    const texts = arg && arg.type !== "SpreadElement" ? stringsOf(arg, ctx) : undefined;
+    if (texts !== undefined) {
+      recordKeyTexts.push(...texts);
+      for (const text of texts) noteRecordQueryText(text, tables);
+      return;
+    }
+    // A --file's encoded query: its sys_ids before() reads, its names the records matcher, and its
+    // parts here, from the file's text (every file's, where the analyzer cannot tell which).
+    if (!isParamsKey(arg, ctx)) {
+      recordKeyRunTime ??= "an encoded query the analyzer cannot read";
+      return;
+    }
+    const name = paramsName(arg, ctx);
+    const fileTexts = name !== undefined ? (Object.hasOwn(options.files ?? {}, name) ? [options.files![name]!] : []) : files;
+    for (const text of fileTexts) noteRecordQueryText(text.trim(), tables);
+  };
+
+  /**
+   * The keys a call gives a record that may be one of a control's named records (FIX-273): a load
+   * (`get(sys_id)`, `get(field, value)`), a filter (`addQuery`, `addOrCondition`, GlideQuery's
+   * `where`, `orWhere`), an encoded query, a field set (`setValue`, `setDisplayValue`, an element's
+   * setter, `setNewGuidValue`, `applyTemplate`) and a GlideQuery write's object. A field the
+   * analyzer cannot name may be a key; an operator but `=` and `IN` on a key selects by a part of
+   * it (`neverRecordKeyOperator`).
+   */
+  const recordKeyCall = (args: CallExpression["arguments"], member: MemberExpression, name: string, ctx: WalkContext): void => {
+    // `GlideQuery.parse(table, query)`: a GlideQuery of that table, chosen by that encoded query (review round 1).
+    if (name === "parse" && args.length >= 2) {
+      const owner = globalName(member.object, ctx.scopes) ?? aliasedGlobalName(member.object, ctx.scopes);
+      if (owner !== "GlideQuery" && owner !== "global.GlideQuery") return;
+      const named = stringsOf(args[0], ctx);
+      const parsed = named === undefined ? [null] : named.filter((table) => isNeverRecordTable(table));
+      if (parsed.length > 0) noteRecordQuery(args[1], ctx, parsed);
+      return;
+    }
+    const values = ctx.values.valueOf(member.object);
+    const tables = controlTables(values);
+    const text = (i: number): string | undefined => {
+      const arg = args[i];
+      return arg && arg.type !== "SpreadElement" ? ctx.values.stringOf(arg) : undefined;
+    };
+    /** Whether the field argument `i` is a key of the record's tables; undefined when the analyzer cannot name it. */
+    const keyAt = (i: number): boolean | undefined => {
+      const field = text(i);
+      return field === undefined ? undefined : tables.some((table) => isNeverRecordKey(table, field));
+    };
+    // A record the value model types (not only a value it cannot type): what a sys_id load, a template or a new sys_id is of.
+    const typed = values.some((v) => (v.kind === "GR" || v.kind === "GQ") && (v.table === null || isNeverRecordTable(v.table)));
+    /** A text search on the field argument `i`, which may match a part of a name, in any case (review round 1). */
+    const searched = (i: number): boolean => {
+      const field = text(i);
+      if (field === undefined || !isNeverTextSearchField(field)) return false;
+      recordKeyPart ??= `a text search (${field.trim()}), which may match a part of a name`;
+      return true;
+    };
+    if (tables.length > 0) {
+      if (name === "get" && args.length === 1) {
+        if (typed) noteRecordKey(args[0], ctx, "the sys_id it loads it by");
+        return;
+      }
+      if ((name === "get" || name === "setValue" || name === "setDisplayValue") && args.length >= 2) {
+        if (name === "get" && searched(0)) return;
+        const key = keyAt(0);
+        if (key === undefined) recordKeyRunTime ??= "a field the analyzer cannot name";
+        else if (key) noteRecordKey(args[1], ctx, name === "get" ? `the ${text(0)} it loads it by` : `the ${text(0)} it gives it`);
+        return;
+      }
+      if ((RECORD_KEY_FILTERS.has(name) || QUERY_RUNS.has(name)) && args.length >= 2) {
+        if (searched(0)) return;
+        const key = keyAt(0);
+        if (key === false) return;
+        if (key === undefined) {
+          recordKeyRunTime ??= "a filter on a field the analyzer cannot name";
+          return;
+        }
+        const op = args.length >= 3 ? text(1) : "=";
+        if (op === undefined) recordKeyRunTime ??= `a filter on its ${text(0)} whose operator the analyzer cannot resolve`;
+        else if (neverRecordKeyOperator(op) === "part") recordKeyPart ??= `a filter on its ${text(0)} with the operator ${op.trim()}`;
+        else if (neverRecordKeyOperator(op) === "whole") noteRecordKey(args[args.length - 1], ctx, `the ${text(0)} it selects it by`);
+        return;
+      }
+      // `addNotNullQuery(f)` is `f ISNOTEMPTY`, `addNullQuery(f)` is `f ISEMPTY`, as GlideQuery's `whereNotNull` and `whereNull` are (review round 1).
+      const emptiness = NEVER_NULL_FILTERS.get(name);
+      if (emptiness !== undefined && args.length >= 1) {
+        if (searched(0)) return;
+        const key = keyAt(0);
+        if (key === undefined) recordKeyRunTime ??= "a filter on a field the analyzer cannot name";
+        else if (key && neverRecordKeyOperator(emptiness) === "part") recordKeyPart ??= `a filter on its ${text(0)} with ${name} (${emptiness})`;
+        return;
+      }
+      if (((name === "addQuery" || QUERY_RUNS.has(name)) && args.length === 1) || ENCODED_QUERY_METHODS.has(name)) {
+        noteRecordQuery(args[0], ctx, tables);
+        return;
+      }
+      if (name === "applyTemplate" && typed) {
+        recordKeyRunTime ??= "the fields a template gives it, which the analyzer cannot read";
+        return;
+      }
+      if (name === "setNewGuidValue" && typed) {
+        noteRecordKey(args[0], ctx, "the sys_id it gives it");
+        return;
+      }
+      if (GLIDE_QUERY_WRITES.has(name) && values.some((v) => v.kind === "GQ")) {
+        noteRecordObject(args[0], ctx, tables);
+        return;
+      }
+    }
+    // An element's setter: `m.group.setValue(v)`, `m.getElement('group').setDisplayValue(v)`.
+    if ((name === "setValue" || name === "setDisplayValue") && args.length === 1) {
+      for (const v of values) {
+        if (v.kind !== "Element" || v.path.length !== 1 || (v.table !== null && !isNeverRecordTable(v.table))) continue;
+        if (isNeverRecordKey(v.table, v.path[0]!)) noteRecordKey(args[0], ctx, `the ${v.path[0]} it gives it`);
+      }
+    }
+  };
+
+  /** The keys a GlideQuery write's object gives such a record (FIX-273); an object the analyzer cannot read may give any. */
+  const noteRecordObject = (arg: AnyNode | null | undefined, ctx: WalkContext, tables: ReadonlyArray<string | null>): void => {
+    const object = arg && arg.type !== "SpreadElement" ? unwrap(arg) : undefined;
+    if (object?.type !== "ObjectExpression") {
+      recordKeyRunTime ??= "the fields of an object the analyzer cannot read";
+      return;
+    }
+    for (const property of object.properties) {
+      if (property.type === "SpreadElement") {
+        recordKeyRunTime ??= "the fields of an object the analyzer cannot read";
+        continue;
+      }
+      const key = propertyKey(property, ctx);
+      if (key === undefined) recordKeyRunTime ??= "a field the analyzer cannot name";
+      else if (tables.some((table) => isNeverRecordKey(table, key))) noteRecordKey(property.value, ctx, `the ${key} it gives it`);
+    }
+  };
+
+  /** `m.group = v` on a record that may be one of a control's named records (FIX-273): the key it gets. */
+  const recordKeyAssignment = (node: MemberExpression, name: string | undefined, values: readonly AbstractValue[], ctx: WalkContext): void => {
+    const tables = controlTables(values);
+    if (tables.length === 0) return;
+    if (name === undefined) {
+      if (values.some((v) => v.kind === "GR" || v.kind === "GQ")) recordKeyRunTime ??= "a field the analyzer cannot name";
+      return;
+    }
+    if (!tables.some((table) => isNeverRecordKey(table, name))) return;
+    const parent = ctx.parent;
+    if (parent?.type === "AssignmentExpression" && parent.left === node && parent.operator === "=") noteRecordKey(parent.right, ctx, `the ${name} it gives it`);
+    else recordKeyRunTime ??= `the ${name} it gives it, by a value the analyzer cannot resolve`;
+  };
+
+  // ---------------------------------------------------------------------------------------
+  // FIX-273's step 4 as a closed list (review round 5, the lead's calls of 01:55 and 02:10,
+  // 2026-12-18): a record of a table of a control's named records is pinned only in one of the
+  // forms below, each proved whole; anything else is unpinned, and refused whatever the flags.
+  //  1. A GlideRecord or GlideRecordSecure the script chooses: declared once by a statement of its
+  //     own, `var g = new GlideRecord('<table>')` with a literal table, never written again; chosen
+  //     by one statement, `g.get(v)`, `g.get('<key>', v)`, `g.addQuery('<key>', v)`,
+  //     `g.addQuery('<key>', '=', v)` or `g.addEncodedQuery('<key>=<value>^…')` of `=` terms only,
+  //     or by the test of `if (g.get(…))`; `<key>` a plain field (no dot) of the table's keys, `v` a
+  //     string literal or a --file's key. Its writes (`update`, `deleteRecord`, `updateMultiple`,
+  //     `deleteMultiple`, the wrapper's `A4S.mustUpdate`) stand straight after the choice in its
+  //     block, or straight inside the `if (g.get(…))` that is the choice, or inside an
+  //     `if (g.next())` or `while (g.next())` that follows the run, `g.query();`, straight after
+  //     the choice: only expression statements, declarations and empty ones between.
+  //  2. A GlideMultipleUpdate or GlideMultipleDelete, the same with `addQuery` or `addEncodedQuery`
+  //     and `execute()` straight after.
+  //  4. A record only filled in and inserted: declared as in 1, no choice, run or other write;
+  //     each insert (`insert()`, `A4S.mustInsert`) straight after the declaration in its block.
+  //     Its keys are judged where they are set (`noteRecordKey`).
+  //  5. A run of a scheduled job whose record form 1 pins, the run standing as one of its writes.
+  // Each: every use of the variable in the function that declares it, a member's (a listed
+  // method, a field set, a field read as a value) or the helper's or the run's argument; for one
+  // of the top level, no `this`, `globalThis` or other `global` that may reach it. Script-wide:
+  // no `with`, no direct `eval`, no member set or defined by a name the forms rely on, and no
+  // record class's prototype named (`pinMethodsInDoubt`). A GlideQuery, a record the wrapper's
+  // `A4S.table()` makes and a record made where it is written are off the list.
+
+  /** The parent of each node of the program, and whether its global object may reach a top-level name: read once, where a pin is judged. */
+  let programIndex: { parents: Map<AnyNode, AnyNode>; globalAny: boolean; globalNames: Set<string> } | undefined;
+  const indexOf = (ctx: FinishContext): NonNullable<typeof programIndex> => {
+    if (programIndex) return programIndex;
+    const index = { parents: new Map<AnyNode, AnyNode>(), globalAny: false, globalNames: new Set<string>() };
+    const stack: AnyNode[] = [ctx.program];
+    while (stack.length > 0) {
+      const at = stack.pop()!;
+      for (const { node: child } of childrenOf(at)) {
+        index.parents.set(child, at);
+        stack.push(child);
+        if (child.type === "ThisExpression" || (child.type === "MemberExpression" && staticPropertyName(child) === "__parent__")) index.globalAny = true;
+        else if (child.type === "Identifier" && (child.name === "global" || child.name === "globalThis") && !ctx.scopes.resolve(child)) {
+          // A property's name (`o.global`, `{ global: 1 }`) is no reference; `global.<name>` reaches that name; anything else, any.
+          if (at.type === "MemberExpression" && !at.computed && at.property === child) continue;
+          if (at.type === "Property" && !at.computed && !at.shorthand && at.key === child) continue;
+          if (child.name === "global" && at.type === "MemberExpression" && at.object === child && !at.computed && at.property.type === "Identifier")
+            index.globalNames.add(at.property.name);
+          else index.globalAny = true;
+        }
+      }
+    }
+    return (programIndex = index);
+  };
+  const parentIn = (node: AnyNode, ctx: FinishContext): AnyNode | undefined => indexOf(ctx).parents.get(node);
+
+  /** The innermost statement a node stands in. */
+  const statementOf = (node: AnyNode, ctx: FinishContext): AnyNode | undefined => {
+    for (let at: AnyNode | undefined = node; at; at = parentIn(at, ctx)) if (/(?:Statement|Declaration)$/.test(at.type)) return at;
+    return undefined;
+  };
+  /** Where a statement stands in a list of statements (a program's, a block's, a switch case's). */
+  const placeOf = (statement: AnyNode, ctx: FinishContext): { holder: AnyNode; list: readonly AnyNode[]; index: number } | undefined => {
+    const holder = parentIn(statement, ctx);
+    const list = holder && statementList(holder);
+    const index = list ? statementAt(holder!, list).get(statement) : undefined;
+    return index === undefined ? undefined : { holder: holder!, list: list!, index };
+  };
+  /** The statements of a list strictly between two indexes run straight on: expression statements, declarations and empty ones. */
+  const straightBetween = (list: readonly AnyNode[], from: number, to: number): boolean =>
+    list.slice(from + 1, to).every((s) => s.type === "ExpressionStatement" || s.type === "VariableDeclaration" || s.type === "EmptyStatement");
+  /** A statement is a body, or stands in the body's block with only straight statements before it. */
+  const straightIn = (body: AnyNode, statement: AnyNode, ctx: FinishContext): boolean => {
+    if (statement === body) return true;
+    const place = placeOf(statement, ctx);
+    return body.type === "BlockStatement" && place?.holder === body && straightBetween(place.list, -1, place.index);
+  };
+  /** A string literal, or a template with no substitution: its text. */
+  const literalText = (node: AnyNode | undefined): string | undefined => {
+    const at = node && unwrap(node);
+    if (at?.type === "Literal" && typeof at.value === "string") return at.value;
+    return at?.type === "TemplateLiteral" && at.expressions.length === 0 ? (at.quasis[0]?.value.cooked ?? undefined) : undefined;
+  };
+  /**
+   * A member of a listed form's record read as a value that cannot hold the element (FIX-273
+   * review round 5): an operand of an operator, a test, a template's substitution, or the object of
+   * an element's `toString()`, `getValue()` or `getDisplayValue()`.
+   */
+  const readAsValue = (member: AnyNode, ctx: FinishContext): boolean => {
+    let child = member;
+    let parent = parentIn(child, ctx);
+    while (parent && (parent.type === "ParenthesizedExpression" || parent.type === "ChainExpression")) parent = parentIn((child = parent), ctx);
+    if (!parent) return false;
+    switch (parent.type) {
+      case "BinaryExpression":
+        return parent.operator !== "in" && parent.operator !== "instanceof";
+      case "UnaryExpression":
+        return parent.operator !== "delete";
+      case "TemplateLiteral":
+        return parentIn(parent, ctx)?.type !== "TaggedTemplateExpression";
+      case "IfStatement":
+      case "WhileStatement":
+      case "DoWhileStatement":
+      case "ForStatement":
+      case "ConditionalExpression":
+        return parent.test === child;
+      case "MemberExpression": {
+        const call = parentIn(parent, ctx);
+        return (
+          parent.object === child && call?.type === "CallExpression" && call.callee === parent && LISTED_ELEMENT_READS.has(staticPropertyName(parent) ?? "")
+        );
+      }
+      default:
+        return false;
+    }
+  };
+
+  /** Why no record of the script is pinned, script-wide (FIX-273 review rounds 4 and 5). */
+  const pinDoubt = (ctx: FinishContext): string | undefined => {
+    if (withSeen) return "a with block, inside which any name may be the record's";
+    if (pinMethodsInDoubt !== undefined) return pinMethodsInDoubt;
+    return calls.some((call) => isDirectEval(call, ctx.scopes)) ? "a direct eval, whose code may reach the record" : undefined;
+  };
+
+  interface ListedForm {
+    /** Why no listed form takes the variable's record; undefined where one does. */
+    why?: string;
+    /** The form selects a record (1, 2, 5), or inserts one (4). */
+    chosen: boolean;
+    /** Its literal table, normalised. */
+    table?: string;
+  }
+  /** Each variable's listed form, read once. */
+  const listedForms = new Map<Binding, ListedForm>();
+  const listedForm = (binding: Binding, ctx: FinishContext): ListedForm => {
+    let form = listedForms.get(binding);
+    if (!form) listedForms.set(binding, (form = readListedForm(binding, ctx)));
+    return form;
+  };
+  const readListedForm = (binding: Binding, ctx: FinishContext): ListedForm => {
+    const off = (why: string): ListedForm => ({ why, chosen: false });
+    const definition = binding.definitions[0];
+    if (
+      binding.kind === "implicit" ||
+      binding.declarations.length !== 1 ||
+      binding.definitions.length !== 1 ||
+      definition?.kind !== "init" ||
+      !definition.value
+    )
+      return off("a variable not declared once with its record, or written again");
+    const declaration = parentIn(definition.node, ctx);
+    const declared = declaration?.type === "VariableDeclaration" ? placeOf(declaration, ctx) : undefined;
+    const fn = recordUses.writeAt(definition.node)?.fn;
+    if (!declaration || !declared || !fn) return off("a record not declared by a statement of its own");
+    const made = unwrap(definition.value);
+    const named = made.type === "NewExpression" ? globalName(unwrap(made.callee), ctx.scopes) : undefined;
+    const cls = named === undefined ? undefined : stripGlobal(named);
+    if (cls === "GlideQuery") return off("a GlideQuery, which no listed form takes");
+    if (cls === undefined || !LISTED_CLASSES.has(cls))
+      return off("a record not made by new GlideRecord, GlideRecordSecure, GlideMultipleUpdate or GlideMultipleDelete");
+    const multiple = MULTIPLE_WRITES.has(cls);
+    const tableText = made.type === "NewExpression" && made.arguments.length === 1 ? literalText(made.arguments[0]) : undefined;
+    if (tableText === undefined) return off("a record of a table that is no literal");
+    const table = normalizeNeverName(tableText);
+    if ((binding.scope.kind === "program" || binding.scope.kind === "global") && (indexOf(ctx).globalAny || indexOf(ctx).globalNames.has(binding.name)))
+      return off("a variable of the top level, which this, global or globalThis may reach");
+
+    let choice: MemberUse | undefined;
+    let run: MemberUse | undefined;
+    const nexts: MemberUse[] = [];
+    /** The nodes of its writes: a write method's call, a record handed to the wrapper's helper or a job's run. */
+    const selects: AnyNode[] = [];
+    const inserts: AnyNode[] = [];
+    let makes = false;
+    let multiples = false;
+    for (const use of recordUses.membersOf(binding)) {
+      const name = use.name;
+      if (use.fn !== fn) return off("a use of the record in another function than the one that declares it");
+      if (name === undefined) return off("a member of the record by a name the analyzer cannot read");
+      if (use.assigned) {
+        if (normalizeNeverName(name) === "sys_id") return off("its sys_id, set");
+        continue;
+      }
+      if (!use.call) {
+        if (!readAsValue(use.member, ctx)) return off(`its ${name}, used other than as a value`);
+        continue;
+      }
+      const args = use.call.arguments;
+      if (multiple ? !LISTED_MULTIPLE_METHODS.has(name) : !LISTED_RECORD_METHODS.has(name)) return off(`its ${name}, which no listed form takes`);
+      if (LISTED_CHOICES.has(name)) {
+        if (choice) return off("a second filter or load of the record");
+        choice = use;
+      } else if (name === "query") {
+        if (run || args.length > 0) return off("a second run of its query, or a run given a filter");
+        run = use;
+      } else if (name === "next") nexts.push(use);
+      else if (name === "insert") inserts.push(use.call);
+      else if (name === "initialize" || name === "newRecord") makes = true;
+      else if (LISTED_WRITES.has(name)) {
+        selects.push(use.call);
+        if (name === "updateMultiple" || name === "deleteMultiple") multiples = true;
+      } else if (name === "setValue" || name === "setDisplayValue") {
+        const field = literalText(args[0]) ?? (args[0] && args[0].type !== "SpreadElement" ? ctx.values.stringOf(args[0]) : undefined);
+        if (field === undefined || normalizeNeverName(field) === "sys_id") return off("its sys_id, or a field the analyzer cannot name, set");
+      }
+    }
+    for (const node of recordUses.escapesOf(binding)) {
+      const helper = helperRecords.get(node);
+      if (helper === "mustInsert") inserts.push(node);
+      else if (helper === "mustUpdate" || jobRuns.some((site) => site.record === node)) selects.push(node);
+      else return off("a record handed to code the analyzer does not follow");
+    }
+
+    // Form 4: a record only filled in and inserted, each insert straight after its declaration.
+    if (!choice) {
+      if (multiple || run || nexts.length > 0 || selects.length > 0) return off("a write that selects records with no choice by a literal or a --file's key");
+      for (const node of inserts) {
+        const statement = statementOf(node, ctx);
+        const place = statement && placeOf(statement, ctx);
+        if (!place || place.holder !== declared.holder || place.index <= declared.index || !straightBetween(declared.list, declared.index, place.index))
+          return off("an insert that does not follow the record's declaration straight, in its block");
+      }
+      return { chosen: false, table };
+    }
+    if (inserts.length > 0 || makes) return off("an insert or a new record of a record it chooses");
+
+    // Forms 1, 2 and 5: the choice, by a plain key of the table and a literal or a --file's key.
+    const args = choice.call!.arguments;
+    // A value is a literal or a --file's key, neither blank (review round 5) nor a `javascript:` value.
+    const value = (arg: AnyNode | undefined): boolean => {
+      const text = literalText(arg);
+      return text !== undefined ? text.trim() !== "" && !spellsJavascript(text) : arg !== undefined && paramsKeys.has(arg);
+    };
+    // A key is a field of the table's keys as the platform spells it; on a table whose row joins two references (or a
+    // trigger), only its sys_id: one of the two leaves the other free (review round 5).
+    const joins = neverRecordOtherKeys(table).length > 1;
+    const key = (arg: AnyNode | undefined): boolean => {
+      const field = literalText(arg);
+      return field !== undefined && PLAIN_FIELD.test(field) && (joins ? field === "sys_id" : isNeverRecordKey(table, field) && !isNeverTextSearchField(field));
+    };
+    // A one-argument `get` may fall back to the display field where no record has that sys_id: on a table whose row joins
+    // two keys (a trigger's name), the other stays free, so there it is no choice (review round 6).
+    const chosenBy =
+      choice.name === "get"
+        ? args.length === 1
+          ? !joins && value(args[0])
+          : args.length === 2 && key(args[0]) && value(args[1])
+        : choice.name === "addQuery"
+          ? (args.length === 2 || (args.length === 3 && literalText(args[1]) === "=")) && key(args[0]) && value(args[args.length - 1])
+          : args.length === 1 && literalText(args[0]) !== undefined && listedEncodedQuery(literalText(args[0])!, table);
+    if (!chosenBy)
+      return off(
+        `a choice by ${choice.name} that is no listed one: a key of the table, its sys_id on a join of two references, by =, and a literal or a --file's key, not blank`,
+      );
+    // `get` loads one record; a multiple write acts on the query, which `get` leaves (review round 5).
+    if (choice.name === "get" && multiples) return off("a multiple write after a get, which acts on a query the get does not filter");
+    const chosen = statementOf(choice.call!, ctx);
+    const ifGet = chosen?.type === "IfStatement" && choice.name === "get" && unwrap(chosen.test) === choice.call;
+    const at = chosen && placeOf(chosen, ctx);
+    if (!chosen || !at || !(ifGet || (chosen.type === "ExpressionStatement" && unwrap(chosen.expression) === choice.call)))
+      return off("a choice that is not a statement of its own in a block, nor for get the test of an if");
+    if (declaration.end > chosen.start) return off("a choice before the record's declaration");
+    let ran: { index: number } | undefined;
+    if (run) {
+      const statement = statementOf(run.call!, ctx);
+      const place = statement && placeOf(statement, ctx);
+      if (
+        choice.name === "get" ||
+        statement?.type !== "ExpressionStatement" ||
+        unwrap(statement.expression) !== run.call ||
+        !place ||
+        place.holder !== at.holder ||
+        place.index <= at.index ||
+        !straightBetween(at.list, at.index, place.index)
+      )
+        return off("a run of its query that is not a statement straight after its choice, in its block");
+      ran = place;
+    }
+    if (nexts.some((next) => !ran || !run || next.member.start < run.call!.end)) return off("a call of next before the run of its query");
+    for (const node of selects) {
+      const statement = statementOf(node, ctx);
+      if (!statement) return off("a write the analyzer cannot place");
+      if (ifGet) {
+        if (chosen.type === "IfStatement" && straightIn(chosen.consequent, statement, ctx)) continue;
+        return off("a write outside the if on get that chooses its record, or not straight inside it");
+      }
+      const place = placeOf(statement, ctx);
+      if (place && place.holder === at.holder && place.index > at.index && straightBetween(at.list, at.index, place.index)) continue;
+      // Inside the `if (g.next())` or `while (g.next())` that follows the run straight.
+      const holder = parentIn(statement, ctx);
+      const body = holder?.type === "BlockStatement" ? holder : statement;
+      const loop = parentIn(body, ctx);
+      const test =
+        loop?.type === "IfStatement" && loop.consequent === body ? loop.test : loop?.type === "WhileStatement" && loop.body === body ? loop.test : undefined;
+      const testedAt = test && loop ? placeOf(loop, ctx) : undefined;
+      if (
+        ran &&
+        test &&
+        testedAt &&
+        nexts.some((next) => next.call === unwrap(test)) &&
+        straightIn(body, statement, ctx) &&
+        testedAt.holder === at.holder &&
+        testedAt.index > ran.index &&
+        straightBetween(at.list, ran.index, testedAt.index)
+      )
+        continue;
+      return off("a write that does not follow its choice straight, in its block, nor stand straight inside the if or while on next after its run");
+    }
+    return { chosen: true, table };
+  };
+
+  /**
+   * Why a write of a table of a control's named records may write a record that no literal and no
+   * `--file`'s key pins (FIX-273's step 4, the draft control-records-unpinned folded in by the lead's
+   * call of 19:30; a closed list since review round 5): undefined where a listed form takes it.
+   */
+  const unpinnedWhy = (receiver: AnyNode | undefined, table: string | null, ops: readonly NeverOp[], ctx: FinishContext): string | undefined => {
+    const doubt = pinDoubt(ctx);
+    if (doubt !== undefined) return doubt;
+    const node = receiver && unwrap(receiver);
+    if (!node) return "a write the analyzer cannot tie to a record";
+    if (node.type !== "Identifier")
+      return node.type === "CallExpression" || node.type === "NewExpression" || node.type === "TaggedTemplateExpression"
+        ? "a record or query made or chosen where it is written, which no listed form takes"
+        : "a record the analyzer cannot tie to a variable";
+    const binding = ctx.scopes.resolve(node);
+    if (!binding || binding.kind === "implicit" || binding.definitions.length === 0)
+      return "a record the script does not make (a parameter, a global, a value handed in)";
+    const form = listedForm(binding, ctx);
+    if (form.why !== undefined) return form.why;
+    if (table === null || normalizeNeverName(table) !== form.table) return "a record of a table the analyzer cannot name";
+    if (ops.some((op) => op !== "insert") !== form.chosen)
+      return form.chosen ? "an insert of a record it chooses" : "a write that selects records with no choice by a literal or a --file's key";
+    return undefined;
+  };
+
+  /**
+   * The tables of a control's named records whose records the owner of a member may be (FIX-273):
+   * a record's, a query's or a multiple write's (`controlTables`), and a record class's prototype,
+   * whose methods any such record has (review round 2). `typed`: only a value the analyzer types as
+   * one, not a value it cannot type, for a member by a name it cannot read (`a[i]` is data).
+   */
+  const keyOwnerTables = (object: AnyNode, ctx: WalkContext, typed = false): Array<string | null> => {
+    const owner = unwrap(object);
+    if (owner.type === "MemberExpression" && memberName(owner, ctx) === "prototype") {
+      const cls = globalName(owner.object, ctx.scopes) ?? aliasedGlobalName(owner.object, ctx.scopes);
+      if (cls !== undefined && RECORD_KEY_CLASSES.has(stripGlobal(cls))) return [null];
+    }
+    const values = ctx.values.valueOf(object);
+    return controlTables(typed ? values.filter((v) => !isUntyped(v) || v.kind === "GR" || v.kind === "GQ") : values);
+  };
+
+  /**
+   * A record, a query, an aggregate or a multiple write of any table, or such a class (FIX-273
+   * review rounds 3 and 4); an element, and a value the analyzer cannot type, which may be either
+   * (round 5).
+   */
+  const isRecordLike = (node: AnyNode, ctx: WalkContext): boolean => {
+    const values = ctx.values.valueOf(node);
+    return (
+      values.length === 0 ||
+      values.some(
+        (v) =>
+          v.kind === "GR" || v.kind === "GQ" || v.kind === "Element" || isUntyped(v) || (v.kind === "Class" && Object.hasOwn(GLOBAL_OPS, stripGlobal(v.name))),
+      )
+    );
+  };
+
+  /** A member that may replace a record's methods (`pinMethodsInDoubt`): set by a name the listed forms rely on, or a record class's prototype or a record's own. */
+  const notePinMethods = (node: MemberExpression, name: string | undefined, ctx: WalkContext): void => {
+    if (pinMethodsInDoubt !== undefined) return;
+    if (name !== undefined && PIN_METHODS.has(name) && isAssignTarget(node, ctx)) {
+      pinMethodsInDoubt = `a member named ${name} set, which may replace a record's class or a method its pin relies on`;
+      return;
+    }
+    if (name === "prototype") {
+      const base = unwrap(node.object);
+      const cls = globalName(base, ctx.scopes) ?? aliasedGlobalName(base, ctx.scopes);
+      // A platform class's prototype (a record's, an element's, one the analyzer does not know), not an ECMAScript built-in's.
+      if (cls !== undefined && (PIN_CLASSES.has(stripGlobal(cls)) || serverGlobal(stripGlobal(cls).split(".")[0]!)?.id !== "ecmascript"))
+        pinMethodsInDoubt = `${stripGlobal(cls)}'s prototype named, whose methods the script may replace`;
+      else if (base.type === "MemberExpression" && memberName(base, ctx) === "constructor" && isRecordLike(base.object, ctx))
+        pinMethodsInDoubt = "a record's prototype named, whose methods the script may replace";
+      return;
+    }
+    if ((name === "__proto__" || name === "constructor") && isRecordLike(node.object, ctx))
+      pinMethodsInDoubt = `a record's ${name} named, whose methods the script may replace`;
+    else if (name === "toPrimitive" && globalName(unwrap(node.object), ctx.scopes) === "Symbol")
+      pinMethodsInDoubt = "Symbol.toPrimitive named, through which the script may change how a record's field reads";
+  };
+
+  /** A call that may replace a record's filter methods (`pinMethodsInDoubt`): a record's prototype got, or a member defined by a key method's name. */
+  const notePinMethodCall = (node: CallExpression, ctx: WalkContext): void => {
+    if (pinMethodsInDoubt !== undefined) return;
+    const callee = unwrap(node.callee);
+    const first = node.arguments[0];
+    if (PROTOTYPE_GETTERS.has(stripGlobal(globalName(callee, ctx.scopes) ?? "")) && first && first.type !== "SpreadElement" && isRecordLike(first, ctx)) {
+      pinMethodsInDoubt = "a record's prototype named, whose methods the script may replace";
+      return;
+    }
+    const method = callee.type === "MemberExpression" ? memberName(callee, ctx) : undefined;
+    if (method === undefined || !MEMBER_DEFINERS.has(method)) return;
+    for (const argument of node.arguments) {
+      if (argument.type === "SpreadElement") continue;
+      const names =
+        argument.type === "ObjectExpression"
+          ? argument.properties.flatMap((p) =>
+              p.type !== "Property" ? [] : !p.computed && p.key.type === "Identifier" ? [p.key.name] : p.key.type === "Literal" ? [String(p.key.value)] : [],
+            )
+          : (stringsOf(argument, ctx) ?? []);
+      const hit = names.find((n) => PIN_METHODS.has(n));
+      if (hit !== undefined) {
+        pinMethodsInDoubt = `a member named ${hit} defined, which may replace a record's class or a method its pin relies on`;
+        return;
+      }
+    }
+  };
+
+  /**
+   * Whether the owner of a key method may be a record, whose methods every record shares (FIX-273
+   * review round 3): `record` for a record, a query, an aggregate or a multiple write of any table,
+   * a record class's prototype, or a record's own (`r.constructor.prototype`,
+   * `Object.getPrototypeOf(r)`, `r.__proto__`); `untyped` for a value the analyzer cannot type;
+   * undefined for any other (a literal object's `query`, a string's `match`).
+   */
+  const keyMethodOwner = (object: AnyNode, ctx: WalkContext): "record" | "untyped" | undefined => {
+    const recordLike = (node: AnyNode): boolean => isRecordLike(node, ctx);
+    const owner = unwrap(object);
+    if (owner.type === "MemberExpression") {
+      const member = memberName(owner, ctx);
+      if (member === "prototype") {
+        const base = unwrap(owner.object);
+        const cls = globalName(base, ctx.scopes) ?? aliasedGlobalName(base, ctx.scopes);
+        if (cls !== undefined && RECORD_KEY_CLASSES.has(stripGlobal(cls))) return "record";
+        if (base.type === "MemberExpression" && memberName(base, ctx) === "constructor" && recordLike(base.object)) return "record";
+      }
+      if (member === "__proto__" && recordLike(owner.object)) return "record";
+    }
+    if (owner.type === "CallExpression" && owner.arguments[0] && owner.arguments[0].type !== "SpreadElement") {
+      const fn = stripGlobal(globalName(unwrap(owner.callee), ctx.scopes) ?? "");
+      if ((fn === "Object.getPrototypeOf" || fn === "Reflect.getPrototypeOf") && recordLike(owner.arguments[0])) return "record";
+    }
+    if (recordLike(object)) return "record";
+    return ctx.values.valueOf(object).some(isUntyped) ? "untyped" : undefined;
+  };
+
+  /**
+   * Where a member's value goes, past the expressions that give it on whole: a conditional's branch,
+   * `||` and `??`, the right of `&&`, a sequence's last, brackets (FIX-273 review round 3). `called`
+   * as a callee, a tag or through `call`, `apply` or `bind`; `handed` as a call's argument, but a
+   * log call's of the member itself, which only prints it; `kept` returned or stored where the walk
+   * does not follow it (an object's or an array's element, another object's member); `held` the
+   * variable it is taken into.
+   */
+  const memberFlow = (node: MemberExpression, ctx: WalkContext): { how?: "called" | "handed" | "kept"; held?: Binding } => {
+    const ancestors = ctx.ancestors;
+    let top: AnyNode = node;
+    let i = ancestors.length - 1;
+    for (; i >= 0; i--) {
+      const a = ancestors[i]!;
+      const passes =
+        a.type === "ChainExpression" ||
+        a.type === "ParenthesizedExpression" ||
+        (a.type === "ConditionalExpression" && a.test !== top) ||
+        (a.type === "LogicalExpression" && (a.operator !== "&&" || a.right === top)) ||
+        (a.type === "SequenceExpression" && a.expressions[a.expressions.length - 1] === top);
+      if (!passes) break;
+      top = a;
+    }
+    const parent = ancestors[i];
+    switch (parent?.type) {
+      case "CallExpression":
+      case "NewExpression":
+        if (parent.callee === top) return { how: "called" };
+        return parent.arguments.includes(top as never) && !(top === node && printedArgument(node, ctx)) ? { how: "handed" } : {};
+      case "TaggedTemplateExpression":
+        return parent.tag === top ? { how: "called" } : {};
+      case "MemberExpression":
+        return parent.object === top && THIS_METHODS.has(memberName(parent, ctx) ?? "") ? { how: "called" } : {};
+      case "ReturnStatement":
+      case "ArrayExpression":
+        return { how: "kept" };
+      case "ArrowFunctionExpression":
+        return parent.body === top ? { how: "kept" } : {};
+      case "Property":
+        return parent.value === top ? { how: "kept" } : {};
+      case "VariableDeclarator":
+        return parent.init === top && parent.id.type === "Identifier" ? { held: ctx.binding(parent.id) } : {};
+      case "AssignmentExpression":
+        if (parent.right !== top) return {};
+        if (parent.left.type === "MemberExpression") return { how: "kept" };
+        return parent.left.type === "Identifier" ? { held: ctx.binding(parent.left) } : {};
+      default:
+        return {};
+    }
+  };
+
+  /** A member taken into a variable: a key method if the variable is called (FIX-273 review rounds 2 and 3). */
+  const recordKeyHeld: Binding[] = [];
+
+  /**
+   * A key method taken where the walk reads no call of it (FIX-273 review round 2): through `call`,
+   * `apply` or `bind`, into a variable or an object, given to `Reflect.apply` or to any other call,
+   * and `GlideQuery.parse` so. Every record shares its methods, so it may run on a control's named
+   * record whatever it is taken from (review round 3): a record, a query, an aggregate or a multiple
+   * write of any table, a record class's prototype or a record's own, and a value the analyzer
+   * cannot type where it is called, handed on, stored, or held in a variable that is called. A
+   * member by a name the analyzer cannot read counts on such a record called directly, and on any
+   * record called otherwise, handed on or held in a variable that is called. Its arguments go
+   * unread, so it may choose any record: a key read at run time.
+   */
+  const recordKeyTaken = (node: MemberExpression, name: string | undefined, ctx: WalkContext): void => {
+    if (recordKeyRunTime !== undefined || isAssignTarget(node, ctx)) return;
+    if (name !== undefined && !RECORD_KEY_METHODS.has(name) && name !== "parse") return;
+    const called = isCalledMember(node, ctx);
+    let child: AnyNode = node;
+    let at = ctx.ancestors.length - 1;
+    while (at >= 0 && (ctx.ancestors[at]!.type === "ChainExpression" || ctx.ancestors[at]!.type === "ParenthesizedExpression")) child = ctx.ancestors[at--]!;
+    const outer = ctx.ancestors[at];
+    const direct =
+      called && ((outer?.type === "CallExpression" && outer.callee === child) || (outer?.type === "TaggedTemplateExpression" && outer.tag === child));
+    // A call or a tag by its name is read where it is made (recordKeyCall, the tag's visitor).
+    if (name !== undefined && direct) return;
+    // A member read only for its type (`typeof r.queryNoDomain === 'function'`) cannot run.
+    if (outer?.type === "UnaryExpression" && outer.operator === "typeof") return;
+    if (name === "parse") {
+      const owner = globalName(node.object, ctx.scopes) ?? aliasedGlobalName(node.object, ctx.scopes);
+      if (owner === "GlideQuery" || owner === "global.GlideQuery")
+        recordKeyRunTime ??= "GlideQuery.parse, taken without a call, whose query the analyzer does not read";
+      return;
+    }
+    const flow = memberFlow(node, ctx);
+    if (name !== undefined) {
+      const owner = keyMethodOwner(node.object, ctx);
+      if (owner === "record" || (owner === "untyped" && (called || flow.how !== undefined))) {
+        recordKeyRunTime ??= `the ${name} it takes without a call, whose arguments the analyzer does not read`;
+        return;
+      }
+      // A value the analyzer cannot type, read for its key method's name without a call: that method if its variable is called.
+      if (owner === "untyped" && flow.held) recordKeyHeld.push(flow.held);
+      return;
+    }
+    if (direct) {
+      if (keyOwnerTables(node.object, ctx, true).length > 0) recordKeyRunTime ??= "a method the analyzer cannot name, whose arguments it does not read";
+      return;
+    }
+    if (keyMethodOwner(node.object, ctx) !== "record") return;
+    if (called || flow.how === "called" || flow.how === "handed") {
+      recordKeyRunTime ??= "a method the analyzer cannot name, whose arguments it does not read";
+      return;
+    }
+    if (flow.held) recordKeyHeld.push(flow.held);
+  };
+
   const visitMember = (node: MemberExpression, ctx: WalkContext): void => {
     visitGlobal(node, ctx);
     detached(node, ctx);
     const name = memberName(node, ctx);
     // `global['Glide' + 'Record']`: a class named by a key (FIX-287 review round 2).
     if (node.computed && name !== undefined && NAMED_TABLE_CLASSES.has(name)) touchedClasses.add(name);
+    notePinMethods(node, name, ctx);
+    recordKeyTaken(node, name, ctx);
     const site = { position: positionOf(node.property), what: memberWhat(node, name, ctx), receiver: node.object };
     callReference(ctx, node.object, name, site);
     if (name === undefined && node.computed && mayBeMethod(node, ctx)) {
@@ -5543,6 +6635,7 @@ export function neverRule(
     const values = ctx.values.valueOf(node.object);
     preferenceAssignment(node, name, values, ctx);
     noteParts(values, [name]);
+    recordKeyAssignment(node, name, values, ctx);
     if (!values.some((v) => isFieldRecord(v) || isFieldElement(v) || isUntyped(v))) return;
     noteField(name);
     for (const value of values) if (isFieldElement(value)) value.path.forEach(noteField);
@@ -5897,7 +6990,7 @@ export function neverRule(
     return false;
   };
 
-  return {
+  const rule: WalkRule = {
     name: "never",
     // A member read by reflection is that member (FIX-112).
     reflected: true,
@@ -5986,6 +7079,12 @@ export function neverRule(
           else preferenceRunTime ??= "given a name the analyzer cannot resolve";
           for (const object of records) markNamed(object, ctx, true);
         }
+        // `with (member) { group = v; }` on a record that may be one of a control's named records (FIX-273).
+        const keyed = withObjects.flatMap((object) => controlTables(ctx.values.valueOf(object))).filter((table) => isNeverRecordKey(table, left));
+        if (keyed.length > 0) {
+          if (node.operator === "=") noteRecordKey(node.right, ctx, `the ${left} it gives it`);
+          else recordKeyRunTime ??= `the ${left} it gives it, by a value the analyzer cannot resolve`;
+        }
       },
       AssignmentPattern(node) {
         defaults.push(node);
@@ -6028,6 +7127,7 @@ export function neverRule(
       },
       WithStatement(node) {
         withObjects.push(node.object);
+        withSeen = true;
       },
     },
     leave: {
@@ -6138,6 +7238,81 @@ export function neverRule(
             );
           }
         }
+      }
+      // FIX-273: a control's named record the script chooses by a key it reads at run time (neither
+      // a literal nor a --file's parameter) or by a part of a key (any operator but `=` and `IN`): a
+      // write of a table of the named records, a write the analyzer cannot tie to a table in a script
+      // whose text or a --file names one, and a run of a scheduled job may be of a named record,
+      // whatever the script's text names. One the script holds the sys_id of, `before()` reads: the
+      // analysis hands it the sys_ids its strings and --file texts may hold.
+      if (recordSites.length + unresolvedSites.length + jobRuns.length > 0) {
+        if (recordKeyRunTime === undefined && recordKeyHeld.some((binding) => binding.references.some((r) => calledNames.has(r))))
+          recordKeyRunTime = "a method the analyzer cannot name, taken into a variable that is called, whose arguments it does not read";
+        const keys = neverRecordKeys([...scriptStrings(), ...files, ...recordKeyTexts]);
+        const why =
+          recordKeyRunTime !== undefined
+            ? `by a key it reads at run time (${recordKeyRunTime})`
+            : recordKeyPart !== undefined
+              ? `by a part of a key (${recordKeyPart})`
+              : undefined;
+        const chooses =
+          why !== undefined
+            ? `that chooses such a record ${why}`
+            : keys.length > NEVER_RECORD_KEYS_MAX
+              ? `whose strings and --file texts hold more sys_ids (${keys.length}) than before() reads (${NEVER_RECORD_KEYS_MAX})`
+              : keys.length > 0 && (options.before ?? options.raw !== true) === false
+                ? `whose strings or --file texts hold a sys_id (${keys[0]}), on a --raw run, which posts no before() to read which record it is`
+                : undefined;
+        // Without such a key, a write whose record no listed form chooses (step 4, the draft control-records-unpinned
+        // folded in by the lead's call of 19:30, a closed list since review round 5): also one the analyzer cannot tie to a
+        // table, in a script whose text or a --file names one of those tables, and a run of a job no listed form chooses.
+        const unpinned = (why: string): string => `that does not pin such a record by a literal or a --file's key (${why})`;
+        const named = [...neverRecordTablesNamedIn(scriptStrings()), ...neverRecordTablesNamedIn(files)];
+        for (const site of recordSites) {
+          const how = chooses ?? mapDefined(unpinnedWhy(site.record ?? site.receiver, site.table, site.ops, ctx), unpinned);
+          if (how !== undefined)
+            report(
+              ctx,
+              site.hit.row.rule,
+              neverRecordKeyMessage(site.what, site.ops, site.table, site.hit, how),
+              site.position,
+              "medium",
+              site.table,
+              chooses === undefined ? RECORD_PIN_FIX : undefined,
+            );
+        }
+        for (const site of named.length > 0 ? unresolvedSites : []) {
+          const how = chooses ?? unpinned("a write the analyzer cannot tie to a table");
+          for (const hit of named)
+            if (hit.matcher.ops.some((op) => site.ops.includes(op)))
+              report(
+                ctx,
+                hit.row.rule,
+                neverRecordKeyMessage(site.what, site.ops, null, hit, how),
+                site.position,
+                "medium",
+                undefined,
+                chooses === undefined ? RECORD_PIN_FIX : undefined,
+              );
+        }
+        for (const site of jobRuns) {
+          for (const table of new Set(site.tables)) {
+            // A job the analyzer cannot tie to its table is a scheduled job's record all the same.
+            const how = chooses ?? mapDefined(unpinnedWhy(site.record, table, ["update"], ctx), unpinned);
+            if (how === undefined) continue;
+            for (const hit of neverRecordTableHits(table ?? "sysauto_script", "update"))
+              report(
+                ctx,
+                hit.row.rule,
+                neverRecordKeyMessage(site.what, ["update"], table, hit, how, true),
+                site.position,
+                "medium",
+                table ?? undefined,
+                chooses === undefined ? RECORD_PIN_FIX : undefined,
+              );
+          }
+        }
+        if (keys.length > 0 && keys.length <= NEVER_RECORD_KEYS_MAX) sink.recordKeys = keys;
       }
       // The update set's calls on a value the analyzer cannot type (B-259): in a script that names
       // the class, as a whole word of its code or of its strings (fail closed, confidence medium).
@@ -6355,4 +7530,6 @@ export function neverRule(
       }
     },
   };
+  // The member uses FIX-273 reads, where the shared walk has none to share.
+  return options.tracker ? rule : composeRules("never", [recordUses.rule, rule]);
 }

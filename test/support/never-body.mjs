@@ -27,9 +27,9 @@ export const QUERY_FLAGS = [
   { write: true, reason: "approved", allow: ["EXEC-QUERY-SCRIPT"], force: true },
 ];
 
-/** A value's script that writes `targets` with literal names: the targets the analyzer hands `before()`. */
-function writing({ tables, properties }) {
-  const lines = [];
+/** A value's script that writes `targets` with literal names, and holds their sys_ids (FIX-273): the targets the analyzer hands `before()`. */
+function writing({ tables, properties, recordKeys = [] }) {
+  const lines = recordKeys.length > 0 ? [`var kgfixKeys = ${JSON.stringify(recordKeys.join(","))};`] : [];
   tables.forEach(({ table: name, ops, fields = [], fieldsUnknown }, i) => {
     lines.push(`var kgfix${i} = new GlideRecord(${JSON.stringify(name)});`);
     for (const field of fields) lines.push(`kgfix${i}.setValue(${JSON.stringify(field)}, 'x');`);
@@ -56,7 +56,8 @@ function refusedAsValueScript(row, body) {
   const parsed = parseSource(source, { es: "es2021" });
   if (!parsed.ok) return false;
   const refuses = (options) => walk(parsed.program, [neverRule(options)], { source }).findings.some((f) => f.rule === row.rule);
-  return refuses({ raw: true, trust: () => ({ calls: true, json: true, params: true, records: true }) }) && !refuses({});
+  // It runs inside a wrapped run, after before(), which reads its sys_ids (FIX-273).
+  return refuses({ raw: true, before: true, trust: () => ({ calls: true, json: true, params: true, records: true }) }) && !refuses({});
 }
 
 /**

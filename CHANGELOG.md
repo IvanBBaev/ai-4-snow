@@ -1112,6 +1112,41 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
   now take the tables that extend its own, `extensions`, which the loader refuses unless it is true
   or false, and, when true, on a matcher without `fieldsContaining`, with `except` or with a prefix
   pattern.
+- A write of a table of a control's named records (`NEVER-CONTROL`: Scripting Governance's group,
+  role, data type ACLs and jobs, the MFA exemption's group, and the memberships, grants and triggers
+  that join them) and a run of a scheduled job are refused on every profile whatever the flags
+  unless the script chooses their records in one of a short, closed list of forms, by a literal or a
+  `--file`'s key (the lead's call of 01:55, 2026-12-18): a GlideRecord or GlideRecordSecure declared
+  once as `new GlideRecord('<table>')`, chosen by one `get`, `addQuery` (`=`) or `addEncodedQuery`
+  of `=` terms on a key of its table (its `sys_id`, or its one other key: a group's or a role's
+  name, a membership's `group`; a group's grant, a containment, an ACL's role and a trigger, whose
+  rows join two keys, only by their `sys_id`, named, or an encoded query on both), given as a non-blank
+  string literal or by `A4S.params.<name>` of a `--file` the run gives, whose text is neither blank
+  nor a `javascript:` value, and written straight after in the same block (one record's write after
+  a `get`), or straight inside `if (g.get(…))`, or after `g.query();` inside `if (g.next())` or
+  `while (g.next())`; a GlideMultipleUpdate or GlideMultipleDelete the same way, run by
+  `execute()`; a record only filled in and inserted; and a job run whose record is so chosen. Newly
+  refused, as such a write may pick a named record by a way the analyzer cannot read: any other
+  form, among them a GlideQuery, a record the wrapper's `A4S.table` makes, a key held in a variable
+  or taken from another record's `sys_id`, a list of keys, a second filter, a dot-walk
+  (`group.name`), a join's row chosen by one of its keys, a multiple write after a `get`, a write
+  under a condition or in another block than its choice, a record handed to code or used in a
+  closure, a method the list does not name (`setLimit`), a script that sets a member by a name the
+  list relies on or names `this` at its top level, a write the analyzer cannot tie to a table in a
+  script that names one of those tables, a key read at run time (a `--file`'s parameter the run does
+  not give, a member of one, a blank or `javascript:` one among them), a part of a key
+  (`STARTSWITH`, `ENDSWITH`, `LIKE`, `CONTAINS`, a pattern, a range, a not-null filter, a text
+  search, in any case; FIX-286 will let a value that can match no named record pass), a filter,
+  load or field set the analyzer reads no call of, and in a script the analyzer cannot parse every
+  such write and job run (make it parse). To write such a record, choose it in a listed form
+  (SECURITY.md lists them; widening the list is FIX-304). It holds at the
+  analyzer and its text scan, in a `javascript:` value's script, and in a story frame. By a
+  `sys_id` the run checks it: the analysis hands `before()` the `sys_id`s the script, its values'
+  scripts and its `--file` texts may hold (at most 64), and `before()` reads them with the run's own
+  reads and refuses a named record's, and a run where a read fails; a `--raw` run, which posts no
+  `before()`, is refused where such a script holds one. A write of another record in a listed form,
+  reads of those tables and writes of other tables keep their rules (`WRITE-SECURITY-TABLE`;
+  FIX-273, its draft `control-records-unpinned` folded in by the lead's call of 19:30).
 - The person's commands `story frame`, `story approve` and `approval-key` exit 64, with nothing
   sent, unless the binary was invoked by its exact name `ai-4-snow` (or as its own
   `build/bin.js`, which the Windows shims and `node build/bin.js` run) and outside a package

@@ -34,22 +34,15 @@ import { BEFORE_CASES, BODY, FRAME, PLACES, RHINO, applies, contextOf, fieldOf, 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (file) => readFileSync(path.join(root, file), "utf8");
 
-// B-259 at B-034's seam: before() reads no matcher without tables or properties. The copy carries
-// each, and a run whose targets name what they cover, beside every neighbour of the place, runs.
-test("before() leaves every matcher without tables or properties alone: the copy carries it, and the run runs", () => {
+// B-259 at B-034's seam: before() reads no matcher without tables, properties or records (the
+// records matchers for the run's sys_ids since FIX-273). The copy carries each, and a run whose
+// targets name what they cover, beside every neighbour of the place, runs.
+test("before() leaves every matcher without tables, properties or records alone: the copy carries it, and the run runs", () => {
   const everywhere = NEVER_LIST.rows.filter((row) => row.scope === "everywhere");
   const alone = everywhere.flatMap((row) => row.match.filter((matcher) => !PLACES.before.applies(matcher)).map((matcher) => ({ row, matcher })));
   assert.deepEqual(
     alone.map(({ matcher }) => matcher.id),
-    [
-      "control-scripting-governance-records",
-      "control-mfa-exemption-records",
-      "switch-update-set",
-      "switch-application",
-      "switch-preferences",
-      "update-set-api",
-      "update-set-classes",
-    ],
+    ["switch-update-set", "switch-application", "switch-preferences", "update-set-api", "update-set-classes"],
   );
   const copied = new Map(neverCopy().rows.map((row) => [row.id, row.match]));
   for (const { row, matcher } of alone) {
@@ -62,7 +55,7 @@ test("before() leaves every matcher without tables or properties alone: the copy
   }
   const neighbours = Object.values(BEFORE_CASES).flatMap((cases) => cases.neighbour);
   PLACES.before.passes(undefined, {
-    // A target names its table, not its records: the tables of the named control records run (FIX-154).
+    // A target names its table, not its records: the tables of the named control records run where the run holds no sys_id (FIX-154, FIX-273).
     tables: [
       ...neighbours.flatMap((t) => t.tables),
       { table: "sys_user_preference", ops: ["insert", "update", "delete"] },
@@ -554,6 +547,11 @@ function recordScripts(matcher) {
     scripts.push(`var gr = new GlideRecord('${table}');\ngr.addQuery('name', '${matcher.records[0]}');\n${body("insert")}\nreturn 1;`);
   if (matcher.recordTables.some((pattern) => pattern.startsWith("sysauto")))
     scripts.push(`var j = new GlideRecord('sysauto_script');\nif (j.get('name', '${matcher.records[0]}')) gs.executeNow(j);\nreturn 1;`);
+  // FIX-273: a record of the first table chosen by a key the script reads at run time, and by a part of the first name.
+  scripts.push(`var gr = new GlideRecord('${first}');\ngr.get(gs.getProperty('x_kg.key'));\ngr.update();\nreturn 1;`);
+  scripts.push(`var gr = new GlideRecord('${first}');\ngr.addQuery('name', 'STARTSWITH', '${matcher.records[0].slice(0, 3)}');\n${body("update")}\nreturn 1;`);
+  if (matcher.recordTables.some((pattern) => pattern.startsWith("sysauto")))
+    scripts.push("var j = new GlideRecord('sysauto_script');\nif (j.get(gs.getProperty('x_kg.job'))) gs.executeNow(j);\nreturn 1;");
   return scripts;
 }
 
@@ -835,11 +833,13 @@ test("FIX-287: another table's field named mfa, multifactor or multi_factor is n
   for (const table of ["incident", "sys_user_group", "task", "u_vendor"]) {
     const script = `var r = new GlideRecord('${table}');\nif (r.get('kgfix1')) {\n  r.u_mfa_enabled = false;\n  r.setValue('u_multifactor_y', 'x');\n  r.U_Multi_Factor_Z = 'x';\n  r.update();\n}\nreturn 1;`;
     for (const path of ["", RHINO]) {
-      const never = (knowledge) =>
+      // FIX-273 review round 5: the text scan pins no record of sys_user_group, which holds a control's named records: that row's, not this one's.
+      const named = (f) => /may be one of the records the list names/.test(f.message);
+      const never = (knowledge, own = false) =>
         judgeKnowing(path + script, { write: true, reason: "approved", allow: ["WRITE-SECURITY-TABLE"], force: true }, { protected: false }, knowledge)
-          .findings.filter((f) => f.never)
+          .findings.filter((f) => f.never && !(own && named(f)))
           .map((f) => f.rule);
-      assert.deepEqual(never(hierarchyKnowledge()), [], `${table}${path ? " (scan)" : ""}`);
+      assert.deepEqual(never(hierarchyKnowledge(), true), [], `${table}${path ? " (scan)" : ""}`);
       // Without the knowledge the table may extend sys_user (FIX-287).
       assert.deepEqual(never(undefined), ["NEVER-CONTROL"], `${table}${path ? " (scan)" : ""} without the knowledge`);
     }

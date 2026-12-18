@@ -66,6 +66,7 @@ export function mergeTargets(a: WriteTargets | undefined, b: WriteTargets | unde
   return {
     tables: [...tables.entries()].sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)).map(([table, entry]) => targetOf(table, entry)),
     properties: [...new Set([...a.properties, ...b.properties])].sort(),
+    ...(a.recordKeys || b.recordKeys ? { recordKeys: [...new Set([...(a.recordKeys ?? []), ...(b.recordKeys ?? [])])] } : {}),
   };
 }
 
@@ -295,7 +296,10 @@ export function targetsRule(sink: TargetsSink, knowledge?: AnalyzerKnowledge): W
         .filter(([, entry]) => entry.ops.size > 0)
         .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
         .map(([table, entry]) => targetOf(table, entry));
-      if (written.length > 0 || properties.size > 0) sink.targets = { tables: written, properties: [...properties].sort() };
+      // The sys_ids before() reads (FIX-273), which the never rule leaves beside its fields.
+      const keys = sink.recordKeys ?? [];
+      if (written.length > 0 || properties.size > 0 || keys.length > 0)
+        sink.targets = { tables: written, properties: [...properties].sort(), ...(keys.length > 0 ? { recordKeys: [...keys] } : {}) };
     },
   };
 }

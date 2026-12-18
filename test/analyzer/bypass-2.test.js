@@ -1576,7 +1576,8 @@ for (const [name, code] of [
       // What works (review round 2, N-2): the record written where it is created, or handed by a plain call.
       if (text !== script) continue;
       for (const f of held) assert.match(f.fix, /write it where it is created, or hand it to the function by a plain call of its own name/, text);
-      assert.match(verdict.next, /hand it to the script's own function by a plain call of its own name, which the analyzer follows/, text);
+      // FIX-273: a grant handed to code is one no literal key pins, which the never list refuses first.
+      assert.ok(verdict.neverBlocked, text);
     }
   });
 }

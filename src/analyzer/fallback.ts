@@ -105,11 +105,18 @@ import {
   neverHierarchyUnknownHits,
   neverKnowledgePlace,
   neverNamesIn,
+  neverRecordKeys,
   neverRecordMentions,
   neverRecordTablesNamedIn,
   neverSpelledRecordTableHits,
+  NEVER_RECORD_KEYS_MAX,
   isCustomerTable,
   isFieldMatcher,
+  isNeverRecordKey,
+  isNeverRecordTable,
+  isNeverTextSearchField,
+  NEVER_NULL_FILTERS,
+  neverRecordKeyOperator,
   normalizeNeverClass,
   neverPreferenceHit,
   neverPreferenceRunTimeHits,
@@ -167,6 +174,8 @@ import {
   neverPreferenceRunTimeEffect,
   neverPropertyEffect,
   neverRecordEffect,
+  neverRecordKeyEffect,
+  recordQueryReason,
   neverDropEffect,
   neverDropRecordsEffect,
   neverHierarchyEffect,
@@ -183,6 +192,7 @@ import {
 import { aroundText, holdsLineContinuation, queryBodyJudge, type QueryBodyJudge } from "./query-body.js";
 import { QUERY_METHODS, QUERY_SCRIPT_RULE, QUERY_SCRIPT_WHY, reachesDefiner, RECORD_GETTERS, shownScript } from "./rules/query-script.js";
 import { UNRESOLVED_TABLE_RULE, unresolvedTableEffect } from "./rules/unresolved-table.js";
+import { spellsJavascript } from "./rules/frame.js";
 import { A4S_MEMBERS, runsCode } from "./params-trust.js";
 import { JAVA_CLASS_MEMBER, JAVA_ROOTS } from "./java-roots.js";
 import { unfollowedClass } from "./scan-class-object.js";
@@ -196,7 +206,7 @@ import { windowedTables } from "./scan-windows.js";
 import { onlyCalledIn } from "./scope.js";
 import type { Source } from "./source.js";
 import { spelledNameTest, spellsCustomerOnly, UNREAD_NAME } from "./spelled.js";
-import { DEFAULT_ES_LEVEL, ENGINE_VERSION, type Analysis, type AnalyzeOptions, type Finding } from "./types.js";
+import { DEFAULT_ES_LEVEL, ENGINE_VERSION, type Analysis, type AnalyzeOptions, type Finding, type WriteTargets } from "./types.js";
 
 export const ANALYZER_INTERNAL = "ANALYZER-INTERNAL";
 
@@ -808,7 +818,12 @@ interface Hit {
 }
 
 /** The safety findings of an unparseable script, in source order. */
-export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "raw" | "files" | "frame" | "knowledge"> = {}): Finding[] {
+export function fallbackFindings(
+  source: Source,
+  options: Pick<AnalyzeOptions, "raw" | "files" | "frame" | "knowledge"> = {},
+  /** Where the scan leaves the sys_ids `before()` reads (FIX-273). */
+  sink: { recordKeys?: string[] } = {},
+): Finding[] {
   const masked = maskSource(source.text);
   const { text: m, strings, templates, regexes } = masked;
   const templateAt = new Map(templates.map((t) => [t.start, t]));
@@ -1430,6 +1445,111 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
   const writes: Array<{ offset: number; what: string; ops?: readonly NeverOp[] }> = [];
   /** Runs of a scheduled job (`gs.executeNow(job)`), for a control's named records (FIX-154). */
   const jobRuns: Array<{ offset: number; what: string }> = [];
+  /** FIX-273 review round 2: a key method named where the scan reads no call of it, whose arguments it does not read. */
+  const keyMethodsUnread: Array<{ offset: number; how: string }> = [];
+  /**
+   * A key method named at `start`, where the scan reads no call of it on a record that may be one
+   * of a control's named records (FIX-273 review round 2): taken without a call, called through
+   * `call`, `apply` or a tag, or by its bare name inside `with`. A direct call is read where it is
+   * made (`recordKeyWhy`). `GlideQuery.parse` counts as its own: on GlideQuery, or on any receiver
+   * but an ECMAScript global's in a script that names GlideQuery.
+   */
+  function keyMethodUnread(start: number, raw: string, name: string, isMember: boolean, before: number): void {
+    const call = callAfter(start + raw.length);
+    if (!isMember) {
+      if (hasWith && !declared.has(name) && call) keyMethodsUnread.push({ offset: start, how: `the ${name} it calls by its bare name inside with` });
+      return;
+    }
+    if (call?.paren !== undefined) return;
+    const dot = m[before - 1] === "?" ? before - 1 : before;
+    const receiver = receiverBefore(dot);
+    if (keyReceiverExempt(name, receiver)) return;
+    if (!call && typeofOnly(start + raw.length, dot)) return;
+    // Every record shares its methods (review round 3): one taken from a record of any table may run on a control's
+    // named record. A value the scan cannot type counts where its method goes on as one, not where it is read as data.
+    if (name !== "parse" && receiverTables(dot) === undefined && !call && !methodGoesOn(start + raw.length, dot)) return;
+    keyMethodsUnread.push({ offset: start, how: call ? `the ${name} it calls through call, apply or a tag` : `the ${name} it takes without a call` });
+  }
+
+  /** A key method's receiver that holds no record's (FIX-273 review round 2): an ECMAScript global's, and for `parse` any but GlideQuery's. */
+  function keyReceiverExempt(name: string, receiver: string | undefined): boolean {
+    if (name === "parse")
+      return !/^(?:global\.)?GlideQuery$/.test(receiver ?? "") && (receiver === undefined || /^(?:JSON|Date)$/.test(receiver) || !/\bGlideQuery\b/.test(m));
+    return receiver !== undefined && serverGlobal(receiver.split(".")[0]!)?.id === "ecmascript";
+  }
+
+  /** A member that ends at `end`, of the operand before `dot`, read only for its type (`typeof r.queryNoDomain === 'function'`): it cannot run. */
+  function typeofOnly(end: number, dot: number): boolean {
+    const next = skip(end);
+    if ((m[next] !== undefined && ".([`".includes(m[next]!)) || (m[next] === "?" && m[next + 1] === ".")) return false;
+    const prev = back(operandStart(dot).head - 1);
+    let from = prev;
+    while (from > 0 && isWordChar(m[from - 1]!)) from--;
+    return m.slice(from, prev + 1) === "typeof";
+  }
+
+  /**
+   * Whether a member that ends at `end`, of the operand before `dot`, goes on as a method (FIX-273
+   * review round 3): bound (`.bind`), handed to a call (an argument, `return`), stored (an array's
+   * element, an object's value) or held in a variable the script calls, also as a conditional's
+   * branch or an operand of `||`, `??` or the right of `&&`, which give it on whole; not read as
+   * data (`if (x.get)`, `x.get.length`, `typeof x.get`) nor held in one it never calls.
+   */
+  function methodGoesOn(end: number, dot: number): boolean {
+    const next = skip(end);
+    if (m[next] === "." && m[next + 1] !== "." && wordAt(skip(next + 1)) === "bind") return true;
+    const closes = next >= m.length || isLineBreak(m[next]) || ",)]};".includes(m[next] ?? "");
+    const flowsOn = m[next] === ":" || (m[next] === "|" && m[next + 1] === "|") || (m[next] === "?" && m[next + 1] === "?");
+    if (!closes && !flowsOn) return false;
+    const head = operandStart(dot).head;
+    const prev = back(head - 1);
+    const c = m[prev];
+    const wordEndingAt = (at: number): string => {
+      let from = at;
+      while (from > 0 && isWordChar(m[from - 1]!)) from--;
+      return isWordChar(m[at] ?? " ") ? m.slice(from, at + 1) : "";
+    };
+    const handedAt = (paren: number): boolean => {
+      const callee = back(paren - 1);
+      const word = wordEndingAt(callee);
+      return m[callee] === ")" || m[callee] === "]" || word === "return" || (word !== "" && !CALL_KEYWORDS.has(word));
+    };
+    const assignAt = (at: number): boolean => m[at] === "=" && !"=!<>".includes(m[at - 1] ?? " ") && m[at + 1] !== "=" && m[at + 1] !== ">";
+    // `o.f = x.get` stores it; `f = x.get` holds it in a variable, which counts where the script calls it.
+    const heldCalled = (assign: number): boolean => {
+      const target = back(assign - 1);
+      const held = wordEndingAt(target);
+      if (held === "" || m[back(target - held.length)] === ".") return true;
+      const escaped = held.replace(/\$/g, "\\$");
+      return new RegExp(`(?<![\\w$.])${escaped}\\s*(?:\\(|\\.\\s*(?:call|apply|bind)\\s*\\()`).test(m);
+    };
+    if (flowsOn || c === "?" || (c === ":" && m[next] !== "," && m[next] !== "}") || (c === "|" && m[prev - 1] === "|") || (c === "&" && m[prev - 1] === "&")) {
+      // Back past the whole expression, at its depth, to where its result goes; failing closed where that is unclear.
+      let depth = 0;
+      for (let at = head - 1; at >= 0; at--) {
+        const ch = m[at]!;
+        if (ch === ")" || ch === "]" || ch === "}") depth++;
+        else if (ch === "(" || ch === "[" || ch === "{") {
+          if (depth > 0) depth--;
+          else return ch !== "(" || handedAt(at);
+        } else if (depth > 0) continue;
+        else if (ch === "," || ch === ";" || (ch === ">" && m[at - 1] === "=")) return true;
+        else if (assignAt(at)) return heldCalled(at);
+        else if (isWordChar(ch)) {
+          const word = wordEndingAt(at);
+          if (word === "return") return true;
+          at -= word.length - 1;
+        }
+      }
+      return true;
+    }
+    if (wordEndingAt(prev) === "return" || (c === ">" && m[prev - 1] === "=")) return true;
+    if (c === "," || c === "[") return true;
+    if (c === ":") return m[next] === "," || m[next] === "}";
+    if (c === "(") return handedAt(prev);
+    if (assignAt(prev)) return heldCalled(prev);
+    return false;
+  }
   /** Drops of a table and its extensions whose table the scan cannot show to be the customer's own (FIX-154). */
   const extensionDrops: Array<{ offset: number; what: string }> = [];
   /** Drops whose table the scan does not read (FIX-154 review round 1). */
@@ -1570,6 +1690,9 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       schemaNamed(s.start, s.value);
       jobNamed(s.start, s.value);
     }
+    // FIX-273 review round 2: a key method named in brackets (`g['addQuery'](…)`), whose call's arguments the scan does not read.
+    if (m[before] === "[" && after === "]" && SCAN_KEY_METHODS.has(s.value))
+      keyMethodsUnread.push({ offset: s.start, how: `the ${s.value} it names in brackets` });
   }
 
   /** The never list's rows for a record write the scan found (B-019). */
@@ -1612,6 +1735,339 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       const listed = neverPreferenceHit(spelling.join(""));
       if (listed) hit(offset, listed.row.rule, what, neverPreferenceEffect(listed));
     }
+  }
+
+  /** A --file's parameter as the scan spells it (FIX-273): `A4S.params.<name>`, also trimmed, or a plain variable whose every assignment is one (none with --raw or `with`). */
+  function isParamsText(text: string): boolean {
+    const PARAMS_TEXT = /^A4S\s*\.\s*params\s*\.\s*([A-Za-z_$][\w$]*)(\s*\.\s*trim\s*\(\s*\))?$/;
+    if (options.raw === true || hasWith || !trustOfScan().params) return false;
+    // Of a --file the run gives, read whole, whose text is neither blank nor a javascript: value (review round 5). The scan
+    // cannot tell that `trim` is the platform's, so a trimmed one is none.
+    const given = (spelled: string): boolean => {
+      const match = PARAMS_TEXT.exec(spelled);
+      const file = match && match[2] === undefined && options.files && Object.hasOwn(options.files, match[1]!) ? options.files[match[1]!] : undefined;
+      return file !== undefined && file.trim() !== "" && !spellsJavascript(file);
+    };
+    if (PARAMS_TEXT.test(text)) return given(text);
+    if (!/^[A-Za-z_$][\w$]*$/.test(text) || !isPlain(text)) return false;
+    const sites = assignedAt.get(text) ?? [];
+    return sites.length > 0 && sites.every((k) => given(m.slice(k, expressionEnd(k)).trim()));
+  }
+
+  /**
+   * Why the script chooses a record that may be one of a control's named records by a key it reads
+   * at run time, or by a part of a key (FIX-273), as the scan reads the calls and assignments on a
+   * record of those tables or one it cannot type: a load (`get`), a filter (`addQuery`,
+   * `addOrCondition`, `where`, `orWhere`), an encoded query, a field set (`setValue`,
+   * `setDisplayValue`, an element's setter, `setNewGuidValue`), and an assignment of a key on a
+   * record it types. A key it spells is known, and so is a --file's parameter; anything else is
+   * read at run time. The first reason, or undefined;
+   * the texts of the keys and encoded queries it spells go to `keyTexts`, whose sys_ids `before()` reads.
+   */
+  function recordKeyWhy(keyTexts: string[]): string | undefined {
+    let runTime: string | undefined;
+    let part: string | undefined;
+    const argsAt = (paren: number): Array<{ start: number; end: number }> => {
+      const out: Array<{ start: number; end: number }> = [];
+      let k = skip(paren + 1);
+      for (let i = 0; i < 4 && k < m.length && m[k] !== ")"; i++) {
+        const end = argumentEnd(k);
+        out.push({ start: k, end });
+        if (m[end] !== ",") break;
+        k = skip(end + 1);
+      }
+      return out;
+    };
+    /** The strings an argument always is, as the scan spells it; undefined when a part is not known. */
+    const spelled = (arg: { start: number; end: number } | undefined): string[] | undefined => {
+      if (!arg) return undefined;
+      const { spellings, end } = spellExpression(arg.start, 0);
+      if (skip(end) !== arg.end || spellings.some((spelling) => spelling.some((piece) => piece === null))) return undefined;
+      return spellings.map((spelling) => spelling.join(""));
+    };
+    const textOf = (arg: { start: number; end: number } | undefined): string | undefined => {
+      const texts = spelled(arg);
+      return texts && texts.length === 1 ? texts[0] : undefined;
+    };
+    /** A key argument: a literal (a `javascript:` value the instance evaluates is read at run time) or a --file's parameter; another record's sys_id is read at run time (review round 5). */
+    const keyKind = (arg: { start: number; end: number } | undefined): "known" | "javascript" | "runTime" => {
+      if (!arg) return "runTime";
+      // A list of keys (GlideQuery's `where(f, 'IN', [a, b])`): each of them.
+      if (m[arg.start] === "[" && brackets.get(arg.start) !== undefined && skip(brackets.get(arg.start)! + 1) >= arg.end) {
+        const kinds = arrayElementsOnScan(arg.start).map(keyKind);
+        return kinds.length === 0 || kinds.includes("runTime") ? "runTime" : kinds.includes("javascript") ? "javascript" : "known";
+      }
+      const texts = spelled(arg);
+      if (texts !== undefined) {
+        keyTexts.push(...texts);
+        return texts.some((text) => spellsJavascript(text)) ? "javascript" : "known";
+      }
+      return isParamsText(m.slice(arg.start, arg.end).trim()) ? "known" : "runTime";
+    };
+    const noteKey = (arg: { start: number; end: number } | undefined, how: string): void => {
+      const kind = keyKind(arg);
+      if (kind === "javascript") runTime ??= `${how}, a javascript: value the instance evaluates`;
+      else if (kind === "runTime") runTime ??= how;
+    };
+    const noteQuery = (arg: { start: number; end: number } | undefined, tables: ReadonlyArray<string | null>): void => {
+      const texts = spelled(arg);
+      if (texts === undefined) {
+        const text = arg ? m.slice(arg.start, arg.end).trim() : "";
+        if (!arg || !isParamsText(text)) {
+          runTime ??= "an encoded query the scan cannot read";
+          return;
+        }
+        // A --file's encoded query: its parts from the file's text (every file's, where the scan cannot tell which).
+        const name = /^A4S\s*\.\s*params\s*\.\s*([A-Za-z_$][\w$]*)/.exec(text)?.[1];
+        const files = options.files ?? {};
+        for (const file of name !== undefined ? (Object.hasOwn(files, name) ? [files[name]!] : []) : Object.values(files)) {
+          const reason = recordQueryReason(file.trim(), tables);
+          if (reason?.kind === "part") part ??= reason.why;
+          else if (reason?.kind === "runTime") runTime ??= reason.why;
+        }
+        return;
+      }
+      keyTexts.push(...texts);
+      for (const text of texts) {
+        const reason = recordQueryReason(text, tables);
+        if (reason?.kind === "part") part ??= reason.why;
+        else if (reason?.kind === "runTime") runTime ??= reason.why;
+      }
+    };
+    /** The keys of an object literal a GlideQuery write gives the record: each key field's value; a spread or a computed key may be any. */
+    const noteObject = (open: number, tables: ReadonlyArray<string | null>): void => {
+      for (let k = skip(open + 1), i = 0; i < 64 && k < m.length && m[k] !== "}"; i++) {
+        const quoted = stringAt.get(k);
+        const word = quoted ? undefined : wordAt(k);
+        const key = quoted ? quoted.value : word !== undefined ? decodeEscapes(word) : undefined;
+        const colon = skip(quoted ? quoted.end : k + (word?.length ?? 0));
+        if (key === undefined || m[colon] !== ":") {
+          runTime ??= "the fields of an object the scan cannot read";
+          return;
+        }
+        const start = skip(colon + 1);
+        const end = argumentEnd(start);
+        if (tables.some((table) => isNeverRecordKey(table, key))) noteKey({ start, end }, `the ${key} it gives it`);
+        if (m[end] !== ",") return;
+        k = skip(end + 1);
+      }
+    };
+    const CALL =
+      /\.\s*(get|addQuery|addOrCondition|addCondition|where|orWhere|addNotNullQuery|addNullQuery|whereNotNull|orWhereNotNull|whereNull|orWhereNull|addEncodedQuery|applyEncodedQuery|query|_query|queryNoDomain|parse|setValue|setDisplayValue|setNewGuidValue|insert|update|updateMultiple|insertOrUpdate)\s*\(/g;
+    for (const match of m.matchAll(CALL)) {
+      const method = match[1]!;
+      const dot = match.index;
+      const paren = match.index + match[0].length - 1;
+      // `GlideQuery.parse(table, query)`: a GlideQuery of that table, chosen by that encoded query (review round 1); in a
+      // script that names GlideQuery, `parse` on any receiver but an ECMAScript global's, which may hold the class.
+      if (method === "parse") {
+        const receiver = receiverBefore(dot);
+        if (!/^(?:global\.)?GlideQuery$/.test(receiver ?? "") && (receiver === undefined || /^(?:JSON|Date)$/.test(receiver) || !/\bGlideQuery\b/.test(m)))
+          continue;
+        const parseArgs = argsAt(paren);
+        const named = spelled(parseArgs[0]);
+        const parsed = named === undefined ? [null] : named.filter((table) => isNeverRecordTable(table));
+        if (parsed.length > 0 && parseArgs.length >= 2) noteQuery(parseArgs[1], parsed);
+        continue;
+      }
+      const typed = receiverTables(dot);
+      // A record the scan types to another table is none of them.
+      if (typed !== undefined && !typed.some((table) => isNeverRecordTable(table))) continue;
+      const tables: Array<string | null> = typed === undefined ? [null] : typed.filter((table) => isNeverRecordTable(table));
+      const args = argsAt(paren);
+      const keyAt = (i: number): boolean | undefined => {
+        const field = textOf(args[i]);
+        return field === undefined ? undefined : tables.some((table) => isNeverRecordKey(table, field));
+      };
+      /** A text search on the field argument `i`, which may match a part of a name, in any case (review round 1). */
+      const searched = (i: number): boolean => {
+        const field = textOf(args[i]);
+        if (field === undefined || !isNeverTextSearchField(field)) return false;
+        part ??= `a text search (${field.trim()}), which may match a part of a name`;
+        return true;
+      };
+      if (method === "get" && args.length === 1) {
+        if (typed !== undefined) noteKey(args[0], "the sys_id it loads it by");
+        continue;
+      }
+      if ((method === "get" || method === "setValue" || method === "setDisplayValue") && args.length >= 2) {
+        if (method === "get" && searched(0)) continue;
+        const key = keyAt(0);
+        if (key === undefined) runTime ??= "a field the scan cannot read";
+        else if (key) noteKey(args[1], method === "get" ? `the ${textOf(args[0])} it loads it by` : `the ${textOf(args[0])} it gives it`);
+        continue;
+      }
+      // A run of the query takes `addQuery`'s filter when it is given one (review round 2).
+      if (SCAN_QUERY_RUNS.has(method) && args.length === 0) continue;
+      if (
+        (method === "addQuery" ||
+          method === "addOrCondition" ||
+          method === "addCondition" ||
+          method === "where" ||
+          method === "orWhere" ||
+          SCAN_QUERY_RUNS.has(method)) &&
+        args.length >= 2
+      ) {
+        if (searched(0)) continue;
+        const key = keyAt(0);
+        if (key === false) continue;
+        if (key === undefined) {
+          runTime ??= "a filter on a field the scan cannot read";
+          continue;
+        }
+        const op = args.length >= 3 ? textOf(args[1]) : "=";
+        if (op === undefined) runTime ??= `a filter on its ${textOf(args[0])} whose operator the scan cannot read`;
+        else if (neverRecordKeyOperator(op) === "part") part ??= `a filter on its ${textOf(args[0])} with the operator ${op.trim()}`;
+        else if (neverRecordKeyOperator(op) === "whole") noteKey(args[args.length - 1], `the ${textOf(args[0])} it selects it by`);
+        continue;
+      }
+      // `addNotNullQuery(f)` is `f ISNOTEMPTY`, `addNullQuery(f)` is `f ISEMPTY`, as GlideQuery's `whereNotNull` and `whereNull` are (review round 1).
+      const emptiness = NEVER_NULL_FILTERS.get(method);
+      if (emptiness !== undefined) {
+        if (args.length === 0 || searched(0)) continue;
+        const key = keyAt(0);
+        if (key === undefined) runTime ??= "a filter on a field the scan cannot read";
+        else if (key && neverRecordKeyOperator(emptiness) === "part") part ??= `a filter on its ${textOf(args[0])} with ${method} (${emptiness})`;
+        continue;
+      }
+      if (((method === "addQuery" || SCAN_QUERY_RUNS.has(method)) && args.length === 1) || method === "addEncodedQuery" || method === "applyEncodedQuery") {
+        noteQuery(args[0], tables);
+        continue;
+      }
+      if (method === "setNewGuidValue" && typed !== undefined) {
+        noteKey(args[0], "the sys_id it gives it");
+        continue;
+      }
+      // A GlideQuery write's object (`insert({ group: v })`): its keys; another object the scan cannot read on a query of such a table may give any.
+      if (method === "insert" || method === "update" || method === "updateMultiple" || method === "insertOrUpdate") {
+        if (args.length === 0) continue;
+        if (m[args[0]!.start] === "{") noteObject(args[0]!.start, tables);
+        else if (
+          typed !== undefined &&
+          /^new\s+GlideQuery\b/.test(m.slice(chainStart(dot) ?? dot, (chainStart(dot) ?? dot) + 24)) &&
+          !stringAt.has(args[0]!.start)
+        )
+          runTime ??= "the fields of an object the scan cannot read";
+        continue;
+      }
+      // An element's setter on a key of a record the scan types: `m.group.setValue(v)`.
+      if ((method === "setValue" || method === "setDisplayValue") && args.length === 1) {
+        const end = back(dot - 1);
+        const field = wordAt(end) === undefined ? receiverBefore(dot)?.split(".").pop() : undefined;
+        const name = field ?? receiverBefore(dot)?.split(".").pop();
+        const ownerDot = name === undefined ? -1 : back(end - name.length);
+        const owner = ownerDot >= 0 && m[ownerDot] === "." ? receiverTables(ownerDot) : undefined;
+        if (name !== undefined && owner?.some((table) => isNeverRecordTable(table) && isNeverRecordKey(table, name)))
+          noteKey(args[0], `the ${name} it gives it`);
+      }
+    }
+    // An assignment of a key of a record the scan types: `m.group = v`.
+    for (const match of m.matchAll(MEMBER_WORD)) {
+      const field = decodeEscapes(match[1]!);
+      const after = skip(match.index + match[0].length);
+      if (m[after] !== "=" || m[after + 1] === "=" || m[after + 1] === ">") continue;
+      const typed = receiverTables(match.index);
+      if (!typed || !typed.some((table) => isNeverRecordTable(table) && isNeverRecordKey(table, field))) continue;
+      const start = skip(after + 1);
+      noteKey({ start, end: expressionEnd(start) }, `the ${field} it gives it`);
+    }
+    // Review round 2: a key method named where the scan reads no call of it, and a member by a name it cannot spell, which may be one.
+    if (keyMethodsUnread.length > 0) runTime ??= `${keyMethodsUnread[0]!.how}, whose arguments the scan does not read`;
+    // A member in brackets counts where it is called or handed on (`g[k](…)`, `f(g[k])`), not where it is read as data.
+    const unreadMethod = unspelledMembers.some((offset) => {
+      const brackets = bracketsOf.get(offset);
+      if (!brackets) return true;
+      const after = skip(brackets[1] + 1);
+      return callAfter(brackets[1] + 1) !== undefined || m[after] === "," || m[after] === ")";
+    });
+    if (unreadMethod) runTime ??= "a member by a name the scan cannot spell, which may be a filter or a field set";
+    return runTime !== undefined
+      ? `that chooses such a record by a key it reads at run time (${runTime})`
+      : part !== undefined
+        ? `that chooses such a record by a part of a key (${part})`
+        : undefined;
+  }
+
+  /**
+   * Why a record write or a run of a scheduled job of the script may be of a control's named record
+   * that no literal and no --file key pins (FIX-273's step 4, its draft control-records-unpinned
+   * folded in by the lead's call of 19:30). In a script the analyzer cannot parse, no form pins a
+   * record (review round 5, the lead's call of 02:10): each write the scan may tie to a table of the
+   * named records, or cannot tie to a table, counts, and so does each run of a job.
+   */
+  function unpinnedOnScan(): string | undefined {
+    const counted =
+      writes.some((write) => write.ops !== undefined && writeMayBeNamedOnScan(write.offset)) ||
+      jobRuns.some((run) => {
+        // A run named in a javascript: value's script: that script is judged as one, its own job's key with it (FIX-113).
+        const named = stringAt.get(run.offset);
+        return !(run.what === "executeNow (named)" && named !== undefined && spellsJavascript(named.value));
+      });
+    return counted ? "a script the analyzer cannot parse, where no form pins a record: make it parse, and name the record by a literal or a --file" : undefined;
+  }
+
+  /** The elements of the array literal whose `[` is at `open`, at most 64; one the scan cannot bound ends the list as a hole. */
+  function arrayElementsOnScan(open: number): Array<{ start: number; end: number }> {
+    const out: Array<{ start: number; end: number }> = [];
+    const close = brackets.get(open) ?? open;
+    for (let k = skip(open + 1), i = 0; i < 64 && k < close; i++) {
+      const end = argumentEnd(k);
+      if (end <= k || end > close) return [];
+      out.push({ start: k, end });
+      if (m[end] !== ",") break;
+      k = skip(end + 1);
+    }
+    return out;
+  }
+
+  /** The arguments of the call whose `(` is at `paren`, at most 4. */
+  function callArgsOnScan(paren: number): Array<{ start: number; end: number }> {
+    const out: Array<{ start: number; end: number }> = [];
+    for (let k = skip(paren + 1), i = 0; i < 4 && k < m.length && m[k] !== ")"; i++) {
+      const end = argumentEnd(k);
+      out.push({ start: k, end });
+      if (m[end] !== ",") break;
+      k = skip(end + 1);
+    }
+    return out;
+  }
+
+  /** The start of the word that ends at `end`. */
+  function wordStartBefore(end: number): number {
+    let from = end;
+    while (from > 0 && isWordChar(m[from - 1]!)) from--;
+    return from;
+  }
+
+  /** Whether the record write at `offset` (its method's name) may be of a table of a control's named records: not where the scan types its record to other tables only. */
+  function writeMayBeNamedOnScan(offset: number): boolean {
+    const before = back(offset - 1);
+    const word = wordAt(offset);
+    if (m[before] !== "." || m[before - 1] === ".") {
+      // A multiple write the script makes (`new GlideMultipleUpdate(t)`), of the tables it spells.
+      const newAt = wordStartBefore(before);
+      if (word === undefined || !SCAN_MULTIPLE_WRITES.has(word) || wordAt(newAt) !== "new" || newAt + "new".length !== before + 1) return true;
+      const paren = skip(offset + word.length);
+      const tables = m[paren] === "(" ? spelledTables(paren) : undefined;
+      return tables === undefined || tables.some((table) => isNeverRecordTable(table));
+    }
+    const dot = m[before - 1] === "?" ? before - 1 : before;
+    if (word === undefined || callAfter(offset + word.length)?.paren === undefined) return true;
+    // The wrapper's own write helper (`A4S.mustUpdate(gr)`) writes the record it is given.
+    if ((word === "mustUpdate" || word === "mustInsert") && receiverBefore(dot) === "A4S" && !isReplaced("A4S") && !helperInDoubt()) {
+      const arg = callArgsOnScan(skip(offset + word.length))[0];
+      const name = arg ? wordAt(arg.start) : undefined;
+      if (!arg || name === undefined || skip(arg.start + name.length) !== arg.end) return true;
+      const record = variableRecord(decodeEscapes(name));
+      return !record || record.query || record.tables.some((table) => isNeverRecordTable(table));
+    }
+    const tables = receiverTables(dot);
+    return tables === undefined || tables.some((table) => isNeverRecordTable(table));
+  }
+
+  /** The part of a never message for a write no literal key pins (FIX-273). */
+  function unpinnedHow(why: string | undefined): string | undefined {
+    return why === undefined ? undefined : `that does not pin such a record by a literal or a --file's key (${why})`;
   }
 
   /** Members of receivers the scan cannot type, whose name a call matcher of a class has (B-259). */
@@ -2715,6 +3171,16 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     const k = skip(match.index + match[0].length);
     const node = patternNode(open, match.index);
     patterns.push({ node, source: [k, expressionEnd(k)], ...(node.doubtful ? { doubtful: true } : {}) });
+  }
+  // FIX-273 review round 2: a key method taken by destructuring (`var { addQuery } = g`), whose call's arguments the
+  // scan does not read; not from an ECMAScript global (`var { parse } = JSON`).
+  for (const { node, source } of patterns) {
+    const from = source ? m.slice(source[0], source[1]).trim() : "";
+    if (/^[A-Za-z_$][\w$]*$/.test(from) && serverGlobal(from)?.id === "ecmascript") continue;
+    eachBinding(node, new Set(), (binding) => {
+      if (binding.key !== undefined && SCAN_KEY_METHODS.has(binding.key))
+        keyMethodsUnread.push({ offset: binding.offset, how: `the ${binding.key} it takes by destructuring` });
+    });
   }
   // A parameter list (a function's, then an arrow's, each in text order) is read from its `(`:
   // each `{…}` in it is a pattern, passed whole, up to a `{` that does not close. A `{` that lists
@@ -3847,6 +4313,7 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     if (name !== raw) escapedWords.push(name);
     const before = back(start - 1);
     const isMember = m[before] === "." && m[before - 1] !== ".";
+    if (SCAN_KEY_METHODS.has(name)) keyMethodUnread(start, raw, name, isMember, before);
     if (!isMember && !options.raw && WRAPPER_INTERNALS.includes(name)) internal(start, (at, snippet) => wrapperInternalFinding(name, at, snippet));
     if (!options.raw && SCOPE_MEMBERS.has(name) && (name !== "caller" || (isMember && !assigned(start + raw.length)))) {
       internal(start, (at, snippet) => scopeMemberFinding(name, at, snippet));
@@ -4613,6 +5080,9 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       }
       for (const name of names) {
         const what = `${receiver ?? "…"}['${name}']`;
+        // FIX-273 review round 3: a key method read by reflection (`Object.getOwnPropertyDescriptor(GlideRecord.prototype, 'get')`).
+        if (SCAN_KEY_METHODS.has(name) && !keyReceiverExempt(name, receiver))
+          keyMethodsUnread.push({ offset: keyAt, how: `the ${name} it reads by reflection` });
         if (NEVER_DML_METHODS.has(name)) writes.push({ offset: keyAt, what: name, ops: neverMethodOps(name) });
         callReference(keyAt, name, receiver);
         // Another value's, as by a literal key: B-259's class use, and in any case on any use but data (FIX-110).
@@ -4747,6 +5217,9 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
           unspelledMembers.push(key);
           bracketsOf.set(key, [at, close]);
         }
+        // FIX-273 review round 2: a key method by a name joined in brackets, whose call's arguments the scan does not read.
+        const keyName = names?.find((name) => SCAN_KEY_METHODS.has(name));
+        if (keyName !== undefined) keyMethodsUnread.push({ offset: key, how: `the ${keyName} it names in brackets` });
       }
       if (names === undefined) {
         if (read && !options.raw) internal(key, (where, snippet) => computedMemberFinding(where, snippet, "scanned"));
@@ -4950,7 +5423,8 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       for (const run of jobRuns) coarse(run.offset, h.row.rule, run.what, neverRecordEffect(h, from));
     }
     // A drop whose table the scan does not read, in a script whose text, a table argument it may
-    // spell or a --file names a table of a control's named records: it deletes them all (review round 1).
+    // spell or a --file names a table of a control's named records: it deletes them all (review round 1). Judged before FIX-273's
+    // check below, whose finding on the same line it keeps.
     if (untiedDrops.length > 0) {
       const recordTables = neverRecordTablesNamedIn(texts).map((h) => ({ h, from: "script" as NameSource }));
       const add = (hits: readonly NeverHit<NeverRecordMatcher>[], from: NameSource): void => {
@@ -4959,6 +5433,37 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       add(neverSpelledRecordTableHits(maySpell), "argument");
       add(neverRecordTablesNamedIn(Object.values(options.files ?? {})), "file");
       for (const { h, from } of recordTables) for (const drop of untiedDrops) coarse(drop.offset, h.row.rule, drop.what, neverDropRecordsEffect(h, from));
+    }
+    // FIX-273: in a script whose text or a --file names a table of a control's named records, a
+    // record the script chooses by a key it reads at run time (neither a literal it spells nor a
+    // --file's parameter) or by a part of a key (any operator but `=` and `IN`) may be a named
+    // record, and so may any record of those tables, as the scan lists no form that pins one (review
+    // round 5). The scan cannot tie the key to a record, so each record write and job run counts.
+    // The sys_ids the text and the --file texts may hold go to before(), which reads which records
+    // they are.
+    const recordTablesNamed = [...neverRecordTablesNamedIn(recordTexts), ...neverRecordTablesNamedIn(Object.values(options.files ?? {}))];
+    if (recordTablesNamed.length > 0 && writes.length + jobRuns.length > 0) {
+      const keyTexts: string[] = [];
+      const reason = recordKeyWhy(keyTexts);
+      const keys = neverRecordKeys([...recordTexts, ...Object.values(options.files ?? {}), ...keyTexts]);
+      const why =
+        reason ??
+        (keys.length > NEVER_RECORD_KEYS_MAX
+          ? `whose text and --file texts hold more sys_ids (${keys.length}) than before() reads (${NEVER_RECORD_KEYS_MAX})`
+          : keys.length > 0 && options.raw === true
+            ? `whose text or --file texts hold a sys_id (${keys[0]}), on a --raw run, which posts no before() to read which record it is`
+            : unpinnedHow(unpinnedOnScan()));
+      if (why !== undefined) {
+        const seenMatchers = new Set<NeverRecordMatcher>();
+        for (const h of recordTablesNamed) {
+          if (seenMatchers.has(h.matcher)) continue;
+          seenMatchers.add(h.matcher);
+          for (const write of writes)
+            if (write.ops?.some((op) => h.matcher.ops.includes(op))) coarse(write.offset, h.row.rule, write.what, neverRecordKeyEffect(h, why));
+          for (const run of jobRuns) coarse(run.offset, h.row.rule, run.what, neverRecordKeyEffect(h, why));
+        }
+      }
+      if (keys.length > 0 && keys.length <= NEVER_RECORD_KEYS_MAX) sink.recordKeys = keys;
     }
     // A property write the scan cannot tell from one of `ai4snow.policy` (FIX-048): a name that is no
     // literal, the method taken without a call it reads, a row of `sys_properties`, and in a script
@@ -5409,6 +5914,7 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       ...(options.files ? { files: options.files } : {}),
       ...(options.frame ? { frame: true } : {}),
       ...(options.knowledge ? { knowledge: options.knowledge } : {}),
+      ...(options.raw ? { raw: true } : {}),
       confidence: "medium",
       // What the script lets the scan trust (FIX-110), which a value's script trusts no further.
       trust: trustOfScan,
@@ -5705,6 +6211,11 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
         hit(first.offset, h.rule, first.what, `a form the scan does not model, in a script whose text ${h.what}: ${neverRowWhat(h.rule)}`);
   }
 
+  // The sys_ids the scripts of the script's javascript: values hold, where they write a table of a
+  // control's named records, which they run inside the run, after before() (FIX-273).
+  const bodyKeys = judge?.targets?.recordKeys ?? [];
+  if (bodyKeys.length > 0) sink.recordKeys = [...new Set([...(sink.recordKeys ?? []), ...bodyKeys])];
+
   return [
     ...internals.sort((a, b) => a.line - b.line || a.column - b.column),
     ...[...hits.values()]
@@ -5780,13 +6291,44 @@ export function scanFailedFinding(scanError: unknown, analyzerError?: unknown): 
   };
 }
 
+/**
+ * The methods FIX-273 reads a record's key from, as the scan names them: filters, loads, query runs
+ * and field sets, and `GlideQuery.parse`. Named where the scan reads no call of them, their arguments
+ * go unread (review round 2).
+ */
+const SCAN_KEY_METHODS: ReadonlySet<string> = new Set([
+  "get",
+  "addQuery",
+  "addOrCondition",
+  "addCondition",
+  "where",
+  "orWhere",
+  ...NEVER_NULL_FILTERS.keys(),
+  "addEncodedQuery",
+  "applyEncodedQuery",
+  "query",
+  "_query",
+  "queryNoDomain",
+  "parse",
+  "setValue",
+  "setDisplayValue",
+  "setNewGuidValue",
+  "applyTemplate",
+]);
+/** A record's runs of its query that take `addQuery`'s filter (FIX-273 review round 2). */
+const SCAN_QUERY_RUNS: ReadonlySet<string> = new Set(["query", "_query", "queryNoDomain"]);
+/** The multiple writes, made of a table the scan may spell (FIX-273). */
+const SCAN_MULTIPLE_WRITES: ReadonlySet<string> = new Set(["GlideMultipleUpdate", "GlideMultipleDelete"]);
 /** The text scan's findings; when the scan itself fails, an ANALYZER-INTERNAL that no flag lowers in their place (B-259 review round 7). */
 export function scanOrRefuse(
   source: Source,
   options: Pick<AnalyzeOptions, "raw" | "files" | "frame" | "knowledge"> = {},
-): { findings: Finding[]; error?: unknown } {
+): { findings: Finding[]; targets?: WriteTargets; error?: unknown } {
   try {
-    return { findings: fallbackFindings(source, options) };
+    // The sys_ids before() reads (FIX-273): the scan's only write targets.
+    const sink: { recordKeys?: string[] } = {};
+    const findings = fallbackFindings(source, options, sink);
+    return sink.recordKeys ? { findings, targets: { tables: [], properties: [], recordKeys: sink.recordKeys } } : { findings };
   } catch (error) {
     return { findings: [scanFailedFinding(error)], error };
   }

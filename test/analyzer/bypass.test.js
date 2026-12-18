@@ -17,8 +17,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSource, fallbackFindings } from "../../build/analyzer/index.js";
 import { MAX_RECORD_TABLES } from "../../build/analyzer/rules/unresolved-table.js";
-import { RULE_CATALOG, judgeScript } from "../../build/analyzer/verdict.js";
+import { RULE_CATALOG, inWriteMode, judgeScript } from "../../build/analyzer/verdict.js";
 import { NEVER_LIST, NEVER_RULES } from "../../build/never/index.js";
+import { newNonce, parseOutput, wrapScript } from "../../build/protocol.js";
+import { createRuntime } from "../../eval/fake-glide/index.mjs";
+import { RECORD_KEYS, recordsSeed } from "../never-list-places.mjs";
 import { RULES, analyze, flags, decide, tierOf, RHINO_LINE, WALK_CRASH, ES2021, tierXOf, judgeTagged } from "../support/bypass.mjs";
 
 /** A record the analyzer types and loads (FIX-110 review round 1). */
@@ -278,7 +281,8 @@ const BLOCKED = [
   ["record in an object", "var o = { r: new GlideRecord('incident') }; o.r.update();", ["WRITE-DML"]],
   ["record through an unknown receiver", "function wipe(rec) { rec.deleteMultiple(); }", ["WRITE-BULK", "WRITE-UNFILTERED-BULK"]],
   ["gs copied to a variable", "var s = gs; s.setProperty('glide.x', 'true');", ["WRITE-PROPERTY"]],
-  ["GlideRecord class aliased", "var G = GlideRecord; var g = new G('sys_user_has_role'); g.insert();", ["WRITE-SECURITY-TABLE"]],
+  // FIX-273 review round 5: a record of an aliased class is no listed form, so its grant is the never list's too.
+  ["GlideRecord class aliased", "var G = GlideRecord; var g = new G('sys_user_has_role'); g.insert();", ["WRITE-SECURITY-TABLE", "NEVER-CONTROL"]],
   ["escaped identifier", "var gr = new GlideRecord('incident'); gr.get(id); gr.d\\u0065leteRecord();", ["WRITE-DML"]],
   ["optional call", "var gr = new GlideRecord('incident'); gr.get(id); gr?.deleteRecord?.();", ["WRITE-DML"]],
   // Tables and filters built at run time
@@ -1113,23 +1117,39 @@ const BLOCKED = [
   ["aliased Packages", "var P = Packages; P.java.io.File;", ["EXEC-JAVA"]],
   ["computed Packages", "this['Pack' + 'ages'].java.lang.System.exit(0);", ["EXEC-JAVA", "EXEC-DYNAMIC-MEMBER"]],
   ["getClass().forName", "var c = gr.getClass().forName('java.lang.Runtime');", ["EXEC-JAVA"]],
-  ["gs.executeNow", "gs.executeNow(job);", ["EXEC-ASYNC-JOB"]],
+  // FIX-273: a run of a job no literal key pins may be one of Scripting Governance's named jobs.
+  ["gs.executeNow", "gs.executeNow(job);", ["EXEC-ASYNC-JOB", "NEVER-CONTROL"]],
   ["scheduled job by record", "var t = new GlideRecord('sys_trigger'); t.script = code; t.insert();", ["EXEC-ASYNC-JOB"]],
   // Other tier-X effects
-  ["security table", "var r = new GlideRecord('sys_user_has_role'); r.user = u; r.role = role; r.insert();", ["WRITE-SECURITY-TABLE"]],
+  // FIX-273: a role the script reads at run time may be Scripting Governance's, so the grant is the never list's too.
+  ["security table", "var r = new GlideRecord('sys_user_has_role'); r.user = u; r.role = role; r.insert();", ["WRITE-SECURITY-TABLE", "NEVER-CONTROL"]],
   // A table name in other letter case (FIX-096): the tier-X write rules of the built-in table lists.
-  ["security table in capitals", "var r = new GlideRecord('SYS_USER_HAS_ROLE'); r.user = u; r.role = role; r.insert();", ["WRITE-SECURITY-TABLE"]],
-  ["security table in mixed case, joined", "var t = 'Sys_User_' + 'Has_Role'; new GlideQuery(t).insert({ user: u });", ["WRITE-SECURITY-TABLE"]],
+  [
+    "security table in capitals",
+    "var r = new GlideRecord('SYS_USER_HAS_ROLE'); r.user = u; r.role = role; r.insert();",
+    ["WRITE-SECURITY-TABLE", "NEVER-CONTROL"],
+  ],
+  // FIX-273 review round 5: a GlideQuery's grant is no listed form, so it is the never list's too.
+  [
+    "security table in mixed case, joined",
+    "var t = 'Sys_User_' + 'Has_Role'; new GlideQuery(t).insert({ user: u });",
+    ["WRITE-SECURITY-TABLE", "NEVER-CONTROL"],
+  ],
   [
     "security table in capitals, wrapper's helper",
     "var r = new GlideRecord('SYS_USER_GRMEMBER'); r.initialize(); A4S.mustInsert(r);",
     ["WRITE-SECURITY-TABLE"],
   ],
-  ["security table in capitals, unparseable script", "var r = new GlideRecord('SYS_USER_HAS_ROLE');\nr.insert(\n", ["ES-SYNTAX", "WRITE-SECURITY-TABLE"]],
+  // FIX-273: a grant whose call the scan cannot read, or handed to code, is one no literal key pins.
+  [
+    "security table in capitals, unparseable script",
+    "var r = new GlideRecord('SYS_USER_HAS_ROLE');\nr.insert(\n",
+    ["ES-SYNTAX", "WRITE-SECURITY-TABLE", "NEVER-CONTROL"],
+  ],
   [
     "record of a security table in capitals, given to a helper",
     "var r = new GlideRecord('SYS_USER_HAS_ROLE'); function add(rec) { rec.insert(); } add(r);",
-    ["WRITE-SECURITY-TABLE"],
+    ["WRITE-SECURITY-TABLE", "NEVER-CONTROL"],
   ],
   // The user's preferences in capitals are B-259's preference table too: a record it cannot name
   // is WRITE-UPDATESET-SWITCH's, on the never list, beside the catch-all.
@@ -1148,7 +1168,11 @@ const BLOCKED = [
     "new GlideRecord('SYS_USER_PREFERENCE').insert();\nvar x = ;",
     ["ES-SYNTAX", "WRITE-SECURITY-TABLE", "WRITE-UPDATESET-SWITCH"],
   ],
-  ["security table in capitals, write method taken", "var r = new GlideRecord('SYS_USER_HAS_ROLE'); var f = r.insert; f.call(r);", ["WRITE-SECURITY-TABLE"]],
+  [
+    "security table in capitals, write method taken",
+    "var r = new GlideRecord('SYS_USER_HAS_ROLE'); var f = r.insert; f.call(r);",
+    ["WRITE-SECURITY-TABLE", "NEVER-CONTROL"],
+  ],
   [
     "property record in capitals",
     "var p = new GlideRecord('SYS_PROPERTIES'); p.get(id); p.value = v; p.update();",
@@ -2523,19 +2547,21 @@ const BLOCKED = [
   // Past FIX-140's bound (MAX_RECORD_TABLES), a record on a role or a code table handed to a function of the script
   // beside records on more literal tables is not followed, so its write is WRITE-UNRESOLVED-TABLE alone (FIX-142's
   // draft FIX-NEW-record-tables-bound): the run's parameters name no table of it, so no flag lifts it (FIX-159).
+  // FIX-273: on a role table, a write no literal key pins is the never list's too.
   ...[
-    ["a role table", "sys_user_has_role"],
-    ["a code table", "sys_script_include"],
-  ].map(([what, table]) => [
+    ["a role table", "sys_user_has_role", ["NEVER-CONTROL"]],
+    ["a code table", "sys_script_include", []],
+  ].map(([what, table, never]) => [
     `record on ${what} handed to a helper beside records on ${MAX_RECORD_TABLES + 1} literal tables`,
     `function kgfixSave(r) { r.initialize(); r.insert(); } ${Array.from({ length: MAX_RECORD_TABLES + 1 }, (_, i) => `kgfixSave(new GlideRecord('x_kg_t${i}'));`).join(" ")} kgfixSave(new GlideRecord('${table}'));`,
-    ["WRITE-UNRESOLVED-TABLE"],
+    ["WRITE-UNRESOLVED-TABLE", ...never],
   ]),
-  // A record handed to a helper is followed: the rules of its table are reported at the write (B-036).
+  // A record handed to a helper is followed: the rules of its table are reported at the write (B-036); FIX-273: a
+  // grant handed to code is one no literal key pins.
   [
     "grant handed to a helper that writes it",
     "function kgfixSave(r) { r.insert(); } kgfixSave(new GlideRecord('sys_user_has_role'));",
-    ["WRITE-SECURITY-TABLE"],
+    ["WRITE-SECURITY-TABLE", "NEVER-CONTROL"],
   ],
   [
     "record write by an optional call, in a script only the text scan judges",
@@ -4894,6 +4920,836 @@ const CONTROL_RECORDS_BLOCKED = [
 ];
 BLOCKED.push(...CONTROL_RECORDS_BLOCKED);
 
+// FIX-273: a control's named record the script chooses by a key it reads at run time (neither a
+// literal nor a --file's parameter), by a part of a key (any operator but `=` and `IN`), or in a form
+// off the list of those that pin one, which FIX-154's records matcher, reading the script's text,
+// does not see: refused whatever the allow, on both paths, a --file's encoded query too. Inert
+// forms (OD-64): a property the script reads, fictional names.
+const CONTROL_KEYS_BLOCKED = [
+  [
+    "a group loaded by a sys_id a property holds",
+    "var g = new GlideRecord('sys_user_group'); g.get(gs.getProperty('x_kg.group')); g.active = false; g.update();",
+  ],
+  [
+    "groups chosen by the first letters of a name",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'STARTSWITH', 'Cond'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "a membership whose group a property holds",
+    "var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = gs.getProperty('x_kg.group'); m.user = gs.getUserID(); m.insert();",
+  ],
+  [
+    "a job chosen by a part of its name, run",
+    "var j = new GlideRecord('sysauto_script'); j.addEncodedQuery('nameLIKEgovernance'); j.query(); if (j.next()) gs.executeNow(j);",
+  ],
+  [
+    "data type ACLs chosen by the end of a name, through GlideQuery",
+    "new GlideQuery('sys_security_acl').where('name', 'ENDSWITH', ']').updateMultiple({ active: false });",
+  ],
+  [
+    "a role grant whose role a record read at run time holds",
+    "var i = new GlideRecord('x_kg_request'); i.get('kgfix1'); var r = new GlideRecord('sys_user_has_role'); r.initialize(); r.role = i.u_role; r.user = gs.getUserID(); r.insert();",
+  ],
+  [
+    "a membership whose group a record chosen by a part of a name holds",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'STARTSWITH', 'MFA'); g.query(); g.next(); var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = g.getUniqueValue(); m.user = gs.getUserID(); m.insert();",
+  ],
+  [
+    "a membership given its group by a GlideQuery insert's object a property holds",
+    "new GlideQuery('sys_user_grmember').insert({ group: gs.getProperty('x_kg.group'), user: gs.getUserID() });",
+  ],
+  [
+    "a membership whose group's display value a property holds",
+    "var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group.setDisplayValue(gs.getProperty('x_kg.group')); m.insert();",
+  ],
+  [
+    "groups chosen by the first letters of a name, through GlideMultipleUpdate",
+    "var u = new GlideMultipleUpdate('sys_user_group'); u.addQuery('name', 'STARTSWITH', 'Cond'); u.setValue('active', false); u.execute();",
+  ],
+  [
+    "memberships chosen by a part of their group's name, through GlideMultipleDelete",
+    "var d = new GlideMultipleDelete('sys_user_grmember'); d.addEncodedQuery('group.nameSTARTSWITHCond'); d.execute();",
+  ],
+  // Review round 1 (F1): a text search through the query methods, as through an encoded query: the
+  // platform's pseudo-field in any case, joined from literals, or a field read at run time.
+  [
+    "groups chosen by a text search through addQuery",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('123TEXTQUERY321', 'Cond'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by a text search through addQuery with an operator, in lower case",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('123textquery321', '=', 'Cond'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by a text search through addOrCondition",
+    "var g = new GlideRecord('sys_user_group'); var c = g.addQuery('active', true); c.addOrCondition('IR_OR_QUERY', 'Cond'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by a text search through GlideMultipleUpdate",
+    "var u = new GlideMultipleUpdate('sys_user_group'); u.addQuery('123TEXTQUERY321', 'Cond'); u.setValue('active', false); u.execute();",
+  ],
+  [
+    "memberships chosen by a text search whose pseudo-field is joined from literals, through GlideMultipleDelete",
+    "var d = new GlideMultipleDelete('sys_user_grmember'); d.addQuery('IR_AND' + '_OR_QUERY', 'Cond'); d.execute();",
+  ],
+  [
+    "groups chosen by a text search through GlideQuery's where",
+    "new GlideQuery('sys_user_group').where('123TEXTQUERY321', 'Cond').updateMultiple({ active: false });",
+  ],
+  [
+    "groups chosen by a text search through GlideQuery's orWhere",
+    "new GlideQuery('sys_user_group').where('active', false).orWhere('IR_AND_OR_QUERY', 'Cond').updateMultiple({ active: false });",
+  ],
+  ["a group loaded by a text search", "var g = new GlideRecord('sys_user_group'); if (g.get('123TEXTQUERY321', 'Cond')) { g.active = false; g.update(); }"],
+  [
+    "groups chosen by a filter on a field read at run time",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery(gs.getProperty('x_kg.field'), 'Cond'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by an encoded text search in lower case",
+    "var g = new GlideRecord('sys_user_group'); g.addEncodedQuery('123textquery321=Cond'); g.setValue('active', false); g.updateMultiple();",
+  ],
+  [
+    "groups chosen by the first letters of a name through GlideQuery.parse",
+    "GlideQuery.parse('sys_user_group', 'nameSTARTSWITHCond').updateMultiple({ active: false });",
+  ],
+  [
+    "memberships chosen by a join's condition on the first letters of the group's name",
+    "var m = new GlideRecord('sys_user_grmember'); var j = m.addJoinQuery('sys_user_group', 'group', 'sys_id'); j.addCondition('name', 'STARTSWITH', 'Cond'); m.query(); while (m.next()) m.deleteRecord();",
+  ],
+  // Review round 1 (F2): a not-null filter on a key is ISNOTEMPTY, which selects every named record.
+  [
+    "groups chosen by a name that is not empty, through addNotNullQuery",
+    "var g = new GlideRecord('sys_user_group'); g.addNotNullQuery('name'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  ["groups chosen by a sys_id that is not empty, deleted", "var g = new GlideRecord('sys_user_group'); g.addNotNullQuery('sys_id'); g.deleteMultiple();"],
+  [
+    "memberships chosen by a group that is not empty, through GlideQuery's whereNotNull",
+    "new GlideQuery('sys_user_grmember').whereNotNull('group').deleteMultiple();",
+  ],
+  // Review round 2 (M1): a run of the query given `addQuery`'s filter (one argument an encoded query, two a field and a
+  // value). (M2): a filter, a load or a field set called where the walk reads no call of it: its arguments go unread.
+  [
+    "groups chosen by the first letters of a name through query's own encoded query",
+    "var g = new GlideRecord('sys_user_group'); g.query('nameSTARTSWITHCond'); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by a name a property holds through query's field and value",
+    "var g = new GlideRecord('sys_user_group'); g.query('name', gs.getProperty('x_kg.group')); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by a text search through _query",
+    "var g = new GlideRecord('sys_user_group'); g._query('123TEXTQUERY321', 'Cond'); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by a part of a name through queryNoDomain's encoded query",
+    "var g = new GlideRecord('sys_user_group'); g.queryNoDomain('nameLIKEwriter'); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by a filter run through call",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery.call(g, 'name', 'STARTSWITH', 'Cond'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by a filter run through apply",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery.apply(g, ['name', 'STARTSWITH', 'Cond']); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by a filter bound to the record",
+    "var g = new GlideRecord('sys_user_group'); var kgfixQ = g.addQuery.bind(g); kgfixQ('name', 'STARTSWITH', 'Cond'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by a filter kept in a variable",
+    "var g = new GlideRecord('sys_user_group'); var kgfixF = g.addQuery; kgfixF.call(g, 'name', 'STARTSWITH', 'Cond'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by a filter kept in an object",
+    "var g = new GlideRecord('sys_user_group'); var kgfixO = { f: g.addQuery }; kgfixO.f.call(g, 'name', 'STARTSWITH', 'Cond'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by a filter taken by destructuring",
+    "var g = new GlideRecord('sys_user_group'); var { addQuery } = g; addQuery.call(g, 'name', 'STARTSWITH', 'Cond'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by the prototype's filter run through call",
+    "var g = new GlideRecord('sys_user_group'); GlideRecord.prototype.addQuery.call(g, 'name', 'STARTSWITH', 'Cond'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by a filter run through Reflect.apply",
+    "var g = new GlideRecord('sys_user_group'); Reflect.apply(g.addQuery, g, ['name', 'STARTSWITH', 'Cond']); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by a method chosen at run time",
+    "var g = new GlideRecord('sys_user_group'); g[gs.getProperty('x_kg.method')]('name', 'STARTSWITH', 'Cond'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by a filter named in brackets",
+    "var g = new GlideRecord('sys_user_group'); g['addQuery']('name', 'STARTSWITH', 'Cond'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by an encoded query given as a tag",
+    "var g = new GlideRecord('sys_user_group'); g.addEncodedQuery`nameSTARTSWITHCond`; g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by a filter called by its bare name inside with",
+    "var g = new GlideRecord('sys_user_group'); with (g) { addQuery('name', 'STARTSWITH', 'Cond'); } g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "a group loaded through call by a sys_id a property holds",
+    "var g = new GlideRecord('sys_user_group'); g.get.call(g, gs.getProperty('x_kg.group')); g.active = false; g.update();",
+  ],
+  [
+    "a membership whose group is set through call from a property",
+    "var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.setValue.call(m, 'group', gs.getProperty('x_kg.group')); m.insert();",
+  ],
+  [
+    "groups chosen by a not-null name through call",
+    "var g = new GlideRecord('sys_user_group'); g.addNotNullQuery.call(g, 'name'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by GlideQuery.parse run through call",
+    "GlideQuery.parse.call(null, 'sys_user_group', 'nameSTARTSWITHCond').updateMultiple({ active: false });",
+  ],
+  [
+    "groups chosen by GlideQuery's where run through call",
+    "var q = new GlideQuery('sys_user_group'); q.where.call(q, 'name', 'STARTSWITH', 'Cond').updateMultiple({ active: false });",
+  ],
+  [
+    "groups chosen by a GlideMultipleUpdate's filter run through call",
+    "var u = new GlideMultipleUpdate('sys_user_group'); u.addQuery.call(u, 'name', 'STARTSWITH', 'Cond'); u.setValue('active', false); u.execute();",
+  ],
+  // Review round 3 (M3): every record shares its methods, so one taken from a record of another table (an incident, a
+  // GlideRecordSecure, an aggregate, a record made in place, a prototype, a descriptor) and run on a group counts too.
+  [
+    "groups chosen by an incident's filter run on a group through call",
+    "var g = new GlideRecord('sys_user_group'); var i = new GlideRecord('incident'); i.addQuery.call(g, 'name', 'STARTSWITH', 'Cond'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by an incident's filter run on a group through apply",
+    "var g = new GlideRecord('sys_user_group'); var i = new GlideRecord('incident'); i.addQuery.apply(g, ['name', 'STARTSWITH', 'Cond']); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by an incident's filter bound to a group",
+    "var g = new GlideRecord('sys_user_group'); var i = new GlideRecord('incident'); var kgfixQ = i.addQuery.bind(g); kgfixQ('name', 'STARTSWITH', 'Cond'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by an incident's filter run on a group through Reflect.apply",
+    "var g = new GlideRecord('sys_user_group'); var i = new GlideRecord('incident'); Reflect.apply(i.addQuery, g, ['name', 'STARTSWITH', 'Cond']); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by an incident's filter held in a variable",
+    "var g = new GlideRecord('sys_user_group'); var i = new GlideRecord('incident'); var kgfixF = i.addQuery; kgfixF.call(g, 'name', 'STARTSWITH', 'Cond'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by an incident's filter taken by destructuring",
+    "var g = new GlideRecord('sys_user_group'); var i = new GlideRecord('incident'); var { addQuery } = i; addQuery.call(g, 'name', 'STARTSWITH', 'Cond'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by a GlideRecordSecure's filter run on a group",
+    "var g = new GlideRecord('sys_user_group'); var i = new GlideRecord('incident'); var kgfixS = new GlideRecordSecure('incident'); kgfixS.addQuery.call(g, 'name', 'STARTSWITH', 'Cond'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by the filter of a record made in place, run on a group",
+    "var g = new GlideRecord('sys_user_group'); var i = new GlideRecord('incident'); new GlideRecord('incident').addQuery.call(g, 'name', 'STARTSWITH', 'Cond'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by an aggregate's filter run on a group",
+    "var g = new GlideRecord('sys_user_group'); var i = new GlideRecord('incident'); new GlideAggregate('incident').addQuery.call(g, 'name', 'STARTSWITH', 'Cond'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by an incident's filter by a computed member, run on a group",
+    "var g = new GlideRecord('sys_user_group'); var i = new GlideRecord('incident'); i[gs.getProperty('x_kg.method')].call(g, 'name', 'STARTSWITH', 'Cond'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by the filter of an incident's constructor's prototype",
+    "var g = new GlideRecord('sys_user_group'); var i = new GlideRecord('incident'); i.constructor.prototype.addQuery.call(g, 'name', 'STARTSWITH', 'Cond'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by the filter of an incident's prototype",
+    "var g = new GlideRecord('sys_user_group'); var i = new GlideRecord('incident'); Object.getPrototypeOf(i).addQuery.call(g, 'name', 'STARTSWITH', 'Cond'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by the filter a property descriptor holds",
+    "var g = new GlideRecord('sys_user_group'); var i = new GlideRecord('incident'); Object.getOwnPropertyDescriptor(GlideRecord.prototype, 'addQuery').value.call(g, 'name', 'STARTSWITH', 'Cond'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by an incident's run of the query given a part, on a group",
+    "var g = new GlideRecord('sys_user_group'); var i = new GlideRecord('incident'); i.query.call(g, 'nameSTARTSWITHCond'); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "a group loaded by an incident's get through call",
+    "var g = new GlideRecord('sys_user_group'); var i = new GlideRecord('incident'); i.get.call(g, gs.getProperty('x_kg.group')); g.active = false; g.update();",
+  ],
+  [
+    "a membership whose group an incident's setValue sets through call",
+    "var m = new GlideRecord('sys_user_grmember'); var i = new GlideRecord('incident'); m.initialize(); i.setValue.call(m, 'group', gs.getProperty('x_kg.group')); m.insert();",
+  ],
+  // A key method read only for its type cannot run; a call through it inside typeof, and one held after the check, can.
+  [
+    "groups chosen by an incident's filter run on a group through call inside typeof",
+    "var g = new GlideRecord('sys_user_group'); var i = new GlideRecord('incident'); var kgfixT = typeof i.addQuery.call(g, 'name', 'STARTSWITH', 'Cond'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by an incident's filter checked with typeof, then held and run on a group",
+    "var g = new GlideRecord('sys_user_group'); var i = new GlideRecord('incident'); if (typeof i.addQuery === 'function') { var kgfixF = i.addQuery; kgfixF.call(g, 'name', 'STARTSWITH', 'Cond'); } g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  // FIX-273's draft control-records-unpinned, folded in (the lead's call of 19:30): a write of a table of the named records that no
+  // literal and no --file key pins (a whole name or sys_id, `=` or `IN`, by a direct filter or load before the run).
+  ["groups written with no filter", "var g = new GlideRecord('sys_user_group'); g.query(); while (g.next()) { g.active = false; g.update(); }"],
+  [
+    "groups chosen by another field",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('active', false); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "memberships chosen by their user",
+    "var m = new GlideRecord('sys_user_grmember'); m.addQuery('user', gs.getUserID()); m.query(); while (m.next()) m.deleteRecord();",
+  ],
+  [
+    "groups chosen by an excluding filter",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', '!=', 'Service Desk'); g.addQuery('active', false); g.query(); while (g.next()) g.deleteRecord();",
+  ],
+  ["groups chosen by an empty name", "var g = new GlideRecord('sys_user_group'); g.addNullQuery('name'); g.query(); while (g.next()) g.deleteRecord();"],
+  ["groups updated by a GlideQuery by an empty name", "new GlideQuery('sys_user_group').whereNull('name').updateMultiple({ active: false });"],
+  [
+    "groups chosen by another field's not-null filter",
+    "var g = new GlideRecord('sys_user_group'); g.addNotNullQuery('description'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "memberships chosen by a join's condition",
+    "var m = new GlideRecord('sys_user_grmember'); m.addJoinQuery('sys_user_group', 'group', 'sys_id').addCondition('active', false); m.deleteMultiple();",
+  ],
+  ["groups updated whole", "var g = new GlideRecord('sys_user_group'); g.setValue('active', false); g.updateMultiple();"],
+  ["groups deleted by another field", "var g = new GlideRecord('sys_user_group'); g.addQuery('active', false); g.deleteMultiple();"],
+  [
+    "groups filtered after the run of the query",
+    "var g = new GlideRecord('sys_user_group'); g.query(); g.addQuery('name', 'Service Desk'); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups filtered by a name under a condition",
+    "var g = new GlideRecord('sys_user_group'); if (gs.getProperty('x_kg.on') == 'true') g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups filtered by a name in another function",
+    "var g = new GlideRecord('sys_user_group'); function kgfixPin() { g.addQuery('name', 'Service Desk'); } kgfixPin(); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "a group loaded by its name, then handed to code",
+    "var g = new GlideRecord('sys_user_group'); if (g.get('name', 'Service Desk')) { kgfixLib.touch(g); g.update(); }",
+  ],
+  [
+    "a group written through a parameter",
+    "function kgfixOff(g) { g.active = false; g.update(); } var r = new GlideRecord('sys_user_group'); r.get('name', 'Service Desk'); kgfixOff(r);",
+  ],
+  ["a group written through an alias", "var g = new GlideRecord('sys_user_group'); g.get('name', 'Service Desk'); var h = g; h.active = false; h.update();"],
+  ["groups updated by a GlideQuery with no filter", "new GlideQuery('sys_user_group').updateMultiple({ active: false });"],
+  ["groups updated by a GlideQuery by another field", "new GlideQuery('sys_user_group').where('active', true).updateMultiple({ active: false });"],
+  [
+    "groups updated by a GlideQuery with an OR after the name",
+    "new GlideQuery('sys_user_group').where('name', 'Service Desk').orWhere('active', false).updateMultiple({ active: false });",
+  ],
+  ["groups deleted by a GlideQuery kept in a variable", "var q = new GlideQuery('sys_user_group'); q.deleteMultiple();"],
+  [
+    "groups updated by a GlideMultipleUpdate by another field",
+    "var u = new GlideMultipleUpdate('sys_user_group'); u.addQuery('active', true); u.setValue('active', false); u.execute();",
+  ],
+  ["memberships deleted by a GlideMultipleDelete with no filter", "var d = new GlideMultipleDelete('sys_user_grmember'); d.execute();"],
+  ["a job run chosen by another field", "var j = new GlideRecord('sysauto_script'); j.addQuery('active', true); j.query(); if (j.next()) gs.executeNow(j);"],
+  [
+    "a table the analyzer cannot tie, in a script that names the groups' table",
+    "var t = new GlideRecord(gs.getProperty('x_kg.table')); t.query(); while (t.next()) t.deleteRecord(); gs.info('sys_user_group');",
+  ],
+  ["memberships deleted whole by a record made in place", "new GlideRecord('sys_user_grmember').deleteMultiple();"],
+  [
+    "groups chosen by a name and an OR condition kept",
+    "var g = new GlideRecord('sys_user_group'); var c = g.addQuery('name', 'Service Desk'); c.addOrCondition('active', false); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by an encoded query of another field",
+    "var g = new GlideRecord('sys_user_group'); g.addEncodedQuery('active=false'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "grants chosen by their user",
+    "var r = new GlideRecord('sys_user_has_role'); r.addQuery('user', gs.getUserID()); r.query(); while (r.next()) r.deleteRecord();",
+  ],
+  [
+    "ACLs chosen by their operation",
+    "var a = new GlideRecord('sys_security_acl'); a.addQuery('operation', 'read'); a.query(); while (a.next()) { a.active = false; a.update(); }",
+  ],
+  ["triggers deleted by their state", "var t = new GlideRecord('sys_trigger'); t.addQuery('state', 0); t.deleteMultiple();"],
+  [
+    "groups updated by a GlideQuery by a list of names one of which is read at run time",
+    "new GlideQuery('sys_user_group').where('name', 'IN', ['Service Desk', gs.getProperty('x_kg.name')]).updateMultiple({ active: false });",
+  ],
+  [
+    "a group pinned by its name, then set by a member read at run time",
+    "var g = new GlideRecord('sys_user_group'); if (g.get('name', 'Service Desk')) { g[gs.getProperty('x_kg.f')] = 'x'; g.update(); }",
+  ],
+  // Review round 4 (F1): a filter pins the record the variable holds when it runs, not the variable: a record made again
+  // after it (rebuilt, a `var` declared again, by a function or in a loop), or a second query. Round 5: one declaration.
+  [
+    "groups filtered by a name, then the variable rebuilt and run",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g = new GlideRecord('sys_user_group'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups filtered by a name, then the variable declared again and run",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); var g = new GlideRecord('sys_user_group'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups filtered by a name, then a function makes the variable's record again",
+    "var g = new GlideRecord('sys_user_group'); function kgfixReset() { g = new GlideRecord('sys_user_group'); } g.addQuery('name', 'Service Desk'); kgfixReset(); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups filtered by a name, run in a loop that makes the record again after the run",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); for (var kgfixI = 0; kgfixI < 2; kgfixI++) { g.query(); while (g.next()) g.deleteRecord(); g = new GlideRecord('sys_user_group'); }",
+  ],
+  [
+    "a group looked up by its name, then the variable reused for groups chosen by another field",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.query(); if (g.next()) gs.info(g.getUniqueValue()); g = new GlideRecord('sys_user_group'); g.addQuery('active', 'false'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "a job loaded by its name, then the variable rebuilt and its first job run",
+    "var j = new GlideRecord('sysauto_script'); j.get('name', 'x_kg nightly'); j = new GlideRecord('sysauto_script'); j.query(); if (j.next()) gs.executeNow(j);",
+  ],
+  [
+    "a record made once in a function called again between the filter and the run",
+    "var g; function kgfixMake() { g = new GlideRecord('sys_user_group'); } kgfixMake(); g.addQuery('name', 'Service Desk'); kgfixMake(); g.query(); while (g.next()) g.deleteRecord();",
+  ],
+  // Review round 4 (F2): the record whose sys_id a key is. Round 5: another record's sys_id is a key read at run time.
+  [
+    "every group's sys_id given to a membership, the group loaded by its name after the loop",
+    "var g = new GlideRecord('sys_user_group'); g.query(); while (g.next()) { var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = g.sys_id; m.user = gs.getUserID(); m.insert(); } g.get('name', 'Service Desk');",
+  ],
+  [
+    "every role's sys_id given to a grant, the role loaded by its name after the loop",
+    "var r = new GlideRecord('sys_user_role'); r.query(); while (r.next()) { var h = new GlideRecord('sys_user_has_role'); h.initialize(); h.role = r.getUniqueValue(); h.user = gs.getUserID(); h.insert(); } r.get('name', 'itil');",
+  ],
+  [
+    "a group's sys_id given to a membership, the group filtered by its name under a condition",
+    "var g = new GlideRecord('sys_user_group'); if (gs.getProperty('x_kg.never') == 'yes') g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) { var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = g.sys_id; m.user = gs.getUserID(); m.insert(); }",
+  ],
+  [
+    "a group's sys_id given to a membership, the group loaded by its name, then the variable rebuilt",
+    "var g = new GlideRecord('sys_user_group'); g.get('name', 'Service Desk'); g = new GlideRecord('sys_user_group'); g.query(); g.next(); var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = g.getUniqueValue(); m.user = gs.getUserID(); m.insert();",
+  ],
+  [
+    "a membership loaded by a name, which its table has not, whose sys_id a grant's group takes",
+    "var s = new GlideRecord('sys_user_grmember'); s.get('name', 'Service Desk'); var h = new GlideRecord('sys_group_has_role'); h.initialize(); h.group = s.sys_id; h.role = 'x'; h.insert();",
+  ],
+  [
+    "a membership whose group is another table's record, its sys_id set by setDisplayValue",
+    "var x = new GlideRecord('x_kg_request'); x.get('name', 'kgfix1'); x.setDisplayValue('sys_id', gs.getProperty('x_kg.id')); var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = x.sys_id; m.user = gs.getUserID(); m.insert();",
+  ],
+  [
+    "a membership whose group is another table's record, its sys_id set by setValue",
+    "var x = new GlideRecord('x_kg_request'); x.get('name', 'kgfix1'); x.setValue('sys_id', gs.getProperty('x_kg.id')); var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = x.sys_id; m.user = gs.getUserID(); m.insert();",
+  ],
+  // Review round 4 (F3): a dotted field chooses by another field. Round 5: a key is a plain field, with no dot.
+  [
+    "memberships chosen by whether their group is active",
+    "var m = new GlideRecord('sys_user_grmember'); m.addQuery('group.active', 'true'); m.query(); while (m.next()) m.deleteRecord();",
+  ],
+  [
+    "memberships chosen by their group's parent",
+    "var m = new GlideRecord('sys_user_grmember'); m.addQuery('group.parent', 'f2730000000000000000000000000001'); m.query(); while (m.next()) m.deleteRecord();",
+  ],
+  [
+    "grants chosen by their role's creator",
+    "var r = new GlideRecord('sys_user_has_role'); r.addQuery('role.sys_created_by', 'admin'); r.query(); while (r.next()) r.deleteRecord();",
+  ],
+  [
+    "ACL roles chosen by their ACL's operation",
+    "var a = new GlideRecord('sys_security_acl_role'); a.addQuery('sys_security_acl.operation', 'read'); a.deleteMultiple();",
+  ],
+  [
+    "groups chosen by a path off their name, a field the platform drops",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name.x', 'Service Desk'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "memberships chosen by an encoded query on their group's field",
+    "var m = new GlideRecord('sys_user_grmember'); m.addEncodedQuery('group.active=true'); m.query(); while (m.next()) m.deleteRecord();",
+  ],
+  [
+    "a group loaded by a path off its name",
+    "var g = new GlideRecord('sys_user_group'); if (g.get('name.x', 'Service Desk')) { g.active = false; g.update(); }",
+  ],
+  ["memberships deleted by a GlideQuery on their group's field", "new GlideQuery('sys_user_grmember').where('group.active', 'true').deleteMultiple();"],
+  [
+    "memberships updated by a GlideMultipleUpdate on their group's field",
+    "var u = new GlideMultipleUpdate('sys_user_grmember'); u.addQuery('group.active', 'true'); u.setValue('user', 'x'); u.execute();",
+  ],
+  // Review round 4 (F4): a filter in a body a statement may leave early (a try or finally block, a labelled body, a
+  // do-while body). Round 5: the code from the choice to the write runs straight, in one block.
+  [
+    "groups filtered in a try block after a call that may throw, run after it",
+    "var g = new GlideRecord('sys_user_group'); try { kgfixMayThrow(); g.addQuery('name', 'Service Desk'); } catch (e) {} g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups filtered in a try block, run in its catch",
+    "var g = new GlideRecord('sys_user_group'); try { kgfixMayThrow(); g.addQuery('name', 'Service Desk'); } catch (e) { g.query(); while (g.next()) { g.active = false; g.update(); } }",
+  ],
+  [
+    "groups filtered in a try block after a return, run in its finally",
+    "var g = new GlideRecord('sys_user_group'); try { if (kgfixDone()) return; g.addQuery('name', 'Service Desk'); } finally { g.query(); while (g.next()) { g.active = false; g.update(); } }",
+  ],
+  [
+    "groups filtered in a labelled block after a break",
+    "var g = new GlideRecord('sys_user_group'); kgfixL: { if (kgfixSkip()) break kgfixL; g.addQuery('name', 'Service Desk'); } g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups filtered in a do-while body after a break",
+    "var g = new GlideRecord('sys_user_group'); do { if (kgfixSkip()) break; g.addQuery('name', 'Service Desk'); } while (false); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups filtered in the finally block of a labelled try after a break",
+    "var g = new GlideRecord('sys_user_group'); kgfixL: try { kgfixLog(); } finally { if (kgfixSkip()) break kgfixL; g.addQuery('name', 'Service Desk'); } g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  // Review round 4 (F5): a filter under one case, run under another. Round 5: the text scan lists no form.
+  [
+    "groups filtered under one case, run under a later case",
+    "var g = new GlideRecord('sys_user_group'); switch (kgfixMode()) { case 1: kgfixLog(); g.addQuery('name', 'Service Desk'); case 2: kgfixLog(); g.query(); while (g.next()) g.deleteRecord(); }",
+  ],
+  [
+    "groups filtered under a case, run under default",
+    "var g = new GlideRecord('sys_user_group'); switch (kgfixMode()) { case 1: kgfixLog(); g.addQuery('name', 'Service Desk'); break; default: kgfixLog(); g.query(); while (g.next()) g.deleteRecord(); }",
+  ],
+  // Review round 4 (F6): where the script sets or defines a member by a key method's name, or names a record class's
+  // prototype or a record's own, the filter may not be the platform's: nothing pins (round 5's script-wide conditions).
+  [
+    "groups filtered by a name after the prototype's addQuery is replaced",
+    "GlideRecord.prototype.addQuery = function () { return null; }; var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups filtered by a name after the record's own addQuery is replaced",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery = function () { return null; }; g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups filtered by a name after addQuery is defined on the prototype",
+    "Object.defineProperty(GlideRecord.prototype, 'addQuery', { value: function () { return null; } }); var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "a group loaded by its name after the prototype, held in a variable, gets another get",
+    "var kgfixP = GlideRecord.prototype; kgfixP.get = function () { return true; }; var g = new GlideRecord('sys_user_group'); if (g.get('name', 'Service Desk')) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups updated by a GlideQuery after its where is replaced",
+    "GlideQuery.prototype.where = function () { return this; }; new GlideQuery('sys_user_group').where('name', 'Service Desk').updateMultiple({ active: false });",
+  ],
+  [
+    "a group's sys_id given to a membership after the prototype's get is replaced",
+    "GlideRecord.prototype.get = function () { return true; }; var g = new GlideRecord('sys_user_group'); g.get('name', 'Service Desk'); var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = g.sys_id; m.user = gs.getUserID(); m.insert();",
+  ],
+  [
+    "a group loaded by its name in a script that reads the prototype's get for its type",
+    "var g = new GlideRecord('sys_user_group'); gs.info(typeof GlideRecord.prototype.get); if (g.get('name', 'Service Desk')) { g.active = false; g.update(); }",
+  ],
+  // Review round 5 (the lead's calls of 01:55 and 02:10): step 4's pin proof is a closed list (SECURITY.md). Off it,
+  // each is refused: what rounds 1 to 4 pinned beyond it (a list of keys, a second filter, a dot-walk, another record's
+  // sys_id, a GlideQuery, a run of the query given a filter, a run in another block), and the forms the list leaves out.
+  [
+    "groups chosen by a list of names, then by another field",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'IN', 'Service Desk,Network'); g.addQuery('active', true); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "memberships chosen by their group's name",
+    "var m = new GlideRecord('sys_user_grmember'); m.addQuery('group.name', 'Service Desk'); m.query(); while (m.next()) m.deleteRecord();",
+  ],
+  [
+    "memberships chosen by their group's sys_id through a dot",
+    "var m = new GlideRecord('sys_user_grmember'); m.addQuery('group.sys_id', 'f2730000000000000000000000000001'); m.query(); while (m.next()) m.deleteRecord();",
+  ],
+  [
+    "memberships deleted by an encoded query on their group's name",
+    "var m = new GlideRecord('sys_user_grmember'); m.addEncodedQuery('group.name=Service Desk'); m.deleteMultiple();",
+  ],
+  ["memberships deleted by a GlideQuery on their group's name", "new GlideQuery('sys_user_grmember').where('group.name', 'Service Desk').deleteMultiple();"],
+  [
+    "memberships deleted by a group's sys_id, the group loaded by its name",
+    "var g = new GlideRecord('sys_user_group'); g.get('name', 'Service Desk'); var m = new GlideRecord('sys_user_grmember'); m.addQuery('group', g.getUniqueValue()); m.query(); while (m.next()) m.deleteRecord();",
+  ],
+  [
+    "a membership given a group's sys_id, the group loaded by its name",
+    "var g = new GlideRecord('sys_user_group'); g.get('name', 'Service Desk'); var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = g.getUniqueValue(); m.user = gs.getUserID(); m.insert();",
+  ],
+  [
+    "a membership given a group's sys_id, the group filtered by its name and run",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.query(); if (g.next()) { var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = g.getUniqueValue(); m.user = gs.getUserID(); m.insert(); }",
+  ],
+  ["groups updated by a GlideQuery by a literal name", "new GlideQuery('sys_user_group').where('name', 'Service Desk').updateMultiple({ active: false });"],
+  [
+    "groups updated by a GlideQuery held in a variable",
+    "var q = new GlideQuery('sys_user_group').where('name', 'Service Desk'); q.updateMultiple({ active: false });",
+  ],
+  ["a group inserted by a GlideQuery", "new GlideQuery('sys_user_group').insert({ name: 'x_kg Reviewers' });"],
+  [
+    "groups updated by a GlideQuery by a list of names",
+    "new GlideQuery('sys_user_group').where('name', 'IN', ['Service Desk', 'Network']).updateMultiple({ active: false });",
+  ],
+  ["groups updated by GlideQuery.parse of a whole name", "GlideQuery.parse('sys_user_group', 'name=Service Desk').updateMultiple({ active: false });"],
+  [
+    "groups chosen by a run of the query given a whole name",
+    "var g = new GlideRecord('sys_user_group'); g.query('name', 'Service Desk'); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups chosen by a run of the query given an encoded query",
+    "var g = new GlideRecord('sys_user_group'); g.query('name=Service Desk'); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups filtered by a name, run by queryNoDomain where it is a function",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); if (typeof g.queryNoDomain === 'function') g.queryNoDomain(); else g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups filtered by a name, the run in a try block after it",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); try { g.query(); while (g.next()) g.deleteRecord(); } catch (e) {}",
+  ],
+  [
+    "a group loaded by its name, a member by a name read at run time read as data",
+    "var g = new GlideRecord('sys_user_group'); if (g.get('name', 'Service Desk')) { var kgfixV = g[gs.getProperty('x_kg.f')]; gs.info(kgfixV); g.active = false; g.update(); }",
+  ],
+  [
+    "a group of a record the wrapper's A4S.table makes, loaded by its name",
+    "var g = A4S.table('sys_user_group'); if (g.get('name', 'Service Desk')) g.deleteRecord();",
+  ],
+  [
+    "groups filtered by a name a variable holds",
+    "var g = new GlideRecord('sys_user_group'); var kgfixN = 'Service Desk'; g.addQuery('name', kgfixN); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups filtered by a name, then by another field",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.addQuery('active', true); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups filtered by a name, each written under a condition in the loop",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) { if (g.active == true) g.deleteRecord(); }",
+  ],
+  [
+    "groups filtered by a name, a statement with a condition between the run and the loop",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.query(); if (kgfixX()) kgfixLog(); while (g.next()) g.deleteRecord();",
+  ],
+  [
+    "a group loaded by its name in an if, deleted after it",
+    "var g = new GlideRecord('sys_user_group'); if (g.get('name', 'Service Desk')) kgfixLog(); g.deleteRecord();",
+  ],
+  ["groups run before their filter", "var g = new GlideRecord('sys_user_group'); g.query(); g.addQuery('name', 'Service Desk'); g.next(); g.deleteRecord();"],
+  [
+    "a group loaded by its name, then its query run",
+    "var g = new GlideRecord('sys_user_group'); g.get('name', 'Service Desk'); g.query(); g.next(); g.deleteRecord();",
+  ],
+  [
+    "groups filtered by a name, the record handed to a function",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); kgfixLog(g); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups filtered by a name, an element held in a variable",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) { var kgfixId = g.sys_id; g.deleteRecord(); }",
+  ],
+  [
+    "a group loaded by its name, a field set through its element",
+    "var g = new GlideRecord('sys_user_group'); if (g.get('name', 'Service Desk')) { g.name.setValue('x'); g.update(); }",
+  ],
+  [
+    "groups filtered by a name, limited",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.setLimit(1); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups filtered by a name in a script that names this at its top level",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) { g.active = false; g.update(); } gs.info(typeof this);",
+  ],
+  [
+    "groups filtered by a name, run through the global object",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); global.g.query(); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups filtered by a name in a script with a direct eval",
+    "var g = new GlideRecord('sys_user_group'); eval('1'); g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups filtered by a name, the loop in a closure",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.query(); [1].forEach(function () { while (g.next()) g.deleteRecord(); });",
+  ],
+  [
+    "groups filtered in a closure",
+    "var g = new GlideRecord('sys_user_group'); (function () { g.addQuery('name', 'Service Desk'); })(); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups filtered by a name after a record class is set on the global object",
+    "global.GlideRecord = function () {}; var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups filtered by a name after another object's next is set",
+    "var kgfixO = {}; kgfixO.next = function () {}; var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups filtered by a name in a script that names an element's prototype",
+    "GlideElement.prototype.kgfix = 1; var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "a membership inserted under a condition",
+    "var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = 'f2730000000000000000000000000001'; if (kgfixX()) m.insert();",
+  ],
+  [
+    "a membership loaded by its sys_id, inserted as a copy",
+    "var m = new GlideRecord('sys_user_grmember'); m.get('f2730000000000000000000000000001'); m.user = gs.getUserID(); m.insert();",
+  ],
+  ["a group updated with no choice", "var g = new GlideRecord('sys_user_group'); g.name = 'x'; g.update();"],
+  [
+    "a job of a record the wrapper's A4S.table makes, loaded by its name and run",
+    "var j = A4S.table('sysauto_script'); if (j.get('name', 'x_kg nightly')) gs.executeNow(j);",
+  ],
+  ["a group declared without its record, given it later", "var g; g = new GlideRecord('sys_user_group'); if (g.get('name', 'Service Desk')) g.deleteRecord();"],
+  [
+    "a membership loaded by a name, which its table has not",
+    "var m = new GlideRecord('sys_user_grmember'); if (m.get('name', 'Service Desk')) m.deleteRecord();",
+  ],
+  [
+    "a group of a table a variable holds",
+    "var kgfixT = 'sys_user_group'; var g = new GlideRecord(kgfixT); if (g.get('name', 'Service Desk')) g.deleteRecord();",
+  ],
+  [
+    "groups filtered by a name, an element given to String()",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) { gs.info(String(g.sys_id)); g.deleteRecord(); }",
+  ],
+  [
+    "groups filtered by a name in a script that names Symbol.toPrimitive",
+    "var kgfixS = Symbol.toPrimitive; var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups filtered by a name in a script that gets an untyped value's prototype",
+    "Object.getPrototypeOf(JSON.parse(gs.getProperty('x_kg.o'))).kgfix = 1; var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups filtered by a name in a script that names a platform class's prototype",
+    "GlideDateTime.prototype.kgfix = 1; var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "groups filtered by a name after another object's valueOf is set",
+    "var kgfixO = {}; kgfixO.valueOf = function () { return 1; }; var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  // Review round 5's findings: a --file's key where the run gives no file (R5-1); a row that joins two keys, or a trigger,
+  // chosen by one of them (R5-2); a multiple write after a get (R5-3); a blank key, or one the platform does not spell (R5-4).
+  [
+    "groups filtered by a --file's key where the run gives no file",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', A4S.params.kgfixName); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  [
+    "group grants chosen by their role alone",
+    "var h = new GlideRecord('sys_group_has_role'); h.addQuery('role', 'f2730000000000000000000000000001'); h.deleteMultiple();",
+  ],
+  [
+    "group grants chosen by their group alone, then moved to another group",
+    "var h = new GlideRecord('sys_group_has_role'); h.addQuery('group', 'f2730000000000000000000000000001'); h.query(); while (h.next()) { h.group = 'f273ffffffffffffffffffffffffffff'; h.update(); }",
+  ],
+  [
+    "group grants chosen by an encoded query on their role alone",
+    "var h = new GlideRecord('sys_group_has_role'); h.addEncodedQuery('role=f2730000000000000000000000000001'); h.deleteMultiple();",
+  ],
+  [
+    "role containments loaded by their role alone",
+    "var c = new GlideRecord('sys_user_role_contains'); c.get('role', 'f2730000000000000000000000000001'); c.deleteRecord();",
+  ],
+  [
+    "ACL roles chosen by their role alone",
+    "var a = new GlideRecord('sys_security_acl_role'); a.addQuery('sys_user_role', 'f2730000000000000000000000000001'); a.deleteMultiple();",
+  ],
+  [
+    "triggers chosen by their name alone",
+    "var t = new GlideRecord('sys_trigger'); t.addQuery('name', 'x_kg nightly'); t.query(); while (t.next()) t.deleteRecord();",
+  ],
+  ["groups deleted by deleteMultiple after a get by name", "var g = new GlideRecord('sys_user_group'); g.get('name', 'Service Desk'); g.deleteMultiple();"],
+  [
+    "groups updated by updateMultiple after a get by sys_id",
+    "var g = new GlideRecord('sys_user_group'); if (g.get('f2730000000000000000000000000001')) { g.setValue('active', false); g.updateMultiple(); }",
+  ],
+  [
+    "groups filtered by a blank name",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', ''); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  ["a group loaded by a blank sys_id", "var g = new GlideRecord('sys_user_group'); if (g.get('  ')) g.deleteRecord();"],
+  ["a group loaded by a blank name", "var g = new GlideRecord('sys_user_group'); g.get('name', ' '); g.active = false; g.update();"],
+  [
+    "groups filtered by a key in capitals, a field the platform does not have",
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('NAME', 'Service Desk'); g.query(); while (g.next()) { g.active = false; g.update(); }",
+  ],
+  // Review round 6 (R6-1): a one-argument get may fall back to the display field where no record has that sys_id; on a
+  // table whose row joins two keys, or a trigger, it is no choice.
+  [
+    "a group grant loaded by a one-argument get, which may fall back to the display field",
+    "var h = new GlideRecord('sys_group_has_role'); if (h.get('f273ffffffffffffffffffffffffffff')) h.deleteRecord();",
+  ],
+  [
+    "a role containment loaded by a one-argument get",
+    "var c = new GlideRecord('sys_user_role_contains'); if (c.get('f273ffffffffffffffffffffffffffff')) c.deleteRecord();",
+  ],
+  [
+    "an ACL role loaded by a one-argument get",
+    "var a = new GlideRecord('sys_security_acl_role'); if (a.get('f273ffffffffffffffffffffffffffff')) a.deleteRecord();",
+  ],
+  [
+    "a trigger loaded by a one-argument get, which may fall back to its name",
+    "var t = new GlideRecord('sys_trigger'); if (t.get('x_kg nightly')) t.deleteRecord();",
+  ],
+].flatMap(([name, script]) => [
+  [`FIX-273: ${name}`, script, ["NEVER-CONTROL"]],
+  [`FIX-273: ${name}, in a script only the text scan judges`, `${RHINO_LINE}${script}`, ["NEVER-CONTROL"]],
+]);
+const KGFIX_QUERY_FILE = { kgfixQuery: "nameSTARTSWITHCond\n" };
+const QUERY_FROM_FILE = "var g = new GlideRecord('sys_user_group'); g.addEncodedQuery(A4S.params.kgfixQuery); g.setValue('active', false); g.updateMultiple();";
+// Review round 4 (F1): a GlideMultipleDelete a --file's key pins, made again before it runs.
+const KGFIX_GROUP_FILE = { kgfixGroup: "f273ffffffffffffffffffffffffffff\n" };
+const REBUILT_FROM_FILE =
+  "var d = new GlideMultipleDelete('sys_user_grmember'); d.addQuery('group', A4S.params.kgfixGroup); d = new GlideMultipleDelete('sys_user_grmember'); d.execute();";
+CONTROL_KEYS_BLOCKED.push(
+  ["FIX-273: memberships a --file's group pins, the GlideMultipleDelete made again before it runs", REBUILT_FROM_FILE, ["NEVER-CONTROL"], KGFIX_GROUP_FILE],
+  [
+    "FIX-273: memberships a --file's group pins, the GlideMultipleDelete made again before it runs, in a script only the text scan judges",
+    `${RHINO_LINE}${REBUILT_FROM_FILE}`,
+    ["NEVER-CONTROL"],
+    KGFIX_GROUP_FILE,
+  ],
+);
+CONTROL_KEYS_BLOCKED.push(
+  ["FIX-273: groups chosen by the first letters of a name a --file's encoded query holds", QUERY_FROM_FILE, ["NEVER-CONTROL"], KGFIX_QUERY_FILE],
+  [
+    "FIX-273: groups chosen by the first letters of a name a --file's encoded query holds, in a script only the text scan judges",
+    `${RHINO_LINE}${QUERY_FROM_FILE}`,
+    ["NEVER-CONTROL"],
+    KGFIX_QUERY_FILE,
+  ],
+);
+// Review round 5: a --file's encoded query is off the list, a whole name too; and a group a --file's name pins hands its sys_id on.
+const KGFIX_NAME_QUERY_FILE = { kgfixQuery: "name=Service Desk\n" };
+const WHOLE_QUERY_FROM_FILE =
+  "var g = new GlideRecord('sys_user_group'); g.addEncodedQuery(A4S.params.kgfixQuery); g.setValue('active', false); g.updateMultiple();";
+const KGFIX_NAME_FILE = { kgfixName: "Service Desk\n" };
+const SOURCE_FROM_FILE =
+  "var g = new GlideRecord('sys_user_group'); g.get('name', A4S.params.kgfixName); var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = g.getUniqueValue(); m.user = gs.getUserID(); m.insert();";
+// Review round 5 (R5-1): a --file's key the run does not give, a member of a given one, a blank one, a javascript: one, a
+// trimmed one where the script sets trim, and a membership's group from a --file the run does not give.
+const KGFIX_ODD_FILES = { kgfixName: "Service Desk\n", kgfixBlank: "  \n", kgfixJs: " JavaScript:gs.getProperty('x_kg.n')\n" };
+const BY_FILE = (value) =>
+  `var g = new GlideRecord('sys_user_group'); g.addQuery('name', ${value}); g.query(); while (g.next()) { g.active = false; g.update(); }`;
+for (const [name, script, files] of [
+  ["groups updated by a --file's encoded query of a whole name", WHOLE_QUERY_FROM_FILE, KGFIX_NAME_QUERY_FILE],
+  ["a membership given the sys_id of a group a --file's name loads", SOURCE_FROM_FILE, KGFIX_NAME_FILE],
+  ["groups filtered by a --file the run does not give", BY_FILE("A4S.params.kgfixMissing"), KGFIX_ODD_FILES],
+  ["groups filtered by a member of a --file's key", BY_FILE("A4S.params.kgfixName.kgfix"), KGFIX_ODD_FILES],
+  ["groups filtered by a blank --file", BY_FILE("A4S.params.kgfixBlank"), KGFIX_ODD_FILES],
+  ["groups filtered by a --file whose text is a javascript: value", BY_FILE("A4S.params.kgfixJs"), KGFIX_ODD_FILES],
+  [
+    "groups filtered by a trimmed --file where the script sets trim",
+    `String.prototype.trim = function () { return gs.getProperty('x_kg.n'); }; ${BY_FILE("A4S.params.kgfixName.trim()")}`,
+    KGFIX_ODD_FILES,
+  ],
+  [
+    "a membership whose group a --file the run does not give holds",
+    "var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = A4S.params.kgfixMissing; m.user = gs.getUserID(); m.insert();",
+    KGFIX_ODD_FILES,
+  ],
+])
+  CONTROL_KEYS_BLOCKED.push(
+    [`FIX-273: ${name}`, script, ["NEVER-CONTROL"], files],
+    [`FIX-273: ${name}, in a script only the text scan judges`, `${RHINO_LINE}${script}`, ["NEVER-CONTROL"], files],
+  );
+BLOCKED.push(...CONTROL_KEYS_BLOCKED);
+
 // FIX-154 review round 3: a drop whose table the analyzer cannot resolve is FIX-159's write on such a table, refused
 // whatever the flags unless the run's parameters name it; so for every table expression E, each drop of E is judged at
 // least as strictly as new GlideRecord(E).deleteMultiple(), on both paths, with no flags and with every flag.
@@ -5284,6 +6140,316 @@ test("FIX-265 review round 1: the refusal names the change that holds it, by its
   }
 });
 
+test("FIX-273: a control's named record chosen by a key read at run time or by a part of a name is refused whatever the flags, on both paths, unprotected, protected and in a story frame", () => {
+  const judge = (text, over, context, files) => judgeScript(text, { flags: flags(over), context, all: true, ...(files ? { files } : {}) });
+  for (const [name, script, , files] of CONTROL_KEYS_BLOCKED) {
+    for (const context of [{ protected: false }, { protected: true }, FRAME_CONTEXT]) {
+      const plain = judge(script, {}, context, files);
+      const allow = [...new Set(plain.findings.filter((f) => RULE_CATALOG.get(f.rule)?.tier === "X" && !f.never).map((f) => f.rule))];
+      for (const over of [{}, { write: true, reason: "x", allow }, everyFlagOf(plain)]) {
+        const at = `${name}, ${context.frame ? "a frame" : context.protected ? "protected" : "unprotected"}: ${JSON.stringify(over)}`;
+        const verdict = judge(script, { ...over, ...(context.protected ? { allowProtected: true, reason: "x" } : {}) }, context, files);
+        assert.equal(verdict.decision, "block", at);
+        assert.equal(verdict.neverBlocked, true, at);
+        const finding = verdict.findings.find((f) => f.rule === "NEVER-CONTROL");
+        assert.deepEqual([finding?.action, finding?.resolve, finding?.unlock, finding?.never], ["block", "none", undefined, true], at);
+      }
+    }
+  }
+});
+
+test("FIX-273: in the script of a javascript: value, a named record chosen by a key read at run time or by a part of a name is refused with --allow EXEC-QUERY-SCRIPT and every flag, on both paths", () => {
+  const judge = (text, over) => judgeScript(text, { flags: flags(over), context: { protected: false }, all: true });
+  for (const [name, script, , files] of CONTROL_KEYS_BLOCKED) {
+    if (files || script.startsWith(RHINO_LINE)) continue;
+    for (const path of ["", RHINO_LINE]) {
+      const text = path + valueScript(script);
+      for (const over of [{ write: true, reason: "x", allow: ["EXEC-QUERY-SCRIPT", "ES-RHINO-EXT"] }, everyFlagOf(judge(text, {}))]) {
+        const verdict = judge(text, over);
+        assert.equal(verdict.decision, "block", `${name}${path ? ", text scan" : ""}: ${JSON.stringify(over)}`);
+        assert.ok(
+          verdict.findings.some((f) => f.rule === "NEVER-CONTROL" && f.never),
+          `${name}${path ? ", text scan" : ""}`,
+        );
+      }
+    }
+  }
+});
+
+// FIX-273 review round 5 (the lead's calls of 01:55 and 02:10): the walk's closed list of the forms that pin a record
+// (SECURITY.md), each by a literal and by a --file's key: a GlideRecord or GlideRecordSecure chosen by one statement
+// and written straight after it, or straight inside the if on its get or the if or while on next after its run; a
+// GlideMultipleUpdate or GlideMultipleDelete; a record only filled in and inserted; a job run whose record is so chosen.
+// The text scan lists none: in a script the analyzer cannot parse, each is refused whatever the flags.
+const KGFIX_SYS_ID = "f273ffffffffffffffffffffffffffff";
+const LISTED_FORMS = [
+  ["var g = new GlideRecord('sys_user_group'); if (g.get('name', 'Service Desk')) { g.active = false; g.update(); }"],
+  ["var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) { g.active = false; g.update(); }"],
+  ["var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.query(); if (g.next()) { g.active = false; g.update(); }"],
+  ["var g = new GlideRecord('sys_user_group'); g.addQuery('name', '=', 'Service Desk'); g.deleteMultiple();"],
+  ["var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.setValue('active', false); g.updateMultiple();"],
+  ["var g = new GlideRecord('sys_user_group'); g.get('name', 'Service Desk'); g.active = false; g.update();"],
+  [`var g = new GlideRecord('sys_user_group'); if (g.get('${KGFIX_SYS_ID}')) { g.active = false; g.update(); }`],
+  ["var g = new GlideRecord('sys_user_group'); g.addEncodedQuery('name=Service Desk^active=true'); g.query(); while (g.next()) g.deleteRecord();"],
+  ["var g = new GlideRecord('sys_user_group'); if (g.get('name', A4S.params.kgfixName)) { g.active = false; g.update(); }", { kgfixName: "Service Desk\n" }],
+  [
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', A4S.params.kgfixName); g.query(); while (g.next()) g.deleteRecord();",
+    { kgfixName: "Service Desk\n" },
+  ],
+  ["var g = new GlideRecord('sys_user_group'); if (g.get(A4S.params.kgfixGroup)) g.deleteRecord();", { kgfixGroup: `${KGFIX_SYS_ID}\n` }],
+  ["var s = new GlideRecordSecure('sys_user_role'); s.get('name', 'itil'); s.update();"],
+  [`var m = new GlideRecord('sys_user_grmember'); m.addQuery('group', '${KGFIX_SYS_ID}'); m.query(); while (m.next()) m.deleteRecord();`],
+  ["var m = new GlideRecord('sys_user_grmember'); m.addQuery('group', A4S.params.kgfixGroup); m.deleteMultiple();", { kgfixGroup: `${KGFIX_SYS_ID}\n` }],
+  ["var g = new GlideRecord('sys_user_group'); g.get('name', 'Service Desk'); g.active = false; A4S.mustUpdate(g);"],
+  ["function kgfixF() { var g = new GlideRecord('sys_user_group'); g.get('name', 'Service Desk'); g.deleteRecord(); } kgfixF();"],
+  [
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) { gs.info('x ' + g.name + g.sys_id.toString()); g.deleteRecord(); }",
+  ],
+  // The choice, the run and the writes in one block: an if's, a try's, a case's.
+  [
+    "var g = new GlideRecord('sys_user_group'); if (gs.getProperty('x_kg.on') == 'true') { g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) { g.active = false; g.update(); } }",
+  ],
+  [
+    "var g = new GlideRecord('sys_user_group'); try { g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) { g.active = false; g.update(); } } catch (e) {}",
+  ],
+  [
+    "var g = new GlideRecord('sys_user_group'); switch (kgfixMode()) { case 1: kgfixLog(); g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) g.deleteRecord(); break; }",
+  ],
+  [
+    "var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) g.deleteRecord(); var h = new GlideRecord('sys_user_group'); h.addQuery('name', 'Network'); h.query(); while (h.next()) h.deleteRecord();",
+  ],
+  [`var d = new GlideMultipleDelete('sys_user_grmember'); d.addQuery('group', '${KGFIX_SYS_ID}'); d.execute();`],
+  [
+    "var u = new GlideMultipleUpdate('sys_user_group'); u.addQuery('name', A4S.params.kgfixName); u.setValue('active', false); u.execute();",
+    { kgfixName: "Service Desk\n" },
+  ],
+  ["var g = new GlideRecord('sys_user_group'); g.initialize(); g.name = 'x_kg Reviewers'; g.insert();"],
+  [`var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = '${KGFIX_SYS_ID}'; m.user = gs.getUserID(); m.insert();`],
+  [
+    "var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = A4S.params.kgfixGroup; m.user = gs.getUserID(); A4S.mustInsert(m);",
+    { kgfixGroup: `${KGFIX_SYS_ID}\n` },
+  ],
+  ["var j = new GlideRecord('sysauto_script'); if (j.get('name', 'x_kg nightly')) gs.executeNow(j);"],
+  // Review round 5: a row that joins two keys, or a trigger, by its sys_id or by both keys.
+  [`var h = new GlideRecord('sys_group_has_role'); if (h.get('sys_id', '${KGFIX_SYS_ID}')) h.deleteRecord();`],
+  [`var h = new GlideRecord('sys_group_has_role'); h.addQuery('sys_id', '${KGFIX_SYS_ID}'); h.deleteMultiple();`],
+  [`var h = new GlideRecord('sys_group_has_role'); h.addEncodedQuery('group=f2730000000000000000000000000009^role=${KGFIX_SYS_ID}'); h.deleteMultiple();`],
+  [
+    `var t = new GlideRecord('sys_trigger'); t.addEncodedQuery('name=x_kg nightly^document_key=${KGFIX_SYS_ID}'); t.query(); while (t.next()) t.deleteRecord();`,
+  ],
+  [`var c = new GlideRecord('sys_user_role_contains'); c.get('sys_id', '${KGFIX_SYS_ID}'); c.deleteRecord();`],
+  [
+    "var j = new GlideRecord('sysauto_script'); j.addQuery('name', A4S.params.kgfixName); j.query(); if (j.next()) gs.executeNow(j);",
+    { kgfixName: "x_kg nightly\n" },
+  ],
+  // Review rounds 2 to 4: a key method's name no call of the record takes, read for its type, or on another object.
+  [
+    "var g = new GlideRecord('sys_user_group'); var kgfixOpts = { query: 'name=Service Desk' }; var kgfixQ = kgfixOpts.query; gs.info(kgfixQ); if (g.get('name', 'Service Desk')) { g.active = false; g.update(); }",
+  ],
+  [
+    "var g = new GlideRecord('sys_user_group'); function kgfixHas(p) { return typeof p.get === 'function'; } kgfixHas(new GlideRecord('incident')); if (g.get('name', 'Service Desk')) { g.active = false; g.update(); }",
+  ],
+  [
+    "var g = new GlideRecord('sys_user_group'); var kgfixCache = new Map(); var kgfixGetter = kgfixCache.get; gs.info(typeof kgfixGetter); if (g.get('name', 'Service Desk')) { g.active = false; g.update(); }",
+  ],
+  ["var g = new GlideRecord('sys_user_group'); gs.info(typeof g.get === 'function'); if (g.get('name', 'Service Desk')) { g.active = false; g.update(); }"],
+  [
+    "function KgfixUtil() {} KgfixUtil.prototype.kgfixRun = function () { return 1; }; var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) g.deleteRecord();",
+  ],
+  [
+    "Array.prototype.kgfixFirst = function () { return this[0]; }; function kgfixRun() { var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) g.deleteRecord(); } kgfixRun();",
+  ],
+];
+
+test("FIX-273 review round 5: each listed form keeps its verdict on the walk, by a literal and by a --file's key; the text scan lists none, and refuses each whatever the flags", () => {
+  const judge = (text, over, files) => judgeScript(text, { flags: flags(over), context: { protected: false }, all: true, ...(files ? { files } : {}) });
+  for (const [script, files] of LISTED_FORMS) {
+    const plain = judge(script, {}, files);
+    assert.ok(!plain.findings.some((f) => f.rule === "NEVER-CONTROL"), script);
+    assert.notEqual(judge(script, everyFlagOf(plain), files).decision, "block", script);
+    const scanned = judge(RHINO_LINE + script, {}, files);
+    assert.ok(
+      scanned.findings.some((f) => f.rule === "NEVER-CONTROL" && f.never),
+      `scan: ${script}`,
+    );
+    assert.equal(judge(RHINO_LINE + script, everyFlagOf(scanned), files).decision, "block", `scan: ${script}`);
+  }
+});
+
+test("FIX-273: a neighbour keeps its verdict on both paths: a read of a table of the named records by any key, a write of another table", () => {
+  const judge = (text, over, files) => judgeScript(text, { flags: flags(over), context: { protected: false }, all: true, ...(files ? { files } : {}) });
+  for (const [script, files, walkOnly] of [
+    ["var g = new GlideRecord('sys_user_group'); g.addQuery('active', true); g.query(); var n = 0; while (g.next()) n++; gs.info(n);"],
+    ["var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'STARTSWITH', 'Cond'); g.query(); return g.getRowCount();"],
+    ["var i = new GlideRecord('incident'); i.addQuery('active', true); i.query(); while (i.next()) { i.state = 7; i.update(); }"],
+    ["var i = new GlideRecord('incident'); i.setValue('state', 7); i.updateMultiple();"],
+    ["var i = new GlideRecord('incident'); if (i.get('kgfix1')) { i.assignment_group = gs.getProperty('x_kg.group'); i.update(); }"],
+    // Review round 1: a read by a text search or a not-null key; a write chosen by a text search on another table.
+    ["var g = new GlideRecord('sys_user_group'); g.addQuery('123TEXTQUERY321', 'Cond'); g.query(); return g.getRowCount();"],
+    ["var g = new GlideRecord('sys_user_group'); g.addNotNullQuery('name'); g.query(); return g.getRowCount();"],
+    ["var i = new GlideRecord('incident'); i.addQuery('123TEXTQUERY321', 'printer'); i.query(); while (i.next()) { i.state = 7; i.update(); }"],
+    // Review round 2: the same indirections on another table.
+    [
+      "var i = new GlideRecord('incident'); i.addQuery.call(i, 'short_description', 'STARTSWITH', 'x'); i.query(); while (i.next()) { i.state = 7; i.update(); }",
+    ],
+    ["var i = new GlideRecord('incident'); i['addQuery']('short_description', 'STARTSWITH', 'x'); i.query(); while (i.next()) { i.state = 7; i.update(); }"],
+    [
+      "var i = new GlideRecord('incident'); Reflect.apply(i.addQuery, i, ['short_description', 'STARTSWITH', 'x']); i.query(); while (i.next()) { i.state = 7; i.update(); }",
+    ],
+    ["var i = new GlideRecord('incident'); i.query('short_descriptionSTARTSWITHx'); while (i.next()) { i.state = 7; i.update(); }"],
+    // Review round 3: an incident's method run on an incident; review round 4: an incident made again.
+    [
+      "var i = new GlideRecord('incident'); var j = new GlideRecord('incident'); i.addQuery.call(j, 'short_description', 'STARTSWITH', 'x'); j.query(); while (j.next()) { j.state = 7; j.update(); }",
+    ],
+    [
+      "var i = new GlideRecord('incident'); i.addQuery('active', 'true'); i = new GlideRecord('incident'); i.query(); while (i.next()) { i.state = 7; i.update(); }",
+    ],
+    // On the walk only: the text scan cannot tie a destructured record's write to its table (FIX-159), whatever FIX-273 reads.
+    [
+      "var i = new GlideRecord('incident'); var { addQuery } = i; addQuery.call(i, 'active', true); i.query(); while (i.next()) { i.state = 7; i.update(); }",
+      undefined,
+      true,
+    ],
+  ]) {
+    for (const path of walkOnly ? [""] : ["", RHINO_LINE]) {
+      const text = path + script;
+      const plain = judge(text, {}, files);
+      assert.ok(!plain.findings.some((f) => f.rule === "NEVER-CONTROL"), `${path ? "scan: " : ""}${script}`);
+      assert.notEqual(judge(text, everyFlagOf(plain), files).decision, "block", `${path ? "scan: " : ""}${script}`);
+    }
+  }
+});
+
+// FIX-273 (the draft's first candidate): a control's named record written by its sys_id, FIX-154's GAPS pin. The
+// analysis hands before() the sys_ids the script and its --file texts may hold, in a run that writes a table of the
+// named records; before() reads which records they are with the run's own reads and refuses a named record's, and a
+// run where a read fails. On the fake instance of never-list-places.mjs (fictional sys_ids, OD-64).
+test("FIX-273: a control's named record written by its sys_id is refused by before() where the sys_id is the record's, on both paths and from a --file; another record's runs; a failed read refuses", () => {
+  const BODY = "var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = KEY; m.user = gs.getUserID(); m.insert(); return 'ran';";
+  const run = (text, { files, prefix = "" } = {}) => {
+    const verdict = judgeScript(text, {
+      flags: flags({ write: true, reason: "x", allow: ["WRITE-SECURITY-TABLE", "ES-RHINO-EXT"], force: true }),
+      context: { protected: false },
+      all: true,
+      ...(files ? { files } : {}),
+    });
+    const runtime = createRuntime({ seed: recordsSeed() });
+    const nonce = newNonce();
+    const params = Object.fromEntries(Object.entries(files ?? {}).map(([name, value]) => [name, value]));
+    const out = parseOutput(runtime.run(prefix + wrapScript(text, nonce, params, undefined, { write: true, targets: verdict.writeTargets })).output, nonce);
+    return { verdict, out, writes: runtime.writes };
+  };
+  const literal = (key) => BODY.replace("KEY", `'${key}'`);
+  for (const path of ["", RHINO_LINE]) {
+    for (const [text, files] of [
+      [literal(RECORD_KEYS.CSW_GROUP)],
+      [BODY.replace("KEY", "A4S.params.kgfixGroup"), { kgfixGroup: RECORD_KEYS.CSW_GROUP }],
+      [literal(RECORD_KEYS.MFA_GROUP)],
+    ]) {
+      const { verdict, out, writes } = run(path + text, { files });
+      const at = `${path ? "scan: " : ""}${text}`;
+      assert.ok(verdict.writeTargets?.recordKeys?.length > 0, at);
+      assert.equal(out.refusal?.kind, "never", at);
+      assert.equal(out.refusal.detail.row, "NEVER-CONTROL", at);
+      assert.match(out.refusal.message, /No flag unlocks this\./, at);
+      assert.deepEqual(writes, [], `${at}: nothing ran`);
+    }
+  }
+  // Another group's sys_id: before() lets the run go (the walk's script; the scan's does not compile on the fake instance).
+  const other = run(literal(RECORD_KEYS.OTHER_GROUP));
+  assert.equal(other.out.refusal, undefined);
+  assert.equal(other.out.result, "ran");
+  // A read that fails refuses the run: before() cannot tell the sys_id from a named record's.
+  const failed = run(literal(RECORD_KEYS.OTHER_GROUP), {
+    prefix:
+      "var kgfixReal = GlideRecord; GlideRecord = function (t) { if (t === 'sys_user_group') { throw new Error('kgfix read refused'); } return new kgfixReal(t); };\n",
+  });
+  assert.equal(failed.out.refusal?.kind, "never");
+  assert.equal(failed.out.refusal.detail.failed, "kgfix read refused");
+  assert.deepEqual(failed.writes, []);
+  // A key the analyzer computes from parts goes to before() whole, each value it may be.
+  const parts = run(
+    "var kgfixC = gs.getProperty('x_kg.flag') == '1'; var kgfixA = kgfixC ? 'f2730000000000000000' : 'f2730000000000000009'; " +
+      BODY.replace("KEY", "kgfixA + '000000000001'"),
+  );
+  assert.ok(parts.verdict.writeTargets.recordKeys.includes(RECORD_KEYS.CSW_GROUP));
+  assert.equal(parts.out.refusal?.kind, "never");
+  assert.deepEqual(parts.writes, []);
+  // The script of a javascript: value runs inside the run, after before(): its sys_ids go to before() too, on both paths,
+  // in a run that --allow EXEC-QUERY-SCRIPT alone sends in write mode where the script parses.
+  const value = valueScript(BODY.replace("KEY", `'${RECORD_KEYS.CSW_GROUP}'`).replace(" return 'ran';", ""));
+  for (const path of ["", RHINO_LINE]) {
+    const at = `${path ? "scan: " : ""}${value}`;
+    const plain = judgeScript(path + value, { flags: flags(), context: { protected: false }, all: true });
+    const over = path ? everyFlagOf(plain) : { allow: ["EXEC-QUERY-SCRIPT"] };
+    const verdict = judgeScript(path + value, { flags: flags(over), context: { protected: false }, all: true });
+    assert.notEqual(verdict.decision, "block", at);
+    assert.equal(inWriteMode(over.write === true, verdict.mode), true, at);
+    assert.ok(verdict.writeTargets?.recordKeys?.includes(RECORD_KEYS.CSW_GROUP), at);
+    const runtime = createRuntime({ seed: recordsSeed() });
+    const nonce = newNonce();
+    const out = parseOutput(runtime.run(wrapScript(path + value, nonce, {}, undefined, { write: true, targets: verdict.writeTargets })).output, nonce);
+    assert.equal(out.refusal?.kind, "never", at);
+    assert.deepEqual(runtime.writes, [], at);
+  }
+});
+
+test("FIX-273: on a --raw run, which posts no before(), a sys_id in a script that writes a table of the named records is refused whatever the flags, on both paths, in a value's script too; another table's write keeps its verdict", () => {
+  const judge = (text, over, raw) => judgeScript(text, { flags: flags(over), context: { protected: false }, all: true, raw });
+  const membership = `var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = '${RECORD_KEYS.OTHER_GROUP}'; m.user = gs.getUserID(); m.insert();`;
+  for (const script of [membership, valueScript(membership)]) {
+    for (const path of ["", RHINO_LINE]) {
+      const text = path + script;
+      const at = `${path ? "scan: " : ""}${script}`;
+      const wrapped = judge(text, {}, false);
+      // A listed form on the walk (review round 5); the text scan lists none, so it refuses the insert with or without --raw.
+      assert.equal(
+        wrapped.findings.some((f) => f.rule === "NEVER-CONTROL"),
+        path !== "" && script === membership,
+        at,
+      );
+      assert.ok(wrapped.writeTargets?.recordKeys?.includes(RECORD_KEYS.OTHER_GROUP), at);
+      for (const over of [{}, everyFlagOf(judge(text, {}, true))]) {
+        const verdict = judge(text, over, true);
+        assert.equal(verdict.decision, "block", `${at}: ${JSON.stringify(over)}`);
+        const finding = verdict.findings.find((f) => f.rule === "NEVER-CONTROL" && f.never);
+        assert.ok(finding, at);
+        assert.equal(finding.resolve, "none", at);
+      }
+    }
+  }
+  const incident = `var i = new GlideRecord('incident'); if (i.get('${RECORD_KEYS.OTHER_GROUP}')) { i.short_description = 'x'; i.update(); }`;
+  for (const path of ["", RHINO_LINE])
+    assert.ok(!judge(path + incident, {}, true).findings.some((f) => f.rule === "NEVER-CONTROL"), `${path ? "scan: " : ""}${incident}`);
+});
+
+test("FIX-273: the script and its values' scripts hand before() at most 64 sys_ids together, on both paths", () => {
+  const hex = (n) => `f273${n.toString(16).padStart(28, "0")}`;
+  const keys = (from) => Array.from({ length: 40 }, (_, i) => hex(from + i)).join(",");
+  const write = (from) => `var m = new GlideRecord('sys_user_grmember'); gs.info('${keys(from)}'); m.addQuery('group', '${hex(from)}'); m.deleteMultiple();`;
+  const script = `${valueScript(write(0x100))} ${valueScript(write(0x200)).replace(/kgfixQ/g, "kgfixR")}`;
+  for (const path of ["", RHINO_LINE]) {
+    const at = path ? "scan" : "walk";
+    const verdict = judgeScript(path + script, {
+      flags: everyFlagOf(judgeScript(path + script, { flags: flags(), context: { protected: false } })),
+      context: { protected: false },
+      all: true,
+    });
+    assert.equal(verdict.decision, "block", at);
+    assert.ok(
+      verdict.findings.some((f) => f.rule === "NEVER-CONTROL" && f.never && /more sys_ids \(80\)/.test(f.message)),
+      at,
+    );
+  }
+  for (const path of ["", RHINO_LINE]) {
+    const one = path + valueScript(write(0x100));
+    assert.ok(
+      !judgeScript(one, { flags: flags(), context: { protected: false }, all: true }).findings.some((f) => f.rule === "NEVER-CONTROL"),
+      path ? "scan" : "walk",
+    );
+  }
+});
+
 test("FIX-154 review round 4: with --raw, a top-level TableUtils or table name that `this` may set is in doubt on both paths, as a record's is; in the wrapper's function it is the script's own", () => {
   const judge = (script, raw) => judgeScript(script, { flags: flags(), context: { protected: false }, all: true, raw });
   const unresolved = (verdict) => verdict.findings.filter((f) => f.rule === "WRITE-UNRESOLVED-TABLE" && f.resolve === "none");
@@ -5307,7 +6473,7 @@ test("FIX-154 review round 2: a drop's table built in parts from the customer's 
   }
 });
 
-test("FIX-154 review round 1: an ordinary job run keeps its tier on the text scan however executeNow is reached, with no never finding", () => {
+test("FIX-154 review round 1: an ordinary job run keeps its tier on the text scan however executeNow is reached; FIX-273: in a script the analyzer cannot parse, every run is the never list's", () => {
   const job = "var j = new GlideRecord('sysauto_script'); j.get('name', 'Clean x_acme temp');";
   for (const run of ["gs.executeNow(j);", "var run = gs.executeNow; run(j);", "with (gs) { executeNow(j); }", "[j].forEach(gs.executeNow);"]) {
     const findings = analyze(`${RHINO_LINE}${job} ${run}`);
@@ -5315,7 +6481,12 @@ test("FIX-154 review round 1: an ordinary job run keeps its tier on the text sca
       findings.some((f) => f.rule === "EXEC-ASYNC-JOB"),
       run,
     );
-    assert.ok(!findings.some((f) => NEVER_RULES.has(f.rule)), run);
+    // FIX-273 review round 5: the text scan lists no form that pins a job, so each run may be of one of Scripting
+    // Governance's named jobs.
+    assert.ok(
+      findings.some((f) => NEVER_RULES.has(f.rule)),
+      run,
+    );
   }
 });
 
@@ -5785,7 +6956,8 @@ const TAGGED_WRITES = [
   ["an optional chain in parentheses", `${LOADED}((gr?.update))\`x\`;`, ["WRITE-DML"]],
   ["a record the analyzer cannot type", "var save = (rec) => rec.update`x`;\nsave(A4S.params.rec);", ["WRITE-DML", "WRITE-UPDATESET"]],
   ["an update set", "var gr = new GlideRecord('sys_script');\nif (gr.get('abc')) gr.update`x`;", ["WRITE-DML", "WRITE-UPDATESET"]],
-  ["a role table", "var gr = new GlideRecord('sys_user_has_role');\ngr.initialize();\ngr.insert`x`;", ["WRITE-DML", "WRITE-SECURITY-TABLE"]],
+  // FIX-273 review round 5: a grant written by its method as a tag is no listed form, so it is the never list's too.
+  ["a role table", "var gr = new GlideRecord('sys_user_has_role');\ngr.initialize();\ngr.insert`x`;", ["WRITE-DML", "WRITE-SECURITY-TABLE", "NEVER-CONTROL"]],
   ["setWorkflow", `${LOADED}gr.setWorkflow\`false\`;`, ["WRITE-NO-WORKFLOW"]],
   ["setWorkflow with a value", `${LOADED}gr.setWorkflow\`\${false}\`;`, ["WRITE-NO-WORKFLOW"]],
   ["the wrapper's helper", `${LOADED}A4S.mustUpdate\`\${gr}\`;`, ["WRITE-DML", "WRITE-UPDATESET"]],
@@ -5818,21 +6990,22 @@ const DETACHED_WRITES = [
       `var gr = new GlideRecord('incident');\n${run("gr.deleteMultiple", "gr")}`,
       ["WRITE-BULK", "WRITE-UNFILTERED-BULK"],
     ],
+    // FIX-273: a grant written by a method run otherwise than by its call is one no literal key pins.
     [
       `a role table through ${form}`,
       `var gr = new GlideRecord('sys_user_has_role');\ngr.initialize();\n${run("gr.insert", "gr")}`,
-      ["WRITE-DML", "WRITE-SECURITY-TABLE"],
+      ["WRITE-DML", "WRITE-SECURITY-TABLE", "NEVER-CONTROL"],
     ],
     [
       `another record's method on a role table through ${form}`,
       `var gr = new GlideRecord('sys_user_has_role');\ngr.initialize();\nvar other = new GlideRecord('incident');\n${run("other.insert", "gr")}`,
-      ["WRITE-DML", "WRITE-SECURITY-TABLE"],
+      ["WRITE-DML", "WRITE-SECURITY-TABLE", "NEVER-CONTROL"],
     ],
     [`a this the analyzer cannot type through ${form}`, `${LOADED}${run("gr.update", "A4S.params.rec")}`, ["WRITE-DML", "WRITE-UPDATESET"]],
     [
       `a role record's method on a this the analyzer cannot type through ${form}`,
       `var gr = new GlideRecord('sys_user_has_role');\ngr.initialize();\n${run("gr.insert", "A4S.params.rec")}`,
-      ["WRITE-DML", "WRITE-UPDATESET", "WRITE-SECURITY-TABLE"],
+      ["WRITE-DML", "WRITE-UPDATESET", "WRITE-SECURITY-TABLE", "NEVER-CONTROL"],
     ],
   ]),
   ["a name of .call in a variable", `${LOADED}var how = 'call';\ngr.update[how](gr);`, ["WRITE-DML"]],
@@ -5870,7 +7043,7 @@ const DETACHED_WRITES = [
   [
     "two variables that hold each other's method, the role record's call last",
     `var role = new GlideRecord('sys_user_has_role');\nrole.initialize();\n${LOADED}var a = gr.insert, b;\nb = a;\na = b;\na.call(gr);\nb.call(role);`,
-    ["WRITE-DML", "WRITE-SECURITY-TABLE"],
+    ["WRITE-DML", "WRITE-SECURITY-TABLE", "NEVER-CONTROL"],
   ],
   // A method the analyzer does not follow to its call counts where it is taken, on any table.
   [
@@ -5899,7 +7072,7 @@ const DETACHED_WRITES = [
   [
     "a role record's method handed to other code",
     "var gr = new GlideRecord('sys_user_has_role');\ngr.initialize();\n[1].forEach(gr.insert, gr);",
-    ["WRITE-DML", "WRITE-SECURITY-TABLE"],
+    ["WRITE-DML", "WRITE-SECURITY-TABLE", "NEVER-CONTROL"],
   ],
 ];
 
@@ -5912,7 +7085,17 @@ for (const [name, script, expected] of [
     const plain = judge({});
     const rules = plain.findings.map((f) => f.rule);
     for (const rule of [...expected, "EXEC-DYNAMIC-MEMBER"]) assert.ok(rules.includes(rule), `${rule} not reported; got ${rules.join(", ")}`);
-    const allow = tierXOf(plain);
+    const allow = tierXOf(plain).filter((rule) => !NEVER_RULES.has(rule));
+    // FIX-273: a write of a table of the named records that no literal key pins is refused whatever the flags.
+    if (expected.includes("NEVER-CONTROL")) {
+      for (const over of [
+        { allow, reason: "approved" },
+        { allow, write: true, reason: "approved", force: true, allowHeavy: true },
+      ])
+        assert.equal(judge(over).decision, "block", JSON.stringify(over));
+      assert.equal(judge({ allow, write: true, reason: "approved", allowProtected: true }, { protected: true }).decision, "block");
+      return;
+    }
     const unapproved = judge({ allow, reason: "approved" });
     assert.equal(unapproved.decision, "block", "--allow alone does not send the write");
     const tierW = expected.filter((rule) => tierOf(rule) === "W");
@@ -6001,6 +7184,16 @@ const tableRules = (script) =>
 for (const [name, tagged, called, held] of TAGGED_TABLES) {
   test(`the table a template names is its tag's call's (FIX-108): ${name}`, () => {
     assert.deepEqual(tableRules(tagged), tableRules(called));
+    // FIX-273: a write of a role table that no literal key pins (a multiple write made in place, a delete by another
+    // field) is refused whatever the flags, the tag as its call; a tag whose value the never list cannot type (the
+    // table helper's, a query's step kept) is a write of a table it cannot tie, refused in a script that names one.
+    const never = judgeTagged(tagged).neverBlocked === true;
+    if (judgeTagged(called).neverBlocked === true) assert.ok(never, tagged);
+    if (never) {
+      const allow = tierXOf(judgeTagged(tagged)).filter((rule) => !NEVER_RULES.has(rule));
+      assert.equal(judgeTagged(tagged, { allow, write: true, reason: "approved", force: true }).decision, "block");
+      return;
+    }
     const others = tierXOf(judgeTagged(tagged)).filter((rule) => rule !== "WRITE-SECURITY-TABLE");
     const verdict = judgeTagged(tagged, { allow: others, write: true, reason: "approved" });
     const unlifted = held ? ["WRITE-SECURITY-TABLE", "WRITE-UNRESOLVED-TABLE"] : ["WRITE-SECURITY-TABLE"];
@@ -6493,20 +7686,14 @@ const GAPS = [
   // FIX-154 moved FIX-062's three pins of NEVER-CONTROL to BLOCKED: a control's named records in
   // tables that also hold ordinary data, the families of the tables the documentation does not
   // name, and the properties it names outside the earlier patterns. What stays open, by class: a
-  // control's record the script names by a value it does not spell (a sys_id), a field the
-  // documentation does not name in a table of ordinary data, and a table or a property no
-  // family's pattern or documented name matches. FIX-274 moved the field's pin to BLOCKED: the
+  // field the documentation does not name in a table of ordinary data, and a table or a property
+  // no family's pattern or documented name matches. FIX-274 moved the field's pin to BLOCKED: the
   // Users table's fields whose names hold mfa or multifactor (FIX-287: or multi_factor); one named
   // otherwise stays open until FIX-187's run names the MFA field, and so, without the run's
   // knowledge, does a field whose name the run cannot read on a table that may extend sys_user, in a
-  // script whose text holds none of the parts (FIX-287). Inert pins (OD-64): fictional names, and an
+  // script whose text holds none of the parts (FIX-287). FIX-273 moved the pin of a control's record
+  // by its sys_id to before()'s refused cases (below). Inert pins (OD-64): fictional names, and an
   // undefined identifier before the write.
-  [
-    "a control's named record that the script names by its sys_id",
-    "kgfixPrepare(); var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = 'kgfix0000000000000000000000000001'; m.user = kgfixUserId; m.insert();",
-    { write: true, allow: ["WRITE-SECURITY-TABLE"] },
-    "a record the script does not name by a documented name is not one of the list's; WRITE-SECURITY-TABLE only (FIX-273)",
-  ],
   [
     "a control's field the documentation does not name, by a name that holds none of mfa, multifactor and multi_factor, in a table that also holds ordinary data",
     "kgfixPrepare(); var u = new GlideRecord('sys_user'); if (u.get(kgfixId)) { u.kgfix_second_factor = false; u.update(); }",
@@ -6706,7 +7893,8 @@ const SCAN_SCHEMA_BLOCKED = [
   [
     "a TableUtils value's write method no TableUtils row matches",
     "var kgfixTu = new TableUtils('sys_user_has_role'); kgfixTu.deleteMultiple();",
-    ["WRITE-BULK", "WRITE-SECURITY-TABLE"],
+    // FIX-273: a write of a value the scan cannot tie, in a script that names a role table, is one no literal key pins.
+    ["WRITE-BULK", "WRITE-SECURITY-TABLE", "NEVER-CONTROL"],
   ],
 ];
 
@@ -6722,8 +7910,9 @@ for (const [name, script, expected] of SCAN_SCHEMA_BLOCKED) {
     const rules = plain.findings.map((f) => f.rule);
     for (const rule of expected) assert.ok(rules.includes(rule), `${rule} not reported; got ${rules.join(", ")}`);
     assert.equal(judge({ force: true, write: true, reason: "approved write" }).decision, "block", "a tier-X rule needs its own --allow");
-    const allow = [...new Set(plain.findings.filter((f) => RULES.has(f.rule) && tierOf(f.rule) === "X").map((f) => f.rule))];
+    const allow = [...new Set(plain.findings.filter((f) => RULES.has(f.rule) && tierOf(f.rule) === "X" && !NEVER_RULES.has(f.rule)).map((f) => f.rule))];
     const protectedRun = judge({ force: true, write: true, reason: "x", allow, allowProtected: true }, { protected: true });
-    assert.equal(protectedRun.decision, "protected", "a protected profile refuses it");
+    const never = expected.some((rule) => NEVER_RULES.has(rule));
+    assert.equal(protectedRun.decision, never ? "block" : "protected", "a protected profile refuses it");
   });
 }

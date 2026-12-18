@@ -719,7 +719,11 @@ do not stop the run; they come back in `analysis`.
   and every table of those tables' name families but the documented tables of other data, and
   their named records in tables that also hold ordinary data, such as a membership of the
   Conditional Script Writer group or the MFA Exempted User Group, or a run of the Disable
-  Scripting Governance job, in a script that names them; FIX-154), a user's MFA field (an insert or
+  Scripting Governance job, in a script that names them, or that does not choose such a record in
+  one of the listed forms by a key given as a non-blank literal or as a `--file` the run gives (its
+  name or `sys_id`; a row that joins two keys, or a trigger, only by its named `sys_id` or both keys;
+  SECURITY.md lists the forms), or holds one's `sys_id`, which `before()` reads; FIX-154, FIX-273),
+  a user's MFA field (an insert or
   update of `sys_user` that sets a field whose name holds `mfa` or `multifactor`, in any case, or
   one the analyzer cannot name, until FIX-187's run names the field; other `sys_user` writes keep
   their rules; FIX-274; the spelling `multi_factor` too, and a table the run's knowledge shows to

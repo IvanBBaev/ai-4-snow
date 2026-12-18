@@ -14,7 +14,8 @@ import { esRule, unparsedFindings } from "./rules/es.js";
 import { frameRule, frameUnparsedFinding } from "./rules/frame.js";
 import { HIDDEN_CHAR_RULE, commentSplitFindings, hiddenCharFindings } from "./rules/hidden.js";
 import { kbRule, type KbSink } from "./rules/kb.js";
-import { NO_DATA_TRUST, neverRule } from "./rules/never.js";
+import { NO_DATA_TRUST, neverRecordKeysOverFinding, neverRule } from "./rules/never.js";
+import { NEVER_RECORD_KEYS_MAX } from "../never/index.js";
 import { perfRule } from "./rules/perf.js";
 import { queryScriptRule } from "./rules/query-script.js";
 import { mergeTargets, targetsRule, type TargetsSink } from "./rules/targets.js";
@@ -70,13 +71,14 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
               esRule({ es, source, global: options.scope === "global" }),
               writeRule({ rollback: options.rollback, ...hooks }),
               dangerousRule(hooks.hasScriptField ? { hasScriptField: hooks.hasScriptField } : {}),
-              neverRule({ files: options.files, raw: options.raw, knowledge: options.knowledge }, sink),
+              neverRule({ files: options.files, raw: options.raw, knowledge: options.knowledge, tracker }, sink),
               ...unresolvedTableRules({ raw: options.raw, frame: options.frame, ...(options.files ? { files: options.files } : {}) }),
               // After the never rule too: its `finish` leaves in the sink what the script lets it trust.
               queryScriptRule({
                 ...(options.files ? { files: options.files } : {}),
                 ...(options.frame ? { frame: true } : {}),
                 ...(options.knowledge ? { knowledge: options.knowledge } : {}),
+                ...(options.raw ? { raw: true } : {}),
                 targets: bodySink,
                 trust: () => sink.dataTrust?.() ?? NO_DATA_TRUST,
               }),
@@ -95,7 +97,9 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
         )
       : [...unparsedFindings(source, parsed.error, { raw: options.raw }), ...scan!.findings];
     const judged = parsed.ok ? withoutRepeatedNever(findings) : findings;
-    const targets = mergeTargets(sink.targets, bodySink.targets);
+    const targets = mergeTargets(mergeTargets(sink.targets, bodySink.targets), scan?.targets);
+    // Each script hands before() at most as many sys_ids as it reads; the script and its values' scripts together too (FIX-273).
+    if ((targets?.recordKeys?.length ?? 0) > NEVER_RECORD_KEYS_MAX) judged.push(neverRecordKeysOverFinding(targets!.recordKeys!.length));
     return {
       engine: ENGINE_VERSION,
       target: { es },

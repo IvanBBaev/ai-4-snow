@@ -1020,6 +1020,129 @@ export function neverSpelledRecordTableHits(mayMatch: (pattern: string) => boole
   return out;
 }
 
+// ---------------------------------------------------------------------------------------
+// A control's named record by its sys_id, by a key read at run time, or by a part of its name (FIX-273)
+
+/**
+ * The fields that say which of a control's named records a record of these tables is, or which one
+ * it ties to (FIX-273): its `sys_id`, its name, and on the tables that join the named records the
+ * references to them. Code, not the list, as the platform's schema: the records matchers name the
+ * tables (FIX-154). A table of a records matcher this does not know has the fields of them all.
+ */
+const RECORD_KEY_FIELDS: ReadonlyArray<readonly [pattern: string, fields: readonly string[]]> = [
+  ["sys_user_group", ["sys_id", "name"]],
+  ["sys_user_role", ["sys_id", "name"]],
+  ["sys_security_acl", ["sys_id", "name"]],
+  ["sysauto*", ["sys_id", "name"]],
+  ["sys_trigger", ["sys_id", "name", "document_key"]],
+  ["sys_user_grmember", ["sys_id", "group"]],
+  ["sys_group_has_role", ["sys_id", "group", "role"]],
+  ["sys_user_has_role", ["sys_id", "role"]],
+  ["sys_user_role_contains", ["sys_id", "role", "contains"]],
+  ["sys_security_acl_role", ["sys_id", "sys_security_acl", "sys_user_role"]],
+];
+/** Every key field of those tables: what a record whose table the analyzer cannot tell may have. */
+const ANY_RECORD_KEY: ReadonlySet<string> = new Set(RECORD_KEY_FIELDS.flatMap(([, fields]) => fields));
+
+/** True when a records matcher's `recordTables` take `table` (FIX-154): its records may be a control's named ones. */
+export function isNeverRecordTable(table: string, place: NeverPlace = {}): boolean {
+  const name = normalizeNeverName(table);
+  return at(place).records.some(({ matcher }) => matcher.recordTables.some((p) => matchesNormalized(p, name)));
+}
+
+/**
+ * True when `field` (its first part: `group.name` is `group`'s) says which of a control's named
+ * records a record of `table` is, or ties it to one (FIX-273). `table` null: a record whose table
+ * the analyzer cannot tell, which may be of any of those tables.
+ */
+export function isNeverRecordKey(table: string | null, field: string): boolean {
+  const first = normalizeNeverName(field).split(".")[0] ?? "";
+  if (table === null) return ANY_RECORD_KEY.has(first);
+  const name = normalizeNeverName(table);
+  const known = RECORD_KEY_FIELDS.find(([pattern]) => matchesNormalized(pattern, name));
+  return (known ? known[1] : [...ANY_RECORD_KEY]).includes(first);
+}
+
+/**
+ * The keys of `table` besides its `sys_id` (FIX-273 review round 5): one on most tables (a group's
+ * name, a membership's group), two where a row joins two references or a trigger names its job (a
+ * group's grant, a containment, an ACL's role, a trigger), and every table's for one the code map
+ * does not hold. Where there are two or more, a choice by one of them leaves the other free, so only
+ * the `sys_id`, or all of them together, pin a row.
+ */
+export function neverRecordOtherKeys(table: string): readonly string[] {
+  const name = normalizeNeverName(table);
+  const known = RECORD_KEY_FIELDS.find(([pattern]) => matchesNormalized(pattern, name));
+  return (known ? known[1] : [...ANY_RECORD_KEY]).filter((field) => field !== "sys_id");
+}
+
+/** The operators of a filter that select a record by its whole key: `=` and `IN` (the default `=` too). */
+const RECORD_KEY_WHOLE: ReadonlySet<string> = new Set(["", "=", "IN"]);
+/** The operators that only leave records out, or keep those without a key: they select none by a part of one. */
+const RECORD_KEY_EXCLUDING: ReadonlySet<string> = new Set(["!=", "NOT IN", "NOT LIKE", "NOTLIKE", "DOES NOT CONTAIN", "ISEMPTY", "EMPTYSTRING", "NSAMEAS"]);
+
+/**
+ * How a filter on a key field with `operator` selects (FIX-273): by the whole key (`whole`), by
+ * leaving keys out (`excludes`), or otherwise (`part`): a part of a name (`STARTSWITH`, `ENDSWITH`,
+ * `LIKE`, `CONTAINS`), a pattern, a range, any key (`ISNOTEMPTY`, `ANYTHING`) or one it reads at run
+ * time, which selects records whose names the analyzer cannot list, the named ones too.
+ */
+export function neverRecordKeyOperator(operator: string): "whole" | "excludes" | "part" {
+  const op = operator.trim().toUpperCase().replace(/\s+/g, " ");
+  if (RECORD_KEY_WHOLE.has(op)) return "whole";
+  return RECORD_KEY_EXCLUDING.has(op) ? "excludes" : "part";
+}
+
+/**
+ * The platform's text-search pseudo-fields, in any case (FIX-273 review round 1): a filter on one
+ * searches each record's text, so it may select a named record by a part of its name, through a
+ * query method (`addQuery`, `addOrCondition`, GlideQuery's `where`) as through an encoded query.
+ */
+export function isNeverTextSearchField(field: string): boolean {
+  return /^(?:123textquery321|ir_and_or_query|ir_or_query|ir_and_query)$/.test(field.trim().toLowerCase());
+}
+
+/**
+ * The methods that filter by a field's emptiness, by the operator each stands for (FIX-273 review
+ * round 1): `addNotNullQuery(f)` is `f ISNOTEMPTY`, which selects every record with a key, the
+ * named ones too, and `addNullQuery(f)` is `f ISEMPTY`, which selects none by its key.
+ */
+export const NEVER_NULL_FILTERS: ReadonlyMap<string, string> = new Map([
+  ["addNotNullQuery", "ISNOTEMPTY"],
+  ["addNullQuery", "ISEMPTY"],
+  ["whereNotNull", "ISNOTEMPTY"],
+  ["orWhereNotNull", "ISNOTEMPTY"],
+  ["whereNull", "ISEMPTY"],
+  ["orWhereNull", "ISEMPTY"],
+]);
+
+/** The most sys_ids `before()` reads (FIX-273): a script that holds more is refused as one whose sys_ids it cannot all read. */
+export const NEVER_RECORD_KEYS_MAX = 64;
+
+/**
+ * The sys_ids the texts may hold (FIX-273): each run of 32 or more hexadecimal digits, in any case
+ * (the platform compares a sys_id in any case), read as every 32 of them in a row, so that a key
+ * right after an operator (`groupLIKE…`) counts; in lower case, once each, in order. `before()`
+ * refuses one that is a control's named record's.
+ */
+export function neverRecordKeys(texts: Iterable<string>): string[] {
+  const out = new Set<string>();
+  for (const text of texts) {
+    for (const match of text.matchAll(/[0-9a-f]{32,}/gi)) {
+      const run = match[0].toLowerCase();
+      for (let i = 0; i + 32 <= run.length; i++) out.add(run.slice(i, i + 32));
+    }
+  }
+  return [...out];
+}
+
+/** The key fields of each table of the records matchers, as `before()` reads a record it loads by a key (FIX-273): those of its references. */
+export function neverRecordKeyFieldsCopy(): Record<string, readonly string[]> {
+  const out: Record<string, readonly string[]> = {};
+  for (const [pattern, fields] of RECORD_KEY_FIELDS) out[pattern] = fields.filter((f) => f !== "sys_id");
+  return out;
+}
+
 /**
  * What a TableUtils drop of `table` meets (FIX-154): it deletes the table with every record and
  * field, so every matcher that names the table counts whatever its ops and fields. The table

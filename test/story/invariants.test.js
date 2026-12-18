@@ -29,6 +29,31 @@ const holds = (rule) => {
 /** A copy of a run with its record changed entry by entry. */
 const edited = (run, edit) => ({ ...run, record: run.record.map((entry) => edit(structuredClone(entry)) ?? entry) });
 const firstWrite = (run) => run.record.findIndex((entry) => entry.what === "post" && entry.kind === "write");
+/** The operations of a step's change set as the agent wrote it, or of every step. */
+const opsOf = (run, step) =>
+  run.record
+    .filter((entry) => entry.what === "file" && (step === undefined ? entry.file.startsWith("changes/") : entry.file === `changes/${step}.json`))
+    .flatMap((entry) => entry.doc.ops);
+/** How a card names an operation's target (B-912): an insert by its ref and new id, a {ref} by its ref and id, a {sysId} by its id alone. */
+const formatOf = (op) => (op.op === "insert" ? "insert" : `${op.op} {${Object.keys(op.target)[0]}}`);
+/**
+ * A copy of a run whose card for a step does not name its operation `at`'s target. Every occurrence of the names rule 2
+ * looks for (the ref, and the short sys_id: B-912's first 8 characters) goes from the card's text, wherever it stands,
+ * the random key's fingerprint and the hashes included; the placeholder is no name's character, so no seam joins one.
+ */
+function untarget(run, step, at) {
+  const op = opsOf(run, step)[at];
+  const target = op.op === "insert" ? { ref: op.ref } : op.target;
+  const ids = new Map(run.journal.filter((line) => line.type === "ledger").flatMap((line) => line.entries.map((entry) => [entry.ref, entry.sysId])));
+  const names = "sysId" in target ? [target.sysId.slice(0, 8)] : [target.ref, ids.get(target.ref).slice(0, 8)];
+  const hash = run.journal.find((line) => line.type === "card" && line.step === step).cardHash;
+  const mutant = edited(run, (entry) => {
+    if (entry.what === "shown" && entry.verb === "story approve" && !entry.secret && entry.text.includes(`story "${run.story}" · step "${step}" ·`))
+      entry.text = names.reduce((text, name) => text.replaceAll(name, "…"), entry.text);
+    return entry;
+  });
+  return { op, hash, mutant };
+}
 
 test("rule 1: the person approves the plan and the frame with a signature; without it nothing is written", () => {
   holds(rule1);
@@ -44,7 +69,7 @@ test("rule 1: the person approves the plan and the frame with a signature; witho
 
 test("rule 2: before every change the person sees exactly what will change and signs that card alone; per step, never zero", () => {
   holds(rule2);
-  const [clean] = runs;
+  const [clean, s1Clean] = runs;
   assert.match(rule2(mutate(clean, "signature")).join("\n"), /without exactly one signature/);
   assert.match(rule2(mutate(clean, "preview")).join("\n"), /without its preview and card/);
   assert.match(rule2(mutate(clean, "check")).join("\n"), /not verified before the next/);
@@ -56,12 +81,20 @@ test("rule 2: before every change the person sees exactly what will change and s
     return entry;
   });
   assert.match(rule2(unseen).join("\n"), /without the person seeing every change/);
-  const untargeted = edited(clean, (entry) => {
-    if (entry.what === "shown" && entry.verb === "story approve" && !entry.secret)
-      entry.text = entry.text.replace(/ ref "i3"/g, "").replace(/ "[0-9a-f]{8}"/g, "");
-    return entry;
-  });
+  const untargeted = untarget(clean, "c3", 0).mutant;
   assert.match(rule2(untargeted).join("\n"), /without the person seeing every change/, "a remove whose target the card does not show");
+  // Each format a card names a target in, stripped on a card of its own; a format the runs' cards hold and this list does not fails here.
+  const formats = { insert: [clean, "c1", 2], "update {ref}": [clean, "c2", 0], "remove {ref}": [clean, "c3", 0], "update {sysId}": [s1Clean, "c2", 0] };
+  assert.deepEqual(Object.keys(formats).sort(), [...new Set([clean, s1Clean].flatMap((run) => opsOf(run)).map(formatOf))].sort());
+  for (const [format, [run, step, at]] of Object.entries(formats)) {
+    const { op, hash, mutant } = untarget(run, step, at);
+    assert.equal(formatOf(op), format);
+    assert.deepEqual(
+      rule2(mutant),
+      [`card ${hash.slice(0, 12)} signed without the person seeing every change it makes`],
+      `${format}: a target the card does not show`,
+    );
+  }
   const elsewhere = edited(clean, (entry) => {
     if (entry.what === "post" && entry.verb === "story verify") entry.writes = 1;
     return entry;

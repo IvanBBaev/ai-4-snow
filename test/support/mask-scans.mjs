@@ -1,7 +1,7 @@
 // FIX-002's scans stay linear (FIX-132): every new shape, and the test of one reading, which
 // test/mask-linear-scans-1.test.js and test/mask-linear-scans-2.test.js run for two readings each (FIX-246).
 import { test } from "node:test";
-import { assertCostRatio } from "./timing.mjs";
+import { UNDER_COVERAGE, assertCostRatio } from "./timing.mjs";
 
 /** Every new shape of FIX-002's scans: `fill` repeats a text up to the size. */
 const shapes = (fill, QUOTE_RUN) => [
@@ -134,13 +134,18 @@ const assertCostPerCharacter = (mask, small, large, most, what) =>
 
 const filled = (size) => (unit) => unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
 // The small size is well over every fixed limit of the scans (SCAN_MAX, 512, is the longest), so linear work costs about
-// the same per character in both: up to 4 times, 8 on a busy machine. Quadratic work measured 17 to 47 times.
-const [small, large] = [1 << 11, 1 << 16].map((size) => shapes(filled(size), '"'.repeat(size / 4)));
+// the same per character in both: up to 3 times on a busy machine. Quadratic work measured 12 to 42 times.
+// On the test legs neither size is 64 KB (CHORE-010): there the heap's growth costs a character of some shapes about
+// five times what it costs at 32 KB or at 128 KB, on every run (one run of `[REDACTED:secret] = '` collects the young
+// generation seven times at 64 KB, none at 32 KB), which took the ratio against 2 KB to 368 to 393 times on a slow
+// runner. At 4 KB, 128 KB, 512 KB and 2 MB a character costs the same. The coverage legs assert no ratio (FIX-151), so
+// there the sizes stay 2 KB and 64 KB, and a file keeps the time it takes there.
+const [small, large] = (UNDER_COVERAGE ? [1 << 11, 1 << 16] : [1 << 12, 1 << 17]).map((size) => shapes(filled(size), '"'.repeat(size / 4)));
 const regexes = (size, unit) => `${filled(size)(unit)} gr.addEncodedQuery('u_tokenLIKEab cd')`;
 
 /** The test that FIX-002's scans stay linear in `what`, the reading `mask`. */
 export function scansStayLinear(what, mask) {
-  test(`FIX-002's scans stay linear in ${what}: a character of each new shape costs about the same in 2 KB and in 64 KB, and in two megabytes of unclosed regular expressions`, () => {
+  test(`FIX-002's scans stay linear in ${what}: a character of each new shape costs about the same in 4 KB and in 128 KB, and in two megabytes of unclosed regular expressions`, () => {
     small.forEach((input, i) => assertCostPerCharacter(mask, input, large[i], 10, `${JSON.stringify(input.slice(0, 24))}…`));
     // The scans for the ends of unclosed regular expressions share a budget. Without it each reads on to SCAN_MAX: linear
     // too, so no two sizes tell it, but many times the work. So two megabytes of them are held against expressions that a

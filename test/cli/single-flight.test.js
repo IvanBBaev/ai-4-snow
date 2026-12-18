@@ -46,6 +46,13 @@ const CANCEL = { "GET cancel_my_transaction.do": { body: "" } };
 const LOGIN_PAGE = { body: '<form action="login.do"><input name="user_password"></form>' };
 /** A test that holds a request or a child process open fails within seconds if a change leaves it hanging. */
 const HELD = { timeout: 30_000 };
+/**
+ * A test of a dozen runs or more, each taking its lock, journaling and ending, waits on events only (a run's end, a held
+ * request's arrival), and a busy machine stretches its runs' work: shared Windows CI runners took 44 s and 37 s, a loaded
+ * developer machine over 90 s (CHORE-010). So it takes no limit of its own, only the runner's: a run left hanging still
+ * ends at its own deadline (--timeout), and a promise that nothing can settle fails the test once the event loop is empty.
+ */
+const MANY_RUNS = {};
 const sha256 = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 const iso = (ms) => new Date(ms).toISOString();
 
@@ -214,7 +221,7 @@ test("while one run is in flight, another script and another instance run; anoth
 
 test(
   "the lock is released on every outcome: ok, a script error, a timeout, an interrupt, a transport error before and after the POST (B-023)",
-  HELD,
+  MANY_RUNS,
   async () => {
     const reset = () => {
       throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
@@ -355,7 +362,7 @@ test(
 
 test(
   "a write's marker: on disk before its sign-in, removed by a final outcome and by every end before its POST, kept by an unknown one; a read writes none (B-023, Am1)",
-  HELD,
+  MANY_RUNS,
   async () => {
     const { env, files } = setup();
     const write = ["run", files.write, "-i", "dev", ...(await approvedFlags(env, files.write))];

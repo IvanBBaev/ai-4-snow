@@ -1,7 +1,7 @@
 // The story's state machine and the typed refusal table (B-902 stub; B-906 fills it).
 import refusals from "./data/refusals.v1.json" with { type: "json" };
 import { notBuilt } from "./types.js";
-import type { Await, FrameState, JournalEvent, Refusal, StepState, StoryId } from "./types.js";
+import type { Await, FrameState, JournalEvent, Refusal, StepName, StepState, StoryId } from "./types.js";
 
 /** The refusal table of `refusals.v1.json`: the values B-279 reserves, by family. */
 export const REFUSAL_TABLE: typeof refusals = refusals;
@@ -10,7 +10,8 @@ export const REFUSAL_TABLE: typeof refusals = refusals;
 export interface StoryState {
   story: StoryId;
   frame: { state: FrameState; frameId: string | null; expiresAt: string | null };
-  steps: { step: string; state: StepState }[];
+  /** One entry per step, keyed by the step's name its journal lines carry (FIX-236), in the order the journal names them. */
+  steps: { step: StepName; state: StepState }[];
   next: string;
   await: Await;
 }

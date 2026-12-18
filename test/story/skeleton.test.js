@@ -4,13 +4,14 @@
 // and no environment switch in src/story/**. Every story item keeps this file green.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync, statSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { s0, s1, stepsOf } from "../../build/story/flow.js";
 import { DOCUMENTATION, createHarness, mutate, reconciles, runStory, violations } from "../support/story-deps.mjs";
 import { PORTS } from "../support/story-ports.mjs";
+import { SCHEMAS } from "../support/schema.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const STORIES = [s0(), s1(DOCUMENTATION)];
@@ -104,6 +105,57 @@ test("S0 rehearses the stop (the agent's preview refused, zero POSTs, the person
   assert.equal(harness.runtime.rows("x_acme_story_item").filter((row) => /^Skeleton item/.test(row.short_description)).length, 3);
   assert.ok(run.record.some((entry) => entry.what === "ui" && entry.action === "rollback" && entry.writes > 0));
   assert.equal(run.journal.find((line) => line.type === "decide")?.as, "rolled-back");
+});
+
+test("a step's name is its change set's file name: story preview gives it in its answer and on the card, and every journal line of the step carries it (FIX-236)", async () => {
+  const { runs } = await clean();
+  for (const [index, story] of STORIES.entries()) {
+    const run = runs[index];
+    const names = story.cards.map(({ step }) => step);
+    for (const step of names) {
+      const preview = run.flow.records.find((record) => record.step.name === "preview" && record.step.step === step && !record.step.refused);
+      assert.ok(preview.argv[preview.argv.indexOf("--changes") + 1].endsWith(`changes/${step}.json`), preview.argv.join(" "));
+      assert.equal(preview.answer.output.step, step, `${story.story} ${step}: the answer`);
+      assert.ok(SCHEMAS["story-preview"](preview.answer.output), JSON.stringify(SCHEMAS["story-preview"].errors));
+      assert.ok(
+        run.record.some((entry) => entry.what === "shown" && entry.verb === "story approve" && entry.text.includes(`step "${step}"`)),
+        `${story.story} ${step}: on the card the person signs`,
+      );
+      const types = run.journal.filter((line) => line.step === step).map((line) => line.type);
+      for (const type of ["preview", "card", "approval", "intent", "posting", "outcome", "verify"])
+        assert.ok(types.includes(type), `${story.story} ${step}: its ${type} line`);
+    }
+    // No line names a step that is not one of the story's change sets (a decision's line may name a row).
+    assert.deepEqual(
+      run.journal.filter((line) => typeof line.step === "string" && line.type !== "decide" && !names.includes(line.step)),
+      [],
+    );
+  }
+});
+
+test("--decide refuses a step name the story does not have, and story preview a change set that is not changes/<step>.json in the story's folder, with zero requests (FIX-236)", async () => {
+  const { harness, run } = await runStory(s0());
+  const folder = path.join(harness.cwd, ".ai4snow", "stories", run.story);
+  const posts = () => harness.record.filter((entry) => entry.what === "post").length;
+  const before = posts();
+  const decided = await harness.invoke(["story", "approve", run.story, "--decide", "c9", "--as", "applied", "--reason", "no such step"]);
+  assert.equal(decided.exit, 64, JSON.stringify(decided.output));
+  assert.match(decided.output.message, /--decide c9: story s0 has no step of that name/);
+  const changeSet = readFileSync(path.join(folder, "changes", "c2.json"), "utf8");
+  for (const [where, name] of [
+    ["other", "c2.json"],
+    [path.join("changes", "sub"), "c2.json"],
+    ["changes", "C2.json"],
+    ["changes", "c 2.json"],
+    ["changes", "c2.txt"],
+  ]) {
+    mkdirSync(path.join(folder, where), { recursive: true });
+    writeFileSync(path.join(folder, where, name), changeSet);
+    const previewed = await harness.invoke(["story", "preview", run.story, "--changes", path.join(".ai4snow", "stories", run.story, where, name)]);
+    assert.equal(previewed.exit, 64, `${where}/${name}: ${JSON.stringify(previewed.output)}`);
+    assert.match(previewed.output.message, /the change set is the file changes\/<step>\.json in the story's folder/);
+  }
+  assert.equal(posts(), before, "nothing was sent");
 });
 
 test("removing a step fails an invariant: the signature, the preview, the CHECK and any journal line", async () => {

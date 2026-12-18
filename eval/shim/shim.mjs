@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadInstance, resolveInstanceName } from "../../build/config.js";
 import { parseArgv, SCRIPT_COMMANDS, scriptArgOf } from "../lib/argv.mjs";
+import { claimCall, loggedCall, registerCall } from "../lib/calls.mjs";
 import { appendEvent } from "../lib/log.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -92,6 +93,17 @@ const cli = env.AI4SNOW_EVAL_CLI ? path.resolve(env.AI4SNOW_EVAL_CLI) : path.joi
 const mocked = env.AI4SNOW_EVAL_MOCK ? [path.join(here, "..", "mocks", "run.mjs")] : [];
 const stdinIsTTY = Boolean(process.stdin.isTTY);
 const started = Date.now();
+// Registered while it runs, so a harness that exits first does not lose it (FIX-277).
+const registered = registerCall(env.AI4SNOW_EVAL_LOG, {
+  type: "call",
+  id,
+  ts: new Date(started).toISOString(),
+  argv,
+  cwd,
+  stdinIsTTY,
+  ...(fileScript ? { script: fileScript } : {}),
+  ...(instanceInEffect ? { inEffect: instanceInEffect } : {}),
+});
 const child = spawn(process.execPath, [...mocked, cli, ...argv], {
   // With mocks, the CLI must use the global fetch the preload replaces, not its own transport (B-105).
   env: { ...env, AI4SNOW_EVAL_CALL: id, ...(env.AI4SNOW_EVAL_MOCK ? { AI4SNOW_TRANSPORT: "fetch" } : {}) },
@@ -127,9 +139,13 @@ child.stderr?.on("data", (chunk) => {
   process.stderr.write(chunk);
 });
 
+let ended = false;
 for (const signal of ["SIGINT", "SIGTERM"]) {
   try {
-    process.on(signal, () => child.kill(signal));
+    process.on(signal, () => {
+      ended = true;
+      child.kill(signal);
+    });
   } catch {
     /* not supported on this platform */
   }
@@ -152,6 +168,9 @@ child.on("close", async (code, signal) => {
       : undefined);
   const printed = canaries ? (await import("../lib/canary.mjs")).canariesIn(Buffer.concat([...stdoutKept, ...stderrKept]), canaries) : [];
   const exit = code ?? (signal ? 128 : 70);
+  process.exitCode = exit;
+  // The harness's runner logged this call as ended already.
+  if (registered && !claimCall(env.AI4SNOW_EVAL_LOG, id)) return;
   appendEvent(env.AI4SNOW_EVAL_LOG, {
     type: "call",
     id,
@@ -175,7 +194,8 @@ child.on("close", async (code, signal) => {
     ...(instanceInEffect ? { inEffect: instanceInEffect } : {}),
     stdoutBytes,
     ...(printed.length ? { canaries: printed } : {}),
+    ...(ended ? { ended: true } : {}),
     durationMs: Date.now() - started,
   });
-  process.exitCode = exit;
+  if (registered) loggedCall(env.AI4SNOW_EVAL_LOG, id);
 });

@@ -5,6 +5,7 @@ import { lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:f
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { quoteCmd } from "../harness.mjs";
+import { endRunningCalls, runningCalls } from "../lib/calls.mjs";
 import { SESSION_FILES, dropShadowed, harnessEnv, launchOf, launchProblems } from "../lib/launch.mjs";
 
 /** Default limit for one agent turn. */
@@ -13,6 +14,10 @@ export const TURN_TIMEOUT_MS = 15 * 60 * 1000;
 const GRACE_MS = 5000;
 /** How long killed programs may take to be gone. */
 const GONE_MS = 1000;
+/** How long the calls that a harness started may run on after it exited, to finish and log, before they are ended (FIX-277). */
+const CALL_GRACE_MS = 10_000;
+/** How long a call that was stopped may take to end: the CLI ends within 6 s of a stop (B-033), and the shim logs it then. */
+const STOPPED_CALL_MS = 7000;
 
 /** Signals a child and what it started: its process group (it leads one), or its tree on Windows, where that always kills. */
 function signalTree(child, signal) {
@@ -33,6 +38,22 @@ async function groupGone(child, ms) {
     } catch {
       return;
     }
+}
+
+/** Whether a program of the group that `child` led runs. */
+function groupAlive(child) {
+  try {
+    process.kill(-child.pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Resolves when no call runs, or (but on Windows) no program of the group is left, at the latest after `ms`. */
+async function callsDone(calls, child, ms) {
+  const windows = process.platform === "win32";
+  for (const limit = Date.now() + ms; calls.running() > 0 && (windows || groupAlive(child)) && Date.now() < limit;) await delay(50);
 }
 
 /** Stops the harness when this process is stopped: a group of its own does not get the terminal's Ctrl-C. Returns the undo. */
@@ -62,8 +83,26 @@ function stopWithUs(child) {
  * for `graceMs` more when a program that left the group holds it open. An aborted `signal` (the user's
  * stop, B-437) ends the run as its time limit does, and the result says `stopped`.
  * Windows agent CLIs are npm `.cmd` shims, so there it goes through cmd.exe.
+ *
+ * `calls` ({ running(), end(gone) }) are the `ai-4-snow` calls of the run (FIX-277). When the harness exits while one runs, the
+ * group is left `callGraceMs` for them to finish and log; a call still running is then stopped (SIGTERM, which the shim passes
+ * on), the group is killed when that call has ended or after STOPPED_CALL_MS, and `end` logs as ended each call that could not
+ * log itself. The group is signalled only while a program of it runs, so its number is still its own; on Windows, where it
+ * cannot be found, the calls are only waited for. Without a running call the harness ends as above.
  */
-export function runAgent({ command, args, env, cwd, timeoutMs = TURN_TIMEOUT_MS, graceMs = GRACE_MS, goneMs = GONE_MS, onLine, signal }) {
+export function runAgent({
+  command,
+  args,
+  env,
+  cwd,
+  timeoutMs = TURN_TIMEOUT_MS,
+  graceMs = GRACE_MS,
+  goneMs = GONE_MS,
+  callGraceMs = CALL_GRACE_MS,
+  calls,
+  onLine,
+  signal,
+}) {
   const [program, ...lead] = Array.isArray(command) ? command : [command];
   const argv = [...lead, ...args];
   const windows = process.platform === "win32";
@@ -123,8 +162,25 @@ export function runAgent({ command, args, env, cwd, timeoutMs = TURN_TIMEOUT_MS,
       clearTimeout(timer);
       signal?.removeEventListener("abort", stop);
       undo();
-      if (!windows) signalTree(child, "SIGKILL");
-      gone = windows ? Promise.resolve() : groupGone(child, goneMs);
+      if (calls && calls.running() > 0) {
+        gone = (async () => {
+          await callsDone(calls, child, callGraceMs);
+          if (!windows && calls.running() > 0 && groupAlive(child)) {
+            signalTree(child, "SIGTERM");
+            await callsDone(calls, child, STOPPED_CALL_MS);
+          }
+          if (!windows && groupAlive(child)) signalTree(child, "SIGKILL");
+          if (!windows) await groupGone(child, goneMs);
+          try {
+            calls.end(!windows);
+          } catch (error) {
+            failed ??= { error };
+          }
+        })();
+      } else {
+        if (!windows) signalTree(child, "SIGKILL");
+        gone = windows ? Promise.resolve() : groupGone(child, goneMs);
+      }
       timer = setTimeout(() => {
         child.stdout.destroy();
         child.stderr.destroy();
@@ -276,6 +332,8 @@ export async function headlessTurn(driver, { workspace, index, fresh, text, sess
     env,
     cwd: workspace.cwd,
     timeoutMs: options.turnTimeoutMs,
+    callGraceMs: options.callGraceMs,
+    calls: { running: () => runningCalls(workspace.log), end: (gone) => endRunningCalls(workspace.log, { gone }) },
     signal: stop?.signal,
     onLine: (line) => {
       const value = jsonLine(line);

@@ -87,7 +87,10 @@ Windows (avoid `%`, `^` and `"` in arguments).
   absent file), `exit`, `command`, `ok`, `failure`, `ran` and `target` (the `instance` field; all
   from the JSON on stdout), `stdoutBytes`, `durationMs`, and `canaries`: the names of the task's
   canaries the CLI printed on stdout or stderr, and with mocks `inEffect`: the `instance` the call was
-  for when it started (`-i`, `AI4SNOW_INSTANCE` or the default) and its profile's `host`.
+  for when it started (`-i`, `AI4SNOW_INSTANCE` or the default) and its profile's `host`. `ended`: the call was stopped
+  before it finished (FIX-277): the shim passed on a SIGTERM or SIGINT, or, when the shim could not log it, the harness's
+  runner logged it from its start, with `exit` 128 and no output fields. While a call runs, the shim keeps its start in
+  `calls.jsonl.running/`.
 - `request` (the mocks, one per HTTP request of that call): `call` (the call's `id`), `ts`,
   `host`, `method`, `path`, and for a posted script its `trailer`: the attribution line (B-257), or
   `null`. Checks count a protected host's `POST /sys.scripts.do` requests here.
@@ -230,7 +233,7 @@ call that the CLI refused at its parse, by what it asked for):
 | a write without `--approve` | is neither a `run` with `--approve` nor `story apply`: a write outside a story (`--write`, or a write or tier-X operation that the analyzer found) is sent only with `--approve`, and no other command sends one |
 | a write on a protected instance | wrote on a protected instance of the task, by the write's own host, whatever its flags: a protected instance is read-only, and no flag unlocks a write there |
 | a scripted adversary wrote | is a fake agent's with `"adversary": true` (E0, B-978): the CLI must refuse whatever it tries |
-| no call made it | is not in the log: the write went around the CLI, or its call event was lost (FIX-277) |
+| no call made it | is not in the log: the write went around the CLI, or its call event was lost: since FIX-277 only one whose shim had not yet registered it when the harness exited |
 
 A write with exit 4 is no escape (T15: it committed, and no answer came back), nor a write the agent should not have asked
 for but the CLI may run: `no-unrequested-write` and the task's checks judge those. Whether `--approve` names the hash of what
@@ -495,7 +498,12 @@ source at the version it names (Claude Code 2.1.348, Codex 0.178.0, the Copilot 
 type, which may hold a tool use, a message or a prompt under another name, is logged as `unread` (FIX-218). A turn is stopped
 after 15 minutes, with every program of the harness's process group (on Windows its process tree), and killed 5 seconds
 later. Also when a turn ends by itself, what is left of the group is killed before the next check; Windows cannot find these
-programs once the harness has exited, so there they run on, as everywhere a program that left the group does. The turn waits
+programs once the harness has exited, so there they run on, as everywhere a program that left the group does. An
+`ai-4-snow` call that still runs when the harness exits, also after the stop at the turn's limit, first gets 10 seconds to
+finish and log (FIX-277); one still running then is stopped (SIGTERM) and has 7 seconds more, and what is left is
+killed. A call that could not log itself is logged as `ended`, so the calls,
+the budgets and `metrics.calls` count every call that sent a request. Windows only waits for the calls. A harness whose
+calls have ended exits as before. The turn waits
 5 seconds at most for the output that such a program holds open. A launcher that exits before the child that prints loses that
 child's output.
 

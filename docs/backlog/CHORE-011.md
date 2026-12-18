@@ -1,12 +1,12 @@
 ---
 id: CHORE-011
 title: The discover's peak-RSS test holds on every Node version the CI runs, and README states the bound as the test checks it
-status: todo
+status: done e155df2b4
 wave: CHORE
 lane: INFRA
 milestone: 0.9-internal
 priority: 1
-depends: 
+depends:
 protection:
 decisions: OD-68, OD-77
 touches: test/knowledge-rss.perf.js, test/support/discover-rss.mjs, README.md

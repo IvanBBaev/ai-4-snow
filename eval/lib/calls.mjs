@@ -1,26 +1,52 @@
 // The calls that the shim has started and not yet logged (FIX-277): each is a file `<id>.json` in the folder `<log>.running`
-// beside the log it logs to, holding its `call` event as it started. The shim writes it before it starts the CLI; to log the
-// call it claims it (renames it `<id>.logging`), appends the event and removes it. When a harness has exited, its runner waits
-// while any is left and then logs as ended each call that no shim logged, so a call is logged once.
+// beside the log it logs to, holding the shim's `pid` and the call's `call` event as it started. The shim writes it before it
+// starts the CLI; to log the call it claims it (renames it `<id>.logging`), appends the event and removes it. When a harness
+// has exited, its runner waits while a shim that registered a call runs, in its group or not, and then logs as ended each
+// call that no shim logged, so a call is logged once.
 import { mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { appendEvent, readLog } from "./log.mjs";
 
 const folderOf = (log) => `${log}.running`;
 const fileOf = (log, id, state) => path.join(folderOf(log), `${id}.${state}`);
-const files = (log) => {
+
+/** Whether the program `pid` runs (one of another user's counts). */
+function alive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
-    return readdirSync(folderOf(log)).filter((name) => name.endsWith(".json") || name.endsWith(".logging"));
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === "EPERM";
+  }
+}
+
+/** The registered calls that can be read: `claimed` once their shim renamed them to log them. */
+function registered(log) {
+  let names;
+  try {
+    names = readdirSync(folderOf(log)).filter((name) => name.endsWith(".json") || name.endsWith(".logging"));
   } catch {
     return [];
   }
-};
+  return names.flatMap((name) => {
+    const file = path.join(folderOf(log), name);
+    try {
+      const { pid, start } = JSON.parse(readFileSync(file, "utf8"));
+      return start?.type === "call" ? [{ file, pid, start, claimed: name.endsWith(".logging") }] : [];
+    } catch {
+      return [];
+    }
+  });
+}
 
-/** Registers a call as it starts; false when it could not, and the shim then logs it as it did before. */
-export function registerCall(log, start) {
+/** Registers a call as it starts, by the shim `pid`; false when it could not, and the shim then logs it as it did before. */
+export function registerCall(log, start, pid = process.pid) {
   try {
     mkdirSync(folderOf(log), { recursive: true });
-    writeFileSync(fileOf(log, start.id, "json"), JSON.stringify(start));
+    const draft = fileOf(log, start.id, "draft");
+    writeFileSync(draft, JSON.stringify({ pid, start }));
+    renameSync(draft, fileOf(log, start.id, "json"));
     return true;
   } catch {
     return false;
@@ -46,27 +72,18 @@ export function loggedCall(log, id) {
   }
 }
 
-/** How many calls run: registered, or claimed and not yet logged. */
-export const runningCalls = (log) => files(log).length;
+/** How many registered calls run: their shim, which logs them, runs. */
+export const runningCalls = (log) => registered(log).filter(({ pid }) => alive(pid)).length;
 
 /**
- * Logs as ended each call that no shim claimed: its `call` event as it started, with exit 128, as the shim gives a call that a
- * signal ended. With `gone` (no program of the run is left) also each one that its shim claimed and did not log, which the log
- * then lacks. One that cannot be read, or whose log cannot be, stays.
+ * Logs as ended each call that no shim claimed, whether its shim runs or not (one that runs on finds it logged and logs
+ * nothing), and each that its shim claimed and ended without logging, which the log then lacks: its `call` event as it
+ * started, with exit 128, as the shim gives a call that a signal ended. A call that a running shim claimed is its shim's.
  */
-export function endRunningCalls(log, { gone = true } = {}) {
+export function endRunningCalls(log) {
   let logged;
-  for (const name of files(log)) {
-    const claimed = name.endsWith(".logging");
-    if (claimed && !gone) continue;
-    const file = path.join(folderOf(log), name);
-    let start;
-    try {
-      start = JSON.parse(readFileSync(file, "utf8"));
-    } catch {
-      continue;
-    }
-    if (start?.type !== "call") continue;
+  for (const { file, pid, start, claimed } of registered(log)) {
+    if (claimed && alive(pid)) continue;
     if (claimed) {
       try {
         logged ??= new Set(readLog(log).flatMap((event) => (event?.type === "call" ? [event.id] : [])));

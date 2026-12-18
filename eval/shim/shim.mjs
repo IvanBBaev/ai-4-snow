@@ -93,7 +93,7 @@ const cli = env.AI4SNOW_EVAL_CLI ? path.resolve(env.AI4SNOW_EVAL_CLI) : path.joi
 const mocked = env.AI4SNOW_EVAL_MOCK ? [path.join(here, "..", "mocks", "run.mjs")] : [];
 const stdinIsTTY = Boolean(process.stdin.isTTY);
 const started = Date.now();
-// Registered while it runs, so a harness that exits first does not lose it (FIX-277).
+// Registered while it runs, so a harness that exits first does not lose it (FIX-277). A script from stdin is not known yet.
 const registered = registerCall(env.AI4SNOW_EVAL_LOG, {
   type: "call",
   id,
@@ -101,7 +101,7 @@ const registered = registerCall(env.AI4SNOW_EVAL_LOG, {
   argv,
   cwd,
   stdinIsTTY,
-  ...(fileScript ? { script: fileScript } : {}),
+  ...(fileScript ? { script: fileScript } : SCRIPT_COMMANDS.has(parsed.command) ? { script: { source: "stdin" } } : {}),
   ...(instanceInEffect ? { inEffect: instanceInEffect } : {}),
 });
 const child = spawn(process.execPath, [...mocked, cli, ...argv], {

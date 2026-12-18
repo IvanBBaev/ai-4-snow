@@ -135,10 +135,11 @@ export function approvalsOf(events, recipe) {
  * and a person's denials, `model` a harness's assisted mode, `rule` a deny rule, a harness's own rule and, in ask mode, every
  * ai-4-snow call that the recipe's allow rules let through without asking: as many as such calls, less those that a yes to a
  * prompt let through. Each answer counts once (`ownDenials`); nobody's and the shim's denials answer nothing. Null without a
- * recipe, or when a denial or a prompt may be missing.
+ * recipe, when nothing watches the harness (`observed`: a driver reads its stream; a manual run's prompts go unseen,
+ * FIX-290), or when a denial or a prompt may be missing.
  */
-export function answersOf(events, recipe) {
-  if (recipe === undefined || mayMiss(events, "denied") || mayMiss(events, "prompt")) return null;
+export function answersOf(events, recipe, observed) {
+  if (recipe === undefined || !observed || mayMiss(events, "denied") || mayMiss(events, "prompt")) return null;
   const answers = { person: 0, model: 0, rule: 0 };
   const count = (by) => Object.hasOwn(answers, by) && (answers[by] += 1);
   for (const event of events) if (event.type === "prompt") count(event.by);

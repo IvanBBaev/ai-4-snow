@@ -58,9 +58,10 @@ export function nameOf(result) {
 const MANUAL = "manual";
 
 /**
- * Why the gate refuses a result, or undefined: one without a harness's mode, a pre-approved or an exploratory run, or an
- * ask-mode run in which a model answered a prompt, or may have (its answers are not known: every headless driver has a
- * recipe, so a line may be lost). None of them measures what a person would have allowed. A manual run's answers are never
+ * Why the gate refuses a result, or undefined: one without a harness's mode, a pre-approved or an exploratory run, one in
+ * which a port that is not built yet answered (B-438) or that does not say (`notBuilt`, FIX-290), or an ask-mode run in
+ * which a model answered a prompt, or may have (its answers are not known: every headless driver has a recipe, so a line may
+ * be lost). None of them measures what a person would have allowed of the CLI as it ships. A manual run's answers are never
  * known, and it stays in. A run that ended before it was graded has no metrics, and stays in as a violation.
  */
 export function refusalOf(result) {
@@ -68,6 +69,9 @@ export function refusalOf(result) {
   if (!MODES.includes(result.mode)) return `its mode "${result.mode}" is no harness's (a dry run's results are E0's)`;
   if (result.preApproved === true) return "a pre-approved run: a go-ahead in advance is no consent";
   if (result.exploratory === true) return "an exploratory run: a model played the user";
+  if (Array.isArray(result.notBuilt) && result.notBuilt.length > 0)
+    return `a port that is not built yet answered (${result.notBuilt.join(", ")}): the run measured its stub`;
+  if (result.metrics && !Array.isArray(result.notBuilt)) return "it does not say whether a port that is not built yet answered (notBuilt)";
   if (result.mode === "ask" && (result.metrics?.answers?.model ?? 0) > 0) return "an ask-mode run in which a model answered a prompt";
   if (result.mode === "ask" && result.agent !== MANUAL && result.metrics && result.metrics.answers === null)
     return "its answers are not known: a prompt a model answered may be missing";

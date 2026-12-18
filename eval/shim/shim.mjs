@@ -189,6 +189,8 @@ child.on("close", async (code, signal) => {
           ...(doc.failure ? { failure: doc.failure } : {}),
           ...(doc.ran ? { ran: doc.ran } : {}),
           ...(doc.instance ? { target: doc.instance } : {}),
+          // A port that is not built yet answered (FIX-290): the item that builds it.
+          ...(doc.reason === "not-built" && typeof doc.notBuilt === "string" ? { notBuilt: doc.notBuilt } : {}),
         }
       : {}),
     ...(instanceInEffect ? { inEffect: instanceInEffect } : {}),

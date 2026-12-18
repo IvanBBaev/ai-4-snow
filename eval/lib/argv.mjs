@@ -4,6 +4,7 @@
 import { parseArgs } from "node:util";
 import { invocationOf, invocationOptions } from "../../build/cli.js";
 import { InvocationError } from "../../build/invocation.js";
+import { VERBS } from "../../build/story/cli/index.js";
 
 /** Commands that take a script: the shim logs it with the call. */
 export const SCRIPT_COMMANDS = new Set(["run", "check"]);
@@ -13,13 +14,22 @@ export function scriptArgOf(parsed) {
   return SCRIPT_COMMANDS.has(parsed.command) ? parsed.positionals[1] : undefined;
 }
 
-/** Commands that sign in to an instance. */
-export const INSTANCE_COMMANDS = new Set(["run", "probe", "discover"]);
+/** The story verbs that send a request to an instance: the `ask` tier of the CLI's verb table, one POST each. */
+export const STORY_INSTANCE_VERBS = new Set(VERBS.filter((row) => row.tier === "ask").map((row) => row.verb));
 
-/** True when a parsed call signs in to an instance: `run --dry-run` contacts nothing (B-210), and neither does `--help`. */
+/**
+ * True when a parsed call signs in to an instance (FIX-290): `run`, `probe`, `discover`, a story verb of the `ask` tier
+ * (`story preview`, `apply` and `verify`), `history resolve` and `doctor --online`. A command that answers not-built asked
+ * to all the same. `run --dry-run` contacts nothing (B-210), and neither does `--help`.
+ */
 export function contactsInstance(parsed) {
-  if (!INSTANCE_COMMANDS.has(parsed.command) || parsed.options.help !== undefined) return false;
-  return !(parsed.command === "run" && parsed.options["dry-run"] !== undefined);
+  const { command, positionals, options } = parsed;
+  if (options.help !== undefined) return false;
+  if (command === "run") return options["dry-run"] === undefined;
+  if (command === "story") return STORY_INSTANCE_VERBS.has(positionals[1]);
+  if (command === "history") return positionals[1] === "resolve";
+  if (command === "doctor") return options.online !== undefined;
+  return command === "probe" || command === "discover";
 }
 
 /** The graders' shape of a command, its arguments and its option values (a repeated option keeps its last value). */
@@ -45,9 +55,19 @@ function attemptedOf(argv) {
 }
 
 /**
+ * The instance a story verb names: the verb parses its own arguments, and reads `-i`/`--instance` as every command does
+ * (node:util's parseArgs with the CLI's option: `-iprod`, `--instance=prod`, the last one wins, nothing after `--`).
+ */
+function storyInstance(args) {
+  const { values } = parseArgs({ args, strict: false, allowPositionals: true, options: { instance: invocationOptions().instance } });
+  return typeof values.instance === "string" ? { instance: values.instance } : {};
+}
+
+/**
  * `{ command, positionals, options }`, the graders' shape of the CLI's parse. `command` is the row the CLI runs ("" for
  * the version and the main help; `help run` is `run --help`), `positionals` the command and its arguments, and
- * `options` each option given, by its long name, as a string or `true` (a repeated option keeps its last value). An argv
+ * `options` each option given, by its long name, as a string or `true` (a repeated option keeps its last value); of a
+ * story verb, which parses its own arguments, they are its `instance` and the CLI's help and print flags. An argv
  * the CLI refuses before anything runs (exit 64) adds `refused`, the CLI's message, and keeps no command, positional or
  * option: such a call reads no script and contacts nothing. Its `attempted` holds what it asked for, read leniently.
  */
@@ -60,7 +80,8 @@ export function parseArgv(argv) {
     if (!(error instanceof InvocationError)) throw error;
     return { command: "", positionals: [], options: {}, refused: error.message, attempted: attemptedOf(list) };
   }
-  return shape(invocation.command ?? "", invocation.args, invocation.values);
+  const parsed = shape(invocation.command ?? "", invocation.args, invocation.values);
+  return invocation.command === "story" ? { ...parsed, options: { ...parsed.options, ...storyInstance(invocation.args) } } : parsed;
 }
 
 /** The instance a call names with -i/--instance, or undefined (the default instance). */

@@ -34,6 +34,7 @@ import {
   BOOLEAN_METHODS,
   BOOLEAN_TEXT,
   CHARACTER_METHODS,
+  DECODED_OPEN,
   ELEMENT_CALLBACKS as ELEMENT_CALLBACK_METHODS,
   FILLING_METHODS as FILLING,
   FOLD_METHODS,
@@ -41,6 +42,7 @@ import {
   JSON_PART,
   MARK_SHORT,
   MARK_TEXT,
+  MARK_MIXED,
   MARK_UNKNOWN,
   NULL_TEXT,
   NUMBER_METHODS,
@@ -54,6 +56,7 @@ import {
   containerNames,
   decodedInput,
   allUnknown,
+  holdsMark,
   holdsText,
   inProgress,
   engineDecoding,
@@ -63,6 +66,8 @@ import {
   letterRuns,
   wholeDecodings,
   maySpellSwitchMethod,
+  mixedOnly,
+  mixedSilentView,
   ownText,
   radixText,
   repeated,
@@ -81,6 +86,11 @@ export interface ScannedForm {
   readonly offset: number;
   readonly what: string;
   readonly spelling?: SpelledName;
+  /**
+   * A container form that only decodings the script's own text and a value read at run time both reach make (the
+   * lead's call on decodings, mixedOnly): where every form is one, the text test reads such a decoding as no text.
+   */
+  readonly mixed?: true;
 }
 
 /** Characters of the text read back from an offset, at most, to find what encloses it. */
@@ -817,7 +827,7 @@ export function unmodeledScan({ masked, ownFunctions, raw, classesOf, unlisted, 
     return { kind: "choice", of: [name, repeated({ kind: "choice", of: [UNKNOWN_NAME, ...own] })] } as SpelledName;
   });
   const names = containerNames(scanned);
-  const spelledOnly: Array<{ name: SpelledName; at: number }> = [];
+  const spelledOnly: Array<{ name: SpelledName; raw: SpelledName; at: number }> = [];
   let firm = false;
   names.forEach((name, i) => {
     if (name.kind === "text") {
@@ -825,11 +835,12 @@ export function unmodeledScan({ masked, ownFunctions, raw, classesOf, unlisted, 
         note(read[i]!, `'${name.text}' kept in a container`);
         firm = true;
       }
-    } else if (name.kind !== "unknown") spelledOnly.push({ name, at: read[i]! });
+    } else if (name.kind !== "unknown") spelledOnly.push({ name, raw: scanned[i]!, at: read[i]! });
   });
   if (!firm && spelledOnly.length > 0 && maySpellSwitchMethod(spelledOnly.map((one) => one.name))) {
     const first = spelledOnly.slice(0, 16).find((one) => maySpellSwitchMethod([one.name])) ?? spelledOnly[0]!;
-    out.push({ offset: first.at, what: "a name that may spell a never-list method, kept in a container" });
+    const mixed = mixedOnly(spelledOnly.map((one) => one.raw));
+    out.push({ offset: first.at, what: "a name that may spell a never-list method, kept in a container", ...(mixed ? { mixed: true as const } : {}) });
   }
   out.sort((a, b) => a.offset - b.offset);
   // The script's own text an operand the scan read as a run-time value may hold (FIX-292), for the text test.
@@ -1408,6 +1419,10 @@ const MAX_OWN_DEPTH = 16;
 const MAX_REGION_NAMES = 64;
 /** The stores of a container into another variable the scan follows inside one another (unfilled), at most: past them, unread. */
 const MAX_STORE_DEPTH = 256;
+/** The script's own literals reachedPieces reads for one decoder's input, at most: past them, unread (fail closed). */
+const MAX_REACHED_PIECES = 4096;
+/** The script's own literals reaching a decoding through parts the join reader does not read that ownCombos joins, at most. */
+const MAX_OWN_COMBO_PIECES = 3;
 /**
  * The characters the container backstop reads for what the script's own text may give values (reached), in all, at
  * most: values inside one another are each read whole, so past it a value is unread (fail closed).
@@ -1517,6 +1532,8 @@ interface OwnReader {
   rangeRuns(ranges: ReadonlyArray<readonly [number, number]>): readonly string[] | undefined;
   /** Whether a literal with a letter or a digit is among the places a name's value may come from (regionRuns'); undefined past a bound. */
   regionTelling(word: string): boolean | undefined;
+  /** The literals among the places a name's value may come from (regionRuns'); undefined past a bound. */
+  regionPieces(word: string): readonly SpelledName[] | undefined;
   /** The literals in ranges that may be part of a value, each a known text; undefined past a bound. */
   rangePieces(ranges: ReadonlyArray<readonly [number, number]>): readonly SpelledName[] | undefined;
   /** What the script's own text may give a value in a range where the join reader reads a part it cannot read; undefined past a bound. */
@@ -3796,7 +3813,26 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
       hiddenMemo.set(word, runs ?? null);
       return runs;
     };
-    /** Whether a literal with a letter or a digit is among regionRuns' places (reachedOwn); undefined past the bounds. */
+    /** The literals among regionRuns' places (reachedPieces), each name's read once; undefined past the bounds. */
+    const directPiecesMemo = new Map<string, readonly SpelledName[] | null>();
+    const regionPieces = (word: string): readonly SpelledName[] | undefined => {
+      const closure = closureOf(word);
+      if (closure === undefined) return undefined;
+      const out: SpelledName[] = [];
+      for (const name of closure.names) {
+        let pieces = directPiecesMemo.get(name);
+        if (pieces === undefined) {
+          const direct = directOf(name);
+          pieces = (direct === null ? undefined : rangePieces([...direct.ranges, ...direct.writes])) ?? null;
+          directPiecesMemo.set(name, pieces);
+        }
+        if (pieces === null) return undefined;
+        out.push(...pieces);
+        if (out.length > MAX_REACHED_PIECES) return undefined;
+      }
+      return out;
+    };
+    /** Whether a literal with a letter or a digit is among regionRuns' places; undefined past the bounds. */
     const regionTelling = (word: string): boolean | undefined => {
       const closure = closureOf(word);
       if (closure === undefined) return undefined;
@@ -3886,7 +3922,19 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
         }
       return texts;
     };
-    return { own, read, regionRuns, rangeRuns, regionTelling, rangePieces, reached, iterated: new Set([...iterated, ...params.keys()]), sources, valueEnd };
+    return {
+      own,
+      read,
+      regionRuns,
+      rangeRuns,
+      regionTelling,
+      regionPieces,
+      rangePieces,
+      reached,
+      iterated: new Set([...iterated, ...params.keys()]),
+      sources,
+      valueEnd,
+    };
   };
 
   // The calls, found in one pass; their inputs read by the join reader together.
@@ -3994,32 +4042,61 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
     if (runtimeText(s, e)) return UNKNOWN_NAME;
     if (ownRange(s, e)) return MARK_TEXT;
     // The script's own text and a part the scan does not know (FIX-292 round 3, the lead's call of 05:02, 2026-12-18):
-    // the known parts where the join reader reads them, each alternative decoded apart (decodedInput), and the own
-    // decoding besides where the script's own text may reach a part it reads as unknown (reachedOwn), as the walk's
-    // tellMark keeps it.
+    // the known parts where the join reader reads them, each alternative decoded apart (decodedInput), and where the
+    // script's own text may reach a part it reads as unknown (reachedPieces), a decoding both reach (the lead's call on
+    // decodings: MARK_MIXED, at least the straddle's X; foldCall keeps the whole names those literals spell decoded
+    // alone), past the reader's bounds the script's own text (fail closed).
     const known = holdsText(name) ? name : MARK_UNKNOWN;
-    return reachedOwn(s, e) ? choiceOf([known, MARK_TEXT]) : known;
+    const pieces = reachedPieces(s, e);
+    if (pieces === undefined) return choiceOf([known, MARK_TEXT]);
+    if (!pieces.some(telling)) return known;
+    return ownCombos(pieces) === undefined ? choiceOf([known, MARK_TEXT]) : choiceOf([known, MARK_MIXED]);
+  };
+  /** A literal with a letter or a digit, which may be the script's own part of a value (reachedPieces). */
+  const telling = (piece: SpelledName): boolean => piece.kind === "text" && /[A-Za-z0-9]/.test(piece.text);
+  /**
+   * The texts the script's own literals that reach a value through parts the join reader does not read may make (the
+   * lead's call on decodings): each sequence of them, any of them any number of times, no longer than there are of
+   * them, where at most MAX_OWN_COMBO_PIECES do (the scan does not read how its own code joins them); undefined past it,
+   * the script's own text it cannot spell (fail closed).
+   */
+  const ownCombos = (pieces: readonly SpelledName[]): string[] | undefined => {
+    const texts = [...new Set(pieces.filter(telling).map((piece) => (piece as { text: string }).text))];
+    if (texts.length > MAX_OWN_COMBO_PIECES) return undefined;
+    const out: string[] = [];
+    let level = [""];
+    for (let length = 1; length <= texts.length; length++) {
+      level = level.flatMap((before) => texts.map((text) => before + text));
+      out.push(...level);
+    }
+    return out;
   };
   /**
-   * Whether the script's own text may reach a part of the value in a range the join reader reads as unknown (FIX-292
+   * The script's own literals that may reach a part of the value in a range the join reader reads as unknown (FIX-292
    * round 3): a literal inside a call's arguments, a list or an object there that may be part of a value (valuePiece),
    * or one of the places a name there may get its value from (regionPieces); a literal at the range's own level is a
-   * part the join reader reads. A literal counts where it holds a letter or a digit; past the reader's bounds, yes.
+   * part the join reader reads. Undefined past the reader's bounds (MAX_REACHED_PIECES too).
    */
-  const reachedOwn = (start: number, end: number): boolean => {
+  const reachedPieces = (start: number, end: number): SpelledName[] | undefined => {
     const reader = (ownReader ??= buildOwnReader());
     const [s, e] = inner(start, end);
-    const telling = (pieces: readonly SpelledName[] | undefined): boolean =>
-      pieces === undefined || pieces.some((piece) => piece.kind === "text" && /[A-Za-z0-9]/.test(piece.text));
+    const out: SpelledName[] = [];
     const nested = bracketsIn(start, end);
-    if (nested.length > 0 && telling(reader.rangePieces(nested))) return true;
+    if (nested.length > 0) {
+      const pieces = reader.rangePieces(nested);
+      if (pieces === undefined) return undefined;
+      out.push(...pieces);
+    }
     for (const match of m.slice(s, e).matchAll(FREE_NAME)) {
       const word = match[0].replace(/^[^A-Za-z_$]+/, "");
       if (OWN_WORDS.has(word) && word !== "this" && word !== "arguments") continue;
       if (!declaredName(word) && word !== "this" && word !== "arguments") continue;
-      if (reader.regionTelling(word) !== false) return true;
+      const pieces = reader.regionPieces(word);
+      if (pieces === undefined) return undefined;
+      out.push(...pieces);
+      if (out.length > MAX_REACHED_PIECES) return undefined;
     }
-    return false;
+    return out;
   };
   const choiceOf = (of: SpelledName[]): SpelledName => (of.length === 1 ? of[0]! : { kind: "choice", of });
   /**
@@ -4069,7 +4146,30 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
               return choiceOf([...chars].map(textName));
             });
             name = parts.length === 1 ? parts[0]! : { kind: "join", parts };
-          } else name = own ? (args.length < SHORTEST_SWITCH ? MARK_SHORT : MARK_TEXT) : MARK_UNKNOWN;
+          } else if (own) name = args.length < SHORTEST_SWITCH ? MARK_SHORT : MARK_TEXT;
+          else if (args.some(([s, e], i) => values[i] !== undefined || ownRange(s, e))) {
+            // The script's own codes beside a value read at run time (the lead's call on decodings): at least the
+            // straddle's X, and a switch method's whole name its known codes spell together, beside it.
+            const whole: SpelledName[] = [];
+            let known: number[] = [];
+            const spell = (): void => {
+              let text: string | undefined;
+              try {
+                text = known.length > 0 ? codes(...known) : undefined;
+              } catch {
+                text = undefined;
+              }
+              for (const match of text?.matchAll(/[A-Za-z0-9_$]+/g) ?? [])
+                if (wholeSwitch(match[0])) whole.push({ kind: "join", parts: [DECODED_OPEN, textName(match[0]), DECODED_OPEN] });
+              known = [];
+            };
+            for (const value of values) {
+              if (value !== undefined) known.push(value);
+              else spell();
+            }
+            spell();
+            name = choiceOf([MARK_MIXED, ...whole]);
+          } else name = MARK_UNKNOWN;
         }
       }
     } else if (args.length === 0) name = textName("undefined");
@@ -4091,7 +4191,7 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
           if ((read !== undefined && read.end === e) || holdsText(spelled.get(s) ?? UNKNOWN_NAME)) loose.push(...bracketsIn(s, e));
           else loose.push([s, e]);
         }
-        const precise = inProgress(input) ? undefined : letterRuns(input, escapes, UNKNOWN_NAME, wholeSwitch);
+        const precise = inProgress(input) ? undefined : letterRuns(input, escapes, DECODED_OPEN, wholeSwitch);
         const runs = (ownReader ??= buildOwnReader()).rangeRuns(loose);
         name =
           precise === undefined || runs === undefined
@@ -4100,9 +4200,20 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
       } else if (escapes === undefined && decoding !== undefined && !ownText(input) && !inProgress(input)) {
         // A decoder by groups (base64): a switch method's whole name a known text of the script's own spells decoded
         // alone, beside a value read at run time (as the walk reads it, the lead's call of 05:02, 2026-12-18).
-        const whole = wholeDecodings(input, decoding, UNKNOWN_NAME, wholeSwitch);
+        const whole = wholeDecodings(input, decoding, DECODED_OPEN, wholeSwitch);
         if (whole === undefined) name = choiceOf([name, MARK_TEXT]);
         else if (whole.length > 0) name = choiceOf([name, ...whole]);
+      }
+      // A decoding the script's own literals reach through a part the join reader does not read (the lead's call on
+      // decodings): the whole names the texts they may make spell decoded alone, at any offset a part before it may
+      // leave, beside it (inputAt fails closed where they may make more than ownCombos reads).
+      if (decoding !== undefined && holdsMark(input, MARK_MIXED)) {
+        const combos = (inputs.get(call) ?? []).flatMap(([s, e]) => ownCombos(reachedPieces(s, e) ?? []) ?? []).map(textName);
+        if (combos.length > 0) {
+          const whole = wholeDecodings({ kind: "join", parts: [DECODED_OPEN, choiceOf(combos)] }, decoding, DECODED_OPEN, wholeSwitch);
+          if (whole === undefined) name = choiceOf([name, MARK_TEXT]);
+          else if (whole.length > 0) name = choiceOf([name, ...whole]);
+        }
       }
     }
     at.set(call.start, { name, end: call.end });
@@ -4925,7 +5036,7 @@ const NOT_CALLEE: ReadonlySet<string> = new Set([
  * first in a template's `${…}`, is read with it: the reader takes such operands in (past its own
  * nesting bound one is unread, which counts as listed).
  */
-export function partialSpellings(masked: MaskedSource): SpelledName[] {
+export function partialSpellings(masked: MaskedSource, mixedSilent = false): SpelledName[] {
   const { text: m } = masked;
   const n = m.length;
   const literalStart = new Map([...masked.strings, ...masked.templates].map((literal) => [literal.end - 1, literal.start]));
@@ -5029,5 +5140,5 @@ export function partialSpellings(masked: MaskedSource): SpelledName[] {
     if (value) names.push(value.name);
   }
   const unfolded = [...folds.at.values()].filter((fold) => MARKS.has(fold.name) || fold.name.kind !== "text").map((fold) => fold.name);
-  return rewriteLeaves([...names, ...unfolded, ...(folds.unread ? [UNREAD_NAME] : [])], textView);
+  return rewriteLeaves([...names, ...unfolded, ...(folds.unread ? [UNREAD_NAME] : [])], mixedSilent ? mixedSilentView : textView);
 }

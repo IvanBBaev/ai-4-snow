@@ -439,7 +439,20 @@ export const READING_FUNCTIONS: ReadonlySet<string> = new Set([
 export const MARK_TEXT: SpelledName = Object.freeze({ kind: "unread" });
 export const MARK_UNKNOWN: SpelledName = Object.freeze({ kind: "unread" });
 export const MARK_SHORT: SpelledName = Object.freeze({ kind: "unread" });
-export const MARKS: ReadonlySet<SpelledName> = new Set([MARK_TEXT, MARK_UNKNOWN, MARK_SHORT]);
+/**
+ * A decoding the reader cannot fold of an input that both the script's own text and a value read at run time reach
+ * (FIX-292, the lead's call on decodings: the lead's call of 05:02, 2026-12-18, through a decoder): at least the
+ * straddle's X, so the container form reads it as any text, a known part of a name; the text test reads it as naming
+ * every target only in a script of the class through another form (mixedSilent), and a whole name the script's own
+ * part spells decoded alone is kept beside it (letterRuns, wholeDecodings).
+ */
+export const MARK_MIXED: SpelledName = Object.freeze({ kind: "unread" });
+export const MARKS: ReadonlySet<SpelledName> = new Set([MARK_TEXT, MARK_UNKNOWN, MARK_SHORT, MARK_MIXED]);
+/**
+ * The part beside a run a decoding keeps of the script's own text (letterRuns, wholeDecodings): one the reader cannot
+ * tell, as TELL_PART is, that the class's other forms do not count (mixedSilent).
+ */
+export const DECODED_OPEN: SpelledName = Object.freeze({ kind: "unknown" });
 /**
  * The parts the one reader of a script's own literals cannot spell (FIX-152 round 6), by what they are, each unknown to
  * the never list's grammar (any text): a value read at run time is UNKNOWN_NAME; the script's own text the reader cannot
@@ -600,7 +613,7 @@ export function mapMarks(names: readonly SpelledName[], kept: ReadonlySet<Spelle
  * only there (the lead's ruling (A)): `NaN`, `Infinity` and an exponent's `e` are no part of a name it reads.
  */
 export const containerView = (name: SpelledName): SpelledName =>
-  name === OWN_PART || name === MARK_TEXT
+  name === OWN_PART || name === MARK_TEXT || name === MARK_MIXED
     ? UNREAD_NAME
     : name === MARK_UNKNOWN || name === MARK_SHORT
       ? UNKNOWN_NAME
@@ -644,6 +657,23 @@ const SHORT_ALONE: SpelledName = Object.freeze({ kind: "unread" });
  * lead's ruling on the straddle): it spells nothing, and the script's own parts around it are read as they join.
  */
 export const textView = (name: SpelledName): SpelledName => (name === OWN_PART || MARKS.has(name) ? UNREAD_NAME : name.kind === "unknown" ? EMPTY_TEXT : name);
+/**
+ * The text test's reading where the script's only forms of the class are the container forms of decodings that the
+ * script's own text and a value read at run time both reach (FIX-292, the lead's call on decodings): such a decoding,
+ * and one the reader cannot tell from a read, which names every target only through another form (FIX-152 round 4),
+ * spell nothing there, as a value read at run time does, and the script's own parts around them are read as they
+ * join; a whole name the script's own part spells decoded alone is a text beside it.
+ */
+export const mixedSilentView = (name: SpelledName): SpelledName => (name === MARK_MIXED || name === MARK_UNKNOWN ? EMPTY_TEXT : textView(name));
+/**
+ * Whether the container form's names may spell a switch method's name only by a decoding that the script's own text
+ * and a value read at run time both reach (MARK_MIXED, and the runs a decoding keeps beside its open parts): read with
+ * those as no text, they may spell none.
+ */
+export function mixedOnly(names: readonly SpelledName[]): boolean {
+  const without = rewriteLeaves(names, (name) => (name === MARK_MIXED ? UNKNOWN_NAME : name === DECODED_OPEN ? EMPTY_TEXT : name));
+  return !maySpellSwitchMethod(containerNames(without));
+}
 
 /**
  * A list's element as the list's join and its text read it (FIX-152 round 8): `null` and `undefined` as no text, where
@@ -956,14 +986,16 @@ const NOT_OWN = 8;
 const NOT_RUNTIME = 16;
 const HOLDS_TEXT = 32;
 const IN_PROGRESS = 64;
+const HOLDS_MARK_MIXED = 128;
 const graphBits = new WeakMap<SpelledName, number>();
 function leafBits(name: SpelledName): number {
   if (name.kind === "text") return NOT_RUNTIME | (name.text !== "" ? HOLDS_TEXT : 0);
   if (name === OWN_PART || name === JSON_PART) return NOT_RUNTIME;
-  if (name === TELL_PART) return NOT_OWN | NOT_RUNTIME;
+  if (name === TELL_PART || name === DECODED_OPEN) return NOT_OWN | NOT_RUNTIME;
   if (name.kind === "unknown") return NOT_OWN;
   if (name === MARK_TEXT) return HOLDS_MARK_TEXT | NOT_RUNTIME | HOLDS_TEXT;
   if (name === MARK_UNKNOWN) return HOLDS_MARK_UNKNOWN | NOT_OWN | NOT_RUNTIME;
+  if (name === MARK_MIXED) return HOLDS_MARK_MIXED | NOT_OWN | NOT_RUNTIME | HOLDS_TEXT;
   if (name === MARK_SHORT) return NOT_RUNTIME | HOLDS_TEXT;
   if (name === UNREAD_NAME) return HOLDS_UNREAD | NOT_OWN | NOT_RUNTIME | HOLDS_TEXT;
   return NOT_OWN | NOT_RUNTIME;
@@ -1050,7 +1082,16 @@ export function ownText(root: SpelledName): boolean {
 
 /** Whether a name holds the mark `mark` (MARK_TEXT, MARK_UNKNOWN) or a part past a bound (UNREAD_NAME). */
 export function holdsMark(root: SpelledName, mark: SpelledName): boolean {
-  const bit = mark === MARK_TEXT ? HOLDS_MARK_TEXT : mark === MARK_UNKNOWN ? HOLDS_MARK_UNKNOWN : mark === UNREAD_NAME ? HOLDS_UNREAD : undefined;
+  const bit =
+    mark === MARK_TEXT
+      ? HOLDS_MARK_TEXT
+      : mark === MARK_UNKNOWN
+        ? HOLDS_MARK_UNKNOWN
+        : mark === MARK_MIXED
+          ? HOLDS_MARK_MIXED
+          : mark === UNREAD_NAME
+            ? HOLDS_UNREAD
+            : undefined;
   if (bit === undefined) throw new Error("holdsMark: not a mark the graph's bits keep");
   return (bitsOf(root) & bit) !== 0;
 }
@@ -1072,6 +1113,7 @@ export function derivedName(names: readonly SpelledName[]): SpelledName {
   let bits = 0;
   for (const name of names) bits |= bitsOf(name);
   if (bits & HOLDS_MARK_TEXT) return MARK_TEXT;
+  if (bits & HOLDS_MARK_MIXED) return MARK_MIXED;
   if (bits & HOLDS_MARK_UNKNOWN) return MARK_UNKNOWN;
   return bits & NOT_OWN ? TELL_PART : OWN_PART;
 }
@@ -1210,7 +1252,7 @@ export function decodedInput(decoding: TextDecoding | undefined, input: SpelledN
               ? UNKNOWN_NAME
               : choiceOf(texts.slice(0, MAX_DECODED).map(textName));
     } else if (name === OWN_PART) out = MARK_TEXT;
-    else if (name === TELL_PART) out = MARK_UNKNOWN;
+    else if (name === TELL_PART || name === DECODED_OPEN) out = MARK_UNKNOWN;
     else if (name.kind === "unknown") out = UNKNOWN_NAME;
     else if (name.kind === "choice") {
       if (name.of.length === 0) return MARK_TEXT;
@@ -1238,13 +1280,14 @@ const MAX_ALTERNATIVES = 128;
  * A join of the script's own text and a part it does not know, decoded (FIX-292 round 3, the lead's call of 05:02,
  * 2026-12-18): each alternative of it apart (alternativesOf), so the script's own text one way through its choices keeps
  * its decoding beside a value read at run time another way gives. An alternative of the script's own known texts alone
- * decodes as that text does, one of its own text it cannot spell is MARK_TEXT; one with a value read at run time in it
- * stays one the reader cannot tell (MARK_UNKNOWN, FIX-152's ruling), and so does the whole join where its alternatives
- * cannot be read apart (past MAX_ALTERNATIVES, or a join that holds itself).
+ * decodes as that text does, one of its own text it cannot spell is MARK_TEXT; one with a value read at run time beside
+ * the script's own text in it is MARK_MIXED (the lead's call on decodings: at least the straddle's X), one with no own
+ * text one the reader cannot tell (MARK_UNKNOWN), and so is the whole join where its alternatives cannot be read apart
+ * (past MAX_ALTERNATIVES, or a join that holds itself), MARK_MIXED where it holds the script's own text.
  */
 function mixedDecoding(decoding: TextDecoding | undefined, join: SpelledName): SpelledName {
   const alternatives = alternativesOf(join);
-  if (alternatives === undefined) return MARK_UNKNOWN;
+  if (alternatives === undefined) return holdsText(join) ? MARK_MIXED : MARK_UNKNOWN;
   const out: SpelledName[] = [];
   const add = (name: SpelledName): void => {
     if (!out.includes(name)) out.push(name);
@@ -1260,7 +1303,7 @@ function mixedDecoding(decoding: TextDecoding | undefined, join: SpelledName): S
     else if (leaves.length === 1 && leaves[0]!.kind === "text" && leaves[0] !== FUNCTION_TEXT) add(exact(leaves[0]!.text));
     else if (leaves.every((leaf) => ownText(leaf))) add(MARK_TEXT);
     else if (leaves.every((leaf) => leaf.kind === "unknown" && allUnknown(leaf))) add(UNKNOWN_NAME);
-    else add(MARK_UNKNOWN);
+    else add(leaves.some((leaf) => holdsText(leaf)) ? MARK_MIXED : MARK_UNKNOWN);
   }
   return out.length === 1 ? out[0]! : { kind: "choice", of: out };
 }

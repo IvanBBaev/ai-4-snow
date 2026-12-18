@@ -1409,21 +1409,8 @@ const BOTH_NEIGHBOURS = [
     "an attachment decoded, kept in an object",
     "var kgfixAtt = new GlideSysAttachment();\nvar kgfixRec = new GlideRecord('x_kg_task');\nkgfixRec.get(A4S.params.kgfix_id);\nvar kgfixO = { body: gs.base64Decode(kgfixAtt.getContentBase64(kgfixRec)) };\ngs.info(kgfixO.body.length);",
   ],
-  // Review round 4: a join of the script's text and a run-time read is one the reader cannot tell from a read, which makes
-  // no container form (the reviewer's two ordinary scripts, in their two containers); a run-time read alone decoded,
-  // decrypted or parsed stays an ordinary unknown, and so does an array the script fills with run-time reads.
-  [
-    "JSON built from a literal and a run's parameter, parsed, kept in an array",
-    `var kgfixRows = [JSON.parse('{"q":"' + A4S.params.kgfix_q + '"}')];\ngs.info(kgfixRows.length);`,
-  ],
-  [
-    "JSON built from a literal and a run's parameter, parsed, kept in an object",
-    "var kgfixCfg = { cfg: JSON.parse('[' + A4S.params.kgfix_list + ']') };\ngs.info(typeof kgfixCfg);",
-  ],
-  [
-    "array elements, each a URL-decoded join of a run's parameter and a literal",
-    "var kgfixA = [decodeURIComponent(A4S.params.kgfix_a + '%20x'), decodeURIComponent(A4S.params.kgfix_b + '%20y'), decodeURIComponent('%2F' + A4S.params.kgfix_c)];\ngs.info(kgfixA.length);",
-  ],
+  // Review round 4: a run-time read alone decoded, decrypted or parsed stays an ordinary unknown, and so does an array
+  // the script fills with run-time reads (a join of the script's text and one, decoded: DECODED_JOINS below).
   // Review round 5: a sum built in a loop or a callback where a run-time read joins in stays one the reader cannot tell
   // from a read, which makes no container form.
   [
@@ -1454,8 +1441,10 @@ const BOTH_NEIGHBOURS = [
     "var kgfixA = [A4S.params.kgfix_a + '_done', A4S.params.kgfix_b + 'px'];\ngs.info(kgfixA.join());",
   ],
 ];
-// FIX-292 round 3: decoded sums where a run's parameter joins each of the script's own parts. The walk reads each
-// alternative and keeps them one it cannot tell (no form); the scan, which cannot tell the order, fails closed.
+// FIX-292 round 3: decoded sums where a run's parameter joins each of the script's own parts. A decoding that the
+// script's own text and a value read at run time both reach is at least the straddle's X (the lead's call on
+// decodings); the scan, which cannot tell how the parts join, refuses it as the never list where they may join into a
+// whole name.
 const DECODED_MIXES = [
   [
     "a for…of loop's sum joined with a run's parameter, decoded, kept in an object",
@@ -1467,14 +1456,32 @@ const DECODED_MIXES = [
   ],
 ];
 for (const [name, script] of DECODED_MIXES) {
-  test(`a decoded mix gets no EXEC-UNMODELED on the walk, and the scan fails closed: ${name}`, () => {
-    assert.deepEqual(
-      judge(script)
-        .findings.filter((f) => f.rule === RULE || f.never)
-        .map((f) => `${f.rule}@${f.line}`),
-      [],
-    );
-    assertFailsClosed(RHINO_LINE + script);
+  test(`a decoded mix is the straddle's X on the walk, and the scan refuses it: ${name}`, () => {
+    assertRefused(script, { never: false });
+    assert.equal(judge(RHINO_LINE + script).decision, "block");
+  });
+}
+// Review round 4's two ordinary scripts, in their two containers: a join of the script's text and a run-time read,
+// decoded, which FIX-152 read as one it cannot tell (no form). The lead's call on decodings: a decoding the script's own
+// text and a value read at run time both reach is the straddle's X, on both paths.
+const DECODED_JOINS = [
+  [
+    "JSON built from a literal and a run's parameter, parsed, kept in an array",
+    `var kgfixRows = [JSON.parse('{"q":"' + A4S.params.kgfix_q + '"}')];\ngs.info(kgfixRows.length);`,
+  ],
+  [
+    "JSON built from a literal and a run's parameter, parsed, kept in an object",
+    "var kgfixCfg = { cfg: JSON.parse('[' + A4S.params.kgfix_list + ']') };\ngs.info(typeof kgfixCfg);",
+  ],
+  [
+    "array elements, each a URL-decoded join of a run's parameter and a literal",
+    "var kgfixA = [decodeURIComponent(A4S.params.kgfix_a + '%20x'), decodeURIComponent(A4S.params.kgfix_b + '%20y'), decodeURIComponent('%2F' + A4S.params.kgfix_c)];\ngs.info(kgfixA.length);",
+  ],
+];
+for (const [name, script] of DECODED_JOINS) {
+  test(`a join of the script's text and a run-time read, decoded, is the straddle's X, on both paths: ${name}`, () => {
+    assertRefused(script, { never: false });
+    assertRefused(RHINO_LINE + script, { never: false });
   });
 }
 for (const [name, script] of BOTH_NEIGHBOURS) {
@@ -1504,16 +1511,6 @@ for (const [name, script] of NEIGHBOURS) {
 // container form and names the switch (never-blocked, as its `+` join is); base64 parts of one so built and decoded into
 // a container are the script's own text (ruling (b)). With a run-time read among the parts, the decoding is one the
 // reader cannot tell from a read, which makes no form (the guard).
-/**
- * FIX-292 round 3 (the lead's call of 05:02, 2026-12-18; round 2's "where the scan can't tell, fail closed"): the scan
- * reads where a value's text may come from, not in what order, so where the script's own text and a value read at run
- * time both reach a decoding it cannot tell whether the script's own parts alone may make it, and fails closed: no pass
- * under --force --write with every X rule allowed.
- */
-function assertFailsClosed(script) {
-  const allow = [...new Set(judge(script).findings.map((f) => f.rule))].filter((rule) => tierOf(rule) === "X" && !NEVER_RULES.has(rule));
-  assert.equal(judge(script, { write: true, force: true, allow, allowHeavy: true, reason: "approved write" }).decision, "block", script);
-}
 const READER_PARTS = {
   "a switch method's name": ["'setCurrent'", "'ApplicationId'"],
   "base64 parts of a switch method's name, decoded": ["'c2V0Q3Vy'", "'cmVudEFw'", "'cGxpY2F0aW9uSWQ='"],
@@ -1608,15 +1605,9 @@ for (const [form, build] of Object.entries(READER_FORMS)) {
     });
   }
   const guard = build(READER_GUARD) + READER_TAILS["base64 parts of a switch method's name, decoded"];
-  test(`the one reader reads ${form} with a run-time read among the parts as one it cannot tell: its decoding makes no container form on the walk, and the scan fails closed`, () => {
-    assert.ok(!judge(guard).findings.some((f) => f.rule === RULE && /kept in a container/.test(f.message)), guard);
-    assert.deepEqual(
-      judge(guard)
-        .findings.filter((f) => f.rule === RULE || f.never)
-        .map((f) => f.rule),
-      [],
-    );
-    assertFailsClosed(RHINO_LINE + guard);
+  test(`the one reader reads ${form} with a run-time read among the parts: its decoding is the straddle's X on the walk, and the scan refuses it`, () => {
+    assertRefused(guard, { never: false });
+    assert.equal(judge(RHINO_LINE + guard).decision, "block", guard);
   });
 }
 // Review round 6, finding 2: a listed table's and a switch method's name grown by `+=`, as the never list's own table
@@ -2800,21 +2791,25 @@ test("FIX-292, review round 2: an ordinary template a kept method fills, and a l
     for (const text of [script, RHINO_LINE + script]) assert.ok(!judge(text).findings.some((f) => f.never || f.rule === RULE), text);
 });
 // FIX-292 round 3: a word a decoder that keeps letters reads whole where it stands (`"date"` in a JSON text, `Set `
-// before a value) is no part of a switch method's name: an ordinary JSON text or label beside a record's value is no
-// form on both paths, and one JSON or a URL encodes is none on the walk (the scan keeps its runs: X at most).
-test("FIX-292 round 3: an ordinary JSON text or label a decoder reads beside a record's value is no form, on both paths", () => {
+// before a value) is no part of a switch method's name, so an ordinary JSON text or label beside a record's value is
+// never-blocked by no row; its decoding, which the script's own text and such a value both reach, is the straddle's X
+// (the lead's call on decodings), on both paths. One JSON or a URL encodes, no decoding, is no form on the walk (the
+// scan keeps its runs: X at most).
+test("FIX-292 round 3: an ordinary JSON text or label a decoder reads beside a record's value is the straddle's X, on both paths", () => {
   for (const script of [
     `${RECORD}var kgfixO = JSON.parse('{"date":"' + ${VALUE} + '"}');\ngs.info(kgfixO.date);`,
     `${RECORD}var kgfixO = JSON.parse('{"app":"' + ${VALUE} + '","current":"x"}');\nnew x_kg_app.KgUtil().send(kgfixO);`,
     `${RECORD}var kgfixO = { d: decodeURIComponent('Date: ' + ${VALUE}) };\nnew x_kg_app.KgUtil().send(kgfixO);`,
     `${RECORD}var kgfixE = decodeURIComponent('Set ' + ${VALUE});${keepIn("kgfixE")}`,
-  ])
-    for (const text of [script, RHINO_LINE + script]) assert.ok(!judge(text).findings.some((f) => f.never || f.rule === RULE), text);
+    `${RECORD}var kgfixE = JSON.parse(JSON.stringify('Set ' + ${VALUE}));${keepIn("kgfixE")}`,
+  ]) {
+    assertRefused(script, { never: false });
+    assertRefused(RHINO_LINE + script, { never: false });
+  }
 });
 test("FIX-292 round 3: an ordinary label JSON or a URL encodes beside a record's value is no form on the walk, and no never-block on the scan", () => {
   for (const script of [
     `${RECORD}var kgfixE = JSON.stringify('Set ' + ${VALUE});${keepIn("kgfixE")}`,
-    `${RECORD}var kgfixE = JSON.parse(JSON.stringify('Set ' + ${VALUE}));${keepIn("kgfixE")}`,
     `${RECORD}var kgfixE = encodeURIComponent('Update set: ' + ${VALUE});${keepIn("kgfixE")}`,
   ]) {
     assert.ok(!judge(script).findings.some((f) => f.never || f.rule === RULE), script);

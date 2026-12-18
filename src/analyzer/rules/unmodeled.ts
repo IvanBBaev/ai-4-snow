@@ -109,6 +109,7 @@ import {
   BOOLEAN_TEXT,
   CASE_METHODS,
   CHARACTER_METHODS,
+  DECODED_OPEN,
   ELEMENT_CALLBACKS,
   EMPTY_TEXT,
   FILLING_METHODS,
@@ -116,6 +117,7 @@ import {
   FUNCTION_TEXT,
   MARK_SHORT,
   MARK_TEXT,
+  MARK_MIXED,
   MARK_UNKNOWN,
   NULL_TEXT,
   NUMBER_METHODS,
@@ -146,6 +148,8 @@ import {
   letterRuns,
   wholeDecodings,
   maySpellSwitchMethod,
+  mixedOnly,
+  mixedSilentView,
   neverTextHits,
   ownText,
   repeated,
@@ -259,6 +263,11 @@ interface Form {
   position: Position;
   /** The form in a few words, for the message: `with`, `Reflect`, `gs.kgfixMethod()`. */
   detail: string;
+  /**
+   * A container form that only decodings the script's own text and a value read at run time both reach make (the lead's
+   * call on decodings, mixedOnly): where every form is one, the text test reads such a decoding as no text.
+   */
+  mixed?: true;
 }
 
 /** Member names that read or set a member, a prototype or a descriptor under a name of their own, on any value. */
@@ -2131,7 +2140,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       // alone, beside a value read at run time (FIX-292 round 3, the lead's call of 05:02, 2026-12-18).
       const decoding = DECODERS[path];
       if (decoding === undefined || ownText(decoded) || ownText(input) || inProgress(input)) return decoded;
-      const whole = wholeDecodings(input, decoding, TELL_PART, switchText);
+      const whole = wholeDecodings(input, decoding, DECODED_OPEN, switchText);
       if (whole === undefined) return choiceOf([decoded, MARK_TEXT]);
       return whole.length === 0 ? decoded : choiceOf([decoded, ...whole]);
     });
@@ -2190,8 +2199,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       }
       const list = listOf(arg.argument, ctx);
       if (!list) {
-        const reading = readOf(arg.argument, ctx);
-        return allUnknown(reading) ? UNKNOWN_NAME : ownText(reading) ? MARK_TEXT : MARK_UNKNOWN;
+        return markOf(readOf(arg.argument, ctx));
       }
       if (list.items) for (const item of list.items) seq.push({ read: () => item });
       else seq.push({ read: () => list.any, many: true });
@@ -2226,8 +2234,37 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     if (read.every((name, i) => seq[i]!.value !== undefined || allUnknown(name))) return UNKNOWN_NAME;
     const own = read.every(ownText);
     if (seq.length < SHORTEST_SWITCH && !seq.some((code) => code.many)) return own ? MARK_SHORT : MARK_UNKNOWN;
-    return own ? MARK_TEXT : MARK_UNKNOWN;
+    if (own) return MARK_TEXT;
+    if (!read.some((name) => holdsText(name))) return MARK_UNKNOWN;
+    // The script's own codes beside a value read at run time (the lead's call on decodings): at least the straddle's X,
+    // and a switch method's whole name its known codes spell together, beside it.
+    const whole: SpelledName[] = [];
+    let known: number[] = [];
+    const spell = (): void => {
+      let text: string | undefined;
+      try {
+        text = known.length > 0 ? codes(...known) : undefined;
+      } catch {
+        text = undefined;
+      }
+      for (const match of text?.matchAll(NAME_RUN) ?? [])
+        if (switchText(match[0])) whole.push({ kind: "join", parts: [DECODED_OPEN, textName(match[0]), DECODED_OPEN] });
+      known = [];
+    };
+    for (const code of seq) {
+      if (code.value !== undefined) known.push(code.value);
+      else spell();
+    }
+    spell();
+    return choiceOf([MARK_MIXED, ...whole]);
   };
+  /**
+   * The mark a decoding the reader cannot fold makes of a value (FIX-152 rounds 3 and 4; the lead's call on decodings):
+   * a value read at run time alone, an unknown part; the script's own text alone, MARK_TEXT; both, MARK_MIXED; else one
+   * it cannot tell.
+   */
+  const markOf = (reading: SpelledName): SpelledName =>
+    allUnknown(reading) ? UNKNOWN_NAME : ownText(reading) ? MARK_TEXT : holdsText(reading) ? MARK_MIXED : MARK_UNKNOWN;
   /** The few texts a code may be (codesOf): a text, a choice of them, at most MAX_ITEMS; undefined for any other. */
   const codeTexts = (reading: SpelledName): string[] | undefined => {
     const out = new Set<string>();
@@ -2354,7 +2391,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
    */
   const keptLetters = (decoded: SpelledName, input: SpelledName, escapes: LetterEscapes): SpelledName => {
     if (ownText(decoded) || ownText(input)) return decoded;
-    const runs = inProgress(input) ? undefined : letterRuns(input, escapes, TELL_PART, switchText);
+    const runs = inProgress(input) ? undefined : letterRuns(input, escapes, DECODED_OPEN, switchText);
     if (runs === undefined) return kept(decoded, [input]);
     return runs.length === 0 ? decoded : choiceOf([decoded, ...runs]);
   };
@@ -5354,7 +5391,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       case "map":
       case "flatMap": {
         const fn = plain(first);
-        if (fn && foldReference(fn, ctx)) return { any: allUnknown(list.any) ? UNKNOWN_NAME : ownText(list.any) ? MARK_TEXT : MARK_UNKNOWN };
+        if (fn && foldReference(fn, ctx)) return { any: markOf(list.any) };
         // `String` gives a text element as it is, another the script's own text the reader does not spell.
         if (fn && everyPath(fn, ctx, (path) => path === "String")) return { any: list.any };
         if (!fn) return { any: tell() };
@@ -7478,7 +7515,11 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
         reported.add(key);
         report(ctx, form);
       }
-      neverText(ctx, forms[0]!);
+      neverText(
+        ctx,
+        forms[0]!,
+        forms.every((form) => form.mixed === true),
+      );
     },
   };
 
@@ -7549,10 +7590,11 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     if (!maySpellSwitchMethod(names)) return;
     const first = names.slice(0, MAX_CHOICES).findIndex((name) => maySpellSwitchMethod([name]));
     note("container", spelledOnly[Math.max(first, 0)]!.at, "a name that may spell a never-list method");
+    if (mixedOnly(spelledOnly.map((one) => one.name))) forms[forms.length - 1]!.mixed = true;
   }
 
   /** The never list's rows the script's text can name, each a never finding at the first form (never-text.ts). */
-  function neverText(ctx: FinishContext, first: Form): void {
+  function neverText(ctx: FinishContext, first: Form, mixedSilent: boolean): void {
     const texts: string[] = [
       ...(ctx.source ? [ctx.source.text] : []),
       ...decoded,
@@ -7566,9 +7608,12 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     // container's form of its own makes one; of one the reader cannot tell from a read, through another form). A value
     // read at run time, or one the reader cannot tell from such a read, is no text of the script's (the lead's ruling on
     // the straddle): it spells nothing, and the script's own parts around it are read as they join.
+    // Where the script's only forms are those of decodings the script's own text and a value read at run time both reach,
+    // such a decoding spells nothing (the lead's call on decodings: the straddle's X, never-blocked only where a whole
+    // name its own part spells decoded alone is beside it).
     const names = rewriteLeaves(
       [...joins, ...foldCalls, ...calls, ...news].map((node) => readOf(node, ctx)),
-      textView,
+      mixedSilent ? mixedSilentView : textView,
     );
     const runs = runsOf(names);
     if (runs === undefined) spellings.push(UNREAD_NAME);
@@ -7598,6 +7643,8 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
 
 /** The strings a part may be, read as a choice of them; more is unknown (B-019's bound on a choice). */
 const MAX_CHOICES = 16;
+/** A run of name characters, as the never list's grammar reads a name. */
+const NAME_RUN = /[A-Za-z0-9_$]+/g;
 /** The operands of wrappers followed at most; past it a reader takes the expression for any value (fail closed). */
 const MAX_CANDIDATES = 64;
 /** A path or a root past MAX_CANDIDATES: any one. */

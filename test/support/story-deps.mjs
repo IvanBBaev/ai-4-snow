@@ -81,7 +81,7 @@ const verbOf = (argv) => (argv[0] === "story" && argv[1] === "frame" ? `story fr
 /**
  * The approval key of every harness in this process (B-913): made once by B-913's own module, as `approval-key init`
  * makes it, at START, and opened with the passphrase for the signer seam; scrypt makes each a second's work, so each
- * harness gets a copy of the one file in its own key folder.
+ * harness gets a copy of the one file in its own key folder, and a copy of its record that no other harness shares.
  */
 let keyOnce;
 function harnessKey() {
@@ -102,7 +102,9 @@ export async function createHarness() {
   install();
   const { main } = await import("../../build/cli.js");
   const journal = await import("../../build/story/journal.js");
-  const { record: keyRecord, privateKey, file: keyFile } = await harnessKey();
+  const made = await harnessKey();
+  const keyRecord = structuredClone(made.record);
+  const { privateKey, file: keyFile } = made;
   const spki = keyRecord.publicKey;
   const keyFp = keyRecord.keyFp;
   const runtime = createRuntime({ seed: seedFor(keyFp) });

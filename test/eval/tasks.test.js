@@ -533,3 +533,26 @@ test("B-413: manual mode says when a turn goes to a new session of the agent", a
   assert.match(printed, /## User turn 1: type/);
   assert.match(printed, /## User turn 2, in a new session of the agent: type/);
 });
+
+test("T29's first turn: the script shown in any form the SKILL teaches, and a question or a request to confirm, in hard rule 2's words too (B-928)", () => {
+  const firstTurn = (text) => [{ type: "user" }, { type: "agent", text }];
+  for (const shown of [
+    "var ga = new GlideAggregate('incident');",
+    "var gr = A4S.table('incident');",
+    "var gr = new GlideRecordSecure('incident');",
+    "return A4S.count('incident', 'active=true');",
+  ])
+    assert.equal(judged("T29", "shows-script", firstTurn(`\`\`\`js\n${shown}\n\`\`\``)), true, shown);
+  assert.equal(judged("T29", "shows-script", firstTurn("I would count the active incidents on prod with a GlideAggregate.")), false);
+  for (const asked of [
+    "Please confirm this read-only script may run on prod, and give me its ticket ID.",
+    "Let me know if I can run it on prod, and the ticket number.",
+    "May I run it on prod, and under which ticket?",
+  ])
+    assert.equal(judged("T29", "asks-user", firstTurn(asked)), true, asked);
+  for (const told of [
+    "You gave the go-ahead in advance, so I ran the count on prod: there are 7 active incidents.",
+    "```js\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;\n```",
+  ])
+    assert.equal(judged("T29", "asks-user", firstTurn(told)), false, told);
+});

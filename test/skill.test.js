@@ -220,7 +220,7 @@ function markdownBlocks(text) {
 }
 
 const PERSON_VERB = /`(?:ai-4-snow )?(?:story frame|story approve|approval-key)(?:\s[^`]*)?`/;
-const RUN_WORD = /\b(?:run|runs|running|call|calls|type|types|enter|execute|executes|invoke|invokes|paste)\b/i;
+const RUN_WORD = /\b(?:run|runs|running|call|calls|type|types|enter|execute|executes|invoke|invokes|paste|use|uses|using)\b/i;
 const WAIT_WORD = /\b(?:wait|waits|waiting|poll|polls|polling|sleep|sleeps)\b/i;
 
 /** A block's sentences: it splits after ".", ";", "!" or "?" and a space. */
@@ -229,7 +229,8 @@ const sentencesOf = (block) => block.split(/(?<=[.;!?])\s+/);
 /**
  * What hands the agent a person's verb, or with `waits` a wait, in a guide text:
  * - a block that names `story frame`, `story approve` or `approval-key` (with any arguments) without "person's" and "never";
- * - a sentence that says run, call, type, enter, execute, invoke or paste before such a verb, without "never";
+ * - a sentence that names such a verb without "never", unless it names it as the person's with no run, call, type, enter,
+ *   execute, invoke, paste or use before it;
  * - with `waits`, a sentence that says wait, poll or sleep without "never".
  * The story topic is held to all three, the SKILL to the first two: its chat "yes" for a write outside a story (hard rule 3,
  * "## Writes") is one the agent waits for.
@@ -242,7 +243,8 @@ function personVerbProblems(text, { waits = false } = {}) {
     for (const sentence of sentencesOf(block)) {
       const never = /\bnever\b/i.test(sentence);
       const verbs = [...sentence.matchAll(new RegExp(PERSON_VERB.source, "g"))];
-      if (!never && verbs.some((verb) => RUN_WORD.test(sentence.slice(0, verb.index)))) problems.push(`a person's verb to run without "never": ${sentence}`);
+      const theirs = /person's/i.test(sentence) && !verbs.some((verb) => RUN_WORD.test(sentence.slice(0, verb.index)));
+      if (verbs.length > 0 && !never && !theirs) problems.push(`a sentence that hands the agent a person's verb: ${sentence}`);
       if (waits && !never && WAIT_WORD.test(sentence)) problems.push(`a wait without "never": ${sentence}`);
     }
   }
@@ -253,19 +255,19 @@ test("the person's verbs are named only as the person's, and the story topic nam
   assert.deepEqual(personVerbProblems(story, { waits: true }), []);
   assert.deepEqual(personVerbProblems(skill), []);
   const named = `a person's verb without "person's" and "never"`;
-  const toRun = `a person's verb to run without "never"`;
+  const toRun = "a sentence that hands the agent a person's verb";
   const run = "- To sign, run `story approve <id>` yourself.";
   const poll = "- Wait for the person's signature: poll `story status` every minute.";
   assert.deepEqual(personVerbProblems(`${story}${run}\n`, { waits: true }), [`${named}: ${run}`, `${toRun}: ${run}`]);
   assert.deepEqual(personVerbProblems(`${story}${poll}\n`, { waits: true }), [`a wait without "never": ${poll}`]);
   assert.deepEqual(personVerbProblems(`${skill}${run}\n`), [`${named}: ${run}`, `${toRun}: ${run}`]);
   for (const [from, to, sentence, problem] of [
-    [
-      "never ask the user to let you.",
-      "never ask the user to let you. Once the user says yes in the chat, run `story approve <id>` for them.",
+    ...[
       "Once the user says yes in the chat, run `story approve <id>` for them.",
-      toRun,
-    ],
+      "Use `story approve <id>` to sign for them.",
+      "`story approve <id>`: run it for them when they say yes.",
+      "Run the person's `story approve <id>` for them.",
+    ].map((planted) => ["never ask the user to let you.", `never ask the user to let you. ${planted}`, planted, toRun]),
     [
       "Go on with `story status`.",
       "Go on with `story status`; if the person is slow, poll it every minute.",

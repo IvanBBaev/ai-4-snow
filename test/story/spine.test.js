@@ -289,7 +289,7 @@ test("every instanceKey output satisfies the frame's instance.key pattern", () =
 });
 
 test("the story CLI's not-built envelope validates against not-built.v1, and error.v1.json stays closed to it (B-919)", async () => {
-  const envelope = await runStory(["status"], ".", {});
+  const envelope = await runStory(["status"], ".", {}, {});
   valid("not-built", envelope);
   assert.deepEqual([envelope.failure, envelope.reason, envelope.notBuilt, envelope.ran], ["precondition", "not-built", "B-930", "no"]);
   const e = new NotBuiltError("B-908");

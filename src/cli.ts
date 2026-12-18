@@ -712,7 +712,7 @@ async function storyCommand(ctx: Context, called: { command: string }): Promise<
   const verb = ctx.args[0];
   if (story.VERBS.some((row) => row.verb === verb)) called.command = `story ${verb}`;
   const markdown = verb === "report" && reportInMarkdown(ctx.args);
-  const output = await story.runStory(ctx.args, ctx.deps.cwd?.() ?? process.cwd(), ctx.deps.story ?? story.NO_STORY_SEAM);
+  const output = await story.runStory(ctx.args, ctx.deps.cwd?.() ?? process.cwd(), ctx.deps.story ?? story.NO_STORY_SEAM, ctx.deps.env);
   if (markdown) write(ctx.io.stdout, storyMarkdown(output, story.nextSection));
   else print(ctx, output as unknown as Output);
   const exit = storyExit(output);
@@ -756,7 +756,10 @@ export function storyExit(output: { ok: unknown; failure?: unknown; ran?: unknow
 /** `history resolve <runId>` (B-921 fills it): its context has the injected story seam, else one whose every method refuses B-930. */
 async function historyResolve(ctx: Context, instance: string, runId: string): Promise<number> {
   const [{ resolve }, { NO_STORY_SEAM }] = await Promise.all([import("./history-resolve.js"), import("./story/cli/index.js")]);
-  const result = await resolve({ instance, cwd: ctx.deps.cwd?.() ?? process.cwd(), storyId: null, deps: ctx.deps.story ?? NO_STORY_SEAM }, runId);
+  const result = await resolve(
+    { instance, cwd: ctx.deps.cwd?.() ?? process.cwd(), storyId: null, deps: ctx.deps.story ?? NO_STORY_SEAM, env: ctx.deps.env },
+    runId,
+  );
   print(ctx, { ...result, command: "history resolve", ok: true, instance } as unknown as Output);
   return EXIT.ok;
 }

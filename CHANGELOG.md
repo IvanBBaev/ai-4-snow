@@ -990,6 +990,25 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
 
 ### Security
 
+- **The analyzer's did-you-mean check is sub-quadratic, and a fail-closed work bound refuses a script it
+  cannot finish** (FIX-308). `CORR-UNDEFINED-VAR`'s check of whether an undeclared name is a typo of a
+  declared one compared it with every declared name, so a script with many of both took time quadratic
+  in their number: 6.6 s for 4,000 of each (159 KB), about two to three hours at the 5 MB input limit,
+  with nothing sent but no answer either. It now compares a name only with the declared names of a
+  length within its distance, and once that has cost what their index costs, looks it up in a deletion
+  index of them (the symmetric-delete method: each name's first 12 characters with up to two deleted,
+  chained by slot), which yields every name within the distance and, unless many names share their
+  first 12 characters, few others. The class-like reading of a capitalised name (FIX-007) counts the
+  declared names of each spelling once. The same names are named, with the same block or warning and
+  the same suggestion, and 4,000 of each take 0.4 s, 16,000 (630 KB) 0.7 s. Every step of the check
+  counts against `MAX_TYPO_WORK` (32,000,000 steps, a few seconds): a comparison by the rows it
+  computes, a key built, looked up or walked past. Past it the check stops and the script is refused
+  unread: a certain `CORR-UNDEFINED-VAR` block at the name it stopped at names the bound, comes first
+  among the blocks after the never list's and a frame's, and no flag or comment lowers it. The check
+  is never skipped instead, which would lower a typo's block to a warning. The distance itself
+  computes only the cells near the diagonal, in rows its calls share. Analysis as a whole still has no
+  time budget.
+
 - **What the analyzer's model of a script completes but may resolve to the wrong value is one rule,
   `EXEC-UNMODELED`, tier X, for the class** (FIX-152; OD-68 E8-Q7; FIX-292 closes the routes it still
   reads as one it cannot tell). FIX-112 refuses what the

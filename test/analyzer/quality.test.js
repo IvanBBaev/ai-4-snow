@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyzeScript, createSource, parseSource } from "../../build/analyzer/index.js";
-import { editDistance } from "../../build/analyzer/rules/correctness.js";
+import { MAX_TYPO_WORK, TYPO_UNREAD, editDistance, typoIndex } from "../../build/analyzer/rules/correctness.js";
 import { MAX_GLIDE_QUERY_PATHS, MAX_GLIDE_QUERY_STEPS, MAX_QUERIES_PER_RECORD, perfRule } from "../../build/analyzer/rules/perf.js";
 import { MAX_RUN_DEPTH, MAX_RUN_POINTS } from "../../build/analyzer/rules/runs.js";
 import { MAX_LISTS, MAX_STEPS, MAX_TEXTS, MAX_THINGS, MIN_ALL_STEPS, pointsTo } from "../../build/analyzer/rules/points-to.js";
@@ -586,6 +586,325 @@ test("the did-you-mean distance equals the full optimal-string-alignment distanc
     const [a, b, max] = [word(), word(), n % 4];
     assert.equal(editDistance(a, b, max), Math.min(full(a, b), max + 1), `${a} ${b} ${max}`);
   }
+  // FIX-308: only the cells near the diagonal are computed, in rows the calls share; names up to 64
+  // characters and a few edits apart, and longer ones, which are never within the cap.
+  for (let n = 0; n < 3000; n++) {
+    const a = Array.from({ length: random(71) }, () => "abAB_1"[random(6)]).join("");
+    let b = a;
+    for (let edits = random(5); edits > 0; edits--) {
+      const at = random(b.length + 1);
+      const c = "abAB_1"[random(6)];
+      b = [
+        b.slice(0, at) + c + b.slice(at),
+        b.slice(0, at) + b.slice(at + 1),
+        b.slice(0, at) + c + b.slice(at + 1),
+        b.slice(0, at) + b.slice(at + 1, at + 2) + b.slice(at, at + 1) + b.slice(at + 2),
+      ][random(4)];
+    }
+    const max = n % 4;
+    const expected = a.length > 64 || b.length > 64 ? max + 1 : Math.min(full(a, b), max + 1);
+    assert.equal(editDistance(a, b, max), expected, `${a} ${b} ${max}`);
+  }
+});
+
+// --- FIX-308: the did-you-mean compared each undeclared name with every declared one, in time ------
+// quadratic in their number; it looks a name up by length and in a deletion index instead, and a
+// script past MAX_TYPO_WORK steps is refused unread.
+
+/** main's did-you-mean before FIX-308: every declared name compared, the first nearest kept. */
+const closestByComparing = (name, bindings, classLike) => {
+  if (name.length > 64) return undefined;
+  const max = name.length <= 4 ? 1 : 2;
+  const folded = name.toLowerCase();
+  let best;
+  let [variableTwin, classTwin] = [false, false];
+  for (const binding of bindings) {
+    if (binding.kind === "implicit" || binding.name === name) continue;
+    if (classLike && binding.name.length === name.length && binding.name.toLowerCase() === folded) {
+      if (/^[a-z]/.test(binding.name)) variableTwin = true;
+      else classTwin = true;
+    }
+    const distance = editDistance(name, binding.name, max);
+    if (distance <= max && (!best || distance < best.distance)) best = { name: binding.name, distance };
+  }
+  return variableTwin && !classTwin ? undefined : best?.name;
+};
+
+test("the did-you-mean's index answers what comparing every declared name answers: the nearest, the first declared of the nearest, the class-like reading (FIX-308)", () => {
+  let seed = 308;
+  const random = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  const pick = (list) => list[random(list.length)];
+  const flip = (c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase());
+  // Insertions, deletions, substitutions, transpositions and a letter's case, one to three of them.
+  const near = (word, alphabet) => {
+    let s = word;
+    for (let edits = 1 + random(3); edits > 0; edits--) {
+      const at = random(s.length);
+      s = [
+        s.slice(0, at) + pick(alphabet) + s.slice(at),
+        s.length > 1 ? s.slice(0, at) + s.slice(at + 1) : s,
+        s.slice(0, at) + pick(alphabet) + s.slice(at + 1),
+        s.slice(0, at) + s.slice(at + 1, at + 2) + s.slice(at, at + 1) + s.slice(at + 2),
+        s.slice(0, at) + flip(s[at]) + s.slice(at + 1),
+      ][random(5)];
+    }
+    return s;
+  };
+  const caseOf = (word) => [...word].map((c) => (random(2) ? c.toUpperCase() : c)).join("");
+  const [byDistance, indexed, long] = [new Map(), [], { asked: 0, twins: 0 }];
+  for (let round = 0; round < 20; round++) {
+    const alphabet = pick(["abc", "aAbB_", "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789$", "kKİiß"]);
+    // A few lengths, so that a length holds the names its index needs; some past 64 characters.
+    const lengths = Array.from({ length: 1 + random(3) }, () => (random(5) === 0 ? 60 + random(11) : 1 + random(24)));
+    const prefix = random(2) ? Array.from({ length: random(16) }, () => pick(alphabet)).join("") : "";
+    const bindings = [];
+    for (let i = 200 + random(200); i > 0; i--) {
+      const length = Math.max(1, pick(lengths) + random(5) - 2);
+      let name = (prefix + Array.from({ length }, () => pick(alphabet)).join("")).slice(-length);
+      if (bindings.length && random(8) === 0) name = random(2) ? pick(bindings).name : near(pick(bindings).name, alphabet);
+      bindings.push({ kind: random(10) === 0 ? "implicit" : pick(["var", "let", "function", "param", "class"]), name });
+    }
+    // Many letter-case variants of one word, declared and read: the class-like reading's twins.
+    const family = round % 2 ? Array.from({ length: 3 + random(14) }, () => "abcdefghijklmnopqrstuvwxyz"[random(26)]).join("") : "";
+    if (family) for (let i = 20 + random(200); i > 0; i--) bindings.push({ kind: random(10) === 0 ? "implicit" : "var", name: caseOf(family) });
+    const index = typoIndex(bindings);
+    for (let q = 200 + random(200); q > 0; q--) {
+      const declared = pick(bindings).name;
+      const name =
+        family && random(3) === 0
+          ? caseOf(family)
+          : [near(declared, alphabet), declared, flip(declared[0]) + declared.slice(1), near(declared, alphabet).repeat(1 + random(3))][random(4)];
+      if (name.length > 64) long.asked++;
+      if (closestByComparing(name, bindings, true) === undefined && closestByComparing(name, bindings, false) !== undefined) long.twins++;
+      for (const classLike of [/^[A-Z]/.test(name), false, true]) {
+        const expected = closestByComparing(name, bindings, classLike);
+        assert.equal(index.closest(name, classLike), expected, `round ${round}: ${name} (${classLike})`);
+        if (expected === undefined) continue;
+        const distance = editDistance(name, expected, 2);
+        byDistance.set(distance, (byDistance.get(distance) ?? 0) + 1);
+      }
+    }
+    indexed.push(index.indexed().length);
+    assert.ok(index.spent() < MAX_TYPO_WORK);
+  }
+  // The lookups went through the deletion index, found typos one and two edits away, asked names past
+  // 64 characters, and read names as classes named like their variables.
+  assert.ok(indexed.filter((n) => n > 0).length >= 10, `${indexed}`);
+  assert.ok(byDistance.get(1) > 1000 && byDistance.get(2) > 1000, JSON.stringify([...byDistance]));
+  assert.ok(long.asked > 50 && long.twins > 100, JSON.stringify(long));
+});
+
+test("a typo within distance 2 of a declared name is still named through the deletion index, whatever the edit and wherever it is (FIX-308)", () => {
+  const declared = [
+    ...Array.from({ length: 64 }, (_, i) => `kgfixRecord${String(i).padStart(2, "0")}Field`),
+    ...Array.from({ length: 64 }, (_, i) => `kgfixRecord${String(i).padStart(2, "0")}Fields`),
+    ...Array.from({ length: 64 }, (_, i) => `kgfixRecord${String(i).padStart(2, "0")}Fieldss`),
+    ...Array.from({ length: 64 }, (_, i) => `kg${String(i).padStart(2, "0")}`),
+    "kgfixRecordFieldTwin",
+    "kgfixRecordFieldTwim",
+    "helper",
+    // A capitalised name and a variable of the same letters: a capitalised misspelling is the class's typo.
+    "KgfixTwinClass",
+    "kgfixTwinClass",
+    // The length edges: 64 characters, and 65, which is never a typo's.
+    `kgfixLong${"x".repeat(51)}Name`,
+    `kgfixWide${"y".repeat(52)}Name`,
+  ];
+  const bindings = declared.map((name) => ({ kind: "var", name }));
+  bindings.push({ kind: "implicit", name: "kgfixRecord07Fielt" });
+  const index = typoIndex(bindings);
+  // Lookups that find nothing, until every length has its index.
+  for (let i = 0; i < 200; i++) assert.equal(index.closest(`zz${i}`.padEnd(18 + (i % 3), "q"), false), undefined);
+  for (let i = 0; i < 100; i++) assert.equal(index.closest(`zq${i}`.padEnd(4, "y"), false), undefined);
+  assert.deepEqual(
+    index.indexed().sort((a, b) => a - b),
+    [4, 18, 19, 20],
+  );
+  for (const [name, expected, classLike = /^[A-Z]/.test(name)] of [
+    ["kgfixRecord07Fiel", "kgfixRecord07Field"], // a character deleted at the end
+    ["kgfixRecord07Fieldd", "kgfixRecord07Field"], // one inserted at the end: one edit from kgfixRecord07Fields too, declared later
+    ["kgfixRecrod07Field", "kgfixRecord07Field"], // a transposition within the key's first twelve characters
+    ["kgfixRecord07Fiedl", "kgfixRecord07Field"], // a transposition past them
+    ["gkfixRecord07Field", "kgfixRecord07Field"], // a transposition at the start
+    ["xgfixRecord07Field", "kgfixRecord07Field"], // a substitution at the start
+    ["kgfixRecord0xField", "kgfixRecord00Field"], // ten names one edit away: the first declared
+    ["gfixRecord07Fiel", "kgfixRecord07Field"], // two deletions, at both ends
+    ["kgfixRecord07FieldsXY", "kgfixRecord07Fields"], // two insertions; two from kgfixRecord07Fieldss too, declared later
+    ["KgfixRecord07Fieldz", "kgfixRecord07Field"], // a capital and a substitution
+    ["KgfixRecord07Fieldss", undefined], // a class named like its variable (FIX-007)
+    ["KgfixRecord07Fieldss", "kgfixRecord07Fieldss", false], // unless the name is assigned or counted
+    ["kgfixRecord07Fielt", "kgfixRecord07Field"], // a name only assigned is no declared name
+    ["kgfixRecord07Field", "kgfixRecord00Field"], // a declared name is compared with the others only
+    ["kgfixRecordFieldTwio", "kgfixRecordFieldTwin"],
+    ["kg7", "kg07"], // up to four characters, one edit
+    ["kgx07", "kg07"], // five characters: two edits
+    ["kq07", "kg07"],
+    ["kq0x", undefined], // two edits on four characters
+    ["KgfixTwinclass", "KgfixTwinClass"],
+    [`kgfixLong${"x".repeat(51)}Nmae`, `kgfixLong${"x".repeat(51)}Name`], // 64 characters, a transposition
+    [`kgfixLong${"x".repeat(50)}Name`, `kgfixLong${"x".repeat(51)}Name`], // 63
+    [`kgfixLong${"x".repeat(52)}Name`, undefined], // 65: never a typo
+    [`kgfixWide${"y".repeat(51)}Name`, undefined], // a typo of a 65-character name only
+    ["kgfixRecord07Fxxxd", undefined],
+    ["kgRecord07Field", undefined],
+    ["q07", undefined],
+    ["kgfixRecordFieldTwinXyz", undefined],
+    ["Helper", undefined],
+    ["Helper", "helper", false],
+  ]) {
+    assert.equal(closestByComparing(name, bindings, classLike), expected, `${name}: the expectation`);
+    assert.equal(index.closest(name, classLike), expected, name);
+  }
+});
+
+test("past MAX_TYPO_WORK steps the did-you-mean stops, and the script is refused unread: a certain block that no flag or comment lowers (FIX-308)", () => {
+  assert.equal(MAX_TYPO_WORK, 32_000_000);
+  // The unit: past its budget every new name is unread; a name answered before keeps its answer.
+  const bindings = Array.from({ length: 300 }, (_, i) => ({ kind: "var", name: `kgfixName${i}` }));
+  const small = typoIndex(bindings, 20_000);
+  assert.equal(small.closest("kgfixNamf7", false), "kgfixName7");
+  let unreadAt = -1;
+  for (let i = 0; i < 100 && unreadAt < 0; i++) if (small.closest(`kgfixNome${i}`, false) === TYPO_UNREAD) unreadAt = i;
+  assert.ok(unreadAt > 0, `${unreadAt}`);
+  assert.ok(small.spent() <= 20_000);
+  assert.equal(small.closest("kgfixNamf7", false), "kgfixName7");
+  assert.equal(small.closest("kgfixNamf8", false), TYPO_UNREAD);
+  assert.equal(small.closest(`k${"a".repeat(64)}`, false), undefined, "a name longer than 64 characters is never a typo");
+  // Every key of the deletion index in one slot (review round 1): building it still costs a step per
+  // key, a lookup pays for each key it walks past, the answers stay, and the bound refuses.
+  const kept = Array.from({ length: 200 }, (_, i) => ({ kind: "var", name: `kgfix${String(i).padStart(3, "0")}` }));
+  const reads = Array.from({ length: 60 }, (_, i) => `kgfixQ${String(i).padStart(2, "0")}`);
+  const [spread, crowded] = [typoIndex(kept), typoIndex(kept, MAX_TYPO_WORK, () => 0)];
+  for (const name of reads) assert.equal(crowded.closest(name, false), spread.closest(name, false), name);
+  assert.deepEqual([spread.indexed(), crowded.indexed()], [[8], [8]]);
+  assert.ok(crowded.spent() > 20 * spread.spent(), `${crowded.spent()} against ${spread.spent()}`);
+  const refused = typoIndex(kept, crowded.spent() / 2, () => 0);
+  assert.ok(reads.map((name) => refused.closest(name, false)).includes(TYPO_UNREAD));
+
+  // The script: 1,000 declared names of 64 characters that share their first twelve, so that every
+  // lookup meets every one of them through each of its keys, and undeclared names like them, three
+  // edits from any.
+  const named = (letters, i) => `kgfixbcdehjm${letters}${String(i).padStart(4, "0")}${"x".repeat(46)}`;
+  const script = (uses) =>
+    [
+      ...Array.from({ length: 1000 }, (_, i) => `var ${named("dd", i)} = ${i};`),
+      ...Array.from({ length: uses }, (_, i) => `gs.info(${named("uu", 5000 + i)});`),
+    ].join("\n");
+  const undeclared = (verdict) => verdict.findings.filter((f) => f.rule === "CORR-UNDEFINED-VAR");
+  const bound = (verdict) => undeclared(verdict).filter((f) => /stopped here, at its bound/.test(f.message));
+  const under = judge(script(50));
+  assert.deepEqual([under.decision, bound(under).length, undeclared(under).filter((f) => f.action === "warn").length], ["warn", 0, 50]);
+  const past = judge(script(600));
+  assert.equal(past.decision, "block");
+  const [finding] = bound(past);
+  assert.ok(finding, JSON.stringify(past.findings.map((f) => f.rule)));
+  assert.equal(finding.action, "block");
+  assert.ok(finding.line > 1200 && finding.line < 1600, `${finding.line}`);
+  assert.match(
+    finding.message,
+    new RegExp(`^${named("uu", 5000 + finding.line - 1001)} is not declared, .* its bound of 32000000 steps: .* refused unread, whatever the flags\\.$`),
+  );
+  assert.equal(finding.fix, "Split the script into smaller scripts, or declare the names it uses.");
+  // The names past the bound are unread: none has a finding of its own.
+  assert.deepEqual(
+    undeclared(past).map((f) => f.line),
+    [finding.line, ...Array.from({ length: finding.line - 1001 }, (_, i) => 1001 + i)],
+  );
+  // Whatever the flags: a comment with --force and --write, a protected profile.
+  const comment = "// ai4snow-disable-file CORR-UNDEFINED-VAR -- the names are defined on the instance\n";
+  for (const [text, extra, context] of [
+    [comment + script(600), { force: true, write: true, reason: "approved" }, { protected: false }],
+    [script(600), {}, { protected: true }],
+  ]) {
+    const verdict = judge(text, extra, context);
+    assert.deepEqual([verdict.decision, bound(verdict).length, bound(verdict)[0]?.action], ["block", 1, "block"], JSON.stringify([extra, context]));
+  }
+  // The default view shows 10 findings: the refusal comes first among the blocks, before those of the
+  // names read before it, which a write makes blocks (review round 1).
+  const writing = `var kgfixWrite = new GlideRecord('incident');\nkgfixWrite.insert();\n${script(600)}`;
+  const view = judgeScript(writing, { flags: flags(), context: { protected: false } });
+  assert.deepEqual([view.decision, view.findings.length, bound(view).length], ["block", 10, 1]);
+  assert.ok(view.omitted > 300, `${view.omitted}`);
+  assert.equal(view.findings[0], bound(view)[0]);
+});
+
+test("every loop of the did-you-mean counts or takes constant time: letter-case variants of one name, and names whose keys crowd a range of the index's slots, are judged in linear time (FIX-308)", () => {
+  // n names that spell one word from a lower-case letter, and n of its capitalised spellings read: each
+  // reads as a class named like a variable (FIX-007), from two counts per spelling (review round 1).
+  const word = "kgfixcasevariantword";
+  const variant = (first, k) => first + [...word.slice(1)].map((c, i) => ((k >> i) & 1 ? c.toUpperCase() : c)).join("");
+  const twins = (n) =>
+    [...Array.from({ length: n }, (_, k) => `var ${variant("k", k)} = ${k};`), ...Array.from({ length: n }, (_, k) => `gs.info(${variant("K", k)});`)].join(
+      "\n",
+    );
+  const read = assertLinear(analyzeScript, twins, [1_000, 16_000], LINEAR, "letter-case variants of one name");
+  assert.deepEqual(
+    read.findings.filter((f) => f.rule === "CORR-UNDEFINED-VAR"),
+    [],
+  );
+  const twinIndex = typoIndex(Array.from({ length: 16_000 }, (_, k) => ({ kind: "var", name: variant("k", k) })));
+  for (let k = 0; k < 16_000; k++) assert.equal(twinIndex.closest(variant("K", k), true), undefined);
+  assert.equal(twinIndex.spent(), 3 * 16_000);
+  // n names whose keys of the whole name fall into the first 1/256 of a deletion index's slots, whatever
+  // its size, and 64 names read that build it: each key goes at the head of its slot's chain.
+  const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+  const step = (hash, c) => (Math.imul(hash, 0x01000193) + c.charCodeAt(0)) | 0;
+  const crowding = (n) => {
+    const names = [];
+    const kgfix = [..."kgfix"].reduce(step, 0);
+    for (const a of alphabet) {
+      const ha = step(kgfix, a);
+      for (const b of alphabet) {
+        const hb = step(ha, b);
+        for (const c of alphabet) {
+          const hc = step(hb, c);
+          for (const d of alphabet) {
+            if (Math.imul(step(hc, d), 0x9e3779b1) >>> 24 === 0) names.push(`kgfix${a}${b}${c}${d}`);
+            if (names.length === n) return names;
+          }
+        }
+      }
+    }
+    return names;
+  };
+  const crowd = (n) =>
+    [...crowding(n).map((name, i) => `var ${name} = ${i};`), ...Array.from({ length: 64 }, (_, i) => `gs.info(kgfixQ${String(i).padStart(3, "0")});`)].join(
+      "\n",
+    );
+  const crowded = assertLinear(analyzeScript, crowd, [1_000, 16_000], LINEAR, "names whose keys crowd a range of slots");
+  assert.equal(crowded.findings.filter((f) => f.rule === "CORR-UNDEFINED-VAR").length, 64);
+  const steps = (n) => {
+    const index = typoIndex(crowding(n).map((name) => ({ kind: "var", name })));
+    for (let i = 0; i < 64; i++) assert.notEqual(index.closest(`kgfixQ${String(i).padStart(3, "0")}`, false), TYPO_UNREAD);
+    assert.deepEqual(index.indexed(), [9]);
+    return index.spent();
+  };
+  assert.ok(steps(16_000) <= 16 * 1.25 * steps(1_000), `${steps(16_000)} against ${steps(1_000)}`);
+});
+
+test("CORR-UNDEFINED-VAR's did-you-mean is judged in linear time: n declared and n undeclared names of one length, and records handed to unseen code as receivers (FIX-308)", () => {
+  const pad = (i) => String(i).padStart(5, "0");
+  // The analyzer lane's measured shape: each undeclared name is compared with the declared names of its length.
+  const measured = (n) =>
+    [...Array.from({ length: n }, (_, i) => `var abc${pad(i)} = ${i};`), ...Array.from({ length: n }, (_, i) => `gs.info(xyz${pad(i)});`)].join("\n");
+  const plain = assertLinear(analyzeScript, measured, [500, 4_000], LINEAR, "declared and undeclared names").findings.filter(
+    (f) => f.rule === "CORR-UNDEFINED-VAR",
+  );
+  assert.deepEqual([plain.length, plain.filter((f) => f.action === "warn" && !f.suggestions).length], [4_000, 4_000]);
+  // The review's shape: each record handed to unseen code, run as its receiver; each unseen name a typo of its record's.
+  const receivers = (n) => Array.from({ length: n }, (_, i) => `var kgfixRec${i} = new GlideRecord('incident');\nkgfixRun${i}.call(kgfixRec${i});`).join("\n");
+  const typos = assertLinear(analyzeScript, receivers, [250, 2_000], LINEAR, "records handed to unseen code").findings.filter(
+    (f) => f.rule === "CORR-UNDEFINED-VAR",
+  );
+  assert.equal(typos.length, 2_000);
+  for (const f of typos) assert.deepEqual([f.action, f.suggestions], ["block", [f.message.split(" ")[0].replace("Run", "Rec")]], f.message);
+  // The steps grow with the names, on every runner.
+  const steps = (n) => {
+    const index = typoIndex(Array.from({ length: n }, (_, i) => ({ kind: "var", name: `abc${pad(i)}` })));
+    for (let i = 0; i < n; i++) assert.equal(index.closest(`xyz${pad(i)}`, false), undefined);
+    return index.spent();
+  };
+  assert.ok(steps(32_000) <= 8 * 1.25 * steps(4_000), `${steps(32_000)} against ${steps(4_000)}`);
 });
 
 test("a chain of thousands of variables is judged, not a stack overflow, and a write at its end still blocks", () => {

@@ -1069,7 +1069,12 @@ do not stop the run; they come back in `analysis`.
   knowledge they also use its script includes (an unknown capitalised name is
   then reported too), its table hierarchy (a child of `task` is a large table) and its field
   types (`CORR-DOTWALK-UNKNOWN`: a dot-walk through a field that is not a reference blocks);
-  while it is stale, only the hierarchy.
+  while it is stale, only the hierarchy. The check of whether an undeclared name is a typo looks it
+  up among the declared names of a length within its distance and in a deletion index of them, in
+  time that grows with the names; past `MAX_TYPO_WORK` steps (32,000,000) it stops, and the script is
+  refused unread: a `CORR-UNDEFINED-VAR` block at the name it stopped at names the bound, comes first
+  among the blocks after the never list's and a frame's, and neither `--force` nor a comment lowers
+  it (FIX-308).
 - Built-in table lists: the rules of the analyzer's own lists (security tables, `sys_properties`,
   the dictionary, code tables, update sets, `sys_email`, scheduled jobs, MID server tables,
   credential tables, hot and huge tables) hold for a listed name in any letter case: `SYS_USER_HAS_ROLE` is judged as `sys_user_has_role`. What clears a write, such as

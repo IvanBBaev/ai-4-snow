@@ -19,7 +19,7 @@ import {
   type RuleDef,
 } from "./policy/prerun.js";
 import { NEVER_LIST } from "../never/index.js";
-import { CORRECTNESS_RULES } from "./rules/correctness.js";
+import { CORRECTNESS_RULES, isTypoBound } from "./rules/correctness.js";
 import { DANGEROUS_RULES } from "./rules/dangerous.js";
 import { DATA_RULES, REDACTION_NOTE } from "./rules/data.js";
 import { ES_RULE_DEFS } from "./rules/es.js";
@@ -517,12 +517,16 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
   if (options.context.protected) policy.findings.forEach(withoutFlagAdvice);
   const visible = policy.findings.filter((f) => options.includeInfo || f.action !== "info");
   // Blocks first, the never list's first among them (B-019), so the cap of 10 never hides one;
-  // FRAME-READ-STRICT's next (B-967).
+  // FRAME-READ-STRICT's next (B-967), then the refusal of a did-you-mean that stopped at its bound,
+  // which reads the name it stopped at (FIX-308; `certain` marks it until it is stripped here).
+  const stopped = new Set(visible.filter(isTypoBound).map((f) => f.message));
+  const atBound = (f: Finding): boolean => f.rule === "CORR-UNDEFINED-VAR" && stopped.has(f.message);
   const grouped = groupFindings(visible.map(({ binding: _binding, schemaRef: _schemaRef, certain: _certain, ...finding }) => finding)).sort(
     (a, b) =>
       (ACTION_ORDER[a.action] ?? 3) - (ACTION_ORDER[b.action] ?? 3) ||
       Number(b.never === true) - Number(a.never === true) ||
       Number(b.rule === FRAME_RULE) - Number(a.rule === FRAME_RULE) ||
+      Number(atBound(b)) - Number(atBound(a)) ||
       a.line - b.line ||
       a.column - b.column,
   );

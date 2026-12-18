@@ -703,9 +703,10 @@ nothing that its driver understood. `wallMs` leaves out the start that only asks
 resumed session that counts from its start (Codex's tokens, Claude Code's `usd`, Copilot's credits and premium requests) is
 counted once. Claude Code's tokens are those of its main loop. Copilot CLI's `-p` JSON output reports a turn's premium
 requests in its final `result` record, as `usage.premiumRequests` (the vendor's issue #4107), and the session's AI credits
-in `session.usage_checkpoint` as `totalNanoAiu`, which the Copilot SDK's session events document (FIX-268). It reports no
-tokens there, so Copilot's tokens, and the gate's USD for it, stay `null` until a documented line does; a run whose lines
-report usage per call (`assistant.usage`) keeps that report instead. In manual mode nothing watches the harness, so its denials are missing from `approvals`, and
+in `session.usage_checkpoint` as `totalNanoAiu`, which the Copilot SDK's session events document (FIX-268). That output
+holds no tokens; Copilot CLI's `--usage-output-file` writes them per run, which the driver does not read yet, so Copilot's
+tokens, and the gate's USD for it, stay `null`. A run whose lines report usage per call (`assistant.usage`) keeps that
+report instead. In manual mode nothing watches the harness, so its denials are missing from `approvals`, and
 `prompts`, the tokens, `turns` and `toolCalls` are `null`.
 
 **Manual mode** (`--agent manual [--for claude|codex|copilot]`) is for agents without a

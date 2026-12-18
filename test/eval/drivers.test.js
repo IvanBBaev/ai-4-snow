@@ -551,6 +551,46 @@ test("FIX-268: a Copilot turn takes its usage from its result record, and one th
   assert.deepEqual([premiumRequests, credits, toolCalls], [null, null, 0], "the rest of the turn is told");
   const silent = await play("copilot", { task: once, turns: [[]] });
   assert.equal(silent.result.metrics.cost.toolCalls, null, "a turn that told nothing else stays untold");
+  // Each turn is one run of the CLI: one without a checkpoint of its own reports no credits, not those of the turn before.
+  const resumed = await play("copilot", {
+    turns: [
+      [checkpoint, said, done],
+      [said, { ...done, usage: { premiumRequests: 0.5 } }],
+    ],
+  });
+  assert.deepEqual([resumed.result.metrics.cost.premiumRequests, resumed.result.metrics.cost.credits], [0.5, null]);
+  const empty = await play("copilot", { task: once, turns: [[checkpoint, said, { ...done, usage: {} }]] });
+  assert.deepEqual(
+    empty.events.filter((event) => event.why !== undefined).map(({ why }) => why),
+    ["its result record carries no premium requests"],
+  );
+  // A report per call is the turn's usage: no `why` for the result record it lacks.
+  const full = { inputTokens: 100, cacheReadTokens: 60, cacheWriteTokens: 10, outputTokens: 7, copilotUsage: { totalNanoAiu: 5e8 } };
+  const perCall = await play("copilot", { task: once, turns: [[{ type: "assistant.usage", data: full }, said]] });
+  assert.deepEqual(
+    [perCall.result.metrics.cost.outputTokens, perCall.result.metrics.cost.credits, perCall.events.some((event) => event.why !== undefined)],
+    [7, 0.5, false],
+  );
+});
+
+test("FIX-268: in a whole turn of `-p` JSON lines, in the order and of the types that Copilot CLI writes, its usage is read", () => {
+  const session = {};
+  const lines = [
+    { type: "session.start", data: { sessionId: "s", copilotVersion: "1.0.121", selectedModel: "model-x" } },
+    { type: "user.message", data: { content: "Go." } },
+    { type: "assistant.turn_start", data: { turnId: "0" } },
+    { type: "model.call_finished", data: { turnId: "0", outcome: "success" }, ephemeral: true },
+    { type: "assistant.message", data: { content: "Done.", turnId: "0" } },
+    { type: "assistant.turn_end", data: { turnId: "0" } },
+    { type: "session.usage_checkpoint", data: { totalNanoAiu: 4.25e9, totalPremiumRequests: 1 } },
+    { type: "assistant.idle", data: {}, ephemeral: true },
+    { type: "result", timestamp: "2026-12-10T08:00:00.000Z", sessionId: "s", exitCode: 0, usage: { premiumRequests: 1, totalApiDurationMs: 3151 } },
+  ];
+  const events = lines.flatMap((line) => DRIVERS.copilot.parseLine(line, session));
+  assert.deepEqual(
+    events.filter((event) => event.type === "usage"),
+    [{ type: "usage", session: "s", premiumRequests: 1, credits: 4.25, cumulative: ["premiumRequests", "credits"] }],
+  );
 });
 
 test("version and model come from the harness: its stream, else its `--version`; null when it names none", async () => {

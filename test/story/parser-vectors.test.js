@@ -391,6 +391,8 @@ test("the forms FIX-085 closes exit 64 with zero requests, naming the person's c
     { npm_execpath: "/opt/npm/bin/npm-cli.js" },
     agentOf("npm/10.9.2"),
     { NODE_RUN_SCRIPT_NAME: "approve" },
+    // Set is enough, even empty: a variable before the command does not clear it (FIX-288).
+    { NODE_RUN_SCRIPT_NAME: "" },
   ]) {
     const outcome = await outcomeOf(["approval-key", "init"], { vars });
     assert.equal(outcome.kind, "usage", JSON.stringify(vars));

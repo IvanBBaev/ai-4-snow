@@ -73,8 +73,9 @@ the binary, as npm installs it on macOS and Linux; and a package runner (`npx`, 
 `pnpm dlx`, `yarn dlx`, `bunx`, or a script one of them or `node --run` runs) that sets the
 variables it reads. The person runs them from a terminal by their name, not through `npm run`,
 `npm test` or `node --run`, as an agent can add a script to `package.json` that runs one; the CLI
-refuses such a script unless it clears those variables itself (a variable before the command,
-below). Other forms still escape
+refuses such a script unless it clears those variables itself (a variable before the command
+empties npm's; `unset` or `env -u` removes any, `NODE_RUN_SCRIPT_NAME` included; below). Other
+forms still escape
 every one of the deny rules: `ai-4-snow.cmd …`; another case of the name or a folded letter where
 a launcher hides the name typed (npm's `.cmd` and `.ps1` shims on Windows and pnpm's command
 shims on every system run `node …/build/bin.js`, and a version manager's shim, such as asdf's,

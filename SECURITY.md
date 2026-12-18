@@ -2582,8 +2582,9 @@ protected profile (R-24):
   (`npm_command=exec`, `npm_lifecycle_event=npx`, `npm_config_user_agent`, `npm_execpath`,
   `NODE_RUN_SCRIPT_NAME`). The person's commands run from a terminal by their name, not through
   `npm run`, `npm test` or `node --run`: an agent can add a script to `package.json` that runs one,
-  which is refused unless the script clears those variables itself (a variable before the command,
-  among the gaps below). The approval key's terminal rule
+  which is refused unless the script clears those variables itself: a variable before the command
+  empties npm's, and `unset` or `env -u` removes any, `NODE_RUN_SCRIPT_NAME` included, which an
+  empty value does not clear (among the gaps below). The approval key's terminal rule
   (B-913, [below](#the-approval-key-and-its-passphrase)) narrows the gaps that remain, and the
   guard in front of the CLI (B-142, not built yet) is to cover them; they include:
   - another case of the name or a folded letter wherever a launcher between the shell and node

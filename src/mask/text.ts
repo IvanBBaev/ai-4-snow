@@ -1592,6 +1592,8 @@ const NAME_BACK = 128;
 const BARE_VALUE = /[A-Za-z0-9]/;
 /** False while maskAsVersion20 and earlier read: the readings of FIX-284 are then left out. */
 let residueRead = true;
+/** False while maskAsVersion22 and earlier read: the readings of FIX-295 are then left out. */
+let followRead = true;
 /** A bare value that reads as one: digits and lower-case letters, or letters of both cases with a digit; since FIX-284 a short one (1 to 3 characters) too. */
 const bareValue = (run: string): boolean =>
   (run.length >= 4 || (residueRead && run.length >= 1)) && (!/[A-Z]/.test(run) || (/[a-z]/.test(run) && /[0-9]/.test(run)));
@@ -1703,6 +1705,12 @@ function secretShapes(text: string): string {
     for (let operand = 0; operand < 8; operand++) {
       let q = end;
       while (q < text.length && (text[q] === " " || text[q] === "\t")) q++;
+      // FIX-295: a line that starts with an operator after a line that ends in a group goes on with the value.
+      if (followRead && (text[q] === "\n" || text[q] === "\r")) {
+        let ahead = q;
+        while (ahead < text.length && /\s/.test(text[ahead] as string)) ahead++;
+        if (["+", "||", "??"].some((operator) => text.startsWith(operator, ahead))) q = ahead;
+      }
       const joined = ["+", "||", "??"].find((operator) => text.startsWith(operator, q));
       if (joined !== undefined) {
         q += joined.length;
@@ -2200,6 +2208,56 @@ const quoteAt = (text: string, at: number): boolean => {
   return c === '"' || c === "`";
 };
 
+/** What a line ends in where its statement goes on: an operator or an opening bracket. */
+const LINE_GOES_ON = /[?:&|+=,.<>*%^({[-]$/;
+
+/** The literals of the line `[from, end)` go to `spans` (keys too) until the bracket that opens at depth 1 closes; the depth left. */
+function objectLiterals(text: string, from: number, end: number, depth: number, spans: Array<[number, number]>): number {
+  for (let i = from; i < end; i++) {
+    const c = text[i] as string;
+    if (quoteAt(text, i)) i = lineLiteral(text, i, end, spans, false);
+    else if (c === "/" && text[i + 1] === "/") break;
+    else if (c === "{" || c === "[" || c === "(") depth++;
+    else if ((c === "}" || c === "]" || c === ")") && --depth <= 0) return 0;
+  }
+  return depth;
+}
+
+/**
+ * FIX-295: after a line of a secret's value that ends in `?` or `:`, a line that starts with `//` has its quoted literals
+ * masked (a branch that the comment holds), and a line that starts with `{` opens a branch whose literals, keys too, are masked
+ * up to its closing bracket. One pass over the lines; only the text's own ranges: a reading that merges.
+ */
+function branchLines(text: string): string {
+  if (!/[?:][ \t\r]*\n/.test(text) || !namesSecretEscaped(text)) return text;
+  const spans: Array<[number, number]> = [];
+  /** Whether the previous code line is in a secret's value and goes on, and whether it ends in `?` or `:`. */
+  let continues = false;
+  let branch = false;
+  let depth: number = 0;
+  for (let start = 0; start < text.length;) {
+    let end = text.indexOf("\n", start);
+    if (end < 0) end = text.length;
+    let from = start;
+    while (from < end && /\s/.test(text[from] as string)) from++;
+    let last = end;
+    while (last > from && /\s/.test(text[last - 1] as string)) last--;
+    start = end + 1;
+    if (from === last) continue;
+    const scanned: boolean = depth > 0 || (branch && text[from] === "{");
+    if (branch && !scanned && text.startsWith("//", from)) {
+      objectLiterals(text, from + 2, last, 1, spans);
+      continue;
+    }
+    if (scanned) depth = objectLiterals(text, from, last, depth, spans);
+    const inValue: boolean = scanned || continues || lineNames(text.slice(from, last));
+    const tail = text.slice(Math.max(from, last - 1), last);
+    continues = inValue && LINE_GOES_ON.test(tail);
+    branch = depth === 0 && inValue && (tail === "?" || tail === ":");
+  }
+  return replaceRanges(text, spans);
+}
+
 /**
  * A script line, a condition or a log line that names a secret has every literal on it masked whole (FIX-248: a value in an
  * encoded query that an operator hides from the other readings, in a `\u` escape, behind a comment between `new` and its callee,
@@ -2210,14 +2268,26 @@ const quoteAt = (text: string, at: number): boolean => {
 function lineLiterals(text: string): string {
   if (!namesSecretEscaped(text)) return text;
   const spans: Array<[number, number]> = [];
+  /** FIX-295: a line read that leaves a quote open and is followed by a line that starts with `/`: that line is read too, its literals are the value a `/` swallowed. */
+  let carried = false;
   for (let start = 0; start < text.length;) {
     let end = text.indexOf("\n", start);
     if (end < 0) end = text.length;
-    if (end > start && lineNames(text.slice(start, end))) {
+    const read = end > start && (carried || lineNames(text.slice(start, end)));
+    carried = false;
+    if (read) {
       let stack: boolean[] = [];
+      let open = false;
       for (let i = start; i < end; i++) {
-        if (quoteAt(text, i)) i = lineLiteral(text, i, end, spans, keysStay(stack));
-        else trackBracket(text, i, stack);
+        if (quoteAt(text, i)) {
+          i = lineLiteral(text, i, end, spans, keysStay(stack));
+          open = i >= end;
+        } else trackBracket(text, i, stack);
+      }
+      if (followRead && open) {
+        let next = end + 1;
+        while (next < text.length && (text[next] === " " || text[next] === "\t")) next++;
+        carried = text[next] === "/" && text[next + 1] !== "/" && text[next + 1] !== "*";
       }
       stack = [];
       for (let i = start; i < end; i++) {
@@ -4205,6 +4275,7 @@ function additiveOf(text: string, read: (text: string, compound: boolean, first:
     ...(compareRead ? [comparedLiterals] : []),
     ...(ternaryRead ? [ternaryLiterals] : []),
     ...(lineRead ? [lineLiterals, operatorValues, strayRests] : []),
+    ...(followRead ? [branchLines] : []),
   ];
   const extra = readingsOf.map((reading) => ({ reading, value: reading(text) })).filter((e) => e.value !== text);
   // A literal joined to a masked one is read on the text that the other readings leave, so it is in every merge where one can stand.
@@ -4471,10 +4542,11 @@ export function maskAsVersion20(text: string, kind: "script" | "text" | "query" 
   }
 }
 
-/** For the tests: what version 22 (FIX-283) makes of a text, which FIX-305's reading only adds to. */
+/** For the tests: what version 22 (FIX-283) makes of a text, which FIX-305's and FIX-295's readings only add to. */
 export function maskAsVersion22(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
   unclosedBraceRead = false;
   setUnclosedBraceRead(false);
+  followRead = false;
   try {
     if (kind === "script") return maskScript(text, false, context).value;
     if (kind === "log") return maskLogLine(text, context).value;
@@ -4482,6 +4554,19 @@ export function maskAsVersion22(text: string, kind: "script" | "text" | "query" 
   } finally {
     unclosedBraceRead = true;
     setUnclosedBraceRead(true);
+    followRead = true;
+  }
+}
+
+/** For the tests: what version 23 (FIX-305) makes of a text, which FIX-295's readings only add to. */
+export function maskAsVersion23(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
+  followRead = false;
+  try {
+    if (kind === "script") return maskScript(text, false, context).value;
+    if (kind === "log") return maskLogLine(text, context).value;
+    return maskText(text, kind, context);
+  } finally {
+    followRead = true;
   }
 }
 

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { maskLogLine, maskScript, maskText } from "../build/mask/index.js";
-import { maskAsVersion20 } from "../build/mask/text.js";
+import { maskAsVersion20, maskAsVersion23 } from "../build/mask/text.js";
 
 const V = ["qzvab", "nejtknw"].join("");
 const S = ["xz", "9"].join("");
@@ -20,6 +20,11 @@ const readingsV20 = {
   "the journal's script": (text) => maskAsVersion20(text, "script"),
   "a condition": (text) => maskAsVersion20(text, "text"),
   "a log line": (text) => maskAsVersion20(text, "log"),
+};
+const readingsV23 = {
+  "the journal's script": (text) => maskAsVersion23(text, "script"),
+  "a condition": (text) => maskAsVersion23(text, "text"),
+  "a log line": (text) => maskAsVersion23(text, "log"),
 };
 const markers = (text) => (text.match(/\[REDACTED:[a-z]+\]/g) ?? []).length;
 
@@ -39,9 +44,15 @@ function printed(text) {
   for (const [name, read] of Object.entries(readings)) assert.equal(read(text), text, `${name} changes ${JSON.stringify(text)}`);
 }
 
-/** The readings of `text` that show `value`. */
-const showing = (text, value = V) =>
-  Object.entries(readings)
+/** Each reading gives what version 23 gave (a text that FIX-295's rules leave alone). */
+function sameAsV23(text) {
+  for (const [name, read] of Object.entries(readings))
+    assert.equal(read(text), readingsV23[name](text), `${name} reads ${JSON.stringify(text)} otherwise than version 23`);
+}
+
+/** The readings of `text` (by default those of now) that show `value`. */
+const showing = (text, value = V, reads = readings) =>
+  Object.entries(reads)
     .filter(([, read]) => read(text).includes(value))
     .map(([name]) => name);
 
@@ -126,10 +137,8 @@ test("(c) the forms that stay as limits show as measured, each beside the neighb
     [`var password = ok ? 7 : 3`, "7", all, `var count = ok ? 7 : 3`, all],
     // The prefix of a random run that starts with a field and an operator word; the neighbour is an encoded query.
     [`x = 'abcINxK7q2mZp9Rw4tY8uB3nL'`, "abcIN", all, `q = 'stateINnew,open'`, all],
-    // A ternary's branch after `//` on its own line.
-    [`password = x ?\n // '${V}'\n 2 : 3`, V, all, `var y = x ?\n // 'abc'\n 2 : 3`, all],
-    // A value that a `/` swallows in garbled text; the neighbour is a division.
-    [`password = x ? 'a\n/ '${V}' : 'z'`, V, text, `var r = x ? 6 / 3 : 'z'`, all],
+    // FIX-295: an object after `:` in a ternary's branch on one line is an object member's value as well; the neighbour is a nested object.
+    [`password = a ? 1 : {'${V}': 1}`, V, all, `var o = {"a": {"rows": 1}}`, all],
   ];
   for (const [limit, value, shown, neighbour, names] of limits) {
     assert.deepEqual(showing(limit, value), shown, `where ${JSON.stringify(limit)} shows ${value}`);
@@ -180,4 +189,101 @@ test("over-masking on ordinary lines stays under FIX-248's 2 % line (FIX-284's r
     }
   }
   assert.ok(more / lines.size < 0.02, `${more} of ${lines.size} lines masked more`);
+});
+
+// FIX-295: the four forms that FIX-284 left as limits, each masked by a narrow rule inside a secret's value (masking version 24).
+test("(FIX-295, form 1) a literal in a `//` comment on its own line after a line that ends in `?` or `:` in a secret's value is masked", () => {
+  hidden(`password = x ?\n // '${V}'\n 2 : 3`);
+  hidden(`password = x ? 1 :\n // '${V}'\n 2`);
+  hidden(`password = x ?\n // a\n // "${V}"\n 2 : 3`);
+  hidden(`var p = a ? b : c;\n token = x ?\r\n  // '${V}'\r\n 2 : 3`);
+  // The neighbours: a comment with no quote, a comment in a ternary under a name that is no secret's, a comment after a line that does not end in `?` or `:`.
+  sameAsV23(`password = x ?\n // pick one\n 2 : 3`);
+  printed(`var y = x ?\n // 'abc'\n 2 : 3`);
+  sameAsV23(`var password = 1;\n// 'abc'\nfoo();`);
+  assert.deepEqual(showing(`password = x ?\n // '${V}'\n 2 : 3`, V, readingsV23), ["the journal's script", "a condition", "a log line"]);
+  assert.deepEqual(showing(`password = x ?\n // '${V}'\n 2 : 3`), []);
+});
+
+test("(FIX-295, form 2) a literal on the line that starts with `/` after a secret's line that leaves a quote open is masked", () => {
+  hidden(`password = x ? 'a\n/ '${V}' : 'z'`);
+  hidden(`if (password == x ? 'a\n/ '${V}' : 'z') {}`);
+  hidden(`password = x ? 'a\n  / '${V}'`);
+  // The neighbours: a division in a ternary under a name that is no secret's, a line that starts with `/` after a line whose quotes close, a comment line.
+  printed(`var r = x ? 6 / 3 : 'z'`);
+  printed(`var r = x ? 'a\n/ 'abc' : 'z'`);
+  sameAsV23(`password = 'x';\n/ 'abc'`);
+  assert.deepEqual(showing(`password = x ? 'a\n/ '${V}' : 'z'`, V, readingsV23), ["a condition", "a log line"]);
+});
+
+test("(FIX-295, form 3) the keys of a `{` that starts the line after a line of a secret's value that ends in `?` or `:` are masked", () => {
+  hidden(`password = a ?\n {'${V}': 1} : 2`);
+  hidden(`password = a ? 1 :\n {'${V}': 1}`);
+  hidden(`password = a ?\n {\n 'k': 1,\n '${V}': 2\n } : 2`);
+  // The neighbours: the same under a name that is no secret's, keys after `{` and `,` that no branch opens.
+  printed(`count = a ?\n {'rows': 1} : 2`);
+  for (const text of [`var o = {\n  "rows": 1,\n  "token": p\n};`, `password = {\n "a": 1,\n "rows": 2 }`]) {
+    for (const [name, read] of Object.entries(readings))
+      assert.equal(read(text), readingsV23[name](text), `${name} reads ${JSON.stringify(text)} otherwise than version 23`);
+  }
+  assert.ok(!maskScript(`password = a ?\n {'rows': 1} : 2`).value.includes("rows"));
+});
+
+test("(FIX-295, form 4) a bare value of one to three characters after a line that starts with an operator and follows a group is masked", () => {
+  for (const text of [`token = f(a)\n+ ${S}`, `token = f(a)\n  || ${D}`, `u_token=(a)\n\n??${S}`, `secret = g('x')\n+ '${V}'`]) {
+    for (const [name, read] of Object.entries(readings)) {
+      const out = read(text);
+      assert.ok(![S, D, V].some((v) => out.includes(v)), `${name} shows a value in ${JSON.stringify(text)}: ${JSON.stringify(out)}`);
+      assert.equal(maskedAgain(name, out), out);
+    }
+  }
+  // The neighbours: the same lines under a name that is no secret's, and a line after a group that starts with no operator.
+  printed(`count = f(a)\n+ ${S}`);
+  printed(`total = (a)\n|| ${D}`);
+  printed(`var tokens = f(a)\n${S};`.replace("tokens", "items"));
+  assert.ok(maskScript(`token = f(a)\n${S}`).value.includes(S));
+});
+
+test("masking twice changes nothing on the forms of FIX-295", () => {
+  const texts = [
+    `password = x ?\n // '${V}'\n 2 : 3`,
+    `password = x ? 'a\n/ '${V}' : 'z'`,
+    `password = a ?\n {\n 'k': 1,\n '${V}': 2\n } : 2`,
+    `token = f(a)\n+ ${S}`,
+  ];
+  for (const text of texts) {
+    const once = [maskScript(text), maskText(text), maskLogLine(text)].map((m) => (typeof m === "string" ? m : m.value));
+    assert.equal(maskScript(once[0], true).value, once[0]);
+    assert.equal(maskText(once[1]), once[1]);
+    assert.equal(maskLogLine(once[2]).value, once[2]);
+  }
+});
+
+test("over-masking on ordinary lines and on three lines together stays under 2 % against version 23 (FIX-295)", () => {
+  const units = new Set();
+  for (const dir of ["src/mask", "src/analyzer"]) {
+    for (const file of readdirSync(dir).filter((f) => f.endsWith(".ts"))) {
+      const lines = readFileSync(`${dir}/${file}`, "utf8").split("\n");
+      for (let i = 0; i < lines.length; i++) {
+        if (/[a-zA-Z]/.test(lines[i]))
+          units.add(
+            lines
+              .slice(i, i + 3)
+              .join("\n")
+              .slice(0, 3000),
+          );
+      }
+    }
+  }
+  let more = 0;
+  for (const unit of units) {
+    for (const kind of ["script", "text", "log"]) {
+      const now = kind === "script" ? maskScript(unit).value : kind === "text" ? maskText(unit) : maskLogLine(unit).value;
+      if (markers(now) > markers(maskAsVersion23(unit, kind))) {
+        more++;
+        break;
+      }
+    }
+  }
+  assert.ok(more / units.size < 0.02, `${more} of ${units.size} texts masked more`);
 });

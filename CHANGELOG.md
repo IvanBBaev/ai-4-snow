@@ -22,6 +22,11 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   of it at any depth, FIX-272). The
   masking, now version 17, reads a secret assigned through a quoted property name in brackets
   (`x['password'] = '<value>'`) in `error.source` and in a log line as it reads a dotted name (FIX-212).
+- The masking, now version 24, masks in a secret's value a quoted literal in a `//` comment on its own line after a line that
+  ends in `?` or `:`, the literals of a `{` that starts the line after one (keys too), the literals of a line that starts with
+  `/` after a line of a secret that leaves a quote open, and a bare value of one to three characters after a line that starts
+  with `+`, `||` or `??` and follows a group; the neighbours (the same lines under a name that is no secret's) print as
+  written, and a `{` after `:` on one line stays a limit named in SECURITY.md (FIX-295).
 - The masking, now version 21, masks a literal that starts a line after `?` or `:` as a ternary's branch, a literal of a
   line that names a secret whose quotes a contraction's apostrophe leaves unpaired, a literal compared with `<` or `>`
   in a secret's value that goes on over lines, and a bare value of one to three characters after a group in a
@@ -1354,14 +1359,14 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
   script masked again naming the masking (`scriptMasked`, `maskVersion`); a full disk leaves the file
   as it was and the command says so (FIX-250).
 - The history sweep masks every free-text string of a journal line again, at any depth, as `history
-  show` reads it: a flag's note, a string an older CLI or an edit nested under any other member's name,
+show` reads it: a flag's note, a string an older CLI or an edit nested under any other member's name,
   a list of them, and the whole value of a member whose name names a secret; a value nested more than 64
   levels deep becomes its marker when it holds any text. A string under a name the CLI writes in a fixed
   form (an id, a time, a code, a fingerprint), at any depth, and the members' names keep their text on
   disk, which `history show` reads as a log line when it prints it; no CLI writes free text there. A
   line this CLI writes holds the same from its first write. The scrub is now version 4, so a journal the previous scrub marked, also at
   the current masking, is swept once more; a line without such text stays byte for byte, and `history
-  show` prints the same text. Until now a string nested deeper than the members FIX-250 listed kept its
+show` prints the same text. Until now a string nested deeper than the members FIX-250 listed kept its
   text on disk, readable by any process of the user (FIX-272).
 - A write on a table the run's parameters do not name is refused whatever the allow, on every
   profile (OD-75 E15-Q6). Before, `--write --allow WRITE-UNRESOLVED-TABLE` sent a write on a table the

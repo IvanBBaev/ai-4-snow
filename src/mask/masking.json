@@ -101,6 +101,11 @@
       "version": 23,
       "relaxes": false,
       "what": "FIX-305: a braced password value that never closes (a doubled closing brace inside it and no closing brace after) is masked to the end of its field: the line, a connection string's member or a JSON string."
+    },
+    {
+      "version": 24,
+      "relaxes": false,
+      "what": "FIX-295: in a secret's value, a quoted literal in a `//` comment on its own line after a line that ends in `?` or `:`, and the literals of a `{` that starts the line after one (keys too); the literals of a line that starts with `/` after a line of a secret that leaves a quote open; a bare value or literal after a line that starts with `+`, `||` or `??` and follows a group."
     }
   ],
   "fieldNames": [

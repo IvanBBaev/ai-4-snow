@@ -2055,6 +2055,18 @@ reviewed repository code).
   and a bare value of one to three characters after a group in a secret's value (`token = f(a) + <value>`;
   a name or a number there is masked too, so `token = f(a) + n` loses `n`; the same line under a name that is no secret's
   prints as written). Of 228,808 distinct ordinary lines (the tracked text files) 4 (0.002%) gain a marker, all in the journal's script.
+  Masking version 24 (FIX-295) masks the four forms that version 23 kept as limits, each by a rule inside a secret's value, in the
+  journal's script, conditions and log lines: a quoted literal in a `//` comment on its own line after a line that ends in `?` or
+  `:` (`password = x ?`, then `// '<value>'`, then `2 : 3`); the literals of a line that starts with `/` after a line of a secret
+  that leaves a quote open (`password = x ? 'a`, then `/ '<value>' : 'z'`); the literals of a `{` that starts the line after a line
+  that ends in `?` or `:`, keys too, up to its closing bracket (`password = a ?`, then `{'<value>': 1} : 2`); and a bare value of one
+  to three characters, or a literal, after a line that starts with `+`, `||` or `??` and follows a group (`token = f(a)` and then
+  `+ <value>`). Each reads only after a line that names a secret, so the same lines under a name that is no secret's print as
+  written (`var y = x ?` with `// 'abc'` after it, `var r = x ? 6 / 3 : 'z'`, `count = a ?` with `{'rows': 1} : 2`, `count = f(a)`
+  with `+ <value>`), as do a comment with no quote and keys after `{` or `,` that no branch opens. Measured against version 21 on
+  the tracked text files, each text read three ways: 236,775 distinct lines gain no marker, and 322,188 distinct windows of three
+  lines gain 2 (0.0006%), both from the comment rule, in comments of the sources; the other three rules gain none; the 2% line
+  of FIX-284 is far off. Masking only adds, so version 24 relaxes nothing.
   FIX-149's comparison with `<`, `>` and in a `case` on one line, and FIX-207's branch in a block comment, a template's text and a
   literal joined by `+` before the first masked one, are masked by version 20 already (the catch-all for a line that names
   a secret); `test/mask-residue.test.js` pins each. **Limits (D1: a form no rule masks without masking plain words), each
@@ -2069,8 +2081,8 @@ reviewed repository code).
   shows (a full merge masked `)` and `^active=true`); (6) a single-digit number in a ternary's branch shows (an index or a
   flag, `var count = ok ? 7 : 3`); (7) the prefix of a random run that starts with a field and an operator word
   (`abcIN` of `abcINxK7q2…`) shows in a condition and a log line (a rule would mask the field of every encoded query,
-  `stateINnew,open`); (8) a ternary's branch after `//` on its own line, and a value that a `/` swallows in garbled text, show (a rule would
-  mask a comment that explains a branch, and a division `x ? 6 / 3 : 'z'`).
+  `stateINnew,open`); (8) an object after `:` in a ternary's branch on one line (`password = a ? 1 : {'<value>': 1}`) shows, since an object member's
+  value reads the same (a rule would mask the keys of `{"a": {"rows": 1}}`).
   Masking version 22 (FIX-283) masks what version 19's review left showing: a cookie's `name=value` after a bare comma
   that follows a masked cookie pair (a header or a JSON member), when its value holds a digit and a letter or is quoted;
   a braced password (`Password={a'b}`) to its balancing closing brace whatever it holds, a JSON object under a password's name

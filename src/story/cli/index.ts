@@ -5,6 +5,7 @@
 // classes), OD-51 (I4-Q4: the seam is injected, never switched on by a variable, a flag or a file). A verb's module is
 // loaded at the point of use; this file imports neither cli.ts, output.ts nor the analyzer.
 
+import { parseArgs } from "node:util";
 import { UsageError } from "../../errors.js";
 import { NotBuiltError } from "../types.js";
 import type { Await, ItemId, StoryCommand, StoryDeps, StoryId, StoryOutput } from "../types.js";
@@ -226,14 +227,15 @@ function storyIdOf(args: readonly string[]): StoryId | null {
   return first !== undefined && STORY_ID.test(first) ? first : null;
 }
 
-/** The instance a verb names with `-i <name>`, `--instance <name>` or `--instance=<name>`: undefined when it names none, "" when the name is missing. */
+/**
+ * The instance a verb names with `-i`/`--instance`, read as every command reads it (node:util's parseArgs with the CLI's
+ * option: `-iprod`, `--instance=prod`, the last one wins, nothing after `--`): undefined when it names none, "" when its
+ * name is missing. A value that is not a name (`-i=prod` gives "=prod") is refused when the verb resolves it.
+ */
 function instanceOf(args: readonly string[]): string | undefined {
-  for (const [index, arg] of args.entries()) {
-    if (arg === "--") break;
-    if (arg === "-i" || arg === "--instance") return args[index + 1] ?? "";
-    if (arg.startsWith("--instance=")) return arg.slice("--instance=".length);
-  }
-  return undefined;
+  const { values } = parseArgs({ args: [...args], options: { instance: { type: "string", short: "i" } }, strict: false, allowPositionals: true });
+  const named = values.instance;
+  return named === undefined ? undefined : typeof named === "string" ? named : "";
 }
 
 const refusal = (command: string, item: string, story: StoryId | null): StoryOutput => ({ ...notBuiltEnvelope(command, item, story), story });

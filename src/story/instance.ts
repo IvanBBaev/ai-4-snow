@@ -10,9 +10,11 @@ import type { StoryContext } from "./types.js";
  * `resolveInstanceName`: an empty name, or none configured, is refused with its ConfigError. A context without an
  * environment is refused too, so the process's own never stands in for it.
  *
- * A verb parses its own arguments strictly first, with `-i`/`--instance` declared, and refuses an unknown option: the
- * context's `instance` is the dispatcher's early read, which lets unknown options pass, so a mistyped flag
- * (`-I prod`, `--inst prod`) names no instance there and the default would be taken.
+ * A verb parses its own arguments strictly first, with `-i`/`--instance` declared, refuses an unknown option, and
+ * passes its own parse's `-i` here (`storyInstance({ instance: values.instance, env: ctx.env })`), so the early read
+ * never chooses the instance. The context's `instance` is the dispatcher's early read, which lets unknown options pass:
+ * a mistyped flag (`-I prod`, `--inst prod`) names no instance there, and the attached value of a verb's short option
+ * (`-cimg`) can read as one (`mg`).
  */
 export function storyInstance(ctx: Pick<StoryContext, "instance" | "env">): string {
   if (typeof ctx.env !== "object" || ctx.env === null) throw new TypeError("a story verb's context carries no environment: its instance is not resolved");

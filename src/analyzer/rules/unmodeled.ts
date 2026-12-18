@@ -88,6 +88,7 @@
 import type {
   AnyNode,
   ArrayExpression,
+  AssignmentExpression,
   CallExpression,
   Identifier,
   MemberExpression,
@@ -102,6 +103,7 @@ import dangerousData from "../data/dangerous.json" with { type: "json" };
 import { globalAliases, type GlobalAliases } from "../global-object.js";
 import { memberNameOf } from "../invocations.js";
 import { JAVA_ROOTS } from "../java-roots.js";
+import { programReach, type GlobalKind, type Reach, type ReachKey } from "../reach.js";
 import {
   BOOLEAN_METHODS,
   BOOLEAN_TEXT,
@@ -138,18 +140,23 @@ import {
   foldTextCall,
   holdsText,
   htmlText,
+  inProgress,
   joinedElement,
   jsonStrings,
+  letterRuns,
+  wholeDecodings,
   maySpellSwitchMethod,
   neverTextHits,
   ownText,
   repeated,
   rewriteLeaves,
   splitFragments,
+  switchRuns,
   textView,
   textsOf,
   urlText,
   type FoldValue,
+  type LetterEscapes,
   type TextDecoding,
 } from "../never-text.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
@@ -318,10 +325,60 @@ const REFLECTIVE_LOOKALIKES: Readonly<Record<string, number>> = {
 const SEEN_GROUPS: ReadonlySet<string> = new Set(["ecmascript", "rhino", "platform", "platform-internal", "wrapper", "business-rule-context"]);
 /** A global whose code the analyzer knows: one of SEEN_GROUPS, and none of FIX-159's one set of Java's ways (java-roots.ts), whose code it does not see. */
 const seenGlobal = (name: string): boolean => !JAVA_ROOTS.has(name) && SEEN_GROUPS.has(serverGlobal(name)?.id ?? "");
+/** The language's globals past ES5, which no server-global group lists: their values are what the script gives them (FIX-292). */
+const LANGUAGE_GLOBALS: ReadonlySet<string> = new Set([
+  "Symbol",
+  "Reflect",
+  "Proxy",
+  "Promise",
+  "Map",
+  "Set",
+  "WeakMap",
+  "WeakSet",
+  "WeakRef",
+  "FinalizationRegistry",
+  "BigInt",
+  "ArrayBuffer",
+  "SharedArrayBuffer",
+  "DataView",
+  "Int8Array",
+  "Uint8Array",
+  "Uint8ClampedArray",
+  "Int16Array",
+  "Uint16Array",
+  "Int32Array",
+  "Uint32Array",
+  "Float32Array",
+  "Float64Array",
+  "BigInt64Array",
+  "BigUint64Array",
+  "AggregateError",
+  "Atomics",
+  "Intl",
+]);
+/**
+ * What a global name the script does not declare gives, for the predicate of a run-time reach (FIX-292, reach.ts): the
+ * language's value (its globals), no value (`undefined`, `NaN`, `Infinity`), and any other a value read at run time or
+ * code the analyzer does not see (Java's ways too, FIX-159's one set).
+ */
+const globalKindOf = (name: string): GlobalKind =>
+  name === "undefined" || name === "NaN" || name === "Infinity"
+    ? "none"
+    : !JAVA_ROOTS.has(name) && (serverGlobal(name)?.id === "ecmascript" || LANGUAGE_GLOBALS.has(name))
+      ? "language"
+      : "foreign";
 /** The server-global groups a `--raw` run's top-level declaration replaces: the wrapper's A4S and a business rule's or a client's names are none there. */
 const REPLACEABLE_GROUPS: ReadonlySet<string> = new Set(["ecmascript", "rhino", "platform", "platform-internal"]);
 /** The logical assignments, which give the variable's value or the right side's. */
 const LOGICAL_ASSIGNMENTS: ReadonlySet<string> = new Set(["&&=", "||=", "??="]);
+/** The language's prototypes whose methods heldMethodOf reads a value as (`String.prototype.replace`, `[].push`). */
+const LANGUAGE_PROTOTYPES: ReadonlyArray<Readonly<Record<string, unknown>>> = [
+  Array.prototype,
+  String.prototype,
+  Object.prototype,
+  Number.prototype,
+  Function.prototype,
+].map((prototype) => prototype as unknown as Readonly<Record<string, unknown>>);
 /** The functions that make a text of character codes, folded where their arguments are numbers. */
 const CHAR_CODES: Readonly<Record<string, (...codes: number[]) => string>> = {
   "String.fromCharCode": String.fromCharCode,
@@ -348,6 +405,20 @@ const DECODERS: Readonly<Record<string, TextDecoding | undefined>> = {
   "gs.xmlToJSON": undefined,
   "gs.getXMLText": undefined,
 };
+/**
+ * The decoders that keep a text's letters as they stand (a URL's, HTML's and JSON's escapes), by the escapes they read:
+ * a derivation keeps the runs their known parts spell (letterRuns).
+ */
+const LETTER_DECODERS: Readonly<Record<string, LetterEscapes>> = {
+  decodeURIComponent: "uriComponent",
+  decodeURI: "uri",
+  unescape: "unescape",
+  "JSON.parse": "json",
+  "gs.urlDecode": "plus",
+  "GlideStringUtil.unEscapeHTML": "html",
+};
+/** The text methods whose result is one character or none of its receiver's runs: no derivation of them keeps a run (kept). */
+const CHARACTER_PICKS: ReadonlySet<string> = new Set(["at", "charAt", "charCodeAt", "codePointAt", "split"]);
 /** The platform's objects whose methods decode their input, which no reader folds: a decryption, XML parsing. */
 const OBJECT_DECODERS: Readonly<Record<string, ReadonlySet<string>>> = {
   GlideEncrypter: new Set(["decrypt"]),
@@ -405,6 +476,8 @@ const LIST_ELEMENT_METHODS: ReadonlySet<string> = new Set(["at", "shift", "pop",
 const LIST_READS: ReadonlySet<string> = new Set(["join", "toString", "slice", "concat", "indexOf", "lastIndexOf", "includes", "at", "flat"]);
 /** A generator's methods that give a step (`{ value, done }`). */
 const GENERATOR_STEPS: ReadonlySet<string> = new Set(["next", "return", "throw"]);
+/** The language's error constructors: an error made by one holds its message (FIX-292). */
+const ERROR_CONSTRUCTORS: ReadonlySet<string> = new Set(["Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError"]);
 /** Nodes that may throw a value another than the script's own (the platform's, the engine's): a call, a `new`, a member's read. */
 const THROWING: ReadonlySet<string> = new Set(["CallExpression", "NewExpression", "TaggedTemplateExpression", "MemberExpression", "ImportExpression"]);
 /** Values whose members are the language's (a list, a text, a number, a truth, a function, a class), no object of the script's. */
@@ -426,6 +499,55 @@ const LANGUAGE_VALUES: ReadonlySet<string> = new Set([
 const LIST_COPIES: ReadonlySet<string> = new Set(["slice", "filter", "reverse", "sort", "concat", "flat", "toReversed", "toSorted", "splice", "values"]);
 /** A list's methods that change the order of its elements, or take some out. */
 const REORDERING_METHODS: ReadonlySet<string> = new Set(["reverse", "sort", "shift", "pop"]);
+/** The levels of objects and lists inside one another through which the fill reader follows a container (FIX-292). */
+const MAX_HOLD_DEPTH = 4;
+/** A member by a name the reader cannot tell, or a list's element: any member (the fill reader's path, FIX-292). */
+const ANY_MEMBER = "\u0000*";
+/** What a replacement the reader folds with a hole puts in each match's place (holedReplace): no script's text holds it. */
+const HOLE = "\uE000\uE001";
+/** The methods the engine runs where it turns an object into a text, a number or JSON (FIX-292). */
+const CONVERSION_KEYS: ReadonlySet<string> = new Set(["toString", "valueOf", "toJSON", "toLocaleString"]);
+/** The language's functions that read an object or a list they are given and change none of it, nor give it back (FIX-292). */
+const READ_ONLY_FUNCTIONS: ReadonlySet<string> = new Set([
+  "Object.create",
+  "Object.isFrozen",
+  "Object.isSealed",
+  "Object.isExtensible",
+  "Object.is",
+  "Object.hasOwn",
+  "Object.getOwnPropertySymbols",
+  "Object.getOwnPropertyDescriptor",
+  "Object.getOwnPropertyDescriptors",
+  "Object.getPrototypeOf",
+  "Object.fromEntries",
+  "Reflect.has",
+  "Reflect.ownKeys",
+  "Reflect.get",
+  "Reflect.getOwnPropertyDescriptor",
+  "Reflect.getPrototypeOf",
+  "Reflect.isExtensible",
+  "structuredClone",
+  "encodeURI",
+  "encodeURIComponent",
+  "escape",
+]);
+/** The language's functions that give back the object they are given (FIX-292). */
+const SAME_OBJECT_FUNCTIONS: ReadonlySet<string> = new Set(["Object.freeze", "Object.seal", "Object.preventExtensions"]);
+/** The language's functions that write into an argument, run code from one, or hand one on to a function (FIX-292). */
+const WRITING_LANGUAGE_FUNCTIONS: ReadonlySet<string> = new Set([
+  "Object.assign",
+  "Object.defineProperty",
+  "Object.defineProperties",
+  "Object.setPrototypeOf",
+  "Reflect.set",
+  "Reflect.defineProperty",
+  "Reflect.deleteProperty",
+  "Reflect.setPrototypeOf",
+  "Reflect.apply",
+  "Reflect.construct",
+  "eval",
+  "Function",
+]);
 /** Methods whose result is their receiver's text: a conversion. */
 const IDENTITY_METHODS: ReadonlySet<string> = new Set(["toString", "valueOf"]);
 /** The language's functions whose result is a number. */
@@ -640,6 +762,12 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
   const held: Array<{ value?: AnyNode; text?: string; at: AnyNode }> = [];
   /** What the script writes into a container of its own (a member, a filling method's arguments), by the variable that holds it (round 8). */
   const written: Array<{ value?: AnyNode; text?: string; at: AnyNode; root: AnyNode }> = [];
+  /**
+   * What the script writes into a member or by a filling method, with the object written (FIX-292, the review's round 9
+   * finding 1(d)): the finish reads the objects it may be (objectSourcesOf, through every wrapper), and a write is one
+   * into each container a variable of the script holds; one it cannot resolve to such holders is handed on.
+   */
+  const targetWrites: Array<{ object: AnyNode; root: AnyNode | undefined; entries: Array<{ value?: AnyNode; text?: string; at: AnyNode }> }> = [];
   /** On a `--raw` run, computed keys that hold a top-level variable, and whether the script calls code the analyzer does not see. */
   const rawKeys: AnyNode[] = [];
   let callsUnseen = false;
@@ -1633,6 +1761,276 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
   };
 
   /** A number the script writes, or computes from numbers it writes, directly or in a variable written once. */
+  /**
+   * Whether a value is a number by its form (FIX-292, the review's round 9 finding 1(b)): a number literal, an
+   * arithmetic operator's value, a `+` of two numbers, an update, a length, a number function's or method's value, an
+   * element of a list of numbers, a variable every write of which is one. Read once a node; past MAX_DATA_STEPS levels,
+   * not one (a `+` is then read as a join, as before).
+   */
+  const numberForms = new Map<AnyNode | Binding, boolean>();
+  let numberFormsBounded = false;
+  const numericNode = (node: AnyNode, ctx: Readers, depth = 0): boolean => {
+    const at = unwrap(node);
+    const known = numberForms.get(at);
+    if (known !== undefined) return known;
+    if (depth > MAX_DATA_STEPS) {
+      numberFormsBounded = true;
+      return false;
+    }
+    const outer = numberFormsBounded;
+    numberFormsBounded = false;
+    const answer = numericFresh(at, ctx, depth);
+    if (!numberFormsBounded) numberForms.set(at, answer);
+    numberFormsBounded ||= outer;
+    return answer;
+  };
+  const numericFresh = (at: AnyNode, ctx: Readers, depth: number): boolean => {
+    const leaves = wrapped(at);
+    if (leaves) return leaves.length > 0 && leaves.every((leaf) => numericNode(leaf, ctx, depth + 1));
+    switch (at.type) {
+      case "Literal":
+        return typeof at.value === "number";
+      case "UnaryExpression":
+        return at.operator === "-" || at.operator === "+" || at.operator === "~";
+      case "UpdateExpression":
+        return true;
+      case "BinaryExpression":
+        if (COMPARISONS.has(at.operator)) return false;
+        return at.operator !== "+" || (at.left.type !== "PrivateIdentifier" && numericNode(at.left, ctx, depth + 1) && numericNode(at.right, ctx, depth + 1));
+      case "AssignmentExpression":
+        return at.operator === "+=" ? numericNode(at.left, ctx, depth + 1) && numericNode(at.right, ctx, depth + 1) : !LOGICAL_ASSIGNMENTS.has(at.operator);
+      case "Identifier": {
+        const binding = insideWith(at) ? undefined : ctx.scopes.resolve(at);
+        if (!binding) return at.name === "NaN" || at.name === "Infinity";
+        const known = numberForms.get(binding);
+        if (known !== undefined) return known;
+        // While it is read: what its other writes give.
+        numberForms.set(binding, true);
+        const answer =
+          binding.definitions.length > 0 &&
+          binding.definitions.every((d) => {
+            if (d.kind === "update") return true;
+            if (d.kind === "compound") return d.node.type === "AssignmentExpression" && (d.operator !== "+=" || numericNode(d.node.right, ctx, depth + 1));
+            if ((d.kind === "init" || d.kind === "assign") && d.value) return numericNode(d.value, ctx, depth + 1);
+            if (d.kind === "iterate") return d.node.type === "ForOfStatement" && loopHead(d.node) === d.target && numericElements(d.node.right, ctx, depth + 1);
+            if (d.kind === "param" && isFunction(d.node)) {
+              const holder = callbackHolder(d.node, ctx);
+              const index = d.node.params.indexOf(d.target as (typeof d.node.params)[number]);
+              return (
+                holder !== undefined &&
+                languageCallback(holder) &&
+                holder.position === 0 &&
+                index === (holder.name === "reduce" || holder.name === "reduceRight" ? 1 : 0) &&
+                (ELEMENT_CALLBACKS.has(holder.name) || holder.name === "reduce" || holder.name === "reduceRight" || holder.name === "sort") &&
+                numericElements(holder.receiver, ctx, depth + 1)
+              );
+            }
+            return false;
+          });
+        numberForms.set(binding, answer);
+        return answer;
+      }
+      case "MemberExpression":
+        // A length of the script's own list or text only (FIX-292, review round 1's finding 1): an object's member of
+        // that name may hold anything.
+        if (!at.computed) return nameOf(at, ctx) === "length" && lengthOwner(at.object, ctx, depth + 1);
+        return numericElements(at.object, ctx, depth + 1);
+      case "CallExpression": {
+        const callee = unwrap(at.callee);
+        if (everyPath(callee, ctx, (path) => NUMBER_FUNCTIONS.has(path) || /^Math\.[A-Za-z0-9_$]+$/.test(path) || path === "Date.now")) return true;
+        const name = callee.type === "MemberExpression" ? nameOf(callee, ctx) : undefined;
+        if (name !== undefined && NUMBER_METHODS.has(name) && name !== "push" && name !== "unshift") return true;
+        // An element of a list of numbers (`codes.at(0)`, `codes.pop()`).
+        return name !== undefined && LIST_ELEMENT_METHODS.has(name) && numericElements((callee as MemberExpression).object, ctx, depth + 1);
+      }
+      default:
+        return false;
+    }
+  };
+  /** Whether every element of a list is a number by its form (numericNode): a literal's, a mapping by a number function's, a copy's, a variable's. */
+  const numericLists = new Map<AnyNode | Binding, boolean>();
+  const numericElements = (node: AnyNode, ctx: Readers, depth: number): boolean => {
+    const at = unwrap(node);
+    if (depth > MAX_DATA_STEPS) {
+      numberFormsBounded = true;
+      return false;
+    }
+    // Read once a node, and once a variable (review round 1's finding 7); while a variable is read, not one.
+    const binding = at.type === "Identifier" && !insideWith(at) ? ctx.scopes.resolve(at) : undefined;
+    const key: AnyNode | Binding = binding ?? at;
+    const known = numericLists.get(key);
+    if (known !== undefined) return known;
+    if (binding) numericLists.set(binding, false);
+    const outer = numberFormsBounded;
+    numberFormsBounded = false;
+    const answer = numericListFresh(at, binding, ctx, depth);
+    if (!numberFormsBounded) numericLists.set(key, answer);
+    else if (binding) numericLists.delete(binding);
+    numberFormsBounded ||= outer;
+    return answer;
+  };
+  const numericListFresh = (at: AnyNode, binding: Binding | undefined, ctx: Readers, depth: number): boolean => {
+    if (at.type === "ArrayExpression")
+      return (
+        at.elements.length > 0 &&
+        at.elements.every((e) => e !== null && (e.type === "SpreadElement" ? numericElements(e.argument, ctx, depth + 1) : numericNode(e, ctx, depth + 1)))
+      );
+    if (at.type === "Identifier") {
+      if (!binding || binding.definitions.length === 0) return false;
+      return (
+        binding.definitions.every(
+          (d) => (d.kind === "init" || d.kind === "assign") && d.value !== undefined && d.value !== at && numericElements(d.value, ctx, depth + 1),
+        ) && numericFills(binding, ctx, depth + 1)
+      );
+    }
+    if (at.type !== "CallExpression") return false;
+    const callee = unwrap(at.callee);
+    const name = callee.type === "MemberExpression" ? nameOf(callee, ctx) : undefined;
+    if (name === "map" || name === "flatMap") {
+      const [fn] = at.arguments;
+      if (fn === undefined || fn.type === "SpreadElement") return false;
+      if (everyPath(fn, ctx, (path) => NUMBER_FUNCTIONS.has(path) || /^Math\.[A-Za-z0-9_$]+$/.test(path))) return true;
+      const own = functionsOf(fn, ctx);
+      return (
+        !untold(own) &&
+        !own.unfollowed &&
+        own.fns.length > 0 &&
+        own.fns.every((one) => returnNodesOf(one).length > 0 && returnNodesOf(one).every((value) => numericNode(value, ctx, depth + 1)))
+      );
+    }
+    if (name !== undefined && LIST_COPIES.has(name)) return numericElements((callee as MemberExpression).object, ctx, depth + 1);
+    return false;
+  };
+  /**
+   * Whether no use of a list a variable holds may put anything but a number into it (FIX-292, review round 1's finding 1):
+   * an element written, a filling method's values, each a number by its form (numericNode); reads, reorderings, a loop, a
+   * spread, an operand and a reading function's argument change nothing. Any other use (an alias, an argument of other
+   * code, a callback that may reach the list, a store) may put text into it: not a list of numbers (fail closed, the `+`
+   * read as a join). Read once a binding; while it is read, not one.
+   */
+  const numericFilled = new Map<Binding, boolean>();
+  const numericFills = (binding: Binding, ctx: Readers, depth: number): boolean => {
+    const known = numericFilled.get(binding);
+    if (known !== undefined) return known;
+    numericFilled.set(binding, false);
+    const parents = parentsOf(ctx.program);
+    const writes = new Set<AnyNode>([...binding.declarations, ...binding.definitions.map((d) => d.target)]);
+    const numeric = (node: AnyNode | null | undefined): boolean =>
+      node !== null && node !== undefined && node.type !== "SpreadElement" && numericNode(node, ctx, depth + 1);
+    const use = (reference: Identifier): boolean => {
+      let child: AnyNode = reference;
+      let parent = parents.get(child);
+      while (parent?.type === "ParenthesizedExpression" || parent?.type === "ChainExpression") [child, parent] = [parent, parents.get(parent)];
+      if (!parent) return true;
+      if (parent.type === "MemberExpression" && parent.object === child) {
+        let top: AnyNode = parent;
+        let around = parents.get(top);
+        while (around?.type === "ParenthesizedExpression" || around?.type === "ChainExpression") [top, around] = [around, parents.get(around)];
+        if (around?.type === "AssignmentExpression" && around.left === top) {
+          if (!parent.computed) return true;
+          return LOGICAL_ASSIGNMENTS.has(around.operator) || around.operator === "=" || around.operator === "+=" ? numeric(around.right) : true;
+        }
+        if (around?.type !== "CallExpression" || around.callee !== top) return true;
+        const method = parent.computed ? undefined : nameOf(parent, ctx);
+        if (method === undefined) return false;
+        const args = around.arguments;
+        if (FILLING_METHODS.has(method)) {
+          if (args.some((a) => a.type === "SpreadElement")) return false;
+          const values =
+            method === "splice"
+              ? args.slice(2)
+              : method === "set"
+                ? args.slice(1, 2)
+                : method === "fill" || method === "add"
+                  ? args.slice(0, 1)
+                  : method === "copyWithin"
+                    ? []
+                    : args;
+          return values.every(numeric);
+        }
+        if (ELEMENT_CALLBACKS.has(method) || method === "reduce" || method === "reduceRight" || method === "sort") {
+          const fn = args[0];
+          if (fn === undefined || fn.type === "SpreadElement") return method === "sort";
+          if (everyPath(fn, ctx, (path) => NUMBER_FUNCTIONS.has(path) || /^Math\.[A-Za-z0-9_$]+$/.test(path) || READING_FUNCTIONS.has(path))) return true;
+          const own = functionsOf(fn, ctx);
+          if (untold(own) || own.unfollowed || own.fns.length === 0) return false;
+          // A callback that may reach the list through its array parameter, or its `arguments`, may fill it.
+          const at = method === "reduce" || method === "reduceRight" ? 3 : 2;
+          return own.fns.every((one) => isFunction(one) && !readsArguments(one) && one.params.length <= at && one.params.every((p) => p.type === "Identifier"));
+        }
+        return (
+          REORDERING_METHODS.has(method) ||
+          LIST_READS.has(method) ||
+          LIST_ELEMENT_METHODS.has(method) ||
+          LIST_COPIES.has(method) ||
+          method === "map" ||
+          method === "flatMap"
+        );
+      }
+      if (parent.type === "ForOfStatement" && parent.right === child) return true;
+      if (parent.type === "SpreadElement" || parent.type === "BinaryExpression" || parent.type === "TemplateLiteral" || parent.type === "UnaryExpression")
+        return true;
+      if (parent.type === "CallExpression" && parent.callee !== child) {
+        const callee = unwrap(parent.callee);
+        if (everyPath(callee, ctx, (path) => READING_FUNCTIONS.has(path) || NUMBER_FUNCTIONS.has(path) || /^Math\.[A-Za-z0-9_$]+$/.test(path))) return true;
+        // A function of the language's run by `.apply` on it, which writes none of its arguments (`Math.max.apply(null, l)`).
+        if (callee.type === "MemberExpression" && nameOf(callee, ctx) === "apply" && parent.arguments[1] === child) {
+          const fnPaths = pathsOf(unwrap(callee.object), ctx);
+          return (
+            fnPaths.length === 1 &&
+            fnPaths[0] !== ANY &&
+            serverGlobal(fnPaths[0]!.split(".")[0]!)?.id === "ecmascript" &&
+            !WRITING_LANGUAGE_FUNCTIONS.has(fnPaths[0]!)
+          );
+        }
+      }
+      return false;
+    };
+    const answer = binding.references.every((reference) => writes.has(reference) || use(reference));
+    numericFilled.set(binding, answer);
+    return answer;
+  };
+  /**
+   * Whether a value is the script's own list or text, whose `length` is a number (FIX-292, review round 1's finding 1): a
+   * list's or a text's literal, a variable every write of which is one, `arguments`, or what a list's or a text's method
+   * gives of one. Any other value's member of that name may hold anything.
+   */
+  const lengthOwner = (node: AnyNode, ctx: Readers, depth: number): boolean => {
+    const at = unwrap(node);
+    if (depth > MAX_DATA_STEPS) return false;
+    if (at.type === "ArrayExpression" || at.type === "TemplateLiteral" || (at.type === "Literal" && typeof at.value === "string")) return true;
+    if (at.type === "Identifier") {
+      const binding = insideWith(at) ? undefined : ctx.scopes.resolve(at);
+      if (!binding) return at.name === "arguments";
+      return (
+        binding.definitions.length > 0 &&
+        binding.definitions.every(
+          (d) => (d.kind === "init" || d.kind === "assign") && d.value !== undefined && d.value !== at && lengthOwner(d.value, ctx, depth + 1),
+        )
+      );
+    }
+    if (at.type !== "CallExpression") return false;
+    const callee = unwrap(at.callee);
+    const name = callee.type === "MemberExpression" ? nameOf(callee, ctx) : undefined;
+    const made = name !== undefined && (LIST_COPIES.has(name) || name === "map" || name === "flatMap" || name === "split" || TEXT_METHODS.has(name));
+    return made && lengthOwner((callee as MemberExpression).object, ctx, depth + 1);
+  };
+  /**
+   * A `+` of two numbers (FIX-292): their sums where the reader knows the few numbers each side may be, else a number of
+   * the kinds its sides are (the script's own number's digits, one read at run time, one the reader cannot tell).
+   */
+  const numberSum = (at: Extract<AnyNode, { type: "BinaryExpression" }>, ctx: Readers): SpelledName => {
+    if (at.left.type === "PrivateIdentifier") return NUMBER_TEXT;
+    const left = textsOf(readOf(at.left, ctx));
+    const right = left === undefined ? undefined : textsOf(readOf(at.right, ctx));
+    if (left !== undefined && right !== undefined && left.length * right.length <= MAX_ITEMS) {
+      const sums = new Set<string>();
+      for (const a of left) for (const b of right) sums.add(String(Number(a) + Number(b)));
+      return choiceOf([...sums].map(textName));
+    }
+    const kinds = numberKinds(at, ctx);
+    return choiceOf([...(kinds & OWN_KIND ? [NUMBER_TEXT] : []), ...(kinds & RUNTIME_KIND ? [UNKNOWN_NAME] : []), ...(kinds & TELL_KIND ? [tell()] : [])]);
+  };
   const numbers = new Map<Binding, number | undefined>();
   const numberOf = (node: AnyNode, ctx: Readers, steps = 0): number | undefined => {
     const at = unwrap(node);
@@ -1712,20 +2110,30 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
   const foldOf = (call: CallExpression, ctx: Readers): SpelledName | undefined => {
     const decoder = decoderOf(call, ctx);
     if (decoder === undefined) return undefined;
-    if (decoder.paths.includes(ANY)) return MARK_UNKNOWN;
+    if (decoder.paths.includes(ANY)) return tellMark();
     const args = call.arguments;
     const out: SpelledName[] = decoder.paths.map((path) => {
       const codes = CHAR_CODES[path];
       if (codes) return codesOf(codes, args, ctx);
       const argument = args[0];
       if (argument === undefined) return textName("undefined");
-      if (argument.type === "SpreadElement") return MARK_UNKNOWN;
+      if (argument.type === "SpreadElement") return tellMark();
       // A copy through JSON (`JSON.parse(JSON.stringify(x))`, round 8): the strings of x, its keys and its values.
       if (path === "JSON.parse") {
         const copied = jsonCopied(argument, ctx);
         if (copied !== undefined) return copied;
       }
-      return decodedInput(DECODERS[path], readOf(argument, ctx));
+      const input = readOf(argument, ctx);
+      const decoded = decodedInput(DECODERS[path], input);
+      const letters = Object.hasOwn(LETTER_DECODERS, path) ? LETTER_DECODERS[path] : undefined;
+      if (letters !== undefined) return keptLetters(decoded, input, letters);
+      // A decoder by groups (base64): a switch method's whole name a known text of the script's own spells decoded
+      // alone, beside a value read at run time (FIX-292 round 3, the lead's call of 05:02, 2026-12-18).
+      const decoding = DECODERS[path];
+      if (decoding === undefined || ownText(decoded) || ownText(input) || inProgress(input)) return decoded;
+      const whole = wholeDecodings(input, decoding, TELL_PART, switchText);
+      if (whole === undefined) return choiceOf([decoded, MARK_TEXT]);
+      return whole.length === 0 ? decoded : choiceOf([decoded, ...whole]);
     });
     // Another candidate of the callee gives what the analyzer does not read here.
     if (decoder.others) out.push(UNKNOWN_NAME);
@@ -1774,7 +2182,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
   const codesOf = (codes: (...codes: number[]) => string, args: CallExpression["arguments"], ctx: Readers): SpelledName => {
     const seq: Array<{ value?: number; read: () => SpelledName; many?: true }> = [];
     for (const arg of args) {
-      if (seq.length > MAX_FOLDED) return MARK_UNKNOWN;
+      if (seq.length > MAX_FOLDED) return tellMark();
       if (arg.type !== "SpreadElement") {
         const value = numberOf(arg, ctx);
         seq.push(value !== undefined ? { value, read: () => textName(String(value)) } : { read: () => readOf(arg, ctx) });
@@ -1788,7 +2196,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       if (list.items) for (const item of list.items) seq.push({ read: () => item });
       else seq.push({ read: () => list.any, many: true });
     }
-    if (seq.length > MAX_FOLDED) return MARK_UNKNOWN;
+    if (seq.length > MAX_FOLDED) return tellMark();
     if (seq.every((code) => code.value !== undefined)) {
       try {
         return textName(codes(...seq.map((code) => code.value!)));
@@ -1842,6 +2250,136 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
   };
 
   /**
+   * The predicate of a run-time reach (FIX-292, reach.ts): whether a value read at run time, or code the analyzer does
+   * not see, may reach a value of the script. Built once for the program, at the first part the reader cannot spell.
+   */
+  let reachMemo: Reach | undefined;
+  const reachOf = (ctx: Readers): Reach =>
+    (reachMemo ??= programReach({
+      program: ctx.program,
+      scopes: ctx.scopes,
+      parents: parentsOf(ctx.program),
+      memberName: (member) => nameOf(member, ctx),
+      globalKind: globalKindOf,
+    }));
+  /**
+   * What the reader reads, innermost last (FIX-292): a value's node (readOf), a list's or an object's, a variable's, a
+   * function's returns or a generator's yields, a `reduce`'s sum. A part the reader cannot spell is a part of it.
+   */
+  const subjects: ReachKey[] = [];
+  let subjectReaders: Readers | undefined;
+  const about = <T>(subject: ReachKey, ctx: Readers | undefined, read: () => T): T => {
+    subjectReaders = ctx ?? subjectReaders;
+    subjects.push(subject);
+    try {
+      return read();
+    } finally {
+      subjects.pop();
+    }
+  };
+  /**
+   * A part of what the reader reads that it cannot spell (FIX-292, the review's round 9 ruling 4 as one default): one it
+   * cannot tell (TELL_PART) only where a value read at run time or code the analyzer does not see may reach what it
+   * reads; else the script's own text it cannot spell (OWN_PART: any text, by the lead's ruling (A)).
+   */
+  const tell = (): SpelledName => {
+    const subject = subjects[subjects.length - 1];
+    if (subject === undefined || subjectReaders === undefined) return TELL_PART;
+    return reachOf(subjectReaders).reaches(subject) ? mixedTell(subject, subjectReaders) : OWN_PART;
+  };
+  /**
+   * A part a run-time read may reach that the script's own values may reach too (the lead's call of 05:02, 2026-12-18):
+   * one the reader cannot tell, or any of those values as the reader reads each (Reach.origins), so that the script's
+   * own text there keeps its form: never-blocked where it alone spells a switch method's name, the straddle's X where
+   * the name is whole only with the run-time part. Past the origins' bound, the script's own text it cannot spell too.
+   * Only where no own value reaches it is it one the reader cannot tell alone.
+   */
+  const mixedTells = new Map<AnyNode | Binding, SpelledName | null>();
+  const mixedTell = (subject: ReachKey, ctx: Readers): SpelledName => {
+    const keyed = "returns" in subject || "yields" in subject ? undefined : "contents" in subject ? undefined : subject;
+    const known = keyed === undefined ? undefined : mixedTells.get(keyed);
+    if (known !== undefined) return known ?? TELL_PART;
+    if (keyed !== undefined) mixedTells.set(keyed, null);
+    const origins = reachOf(ctx).origins(subject);
+    const readings: SpelledName[] = [];
+    for (const origin of origins ?? []) {
+      // An object `new` makes is no text of the script's here (its own text is read where it is converted). A call's
+      // value keeps its known text; what the reader cannot spell of it, through objects the predicate reads as one
+      // class with this value, is one it cannot tell.
+      if (origin.type === "NewExpression") continue;
+      const reading = about(origin, ctx, () => readOf(origin, ctx));
+      const call = origin.type === "CallExpression" || origin.type === "TaggedTemplateExpression";
+      // One read while it is read (a cycle back to this value) gives what this value gives already, or one it cannot tell.
+      readings.push(!call ? reading : inProgress(reading) ? TELL_PART : toldOwn(reading));
+    }
+    const out = origins === undefined ? choiceOf([TELL_PART, OWN_PART]) : readings.length === 0 ? TELL_PART : choiceOf([TELL_PART, ...readings]);
+    if (keyed !== undefined) mixedTells.set(keyed, out);
+    return out;
+  };
+  /** A reading with each part the reader cannot spell of the script's own (any text, a decoding's mark, a part past a bound) one it cannot tell. */
+  const toldOwn = (reading: SpelledName): SpelledName =>
+    rewriteLeaves([reading], (leaf) => (leaf === OWN_PART || leaf === MARK_TEXT || leaf.kind === "unread" ? TELL_PART : leaf))[0]!;
+  /** A decoding the reader cannot fold of a value it cannot tell (tell): of the script's own text where the script's own values may reach it. */
+  const tellMark = (): SpelledName => {
+    const told = tell();
+    return told === OWN_PART ? MARK_TEXT : told === TELL_PART ? MARK_UNKNOWN : choiceOf([MARK_UNKNOWN, MARK_TEXT]);
+  };
+  /**
+   * What derivedName makes of parts: a part it cannot tell given by tell, but one computed from values the reader reads
+   * as read at run time alone (a global's member, as before), which stays one it cannot tell.
+   */
+  const derivedOf = (names: readonly SpelledName[]): SpelledName => {
+    const made = derivedName(names);
+    return made !== TELL_PART || (names.length > 0 && names.every(allUnknown)) ? made : tell();
+  };
+  /**
+   * What a text, JSON or encoding operation the reader cannot fold keeps of the script's own text beside a part it does
+   * not know (FIX-292, review round 1's finding 6, folded by OD-77 E17-Q1): `made`, or any run of a switch method's name
+   * its inputs' known texts hold with any text around it (switchRuns). So a literal that alone spells a switch method's
+   * whole name keeps the whole-name form through a trim, a slice, a pad, an encoding or JSON, and an own prefix beside a
+   * run-time part keeps the straddle; past switchRuns' bounds, the script's own text it cannot spell (fail closed).
+   */
+  const kept = (made: SpelledName, inputs: readonly SpelledName[]): SpelledName => {
+    if (ownText(made) || inputs.every(ownText)) return made;
+    const runs = switchRuns(inputs);
+    if (runs === undefined) return choiceOf([made, OWN_PART]);
+    return runs.length === 0 ? made : choiceOf([made, ...runs.map((run): SpelledName => ({ kind: "join", parts: [TELL_PART, textName(run), TELL_PART] }))]);
+  };
+  /**
+   * What a decoder that keeps a text's letters makes of the script's own text beside a part it does not know (FIX-292
+   * round 3, a fold with a hole): `decoded`, and the runs of a switch method's name its known parts spell decoded where
+   * they stand, each open only on a side where a part beside it, or an escape cut by its edge, stands (letterRuns): so
+   * an escape of the script's own (`%73et…`) keeps the name it spells, and a word bounded where it stands (`"date"` in a
+   * JSON text, `Set ` before a value) is no part of one. Past letterRuns' bounds, kept's reading.
+   */
+  const keptLetters = (decoded: SpelledName, input: SpelledName, escapes: LetterEscapes): SpelledName => {
+    if (ownText(decoded) || ownText(input)) return decoded;
+    const runs = inProgress(input) ? undefined : letterRuns(input, escapes, TELL_PART, switchText);
+    if (runs === undefined) return kept(decoded, [input]);
+    return runs.length === 0 ? decoded : choiceOf([decoded, ...runs]);
+  };
+  /**
+   * An encoding of a value whose parts the reader may not all know (FIX-292 round 3, a fold with a hole): the engine's
+   * URL encoders and JSON's string escapes encode a join part by part, so each known text is encoded where it stands
+   * and each other part stays as it is. Undefined where the reader is still reading the value, or a text throws (a lone
+   * surrogate): the caller reads it as kept.
+   */
+  const holesEncoded = (input: SpelledName, encode: (text: string) => string): SpelledName | undefined => {
+    if (inProgress(input)) return undefined;
+    let broken = false;
+    const [out] = rewriteLeaves([input], (leaf) => {
+      if (leaf.kind !== "text" || leaf === FUNCTION_TEXT) return leaf;
+      try {
+        return textName(encode(leaf.text));
+      } catch {
+        broken = true;
+        return leaf;
+      }
+    });
+    return broken ? undefined : out;
+  };
+
+  /**
    * The one reader of the script's own literals (FIX-152 review round 6): what a value may be, as text, read the same
    * way for the container form, the text test and a decoder's input (the script's own text, ruling (b)), so that a
    * form that reaches one reaches the others (see the module's header). Each node is read once; past MAX_SPELL_DEPTH
@@ -1866,7 +2404,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     readingNow.set(at, self);
     let name: SpelledName;
     try {
-      name = readFresh(at, ctx);
+      name = about(at, ctx, () => readFresh(at, ctx));
     } catch (error) {
       if (error !== PAST_BOUND) throw error;
       // A list or an object inside it past the bound: the whole value is unread (fail closed).
@@ -1914,7 +2452,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       case "TemplateLiteral":
         return joinRead(at, ctx);
       case "BinaryExpression":
-        if (at.operator === "+") return joinRead(at, ctx);
+        if (at.operator === "+") return numericNode(at.left, ctx) && numericNode(at.right, ctx) ? numberSum(at, ctx) : joinRead(at, ctx);
         // Any other operator gives a truth or a number, whatever it reads (ruling (A): digits only).
         return COMPARISONS.has(at.operator) ? BOOLEAN_TEXT : NUMBER_TEXT;
       case "AssignmentExpression":
@@ -1939,7 +2477,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       case "TaggedTemplateExpression":
         return taggedRead(at, ctx);
       case "ArrayExpression":
-        return listText(listOf(at, ctx) ?? { any: TELL_PART });
+        return listText(listOf(at, ctx) ?? { any: tell() });
       case "ObjectExpression":
         return objectText(at, ctx);
       case "FunctionExpression":
@@ -1951,7 +2489,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       case "YieldExpression":
         return yieldValue(at, ctx);
       default:
-        return folded(at, ctx) ?? TELL_PART;
+        return folded(at, ctx) ?? tell();
     }
   };
   /**
@@ -1962,7 +2500,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
   const yieldValue = (at: AnyNode, ctx: Readers): SpelledName => {
     const parents = parentsOf(ctx.program);
     const fn = enclosingFunction(at, parents);
-    if (!fn || !isFunction(fn) || !fn.generator) return TELL_PART;
+    if (!fn || !isFunction(fn) || !fn.generator) return tell();
     const outer = (node: AnyNode): [AnyNode, AnyNode | undefined] => {
       let [child, parent] = [node, parents.get(node)];
       while (parent?.type === "ParenthesizedExpression") [child, parent] = [parent, parents.get(parent)];
@@ -2001,7 +2539,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     }
     // What the script gives the generator's objects wherever it drives them, through any route (review round 9).
     for (const given of drivenWith(ctx).get(fn) ?? []) out.push(argumentRead(given, ctx));
-    if (other) out.push(TELL_PART);
+    if (other) out.push(tell());
     return choiceOf(out);
   };
   /**
@@ -2036,13 +2574,16 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
         continue;
       }
       const part = unwrap(next);
-      if (part.type === "BinaryExpression" && part.operator === "+") stack.push(part.right, part.left);
+      // A `+` of two numbers is a number (FIX-292): one part, its sum.
+      if (part.type === "BinaryExpression" && part.operator === "+" && part !== unwrap(at) && numericNode(part.left, ctx) && numericNode(part.right, ctx))
+        parts.push(readOf(part, ctx));
+      else if (part.type === "BinaryExpression" && part.operator === "+") stack.push(part.right, part.left);
       else if (part.type === "TemplateLiteral") {
         for (let i = part.quasis.length - 1; i >= 0; i--) {
           stack.push(part.quasis[i]!.value.cooked ?? "");
           if (i > 0) stack.push(part.expressions[i - 1]!);
         }
-      } else parts.push(part.type === "PrivateIdentifier" ? TELL_PART : readOf(part, ctx));
+      } else parts.push(part.type === "PrivateIdentifier" ? tell() : readOf(part, ctx));
     }
     return { kind: "join", parts };
   };
@@ -2052,8 +2593,17 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
    * cannot tell from a read.
    */
   const derived = (inputs: readonly AnyNode[], ctx: Readers): SpelledName =>
-    derivedOf(inputs.map((input) => (input.type === "PrivateIdentifier" || input.type === "SpreadElement" ? TELL_PART : readOf(input, ctx))));
-  const derivedOf = derivedName;
+    derivedOf(inputs.map((input) => (input.type === "PrivateIdentifier" || input.type === "SpreadElement" ? tell() : readOf(input, ctx))));
+  /**
+   * What a method of the language the reader does not fold makes of its receiver and arguments (FIX-292 round 3, the
+   * lead's call of 05:02, 2026-12-18): derived, and the runs of a switch method's name they hold beside it (kept), but
+   * of a method that picks one character or none of its receiver's runs (CHARACTER_PICKS).
+   */
+  const keptDerived = (inputs: readonly AnyNode[], ctx: Readers, method: string): SpelledName => {
+    const names = inputs.map((input) => (input.type === "PrivateIdentifier" || input.type === "SpreadElement" ? tell() : readOf(input, ctx)));
+    const made = derivedOf(names);
+    return CHARACTER_PICKS.has(method) ? made : kept(made, names);
+  };
   /** The strings the values fold an expression to (values.ts), as a choice of them; undefined for any other. */
   const folded = (at: AnyNode, ctx: Readers): SpelledName | undefined => {
     const set = ctx.values.valueOf(at);
@@ -2065,7 +2615,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
   const identifierRead = (at: Identifier, ctx: Readers): SpelledName => {
     const binding = ctx.scopes.resolve(at);
     // Inside `with` a name may be a member of the object, or the variable it names outside (FIX-152 round 8).
-    if (insideWith(at)) return binding ? choiceOf([bindingRead(binding, ctx), TELL_PART]) : TELL_PART;
+    if (insideWith(at)) return binding ? choiceOf([bindingRead(binding, ctx), tell()]) : tell();
     const parsed = xmlParsed(at, ctx);
     if (parsed !== undefined) return parsed;
     if (binding) return bindingRead(binding, ctx);
@@ -2087,29 +2637,31 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     const made: SpelledName = { kind: "choice", of };
     bindingReadings.set(binding, made);
     const candidates: SpelledName[] = [];
-    unreadPast(
-      () => of.push(UNREAD_NAME),
-      () => {
-        for (const definition of binding.definitions) candidates.push(definitionRead(binding, definition, made, ctx));
-      },
-    );
-    if (binding.kind === "implicit") {
-      if (binding.references[0] !== binding.definitions[0]?.target) candidates.push(TELL_PART);
-    } else if (binding.kind === "var" || binding.kind === "let") {
-      const parents = parentsOf(ctx.program);
-      const unset = binding.declarations.some((id) => {
-        const declarator = parents.get(id);
-        const loop = declarator && parents.get(parents.get(declarator)!);
-        return (
-          declarator?.type === "VariableDeclarator" &&
-          declarator.id === id &&
-          !declarator.init &&
-          !(loop?.type === "ForInStatement" || loop?.type === "ForOfStatement")
-        );
-      });
-      if (unset || binding.definitions.every((d) => d.kind === "compound" || d.kind === "update")) candidates.push(UNDEFINED_TEXT);
-    }
-    if (candidates.length === 0) candidates.push(TELL_PART);
+    about(binding, ctx, () => {
+      unreadPast(
+        () => of.push(UNREAD_NAME),
+        () => {
+          for (const definition of binding.definitions) candidates.push(definitionRead(binding, definition, made, ctx));
+        },
+      );
+      if (binding.kind === "implicit") {
+        if (binding.references[0] !== binding.definitions[0]?.target) candidates.push(tell());
+      } else if (binding.kind === "var" || binding.kind === "let") {
+        const parents = parentsOf(ctx.program);
+        const unset = binding.declarations.some((id) => {
+          const declarator = parents.get(id);
+          const loop = declarator && parents.get(parents.get(declarator)!);
+          return (
+            declarator?.type === "VariableDeclarator" &&
+            declarator.id === id &&
+            !declarator.init &&
+            !(loop?.type === "ForInStatement" || loop?.type === "ForOfStatement")
+          );
+        });
+        if (unset || binding.definitions.every((d) => d.kind === "compound" || d.kind === "update")) candidates.push(UNDEFINED_TEXT);
+      }
+      if (candidates.length === 0) candidates.push(tell());
+    });
     // Filled once read: while it is read, the choice is empty (in progress).
     of.push(...candidates);
     return made;
@@ -2118,10 +2670,10 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     switch (definition.kind) {
       case "init":
       case "assign":
-        return definition.value ? readOf(definition.value, ctx) : TELL_PART;
+        return definition.value ? readOf(definition.value, ctx) : tell();
       case "compound": {
         const write = definition.node;
-        if (write.type !== "AssignmentExpression") return TELL_PART;
+        if (write.type !== "AssignmentExpression") return tell();
         return write.operator === "+=" ? { kind: "join", parts: [self, readOf(write.right, ctx)] } : NUMBER_TEXT;
       }
       case "update":
@@ -2138,7 +2690,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       case "catch":
         return caughtRead(definition, ctx);
       default:
-        return TELL_PART;
+        return tell();
     }
   };
   /**
@@ -2147,20 +2699,132 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
    * may throw from), or the name stands in the catch's pattern.
    */
   const caughtRead = (definition: Definition, ctx: Readers): SpelledName => {
+    const thrown = thrownNodes(definition, ctx);
+    if (!thrown) return tell();
+    const out = thrown.nodes.map((node) => readOf(node, ctx));
+    if (thrown.other) out.push(tell());
+    return out.length === 0 ? UNDEFINED_TEXT : choiceOf(out);
+  };
+  /**
+   * What a caught value may be: each `throw`'s value in its block, and in the script's own functions the block calls
+   * (FIX-292), through their own calls too; `other` where a node may throw another's value (a call or a `new` of code
+   * that is not the script's own, a member's read, the engine's), or past MAX_RETURN_NODES. The language's error made
+   * by `new Error(…)` throws nothing. Undefined for a name that is no catch clause's.
+   */
+  const thrownNodes = (definition: Definition, ctx: Readers): { nodes: AnyNode[]; other: boolean } | undefined => {
     const clause = definition.node;
     const guarded = parentsOf(ctx.program).get(clause);
-    if (clause.type !== "CatchClause" || guarded?.type !== "TryStatement" || clause.param !== definition.target) return TELL_PART;
-    const out: SpelledName[] = [];
+    if (clause.type !== "CatchClause" || guarded?.type !== "TryStatement" || clause.param !== definition.target) return undefined;
+    const outer = { throwStack, throwLow, throwPending };
+    [throwStack, throwLow, throwPending] = [new Map(), Infinity, []];
+    try {
+      return throwsIn(guarded.block, ctx);
+    } finally {
+      ({ throwStack, throwLow, throwPending } = outer);
+    }
+  };
+  /**
+   * What code throws (thrownNodes): each `throw`'s value in it and in the script's own functions it calls, `other` where it
+   * may throw another's value, past MAX_RETURN_NODES nodes of one body, or past calls MAX_SPELL_DEPTH deep (fail closed).
+   * Each function is read once, its callees with it (review round 1's finding 7: k catches of one chain read it once);
+   * the functions of a cycle each throw what all of them throw, given to each once the first of them is read.
+   */
+  type Throws = { nodes: AnyNode[]; other: boolean };
+  const functionThrows = new Map<AnyNode, Throws>();
+  /** The functions being read, by depth; the least depth a call inside the one read now goes back to; a cycle's members read. */
+  let throwStack = new Map<AnyNode, number>();
+  let throwLow = Infinity;
+  let throwPending: AnyNode[] = [];
+  const throwsIn = (start: AnyNode, ctx: Readers): Throws => {
+    const nodes: AnyNode[] = [];
     let other = false;
-    const left: AnyNode[] = [guarded.block];
+    const left: AnyNode[] = [start];
     for (let count = 0; left.length > 0 && !other; count++) {
       const next = left.pop()!;
-      if (count > MAX_RETURN_NODES || THROWING.has(next.type)) other = true;
-      else if (next.type === "ThrowStatement") out.push(readOf(next.argument, ctx));
+      if (count > MAX_RETURN_NODES) other = true;
+      else if (
+        (next.type === "NewExpression" || next.type === "CallExpression") &&
+        everyPath(unwrap(next.callee), ctx, (path) => ERROR_CONSTRUCTORS.has(path))
+      ) {
+        // The language's error made: no throw of its own.
+      } else if (next.type === "CallExpression" || next.type === "NewExpression") {
+        const own = functionsOf(next.callee, ctx);
+        if (own.fns.length === 0 || untold(own) || own.unfollowed) other = true;
+        else
+          for (const fn of own.fns) {
+            if (!isFunction(fn)) continue;
+            const inner = throwsOfFunction(fn, ctx);
+            nodes.push(...inner.nodes);
+            if (inner.other) other = true;
+          }
+      } else if (THROWING.has(next.type)) other = true;
+      else if (next.type === "ThrowStatement") nodes.push(next.argument);
       for (const child of childrenOf(next)) if (!isFunction(child.node)) left.push(child.node);
     }
-    if (other) out.push(TELL_PART);
-    return out.length === 0 ? UNDEFINED_TEXT : choiceOf(out);
+    return { nodes: nodes.slice(0, MAX_ITEMS), other: other || nodes.length > MAX_ITEMS };
+  };
+  const throwsOfFunction = (fn: AnyNode & { body: AnyNode }, ctx: Readers): Throws => {
+    const known = functionThrows.get(fn);
+    if (known) return known;
+    const back = throwStack.get(fn);
+    if (back !== undefined) {
+      throwLow = Math.min(throwLow, back);
+      return { nodes: [], other: false };
+    }
+    if (throwStack.size >= MAX_SPELL_DEPTH) return { nodes: [], other: true };
+    const depth = throwStack.size;
+    const [outerLow, pendingFrom] = [throwLow, throwPending.length];
+    throwStack.set(fn, depth);
+    throwLow = Infinity;
+    let answer: Throws;
+    try {
+      answer = throwsIn(fn.body, ctx);
+    } finally {
+      throwStack.delete(fn);
+    }
+    if (throwLow < depth) {
+      // On a cycle with a function read below it: what the first of the cycle throws, once it is read.
+      throwPending.push(fn);
+      throwLow = Math.min(outerLow, throwLow);
+    } else {
+      functionThrows.set(fn, answer);
+      for (const member of throwPending.splice(pendingFrom)) functionThrows.set(member, answer);
+      throwLow = outerLow;
+    }
+    return answer;
+  };
+  /**
+   * The messages of the language's errors a value may be (FIX-292): each `new Error(text)` it is made by (or a call of
+   * the constructor), through a variable's writes and a caught value's throws; undefined where it may be another value.
+   */
+  const errorMessages = (node: AnyNode, ctx: Readers, depth = 0): SpelledName[] | undefined => {
+    if (depth > MAX_DATA_STEPS) return undefined;
+    const at = unwrap(node);
+    if ((at.type === "NewExpression" || at.type === "CallExpression") && everyPath(unwrap(at.callee), ctx, (path) => ERROR_CONSTRUCTORS.has(path))) {
+      const [first] = at.arguments;
+      return [first === undefined ? EMPTY_TEXT : first.type === "SpreadElement" ? tell() : readOf(first, ctx)];
+    }
+    const binding = at.type === "Identifier" && !insideWith(at) ? ctx.scopes.resolve(at) : undefined;
+    if (!binding || binding.definitions.length === 0) return undefined;
+    const out: SpelledName[] = [];
+    for (const d of binding.definitions) {
+      const values =
+        (d.kind === "init" || d.kind === "assign") && d.value && (d.operator ?? "=") === "="
+          ? [d.value]
+          : d.kind === "catch"
+            ? (() => {
+                const thrown = thrownNodes(d, ctx);
+                return thrown && !thrown.other ? thrown.nodes : undefined;
+              })()
+            : undefined;
+      if (!values) return undefined;
+      for (const value of values) {
+        const inner = errorMessages(value, ctx, depth + 1);
+        if (!inner) return undefined;
+        out.push(...inner);
+      }
+    }
+    return out;
   };
   /** The steps from a pattern to a name in it: an array pattern's index, an object pattern's key; undefined past a rest, a default or a computed key. */
   const patternPath = (pattern: AnyNode, target: Identifier): Array<number | string> | undefined => {
@@ -2189,16 +2853,16 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     const [pattern, value] =
       write.type === "VariableDeclarator" ? [write.id, write.init] : write.type === "AssignmentExpression" ? [write.left, write.right] : [undefined, undefined];
     const path = pattern && value ? patternPath(pattern, definition.target) : undefined;
-    if (!path) return TELL_PART;
+    if (!path) return tell();
     // A name deeper in the pattern: the values at its path, by the objects and lists the value holds (review round 8).
     if (path.length !== 1) return pathRead(value!, path, ctx);
     const [step] = path;
     if (typeof step === "number") {
       const list = listOf(value!, ctx);
-      if (!list) return TELL_PART;
+      if (!list) return tell();
       return list.items && step < list.items.length ? list.items[step]! : list.any;
     }
-    return objectOf(value!, ctx)?.values ?? TELL_PART;
+    return objectOf(value!, ctx)?.values ?? tell();
   };
   /** The values at a pattern's path off a value, by the nodes of the objects and lists it holds; besides, as the sources say. */
   const pathRead = (value: AnyNode, path: ReadonlyArray<number | string>, ctx: Readers): SpelledName => {
@@ -2214,21 +2878,21 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       }
       nodes = next.slice(0, MAX_ITEMS);
     }
-    const out = [...nodes.map((node) => readOf(node, ctx)), ...(flags.other ? [TELL_PART] : []), ...(flags.unfollowed ? [OWN_PART] : [])];
+    const out = [...nodes.map((node) => readOf(node, ctx)), ...(flags.other ? [tell()] : []), ...(flags.unfollowed ? [OWN_PART] : [])];
     return out.length === 0 ? UNDEFINED_TEXT : choiceOf(out);
   };
   /** A loop's variable: each element of what `for…of` iterates (a part of one, for a destructured head), each key of what `for…in` does. */
   const iterateRead = (definition: Definition, ctx: Readers): SpelledName => {
     const loop = definition.node;
-    if (loop.type !== "ForOfStatement" && loop.type !== "ForInStatement") return TELL_PART;
+    if (loop.type !== "ForOfStatement" && loop.type !== "ForInStatement") return tell();
     const head = loop.left.type === "VariableDeclaration" ? loop.left.declarations[0]?.id : loop.left;
     const path = head ? patternPath(head, definition.target) : undefined;
-    if (path === undefined) return TELL_PART;
-    if (loop.type === "ForInStatement") return path.length === 0 ? keysOf(loop.right, ctx) : TELL_PART;
+    if (path === undefined) return tell();
+    if (loop.type === "ForInStatement") return path.length === 0 ? keysOf(loop.right, ctx) : tell();
     const elements = elementsOf(loop.right, ctx);
     if (path.length === 0) return elements.any;
     if (path.length === 1 && elements.pairs && (path[0] === 0 || path[0] === 1)) return path[0] === 0 ? elements.pairs.key : elements.pairs.value;
-    return TELL_PART;
+    return tell();
   };
   /**
    * The holder of a callback: the call it is an argument of, its position, the method's name and its receiver (the
@@ -2262,14 +2926,14 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
    */
   const paramRead = (definition: Definition, ctx: Readers): SpelledName => {
     const fn = definition.node;
-    if (!isFunction(fn)) return TELL_PART;
+    if (!isFunction(fn)) return tell();
     let index = -1;
     let path: Array<number | string> | undefined;
     let fallback: AnyNode | undefined;
     for (let i = 0; i < fn.params.length && index < 0; i++) {
       const param = fn.params[i]!;
       if (param.type === "RestElement") {
-        if (patternPath(param.argument, definition.target)) return TELL_PART;
+        if (patternPath(param.argument, definition.target)) return tell();
         continue;
       }
       const left = param.type === "AssignmentPattern" ? param.left : param;
@@ -2279,7 +2943,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
         if (param.type === "AssignmentPattern") fallback = param.right;
       }
     }
-    if (index < 0 || !path) return TELL_PART;
+    if (index < 0 || !path) return tell();
     // A callback of the language's method (where it stands, or a variable that holds it handed to such methods only):
     // what the method gives it; the script's own function's, what each of its calls gives it (review round 8).
     const holders = callbackHoldersOf(fn, ctx);
@@ -2294,7 +2958,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     if (path.length === 1 && value.pairs && (path[0] === 0 || path[0] === 1)) return path[0] === 0 ? value.pairs.key : value.pairs.value;
     // A member of an object the reader does not follow to its literal: one it cannot tell (a literal that holds a name
     // is a container the form reads where it stands).
-    if (typeof path[0] === "string" && objectish(value.name)) return TELL_PART;
+    if (typeof path[0] === "string" && objectish(value.name)) return tell();
     // A part of the value, as an element of a list it holds is: any sequence of the texts it is made of (a character of
     // a text element is not spelled).
     return splitFragments(value.name, []) ?? derivedOf([value.name]);
@@ -2338,25 +3002,25 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       const list = elementsOf(receiver, ctx);
       return { name: list.any, ...(list.pairs ? { pairs: list.pairs } : {}) };
     };
-    const tell = { name: TELL_PART };
+    const cannot = (): { name: SpelledName } => ({ name: tell() });
     if ((name === "replace" || name === "replaceAll") && position === 1) {
       const pattern = call.arguments[0];
-      return pattern === undefined || pattern.type === "SpreadElement" ? tell : { name: derived([receiver, pattern], ctx) };
+      return pattern === undefined || pattern.type === "SpreadElement" ? cannot() : { name: derived([receiver, pattern], ctx) };
     }
-    if (name === "Array.from") return position !== 1 ? tell : index === 0 ? element() : index === 1 ? { name: NUMBER_TEXT } : tell;
-    if (position !== 0) return tell;
+    if (name === "Array.from") return position !== 1 ? cannot() : index === 0 ? element() : index === 1 ? { name: NUMBER_TEXT } : cannot();
+    if (position !== 0) return cannot();
     // A promise's `then`: what it settles to (review round 8).
-    if (name === "then") return index === 0 ? { name: settledOf(receiver, ctx) } : tell;
+    if (name === "then") return index === 0 ? { name: settledOf(receiver, ctx) } : cannot();
     if (name === "reduce" || name === "reduceRight") {
       if (index === 0) return { name: sumOf(call, ctx) };
-      return index === 1 ? element() : index === 2 ? { name: NUMBER_TEXT } : index === 3 ? { name: readOf(receiver, ctx) } : tell;
+      return index === 1 ? element() : index === 2 ? { name: NUMBER_TEXT } : index === 3 ? { name: readOf(receiver, ctx) } : cannot();
     }
-    if (name === "sort") return index <= 1 ? element() : tell;
+    if (name === "sort") return index <= 1 ? element() : cannot();
     // A `Map`'s `forEach` gives each value, then its key.
     const map = name === "forEach" ? objectOf(receiver, ctx) : undefined;
-    if (map?.map) return index === 0 ? { name: map.values } : index === 1 ? { name: map.keys } : index === 2 ? { name: OBJECT_TEXT } : tell;
-    if (!ELEMENT_CALLBACKS.has(name)) return tell;
-    return index === 0 ? element() : index === 1 ? { name: NUMBER_TEXT } : index === 2 ? { name: readOf(receiver, ctx) } : tell;
+    if (map?.map) return index === 0 ? { name: map.values } : index === 1 ? { name: map.keys } : index === 2 ? { name: OBJECT_TEXT } : cannot();
+    if (!ELEMENT_CALLBACKS.has(name)) return cannot();
+    return index === 0 ? element() : index === 1 ? { name: NUMBER_TEXT } : index === 2 ? { name: readOf(receiver, ctx) } : cannot();
   };
   /**
    * What the script's own function's parameter at `index` gets (FIX-152 round 8, the lead's ruling (A)): each call's
@@ -2379,7 +3043,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       if (apply) {
         const given = args[1];
         const list = given === undefined || given.type === "SpreadElement" ? undefined : listOf(given, ctx);
-        out.push(!list ? TELL_PART : list.items ? (list.items[position] ?? (defaulted ? EMPTY_TEXT : UNDEFINED_TEXT)) : choiceOf([list.any, UNDEFINED_TEXT]));
+        out.push(!list ? tell() : list.items ? (list.items[position] ?? (defaulted ? EMPTY_TEXT : UNDEFINED_TEXT)) : choiceOf([list.any, UNDEFINED_TEXT]));
         continue;
       }
       const at = position + offset;
@@ -2387,8 +3051,8 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       else if (at < args.length) out.push(readOf(args[at]!, ctx));
       else if (!defaulted) out.push(UNDEFINED_TEXT);
     }
-    if (sites.escaped) out.push(TELL_PART);
-    return out.length === 0 ? (defaulted ? EMPTY_TEXT : TELL_PART) : choiceOf(out);
+    if (sites.escaped) out.push(tell());
+    return out.length === 0 ? (defaulted ? EMPTY_TEXT : tell()) : choiceOf(out);
   };
   /**
    * The argument at a position of a call with a spread before it (review round 8): a spread list's items stand in its
@@ -2466,12 +3130,38 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
         const key = parent.key.type === "Identifier" ? parent.key.name : parent.key.type === "Literal" ? String(parent.key.value) : undefined;
         if (key !== undefined && holder && around?.type === "VariableDeclarator" && around.init === holder && around.id.type === "Identifier") {
           const binding = ctx.scopes.resolve(around.id);
-          const writes = new Set<AnyNode>(binding ? [...binding.declarations, ...binding.definitions.map((d) => d.target)] : []);
-          for (const reference of binding?.references ?? []) {
-            if (writes.has(reference)) continue;
-            const [self, member] = outer(reference);
-            if (member?.type === "MemberExpression" && member.object === self && nameOf(member, ctx) === key) use(member, []);
-            else if (!(member?.type === "MemberExpression" && member.object === self && nameOf(member, ctx) !== undefined)) out.escaped = true;
+          // The object's variable, and each parameter of the script's own function it is handed to (FIX-292).
+          const holders: Binding[] = binding ? [binding] : [];
+          for (let h = 0; h < holders.length && h < MAX_USES; h++) {
+            const holding = holders[h]!;
+            const writes = new Set<AnyNode>([...holding.declarations, ...holding.definitions.map((d) => d.target)]);
+            for (const reference of holding.references) {
+              if (writes.has(reference)) continue;
+              const [self, member] = outer(reference);
+              if (member?.type === "MemberExpression" && member.object === self && nameOf(member, ctx) === key) use(member, []);
+              else if (member?.type === "MemberExpression" && member.object === self && nameOf(member, ctx) !== undefined) continue;
+              else if (member?.type === "CallExpression" && member.callee !== self && h < MAX_FUNCTION_STEPS) {
+                const index = member.arguments.indexOf(self as (typeof member.arguments)[number]);
+                const own = functionsOf(member.callee, ctx);
+                if (
+                  index < 0 ||
+                  untold(own) ||
+                  own.unfollowed ||
+                  own.fns.length === 0 ||
+                  member.arguments.slice(0, index).some((a) => a.type === "SpreadElement")
+                ) {
+                  out.escaped = true;
+                  continue;
+                }
+                for (const receiver of own.fns) {
+                  const param = isFunction(receiver) && !readsArguments(receiver) ? receiver.params[index] : undefined;
+                  const next = param?.type === "Identifier" ? ctx.scopes.resolve(param) : undefined;
+                  if (next && next.kind === "param") {
+                    if (!holders.includes(next)) holders.push(next);
+                  } else if (param !== undefined || (isFunction(receiver) && readsArguments(receiver))) out.escaped = true;
+                }
+              } else out.escaped = true;
+            }
           }
           if (!binding) out.escaped = true;
         } else out.escaped = true;
@@ -2496,6 +3186,8 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
           use(call, [...bound, ...call.arguments.slice(1)]);
           continue;
         }
+        // Another member of it (its `prototype`, `name`, `length`), read or written, calls it not, nor hands it on (FIX-292).
+        if (method !== undefined && method !== "call" && method !== "apply" && method !== "bind") continue;
       }
       // Stored in a variable: the variable's uses (and the assignment's own value).
       if (parent?.type === "VariableDeclarator" && parent.init === self && parent.id.type === "Identifier") {
@@ -2527,14 +3219,18 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
         const run = callee.type === "MemberExpression" && nameOf(callee, ctx) === "call";
         const index = position - (run ? 1 : 0);
         const own = functionsOf(run ? (callee as MemberExpression).object : callee, ctx);
-        if (index < 0 || own.fns.length === 0 || own.other || own.unfollowed || parent.arguments.slice(0, position).some((a) => a.type === "SpreadElement")) {
+        if (index < 0 || own.fns.length === 0 || untold(own) || own.unfollowed || parent.arguments.slice(0, position).some((a) => a.type === "SpreadElement")) {
           out.escaped = true;
           continue;
         }
         for (const receiver of own.fns) {
           const param = isFunction(receiver) ? receiver.params[index] : undefined;
           if (param?.type === "Identifier") bindingUses(param, bound);
-          else out.escaped = true;
+          // A function the receiver reads off its `arguments` by its place (`arguments[0]()`, FIX-292, review round 1's
+          // finding 2): each such read is a use of it; another read of `arguments` may be any.
+          else if (param === undefined && isFunction(receiver) && readsArguments(receiver)) {
+            if (!argumentsUses(receiver, index, (member) => use(member, bound))) out.escaped = true;
+          } else out.escaped = true;
         }
         continue;
       }
@@ -2555,7 +3251,15 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
    * what such code gives): the reader cannot tell it; `unfollowed` where the script's own code gives it in a way the
    * reader does not follow: the script's own text it cannot spell.
    */
-  type Functions = { fns: AnyNode[]; other: boolean; unfollowed: boolean };
+  /**
+   * The functions a callee may be: the script's own (`fns`); `other` where it may be another the reader cannot tell;
+   * `missing` where it may be a member no object of the script's holds, known whole (FIX-292): only a prototype gives
+   * one, the language's (read by its name) or one code the analyzer does not see writes; `unfollowed` where it may be the
+   * script's own the reader does not follow.
+   */
+  type Functions = { fns: AnyNode[]; other: boolean; unfollowed: boolean; missing?: boolean };
+  /** Whether a callee may be a function the reader cannot tell, a missing member's included (see Functions). */
+  const untold = (own: Functions): boolean => own.other || own.missing === true;
   const functionsOf = (callee: AnyNode, ctx: Readers, depth = 0): Functions => {
     const out: Functions = { fns: [], other: false, unfollowed: false };
     const leaves = candidatesOf(unwrap(callee));
@@ -2564,6 +3268,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       out.fns.push(...inner.fns);
       out.other ||= inner.other;
       out.unfollowed ||= inner.unfollowed;
+      if (inner.missing) out.missing = true;
     };
     for (const leaf of leaves) {
       if (isFunction(leaf)) out.fns.push(leaf);
@@ -2590,11 +3295,16 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       out.fns.push(...inner.fns);
       out.other ||= inner.other;
       out.unfollowed ||= inner.unfollowed;
+      if (inner.missing) out.missing = true;
     }
     out.other ||= members.other;
     out.unfollowed ||= members.unfollowed;
-    // A member no object of the script's holds: the language's (a prototype's), or code's the reader does not see.
-    if (members.nodes.length === 0 && !members.unfollowed) out.other = true;
+    // A member no object of the script's holds: the language's (a prototype's), or code's the reader does not see; one
+    // of objects the reader knows whole, a prototype's alone (FIX-292).
+    if (members.nodes.length === 0 && !members.unfollowed) {
+      if (members.other || leaf.computed || !knownWhole(leaf.object, ctx) || protoWritten(leaf.object, ctx)) out.other = true;
+      else out.missing = true;
+    }
     return out;
   };
   /** The functions a call gives: a function `bind` makes of one, what the script's own function returns (see functionsOf). */
@@ -2603,12 +3313,13 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     const method = callee.type === "MemberExpression" ? nameOf(callee, ctx) : undefined;
     if (method === "bind") return functionsOf((callee as MemberExpression).object, ctx, depth + 1);
     const own = functionsOf(method === "call" || method === "apply" ? (callee as MemberExpression).object : callee, ctx, depth + 1);
-    const out: Functions = { fns: [], other: own.other, unfollowed: own.unfollowed };
+    const out: Functions = { fns: [], other: own.other, unfollowed: own.unfollowed, missing: own.missing };
     for (const fn of own.fns) {
       const inner = returnedFunctions(fn, ctx, depth + 1);
       out.fns.push(...inner.fns);
       out.other ||= inner.other;
       out.unfollowed ||= inner.unfollowed;
+      if (inner.missing) out.missing = true;
     }
     return out;
   };
@@ -2621,6 +3332,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       out.fns.push(...inner.fns);
       out.other ||= inner.other;
       out.unfollowed ||= inner.unfollowed;
+      if (inner.missing) out.missing = true;
     };
     if (fn.type === "ArrowFunctionExpression" && fn.expression) {
       add(fn.body);
@@ -2654,6 +3366,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       out.fns.push(...inner.fns);
       out.other ||= inner.other;
       out.unfollowed ||= inner.unfollowed;
+      if (inner.missing) out.missing = true;
     };
     const param = fn.params[index]!;
     if (param.type === "AssignmentPattern") add(functionsOf(param.right, ctx, depth + 1));
@@ -2918,13 +3631,15 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     const callee = unwrap(call.callee);
     const [fn, start] = call.arguments;
     const candidates: SpelledName[] = [];
-    unreadPast(
-      () => of.push(UNREAD_NAME),
-      () => {
-        if (start === undefined) candidates.push(callee.type === "MemberExpression" ? elementsOf(callee.object, ctx).any : TELL_PART);
-        else candidates.push(start.type === "SpreadElement" ? TELL_PART : readOf(start, ctx));
-        candidates.push(fn === undefined || fn.type === "SpreadElement" ? TELL_PART : callbackReturns(fn, ctx));
-      },
+    about(call, ctx, () =>
+      unreadPast(
+        () => of.push(UNREAD_NAME),
+        () => {
+          if (start === undefined) candidates.push(callee.type === "MemberExpression" ? elementsOf(callee.object, ctx).any : tell());
+          else candidates.push(start.type === "SpreadElement" ? tell() : readOf(start, ctx));
+          candidates.push(fn === undefined || fn.type === "SpreadElement" ? tell() : callbackReturns(fn, ctx));
+        },
+      ),
     );
     of.push(...candidates);
     return made;
@@ -2970,32 +3685,34 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     const made: SpelledName = { kind: "choice", of };
     memo.set(fn, made);
     const candidates: SpelledName[] = [];
-    unreadPast(
-      () => of.push(UNREAD_NAME),
-      () => {
-        if (!isFunction(fn)) candidates.push(TELL_PART);
-        else if (fn.generator && !settled) candidates.push(textName("[object Generator]"));
-        else if (fn.async && !settled) candidates.push(textName("[object Promise]"));
-        else if (fn.type === "ArrowFunctionExpression" && fn.expression) candidates.push(read(fn.body));
-        else {
-          const left: AnyNode[] = [fn.body];
-          for (let count = 0; left.length > 0; count++) {
-            if (count > MAX_RETURN_NODES) {
-              candidates.push(TELL_PART);
-              break;
+    about({ returns: fn }, undefined, () =>
+      unreadPast(
+        () => of.push(UNREAD_NAME),
+        () => {
+          if (!isFunction(fn)) candidates.push(tell());
+          else if (fn.generator && !settled) candidates.push(textName("[object Generator]"));
+          else if (fn.async && !settled) candidates.push(textName("[object Promise]"));
+          else if (fn.type === "ArrowFunctionExpression" && fn.expression) candidates.push(read(fn.body));
+          else {
+            const left: AnyNode[] = [fn.body];
+            for (let count = 0; left.length > 0; count++) {
+              if (count > MAX_RETURN_NODES) {
+                candidates.push(tell());
+                break;
+              }
+              const next = left.pop()!;
+              if (next.type === "ReturnStatement") {
+                candidates.push(next.argument ? read(next.argument) : UNDEFINED_TEXT);
+                continue;
+              }
+              for (const child of childrenOf(next)) if (!isFunction(child.node)) left.push(child.node);
             }
-            const next = left.pop()!;
-            if (next.type === "ReturnStatement") {
-              candidates.push(next.argument ? read(next.argument) : UNDEFINED_TEXT);
-              continue;
-            }
-            for (const child of childrenOf(next)) if (!isFunction(child.node)) left.push(child.node);
+            const body = fn.body.type === "BlockStatement" ? fn.body.body : [];
+            const last = body[body.length - 1];
+            if (last?.type !== "ReturnStatement" && last?.type !== "ThrowStatement") candidates.push(UNDEFINED_TEXT);
           }
-          const body = fn.body.type === "BlockStatement" ? fn.body.body : [];
-          const last = body[body.length - 1];
-          if (last?.type !== "ReturnStatement" && last?.type !== "ThrowStatement") candidates.push(UNDEFINED_TEXT);
-        }
-      },
+        },
+      ),
     );
     of.push(...candidates);
     return made;
@@ -3006,6 +3723,29 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
    * past its end), its length; an object's value (or none, where it may lack the key), a `Map`'s size; a text's
    * character, its length; any other the script's own where what it reads is (ruling (A)).
    */
+  /**
+   * The key and the value of an entry a name holds (FIX-292): a callback's element over a list of pairs (`Object.entries`,
+   * a `Map`'s `entries()`, a list's `entries()`), a loop's variable over one; undefined for any other value.
+   */
+  const entryOf = (node: AnyNode, ctx: Readers): TextList["pairs"] | undefined => {
+    const at = unwrap(node);
+    const binding = at.type === "Identifier" && !insideWith(at) ? ctx.scopes.resolve(at) : undefined;
+    if (!binding || binding.definitions.length !== 1) return undefined;
+    const [definition] = binding.definitions;
+    if (definition!.kind === "iterate") {
+      const loop = definition!.node;
+      if (loop.type !== "ForOfStatement" || loopHead(loop) !== definition!.target) return undefined;
+      return elementsOf(loop.right, ctx).pairs;
+    }
+    if (definition!.kind !== "param" || !isFunction(definition!.node)) return undefined;
+    const fn = definition!.node;
+    const index = fn.params.indexOf(definition!.target as (typeof fn.params)[number]);
+    const holders = index < 0 ? [] : callbackHoldersOf(fn, ctx);
+    if (holders.length === 0) return undefined;
+    const pairs = holders.map((holder) => paramValue(holder, index, ctx).pairs);
+    if (pairs.some((pair) => pair === undefined)) return undefined;
+    return { key: choiceOf(pairs.map((pair) => pair!.key)), value: choiceOf(pairs.map((pair) => pair!.value)) };
+  };
   const memberRead = (at: MemberExpression, ctx: Readers): SpelledName => {
     const parsed = xmlParsed(at, ctx);
     if (parsed !== undefined) return parsed;
@@ -3015,6 +3755,11 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     const key = at.computed ? undefined : nameOf(at, ctx);
     const index = at.computed ? numberOf(at.property, ctx) : undefined;
     const keyTexts = at.computed ? (index !== undefined ? [String(index)] : textsOf(readOf(at.property, ctx))) : key !== undefined ? [key] : undefined;
+    // An entry's key or value (`e[0]`, `e[1]` of `Object.entries(o)`'s, a `Map`'s, FIX-292): the pair's part, not a character.
+    if (index === 0 || index === 1) {
+      const pair = entryOf(at.object, ctx);
+      if (pair) return index === 0 ? pair.key : pair.value;
+    }
     const list = listOf(at.object, ctx);
     if (list) {
       if (keyTexts?.every((text) => text === "length")) return NUMBER_TEXT;
@@ -3058,9 +3803,14 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       if (key === "lastIndex") return NUMBER_TEXT;
       if (PATTERN_TRUTHS.has(key)) return BOOLEAN_TEXT;
     }
+    // The message of the language's error the script makes (FIX-292): its text.
+    if (key === "message") {
+      const messages = errorMessages(at.object, ctx);
+      if (messages && messages.length > 0) return choiceOf(messages);
+    }
     // A member of an object the reader does not follow to its literal (handed in, returned, stored): its value is one
     // the reader cannot tell; a literal that holds a name is a container the form reads where it stands.
-    if (objectish(readOf(at.object, ctx))) return TELL_PART;
+    if (objectish(readOf(at.object, ctx))) return tell();
     return derived(at.computed ? [at.object, at.property] : [at.object], ctx);
   };
   /**
@@ -3069,9 +3819,13 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
    */
   const jsonText = (value: CallExpression["arguments"][number] | undefined, ctx: Readers): SpelledName => {
     if (value === undefined) return UNDEFINED_TEXT;
-    if (value.type === "SpreadElement") return TELL_PART;
+    if (value.type === "SpreadElement") return tell();
     const container = listOf(value, ctx) !== undefined || objectOf(value, ctx) !== undefined;
-    return { kind: "join", parts: [textName('"'), container ? JSON_PART : readOf(value, ctx), textName('"')] };
+    if (container) return { kind: "join", parts: [textName('"'), JSON_PART, textName('"')] };
+    const reading = readOf(value, ctx);
+    const escaped = holesEncoded(reading, (text) => JSON.stringify(text).slice(1, -1));
+    if (escaped !== undefined) return keptLetters({ kind: "join", parts: [textName('"'), escaped, textName('"')] }, reading, "none");
+    return kept({ kind: "join", parts: [textName('"'), reading, textName('"')] }, [reading]);
   };
   /** The patterns a value is, where it is a pattern the script writes, directly or as every write of its variable. */
   const patternValues = (node: AnyNode, ctx: Readers): Array<{ source: string; flags: string }> | undefined => {
@@ -3152,7 +3906,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     if (path === "String") return first === undefined ? EMPTY_TEXT : argumentRead(first, ctx);
     const made = listOf(call, ctx);
     if (made) return listText(made);
-    const own = ownCallRead(callee, ctx);
+    const own = ownCallRead(callee, ctx, call);
     if (own !== undefined) return own;
     if (callee.type === "MemberExpression") {
       const name = nameOf(callee, ctx);
@@ -3164,14 +3918,32 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     const value = folded(call, ctx);
     if (value !== undefined) return value;
     if (path !== undefined && path !== ANY) {
-      // A function of the language run by `.call` or `.apply` (`Math.max.apply(null, list)`, `String.call(null, 1)`):
-      // as called with the rest (round 8); one whose arguments the reader cannot list, by what it gives alone.
-      const run = /^(.+)\.(call|apply)$/.exec(path);
-      if (run && !run[1]!.includes(".prototype")) {
-        const fn = run[1]!;
-        const listed = args[1] === undefined ? undefined : unwrap(args[1]);
+      // A function of the language run by `.call` or `.apply` (`Math.max.apply(null, list)`, `String.call(null, 1)`), or
+      // by `Reflect.apply` (FIX-292): as called with the rest (round 8); one whose arguments the reader cannot list, by
+      // what it gives alone.
+      const run = path === "Reflect.apply" ? null : /^(.+)\.(call|apply)$/.exec(path);
+      const reflected = path === "Reflect.apply" && first !== undefined && first.type !== "SpreadElement" ? pathsOf(unwrap(first), ctx) : [];
+      const fn = run ? run[1]! : reflected.length === 1 && reflected[0] !== ANY ? reflected[0] : undefined;
+      // The language's method run by `Reflect.apply` on a value (`Reflect.apply(Array.prototype.join, parts, [''])`): as on it.
+      const method = reflected.length > 0 ? unwrap(first as AnyNode) : undefined;
+      const given = args[1];
+      const listedTo = args[2] === undefined ? undefined : unwrap(args[2]);
+      if (
+        method?.type === "MemberExpression" &&
+        builtinOwner(method.object, ctx) &&
+        given !== undefined &&
+        given.type !== "SpreadElement" &&
+        !nullish(given) &&
+        (listedTo === undefined || (listedTo.type === "ArrayExpression" && listedTo.elements.every((e) => e !== null && e.type !== "SpreadElement")))
+      ) {
+        const name = nameOf(method, ctx);
+        const rest = listedTo === undefined ? [] : ((listedTo as ArrayExpression).elements as CallExpression["arguments"]);
+        if (name !== undefined) return methodOn(undefined, given, name, rest, ctx) ?? keptDerived([given, ...rest], ctx, name);
+      }
+      if (fn !== undefined && !fn.includes(".prototype")) {
+        const listed = run ? (args[1] === undefined ? undefined : unwrap(args[1])) : args[2] === undefined ? undefined : unwrap(args[2]);
         const rest =
-          run[2] === "call"
+          run?.[2] === "call"
             ? args.slice(1)
             : listed === undefined
               ? []
@@ -3179,6 +3951,29 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
                 ? ((listed as ArrayExpression).elements as CallExpression["arguments"])
                 : undefined;
         if (rest !== undefined && fn === "String") return rest[0] === undefined ? EMPTY_TEXT : argumentRead(rest[0], ctx);
+        // Character codes run by `.apply` (FIX-292): folded where each is a number the reader knows, of a literal list or
+        // of one it reads in order.
+        if (Object.hasOwn(CHAR_CODES, fn)) {
+          // A literal list, or a variable whose one write is one and that nothing fills or reorders.
+          const literal = (node: AnyNode | undefined): ArrayExpression | undefined => {
+            const at = node === undefined ? undefined : unwrap(node);
+            if (at?.type === "ArrayExpression") return at;
+            const binding = at?.type === "Identifier" && !insideWith(at) ? ctx.scopes.resolve(at) : undefined;
+            const d = binding?.definitions.length === 1 ? binding.definitions[0] : undefined;
+            const value = d && (d.kind === "init" || d.kind === "assign") && d.value ? unwrap(d.value) : undefined;
+            return value?.type === "ArrayExpression" && listOf(at!, ctx)?.items ? value : undefined;
+          };
+          const list = rest === undefined && run?.[2] !== "call" ? literal(listed) : undefined;
+          const nodes = rest ?? (list?.elements as CallExpression["arguments"] | undefined);
+          const codes = nodes?.map((arg) => (arg === null || arg.type === "SpreadElement" ? undefined : numberOf(arg, ctx)));
+          if (codes !== undefined && codes.length <= MAX_ITEMS && codes.every((code) => code !== undefined)) {
+            try {
+              return textName(CHAR_CODES[fn]!(...(codes as number[])));
+            } catch {
+              return EMPTY_TEXT;
+            }
+          }
+        }
         const kindOnly = /^Math\.[A-Za-z0-9_$]+$/.test(fn) || NUMBER_FUNCTIONS.has(fn) || BOOLEAN_FUNCTIONS.has(fn) || OBJECT_FUNCTIONS.has(fn);
         if (rest !== undefined || kindOnly) {
           const builtin = builtinRead(fn, rest ?? [], ctx);
@@ -3189,26 +3984,61 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       if (builtin !== undefined) return builtin;
     }
     if (everyPath(callee, ctx, (one) => READING_FUNCTIONS.has(one) && !one.startsWith("gs."))) return derived(args, ctx);
-    return TELL_PART;
+    return keptCall(call, tell(), ctx);
   };
-  const argumentRead = (node: AnyNode, ctx: Readers): SpelledName => (node.type === "SpreadElement" ? TELL_PART : readOf(node, ctx));
+  const argumentRead = (node: AnyNode, ctx: Readers): SpelledName => (node.type === "SpreadElement" ? tell() : readOf(node, ctx));
+  /**
+   * What a call of a function the reader does not follow gives (FIX-292 round 3, the lead's call of 05:02, 2026-12-18):
+   * `made`, or any run of a switch method's name its receiver and its arguments hold, with any text around it (kept),
+   * so the script's own text it is given keeps its form through it: never-blocked where a run alone spells a whole name,
+   * the straddle's X where one lies in a name beside a part it does not know. A method of a platform object, or a
+   * platform global's function, gives a value read at run time (FIX-152): `made` alone.
+   */
+  const keptCall = (call: CallExpression | TaggedTemplateExpression, made: SpelledName, ctx: Readers): SpelledName => {
+    const callee = unwrap(call.type === "CallExpression" ? call.callee : call.tag);
+    const platform =
+      (callee.type === "MemberExpression" && platformValue(callee.object, ctx)) ||
+      everyPath(callee, ctx, (path) => serverGlobal(path.split(".")[0]!)?.id !== "ecmascript" && seenGlobal(path.split(".")[0]!)) ||
+      javaPath(callee, ctx);
+    if (platform) return made;
+    const inputs: SpelledName[] = [];
+    if (callee.type === "MemberExpression") inputs.push(readOf(callee.object, ctx));
+    if (call.type === "CallExpression") for (const arg of call.arguments) inputs.push(readOf(arg.type === "SpreadElement" ? arg.argument : arg, ctx));
+    else {
+      for (const quasi of call.quasi.quasis) inputs.push(textName(quasi.value.cooked ?? quasi.value.raw));
+      for (const expression of call.quasi.expressions) inputs.push(readOf(expression, ctx));
+    }
+    const runs = switchRuns(inputs);
+    if (runs === undefined) return choiceOf([made, OWN_PART]);
+    return runs.length === 0 ? made : choiceOf([made, ...runs.map((run): SpelledName => ({ kind: "join", parts: [TELL_PART, textName(run), TELL_PART] }))]);
+  };
   /** What the script's own function a callee may be returns (by `.call` and `.apply` too); undefined where it is none. */
-  const ownCallRead = (callee: AnyNode, ctx: Readers): SpelledName | undefined => {
+  const ownCallRead = (callee: AnyNode, ctx: Readers, call?: CallExpression | TaggedTemplateExpression): SpelledName | undefined => {
     const run = callee.type === "MemberExpression" && (nameOf(callee, ctx) === "call" || nameOf(callee, ctx) === "apply");
     const own = functionsOf(run ? (callee as MemberExpression).object : callee, ctx);
     if (own.fns.length === 0 && !own.unfollowed) return undefined;
-    return choiceOf([...own.fns.map((fn) => returnsOf(fn, ctx)), ...besides(own)]);
+    // A candidate the reader cannot tell is a function it does not follow: what keptCall gives.
+    const others = [
+      ...(own.other ? [call === undefined ? tell() : keptCall(call, tell(), ctx)] : []),
+      ...(own.missing ? [TELL_PART] : []),
+      ...(own.unfollowed ? [OWN_PART] : []),
+    ];
+    return choiceOf([...own.fns.map((fn) => returnsOf(fn, ctx)), ...others]);
   };
   /**
    * What a callee gives besides the script's own functions the reader reads (review round 8): one the reader cannot
    * tell where code it does not see may give it, the script's own text it cannot spell where the script's own code
    * gives it in a way the reader does not follow.
    */
-  const besides = (own: Functions): SpelledName[] => [...(own.other ? [TELL_PART] : []), ...(own.unfollowed ? [OWN_PART] : [])];
+  const besides = (own: Functions): SpelledName[] => [
+    ...(own.other ? [tell()] : []),
+    ...(own.missing ? [TELL_PART] : []),
+    ...(own.unfollowed ? [OWN_PART] : []),
+  ];
   /** What a callback the script hands a method returns (review round 8): each of the script's own functions it may be, by `read` (what it returns); besides, as functionsOf says. */
   const callbackReturns = (node: AnyNode, ctx: Readers, read: (fn: AnyNode) => SpelledName = (fn) => returnsOf(fn, ctx)): SpelledName => {
     const own = functionsOf(node, ctx);
-    if (own.fns.length === 0 && !own.unfollowed) return TELL_PART;
+    if (own.fns.length === 0 && !own.unfollowed) return tell();
     return choiceOf([...own.fns.map(read), ...besides(own)]);
   };
   /**
@@ -3217,22 +4047,138 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
    * method of a platform object or of a value the reader cannot tell (the caller reads it so).
    */
   const methodCall = (call: CallExpression, callee: MemberExpression, name: string, ctx: Readers): SpelledName | undefined => {
-    const args = call.arguments;
-    const method = callee.object.type === "MemberExpression" ? nameOf(callee.object, ctx) : undefined;
-    if ((name === "call" || name === "apply") && method !== undefined && builtinOwner((callee.object as MemberExpression).object, ctx)) {
+    // The language's method kept in a variable, an own object's member, an own list's element or returned by the
+    // script's own function (`var r = String.prototype.replace; r.call(…)`, `o.r.call(…)`, review round 1's finding 6,
+    // round 2's finding 4), or run by `Function.prototype.call` or `.apply` itself run by `.call` (round 3).
+    const viaCall = name === "call" || name === "apply" ? runOfCall(callee, call.arguments, name, ctx) : undefined;
+    const args = viaCall?.args ?? call.arguments;
+    const runBy = viaCall?.runBy ?? name;
+    const held = viaCall?.method ?? (runBy === "call" || runBy === "apply" ? heldMethodOf(callee.object, ctx) : undefined);
+    const method = held;
+    if ((runBy === "call" || runBy === "apply") && method !== undefined) {
       const [receiver, ...rest] = args;
-      // No receiver, `null` or `undefined`: Rhino runs the method on the global object, a value the reader cannot tell.
-      if (receiver === undefined || receiver.type === "SpreadElement" || nullish(receiver)) return TELL_PART;
-      if (name === "call") return methodOn(undefined, receiver, method, rest, ctx) ?? derived([receiver, ...rest], ctx);
+      // No receiver, `null` or `undefined`: Rhino runs the method on the global object, a value read at run time.
+      if (receiver === undefined || receiver.type === "SpreadElement" || nullish(receiver)) return receiver?.type === "SpreadElement" ? tell() : TELL_PART;
+      if (runBy === "call") return methodOn(undefined, receiver, method, rest, ctx) ?? keptDerived([receiver, ...rest], ctx, method);
       const given = rest[0];
+      // By `.apply` of a list the reader lists (FIX-292, folded by OD-77 E17-Q1): as `.call` with its elements.
+      const listed = given === undefined ? [] : appliedArguments(given, ctx);
+      if (listed !== undefined) return methodOn(undefined, receiver, method, listed, ctx) ?? keptDerived([receiver, ...listed], ctx, method);
       const list = given === undefined || given.type === "SpreadElement" ? undefined : listOf(given, ctx);
       if (method === "concat" && list) return { kind: "join", parts: [readOf(receiver, ctx), joinedText(list, EMPTY_TEXT)] };
       if (NUMBER_METHODS.has(method)) return NUMBER_TEXT;
       if (BOOLEAN_METHODS.has(method)) return BOOLEAN_TEXT;
       if (method === "forEach") return UNDEFINED_TEXT;
-      return derived([receiver, ...rest], ctx);
+      // A replacement by a list the reader does not list (FIX-292): fail closed. It may give the receiver's text as it
+      // stands, a value the reader cannot tell, or any word of the receiver's text with what a match left beside it, so
+      // a name the script's own template spells whole keeps its form.
+      if (method === "replace" || method === "replaceAll") {
+        const reading = readOf(receiver, ctx);
+        const words = new Set((textsOf(reading) ?? []).flatMap((text) => text.match(/[\w$]+/g) ?? []));
+        const kept: SpelledName[] = [...words].slice(0, MAX_ITEMS).map((word) => ({ kind: "join", parts: [TELL_PART, textName(word), TELL_PART] }));
+        return choiceOf([reading, TELL_PART, derived([receiver, ...rest], ctx), ...kept]);
+      }
+      return keptDerived([receiver, ...rest], ctx, method);
     }
-    return methodOn(call, callee.object, name, args, ctx);
+    return methodOn(call, callee.object, name, call.arguments, ctx);
+  };
+  /**
+   * The language's method a value holds (FIX-292, review round 1's finding 6 and round 2's finding 4): one off its
+   * prototype or a literal of its type (`String.prototype.replace`, `''.replace`), directly or through a variable every
+   * write of which holds one, an own object's member or an own list's element every value of which does, or the
+   * script's own function every return of which does, the same one each time; undefined for any other value, or where
+   * the reader does not know every value (code it does not see may write one), past MAX_DATA_STEPS steps too.
+   */
+  const heldMethodOf = (node: AnyNode, ctx: Readers, depth = 0): string | undefined => {
+    if (depth > MAX_DATA_STEPS) return undefined;
+    const leaves = candidatesOf(unwrap(node));
+    if (leaves === undefined) return undefined;
+    let method: string | undefined;
+    const take = (one: string | undefined): boolean => {
+      if (one === undefined || (method !== undefined && one !== method)) return false;
+      method = one;
+      return true;
+    };
+    for (const leaf of leaves) {
+      const name = leaf.type === "MemberExpression" ? nameOf(leaf, ctx) : undefined;
+      if (
+        leaf.type === "MemberExpression" &&
+        builtinOwner(leaf.object, ctx) &&
+        name !== undefined &&
+        LANGUAGE_PROTOTYPES.some((p) => typeof p[name] === "function")
+      ) {
+        if (!take(name)) return undefined;
+      } else if (leaf.type === "Identifier") {
+        if (insideWith(leaf)) return undefined;
+        const binding = ctx.scopes.resolve(leaf);
+        if (!binding || (binding.kind !== "var" && binding.kind !== "let" && binding.kind !== "const") || binding.definitions.length === 0) return undefined;
+        for (const d of binding.definitions) {
+          if ((d.kind !== "init" && d.kind !== "assign") || (d.operator ?? "=") !== "=" || !d.value) return undefined;
+          if (!take(heldMethodOf(d.value, ctx, depth + 1))) return undefined;
+        }
+      } else if (leaf.type === "MemberExpression") {
+        const members = memberNodesOf(leaf, ctx, depth + 1);
+        if (members.other || members.unfollowed || members.nodes.length === 0) return undefined;
+        for (const value of members.nodes) if (!take(heldMethodOf(value, ctx, depth + 1))) return undefined;
+      } else if (leaf.type === "CallExpression") {
+        const own = functionsOf(unwrap(leaf.callee), ctx, depth + 1);
+        if (untold(own) || own.unfollowed || own.fns.length === 0) return undefined;
+        for (const fn of own.fns) {
+          const returns = returnNodesOf(fn);
+          if (returns.length === 0) return undefined;
+          for (const value of returns) if (!take(heldMethodOf(value, ctx, depth + 1))) return undefined;
+        }
+      } else return undefined;
+    }
+    return method;
+  };
+  /**
+   * A `.call` (or `.apply`) of the language's `Function.prototype.call` or `.apply` itself (FIX-292, review round 2's
+   * finding 4): `Function.prototype.call.call(f, receiver, …)` runs f by `.call` on the receiver with the rest, and
+   * `Function.prototype.apply.call(f, receiver, list)` by `.apply`; `.apply` of either with a list the reader lists, as
+   * `.call` with its elements. The method f holds (heldMethodOf), how it runs and its arguments; undefined where f holds
+   * none, or for any other callee.
+   */
+  const runOfCall = (
+    callee: MemberExpression,
+    args: CallExpression["arguments"],
+    name: string,
+    ctx: Readers,
+  ): { method: string; runBy: string; args: CallExpression["arguments"] } | undefined => {
+    const paths = pathsOf(callee.object, ctx);
+    const run = paths.length === 1 && paths[0] !== undefined && paths[0] !== ANY ? /^Function(?:\.prototype)?\.(call|apply)$/.exec(paths[0]) : null;
+    if (!run) return undefined;
+    const [fn] = args;
+    const rest = name === "call" ? args.slice(1) : args[1] === undefined ? [] : appliedArguments(args[1], ctx);
+    if (fn === undefined || fn.type === "SpreadElement" || rest === undefined) return undefined;
+    const method = heldMethodOf(fn, ctx);
+    return method === undefined ? undefined : { method, runBy: run[1]!, args: rest };
+  };
+  /**
+   * The arguments a list given to `.apply` holds where the reader lists them (FIX-292): a literal's elements, with no hole
+   * or spread, or those of a variable written once, where it is declared, as such a literal and read only there, so that
+   * no other code changes it. Undefined for any other list.
+   */
+  const appliedArguments = (node: CallExpression["arguments"][number], ctx: Readers): CallExpression["arguments"] | undefined => {
+    if (node.type === "SpreadElement") return undefined;
+    let at = unwrap(node);
+    if (at.type === "Identifier") {
+      const value = onlyLiteralOf(at, ctx);
+      if (value === undefined) return undefined;
+      at = value;
+    }
+    return at.type === "ArrayExpression" && at.elements.every((e) => e !== null && e.type !== "SpreadElement")
+      ? (at.elements as CallExpression["arguments"])
+      : undefined;
+  };
+  /** The value of a variable written once, where it is declared, and read only at `use` (outside `with`); undefined for any other. */
+  const onlyLiteralOf = (use: Identifier, ctx: Readers): AnyNode | undefined => {
+    if (insideWith(use)) return undefined;
+    const binding = ctx.scopes.resolve(use);
+    const [only] = binding?.definitions ?? [];
+    if (!binding || binding.definitions.length !== 1 || only?.kind !== "init" || !only.value) return undefined;
+    const declared = new Set<AnyNode>([...binding.declarations, only.target]);
+    return binding.references.every((reference) => reference === use || declared.has(reference)) ? unwrap(only.value) : undefined;
   };
   /**
    * The script's own generators an object a value may be is made by (`var it = gen()`), by the objects it may be
@@ -3293,7 +4239,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       if (NUMBER_METHODS.has(name)) return NUMBER_TEXT;
       if (BOOLEAN_METHODS.has(name)) return BOOLEAN_TEXT;
       if (name === "forEach") return UNDEFINED_TEXT;
-      return derived([receiver, ...args], ctx);
+      return keptDerived([receiver, ...args], ctx, name);
     }
     const object = objectOf(receiver, ctx);
     if (object?.map) {
@@ -3306,6 +4252,13 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     if ((IDENTITY_METHODS.has(name) || name === "toLocaleString") && args.length === 0) return readOf(receiver, ctx);
     if (name === "bind") return FUNCTION_TEXT;
     if (RUNTIME_READS.has(name) && platformReceiver(receiver, ctx)) return UNKNOWN_NAME;
+    // A replacement in a text the platform gives (review round 1's finding 6): that text, with what the replacement gives
+    // anywhere in it (a callback's returns, a value), so the script's own text there keeps its form.
+    if ((name === "replace" || name === "replaceAll") && args.length >= 2 && args[1]!.type !== "SpreadElement" && platformValue(receiver, ctx)) {
+      const insert = args[1]!;
+      const given = mayBeFunction(insert, ctx) ? choiceOf([callbackReturns(insert, ctx), readOf(insert, ctx)]) : readOf(insert, ctx);
+      return choiceOf([UNKNOWN_NAME, { kind: "join", parts: [UNKNOWN_NAME, given, UNKNOWN_NAME] }]);
+    }
     // A platform object's method gives what the platform does; unseen code's value's, what that code does (TELL below).
     if (platformValue(receiver, ctx)) return undefined;
     // A pattern's own methods.
@@ -3313,7 +4266,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     if (pattern !== undefined && name === "test") return BOOLEAN_TEXT;
     if (pattern !== undefined && name === "exec") {
       const list = call ? listOf(call, ctx) : undefined;
-      return list ? listText(list) : derived([receiver, ...args], ctx);
+      return list ? listText(list) : keptDerived([receiver, ...args], ctx, name);
     }
     if (NUMBER_METHODS.has(name)) return NUMBER_TEXT;
     if (BOOLEAN_METHODS.has(name)) return BOOLEAN_TEXT;
@@ -3335,17 +4288,22 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       if (fns.length > 0)
         return choiceOf([
           ...fns.map((fn) => returnsOf(fn, ctx)),
-          ...(own.some((one) => one.other) || TEXT_METHODS.has(name) ? [TELL_PART] : []),
+          ...(own.some((one) => one.other) || TEXT_METHODS.has(name) ? [tell()] : []),
+          ...(own.some((one) => one.missing) ? [TELL_PART] : []),
           ...(own.some((one) => one.unfollowed) ? [OWN_PART] : []),
         ]);
     }
+    // A step of the script's own generator (`it.next()`, FIX-292): an object of the language's, `{ value, done }`.
+    if (GENERATOR_STEPS.has(name) && generatorsOf(receiver, ctx) !== undefined) return OBJECT_TEXT;
     // A method of an object or a function the reader does not follow to its code: one it cannot tell. The language's
     // method of the script's own text (ruling (A)): the script's own text where what it reads is.
     const reading = readOf(receiver, ctx);
-    if (objectish(reading)) return TELL_PART;
-    if (TEXT_METHODS.has(name) || STRING_METHODS.has(name)) return derived([receiver, ...args], ctx);
-    // A method no text has (one a prototype written by code the reader does not see may give): one it cannot tell.
-    return ownText(reading) ? TELL_PART : undefined;
+    if (objectish(reading)) return missingMember(receiver, name, ctx) ? TELL_PART : tell();
+    if (TEXT_METHODS.has(name) || STRING_METHODS.has(name)) return keptDerived([receiver, ...args], ctx, name);
+    // A method no text has: only a prototype written by code the analyzer does not see gives a text one (a value the
+    // reader cannot tell); on a value the reader cannot spell, which may be the script's own object, its own code's too.
+    if (!ownText(reading)) return undefined;
+    return textsOf(reading) !== undefined ? TELL_PART : tell();
   };
   /**
    * A number in a base past 10 (review round 8): the base keeps its input's kind, by the lead's ruling on the straddle.
@@ -3358,7 +4316,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     return choiceOf([
       ...(kinds & OWN_KIND ? [radixText(radix)] : []),
       ...(kinds & RUNTIME_KIND ? [UNKNOWN_NAME] : []),
-      ...(kinds & TELL_KIND ? [TELL_PART] : []),
+      ...(kinds & TELL_KIND ? [tell()] : []),
       readOf(receiver, ctx),
     ]);
   };
@@ -3425,7 +4383,8 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
           return kinds;
         }
         case "MemberExpression":
-          return !at.computed && nameOf(at, ctx) === "length" ? kindsOf(at.object, depth + 1) : readingKinds(readOf(at, ctx));
+          if (!at.computed && nameOf(at, ctx) === "length") return kindsOf(at.object, depth + 1);
+          return (at.computed ? listElementKinds(at.object, ctx) : undefined) ?? readingKinds(readOf(at, ctx));
         case "CallExpression": {
           const callee = unwrap(at.callee);
           const paths = pathsOf(callee, ctx);
@@ -3443,6 +4402,20 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       }
     };
     return kindsOf(start, 0);
+  };
+  /**
+   * The kinds of an element of a list the reader has read whole (numberKinds): its elements' reading's, once a list
+   * (review round 1's finding 7: a list read again at each of its sums is read once); undefined while it is read.
+   */
+  const elementKinds = new WeakMap<TextList, number>();
+  const listElementKinds = (object: AnyNode, ctx: Readers): number | undefined => {
+    const at = unwrap(object);
+    if (listsNow.has(at)) return undefined;
+    const list = listOf(at, ctx);
+    if (!list || listsNow.has(at) || lists.get(at) !== list) return undefined;
+    let kinds = elementKinds.get(list);
+    if (kinds === undefined) elementKinds.set(list, (kinds = readingKinds(list.any)));
+    return kinds;
   };
   /** A reading's kinds: each choice's own (a choice the reader is still filling adds the kinds of what it holds so far). */
   const readingKinds = (reading: SpelledName): number => {
@@ -3465,8 +4438,10 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     const reading = readOf(receiver, ctx);
     const texts = textsOf(reading);
     if (texts !== undefined) {
-      const values = args.map((a) => foldArgument(a, ctx));
-      if (values.every((value) => value !== undefined)) {
+      // A replacement that may be a function is called, not read as its text (FIX-292): holedReplace reads it.
+      const called = (name === "replace" || name === "replaceAll") && args[1] !== undefined && mayBeFunction(args[1], ctx);
+      const values = called ? [] : args.map((a) => foldArgument(a, ctx));
+      if (!called && values.every((value) => value !== undefined)) {
         const results = foldTextCall(name, texts, values as FoldValue[][], foldBudget, MAX_CHOICES);
         if (results !== undefined) return choiceOf(results.map(foldedText));
       }
@@ -3475,6 +4450,12 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     }
     // A change of case the reader does not fold is its receiver's text to the never list's names, which match in any case.
     if (CASE_METHODS.has(name)) return reading;
+    // A replacement it cannot fold by a pattern it can, of known texts (FIX-292, the lead's call of 00:25): the texts
+    // folded with a hole where each match goes, read as the join of the pieces with what the replacement gives there.
+    if (name === "replace" || name === "replaceAll") {
+      const holed = holedReplace(reading, name, args, ctx);
+      if (holed !== undefined) return holed;
+    }
     // Else any text of the characters the receiver and an inserted text (a pad, a replacement) hold (round 8).
     if (CHARACTER_METHODS.has(name)) {
       const insert = name === "replace" || name === "replaceAll" || name === "padStart" || name === "padEnd" ? args[1] : undefined;
@@ -3484,7 +4465,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
             ? [textName(" ")]
             : []
           : insert.type === "SpreadElement"
-            ? [TELL_PART]
+            ? [tell()]
             : functionsOf(insert, ctx).fns.length > 0
               ? [callbackReturns(insert, ctx)]
               : [readOf(insert, ctx)];
@@ -3495,12 +4476,123 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     // bound reads it (review round 9): a template a record's values fill is one the reader cannot tell, not the
     // script's own text.
     const replacement = name === "replace" || name === "replaceAll" ? args[1] : undefined;
-    return derivedOf([
+    const inputs = [
       reading,
       ...args.map((arg) =>
-        arg.type === "SpreadElement" ? TELL_PART : arg === replacement && functionsOf(arg, ctx).fns.length > 0 ? callbackReturns(arg, ctx) : readOf(arg, ctx),
+        arg.type === "SpreadElement" ? tell() : arg === replacement && functionsOf(arg, ctx).fns.length > 0 ? callbackReturns(arg, ctx) : readOf(arg, ctx),
       ),
-    ]);
+    ];
+    // A pick of characters keeps no run; a pad, a slice, a trim, a repetition or a replacement keeps them (kept).
+    return CHARACTER_PICKS.has(name)
+      ? derivedOf(inputs)
+      : kept(derivedOf(inputs), name === "padStart" || name === "padEnd" ? inputs.slice(0, 1).concat(inputs.slice(2)) : inputs);
+  };
+  /**
+   * A replacement the reader cannot fold, by a pattern it can (`replace`, `replaceAll`; FIX-292, the lead's call of 00:25
+   * on the template form): each known text of the receiver (each of a join's known parts; a part it does not spell stays
+   * itself) folded with a hole in each match's place, then read as the join of the folded pieces with what the
+   * replacement gives at each hole: a callback's returns, a value's reading, and the script's own text it cannot spell
+   * besides where that value may hold a `$` (a pattern of the receiver's text, which the engine expands). So the
+   * script's own template keeps its text beside a value read at run time that fills it, as a `+` join keeps it.
+   * Undefined where the pattern or a part cannot be read so (the caller reads the call another way).
+   */
+  const holedReplace = (reading: SpelledName, name: string, args: CallExpression["arguments"], ctx: Readers): SpelledName | undefined => {
+    const [pattern, insert] = args;
+    if (pattern === undefined || insert === undefined || pattern.type === "SpreadElement" || insert.type === "SpreadElement") return undefined;
+    const patterns = foldArgument(pattern, ctx);
+    if (patterns === undefined) return undefined;
+    // A function is called with each match, and gives what it returns (a choice of one and a text, either).
+    const callback = mayBeFunction(insert, ctx);
+    const text = readOf(insert, ctx);
+    const given = callback ? choiceOf([callbackReturns(insert, ctx), text]) : text;
+    const filled = !mayHoldDollar(text) ? given : choiceOf([given, OWN_PART]);
+    // Each part read once (a graph may hold one many times, or itself), MAX_ITEMS of them at most.
+    const holed = new Map<SpelledName, SpelledName | null>();
+    let left = MAX_ITEMS;
+    const hole = (part: SpelledName): SpelledName | undefined => {
+      const known = holed.get(part);
+      // A part read while it is read (one that holds itself): it stays itself.
+      if (known !== undefined) return known ?? part;
+      if (--left < 0) return undefined;
+      holed.set(part, null);
+      const made = holeFresh(part);
+      if (made === undefined) return undefined;
+      holed.set(part, made);
+      return made;
+    };
+    const holeFresh = (part: SpelledName): SpelledName | undefined => {
+      const texts = textsOf(part);
+      if (texts === undefined) {
+        // A join's or a choice's parts each; a part it does not spell stays itself, or holds what the replacement gives
+        // anywhere in it (review round 1's finding 6): a value read at run time, one it cannot tell, the script's own
+        // text (any text). Any other (a JSON text whose quotes a replacement may drop, a decoding's mark), the caller reads.
+        if (part.kind === "join" || (part.kind === "choice" && part.of.length > 0)) {
+          const inner: SpelledName[] = [];
+          for (const one of part.kind === "join" ? part.parts : part.of) {
+            const made = hole(one);
+            if (made === undefined) return undefined;
+            inner.push(made);
+          }
+          return part.kind === "join" ? { kind: "join", parts: inner } : choiceOf(inner);
+        }
+        if (part !== UNKNOWN_NAME && part !== TELL_PART && part !== OWN_PART) return undefined;
+        return choiceOf([part, { kind: "join", parts: [part, filled, part] }]);
+      }
+      if (texts.some((text) => text.includes(HOLE))) return undefined;
+      const results = foldTextCall(name, texts, [patterns, [HOLE]], foldBudget, MAX_CHOICES);
+      if (results === undefined) return undefined;
+      const choices: SpelledName[] = [];
+      for (const result of results) {
+        if (typeof result !== "string") return undefined;
+        const pieces = result.split(HOLE);
+        if (pieces.length === 1) {
+          choices.push(textName(result));
+          continue;
+        }
+        const joined: SpelledName[] = [];
+        pieces.forEach((piece, i) => {
+          if (i > 0) joined.push(filled);
+          if (piece !== "") joined.push(textName(piece));
+        });
+        choices.push(joined.length === 1 ? joined[0]! : { kind: "join", parts: joined });
+      }
+      return choiceOf(choices);
+    };
+    return hole(reading);
+  };
+  /** Whether a value may be a function: the script's own, one it does not follow, or one its reading gives the text of. */
+  const mayBeFunction = (node: CallExpression["arguments"][number], ctx: Readers): boolean => {
+    if (node.type === "SpreadElement") return true;
+    const own = functionsOf(node, ctx);
+    if (own.fns.length > 0 || own.unfollowed) return true;
+    const seen = new Set<SpelledName>();
+    const left: SpelledName[] = [readOf(node, ctx)];
+    while (left.length > 0) {
+      const next = left.pop()!;
+      if (seen.has(next)) continue;
+      seen.add(next);
+      if (next === FUNCTION_TEXT || seen.size > MAX_ITEMS) return true;
+      if (next.kind === "join") left.push(...next.parts);
+      else if (next.kind === "choice") left.push(...next.of);
+    }
+    return false;
+  };
+  /** Whether a reading may hold a `$` (a replacement's pattern): a text that holds one, or a part the reader does not spell. */
+  const mayHoldDollar = (name: SpelledName): boolean => {
+    const seen = new Set<SpelledName>();
+    const left: SpelledName[] = [name];
+    while (left.length > 0) {
+      const next = left.pop()!;
+      if (seen.has(next)) continue;
+      seen.add(next);
+      if (seen.size > MAX_ITEMS) return true;
+      if (next.kind === "text") {
+        if (next.text.includes("$")) return true;
+      } else if (next.kind === "join") left.push(...next.parts);
+      else if (next.kind === "choice") left.push(...next.of);
+      else if (next === OWN_PART || next.kind === "unread") return true;
+    }
+    return false;
   };
   /** What a folded call's argument may be: a pattern, a number, the texts it is; undefined where the reader cannot tell. */
   const foldArgument = (node: CallExpression["arguments"][number], ctx: Readers): FoldValue[] | undefined => {
@@ -3584,17 +4676,35 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
           // A lone surrogate: the call throws, and makes no name.
         }
       }
-      return texts !== undefined && out.length > 0 ? choiceOf(out) : derived(args, ctx);
+      if (texts !== undefined && out.length > 0) return choiceOf(out);
+      if (first === undefined || first.type === "SpreadElement") return derived(args, ctx);
+      const input = readOf(first, ctx);
+      const made = holesEncoded(input, encode);
+      return made === undefined ? kept(derived(args, ctx), [input]) : keptLetters(made, input, "none");
     }
     if (path === "JSON.stringify") return jsonText(first, ctx);
     if (path === "Symbol" || path === "Symbol.for") return textName("Symbol()");
-    if (path === "Object.assign") return first === undefined ? TELL_PART : argumentRead(first, ctx);
+    if (path === "Object.assign") return first === undefined ? tell() : argumentRead(first, ctx);
+    // A member read by reflection (FIX-292): of the script's own object or list, its value; else of what it reads.
+    if (path === "Reflect.get" && first !== undefined && first.type !== "SpreadElement") {
+      const object = objectOf(first, ctx);
+      const key = args[1];
+      const keys = key === undefined || key.type === "SpreadElement" ? undefined : textsOf(readOf(key, ctx));
+      const known = object && !object.map ? textsOf(object.keys) : undefined;
+      if (object && !object.map)
+        return keys !== undefined && known !== undefined && keys.every((one) => known.includes(one))
+          ? object.values
+          : choiceOf([object.values, UNDEFINED_TEXT]);
+      const list = listOf(first, ctx);
+      if (list) return choiceOf([list.any, UNDEFINED_TEXT]);
+      return derived(args, ctx);
+    }
     // The rest of the language's functions by what they give: an object of their own, `Object(x)` its argument (an
     // object's text where it is none); code run from a text (`eval`, `Function`), what code the analyzer does not see
     // gives (one it cannot tell); any other (`Reflect.get`, `Reflect.apply`, a prototype's method run by `.call`) the
     // script's own text where every input is (derived).
     // An object of their own, of the script's own values; of another's (a prototype of unseen code's object), one the reader cannot tell.
-    if (OBJECT_FUNCTIONS.has(path)) return args.length === 0 || derived(args, ctx) === OWN_PART ? OBJECT_TEXT : TELL_PART;
+    if (OBJECT_FUNCTIONS.has(path)) return args.length === 0 || derived(args, ctx) === OWN_PART ? OBJECT_TEXT : tell();
     if (path === "Object") return first === undefined || first.type === "SpreadElement" || nullish(first) ? OBJECT_TEXT : argumentRead(first, ctx);
     const root = path.split(".")[0]!;
     // The legacy accessors on a prototype (`String.prototype.__defineGetter__(…)`): nothing, or a function.
@@ -3602,7 +4712,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     if (last === "__defineGetter__" || last === "__defineSetter__") return UNDEFINED_TEXT;
     if (last === "__lookupGetter__" || last === "__lookupSetter__") return choiceOf([FUNCTION_TEXT, UNDEFINED_TEXT]);
     if (root === "Date") return UNKNOWN_NAME;
-    if (root === "eval" || root === "Function") return TELL_PART;
+    if (root === "eval" || root === "Function") return tell();
     if (serverGlobal(root)?.id === "ecmascript") return derived(args, ctx);
     return undefined;
   };
@@ -3626,7 +4736,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       case "Object":
         return first === undefined ? OBJECT_TEXT : argumentRead(first, ctx);
       case "Array":
-        return listText(listOf(at, ctx) ?? { any: TELL_PART });
+        return listText(listOf(at, ctx) ?? { any: tell() });
       case "Set":
       case "Map":
       case "WeakMap":
@@ -3641,10 +4751,11 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     }
     if (path !== undefined && ERRORS.test(path))
       return { kind: "join", parts: [textName(`${path}: `), first === undefined ? EMPTY_TEXT : argumentRead(first, ctx)] };
-    const own = ownObjectText(callee, ctx);
+    // An object's text is made of what it holds: of its contents (FIX-292).
+    const own = about({ contents: at }, ctx, () => ownObjectText(callee, ctx));
     if (own !== undefined) return own;
     if ((unseenCallee(callee, ctx) && !javaPath(callee, ctx)) || platformReceiver(callee, ctx)) return UNKNOWN_NAME;
-    return TELL_PART;
+    return tell();
   };
   /**
    * The text of an object the script's own class or constructor makes: what its conversion methods (`toString`,
@@ -3665,14 +4776,35 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     if (classes.length === 0) {
       const own = functionsOf(callee, ctx);
       if (own.fns.length === 0) return undefined;
-      // A constructor's prototype written anywhere may give its objects a conversion method.
+      // A constructor's prototype written anywhere may give its objects a conversion method: one written under a
+      // conversion's name or a name the reader cannot tell, or the prototype given another object (FIX-292: a method of
+      // another name makes none).
+      const parents = parentsOf(ctx.program);
+      const conversionKey = (key: AnyNode, computed: boolean): boolean => {
+        const name = computed ? undefined : key.type === "Identifier" ? key.name : key.type === "Literal" ? String(key.value) : undefined;
+        return name === undefined || CONVERSION_KEYS.has(name);
+      };
       const written =
         leaf.type === "Identifier" &&
         (ctx.scopes.resolve(leaf)?.references ?? []).some((reference) => {
-          const member = parentsOf(ctx.program).get(reference);
-          return member?.type === "MemberExpression" && member.object === reference && nameOf(member, ctx) !== undefined && nameOf(member, ctx) === "prototype";
+          const member = parents.get(reference);
+          if (member?.type !== "MemberExpression" || member.object !== reference || nameOf(member, ctx) !== "prototype") return false;
+          const around = parents.get(member);
+          if (around?.type === "MemberExpression" && around.object === member) {
+            const write = parents.get(around);
+            if (!(write?.type === "AssignmentExpression" && write.left === around)) return false;
+            return around.computed
+              ? nameOf(around, ctx) === undefined || CONVERSION_KEYS.has(nameOf(around, ctx)!)
+              : CONVERSION_KEYS.has(nameOf(around, ctx) ?? "");
+          }
+          if (around?.type === "AssignmentExpression" && around.left === member) {
+            const value = unwrap(around.right);
+            if (value.type !== "ObjectExpression") return true;
+            return value.properties.some((property) => property.type !== "Property" || conversionKey(property.key, property.computed));
+          }
+          return true;
         });
-      return written || own.other || own.unfollowed ? choiceOf([OBJECT_TEXT, ...(written ? [TELL_PART] : []), ...besides(own)]) : OBJECT_TEXT;
+      return written || untold(own) || own.unfollowed ? choiceOf([OBJECT_TEXT, ...(written ? [tell()] : []), ...besides(own)]) : OBJECT_TEXT;
     }
     const out: SpelledName[] = [];
     for (const cls of classes) {
@@ -3687,18 +4819,18 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
             : member.key.type === "Literal"
               ? String(member.key.value)
               : undefined;
-        if (key === undefined) out.push(TELL_PART);
+        if (key === undefined) out.push(tell());
         else if (key === "toString" || key === "valueOf") {
           converts = true;
-          out.push(member.kind === "method" ? returnsOf(member.value, ctx) : TELL_PART);
+          out.push(member.kind === "method" ? returnsOf(member.value, ctx) : tell());
         }
       }
       if (!converts) {
         const parent = cls.superClass ? (depth < 8 ? ownObjectText(cls.superClass, ctx, depth + 1) : undefined) : OBJECT_TEXT;
-        out.push(parent ?? TELL_PART);
+        out.push(parent ?? tell());
       }
     }
-    return out.length === 0 ? TELL_PART : choiceOf(out);
+    return out.length === 0 ? tell() : choiceOf(out);
   };
   /** A tagged template: `String.raw`'s raw join; what the script's own tag returns; unseen code's, read at run time. */
   const taggedRead = (at: TaggedTemplateExpression, ctx: Readers): SpelledName => {
@@ -3712,20 +4844,22 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       });
       return { kind: "join", parts };
     }
-    const own = ownCallRead(tag, ctx);
+    const own = ownCallRead(tag, ctx, at);
     if (own !== undefined) return own;
-    if (unseenCallee(tag, ctx) && !javaPath(tag, ctx)) return UNKNOWN_NAME;
-    return TELL_PART;
+    if (unseenCallee(tag, ctx) && !javaPath(tag, ctx)) return keptCall(at, UNKNOWN_NAME, ctx);
+    return keptCall(at, tell(), ctx);
   };
   /**
    * An object literal's text (ruling (A)): `[object Object]`, or what a conversion method it holds returns; one the
    * reader cannot tell besides where a key it cannot read, a getter, `__proto__` or a spread may give another.
    */
-  const objectText = (at: Extract<AnyNode, { type: "ObjectExpression" }>, ctx: Readers): SpelledName => {
+  const objectText = (at: Extract<AnyNode, { type: "ObjectExpression" }>, ctx: Readers): SpelledName =>
+    about({ contents: at }, ctx, () => objectTextOf(at, ctx));
+  const objectTextOf = (at: Extract<AnyNode, { type: "ObjectExpression" }>, ctx: Readers): SpelledName => {
     const out: SpelledName[] = [];
     for (const property of at.properties) {
       if (property.type === "SpreadElement") {
-        const inner = objectOf(property.argument, ctx) ? readOf(property.argument, ctx) : TELL_PART;
+        const inner = objectOf(property.argument, ctx) ? readOf(property.argument, ctx) : tell();
         if (inner !== OBJECT_TEXT) out.push(inner);
         continue;
       }
@@ -3737,12 +4871,12 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
             ? [String(property.key.value)]
             : undefined;
       if (keys === undefined || keys.includes("__proto__")) {
-        out.push(TELL_PART);
+        out.push(tell());
         continue;
       }
       if (!keys.includes("toString") && !keys.includes("valueOf")) continue;
       if (property.kind !== "init") {
-        out.push(TELL_PART);
+        out.push(tell());
         continue;
       }
       const own = functionsOf(property.value, ctx);
@@ -3795,8 +4929,53 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     if (listOf(node, ctx)) return NUMBER_TEXT;
     // An object the reader does not follow: keys it cannot tell; a text's are its indexes.
     const reading = readOf(node, ctx);
-    if (objectish(reading)) return TELL_PART;
+    if (objectish(reading)) return tell();
     return textsOf(reading) ? NUMBER_TEXT : derived([node], ctx);
+  };
+  /** The function whose `arguments` a node reads: the nearest around it that is no arrow. */
+  const ownerOfArguments = (node: AnyNode, ctx: Readers): AnyNode | undefined => {
+    const parents = parentsOf(ctx.program);
+    let fn = enclosingFunction(node, parents);
+    while (fn?.type === "ArrowFunctionExpression") fn = enclosingFunction(fn, parents);
+    return fn;
+  };
+  /**
+   * The arguments each call of the script's own function gives it from position `from` on (its `arguments`, a rest
+   * parameter; FIX-292): in order where one call gives them all, else any of them; one the reader cannot tell besides
+   * where it does not follow every call (tell: code the analyzer does not see may call it).
+   */
+  const argumentsList = (fn: AnyNode, from: number, ctx: Readers): TextList => {
+    const sites = callSitesOf(fn, ctx);
+    const lists: SpelledName[][] = [];
+    let loose = sites.escaped;
+    for (const { call, offset, apply, bound } of sites.calls) {
+      const args = call.arguments;
+      const given: SpelledName[] = bound.map((value) => readOf(value, ctx));
+      if (apply) {
+        const listed = args[1];
+        const list = listed === undefined || listed.type === "SpreadElement" ? undefined : listOf(listed, ctx);
+        if (list?.items) given.push(...list.items);
+        else if (listed !== undefined) {
+          loose = true;
+          given.push(list ? list.any : tell());
+        }
+      } else
+        for (const arg of args.slice(offset)) {
+          if (arg.type !== "SpreadElement") {
+            given.push(readOf(arg, ctx));
+            continue;
+          }
+          const list = listOf(arg.argument, ctx);
+          if (list?.items) given.push(...list.items);
+          else {
+            loose = true;
+            given.push(list ? list.any : tell());
+          }
+        }
+      lists.push(given.slice(from));
+    }
+    const any = [...lists.flat(), ...(sites.escaped ? [tell()] : [])];
+    return { ...(!loose && lists.length === 1 ? { items: lists[0]! } : {}), any: any.length === 0 ? textName("") : choiceOf(any) };
   };
   /** The list `Array(…)` and `new Array(…)` make: as many empty places as one number says, else the arguments. */
   const arrayOf = (args: CallExpression["arguments"], ctx: Readers): TextList => {
@@ -3821,22 +5000,24 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     const made: SpelledName = { kind: "choice", of };
     yieldsMemo.set(fn, made);
     const candidates: SpelledName[] = [];
-    unreadPast(
-      () => of.push(UNREAD_NAME),
-      () => {
-        if (!isFunction(fn)) return;
-        const left: AnyNode[] = [fn.body];
-        for (let count = 0; left.length > 0; count++) {
-          if (count > MAX_RETURN_NODES) {
-            candidates.push(TELL_PART);
-            break;
+    about({ yields: fn }, ctx, () =>
+      unreadPast(
+        () => of.push(UNREAD_NAME),
+        () => {
+          if (!isFunction(fn)) return;
+          const left: AnyNode[] = [fn.body];
+          for (let count = 0; left.length > 0; count++) {
+            if (count > MAX_RETURN_NODES) {
+              candidates.push(tell());
+              break;
+            }
+            const next = left.pop()!;
+            if (next.type === "YieldExpression")
+              candidates.push(next.argument ? (next.delegate ? elementsOf(next.argument, ctx).any : readOf(next.argument, ctx)) : UNDEFINED_TEXT);
+            for (const child of childrenOf(next)) if (!isFunction(child.node)) left.push(child.node);
           }
-          const next = left.pop()!;
-          if (next.type === "YieldExpression")
-            candidates.push(next.argument ? (next.delegate ? elementsOf(next.argument, ctx).any : readOf(next.argument, ctx)) : UNDEFINED_TEXT);
-          for (const child of childrenOf(next)) if (!isFunction(child.node)) left.push(child.node);
-        }
-      },
+        },
+      ),
     );
     of.push(...(candidates.length === 0 ? [EMPTY_TEXT] : candidates));
     return made;
@@ -3869,13 +5050,13 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       try {
         out = unreadPast(
           () => lists.delete(at),
-          () => listFresh(at, ctx),
+          () => about({ contents: at }, ctx, () => listFresh(at, ctx)),
         );
       } finally {
         const filling = listsNow.get(at);
         listsNow.delete(at);
         // Read again while it was read: what it holds is what it is, or any of what the value is where it is no list.
-        if (filling) filling.any.of.push(out ? out.any : derived([at], ctx));
+        if (filling) filling.any.of.push(out ? out.any : about({ contents: at }, ctx, () => derived([at], ctx)));
       }
       lists.set(at, out ?? null);
       return out;
@@ -3886,7 +5067,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     if (leaves) {
       const of = leaves.map((leaf) => listOf(leaf, ctx));
       if (of.every((list) => list === undefined)) return undefined;
-      return { any: choiceOf(of.map((list) => list?.any ?? TELL_PART)) };
+      return { any: choiceOf(of.map((list) => list?.any ?? tell())) };
     }
     switch (at.type) {
       case "ArrayExpression": {
@@ -3912,7 +5093,17 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       }
       case "Identifier": {
         const binding = ctx.scopes.resolve(at);
+        // A function's `arguments` (FIX-292): what its calls give it.
+        if (!binding && at.name === "arguments" && !insideWith(at)) {
+          const fn = ownerOfArguments(at, ctx);
+          return fn ? argumentsList(fn, 0, ctx) : undefined;
+        }
         if (!binding || insideWith(at)) return undefined;
+        // A rest parameter (FIX-292): what its function's calls give it from its place on.
+        const definition = binding.kind === "param" ? binding.definitions.find((d) => d.kind === "param") : undefined;
+        const fn = definition?.node;
+        const rest = fn && isFunction(fn) ? fn.params.findIndex((param) => param.type === "RestElement" && param.argument === definition!.target) : -1;
+        if (rest >= 0) return argumentsList(fn!, rest, ctx);
         const given = binding.kind === "param" ? paramList(binding, ctx) : undefined;
         if (given) return given;
         return holdsList(binding, ctx) ? bindingList(binding, ctx) : undefined;
@@ -3927,7 +5118,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
         if (!everyPath(unwrap(at.callee), ctx, (path) => path === "Set")) return undefined;
         const [source] = at.arguments;
         if (source === undefined) return { items: [], any: textName("") };
-        return { any: source.type === "SpreadElement" ? TELL_PART : elementsOf(source, ctx).any };
+        return { any: source.type === "SpreadElement" ? tell() : elementsOf(source, ctx).any };
       }
       default:
         return undefined;
@@ -3972,17 +5163,35 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     if (!sources.nodes.every(plain)) return undefined;
     const members = memberNodesOf(at, ctx, 0);
     if (members.other || members.unfollowed || members.nodes.length === 0) return undefined;
-    for (const holder of sources.holders) {
-      const read = usesOnly(holder, (reference) => {
-        const member = parents.get(reference);
-        if (member?.type !== "MemberExpression" || member.object !== reference) return false;
-        const other = keyOfMember(member);
-        return (other !== undefined && !other.some((name) => key.includes(name))) || listReads(member, parents, ctx);
-      });
-      if (!read) return undefined;
+    const known = memberLists.get(at);
+    if (known) return known;
+    const unread = sources.holders.filter(
+      (holder) =>
+        !usesOnly(holder, (reference) => {
+          const member = parents.get(reference);
+          if (member?.type !== "MemberExpression" || member.object !== reference) return false;
+          const other = keyOfMember(member);
+          return (other !== undefined && !other.some((name) => key.includes(name))) || listReads(member, parents, ctx);
+        }),
+    );
+    if (unread.length === 0) return listsOf(members.nodes, ctx);
+    // A holder used another way (the list stored in another variable, handed on, filled, FIX-292): the lists, and what
+    // each holder's uses put into the one at this member, through aliases too (fillsOf).
+    if (key.length !== 1) return undefined;
+    const of: SpelledName[] = [];
+    const list: TextList = { any: { kind: "choice", of } };
+    memberLists.set(at, list);
+    const lists = listsOf(members.nodes, ctx);
+    if (!lists) {
+      of.push(tell());
+      return list;
     }
-    return listsOf(members.nodes, ctx);
+    of.push(lists.any);
+    for (const holder of unread) of.push(...about({ contents: holder }, ctx, () => fillsOf(holder, lists.any, ctx, [key[0]!]).added));
+    return list;
   };
+  /** The lists at an object's members that memberList reads with their fills, by the member's node (read once). */
+  const memberLists = new Map<AnyNode, TextList>();
   /** The lists of a parameter of the script's own function (`csv(list)`, review round 9): what each call gives it, where every use reads it. */
   const paramList = (binding: Binding, ctx: Readers): TextList | undefined => {
     const sources = paramSources(binding, ctx, 0, true);
@@ -4031,18 +5240,22 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     if (path === "Array") return arrayOf(args, ctx);
     if (path === "Array.from") {
       const source = plain(first);
-      if (!source) return { any: TELL_PART };
+      if (!source) return { any: tell() };
       const fn = plain(second);
+      // A text's characters, as `split('')` reads them (round 3): a text the reader does not spell whole keeps its
+      // known parts' characters and its other parts, in any order.
+      if (second === undefined && !listOf(source, ctx) && !objectOf(source, ctx) && textsOf(readOf(source, ctx)) === undefined)
+        return splitOf(readOf(source, ctx), EMPTY_TEXT, false);
       if (second === undefined) return copyOf(elementsOf(source, ctx));
-      return { any: fn ? callbackReturns(fn, ctx) : TELL_PART };
+      return { any: fn ? callbackReturns(fn, ctx) : tell() };
     }
     if (path === "Array.of") {
-      const items = args.map((a) => (a.type === "SpreadElement" ? TELL_PART : readOf(a, ctx)));
+      const items = args.map((a) => (a.type === "SpreadElement" ? tell() : readOf(a, ctx)));
       return items.length === 0 ? { items: [], any: textName("") } : { items, any: choiceOf(items) };
     }
     if (path === "Object.keys" || path === "Object.values" || path === "Object.entries" || path === "Object.getOwnPropertyNames") {
       const source = plain(first);
-      if (!source) return { any: TELL_PART };
+      if (!source) return { any: tell() };
       const keys = keysOf(source, ctx);
       const values = objectOf(source, ctx)?.values ?? listOf(source, ctx)?.any ?? derived([source], ctx);
       if (path === "Object.keys" || path === "Object.getOwnPropertyNames") return { any: keys };
@@ -4081,7 +5294,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
         const results = texts && limit ? foldTextCall("split", texts, [patterns, limit], foldBudget, MAX_CHOICES) : undefined;
         return results ? foldedList(results) : { any: derived([receiver, first!], ctx) };
       }
-      const separator = first === undefined ? undefined : first.type === "SpreadElement" ? TELL_PART : readOf(first, ctx);
+      const separator = first === undefined ? undefined : first.type === "SpreadElement" ? tell() : readOf(first, ctx);
       return splitOf(readOf(receiver, ctx), separator, second !== undefined);
     }
     // A text's match, a pattern's run: the strings they give, folded where the reader runs the pattern (ruling (A)).
@@ -4131,7 +5344,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
             else items = undefined;
             any.push(other.any);
           } else {
-            const item = a.type === "SpreadElement" ? TELL_PART : readOf(a, ctx);
+            const item = a.type === "SpreadElement" ? tell() : readOf(a, ctx);
             items?.push(item);
             any.push(item);
           }
@@ -4144,7 +5357,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
         if (fn && foldReference(fn, ctx)) return { any: allUnknown(list.any) ? UNKNOWN_NAME : ownText(list.any) ? MARK_TEXT : MARK_UNKNOWN };
         // `String` gives a text element as it is, another the script's own text the reader does not spell.
         if (fn && everyPath(fn, ctx, (path) => path === "String")) return { any: list.any };
-        if (!fn) return { any: TELL_PART };
+        if (!fn) return { any: tell() };
         return { any: callbackReturns(fn, ctx, name === "map" ? (one) => returnsOf(one, ctx) : (one) => flatReturnsOf(one, ctx)) };
       }
       case "fill":
@@ -4291,25 +5504,27 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     bindingLists.set(binding, list);
     const candidates: SpelledName[] = [];
     const written: TextList[] = [];
-    const fills = unreadPast(
-      () => of.push(UNREAD_NAME),
-      () => {
-        for (const d of binding.definitions) {
-          if ((d.kind === "init" || d.kind === "assign") && d.value) {
-            const value = listOf(d.value, ctx);
-            if (value) {
-              written.push(value);
-              candidates.push(value.any);
-            } else candidates.push(derived([d.value], ctx));
-          } else if (d.kind === "param" && isFunction(d.node)) {
-            const holder = callbackHolder(d.node, ctx);
-            const value = holder ? listOf(holder.receiver, ctx) : undefined;
-            if (value) written.push(value);
-            candidates.push(value?.any ?? TELL_PART);
-          } else candidates.push(TELL_PART);
-        }
-        return fillsOf(binding, list.any, ctx);
-      },
+    const fills = about({ contents: binding }, ctx, () =>
+      unreadPast(
+        () => of.push(UNREAD_NAME),
+        () => {
+          for (const d of binding.definitions) {
+            if ((d.kind === "init" || d.kind === "assign") && d.value) {
+              const value = listOf(d.value, ctx);
+              if (value) {
+                written.push(value);
+                candidates.push(value.any);
+              } else candidates.push(derived([d.value], ctx));
+            } else if (d.kind === "param" && isFunction(d.node)) {
+              const holder = callbackHolder(d.node, ctx);
+              const value = holder ? listOf(holder.receiver, ctx) : undefined;
+              if (value) written.push(value);
+              candidates.push(value?.any ?? tell());
+            } else candidates.push(tell());
+          }
+          return fillsOf(binding, list.any, ctx);
+        },
+      ),
     );
     candidates.push(...fills.added);
     if (written.length === 1 && binding.definitions.length === 1 && fills.added.length === 0 && !fills.reordered && written[0]!.items)
@@ -4448,6 +5663,9 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
             if (copy !== undefined && copy.type !== "SpreadElement") addSources(out, objectSourcesOf(copy, ctx, depth + 1));
             else if (ownText(readOf(given, ctx))) out.unfollowed = true;
             else out.other = true;
+          } else if (paths.every((path) => path === "Object.create") && given !== undefined && leaf.arguments.length === 1) {
+            // An object made on a prototype answers with that one's members (FIX-292); on none, with none.
+            if (!nullish(given)) addSources(out, objectSourcesOf(given, ctx, depth + 1));
           } else if (paths.some((path) => path === "Object.create" || path === "Object.fromEntries" || path === "JSON.parse")) out.other = true;
           continue;
         }
@@ -4542,7 +5760,23 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
         }
       } else out.other = true;
     } else if (fn && isFunction(fn) && !instancesCalled(fn, ctx)) out.nodes.push(fn);
-    else out.other = true;
+    else {
+      // A function run only as an element of the script's own `arguments` or list (`arguments[0]()`, `fs[0]()`; FIX-292,
+      // review round 1's finding 2): `this` is that object, not the global object.
+      const sites = fn && isFunction(fn) ? callSitesOf(fn, ctx) : undefined;
+      const receivers =
+        sites && !sites.escaped && sites.calls.length > 0
+          ? sites.calls.map(({ call, offset }) => {
+              const callee = unwrap(call.callee);
+              if (call.type !== "CallExpression" || offset !== 0 || callee.type !== "MemberExpression" || !callee.computed) return undefined;
+              const object = unwrap(callee.object);
+              const own = object.type === "Identifier" && object.name === "arguments" && !ctx.scopes.resolve(object);
+              return own || listOf(object, ctx) !== undefined ? object : undefined;
+            })
+          : undefined;
+      if (receivers?.every((receiver) => receiver !== undefined)) out.nodes.push(...(receivers as AnyNode[]));
+      else out.other = true;
+    }
     return out;
   };
   /** Whether the script's own function is called but by `new` (its `this` is then another's), or by code the reader does not follow. */
@@ -4623,6 +5857,10 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
                 : undefined;
           take(name, property.value as AnyNode, property.kind === "get");
         }
+        // What a method of the literal writes on `this` (`add: function (t) { this.q += t; }`, round 3): members of it.
+        const own = thisWritesOf(source, ctx);
+        for (const { name, assign } of own.writes) take(name, assign.operator === "=" || LOGICAL_ASSIGNMENTS.has(assign.operator) ? assign.right : assign);
+        if (own.unfollowed) out.unfollowed = true;
         continue;
       }
       const members = source.type === "NewExpression" ? instanceOf(source, ctx) : constructorMembers(source, ctx);
@@ -4636,8 +5874,63 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     }
     return out;
   };
+  /** Whether the reader knows every object a value may be (FIX-292): one at least, each the script's own literal or `new`. */
+  const knownWhole = (object: AnyNode, ctx: Readers): boolean => {
+    const sources = objectSourcesOf(object, ctx);
+    return (
+      !sources.other &&
+      !sources.unfollowed &&
+      sources.nodes.length > 0 &&
+      sources.nodes.every((node) => node.type === "ObjectExpression" || node.type === "NewExpression")
+    );
+  };
+  /** Whether a value's objects may have a prototype the script writes (`o.__proto__ = p`, a literal's `__proto__`): its members are that one's too. */
+  const protoWritten = (object: AnyNode, ctx: Readers): boolean => membersOf(object, ["__proto__"], ctx, 0).nodes.length > 0;
+  /**
+   * Whether a member `name` of a value may be no function but a prototype's (FIX-292): no object the value may be holds
+   * one (each the script's own and known whole), or each one it holds is a value no function of the script's is, known
+   * whole (another such member, a literal). Only a prototype then gives a function there, the language's (which the
+   * reader reads by its name first) or one code the analyzer does not see writes, a value it cannot tell.
+   */
+  const missingMember = (object: AnyNode, name: string, ctx: Readers): boolean => {
+    if (/^\d+$/.test(name) || !knownWhole(object, ctx) || protoWritten(object, ctx)) return false;
+    const members = membersOf(object, [name], ctx, 0);
+    if (members.other || members.unfollowed) return false;
+    return members.nodes.every((node) => {
+      const own = functionsOf(node, ctx, 1);
+      return own.fns.length === 0 && !own.other && !own.unfollowed;
+    });
+  };
   /** Whether a variable that holds an object is used but for its members (handed on): code the reader does not follow may write them. Read once for each. */
   const handedHolders = new Map<Binding, boolean>();
+  /**
+   * Whether each of the script's own functions a call may run takes the argument at `index` by a parameter whose every
+   * use reads or calls a member of it (FIX-292): none writes one, or hands it on.
+   */
+  const readingParameters = (call: CallExpression, index: number, ctx: Readers): boolean => {
+    if (index < 0 || call.arguments.slice(0, index).some((a) => a.type === "SpreadElement")) return false;
+    const own = functionsOf(call.callee, ctx);
+    if (untold(own) || own.unfollowed || own.fns.length === 0) return false;
+    const parents = parentsOf(ctx.program);
+    return own.fns.every((fn) => {
+      if (!isFunction(fn) || readsArguments(fn)) return false;
+      const param = fn.params[index];
+      if (param === undefined) return true;
+      const binding = param.type === "Identifier" ? ctx.scopes.resolve(param) : undefined;
+      if (!binding || binding.kind !== "param") return false;
+      return binding.references.every((reference) => {
+        if (reference === param) return true;
+        const member = parents.get(reference);
+        if (member?.type !== "MemberExpression" || member.object !== reference) return false;
+        const use = parents.get(member);
+        return !(
+          (use?.type === "AssignmentExpression" && use.left === member) ||
+          use?.type === "UpdateExpression" ||
+          (use?.type === "UnaryExpression" && use.operator === "delete")
+        );
+      });
+    });
+  };
   const holderHanded = (holder: Binding, ctx: Readers): boolean => {
     let answer = handedHolders.get(holder);
     if (answer === undefined) {
@@ -4645,6 +5938,21 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       const writes = new Set<AnyNode>([...holder.declarations, ...holder.definitions.map((d) => d.target)]);
       answer = holder.references.some((reference) => {
         const member = parents.get(reference);
+        if (!writes.has(reference) && member?.type === "CallExpression" && member.arguments.includes(reference as never)) {
+          // Read by the language's function, which writes none of its members (FIX-292): no hand-off.
+          const paths = pathsOf(unwrap(member.callee), ctx);
+          const one = paths.length === 1 ? paths[0] : undefined;
+          if (
+            one !== undefined &&
+            (READ_ONLY_FUNCTIONS.has(one) ||
+              READING_FUNCTIONS.has(one) ||
+              LIST_FUNCTIONS.has(one) ||
+              (one === "Object.assign" && member.arguments[0] !== reference))
+          )
+            return false;
+          // Handed to the script's own function whose parameter there only reads its members (FIX-292): no hand-off.
+          if (readingParameters(member, member.arguments.indexOf(reference as never), ctx)) return false;
+        }
         return !writes.has(reference) && !(member?.type === "MemberExpression" && member.object === reference);
       });
       handedHolders.set(holder, answer);
@@ -4661,6 +5969,8 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     if (sources.nodes.length === 0 && !sources.unfollowed) return undefined;
     const keys: SpelledName[] = [];
     const values: SpelledName[] = [];
+    // The values, as one choice an append on `this` reads after (thisWriteValue).
+    const held: SpelledName = { kind: "choice", of: values };
     const keep = (name: SpelledName, value: AnyNode | null | undefined, getter = false): void => {
       keys.push(name);
       if (!value) return;
@@ -4691,26 +6001,73 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
             : textName(property.key.type === "Identifier" ? property.key.name : property.key.type === "Literal" ? String(property.key.value) : "");
           keep(name, property.value as AnyNode, property.kind === "get");
         }
+        const own = thisWritesOf(source, ctx);
+        for (const { name, assign } of own.writes) {
+          keys.push(name === undefined ? tell() : textName(name));
+          values.push(thisWriteValue(assign, held, ctx));
+        }
+        if (own.unfollowed) values.push(OWN_PART);
         continue;
       }
       const members = source.type === "NewExpression" ? instanceOf(source, ctx) : constructorMembers(source, ctx);
       for (const [name, nodes] of members.byName) for (const value of nodes) keep(textName(name), value);
       if (members.unknown) {
-        keys.push(TELL_PART);
-        values.push(TELL_PART);
+        keys.push(tell());
+        values.push(tell());
       }
     }
     for (const holder of sources.holders) for (const [name, nodes] of memberValues(holder, ctx).byName) for (const value of nodes) keep(textName(name), value);
     if (sources.other) {
-      keys.push(TELL_PART);
-      values.push(TELL_PART);
+      keys.push(tell());
+      values.push(tell());
     }
     if (sources.unfollowed) {
       keys.push(OWN_PART);
       values.push(OWN_PART);
     }
-    return { keys: keys.length === 0 ? EMPTY_TEXT : choiceOf(keys), values: values.length === 0 ? EMPTY_TEXT : choiceOf(values) };
+    return { keys: keys.length === 0 ? EMPTY_TEXT : choiceOf(keys), values: values.length === 0 ? EMPTY_TEXT : values.length === 1 ? values[0]! : held };
   };
+  /**
+   * What the methods of an object literal write on `this` (`add: function (t) { this.q += t; }`, FIX-292 round 3): each
+   * member's name (undefined where the reader cannot read it) and the assignment, a function's own `this` only (no
+   * arrow's). Read once a literal; past MAX_RETURN_NODES nodes in a method, the rest is unfollowed.
+   */
+  const thisWritesMemo = new Map<AnyNode, { writes: Array<{ name: string | undefined; assign: AssignmentExpression }>; unfollowed: boolean }>();
+  const thisWritesOf = (literal: AnyNode, ctx: Readers): { writes: Array<{ name: string | undefined; assign: AssignmentExpression }>; unfollowed: boolean } => {
+    const known = thisWritesMemo.get(literal);
+    if (known) return known;
+    const out = { writes: [] as Array<{ name: string | undefined; assign: AssignmentExpression }>, unfollowed: false };
+    thisWritesMemo.set(literal, out);
+    if (literal.type !== "ObjectExpression") return out;
+    const parents = parentsOf(ctx.program);
+    for (const property of literal.properties) {
+      if (property.type === "SpreadElement" || !isFunction(property.value) || property.value.type === "ArrowFunctionExpression") continue;
+      const left: AnyNode[] = [(property.value as Extract<AnyNode, { body: unknown }>).body as AnyNode];
+      for (let steps = 0; left.length > 0; steps++) {
+        if (steps > MAX_RETURN_NODES) {
+          out.unfollowed = true;
+          break;
+        }
+        const next = left.pop()!;
+        if (next.type === "ThisExpression") {
+          const member = parents.get(next);
+          const assign = member ? parents.get(member) : undefined;
+          if (member?.type === "MemberExpression" && member.object === next && assign?.type === "AssignmentExpression" && assign.left === member)
+            out.writes.push({ name: nameOf(member, ctx), assign });
+          continue;
+        }
+        for (const child of childrenOf(next)) if (!isFunction(child.node) || child.node.type === "ArrowFunctionExpression") left.push(child.node);
+      }
+    }
+    return out;
+  };
+  /** What a write on `this` thisWritesOf found gives the member: `=`'s value, an append after what the object holds (`held`), a number. */
+  const thisWriteValue = (assign: AssignmentExpression, held: SpelledName, ctx: Readers): SpelledName =>
+    assign.operator === "=" || LOGICAL_ASSIGNMENTS.has(assign.operator)
+      ? readOf(assign.right, ctx)
+      : assign.operator === "+="
+        ? { kind: "join", parts: [held, readOf(assign.right, ctx)] }
+        : NUMBER_TEXT;
   /** A list's element nodes: an array literal's, what is put into a variable's list, a copy's, a mapping's returns, an own function's returned list's. */
   const elementNodesOf = (node: AnyNode, ctx: Readers, depth: number): Sources => {
     const out = noSources();
@@ -4742,6 +6099,22 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     }
     if (at.type === "Identifier") {
       const binding = insideWith(at) ? undefined : ctx.scopes.resolve(at);
+      // A function's own `arguments` (FIX-292, review round 1's finding 2): what each call of it gives.
+      if (!binding && at.name === "arguments") {
+        const owner = ownerOfArguments(at, ctx);
+        if (!owner) return { ...out, other: true };
+        const sites = callSitesOf(owner, ctx);
+        out.other = sites.escaped;
+        for (const { call, offset, apply, bound } of sites.calls) {
+          out.nodes.push(...bound);
+          const args = apply ? call.arguments.slice(1, 2) : call.arguments.slice(offset);
+          for (const arg of args) {
+            if (apply || arg.type === "SpreadElement") addSources(out, elementNodesOf(arg.type === "SpreadElement" ? arg.argument : arg, ctx, depth + 1));
+            else out.nodes.push(arg);
+          }
+        }
+        return out;
+      }
       if (!binding || binding.kind === "implicit" || binding.kind === "catch") return { ...out, other: true };
       if (binding.kind === "param") {
         const sources = paramSources(binding, ctx, depth, true);
@@ -4789,13 +6162,13 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       if (method === "map" || method === "flatMap") {
         const own = at.arguments[0] && at.arguments[0].type !== "SpreadElement" ? functionsOf(at.arguments[0], ctx, depth + 1) : undefined;
         if (!own) return { ...out, other: true };
-        out.other = own.other;
+        out.other = untold(own);
         out.unfollowed = own.unfollowed;
         for (const fn of own.fns) out.nodes.push(...returnNodesOf(fn));
         return out;
       }
       const own = functionsOf(method === "call" || method === "apply" ? (callee as MemberExpression).object : callee, ctx, depth + 1);
-      out.other = own.other || (own.fns.length === 0 && !own.unfollowed);
+      out.other = untold(own) || (own.fns.length === 0 && !own.unfollowed);
       out.unfollowed = own.unfollowed;
       for (const fn of own.fns) for (const value of returnNodesOf(fn)) addSources(out, elementNodesOf(value, ctx, depth + 1));
       return out;
@@ -4861,7 +6234,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       objects.set(at, null);
       const out = unreadPast(
         () => objects.delete(at),
-        () => objectFresh(at, ctx),
+        () => about({ contents: at }, ctx, () => objectFresh(at, ctx)),
       );
       objects.set(at, out ?? null);
       return out;
@@ -4875,8 +6248,8 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       for (const property of at.properties) {
         if (property.type === "SpreadElement") {
           const inner = objectOf(property.argument, ctx);
-          keys.push(inner?.keys ?? TELL_PART);
-          values.push(inner?.values ?? TELL_PART);
+          keys.push(inner?.keys ?? tell());
+          values.push(inner?.values ?? tell());
           continue;
         }
         keys.push(
@@ -4886,11 +6259,19 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
               ? textName(property.key.name)
               : property.key.type === "Literal"
                 ? textName(String(property.key.value))
-                : TELL_PART,
+                : tell(),
         );
-        values.push(property.kind === "init" && !property.method ? readOf(property.value, ctx) : TELL_PART);
+        values.push(property.kind === "init" && !property.method ? readOf(property.value, ctx) : tell());
       }
-      out = { keys: keys.length === 0 ? textName("") : choiceOf(keys), values: values.length === 0 ? textName("") : choiceOf(values) };
+      // What a method of the literal writes on `this` (round 3): its members too, an append after what the object holds.
+      const held: SpelledName = { kind: "choice", of: values };
+      const own = thisWritesOf(at, ctx);
+      for (const { name, assign } of own.writes) {
+        keys.push(name === undefined ? tell() : textName(name));
+        values.push(thisWriteValue(assign, held, ctx));
+      }
+      if (own.unfollowed) values.push(OWN_PART);
+      out = { keys: keys.length === 0 ? textName("") : choiceOf(keys), values: values.length === 0 ? textName("") : values.length === 1 ? values[0]! : held };
     } else if (at.type === "NewExpression" && everyPath(unwrap(at.callee), ctx, (path) => path === "Map")) {
       out = mapOf(at.arguments[0], ctx);
     } else if (at.type === "NewExpression" && !constructorsOf(at.callee, ctx).other) {
@@ -4899,8 +6280,8 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       const keys = [...made.byName.keys()].map(textName);
       const values = [...made.byName.values()].flat().map((value) => readOf(value, ctx));
       if (made.unknown) {
-        keys.push(TELL_PART);
-        values.push(TELL_PART);
+        keys.push(tell());
+        values.push(tell());
       }
       out = { keys: keys.length === 0 ? EMPTY_TEXT : choiceOf(keys), values: values.length === 0 ? EMPTY_TEXT : choiceOf(values) };
     } else if (at.type === "CallExpression") {
@@ -4914,10 +6295,10 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
         out =
           parts.length === 0
             ? undefined
-            : { keys: choiceOf(parts.map((part) => part?.keys ?? TELL_PART)), values: choiceOf(parts.map((part) => part?.values ?? TELL_PART)) };
+            : { keys: choiceOf(parts.map((part) => part?.keys ?? tell())), values: choiceOf(parts.map((part) => part?.values ?? tell())) };
       } else if (path === "Object.fromEntries") {
         const list = first === undefined || first.type === "SpreadElement" ? undefined : listOf(first, ctx);
-        out = list?.pairs ? { keys: list.pairs.key, values: list.pairs.value } : { keys: TELL_PART, values: TELL_PART };
+        out = list?.pairs ? { keys: list.pairs.key, values: list.pairs.value } : { keys: tell(), values: tell() };
       } else if (path !== undefined && IDENTITY_FUNCTIONS.has(path) && first !== undefined && first.type !== "SpreadElement") out = objectOf(first, ctx);
       // What the script's own function returns (review round 8).
       else if (path === undefined || serverGlobal(path.split(".")[0]!)?.id !== "ecmascript") out = sourcesObject(at, ctx);
@@ -4937,7 +6318,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
   };
   const mapOf = (source: CallExpression["arguments"][number] | undefined, ctx: Readers): TextObject => {
     if (source === undefined) return { keys: EMPTY_TEXT, values: EMPTY_TEXT, map: true };
-    if (source.type === "SpreadElement") return { keys: TELL_PART, values: TELL_PART, map: true };
+    if (source.type === "SpreadElement") return { keys: tell(), values: tell(), map: true };
     const at = unwrap(source);
     if (at.type === "ArrayExpression") {
       const keys: SpelledName[] = [];
@@ -4949,8 +6330,8 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
           keys.push(key ? argumentRead(key, ctx) : UNDEFINED_TEXT);
           values.push(value ? argumentRead(value, ctx) : UNDEFINED_TEXT);
         } else {
-          keys.push(TELL_PART);
-          values.push(TELL_PART);
+          keys.push(tell());
+          values.push(tell());
         }
       }
       return { keys: keys.length === 0 ? EMPTY_TEXT : choiceOf(keys), values: values.length === 0 ? EMPTY_TEXT : choiceOf(values), map: true };
@@ -4963,7 +6344,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       const parts = splitFragments(list.any, [","]) ?? derivedOf([list.any]);
       return { keys: parts, values: parts, map: true };
     }
-    return { keys: TELL_PART, values: TELL_PART, map: true };
+    return { keys: tell(), values: tell(), map: true };
   };
   const bindingObjects = new Map<Binding, TextObject>();
   const bindingObject = (binding: Binding, ctx: Readers): TextObject => {
@@ -4976,19 +6357,21 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     bindingObjects.set(binding, object);
     const keys: SpelledName[] = [];
     const values: SpelledName[] = [];
-    const fills = unreadPast(
-      () => {
-        keyOf.push(UNREAD_NAME);
-        valueOf.push(UNREAD_NAME);
-      },
-      () => {
-        for (const d of binding.definitions) {
-          const value = (d.kind === "init" || d.kind === "assign") && d.value ? objectOf(d.value, ctx) : undefined;
-          keys.push(value?.keys ?? TELL_PART);
-          values.push(value?.values ?? TELL_PART);
-        }
-        return fillsOf(binding, object.values, ctx);
-      },
+    const fills = about({ contents: binding }, ctx, () =>
+      unreadPast(
+        () => {
+          keyOf.push(UNREAD_NAME);
+          valueOf.push(UNREAD_NAME);
+        },
+        () => {
+          for (const d of binding.definitions) {
+            const value = (d.kind === "init" || d.kind === "assign") && d.value ? objectOf(d.value, ctx) : undefined;
+            keys.push(value?.keys ?? tell());
+            values.push(value?.values ?? tell());
+          }
+          return fillsOf(binding, object.values, ctx);
+        },
+      ),
     );
     keys.push(...fills.keys);
     values.push(...fills.added);
@@ -4999,22 +6382,95 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
 
   /**
    * What code puts into a container a variable holds, by each use of the variable that is not a write of it: a filling
-   * method's values (`push`, `unshift`, `splice`'s items, `fill`, `set`, `add`), a member written (its key and its value;
-   * by a compound assignment, the member grown), and a use that may put any value into it: handed to a call that is no
-   * reader of it, stored, aliased, returned but from a callback, given to a callback the script does not write there,
-   * called. Reads (a member, a reading method's call, a loop over it, an operand, a spread, a reading function's or a
-   * decoder's argument, put into a container a variable of the script holds) add nothing; `reverse`, `sort`, `shift`,
-   * `pop` and `delete` change its order.
+   * method's values (`push`, `unshift`, `splice`'s items, `fill`, `set`, `add`, also run by `.call` or `.apply`), a
+   * member written (its key and its value; by a compound assignment, the member grown), the language's writing function's
+   * (`Object.defineProperty`'s value, `Reflect.set`'s, `Object.assign`'s sources), and a use that may put any value into
+   * it: handed to a call that is no reader of it, called, or stored where the reader does not follow it. A write through
+   * another name for it is one into it (FIX-292, the review's round 9 finding 1(c)): an alias (a variable it is written
+   * to), the parameter of the script's own function it is handed to, the array parameter of an element callback run over
+   * it, the call of the script's own function that returns it, and a member or an element of the script's own object or
+   * list that holds it, read back through the variables that hold that one (to MAX_HOLD_DEPTH levels); each is read the
+   * same way, once. Reads (a member, a reading method's call, a loop over it, an operand, a spread, a reading function's
+   * or a decoder's argument, put into a container a variable of the script holds, the script's top-level `return`) add
+   * nothing; `reverse`, `sort`, `shift`, `pop` and `delete` change its order, and so does a write through another name.
+   * A use the reader still does not follow adds a part it cannot spell: one it cannot tell where a run-time read or unseen
+   * code may reach the container, else the script's own text (tell).
    */
-  const fillsOf = (binding: Binding, element: SpelledName, ctx: Readers): { added: SpelledName[]; keys: SpelledName[]; reordered: boolean } => {
+  const fillsOf = (
+    binding: Binding,
+    element: SpelledName,
+    ctx: Readers,
+    at: readonly string[] = [],
+  ): { added: SpelledName[]; keys: SpelledName[]; reordered: boolean } => {
     const parents = parentsOf(ctx.program);
-    const writes = new Set<AnyNode>([...binding.declarations, ...binding.definitions.map((d) => d.target)]);
     const added: SpelledName[] = [];
     const keys: SpelledName[] = [];
     let reordered = false;
     let escaped = false;
-    for (const reference of binding.references) {
-      if (writes.has(reference)) continue;
+    // What holds the container: a node whose value is it (path []), or the script's own object or list that holds it at a
+    // path of members (a member's name, ANY_MEMBER for an element or a member by a name the reader cannot tell).
+    const items: Array<{ node: AnyNode; path: readonly string[] }> = [];
+    const seenNodes = new Map<AnyNode, Set<string>>();
+    let count = 0;
+    const hold = (node: AnyNode, path: readonly string[]): void => {
+      if (path.length > MAX_HOLD_DEPTH || ++count > MAX_USES) {
+        escaped = true;
+        return;
+      }
+      const key = path.join("\u0000");
+      let paths = seenNodes.get(node);
+      if (!paths) seenNodes.set(node, (paths = new Set()));
+      if (paths.has(key)) return;
+      paths.add(key);
+      items.push({ node, path });
+    };
+    /** Another variable that holds the container (path []) or an object or a list that holds it: its uses read it too. */
+    const holdBinding = (id: AnyNode | null | undefined, path: readonly string[]): boolean => {
+      const other = id?.type === "Identifier" && !insideWith(id) ? ctx.scopes.resolve(id) : undefined;
+      if (!other || other.kind === "implicit" || other.kind === "catch") return false;
+      if (path.length === 0 && other !== binding) reordered = true;
+      const writes = new Set<AnyNode>([...other.declarations, ...other.definitions.map((d) => d.target)]);
+      for (const reference of other.references) if (!writes.has(reference)) hold(reference, path);
+      return true;
+    };
+    /** The parameter at `index` of each of the script's own functions a callee may be: another holder. */
+    const ownParameters = (callee: AnyNode, index: number, path: readonly string[]): boolean => {
+      const own = functionsOf(callee, ctx);
+      if (untold(own) || own.unfollowed || own.fns.length === 0 || index < 0) return false;
+      return own.fns.every((fn) => {
+        if (!isFunction(fn) || readsArguments(fn) || fn.params.slice(0, index + 1).some((param) => param.type === "RestElement")) return false;
+        const param = fn.params[index];
+        // A parameter it has not: the value goes nowhere.
+        return param === undefined || (param.type === "Identifier" && holdBinding(param, path));
+      });
+    };
+    /** What the script's own function a `return` stands in gives its calls: they hold it too; the top level's goes to the wrapper. */
+    const returned = (at: AnyNode, path: readonly string[]): boolean => {
+      const fn = enclosingFunction(at, parents);
+      if (!fn) return true;
+      if (callbackFunction(fn, parents, ctx)) return path.length === 0;
+      const sites = callSitesOf(fn, ctx);
+      if (sites.escaped || (isFunction(fn) && (fn.async || fn.generator))) return false;
+      for (const { call } of sites.calls) hold(call, path);
+      return true;
+    };
+    const value = (a: CallExpression["arguments"][number]): SpelledName =>
+      a.type === "SpreadElement" ? (listOf(a.argument, ctx)?.any ?? tell()) : readOf(a, ctx);
+    const keyOf = (property: { computed: boolean; key: AnyNode }): string =>
+      property.computed
+        ? textsOf(readOf(property.key, ctx))?.length === 1
+          ? textsOf(readOf(property.key, ctx))![0]!
+          : ANY_MEMBER
+        : property.key.type === "Identifier"
+          ? property.key.name
+          : property.key.type === "Literal"
+            ? String(property.key.value)
+            : ANY_MEMBER;
+    const writes = new Set<AnyNode>([...binding.declarations, ...binding.definitions.map((d) => d.target)]);
+    // The container the variable holds, or one it holds at the members `at` (a list in an object's member, FIX-292).
+    for (const reference of binding.references) if (!writes.has(reference)) hold(reference, at);
+    while (items.length > 0) {
+      const { node: reference, path } = items.pop()!;
       let child: AnyNode = reference;
       let parent = parents.get(child);
       // The value goes where a choice's branch, a logical operand, a comma's last expression or parentheses go.
@@ -5033,6 +6489,11 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
         break;
       }
       if (!parent) continue;
+      // Where the container is kept in another object or list: only what reads it back there, or hands that on, matters.
+      if (path.length > 0) {
+        if (!heldUse(child, parent, path)) escaped = true;
+        continue;
+      }
       switch (parent.type) {
         case "MemberExpression": {
           if (parent.object !== child) continue;
@@ -5046,32 +6507,61 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
             [top, holder] = [holder, parents.get(holder)];
           const last = unwrap(top);
           if (holder?.type === "CallExpression" && holder.callee === top) {
-            const name = last.type === "MemberExpression" ? nameOf(last, ctx) : undefined;
-            if (name === undefined) {
+            const method = last.type === "MemberExpression" ? nameOf(last, ctx) : undefined;
+            if (method === undefined) {
               escaped = true;
               continue;
             }
             const args = holder.arguments;
-            const value = (a: (typeof args)[number]): SpelledName =>
-              a.type === "SpreadElement" ? (listOf(a.argument, ctx)?.any ?? TELL_PART) : readOf(a, ctx);
-            if (FILLING_METHODS.has(name)) {
+            if (FILLING_METHODS.has(method)) {
               reordered = true;
-              const from = name === "splice" ? 2 : name === "set" ? 1 : 0;
-              const to = name === "fill" || name === "add" ? 1 : args.length;
-              if (name !== "copyWithin") for (const a of args.slice(from, to)) added.push(value(a));
-              if (name === "set" && args[0] !== undefined) keys.push(value(args[0]));
-            } else if (REORDERING_METHODS.has(name)) reordered = true;
-            else if (ELEMENT_CALLBACKS.has(name) || name === "reduce" || name === "reduceRight" || name === "sort") {
+              const from = method === "splice" ? 2 : method === "set" ? 1 : 0;
+              const to = method === "fill" || method === "add" ? 1 : args.length;
+              if (method !== "copyWithin") for (const a of args.slice(from, to)) added.push(value(a));
+              if (method === "set" && args[0] !== undefined) keys.push(value(args[0]));
+            } else if (REORDERING_METHODS.has(method)) reordered = true;
+            else if (ELEMENT_CALLBACKS.has(method) || method === "reduce" || method === "reduceRight" || method === "sort") {
               const fn = args[0];
-              if (fn !== undefined && !isFunction(unwrap(fn)) && !foldReference(fn, ctx) && !everyPath(fn, ctx, (path) => READING_FUNCTIONS.has(path)))
-                escaped = true;
-              if (name === "sort") reordered = true;
+              if (fn === undefined || fn.type === "SpreadElement" || foldReference(fn, ctx) || everyPath(fn, ctx, (path) => READING_FUNCTIONS.has(path))) {
+                if (method === "sort") reordered = true;
+                continue;
+              }
+              // The callback's array parameter is another name for the container (FIX-292).
+              const at = method === "reduce" || method === "reduceRight" ? 3 : method === "sort" ? -1 : 2;
+              const own = functionsOf(fn, ctx);
+              if (untold(own) || own.unfollowed) escaped = true;
+              else
+                for (const callback of own.fns) {
+                  if (!isFunction(callback) || readsArguments(callback)) escaped = true;
+                  else if (at >= 0 && callback.params.slice(0, at + 1).some((param) => param.type === "RestElement")) escaped = true;
+                  else if (at >= 0 && callback.params[at] !== undefined && !holdBinding(callback.params[at], [])) escaped = true;
+                }
+              if (method === "sort") reordered = true;
+            } else if (last === parent && (parent.computed || typeof (Array.prototype as unknown as Record<string, unknown>)[method] !== "function")) {
+              // A function the container holds, run as its element or its method (`fs[0]()`, round 3): its `this` is the
+              // container, another name for it; a function the reader does not follow may fill it as its code does.
+              const own = functionsOf(last, ctx);
+              if (untold(own) || own.unfollowed) escaped = true;
+              for (const fn of own.fns) {
+                if (!isFunction(fn) || fn.type === "ArrowFunctionExpression") continue;
+                const left: AnyNode[] = [fn.body];
+                for (let steps = 0; left.length > 0; steps++) {
+                  if (steps > MAX_RETURN_NODES) {
+                    escaped = true;
+                    break;
+                  }
+                  const next = left.pop()!;
+                  if (next.type === "ThisExpression") hold(next, path);
+                  else
+                    for (const inner of childrenOf(next)) if (!isFunction(inner.node) || inner.node.type === "ArrowFunctionExpression") left.push(inner.node);
+                }
+              }
             }
           } else if (holder?.type === "AssignmentExpression" && holder.left === top) {
             reordered = true;
             if (last === parent && parent.computed) keys.push(readOf(parent.property, ctx));
             else if (last === parent && parent.property.type === "Identifier") keys.push(textName(parent.property.name));
-            else keys.push(TELL_PART);
+            else keys.push(tell());
             added.push(
               holder.operator === "+="
                 ? { kind: "join", parts: [element, readOf(holder.right, ctx)] }
@@ -5097,26 +6587,153 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
             (everyPath(callee, ctx, (path) => READING_FUNCTIONS.has(path) || LIST_FUNCTIONS.has(path)) || decoderOf(parent, ctx) !== undefined)
           )
             continue;
+          const position = parent.arguments.indexOf(child as (typeof parent.arguments)[number]);
+          const args = parent.arguments;
           if (parent.type === "CallExpression" && callee.type === "MemberExpression") {
-            const name = nameOf(callee, ctx) ?? "";
+            const method = nameOf(callee, ctx) ?? "";
             // An argument of a text's or a list's method (`a.concat(parts)`, `s.split(p)`), or put into a container a
-            // variable of the script holds (`all.push(parts)`), whose own reading checks its fills.
-            if (TEXT_METHODS.has(name) || LIST_METHODS.has(name) || (FILLING_METHODS.has(name) && scriptVariable(callee.object, ctx))) continue;
+            // variable of the script holds (`all.push(parts)`), whose own reading checks its fills: only where the
+            // receiver's methods are the language's (review round 1's finding 3); the script's own function a method may
+            // be is followed below, whatever its name, and another's method may fill it.
+            if (
+              (TEXT_METHODS.has(method) || LIST_METHODS.has(method) || FILLING_METHODS.has(method)) &&
+              !ownMethod(callee, ctx) &&
+              languageReceiver(callee.object, ctx)
+            )
+              continue;
+            // A filling method of the language's run on it (`Array.prototype.push.call(list, v)`, FIX-292).
+            const filling = unwrap(callee.object).type === "MemberExpression" ? nameOf(unwrap(callee.object) as MemberExpression, ctx) : undefined;
+            if (
+              (method === "call" || method === "apply") &&
+              position === 0 &&
+              filling !== undefined &&
+              FILLING_METHODS.has(filling) &&
+              builtinOwner((unwrap(callee.object) as MemberExpression).object, ctx)
+            ) {
+              reordered = true;
+              const rest = args.slice(1);
+              if (method === "call") for (const a of rest.slice(filling === "splice" ? 2 : 0)) added.push(value(a));
+              else {
+                const given = rest[0];
+                const list = given === undefined || given.type === "SpreadElement" ? undefined : listOf(given, ctx);
+                added.push(list ? list.any : tell());
+              }
+              continue;
+            }
+            // Another method of the language's run on it (`[].concat.call(list)`): a read, or a reordering; one that hands
+            // it to a callback (`forEach`'s array parameter) goes on below.
+            if (
+              (method === "call" || method === "apply") &&
+              position === 0 &&
+              filling !== undefined &&
+              !ELEMENT_CALLBACKS.has(filling) &&
+              filling !== "reduce" &&
+              filling !== "reduceRight" &&
+              builtinOwner((unwrap(callee.object) as MemberExpression).object, ctx)
+            ) {
+              if (REORDERING_METHODS.has(filling) || filling === "sort") reordered = true;
+              continue;
+            }
+            // A function of the language's run by `.call` or `.apply` that writes none of its arguments
+            // (`String.fromCharCode.apply(null, codes)`, FIX-292): a read.
+            if ((method === "call" || method === "apply") && position > 0) {
+              const fnPaths = pathsOf(unwrap(callee.object), ctx);
+              const fnPath = fnPaths.length === 1 ? fnPaths[0] : undefined;
+              if (
+                fnPath !== undefined &&
+                fnPath !== ANY &&
+                !fnPath.includes(".prototype") &&
+                serverGlobal(fnPath.split(".")[0]!)?.id === "ecmascript" &&
+                !WRITING_LANGUAGE_FUNCTIONS.has(fnPath)
+              )
+                continue;
+            }
+          }
+          // The language's writing function (`Object.defineProperty(list, i, { value: v })`, `Reflect.set`, FIX-292).
+          if (parent.type === "CallExpression" && position >= 0) {
+            const paths = pathsOf(callee, ctx);
+            const one = paths.length === 1 ? paths[0] : undefined;
+            // Read by the language's function, which changes none of it (`Object.assign(copy, list)`'s source); or given
+            // back by it (`Object.freeze(list)`), whose value holds it too.
+            if (one !== undefined && ((one === "Object.assign" && position > 0) || READ_ONLY_FUNCTIONS.has(one) || /^(?:Math|Number)\.[A-Za-z]+$/.test(one)))
+              continue;
+            if (one !== undefined && position === 0 && SAME_OBJECT_FUNCTIONS.has(one)) {
+              hold(parent, []);
+              continue;
+            }
+          }
+          if (parent.type === "CallExpression" && position === 0) {
+            const paths = pathsOf(callee, ctx);
+            const one = paths.length === 1 ? paths[0] : undefined;
+            if (one === "Object.defineProperty" || one === "Reflect.defineProperty" || one === "Reflect.set") {
+              reordered = true;
+              const [, key, given] = args;
+              keys.push(key === undefined || key.type === "SpreadElement" ? tell() : readOf(key, ctx));
+              if (one === "Reflect.set") added.push(given === undefined || given.type === "SpreadElement" ? UNDEFINED_TEXT : readOf(given, ctx));
+              else {
+                const descriptor = given === undefined || given.type === "SpreadElement" ? undefined : objectOf(given, ctx);
+                added.push(descriptor ? descriptor.values : tell());
+              }
+              continue;
+            }
+            if (one === "Object.assign") {
+              reordered = true;
+              for (const source of args.slice(1)) {
+                const from = source.type === "SpreadElement" ? undefined : objectOf(source, ctx);
+                added.push(from ? from.values : tell());
+                keys.push(from ? from.keys : tell());
+              }
+              continue;
+            }
+          }
+          // Handed to the script's own function: its parameter is another name for the container (FIX-292).
+          if (position >= 0 && !args.slice(0, position).some((a) => a.type === "SpreadElement")) {
+            const run = callee.type === "MemberExpression" && nameOf(callee, ctx) === "call";
+            if (ownParameters(run ? (callee as MemberExpression).object : callee, position - (run ? 1 : 0), [])) continue;
           }
           escaped = true;
           continue;
         }
-        case "AssignmentExpression":
-          // A compound assignment's operand is read into a new value (`e += p`); `=` and a logical one store it.
-          if (parent.right === child && parent.operator !== "=" && !LOGICAL_ASSIGNMENTS.has(parent.operator)) continue;
+        case "VariableDeclarator":
+          // Written to another variable: an alias (FIX-292).
+          if (parent.init === child && holdBinding(parent.id, [])) continue;
           escaped = true;
           continue;
+        case "AssignmentExpression": {
+          // A member that held it given another value (`o.list = []`): no fill of it.
+          if (parent.left === child) continue;
+          // A compound assignment's operand is read into a new value (`e += p`); `=` and a logical one store it.
+          if (parent.right === child && parent.operator !== "=" && !LOGICAL_ASSIGNMENTS.has(parent.operator)) continue;
+          const target = unwrap(parent.left);
+          const statement = parents.get(parent)?.type === "ExpressionStatement";
+          // Written to another variable, or as a member of the script's own object a variable holds (FIX-292).
+          if (parent.right === child && statement && target.type === "Identifier" && holdBinding(target, [])) continue;
+          if (parent.right === child && statement && target.type === "MemberExpression" && unwrap(target.object).type === "Identifier") {
+            const member = target.computed ? (nameOf(target, ctx) ?? ANY_MEMBER) : (nameOf(target, ctx) ?? ANY_MEMBER);
+            if (!platformValue(target.object, ctx) && holdBinding(unwrap(target.object), [member])) continue;
+          }
+          escaped = true;
+          continue;
+        }
+        case "Property":
+          // A member of the script's own object literal: read back through it (FIX-292).
+          if (parent.value === child && parents.get(parent)?.type === "ObjectExpression" && parent.kind === "init") {
+            hold(parents.get(parent)!, [keyOf(parent)]);
+            continue;
+          }
+          escaped = true;
+          continue;
+        case "ArrayExpression":
+          // An element of the script's own list literal: read back through it (FIX-292).
+          hold(parent, [ANY_MEMBER]);
+          continue;
         case "ReturnStatement":
-          // A callback's return goes to its method's result, which the reader reads as the callback's returns.
-          if (!callbackFunction(enclosingFunction(parent, parents), parents, ctx)) escaped = true;
+          // A callback's return goes to its method's result, which the reader reads as the callback's returns; the script's
+          // own function's to its calls (FIX-292); the top level's to the wrapper, which reads it.
+          if (!returned(parent, [])) escaped = true;
           continue;
         case "ArrowFunctionExpression":
-          if (!(parent.body === child && callbackFunction(parent, parents, ctx))) escaped = true;
+          if (!(parent.body === child && returned(child, []))) escaped = true;
           continue;
         case "SpreadElement":
         case "ForOfStatement":
@@ -5140,10 +6757,167 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       }
     }
     if (escaped) {
-      added.push(TELL_PART);
-      keys.push(TELL_PART);
+      added.push(tell());
+      keys.push(tell());
     }
     return { added, keys, reordered: reordered || escaped };
+
+    /**
+     * A use of an object or a list that holds the container at `path` (FIX-292): a member or an element of it read where
+     * the path goes (that member holds the rest of the path), a copy of it, an element callback's element or a loop's
+     * variable over it, stored, handed to the script's own function, returned; its other members, a reading function's
+     * argument and an operand change nothing. False where the use may hand it on to code the reader does not follow.
+     */
+    function heldUse(child: AnyNode, parent: AnyNode, path: readonly string[]): boolean {
+      const [first, ...rest] = path;
+      switch (parent.type) {
+        case "MemberExpression": {
+          if (parent.object !== child) return true;
+          const name = parent.computed ? nameOf(parent, ctx) : nameOf(parent, ctx);
+          const around = parents.get(parent);
+          const called = around?.type === "CallExpression" && around.callee === parent;
+          // A member given another value (`o.list = []`): no fill of the container.
+          if (around?.type === "AssignmentExpression" && around.left === parent) return true;
+          if (!called) {
+            // A member of it: where the path goes, it holds the rest; another one (its own), nothing.
+            if (first === ANY_MEMBER || name === undefined || name === first || (parent.computed && first === ANY_MEMBER)) hold(parent, rest);
+            return true;
+          }
+          const method = name ?? "";
+          const args = around.arguments;
+          // A copy, or the list itself (`slice`, `concat`, `filter`, …): it holds the container where this one does.
+          if (LIST_COPIES.has(method) || method === "reverse" || method === "sort") {
+            hold(around, path);
+            return true;
+          }
+          // An element: an element method's value, an element callback's element parameter.
+          if (first === ANY_MEMBER && LIST_ELEMENT_METHODS.has(method)) {
+            hold(around, rest);
+            return true;
+          }
+          if (first === ANY_MEMBER && (ELEMENT_CALLBACKS.has(method) || method === "reduce" || method === "reduceRight")) {
+            const fn = args[0];
+            if (fn === undefined || fn.type === "SpreadElement") return true;
+            const own = functionsOf(fn, ctx);
+            if (untold(own) || own.unfollowed) return false;
+            const at = method === "reduce" || method === "reduceRight" ? 1 : 0;
+            return own.fns.every(
+              (callback) =>
+                isFunction(callback) &&
+                !readsArguments(callback) &&
+                (callback.params[at] === undefined || (callback.params[at]!.type === "Identifier" && holdBinding(callback.params[at], rest))),
+            );
+          }
+          // Its own methods that read it, or fill it with another value (`list.push(x)`): nothing of the container's. The
+          // script's own function of that name may hand it on (review round 1's finding 3).
+          if (ownMethod(around.callee, ctx)) return false;
+          return TEXT_METHODS.has(method) || LIST_READS.has(method) || FILLING_METHODS.has(method) || REORDERING_METHODS.has(method) || method === "forEach";
+        }
+        case "VariableDeclarator":
+          return parent.init !== child || holdBinding(parent.id, path);
+        case "AssignmentExpression": {
+          if (parent.right !== child) return true;
+          if (parent.operator !== "=" && !LOGICAL_ASSIGNMENTS.has(parent.operator)) return true;
+          const target = unwrap(parent.left);
+          if (parents.get(parent)?.type !== "ExpressionStatement") return false;
+          if (target.type === "Identifier") return holdBinding(target, path);
+          if (target.type === "MemberExpression" && unwrap(target.object).type === "Identifier" && !platformValue(target.object, ctx))
+            return holdBinding(unwrap(target.object), [nameOf(target, ctx) ?? ANY_MEMBER, ...path]);
+          return false;
+        }
+        case "Property":
+          if (parent.value !== child || parents.get(parent)?.type !== "ObjectExpression" || parent.kind !== "init") return parent.value !== child;
+          hold(parents.get(parent)!, [keyOf(parent), ...path]);
+          return true;
+        case "ArrayExpression":
+          hold(parent, [ANY_MEMBER, ...path]);
+          return true;
+        case "ForOfStatement": {
+          if (parent.right !== child) return true;
+          const head = loopHead(parent);
+          return first !== ANY_MEMBER || head?.type !== "Identifier" || holdBinding(head, rest);
+        }
+        case "CallExpression":
+        case "NewExpression": {
+          if (parent.callee === child) return false;
+          const callee = unwrap(parent.callee);
+          if (parent.type === "CallExpression" && (everyPath(callee, ctx, (one) => READING_FUNCTIONS.has(one)) || decoderOf(parent, ctx) !== undefined))
+            return true;
+          if (
+            parent.type === "CallExpression" &&
+            callee.type === "MemberExpression" &&
+            TEXT_METHODS.has(nameOf(callee, ctx) ?? "") &&
+            !ownMethod(callee, ctx) &&
+            languageReceiver(callee.object, ctx)
+          )
+            return true;
+          const position = parent.arguments.indexOf(child as (typeof parent.arguments)[number]);
+          if (position < 0 || parent.arguments.slice(0, position).some((a) => a.type === "SpreadElement")) return false;
+          const run = callee.type === "MemberExpression" && nameOf(callee, ctx) === "call";
+          return ownParameters(run ? (callee as MemberExpression).object : callee, position - (run ? 1 : 0), path);
+        }
+        case "ReturnStatement":
+          return returned(parent, path);
+        case "ArrowFunctionExpression":
+          return parent.body !== child || returned(child, path);
+        case "SpreadElement":
+        case "ForInStatement":
+        case "BinaryExpression":
+        case "UnaryExpression":
+        case "TemplateLiteral":
+        case "IfStatement":
+        case "WhileStatement":
+        case "DoWhileStatement":
+        case "ForStatement":
+        case "SwitchStatement":
+        case "SwitchCase":
+        case "ExpressionStatement":
+          return true;
+        case "ConditionalExpression":
+          return parent.test === child;
+        default:
+          return false;
+      }
+    }
+  };
+  /** Whether a function of the script's reads its `arguments` (an arrow's inside it too): a parameter is then not its only name for a value. */
+  const argumentsReads = new Map<AnyNode, boolean>();
+  const readsArguments = (fn: AnyNode): boolean => {
+    let answer = argumentsReads.get(fn);
+    if (answer !== undefined) return answer;
+    answer = false;
+    const left: AnyNode[] = isFunction(fn) ? [fn.body] : [];
+    while (left.length > 0 && !answer) {
+      const next = left.pop()!;
+      if (next.type === "Identifier" && next.name === "arguments") answer = true;
+      for (const child of childrenOf(next)) if (!isFunction(child.node) || child.node.type === "ArrowFunctionExpression") left.push(child.node);
+    }
+    argumentsReads.set(fn, answer);
+    return answer;
+  };
+  /**
+   * Each read of a function's `arguments` at a place (`arguments[0]`, FIX-292, review round 1's finding 2), given to `add`;
+   * a read at another place or of its `length` is none of it. False where `arguments` is used another way (a place the
+   * reader cannot tell, handed on, spread): any of its values may go anywhere there.
+   */
+  const argumentsUses = (fn: AnyNode, index: number, add: (member: AnyNode) => void): boolean => {
+    if (!isFunction(fn)) return false;
+    const left: AnyNode[] = [fn.body];
+    const found: AnyNode[] = [];
+    while (left.length > 0) {
+      const next = left.pop()!;
+      if (next.type === "MemberExpression" && next.object.type === "Identifier" && next.object.name === "arguments") {
+        const at = next.computed && next.property.type === "Literal" && typeof next.property.value === "number" ? next.property.value : undefined;
+        if (at === index) found.push(next);
+        else if (at === undefined && (next.computed || next.property.type !== "Identifier" || next.property.name !== "length")) return false;
+        if (next.computed) left.push(next.property);
+        continue;
+      }
+      if (next.type === "Identifier" && next.name === "arguments") return false;
+      for (const child of childrenOf(next)) if (!isFunction(child.node) || child.node.type === "ArrowFunctionExpression") left.push(child.node);
+    }
+    for (const member of found) add(member);
+    return true;
   };
   /** The function a node stands in, the nearest. */
   const enclosingFunction = (node: AnyNode, parents: ReadonlyMap<AnyNode, AnyNode>): AnyNode | undefined => {
@@ -5170,6 +6944,36 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     if (at.type !== "Identifier") return false;
     const kind = ctx.scopes.resolve(at)?.kind;
     return kind === "var" || kind === "let" || kind === "const";
+  };
+  /** Whether a method's callee may be the script's own function (review round 1's finding 3): then it is followed, whatever its name. */
+  const ownMethod = (callee: AnyNode, ctx: Readers): boolean => {
+    const own = functionsOf(callee, ctx);
+    return own.fns.length > 0 || own.unfollowed;
+  };
+  /**
+   * Whether a value's methods are the language's (review round 1's finding 3): the script's own text, list, `Map` or
+   * `Set` (a literal, a `new` of one, a variable every write of which is one, what the language makes of one), a number,
+   * or a prototype of the language's. Another value's method of a list's or a text's name may be any code's.
+   */
+  const languageReceiver = (node: AnyNode, ctx: Readers, depth = 0): boolean => {
+    const at = unwrap(node);
+    if (depth > MAX_DATA_STEPS) return false;
+    if (builtinOwner(at, ctx) || lengthOwner(at, ctx, depth)) return true;
+    if (at.type === "BinaryExpression" || (at.type === "Literal" && typeof at.value === "number")) return true;
+    if (at.type === "NewExpression") return everyPath(unwrap(at.callee), ctx, (path) => /^(?:Map|Set|Array|String)$/.test(path));
+    if (at.type === "Identifier") {
+      const binding = insideWith(at) ? undefined : ctx.scopes.resolve(at);
+      return (
+        binding !== undefined &&
+        binding.definitions.length > 0 &&
+        binding.definitions.every(
+          (d) => (d.kind === "init" || d.kind === "assign") && d.value !== undefined && d.value !== at && languageReceiver(d.value, ctx, depth + 1),
+        )
+      );
+    }
+    if (at.type === "CallExpression")
+      return everyPath(unwrap(at.callee), ctx, (path) => /^(?:Array\.(?:from|of)|Object\.(?:keys|values|entries)|String|JSON\.stringify)$/.test(path));
+    return false;
   };
   /** A decoder or a character-code function taken as a value (`parts.map(gs.base64Decode)`). */
   const foldReference = (node: AnyNode, ctx: Readers): boolean => {
@@ -5533,12 +7337,27 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
         if (callee.type === "MemberExpression" && JOIN_CALLS.has(nameOf(callee, ctx) ?? "")) joins.push(node);
         // What a filling method puts into a container, and a JSON text's container, are kept there (round 8).
         const method = callee.type === "MemberExpression" ? nameOf(callee, ctx) : undefined;
-        const filled =
-          method !== undefined && FILLING_METHODS.has(method) && method !== "copyWithin" ? writtenRoot((callee as MemberExpression).object, ctx) : undefined;
-        if (filled) {
-          const from = method === "splice" ? 2 : 0;
-          const to = method === "fill" || method === "add" ? 1 : method === "set" ? 2 : node.arguments.length;
-          for (const arg of node.arguments.slice(from, to)) if (arg.type !== "SpreadElement") written.push({ value: arg, at: arg, root: filled });
+        // A filling method of the language's run on a target (`Array.prototype.push.call(list, v)`, FIX-292): as on it.
+        const run = callee.type === "MemberExpression" && (method === "call" || method === "apply") && unwrap(callee.object).type === "MemberExpression";
+        const ran = run ? nameOf(unwrap((callee as MemberExpression).object) as MemberExpression, ctx) : undefined;
+        const fills = method !== undefined && FILLING_METHODS.has(method) && method !== "copyWithin";
+        const ranFills =
+          ran !== undefined &&
+          FILLING_METHODS.has(ran) &&
+          ran !== "copyWithin" &&
+          builtinOwner((unwrap((callee as MemberExpression).object) as MemberExpression).object, ctx);
+        const [given] = node.arguments;
+        const target = fills ? (callee as MemberExpression).object : ranFills && given !== undefined && given.type !== "SpreadElement" ? given : undefined;
+        if (target !== undefined) {
+          const filling = fills ? method! : ran!;
+          const args = fills ? node.arguments : method === "call" ? node.arguments.slice(1) : node.arguments.slice(1, 2);
+          const from = filling === "splice" ? 2 : 0;
+          const to = filling === "fill" || filling === "add" ? 1 : filling === "set" ? 2 : args.length;
+          const entries: Array<{ value: AnyNode; at: AnyNode }> = [];
+          for (const arg of args.slice(from, to)) if (arg.type !== "SpreadElement") entries.push({ value: arg, at: arg });
+          const filled = writtenRoot(target, ctx);
+          if (filled) for (const entry of entries) written.push({ ...entry, root: filled });
+          targetWrites.push({ object: target, root: filled, entries });
         }
         if (decoderOf(node, ctx)?.paths.includes("JSON.parse")) held.push({ value: node, at: node });
       },
@@ -5590,12 +7409,16 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
           const name = nameOf(member, ctx);
           if (name !== undefined) prototypeWrites.set(name, [...(prototypeWrites.get(name) ?? []), node.right]);
         }
-        const root = member.type === "MemberExpression" && member.property.type !== "PrivateIdentifier" ? writtenRoot(member.object, ctx) : undefined;
-        if (root && member.type === "MemberExpression") {
+        if (member.type === "MemberExpression" && member.property.type !== "PrivateIdentifier") {
+          const root = writtenRoot(member.object, ctx);
           const from = held.length;
           holdKey({ key: member.property, computed: member.computed }, ctx);
-          for (const entry of held.splice(from)) written.push({ ...entry, root });
-          written.push({ value: node.operator === "=" || LOGICAL_ASSIGNMENTS.has(node.operator) ? node.right : node, at: node.right, root });
+          const entries = [
+            ...held.splice(from),
+            { value: node.operator === "=" || LOGICAL_ASSIGNMENTS.has(node.operator) ? node.right : node, at: node.right },
+          ];
+          if (root) for (const entry of entries) written.push({ ...entry, root });
+          targetWrites.push({ object: member.object, root, entries });
         }
         // A prototype given what is not the script's own: its objects answer with that value's members (a record's, a
         // platform object's), which the analyzer does not read as theirs (FIX-152).
@@ -5692,6 +7515,25 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
   function heldNames(ctx: FinishContext): void {
     const spelledOnly: Array<{ name: SpelledName; at: AnyNode }> = [];
     for (const { root, ...entry } of written) if (handedContainer(root, ctx)) held.push(entry);
+    // A write's target by the objects it may be (FIX-292): one into each variable's container that is handed on; one
+    // whose target the reader cannot resolve to such holders (a wrapper's, a list's element's, an own function's value
+    // it does not follow, unseen code's object) is handed on. A platform object's member (a record's field) is none.
+    for (const { object, root, entries } of targetWrites) {
+      if (platformValue(object, ctx) || platformValue(rootOf(object), ctx)) continue;
+      const sources = objectSourcesOf(object, ctx);
+      // A target the variable it is written through holds (writtenRoot) keeps that one's gate; else it must resolve.
+      if (root === undefined && (sources.other || sources.unfollowed || (sources.holders.length === 0 && sources.nodes.length === 0))) {
+        held.push(...entries);
+        continue;
+      }
+      const rootBinding = root?.type === "Identifier" ? ctx.scopes.resolve(root) : undefined;
+      const handed = sources.holders.some((holder) => {
+        if (holder === rootBinding) return false;
+        const reference = holder.references[0] ?? holder.declarations[0];
+        return reference === undefined || handedContainer(reference, ctx);
+      });
+      if (handed) held.push(...entries);
+    }
     for (const { value, text, at } of held) {
       const name = text !== undefined ? textName(text) : readOf(value!, ctx);
       if (name.kind === "text") {

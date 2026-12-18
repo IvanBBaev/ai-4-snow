@@ -54,30 +54,110 @@ import {
   containerNames,
   decodedInput,
   allUnknown,
+  holdsText,
+  inProgress,
   engineDecoding,
   foldTextCall,
   htmlText,
   jsonStrings,
+  letterRuns,
+  wholeDecodings,
   maySpellSwitchMethod,
   ownText,
   radixText,
   repeated,
   rewriteLeaves,
+  switchRuns,
   textView,
   textsOf,
   urlText,
   type FoldValue,
+  type LetterEscapes,
   type TextDecoding,
 } from "./never-text.js";
 
-/** A form the scan found: where, and in a few words. */
+/** A form the scan found: where, and in a few words; the script's own text it may spell there, for the text test. */
 export interface ScannedForm {
   readonly offset: number;
   readonly what: string;
+  readonly spelling?: SpelledName;
 }
 
 /** Characters of the text read back from an offset, at most, to find what encloses it. */
 const MAX_BACK = 4096;
+/** A compound assignment's operator at an offset (`+=`, `||=`, …), not a comparison. */
+const COMPOUND_OPERATOR = /^(?:\*\*|<<|>>>?|&&|\|\||\?\?|[-+*/%&|^])=(?![=>])/;
+/** The runs of a switch method's name one value keeps from the places it may come from, at most (never-text's own bound): past it, any text. */
+const MAX_RUNS_KEPT = 256;
+/**
+ * A value read at run time as a whole, which the scan proves (runtimeText: a run's parameter, a platform object's read):
+ * an unknown part the script's own text does not reach (FIX-292 round 3), apart from one the scan cannot read.
+ */
+const RUNTIME_NAME: SpelledName = Object.freeze({ kind: "unknown" });
+/** The names unreadParts reads in one scan, at most: past it, a reading not yet read is taken to hold one (fail closed). */
+const MAX_UNREAD_NAMES = 1 << 20;
+/**
+ * Whether a reading holds an unknown part that is no value read at run time the scan proves (RUNTIME_NAME): each name
+ * of the readings one scan asks about read once for all of them (Tarjan's components, as never-text's runsIn reads
+ * runs), so readings inside one another (`a=[a=[…`) cost no more than their names.
+ */
+function unreadParts(): (root: SpelledName) => boolean {
+  const memo = new Map<SpelledName, boolean>();
+  let work = 0;
+  return (root) => {
+    const known = memo.get(root);
+    if (known !== undefined) return known;
+    const order = new Map<SpelledName, number>();
+    const low = new Map<SpelledName, number>();
+    const unread = new Set<SpelledName>();
+    const open: SpelledName[] = [];
+    const onOpen = new Set<SpelledName>();
+    const frames: Array<{ name: SpelledName; parts: readonly SpelledName[]; next: number }> = [];
+    const enter = (name: SpelledName): void => {
+      work++;
+      order.set(name, order.size);
+      low.set(name, order.get(name)!);
+      open.push(name);
+      onOpen.add(name);
+      if (name.kind === "unknown" && name !== RUNTIME_NAME) unread.add(name);
+      frames.push({ name, parts: name.kind === "join" ? name.parts : name.kind === "choice" ? name.of : [], next: 0 });
+    };
+    enter(root);
+    while (frames.length > 0) {
+      if (work > MAX_UNREAD_NAMES) return true;
+      const frame = frames[frames.length - 1]!;
+      if (frame.next < frame.parts.length) {
+        const part = frame.parts[frame.next++]!;
+        const read = memo.get(part);
+        if (read !== undefined) {
+          if (read) unread.add(frame.name);
+        } else if (!order.has(part)) enter(part);
+        else if (onOpen.has(part)) low.set(frame.name, Math.min(low.get(frame.name)!, order.get(part)!));
+        continue;
+      }
+      frames.pop();
+      const name = frame.name;
+      if (low.get(name) === order.get(name)) {
+        const members: SpelledName[] = [];
+        let any = false;
+        for (;;) {
+          const member = open.pop()!;
+          onOpen.delete(member);
+          members.push(member);
+          if (unread.has(member)) any = true;
+          if (member === name) break;
+        }
+        for (const member of members) memo.set(member, any);
+      }
+      const parent = frames[frames.length - 1];
+      if (parent) {
+        low.set(parent.name, Math.min(low.get(parent.name)!, low.get(name)!));
+        if (memo.get(name) ?? unread.has(name)) unread.add(parent.name);
+      }
+    }
+    return memo.get(root)!;
+  };
+}
 
 const WORDISH = /[\w$]/;
 const REFLECTIVE =
@@ -194,6 +274,8 @@ export function unmodeledScan({ masked, ownFunctions, raw, classesOf, unlisted, 
   const { text: m, strings } = masked;
   const declared = declaredNames(m);
   const out: ScannedForm[] = [];
+  /** The script's own text the container form's default keeps (folds.reached), for the text test. */
+  const spelledTexts: SpelledName[] = [];
   const note = (offset: number, what: string): void => {
     out.push({ offset, what });
   };
@@ -719,7 +801,22 @@ export function unmodeledScan({ masked, ownFunctions, raw, classesOf, unlisted, 
   // of it it cannot fold (round 4): either makes the script one of the class, whose text test reads it as naming every
   // target. A run-time read, and a decoding the scan cannot tell from one, are ordinary unknowns: they make the form
   // only beside a known part that may complete a switch method's name (containerView).
-  const names = containerNames(scannedNames(masked, read, (k) => folds.operand(k)));
+  // A value the join reader reads with a part it cannot read, which is no value read at run time (RUNTIME_NAME), keeps
+  // the script's own text that may reach it (FIX-292 round 3, the scan's default, the lead's call of 05:02, 2026-12-18):
+  // the runs of a switch method's name its own text holds there, with any text around them, so the whole-name form
+  // and the straddle keep through any route the scan does not follow; for the text test, any of them in any order.
+  const unreadPart = unreadParts();
+  const scanned = scannedNames(masked, read, (k) => folds.operand(k)).map((name, i) => {
+    if (name.kind === "text" || !unreadPart(name)) return name;
+    // An object's key, which stands where a value may (`{ k: v }`), is no value: its value is read apart.
+    if (/^(?:[A-Za-z_$][\w$]*|\d+)\s*:(?!:)/.test(m.slice(read[i]!, read[i]! + MAX_KEY + 8))) return name;
+    const own = folds.reached(read[i]!);
+    if (own === undefined) return { kind: "choice", of: [name, UNREAD_NAME] } as SpelledName;
+    if (own.length === 0) return name;
+    if (spelledTexts.length < MAX_PIECES) spelledTexts.push(repeated({ kind: "choice", of: own }));
+    return { kind: "choice", of: [name, repeated({ kind: "choice", of: [UNKNOWN_NAME, ...own] })] } as SpelledName;
+  });
+  const names = containerNames(scanned);
   const spelledOnly: Array<{ name: SpelledName; at: number }> = [];
   let firm = false;
   names.forEach((name, i) => {
@@ -734,7 +831,11 @@ export function unmodeledScan({ masked, ownFunctions, raw, classesOf, unlisted, 
     const first = spelledOnly.slice(0, 16).find((one) => maySpellSwitchMethod([one.name])) ?? spelledOnly[0]!;
     out.push({ offset: first.at, what: "a name that may spell a never-list method, kept in a container" });
   }
-  return out.sort((a, b) => a.offset - b.offset);
+  out.sort((a, b) => a.offset - b.offset);
+  // The script's own text an operand the scan read as a run-time value may hold (FIX-292), for the text test.
+  const ownSpellings = [...folds.spellings, ...spelledTexts];
+  if (out.length > 0 && ownSpellings.length > 0) out[0] = { ...out[0]!, spelling: { kind: "choice", of: ownSpellings } };
+  return out;
 }
 
 /** The language's functions that give a number or a truth, by their paths, as `.call` and `.apply` run them (round 8). */
@@ -1035,6 +1136,28 @@ const OWN_WORDS: ReadonlySet<string> = new Set([
   "encodeURIComponent",
   "encodeURI",
   "escape",
+  // The language's reflection and symbols, and the statements of the script's own code (FIX-292): what they give of
+  // the script's own values is its own.
+  "Reflect",
+  "Symbol",
+  "throw",
+  "try",
+  "catch",
+  "finally",
+  "class",
+  "extends",
+  "static",
+  "Error",
+  "TypeError",
+  "RangeError",
+  "SyntaxError",
+  "ReferenceError",
+  "EvalError",
+  "URIError",
+  "RegExp",
+  "Promise",
+  "WeakMap",
+  "WeakSet",
 ]);
 /** The methods whose call keeps a text the script's own (never-text.ts's TEXT_METHODS, the callbacks', the decoders'). */
 const OWN_METHODS: ReadonlySet<string> = new Set([
@@ -1144,6 +1267,14 @@ const TEXT_RESULTS: ReadonlySet<string> = new Set([
   "urlDecode",
   "unEscapeHTML",
 ]);
+/** The language's functions that write what their other arguments give into their first (FIX-292). */
+const WRITING_PATHS: ReadonlySet<string> = new Set([
+  "Object.defineProperty",
+  "Object.defineProperties",
+  "Object.assign",
+  "Reflect.set",
+  "Reflect.defineProperty",
+]);
 /** The functions that make a list of a list's elements or an object's keys, values or entries, which read their argument. */
 const LIST_PATHS: ReadonlySet<string> = new Set(["Array.from", "Array.of", "Object.keys", "Object.values", "Object.entries"]);
 /**
@@ -1226,7 +1357,8 @@ const DECODER_CALL = /\s*\.\s*(?:base64Decode|base64DecodeAsBytes|urlDecode|unEs
 /** The platform's decryption of a new encrypter, from its `new`: anchored. */
 const ENCRYPTER = /new\s+GlideEncrypter\s*\(\s*\)\s*\.\s*decrypt\s*\(/y;
 /** A `Set` the script makes of its own elements. */
-const NEW_SET = /new\s+(?:Set|Map|Array|String|Object|Number|Boolean)\s*\(/y;
+const NEW_SET =
+  /new\s+(?:Set|Map|WeakSet|WeakMap|Array|String|Object|Number|Boolean|Error|TypeError|RangeError|SyntaxError|ReferenceError|EvalError|URIError|RegExp|Promise)\s*\(/y;
 /** A `new` of a name, from its `new`: anchored. */
 const NEW_NAME = /new\s+([A-Za-z_$][\w$]*)\s*\(/y;
 /** A named function's start: its name. */
@@ -1263,6 +1395,8 @@ const CATCH_PARAMETER = /(?<![\w$.])catch\s*\(\s*([A-Za-z_$][\w$]*)/g;
 const PATTERN_CLOSE = /[\]}](?=\s*=(?![=>]))/g;
 /** A function's head, to its parameters' `(`. */
 const FUNCTION_START = /(?<![\w$.])function\b\s*(?:\*\s*)?(?:[A-Za-z_$][\w$]*\s*)?\(/g;
+/** A function's head where it starts, to its parameters' `(` (FIX-292's replacement callbacks). */
+const FUNCTION_HEAD = /^(?:async\s+)?function\b\s*(?:\*\s*)?(?:[A-Za-z_$][\w$]*\s*)?\(/;
 /** A function's name just before its parameters: the words before a `(` that are no callee. */
 const FUNCTION_NAMED = /(?<![\w$.])function\s*(?:\*\s*)?$/;
 /** `String(…)`, the global's: a conversion of what it is given (its first letter tested first: the look back runs once a name). */
@@ -1270,6 +1404,64 @@ const STRING_CALL = /(?=S)(?<![\w$.])(?<!\.\s*)String\s*\(/g;
 /** The own-text reader's steps in all, and the names it reads inside one another, at most. */
 const MAX_OWN_WORK = 1 << 16;
 const MAX_OWN_DEPTH = 16;
+/** The names that hold one value the scan reads where it may come from (regionRuns), at most: past them, any text. */
+const MAX_REGION_NAMES = 64;
+/** The stores of a container into another variable the scan follows inside one another (unfilled), at most: past them, unread. */
+const MAX_STORE_DEPTH = 256;
+/**
+ * The characters the container backstop reads for what the script's own text may give values (reached), in all, at
+ * most: values inside one another are each read whole, so past it a value is unread (fail closed).
+ */
+const MAX_REACHED_WORK = 1 << 22;
+/** The language's functions that keep their argument's letters, by their call's start: an encoding, a URL's or JSON's, a conversion to text. */
+const KEEPING_CALL = /^(String|encodeURIComponent|encodeURI|escape|decodeURIComponent|decodeURI|unescape|JSON\s*\.\s*(?:stringify|parse))\s*\(/;
+/** A call of an element of a function's own `arguments` (`arguments[0]()`), whose `this` is that object. */
+const ARGUMENTS_RUN = /(?<![\w$.])arguments\s*\[[^\]]*\]\s*\(/;
+/** The methods an argument of which may be part of their result, or of what they fill or run (regionRuns). */
+const VALUE_ARGUMENT_METHODS: ReadonlySet<string> = new Set([
+  "concat",
+  "join",
+  "call",
+  "apply",
+  "bind",
+  "replace",
+  "replaceAll",
+  "padStart",
+  "padEnd",
+  "with",
+  "of",
+  "from",
+  "stringify",
+  "parse",
+]);
+/** The language's functions an argument of which is part of their result (regionRuns). */
+const KEEPING_FUNCTIONS: ReadonlySet<string> = new Set([
+  "String",
+  "encodeURIComponent",
+  "encodeURI",
+  "escape",
+  "decodeURIComponent",
+  "decodeURI",
+  "unescape",
+  "Array",
+]);
+/** The decoders that keep a text's letters as they stand, by their names, and the escapes they read (the walk's LETTER_DECODERS). */
+const LETTER_DECODINGS: Readonly<Record<string, LetterEscapes>> = {
+  decodeURIComponent: "uriComponent",
+  decodeURI: "uri",
+  unescape: "unescape",
+  parse: "json",
+  urlDecode: "plus",
+  unEscapeHTML: "html",
+};
+/** A text that is a whole name of a switch method (a call matcher's of every receiver, `setCurrentApplicationId`). */
+const wholeSwitch = (text: string): boolean => text.length <= 200 && neverCallHit(undefined, text)?.pattern.startsWith("*.") === true;
+/** A text's `concat` run by `.call` on another value, by its call's start. */
+const CONCAT_CALL = /^(?:String\s*\.\s*prototype|''|"")\s*\.\s*concat\s*\.\s*call\s*\(/;
+/** The text methods whose result is one character or none of its receiver's runs, a number or a truth: none keeps a run. */
+const CHARACTER_PICKS: ReadonlySet<string> = new Set(["at", "charAt", "charCodeAt", "codePointAt", "split"]);
+/** A loop's head over a list literal (`for (var x of [`), before the list's `[`. */
+const LOOP_LIST = /(?<![\w$.])for\s*(?:each\s*)?\(\s*(?:var|let|const)?\s*([A-Za-z_$][\w$]*)\s+(?:of|in)\s*$/;
 /** The global object's names, through which a decoder or `String` is reached. */
 const GLOBAL_WORDS: ReadonlySet<string> = new Set(["global", "globalThis", "this"]);
 /** A number as the code writes one, anchored and unambiguous (each alternative starts apart): no sign, which is read before it. */
@@ -1319,6 +1511,16 @@ interface OwnRead {
 }
 interface OwnReader {
   own(start: number, end: number): boolean;
+  /** The runs of a switch method's name the script's own text holds where a name's value may come from; undefined past a bound. */
+  regionRuns(word: string): readonly string[] | undefined;
+  /** The runs of a switch method's name the literals in ranges that may be part of a value hold; undefined past a bound. */
+  rangeRuns(ranges: ReadonlyArray<readonly [number, number]>): readonly string[] | undefined;
+  /** Whether a literal with a letter or a digit is among the places a name's value may come from (regionRuns'); undefined past a bound. */
+  regionTelling(word: string): boolean | undefined;
+  /** The literals in ranges that may be part of a value, each a known text; undefined past a bound. */
+  rangePieces(ranges: ReadonlyArray<readonly [number, number]>): readonly SpelledName[] | undefined;
+  /** What the script's own text may give a value in a range where the join reader reads a part it cannot read; undefined past a bound. */
+  reached(start: number, end: number, folded: (ranges: ReadonlyArray<readonly [number, number]>) => SpelledName[]): SpelledName[] | undefined;
   read(start: number, end: number): OwnRead;
   /** The names a loop's head or a function's parameter list writes. */
   readonly iterated: ReadonlySet<string>;
@@ -1341,6 +1543,10 @@ export interface ScanFolds {
   operand(k: number): { name: SpelledName; end: number } | undefined;
   /** Whether the code names such a function where the scan does not read a call of it: taken as a value, run by `.apply` or `.call`, a tag, String's member by a name it cannot read, the function's name in a string. */
   readonly unread: boolean;
+  /** What the script's own text may spell where an operand the scan read is a run-time value or its own text (mixedOperand), for the text test. */
+  readonly spellings: readonly SpelledName[];
+  /** What the script's own text may give a value that starts at an offset, where the join reader reads a part of it it cannot read (the reader's reached); undefined past a bound. */
+  reached(start: number): SpelledName[] | undefined;
 }
 /** What the scan knows of a script's variables, for a decoder's input (fallback.ts). */
 export interface ScanFoldContext {
@@ -1404,6 +1610,48 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
     while (start >= 0 && WORDISH.test(m[start]!)) start--;
     return start === k ? undefined : [m.slice(start + 1, k + 1), start + 1];
   };
+  /**
+   * The method or function `.call`, `.apply` or `.bind` at `dot` runs: the name before it (`push` of `[].push.call`,
+   * `map` of `Array.prototype.map.call`, `f` of `f.call`); empty for none.
+   */
+  const runBefore = (dot: number): string => wordEndingAt(back(dot - 1))?.[0] ?? "";
+  /** The bodies of the script's own functions by a name (`function f(…) {…}`, `f = function (…) {…}`), read once. */
+  let namedBodies: Map<string, Array<[number, number]>> | undefined;
+  const bodiesNamed = (word: string): Array<[number, number]> => {
+    if (namedBodies === undefined) {
+      namedBodies = new Map();
+      for (const match of m.matchAll(FUNCTION_START)) {
+        const open = match.index + match[0].length - 1;
+        const close = closeOf[open]!;
+        const brace = close < 0 ? -1 : skip(close + 1);
+        if (brace < 0 || m[brace] !== "{" || closeOf[brace]! < 0) continue;
+        let named = FUNCTION_NAME.exec(match[0])?.[1];
+        if (named === undefined) {
+          const eq = back(match.index - 1);
+          if (m[eq] === "=" && !"=!<>+-*/%&|^?".includes(m[eq - 1] ?? "")) named = wordEndingAt(back(eq - 1))?.[0];
+          else if (m[eq] === ":") named = wordEndingAt(back(eq - 1))?.[0];
+        }
+        if (named === undefined) continue;
+        const list = namedBodies.get(named) ?? [];
+        list.push([brace, closeOf[brace]! + 1]);
+        namedBodies.set(named, list);
+      }
+    }
+    return namedBodies.get(word) ?? [];
+  };
+  /** What the script's own text may spell where an operand the scan read stands, for the text test (folds.spellings). */
+  const spellings: SpelledName[] = [];
+  /** The elements runtimeList reads a name's lists to, by the name (null where it reads none). */
+  const listedNames = new Map<string, SpelledName | null>();
+  /** Whether a text method's result may keep its receiver's runs: not a pick of characters, a number or a truth. */
+  const keeps = (method: string): boolean => !CHARACTER_PICKS.has(method) && !NUMBER_METHODS.has(method) && !BOOLEAN_METHODS.has(method);
+  /** The runs of a switch method's name parts hold, each with any text around it (FIX-292, kept on the walk); undefined past switchRuns' bounds. */
+  const keptRuns = (parts: readonly SpelledName[]): SpelledName[] | undefined => {
+    const runs = switchRuns(parts);
+    return runs === undefined
+      ? undefined
+      : [choiceOf([UNKNOWN_NAME, ...runs.map((run): SpelledName => ({ kind: "join", parts: [UNKNOWN_NAME, textName(run), UNKNOWN_NAME] }))])];
+  };
   /** Whether the `yield` at `k` gives the code a value (`v = yield x`, `f(yield x)`): it stands where a value does. */
   const yieldValue = (k: number): boolean => {
     const before = back(k - 1);
@@ -1437,6 +1685,19 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
     let [s, e] = [skip(start), back(end - 1) + 1];
     while (s < e && m[s] === "(" && closeOf[s] === e - 1) [s, e] = [skip(s + 1), back(e - 2) + 1];
     return [s, e];
+  };
+  /** The insides of the parentheses, brackets and braces a range holds at its own level (its outer parentheses taken off). */
+  const bracketsIn = (start: number, end: number): Array<[number, number]> => {
+    const [s, e] = inner(start, end);
+    const out: Array<[number, number]> = [];
+    for (let i = s; i < e; i++) {
+      const c = m[i]!;
+      if ((c === "(" || c === "[" || c === "{") && closeOf[i]! > i && closeOf[i]! <= e) {
+        out.push([i + 1, closeOf[i]!]);
+        i = closeOf[i]!;
+      }
+    }
+    return out;
   };
   /** The number a text is: a sign, then a number (a legacy octal one as the engine reads it outside strict mode). */
   const numberOf = (text: string): number | undefined => {
@@ -1577,6 +1838,8 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
       if (word[0] === "String" && word[1] === s) return runtimeText(call + 1, e - 1, steps + 1);
       const dot = back(word[1] - 1);
       if (m[dot] !== "." || dot < s) return false;
+      // The chain the call ends must be the whole text (`'x' + gr.getValue('n')` is no read alone, round 3).
+      if (chainStart(dot) !== s) return false;
       if (word[0] === "toString") return runtimeText(s, dot, steps + 1);
       const root = rootOf(dot, s);
       // A document the script parses gives what it parses into it.
@@ -1764,6 +2027,8 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
       const name = FUNCTION_NAME.exec(match[0])?.[1];
       if (name !== undefined) ownFunctions.add(name);
     }
+    // A class the script declares makes objects of its own code too (FIX-292).
+    for (const match of m.matchAll(DECLARED_FUNCTION)) if (match[0].startsWith("class")) ownFunctions.add(match[1]!);
     const ownMethods = new Set<string>();
     for (const match of m.matchAll(OWN_METHOD_KEY)) ownMethods.add(match[1]!);
     // The script's own functions it makes objects of (`new F(…)`, review round 8): their `this` is the object they make.
@@ -1792,6 +2057,37 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
       }
       return false;
     };
+    /**
+     * The function whose `this` and `arguments` stand at `k` (FIX-292): the offset of the nearest function around it that
+     * is no arrow (its `function` word, or a method's name), else -1 (the top level).
+     */
+    const functionAround = (k: number): number => {
+      for (let b = enclosing[k]!, steps = 0; b >= 0 && steps < 64; b = enclosing[b]!, steps++) {
+        if (m[b] !== "{") continue;
+        const head = back(b - 1);
+        if (m[head] === ">" && m[head - 1] === "=") continue;
+        if (m[head] !== ")" || openOf[head]! < 0) continue;
+        const word = wordEndingAt(back(openOf[head]! - 1));
+        if (!word) continue;
+        if (word[0] === "function") return word[1];
+        const before = back(word[1] - 1);
+        if (wordEndingAt(before)?.[0] === "function" || m[before] === "*") return wordEndingAt(m[before] === "*" ? back(before - 1) : before)?.[1] ?? word[1];
+        // A method's shorthand (`{ m() {…} }`, a class's `m() {…}`): not a call's arguments before a block.
+        if (!STATEMENT_HEADS.has(word[0]) && !NOT_CALLEE.has(word[0]) && enclosing[word[1]]! >= 0 && m[enclosing[word[1]]!] === "{") return word[1];
+      }
+      return -1;
+    };
+    /** The class whose `super` stands at `k`: the offset of its `class` word, else -1. */
+    const classAround = (k: number): number => {
+      for (let b = enclosing[k]!, steps = 0; b >= 0 && steps < 64; b = enclosing[b]!, steps++) {
+        if (m[b] !== "{" || !classBodies(b)) continue;
+        const head = /(?<![\w$.])class\b[^{}]*$/.exec(m.slice(Math.max(0, b - 300), b));
+        return head ? Math.max(0, b - 300) + head.index : -1;
+      }
+      return -1;
+    };
+    /** Each function a `this` of the script's stands in (functionAround), which ownName reads (FIX-292). */
+    const thisSites: number[] = [];
     /** Whether the bracket at `k` opens a class's body. */
     const classBodies = (k: number): boolean =>
       /(?<![\w$.])class(?:\s+[A-Za-z_$][\w$]*)?(?:\s+extends\s[^{};]{0,200})?\s*$/.test(m.slice(Math.max(0, k - 300), k));
@@ -1833,7 +2129,16 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
         if (!DECODER_CALL.test(m)) bad[k + 1] = 1;
         return;
       }
-      if (word !== "yield" && !declaredName(word)) {
+      // `this` in a function, its `arguments`, a class's `super` (FIX-292): read as names (ownName) of what gives them;
+      // at the top level, the global object's, a value read at run time.
+      const inner = word === "this" || word === "arguments" ? functionAround(k) : word === "super" ? classAround(k) : undefined;
+      if (inner !== undefined) {
+        if (inner < 0) {
+          bad[k + 1] = 1;
+          return;
+        }
+        if (word === "this") thisSites.push(inner);
+      } else if (word !== "yield" && !declaredName(word)) {
         bad[k + 1] = 1;
         return;
       }
@@ -1862,6 +2167,8 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
       // A spread's dots (`...f()`) are no member's.
       if (m[match.index - 1] === ".") continue;
       if (!OWN_METHODS.has(match[1]!) && !ownMethods.has(match[1]!)) bad[match.index + 1] = 1;
+      // The script's own function run by `.call` or `.apply` gives what a call of it does (FIX-292): its body's literals.
+      else if ((match[1] === "call" || match[1] === "apply") && ownFunctions.has(pathBefore(m, match.index))) continue;
       else if (UNJOINED_METHODS.has(match[1]!) || Object.hasOwn(METHOD_DECODERS, match[1]!)) {
         unjoined[match.index + 1] = 1;
         // A method run by `.call` or `.apply` is read as the method before it; a function bound, or JSON's text, holds
@@ -1895,7 +2202,13 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
         );
       return m[close] === ")" && ownFunctions.has(callee[0]);
     };
-    for (const match of m.matchAll(CALLED_BRACKET)) if (!functionGroup(match.index) && !ownCallResult(match.index)) bad[match.index + 1] = 1;
+    // A call of what another call or a bracket gives that the scan does not follow is the script's own code where the
+    // values it calls are (their words are judged on their own): any text (FIX-292).
+    for (const match of m.matchAll(CALLED_BRACKET))
+      if (!functionGroup(match.index) && !ownCallResult(match.index)) {
+        unjoined[match.index + 1] = 1;
+        rearranged[match.index + 1] = 1;
+      }
     for (let i = 1; i <= n; i++) {
       bad[i]! += bad[i - 1]!;
       unjoined[i]! += unjoined[i - 1]!;
@@ -1954,6 +2267,11 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
     // What writes each name: the value ranges of its `=` and compound writes and of its loops' heads; its parameters.
     const writes = new Map<string, Array<[number, number]>>();
     const notOwn = new Set<string>();
+    // Names whose value is the script's own text the scan does not spell as a join of its literals (FIX-292): a class's,
+    // a destructured part's, a caught value thrown by code the block runs.
+    const unreadNames = new Set<string>();
+    // A caught value's blocks that run code (FIX-292): the script's own where each block is.
+    const catchGuards = new Map<string, Array<[number, number]>>();
     const addWrite = (word: string, range: [number, number] | undefined): void => {
       if (range === undefined) notOwn.add(word);
       else if (writes.has(word)) writes.get(word)!.push(range);
@@ -2007,30 +2325,93 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
       }
     }
     // A class's name is none of the script's own text the scan reads; a function's is its body (below, round 8).
-    for (const match of m.matchAll(DECLARED_FUNCTION)) if (match[0].startsWith("class")) notOwn.add(match[1]!);
+    // A class's name is its body, as a function's (FIX-292); `super` the class it extends, of each class.
+    for (const match of m.matchAll(DECLARED_FUNCTION)) {
+      if (!match[0].startsWith("class")) continue;
+      const head = /^[^{]*/.exec(m.slice(match.index, match.index + 400))![0];
+      const brace = match.index + head.length;
+      if (m[brace] !== "{" || closeOf[brace]! < 0) {
+        notOwn.add(match[1]!);
+        continue;
+      }
+      addWrite(match[1]!, [brace, closeOf[brace]! + 1]);
+      unreadNames.add(match[1]!);
+      const base = /\sextends\s+([^{]*)$/.exec(head);
+      if (base) addWrite("super", [brace - base[1]!.length, brace]);
+    }
     // A caught value (review round 8): what the guarded block throws, where it holds no call, `new` or member's read
     // (which the platform or the engine may throw from); else one the scan cannot tell.
+    /** The bodies of the script's functions declared by a name (`function f(…) {…}`). */
+    const bodiesByName = new Map<string, Array<[number, number]>>();
+    const declaredBodies = (name: string): Array<[number, number]> => {
+      const known = bodiesByName.get(name);
+      if (known) return known;
+      const out: Array<[number, number]> = [];
+      bodiesByName.set(name, out);
+      for (const found of m.matchAll(new RegExp(`(?<![\\w$.])function\\s*(?:\\*\\s*)?${name.replace(/\$/g, "\\$")}\\s*\\(`, "g"))) {
+        const open = found.index + found[0].length - 1;
+        const close = closeOf[open]!;
+        const brace = close < 0 ? -1 : skip(close + 1);
+        if (brace >= 0 && m[brace] === "{" && closeOf[brace]! >= 0) out.push([brace, closeOf[brace]! + 1]);
+      }
+      return out;
+    };
     for (const match of m.matchAll(CATCH_PARAMETER)) {
       const block = back(match.index - 1);
       const open = m[block] === "}" ? openOf[block]! : -1;
       const guarded = open >= 0 && wordEndingAt(back(open - 1))?.[0] === "try" ? m.slice(open, block) : undefined;
-      if (guarded === undefined || /[(.]|(?<![\w$])new(?![\w$])/.test(guarded)) {
+      if (guarded === undefined) {
         notOwn.add(match[1]!);
         continue;
       }
-      for (const thrown of guarded.matchAll(/(?<![\w$.])throw\s+/g)) {
-        const at = open + thrown.index + thrown[0].length;
-        const end = valueEnd(at);
-        addWrite(match[1]!, end === undefined ? undefined : [at, Math.min(end, block)]);
+      // A block that calls, makes or reads members may throw from code it runs: the script's own where that code is,
+      // what it throws any text (FIX-292); else what the block throws. A block that only calls the script's own
+      // functions by their names, or makes the language's errors, throws what their bodies throw, read so.
+      const ranges: Array<[number, number]> = [[open, block]];
+      if (/[(.]|(?<![\w$])new(?![\w$])/.test(guarded)) {
+        // Calls of the script's own functions by their names, the language's errors made, no member read.
+        const plain = (text: string, own: boolean): boolean =>
+          !/[\w$)\]]\s*\.\s*[A-Za-z_$]|[\])]\s*\(/.test(text) &&
+          [...text.matchAll(/(?<![\w$.])(?:(new)\s+)?([A-Za-z_$][\w$]*)\s*\(/g)].every((call) =>
+            call[1]
+              ? /^(?:Error|TypeError|RangeError|SyntaxError|ReferenceError|EvalError|URIError)$/.test(call[2]!)
+              : (own && ownFunctions.has(call[2]!)) || STATEMENT_HEADS.has(call[2]!) || NOT_CALLEE.has(call[2]!) || call[2] === "function",
+          );
+        const bodies = [...guarded.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g)]
+          .filter((call) => ownFunctions.has(call[1]!))
+          .flatMap((call) => declaredBodies(call[1]!));
+        if (plain(guarded, true) && bodies.every(([from, to]) => plain(m.slice(from, to), false))) ranges.push(...bodies);
+        else {
+          catchGuards.set(match[1]!, [...(catchGuards.get(match[1]!) ?? []), [open, block]]);
+          unreadNames.add(match[1]!);
+        }
       }
+      for (const [from, to] of ranges)
+        for (const thrown of m.slice(from, to).matchAll(/(?<![\w$.])throw\s+/g)) {
+          const at = from + thrown.index + thrown[0].length;
+          const end = valueEnd(at);
+          addWrite(match[1]!, end === undefined ? undefined : [at, Math.min(end, to)]);
+        }
     }
     for (const match of m.matchAll(PATTERN_CLOSE)) {
       const open = openOf[match.index]!;
-      if (open < 0 || /[\w$)\]]/.test(m[back(open - 1)] ?? "")) continue;
-      for (const word of m.slice(open, match.index).matchAll(/[A-Za-z_$][\w$]*/g)) notOwn.add(word[0]);
+      // A pattern stands alone or after a declaration's word (`var { a: b } = o`, FIX-292 round 2b), not after a value.
+      const declared = /^(?:var|let|const)$/.test(wordEndingAt(back(open - 1))?.[0] ?? "");
+      if (open < 0 || (!declared && /[\w$)\]]/.test(m[back(open - 1)] ?? ""))) continue;
+      // A destructured name holds a part of the value (FIX-292): any text of it, the script's own where the value is.
+      const at = skip(match.index + 1) + 1;
+      const end = valueEnd(skip(at));
+      for (const word of m.slice(open, match.index).matchAll(/[A-Za-z_$][\w$]*/g)) {
+        if (end === undefined) notOwn.add(word[0]);
+        else {
+          addWrite(word[0], [skip(at), end]);
+          unreadNames.add(word[0]);
+        }
+      }
     }
     // Each function's plain parameters, by name, with the function's start, its body and its default's range.
-    type Parameter = { index: number; fn: number; body: [number, number]; fallback?: [number, number] };
+    // `index` -1: the function's `arguments`, every argument; `rest`: a rest parameter, each argument from `index` on (FIX-292).
+    type Parameter = { index: number; fn: number; body: [number, number]; fallback?: [number, number]; rest?: true };
     /** The name a function is called by: a declaration's, a variable's it is written to (round 8). */
     const functionNames = new Map<number, string>();
     const params = new Map<string, Parameter[]>();
@@ -2040,12 +2421,16 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
       if (params.has(word)) params.get(word)!.push(param);
       else params.set(word, [param]);
     };
-    const addParams = (fn: number, open: number, body: [number, number]): void => {
+    const addParams = (fn: number, open: number, body: [number, number], arrow = false): void => {
+      // A function's `arguments` (an arrow's are its function's): what its calls give it, every one (FIX-292).
+      if (!arrow) addParameter("arguments", { index: -1, fn, body });
       (argumentsAt(open) ?? []).forEach(([s, e], index) => {
         const text = m.slice(s, e).trim();
         // A default (`p = …`): the parameter holds it where a call gives none (round 8).
         const defaulted = /^([A-Za-z_$][\w$]*)\s*=(?![=>])/.exec(text);
+        const rest = /^\.\.\.\s*([A-Za-z_$][\w$]*)$/.exec(text);
         if (/^[A-Za-z_$][\w$]*$/.test(text)) addParameter(text, { index, fn, body });
+        else if (rest) addParameter(rest[1]!, { index, fn, body, rest: true });
         else if (defaulted) addParameter(defaulted[1]!, { index, fn, body, fallback: [s + m.slice(s, e).indexOf(defaulted[0]) + defaulted[0].length, e] });
         // A pattern of names alone (`[k, v]`, `{ a, b: c }`, no default, rest or computed key): each name holds a part of
         // what the parameter gets (review round 6, as the walk reads it), and stands there as no use of it.
@@ -2089,7 +2474,7 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
         if (open < 0) continue;
         const name = writtenTo(open);
         if (name !== undefined) functionNames.set(open, name);
-        addParams(open, open, body);
+        addParams(open, open, body, true);
       } else {
         const word = wordEndingAt(before);
         if (!word) continue;
@@ -2153,7 +2538,17 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
             ? ownText(marks)
             : word === "yield"
               ? nextArguments().every(([s, e]) => own(s, e))
-              : !notOwn.has(word) && (writes.get(word) ?? []).every(([s, e]) => own(s, e)) && (params.get(word) ?? []).every(ownParameter) && unfilled(word);
+              : word === "this"
+                ? thisSites.every(ownThis)
+                : !notOwn.has(word) &&
+                  (writes.get(word) ?? []).every(([s, e]) => own(s, e)) &&
+                  (params.get(word) ?? []).every(ownParameter) &&
+                  (catchGuards.get(word) ?? []).every(([s, e]) => own(s, e)) &&
+                  unfilled(word);
+        if (unreadNames.has(word)) {
+          collector.joinable = false;
+          collector.preserving = false;
+        }
       } finally {
         collectors.pop();
         reading.pop();
@@ -2162,6 +2557,39 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
       records.set(word, made);
       merge(made);
       return out;
+    };
+    /**
+     * `this` in the function at `fn` (FIX-292): a method's shorthand's is its object, the script's own; a function's by its
+     * name is the script's own where each use of the name runs it on the script's own value (`.call`, `.apply`, `.bind`)
+     * or makes an object of it (`new`); a plain call's is the global object, and an unnamed function's (a callback's)
+     * is the global object or what the code that calls it gives: values read at run time.
+     */
+    const ownThis = (fn: number): boolean => {
+      if (!m.startsWith("function", fn)) return true;
+      const name = functionNames.get(fn);
+      if (name === undefined) return false;
+      for (const k of occurrences.get(name) ?? []) {
+        const before = wordEndingAt(back(k - 1))?.[0];
+        if (before === "function" || before === "var" || before === "let" || before === "const" || before === "new") continue;
+        const after = skip(k + name.length);
+        if (m[after] === "=" && m[after + 1] !== "=") continue;
+        const run = /^\.\s*(?:call|apply|bind)\s*\(/.exec(m.slice(after, after + 16));
+        if (!run) {
+          // Handed to the script's own function that runs it as an element of its `arguments` (`arguments[0]()`, review
+          // round 1's finding 2): its `this` is that `arguments` object, the call's other arguments.
+          const before = back(k - 1);
+          const open = m[before] === "(" ? before : m[before] === "," ? enclosing[k]! : -1;
+          const callee = open >= 0 && m[open] === "(" ? wordEndingAt(back(open - 1)) : undefined;
+          const bodies = callee && m[back(callee[1] - 1)] !== "." ? declaredBodies(callee[0]) : [];
+          const args = bodies.length > 0 ? argumentsAt(open) : undefined;
+          if (args !== undefined && bodies.every(([s, e]) => ARGUMENTS_RUN.test(m.slice(s, e))) && args.every(([s, e]) => (s <= k && k < e) || own(s, e)))
+            continue;
+          return false;
+        }
+        const given = argumentsAt(after + run[0].length - 1)?.[0];
+        if (given === undefined || /^\s*(?:null|undefined|void\b[^,]*)\s*$/.test(m.slice(given[0], given[1])) || !own(given[0], given[1])) return false;
+      }
+      return true;
     };
     /** A callback's parameter over the script's own container, as the walk's paramRead reads it. */
     const ownParameter = (param: Parameter): boolean => {
@@ -2183,6 +2611,23 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
       const start = chainStart(dot);
       const receiver = (): boolean => start !== undefined && own(start, dot);
       const name = method[0];
+      // The language's method run by `.call` on a value (`Array.prototype.map.call(text, f)`, `String.prototype.replace.call(t,
+      // p, f)`, FIX-292): its callback over that value.
+      const called = name === "call" ? runBefore(dot) : "";
+      if (called !== "" && position >= 1) {
+        const given = (i: number): boolean => args[i] !== undefined && own(args[i]![0], args[i]![1]);
+        if ((called === "replace" || called === "replaceAll") && position === 2) return given(0) && given(1);
+        if (position !== 1) return false;
+        if (ELEMENT_CALLBACK_METHODS.has(called)) {
+          if (param.index > 2) return false;
+          return param.index === 1 || given(0);
+        }
+        if (called === "sort") return param.index <= 1 && given(0);
+        if (called === "reduce" || called === "reduceRight") {
+          if (param.index === 0) return (args.length < 3 || given(2)) && given(0) && own(param.body[0], param.body[1]);
+          return param.index <= 3 && (param.index === 2 || given(0));
+        }
+      }
       if ((name === "replace" || name === "replaceAll") && position === 1) return receiver() && own(args[0]![0], args[0]![1]);
       // `Array.from`'s mapping: an element of the list it copies, an index (review round 6).
       if (name === "from" && start !== undefined && /^Array\s*$/.test(m.slice(start, dot))) {
@@ -2209,8 +2654,27 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
       if (m[colon] !== ":") return undefined;
       const key = wordEndingAt(back(colon - 1));
       const before = key ? back(key[1] - 1) : -1;
-      const holder = enclosing[fn]! >= 0 && m[enclosing[fn]!] === "{" ? writtenTo(enclosing[fn]!) : undefined;
+      const brace = enclosing[fn]!;
+      let holder = brace >= 0 && m[brace] === "{" ? writtenTo(brace) : undefined;
+      // The object a module's function returns (`var mod = (function () { … return { run: function (…) {…} }; })()`,
+      // FIX-292): the variable its call is written to.
+      if (holder === undefined && brace >= 0 && m[brace] === "{" && wordEndingAt(back(brace - 1))?.[0] === "return") holder = moduleOf(brace);
       return key && holder !== undefined && (m[before] === "{" || m[before] === ",") ? `${holder}.${key[0]}` : undefined;
+    };
+    /** The variable an IIFE's call is written to, where `k` stands in its body's top level `return`. */
+    const moduleOf = (k: number): string | undefined => {
+      for (let b = enclosing[k]!, steps = 0; b >= 0 && steps < 64; b = enclosing[b]!, steps++) {
+        if (m[b] !== "{") continue;
+        const head = back(b - 1);
+        if (m[head] !== ")" || openOf[head]! < 0) return undefined;
+        const word = wordEndingAt(back(openOf[head]! - 1));
+        if (word?.[0] !== "function") return undefined;
+        const group = enclosing[word[1]]!;
+        if (group < 0 || m[group] !== "(" || closeOf[group]! < 0) return undefined;
+        const call = skip(closeOf[group]! + 1);
+        return m[call] === "(" && closeOf[call]! >= 0 ? writtenTo(group) : undefined;
+      }
+      return undefined;
     };
     /**
      * Each use of a variable's method (`o.run`), at the method's name: a call where `(` follows it, any other use (taken
@@ -2262,6 +2726,9 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
      */
     const calledParameter = (param: Parameter, depth = 0): boolean => {
       const sites: Array<Array<[number, number]>> = [];
+      // A call the scan does not follow (FIX-292): the script's own code may make it, so the parameter is the script's
+      // own text it does not spell (any text), unless code the scan reads as none of the script's is given the function.
+      let unfollowed = false;
       const name = functionNames.get(param.fn) ?? methodKeyOf(param.fn);
       const handed = name === undefined ? handedTo(param.fn) : undefined;
       if (name !== undefined) {
@@ -2276,26 +2743,76 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
             sites.push(args);
             continue;
           }
+          // A tag's call (`f\`…\``, FIX-292): every parameter holds a part of the template's text.
+          const tagged = m[open] === "`" ? literalAt.get(open) : undefined;
+          if (tagged !== undefined) {
+            sites.push(Array.from({ length: Math.max(param.index + 1, 1) }, (): [number, number] => [open, tagged]));
+            continue;
+          }
           // Handed to the language's callback method by its name (`list.reduce(add, '')`, review round 8).
           const callback = depth < 8 ? callbackParameter({ ...param, fn: k }) : undefined;
-          if (callback === undefined || !callback) return false;
+          if (callback === false) return false;
+          if (callback === undefined) {
+            if (depth >= 8 || handedToRuntime(k)) return false;
+            unfollowed = true;
+          }
         }
       } else if (handed !== undefined) {
         // Handed to the script's own function: what that function's parameter is called with (review round 8).
-        if (handed.length === 0 || depth >= 8) return false;
+        if (depth >= 8) return false;
+        if (handed.length === 0) unfollowed = true;
         for (const call of handed) sites.push(call);
       } else {
         // An IIFE: `(function (…) {…})(…)`.
         const group = enclosing[param.fn]!;
         const call = group < 0 || m[group] !== "(" || closeOf[group]! < 0 ? -1 : skip(closeOf[group]! + 1);
         const args = call >= 0 && m[call] === "(" ? argumentsAt(call) : undefined;
-        if (args === undefined) return false;
-        sites.push(args);
+        if (args !== undefined) sites.push(args);
+        else if (handedToRuntime(param.fn)) return false;
+        else unfollowed = true;
       }
-      return sites.every((args) => {
+      const given = sites.every((args) => {
+        if (param.index < 0) return args.every(([s, e]) => own(s, e));
+        if (param.rest) return args.slice(param.index).every(([s, e]) => own(s, e));
         const arg = args[param.index];
         return arg === undefined || own(arg[0], arg[1]);
       });
+      if (given && unfollowed) {
+        const into = collectors[collectors.length - 1];
+        if (into) {
+          into.joinable = false;
+          into.preserving = false;
+        }
+      }
+      return given;
+    };
+    /**
+     * Whether the function or the name at `k` is given to code the scan reads as no part of the script's own (FIX-292):
+     * an argument, or a part of one, of a call whose callee is not the script's own text; or a value written into a
+     * member of such a value.
+     */
+    const handedToRuntime = (k: number): boolean => {
+      const before = back(k - 1);
+      if (m[before] === "=" && !"=!<>".includes(m[before - 1] ?? "") && m[before + 1] !== "=") {
+        const start = chainStart(before);
+        if (start !== undefined && start < before && !own(start, back(before - 1) + 1)) return true;
+      }
+      for (let b = enclosing[k]!, steps = 0; b >= 0 && steps < 64; b = enclosing[b]!, steps++) {
+        if (m[b] !== "(") continue;
+        const head = back(b - 1);
+        const word = head >= 0 ? wordEndingAt(head) : undefined;
+        const call =
+          head >= 0 &&
+          (m[head] === ")" ||
+            m[head] === "]" ||
+            (word !== undefined && (m[back(word[1] - 1)] === "." || (!NOT_CALLEE.has(word[0]) && !STATEMENT_HEADS.has(word[0]) && word[0] !== "function"))));
+        if (!call) continue;
+        // The script's own function called by its name is its code, whatever reads it now.
+        if (word !== undefined && ownFunctions.has(word[0]) && m[back(word[1] - 1)] !== ".") continue;
+        const start = chainStart(b);
+        if (start === undefined || !own(start, head + 1)) return true;
+      }
+      return false;
     };
     /** Whether a callback at `k` is a function the script writes there, or a decoder: none that may fill its array. */
     const inlineCallback = (k: number): boolean => {
@@ -2309,6 +2826,42 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
      * puts it into a container a variable of the script holds, or returns it from a callback; any other use (handed to
      * a call, stored, aliased, returned elsewhere, a choice's branch) may fill it.
      */
+    /**
+     * The names of the parameters of the function written at `k` (`function (a, b) {…}`, `(a, b) => …`, `a => …`), in
+     * order; a pattern's or a rest's place holds no name.
+     */
+    const parametersAt = (k: number): Array<string | undefined> => {
+      const head = /^(?:function\b\s*(?:\*\s*)?(?:[A-Za-z_$][\w$]*\s*)?)?/.exec(m.slice(k, k + 64))![0];
+      const open = skip(k + head.length);
+      if (m[open] !== "(") {
+        const word = /^[A-Za-z_$][\w$]*/.exec(m.slice(open, open + MAX_KEY))?.[0];
+        return word === undefined ? [] : [word];
+      }
+      return (argumentsAt(open) ?? []).map(([s, e]) => /^\s*([A-Za-z_$][\w$]*)\s*$/.exec(m.slice(s, e))?.[1]);
+    };
+    /**
+     * Whether an element method's callback written at `k` fills nothing through its list parameter (FIX-292): the list is
+     * the third parameter (`reduce`'s fourth), another name for the receiver, whose fills heldFilled reads.
+     */
+    const arrayParameterUnfilled = (k: number, method: string): boolean => {
+      if (!/^(?:function\b|\(|[A-Za-z_$][\w$]*\s*=>)/.test(m.slice(k, k + 16))) return true;
+      const list = parametersAt(k)[method === "reduce" || method === "reduceRight" ? 3 : method === "sort" ? -1 : 2];
+      return list === undefined || heldFilled(list);
+    };
+    /**
+     * Whether an element method's callback over the list written at `open` (`[a, b].forEach(…)`) fills nothing through
+     * its element or its list parameter (FIX-292): each another name for the elements, whose fills heldFilled reads.
+     */
+    const elementsUnfilled = (open: number): boolean => {
+      const dot = skip(closeOf[open]! + 1);
+      const method = /^\.\s*([A-Za-z_$][\w$]*)\s*\(/.exec(m.slice(dot, dot + MAX_KEY));
+      if (!method || !(ELEMENT_CALLBACK_METHODS.has(method[1]!) || method[1] === "reduce" || method[1] === "reduceRight")) return true;
+      const callback = skip(dot + method[0].length);
+      if (!/^(?:function\b|\(|[A-Za-z_$][\w$]*\s*=>)/.test(m.slice(callback, callback + 16))) return true;
+      const names = parametersAt(callback);
+      const reduce = method[1] === "reduce" || method[1] === "reduceRight";
+      return [names[reduce ? 1 : 0], names[reduce ? 3 : 2]].every((name) => name === undefined || heldFilled(name));
+    };
     /** Whether the `[` at `k` reads a member of what stands right before it (`o[k]`), not an array's start. */
     const memberIndex = (k: number): boolean => {
       const last = back(k - 1);
@@ -2380,9 +2933,28 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
     };
     /** The names whose store into another variable unfilled reads (a store back into the first is no fill of it). */
     const storing = new Set<string>();
-    const unfilled = (word: string): boolean => {
+    /**
+     * Whether no use of `word` may fill it with what the script's own text does not give. With `fillsOnly` (FIX-292's
+     * routes: another variable that holds a member of it, a callback's list or element parameter), only a fill through it
+     * counts, as one into the container; a hand-off of it elsewhere does not, so the container's own text stays read.
+     */
+    let storeDepth = 0;
+    const unfilled = (word: string, fillsOnly = false): boolean => {
       // Text or a number alone: no use fills it.
       if (!mayHoldObject(word)) return true;
+      // Stores inside one another (`b = a; c = b; …`), each read by the one before: past MAX_STORE_DEPTH, a bound.
+      if (storeDepth >= MAX_STORE_DEPTH) {
+        bound();
+        return false;
+      }
+      storeDepth++;
+      try {
+        return unfilledUses(word, fillsOnly);
+      } finally {
+        storeDepth--;
+      }
+    };
+    const unfilledUses = (word: string, fillsOnly: boolean): boolean => {
       for (const k of occurrences.get(word) ?? []) {
         if (++work > MAX_OWN_WORK) {
           bound();
@@ -2391,6 +2963,8 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
         if (declaredAt.has(k)) continue;
         let j = k + word.length;
         let links = 0;
+        // Whether the chain's last link calls (`o.f()`): what it stores is no member of it.
+        let called = false;
         for (; links < 16; links++) {
           const next = skip(j);
           if (m[next] === "." && m[next + 1] !== ".") {
@@ -2398,25 +2972,62 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
             const member = /^[A-Za-z_$][\w$]*/.exec(m.slice(at, at + MAX_KEY));
             if (!member) break;
             j = at + member[0].length;
+            called = false;
             const open = skip(j);
             if (m[open] !== "(") continue;
             const close = closeOf[open]!;
             if (close < 0) return false;
             if (FILLING.has(member[0]) && !own(open + 1, close)) return false;
+            // A filling function of the language's on it (`Object.defineProperty(list, i, d)`, FIX-292) is read below.
             if (ELEMENT_CALLBACK_METHODS.has(member[0]) || member[0] === "sort" || member[0] === "reduce" || member[0] === "reduceRight") {
-              if (close > open + 1 && !inlineCallback(skip(open + 1))) return false;
+              const callback = skip(open + 1);
+              if (close > open + 1 && !inlineCallback(callback)) {
+                if (!fillsOnly) return false;
+              } else if (close > open + 1 && !arrayParameterUnfilled(callback, member[0])) return false;
             }
-          } else if ((m[next] === "[" || (m[next] === "(" && links > 0)) && closeOf[next]! >= 0) j = closeOf[next]! + 1;
-          else break;
+          } else if ((m[next] === "[" || (m[next] === "(" && links > 0)) && closeOf[next]! >= 0) {
+            called = m[next] === "(";
+            j = closeOf[next]! + 1;
+          } else break;
         }
         const after = skip(j);
-        if (m[after] === "=" && m[after + 1] !== "=" && m[after + 1] !== ">") {
+        // A compound write of a member of it (`o.q += t`, round 3) puts its value in as `=` does.
+        const compound = links > 0 ? COMPOUND_OPERATOR.exec(m.slice(after, after + 5)) : null;
+        if ((m[after] === "=" && m[after + 1] !== "=" && m[after + 1] !== ">") || compound) {
           // A write of the name itself is one of its writes; of a member of it, it must be the script's own text.
           if (links === 0) continue;
-          const at = skip(after + 1);
+          const at = skip(after + (compound ? compound[0].length : 1));
           const end = valueEnd(at);
           if (end === undefined || !own(at, end)) return false;
           continue;
+        }
+        // A member of it stored in another variable (`var f = o.list`, FIX-292): that variable's fills are its too.
+        if (links > 0 && !called && after < n && WHOLE_VALUE_END.test(m[after]!)) {
+          const eq = back(k - 1);
+          const target = m[eq] === "=" && !"=!<>+-*/%^&|?".includes(m[eq - 1] ?? "") ? wordEndingAt(back(eq - 1)) : undefined;
+          if (target && target[0] !== word && declaredName(target[0]) && !".]".includes(m[back(target[1] - 1)] ?? "") && !storing.has(word)) {
+            storing.add(word);
+            try {
+              if (!heldFilled(target[0])) return false;
+            } finally {
+              storing.delete(word);
+            }
+          }
+        }
+        // A member of it handed whole to code the analyzer does not see (`lib.f(o.list)`, FIX-292): that code may fill it.
+        if (links > 0 && !called && after < n && (m[after] === "," || m[after] === ")")) {
+          const open = enclosing[k]!;
+          const callee = open >= 0 && m[open] === "(" ? wordEndingAt(back(open - 1)) : undefined;
+          const dot = callee ? back(callee[1] - 1) : -1;
+          const owner = callee && m[dot] === "." ? wordEndingAt(back(dot - 1))?.[0] : undefined;
+          // Code that only reads what it is given, or decodes it, fills nothing.
+          const reads =
+            !callee ||
+            READING_PATHS.has(owner === undefined ? callee[0] : `${owner}.${callee[0]}`) ||
+            Object.hasOwn(GLOBAL_DECODERS, callee[0]) ||
+            Object.hasOwn(METHOD_DECODERS, callee[0]) ||
+            Object.hasOwn(CHAR_CODE_FUNCTIONS, callee[0]);
+          if (!reads && unseenCallee(callee!)) return false;
         }
         if (links > 0 || m.startsWith("=>", after)) continue;
         // An operand of a larger value (`a + p`, a choice's test) is read there; only the whole value goes on.
@@ -2429,20 +3040,29 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
           // An element of an array: a member's index reads it; a temporary list that a reading method reads at once
           // (`[e, p].join('')`) does too (review round 6); any other list may be filled through.
           if (m[open] === "[") {
-            if (memberIndex(open) || readAtOnce(open) || returnedToCallback(open) || heldLiteral(open, word)) continue;
+            // A list an element method's callback is given its elements of (`[list].forEach(function (l) {…})`, FIX-292):
+            // the callback's element and list are other names for it.
+            if (readAtOnce(open) && !elementsUnfilled(open)) return false;
+            if (memberIndex(open) || readAtOnce(open) || returnedToCallback(open) || heldLiteral(open, word, fillsOnly)) continue;
+            if (fillsOnly) continue;
             return false;
           }
           if (m[open] === "{") {
-            if (heldLiteral(open, word)) continue;
+            if (heldLiteral(open, word, fillsOnly) || fillsOnly) continue;
             return false;
           }
           // A parameter's list, not a call's arguments.
           const close = closeOf[open]!;
           if (close >= 0 && m.startsWith("=>", skip(close + 1))) continue;
           const head = back(open - 1);
-          if (m[head] === ")" || m[head] === "]") return false;
+          if (m[head] === ")" || m[head] === "]") {
+            if (fillsOnly) continue;
+            return false;
+          }
           const callee = wordEndingAt(head);
-          if (!callee || NOT_CALLEE.has(callee[0]) || STATEMENT_HEADS.has(callee[0]) || callee[0] === "each") continue;
+          // A keyword heads a statement, not a call, but a member's name (`lib.with(l)`, round 3) is no keyword.
+          const member = callee !== undefined && m[back(callee[1] - 1)] === ".";
+          if (!callee || (!member && (NOT_CALLEE.has(callee[0]) || STATEMENT_HEADS.has(callee[0]) || callee[0] === "each"))) continue;
           if (callee[0] === "function" || FUNCTION_NAMED.test(m.slice(Math.max(0, callee[1] - 32), callee[1]))) continue;
           const dot = back(callee[1] - 1);
           const owner = m[dot] === "." ? wordEndingAt(back(dot - 1))?.[0] : undefined;
@@ -2455,12 +3075,39 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
             Object.hasOwn(CHAR_CODE_FUNCTIONS, callee[0])
           )
             continue;
+          // A method or a function run by `.call` or `.apply` on it (FIX-292, review round 1's finding 5): a filling
+          // method's other arguments fill it; the script's own function may fill it as its code does (no own reading).
+          if (m[dot] === "." && (callee[0] === "call" || callee[0] === "apply")) {
+            const run = runBefore(dot);
+            const args = argumentsAt(open);
+            const first = args?.[0];
+            if (FILLING.has(run) && first !== undefined && first[0] <= k && k < first[1]) {
+              if (args!.slice(1).every(([s, e]) => own(s, e))) continue;
+              return false;
+            }
+            if (ownFunctions.has(run) || declaredName(run)) {
+              if (fillsOnly) continue;
+              return false;
+            }
+          }
+          // The receiver of a method: unseen code's value (a name the script does not declare), or the script's own
+          // object whose own method of that name may fill it as its code does (FIX-292, review round 1's finding 3).
+          const root = m[dot] === "." ? rootOf(dot, 0) : undefined;
+          if (m[dot] === "." && ownMethods.has(callee[0]) && root !== undefined && declaredName(root)) return false;
+          if (m[dot] === "." && unseenCallee(callee)) return false;
           // An argument of a text's or a list's method that makes its result of its parts (`e.concat(p)`, `p.at(i)`).
           if (m[dot] === "." && OWN_METHODS.has(callee[0]) && !FILLING.has(callee[0])) continue;
           // Put into a container a variable of the script holds (`parts.push(p)`), whose own reading checks its fills.
-          const root = m[dot] === "." ? rootOf(dot, 0) : undefined;
           if (FILLING.has(callee[0]) && root !== undefined && declaredName(root) && !params.has(root)) continue;
-          if (m[dot] !== "." && ownArgument(callee[0], open, k, word)) continue;
+          if (m[dot] !== "." && ownArgument(callee[0], open, k, word, fillsOnly)) continue;
+          // The language's function that writes its first argument (`Object.defineProperty(list, 1, { value: v })`,
+          // FIX-292): what it writes is a fill of the script's own text where its other arguments are.
+          const args = argumentsAt(open);
+          if (WRITING_PATHS.has(path) && args !== undefined && args[0] !== undefined && args[0][0] <= k && k < args[0][1]) {
+            if (args.slice(1).every(([s, e]) => own(s, e))) continue;
+            return false;
+          }
+          if (fillsOnly) continue;
           return false;
         }
         if (prev === "=") {
@@ -2473,18 +3120,25 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
           if (target && target[0] !== word && declaredName(target[0]) && !".]".includes(m[back(target[1] - 1)] ?? "") && !storing.has(word)) {
             storing.add(word);
             try {
-              if (unfilled(target[0])) continue;
+              if (unfilled(target[0], fillsOnly)) continue;
             } finally {
               storing.delete(word);
             }
+            return false;
           }
+          if (fillsOnly) continue;
           return false;
         }
-        if (prev === ":" && enclosing[k]! >= 0 && m[enclosing[k]!] === "{" && heldLiteral(enclosing[k]!, word)) continue;
+        if (prev === ":" && enclosing[k]! >= 0 && m[enclosing[k]!] === "{" && heldLiteral(enclosing[k]!, word, fillsOnly)) continue;
+        if (fillsOnly) continue;
         if (prev === ":" || prev === "?" || prev === "|" || prev === "&") return false;
         // A callback's return goes to its method's result, which the reader reads as the callback's returns; the script's
         // own function's to its calls, which read it (round 8).
         if (wordEndingAt(before)?.[0] === "return" && !callbackBody(k) && !calledBody(k)) return false;
+        // Returned by the script's own function whose callers fill or write what a call gives (`f().push(x)`, round 3).
+        if (wordEndingAt(before)?.[0] === "return" && returnedLinked(k)) return false;
+        // Returned by the script's own function whose value a call hands whole to code the analyzer does not see (FIX-292).
+        if (wordEndingAt(before)?.[0] === "return" && returnedToUnseen(k)) return false;
       }
       return true;
     };
@@ -2493,7 +3147,7 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
      * fills: the whole value of a store into its variable, or a member of such a literal (review round 9: what the
      * script keeps in its own object is read where that object is read, its fills through the object too).
      */
-    const heldLiteral = (open: number, word: string): boolean => {
+    const heldLiteral = (open: number, word: string, fillsOnly = false): boolean => {
       if (storing.has(word)) return false;
       for (let at = open, steps = 0; steps < 16; steps++) {
         const close = closeOf[at]!;
@@ -2506,7 +3160,7 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
           if (after < n && !WHOLE_VALUE_END.test(m[after]!)) return false;
           storing.add(word);
           try {
-            return heldUnfilled(target[0]);
+            return fillsOnly ? heldFilled(target[0]) : heldUnfilled(target[0]);
           } finally {
             storing.delete(word);
           }
@@ -2522,7 +3176,7 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
     let functionsByName: Map<string, number[]> | undefined;
     let plainParameters: Map<string, string | null> | undefined;
     /** Whether `word`, the argument at `k` of a call of the script's own function `callee`, is held by parameters no use fills (review round 9). */
-    const ownArgument = (callee: string, open: number, k: number, word: string): boolean => {
+    const ownArgument = (callee: string, open: number, k: number, word: string, fillsOnly = false): boolean => {
       if (storing.has(word)) return false;
       if (!functionsByName || !plainParameters) {
         functionsByName = new Map();
@@ -2539,14 +3193,16 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
       if (index < 0 || m.slice(args![index]![0], k).trim() !== "") return false;
       const names: string[] = [];
       for (const fn of functionsByName.get(callee) ?? []) {
-        const name = plainParameters.get(`${fn}:${index}`);
+        let name = plainParameters.get(`${fn}:${index}`);
+        // A rest parameter before it takes it (FIX-292); else, where no parameter does, only `arguments` reads it.
+        if (name === undefined) name = [...params].find(([, list]) => list.some((p) => p.fn === fn && p.rest && p.index <= index))?.[0] ?? "arguments";
         if (typeof name !== "string") return false;
         names.push(name);
       }
       if (names.length === 0) return false;
       storing.add(word);
       try {
-        return names.every(heldUnfilled);
+        return names.every(fillsOnly ? heldFilled : heldUnfilled);
       } finally {
         storing.delete(word);
       }
@@ -2558,6 +3214,16 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
       if (answer === undefined) {
         answer = unfilled(name);
         holderUnfilled.set(name, answer);
+      }
+      return answer;
+    };
+    /** unfilled of such a name by its fills alone (FIX-292's routes), read once for each (linear). */
+    const holderFilled = new Map<string, boolean>();
+    const heldFilled = (name: string): boolean => {
+      let answer = holderFilled.get(name);
+      if (answer === undefined) {
+        answer = unfilled(name, true);
+        holderFilled.set(name, answer);
       }
       return answer;
     };
@@ -2616,7 +3282,9 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
       const dot = method ? back(method[1] - 1) : -1;
       if (!method || m[dot] !== ".") return false;
       if (method[0] === "from") return /^Array\s*$/.test(m.slice(chainStart(dot) ?? dot, dot));
-      return ELEMENT_CALLBACK_METHODS.has(method[0]) || ["reduce", "reduceRight", "sort", "replace", "replaceAll"].includes(method[0]);
+      // The language's method run by `.call` (`Array.prototype.map.call(t, f)`, FIX-292): its callback.
+      const name = method[0] === "call" ? runBefore(dot) : method[0];
+      return ELEMENT_CALLBACK_METHODS.has(name) || ["reduce", "reduceRight", "sort", "replace", "replaceAll"].includes(name);
     };
     /** Whether the array at `k` is what a callback gives its method: returned (`return [p]`), or an arrow's body (`p => [p]`). */
     const returnedToCallback = (k: number): boolean => {
@@ -2787,7 +3455,438 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
       const start = chainStart(dot);
       return param.index === element && start !== undefined ? [start, dot] : undefined;
     };
-    return { own, read, iterated: new Set([...iterated, ...params.keys()]), sources, valueEnd };
+    /**
+     * The runs of a switch method's name (switchRuns) the script's own text holds where a name's value may come from
+     * (FIX-292, the lead's call of 05:02, 2026-12-18; review round 1's findings 4 and 5), read where the scan reads the
+     * name as no text of the script's own (a value read at run time is in it, or a route the scan does not follow): its
+     * writes; what its uses put into it (a filling method's arguments, run by `.call` or `.apply` too, a member's or an
+     * element's write); what the calls of the function whose parameter, `arguments` or `this` it is give; the script's
+     * own functions and objects it is handed to, and a loop over a list that holds it; through each name that holds it
+     * too. Undefined past MAX_OWN_WORK steps or MAX_REGION_NAMES names (fail closed).
+     */
+    /**
+     * Whether the literal at `p` may be part of a value (regionRuns): not a computed member's key (`o['k']`), nor what a
+     * call gives that keeps none of it in its result (a platform's or another's method's argument, `getValue('n')`); a
+     * filling method's, a joining one's, a replacement's, the script's own function's argument is.
+     */
+    const valuePiece = (p: number): boolean => {
+      const open = enclosing[p]!;
+      if (open < 0) return true;
+      const head = back(open - 1);
+      // A list literal after a keyword (`return [`, `typeof [`, round 3) is a value; a member's key is not.
+      const word = m[open] === "[" && WORDISH.test(m[head] ?? "") ? wordEndingAt(head)?.[0] : undefined;
+      if (word !== undefined && (NOT_CALLEE.has(word) || STATEMENT_HEADS.has(word))) return true;
+      if (m[open] === "[") return !(WORDISH.test(m[head] ?? "") || m[head] === ")" || m[head] === "]");
+      if (m[open] !== "(") return true;
+      const callee = wordEndingAt(head);
+      if (!callee || (m[back(callee[1] - 1)] !== "." && (NOT_CALLEE.has(callee[0]) || STATEMENT_HEADS.has(callee[0]) || callee[0] === "function"))) return true;
+      // Code the analyzer does not see may give back what it is given (the walk's keptCall, round 3); a platform
+      // global's method gives a value read at run time.
+      const dot = back(callee[1] - 1);
+      const unseen = unseenCallee(callee) && !platformGlobal(m[dot] === "." ? (rootOf(dot, 0) ?? "") : callee[0]);
+      if (m[dot] === ".") return FILLING.has(callee[0]) || VALUE_ARGUMENT_METHODS.has(callee[0]) || unseen;
+      return declaredName(callee[0]) || KEEPING_FUNCTIONS.has(callee[0]) || unseen;
+    };
+    /**
+     * Whether a method's receiver (the callee's chain before its dot) is code the analyzer does not see: a name the
+     * script does not declare, none of the language's, or an object `new` makes of one (`new global.Util()`).
+     */
+    const unseenCallee = (callee: readonly [string, number]): boolean => {
+      const dot = back(callee[1] - 1);
+      if (m[dot] !== ".") return !declaredName(callee[0]) && !OWN_WORDS.has(callee[0]) && !READING_PATHS.has(callee[0]);
+      const start = chainStart(dot);
+      const text = start === undefined ? "" : m.slice(start, dot);
+      const made = /^new\s+(?:(?:global|globalThis)\s*\.\s*)?([A-Za-z_$][\w$]*)/.exec(text);
+      if (made) return !ownFunctions.has(made[1]!) && !OWN_WORDS.has(made[1]!);
+      const held = /^(?:global|globalThis)\s*\.\s*([A-Za-z_$][\w$]*)/.exec(text);
+      const root = held ? held[1] : rootOf(dot, 0);
+      return root !== undefined && !declaredName(root) && !OWN_WORDS.has(root) && !GLOBAL_WORDS.has(root);
+    };
+    /** Whether a call of the own function whose body holds `k` is read on by a member or a call (`f().push(x)`, `f()[0] = x`). */
+    const returnedLinked = (k: number): boolean => {
+      const name = functionNames.get(functionAround(k));
+      if (name === undefined) return false;
+      for (const at of occurrences.get(name) ?? []) {
+        const open = skip(at + name.length);
+        if (m[open] !== "(" || closeOf[open]! < 0) continue;
+        const after = skip(closeOf[open]! + 1);
+        if ((m[after] === "." && m[after + 1] !== ".") || m[after] === "[") return true;
+      }
+      return false;
+    };
+    /** Whether the own function whose body holds `k` has a call handed whole to code the analyzer does not see (`lib.f(g())`). */
+    const returnedToUnseen = (k: number): boolean => {
+      const name = functionNames.get(functionAround(k));
+      if (name === undefined) return false;
+      for (const at of occurrences.get(name) ?? []) {
+        const open = skip(at + name.length);
+        if (m[open] !== "(" || closeOf[open]! < 0) continue;
+        const after = skip(closeOf[open]! + 1);
+        if (m[after] !== "," && m[after] !== ")") continue;
+        const outer = enclosing[at]!;
+        const callee = outer >= 0 && m[outer] === "(" ? wordEndingAt(back(outer - 1)) : undefined;
+        if (callee && unseenCallee(callee)) return true;
+      }
+      return false;
+    };
+    let literalPieces: Array<[number, string]> | undefined;
+    /**
+     * The places a name's value may come from that its own uses and writes give (FIX-292, regionRuns): the ranges whose
+     * literals may be part of it, its writes apart, the names whose places are its too (`held`), and of those the copies
+     * of it the join reader reads where they stand (`plain`: a write that is the other name alone). Read once a name, past
+     * MAX_OWN_WORK steps null (fail closed).
+     */
+    type Direct = { ranges: Array<[number, number]>; writes: Array<[number, number]>; held: string[]; plain: string[] };
+    const directMemo = new Map<string, Direct | null>();
+    const directOf = (w: string): Direct | null => {
+      const known = directMemo.get(w);
+      if (known !== undefined) return known;
+      const ranges: Array<[number, number]> = [];
+      const ownWrites: Array<[number, number]> = [];
+      const held: string[] = [];
+      const heldSet = new Set<string>();
+      const plain: string[] = [];
+      const hold = (name: string | undefined): void => {
+        if (name === undefined || name === w || heldSet.has(name) || !(declaredName(name) || name === "this" || name === "arguments")) return;
+        heldSet.add(name);
+        held.push(name);
+      };
+      let steps = 0;
+      const fail = (): null => {
+        directMemo.set(w, null);
+        return null;
+      };
+      const callsOf = (fn: number): void => {
+        const name = functionNames.get(fn);
+        if (name === undefined) return;
+        for (const k of occurrences.get(name) ?? []) {
+          const after = skip(k + name.length);
+          const run = /^\.\s*(?:call|apply|bind)\s*\(/.exec(m.slice(after, after + 16));
+          const open = run ? after + run[0].length - 1 : m[after] === "(" ? after : -1;
+          if (open >= 0 && closeOf[open]! >= 0) ranges.push([open + 1, closeOf[open]!]);
+        }
+      };
+      // The script's own code a value runs (round 3): the bodies of its own functions a range calls, by their names
+      // (`f(…)`, `f.call(…)`, `new F(…)`, `o.m(…)` where the script writes a function `m`), and the names a range reads
+      // where they may be part of its value (valuePiece), whose places are this name's too.
+      const codeIn = (s: number, e: number): void => {
+        // A function's body written to its name is its text where the name is read, and its own code where it runs
+        // (bodiesNamed): it holds no value of the name's.
+        const head = back(s - 1);
+        if (m[s] === "{" && (m[head] === ")" || (m[head] === ">" && m[head - 1] === "="))) return;
+        for (const match of m.slice(s, e).matchAll(/(?<![\w$])([A-Za-z_$][\w$]*)/g)) {
+          if (++steps > MAX_OWN_WORK) return;
+          const k = s + match.index;
+          const name = match[1]!;
+          const after = skip(k + name.length);
+          const runs = m[after] === "(" || /^\.\s*(?:call|apply|bind)\s*\(/.test(m.slice(after, after + 16));
+          if (runs) ranges.push(...bodiesNamed(name));
+          const member = m[back(k - 1)] === "." && m[back(k - 1) - 1] !== ".";
+          // `this` and `arguments` are each function's own: the places of every one are no value of this name's.
+          if (!member && !OWN_WORDS.has(name) && name !== "this" && name !== "arguments" && valuePiece(k)) hold(name);
+        }
+      };
+      // A callback's parameter (round 3): the list the method that runs it is called on (`l.forEach(function (x) {…})`).
+      const callbackOf = (fn: number): void => {
+        const open = enclosing[fn]!;
+        if (open < 0 || m[open] !== "(") return;
+        const callee = wordEndingAt(back(open - 1));
+        const dot = callee ? back(callee[1] - 1) : -1;
+        if (
+          !callee ||
+          m[dot] !== "." ||
+          !(ELEMENT_CALLBACK_METHODS.has(callee[0]) || callee[0] === "reduce" || callee[0] === "reduceRight" || callee[0] === "sort")
+        )
+          return;
+        const start = chainStart(dot);
+        if (start === undefined || start >= dot) return;
+        ranges.push([start, dot]);
+        codeIn(start, dot);
+      };
+      // A catch's parameter (round 3): what its `try` block throws, there or in the script's own code it runs.
+      const caughtIn = (k: number): void => {
+        const head = /catch\s*\(\s*$/.exec(m.slice(Math.max(0, k - 24), k));
+        if (!head) return;
+        const word = k - (m.slice(Math.max(0, k - 24), k).length - head.index);
+        const close = back(word - 1);
+        const open = m[close] === "}" ? openOf[close]! : -1;
+        if (open < 0 || !/(?<![\w$.])try\s*$/.test(m.slice(Math.max(0, open - 8), open))) return;
+        ranges.push([open + 1, close]);
+        codeIn(open + 1, close);
+      };
+      for (const [s, e] of writes.get(w) ?? []) {
+        ownWrites.push([s, e]);
+        // A write of another name's value, or of a member of it (a destructured part's): that name's too.
+        const root = /^\s*([A-Za-z_$][\w$]*)(?:\s*(?:\.\s*[A-Za-z_$][\w$]*|\[[^\]\n]*\]))*\s*$/.exec(m.slice(s, e));
+        if (root) {
+          if (/^\s*[A-Za-z_$][\w$]*\s*$/.test(m.slice(s, e)) && !plain.includes(root[1]!)) plain.push(root[1]!);
+          hold(root[1]);
+        }
+        codeIn(s, e);
+      }
+      for (const param of params.get(w) ?? []) {
+        callsOf(param.fn);
+        callbackOf(param.fn);
+      }
+      if (w === "this") for (const fn of thisSites) callsOf(fn);
+      // Each place it stands, and each call of the script's own function that returns it (round 3): what the
+      // callers do with that call's value is done to this one's.
+      const sites: Array<[number, number]> = (occurrences.get(w) ?? []).map((k) => [k, k + w.length]);
+      for (const k of occurrences.get(w) ?? []) {
+        caughtIn(k);
+        if (wordEndingAt(back(k - 1))?.[0] !== "return") continue;
+        const fn = functionNames.get(functionAround(k));
+        if (fn === undefined) continue;
+        for (const at of occurrences.get(fn) ?? []) {
+          const open = skip(at + fn.length);
+          if (m[open] === "(" && closeOf[open]! >= 0) sites.push([at, closeOf[open]! + 1]);
+        }
+      }
+      for (const [k, start] of sites) {
+        if (++steps > MAX_OWN_WORK) return fail();
+        let j = start;
+        let links = 0;
+        for (; links < 16; links++) {
+          const next = skip(j);
+          if (m[next] === "." && m[next + 1] !== ".") {
+            const at = skip(next + 1);
+            const member = /^[A-Za-z_$][\w$]*/.exec(m.slice(at, at + MAX_KEY));
+            if (!member) break;
+            j = at + member[0].length;
+            const open = skip(j);
+            if (m[open] === "(" && closeOf[open]! >= 0) {
+              if (FILLING.has(member[0]) || member[0] === "call" || member[0] === "apply" || member[0] === "concat") ranges.push([open + 1, closeOf[open]!]);
+              // A callback the method gives it, or its elements, to: its parameters hold them.
+              if (links === 0 && (ELEMENT_CALLBACK_METHODS.has(member[0]) || member[0] === "reduce" || member[0] === "reduceRight" || member[0] === "sort"))
+                for (const param of parametersAt(skip(open + 1))) hold(param);
+              j = closeOf[open]! + 1;
+            }
+          } else if (m[next] === "[" && closeOf[next]! >= 0) j = closeOf[next]! + 1;
+          else break;
+        }
+        const after = skip(j);
+        const compound = links > 0 ? COMPOUND_OPERATOR.exec(m.slice(after, after + 5)) : null;
+        if (links > 0 && ((m[after] === "=" && m[after + 1] !== "=" && m[after + 1] !== ">") || compound)) {
+          const at = skip(after + (compound ? compound[0].length : 1));
+          const end = valueEnd(at);
+          if (end !== undefined) ranges.push([at, end]);
+        }
+        const before = back(k - 1);
+        // Held by another name as a whole value (`var a = w;`), or by a loop's variable over a list that holds it.
+        const whole = links === 0 && (after >= n || WHOLE_VALUE_END.test(m[after]!));
+        if (whole && m[before] === "=" && !"=!<>+-*/%^&|?".includes(m[before - 1] ?? "")) hold(wordEndingAt(back(before - 1))?.[0]);
+        const open = m[before] === "(" ? before : m[before] === "," || m[before] === "[" ? enclosing[k]! : -1;
+        if (open >= 0 && m[open] === "[") {
+          const head = LOOP_LIST.exec(m.slice(Math.max(0, open - 64), open));
+          if (head) hold(head[1]);
+          // A list literal's element a method's callback is given (`[w].forEach(function (x) {…})`).
+          const method = closeOf[open]! >= 0 ? /^\s*\.\s*([A-Za-z_$][\w$]*)\s*\(/.exec(m.slice(closeOf[open]! + 1, closeOf[open]! + 1 + MAX_KEY)) : null;
+          if (method && (ELEMENT_CALLBACK_METHODS.has(method[1]!) || method[1] === "reduce" || method[1] === "reduceRight"))
+            for (const param of parametersAt(skip(closeOf[open]! + 1 + method[0].length))) hold(param);
+        }
+        if (open < 0 || m[open] !== "(") continue;
+        // Handed to a call: the script's own function's body, or its object's, by the callee's name; a filling
+        // method's arguments, where it runs by `.call` or `.apply`.
+        const callee = wordEndingAt(back(open - 1));
+        if (!callee) continue;
+        if (callee[0] === "call" || callee[0] === "apply") {
+          const dot = back(callee[1] - 1);
+          const method = m[dot] === "." ? wordEndingAt(back(dot - 1))?.[0] : undefined;
+          if (method !== undefined && (FILLING.has(method) || method === "map" || method === "concat")) ranges.push([open + 1, closeOf[open]!]);
+        }
+        const bodies = bodiesNamed(callee[0]);
+        ranges.push(...bodies, ...(writes.get(callee[0]) ?? []));
+        const dot = back(callee[1] - 1);
+        const run = (callee[0] === "call" || callee[0] === "apply" || callee[0] === "bind") && m[dot] === "." ? runBefore(dot) : undefined;
+        const runBodies = run === undefined ? [] : bodiesNamed(run);
+        if (run !== undefined) ranges.push(...runBodies, ...(writes.get(run) ?? []));
+        // The script's own function it is handed to may put what it is given besides into it (`this.push(a)` of
+        // `f.call(list, a)`, FIX-292 round 3): that call's arguments.
+        if (bodies.length > 0 || runBodies.length > 0 || (m[dot] !== "." && declaredName(callee[0]))) ranges.push([open + 1, closeOf[open]!]);
+        const owner = m[dot] === "." ? rootOf(dot, 0) : undefined;
+        if (owner !== undefined) ranges.push(...(writes.get(owner) ?? []));
+      }
+      if (steps > MAX_OWN_WORK) return fail();
+      const out: Direct = { ranges, writes: ownWrites, held, plain };
+      directMemo.set(w, out);
+      return out;
+    };
+    /**
+     * The names whose places are a name's (directOf, transitively), and which of them the join reader reads where they
+     * stand (the name, and its plain copies); undefined past MAX_REGION_NAMES names or a name's bound (fail closed).
+     */
+    const closureOf = (word: string): { names: string[]; plain: Set<string> } | undefined => {
+      const names = [word];
+      const seen = new Set(names);
+      const plain = new Set([word]);
+      for (let i = 0; i < names.length; i++) {
+        const direct = directOf(names[i]!);
+        if (direct === null) return undefined;
+        for (const name of direct.held) {
+          if (seen.has(name)) continue;
+          if (names.length >= MAX_REGION_NAMES) return undefined;
+          seen.add(name);
+          names.push(name);
+          if (plain.has(names[i]!) && direct.plain.includes(name)) plain.add(name);
+        }
+      }
+      return { names, plain };
+    };
+    /** Each name's own runs, all its places' (`all`) or but its writes' own level (`hidden`), read once (bounded by switchRuns). */
+    const directRunsMemo = new Map<string, readonly string[] | null>();
+    const directRuns = (word: string, hidden: boolean): readonly string[] | undefined => {
+      const key = `${hidden ? "h" : "a"}:${word}`;
+      const known = directRunsMemo.get(key);
+      if (known !== undefined) return known ?? undefined;
+      const direct = directOf(word);
+      const pieces =
+        direct === null ? undefined : rangePieces([...direct.ranges, ...(hidden ? direct.writes.flatMap(([s, e]) => hiddenSpans(s, e)) : direct.writes)]);
+      const runs = pieces === undefined ? undefined : switchRuns(pieces);
+      directRunsMemo.set(key, runs ?? null);
+      return runs;
+    };
+    /** Each name's own places hold a literal with a letter or a digit (reachedOwn), read once; undefined past a bound. */
+    const directTellingMemo = new Map<string, boolean | null>();
+    const directTelling = (word: string): boolean | undefined => {
+      const known = directTellingMemo.get(word);
+      if (known !== undefined) return known ?? undefined;
+      const direct = directOf(word);
+      const pieces = direct === null ? undefined : rangePieces([...direct.ranges, ...direct.writes]);
+      const out = pieces === undefined ? undefined : pieces.some((piece) => piece.kind === "text" && /[A-Za-z0-9]/.test(piece.text));
+      directTellingMemo.set(word, out ?? null);
+      return out;
+    };
+    /** The union of run sets, each once; undefined where one is (past a bound) or past MAX_RUNS_KEPT runs. */
+    const unionRuns = (sets: ReadonlyArray<readonly string[] | undefined>): string[] | undefined => {
+      const out = new Set<string>();
+      for (const set of sets) {
+        if (set === undefined) return undefined;
+        for (const run of set) out.add(run);
+        if (out.size > MAX_RUNS_KEPT) return undefined;
+      }
+      return [...out];
+    };
+    const runsMemo = new Map<string, readonly string[] | null>();
+    /**
+     * The runs of a switch method's name the script's own text holds where a name's value may come from (FIX-292 round
+     * 2b, round 3): its writes, what its uses put into it, what the calls of the function whose parameter, `arguments` or
+     * `this` it is give, the script's own functions and objects it is handed to and the arguments those calls give
+     * besides, a loop or a callback given it or the list a callback's method runs over, a catch's `try` block and the own
+     * code it runs, what the callers of an own function that returns it do with that call's value, the code its writes
+     * run, and the same of each name whose places are its. Undefined past the bounds (fail closed).
+     */
+    const regionRuns = (word: string): readonly string[] | undefined => {
+      const known = runsMemo.get(word);
+      if (known !== undefined) return known ?? undefined;
+      const closure = closureOf(word);
+      const runs = closure === undefined ? undefined : unionRuns(closure.names.map((name) => directRuns(name, false)));
+      runsMemo.set(word, runs ?? null);
+      return runs;
+    };
+    /**
+     * The runs of regionRuns' places that the join reader does not read where the name stands (FIX-292 round 3): all of
+     * them but those its writes, and a plain copy's, hold at their own level as plain operands (hiddenSpans).
+     */
+    const hiddenMemo = new Map<string, readonly string[] | null>();
+    const hiddenRuns = (word: string): readonly string[] | undefined => {
+      const known = hiddenMemo.get(word);
+      if (known !== undefined) return known ?? undefined;
+      const closure = closureOf(word);
+      const runs = closure === undefined ? undefined : unionRuns(closure.names.map((name) => directRuns(name, closure.plain.has(name))));
+      hiddenMemo.set(word, runs ?? null);
+      return runs;
+    };
+    /** Whether a literal with a letter or a digit is among regionRuns' places (reachedOwn); undefined past the bounds. */
+    const regionTelling = (word: string): boolean | undefined => {
+      const closure = closureOf(word);
+      if (closure === undefined) return undefined;
+      for (const name of closure.names) {
+        const one = directTelling(name);
+        if (one === undefined || one) return one;
+      }
+      return false;
+    };
+    /**
+     * The parts of a value's range whose literals the join reader does not read (FIX-292 round 3): a call's arguments, a
+     * list's or an object's inside, a group a member or a method is read off, and a literal one is read off.
+     */
+    const hiddenSpans = (start: number, end: number): Array<[number, number]> => {
+      const out: Array<[number, number]> = [];
+      for (let i = start; i < end; i++) {
+        const c = m[i]!;
+        const literal = literalAt.get(i);
+        if (literal !== undefined) {
+          const after = skip(literal);
+          if ((m[after] === "." && m[after + 1] !== ".") || m[after] === "[") out.push([i, literal]);
+          i = literal - 1;
+          continue;
+        }
+        if ((c === "(" || c === "[" || c === "{") && closeOf[i]! > i) {
+          const close = closeOf[i]!;
+          const head = back(i - 1);
+          const after = skip(close + 1);
+          const group = c === "(" && !(WORDISH.test(m[head] ?? "") || m[head] === ")" || m[head] === "]");
+          if (!group || (m[after] === "." && m[after + 1] !== ".") || m[after] === "[") out.push([i + 1, close]);
+          i = close;
+        }
+      }
+      return out;
+    };
+    /**
+     * What the script's own text may give a value in a range the join reader reads with a part it cannot read (FIX-292
+     * round 3, the scan's default, as the walk's tell reads such a part): the runs of a switch method's name of the
+     * literals the join reader does not read there (hiddenSpans), of the places a name the value reads may get its
+     * value from (hiddenPieces), and of the bodies of the script's own functions the range runs or hands on, with what
+     * a decoder or a character-code call in such a body gives (the folds at those offsets, by `folded`). Undefined past
+     * the reader's bounds (fail closed).
+     */
+    let reachedWork = 0;
+    const reached = (start: number, end: number, folded: (ranges: ReadonlyArray<readonly [number, number]>) => SpelledName[]): SpelledName[] | undefined => {
+      reachedWork += end - start;
+      if (reachedWork > MAX_REACHED_WORK) return undefined;
+      const ranges = hiddenSpans(start, end);
+      const runSets: Array<readonly string[] | undefined> = [];
+      const bodies: Array<[number, number]> = [];
+      for (const match of m.slice(start, end).matchAll(/(?<![\w$.])(?<!\.\s*)([A-Za-z_$][\w$]*)/g)) {
+        const k = start + match.index;
+        const name = match[1]!;
+        if (!valuePiece(k)) continue;
+        const after = skip(k + name.length);
+        const own = bodiesNamed(name);
+        if (own.length > 0) bodies.push(...own);
+        if (m[after] === "(" || /^\.\s*(?:call|apply|bind)\s*\(/.test(m.slice(after, after + 16))) continue;
+        if (OWN_WORDS.has(name) && name !== "this" && name !== "arguments") continue;
+        if (!declaredName(name) && name !== "this" && name !== "arguments") continue;
+        runSets.push(hiddenRuns(name));
+      }
+      // A method the range runs that the script writes (`new F().name()`): its body.
+      for (const match of m.slice(start, end).matchAll(/\.\s*([A-Za-z_$][\w$]*)\s*\(/g)) bodies.push(...bodiesNamed(match[1]!));
+      const inside = rangePieces([...ranges, ...bodies]);
+      const runs = unionRuns([...runSets, inside === undefined ? undefined : switchRuns(inside)]);
+      if (runs === undefined) return undefined;
+      return [...runs.map(textName), ...folded(bodies)];
+    };
+    /** The runs of a switch method's name the literals in `ranges` that may be part of a value hold (valuePiece); undefined past the bounds. */
+    const rangeRuns = (ranges: ReadonlyArray<readonly [number, number]>): readonly string[] | undefined => {
+      const pieces = rangePieces(ranges);
+      return pieces === undefined ? undefined : switchRuns(pieces);
+    };
+    /** The literals in `ranges` that may be part of a value (valuePiece), each a known text; undefined past the bounds. */
+    const rangePieces = (ranges: ReadonlyArray<readonly [number, number]>): SpelledName[] | undefined => {
+      literalPieces ??= [
+        ...strings.filter((literal) => literal.value !== "").map((literal): [number, string] => [literal.start, literal.value]),
+        ...templates.flatMap((template) => template.quasis.filter((quasi) => quasi !== "").map((quasi): [number, string] => [template.start, quasi])),
+      ].sort((a, b) => a[0] - b[0]);
+      const texts: SpelledName[] = [];
+      let steps = 0;
+      for (const [s, e] of ranges)
+        for (let i = firstAt(literalPieces, s); i < literalPieces.length && literalPieces[i]![0] < e; i++) {
+          if (++steps > MAX_OWN_WORK) return undefined;
+          if (valuePiece(literalPieces[i]![0])) texts.push(textName(literalPieces[i]![1]));
+        }
+      return texts;
+    };
+    return { own, read, regionRuns, rangeRuns, regionTelling, rangePieces, reached, iterated: new Set([...iterated, ...params.keys()]), sources, valueEnd };
   };
 
   // The calls, found in one pass; their inputs read by the join reader together.
@@ -2893,7 +3992,34 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
     const texts = textsOf(name);
     if (texts !== undefined) return texts.length === 1 ? textName(texts[0]!) : { kind: "choice", of: texts.map(textName) };
     if (runtimeText(s, e)) return UNKNOWN_NAME;
-    return ownRange(s, e) ? MARK_TEXT : MARK_UNKNOWN;
+    if (ownRange(s, e)) return MARK_TEXT;
+    // The script's own text and a part the scan does not know (FIX-292 round 3, the lead's call of 05:02, 2026-12-18):
+    // the known parts where the join reader reads them, each alternative decoded apart (decodedInput), and the own
+    // decoding besides where the script's own text may reach a part it reads as unknown (reachedOwn), as the walk's
+    // tellMark keeps it.
+    const known = holdsText(name) ? name : MARK_UNKNOWN;
+    return reachedOwn(s, e) ? choiceOf([known, MARK_TEXT]) : known;
+  };
+  /**
+   * Whether the script's own text may reach a part of the value in a range the join reader reads as unknown (FIX-292
+   * round 3): a literal inside a call's arguments, a list or an object there that may be part of a value (valuePiece),
+   * or one of the places a name there may get its value from (regionPieces); a literal at the range's own level is a
+   * part the join reader reads. A literal counts where it holds a letter or a digit; past the reader's bounds, yes.
+   */
+  const reachedOwn = (start: number, end: number): boolean => {
+    const reader = (ownReader ??= buildOwnReader());
+    const [s, e] = inner(start, end);
+    const telling = (pieces: readonly SpelledName[] | undefined): boolean =>
+      pieces === undefined || pieces.some((piece) => piece.kind === "text" && /[A-Za-z0-9]/.test(piece.text));
+    const nested = bracketsIn(start, end);
+    if (nested.length > 0 && telling(reader.rangePieces(nested))) return true;
+    for (const match of m.slice(s, e).matchAll(FREE_NAME)) {
+      const word = match[0].replace(/^[^A-Za-z_$]+/, "");
+      if (OWN_WORDS.has(word) && word !== "this" && word !== "arguments") continue;
+      if (!declaredName(word) && word !== "this" && word !== "arguments") continue;
+      if (reader.regionTelling(word) !== false) return true;
+    }
+    return false;
   };
   const choiceOf = (of: SpelledName[]): SpelledName => (of.length === 1 ? of[0]! : { kind: "choice", of });
   /**
@@ -2950,7 +4076,34 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
     else if (call.fn === "parse" && jsonCopy(args[0]![0], args[0]![1])) name = JSON_PART;
     else {
       const decoding = call.fn === "parse" ? jsonStrings : (GLOBAL_DECODERS[call.fn] ?? METHOD_DECODERS[call.fn]);
-      name = decodedInput(decoding, choiceOf((inputs.get(call) ?? []).map(inputAt)));
+      const input = choiceOf((inputs.get(call) ?? []).map(inputAt));
+      name = decodedInput(decoding, input);
+      // A decoding that keeps a text's letters (a URL's, HTML's, JSON's) of a value read at run time keeps the script's
+      // own runs of a switch method's name beside it (FIX-292, review round 1's finding 6, as the walk's keptLetters):
+      // the literals the join reader reads decoded where they stand, each run open only where a part beside it may
+      // stand (letterRuns); the literals inside a part it does not read (a call's arguments, a list) with any text
+      // around them.
+      const escapes = Object.hasOwn(LETTER_DECODINGS, call.fn) ? LETTER_DECODINGS[call.fn] : undefined;
+      if (escapes !== undefined && !ownText(input)) {
+        const loose: Array<[number, number]> = [];
+        for (const [s, e] of inputs.get(call) ?? []) {
+          const read = stringAt.get(s) ?? templateAt.get(s);
+          if ((read !== undefined && read.end === e) || holdsText(spelled.get(s) ?? UNKNOWN_NAME)) loose.push(...bracketsIn(s, e));
+          else loose.push([s, e]);
+        }
+        const precise = inProgress(input) ? undefined : letterRuns(input, escapes, UNKNOWN_NAME, wholeSwitch);
+        const runs = (ownReader ??= buildOwnReader()).rangeRuns(loose);
+        name =
+          precise === undefined || runs === undefined
+            ? choiceOf([name, UNREAD_NAME])
+            : choiceOf([name, ...precise, ...runs.map((run): SpelledName => ({ kind: "join", parts: [UNKNOWN_NAME, textName(run), UNKNOWN_NAME] }))]);
+      } else if (escapes === undefined && decoding !== undefined && !ownText(input) && !inProgress(input)) {
+        // A decoder by groups (base64): a switch method's whole name a known text of the script's own spells decoded
+        // alone, beside a value read at run time (as the walk reads it, the lead's call of 05:02, 2026-12-18).
+        const whole = wholeDecodings(input, decoding, UNKNOWN_NAME, wholeSwitch);
+        if (whole === undefined) name = choiceOf([name, MARK_TEXT]);
+        else if (whole.length > 0) name = choiceOf([name, ...whole]);
+      }
     }
     at.set(call.start, { name, end: call.end });
   };
@@ -3083,16 +4236,33 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
       const word = /^[A-Za-z_$][\w$]*/.exec(m.slice(k, k + MAX_KEY))?.[0];
       // A literal's word: its text (round 8), `null`'s and `undefined`'s as a join of text reads them.
       if (word !== undefined && Object.hasOwn(KEYWORD_TEXTS, word)) return { name: KEYWORD_TEXTS[word]!, end: chain.end };
-      if (word === undefined || (!reader.iterated.has(word) && word !== "new")) return undefined;
+      if (word === undefined || (!reader.iterated.has(word) && word !== "new")) {
+        // The join reader reads the name by its values where it stands; the text test reads too what the script's own
+        // text may give it where it is no text of the script's own, or one the scan cannot spell (round 2b).
+        if (word !== undefined && word !== "new") spellName(word, k, chain.end);
+        return undefined;
+      }
     }
     const folded = foldChain(k, chain.end) ?? numberInBase(k, chain.end);
     if (folded) return { name: folded, end: chain.end };
     const read = reader.read(k, chain.end);
     // Past a bound of the reader the operand is unread (fail closed), as the walk's reader reads a value past its own.
     if (read.bounded) return { name: UNREAD_NAME, end: chain.end };
-    if (!read.own) return runtimeList(k, chain);
+    if (!read.own) {
+      // A value read at run time as a whole (a platform object's read, a run's parameter): no text of the script's.
+      if (runtimeText(k, chain.end)) return { name: RUNTIME_NAME, end: chain.end };
+      // A list's elements as the walk reads them, and the script's own text where it may come from besides (mixedOperand).
+      // A list the scan reads the elements of, but not every fill of: a value read at run time besides.
+      const list = runtimeList(k, chain);
+      const mixed = keptCall(k, chain.end) ?? mixedOperand(k, chain.end);
+      const listed = list && { name: choiceOf([list.name, UNKNOWN_NAME]), end: list.end };
+      return listed && mixed ? { name: choiceOf([listed.name, mixed.name]), end: chain.end } : (listed ?? mixed);
+    }
     if (read.joinable) {
       const pieces = [...read.pieces].map(textName);
+      // A member's or a call's value of the script's own literals, any number of them in any order (a member the script
+      // appends to, round 3): the text test reads them so too, as the container form does.
+      if (chain.links > 0 && pieces.length > 1 && spellings.length < MAX_PIECES) spellings.push(repeated(choiceOf(pieces)));
       return { name: pieces.length === 0 ? textName("") : repeated(choiceOf(pieces)), end: chain.end };
     }
     // The script's own text the scan does not spell is any text (the lead's ruling (A), round 8), but a number, a truth
@@ -3101,7 +4271,102 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
     // only in the container form, as the walk's reads it).
     const chars = read.preserving ? characterBound([...read.pieces].map(textName)) : undefined;
     const bound = chars !== undefined && read.valued ? repeated(choiceOf([chars, NUMBER_TEXT, BOOLEAN_TEXT])) : chars;
+    spellRuns([...read.pieces].map(textName));
     return { name: chainResult(k, chain.end) ?? bound ?? UNREAD_NAME, end: chain.end };
+  };
+  /**
+   * The text test's reading of the script's own text the scan cannot spell, or of a value it reads as no text of the
+   * script's own that the script's own text may reach (FIX-292 round 2b, the lead's call of 05:02, 2026-12-18): the runs
+   * of a switch method's name the script's literals hold there, any number of them in any order, so that the script's
+   * own text that alone spells a whole name is refused as the never list; a name whole only with a run-time part is not.
+   */
+  const spellRuns = (pieces: readonly SpelledName[]): void => {
+    if (pieces.length === 0 || spellings.length >= MAX_PIECES) return;
+    const runs = switchRuns(pieces);
+    if (runs === undefined) spellings.push(UNREAD_NAME);
+    else if (runs.length > 0) spellings.push(repeated(choiceOf(runs.map(textName))));
+  };
+  /** A name the join reader reads by its values (operand): its spelling for the text test (spellRuns), read once a name. */
+  const spelledNames = new Set<string>();
+  const spellName = (word: string, k: number, end: number): void => {
+    if (spelledNames.has(word) || OWN_WORDS.has(word)) return;
+    spelledNames.add(word);
+    const reader = (ownReader ??= buildOwnReader());
+    const read = reader.read(k, end);
+    if (read.bounded) return;
+    if (!read.own) {
+      const runs = reader.regionRuns(word);
+      if (runs === undefined) spellings.push(UNREAD_NAME);
+      else if (runs.length > 0) spellings.push(repeated(choiceOf(runs.map(textName))));
+    } else if (!read.joinable) spellRuns([...read.pieces].map(textName));
+  };
+  /**
+   * A value the scan reads as no text of the script's own, where the script's own text may reach it too (FIX-292, the
+   * lead's call of 05:02, 2026-12-18): a value read at run time, or any of the runs of a switch method's name the
+   * script's own text holds where it may come from (regionRuns), any number of them in any order. So the script's own
+   * text there keeps its form: the straddle's X where a run lies in a name beside a run-time part, never-blocked where
+   * the runs alone spell one. Past the reader's bounds, any text (fail closed); undefined where no such run reaches it.
+   */
+  /**
+   * The language's function that keeps its argument's letters (an encoding, a URL's or JSON's, a conversion to text) on
+   * a value the scan reads as a run-time one (FIX-292, review round 1's finding 6): the runs of a switch method's name
+   * its argument's own text holds, each with any text around it (kept on the walk), so the whole-name form and the
+   * straddle keep through it; a conversion to text, its argument as it is. Undefined for any other value.
+   */
+  const keptCall = (k: number, end: number): { name: SpelledName; end: number } | undefined => {
+    // A text's `concat` by `.call` (`String.prototype.concat.call(a, b)`): the join of its receiver and arguments.
+    const concat = CONCAT_CALL.exec(m.slice(k, k + 48));
+    if (concat) {
+      const open = k + concat[0].length - 1;
+      const given = argumentsAt(open);
+      if (!given || given.length === 0 || skip(closeOf[open]! + 1) < end) return undefined;
+      const parts = scannedNames(
+        masked,
+        given.map(([s]) => skip(s)),
+        (at) => operand(at),
+      );
+      return parts.length === given.length ? { name: { kind: "join", parts }, end } : undefined;
+    }
+    const call = KEEPING_CALL.exec(m.slice(k, k + 32));
+    if (!call) return undefined;
+    const open = k + call[0].length - 1;
+    const first = argumentsAt(open)?.[0];
+    if (first === undefined || closeOf[open]! + 1 !== skip(closeOf[open]! + 1) || skip(closeOf[open]! + 1) < end) return undefined;
+    const [reading] = scannedNames(masked, [skip(first[0])], (at) => operand(at));
+    if (reading === undefined) return undefined;
+    if (call[1] === "String") return { name: reading, end };
+    const runs = switchRuns([reading]);
+    if (runs === undefined) return { name: choiceOf([UNKNOWN_NAME, UNREAD_NAME]), end };
+    return { name: choiceOf([UNKNOWN_NAME, ...runs.map((run): SpelledName => ({ kind: "join", parts: [UNKNOWN_NAME, textName(run), UNKNOWN_NAME] }))]), end };
+  };
+  const mixedOperand = (k: number, end: number): { name: SpelledName; end: number } | undefined => {
+    const root = /^[A-Za-z_$][\w$]*/.exec(m.slice(k, k + MAX_KEY))?.[0];
+    if (root === undefined || root === "new") return undefined;
+    // Where it may come from, and what its own expression holds: its arguments, its callbacks' returns, the bodies of
+    // the script's own function it calls.
+    const named = ownReader!.regionRuns(root);
+    // The script's own function the chain runs, directly or by `.call`, `.apply` or `bind` (round 3): its body.
+    const after = skip(k + root.length);
+    const runs = m[after] === "(" || /^\.\s*(?:call|apply|bind)\s*\(/.test(m.slice(after, after + 16));
+    const called = runs ? bodiesNamed(root) : [];
+    const held = ownReader!.rangeRuns([[k, end], ...called]);
+    if (named === undefined || held === undefined) return { name: choiceOf([UNKNOWN_NAME, UNREAD_NAME]), end };
+    const kept = [...new Set([...named, ...held])];
+    // What a decoder or a character-code call in that body gives may be its value too (round 3): the script's own text
+    // the scan cannot fold there is any text.
+    const folded = foldsIn(called);
+    if (kept.length === 0 && folded.length === 0) return undefined;
+    const own = repeated(choiceOf([...kept.map(textName), ...folded]));
+    if (spellings.length < MAX_PIECES) spellings.push(own);
+    return { name: choiceOf([UNKNOWN_NAME, repeated(choiceOf([UNKNOWN_NAME, ...kept.map(textName), ...folded]))]), end };
+  };
+  /** The folds (a decoder's, a character-code call's) whose calls start in `ranges` and spell more than a value read at run time. */
+  const foldsIn = (ranges: ReadonlyArray<readonly [number, number]>): SpelledName[] => {
+    const out: SpelledName[] = [];
+    if (ranges.length === 0) return out;
+    for (const [start, fold] of at)
+      if (ranges.some(([s, e]) => start >= s && start < e) && !allUnknown(fold.name) && !out.includes(fold.name)) out.push(fold.name);
+    return out;
   };
   /**
    * What a list that holds a value read at run time gives where the walk reads it (round 8, the lead's ruling on the
@@ -3112,9 +4377,15 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
   const runtimeList = (k: number, chain: { end: number; links: number }): { name: SpelledName; end: number } | undefined => {
     if (chain.links === 0) {
       const word = /^[A-Za-z_$][\w$]*/.exec(m.slice(k, k + MAX_KEY))![0];
-      const sources = ownReader!.sources(word);
-      const names = sources?.map(([s, e]) => elementsAt(s, e));
-      return names && names.every((name) => name !== undefined) ? { name: choiceOf(names as SpelledName[]), end: chain.end } : undefined;
+      // A name's elements, read once a name (a callback's parameter many lists give stands in many places).
+      let known = listedNames.get(word);
+      if (known === undefined) {
+        const sources = ownReader!.sources(word);
+        const names = sources?.map(([s, e]) => elementsAt(s, e));
+        known = names && names.every((name) => name !== undefined) ? choiceOf(names as SpelledName[]) : null;
+        listedNames.set(word, known);
+      }
+      return known === null ? undefined : { name: known, end: chain.end };
     }
     let dot = -1;
     let method = "";
@@ -3212,32 +4483,344 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
    * literals, numbers or patterns, run by the engine on each text the chain may be; undefined for any other chain.
    */
   const regexAt = new Map(masked.regexes.map((regex) => [regex.start, regex]));
+  /**
+   * The language's replacement run by `.call` or `.apply` on a literal (`String.prototype.replace.call('…', p, f)`,
+   * `''.replace.apply('…', [p, f])`, FIX-292): that literal, the method, the `(` of the call, and the arguments the
+   * replacement takes: `.call`'s others, `.apply`'s list's elements where the scan lists them (appliedList; else
+   * undefined, which foldChain reads failing closed).
+   */
+  const calledReplacement = (
+    k: number,
+  ): { literal: { value: string; end: number }; method: string; open: number; args: Array<[number, number]> | undefined } | undefined => {
+    const empty = stringAt.get(k);
+    const owner = empty === undefined ? /^String\s*\.\s*prototype(?![\w$])/.exec(m.slice(k, k + 32)) : null;
+    const head = empty !== undefined ? (empty.value === "" ? empty.end : -1) : owner ? k + owner[0].length : -1;
+    if (head < 0) return undefined;
+    const link = /^\s*\.\s*(replace(?:All)?)\s*\.\s*(call|apply)\s*\(/.exec(m.slice(head, head + MAX_KEY));
+    if (!link) return undefined;
+    const open = head + link[0].length - 1;
+    const given = argumentsAt(open);
+    const receiver = given?.[0];
+    if (receiver === undefined) return undefined;
+    const [s, e] = inner(receiver[0], receiver[1]);
+    const literal = stringAt.get(s);
+    if (literal === undefined || literal.end !== e) return undefined;
+    const list = given![1];
+    const args = link[2] === "call" ? given!.slice(1) : list === undefined ? [] : appliedList(list[0], list[1]);
+    return { literal, method: link[1]!, open, args };
+  };
+  /**
+   * The elements of a list given to `.apply` where the scan lists them (FIX-292): a literal's with no spread, or those
+   * of a variable written once as such a literal and named nowhere else; undefined for any other list.
+   */
+  const appliedList = (start: number, end: number): Array<[number, number]> | undefined => {
+    let [s, e] = inner(start, end);
+    const word = /^[A-Za-z_$][\w$]*$/.exec(m.slice(s, e))?.[0];
+    if (word !== undefined) {
+      const sites = context.assignedAt?.(word) ?? [];
+      const named = m.match(new RegExp(`(?<![\\w$.])${word.replace(/\$/g, "\\$")}(?![\\w$])`, "g"))?.length ?? 0;
+      if (sites.length !== 1 || named !== 2 || m[sites[0]!] !== "[" || closeOf[sites[0]!]! < 0) return undefined;
+      [s, e] = [sites[0]!, closeOf[sites[0]!]! + 1];
+    }
+    if (m[s] !== "[" || closeOf[s] !== e - 1) return undefined;
+    const elements = argumentsAt(s) ?? [];
+    return elements.some(([a, b]) => a >= b || m.startsWith("...", skip(a))) ? undefined : elements;
+  };
+  /**
+   * A replacement by a list the scan does not list, failing closed (FIX-292): the receiver's text as it stands, a value
+   * the scan cannot read, or any word of the receiver's text with what a match left beside it, so a name the script's
+   * own template spells whole keeps its form.
+   */
+  const unlistedReplacement = (text: string): SpelledName =>
+    choiceOf([
+      textName(text),
+      UNKNOWN_NAME,
+      ...[...new Set(text.match(/[\w$]+/g) ?? [])]
+        .slice(0, MAX_PIECES)
+        .map((word): SpelledName => ({ kind: "join", parts: [UNKNOWN_NAME, textName(word), UNKNOWN_NAME] })),
+    ]);
   const foldChain = (k: number, end: number): SpelledName | undefined => {
-    const literal = stringAt.get(k);
+    const called = calledReplacement(k);
+    const literal = called?.literal ?? stringAt.get(k);
     if (literal === undefined) return undefined;
     let texts: unknown[] = [literal.value];
+    // Once a replacement the scan cannot fold fills the text (FIX-292): its parts, the texts folded with a hole in each
+    // match's place and what the replacement gives there.
+    let parts: SpelledName[] | undefined;
     let j = literal.end;
     for (let links = 0; links < 64; links++) {
-      const dot = skip(j);
-      if (dot >= end) break;
-      if (m[dot] !== ".") return undefined;
-      const name = /^\s*([A-Za-z_$][\w$]*)\s*\(/.exec(m.slice(dot + 1, dot + 1 + MAX_KEY));
-      if (!name || !FOLD_METHODS.has(name[1]!) || texts.some((text) => typeof text !== "string")) return undefined;
-      const open = dot + name[0].length;
-      const args = argumentsAt(open);
+      let method: string;
+      let open: number;
+      let args: Array<[number, number]> | undefined;
+      if (links === 0 && called !== undefined) {
+        [method, open] = [called.method, called.open];
+        args = called.args;
+        // A list the scan does not list, where the call ends the chain: fail closed.
+        if (args === undefined) return skip(closeOf[open]! + 1) >= end ? unlistedReplacement(literal.value) : undefined;
+      } else {
+        const dot = skip(j);
+        if (dot >= end) break;
+        if (m[dot] !== ".") return undefined;
+        const name = /^\s*([A-Za-z_$][\w$]*)\s*\(/.exec(m.slice(dot + 1, dot + 1 + MAX_KEY));
+        if (!name) return undefined;
+        [method, open] = [name[1]!, dot + name[0].length];
+        args = argumentsAt(open);
+      }
+      // A text method after a replacement the scan cannot fold (FIX-292, review round 1's finding 6): the runs of a
+      // switch method's name the parts hold, each with any text around it, as the walk's derivations keep them (kept).
+      if (parts !== undefined && method !== "replace" && method !== "replaceAll" && keeps(method)) {
+        parts = keptRuns(parts);
+        if (parts === undefined) return undefined;
+        if (!args) return undefined;
+        j = closeOf[open]! + 1;
+        continue;
+      }
+      // A list a split made, joined by a value the scan cannot fold (review round 1's finding 6): its elements with any
+      // text between them.
+      if (method === "split" && parts === undefined && args !== undefined && texts.every((text) => typeof text === "string")) {
+        const values = args.map(([s, e]) => foldValueAt(s, e));
+        if (values.some((value) => value === undefined)) return undefined;
+        const results = foldTextCall(
+          "split",
+          texts as string[],
+          values.map((value) => [value!.value]),
+          foldBudget,
+        );
+        if (!results) return undefined;
+        texts = results;
+        j = closeOf[open]! + 1;
+        continue;
+      }
+      if (method === "join" && parts === undefined && texts.length > 0 && texts.every((text) => Array.isArray(text)) && args !== undefined) {
+        const separator = args[0] === undefined ? { value: "," } : foldValueAt(args[0][0], args[0][1]);
+        if (separator !== undefined && typeof separator.value === "string") {
+          texts = (texts as unknown[][]).map((list) =>
+            list.map((element) => (element === null || element === undefined ? "" : String(element))).join(separator.value as string),
+          );
+          j = closeOf[open]! + 1;
+          continue;
+        }
+        if (separator === undefined) {
+          parts = [
+            choiceOf(
+              (texts as unknown[][]).map((list): SpelledName => ({
+                kind: "join",
+                parts: list.flatMap((element, i) => [...(i > 0 ? [UNKNOWN_NAME] : []), textName(String(element ?? ""))]),
+              })),
+            ),
+          ];
+          j = closeOf[open]! + 1;
+          continue;
+        }
+      }
+      if (!FOLD_METHODS.has(method) || texts.some((text) => typeof text !== "string")) return undefined;
       if (!args) return undefined;
+      const replacing = method === "replace" || method === "replaceAll";
       const values: FoldValue[][] = [];
       for (const [s, e] of args) {
         const value = foldValueAt(s, e);
-        if (value === undefined) return undefined;
+        if (value === undefined) break;
         values.push([value.value]);
       }
-      const results = foldTextCall(name[1]!, texts as string[], values, foldBudget);
+      if (replacing && args.length >= 2 && values.length >= 1 && (values.length < 2 || parts !== undefined)) {
+        const filled = holedFold(method, parts ?? texts.map((text) => textName(text as string)), values[0]!, args[1]!);
+        if (filled === undefined) return undefined;
+        parts = filled;
+        j = closeOf[open]! + 1;
+        continue;
+      }
+      // A text method given a value the scan cannot fold (a pad's filler, a slice's bound): as after a replacement.
+      if (parts === undefined && values.length < args.length && keeps(method)) {
+        parts = keptRuns(texts.map((text) => textName(text as string)));
+        if (parts === undefined) return undefined;
+        j = closeOf[open]! + 1;
+        continue;
+      }
+      if (parts !== undefined || values.length < args.length) return undefined;
+      const results = foldTextCall(method, texts as string[], values, foldBudget);
       if (!results) return undefined;
       texts = [...new Set(results)];
       j = closeOf[open]! + 1;
     }
+    if (parts !== undefined) return parts.length === 1 ? parts[0]! : { kind: "join", parts };
     return choiceOf(texts.map((text) => (text === null ? NULL_TEXT : text === undefined ? UNDEFINED_TEXT : textName(String(text)))));
+  };
+  /**
+   * A replacement the scan cannot fold, by a pattern it can (FIX-292, as the walk's holedReplace): each known text of
+   * `parts` folded with a hole in each match's place, the hole what the replacement at `given` gives (givenName); a value
+   * read at run time, or the script's own text the scan cannot spell, stays itself. Undefined where a part or the fold
+   * cannot be read so.
+   */
+  const holedFold = (method: string, parts: readonly SpelledName[], pattern: readonly FoldValue[], given: [number, number]): SpelledName[] | undefined => {
+    const filled = givenName(given[0], given[1]);
+    const out: SpelledName[] = [];
+    for (const part of parts) {
+      const known = textsOf(part);
+      if (known === undefined) {
+        if (part !== UNKNOWN_NAME && part !== UNREAD_NAME) return undefined;
+        out.push(part);
+        continue;
+      }
+      if (known.some((text) => text.includes(HOLE))) return undefined;
+      const results = foldTextCall(method, known, [pattern, [HOLE]], foldBudget);
+      if (!results) return undefined;
+      const choices: SpelledName[] = [];
+      for (const result of results) {
+        if (typeof result !== "string") return undefined;
+        const pieces = result.split(HOLE);
+        const joined: SpelledName[] = [];
+        pieces.forEach((piece, i) => {
+          if (i > 0) joined.push(filled);
+          if (piece !== "") joined.push(textName(piece));
+        });
+        choices.push(joined.length === 0 ? textName("") : joined.length === 1 ? joined[0]! : { kind: "join", parts: joined });
+      }
+      // One way: its pieces stand as parts of their own, which a later replacement folds again.
+      const only = choices.length === 1 ? choices[0]! : undefined;
+      if (only?.kind === "join") out.push(...only.parts);
+      else out.push(choiceOf(choices));
+    }
+    return out;
+  };
+  /**
+   * What a replacement gives at each match (FIX-292): a function's returns where the value holds one (written there, or
+   * the script's own by its name, each of a choice), else the value; each read by the join reader, all of the script's
+   * in one pass (read once; one read while they are read is unread, fail closed). A value that may hold a `$` (a
+   * pattern of the receiver's text, which the engine expands) is the script's own text the scan cannot spell besides.
+   */
+  let givenNames: Map<number, SpelledName> | undefined;
+  let readingGiven = false;
+  /**
+   * Each function body's own returns (review round 1's finding 7: one pass for all of them): where each `return`'s value
+   * starts, by the body it stands in, the innermost (a nested function's returns are its own), keyed by the body's `{`.
+   */
+  let ownReturns: Map<number, number[]> | undefined;
+  const returnsOf = (body: number): number[] => {
+    if (ownReturns === undefined) {
+      ownReturns = new Map();
+      const bodies: Array<[number, number]> = [];
+      for (const match of m.matchAll(FUNCTION_START)) {
+        const open = match.index + match[0].length - 1;
+        const brace = closeOf[open]! < 0 ? -1 : skip(closeOf[open]! + 1);
+        if (brace >= 0 && m[brace] === "{" && closeOf[brace]! >= 0) bodies.push([brace, closeOf[brace]! + 1]);
+      }
+      for (const match of m.matchAll(/=>\s*\{/g)) {
+        const brace = match.index + match[0].length - 1;
+        if (closeOf[brace]! >= 0) bodies.push([brace, closeOf[brace]! + 1]);
+      }
+      bodies.sort((x, y) => x[0] - y[0]);
+      const stack: Array<[number, number]> = [];
+      let next = 0;
+      for (const match of m.matchAll(/(?<![\w$.])return(?![\w$])\s*/g)) {
+        const at = match.index;
+        for (; next < bodies.length && bodies[next]![0] < at; next++) {
+          while (stack.length > 0 && stack[stack.length - 1]![1] <= bodies[next]![0]) stack.pop();
+          stack.push(bodies[next]!);
+        }
+        while (stack.length > 0 && stack[stack.length - 1]![1] <= at) stack.pop();
+        const body = stack[stack.length - 1];
+        const value = at + match[0].length;
+        if (body === undefined || m[value] === ";" || m[value] === "}") continue;
+        const list = ownReturns.get(body[0]);
+        if (list) list.push(value);
+        else ownReturns.set(body[0], [value]);
+      }
+    }
+    return ownReturns.get(body) ?? [];
+  };
+  /** A function written at `a` (`function (…) {…}`, an arrow): its own returns' starts, an arrow's expression body; undefined for none. */
+  const inlineReturns = (a: number): number[] | undefined => {
+    const head = FUNCTION_HEAD.exec(m.slice(a, a + MAX_KEY));
+    let close: number;
+    if (head) close = closeOf[a + head[0].length - 1]!;
+    else if (m[a] === "(") close = closeOf[a]!;
+    else {
+      const word = /^[A-Za-z_$][\w$]*/.exec(m.slice(a, a + MAX_KEY))?.[0];
+      if (word === undefined || !m.startsWith("=>", skip(a + word.length))) return undefined;
+      close = a + word.length - 1;
+    }
+    if (close < 0) return undefined;
+    const after = skip(close + 1);
+    if (head) return m[after] === "{" ? returnsOf(after) : undefined;
+    if (!m.startsWith("=>", after)) return undefined;
+    const body = skip(after + 2);
+    return m[body] === "{" ? returnsOf(body) : [body];
+  };
+  const givenStarts = (s: number, e: number): { starts: number[]; called: boolean } => {
+    const [a, b] = inner(s, e);
+    const inline = inlineReturns(a);
+    if (inline !== undefined) return { starts: inline, called: true };
+    const starts: number[] = [];
+    let called = false;
+    const text = m.slice(a, b);
+    // A function inside another value (a choice of functions): the returns in its text, read where they stand.
+    if (/(?<![\w$.])function(?![\w$])|=>/.test(text)) {
+      called = true;
+      for (const match of text.matchAll(/(?<![\w$.])return(?![\w$])\s*/g)) {
+        const at = a + match.index + match[0].length;
+        if (m[at] !== ";" && m[at] !== "}") starts.push(at);
+      }
+      for (const match of text.matchAll(/=>\s*/g)) {
+        const at = a + match.index + match[0].length;
+        if (m[at] !== "{") starts.push(at);
+      }
+    }
+    // The script's own functions by their names: their bodies' own returns.
+    for (const word of text.matchAll(/(?<![\w$.])[A-Za-z_$][\w$]*/g))
+      for (const [from] of bodiesNamed(word[0])) {
+        called = true;
+        starts.push(...returnsOf(from));
+      }
+    return { starts: called ? starts : [a], called };
+  };
+  const givenName = (s: number, e: number): SpelledName => {
+    if (givenNames === undefined) {
+      if (readingGiven) return UNREAD_NAME;
+      readingGiven = true;
+      try {
+        const all: number[] = [];
+        const sites: Array<[number, number[]]> = [];
+        // A replacement's own (`t.replace(p, f)`), or one run by `.call` (`String.prototype.replace.call(t, p, f)`), whose
+        // replacement is its third argument, or by `.apply`, the second element of the list the scan lists.
+        for (const match of m.matchAll(/\.\s*replace(?:All)?\s*(?:\.\s*(call|apply)\s*)?\(/g)) {
+          const args = argumentsAt(match.index + match[0].length - 1);
+          const list = match[1] === "apply" ? args?.[1] : undefined;
+          const given = match[1] === "apply" ? (list === undefined ? undefined : appliedList(list[0], list[1])?.[1]) : args?.[match[1] === undefined ? 1 : 2];
+          if (given === undefined) continue;
+          const { starts } = givenStarts(given[0], given[1]);
+          sites.push([given[0], starts]);
+          all.push(...starts);
+        }
+        const names = scannedNames(masked, all, (at) => operand(at));
+        const byStart = new Map(all.map((at, i) => [at, names[i]!]));
+        givenNames = new Map();
+        for (const [site, starts] of sites) {
+          const read = starts.map((at) => byStart.get(at) ?? UNREAD_NAME);
+          const name = read.length === 0 ? UNDEFINED_TEXT : choiceOf(read);
+          givenNames.set(site, holdsDollar(name) ? choiceOf([name, UNREAD_NAME]) : name);
+        }
+      } finally {
+        readingGiven = false;
+      }
+    }
+    return givenNames.get(inner(s, e)[0]) ?? givenNames.get(s) ?? UNREAD_NAME;
+  };
+  /** Whether a name may hold a `$`: a text that holds one, or a part the scan does not spell of the script's own. */
+  const holdsDollar = (name: SpelledName): boolean => {
+    const seen = new Set<SpelledName>();
+    const left: SpelledName[] = [name];
+    while (left.length > 0) {
+      const next = left.pop()!;
+      if (seen.has(next)) continue;
+      seen.add(next);
+      if (seen.size > 256) return true;
+      if (next.kind === "text") {
+        if (next.text.includes("$")) return true;
+      } else if (next.kind === "join") left.push(...next.parts);
+      else if (next.kind === "choice") left.push(...next.of);
+      else if (next.kind === "unread") return true;
+    }
+    return false;
   };
   const foldBudget = { calls: 0 };
   /** A literal argument's value: a text, a number, a pattern, `undefined`; undefined for any other. */
@@ -3255,7 +4838,15 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
     const number = NUMBER.test(text.replace(/^-/, "")) ? Number(text) : undefined;
     return number !== undefined && !Number.isNaN(number) ? { value: number } : undefined;
   };
-  const folds: ScanFolds = { at, unread, operand };
+  const reachedAt = (start: number): SpelledName[] | undefined => {
+    const reader = (ownReader ??= buildOwnReader());
+    const end = reader.valueEnd(start);
+    if (end === undefined) return undefined;
+    // An object's or a list's literal is read by its members and elements, each a value of its own.
+    if ((m[start] === "{" || m[start] === "[") && closeOf[start]! + 1 >= back(end - 1) + 1) return [];
+    return reader.reached(start, end, foldsIn);
+  };
+  const folds: ScanFolds = { at, unread, operand, spellings, reached: reachedAt };
   FOLDS.set(masked, folds);
   return folds;
 }
@@ -3277,6 +4868,8 @@ const KEYWORD_TEXTS: Readonly<Record<string, SpelledName>> = {
   Infinity: textName("Infinity"),
 };
 
+/** What a replacement the scan folds with a hole puts in each match's place (holedFold): no script's text holds it. */
+const HOLE = "\uE000\uE001";
 /** Parentheses around a chain followed out to the chain or template that reads it, at most. */
 const MAX_GROUPS = 64;
 /** A name grown by `+=` (its first letter tested first: the look back runs once a name). */

@@ -951,8 +951,8 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
 ### Security
 
 - **What the analyzer's model of a script completes but may resolve to the wrong value is one rule,
-  `EXEC-UNMODELED`, tier X, for the class** (FIX-152; OD-68 E8-Q7; FIX-292 closes the routes it still
-  reads as one it cannot tell). FIX-112 refuses what the
+  `EXEC-UNMODELED`, tier X, for the class** (FIX-152; OD-68 E8-Q7; FIX-292 reads the routes FIX-152
+  read as one it cannot tell: below). FIX-112 refuses what the
   analysis cannot complete or resolve; this class completes, and reads a write or a never-list switch
   behind it as data or as no effect: `with`; reflection, `Proxy`, the descriptor and prototype APIs
   and `Object` taken as a value; a copy, a destructuring pattern (a declaration's, an assignment's, a
@@ -988,11 +988,10 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
   the script's own text names a target: a value read at run time spells nothing there, so a run-time
   value before a literal that may complete a switch method's name (`x + 'tion'`) is the container
   form, X, and a run-time value grown by `+=` in a script of the class is X. Through a replacement
-  that may fill the script's own template with such a value, by a callback or by a text, the
-  template's own text is not read either, so kept in a container as the script's only form such a
-  template is no form, even where its own text spells a switch method's name whole or may complete
-  one beside the fill, where the same text joined by `+` with such a value is never-blocked, or X
-  (FIX-292 closes this); one by a callback run by `.apply` is the false block below. One
+  that fills the script's own template with such a value, by a callback or by a text, FIX-292 reads
+  the template's own text where it stands, as the `+` join does (never-blocked where it spells a
+  switch method's name whole, X where it may complete one beside the fill); one by a callback run by
+  `.apply` with a list FIX-292 does not read as `.call` is the false block below. One
   reader of the script's own literals per path serves the container form, this test and a decoder's
   input alike: joins in every form (`+`, `+=`, `concat`, a template, a list's `join`, a loop's or a
   callback's sum, `reduce`), lists (an array, `push`, `unshift`, an element written, `Array.from`,
@@ -1017,8 +1016,9 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
   `.call` or `.apply`, a JSON copy of its own data (its strings are read where the script builds
   them) and a value that reads itself. A value is one it cannot tell where a value read at run time
   or code the analyzer does not see may reach it (a parameter given one, a name inside `with`, such
-  code's result), and so, still, is a value the script's own code gives through some routes the
-  reader does not follow: no container form is made there (FIX-292 closes them); a text method it
+  code's result), and FIX-292 reads a value the script's own code gives through a route the reader
+  does not follow as the script's own text unless such a value may reach it too (below); a text
+  method it
   cannot fold is any text of the characters its inputs hold, and one it cannot tell where some of
   those characters may come from a value read at run time (a template a callback fills with a
   record's values, save through `.apply`: below), a number spells digits only (in a base over ten a
@@ -1050,7 +1050,8 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
   list's `join`, a sum or `reduce` in a container, as its `+` join was, around a `null` too; a script
   that keeps a run-time value before a literal that may complete a switch method's name in a
   container is X, which `--allow EXEC-UNMODELED` lifts (through a replacement that fills its own
-  template it keeps its verdict: FIX-292; by a callback run by `.apply`, the false block below); a
+  template too, by FIX-292; by a callback run by `.apply` with a list it does not read as `.call`,
+  the false block below); a
   script that keeps the script's own text the
   analyzer cannot spell in a container (a counter in base 31 to 36 among them, which a key written in
   base 10 or as a literal avoids, a value its own code
@@ -1069,10 +1070,13 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
   rejects (a URL-safe `-` or `_`, a lone `%`), which the analyzer reads as its own text it cannot
   fold (FIX-243 narrows this to a container handed to code the analyzer does not see); a script with
   no form of the class that decodes a value read at run time, or joins one with its own text (a
-  template a callback fills with a record's values too), keeps its verdict, save where the walk reads
+  template a callback fills with a record's values too), keeps its verdict (on the text scan FIX-292
+  refuses a decoding that the script's own text and such a value may both reach through a name: the
+  scan cannot tell where the value falls among the parts), save where the walk reads
   a callback that a function of the language gets through `.call` or `.apply` as the script's own
   code, not by what it returns: a replacement run by `.apply` (`String.prototype.replace.apply`,
-  `replaceAll`'s or `''.replace.apply`, with a literal list or a variable's), a sum by `reduce` or
+  `replaceAll`'s or `''.replace.apply`, with a literal list or a variable's; FIX-292 reads one with a
+  list it reads as `.call` by its callback's returns), a sum by `reduce` or
   `reduceRight` run by `.call` or `.apply`, and others of the kind (a find by `.apply`, `Array.from`'s
   map by `.call` or by `.apply` with a literal list, a map, a filter or a sort by `.apply` given its
   callback in a variable's list). There a template filled with a record's values, a sum of them or
@@ -1083,6 +1087,131 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
   `filter(Boolean)`, `map(Number)`, a field returned
   as a value and `'' + gr.field`. `GlideSession.getCurrentDomainID`, which ai-4-snow's own discovery reads, is a
   catalogued read (FIX-152).
+- **A reading the analyzer cannot follow is any text unless a run-time read or unseen code may reach
+  it** (FIX-292). FIX-152's reader read a value of the script's own code that it does not follow, on
+  some routes, as one it cannot tell, so a switch method's name the script's own text builds through
+  them made no container form, on one path or both. Now one test per path says where a value read at
+  run time or code the analyzer does not see may reach a value: on the walk a predicate over the
+  parsed script (objects that may alias read as one class, an object handed to such code exposed with
+  all it holds), on the text scan its own reader of the script's names. Its inputs are a platform's
+  or such code's value (a global outside the language's, Java's ways among them, a call's result, a
+  member), the clock and chance, code run from a text, a name the script does not declare read
+  before it is written, a parameter or `this` of a function such code may run (one handed to it, or
+  one no code of the script's runs), a name inside `with`, and a value caught from a block that runs
+  such code. Where none of them reaches a value, any value of the script's own code that the reader
+  does not follow is the script's own text, any text where it cannot spell it: through an own
+  function's `arguments` (read as the list its calls give, and the `this` of a function run as one
+  of its elements) or rest parameter, a tag's strings, an entry's pair, a member of a prototype the
+  script makes, `super`, a method of the language run by `.call` or `Reflect.apply` on its own
+  value, a caught value or an error's message its own function throws, a function an own function
+  returns in a list, `this` given by `.call` or `.bind`, a destructured part, a conversion method
+  under a symbol, a character code joined with a number, and a write through an alias, an own
+  function's parameter, an element callback's list or a list given to a callback as its element,
+  each read as a fill of the original container; a write whose target the reader does not resolve
+  counts as handed on, and so does a container handed to a method of code the analyzer does not see,
+  or of the script's own object, named like a list's or a text's. Where such a value and the
+  script's own values may both reach a value, it is either: one the reader cannot tell, or any of
+  the script's own values that reach it, as the reader reads each (the lead's call of 05:02,
+  2026-12-18). So a value read at run time in the same object, or in another call of the same
+  function, leaves the script's own text its form: never-blocked where it alone spells a switch
+  method's whole name, X where the name is whole only with the run-time part, and no form only where
+  none of the script's own text reaches the value. A list first written with numbers holds text once
+  any is put or written into it, and a member of the script's own object named like a list's length
+  is no number. A replacement the reader cannot fold by a pattern it can is folded with a hole where
+  each match goes, read as the template's own text with the replacement's value in each hole (a
+  callback's returns, a function given by its name or as a choice of the script's own): a literal
+  that alone spells a switch method's whole name stays the script's own text whatever a value read
+  at run time fills or joins beside it, so kept in a container handed on such a template is
+  never-blocked, on both paths, as its `+` join is, and one that is whole only with its run-time part
+  is X, which `--allow EXEC-UNMODELED` lifts (the lead's call of 00:25, 2026-12-18). So is a
+  replacement run by `.call`, by the language's method kept in a variable, or by `.apply` (folded
+  into FIX-292 by OD-77 E17-Q1, the lane lead's call of 03:30, 2026-12-18): `.apply` with a literal
+  list, or a variable's that holds only one and is named only there, is read as `.call` with its
+  elements; with any other list it fails closed, giving the template's text as it stands, a value
+  the analyzer cannot tell or any word of the template beside what a match leaves. And so, folded by
+  the same call, is a text operation the reader cannot fold on such a value (a trim, a slice, a pad,
+  a conversion to text, a split joined by a run-time separator, a replacement in a text the platform
+  gives): it keeps each run of a switch method's name its inputs' own text holds, with any text
+  around it. A URL's encoding or decoding, `escape` and `unescape`, JSON's text of a value and its
+  parse, and HTML's unescape are read part by part (round 3, a fold with a hole): each known text of
+  the script's own is encoded or decoded where it stands, so an escape of its own spells the letter
+  it makes (`%73et…`, `\u0073et…`, `&#115;et…`), and a run is open only on a side where a part
+  beside it, or an escape cut by its edge, stands, so a word its own text bounds (`"date"` in a JSON
+  text, `Set ` before a value) is no part of a switch method's name; a base64 decoder keeps a switch
+  method's whole name that a known text of the script's own spells decoded alone, at any offset a
+  part before it may leave, beside a value read at run time. The reader carries the script's
+  own text through every derivation it does not fold, not a list of them (round 3, the lead's call of
+  05:02 through every derivation): a decoding reads each alternative of its input apart, so the
+  script's own parts one way through its choices decode as the script's own text (exactly, or as any
+  text where the decoder cannot fold them) beside a value read at run time another way gives, while an
+  alternative that holds such a value stays one the reader cannot tell (FIX-152's ruling); a call of a
+  function the reader does not follow (a method it cannot resolve, a parameter's, a member's, code the
+  analyzer does not see) keeps each run of a switch method's name its receiver and arguments hold, a
+  platform object's or a platform global's method aside, whose value is read at run time; a method of
+  the language the reader does not fold keeps them too; the language's method kept in the script's own
+  object or list (a member written later too) or returned by its own function is read as that method,
+  and so is `Function.prototype.call` or `.apply` run by `.call` or `.apply`; `Array.from` of a text
+  reads it as `split('')` does; a function the script's list holds, run as its element or its method,
+  has that list as its `this`; and what an object literal's methods write on `this` are its members,
+  an append any number of times after what the object holds. On the text scan a name the scan
+  reads as no text of the script's own keeps, beside a value read at run time, the runs of a switch
+  method's name the script's literals hold where its value may come from (its writes and the script's
+  own code they run, what its uses put into it, a member's append too, what the calls of the function
+  whose parameter, `arguments` or `this` it is give, the script's own functions and objects it is
+  handed to and the arguments those calls give besides, a loop or a callback given it or the list a
+  callback's method runs over, a caught value's `try` block and the own code it runs, what the callers
+  of an own function that returns it do with that call's value), any number of them in any order, and
+  the text test reads them as the script's own text. Where the join reader cannot read a part of a
+  value kept in a container and the scan proves no value read at run time there (a platform object's
+  read, a run's parameter), the value keeps the same runs of the literals the join reader does not read
+  in it (a call's arguments, a list's or an object's inside, a group or a literal a method is read off),
+  of the places its names may get their values from and of the script's own code it runs or hands on,
+  with what a decoder in that code gives (the scan's default, fail closed); a decoding whose input the
+  script's own text may reach through such a place keeps the script's own decoding beside the run-time
+  one; a member's name is no keyword (`lib.with(l)` hands `l` on); and a value the scan proves read at
+  run time as a whole is one a run-time read alone reaches, the chain the call ends the whole text. The
+  predicate and the readings stay linear in the script: one variable joins a call's many arguments, a
+  replacement's callbacks, a list's numbers and a function's throws are each read once, the scan
+  reads each name of the values it asks about once for whether a part it cannot read is in them, and
+  every set has a named bound past which it fails closed (the scan's reading of what the script's own
+  text may give values inside one another, 4,194,304 characters in all; the stores of a container
+  into other variables it follows, 256 inside one another). Scripts that change: a
+  script that keeps in a container a switch
+  method's name its own text builds through the routes above is refused as the never list, on both
+  paths, where the reader reads the route or fails closed on it (the walk keeps an alternative that
+  holds a value read at run time one it cannot tell, FIX-152's ruling); one that keeps such a template
+  filled with a record's value or by the script's own callback is refused so too, and so is one that
+  keeps a switch method's whole name its own escapes, or its own base64 decoded alone, spell beside a
+  value read at run time, decoded;
+  a template filled with a record's value beside a name's part, a
+  run-time value beside a name's last letters on these routes, or pushed through a member kept by
+  another variable before them, is X; character codes run by `.apply` from a literal list or one
+  variable's list and a configuration's list kept by another variable are read exactly on the walk
+  where they were refused before, and so, on both paths, is an own template a callback fills from
+  the script's own object where a placeholder names a member the object does not hold, and a
+  template a replacement run by `.apply` fills with a record's values from a list read as `.call`
+  (FIX-152's false block, which FIX-298 narrows for the other routes). On the text scan a part a
+  destructuring declaration takes holds a part of its value, and the halves of a name read through
+  it, or through a conversion method under a symbol, are never-blocked beside a value read at run
+  time too, where they were X; a value read at run time given to a function an own function returns
+  in a list is read as the script's own text by the scan's text test, so such a script is
+  never-blocked there where the walk gives X (SECURITY.md, Analyzer limits). It adds these false
+  blocks too, none in the developer negative corpus (SECURITY.md, Analyzer limits): on the text scan a
+  decoding that the script's own text and a value read at run time may both reach through a name is
+  refused as the never list, where the walk reads it as one it cannot tell (a script the walk reads,
+  with no Rhino-only syntax, avoids it); on the text scan an ordinary message whose words spell a
+  switch method's name in parts (`'Set the current application: '`, `'Current update set: '`) joined
+  with a value read at run time and kept in a container handed to code the analyzer does not see, in a
+  script of the class, is refused as the never list (the script read by the walk, or the message kept
+  out of such a container, avoids it), and so is a label read through a URL's encoding and decoding,
+  or a member of a JSON text the script builds of a label and such a value, kept so; a decoding of the
+  script's own prefix of a switch method's name beside a value read at run time, kept in a container,
+  is refused as the never list on both paths where the straddle is X elsewhere (the prefix makes the
+  script one of the class, whose text test reads a decoding it cannot tell as naming every target,
+  FIX-152's ruling; decoding the run-time value alone, before the join, avoids it); and text that
+  holds a run of a switch method's name given with a value read at run time to a function the
+  analyzer does not follow, its result kept in a container handed on, gets the class's X where it
+  passed before, and so, on the text scan, does such a label JSON or a URL encodes.
 - The never list (version 9) refuses the Users table's MFA field by the platform's spelling
   `multi_factor` too, and on the tables that extend `sys_user`, which inherit the field, as
   `NEVER-CONTROL` on every profile under every flag, inside a story frame too (FIX-287). With the

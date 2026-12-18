@@ -35,6 +35,7 @@ build/analyzer/params-trust.js
 build/analyzer/parse.js
 build/analyzer/policy/prerun.js
 build/analyzer/query-body.js
+build/analyzer/reach.js
 build/analyzer/resolve.js
 build/analyzer/rules/conditions.js
 build/analyzer/rules/correctness.js

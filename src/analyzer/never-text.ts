@@ -90,6 +90,142 @@ export function maySpellSwitchMethod(spellings: readonly SpelledName[]): boolean
   return switchPatterns().some(({ pattern }) => maySpell(pattern.slice(2)));
 }
 
+/** The runs of name characters a derivation keeps apart (switchRuns), the parts and runs it reads at most, and the fewest characters a run it keeps has. */
+const NAME_RUN = /[A-Za-z0-9_$]+/g;
+const MAX_RUN_STEPS = 1 << 16;
+const MAX_RUNS = 256;
+const MIN_RUN = 3;
+const switchRunMemo = new Map<string, boolean>();
+/**
+ * The switch methods' fixed texts, in lower case, as their patterns spell them (`setcurrentapplication` of
+ * `*.setCurrentApplication*`), and each with the tail the platform's methods of them end in (SWITCH_TAIL).
+ */
+let switchTexts: string[] | undefined;
+const SWITCH_TAIL = "id";
+/**
+ * Whether a run of name characters may be part of a switch method's name: MIN_RUN characters or more of a fixed text
+ * (switchTexts, in any case), inside it, holding it, or overlapping its start or its end by as many.
+ */
+function switchRun(run: string): boolean {
+  if (run.length < MIN_RUN) return false;
+  let fits = switchRunMemo.get(run);
+  if (fits === undefined) {
+    const lower = run.toLowerCase();
+    switchTexts ??= switchPatterns().flatMap(({ pattern }) => {
+      const fixed = pattern.slice(2).replace(/\*$/, "").toLowerCase();
+      return [fixed, fixed + SWITCH_TAIL];
+    });
+    fits = switchTexts.some((fixed) => {
+      if (fixed.includes(lower) || lower.includes(fixed)) return true;
+      for (let k = Math.min(fixed.length, lower.length); k >= MIN_RUN; k--)
+        if (fixed.endsWith(lower.slice(0, k)) || fixed.startsWith(lower.slice(-k))) return true;
+      return false;
+    });
+    if (switchRunMemo.size < 65_536) switchRunMemo.set(run, fits);
+  }
+  return fits;
+}
+/** Each name's runs (runsIn), read once for a graph: null past MAX_RUNS runs. */
+const runsMemo = new WeakMap<SpelledName, readonly string[] | null>();
+/**
+ * The runs of a switch method's name (switchRun) a name's known texts hold, by one walk of its graph (Tarjan's components:
+ * the names of a cycle share theirs), each name's kept for the next walk; null past MAX_RUNS runs, undefined past
+ * MAX_RUN_STEPS parts in one walk (nothing kept).
+ */
+function runsIn(root: SpelledName): readonly string[] | null | undefined {
+  const known = runsMemo.get(root);
+  if (known !== undefined) return known;
+  const order = new Map<SpelledName, number>();
+  const low = new Map<SpelledName, number>();
+  const open: SpelledName[] = [];
+  const onOpen = new Set<SpelledName>();
+  const frames: Array<{ name: SpelledName; parts: readonly SpelledName[]; next: number }> = [];
+  const found = new Map<SpelledName, Set<string> | null>();
+  let steps = 0;
+  // A choice the reader is still filling may hold more yet: nothing of a walk that meets one is kept.
+  let filling = false;
+  const enter = (name: SpelledName): void => {
+    if (name.kind === "choice" && name.of.length === 0) filling = true;
+    order.set(name, order.size);
+    low.set(name, order.get(name)!);
+    open.push(name);
+    onOpen.add(name);
+    const own = new Set<string>();
+    if (name.kind === "text" && name !== FUNCTION_TEXT && name !== OBJECT_TEXT)
+      for (const run of name.text.match(NAME_RUN) ?? []) if (switchRun(run)) own.add(run);
+    found.set(name, own.size > MAX_RUNS ? null : own);
+    frames.push({ name, parts: name.kind === "join" ? name.parts : name.kind === "choice" ? name.of : [], next: 0 });
+  };
+  const add = (into: SpelledName, from: Set<string> | readonly string[] | null): void => {
+    const set = found.get(into);
+    if (set === null) return;
+    if (from === null) return void found.set(into, null);
+    for (const run of from) set!.add(run);
+    if (set!.size > MAX_RUNS) found.set(into, null);
+  };
+  enter(root);
+  while (frames.length > 0) {
+    if (++steps > MAX_RUN_STEPS) return undefined;
+    const frame = frames[frames.length - 1]!;
+    if (frame.next < frame.parts.length) {
+      const part = frame.parts[frame.next++]!;
+      const kept = runsMemo.get(part);
+      if (kept !== undefined) add(frame.name, kept);
+      else if (!order.has(part)) enter(part);
+      else if (onOpen.has(part)) low.set(frame.name, Math.min(low.get(frame.name)!, order.get(part)!));
+      else add(frame.name, found.get(part)!);
+      continue;
+    }
+    frames.pop();
+    const name = frame.name;
+    if (low.get(name) === order.get(name)) {
+      const members: SpelledName[] = [];
+      let all: Set<string> | null = new Set();
+      for (;;) {
+        const member = open.pop()!;
+        onOpen.delete(member);
+        members.push(member);
+        const theirs = found.get(member)!;
+        if (theirs === null || all === null) all = null;
+        else {
+          for (const run of theirs) all.add(run);
+          if (all.size > MAX_RUNS) all = null;
+        }
+        if (member === name) break;
+      }
+      const answer = all === null ? null : [...all];
+      for (const member of members) {
+        found.set(member, all);
+        if (!filling) runsMemo.set(member, answer);
+      }
+    }
+    const parent = frames[frames.length - 1];
+    if (parent) {
+      low.set(parent.name, Math.min(low.get(parent.name)!, low.get(name)!));
+      add(parent.name, found.get(name)!);
+    }
+  }
+  const out = found.get(root);
+  return out === null ? null : [...(out ?? [])];
+}
+/**
+ * The runs of name characters in the known texts `inputs` may hold, each once, that may be part of a switch method's
+ * name (switchRun): what a text, JSON or encoding operation the reader cannot fold keeps of the script's own text where a value
+ * read at run time is in it (FIX-292, review round 1's finding 6, folded by OD-77 E17-Q1), so that a literal that alone
+ * spells a switch method's whole name keeps its form, and an own prefix beside a run-time part keeps the straddle.
+ * Undefined past MAX_RUNS runs or MAX_RUN_STEPS parts (the caller fails closed).
+ */
+export function switchRuns(inputs: readonly SpelledName[]): string[] | undefined {
+  const runs = new Set<string>();
+  for (const input of inputs) {
+    const theirs = runsIn(input);
+    if (theirs === null || theirs === undefined) return undefined;
+    for (const run of theirs) runs.add(run);
+    if (runs.size > MAX_RUNS) return undefined;
+  }
+  return [...runs];
+}
+
 /** The length of the shortest call matcher's method of every receiver, as its pattern spells it: fewer characters spell none. */
 export const SHORTEST_SWITCH = Math.min(...switchPatterns().map(({ pattern }) => (pattern.endsWith("*") ? pattern.slice(2, -1) : pattern.slice(2)).length));
 
@@ -892,6 +1028,11 @@ function bitsOf(root: SpelledName): number {
   return bits.get(root)!;
 }
 
+/** Whether a name holds a choice the reader is still filling (one that holds itself, read while it is read). */
+export function inProgress(root: SpelledName): boolean {
+  return (bitsOf(root) & IN_PROGRESS) !== 0;
+}
+
 /** Whether a name holds a known text, or the script's text the reader cannot fold, or a part past a bound. */
 export function holdsText(root: SpelledName): boolean {
   return (bitsOf(root) & HOLDS_TEXT) !== 0;
@@ -1078,7 +1219,8 @@ export function decodedInput(decoding: TextDecoding | undefined, input: SpelledN
       pending.push([name.of, of]);
     } else if (name.kind === "join" && allUnknown(name)) out = UNKNOWN_NAME;
     else if (MARKS.has(name)) out = name;
-    else out = ownText(name) ? MARK_TEXT : MARK_UNKNOWN;
+    else if (ownText(name)) out = MARK_TEXT;
+    else out = name.kind === "join" ? mixedDecoding(decoding, name) : MARK_UNKNOWN;
     memo.set(name, out);
     return out;
   };
@@ -1088,4 +1230,287 @@ export function decodedInput(decoding: TextDecoding | undefined, input: SpelledN
     for (const one of branches) into.push(decode(one));
   }
   return out;
+}
+
+/** The alternatives of a decoder's input read apart at most (mixedDecoding); past it, one the reader cannot tell. */
+const MAX_ALTERNATIVES = 128;
+/**
+ * A join of the script's own text and a part it does not know, decoded (FIX-292 round 3, the lead's call of 05:02,
+ * 2026-12-18): each alternative of it apart (alternativesOf), so the script's own text one way through its choices keeps
+ * its decoding beside a value read at run time another way gives. An alternative of the script's own known texts alone
+ * decodes as that text does, one of its own text it cannot spell is MARK_TEXT; one with a value read at run time in it
+ * stays one the reader cannot tell (MARK_UNKNOWN, FIX-152's ruling), and so does the whole join where its alternatives
+ * cannot be read apart (past MAX_ALTERNATIVES, or a join that holds itself).
+ */
+function mixedDecoding(decoding: TextDecoding | undefined, join: SpelledName): SpelledName {
+  const alternatives = alternativesOf(join);
+  if (alternatives === undefined) return MARK_UNKNOWN;
+  const out: SpelledName[] = [];
+  const add = (name: SpelledName): void => {
+    if (!out.includes(name)) out.push(name);
+  };
+  for (const leaves of alternatives) {
+    // A text the decoder refuses here is one the reader cannot tell: the alternatives join the script's parts in more
+    // orders than the script may (a list's any number of elements), and the join as a whole was one it cannot tell.
+    const exact = (text: string): SpelledName => {
+      const decoded = decodedText(decoding, text);
+      return decoded === MARK_TEXT ? MARK_UNKNOWN : decoded;
+    };
+    if (leaves.length === 0) add(exact(""));
+    else if (leaves.length === 1 && leaves[0]!.kind === "text" && leaves[0] !== FUNCTION_TEXT) add(exact(leaves[0]!.text));
+    else if (leaves.every((leaf) => ownText(leaf))) add(MARK_TEXT);
+    else if (leaves.every((leaf) => leaf.kind === "unknown" && allUnknown(leaf))) add(UNKNOWN_NAME);
+    else add(MARK_UNKNOWN);
+  }
+  return out.length === 1 ? out[0]! : { kind: "choice", of: out };
+}
+/** A known text decoded, as decodedInput decodes one. */
+function decodedText(decoding: TextDecoding | undefined, text: string): SpelledName {
+  const texts = decoding === undefined ? null : decoding(text);
+  if (texts === undefined) return UNKNOWN_NAME;
+  if (texts === null) return MARK_TEXT;
+  if (texts.length === 0) return UNKNOWN_NAME;
+  return texts.length === 1 ? textName(texts[0]!) : { kind: "choice", of: texts.slice(0, MAX_DECODED).map(textName) };
+}
+/**
+ * The alternatives of a name (mixedDecoding): each the sequence of its leaves one way through its choices, adjacent
+ * known texts merged (a function's text is no known text here: it decodes apart); a name that holds itself stands as
+ * one leaf where it recurs (an alternative that holds it is read whole, as decodedInput reads such a name). Undefined
+ * past MAX_ALTERNATIVES, or for a name that holds a choice the reader is still filling.
+ */
+function alternativesOf(root: SpelledName): SpelledName[][] | undefined {
+  const memo = new Map<SpelledName, SpelledName[][] | null>();
+  // Each alternative once: a known text by its text, any other leaf by itself.
+  const ids = new Map<SpelledName, number>();
+  const keyOf = (leaves: readonly SpelledName[]): string =>
+    leaves
+      .map((leaf) => {
+        if (leaf.kind === "text" && leaf !== FUNCTION_TEXT) return `t${leaf.text.length}:${leaf.text}`;
+        let id = ids.get(leaf);
+        if (id === undefined) ids.set(leaf, (id = ids.size));
+        return `o${id}`;
+      })
+      .join("|");
+  const unique = (all: SpelledName[][]): SpelledName[][] => {
+    const seen = new Set<string>();
+    return all.filter((leaves) => {
+      const key = keyOf(leaves);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  };
+  const merged = (a: readonly SpelledName[], b: readonly SpelledName[]): SpelledName[] => {
+    const last = a[a.length - 1];
+    const first = b[0];
+    if (last?.kind === "text" && first?.kind === "text" && last !== FUNCTION_TEXT && first !== FUNCTION_TEXT)
+      return [...a.slice(0, -1), textName(last.text + first.text), ...b.slice(1)];
+    return [...a, ...b];
+  };
+  const of = (name: SpelledName): SpelledName[][] | undefined => {
+    if (name.kind === "text") return [name.text === "" && name !== FUNCTION_TEXT ? [] : [name]];
+    if (name.kind !== "join" && name.kind !== "choice") return [[name]];
+    const known = memo.get(name);
+    if (known === null) return [[name]];
+    if (known !== undefined) return known;
+    if (name.kind === "choice" && name.of.length === 0) return undefined;
+    memo.set(name, null);
+    let out: SpelledName[][];
+    if (name.kind === "choice") {
+      out = [];
+      for (const branch of name.of) {
+        const inner = of(branch);
+        if (inner === undefined) return undefined;
+        out = unique([...out, ...inner]);
+        if (out.length > MAX_ALTERNATIVES) return undefined;
+      }
+    } else {
+      out = [[]];
+      for (const part of name.parts) {
+        const inner = of(part);
+        if (inner === undefined) return undefined;
+        const next: SpelledName[][] = [];
+        for (const before of out)
+          for (const after of inner) {
+            next.push(merged(before, after));
+            if (next.length > MAX_ALTERNATIVES * MAX_ALTERNATIVES) return undefined;
+          }
+        out = unique(next);
+        if (out.length > MAX_ALTERNATIVES) return undefined;
+      }
+    }
+    memo.set(name, out);
+    return out;
+  };
+  return of(root);
+}
+
+/**
+ * The escapes of a decoder that keeps a text's letters as they stand (letterRuns): the engine's URL decoders and
+ * `unescape`, the system API's URL decoder (`+` a space), JSON's string escapes, HTML's character references; or none,
+ * for an encoding the reader folds part by part (a URL's, JSON's), whose runs are its input's as they stand.
+ */
+export type LetterEscapes = "uri" | "uriComponent" | "unescape" | "plus" | "json" | "html" | "none";
+/**
+ * A character of an own text's decoding that a part beside it may change (letterRuns): an escape the text begins at
+ * its end, or one a part before it may begin and the text's first characters end. No name character.
+ */
+const CUT = "\u0000";
+/** An escape a text begins at its end and a part after it ends, by the decoder's escapes (letterRuns). */
+const CUT_ENDS: Readonly<Record<LetterEscapes, RegExp>> = {
+  uri: /(?:%[\da-fA-F]{0,1}|(?:%[c-fC-F][\da-fA-F](?:%[89abAB][\da-fA-F])*))$/,
+  uriComponent: /(?:%[\da-fA-F]{0,1}|(?:%[c-fC-F][\da-fA-F](?:%[89abAB][\da-fA-F])*))$/,
+  plus: /(?:%[\da-fA-F]{0,1}|(?:%[c-fC-F][\da-fA-F](?:%[89abAB][\da-fA-F])*))$/,
+  unescape: /%(?:[\da-fA-F]?|u[\da-fA-F]{0,3})$/,
+  json: /\\(?:u[\da-fA-F]{0,3})?$/,
+  html: /&(?:#[\d]{0,7}|#[xX][\da-fA-F]{0,6}|[A-Za-z]{0,5})$/,
+  none: /(?!)/,
+};
+/** The characters of an own text's start an escape a part before it begins may take, at most, by the decoder's escapes. */
+const CUT_STARTS: Readonly<Record<LetterEscapes, RegExp>> = {
+  uri: /^(?:[\da-fA-F]{1,2}|(?:%[89abAB][\da-fA-F])+)/,
+  uriComponent: /^(?:[\da-fA-F]{1,2}|(?:%[89abAB][\da-fA-F])+)/,
+  plus: /^(?:[\da-fA-F]{1,2}|(?:%[89abAB][\da-fA-F])+)/,
+  unescape: /^(?:u?[\da-fA-F]{1,4})/,
+  json: /^(?:u?[\da-fA-F]{1,4}|["\\/bfnrtu])/,
+  html: /^(?:#?[xX]?[\dA-Za-z]{0,7};)/,
+  none: /(?!)/,
+};
+/** A known text's decoding where it stands whole, by the decoder's escapes; undefined where the decoder throws on it. */
+function lettersOf(text: string, escapes: LetterEscapes): string | undefined {
+  try {
+    switch (escapes) {
+      case "uri":
+        return decodeURI(text);
+      case "uriComponent":
+        return decodeURIComponent(text);
+      case "plus":
+        return decodeURIComponent(text.replace(/\+/g, " "));
+      case "unescape":
+        return unescape(text);
+      case "html":
+        return htmlText(text)![0]!;
+      case "none":
+        return text;
+      case "json":
+        // A fragment of a JSON text: its string escapes decoded, its other characters as they stand (none of JSON's
+        // marks is a name character, so a run stays apart from what stands across one in any parse of the whole).
+        return text.replace(/\\(?:u([\da-fA-F]{4})|(["\\/bfnrt])|([\s\S]))/g, (_, hex?: string, one?: string, other?: string) => {
+          if (other !== undefined) throw new Error("a broken escape");
+          return hex !== undefined ? String.fromCharCode(parseInt(hex, 16)) : (JSON.parse(`"\\${one}"`) as string);
+        });
+    }
+  } catch {
+    return undefined;
+  }
+}
+/** The runs letterRuns keeps of one decoder's input, at most: past it, the caller fails closed. */
+const MAX_LETTER_RUNS = 256;
+/**
+ * The runs of a switch method's name (switchRun) a decoding that keeps a text's letters (a URL's, HTML's, JSON's) makes
+ * of the script's own known texts in its input beside parts it does not know (FIX-292 round 3, a fold with a hole):
+ * each alternative of the input apart (alternativesOf), each known text decoded where it stands, so an escape it
+ * spells (`%73et…`) is read as the letter it makes; a part beside it, and an escape it begins at its end or that a part
+ * before it may end with its first characters (CUT), may stand beside a run, which is then open on that side. A run
+ * with a name character's neighbour on neither side open stands whole (`"date"` in a JSON text, `Set ` before a value):
+ * kept where it is a whole name of a switch method (`whole`), else no part of one. Each run with `open` on each open
+ * side. Undefined past MAX_ALTERNATIVES or MAX_LETTER_RUNS (the caller fails closed).
+ */
+export function letterRuns(input: SpelledName, escapes: LetterEscapes, open: SpelledName, whole: (text: string) => boolean): SpelledName[] | undefined {
+  const alternatives = alternativesOf(input);
+  if (alternatives === undefined) return undefined;
+  const out = new Map<string, SpelledName>();
+  const keep = (decoded: string): boolean => {
+    for (const match of decoded.matchAll(NAME_RUN)) {
+      const run = match[0];
+      const start = match.index;
+      const end = start + run.length;
+      const left = start > 0 && decoded[start - 1] === CUT;
+      const right = end < decoded.length && decoded[end] === CUT;
+      if (!switchRun(run) || (!left && !right && !whole(run))) continue;
+      const key = `${left ? 1 : 0}${right ? 1 : 0}${run}`;
+      if (out.has(key)) continue;
+      if (out.size >= MAX_LETTER_RUNS) return false;
+      const parts = [...(left ? [open] : []), textName(run), ...(right ? [open] : [])];
+      out.set(key, parts.length === 1 ? parts[0]! : { kind: "join", parts });
+    }
+    return true;
+  };
+  for (const leaves of alternatives)
+    for (let i = 0; i < leaves.length; i++) {
+      const leaf = leaves[i]!;
+      if (leaf.kind !== "text" || leaf === FUNCTION_TEXT) continue;
+      const before = i > 0;
+      const after = i < leaves.length - 1;
+      let text = leaf.text;
+      let tail = "";
+      const cut = after ? CUT_ENDS[escapes].exec(text) : null;
+      if (cut) {
+        text = text.slice(0, cut.index);
+        tail = CUT;
+      }
+      // What a part before may take of the text's start: none of it, or each of the characters an escape may end with.
+      const starts = [0];
+      if (before) {
+        const taken = CUT_STARTS[escapes].exec(text)?.[0].length ?? 0;
+        for (let k = 1; k <= taken; k++) starts.push(k);
+      }
+      for (const k of starts) {
+        const letters = lettersOf(text.slice(k), escapes);
+        if (letters === undefined) continue;
+        if (!keep(`${before ? CUT : ""}${letters}${tail}${after && tail === "" ? CUT : ""}`)) return undefined;
+      }
+    }
+  return [...out.values()];
+}
+
+/** The texts wholeDecodings reads of one decoder's input, at most: past it, the caller fails closed. */
+const MAX_WHOLE_LEAVES = 4096;
+/**
+ * The whole names of a switch method (`whole`) the script's own known texts in a decoder's input spell decoded alone
+ * (FIX-292 round 3, the lead's call of 05:02, 2026-12-18: own text that alone spells a whole switch method's name
+ * keeps its form whatever a value read at run time adds), for a decoder that reads its input by groups (base64): each
+ * known text of each alternative of the input (alternativesOf; past its bound, each known text of the input's graph),
+ * its whole groups decoded at each offset a part before it may leave it at, so a name it spells whole beside a value
+ * read at run time is kept, with `open` on both sides. A part of a name it spells is not kept: a decoding with a
+ * value read at run time stays one the reader cannot tell (FIX-152's ruling). Undefined past MAX_WHOLE_LEAVES texts
+ * (the caller fails closed).
+ */
+export function wholeDecodings(input: SpelledName, decoding: TextDecoding, open: SpelledName, whole: (text: string) => boolean): SpelledName[] | undefined {
+  const texts: Array<[string, boolean]> = [];
+  const alternatives = alternativesOf(input);
+  if (alternatives !== undefined)
+    for (const leaves of alternatives)
+      leaves.forEach((leaf, i) => {
+        if (leaf.kind === "text" && leaf !== FUNCTION_TEXT) texts.push([leaf.text, i > 0]);
+      });
+  else {
+    const seen = new Set<SpelledName>();
+    const left: SpelledName[] = [input];
+    while (left.length > 0) {
+      const name = left.pop()!;
+      if (seen.has(name)) continue;
+      if (seen.size >= MAX_WHOLE_LEAVES) return undefined;
+      seen.add(name);
+      if (name.kind === "text" && name !== FUNCTION_TEXT) texts.push([name.text, true]);
+      else if (name.kind === "join") left.push(...name.parts);
+      else if (name.kind === "choice") left.push(...name.of);
+    }
+  }
+  const out = new Map<string, SpelledName>();
+  const read = new Set<string>();
+  for (const [text, shifted] of texts)
+    for (let k = 0; k < (shifted ? 4 : 1); k++) {
+      const groups = text.slice(k);
+      if (read.has(groups)) continue;
+      if (read.size >= MAX_WHOLE_LEAVES) return undefined;
+      read.add(groups);
+      for (const cut of new Set([groups, groups.slice(0, groups.length - (groups.length % 4))])) {
+        const decoded = cut === "" ? undefined : decoding(cut);
+        for (const one of decoded ?? [])
+          for (const match of one.matchAll(NAME_RUN))
+            if (!out.has(match[0]) && whole(match[0])) out.set(match[0], { kind: "join", parts: [open, textName(match[0]), open] });
+      }
+    }
+  return [...out.values()];
 }

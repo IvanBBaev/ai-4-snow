@@ -6206,7 +6206,8 @@ export function fallbackFindings(
     // One refusal per row: a row the scan's own checks refuse already is not repeated.
     const refused = new Set([...hits.values()].map((h) => h.rule));
     // A decoding the scan cannot fold names every target in a script of the class (FIX-152 rounds 3 and 4).
-    for (const h of neverTextHits(texts, partialSpellings(masked)))
+    const spellings = [...partialSpellings(masked), ...unmodeled.flatMap((form) => (form.spelling ? [form.spelling] : []))];
+    for (const h of neverTextHits(texts, spellings))
       if (!refused.has(h.rule))
         hit(first.offset, h.rule, first.what, `a form the scan does not model, in a script whose text ${h.what}: ${neverRowWhat(h.rule)}`);
   }

@@ -1,12 +1,12 @@
 ---
 id: CHORE-012
 title: The Linux test legs of `ci.yml` get 25 minutes
-status: todo
+status: done 325e2d800
 wave: CHORE
 lane: INFRA
 milestone: 0.9-internal
 priority: 1
-depends: 
+depends:
 protection:
 decisions: OD-68, OD-77
 touches: .github/workflows/ci.yml, test/repo-hygiene.test.js

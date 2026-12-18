@@ -977,7 +977,7 @@ How the table works:
 | CHORE-009 | Node's per-file test limit is 300 s, and the gates' job limits fit the suite until FIX-222 and FIX-248 bring every file under 120 s | CHORE | INFRA | 0.9-internal | 1 | — | done e0df8a0f | [spec](BACKLOG.md#chore-009--nodes-per-file-test-limit-is-300-s-and-the-gates-job-limits-fit-the-suite-until-fix-222-and-fix-248-bring-every-file-under-120-s) |
 | CHORE-010 | The gates' known timing flakes become deterministic | CHORE | INFRA | 0.9-preview | 2 | — | todo | [spec](BACKLOG.md#chore-010--the-gates-known-timing-flakes-become-deterministic) |
 | CHORE-011 | The discover's peak-RSS test holds on every Node version the CI runs, and README states the bound as the test checks it | CHORE | INFRA | 0.9-internal | 1 | — | done e155df2b4 | [spec](BACKLOG.md#chore-011--the-discovers-peak-rss-test-holds-on-every-node-version-the-ci-runs-and-readme-states-the-bound-as-the-test-checks-it) |
-| CHORE-012 | The Linux test legs of `ci.yml` get 25 minutes | CHORE | INFRA | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#chore-012--the-linux-test-legs-of-ciyml-get-25-minutes) |
+| CHORE-012 | The Linux test legs of `ci.yml` get 25 minutes | CHORE | INFRA | 0.9-internal | 1 | — | done 325e2d800 | [spec](BACKLOG.md#chore-012--the-linux-test-legs-of-ciyml-get-25-minutes) |
 <!-- backlog:table:end -->
 
 ---

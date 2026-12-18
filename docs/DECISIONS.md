@@ -6900,7 +6900,8 @@ or an earlier entry disagrees, the entry here wins.
       of them at 15 and 25 (the lead's call of 2026-12-17, CHORE-007). Node's per-file limit becomes
       300 s, `ci.yml`'s check job 35 minutes and a Windows test leg 35, and the nightly's check job 35
       on Linux and 50 on Windows, after gates failed at random at the 180 s per-file limit (the lead's
-      call of 2026-12-17, 19:45, CHORE-009).
+      call of 2026-12-17, 19:45, CHORE-009). A Linux test leg in `ci.yml` gets 25 minutes, after a gate
+      was cancelled at 15 with every test passed (the lead's call of 2026-12-18, 06:15, CHORE-012).
     - The candidate: about Thursday 2026-12-17 13:00 at the earliest and 17:00–20:00 in practice.
       The cut is recorded 2–3 hours later, once the owner has dispatched the full tier and the
       nightly on the candidate and re-run every macOS leg that no runner took (OD-73 E13-Q10). The

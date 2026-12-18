@@ -11589,10 +11589,11 @@ R-xx.
   6. `backlog.mjs cut 0.9-internal` (FIX-215) passes on the finished checklist and prints the
      cut's `main` SHA, which the checklist records. There is no tag and no tarball.
   7. OD-71 does not lapse at the cut (OD-73 E13-Q1), and the CI limits go by what a leg runs
-     (OD-77 E17-Q3, as amended for CHORE-007 and CHORE-009): FIX-215, CHORE-007 and CHORE-009 set
+     (OD-77 E17-Q3, as amended for CHORE-007, CHORE-009 and CHORE-012): FIX-215, CHORE-007, CHORE-009
+     and CHORE-012 set
      them before the cut (a macOS leg that runs `check` keeps 45 minutes, a macOS `test:unit` leg gets
-     15, `ci.yml`'s `check` job and a Windows test leg 35, the nightly's check job 35 on Linux and 50
-     on Windows, Node's per-file limit 300 s), and FIX-215 rewords the comments and the test that
+     15, a Linux test leg 25 (CHORE-012), `ci.yml`'s `check` job and a Windows test leg 35, the
+     nightly's check job 35 on Linux and 50 on Windows, Node's per-file limit 300 s), and FIX-215 rewords the comments and the test that
      said the cut brings macOS back, so the cut's commit changes no CI file.
   8. The schedule: the cut candidate is the SHA on which every line holds, once every other cut
      item is done; its full tier and its nightly, whose macOS legs may need re-runs (OD-71; OD-73
@@ -19994,13 +19995,15 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** that case in `test/cli/story.test.js`.
 
 ### FIX-083 — Copilot CLI's recipe approves every `guide` topic, so `guide story`, `guide app` and later topics do not ask
-- **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-919 ·
+- **Wave:** FIX · **Lane:** AGENT · **Milestone:** story-v1 · **Priority:** 2 · **Depends on:** B-919 ·
   **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** B-919's Outcome: its `guide-topic-recipes` draft (OD-57). Copilot CLI's recipe
   (`src/agent-recipe.ts`) approves only `guide` and `guide glide`, so `guide story`, `guide app`
   and B-410's later topics ask there. Every other recipe matches the prefix and so approves every
   topic. B-421 derives each recipe's rules in story-v1, and B-928 and B-443 fill their topics
-  without editing the recipes.
+  without editing the recipes. Since B-928 the router line sends every story to `guide story`, so
+  Copilot CLI asks there each time: B-928's review draft `copilot-guide-story-prompt` is folded in, and
+  the item moves to story-v1 (the lead's calls of 05:20 and 05:28, 2026-12-18).
 - **Files:** `src/agent-recipe.ts` (Copilot CLI's allow list), `test/cli/agent-recipe.test.js`,
   `docs/agents.md` (the same snippet).
 - **What to do:**
@@ -26381,6 +26384,21 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   once and relaxes nothing.
 - **Tests to add:** the form in each reading, its closed neighbour, idempotence and the over-masking check.
 
+### FIX-306 — The reading of a braced password that never closes runs to the field's end at any length
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-305 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-305's review, its draft `unclosed-brace-cap` (class other by the lead's call of 05:27,
+  2026-12-18: latent, as no case shows): the branch FIX-305 adds to `maskConnections` stops reading an
+  unclosed braced value after 1,024 characters; in tails of 10 to 3,000 characters nothing showed, as
+  another reading masks the rest.
+- **Files:** `src/mask/connection.ts` (`maskConnections`), `test/mask-formats.test.js`.
+- **What to do:** the unclosed-brace reading runs to the field's end at any length, in time linear in the
+  field, or the Outcome records which reading masks the text past the cap and a test pins it.
+- **Acceptance criteria:** a value past 1,024 characters after an unclosed brace is masked in every
+  reading; the linear-scan tests pass.
+- **Tests to add:** tails past the cap in each reading.
+
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
@@ -26665,6 +26683,23 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   Node 26 included; a discover that keeps its rows fails it (checked once and named in the Outcome);
   README's bound matches the test.
 - **Tests to add:** none beyond the changed test.
+
+### CHORE-012 — The Linux test legs of `ci.yml` get 25 minutes
+- **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-287's gate, run 50219435541 (2026-12-18): `test (ubuntu-latest, Node 26.x)` was
+  cancelled at its 15-minute limit with every test passed so far; the same leg took 8:29 on the same
+  content and 13:14 on FIX-305's gate, so the limit sits inside the runners' spread. CHORE-009 raised a
+  Windows test leg to 35 and the `check` job to 35, and left a Linux test leg at 15. A cut item, as
+  CHORE-009 was, since the gates of the cut's last items run on it (the lead's call of 06:15,
+  2026-12-18; OD-77 E17-Q3 amended).
+- **Files:** `.github/workflows/ci.yml` (the `test` job's `timeout-minutes`), `test/repo-hygiene.test.js`
+  (the pin).
+- **What to do:** a Linux test leg gets 25 minutes; a Windows leg keeps 35, a macOS `check` leg 45 and a
+  macOS `test:unit` leg 15. The pin and its comment say so.
+- **Acceptance criteria:** the `test` job's limit gives 25 to a Linux leg and the others as before, and
+  the pin in `test/repo-hygiene.test.js` checks it.
+- **Tests to add:** none beyond the changed pin.
 
 ---
 

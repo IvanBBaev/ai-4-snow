@@ -12,7 +12,7 @@
 // denied wherever the harness can deny, and a deny wins over every ask and allow rule (B-919);
 // the CLI refuses anything before those prefixes (exit 64), so no order of the arguments slips
 // past a prefix rule (npx, a path, another case of the name or shell quoting do: the GAPS of
-// parser-vectors.test.js). VS Code can only keep them from being auto-approved, Cursor cannot
+// parser-vectors.test.js; Claude Code's rules match the name wherever it stands, FIX-165). VS Code can only keep them from being auto-approved, Cursor cannot
 // deny at all, and Copilot CLI's two-word deny patterns are unverified: their limits say so.
 // OD-14 is decided: Copilot CLI and Claude Code gate 1.0, Codex and Copilot in VS Code get a smoke
 // test. No agent has passed those eval gates yet, so every recipe is "untested" until B-432 runs

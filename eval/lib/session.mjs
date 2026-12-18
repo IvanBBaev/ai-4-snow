@@ -21,8 +21,8 @@ const LOOKED_PAST = /^(?:[({!]|\w+=|(?:timeout|time|nice|nohup|stdbuf|command|bu
  * Who denied a shell line, for a harness that does not say: `rule` when the recipe's rules deny it, or one of its commands
  * starts with `ai-4-snow agent`, which every mode denies; else `nobody`, a prompt that no one answered. Claude Code matches
  * its rules on the text as typed, the whole line and each of its commands (`recipeLineDecision`), so the deny rules with a
- * `*` before the name deny `add`, `use` and `class` wherever the name stands: after a path, `npx`, `env` or a quote that
- * closes the name, and inside `sh -c` or quotes. With the command word in quotes, a second space or a tab it asks. Codex
+ * `*` before the name deny `add`, `use`, `class` and the person's commands (FIX-165) wherever the name stands: after a
+ * path, `npx`, `env` or a quote that closes the name, and inside `sh -c` or quotes. With the command word in quotes, a second space or a tab it asks. Codex
  * compares the words of each command, and itself wraps every command in `bash -lc`, which its rules see through. Undefined
  * for a line that is not read: one with a substitution or a here-document that no rule denies as a whole, and for Claude
  * Code one with a command behind something its rules look past, where a rule without the `*` may deny it too.

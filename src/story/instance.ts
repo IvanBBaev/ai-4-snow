@@ -9,6 +9,10 @@ import type { StoryContext } from "./types.js";
  * The verb's `-i`, else `AI4SNOW_INSTANCE` or the `use` default in the context's environment, through config's
  * `resolveInstanceName`: an empty name, or none configured, is refused with its ConfigError. A context without an
  * environment is refused too, so the process's own never stands in for it.
+ *
+ * A verb parses its own arguments strictly first, with `-i`/`--instance` declared, and refuses an unknown option: the
+ * context's `instance` is the dispatcher's early read, which lets unknown options pass, so a mistyped flag
+ * (`-I prod`, `--inst prod`) names no instance there and the default would be taken.
  */
 export function storyInstance(ctx: Pick<StoryContext, "instance" | "env">): string {
   if (typeof ctx.env !== "object" || ctx.env === null) throw new TypeError("a story verb's context carries no environment: its instance is not resolved");

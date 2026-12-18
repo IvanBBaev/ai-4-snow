@@ -12,14 +12,14 @@
 // actions, an application property; then `data`, three rows.
 
 import type { ChangeOp, ChangeSet } from "./changeset.js";
-import type { Identifier, KindName, SigningMode, StoryId, StoryOutput, SysId } from "./types.js";
+import type { Identifier, KindName, SigningMode, StepName, StoryId, StoryOutput, SysId } from "./types.js";
 
 /** Who takes a step: the person, in their own terminal or the instance's UI, or the agent. */
 export type FlowActor = "person" | "agent";
 
-/** One card of a story: one kind, one change set, one step; its step is its change set's file name. */
+/** One card of a story: one kind, one change set, one step, named by its change set's file `changes/<step>.json` (StepName). */
 export interface FlowCard {
-  step: string;
+  step: StepName;
   phase: string;
   kind: KindName;
   ops: ChangeOp[];
@@ -233,7 +233,7 @@ export interface FlowStep {
   name: FlowStepName;
   actor: FlowActor;
   /** The card's step, for the steps of a card and the rehearsed rollback. */
-  step?: string;
+  step?: StepName;
   /** Refused by design: the agent's attempt while the story is stopped (S0's stop rehearsal). */
   refused?: true;
 }

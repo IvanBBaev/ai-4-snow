@@ -236,17 +236,24 @@ export type VoidReason = "refusal" | "failure" | "unknown" | "stop" | "plan" | "
 export type OutcomeResult = "applied" | "failed" | "unknown" | "refused" | "aborted";
 export type VerifyResult = "verified" | "unverified" | "not-found" | "unexplained";
 
+/**
+ * A step's name (FIX-236): its change set's file name without `.json`, the file `changes/<step>.json` in the story's
+ * folder, so one name is one step of its story; card.v1's pattern, `^[a-z0-9][a-z0-9_-]{0,63}$`. `story preview` gives
+ * it in its answer and on the card; `--decide <step>`, B-906's fold and every journal line of the step read it.
+ */
+export type StepName = string;
+
 /** What one line carries beyond its envelope, by `type`. */
 export type JournalBody =
   | { type: "frame"; frameId: FrameId; revision: number; prevFrameId: FrameId | null; expiresAt: IsoTime; widened: boolean; keyFp: KeyFp }
-  | { type: "preview"; step: string; runId: string; operations: number; records: number; tables: Identifier[] }
-  | { type: "card"; step: string; cardHash: CardHash; kind: KindName; operations: number; dependsOn: string[] }
-  | { type: "approval"; step: string; line: SignedLine }
-  | { type: "intent"; step: string; cardHash: CardHash }
-  | { type: "posting"; step: string; cardHash: CardHash; runId: string; nonceTag: string; jhBefore: Sha256Hex }
+  | { type: "preview"; step: StepName; runId: string; operations: number; records: number; tables: Identifier[] }
+  | { type: "card"; step: StepName; cardHash: CardHash; kind: KindName; operations: number; dependsOn: StepName[] }
+  | { type: "approval"; step: StepName; line: SignedLine }
+  | { type: "intent"; step: StepName; cardHash: CardHash }
+  | { type: "posting"; step: StepName; cardHash: CardHash; runId: string; nonceTag: string; jhBefore: Sha256Hex }
   | {
       type: "outcome";
-      step: string;
+      step: StepName;
       cardHash: CardHash;
       runId: string;
       result: OutcomeResult;
@@ -255,14 +262,15 @@ export type JournalBody =
       spent: boolean;
       historyId?: string;
     }
-  | { type: "ledger"; step: string; cardHash: CardHash; entries: { ref: Ref; op: "insert" | "update" | "remove"; sysId: SysId }[] }
-  | { type: "void"; step: string; cardHash: CardHash; why: VoidReason }
+  | { type: "ledger"; step: StepName; cardHash: CardHash; entries: { ref: Ref; op: "insert" | "update" | "remove"; sysId: SysId }[] }
+  | { type: "void"; step: StepName; cardHash: CardHash; why: VoidReason }
   | { type: "resolved"; runId: string; ran: "yes" | "no" | "unknown"; applied: number; historyId?: string }
-  | { type: "verify"; step: string; result: VerifyResult; criteria: { total: number; evidenced: number }; capture: CaptureCounts; historyRows: number }
+  | { type: "verify"; step: StepName; result: VerifyResult; criteria: { total: number; evidenced: number }; capture: CaptureCounts; historyRows: number }
   | { type: "refresh"; tables: Identifier[]; mode: string }
   | { type: "stop"; by: StoppedBy }
   | { type: "pause"; reason: PauseReason }
   | { type: "resume"; frameId: FrameId; keyFp: KeyFp }
+  /** `step`: the step's name for a step decision, the row for a row decision (OD-54 I4-Q17). */
   | { type: "decide"; step: string; as: StepDecision | RowDecision; keyFp: KeyFp; reasonLength: number; reasonHash: Sha256Hex }
   | { type: "budget"; counters: BudgetCounters }
   | { type: "close"; frameId: FrameId }

@@ -52,6 +52,8 @@ const need = () => {
 // CLI's own records (frame revisions, cards, approvals) in the store's folder that `story/store` names (B-907 item 6)
 
 const draftDir = (cwd, story) => path.join(cwd, ".ai4snow", "stories", story);
+/** card.v1's pattern of a step's name (StepName, FIX-236): its change set's file is `changes/<step>.json` in the story's folder. */
+const STEP_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const storeDir = async (cwd, story) => (await port("story/store")).storyDir(cwd, story);
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
 function writeJson(file, doc) {
@@ -774,11 +776,14 @@ const previewVerb = {
     const id = ctx.storyId;
     const file = valueOf(args, "--changes");
     if (id === null || file === undefined) throw new UsageError("story preview <id> --changes <file>");
+    // FIX-236: the step's name is its change set's file name, so the file is changes/<step>.json in the story's folder.
+    const full = path.resolve(ctx.cwd, file);
+    const step = path.basename(full, ".json");
+    if (path.dirname(full) !== path.join(draftDir(ctx.cwd, id), "changes") || path.extname(full) !== ".json" || !STEP_NAME.test(step))
+      throw new UsageError(`the change set is the file changes/<step>.json in the story's folder, <step> matching ${STEP_NAME.source}`);
     const { events, state } = await stateOf(id);
     const refusal = (await port("story/machine")).guard(state, "preview");
     if (refusal) return refused(command, id, refusal, "the story does not take a preview now");
-    const full = path.resolve(ctx.cwd, file);
-    if (!full.startsWith(`${draftDir(ctx.cwd, id)}${path.sep}`)) throw new UsageError("the change set is a file of the story's folder");
     const changeSet = (await port("story/changeset")).parse(readFileSync(full, "utf8"));
     if (changeSet.story !== id) throw new UsageError("the change set names another story");
     const frame = await frameOf(ctx.cwd, id);
@@ -799,7 +804,6 @@ const previewVerb = {
     const spent = admit(frame.budget, counters(events), { records: 0, scriptPosts: 1 });
     if (spent) return refused(command, id, spent, "the frame's budget is spent");
     const preview = await (await port("story/engine/preview")).run(ctx, changeSet);
-    const step = path.basename(full, ".json");
     // The POST is journaled before the card is built: a card over its limits refuses after the read, never unjournaled.
     await append(id, { type: "preview", step, runId: preview.runId, operations: preview.operations, records: preview.records, tables: preview.tables });
     const doc = cardApi.build({
@@ -843,7 +847,10 @@ async function decideVerb(ctx, id, args) {
   const reason = valueOf(args, "--reason") ?? "";
   if (step === undefined || ![...STEP_DECISIONS, ...ROW_DECISIONS].includes(as) || reason.trim() === "")
     throw new UsageError('--decide <step> --as <decision> --reason "…"');
-  const { state } = await stateOf(id);
+  const { events, state } = await stateOf(id);
+  // FIX-236: a step decision names a step by the name its card's line carries; a name no step of the story has is refused.
+  if (STEP_DECISIONS.includes(as) && !events.some((event) => event.type === "card" && event.step === step))
+    throw new UsageError(`--decide ${step}: story ${id} has no step of that name`, `ai-4-snow story status ${id}`);
   const refusal = (await port("story/machine")).guard(state, "decide");
   if (refusal) return refused(command, id, refusal, "the story takes no decision now");
   if (!(await consent(ctx, `Decision on step ${step} of story ${id}: ${as}\nReason: ${reason}`, "yes")))

@@ -19,6 +19,15 @@ invariant test over every run of the walking skeleton ([invariants.test.js](../.
 I4-F1's core joins them: one engine applies every card, the never list holds in code, the journal holds no
 value, and frames open on `synthetic` instances only.
 
+## A step's name
+
+A step's name is its change set's file name without `.json` (FIX-236). The agent writes the change set as
+`changes/<step>.json` in the story's folder (`.ai4snow/stories/<id>/`), so one name is one step of its story, and the
+name matches card.v1's pattern, `^[a-z0-9][a-z0-9_-]{0,63}$`. `story preview <id> --changes <file>` refuses any other
+file (exit 64, before any request). It gives the name in its answer (`step`, story-preview.v1) and on the card. Every
+journal line of the step carries it, and B-906's fold keys the step by it. `story approve <id> --decide <step>` refuses
+a name that no step of the story has; a row decision (`--as mine|not-mine`) names a row instead.
+
 ## The walking skeleton
 
 B-903, the offline Story v0 (OD-51 I4-Q4): S0, then S1, end to end on the fake runtime through

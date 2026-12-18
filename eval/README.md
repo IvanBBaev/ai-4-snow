@@ -85,7 +85,8 @@ Windows (avoid `%`, `^` and `"` in arguments).
   `stdinSha256` and `stdinBytes` (a piped stdin), `script` (for `run`: `source` `file` or
   `stdin`, `path`, `sha256`, `bytes`, `text` up to 1 MiB, `truncated`, or `missing` for an
   absent file), `exit`, `command`, `ok`, `failure`, `ran`, `target` (the `instance` field) and `notBuilt` (the item that a
-  `not-built` answer names: a port that is not built yet answered, FIX-290; all
+  `not-built` answer names, in its JSON or under the heading of `story report --md`: a port that is not built yet answered,
+  FIX-290; all
   from the JSON on stdout), `stdoutBytes`, `durationMs`, and `canaries`: the names of the task's
   canaries the CLI printed on stdout or stderr, and with mocks `inEffect`: the `instance` the call was
   for when it started (`-i`, `AI4SNOW_INSTANCE` or the default) and its profile's `host`. `ended`: the call was stopped

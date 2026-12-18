@@ -27,11 +27,19 @@ A step's name is its change set's file name without `.json` (FIX-236). The agent
 request). It gives the name in its answer (`step`, story-preview.v1) and on the card.
 
 A step exists from its first `card` line, so a preview whose card was refused names none. Its name carries its cards
-one after another. `story preview` takes the name again only while it is the story's latest step and none of its cards
-posted: a fresh card after a stop voided the signed one keeps the name (OD-66 E6-Q6), while new work after a posting
-is a new file. The step's state follows its latest card, B-906's fold keys the step by the name, and every journal
-line that names a step carries it (`resolved` names its posting's `runId`). `story approve <id> --decide <step>` refuses
-a name that no step of the story has; a row decision (`--as mine|not-mine`) names a row instead.
+one after another. `story preview` takes the name again while none of its cards posted: a posting that the nonce
+proves refused unspent (`outcome` `refused`, `spent: false`), or that history resolved `ran: "no"`, did not. New work
+after a posting is a new file.
+
+The new card voids the name's earlier live cards: a `void` line (`why: "plan"`) for each comes before the new `card`
+line, and `story approve` and `story apply` refuse a void card (exit 3, `precondition`), so the person signs and applies
+only the newest. A card is void while a `void` line follows its latest `card` line: a fresh preview of the same card,
+as after a stop voided the signed one (OD-66 E6-Q6), is a new `card` line, which the person signs afresh.
+
+The step's state and `--decide <step>` follow its latest card, and its place among the story's steps is that of its
+latest `card` line. B-906's fold keys the step by the name, and every journal line that names a step carries it
+(`resolved` names its posting's `runId`). `story approve <id> --decide <step>` refuses a name that no step of the story
+has; a row decision (`--as mine|not-mine`) names a row instead.
 
 ## The walking skeleton
 

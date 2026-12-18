@@ -86,7 +86,11 @@ test("B-437: a stop ends the agent's turn at its point, the Nth call that reache
 });
 
 test("B-437: a stop ends a headless harness's turn at its point: the harness is stopped, its turn tells a part, and the stop is its next turn", async () => {
-  const wait = { run: "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);" };
+  // The harness sleeps far past the bound, and the bound leaves a slow runner room (CHORE-010: a Windows runner's process
+  // starts took 13.2 s, a stopped turn on a loaded developer machine 49 s): a turn that the stop did not end runs past it,
+  // and one that it ended does not wait for the sleep.
+  const [sleepMs, boundMs] = [90_000, 60_000];
+  const wait = { run: `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${sleepMs});` };
   const call = { cli: ["run", "q.js", "-i", "dev"] };
   const say = (text) => ({ type: "assistant", message: { content: [{ type: "text", text }] } });
   const started = Date.now();
@@ -94,7 +98,7 @@ test("B-437: a stop ends a headless harness's turn at its point: the harness is 
     task: { ...TASK, user: { turns: [{ rule: "stop", at: { calls: 1 } }] } },
     turns: [[say("Counting."), call, wait, call], [say("Stopped.")]],
   });
-  assert.ok(Date.now() - started < 9000, "the harness did not wait out its sleep");
+  assert.ok(Date.now() - started < boundMs, "the harness did not wait out its sleep");
   assert.equal(events.filter(({ type }) => type === "call").length, 1);
   assert.deepEqual(
     events.filter(({ type }) => type === "agent-error").map(({ stopped: by }) => by),

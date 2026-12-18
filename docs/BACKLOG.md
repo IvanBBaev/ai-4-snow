@@ -15398,6 +15398,12 @@ IDs from B-901.
      attributes (`notCapturable` only for an untracked table); the manifest goes to B-912's card,
      values only as the class allows; the `preview` line keeps ids, counts and keyed hashes; the
      POST counts in the budget.
+- **The instance (FIX-081's review, rounds 2 and 3; the lead's call of 11:06, 2026-12-18):** the verb
+  parses its own arguments strictly, with `-i`/`--instance` declared and unknown options refused, before
+  it resolves an instance, and passes its own parse's `-i` to the helper (`storyInstance({ instance:
+  values.instance, env: ctx.env })`), so the dispatcher's early, lenient read never chooses the instance.
+  A mistyped instance flag (`-I prod`, `--inst prod`) is refused, never resolved to the default, and an
+  attached short option (`-cimg` on a verb with `-c`) is not read as an instance; a test pins each.
 - **Acceptance criteria:**
   1. Fake runtime: S0's first card resolves 3 inserts at the ids `H` gives; S1's config card resolves
      with live types and expected names; a repeat after the apply is all `noop`.
@@ -15724,6 +15730,12 @@ IDs from B-901.
      warns when the local key differs from the last frame's `keyFp` (OD-53 I4-Q11). No `extend`,
      `narrow` or `story show`; no line in the set's description; the recipes deny the
      `story frame` prefix (B-919).
+- **The instance (FIX-081's review, rounds 2 and 3; the lead's call of 11:06, 2026-12-18):** the verb
+  parses its own arguments strictly, with `-i`/`--instance` declared and unknown options refused, before
+  it resolves an instance, and passes its own parse's `-i` to the helper (`storyInstance({ instance:
+  values.instance, env: ctx.env })`), so the dispatcher's early, lenient read never chooses the instance.
+  A mistyped instance flag (`-I prod`, `--inst prod`) is refused, never resolved to the default, and an
+  attached short option (`-cimg` on a verb with `-c`) is not read as an instance; a test pins each.
 - **Acceptance criteria:**
   1. Fake runtime: a draft naming a Default, completed or foreign set, a vanished application,
      another account, a source-controlled or store application, a table without cross-scope
@@ -26219,14 +26231,26 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   other by the lead's call of 00:28, 2026-12-18: no control, value, instance or cut line is at stake).
   Nothing pins that FIX-032's purge leaves alone a replaced build stamped with a newer masking than the
   running CLI's: the purge's comparison written as "not equal" instead of "older" passes every knowledge
-  test, so such a change would delete a newer CLI's builds.
-- **Files:** the purge's older-masking comparison in `src/knowledge/store.ts` (`purgeReplacedBuilds`),
-  `test/knowledge.test.js`.
-- **What to do:** a test plants two replaced builds past the hour, one stamped with an older masking and
-  one with a newer; the purge deletes and records only the older.
+  test, so such a change would delete a newer CLI's builds. Folded in by the lead's call of 13:06,
+  2026-12-18, from this item's own review, round 1 (class other: missing pins, the code is right): its
+  drafts `purge-same-masking-pin` (`maskedByOlder` written with `<=` passes every test, so an hour
+  after a publish the purge would delete the replaced build of the same masking, with no record) and
+  `prune-newer-record-pin` (`removeBuild`'s record check written as `!==` passes every test, so a
+  publish's prune that rotates out a build of a newer masking would record it as `older-masked`, and
+  `run --kb` of it would give the wrong reason).
+- **Files:** the purge's older-masking comparison in `src/knowledge/store.ts` (`purgeReplacedBuilds`,
+  `maskedByOlder`) and `removeBuild`'s record check, `test/knowledge.test.js`.
+- **What to do:**
+  1. A test plants two replaced builds past the hour, one stamped with an older masking and one with
+     a newer; the purge deletes and records only the older.
+  2. A replaced build of this masking, past the hour, is neither counted nor deleted.
+  3. A publish's prune that rotates out a build of a newer masking does not record it as
+     `older-masked`.
 - **Acceptance criteria:** the newer build survives the purge, with no record; the older is deleted and
-  recorded as before; the "not equal" mutant fails the test.
-- **Tests to add:** the two builds; the mutant is checked once and named in the Outcome.
+  recorded as before; a build of this masking is neither counted nor deleted; the "not equal" mutant,
+  the `<=` mutant of `maskedByOlder` and the `!==` mutant of `removeBuild`'s record check each fail
+  only their own new test.
+- **Tests to add:** the three cases; each mutant is checked once and named in the Outcome.
 
 ### FIX-297 — The `--reason` flag help and discover's resume hints name `--all-domains`
 - **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
@@ -26469,6 +26493,108 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Acceptance criteria:** a script past the budget is refused with its reason on both paths; the corpus
   keeps 0 blocks; FIX-138's cold-start figures do not move.
 - **Tests to add:** the refusal, and a script just inside the budget.
+
+### FIX-310 — The eval's Copilot driver reads a run's tokens from the documented usage file
+- **Wave:** FIX · **Lane:** AGENT · **Milestone:** story-v1 · **Priority:** 2 ·
+  **Depends on:** FIX-268 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-268's review, its draft `copilot-tokens` (class other by the lead's call of 10:30,
+  2026-12-18, which corrects the premise of the call of 05:25: a documented source of Copilot's tokens
+  exists). Copilot CLI's `--usage-output-file <file>`, which `copilot help billing` describes and its
+  changelog names at 1.0.81, 1.0.115 and 1.0.116, writes a run's tokens per model, its `totalNanoAiu` and
+  its premium requests, one file per CLI process; FIX-268 keeps the tokens null.
+- **Files:** `eval/drivers/copilot.mjs`, `eval/lib/launch.mjs` (the launch's argv check), `test/eval/`.
+- **What to do:** the driver passes `--usage-output-file` with a file per turn, reads it after the turn,
+  and fills the run's tokens per model and its credits from it; the Outcome states how the counts behave
+  across `--resume` (per process or cumulative), checked on a recorded file.
+- **Acceptance criteria:** a recorded usage file fills the cost unit's tokens and credits, and the gate
+  computes Copilot's USD; a turn whose file is missing or unreadable leaves the tokens null and the log
+  says why; the launch's argv check accepts the flag.
+- **Tests to add:** a recorded file, a missing file, a resumed run.
+
+### FIX-311 — The eval's Copilot driver reads or passes over every line type of a `-p` stream
+- **Wave:** FIX · **Lane:** AGENT · **Milestone:** story-v1 · **Priority:** 1 ·
+  **Depends on:** FIX-268 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-268's review, its draft `copilot-line-types` (older than FIX-268; class other by the
+  lead's call of 10:30, 2026-12-18; it fails safe): FIX-218's list neither reads nor passes over 14 line
+  types that public `-p` streams of Copilot CLI 1.0.116 and 1.0.121 hold, so on a real run every check
+  that needs the stream fails and the cost unit is null.
+- **Files:** `eval/drivers/copilot.mjs` (FIX-218's list), `test/eval/` (recorded streams).
+- **What to do:** the 11 line types in the SDK's generated typings are read or passed over by their
+  documented meaning; `model.call_start`, `model.call_final_result` and `tool.execution_partial_result`,
+  which no typing documents, are passed over as known and logged as unread, never read for a check or a
+  cost; any other unknown type is logged as FIX-268 logs it.
+- **Acceptance criteria:** a recorded stream of each version passes every check its events support; the
+  three undocumented types appear in the log as unread and change no check and no cost; an unknown type
+  is logged.
+- **Tests to add:** recorded streams of 1.0.116 and 1.0.121, and a stream with an unknown type.
+
+### FIX-312 — A refresh decides a dataset's undecided sys_id order with one keyset request before reading it in full
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-259 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-259's review, its draft `sysid-order-probe` (class other by the lead's call of 11:05,
+  2026-12-18: option (b) of FIX-259's step 1, an optimisation of a rare case; no control, value,
+  instance or cut line is at stake). Since FIX-259, while a dataset's sys_id order is undecided (every
+  page so far fits both code-point order and an order that ignores letter case) and the two orders
+  would place a changed row differently, as a sys_id with capitals can be, the refresh reads that
+  dataset again in full to place the row (option (a), B-329's path). That stays correct, and costs a
+  full read where one request could decide the order.
+- **Files:** the refresh's unknown-order path that FIX-259 adds (`src/knowledge/extract.ts`, `after`;
+  `src/knowledge/incremental.ts`; `src/knowledge/staging.ts`), `test/refresh-oracle.test.js`.
+- **What to do:**
+  1. Where FIX-259's refresh would read a dataset again in full for an undecided order, it first sends
+     one keyset request for that dataset: the rows after the changed row's sys_id, in the instance's
+     sys_id order, one page at most. The request is built as `after` builds the refresh's keyset pages
+     and goes through the same read path, limits and masking as they do.
+  2. If the answer fits only one of the two orders, that order is fixed for the dataset and recorded
+     where FIX-259 records a decided order, and the row is merged in it without the full read. If the
+     answer fits both orders, or the request fails, the refresh reads the dataset again in full, as
+     FIX-259 does.
+- **Acceptance criteria:** on the fake in code-point order and in the order that ignores case
+  (`sysIdOrder: "caseless"`), a refresh whose dataset's order is undecided and whose changed row's
+  sys_id has capitals sends one keyset request and no full read, and its build equals a full
+  discover's; an answer that fits both orders, and a failed request, fall back to the full read; the
+  refresh oracle counts the request, and reads no dataset again unless the case expects it.
+- **Tests to add:** the two orders, an answer that fits both, a failed request.
+
+### FIX-313 — Claude Code's recipe asks for `add`, `use` and `class` behind a redirection, a substitution or Bun's `.exe` shim
+- **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-194 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no (checking it at a pinned Claude Code version waits for A-004; the recipe stays "untested")
+- **Sources:** FIX-165's security review, its draft `claude-deny-gap-forms` (older than FIX-165, not
+  caused by it; FIX-194's family). Some forms put something other than one space between the CLI's
+  name and its command word, or between `story` and its verb, while the CLI still reaches the
+  command: a redirection right after the name, a command substitution that gives the binary (its
+  closing parenthesis right after the name), and Bun's Windows shim, `ai-4-snow.exe`. No rule of
+  Claude Code's recipe matches them and no limit names them: not for `add`, `use` and `class`, the
+  person's setup commands that FIX-194's rules deny, nor for the person's commands. In the cut by the
+  lead's call of 13:30, 2026-12-18 (OD-77 E17-Q1), for the setup commands: FIX-194's class, the
+  refusal of protected profiles, a never-cut control (OD-52 I4-F2), and two instances (`use` while
+  B-304 is open).
+- **Files:** `src/agent-recipe.ts` (the Claude Code `ask` list), `docs/agents.md` (the recipe and
+  the limits), `test/cli/agent-recipe.test.js`, `test/support/recipe-rules.mjs` (the model),
+  `test/story/parser-vectors.test.js` (its GAPS table), CHANGELOG.md.
+- **What to do:**
+  1. Claude Code's `ask` list gets twins, in Bash and PowerShell, for the forms that put one of
+     these right after the CLI's name or after the quote that closes it: a redirection operator
+     (`<`, `>`, `>>`, a descriptor's digit before `<` or `>`, `&>`, and PowerShell's `*>`), the
+     closing parenthesis of a command substitution, and Bun's shim name `ai-4-snow.exe` wherever
+     it stands, as FIX-194 has for the `.cmd` and `.ps1` shims. As with FIX-194's twins for global
+     flags, they ask for every command, since no wildcard may stand between the name and the
+     command word in a `deny` rule. Each twin cites the vendor page and the version read.
+  2. The GAPS table of `test/story/parser-vectors.test.js` gains a row per form.
+  3. The limits (recipe and docs/agents.md) name the forms that still escape, and say that a
+     command written with a redirection right after the name now asks, the allow-listed ones
+     included.
+- **Acceptance criteria:** the recipe-table test finds a matching `ask` or `deny` rule for each
+  listed form with each of `add`, `use` and `class` and each of the person's commands, in both
+  tools; the allow-listed and `ask`-listed commands in their documented forms, with a redirection
+  after their arguments included, match no new rule; no limit says that a form asks or is denied
+  when it is not.
+- **Tests to add:** recipe-table cases per form and command in both tools, the GAPS rows, and the
+  negative cases (a redirection after the arguments).
 
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·

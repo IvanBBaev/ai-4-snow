@@ -37,7 +37,7 @@ description: ServiceNow instance work through ai-4-snow, a human-controlled CLI 
 `ai-4-snow` gates every script (analysed offline first), runs it through Scripts - Background, attributed and journaled, and prints one JSON document; `kb` answers schema questions offline. On Windows, if PowerShell blocks `ai-4-snow`, use `ai-4-snow.cmd`.
 A write's consent today is the command line your harness shows. A mode that approves everything removes it, and then only the CLI's gates hold, which are an accident guard, not a security boundary.
 
-- **A story** (a change made in several approved steps) → `ai-4-snow guide story`: there only the person's signature approves a change, and a chat "yes" never does.
+- **A story** (a change made in several approved steps) → `ai-4-snow guide story`: plan it there; in a supervised story (story-v1, not built yet) only the person's signature approves a change, and a chat "yes" never does.
 - **Never run the person's commands** `story frame`, `story approve` or `approval-key`, in any form: they are the person's own.
 
 ## Workflow

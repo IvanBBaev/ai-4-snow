@@ -2192,9 +2192,10 @@ tool to that self-ignoring folder in the workspace and pass the file path to `ru
 GlideAggregate, encoded queries, GlideDateTime, ES5 traps) is loaded on demand with
 `ai-4-snow guide glide`; `agent install` puts it next to `SKILL.md`, where SKILL's link finds it.
 Every other Markdown file next to `SKILL.md` is a topic too, printed with the same version line
-by `ai-4-snow guide <topic>`: `story` (`story.md`) and `app` (`app.md`), stubs until the story
-workflow ships, which `agent install` leaves out until then. A topic that names none of these
-files exits 64 and lists the topics.
+by `ai-4-snow guide <topic>`: `story` (`story.md`: offline planning, and what is coming in story-v1),
+which `agent install` puts next to `SKILL.md` too, and `app` (`app.md`), a stub until the app workflow
+ships, which `agent install` leaves out until then. A topic that names none of these files exits 64
+and lists the topics.
 
 ### Installing the skill
 

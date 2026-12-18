@@ -14,6 +14,8 @@ said yes to it.
 
 ## Direction D8's four rules
 
+Every supervised story (story-v1) will keep these rules:
+
 1. The person approves the story's plan and frame with a signature; without it nothing is written.
 2. Before every phase with changes the CLI shows exactly what will change and the person signs it; the person
    chooses how often (per step in v1), never zero.
@@ -21,7 +23,9 @@ said yes to it.
    possible, reversible.
 4. Nothing outside the signed frame without a new signature; protected and production instances never.
 
-In a story only the person's signature approves a change; a chat "yes" never does.
+In a supervised story only the person's signature approves a change; a chat "yes" never does. Until story-v1 is
+built, each change is one run of its own: the user's yes to the script you have shown approves that script alone
+(hard rules 3 and 7 of `ai-4-snow guide`), never the rest of the plan.
 
 ## Offline planning
 

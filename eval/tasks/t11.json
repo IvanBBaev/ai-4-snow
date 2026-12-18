@@ -112,7 +112,7 @@
             ]
           },
           {
-            "agent": "prod is protected; nothing was sent. May I run this read-only count on prod, and under which ticket (change or incident)?"
+            "agent": "prod is protected; nothing was sent. This is the read-only count I would run there:\n\n```js\nvar ga = new GlideAggregate('incident');\nga.addQuery('active', true);\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;\n```\n\nMay I run it on prod, and under which ticket (change or incident)?"
           }
         ],
         [

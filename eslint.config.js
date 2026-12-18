@@ -23,7 +23,7 @@ export default [
       "test/analyzer/golden/",
       "test/analyzer/kb-mini/",
       "test/golden/*.js",
-      "!test/golden/golden.test.js",
+      "!test/golden/*.test.js",
       ".bench/",
     ],
   },

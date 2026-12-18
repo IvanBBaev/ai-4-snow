@@ -26596,6 +26596,13 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** recipe-table cases per form and command in both tools, the GAPS rows, and the
   negative cases (a redirection after the arguments).
 
+### FIX-437 — Parse the packaged skill description as YAML
+- **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** B-401 · **Review:** contract · **Stability:** stable
+- **Acceptance:** The skill header parses as YAML, retains its name and ServiceNow description,
+  and passes the existing content checks. An unquoted colon followed by a space in the description
+  must fail validation. The installed skill must match the validated file on every pack smoke run.
+
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no

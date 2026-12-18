@@ -1,6 +1,6 @@
 ---
 name: ai-4-snow
-description: ServiceNow instance work through ai-4-snow, a human-controlled CLI for AI agents: look up the instance's real schema, logic and code index in its local knowledge (kb), then get answers or make changes through runs that are analysed before anything is sent — read-only by default, every change needs explicit write flags in a command the harness shows, every run is attributed and journaled, and the result comes back as JSON with an honest outcome. Use for any question or development task on a ServiceNow instance: records and counts, configuration, tables, fields, choices, references, business rules, script includes, flows, and changes to application logic that the user approves.
+description: ServiceNow instance work through ai-4-snow, a human-controlled CLI for AI agents. Look up the instance's real schema, logic and code index in its local knowledge (kb), then get answers or make changes through runs that are analysed before anything is sent — read-only by default, every change needs explicit write flags in a command the harness shows, every run is attributed and journaled, and the result comes back as JSON with an honest outcome. Use for any question or development task on a ServiceNow instance, including records and counts, configuration, tables, fields, choices, references, business rules, script includes, flows, and changes to application logic that the user approves.
 ---
 
 # ai-4-snow — human-controlled, instance-aware ServiceNow work for AI agents

@@ -724,6 +724,8 @@ missing}`, `ran: "no"`, exit 1, and never `writesMayHaveCommitted`. `error.kind`
 
 ### Fixed
 
+- The packaged agent skill has a valid YAML description. The installation smoke test checks that the installed skill matches the tested file (FIX-437).
+
 - `PERF-HUGE-TABLE`'s time window needs a lower bound on `sys_created_on` in every alternative of the
   query (OD-75): `=`, `>`, `>=`, `IN`, `BETWEEN`, `ON`, `RELATIVEGT` or `RELATIVEGE`. An upper bound
   alone (`<`, `<=`, `RELATIVELT`, `RELATIVELE`), which keeps every older row, `RELATIVEEE`, and bounds

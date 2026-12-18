@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { format } from "prettier";
 import { EXIT } from "../build/errors.js";
 import { BLOCK_BODY } from "../build/agent-install.js";
 import { commandNames } from "../build/cli.js";
@@ -86,10 +87,12 @@ test("the SKILL exit table gives ran per the shared contract", () => {
   assert.deepEqual(Object.fromEntries(rows.map((cells) => [cells[0].slice(2), cells[2]])), Object.fromEntries(Object.entries(ran)));
 });
 
-test("SKILL.md stays within the size limits and has the Agent Skills front matter", () => {
+test("SKILL.md stays within the size limits and has the Agent Skills front matter", async () => {
   assert.ok(skill.split("\n").length <= 250, `${skill.split("\n").length} lines`);
   const front = skill.match(/^---\n([\s\S]*?)\n---\n/);
   assert.ok(front, "front matter");
+  // Parse YAML before inspecting fields. Splitting on the first colon misses invalid plain scalars.
+  await format(front[1], { parser: "yaml" });
   const fields = Object.fromEntries(front[1].split("\n").map((line) => [line.slice(0, line.indexOf(":")), line.slice(line.indexOf(":") + 1).trim()]));
   assert.deepEqual(Object.keys(fields), ["name", "description"]);
   assert.equal(fields.name, "ai-4-snow");

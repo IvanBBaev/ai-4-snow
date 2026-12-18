@@ -76,6 +76,12 @@ try {
   const prefix = path.join(base, "prefix");
   npm(["install", "--global", "--prefix", prefix, "--no-audit", "--no-fund", "--ignore-scripts", tarball], base);
 
+  // Check the installed copy, including the front matter used for agent discovery.
+  const modules = windows ? prefix : path.join(prefix, "lib");
+  const skill = path.join("skills", "ai-4-snow", "SKILL.md");
+  const installed = readFileSync(path.join(modules, "node_modules", "ai-4-snow", skill));
+  if (!installed.equals(readFileSync(path.join(root, skill)))) throw new Error("Installed SKILL.md differs from the tested source");
+
   const bin = windows ? prefix : path.join(prefix, "bin");
   const home = path.join(base, "home");
   mkdirSync(home);

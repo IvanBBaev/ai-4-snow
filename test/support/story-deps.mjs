@@ -9,10 +9,11 @@
 // saw, each signature, each file the agent wrote and the person's action in the UI. The checks read only that record and
 // the journal, so they stay the same when an item replaces a fake.
 
-import { createHash, createPublicKey, generateKeyPairSync, sign as signText, verify as verifySignature } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { createPublicKey, sign as signText, verify as verifySignature } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import path from "node:path";
+import { create as createKey, KEY_FILE, unlock as unlockKey } from "../../build/approval/key.js";
 import { H, signedText } from "../../build/canon.js";
 import { matchesNeverPattern, neverRows, isTableMatcher } from "../../build/never/index.js";
 import { dataPolicy } from "../../build/policy.js";
@@ -78,16 +79,32 @@ const PERSON_VERBS = new Set(["frame", "approve"]);
 const verbOf = (argv) => (argv[0] === "story" && argv[1] === "frame" ? `story frame ${argv[3] ?? ""}`.trim() : argv.slice(0, 2).join(" "));
 
 /**
- * A fresh harness: a working folder and a data folder of its own, a fake instance, a test key, and the seam. Its ports
- * start empty; one harness runs at a time.
+ * The approval key of every harness in this process (B-913): made once by B-913's own module, as `approval-key init`
+ * makes it, at START, and opened with the passphrase for the signer seam; scrypt makes each a second's work, so each
+ * harness gets a copy of the one file in its own key folder.
+ */
+let keyOnce;
+function harnessKey() {
+  keyOnce ??= (async () => {
+    const dir = tempDir("ai4snow-story-key-made-");
+    const record = await createKey(dir, PASSPHRASE, START);
+    const privateKey = await unlockKey(dir, PASSPHRASE);
+    return { record, privateKey, file: readFileSync(path.join(dir, KEY_FILE), "utf8") };
+  })();
+  return keyOnce;
+}
+
+/**
+ * A fresh harness: a working folder and a data folder of its own, a fake instance, the approval key in a key folder of
+ * its own, and the seam. Its ports start empty; one harness runs at a time.
  */
 export async function createHarness() {
   install();
   const { main } = await import("../../build/cli.js");
   const journal = await import("../../build/story/journal.js");
-  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
-  const spki = publicKey.export({ type: "spki", format: "der" }).toString("base64");
-  const keyFp = `SHA256:${createHash("sha256").update(Buffer.from(spki, "base64")).digest("base64url").slice(0, 43)}`;
+  const { record: keyRecord, privateKey, file: keyFile } = await harnessKey();
+  const spki = keyRecord.publicKey;
+  const keyFp = keyRecord.keyFp;
   const runtime = createRuntime({ seed: seedFor(keyFp) });
   runtime.useApplication("x_acme_story");
   runtime.useUpdateSet("story-1");
@@ -100,6 +117,7 @@ export async function createHarness() {
   // The CLI's own records go below the data folder (B-907); the approval key's folder is the one CliDeps.approvalKeyDir names.
   const dataDir = path.join(env.AI4SNOW_HOME, "data");
   const keyDir = tempDir("ai4snow-story-key-");
+  writeFileSync(path.join(keyDir, KEY_FILE), keyFile, { mode: 0o600 });
   const record = [];
   const contexts = new Map();
   const clock = {
@@ -183,7 +201,7 @@ export async function createHarness() {
     profile: PROFILE,
     passphrase: PASSPHRASE,
     publicKey: spki,
-    key: { record: { v: 1, keyFp, publicKey: spki, createdAt: new Date(START).toISOString(), reserved: { hardware: null } } },
+    key: { record: keyRecord },
     get fetches() {
       return fetches;
     },

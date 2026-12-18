@@ -462,7 +462,7 @@ const checkEngine = {
 const verify = { verify: async (ctx, step) => (await port("story/engine/check")).run(ctx, step) };
 
 // ---------------------------------------------------------------------------------------------
-// The frame's opening (B-915), the key (B-913) and the signature (B-914)
+// The frame's opening (B-915) and the signature (B-914); the key is B-913's own module
 
 const frameOpen = {
   async open(ctx, request) {
@@ -517,19 +517,6 @@ const frameOpen = {
       ticketDigest: null,
       reserved: { delivery: null, extension: null },
     };
-  },
-};
-
-const key = {
-  async create() {
-    return need().key.record;
-  },
-  async load() {
-    return need().key.record;
-  },
-  fingerprint(publicKey) {
-    const h = need();
-    return publicKey === h.key.record.publicKey ? h.key.record.keyFp : `SHA256:${H("key", publicKey).slice(0, 16)}`;
   },
 };
 
@@ -1047,7 +1034,6 @@ export const PORTS = {
   "story/changeset": { item: "B-909", fake: changeset },
   "story/engine/preview": { item: "B-911", fake: previewEngine },
   "story/commands/preview": { item: "B-911", fake: previewVerb },
-  "approval/key": { item: "B-913", fake: key },
   "approval/approve": { item: "B-914", fake: approve },
   "story/commands/approve": { item: "B-914", fake: approveVerb },
   "story/engine/frame-open": { item: "B-915", fake: frameOpen },

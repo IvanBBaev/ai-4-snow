@@ -6,19 +6,9 @@
 import { domainLabel, GLOBAL_DOMAIN, groupVariants } from "../domains.js";
 import type { Row } from "../store.js";
 import { identifierName, pageFileName, slug, type Part } from "../paths.js";
-import {
-  ancestry,
-  byCodePoint,
-  overridesOf,
-  rowsWhere,
-  type FieldOverrides,
-  type IndexedDataset,
-  type Knowledge,
-  type Overridden,
-  POLICY_DOMAINS_NOTE,
-} from "../view.js";
+import { ancestry, byCodePoint, overridesOf, rowsWhere, type FieldOverrides, type IndexedDataset, type Knowledge, type Overridden } from "../view.js";
 import { maskText } from "../../mask/index.js";
-import { hasPolicies, policyCounts, policySections, tablePolicies, type TablePolicies } from "./policies.js";
+import { hasPolicies, policyCounts, policyNote, policySections, tablePolicies, type TablePolicies } from "./policies.js";
 import { CARD_TEXT_MAX, estimateTokens, PART_TEXT_MAX, renderPage, sanitize, sourceHash, TOKEN_BUDGETS, type PageContext, type RenderedPage } from "./core.js";
 
 export const TABLE_TEMPLATE = "table@1";
@@ -885,13 +875,7 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
       }
     }
 
-    if (hasPart("policies"))
-      lines.push(
-        "",
-        `## Policies (what they do: ${partFiles("policies")})`,
-        policyCounts(policies, name),
-        ...(policies.separated ? [POLICY_DOMAINS_NOTE] : []),
-      );
+    if (hasPart("policies")) lines.push("", `## Policies (what they do: ${partFiles("policies")})`, policyCounts(policies, name), ...policyNote(policies));
 
     const names = TABLE_PARTS.filter(hasPart);
     if (names.length) {

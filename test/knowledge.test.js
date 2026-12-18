@@ -577,6 +577,31 @@ test("a table that ignores the keyset stops at the first page that does not adva
   );
 });
 
+test("FIX-259: a page in an order without regard to case is kept and fixes that order for the rest of its dataset; a page in neither order fails", async () => {
+  const id = (head, fill) => `${head}${fill.repeat(31)}`;
+  // By code a capital sorts before every small letter; without regard to case "a…" comes before "B…".
+  // Keyed by the keyset cursor: the first page, then the one after "B…", then none.
+  const pages = (second) =>
+    executorFor((_start, script) => {
+      const { after } = pageRequest(script);
+      if (!after) return { rows: [["a"], ["b"]], first: id("a", "a"), last: id("B", "B"), count: 4 };
+      return after === id("B", "B") ? { ...second, rows: [["c"], ["d"]], count: 4 } : { rows: [], count: 4 };
+    });
+  const kept = await extract(pages({ first: id("C", "B"), last: id("D", "B") }), () => undefined, ONE);
+  assert.deepEqual(kept.datasets.main, [["a"], ["b"], ["c"], ["d"]]);
+  // "C0…" before "a…" is in code order only: once the first page fixed the order without regard to case, it fails.
+  await assert.rejects(
+    extract(pages({ first: id("C", "0"), last: id("a", "a") }), () => undefined, ONE),
+    /main: page 2 is not in sys_id order/,
+  );
+  // "b…" before "A…" is in neither order.
+  const neither = executorFor(() => ({ rows: [["a"], ["b"]], first: id("b", "b"), last: id("A", "A"), count: 2 }));
+  await assert.rejects(
+    extract(neither, () => undefined, ONE),
+    /main: page 1 is not in sys_id order/,
+  );
+});
+
 test("paging stops at the row count plus 10 %, or at the fixed cap without a count", async () => {
   const endless = (count) => (start) => ({
     rows: [[`a${start}`], [`b${start}`]],
@@ -1568,6 +1593,40 @@ test("a refresh stopped in its pages offers --resume as its rows were staged: wi
   const resumed = await discover(PROFILE, { session: live.session, datasets: small(25), resume: true });
   assert.equal(resumed.ok, true, resumed.message);
   assert.deepEqual([resumed.refresh.mode, resumed.resumedAt], ["full", { dataset: "fields", page: 1 }]);
+});
+
+test("FIX-259: a refresh that an older version stopped starts over with --resume --incremental, and builds what a full discover builds (B-328)", async () => {
+  const live = liveInstance(extracted);
+  await discover(PROFILE, { session: live.session, datasets: small(25) });
+  live.update(
+    "fields",
+    (r) => r[0] === "task" && r[1] === "number",
+    (r) => (r[2] = "Task number"),
+  );
+  live.insert("fields", ["task", "u_priority", "Priority", "integer", "", "40", "0", "0", "1", "0", "global"], fakeSysId(1));
+  live.update(
+    "business_rules",
+    (r) => r[0] === "b1",
+    (r) => (r[2] = "Set caller v2"),
+  );
+  const fields = failingWhere(live, (page) => page.table === "sys_dictionary" && !page.full);
+  const stopped = await discover(PROFILE, { session: fields, datasets: small(25), incremental: true });
+  assert.deepEqual([stopped.ok, stopped.resumable, stopped.hint], [false, true, "ai-4-snow discover -i dev --resume --incremental"]);
+  // An older version staged its rows with other specs, as the six code metadata datasets' were before B-328.
+  const file = path.join(knowledgeDir("dev"), STAGING_DIR, CHECKPOINT_FILE);
+  const staged = JSON.parse(readFileSync(file, "utf8"));
+  assert.ok(Object.keys(staged.datasets).length > 0 && staged.base, "the stopped refresh staged rows to merge");
+  writeFileSync(file, JSON.stringify({ ...staged, specs: "0".repeat(16) }));
+  const resumed = await discover(PROFILE, { session: live.session, datasets: small(25), incremental: true, resume: true });
+  assert.equal(resumed.ok, true, resumed.message);
+  assert.deepEqual([resumed.refresh.mode, resumed.refresh.base, resumed.resumedAt], ["incremental", staged.base, undefined]);
+  assert.ok(
+    resumed.warnings?.includes(
+      "cannot resume: the checkpoint is of another version of the discovery, another domain scope or another session domain; starting from the first page",
+    ),
+    JSON.stringify(resumed.warnings),
+  );
+  sameKnowledge(resumed, await discover({ ...PROFILE, name: "full" }, { session: live.session, datasets: small(25) }));
 });
 
 test("a refresh that lost the instance lock offers --resume as its rows were staged, as one that stopped does (B-329)", async () => {

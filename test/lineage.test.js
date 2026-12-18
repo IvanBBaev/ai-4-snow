@@ -67,10 +67,10 @@ function knowledge() {
     root,
     file: path.join(root, LINEAGE_FILE),
     notices: [],
-    read({ datasets = {}, info: extra = {}, mode = "full", specs = SPECS, host = HOST, warnings = [], hooks = {}, ...source } = {}) {
+    read({ datasets = {}, info: extra = {}, mode = "full", specs = SPECS, host = HOST, warnings = [], hooks = {}, orders, ...source } = {}) {
       const now = new Date(START + hours++ * 3_600_000);
       const rows = { ...DATA, ...datasets };
-      const refresh = { mode, fullAt: mode === "full" ? undefined : "2026-11-01T10:00:00.000Z", datasets: { choices: MARK } };
+      const refresh = { mode, fullAt: mode === "full" ? undefined : "2026-11-01T10:00:00.000Z", datasets: { choices: MARK }, ...(orders ? { orders } : {}) };
       at.notices = [];
       return refreshKnowledgeFrom("dev", host, { info: { ...info, ...extra }, warnings, rows: (file) => rows[file], specs, refresh, ...source }, 7, home, {
         now: () => now,
@@ -241,6 +241,23 @@ test("confirmed.json keeps the date, the full read and the watermarks of the las
   ]) {
     writeFileSync(path.join(at.root, CONFIRMED_FILE), text);
     assert.equal(readConfirmed(at.root, next.build.id), undefined, text);
+  }
+});
+
+test("FIX-259: confirmed.json keeps the sys_id orders of an unchanged read, beside the build's; orders it cannot read are left out, and the rest of the file counts", () => {
+  const at = knowledge();
+  const first = at.read({ orders: { choices: "code", fields: "code" } });
+  const unchanged = at.read({ orders: { choices: "caseless", tables: "caseless" } });
+  assert.equal(unchanged.published, false);
+  assert.deepEqual(readConfirmed(at.root, first.build.id).orders, { choices: "caseless", tables: "caseless" });
+  // The later read's order wins over the build's.
+  assert.deepEqual(unchanged.meta.refresh.orders, { choices: "caseless", fields: "code", tables: "caseless" });
+  const file = path.join(at.root, CONFIRMED_FILE);
+  const confirmed = JSON.parse(readFileSync(file, "utf8"));
+  for (const orders of [{ choices: "sideways" }, { choices: "code", fields: 1 }, ["code"], "code", null]) {
+    writeFileSync(file, JSON.stringify({ ...confirmed, orders }));
+    const read = readConfirmed(at.root, first.build.id);
+    assert.deepEqual([read?.datasets, read?.orders], [confirmed.datasets, undefined], JSON.stringify(orders));
   }
 });
 

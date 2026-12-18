@@ -497,6 +497,12 @@ export const DOMAIN_SCOPED = ["business_rules", "client_scripts", "ui_actions", 
  */
 export const SESSION_ONLY = ["ui_policies", "ui_policy_actions", "data_policies", "data_policy_rules", "acls"];
 /**
+ * The SESSION_ONLY datasets that read DOMAIN_FIELDS too on a domain-separated instance (FIX-259): still with a plain
+ * query(), so among the session's domains a UI or data policy shows its domain, and one overridden in a child domain
+ * the policy it overrides, as a business rule does.
+ */
+export const DOMAIN_POLICIES = ["ui_policies", "data_policies"];
+/**
  * The domains themselves (sys_domain), read only on a domain-separated instance, in the
  * discover's domain scope: by default only the domains the session sees. Provisional field
  * names; verify with B-219.
@@ -541,7 +547,11 @@ export function datasetsFor(
     DOMAIN_SCOPED.includes(spec.file)
       ? { ...spec, fields: [...spec.fields, ...DOMAIN_FIELDS], kinds: { ...spec.kinds, ...DOMAIN_KINDS }, domains: scope, ...session }
       : SESSION_ONLY.includes(spec.file)
-        ? { ...spec, sessionDomain: info.sessionDomain ?? "" }
+        ? {
+            ...spec,
+            ...(DOMAIN_POLICIES.includes(spec.file) ? { fields: [...spec.fields, ...DOMAIN_FIELDS], kinds: { ...spec.kinds, ...DOMAIN_KINDS } } : {}),
+            sessionDomain: info.sessionDomain ?? "",
+          }
         : spec,
   );
   if (datasets.some((spec) => spec.file === DOMAINS_DATASET.file)) return scoped;
@@ -858,6 +868,8 @@ export interface DatasetState {
   skipped?: string;
   /** With `skipped`: the table does not exist, so its rows are gone rather than unread (B-329). */
   missing?: true;
+  /** How the instance orders this dataset's sys_ids, fixed by the first page that only one order fits (FIX-259); absent while every page fits both. */
+  order?: SysIdOrder;
 }
 
 /** Receives every checked page as soon as it arrives. */
@@ -879,8 +891,28 @@ interface Failure {
   missing?: true;
 }
 
-/** Code-point order, as sys_ids (lower-case hex) are assumed to sort on the instance. Provisional: verify with B-219. */
-const after = (a: string, b: string): boolean => a > b;
+/**
+ * How an instance orders sys_ids (FIX-259): by code point, or without regard to letter case. Provisional until a row of the
+ * platform-facts register says which (B-219): both are taken, and the first page that only one fits fixes it for the
+ * rest of the dataset. Lower-case hex sys_ids sort alike in both; only one with capitals tells them apart.
+ */
+export type SysIdOrder = "code" | "caseless";
+export const SYS_ID_ORDERS: readonly SysIdOrder[] = ["code", "caseless"];
+
+/** `a` sorts after `b` in `order`; without regard to case, two sys_ids equal but for case sort by code, so the order is total. */
+export function sysIdAfter(order: SysIdOrder, a: string, b: string): boolean {
+  if (order === "code") return a > b;
+  const [x, y] = [a.toLowerCase(), b.toLowerCase()];
+  return x === y ? a > b : x > y;
+}
+
+/**
+ * Whether a page fits `order` (FIX-259): its first sys_id after `cursor` (keyset paging), and each of `ids` (the page's
+ * sys_ids in its order: its rows', or its first and last) not before the one before it.
+ */
+function fits(order: SysIdOrder, first: string, ids: string[], cursor: string): { keyset: boolean; sorted: boolean } {
+  return { keyset: !cursor || sysIdAfter(order, first, cursor), sorted: ids.every((id, at) => at === 0 || !sysIdAfter(order, ids[at - 1] ?? "", id)) };
+}
 
 /**
  * The attribution trailer of page `page` of a dataset (B-257): `// ai-4-snow <version> discover <id> <dataset> p<n>`.
@@ -916,11 +948,20 @@ async function extractDataset(
     if ("missing" in page) return { reason: `table ${spec.table} does not exist`, missing: true };
     if ("malformed" in page) return { reason: `page ${number} is malformed: ${page.malformed}` };
     if (state.pages === 0) limit = pageLimit(page.count, spec.pageSize);
+    let order = state.order;
     if (page.rows.length > 0) {
-      // Keyset paging: a page must start after the previous page's last row, so no row repeats.
-      if (state.cursor && !after(page.first, state.cursor))
-        return { reason: `page ${number} does not start after sys_id ${state.cursor}; the table ignores the keyset` };
-      if (after(page.first, page.last)) return { reason: `page ${number} is not in sys_id order` };
+      // Keyset paging: a page must start after the previous page's last row, so no row repeats, and be in the order the
+      // dataset's sys_ids sort in: the one fixed by an earlier page, or either while every page fitted both (FIX-259).
+      // Every sys_id of the page where its rows run from its first to its last, as a page script gives them, so that a
+      // page shows the order wherever two of them do; else its first and last only.
+      const at = spec.fields.indexOf("sys_id");
+      const rowIds = at < 0 ? [] : page.rows.map((row) => row[at] ?? "");
+      const ids = rowIds[0] === page.first && rowIds.at(-1) === page.last ? rowIds : [page.first, page.last];
+      const checked = (order ? [order] : SYS_ID_ORDERS).map((candidate) => ({ candidate, ...fits(candidate, page.first, ids, state.cursor) }));
+      const fitting = checked.filter(({ keyset, sorted }) => keyset && sorted);
+      if (!checked.some(({ keyset }) => keyset)) return { reason: `page ${number} does not start after sys_id ${state.cursor}; the table ignores the keyset` };
+      if (!fitting.length) return { reason: `page ${number} is not in sys_id order` };
+      if (fitting.length === 1) order = fitting[0]?.candidate;
     }
     const done = page.rows.length < spec.pageSize;
     const count = state.pages === 0 ? page.count : state.count;
@@ -932,6 +973,7 @@ async function extractDataset(
       ...(count !== undefined ? { count } : {}),
       ...(updated !== undefined ? { updated } : {}),
       ...(done ? { done: true as const } : {}),
+      ...(order ? { order } : {}),
     };
     target.page(spec.file, redactRows(spec, page.rows, context), state);
     progress(`${spec.file}: ${state.rows}`);

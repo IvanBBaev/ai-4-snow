@@ -2132,7 +2132,11 @@ starts over. The stop records the identity it read as a run does
 of the other instance stale at once (FIX-021). A plain
 `discover` always starts over. Progress lines go
 to stderr only when it is a terminal; the JSON summary comes at the end. The keyset relies on
-platform behaviour that is still provisional until it is checked on live instances (B-219).
+platform behaviour that is still provisional until it is checked on live instances (B-219),
+among it how an instance orders sys_ids with capitals: a page may run in code-point order or in an
+order that ignores letter case, the first page that only one of them fits fixes the order for the
+rest of its dataset, and a page in neither order fails its dataset. Every sys_id of a page is
+checked, not only its first and last (FIX-259).
 
 `discover --incremental` reads the rows updated since the current build (by
 `sys_updated_on`, five minutes back for clock skew) and merges them by `sys_id` into the rows
@@ -2141,7 +2145,12 @@ give, but for the changes it can miss (below). The applications (`sys_scope`), t
 and the code metadata are read in full each time. A merged dataset that has another row count on
 the instance than after the merge (rows were deleted or came with older timestamps), or that the
 instance could not count, is read again in full in the same discover, and no other dataset
-(`refresh.fallback`, with the reason; B-329). An optional dataset whose read fails keeps the rows
+(`refresh.fallback`, with the reason; B-329). So is one whose changed rows the two orders of
+sys_ids above would place differently while no page of it has shown which order the instance uses
+(`unknown order: …`), and one whose page shows another order than the build the refresh starts from
+(`changed order: …`). The order a page showed is kept for the next refresh in the build's
+`meta.json` (`refresh.orders`), or in `confirmed.json` when the discover publishes nothing
+(FIX-259). An optional dataset whose read fails keeps the rows
 and the latest update of the current build, with a warning, so the next refresh reads what
 changed since then; not a table that is gone (its rows go, as in a full discover), a dataset read
 again after its count differed, one the current build read with another query, columns or
@@ -2168,7 +2177,7 @@ What a refresh reads on the instance, its footprint there, and what only the ful
 |---|---|---|
 | Applications, active plugins | every row; a change of a store application or a plugin makes it read everything | — |
 | Code metadata: business rules, script includes, client scripts, UI actions, flows, flow triggers | every row, also when nothing changed: a request per 10,000 rows, at least one per dataset; the rows replace the build's, so a deleted record goes | — |
-| Every other dataset | the rows updated since the build, at least one request per dataset; every row of one that is read in every domain or in a session domain that could not be read, whose query, columns or domain scope changed, or for which the build has no row count or latest update; every row again of one whose merged rows do not match the instance's count | a change with an older `sys_updated_on` that leaves the row count as it was, as an XML import, a direct load, a rollback or an update set commit may bring; edits hidden by a row dated in the future |
+| Every other dataset | the rows updated since the build, at least one request per dataset; every row of one that is read in every domain or in a session domain that could not be read, whose query, columns or domain scope changed, or for which the build has no row count or latest update; every row again of one whose merged rows do not match the instance's count, or whose new rows need the sys_id order that no page has shown | a change with an older `sys_updated_on` that leaves the row count as it was, as an XML import, a direct load, a rollback or an update set commit may bring; edits hidden by a row dated in the future |
 
 On a domain-separated instance a refresh can also miss that the session's domain moved under
 another parent: outside the code metadata, the records of the former parent may stay. What a refresh
@@ -2197,8 +2206,8 @@ data files are damaged or cannot be read, that `current.txt` does not name, or t
 `contentHash` yet. The exception is `--incremental`, which merges into the files under `raw/`: where
 one of them cannot be read it exits 2 and publishes nothing, and a plain `discover` repairs it. What an unchanged discover learned is in
 `confirmed.json` beside `current.txt`: when it was (`confirmedAt` in `kb status`), the last full
-read, from which `nextFullReadAt` counts, and the latest update of each dataset, from which the next
-`--incremental` reads. A build's own `instance.json` keeps the dictionary count and date of its
+read, from which `nextFullReadAt` counts, the latest update of each dataset, from which the next
+`--incremental` reads, and the order of sys_ids its pages showed (FIX-259). A build's own `instance.json` keeps the dictionary count and date of its
 day.
 
 Any other `discover` writes a new build and publishes it only when it is complete, by replacing
@@ -2314,7 +2323,8 @@ domain-separated instance every run warns that results depend on the session's d
 
 On a domain-separated instance `discover` reads the business rules, client scripts, UI actions
 and flows with their `domain`, `overrides` (the record they override in a parent domain) and
-`domain_path` columns, plus the domains themselves (`domains.tsv`). By default it reads with a
+`domain_path` columns, plus the domains themselves (`domains.tsv`); the UI policies and data
+policies get the same columns (FIX-259). By default it reads with a
 plain `query()`, which sees only the domains of the discovering session (its domain, the domains
 above and below it, and global): a record of another tenant is not in the knowledge, unless the
 discovering account is in a parent or top domain (or in global), which still sees the tenants
@@ -2329,10 +2339,10 @@ such as U+2800, marks, punctuation or symbols alone exit 64 before anything is r
 `discover` and `kb status` report `domainScope` (`session` or
 `all`), and every `kb` Markdown output's tag line carries `domains=session` or `domains=all`;
 the scope is part of each domain dataset's spec, so switching it re-reads those datasets in full,
-also with `--incremental`. UI policies, data policies and ACLs are stored without domain columns,
-and both scopes read them with a plain `query()`: never a record outside the session's domains (the
-card says so), and an incremental refresh reads them in full when the session's domain changed or
-could not be read. Domain names are kept only on a `synthetic` or `internal` profile;
+also with `--incremental`. Both scopes read the UI policies, data policies and ACLs with a plain
+`query()`, so never a record outside the session's domains (the card says so), and ACLs are stored
+without domain columns; an incremental refresh reads the three in full when the session's domain
+changed or could not be read. Domain names are kept only on a `synthetic` or `internal` profile;
 on every other profile `domains.tsv` has no names and every view shows the domain's sys_id. A
 build made before a class was raised keeps that build's names in `kb` views until the
 next run, probe or discover removes it (B-271); `sessionDomain` and a run's `domain`
@@ -2341,8 +2351,12 @@ follow the class in force at once.
 `sessionDomain: {sysId, name}`; a run reports the session domain its results are scoped to
 as `domain: {sysId, name}` (the name comes from the knowledge, so `domain` is listed in
 `untrusted`). `kb table` lists a record overridden in other domains once, with its overrides
-under it and their domains, and counts only the records they override; UI policies and data policies
-are listed and counted one by one, without their domain. Domain-separation
+under it and their domains, and counts only the records they override; so do its policies part
+and its counts of UI policies and data policies, which show a policy outside global with its domain
+and list up to 5 overrides under a policy, each with up to 5 of its actions or rules, then the
+`kb grep` that lists them all (FIX-259), while
+an ACL shows none. A build made before stored no domain for them: it lists each one on its own, and
+the card says that their domain is not in the knowledge. Domain-separation
 support is documented and observed on one instance, and cannot be verified on a PDI: the
 domain columns, the session's visibility and `queryNoDomain()` are provisional, and 1.0 makes no
 domain-separation claims. Knowledge of an instance that is not domain separated has neither the

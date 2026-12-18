@@ -17,7 +17,7 @@ import { writeFileAtomic } from "../fs/atomic.js";
 import { NOFOLLOW, NONBLOCK } from "../fs/ops.js";
 import { instanceKey } from "../identity.js";
 import { TABLE_NAME, type Changed } from "./content.js";
-import { GLIDE_DATE_TIME } from "./extract.js";
+import { GLIDE_DATE_TIME, SYS_ID_ORDERS, type SysIdOrder } from "./extract.js";
 import type { KnowledgeMeta, RefreshMeta, Watermark } from "./store.js";
 
 export const LINEAGE_FILE = "builds.jsonl";
@@ -210,6 +210,8 @@ export interface Confirmed {
   /** The last full read: this one, or the one its refreshes started from. */
   fullAt: string;
   datasets: Record<string, Watermark>;
+  /** How the instance orders each dataset's sys_ids, where a page showed it (FIX-259); absent before, or without one. */
+  orders?: Record<string, SysIdOrder>;
 }
 
 /** What confirmed.json says about build `id`; undefined when it is about another build or cannot be read. */
@@ -225,17 +227,35 @@ export function readConfirmed(root: string, id: string): Confirmed | undefined {
   if (value.mode !== "full" && value.mode !== "incremental") return undefined;
   const marks = Object.values(value.datasets);
   if (!marks.every((mark) => isRecord(mark) && typeof mark.count === "number" && isString(mark.updated) && isString(mark.spec))) return undefined;
-  return value as unknown as Confirmed;
+  // Orders it cannot read are left out: a refresh then merges as if no page had shown them.
+  const { orders, ...rest } = value;
+  const known = isRecord(orders) && Object.values(orders).every((order) => SYS_ID_ORDERS.includes(order as SysIdOrder));
+  return { ...rest, ...(known ? { orders } : {}) } as unknown as Confirmed;
 }
 
 export function writeConfirmed(root: string, build: string, at: string, refresh: RefreshMeta): Confirmed {
-  const confirmed: Confirmed = { format: 1, build, at, mode: refresh.mode, fullAt: refresh.fullAt ?? at, datasets: refresh.datasets };
+  const confirmed: Confirmed = {
+    format: 1,
+    build,
+    at,
+    mode: refresh.mode,
+    fullAt: refresh.fullAt ?? at,
+    datasets: refresh.datasets,
+    ...(refresh.orders ? { orders: refresh.orders } : {}),
+  };
   writeFileAtomic(path.join(root, CONFIRMED_FILE), `${JSON.stringify(confirmed, null, 2)}\n`, { root: path.dirname(path.dirname(root)) });
   return confirmed;
 }
 
-/** A build's meta with the last full read and the watermarks of the discover that found it unchanged. */
+/**
+ * A build's meta with the last full read and the watermarks of the discover that found it unchanged, and the sys_id orders
+ * its pages showed beside the build's (FIX-259), so that a read which found an order and published nothing keeps it.
+ */
 export function withConfirmed(meta: KnowledgeMeta, confirmed: Confirmed | undefined): KnowledgeMeta {
   if (!confirmed || !meta.refresh) return meta;
-  return { ...meta, refresh: { ...meta.refresh, fullAt: confirmed.fullAt, datasets: confirmed.datasets } };
+  const orders = { ...meta.refresh.orders, ...confirmed.orders };
+  return {
+    ...meta,
+    refresh: { ...meta.refresh, fullAt: confirmed.fullAt, datasets: confirmed.datasets, ...(Object.keys(orders).length ? { orders } : {}) },
+  };
 }

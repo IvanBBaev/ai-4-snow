@@ -127,9 +127,19 @@ export function countedByTable(label: string, rows: readonly Row[], name: string
   return `${label} ${rows.length} (own ${own}, parents ${parents}${every ? `, * ${every}` : ""}; active ${active})`;
 }
 
-/** What the five policy datasets leave out on a domain-separated instance, for every view that counts or lists them. */
-export const POLICY_DOMAINS_NOTE =
-  "Policies and ACLs are those the discovering session sees, also after --all-domains: other domains may have more, and a record's domain is not in the knowledge.";
+/**
+ * What the five policy datasets leave out on a domain-separated instance, for every view that counts or lists them. `domains`:
+ * the UI and data policies shown carry their domains (FIX-259); a build made before, and a list of ACLs alone, show none.
+ */
+export const policyDomainsNote = (domains: boolean): string =>
+  `Policies and ACLs are those the discovering session sees, also after --all-domains: other domains may have more${
+    domains
+      ? ". A UI or data policy outside global shows its domain, and one overridden in another domain shows under the policy it overrides; an ACL's domain is not in the knowledge."
+      : ", and a record's domain is not in the knowledge."
+  }`;
+
+/** Whether these UI and data policy rows carry their domains: a build made before FIX-259 stored no domain column for them. */
+export const policyDomainsKnown = (rows: readonly Row[]): boolean => rows.some((row) => row.domain !== undefined);
 
 /** The table itself, then its parent, up to the root. */
 export function ancestry(kb: Knowledge, table: string): string[] {
@@ -340,20 +350,28 @@ export function tableView(kb: Knowledge, name: string, options: TableViewOptions
     };
     lines.push(capped(ua.variants.map(label), max));
   }
-  // B-636: counted here, listed in the card's policies part.
+  // B-636: counted here, listed in the card's policies part; as the card counts them, without their overrides (FIX-259).
+  const [uiRows, dataRows] = [onTable("ui_policies"), onTable("data_policies")];
+  const ui = groupVariants(uiRows);
+  const data = groupVariants(dataRows);
+  const bases = ({ variants }: { variants: Variant[] }): Row[] => variants.map((v) => v.row);
   const guards = [
-    countedByTable("UI policies", onTable("ui_policies"), name),
-    countedByTable("data policies", onTable("data_policies"), name),
+    countedByTable("UI policies", bases(ui), name),
+    countedByTable("data policies", bases(data), name),
     countedByTable("ACLs", rowsWhere(kb, "acls", "table", [...targets, "*"]), name),
+    policyOverrides(ui.overrides + data.overrides),
   ].filter(Boolean);
   if (guards.length) {
     lines.push("", "## Policies", "", `${guards.join(" · ")}: kb table ${name} --part policies`);
-    if (kb.separated) lines.push(POLICY_DOMAINS_NOTE);
+    if (kb.separated) lines.push(policyDomainsNote(policyDomainsKnown([...uiRows, ...dataRows])));
   }
   return `${lines.join("\n")}\n`;
 }
 
 const overrideCount = (count: number): string => (count ? `; ${count} domain override(s), listed under the record they override` : "");
+
+/** The UI and data policies that override others in other domains, which the policy counts leave out (FIX-259); "" without one. */
+export const policyOverrides = (count: number): string => (count ? `domain overrides ${count} (not counted; listed under the policy they override)` : "");
 
 /** ` · domain <name>` for a record outside the global domain; "" without domain separation. */
 const domainOf = (kb: Knowledge, r: Row): string => (r.domain && r.domain !== GLOBAL_DOMAIN ? ` · domain ${domainLabel(kb.domains, r.domain)}` : "");

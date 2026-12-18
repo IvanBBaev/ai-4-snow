@@ -8,7 +8,7 @@ import path from "node:path";
 import { createRuntime, loadSeed, scriptsPageAnswer } from "../eval/fake-glide/index.mjs";
 import { aclTable, currentBuild, readMeta, readTsv, writeKnowledge } from "../build/knowledge/store.js";
 import { cardKnowledge } from "../build/knowledge/pages/cache.js";
-import { pageContext, TOKEN_BUDGETS } from "../build/knowledge/pages/core.js";
+import { PART_TEXT_MAX, pageContext, TOKEN_BUDGETS } from "../build/knowledge/pages/core.js";
 import { POLICY_CAPS, tablePolicies } from "../build/knowledge/pages/policies.js";
 import { cardSourceHash, renderTablePages, tableCard } from "../build/knowledge/pages/table.js";
 import { grepKnowledge } from "../build/knowledge/grep.js";
@@ -311,6 +311,94 @@ test("a table without a policy or an ACL keeps its card, and a changed action ch
   const before = cardSourceHash(kb, "x_acme_child");
   kb.code.ui_policy_actions.find((row) => row.sys_id === "a1").visible = "true";
   assert.notEqual(cardSourceHash(kb, "x_acme_child"), before);
+});
+
+/**
+ * A domain-separated build (FIX-259): incident's UI policy p0 in domain d1, and `overrides` UI policies of its child domain d2
+ * that override it, each with `actions` actions. `top`: d1's name; `long`: titles and field names at their longest, and
+ * actions that change no flag, whose line is the longest.
+ */
+function separatedFixture({ overrides = 1, actions = 1, top = "Top", long = false } = {}) {
+  const many = (n, row) => Array.from({ length: n }, (_, i) => row(i, String(i).padStart(3, "0")));
+  const title = (id) => (long ? `Policy ${id} ${"w".repeat(PART_TEXT_MAX)}` : `Policy ${id}`);
+  const policy = (id, domain, over) => [id, "incident", title(id), "1", "1", "1", "1", "0", "100", "global", domain, over, ""];
+  const ids = ["p0", ...many(overrides, (i, n) => `o${n}`)];
+  const action = (id, n) => [`${id}a${n}`, id, "incident", long ? `u_${"f".repeat(74)}_${n}` : `u_f_${n}`, "ignore", long ? "ignore" : "false", "ignore"];
+  const datasets = {
+    scopes: [["global", "global", "Global", "", "", "sys_scope", "", "1"]],
+    tables: [["t1", "incident", "Incident", "", "global", "1"]],
+    fields: [field("incident", "u_a")],
+    ui_policies: ids.map((id) => (id === "p0" ? policy(id, "d1", "") : policy(id, "d2", "p0"))),
+    ui_policy_actions: ids.flatMap((id) => many(actions, (i, n) => action(id, n))),
+    data_policies: [],
+    data_policy_rules: [],
+    acls: [],
+    domains: [
+      ["d1", top, "", "", "1"],
+      ["d2", "Acme", "d1", "", "1"],
+    ],
+  };
+  const home = tempDir("ai4snow-policies-");
+  const extracted = plausible({ info: { ...info, domainSeparated: true, sessionDomain: "d2" }, warnings: [], datasets, domainNames: true });
+  writeKnowledge("dev", "dev1.service-now.com", extracted, 1, home);
+  return { home, kb: { ...loadKnowledge("dev", home), home }, meta: readMeta("dev", home) };
+}
+
+test("FIX-259: a policy lists the policies that override it up to the cap, with where to read the rest, so the part keeps within its budget", () => {
+  const { kb, meta, home } = separatedFixture({ overrides: 30, actions: POLICY_CAPS.fields + 1 });
+  const text = partText(tableCard(kb, "incident"));
+  assert.match(text, /\n- 100 Policy p0 \(incident\) · reversed when false · p0 · domain Top\n/);
+  assert.equal(text.match(/^ {2}- override in domain Acme: 100 Policy o\d+ /gm).length, POLICY_CAPS.overrides);
+  // A policy's own actions up to their cap, an override's up to a smaller one.
+  assert.equal(text.match(/^ {2}- u_f_/gm).length, POLICY_CAPS.fields);
+  assert.equal(text.match(/^ {4}- u_f_/gm).length, POLICY_CAPS.overrides * POLICY_CAPS.overrideFields);
+  const left = POLICY_CAPS.fields + 1 - POLICY_CAPS.overrideFields;
+  assert.equal(text.match(new RegExp(`^ {4}\\+${left} more actions: kb grep o\\d+ --in ui_policy_actions --max 1000$`, "gm")).length, POLICY_CAPS.overrides);
+  const hint = `  +${30 - POLICY_CAPS.overrides} more overrides: kb grep p0 --in ui_policies --max 1000`;
+  assert.ok(text.split("\n").includes(hint), text);
+  // The command lists every override, those shown too.
+  const { hits } = grepKnowledge(currentBuild("dev", home), "dev1", /p0/, { in: ["ui_policies"], max: 1000 });
+  for (const row of kb.code.ui_policies)
+    assert.ok(
+      hits.some((hit) => hit.includes(`: ${row.sys_id} | `)),
+      row.sys_id,
+    );
+  for (const page of renderTablePages(pageContext(meta), kb, "incident"))
+    assert.ok(page.tokens <= TOKEN_BUDGETS["table-part"].hard, `${page.path}: ${page.tokens}`);
+  // At its longest an entry still keeps within a page, where it never parts.
+  const longest = separatedFixture({ overrides: 30, actions: POLICY_CAPS.fields + 1, long: true });
+  for (const page of renderTablePages(pageContext(longest.meta), longest.kb, "incident"))
+    assert.ok(page.tokens <= TOKEN_BUDGETS["table-part"].hard, `${page.path}: ${page.tokens}`);
+});
+
+test("FIX-259: a domain's name shows sanitised on the part, and a renamed domain changes the part's source", () => {
+  const { kb } = separatedFixture({ top: "Top\u202e <b>\nx" });
+  const text = partText(tableCard(kb, "incident"));
+  assert.ok(text.includes(" · p0 · domain Top"), text);
+  assert.doesNotMatch(text, /\u202e|<b>|domain Top[^\n]*\n {0,3}x/);
+  assert.match(text, / · p0 · domain Top\S* &lt;b>␤x\n/);
+  const before = cardSourceHash(kb, "incident");
+  kb.domains.set("d1", "Top Holding");
+  assert.notEqual(cardSourceHash(kb, "incident"), before, "the part shows the new name, not a carried page with the old one");
+  assert.match(partText(tableCard(kb, "incident")), / · p0 · domain Top Holding\n/);
+});
+
+test("FIX-259: a build made before the policies' domain columns lists each policy on its own and says their domain is not in the knowledge", () => {
+  const { kb } = separatedFixture({ overrides: 2 });
+  const NOTE = "A UI or data policy outside global shows its domain, and one overridden in another domain shows under the policy it overrides";
+  const OLD =
+    "Policies and ACLs are those the discovering session sees, also after --all-domains: other domains may have more, and a record's domain is not in the knowledge.";
+  assert.ok(partText(tableCard(kb, "incident")).includes(NOTE));
+  assert.ok(tableView(kb, "incident", { all: true }).includes(NOTE));
+  for (const row of kb.code.ui_policies) for (const column of ["domain", "overrides", "domain_path"]) delete row[column];
+  const card = tableCard(kb, "incident");
+  const text = partText(card);
+  for (const shown of [text, card.body, tableView(kb, "incident", { all: true })]) {
+    assert.ok(shown.includes(OLD), shown);
+    assert.ok(!shown.includes(NOTE), shown);
+  }
+  assert.equal(text.match(/^- 100 Policy (p0|o\d+) \(incident\)/gm).length, 3);
+  assert.doesNotMatch(text, /override|domain (Top|Acme)/);
 });
 
 const { sqlite, reason } = sqliteStatus();

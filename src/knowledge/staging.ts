@@ -36,7 +36,7 @@ import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { retryFs } from "../lock.js";
 import { MASK_VERSION } from "../mask/index.js";
-import type { DatasetSpec, DatasetState, InstanceInfo, PageTarget } from "./extract.js";
+import { sysIdAfter, type DatasetSpec, type DatasetState, type InstanceInfo, type PageTarget, type SysIdOrder } from "./extract.js";
 import type { Watermark } from "./store.js";
 
 export const STAGING_DIR = "staging";
@@ -479,43 +479,65 @@ export class Staging implements PageTarget {
 
   /**
    * Merges the staged changed rows of `file` into the rows of `base` (a raw/ file of the
-   * previous build): both are in sys_id order (column `id` of each row), so one pass keeps that
-   * order and a changed row replaces the row with its sys_id. Returns the merged row count;
-   * rows() and rawFile() then give the merged rows.
+   * previous build): both are in the order the instance gives the dataset's sys_ids (column `id`
+   * of each row), so one pass keeps that order and a changed row replaces the row with its
+   * sys_id. `order` is that order when a page fixed it (FIX-259). Without it the pass goes by
+   * code, and a second pass, which writes nothing, without regard to case: when the two give the
+   * sys_ids in another sequence (a row goes elsewhere in each, or is written twice in one), the
+   * placement depends on the order, so nothing is merged and `ambiguous` says so, for the
+   * dataset to be read again in full. Each pass reads both files once. Returns the merged row
+   * count; rows() and rawFile() then give the merged rows.
    */
-  merge(file: string, base: string, id: number): number {
+  merge(file: string, base: string, id: number, order?: SysIdOrder): { rows: number; ambiguous?: true } {
     const staged = this.rawFile(file);
-    if (staged === undefined) return 0;
+    if (staged === undefined) return { rows: 0 };
     const target = path.join(this.dir, `${file}.merged.tsv`);
     const idOf = (line: string): string => unescapeTsv(line.split("\t", id + 1)[id] ?? "");
+    /** One pass in order `by`: each merged line to `emit`; returns a hash of the sequence of their sys_ids. */
+    const pass = (by: SysIdOrder, emit: (line: string) => void): string => {
+      const sequence = createHash("sha256");
+      const write = (line: string): void => {
+        sequence.update(JSON.stringify(idOf(line)));
+        emit(line);
+      };
+      const changed = readLines(staged)[Symbol.iterator]();
+      try {
+        let next = changed.next();
+        for (const line of readLines(base)) {
+          if (!line) continue;
+          const key = idOf(line);
+          let replaced = false;
+          for (; !next.done; next = changed.next()) {
+            const changedKey = idOf(next.value);
+            if (sysIdAfter(by, changedKey, key)) break;
+            if (next.value) write(next.value);
+            if (changedKey === key) replaced = true;
+          }
+          if (!replaced) write(line);
+        }
+        for (; !next.done; next = changed.next()) if (next.value) write(next.value);
+      } finally {
+        changed.return(undefined);
+      }
+      return sequence.digest("hex");
+    };
     const out = new FileWriter(target);
     let rows = 0;
-    const write = (line: string): void => {
-      out.write(`${line}\n`);
-      rows++;
-    };
-    const changed = readLines(staged)[Symbol.iterator]();
+    let merged: string;
     try {
-      let next = changed.next();
-      for (const line of readLines(base)) {
-        if (!line) continue;
-        const key = idOf(line);
-        let replaced = false;
-        for (; !next.done; next = changed.next()) {
-          const changedKey = idOf(next.value);
-          if (changedKey > key) break;
-          if (next.value) write(next.value);
-          if (changedKey === key) replaced = true;
-        }
-        if (!replaced) write(line);
-      }
-      for (; !next.done; next = changed.next()) if (next.value) write(next.value);
+      merged = pass(order ?? "code", (line) => {
+        out.write(`${line}\n`);
+        rows++;
+      });
     } finally {
-      changed.return(undefined);
       out.close();
     }
+    if (!order && pass("caseless", () => undefined) !== merged) {
+      rmSync(target, RM);
+      return { rows: 0, ambiguous: true };
+    }
     this.merged.set(file, target);
-    return rows;
+    return { rows };
   }
 
   remove(): void {

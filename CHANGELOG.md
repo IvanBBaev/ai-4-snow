@@ -856,6 +856,25 @@ missing}`, `ran: "no"`, exit 1, and never `writesMayHaveCommitted`. `error.kind`
   takeover names it too. It said nothing. Discover's schema
   and output describe a busy failure's `startedAt` as when whatever holds the lock took it, not only
   a discover, and the `class` schema's `warnings` names the takeover (FIX-282).
+- `discover` and `discover --incremental` keep a dataset whose sys_ids the instance orders without
+  regard to letter case. A page that started with a small letter and ended with a capital failed with
+  "page 1 is not in sys_id order", so an optional dataset was skipped with a warning and missing from
+  the new build. A page may now run in code-point order or in an order that ignores case; the first
+  page that only one of them fits fixes the order for the rest of the dataset, and a page in neither
+  order fails it. Every sys_id of a page is checked now, not only its first and last, so a page whose
+  rows are out of order inside fails its dataset too. A refresh merges changed rows in that order, so
+  a record whose sys_id has capitals is neither placed elsewhere than a full read places it nor
+  written twice. It reads a dataset again in full (`refresh.fallback`) while no page has shown the
+  order and the two would place the changed rows differently (`unknown order: …`), and when a page
+  shows another order than the build it starts from (`changed order: …`). The order a page showed is
+  kept in `meta.json` (`refresh.orders`), or in `confirmed.json` when nothing is published. On a
+  domain-separated instance the UI policies and data policies are read with their `domain`,
+  `overrides` and `domain_path` columns, still with a plain `query()`: `kb table`'s policies part
+  shows a policy outside global with its domain and lists up to 5 policies that override it in other
+  domains under it, each with up to 5 of its actions or rules, then the `kb grep` that lists them all,
+  and the counts of `kb table` and
+  `kb table --all` leave the overrides out, as they do for business rules. A build made before lists
+  each policy on its own, and its card says that their domain is not in the knowledge (FIX-259).
 - `history show` keeps the `flags` and a blocked line's `analysis` of a history line over 64 MiB, without
   plain hashes (FIX-059). It showed only plain values and objects of plain values.
 - A hidden character (a bidi control, a zero-width character and the others `META-HIDDEN-CHAR` refuses)

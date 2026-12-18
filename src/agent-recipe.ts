@@ -21,9 +21,9 @@
 // classifier may run such a form without a prompt, so its recipe asks explicitly for global flags
 // first, ai-4-snow.cmd, npx and check of stdin or of an absolute, home, variable or ./ path, and every
 // rule for a command or a flag that reaches an instance or writes has a twin that matches the name
-// anywhere in the command line (FIX-163), and the person's setup commands are denied with the command
-// word right after the name, its closing quote, npm exec's `--` or a shim (FIX-194); the limits on
-// harness modes cite the vendor page and the version checked.
+// anywhere in the command line (FIX-163), and the person's setup commands (FIX-194) and own commands
+// (FIX-165) are denied with the command word right after the name, its closing quote, npm exec's `--`
+// or a shim; the limits on harness modes cite the vendor page and the version checked.
 // Each recipe also answers, from the rules its snippet is printed from, whether a command runs, asks
 // or is denied (`recipeDecision` for the words after the name, `recipeLineDecision` for a command
 // line as the agent typed it, B-418): the evals count a run's approvals and read its denials with them.
@@ -160,13 +160,18 @@ function claudeCode(): Recipe {
     `*ai-4-snow"  *`,
     "*ai-4-snow'  *",
     "*ai-4-snow@*",
+    // FIX-165: a second space between story and its verb, which the deny rules for story frame and story approve do not
+    // match (no allow-listed form has one).
+    "*ai-4-snow story  *",
+    `*ai-4-snow" story  *`,
+    "*ai-4-snow' story  *",
   ];
   const deny = [...DENY, ...PERSON].map((command) => `ai-4-snow ${command}*`);
-  // FIX-194: the person's setup commands with the command word right after the name, wherever it stands (a path to
-  // the binary, env, pnpm dlx, bunx, npx, sh -c), after a quote that closes the name or its path, after npm exec's
-  // `--` and after the .cmd and .ps1 shims. No `*` stands between the name and the command word: it would deny an
-  // allow-listed `kb find class`.
-  const denyTwins = DENY.flatMap((command) => [
+  // FIX-194: the person's setup commands, and FIX-165: the person's own commands, with the command word right after the
+  // name, wherever it stands (a path to the binary, env, timeout, pnpm dlx, bunx, npx, sh -c), after a quote that closes
+  // the name or its path, after npm exec's `--` and after the .cmd and .ps1 shims. No `*` stands between the name and the
+  // command word: it would deny an allow-listed `kb find class`.
+  const denyTwins = [...DENY, ...PERSON].flatMap((command) => [
     `*ai-4-snow ${command}*`,
     `*ai-4-snow" ${command}*`,
     `*ai-4-snow' ${command}*`,
@@ -203,8 +208,8 @@ function claudeCode(): Recipe {
     snippet: json(settings),
     limits: [
       ...COMMON_LIMITS,
-      `Claude Code starts in auto mode from 2.1.283: a classifier, not you, decides a command that no rule matches and may run it without a prompt, while no mode runs a command that an ask rule matches without asking (${CLAUDE_CODE_DOCS}). So the snippet has ask rules for global flags before the command (also wherever the name or a quote that closes it stands, and after npm exec's --), ai-4-snow.cmd and ai-4-snow.ps1 wherever they stand, a second space or a version after the name, and npx too, and each ask rule for run, probe, discover, history, migrate, agent, a check path with .. and the write flags has twins with a * before the name, which a pattern may have at its start, so that they match wherever ai-4-snow stands in the command line: after a path to the binary, npm exec, pnpm dlx, bunx or env, or inside sh -c. A form that hides the name or the command word (a variable that holds either, text built inside sh -c, an alias or a wrapper script under another name), shell quoting of the command word or of a flag, a tab and, in the Bash tool on macOS or Windows, another letter case of the name can still escape every rule, and in auto mode the classifier decides them.`,
-      `The deny rules for add, use and class match the command word only when one space separates it from the name, from a quote that closes the name or its path, from ai-4-snow.cmd or ai-4-snow.ps1, or from the -- of npm exec after the unquoted name (${CLAUDE_CODE_DOCS}): after a path to the binary, env, pnpm dlx, bunx or npx and inside sh -c too. Global flags before the command, a second space, a version after the name, a quote with anything else after it and a quoted path to a shim escape them, and an ask rule prompts instead. node with a path into the package, a form that hides the name or the command word, shell quoting of the command word, a tab and another letter case in the Bash tool escape them and, for these three commands, every other rule too. Because a * stands before the name, a command whose text holds the name, one space and one of these words is denied too: a grep for it, a commit message, or a git -C whose path ends in ai-4-snow, followed by add.`,
+      `Claude Code starts in auto mode from 2.1.283: a classifier, not you, decides a command that no rule matches and may run it without a prompt, while no mode runs a command that an ask rule matches without asking (${CLAUDE_CODE_DOCS}). So the snippet has ask rules for global flags before the command (also wherever the name or a quote that closes it stands, and after npm exec's --), ai-4-snow.cmd and ai-4-snow.ps1 wherever they stand, a second space or a version after the name, a second space after story, and npx too, and each ask rule for run, probe, discover, history, migrate, agent, a check path with .. and the write flags has twins with a * before the name, which a pattern may have at its start, so that they match wherever ai-4-snow stands in the command line: after a path to the binary, npm exec, pnpm dlx, bunx or env, or inside sh -c. A form that hides the name or the command word (a variable that holds either, text built inside sh -c, an alias or a wrapper script under another name), shell quoting of the command word or of a flag, a tab and, in the Bash tool on macOS or Windows, another letter case of the name can still escape every rule, and in auto mode the classifier decides them.`,
+      `The deny rules for add, use and class and for the person's commands, story frame, story approve and approval-key, match the command word only when one space separates it from the name, from a quote that closes the name or its path, from ai-4-snow.cmd or ai-4-snow.ps1, or from the -- of npm exec after the unquoted name, and story's verb only when one space separates it from story (${CLAUDE_CODE_DOCS}): after a path to the binary, env, timeout, pnpm dlx, bunx or npx and inside sh -c too. Global flags before the command, a second space, a version after the name, a quote with anything else after it and a quoted path to a shim escape them, and an ask rule prompts instead, as it does for a second space between story and its verb. node with a path into the package, a form that hides the name or the command word, shell quoting of the command word or of story's verb, a tab and another letter case in the Bash tool escape them and, for these six commands, every other rule too. Because a * stands before the name, a command whose text holds the name, one space and one of these commands is denied too: a grep for it, a commit message, or a git -C whose path ends in ai-4-snow, followed by add.`,
       `In any session that can write, set permissions.disableBypassPermissionsMode to "disable": in bypassPermissions mode only the deny and ask rules hold, and every other command runs without a prompt (${CLAUDE_CODE_DOCS}).`,
       "Rules are evaluated deny > ask > allow, so check with a write flag or a .. in its path asks. Bash and PowerShell rules are separate; the snippet has both.",
       "check runs without a prompt only for a script in the .ai4snow/ scratch folder; check reads the file it is given. Written as ai-4-snow check, its ask rules cover stdin, an option before the path and an absolute, home, variable or ./ path; in any form they cover a .. in the path and a write flag that is not quoted. Any other path (a relative one such as q.js or .env, a Windows drive path, or a path after a path to the binary, npm exec, pnpm dlx, bunx, env or sh -c) matches no rule, so the mode decides it, and in auto mode the classifier may run it without a prompt.",

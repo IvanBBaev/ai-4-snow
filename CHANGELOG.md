@@ -1490,6 +1490,15 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
   schema table. In such a function a table that only the instance's knowledge makes a code table
   (one with a script field) still gets no `WRITE-CODE`, and SECURITY.md names the handed records
   the analyzer does not follow. A read through such a name is judged as before (FIX-140).
+- Claude Code's recipe denies the person's commands, `story frame`, `story approve` and
+  `approval-key`, in the forms that name the CLI, also in `auto` mode (FIX-165): the twins FIX-194
+  built for `add`, `use` and `class`, with one space between the command word and the name, a quote
+  that closes the name or its path, `ai-4-snow.cmd`, `ai-4-snow.ps1` or `npm exec`'s `--`, and
+  `story`'s verb one space after `story`, so `npx`, a path to the binary, `env`, `timeout` and
+  `sh -c` are denied too. A second space between `story` and its verb asks. Shell quoting of the
+  command word or of the verb, a tab, `node` with a path into the package and a form that hides the
+  name escape the rules, as the recipe's limit says; a command whose text holds the name, one space
+  and one of these commands (a `grep` for it, a commit message) is denied too.
 - Claude Code's recipe denies `add`, `use` and `class` in the forms that name the CLI, also in
   `auto` mode (FIX-194): with one space between the command word and the name, a quote that
   closes the name or its path, `ai-4-snow.cmd`, `ai-4-snow.ps1` or `npm exec`'s `--`, so a path

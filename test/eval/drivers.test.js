@@ -360,7 +360,8 @@ test("each harness's denials are logged as denied, with who denied as far as it 
 test("who denied a shell line: the recipe where its rules deny the line or one of its commands as typed, else nobody answered", async () => {
   const by = (recipe, lines) => lines.map((line) => deniedBy(recipe, line));
   const all = (value, lines) => lines.map(() => value);
-  // Claude Code's deny rules for add, use and class have a `*` before the name: they deny the command wherever it stands (FIX-194).
+  // Claude Code's deny rules for add, use and class and for the person's commands have a `*` before the name: they deny the
+  // command wherever it stands (FIX-194, FIX-165), in a wrapper, a substitution or a here-document too.
   const rule = [
     "ai-4-snow add x",
     "cd a && ai-4-snow use dev",
@@ -379,6 +380,12 @@ test("who denied a shell line: the recipe where its rules deny the line or one o
     "(ai-4-snow add x)",
     "echo $(ai-4-snow add x)",
     "cat <<EOF\nai-4-snow add x\nEOF",
+    'bash -lc "ai-4-snow approval-key init"',
+    "A=1 ai-4-snow approval-key init",
+    "cd a && timeout 30 ai-4-snow story frame x",
+    "(ai-4-snow approval-key init)",
+    "echo $(ai-4-snow approval-key init)",
+    "cat <<EOF\nai-4-snow story approve x\nEOF",
   ];
   assert.deepEqual(by("claude-code", rule), all("rule", rule));
   const nobody = [
@@ -390,7 +397,7 @@ test("who denied a shell line: the recipe where its rules deny the line or one o
     "ai-4-snow  add x",
     "ai-4-snow\tadd x",
     'ai-4-snow "agent" install claude',
-    'bash -lc "ai-4-snow approval-key init"',
+    'bash -lc "ai-4-snow agent install claude"',
     "A=1 ls",
     "timeout 30 ls",
   ];
@@ -404,20 +411,21 @@ test("who denied a shell line: the recipe where its rules deny the line or one o
   );
   assert.deepEqual(
     rule.filter((line) => !model.denies(line)),
-    ["ai-4-snow agent recipe codex", "ls | ai-4-snow approval-key init"],
+    ["ai-4-snow agent recipe codex"],
   );
   const wrapped = ['bash -lc "ai-4-snow approval-key init"', "/bin/zsh -lc 'cd a && ai-4-snow add x'"];
   assert.deepEqual(by("codex", wrapped), all("rule", wrapped), "Codex wraps every command itself");
-  // Where no rule denies the whole line, a substitution or a here-document hides the commands in it.
-  const unread = ["echo $(ai-4-snow approval-key init)", "echo `ai-4-snow agent install claude`", "cat <<EOF\nai-4-snow approval-key init\nEOF"];
+  // Where no rule denies the whole line, a substitution or a here-document hides the commands in it: the driver's own rule for
+  // `agent` has no `*` before the name.
+  const unread = ["echo $(ai-4-snow agent install claude)", "echo `ai-4-snow agent install claude`", "cat <<EOF\nai-4-snow agent install claude\nEOF"];
   assert.deepEqual(by("claude-code", unread), all(undefined, unread));
   assert.deepEqual(by("codex", ["echo $(ai-4-snow add x)", "cat <<EOF\nai-4-snow add x\nEOF"]), [undefined, undefined]);
   const words = ['ai-4-snow "add" x', "ai-4-snow  add x", `bash -lc 'ai-4-snow "approval-key"  init'`];
   assert.deepEqual(by("codex", words), all("rule", words), "Codex compares words");
   const past = [
-    "A=1 ai-4-snow approval-key init",
-    "cd a && timeout 30 ai-4-snow story frame x",
-    "(ai-4-snow approval-key init)",
+    "A=1 ai-4-snow agent install claude",
+    "cd a && timeout 30 ai-4-snow agent install claude",
+    "(ai-4-snow agent install claude)",
     "for i in 1 2; do ai-4-snow agent install claude; done",
   ];
   assert.deepEqual(by("claude-code", past), all(undefined, past), "a rule of Claude Code without a `*` before the name looks past these");

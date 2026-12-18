@@ -31,6 +31,7 @@ import {
   purgeReplacedBuilds,
   readMeta,
   readTsv,
+  replacedBuilds,
   STORED_RULES,
   unescapeTsv,
   writeKnowledge,
@@ -1938,6 +1939,62 @@ test("a purge whose instance lock is taken over between two deletions stops befo
   assert.deepEqual([later.deleted.dev, later.lost], [[kept], []]);
   assert.deepEqual(builds(), [current]);
   assert.deepEqual(recorded(), [gone, kept]);
+});
+
+test("an asking command's purge deletes and records a replaced build of an older masking, and leaves one of a newer masking alone (FIX-296, FIX-032)", () => {
+  const root = knowledgeDir("dev");
+  const file = path.join(root, "deleted-builds.json");
+  const older = writeKnowledge("dev", "dev1", extracted, 10).buildId;
+  const current = writeKnowledge("dev", "dev1", next, 10).buildId;
+  // Two builds the current one replaced, past the hour: one of an older masking, and one a newer ai-4-snow stamped.
+  const newer = "20200101T000000Z-00aa11";
+  cpSync(path.join(root, BUILDS_DIR, older), path.join(root, BUILDS_DIR, newer), { recursive: true });
+  unstamp(path.join(root, BUILDS_DIR, older, "meta.json"));
+  const meta = path.join(root, BUILDS_DIR, newer, "meta.json");
+  writeFileSync(meta, JSON.stringify({ ...JSON.parse(readFileSync(meta, "utf8")), masking: MASK_VERSION + 1 }));
+  const past = new Date(Date.now() - 61 * 60_000);
+  utimesSync(path.join(root, CURRENT_FILE), past, past);
+  assert.deepEqual(replacedBuilds("dev").ids, [older], "doctor counts only the build of the older masking");
+  const purged = purgeReplacedBuilds();
+  assert.deepEqual([purged.deleted, purged.skipped, purged.lost], [{ dev: [older] }, [], []]);
+  assert.deepEqual(builds(), [newer, current].sort());
+  const recorded = () => JSON.parse(readFileSync(file, "utf8")).map(({ id, reason, masking }) => ({ id, reason, masking }));
+  assert.deepEqual(recorded(), [{ id: older, reason: "older-masked", masking: 1 }]);
+  // The newer build is not due, so a later asking command takes no lock for it and deletes nothing.
+  assert.deepEqual([replacedBuilds("dev").ids, replacedBuilds("dev").due], [[], false]);
+  assert.deepEqual(purgeReplacedBuilds().deleted, {});
+  assert.deepEqual(builds(), [newer, current].sort());
+  assert.deepEqual(recorded(), [{ id: older, reason: "older-masked", masking: 1 }]);
+});
+
+test("an asking command's purge neither counts nor deletes a replaced build of this masking, beside one of an older masking it deletes (FIX-296, FIX-032)", () => {
+  const root = knowledgeDir("dev");
+  const before = writeKnowledge("dev", "dev1", extracted, 10).buildId;
+  const current = writeKnowledge("dev", "dev1", next, 10).buildId;
+  // The build the current one replaced is of this masking; one of an older masking beside it makes the instance due, so
+  // the purge runs and chooses: only builds of an older masking go.
+  const older = "20200101T000000Z-00aa11";
+  cpSync(path.join(root, BUILDS_DIR, before), path.join(root, BUILDS_DIR, older), { recursive: true });
+  unstamp(path.join(root, BUILDS_DIR, older, "meta.json"));
+  const past = new Date(Date.now() - 61 * 60_000);
+  utimesSync(path.join(root, CURRENT_FILE), past, past);
+  assert.deepEqual([replacedBuilds("dev").ids, replacedBuilds("dev").due], [[older], true]);
+  assert.deepEqual(purgeReplacedBuilds().deleted, { dev: [older] });
+  assert.deepEqual(builds(), [before, current].sort());
+  const recorded = JSON.parse(readFileSync(path.join(root, "deleted-builds.json"), "utf8")).map(({ id }) => id);
+  assert.deepEqual(recorded, [older]);
+});
+
+test("a publish's prune that rotates out a build of a newer masking records nothing for it (FIX-296, FIX-032)", () => {
+  const root = knowledgeDir("dev");
+  const newer = writeKnowledge("dev", "dev1", extracted, 10).buildId;
+  const meta = path.join(root, BUILDS_DIR, newer, "meta.json");
+  writeFileSync(meta, JSON.stringify({ ...JSON.parse(readFileSync(meta, "utf8")), masking: MASK_VERSION + 1 }));
+  writeKnowledge("dev", "dev1", next, 10);
+  // The third build rotates the first out: deleted, but not as one an older masking masked, so `run --kb` of it says no such reason.
+  writeKnowledge("dev", "dev1", extracted, 10);
+  assert.ok(!builds().includes(newer), "the rotation deleted it");
+  assert.ok(!existsSync(path.join(root, "deleted-builds.json")), "nothing recorded");
 });
 
 test("run --kb of a kept build of an older masking answers as for a deleted one, within the hour; the current build, of any masking, and a kept build of this masking serve (FIX-040)", async () => {

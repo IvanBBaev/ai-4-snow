@@ -20,9 +20,10 @@ const posix = process.platform !== "win32";
 const WINDOWS = /on Windows, run ai-4-snow under WSL; B-992 adds the Windows console \(CONIN\$\) before rung-4/;
 /**
  * Whether this host's `init` is refused first, as story-v1 refuses it on Windows (WSL; B-992), whatever the terminal: the
- * key's own flows are then skipped, and run here once `init` does.
+ * key's own flows are then skipped there, and run once `init` does. Only Windows may skip: elsewhere they always run.
  */
-const refusedFirst = terminalProblem({ platform: process.platform, env: {}, stdinIsTTY: true, readSecret: async () => "" }) === WINDOWS_REFUSAL;
+const refusedFirst =
+  process.platform === "win32" && terminalProblem({ platform: process.platform, env: {}, stdinIsTTY: true, readSecret: async () => "" }) === WINDOWS_REFUSAL;
 const NO_KEY_HERE = "init is refused on this platform first (story-v1: WSL on Windows; B-992)";
 
 /** The person at their terminal: the answers they type, in order, and the prompts (with the reader's options) they were shown. */

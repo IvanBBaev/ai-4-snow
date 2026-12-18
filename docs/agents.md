@@ -76,16 +76,17 @@ variables it reads. The person runs them from a terminal by their name, not thro
 refuses such a script unless it clears those variables itself (a variable before the command
 empties npm's; `unset` or `env -u` removes any, `NODE_RUN_SCRIPT_NAME` included; below). Claude
 Code's deny rules match the name wherever it stands in the command line (FIX-165): its recipe
-denies `ai-4-snow.cmd …`, `ai-4-snow.ps1 …`, a path to the binary, a variable before the command
-and a program or shell construct whose text names the binary (`env`, `timeout`, `xargs`,
-`sh -c '…'`, `eval`, a function defined in the same command line), with the command word right
-after the name (see the Claude Code limits). The deny rules of Codex, Gemini CLI and Copilot CLI
+denies `ai-4-snow.cmd …`, `ai-4-snow.ps1 …`, a path to the binary, a variable before the command,
+a runner that sets none of those variables or is configured not to, and a program or shell
+construct whose text names the binary (`env`, `timeout`, `xargs`, `sh -c '…'`, `eval`, a function
+defined in the same command line), with the command word right after the name (see the Claude
+Code limits). The deny rules of Codex, Gemini CLI and Copilot CLI
 match the command from its start, so these forms escape them. Other forms still escape every one
 of the deny rules: another case of the name or a folded letter where a launcher hides the name
 typed (npm's `.cmd` and `.ps1` shims on Windows and pnpm's command shims on every system run
 `node …/build/bin.js`, and a version manager's shim, such as asdf's, runs the binary by its exact
-name); `node build/bin.js`; an alias, or a function defined in an earlier command; and a runner
-that sets none of those variables or is configured not to. Shell quoting such as
+name); `node build/bin.js`; and an alias, or a function defined in an earlier command. Shell
+quoting such as
 `ai-4-snow "story" approve` or a second space escapes those that match text rather than words
 (all but Codex's), although the shell hands the CLI the same command. Such a form gets the
 recipe's other rules (Claude Code asks for global flags before the command, a second space or a

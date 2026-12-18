@@ -41,11 +41,13 @@ test("agent install --user writes the stamped skill to ~/.agents/skills, idempot
   assert.deepEqual(first.json.targets, ["agents"]);
   const file = path.join(home, ".agents", "skills", "ai-4-snow", "SKILL.md");
   const reference = path.join(path.dirname(file), "glide-reference.md");
+  const story = path.join(path.dirname(file), "story.md");
   assert.deepEqual(
     first.json.changes.map((c) => [c.action, c.path]),
     [
       ["create", file],
       ["create", reference],
+      ["create", story],
     ],
   );
   const installed = readFileSync(file, "utf8");
@@ -58,11 +60,13 @@ test("agent install --user writes the stamped skill to ~/.agents/skills, idempot
   assert.match(front, new RegExp(`^metadata:\\n  ai4snow-version: "${version.replace(/\./g, "\\.")}"$`, "m"));
   assert.ok(installed.startsWith("---\n") && installed.indexOf(line) === installed.indexOf("\n---\n") + 5, "the marker follows the front matter");
   assert.equal(installed.replace(`${line}\n`, "").replace(/^metadata:\n.*\n/m, ""), packaged);
-  const glide = readFileSync(reference, "utf8");
-  const [glideLine, , glideHash] = glide.match(MARKER);
-  assert.ok(glide.startsWith(`${glideLine}\n`), "a file without front matter has the marker first");
-  assert.equal(sha256(glide.slice(glideLine.length + 1)), glideHash);
-  assert.equal(glide.slice(glideLine.length + 1), readFileSync(path.join(root, "skills", "ai-4-snow", "glide-reference.md"), "utf8"));
+  for (const topic of [reference, story]) {
+    const text = readFileSync(topic, "utf8");
+    const [topicLine, , topicHash] = text.match(MARKER);
+    assert.ok(text.startsWith(`${topicLine}\n`), `${path.basename(topic)}: a file without front matter has the marker first`);
+    assert.equal(sha256(text.slice(topicLine.length + 1)), topicHash);
+    assert.equal(text.slice(topicLine.length + 1), readFileSync(path.join(root, "skills", "ai-4-snow", path.basename(topic)), "utf8"));
+  }
   const links = [...installed.matchAll(/\]\(([^)#:]+\.md)\)/g)].map((m) => m[1]);
   assert.ok(links.includes("glide-reference.md"));
   for (const link of links) assert.ok(existsSync(path.join(path.dirname(file), link)), `SKILL.md links to ${link}`);
@@ -71,7 +75,7 @@ test("agent install --user writes the stamped skill to ~/.agents/skills, idempot
   assert.equal(second.exit, 0);
   assert.deepEqual(
     second.json.changes.map((c) => c.action),
-    ["unchanged", "unchanged"],
+    ["unchanged", "unchanged", "unchanged"],
   );
   assert.equal(second.json.next, undefined);
   assert.equal(readFileSync(file, "utf8"), installed, "installing twice gives identical bytes");
@@ -140,7 +144,7 @@ test("agent install --project keeps foreign content and agent uninstall restores
     const again = await runCli(["agent", "install", "--project", project], { env });
     assert.deepEqual(
       again.json.changes.map((c) => c.action),
-      ["unchanged", "unchanged", "unchanged"],
+      ["unchanged", "unchanged", "unchanged", "unchanged"],
     );
     assert.deepEqual(snapshot(project), installed, "installing twice gives identical bytes; text after the block survives");
 
@@ -149,6 +153,7 @@ test("agent install --project keeps foreign content and agent uninstall restores
     assert.deepEqual(
       removed.json.changes.map((c) => [c.target, c.action]),
       [
+        ["copilot", "remove"],
         ["copilot", "remove"],
         ["copilot", "remove"],
         ["agents-md", "update"],
@@ -175,6 +180,7 @@ test("agent uninstall removes a created AGENTS.md and the skill folder, and leav
     [
       ["claude", "remove"],
       ["claude", "remove"],
+      ["claude", "remove"],
       ["agents-md", "remove"],
     ],
   );
@@ -188,7 +194,10 @@ test("agent uninstall removes a created AGENTS.md and the skill folder, and leav
   const kept = await runCli(["agent", "uninstall"], { env });
   assert.deepEqual(
     kept.json.changes.map((c) => [path.basename(c.path), c.action]),
-    [["glide-reference.md", "remove"]],
+    [
+      ["glide-reference.md", "remove"],
+      ["story.md", "remove"],
+    ],
   );
   assert.deepEqual(
     kept.json.skipped.map((s) => [s.path, s.reason]),
@@ -198,7 +207,7 @@ test("agent uninstall removes a created AGENTS.md and the skill folder, and leav
   const reinstall = await runCli(["agent", "install"], { env });
   assert.deepEqual(
     reinstall.json.changes.map((c) => c.action),
-    ["update", "create"],
+    ["update", "create", "create"],
     "install replaces its own changed file",
   );
 });
@@ -304,7 +313,7 @@ test(
     const again = await runCli(["agent", "install"], { env });
     assert.deepEqual(
       again.json.changes.map((c) => c.action),
-      ["unchanged", "unchanged"],
+      ["unchanged", "unchanged", "unchanged"],
       "a CRLF checkout of the same skill is unchanged",
     );
     const secret = path.join(tempDir("ai4snow-secret-"), "id_rsa.md");
@@ -332,6 +341,7 @@ test(
     assert.deepEqual(
       removed.json.changes.map((c) => [c.target, c.action]),
       [
+        ["claude", "remove"],
         ["claude", "remove"],
         ["claude", "remove"],
       ],
@@ -367,9 +377,12 @@ test("a forged older marker survives agent install and uninstall, each saying so
     return text;
   };
   const reference = path.join(path.dirname(skill), "glide-reference.md");
-  const forgeAll = () => [older(skill), older(agentsMd), older(reference)];
+  const story = path.join(path.dirname(skill), "story.md");
+  const forgeAll = () => [older(skill), older(agentsMd), older(reference), older(story)];
   const hashes = () =>
-    new Set([skill, reference].map((f) => readFileSync(f, "utf8").match(MARKER)[2]).concat(readFileSync(agentsMd, "utf8").match(/sha256:([0-9a-f]{64})/)[1]));
+    new Set(
+      [skill, reference, story].map((f) => readFileSync(f, "utf8").match(MARKER)[2]).concat(readFileSync(agentsMd, "utf8").match(/sha256:([0-9a-f]{64})/)[1]),
+    );
 
   const forged = forgeAll();
   const refused = (action) => {
@@ -378,7 +391,7 @@ test("a forged older marker survives agent install and uninstall, each saying so
     else {
       const out = run(action, new Set());
       assert.equal(out.changes.length, 0);
-      assert.equal(out.skipped.filter((s) => /cannot be verified as a released copy/.test(s.reason) && /do not follow it/.test(s.reason)).length >= 3, true);
+      assert.equal(out.skipped.filter((s) => /cannot be verified as a released copy/.test(s.reason) && /do not follow it/.test(s.reason)).length >= 4, true);
     }
     assert.deepEqual(snapshot(project), before);
   };

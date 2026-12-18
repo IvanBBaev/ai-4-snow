@@ -1413,6 +1413,19 @@ on. These go around it: `global.GlideRecord` and `this.GlideRecord`, the code of
 GlideAggregate and the GlideMultiple* classes, the wrapper's `A4S.table`, a record reached without
 naming its table (`getRefRecord()`), and String methods the script replaced.
 
+### Supervised stories: direction D8's four rules
+
+Supervised stories (story-v1) are not built yet: every story command refuses before anything is sent or written.
+Each will keep direction D8's four rules ([docs/story/README.md](docs/story/README.md)), in the words README and
+`ai-4-snow guide story` use too:
+
+1. The person approves the story's plan and frame with a signature; without it nothing is written.
+2. Before every phase with changes the CLI shows exactly what will change and the person signs it; the person
+   chooses how often (per step in v1), never zero.
+3. The person can stop at any time, and only the person resumes; everything is in the journal and, where
+   possible, reversible.
+4. Nothing outside the signed frame without a new signature; protected and production instances never.
+
 ### Strict reads in a story frame (FRAME-READ-STRICT)
 
 Inside a story frame an agent's script passes only if everything it uses is on a positive list of

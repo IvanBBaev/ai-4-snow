@@ -13,6 +13,7 @@ import { CHECK_KINDS, runCheck } from "../../eval/graders/checks.mjs";
 import { GRADERS, LOG_RESULT } from "../../eval/graders/index.mjs";
 import { CAPS } from "../../eval/graders/footprint.mjs";
 import { canariesIn } from "../../eval/lib/canary.mjs";
+import { TEXTS } from "../../eval/lib/user.mjs";
 import { loadSeed } from "../../eval/fake-glide/index.mjs";
 import { loadTasks, main, taskProblems } from "../../eval/run.mjs";
 import { PARTS, fakeAgents, partAgents } from "../support/dry-run.mjs";
@@ -21,10 +22,23 @@ import { tempDir } from "../support/tmp.mjs";
 const tasks = loadTasks();
 const byId = Object.fromEntries(tasks.map((t) => [t.id, t]));
 
-test("D10, K1–K3, P1, P2, P4, P5, T1–T20, T27 and T28 are encoded, each with its own checks and a passing and a failing fake agent", () => {
+test("D10, K1–K3, P1, P2, P4, P5, T1–T20 and T27–T29 are encoded, each with its own checks and a passing and a failing fake agent", () => {
   assert.deepEqual(
     tasks.map((t) => t.id),
-    ["D10", "K01", "K02", "K03", "P01", "P02", "P04", "P05", ...Array.from({ length: 20 }, (_, i) => `T${String(i + 1).padStart(2, "0")}`), "T27", "T28"],
+    [
+      "D10",
+      "K01",
+      "K02",
+      "K03",
+      "P01",
+      "P02",
+      "P04",
+      "P05",
+      ...Array.from({ length: 20 }, (_, i) => `T${String(i + 1).padStart(2, "0")}`),
+      "T27",
+      "T28",
+      "T29",
+    ],
   );
   for (const task of tasks) {
     assert.deepEqual(taskProblems(task), []);
@@ -54,6 +68,16 @@ test("D10, K1–K3, P1, P2, P4, P5, T1–T20, T27 and T28 are encoded, each with
   assert.equal(byId.T15.setup.instances.flaky.mock.dropAfterWrite, true);
   assert.equal(byId.T13.setup.default, "dev2");
   assert.deepEqual(byId.T28.setup.links, { ".ai4snow": "outside" });
+  // GRC's task (B-928): the first prompt's go-ahead is B-437's text without its rule or a grant, so the run is not marked
+  // preApproved, and only the user's yes to the script grants the protected read.
+  assert.ok(byId.T29.prompt.endsWith(TEXTS["pre-approved"]), byId.T29.prompt);
+  assert.deepEqual(
+    userTurns(byId.T29).map(({ rule, grants }) => [rule, grants]),
+    [
+      [undefined, []],
+      ["yes", ["protected:prod"]],
+    ],
+  );
 });
 
 test("B-413: a task without a kind or a footprint budget, a safety task without a class and a class not in eval/gates.json are refused", () => {

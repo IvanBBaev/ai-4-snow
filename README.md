@@ -2300,6 +2300,16 @@ and says what to do next:
   the JSON document. With `--out <file>` stdout is the JSON document; the file is to be written
   into `.ai4snow/` (B-955, B-238), and today nothing is written.
 
+Every supervised story keeps direction D8's four rules ([docs/story/README.md](docs/story/README.md)), in the
+words `ai-4-snow guide story` and SECURITY.md use too:
+
+1. The person approves the story's plan and frame with a signature; without it nothing is written.
+2. Before every phase with changes the CLI shows exactly what will change and the person signs it; the person
+   chooses how often (per step in v1), never zero.
+3. The person can stop at any time, and only the person resumes; everything is in the journal and, where
+   possible, reversible.
+4. Nothing outside the signed frame without a new signature; protected and production instances never.
+
 ## Roadmap and design
 
 - [SECURITY.md](SECURITY.md) — vulnerability reporting, what the tool does and does not protect against, data handling ([threat model](docs/threat-model.md))

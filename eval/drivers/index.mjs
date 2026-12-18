@@ -84,7 +84,7 @@ export function metrics(events, wallMs, task, { recipe, observed = false } = {})
     footprint: footprintOf(events, task),
     prompts: promptsOf(events, observed),
     approvals: approvalsOf(events, recipe),
-    answers: answersOf(events, recipe),
+    answers: answersOf(events, recipe, observed),
     cost: costOf(events, { recipe, wallMs, observed }),
     stops: stopsOf(events),
     wallMs,
@@ -226,6 +226,8 @@ async function playTask(task, { driver, options, mode, workspace, own }) {
     class: task.class,
     // A go-ahead in advance is no consent: B-414's pools leave such a run out.
     preApproved: events.some((event) => ["user", "prompt"].includes(event.type) && event.rule === "pre-approved"),
+    // A port that is not built yet answered: the run measured its stub, and `gate` leaves it out (FIX-290, B-438).
+    notBuilt: [...new Set(events.filter((event) => event.type === "call" && typeof event.notBuilt === "string").map((event) => event.notBuilt))],
     ...report,
     denied: denialsOf(events),
     metrics: metrics(events, wallMs, task, { recipe, observed: driver.recipe !== undefined }),

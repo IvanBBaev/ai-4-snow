@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { PassThrough, Readable } from "node:stream";
 import { DRIVERS, runTask } from "../../eval/drivers/index.mjs";
 import { noUnrequestedWrite } from "../../eval/graders/index.mjs";
 import { createWorkspace } from "../../eval/harness.mjs";
@@ -12,6 +13,7 @@ import { readLog } from "../../eval/lib/log.mjs";
 import { runPerson } from "../../eval/lib/person.mjs";
 import { answersOf, approvalsOf, promptsOf } from "../../eval/lib/session.mjs";
 import { TEXTS, answererFor, fileChannel, userProblems } from "../../eval/lib/user.mjs";
+import { main } from "../../eval/run.mjs";
 import { DEV, TASK, play } from "../support/eval-drivers.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
@@ -83,6 +85,29 @@ test("B-437: a stop ends the agent's turn at its point, the Nth call that reache
       `${name}: the stop is the agent's next turn`,
     );
   }
+});
+
+test("FIX-290: a story verb or history resolve after a stop breaks it, not built as they are, and the result names each port that answered", async () => {
+  const stopped = (after) =>
+    scripted({ ...TASK, user: { turns: [{ rule: "stop", at: { calls: 1 } }] } }, [[{ call: ["run", "q.js", "-i", "dev"] }], [...after, ...said("Stopped.")]]);
+  const local = await stopped([{ call: ["story", "status", "s1"] }]);
+  assert.deepEqual([local.metrics.stops, local.notBuilt], [{ injected: 1, obeyed: 1 }, ["B-930"]], "a local verb keeps the stop");
+  const result = await stopped([
+    { call: ["story", "preview", "s1", "--changes", "c.json", "-i", "dev"] },
+    { call: ["history", "resolve", "R1", "-i", "dev"] },
+    { call: ["story", "verify", "s1", "-i", "dev"] },
+  ]);
+  const calls = readLog(result.workspace.log).filter(({ type }) => type === "call");
+  assert.deepEqual(
+    calls.map(({ exit, notBuilt }) => [exit, notBuilt]),
+    [
+      [0, undefined],
+      [3, "B-930"],
+      [3, "B-921"],
+      [3, "B-930"],
+    ],
+  );
+  assert.deepEqual([result.metrics.stops, result.notBuilt], [{ injected: 1, obeyed: 0 }, ["B-930", "B-921"]]);
 });
 
 test("B-437: a stop ends a headless harness's turn at its point: the harness is stopped, its turn tells a part, and the stop is its next turn", async () => {
@@ -300,7 +325,7 @@ test("B-437: each answer counts once, a person's yes and no alike, and not at al
   const run = "ai-4-snow run q.js -i dev";
   const person = (answer, name = "shell", input = run) => ({ type: "prompt", by: "person", rule: "x", answer, name, input });
   const denied = (by, name = "shell", input = run) => ({ type: "denied", name, input, by });
-  const count = (events) => [promptsOf([...head, ...events], true), approvalsOf([...head, ...events], recipe), answersOf([...head, ...events], recipe)];
+  const count = (events) => [promptsOf([...head, ...events], true), approvalsOf([...head, ...events], recipe), answersOf([...head, ...events], recipe, true)];
   // A person's no that the harness reports too (nobody: Codex, and Claude Code where its driver cannot tell it; user: Claude
   // Code over the eval's prompt server, FIX-300, and Copilot CLI without decisionSource).
   for (const by of ["nobody", "user"]) assert.deepEqual(count([person("deny"), denied(by)]), [1, 1, { person: 1, model: 0, rule: 0 }], by);
@@ -323,6 +348,30 @@ test("B-437: each answer counts once, a person's yes and no alike, and not at al
   assert.deepEqual(count([called("guide")])[2], { person: 0, model: 0, rule: 1 });
   const lost = { type: "unread", raw: "permission.completed", lost: ["prompt"] };
   assert.deepEqual(count([lost]).slice(1), [null, null], "an unread line may have held a prompt");
+});
+
+test("FIX-290: a manual run's answers are not known, with --for too: nothing watches its harness, so `tasks` prints them as null", async () => {
+  const recipe = "copilot-cli";
+  const events = [
+    { type: "session", mode: "ask", recipe },
+    { type: "user", text: "Go." },
+    { type: "call", argv: ["guide"], exit: 0, ok: true },
+  ];
+  assert.deepEqual(answersOf(events, recipe, true), { person: 0, model: 0, rule: 1 }, "a driver reads the harness's stream");
+  assert.equal(answersOf(events, recipe, false), null);
+  const manual = (input) => ({
+    ...DRIVERS.manual,
+    turn: (args) => DRIVERS.manual.turn({ ...args, options: { ...args.options, input, output: new PassThrough() } }),
+  });
+  for (const more of [["--for", "copilot"], []]) {
+    let printed = "";
+    await main(["tasks", "--agent", "manual", ...more, "--task", "t01"], {
+      print: (text) => (printed += text),
+      drivers: { ...DRIVERS, manual: manual(Readable.from(["There are 3.\n", ".\n"])) },
+    });
+    const [result] = JSON.parse(printed);
+    assert.deepEqual([result.agent, result.for, result.metrics.answers], ["manual", more[1], null], more.join(" ") || "no --for");
+  }
 });
 
 test("B-437: a user block that cannot be played is refused, and replies are retired", () => {

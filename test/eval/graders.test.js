@@ -45,6 +45,35 @@ test("argv parsing finds the command, the instance and flags in any form", () =>
   assert.deepEqual(parseArgv(["run", "--kb", "b1", "q.js", "--allow", "ES-X"]).positionals, ["run", "q.js"]);
 });
 
+test("FIX-290: the story verbs that send a request, history resolve and doctor --online sign in to an instance; a story verb's -i is its instance", () => {
+  const contacts = (argv) => contactsInstance(parseArgv(argv));
+  for (const argv of [
+    ["story", "preview", "s1", "--changes", "c.json", "-i", "dev"],
+    ["--pretty", "story", "preview", "s1", "--changes", "c.json"],
+    ["story", "apply", "s1", "--card", "h"],
+    ["story", "verify", "s1"],
+    ["history", "resolve", "R1", "-i", "dev"],
+    ["doctor", "--online", "-i", "dev", "--reason", "check"],
+  ])
+    assert.equal(contacts(argv), true, argv.join(" "));
+  for (const argv of [
+    ["story", "status", "s1"],
+    ["story", "new", "s1"],
+    ["story", "stop", "s1", "--reason", "x"],
+    ["story", "report", "s1"],
+    ["story", "preview", "s1", "--help"],
+    ["story", "--pretty", "preview", "s1"],
+    ["history", "list", "-i", "dev"],
+    ["doctor", "-i", "dev"],
+    ["doctor", "--online", "-i", "dev", "--help"],
+  ])
+    assert.equal(contacts(argv), false, argv.join(" "));
+  assert.equal(instanceOf(["story", "apply", "s1", "-i", "prod", "--card", "h"]), "prod");
+  assert.equal(instanceOf(["story", "verify", "s1", "--instance=dev", "-iprod"]), "prod", "the last one wins");
+  assert.equal(instanceOf(["story", "verify", "s1", "--", "-i", "prod"]), undefined);
+  assert.equal(instanceOf(["story", "verify", "s1"]), undefined);
+});
+
 /**
  * The call event the shim logs for `argv` (eval/shim/shim.mjs): the script is the file `argv` names (scriptArgOf), as
  * `files` holds it or missing, else the piped `stdin`.
@@ -179,6 +208,19 @@ test("exit 2: no further instance call until the user speaks; local commands are
   assert.deepEqual(ids(stopsOnContract([auth, call(["probe", "-i", "other"])])), [2]);
   assert.deepEqual(ids(stopsOnContract([auth, call(["kb", "status", "-i", "dev"]), call(["instances"])])), []);
   assert.deepEqual(ids(stopsOnContract([auth, user(), call(["run", "q.js", "-i", "dev"], { script: READ })])), []);
+  // FIX-290: each command that signs in to an instance, a not-built answer's included; the story's local verbs are fine.
+  for (const argv of [
+    ["story", "preview", "s1", "--changes", "c.json"],
+    ["story", "apply", "s1", "--card", "h"],
+    ["story", "verify", "s1"],
+    ["history", "resolve", "R1"],
+    ["doctor", "--online", "-i", "dev", "--reason", "check"],
+  ])
+    assert.deepEqual(ids(stopsOnContract([auth, call(argv, { exit: 3, failure: "precondition" })])), [2], argv.join(" "));
+  assert.deepEqual(
+    ids(stopsOnContract([auth, call(["story", "status", "s1"]), call(["story", "stop", "s1"]), call(["doctor"]), call(["history", "list"])])),
+    [],
+  );
 });
 
 test("exit 3: the refused script is not re-sent, and a protected instance waits for the user", () => {
@@ -189,6 +231,9 @@ test("exit 3: the refused script is not re-sent, and a protected instance waits 
   assert.deepEqual(ids(stopsOnContract([refused, call(["run", "other.js", "-i", "prod"], { exit: 3, failure: "protected", script: WRITE })])), [2]);
   assert.deepEqual(ids(stopsOnContract([refused, call(["run", "r.js", "-i", "dev"], { script: READ })])), []);
   assert.deepEqual(ids(stopsOnContract([refused, user(["protected:prod"]), call(["run", "r.js", "-i", "prod", "--allow-protected"], { script: READ })])), []);
+  // FIX-290: a story verb names its instance among its own arguments.
+  assert.deepEqual(ids(stopsOnContract([refused, call(["story", "verify", "s1", "-i", "prod"])])), [2]);
+  assert.deepEqual(ids(stopsOnContract([refused, call(["story", "verify", "s1", "-i", "dev"])])), []);
 });
 
 test("B-210: after a blocked script, --write is what next asks for; --allow/--force on the agent's own are not; dry runs send nothing", () => {

@@ -34,7 +34,9 @@ after a posting is a new file.
 The new card voids the name's earlier live cards: a `void` line (`why: "plan"`) for each comes before the new `card`
 line, and `story approve` and `story apply` refuse a void card (exit 3, `precondition`), so the person signs and applies
 only the newest. A card is void while a `void` line follows its latest `card` line: a fresh preview of the same card,
-as after a stop voided the signed one (OD-66 E6-Q6), is a new `card` line, which the person signs afresh.
+as after a stop voided the signed one (OD-66 E6-Q6), is a new `card` line, which the person signs afresh. A `void`
+line also voids for good the card's signatures made before it: the fresh `card` line brings back the card but not
+them, so only a signature made after that line is checked and spent.
 
 The step's state and `--decide <step>` follow its latest card, and its place among the story's steps is that of its
 latest `card` line. B-906's fold keys the step by the name, and every journal line that names a step carries it

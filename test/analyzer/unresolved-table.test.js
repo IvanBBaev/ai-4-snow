@@ -82,6 +82,17 @@ test("the same loop over a literal table keeps its verdict: WRITE-DML, which --w
   assert.deepEqual(blocks(judge(LITERAL)), ["WRITE-DML", "WRITE-UPDATESET"]);
   assert.equal(judge(LITERAL, { write: true, reason: "approved" }).decision, "warn");
   assert.deepEqual(of(judge(LITERAL)), []);
+  // A record of a literal table given to a function as its receiver is a write on that table, which its own
+  // flags send, on both paths (FIX-285).
+  for (const run of ["kgfixRun.call(gr);", "kgfixRun.apply(gr, []);", "kgfixRun.bind(gr)();", "Reflect.apply(kgfixRun, gr, []);"]) {
+    for (const prefix of ["", "for each (var kgfixItem in kgfixItems) {}\n"]) {
+      const script = `${prefix}var gr = new GlideRecord('x_acme_request');\nif (gr.get('abc')) ${run}\nreturn 1;`;
+      assert.equal(judge(script).decision, "block", script);
+      const allow = [...new Set(judge(script).findings.map((f) => f.rule))].filter((rule) => RULE_CATALOG.get(rule)?.tier === "X");
+      const sent = judge(script, { write: true, force: true, allow, reason: "approved" });
+      assert.deepEqual([sent.decision, of(sent)], ["warn", []], script);
+    }
+  }
 });
 
 test("next asks for the read-only count first and, with --write given, names no flag but the bare allow", () => {
@@ -185,6 +196,16 @@ test("a table the parameters name: A4S.params.<name> of a --file, directly or th
     const allow = [...new Set(judge(script).findings.map((f) => f.rule))].filter((rule) => RULE_CATALOG.get(rule)?.tier === "X");
     const sent = judge(script, { write: true, allow, reason: "approved" });
     assert.equal(sent.decision, "warn", script);
+  }
+  // The record given to a function as its receiver keeps its consent: the bare allow sends it, and without the
+  // --file it holds (FIX-285).
+  for (const run of ["kgfixRun.call(gr);", "kgfixRun.apply(gr, []);", "kgfixRun.bind(gr)();"]) {
+    const script = `var kgfixRun = gs.getProperty('x_kg.run');\nvar gr = new GlideRecord(A4S.params.t);\nif (gr.get('abc')) ${run}\nreturn 1;`;
+    const allow = [...new Set(judge(script).findings.map((f) => f.rule))].filter((rule) => RULE_CATALOG.get(rule)?.tier === "X");
+    const sent = judge(script, { write: true, allow, reason: "approved" });
+    assert.deepEqual([sent.decision, of(sent).map((f) => f.resolve)], ["pass", ["approve"]], script);
+    const held = judge(script, { write: true, allow, reason: "approved" }, {}, { u: "x_acme_request" });
+    assert.deepEqual([held.decision, of(held).map((f) => f.resolve)], ["block", ["none"]], `${script}: no --file t`);
   }
 });
 
@@ -475,6 +496,16 @@ test("a method run through .call, .apply, .bind or Reflect.apply writes the reco
     "var Reflect = my; Reflect.apply(gr.update, gr, []);",
   ])
     assert.equal(of(judge(LIT + form)).length, 1, form);
+  // A run on a value the analyzer cannot type takes no other write's place (FIX-285): where `gr` is no record the
+  // script makes, the method taken without a call holds as before, whatever is allowed.
+  for (const form of ["my.apply(gr.update, gr, []);", "var Reflect = my; Reflect.apply(gr.update, gr, []);"]) {
+    const verdict = judge(form, { write: true, force: true, reason: "x", allow: [RULE, "EXEC-DYNAMIC-MEMBER", "EXEC-UNMODELED"] });
+    assert.ok(
+      of(verdict).some((f) => f.action === "block" && f.resolve === "none"),
+      form,
+    );
+    assert.equal(verdict.decision, "block", form);
+  }
 });
 
 test("a sensitive table handed to a helper is reported at the write, under that table's own rules", () => {
@@ -537,6 +568,86 @@ test("an array callback and a spread do not give a parameter the argument in its
     "a spread before the record": "function f(a, r) { r.insert(); }\nvar lit = new GlideRecord('x_a_b');\nf(...[1, A4S.params.r], lit);",
   });
   resolvedIn({ "a spread after the record": "function f(r) { r.insert(); }\nf(new GlideRecord('x_a_b'), ...A4S.params.list);" });
+});
+
+// FIX-285: a function the analyzer does not see, run on a value it cannot type, may run on a record the script
+// hands on where the analyzer does not follow it (an argument, an element, a member, a return value): it is a
+// write on a table the analyzer cannot resolve, held whatever the allow on both paths. In a script that keeps
+// its records in their variables, such a run (a callback idiom) keeps its verdict.
+test("a function run on a value the analyzer cannot type counts only where the script hands a record on", () => {
+  const kept = [
+    "var gr = new GlideRecord('x_acme_request'); gr.get('abc'); gs.info(gr.getValue('number')); function each(fn, list) { for (var i = 0; i < list.length; i++) fn.call(this, list[i]); } each(kgfixLib.show, [1, 2]);",
+    "var gr = new GlideRecord('x_acme_request'); gr.get('abc'); gs.info(gr.getValue('number')); kgfixLib.log.apply(kgfixLib, ['x']); [1].forEach(kgfixLib.show, kgfixLib);",
+    "var gr = new GlideRecord('x_acme_request'); gr.get('abc'); kgfixRun.call(null, gr); [1].forEach(function (x) { gs.info(x); }, this);",
+    // In a script that hands a record on (FIX-285's follow-up): a platform global the script gives no other value,
+    // and a variable that keeps literals to itself (each write a whole literal, only literals pushed in, its
+    // members only read), are no record.
+    "var gr = new GlideRecord('x_acme_request'); gr.get('abc'); kgfixLib.show(gr); kgfixLib.log.call(gs, 'x'); [1].forEach(kgfixLib.show, JSON);",
+    "var gr = new GlideRecord('x_acme_request'); gr.get('abc'); kgfixLib.show(gr); var names = ['a', 'b']; names.push('c'); kgfixLib.fmt.apply(names, []); var opts = { a: 1, b: 'x' }; [1].forEach(kgfixLib.show, opts); gs.info(names.join(',') + names.length);",
+    "var gr = new GlideRecord('x_acme_request'); gr.get('abc'); kgfixLib.show(gr); var more = []; more.push.apply(more, ['a', 'b']); gs.info(more.join(','));",
+    // Review round 1: the script's own list's push run through apply on itself is no code the analyzer does not see,
+    // whatever the list holds; a with on a known object, a writer of members on the script's own object and a field
+    // given a value are no function run on a record.
+    "var gr = new GlideRecord('x_acme_request'); gr.get('abc'); kgfixLib.show(gr); var all = [gr]; all.push.apply(all, [gr]); gs.info(all.length);",
+    "var gr = new GlideRecord('x_acme_request'); gr.get('abc'); kgfixLib.show(gr); with (Math) { gs.info(String(max(1, 2))); }",
+    "var gr = new GlideRecord('x_acme_request'); gr.get('abc'); kgfixLib.show(gr); var o = {}; Object.defineProperty(o, 'a', { value: 1 }); gs.info(o.a);",
+    "var gr = new GlideRecord(A4S.params.kgfixT); gr.get('abc'); gr.u_note = A4S.params.v; gr[kgfixF] = 'y'; gs.info(gr.getValue('number'));",
+    // Review round 2: a value of any type put on a record under a name the script never runs there, a platform object
+    // made in place as a receiver, a constructor of the script's own that puts its own functions on `this`, and a list
+    // a filler fills by a run the reader does not read, in a script that keeps its records in their variables.
+    "var gr = new GlideRecord('x_acme_request'); gr.get('abc'); kgfixLib.show(gr); gr.kgfixNote = kgfixLib.note; gr.u_note = kgfixLib.text(); gs.info(gr.getValue('number'));",
+    "var gr = new GlideRecord('x_acme_request'); gr.get('abc'); kgfixLib.show(gr); kgfixRun.call(new GlideDateTime());",
+    "var gr = new GlideRecord('x_acme_request'); gr.get('abc'); kgfixLib.show(gr); function KgfixBox() { this.m = function () { return 1; }; } var kgfixB = new KgfixBox(); gs.info(String(kgfixB.m()));",
+    "var gr = new GlideRecord('x_acme_request'); gr.get('abc'); gs.info(gr.getValue('number')); var rows = []; ['a'].forEach(rows.push, rows); kgfixRun.call(rows);",
+  ];
+  for (const script of kept) {
+    for (const text of [script, `${RHINO}${script}`]) assert.deepEqual(of(judge(text, { write: true, force: true, reason: "x" })), [], text);
+  }
+  const handed = [
+    "var gr = new GlideRecord('x_acme_request'); gr.get('abc'); var box = [gr]; kgfixRun.call(box[0]);",
+    "var gr = new GlideRecord('x_acme_request'); gr.get('abc'); function pass(r) { kgfixRun.apply(r, []); } pass(gr);",
+  ];
+  for (const script of handed) {
+    for (const text of [script, `${RHINO}${script}`]) {
+      const verdict = judge(text, { write: true, force: true, reason: "x", allow: [RULE, "EXEC-DYNAMIC-MEMBER"] });
+      assert.deepEqual([verdict.decision, of(verdict).map((f) => f.resolve)], ["block", ["none"]], text);
+    }
+  }
+});
+
+// FIX-285 review round 1: the fix of a function run on a value the analyzer cannot type names the cause where the value
+// is a variable of the global object (undeclared, or with --raw one of the top level), and else the plain call.
+test("the fix of a function run on a value the analyzer cannot type names a variable of the global object", () => {
+  // The run's own finding: the record handed to code the analyzer does not see holds before it (FIX-285 review round 3).
+  const fixOf = (script, raw = false) =>
+    of(
+      judgeScript(script, {
+        flags: { write: true, force: true, reason: "x", allow: [], allowProtected: false },
+        context: { protected: false },
+        all: true,
+        raw,
+      }),
+    ).find((f) => /a value the analyzer cannot type/.test(f.message))?.fix ?? "";
+  const handed = "var gr = new GlideRecord(A4S.params.t); gr.get('abc'); kgfixLib.keep(gr); ";
+  assert.match(fixOf(`${handed}kgfixRows = []; kgfixRun.call(kgfixRows);`), /Declare the variable with var inside a function/);
+  assert.match(fixOf(`${handed}var kgfixRows = kgfixLib.rows(); kgfixRun.call(kgfixRows);`, true), /without --raw/);
+  assert.match(fixOf(`${handed}function kgfixEach(r) { kgfixRun.call(r); } kgfixEach(kgfixLib.rows());`), /Call the function plainly/);
+});
+
+// FIX-285's follow-up: a record's own method that writes nothing, run on another record or on itself, is no write
+// on either path; a write method keeps its own rule (the BLOCKED rows hold one whose variable or method may be another).
+test("a record's own read method run with a record as its receiver writes nothing, on both paths", () => {
+  for (const script of [
+    "var gr = new GlideRecord('x_acme_request'); gr.get('abc'); var other = new GlideRecord('x_acme_request'); other.get('def'); return gr.getValue.call(other, 'number');",
+    "var gr = new GlideRecord('x_acme_request'); gr.get('abc'); return gr.getValue.call(gr, 'number');",
+  ]) {
+    for (const text of [script, `${RHINO}${script}`])
+      assert.deepEqual(
+        blocks(judge(text)).filter((rule) => rule.startsWith("WRITE-")),
+        [],
+        text,
+      );
+  }
 });
 
 test("in a script with a `with`, a write the value model types on a literal table is unresolved too", () => {
@@ -605,7 +716,8 @@ test("a name the script never declares is the global object's too: written or ca
     "a tag on GlideQuery.parse": "GlideQuery.parse`x_acme_request`.insert({ a: 1 });",
     "another member replaced": "A4S.kg = 1;\nvar gr = A4S.table`x_acme_request`;\ngr.insert();",
   });
-  const [finding] = of(judge(`gr = new GlideRecord('x_acme_request');\nthis.gr = ${BAD};\ngr.insert();`));
+  // The insert's finding: the record put on the global object holds at its store too (FIX-285 review round 3).
+  const [finding] = of(judge(`gr = new GlideRecord('x_acme_request');\nthis.gr = ${BAD};\ngr.insert();`)).filter((f) => f.line === 3);
   assert.match(finding.fix, /Declare the variable with var/);
   // A sloppy assignment is common, and so is calling a member of the variable's own name on another value.
   resolvedIn({

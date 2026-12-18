@@ -39,7 +39,9 @@ test("FIX-265: in each form a query takes a javascript: value, the value's write
         assert.equal(verdict.decision, "block", at);
         assert.ok(held(verdict).length > 0, at);
         assert.deepEqual(held(judge(path + make(write), flags)), [], at);
-        assert.deepEqual(held(judge(path + REPLACED_CLASS + make(read), flags)), [], at);
+        // FIX-285 review round 3: the replacement hands each record it makes to callers the analyzer does not see, held there.
+        const ofValue = (verdict) => held(verdict).filter((f) => !f.snippet.includes("global.GlideRecord = function"));
+        assert.deepEqual(ofValue(judge(path + REPLACED_CLASS + make(read), flags)), [], at);
       }
     }
   }

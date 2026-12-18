@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
+import { MAX_WITH_READ } from "../../build/analyzer/rules/correctness.js";
 import { RULE_CATALOG, judgeScript } from "../../build/analyzer/verdict.js";
 import { NEVER_LIST, NEVER_RULES } from "../../build/never/index.js";
 import { queryScriptVerdict } from "../../build/analyzer/encoded-query.js";
@@ -268,6 +269,31 @@ const WRAPPER_INTERNAL = [
     "a GlideQuery chain whose internal member the script replaced",
     "GlideQuery.prototype.kgfixInternal = function () {\n  return arguments;\n};\nreturn new GlideQuery('x_kg_table').where('kgfix_field', 1)[A4S.params.kgfixName];",
   ],
+  // FIX-285: inside `with`, a bare name is first a member of the object; a scope member by its bare name there
+  // is read off it, as `o.caller` is: on arguments, on a value from code the analyzer does not see, on both paths.
+  ["a scope member by its bare name inside with on arguments", "function kgfixRead() {\n  with (arguments) {\n    return caller;\n  }\n}\nreturn kgfixRead();"],
+  ["a scope member by its bare name inside with on the script's own arguments", "with (arguments) {\n  gs.info(String(caller));\n}\nreturn 1;"],
+  [
+    "a scope member by its bare name inside with on a value from code the analyzer does not see",
+    "var kgfixO = kgfixLib.thing();\nwith (kgfixO) {\n  gs.info(String(caller));\n}\nreturn 1;",
+  ],
+  [
+    "the prototype by its bare name inside with on arguments",
+    "function kgfixRead() {\n  with (arguments) {\n    return __proto__;\n  }\n}\nreturn kgfixRead();",
+  ],
+  [
+    "a Rhino-syntax script reading a scope member by its bare name inside with on arguments",
+    `${RHINO_LINE}function kgfixRead() {\n  with (arguments) {\n    return caller;\n  }\n}\nreturn kgfixRead();`,
+  ],
+  [
+    "a Rhino-syntax script reading a scope member by its bare name inside with on a value from code the analyzer does not see",
+    `${RHINO_LINE}var kgfixO = kgfixLib.thing();\nwith (kgfixO) {\n  gs.info(String(caller));\n}\nreturn 1;`,
+  ],
+  // Review round 1: past MAX_WITH_READ statements around it, a bare scope member is read off an object the analyzer cannot type.
+  [
+    "a scope member by its bare name inside more nested with statements than the analyzer reads one by one",
+    `function kgfixRead() {\n${"with ({ a: 1 }) {\n".repeat(MAX_WITH_READ + 8)}return caller;\n${"}\n".repeat(MAX_WITH_READ + 8)}}\nreturn kgfixRead();`,
+  ],
 ];
 
 for (const [name, script, target] of WRAPPER_INTERNAL) {
@@ -285,19 +311,6 @@ for (const [name, script, target] of WRAPPER_INTERNAL) {
       // A protected profile refuses the script's other writes (tier W or X) as well: nothing is sent either way.
       assert.ok(verdict.decision === "block" || (context.protected && verdict.decision === "protected"), `${JSON.stringify(over)}: ${verdict.decision}`);
     }
-  });
-}
-
-// Inert pins (OD-64): fictional names only. A member read that is no computed member reaches
-// past the rule: a name resolved inside `with` (a reflective read is read as the member since
-// FIX-112). SECURITY.md lists it; a pin that starts to be reported moves up.
-const WRAPPER_INTERNAL_GAPS = [];
-
-for (const [name, script, why] of WRAPPER_INTERNAL_GAPS) {
-  test(`known gap of META-WRAPPER-INTERNAL (not detected): ${name}`, () => {
-    const verdict = judgeScript(script, { flags: flags(), context: { protected: false }, all: true });
-    assert.ok(!verdict.findings.some((f) => f.rule === "META-WRAPPER-INTERNAL"), why);
-    assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${why}: expected the gap to pass, got ${verdict.decision}`);
   });
 }
 
@@ -699,6 +712,91 @@ const FRAME_BLOCKED = [
     "a call on an untyped value whose method's name the script fills elsewhere",
     "function kgfixCall(value) {\n  return value.map('x_kg_task', A4S.params.kgfix_q);\n}\nfunction kgfixWrap(api) {\n  return kgfixCall({ map: api.kgfix_fn });\n}\nreturn kgfixWrap({});",
   ],
+  // FIX-285: a record given to a function as its receiver (also through a platform global the script gives it,
+  // or an undeclared variable), and a scope member by its bare name inside `with`, are refused in a frame too,
+  // on both paths.
+  ...[
+    [
+      "a record of a table the parameters name run by a function through .call",
+      "var gr = new GlideRecord(A4S.params.kgfixTable);\ngr.get(kgfixId);\nkgfixRun.call(gr);",
+    ],
+    ["a record of a table the parameters name bound to a function", "var gr = new GlideRecord(A4S.params.kgfixTable);\ngr.get(kgfixId);\nkgfixRun.bind(gr)();"],
+    [
+      "a record of a table the parameters name run by a function through Reflect.apply",
+      "var gr = new GlideRecord(A4S.params.kgfixTable);\ngr.get(kgfixId);\nReflect.apply(kgfixRun, gr, []);",
+    ],
+    [
+      "a record of a table the parameters name as an array method's thisArg",
+      "var gr = new GlideRecord(A4S.params.kgfixTable);\ngr.get(kgfixId);\n[0].forEach(kgfixRun, gr);",
+    ],
+    [
+      "a record of a table the parameters name read back from an array and run by a function",
+      "var gr = new GlideRecord(A4S.params.kgfixTable);\ngr.get(kgfixId);\nkgfixRun.call([gr][0]);",
+    ],
+    [
+      "a record of a table the parameters name handed to the script's own function, which runs another on it",
+      "function kgfixPass(r) {\n  kgfixRun.call(r);\n}\nvar gr = new GlideRecord(A4S.params.kgfixTable);\ngr.get(kgfixId);\nkgfixPass(gr);",
+    ],
+    [
+      "a record of a table the parameters name written through the global object as a platform global and run by a function",
+      "var gr = new GlideRecord(A4S.params.kgfixTable);\ngr.get(kgfixId);\nthis.gs = gr;\nkgfixRun.call(gs);",
+    ],
+    [
+      "a record of a table the parameters name handed on beside an undeclared list variable run by a function",
+      "var gr = new GlideRecord(A4S.params.kgfixTable);\ngr.get(kgfixId);\nkgfixRows = [];\nkgfixLib.keep(gr);\nkgfixRun.call(kgfixRows);",
+    ],
+    // Review round 1: a list holding the record, an array method's own call, Reflect's apply taken by destructuring, a getter.
+    [
+      "a record of a table the parameters name in a list given to a function as its receiver",
+      "var gr = new GlideRecord(A4S.params.kgfixTable);\ngr.get(kgfixId);\nvar kgfixRows = [];\nkgfixRows.push(gr);\nkgfixRun.call(kgfixRows);",
+    ],
+    [
+      "a record of a table the parameters name as the thisArg of an array method run by its own call",
+      "var gr = new GlideRecord(A4S.params.kgfixTable);\ngr.get(kgfixId);\nArray.prototype.forEach.call([0], kgfixRun, gr);",
+    ],
+    [
+      "a record of a table the parameters name run by Reflect's apply taken by destructuring",
+      "var gr = new GlideRecord(A4S.params.kgfixTable);\ngr.get(kgfixId);\nvar { apply: kgfixA } = Reflect;\nkgfixA(kgfixRun, gr, []);",
+    ],
+    [
+      "a record of a table the parameters name as the receiver of a getter defined on it",
+      "var gr = new GlideRecord(A4S.params.kgfixTable);\ngr.get(kgfixId);\nObject.defineProperty(gr, 'kgfixx', { get: kgfixRun });\nreturn String(gr.kgfixx);",
+    ],
+    [
+      "a scope member by its bare name inside with on arguments",
+      "function kgfixRead() {\n  with (arguments) {\n    return caller;\n  }\n}\nreturn kgfixRead();",
+    ],
+    [
+      "a scope member by its bare name inside with on a value from code the analyzer does not see",
+      "var kgfixO = kgfixLib.thing();\nwith (kgfixO) {\n  return String(caller);\n}",
+    ],
+    // Review round 3: a record code the analyzer does not see may write (one predicate, record-escapes.ts).
+    [
+      "a record of a table the parameters name given a function stored under then, resolved by a promise",
+      "var gr = new GlideRecord(A4S.params.kgfixTable);\ngr.get(kgfixId);\ngr.then = kgfixRun;\nPromise.resolve(gr);",
+    ],
+    [
+      "a record of a table the parameters name whose own member its class does not list is run by its own call",
+      "var gr = new GlideRecord(A4S.params.kgfixTable);\ngr.get(kgfixId);\ngr.kgfixNope.call(gr);",
+    ],
+    [
+      "a never-list record handed to code the analyzer does not see",
+      "var gr = new GlideRecord('sys_audit');\ngr.addQuery('tablename', kgfixTable);\nkgfixLib.keep(gr);",
+    ],
+  ].flatMap(([name, script]) => [
+    [name, script],
+    [`${name}, in a script only the text scan judges`, `${RHINO_LINE}${script}`],
+  ]),
+  // FIX-285 step 3, other code's list: refused in a frame too, on both paths.
+  ...[
+    [
+      "a preference name pushed into a list of the script's own refilled from other code",
+      "var p = new GlideRecord('sys_user_preference');\np.initialize();\np.name = 'x_kg.pref';\nvar own = [[]];\nown.length = 0;\nown.push(kgfixLib.list());\nown[0].push(p.name);\np.insert();",
+    ],
+  ].flatMap(([name, script]) => [
+    [name, script],
+    [`${name}, in a script only the text scan judges`, `${RHINO_LINE}${script}`],
+  ]),
 ];
 
 // FIX-152: what B-967 took on trust that no PDI has confirmed: the receiver a built-in gives an

@@ -29,6 +29,7 @@ import type {
   Identifier,
   MemberExpression,
   ReturnStatement,
+  WithStatement,
 } from "../../../vendor/acorn/acorn.mjs";
 import { scopeNamespace, serverGlobal, stripGlobal } from "../api.js";
 import { calledMember, childrenOf, isFunction, isLoop, isVariableName, parentMap, staticPropertyName, type CallNode } from "../ast.js";
@@ -359,6 +360,9 @@ const isElement = (values: ValueSet): boolean => {
 /** How many object or array literals and variables CORR-PUSH-ELEMENT follows into one stored value. */
 const MAX_VALUE_DEPTH = 32;
 
+/** The `with` statements a bare scope member is read off (FIX-285); past them, off an object the analyzer cannot type (fail closed). */
+export const MAX_WITH_READ = 32;
+
 /** The aliases `ownersOf` follows before it answers every owner of a print-path member or of a define function. */
 const MAX_OWNER_CHAIN = 256;
 /**
@@ -612,6 +616,38 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
     else pendingReads.push({ finding, typedBy });
   };
 
+  /** The `with` statements around the walk's node, innermost last (FIX-285). */
+  const withsAround: WithStatement[] = [];
+
+  /**
+   * A scope member (B-227) by its bare name inside `with` (FIX-285): there a name is first a member of
+   * the object, so it is read off the objects around it, as `o.caller` is, and refused alike: once,
+   * off the innermost object the analyzer cannot type, else off the innermost it types (refused in
+   * `finish`, as any typed read in a script with `with` is). Past MAX_WITH_READ statements around it,
+   * off an object it cannot type (fail closed), so that a read costs no more however deep they nest.
+   */
+  const withScopeMember = (node: Identifier, ctx: WalkContext): void => {
+    if (withsAround.length === 0) return;
+    const parent = ctx.parent;
+    const written = parent?.type === "AssignmentExpression" && parent.left === node && parent.operator === "=";
+    let typed: AnyNode | undefined;
+    for (let i = withsAround.length - 1, read = 0; i >= 0; i--, read++) {
+      if (read >= MAX_WITH_READ) {
+        scopeMember(node, false, undefined, written, ctx);
+        return;
+      }
+      const { object } = withsAround[i]!;
+      // The object is read before its `with` begins.
+      if (node.start >= object.start && node.end <= object.end) continue;
+      if (typeBasis(object, ctx) === undefined) {
+        scopeMember(node, false, object, written, ctx);
+        return;
+      }
+      typed ??= object;
+    }
+    if (typed) scopeMember(node, false, typed, written, ctx);
+  };
+
   /**
    * True when `expr` is always a number, a boolean, null or undefined, so no member's name (FIX-041):
    * a literal, arithmetic, a comparison, and a variable every write of which is one (a loop counter).
@@ -734,7 +770,7 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
   const computedRead = (key: AnyNode, receiver: AnyNode | undefined, ctx: WalkContext): void => {
     const at = positionOf(key);
     const finding = (forged: boolean): PolicyFinding => computedMemberFinding(at, ctx.source?.snippet(at.line, at.column) ?? "", forged ? "forged" : "untyped");
-    if (ctx.ancestors.some((a) => a.type === "WithStatement")) {
+    if (withsAround.length > 0) {
       if (!fixedKey(key)) reportInternal(ctx, finding(false));
       return;
     }
@@ -931,6 +967,7 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
 
   const visitIdentifier = (node: AnyNode & { type: "Identifier" }, ctx: WalkContext): void => {
     if (!isVariableName(ctx.parent, ctx.key)) return;
+    if (!options.raw && SCOPE_MEMBERS.has(node.name)) withScopeMember(node, ctx);
     // A declared `arguments` keeps the arguments object (FIX-041, review round 1).
     if (!options.raw && (node.name === "arguments" || !ctx.binding(node))) wrapperReach(node, ctx);
     if (ctx.binding(node)) return;
@@ -1426,11 +1463,17 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
           if (key === "__proto__") definer = true;
         }
       },
-      WithStatement() {
+      WithStatement(node) {
         sawWith = true;
+        withsAround.push(node);
       },
       Program(node) {
         lastStatement = node.body[node.body.length - 1];
+      },
+    },
+    leave: {
+      WithStatement() {
+        withsAround.pop();
       },
     },
     finish,

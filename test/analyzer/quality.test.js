@@ -594,6 +594,74 @@ test("a chain of thousands of variables is judged, not a stack overflow, and a w
   assert.deepEqual([verdict.decision, actionOf(verdict, "ANALYZER-INTERNAL"), actionOf(verdict, "WRITE-BULK")], ["block", undefined, "block"]);
 });
 
+// FIX-285 review round 1: a scope member by its bare name inside `with` is read off the objects around it once, so a
+// read costs the same however many statements nest around it, and memory stays bounded: read off each, a read held a
+// pending finding for each (640,000 at the memory check's size, past a 96 MB heap). A finding per line, whatever the depth.
+test("a scope member by its bare name inside nested with statements is refused at a cost and in memory each read bounds (FIX-285)", () => {
+  const nested = (depth, reads) =>
+    `function kgfixRead() {\n${"with ({ a: 1 }) {\n".repeat(depth)}${"gs.info(String(caller));\n".repeat(reads)}${"}\n".repeat(depth)}}\nkgfixRead();`;
+  const analysis = assertLinear(analyzeScript, (reads) => nested(64, reads), [400, 3_200], LINEAR, "bare scope members inside nested with");
+  assert.equal(analysis.findings.filter((f) => f.rule === "META-WRAPPER-INTERNAL").length, 3_200);
+  const child = spawnSync(process.execPath, ["--max-old-space-size=96", bin, "check", "-"], {
+    input: nested(200, 3_200),
+    encoding: "utf8",
+    env: { PATH: process.env.PATH, AI4SNOW_HOME: tempDir("ai4snow-quality-cli-") },
+  });
+  assert.equal(child.status, 3, child.stderr.slice(0, 500));
+  const doc = JSON.parse(child.stdout);
+  assert.equal(doc.analysis.decision, "block");
+  assert.ok(doc.analysis.findings.some((f) => f.rule === "META-WRAPPER-INTERNAL"));
+});
+
+// FIX-285 review round 1: lists and objects given to functions as their receivers, each read once for what it holds.
+test("thousands of lists given to functions as their receivers are judged in linear time (FIX-285)", () => {
+  const script = (n) =>
+    "var gr = new GlideRecord(A4S.params.kgfixTable); gr.get(kgfixId);\n" +
+    Array.from(
+      { length: n },
+      (_, i) => `var kgfixRows${i} = [];\nkgfixRows${i}.push(gr);\nkgfixRun.call(kgfixRows${i});\n[0].forEach(kgfixRun, { r: kgfixRows${i} });`,
+    ).join("\n");
+  const analysis = assertLinear(analyzeScript, script, [250, 2_000], LINEAR, "lists given as receivers");
+  assert.ok(analysis.findings.filter((f) => f.rule === "WRITE-UNRESOLVED-TABLE").length >= 2_000);
+});
+
+// FIX-285 review round 2: functions put on records and on objects that hold them, and functions that close over a chain
+// of objects, each read once (one reading of what code the analyzer does not see reaches).
+test("thousands of functions put on records, and of functions closing over objects, are judged in linear time (FIX-285)", () => {
+  const script = (n) =>
+    "var kgfixRun = kgfixLib.run;\n" +
+    Array.from(
+      { length: n },
+      (_, i) =>
+        `var gr${i} = new GlideRecord(A4S.params.kgfixTable); gr${i}.get(kgfixId); gr${i}.toString = kgfixRun;\n` +
+        `var box${i} = { r: gr${i}, toJSON: kgfixRun, prev: function () { return ${i > 0 ? `box${i - 1}` : "null"}; } };\nkgfixRun.call(box${i});`,
+    ).join("\n");
+  const analysis = assertLinear(analyzeScript, script, [250, 2_000], LINEAR, "functions put on records and objects");
+  assert.ok(analysis.findings.filter((f) => f.rule === "WRITE-UNRESOLVED-TABLE").length >= 2_000);
+});
+
+// FIX-285 review round 3: each use of a record is read once for its class and the never list's place of its table, also
+// through the script's own functions (their parameters, returns and this) and on the text scan, so what code the
+// analyzer does not see may write costs no more with the number of records, tables or calls.
+test("thousands of records handed through the script's own functions and to code the analyzer does not see are judged in linear time, on both paths (FIX-285)", () => {
+  const script = (prefix) => (n) =>
+    prefix +
+    "function kgfixOpen(r) { return r; }\nfunction kgfixShow() { gs.info(this.getValue('number')); }\n" +
+    Array.from(
+      { length: n },
+      (_, i) =>
+        `var gr${i} = new GlideRecord(${i % 2 ? "A4S.params.kgfixTable" : `'x_kg_t${i}'`}); gr${i}.get(kgfixId);\n` +
+        `kgfixShow.call(kgfixOpen(gr${i}));\nkgfixLib.keep([gr${i}], { r: gr${i} });`,
+    ).join("\n");
+  for (const [path, prefix] of [
+    ["", ""],
+    [", on the text scan", "for each (var kgfixItem in kgfixItems) {}\n"],
+  ]) {
+    const analysis = assertLinear(analyzeScript, script(prefix), [250, 2_000], LINEAR, `records handed on${path}`);
+    assert.ok(analysis.findings.filter((f) => f.rule === "WRITE-UNRESOLVED-TABLE").length >= 1_000, path);
+  }
+});
+
 test("thousands of undeclared aliases of A4S, each read after or before its assignment, are judged in linear time (FIX-140)", () => {
   const script = (n) =>
     Array.from({ length: n }, (_, i) =>

@@ -3,7 +3,8 @@
 // taken without a call, for every catalogued class: a property write, a record write, a plugin's
 // activation, the wrapper's write helper, and a key the analyzer cannot resolve. A pattern that
 // takes no method with a rule, or a value only tested, stays a read (the lines without an
-// expectation).
+// expectation). A function the analyzer cannot type that Reflect.apply runs with a record as its receiver
+// is one run on a platform object, as by call (FIX-285).
 // expect: EXEC-DYNAMIC-MEMBER@+1
 var { set: kgfixSet } = GlideProperties;
 kgfixSet('x_acme.flag', 'x');
@@ -12,7 +13,7 @@ var { setProperty } = gs;
 setProperty('x_acme.flag', 'x');
 var gr = new GlideRecord('x_acme_task');
 gr.get('kgfix');
-// expect: EXEC-DYNAMIC-MEMBER@+1
+// expect: EXEC-DYNAMIC-MEMBER@+1 EXEC-DYNAMIC-MEMBER@+2
 var { deleteRecord: kgfixDelete } = gr;
 Reflect.apply(kgfixDelete, gr, []);
 // expect: EXEC-DYNAMIC-MEMBER@+1

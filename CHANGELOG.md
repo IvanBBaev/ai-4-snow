@@ -950,6 +950,95 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
 
 ### Security
 
+- What code the analyzer does not see may write is one predicate of each record the script makes,
+  shared by the never list, FIX-273's control records and `WRITE-UNRESOLVED-TABLE`, on both paths
+  (record-escapes.ts, and the text scan's reading of the same): every use of the record is one the
+  analyzer follows exactly (a method its class lists, a field read, a field set to a value that is
+  no code, a test or a conversion, a platform function that only prints or reads it, the wrapper's
+  `A4S.mustInsert` and `A4S.mustUpdate`, a variable, the script's own function by its parameter, its
+  return and its `this`), or an escape, whatever its shape: a function the analyzer does not see run
+  with it as its `this` or put on it under any name (also one the platform runs by itself, as a
+  promise's `then`, an iterator's `next` and `return`, a conversion or a getter, on the record, on a
+  prototype it inherits from or on an object that holds it, before or after), a member its class
+  does not list (also through its own `call`, `apply` or `bind`, or chosen at run time), a replacer,
+  a prototype the analyzer does not see, a container, a closure, a return to callers it does not
+  see, and an argument of code it does not see. An escape writes the record by any method: a
+  never-list record is refused by its row, a control record by FIX-273's, a record of a table the
+  run's parameters do not name holds whatever the allow, and a literal table's record asks for
+  `--write` where the code may run with it as its `this` or be put on it. A plain hand-off counts so
+  for the first three and leaves a literal table's record as it was, the script-include limit (the
+  lead's call of 09:55, 2026-12-18). Before, the walk sent a listed record with no flag where a
+  function under `then`, `next` or `return`, or on an object that holds it after it holds it, ran on
+  it, or where its unlisted member ran through its own `call`; the text scan sent a callee in
+  parentheses and, with `--raw`, a conversion under a computed key; a record of a table the
+  parameters do not name was X only on a prototype, a replacer or an unseen prototype chain; and
+  every plain hand-off went with no flag. On the text scan a record followed through more than eight
+  of the script's own functions inside each other, or 4096 of their bodies, counts as handed on; a
+  field set to a name the script does not declare, and on the text scan to a parameter, counts as a
+  function put on the record, where `gr.setValue(name, value)` does not (FIX-285).
+- Code the analyzer does not see that may run with a record as its `this` writes that record by any
+  method, on both paths. The code
+  runs on a value given as the receiver of a function's `call`, `apply` or `bind` (also by a name
+  the analyzer spells or cannot tell, as an optional call, with the arguments spread), of
+  `Reflect.apply` (also through a variable, a bracketed name, a pattern on `Reflect` or `bind`), of an
+  array method's or `Array.from`'s callback (`findLast` and `findLastIndex` too, however the method
+  itself runs), or of a function method another runs (`Function.prototype.call.call(f, gr)`); on a
+  value a function that may be such code is put on under a name the script may run there (one it
+  calls, a conversion's `toString`, `valueOf`, `toJSON` or `toLocaleString`, or one the analyzer cannot
+  read; on a record the script makes, any name, by the entry above), by an assignment, a pattern, a `for…of` loop, an object literal written with it, a writer of
+  members (also kept in a variable or taken by a pattern or a bracketed name), `__defineGetter__` or
+  `__proto__`; and on a record a method its class does not list is called on. Such a value reaches the
+  records the script puts in it by a list or an object literal (any other container: the entry
+  above); only a primitive, a string, a field or another platform object made
+  of no record, a platform global the script gives no other value, and a list or an object the script
+  fills only with such values reach none, and anything else may hold any value: a function or a class
+  written in place, what a call or `new` makes (a `Map`, a `Set`, a `Proxy`, `new Array`, an instance
+  of the script's own constructor), a member, `arguments`, a parameter, `this` in a function, and a
+  list a filler fills where the analyzer does not see what it is given (bound, or run as a callback
+  with the list as its `thisArg`). A record so reached is written by any method: a listed table the
+  script names is refused by its never-list row; a table the run's parameters do not name is
+  `WRITE-UNRESOLVED-TABLE`, refused whatever the allow; a literal table keeps its own rules and asks
+  for `--write` (`WRITE-DML`), and `--allow EXEC-DYNAMIC-MEMBER` where a function method,
+  `Reflect.apply` or a `thisArg` runs it. Before, the walk sent the array method's own `call` and
+  `apply` with no flag, and the spread with no flag where the target has spreads, as it sent a
+  function or a conversion function put on the record or a function written in place that hands it
+  out; `EXEC-UNMODELED` (X) alone judged the other routes on a table the run's parameters do not
+  name, and the text scan tied no record to them. A value that may hold any record counts as such a
+  record in a script that hands a record on where the analyzer does not follow it (an argument, an
+  element, an object's value, a value stored, returned or thrown): a write on a table the analyzer
+  cannot resolve, which the never-list rows of the listed tables the script names refuse and
+  `WRITE-UNRESOLVED-TABLE` holds whatever the allow; its fix says to call the function plainly or run
+  it on `null`, a literal or the record itself (for a variable of the global object, to declare it
+  inside a function or run the script with the wrapper). A record of a literal table, not a
+  never-list one, handed to such code as an argument stays the script-include limit (a never-list or
+  control record, or one of a table the run's parameters do not name: the entry above). In a script that keeps its records in their variables such a run is
+  a callback idiom and keeps its verdict, and the script's own list's built-in run on itself
+  (`rows.push.apply(rows, more)`) is no such run. A platform global (`gs`, `JSON`) the script gives no
+  other value is no such receiver, nor on the text scan a declared variable that keeps literals to
+  itself; one the script assigns, writes through the global object (`this.gs = …`, by a name the
+  analyzer cannot read or a writer of members), puts a member on, destructures into or reads inside
+  `with`, an undeclared variable, and on the text scan a variable whose literal is not its whole value
+  or that the script puts another value into, hands on, aliases or writes a member of, are. A
+  record's own read method run on another record (`gr.getValue.call(other)`) is no write where
+  nothing may give its variable another value or its method another function (a member of any value
+  written by a name the analyzer cannot read voids it on both paths); a variable that only holds such
+  methods asks no `--write` where it runs on a record of a literal table. Where the script rebinds a
+  record class's name (`GlideRecord = …`), a value the analyzer cannot type may be a record it made
+  before (FIX-285).
+- A scope member (`caller`, `__proto__`, `__parent__`) read by its bare name inside `with` is read
+  off the objects of the `with` statements around it, as `o.caller` is: on `arguments` or a value the
+  analyzer cannot type it is `META-WRAPPER-INTERNAL`, refused on every profile whatever the flags, on
+  both paths, where before the walk sent it with `--allow EXEC-UNMODELED`. Each such name is read
+  once, past 32 statements around it as one of an object the analyzer cannot type, so a deep nest
+  costs no more memory than a flat one (FIX-285).
+- A list of the script's own that it empties or fills with another value (`length` written, an
+  element written by a computed index, a `push`, `unshift`, `splice` or `fill` of anything but a list
+  or a literal, a `sort` by a function) may hold what other code put there: a `sys_user_preference`
+  record's `name` element pushed into one of its elements goes to code the analyzer does not see, so
+  its write is refused (FIX-111's rule), where before the walk read the element as the list literal's
+  and sent the write with `--write --force`; a table named by one of its elements is one the analyzer
+  cannot resolve, as `EXEC-UNMODELED`'s reader of the script's lists reads it; a list it only
+  reorders keeps what it holds (FIX-285).
 - **What the analyzer's model of a script completes but may resolve to the wrong value is one rule,
   `EXEC-UNMODELED`, tier X, for the class** (FIX-152; OD-68 E8-Q7; FIX-292 closes the routes it still
   reads as one it cannot tell). FIX-112 refuses what the

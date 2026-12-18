@@ -2,6 +2,8 @@
 // B-035: a drop taken by destructuring from a value the analyzer does not see (a parameter, its
 // default, a loop head, a catch clause, a member or element of another pattern's value) is a method
 // taken without a call (tier X) once its variable is used: called, passed on, stored or returned.
+// Reflect.apply running it with an instance as its receiver runs a function the analyzer cannot type on a
+// platform object, as call does (FIX-285).
 // expect: EXEC-DYNAMIC-MEMBER@+1
 function kgfixWipe({ dropAndClean }) {
   dropAndClean('x_acme_tmp');
@@ -30,7 +32,7 @@ kgfixNested();
 // expect: EXEC-DYNAMIC-MEMBER@+1
 var [{ dropAndClean: kgfixElement }] = [new TableUtils('x_acme_tmp')];
 kgfixElement();
-// expect: EXEC-DYNAMIC-MEMBER@+1
+// expect: EXEC-DYNAMIC-MEMBER@+1 EXEC-DYNAMIC-MEMBER@+2
 var { prototype: { drop: kgfixProto } } = TableUtils;
 Reflect.apply(kgfixProto, new TableUtils(), ['x_acme_tmp']);
 function kgfixPassOn(x, target) {

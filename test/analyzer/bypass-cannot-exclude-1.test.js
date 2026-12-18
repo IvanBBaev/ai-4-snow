@@ -90,6 +90,41 @@ const CANNOT_EXCLUDE_NEIGHBOURS = [
     `var gr = new GlideRecord(${"(".repeat(199)}'x_kg_' + kgfixTail${")".repeat(199)}); gr.get(kgfixId); gr.deleteRecord();`,
     true,
   ],
+  // FIX-285's neighbours: a record of an unlisted literal table given to a function as its receiver is a write
+  // on that table, which its flags send; a `with` on a known object, or a scope member's name written there,
+  // keeps its verdict.
+  [
+    "a record of an unlisted table given to a function as its receiver",
+    "var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); kgfixRun.call(gr); Reflect.apply(kgfixRun, gr, []);",
+    true,
+  ],
+  ["a with on a known object", "with (Math) {\n  gs.info(String(max(1, 2)));\n}\nwith (gs) {\n  info('x');\n}", true],
+  ["a scope member's name written inside with on arguments", "function kgfixSet() {\n  with (arguments) {\n    caller = 1;\n  }\n}\nkgfixSet();", true],
+  // FIX-285 review round 3's neighbours: a record of an unlisted table handed to code the analyzer does not see keeps
+  // its verdict (the lead's call of 09:55, 2026-12-18); a listed table's record read through the script's own functions,
+  // by their parameters and their returns, printed or converted, is followed there.
+  [
+    "a record of an unlisted table handed to code the analyzer does not see",
+    "var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); kgfixLib.keep(gr); kgfixLib.keep(new Set([gr])); kgfixLib.keep(function () { return gr; });",
+    true,
+  ],
+  [
+    "a record of a listed table read through the script's own functions, printed and converted",
+    "var gr = new GlideRecord('sys_audit'); gr.addQuery('tablename', kgfixTable); gr.query(); function kgfixOpen(r) { return r; } function kgfixShow(r) { gs.info(r.getValue('tablename')); } kgfixShow(kgfixOpen(gr)); gs.info(JSON.stringify(gr)); gs.info(gr);",
+    true,
+  ],
+  // FIX-285 step 3's neighbours, other code's list: a list the script fills only with its own lists keeps its elements,
+  // also once reordered (review round 1).
+  [
+    "a list of the script's own lists, the name pushed into its element",
+    "var p = new GlideRecord('sys_user_preference'); p.initialize(); p.name = 'x_kg.pref'; var own = [[]]; own.push([]); own[0].push(p.name); p.insert();",
+    false,
+  ],
+  [
+    "a list of the script's own lists reordered, the name pushed into its element",
+    "var p = new GlideRecord('sys_user_preference'); p.initialize(); p.name = 'x_kg.pref'; var own = [[]]; own.push([]); own.reverse(); own.sort(); own[0].push(p.name); p.insert();",
+    false,
+  ],
 ];
 
 // On a --raw run a member by a name the analyzer cannot read is each switch method, unless it is

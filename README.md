@@ -540,9 +540,10 @@ string count as data, for `.caller` too (not a GlideQuery, a user or another cla
 the script sets, a member it defines or a property descriptor it reads (`Object.defineProperty`),
 a member it writes by a name the analyzer cannot resolve on a value whose type does not vouch
 (`this[k] = v`, the copy `this[k] = opts[k]` too), `with`, `Proxy` and `Reflect` all void it. A
-read through a reflective call or a bare name inside `with` is a known gap (SECURITY.md, Analyzer
-limits). The wrapper itself captures its print path before the script's first line and writes its
-error, capped and meta markers by hand, so a change reaches at most the script's own result.
+read through a reflective call is read as the member it reads, and a scope member's bare name
+inside `with` as that member of the `with`'s object (FIX-112, FIX-285). The wrapper itself
+captures its print path before the script's first line and writes its error, capped and meta
+markers by hand, so a change reaches at most the script's own result.
 
 The script comes from a file, or from stdin when the file is omitted or is `-` (piped, at most
 5 MB; with no file and a terminal on stdin, `run` exits 64 instead of waiting for input). UTF-8,

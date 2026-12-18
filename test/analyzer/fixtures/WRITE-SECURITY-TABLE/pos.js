@@ -1,5 +1,7 @@
 // target: es5 global
 var r = new GlideRecord('sys_user_has_role');
+// FIX-285 review round 3: a field set to a name the script does not declare (CORR-UNDEFINED-VAR) may put code the analyzer does not see on the record.
+// expect: WRITE-SECURITY-TABLE@+1 WRITE-SECURITY-TABLE@+2
 r.user = userId;
 r.role = roleId;
 // expect: WRITE-SECURITY-TABLE@+1

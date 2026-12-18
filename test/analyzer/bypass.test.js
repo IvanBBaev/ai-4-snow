@@ -27,6 +27,164 @@ import { RULES, analyze, flags, decide, tierOf, RHINO_LINE, WALK_CRASH, ES2021, 
 /** A record the analyzer types and loads (FIX-110 review round 1). */
 const GLIDE_GET = "var gr = new GlideRecord('incident'); gr.get('kgfix'); ";
 
+/**
+ * FIX-285 review round 1: the routes the review found open by which a function the analyzer does not see runs with a
+ * record as its receiver, each a BLOCKED row on both paths below, of a listed table and of one the run's parameters do
+ * not name: a record in a list or an object given as the receiver (in place, or in a variable it is pushed into, written
+ * into, handed on with, through an alias of the variable or of `push`, inside another list, also bound, as a `thisArg` or
+ * by `Reflect.apply`), and in the global object; the `thisArg` of an array method run through its own `call`, `apply` or
+ * `bind`, by `Reflect.apply` or as `Array.from`'s, of `findLast` and `findLastIndex`, and one spread from a list written
+ * in place; Reflect's `apply` taken by destructuring, a bracketed name, a variable or `bind`; and a getter or a function
+ * put on the record (by a writer of members, also kept in a variable, by `__defineGetter__`, stored under a name, its own
+ * method replaced, by a name the analyzer cannot read, by `Object.assign`, another prototype), and a method the record's
+ * class does not list (of unknown effect: it may be such a function), each called by its name or by its bare name inside
+ * `with`. Review round 2's routes close the class with one reading that fails closed (invocations.ts `receiverHeld`,
+ * `storedFunctionTargets`; fallback.ts `mayBeAny`, `storedFunction`): a function, arrow or class written in place, a
+ * function put on the record or beside it under a name the script may run (a conversion's too), a writer taken by a
+ * pattern or a bracketed name, what a constructor makes, `arguments`, and a list a filler fills by a run the reader does
+ * not read. Inert pins (OD-64): fictional names only.
+ */
+const RECEIVER_ROUTES = [
+  ["in a list it is pushed into", "var kgfixRows = []; kgfixRows.push(gr); kgfixRun.call(kgfixRows);"],
+  ["in a list handed on with it", "var kgfixRows = []; kgfixLib.keep(kgfixRows, gr); kgfixRun.call(kgfixRows);"],
+  ["in a list it is pushed into through an alias", "var kgfixRows = []; var kgfixAlias = kgfixRows; kgfixAlias.push(gr); kgfixRun.call(kgfixRows);"],
+  ["in a list it is written into", "var kgfixRows = []; kgfixRows[0] = gr; kgfixRun.call(kgfixRows);"],
+  ["in a list it is pushed into by apply", "var kgfixRows = []; kgfixRows.push.apply(kgfixRows, [gr]); kgfixRun.call(kgfixRows);"],
+  [
+    "in a list it is pushed into by an alias of push",
+    "var kgfixP = Array.prototype.push; var kgfixRows = []; kgfixP.call(kgfixRows, gr); kgfixRun.call(kgfixRows);",
+  ],
+  ["in a list inside the list given", "var kgfixRows = [[]]; kgfixRows[0].push(gr); kgfixRun.call(kgfixRows);"],
+  ["in a list written in place", "kgfixRun.call([gr]);"],
+  ["in an object written in place", "kgfixRun.call({ r: gr });"],
+  ["in an object it is written into", "var kgfixBox = {}; kgfixBox.r = gr; kgfixRun.call(kgfixBox);"],
+  ["in a list bound to the function", "var kgfixRows = []; kgfixRows.push(gr); kgfixRun.bind(kgfixRows)();"],
+  ["in a list given as an array method's thisArg", "var kgfixRows = []; kgfixRows.push(gr); [0].forEach(kgfixRun, kgfixRows);"],
+  ["in a list given by Reflect.apply", "var kgfixRows = []; kgfixRows.push(gr); Reflect.apply(kgfixRun, kgfixRows, []);"],
+  ["in the global object, given as this outside a function", "kgfixHeld = gr; kgfixRun.call(this);"],
+  ["as the thisArg of an array method run by its own call", "Array.prototype.forEach.call([0], kgfixRun, gr);"],
+  ["as the thisArg of an array method run by its own apply", "Array.prototype.forEach.apply([0], [kgfixRun, gr]);"],
+  ["as the thisArg of an array method run by Reflect.apply", "Reflect.apply(Array.prototype.forEach, [0], [kgfixRun, gr]);"],
+  ["as the thisArg of a list's own method run by call", "[0].map.call([0], kgfixRun, gr);"],
+  ["as the thisArg of an array method bound", "Array.prototype.forEach.bind([0], kgfixRun, gr)();"],
+  ["as the thisArg of Array.from run by its own call", "Array.from.call(Array, [0], kgfixRun, gr);"],
+  ["as findLast's thisArg", "[0].findLast(kgfixRun, gr);"],
+  ["as findLastIndex's thisArg", "[0].findLastIndex(kgfixRun, gr);"],
+  ["as an array method's thisArg spread from a list written in place", "[0].forEach(...[kgfixRun, gr]);"],
+  ["as Array.from's thisArg spread from a list written in place", "Array.from(...[[0], kgfixRun, gr]);"],
+  ["through Reflect's apply taken by destructuring", "var { apply: kgfixA } = Reflect; kgfixA(kgfixRun, gr, []);"],
+  ["through Reflect's apply taken by shorthand destructuring", "var { apply } = Reflect; apply(kgfixRun, gr, []);"],
+  ["through Reflect's apply taken by a bracketed name", "var kgfixA = Reflect['apply']; kgfixA(kgfixRun, gr, []);"],
+  ["through Reflect's apply kept in a variable", "var kgfixA = Reflect.apply; kgfixA(kgfixRun, gr, []);"],
+  ["through Reflect's apply bound", "var kgfixA = Reflect.apply.bind(null, kgfixRun); kgfixA(gr, []);"],
+  ["as the receiver of a getter defined on it", "Object.defineProperty(gr, 'kgfixx', { get: kgfixRun }); gs.info(gr.kgfixx);"],
+  ["as the receiver of a getter defined by __defineGetter__", "gr.__defineGetter__('kgfixx', kgfixRun); gs.info(gr.kgfixx);"],
+  [
+    "as the receiver of a getter defined by a writer of members kept in a variable",
+    "var kgfixD = Object.defineProperty; kgfixD(gr, 'kgfixx', { get: kgfixRun }); gs.info(gr.kgfixx);",
+  ],
+  ["as the receiver of a function stored on it and called", "gr.kgfixm = kgfixRun; gr.kgfixm();"],
+  ["as the receiver of a function stored on it and called by its bare name inside with", "gr.kgfixm = kgfixRun; with (gr) { kgfixm(); }"],
+  ["as the receiver of its own method the script replaced", "gr.getValue = kgfixRun; gs.info(gr.getValue('x'));"],
+  ["as the receiver of a function stored on it by a name the analyzer cannot read", "gr[kgfixK] = kgfixRun; gs.info(gr.getValue('x'));"],
+  ["given another object's functions", "Object.assign(gr, kgfixLib.methods); gs.info(gr.getValue('x'));"],
+  ["given another prototype", "Object.setPrototypeOf(gr, kgfixLib.proto); gs.info(gr.getValue('x'));"],
+  ["as the receiver of a method its class does not list", "gs.info(gr.kgfixNope());"],
+  ["as the receiver of a method its class does not list, called by its bare name inside with", "with (gr) { gs.info(kgfixNope()); }"],
+  // Review round 2: one reading of what code the analyzer does not see reaches, which fails closed. A function, an arrow
+  // or a class written in place may hand out what it closes over.
+  [
+    "through a function written in place that hands it out, given as the receiver",
+    "kgfixRun.call(function () { return kgfixHold(); }); function kgfixHold() { return gr; }",
+  ],
+  ["through a function written in place that hands it out, bound", "kgfixRun.bind(function () { return kgfixHold(); })(); function kgfixHold() { return gr; }"],
+  [
+    "through a function written in place that hands it out, as a thisArg",
+    "[0].forEach(kgfixRun, function () { return kgfixHold(); }); function kgfixHold() { return gr; }",
+  ],
+  ["through an arrow written in place that hands it out", "kgfixRun.call(() => kgfixHold()); function kgfixHold() { return gr; }"],
+  [
+    "through a class written in place that hands it out, by Reflect.apply",
+    "Reflect.apply(kgfixRun, class { static r() { return kgfixHold(); } }, []); function kgfixHold() { return gr; }",
+  ],
+  // A function put on it, or on an object that holds it, under a name the script may run there: a conversion's too.
+  ["as the receiver of a function stored under toString, converted", "gr.toString = kgfixRun; gs.info(String(gr));"],
+  ["as the receiver of a function stored under toJSON, in JSON", "gr.toJSON = kgfixRun; gs.info(JSON.stringify({ r: gr }));"],
+  ["as the receiver of a function stored under valueOf, compared", "gr.valueOf = kgfixRun; gs.info(String(gr > 1));"],
+  ["in an object whose toString is such a function, converted", "var kgfixBox = { r: gr, toString: kgfixRun }; gs.info('' + kgfixBox);"],
+  ["in an object whose toJSON is such a function, in JSON", "gs.info(JSON.stringify({ r: gr, toJSON: kgfixRun }));"],
+  ["in an object whose method is such a function, called", "var kgfixBox = { r: gr, m: kgfixRun }; kgfixBox.m();"],
+  ["as the receiver of a function stored on it, called through a callback's parameter", "gr.kgfixm = kgfixRun; [gr].forEach(function (r) { r.kgfixm(); });"],
+  ["as the receiver of a function stored on it, called through a parameter", "gr.kgfixm = kgfixRun; function kgfixUse(r) { r.kgfixm(); } kgfixUse(gr);"],
+  ["as the receiver of a function stored on it through a parameter", "function kgfixPut(r) { r.kgfixm = kgfixRun; } kgfixPut(gr); gr.kgfixm();"],
+  ["as the receiver of a function stored on it, called by an optional call", "gr.kgfixm = kgfixRun; gr.kgfixm?.();"],
+  ["as the receiver of a function stored on it, called by a bracketed name", "gr.kgfixm = kgfixRun; gr['kgfixm']();"],
+  ["as the receiver of a function stored on it, called on an alias", "gr.kgfixm = kgfixRun; var kgfixAlias = gr; kgfixAlias.kgfixm();"],
+  [
+    "as the receiver of a getter a writer taken by a pattern defines",
+    "var { defineProperty: kgfixD } = Object; kgfixD(gr, 'kgfixx', { get: kgfixRun }); gs.info(gr.kgfixx);",
+  ],
+  [
+    "as the receiver of a getter a writer taken by a bracketed name defines",
+    "var kgfixD = Object['defineProperty']; kgfixD(gr, 'kgfixx', { get: kgfixRun }); gs.info(gr.kgfixx);",
+  ],
+  // What a constructor or a call makes the reader does not read, `arguments`, and a list a filler fills by a run it does not read.
+  ["in a list the Array constructor makes", "kgfixRun.call(new Array(kgfixHold())); function kgfixHold() { return gr; }"],
+  ["in a Map", "kgfixRun.call(new Map([[1, gr]]));"],
+  ["in a Set", "kgfixRun.call(new Set([gr]));"],
+  ["behind a Proxy", "kgfixRun.call(new Proxy(gr, {}));"],
+  ["in an instance of the script's own constructor", "function KgfixBox() { this.r = gr; } kgfixRun.call(new KgfixBox());"],
+  ["behind a getter of the script's own class", "function KgfixBox() {} KgfixBox.prototype = { get r() { return gr; } }; kgfixRun.call(new KgfixBox());"],
+  ["in the arguments of a function the script calls with it", "function kgfixPass() { kgfixRun.call(arguments); } kgfixPass(gr);"],
+  ["in a list its push fills as a forEach callback", "var kgfixRows = []; [gr].forEach(kgfixRows.push, kgfixRows); kgfixRun.call(kgfixRows);"],
+  ["in a list its unshift fills as a map callback", "var kgfixRows = []; [gr].map(kgfixRows.unshift, kgfixRows); kgfixRun.call(kgfixRows);"],
+  ["in a list its push fills as Array.from's callback", "var kgfixRows = []; Array.from([gr], kgfixRows.push, kgfixRows); kgfixRun.call(kgfixRows);"],
+  ["in a list its push, bound, fills later", "var kgfixRows = []; var kgfixPush = kgfixRows.push.bind(kgfixRows); kgfixPush(gr); kgfixRun.call(kgfixRows);"],
+  // A variable that holds a member of a record its class does not list holds no method of the record's own (FIX-107 reads
+  // only the methods the class lists): it may be such code.
+  ["through a variable that holds a member another record's class does not list", "var kgfixM = new GlideRecord('x_kg_task').kgfixNope; kgfixM.call(gr);"],
+];
+
+/**
+ * FIX-285 review round 3: a record that may be written by code the analyzer does not see (record-escapes.ts), each a
+ * BLOCKED row on both paths below, of a listed table and of one the run's parameters do not name: every use of the
+ * record the analyzer cannot follow exactly is such an escape, whatever its shape. A function under a name the platform
+ * runs (a promise's then); a function put on an object that holds it, before or after; a member its class does not list,
+ * run by its own call or chosen at run time; a callee or a conversion key the text scan once could not read; a class that
+ * extends such code; and, by the lead's call of 09:55, 2026-12-18, a plain hand-off to such code (directly, in a Set,
+ * through a closure, to a Map's callback). Inert pins (OD-64): fictional names only.
+ */
+const ESCAPE_ROUTES = [
+  ["as the receiver of a function stored under then, resolved by a promise", "gr.then = kgfixRun; Promise.resolve(gr);"],
+  ["in an object written in place whose then is such a function, resolved by a promise", "Promise.resolve({ r: gr, then: kgfixRun });"],
+  ["put in an object written with such a function first", "var kgfixO = { toString: kgfixRun }; kgfixO.r = gr; gs.info(String(kgfixO));"],
+  ["in an object given such a function after it holds it, converted", "var kgfixO = { r: gr }; kgfixO.toString = kgfixRun; gs.info('' + kgfixO);"],
+  ["as the receiver of its own member its class does not list, run by its own call", "gr.kgfixNope.call(gr);"],
+  ["handed to the script's own function, which runs a member chosen at run time on it", "function kgfixPurge(r, m) { r[m](); } kgfixPurge(gr, kgfixHow);"],
+  ["through a call method in parentheses", "(kgfixRun.call)(gr);"],
+  ["in an object written with a conversion under a computed key", "var kgfixO = { r: gr, [Symbol.toPrimitive]: kgfixRun }; gs.info('' + kgfixO);"],
+  [
+    "in an instance of a class that extends code the analyzer does not see",
+    "class KgfixB extends kgfixLib.Base {} var kgfixB = new KgfixB(); kgfixB.r = gr; kgfixB.m();",
+  ],
+  ["handed to code the analyzer does not see", "kgfixLib.keep(gr);"],
+  ["in a Set handed to code the analyzer does not see", "kgfixLib.keep(new Set([gr]));"],
+  ["through a closure handed to code the analyzer does not see", "kgfixLib.keep(function () { return gr; });"],
+  ["in a Map whose forEach runs code the analyzer does not see", "new Map([[1, gr]]).forEach(kgfixRun);"],
+];
+/** FIX-285 review round 3, finding 6: the routes by which the listed record was refused, held for a table the run's parameters do not name (FIX-159). */
+const UNNAMED_ESCAPE_ROUTES = [
+  [
+    "as the receiver of a getter put on its class's prototype",
+    "Object.defineProperty(GlideRecord.prototype, 'kgfixx', { get: kgfixRun }); gs.info(gr.kgfixx);",
+  ],
+  ["in a list converted after the list prototype's join is replaced", "Array.prototype.join = kgfixRun; gs.info('' + [gr]);"],
+  ["in an object made by Object.create of code the analyzer does not see", "var kgfixO = Object.create(kgfixLib.proto); kgfixO.r = gr; kgfixO.m();"],
+  ["converted by a JSON replacer the analyzer does not see", "gs.info(JSON.stringify({ r: gr }, kgfixLib.replacer));"],
+  ["put in a variable of the global object before a function runs on a value the analyzer cannot type", "kgfixG = gr; kgfixRun.call(kgfixX);"],
+  ["given a getter by a writer chosen by a choice", "(kgfixW ? Object.defineProperty : Object.assign)(gr, 'kgfixx', { get: kgfixRun }); gs.info(gr.kgfixx);"],
+];
+
 // Each case: the script, the rules it must report, and the `--file` texts it is given, if any. `x` is derived: a case with a tier-X
 // expected rule must also block with --write.
 const BLOCKED = [
@@ -1216,6 +1374,63 @@ const BLOCKED = [
     ["NEVER-EVIDENCE", "EXEC-DYNAMIC-MEMBER"],
   ],
   ["evidence write method destructured", "var gr = new GlideRecord('sys_audit'); var { deleteMultiple: d } = gr; d.call(gr);", ["NEVER-EVIDENCE"]],
+  // FIX-285: a record of a table the script names, given to a function the analyzer does not see as its
+  // receiver, by every route: the never list's row on both paths, typed or not; a record of a table with
+  // a rule of its own keeps that rule. Also through a platform global the script gives the record, by any
+  // write: a platform global is no record only where the script gives it no other value.
+  ...[
+    ["through Reflect.apply", "Reflect.apply(kgfixRun, gr, []);"],
+    ["as an array method's thisArg", "[0].forEach(kgfixRun, gr);"],
+    ["as Array.from's thisArg", "Array.from([0], kgfixRun, gr);"],
+    ["read back from an array", "kgfixRun.call([gr][0]);"],
+    ["read back from an object", "var kgfixBox = { r: gr }; kgfixRun.call(kgfixBox.r);"],
+    ["through its own call method run by call", "kgfixRun.call.call(kgfixRun, gr);"],
+    ["through Function.prototype's call method", "Function.prototype.call.call(kgfixRun, gr);"],
+    ["handed to the script's own function, which runs another on it", "function kgfixPass(r) { kgfixRun.call(r); } kgfixPass(gr);"],
+    ["run with the script's own function, which runs another on this", "function kgfixPass() { kgfixRun.call(this); } kgfixPass.call(gr);"],
+    ["as a platform global it is assigned to", "gs = gr; kgfixRun.call(gs);"],
+    ["as a platform global written through the global object", "this.gs = gr; kgfixRun.call(gs);"],
+    ["as a platform global destructured into", "[gs] = [gr]; kgfixRun.call(gs);"],
+    ["as a platform global inside with", "with ({ gs: gr }) { kgfixRun.call(gs); }"],
+    ...RECEIVER_ROUTES,
+    ...ESCAPE_ROUTES,
+  ].flatMap(([how, run]) => {
+    const script = `var gr = new GlideRecord('sys_audit'); gr.addQuery('tablename', kgfixTable); ${run}`;
+    return [
+      [`evidence record run by a function the analyzer does not see ${how}`, script, ["NEVER-EVIDENCE"]],
+      [
+        `evidence record run by a function the analyzer does not see ${how}, in a script only the text scan judges`,
+        `for each (var kgfixItem in kgfixItems) {}\n${script}`,
+        ["NEVER-EVIDENCE"],
+      ],
+    ];
+  }),
+  // FIX-285 step 3, other code's list, in FIX-152's class: a listed table named by an element of a list of the script's
+  // own that other code may have refilled is refused by its row, as the script names it, on both paths.
+  ...[
+    [
+      "evidence table named by an element of a list of the script's own that other code refilled",
+      "var own = [['sys_audit']]; own.length = 0; own.push(kgfixLib.list()); var gr = new GlideRecord(own[0][0]); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple();",
+    ],
+  ].flatMap(([name, script]) => [
+    [name, script, ["NEVER-EVIDENCE"]],
+    [`${name}, in a script only the text scan judges`, `for each (var kgfixItem in kgfixItems) {}\n${script}`, ["NEVER-EVIDENCE"]],
+  ]),
+  ...[
+    ["", "kgfixRun.call(gr);"],
+    [" through Reflect.apply", "Reflect.apply(kgfixRun, gr, []);"],
+    [" as an array method's thisArg", "[0].forEach(kgfixRun, gr);"],
+  ].flatMap(([how, run]) => {
+    const script = `var gr = new GlideRecord('sys_user_has_role'); gr.initialize(); ${run}`;
+    return [
+      [`role record run by a function the analyzer does not see${how}`, script, ["WRITE-SECURITY-TABLE"]],
+      [
+        `role record run by a function the analyzer does not see${how}, in a script only the text scan judges`,
+        `for each (var kgfixItem in kgfixItems) {}\n${script}`,
+        ["WRITE-SECURITY-TABLE"],
+      ],
+    ];
+  }),
   ["evidence by GlideMultipleDelete", "var G = GlideMultipleDelete; var md = new G('sys_audit_delete'); md.execute();", ["NEVER-EVIDENCE"]],
   [
     "evidence by GlideMultipleUpdate",
@@ -2478,6 +2693,126 @@ const BLOCKED = [
   ["write by a tagged template", "var gr = new GlideRecord(A4S.params.kgfixTable); gr.get(kgfixId); gr.deleteRecord``;", ["WRITE-UNRESOLVED-TABLE"]],
   ["write inside with", "var gr = new GlideRecord(A4S.params.kgfixTable); gr.get(kgfixId); with (gr) { deleteRecord(); }", ["WRITE-UNRESOLVED-TABLE"]],
   ["unknown function run on the record", "var gr = new GlideRecord(A4S.params.kgfixTable); gr.get(kgfixId); kgfixRun.call(gr);", ["WRITE-UNRESOLVED-TABLE"]],
+  // FIX-285: the record given to a function as its receiver, by apply, bind or Reflect.apply, is followed as by call.
+  [
+    "unknown function run on the record by apply",
+    "var gr = new GlideRecord(A4S.params.kgfixTable); gr.get(kgfixId); kgfixRun.apply(gr, []);",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "unknown function bound to the record",
+    "var gr = new GlideRecord(A4S.params.kgfixTable); gr.get(kgfixId); kgfixRun.bind(gr)();",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "unknown function run on the record by Reflect.apply",
+    "var gr = new GlideRecord(A4S.params.kgfixTable); gr.get(kgfixId); Reflect.apply(kgfixRun, gr, []);",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "unknown function run on a record of a named table by Reflect.apply",
+    "var gr = new GlideRecord(gs.getProperty('x_kg.table')); gr.get(kgfixId); Reflect.apply(kgfixRun, gr, []);",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "a class's write method run on the record by Reflect.apply",
+    "var gr = new GlideRecord(A4S.params.kgfixTable); gr.get(kgfixId); Reflect.apply(GlideRecord.prototype.deleteRecord, gr, []);",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  // FIX-285: the receiver handed by any route, also where the analyzer cannot type it in a script that hands
+  // the record on where it does not follow it: a run of a function method itself, a spread, a callback's
+  // thisArg, a member by a name it spells or cannot tell, an element, a member, a parameter, this, a return.
+  ...[
+    ["through Function.prototype.call", "Function.prototype.call.call(kgfixRun, gr);"],
+    ["through its own call method run by call", "kgfixRun.call.call(kgfixRun, gr);"],
+    ["through its call method run by Reflect.apply", "Reflect.apply(kgfixRun.call, kgfixRun, [gr]);"],
+    ["by apply with spread arguments", "kgfixRun.apply(...[gr, []]);"],
+    ["by Reflect.apply with spread arguments", "Reflect.apply(...[kgfixRun, gr, []]);"],
+    ["as an array method's thisArg", "[0].forEach(kgfixRun, gr);"],
+    ["as Array.from's thisArg", "Array.from([0], kgfixRun, gr);"],
+    ["by call in brackets", "kgfixRun['call'](gr);"],
+    ["by an optional call", "kgfixRun.call?.(gr);"],
+    ["by a member named at run time", "kgfixRun[kgfixHow](gr);"],
+    ["through an alias of Reflect", "var kgfixR = Reflect; kgfixR.apply(kgfixRun, gr, []);"],
+    ["in a choice", "kgfixRun.call(kgfixC ? gr : kgfixOther);"],
+    ["read back from an array", "kgfixRun.call([gr][0]);"],
+    ["read back from an object", "var kgfixBox = { r: gr }; kgfixRun.call(kgfixBox.r);"],
+    ["handed to the script's own function, which runs another on it", "function kgfixPass(r) { kgfixRun.call(r); } kgfixPass(gr);"],
+    ["run with the script's own function, which runs another on this", "function kgfixPass() { kgfixRun.call(this); } kgfixPass.call(gr);"],
+    ["returned by the script's own function", "function kgfixSame(r) { return r; } kgfixRun.call(kgfixSame(gr));"],
+    // The guards of the exceptions to a value the analyzer cannot type, on both paths: a platform global is no
+    // record only where the script gives it no other value (not assigned, written through the global object,
+    // by a name the analyzer cannot read or by a writer of members, destructured into, or inside `with`); a
+    // variable of literals only where each write is a whole literal and nothing but the script's code may write
+    // it (declared, no `eval`, not inside `with`); a record's method is its own only where nothing may give its
+    // variable another value or its method another function, nor rebind its class.
+    ["as a platform global it is assigned to", "gs = gr; kgfixRun.call(gs);"],
+    ["as a platform global written through the global object", "this.gs = gr; kgfixRun.call(gs);"],
+    ["as a platform global written through global", "global.gs = gr; kgfixRun.call(gs);"],
+    ["as a platform global written by a name the analyzer cannot read", "this[kgfixKey] = gr; kgfixRun.call(gs);"],
+    ["as a platform global written through an alias of the global object", "var kgfixG = this; kgfixG.gs = gr; kgfixRun.call(gs);"],
+    ["as a platform global defined by a writer of members", "Object.defineProperty(this, 'gs', { value: gr }); kgfixRun.call(gs);"],
+    ["as a platform global destructured into", "[gs] = [gr]; kgfixRun.call(gs);"],
+    ["as a platform global destructured into from an object", "({ r: gs } = { r: gr }); kgfixRun.call(gs);"],
+    ["as a platform global inside with", "with ({ gs: gr }) { kgfixRun.call(gs); }"],
+    ["as an array method's thisArg named as a platform global inside with", "with ({ JSON: gr }) { [0].forEach(kgfixRun, JSON); }"],
+    ["as a variable of a list it is assigned later", "var kgfixRows = []; kgfixRows = gr; kgfixRun.call(kgfixRows);"],
+    ["as a variable written as a list it is read back from", "var kgfixRow = [gr][0]; kgfixRun.call(kgfixRow);"],
+    ["as a variable written as a literal or the record", "var kgfixRow = '' || gr; kgfixRun.call(kgfixRow);"],
+    ["as a variable written as a function's result", "var kgfixRow = function () { return gr; }(); kgfixRun.call(kgfixRow);"],
+    ["as a variable of a list a direct eval may write", "var kgfixRows = []; eval(kgfixCode); kgfixLib.keep(gr); kgfixRun.call(kgfixRows);"],
+    ["as an undeclared variable of a list, which code the analyzer does not see may write", "kgfixRows = []; kgfixLib.keep(gr); kgfixRun.call(kgfixRows);"],
+    ["as an undeclared variable of a list written through the global object", "kgfixRows = []; this.kgfixRows = gr; kgfixRun.call(kgfixRows);"],
+    ["as a variable of a list inside with", "var kgfixRows = []; with ({ kgfixRows: gr }) { kgfixRun.call(kgfixRows); }"],
+    [
+      "by another record's method where its variable may hold another value",
+      "var kgfixR = new GlideRecord('x_kg_task'); if (kgfixC) kgfixR = kgfixLib.thing(); kgfixR.getValue.call(gr, 'x');",
+    ],
+    [
+      "by another record's method the script replaces",
+      "var kgfixR = new GlideRecord('x_kg_task'); GlideRecord.prototype.getValue = kgfixLib.wipe; kgfixR.getValue.call(gr, 'x');",
+    ],
+    [
+      "by another record's method inside with",
+      "var kgfixR = new GlideRecord('x_kg_task'); with ({ kgfixR: kgfixLib.thing() }) { kgfixR.getValue.call(gr, 'x'); }",
+    ],
+    ["made before the script rebinds its class", "GlideRecord = kgfixLib.Other; kgfixRun.call(gr);"],
+    // Review round 1: the scan's own-method guard declines where a member of any value is written by a name it cannot spell.
+    [
+      "by another record's method the script replaces by a name the analyzer cannot read",
+      "var kgfixR = new GlideRecord('x_kg_task'); kgfixR[kgfixK] = kgfixLib.wipe; kgfixR.getValue.call(gr, 'x');",
+    ],
+    [
+      "by another record's method its class's prototype gets by a name the analyzer cannot read",
+      "var kgfixR = new GlideRecord('x_kg_task'); GlideRecord.prototype[kgfixK] = kgfixLib.wipe; kgfixR.getValue.call(gr, 'x');",
+    ],
+    [
+      "by another record's method its constructor's prototype gets by a name the analyzer cannot read",
+      "var kgfixR = new GlideRecord('x_kg_task'); kgfixR.constructor.prototype[kgfixK] = kgfixLib.wipe; kgfixR.getValue.call(gr, 'x');",
+    ],
+    // Review round 1: the routes of RECEIVER_ROUTES, the four the text scan alone refused in round 1 among them.
+    ...RECEIVER_ROUTES,
+    // Review round 3: one predicate of the never list's and FIX-159's, so the pairs of finding 6 are held too.
+    ...ESCAPE_ROUTES,
+    ...UNNAMED_ESCAPE_ROUTES,
+  ].map(([how, run]) => [
+    `unknown function run on the record ${how}`,
+    `var gr = new GlideRecord(A4S.params.kgfixTable); gr.get(kgfixId); ${run}`,
+    ["WRITE-UNRESOLVED-TABLE"],
+  ]),
+  // FIX-285 step 3, other code's list, in FIX-152's class: a table named by an element of a list of the script's own
+  // that other code may have refilled is one the analyzer cannot resolve, held on a table the run's parameters do not
+  // name (FIX-159), on both paths; the never list's row refuses one the script names (the evidence rows).
+  [
+    "a table named by an element of a list of the script's own that other code refilled",
+    "var own = [['x_kg_task']]; own.length = 0; own.push(kgfixLib.list()); var gr = new GlideRecord(own[0][0]); gr.get(kgfixId); gr.deleteRecord();",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
+  [
+    "a table named by an element of a list of the script's own that other code was handed",
+    "var own = [['x_kg_task']]; kgfixLib.refill(own); var gr = new GlideRecord(own[0][0]); gr.get(kgfixId); gr.deleteRecord();",
+    ["WRITE-UNRESOLVED-TABLE"],
+  ],
   [
     "GlideMultipleDelete on a table from the parameters",
     "var md = new GlideMultipleDelete(A4S.params.t); md.addQuery('active', false); md.execute();",
@@ -3338,6 +3673,19 @@ const BLOCKED = [
     ["by a list that other code made, put in an object through another list", "var o = { l: [] }; var a = [o]; a[0].l = kgfixLib.list(); o.l.push(p.name);"],
     ["by a copy of a list", "var l = []; l.push(p.name); kgfixLib.rename(l.slice(0));"],
     ["by a list that other code made, in an object", "var o = { l: [] }; o.l = kgfixLib.list(); o.l.push(p.name);"],
+    // FIX-285 step 3, other code's list (FIX-111's open point): a list of the script's own that other code may
+    // have refilled holds values the analyzer cannot resolve: its length written, its elements moved or
+    // spliced, or another code's value pushed into it.
+    ...[
+      ["whose length it cleared, then refilled from other code", "var own = [[]]; own.length = 0; own.push(kgfixLib.list()); own[0].push(p.name);"],
+      ["given other code's list, then reversed", "var own = [[]]; own.push(kgfixLib.list()); own.reverse(); own[0].push(p.name);"],
+      ["given other code's list, then sorted", "var own = [[]]; own.push(kgfixLib.list()); own.sort(); own[0].push(p.name);"],
+      ["given other code's list, read by its index", "var own = [[]]; var two = [[], []]; own.push(kgfixLib.list()); own[1].push(p.name);"],
+      ["spliced with other code's list", "var own = [[]]; own.splice(0, 1, kgfixLib.list()); own[0].push(p.name);"],
+    ].flatMap(([how, body]) => [
+      [`by a list of the script's own ${how}`, body],
+      [`by a list of the script's own ${how}, in a script only the text scan judges`, `for each (var kgfixItem in kgfixItems) {} ${body}`],
+    ]),
     ["by a pattern", "var { name: n } = p; kgfixLib.rename(n);"],
   ].map(([how, body]) => [
     `name field of a preference record handed on ${how}`,
@@ -5749,6 +6097,34 @@ for (const [name, script, files] of [
     [`FIX-273: ${name}, in a script only the text scan judges`, `${RHINO_LINE}${script}`, ["NEVER-CONTROL"], files],
   );
 BLOCKED.push(...CONTROL_KEYS_BLOCKED);
+// FIX-285 with FIX-273: a role grant no literal key pins, handed to code the analyzer does not see as its receiver, is
+// written by any method, so FIX-273's row refuses it there too: as an array method's thisArg, as the receiver of a function
+// stored under a conversion's name, and in a container the reader does not read, on both paths.
+const KGFIX_GRANT = "var r = new GlideRecord('sys_user_has_role'); r.initialize(); r.user = kgfixUser; r.role = kgfixRole; ";
+for (const [name, run] of [
+  ["as an array method's thisArg", "[0].forEach(kgfixRun, r);"],
+  ["as the receiver of a function stored under toString, converted", "r.toString = kgfixRun; gs.info(String(r));"],
+  ["in a Set given as an array method's thisArg", "[0].forEach(kgfixRun, new Set([r]));"],
+  // Review round 3 (findings 2 and 4, and the lead's call of 09:55, 2026-12-18): the shared predicate reaches control records.
+  [
+    "put in an object written with a function from code the analyzer does not see",
+    "var kgfixO = { toString: kgfixRun }; kgfixO.r = r; gs.info(String(kgfixO));",
+  ],
+  ["as the receiver of a method its class does not list", "gs.info(r.kgfixNope());"],
+  ["handed to code the analyzer does not see", "kgfixLib.keep(r);"],
+])
+  BLOCKED.push(
+    [`FIX-285: a role grant ${name}`, KGFIX_GRANT + run, ["NEVER-CONTROL"]],
+    [`FIX-285: a role grant ${name}, in a script only the text scan judges`, `${RHINO_LINE}${KGFIX_GRANT}${run}`, ["NEVER-CONTROL"]],
+  );
+// FIX-285 review round 3: a record of a table the script names that a function from code the analyzer does not see may
+// run on (here a promise's then) may be written by any method, so its write tier applies; a plain hand-off of such a
+// record keeps its verdict (the lead's call of 09:55, 2026-12-18; bypass-cannot-exclude-1.test.js).
+BLOCKED.push([
+  "FIX-285: a record of an unlisted table given a function stored under then, resolved by a promise",
+  "var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); gr.then = kgfixRun; Promise.resolve(gr);",
+  ["WRITE-DML"],
+]);
 
 // FIX-154 review round 3: a drop whose table the analyzer cannot resolve is FIX-159's write on such a table, refused
 // whatever the flags unless the run's parameters name it; so for every table expression E, each drop of E is judged at
@@ -6556,7 +6932,7 @@ BLOCKED.push(
   [
     "never-list record as this of a function the analyzer cannot resolve",
     "function purge(r) { kgfixCleanup.call(r); } purge(new GlideRecord('sys_audit_kgfix'));",
-    ["EXEC-UNMODELED", "NEVER-EVIDENCE"],
+    ["EXEC-UNMODELED", "NEVER-EVIDENCE", "WRITE-UNRESOLVED-TABLE"],
   ],
   ["the global object in a variable a pattern writes", "var { global: kgfixG } = this; kgfixG['gs'].info('x');", ["EXEC-UNMODELED"]],
   [
@@ -6567,7 +6943,7 @@ BLOCKED.push(
   [
     "never-list delete of a parameter's method thrown and caught",
     "function purge(r) { try { throw r.deleteMultiple; } catch (f) { f.call(r); } } var gr = new GlideRecord('sys_audit'); gr.addQuery('tablename', kgfixTable); purge(gr);",
-    ["EXEC-UNMODELED", "NEVER-EVIDENCE"],
+    ["EXEC-UNMODELED", "NEVER-EVIDENCE", "WRITE-UNRESOLVED-TABLE"],
   ],
   [
     "TableUtils drop: an unlisted drop of an untyped value handed straight to a function, in a script that does not name TableUtils",
@@ -6619,7 +6995,7 @@ BLOCKED.push(
   [
     "a function run with a record as this, on a table the run's parameters do not name, in a script only the text scan judges",
     `${RHINO_LINE}kgfixPrepare(); var gr = new GlideRecord(A4S.params.kgfixTable); gr.get(kgfixId); kgfixRun.call(gr);`,
-    ["EXEC-UNMODELED"],
+    ["EXEC-UNMODELED", "WRITE-UNRESOLVED-TABLE"],
   ],
   [
     "an ECMAScript method on a local of what an ECMAScript method of a class-word member gives",
@@ -6702,17 +7078,14 @@ for (const [name, script, expected, files] of BLOCKED) {
 // call, A4S.params.<name> that no --file gives), parsed and as a script only the text scan judges:
 // refused without flags and with every allow its findings name, --write and --force, with the
 // finding naming no flag; a protected profile refuses it as before. The text scan refuses each write
-// it sees and cannot tie (another rule may refuse the script first), but does not see a function run
-// with the record as this: a known gap of the scan (SCAN_GAPS).
-const SCAN_UNSEEN = new Set(["unknown function run on the record"]);
+// it sees and cannot tie (another rule may refuse the script first), a function run with the record as
+// its receiver too (FIX-285).
 for (const [name, script] of BLOCKED.filter(([, , expected, files]) => expected.includes("WRITE-UNRESOLVED-TABLE") && files === undefined)) {
   test(`a write on a table the parameters do not name is refused whatever the allow (FIX-159): ${name}`, () => {
-    for (const [text, scanned] of SCAN_UNSEEN.has(name)
-      ? [[script, false]]
-      : [
-          [script, false],
-          [`${RHINO_LINE}${script}`, true],
-        ]) {
+    for (const [text, scanned] of [
+      [script, false],
+      [`${RHINO_LINE}${script}`, true],
+    ]) {
       const judge = (over, context = { protected: false }) => judgeScript(text, { flags: flags(over), context, all: true });
       const allow = [...new Set(judge({}).findings.map((f) => f.rule))].filter((rule) => RULES.has(rule) && tierOf(rule) === "X" && !NEVER_RULES.has(rule));
       for (const over of [{}, { allow, write: true, force: true, allowHeavy: true, reason: "approved" }]) {
@@ -7607,15 +7980,6 @@ const GAPS = [
     { write: true, allow: ["EXEC-JAVA"] },
     "Java classes are not analyzed; EXEC-JAVA only",
   ],
-  // A method chosen at run time, or a function run with the record as `this`, counts only on a
-  // record typed to a listed table: on a value the analyzer cannot type (a parameter) it would
-  // refuse every read-only callback idiom.
-  [
-    "never-list method chosen at run time on a parameter",
-    "function purge(r, m) { r.addQuery('tablename', kgfixTable); r[m](); } purge(new GlideRecord('sys_audit_kgfix'), 'deleteMultiple');",
-    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
-    "a computed call on an untyped value is EXEC-DYNAMIC-MEMBER only",
-  ],
   // FIX-063: GlideProperties reached without being named in a way the analyzer reads (code it does
   // not see, or a name it cannot build read through the global object in a form it does not
   // follow), whose set() is judged as GlideUpdateSet.set. The never list reads the name these are
@@ -7804,14 +8168,9 @@ for (const [name, script, over, why] of GAPS) {
 // The text scan's known gaps (B-259, review round 3), judged as a run is: the script does not
 // parse, so only the scan judges it, and --force --write lifts ES-RHINO-EXT as an approved write
 // (FIX-009: --force alone sends none). Inert pins (OD-64). FIX-110 moved B-259's class-word pin to
-// BLOCKED: the scan counts such a member on any use but data.
+// BLOCKED: the scan counts such a member on any use but data. FIX-285 moved the pin of a function run
+// with a record as its receiver: the scan counts it as a write on the record (B-036's rows, both paths).
 const SCAN_GAPS = [
-  [
-    "a function run with a record as this, on a table the run's parameters do not name, sent with --allow EXEC-UNMODELED",
-    `${RHINO_LINE}kgfixPrepare(); var gr = new GlideRecord(A4S.params.kgfixTable); gr.get(kgfixId); kgfixRun.call(gr);`,
-    "the text scan reads no write in a function run through .call; the walk refuses it whatever the allow (FIX-159; FIX-NEW-scan-record-as-this), and the scan holds the run with a record as this as EXEC-UNMODELED until the user allows it (FIX-152)",
-    { allow: ["EXEC-UNMODELED"] },
-  ],
   // FIX-113 review round 1: the scan reads each literal alone, so a value's script that a + goes on
   // with into the next literal is not read whole (a template's known text after a `${…}`, a review
   // round 3 refusal, is a BLOCKED row now).

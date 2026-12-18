@@ -7,8 +7,12 @@
 //     also through an alias, `with`, a tagged template (`gr.deleteMultiple```), a write method
 //     taken without a call or destructured. The op comes from the write method; a write method
 //     the list does not name, a method name the analyzer cannot resolve to one name
-//     (`gr[m]()`) and a function run with the record as `this` (`f.call(gr)`) count as every op,
-//     on a record typed to a listed table only (an untyped value stays EXEC-DYNAMIC-MEMBER's);
+//     (`gr[m]()`) count as every op, on a record typed to a listed table only (an untyped value stays
+//     EXEC-DYNAMIC-MEMBER's); a function run with the record as `this` (`f.call(gr)`,
+//     `Reflect.apply(f, gr, a)`, an array method's `thisArg`, any argument of a function method another
+//     runs: FIX-285) counts as every op on its listed tables, as a write on a table the analyzer cannot
+//     resolve on one it cannot resolve, and so, where the script hands a record on where the walk does
+//     not follow it, on a value the analyzer cannot type;
 //   - a record write whose table the analyzer cannot resolve (a record returned by a function, a
 //     parameter, `arguments[0]`, more table values or a longer alias chain than it follows), when
 //     a string of the script names a listed table: a whole word (a prefix row's stem starts it),
@@ -88,8 +92,29 @@ import {
 import { calledMember, childrenOf, isAssignTarget, isFunction, isVariableName, staticPropertyName, type CallNode } from "../ast.js";
 import { parseEncodedQuery, type EncodedQuery, type QueryTerm } from "../encoded-query.js";
 import { UNTYPED_METHODS, frameRow } from "../frame-list.js";
-import { argumentsFrom, memberNameOf, methodRuns, takenFlow, takenMethod, type Argument } from "../invocations.js";
+import {
+  argumentAt,
+  argumentsFrom,
+  bindsRecordClass,
+  isOwnBuiltIn,
+  mayBeRecordItself,
+  mayBeReflectApply,
+  memberNameOf,
+  memberWriterTargets,
+  methodRuns,
+  receiverHeld,
+  receiversIn,
+  recordStores,
+  runsAnother,
+  scriptWrites,
+  storedFunctionTargets,
+  takenFlow,
+  takenMethod,
+  thisArgRuns,
+  type Argument,
+} from "../invocations.js";
 import { JAVA_ROOTS } from "../java-roots.js";
+import { escapeCounts, recordClass, recordEscapes } from "../record-escapes.js";
 import { paramsTrust, runsCode } from "../params-trust.js";
 import { POLICY_PROPERTY_RULE, type PolicyFinding, type RuleDef } from "../policy/prerun.js";
 import { isScriptFunction, onlyCalledIn, type Binding, type Definition, type ScopeAnalysis } from "../scope.js";
@@ -785,16 +810,30 @@ export function opsOfNames(names: readonly AbstractValue[]): readonly NeverOp[] 
   return NEVER_OPS.filter((op) => ops.has(op));
 }
 
-/** The ops of `target` run with a record as `this`: a method a record has by name counts as that method, anything else as every op. */
+/**
+ * The ops of `target` run with a record as `this`: a method a record has by name counts as that method,
+ * anything else as every op. The method is the record's own only where its owner is nothing but a record,
+ * or a record class's prototype, and nothing may have put another function in its place (FIX-285): no
+ * `with` around it, no member written by a name the analyzer cannot read, no writer of members run, and
+ * no member of the method's name, `prototype`, `__proto__` or the class's name written, nor such a word
+ * in a string (invocations.ts `scriptWrites`).
+ */
 export function opsOfThisCall(target: AnyNode, ctx: WalkContext): readonly NeverOp[] {
   if (target.type !== "MemberExpression") return NEVER_OPS;
   const name = memberName(target, ctx);
   const owner = globalName(target.object, ctx.scopes) ?? aliasedGlobalName(target.object, ctx.scopes);
   const object = ctx.values.valueOf(target.object);
-  const ownMethod =
-    (recordTables(object).length > 0 && !object.some(mayBeOther)) ||
-    (owner !== undefined && RECORD_CLASSES.has(stripGlobal(owner).replace(/\.prototype$/, "")) && owner.endsWith(".prototype"));
+  const classes = object.flatMap((v) => (v.kind === "GR" ? [v.class] : v.kind === "GQ" ? ["GlideQuery"] : []));
+  const prototypeOf = owner?.endsWith(".prototype") ? stripGlobal(owner).replace(/\.prototype$/, "") : undefined;
+  const ownMethod = (classes.length === object.length && !object.some(mayBeOther)) || (prototypeOf !== undefined && RECORD_CLASSES.has(prototypeOf));
   if (name === undefined || !ownMethod) return NEVER_OPS;
+  const writes = scriptWrites(ctx);
+  const replaced =
+    ctx.ancestors.some((a) => a.type === "WithStatement") ||
+    writes.unnamed ||
+    writes.writers ||
+    [name, "prototype", "__proto__", ...classes, ...(prototypeOf === undefined ? [] : [prototypeOf])].some((word) => writes.names.has(word));
+  if (replaced) return NEVER_OPS;
   return NEVER_DML_METHODS.has(name) ? neverMethodOps(name) : [];
 }
 
@@ -1512,6 +1551,8 @@ interface Site {
   receiver?: AnyNode;
   /** The record a multiple write made where it is written writes: the variable that holds it, for the key that pins it (FIX-273). */
   record?: AnyNode;
+  /** "medium" for a write code the analyzer does not see may make (FIX-285's escapes): the finding's confidence. */
+  confidence?: Confidence;
 }
 
 /**
@@ -1788,6 +1829,8 @@ export function neverRule(
   /** Writes of a table that also holds a control's named records, and runs of scheduled jobs (FIX-154). */
   const recordSites: RecordSite[] = [];
   const jobRuns: JobRunSite[] = [];
+  /** Functions the analyzer does not see, run on a value it cannot type (FIX-285): unresolved writes where the script hands a record on. */
+  const untypedRuns: WriteSite[] = [];
   /**
    * Values that go where the analyzer cannot follow them: array elements, object values, values
    * stored in a member, returned values, thrown values (FIX-062 review round 2).
@@ -1969,21 +2012,29 @@ export function neverRule(
     "text" in first ? first.text : first.node && first.node.type !== "SpreadElement" ? ctx.values.stringOf(first.node) : undefined;
 
   /** A record write of `ops` on each of `tables`; rows narrowed to fields, and tables not resolved, wait for the end of the walk. */
-  const recordWrite = (ctx: WalkContext, site: Site, ops: readonly NeverOp[], tables: Iterable<string | null>, call?: RowSite["call"]): void => {
+  const recordWrite = (
+    ctx: WalkContext | FinishContext,
+    site: Site,
+    ops: readonly NeverOp[],
+    tables: Iterable<string | null>,
+    call?: RowSite["call"],
+  ): void => {
     if (ops.length === 0) return;
     // Inside `with (o)` on an object that may have any member, the variable a write is on may be
-    // o's member at run time (review round 3): its table and its name are not known.
-    const shadowed = shadowedReceiver(site.receiver, ctx);
+    // o's member at run time (review round 3): its table and its name are not known. (A write the
+    // end of the walk reports has no receiver: FIX-285's escapes.)
+    const walking = "ancestors" in ctx ? ctx : undefined;
+    const shadowed = walking !== undefined && shadowedReceiver(site.receiver, walking);
     for (const table of new Set(shadowed ? [...tables, null] : tables)) {
       if (table === null) {
-        const reaching = reachingDefinitions(site.receiver, ctx);
+        const reaching = walking && reachingDefinitions(site.receiver, walking);
         unresolvedSites.push({ ...site, ops, ...(reaching ? { reaching } : {}), ...(shadowed ? { shadowed } : {}) });
         continue;
       }
       for (const op of ops) {
         for (const hit of neverTableHits(table, op, place)) {
           if (isFieldMatcher(hit.matcher)) fieldSites.push({ ...site, ops, table, hit });
-          else report(ctx, hit.row.rule, neverTableMessage(site.what, ops, table, hit.row.rule), site.position, undefined, table);
+          else report(ctx, hit.row.rule, neverTableMessage(site.what, ops, table, hit.row.rule), site.position, site.confidence, table);
         }
         // A table whose hierarchy the run does not know may extend the MFA row's sys_user (FIX-287).
         for (const hit of neverHierarchyUnknownHits(table, op, place)) hierarchySites.push({ ...site, ops, table, hit });
@@ -1999,7 +2050,7 @@ export function neverRule(
       }
       if (normalizeNeverName(table) === "sys_properties") propertySites.push(call ? { ...site, call } : site);
       if (normalizeNeverName(table) === NEVER_PREFERENCE_TABLE) {
-        const reaching = reachingDefinitions(site.receiver, ctx);
+        const reaching = walking && reachingDefinitions(site.receiver, walking);
         preferenceSites.push({ ...site, ops, ...(reaching ? { reaching } : {}), ...(shadowed ? { shadowed } : {}) });
       }
     }
@@ -5197,15 +5248,70 @@ export function neverRule(
   };
 
   /**
-   * A function run with a record typed to a listed table as `this` (`f.call(gr)`, `f.apply(gr, a)`,
-   * `f.bind(gr)`): a method the record has by name counts as that method, anything else as every
-   * op. A literal, `this` or a value the analyzer cannot type counts for nothing here.
+   * A function that may be code the analyzer does not see, put on a value under a name the script may run on it
+   * (review round 2, invocations.ts `storedFunctionTargets`): it runs with that value as `this`, as a function run
+   * with the value as its receiver does, wherever and however it runs.
    */
-  const thisCall = (ctx: WalkContext, node: CallExpression, callee: MemberExpression, site: Site): void => {
-    const thisArg = node.arguments[0];
-    if (!thisArg || thisArg.type === "SpreadElement") return;
-    const records = typedTables(ctx.values.valueOf(thisArg));
-    if (records.length > 0) recordWrite(ctx, site, opsOfThisCall(unwrap(callee.object), ctx), records);
+  const storedFunctions = (node: AnyNode, at: AnyNode, ctx: WalkContext): void => {
+    for (const target of storedFunctionTargets(node, ctx, options.raw === true)) {
+      const where = unwrap(at);
+      const site: Site = {
+        position: positionOf(where.type === "MemberExpression" ? where.property : where),
+        what: `a function put on ${sourceName(target) || "a value"}`,
+        receiver: target,
+      };
+      thisCall(ctx, undefined, unwrap(target), site, true);
+    }
+  };
+
+  /**
+   * A function run with a record as `this` (`f.call(gr)`, `f.apply(gr, a)`, `f.bind(gr)`,
+   * `Reflect.apply(f, gr, a)`, an array method's `thisArg`, FIX-285): a method the record has by name
+   * counts as that method, anything else as every op, on the record's tables, one the analyzer cannot
+   * resolve among them as such a write; so does a record in a list or an object given as `this`
+   * (invocations.ts `receiverHeld`). A literal or `this` outside a function counts for nothing; a
+   * value the analyzer cannot type, or a list or object that may hold one, run by a function it does not
+   * see, counts in `finish` as a write on a table it cannot resolve where the script hands a record on where
+   * the walk does not follow it. What a receiver reaches is read so that it fails closed (`receiverHeld`): a
+   * platform global the script gives no other value, and a variable of literals the script writes, reach none.
+   * `target` undefined is a function the analyzer does not see; `thisArg` "any" a value it does not see.
+   * An ECMAScript built-in, the script's own list's included (`rows.push.apply(rows, more)`), runs no
+   * other code: only a record given itself counts there.
+   */
+  const thisCall = (ctx: WalkContext, target: AnyNode | undefined, thisArg: AnyNode | "any" | undefined, site: Site, stored = false): void => {
+    if (!thisArg) return;
+    const raw = options.raw === true;
+    const known = thisArg !== "any" && thisArg.type !== "SpreadElement" ? thisArg : undefined;
+    const records: Array<string | null> = known ? recordTables(ctx.values.valueOf(known)) : [];
+    const ops = target ? opsOfThisCall(target, ctx) : NEVER_OPS;
+    const owner = target && (globalName(target, ctx.scopes) ?? aliasedGlobalName(target, ctx.scopes));
+    const builtIn =
+      target !== undefined &&
+      ((owner !== undefined && serverGlobal(stripGlobal(owner).split(".")[0]!)?.id === "ecmascript" && !runsAnother(target, ctx)) ||
+        isOwnBuiltIn(target, ctx.ancestors, ctx, raw));
+    let any = !known;
+    if (known && !builtIn) {
+      // What the receiver may hold, read so that it fails closed (review round 2); a list or an object of the script's
+      // a function is put on counts for what the script put in it, the rest being the script-include limit's.
+      const held = receiverHeld(known, ctx.ancestors, ctx, raw);
+      const self = unwrap(known);
+      for (const record of held.records) if (record !== self) records.push(...recordTables(ctx.values.valueOf(record)));
+      any ||= held.any && (!stored || mayBeRecordItself(known, ctx.ancestors, ctx, raw));
+    }
+    if (records.length > 0) recordWrite(ctx, site, ops, records);
+    if (any && ops.length > 0 && !builtIn && !(target && isScriptFunction(target, ctx.scopes))) untypedRuns.push({ ...site, ops });
+  };
+
+  /**
+   * A function method run by another (`Function.prototype.call.call(f, gr)`, `Reflect.apply(f.call, f, [gr])`):
+   * any argument, or an element of one written as an array, may be the receiver of the function it runs
+   * in turn (FIX-285).
+   */
+  const anotherCall = (ctx: WalkContext, target: AnyNode, args: readonly AnyNode[], site: Site): void => {
+    for (const value of receiversIn(args)) {
+      thisCall(ctx, target, value, site);
+      thisCallOnClass(ctx, target, value, site);
+    }
   };
 
   /**
@@ -5213,12 +5319,10 @@ export function neverRule(
    * a method of that class by its name is judged where it is named (`us.get.call(us)`); a function
    * the script defines is walked; any other may call any method of the object (confidence medium).
    */
-  const thisCallOnClass = (ctx: WalkContext, node: CallExpression, callee: MemberExpression, site: Site): void => {
-    const thisArg = node.arguments[0];
+  const thisCallOnClass = (ctx: WalkContext, target: AnyNode, thisArg: AnyNode | undefined, site: Site): void => {
     if (!thisArg || thisArg.type === "SpreadElement") return;
     const named = receiverClasses(thisArg, ctx).classes.filter((cls) => neverClassCallHits(cls).length > 0);
     if (named.length === 0) return;
-    const target = unwrap(callee.object);
     if (isScriptFunction(target, ctx.scopes)) return;
     if (target.type === "MemberExpression") {
       const owner = globalName(target.object, ctx.scopes) ?? aliasedGlobalName(target.object, ctx.scopes);
@@ -5494,6 +5598,52 @@ export function neverRule(
     if (helperClass) noteTableNameLiterals(node.arguments[0], helperClass);
     const callee = unwrap(node.callee);
     const first: FirstName = { node: node.arguments[0] };
+    // `Reflect.apply(f, gr, a)`: `f` runs with `gr` as its receiver, as `f.call(gr, …a)` does (FIX-285).
+    const applied = mayBeReflectApply(callee, ctx) ? argumentAt(node.arguments, 0) : undefined;
+    if (applied && applied.type !== "SpreadElement") {
+      const target = unwrap(applied);
+      const run = {
+        position: positionOf(callee.type === "MemberExpression" ? callee.property : callee),
+        what: `${sourceName(target) || "a function"} (run by Reflect.apply)`,
+      };
+      if (runsAnother(target, ctx)) anotherCall(ctx, target, node.arguments.slice(1), run);
+      else {
+        thisCall(ctx, target, argumentAt(node.arguments, 1), run);
+        thisCallOnClass(ctx, target, argumentAt(node.arguments, 1), run);
+      }
+    }
+    // An array method's callback runs with the `this` given after it, however the method is run (FIX-285).
+    const callbackRuns = thisArgRuns(node, ctx);
+    if (callbackRuns.length > 0) {
+      const named = callee.type === "MemberExpression" ? memberName(callee, ctx) : undefined;
+      const runSite: Site =
+        callee.type === "MemberExpression"
+          ? {
+              position: positionOf(callee.property),
+              what: `${sourceName(callee) || (named ?? `${sourceName(callee.object) || "a value"}[…]`)}()`,
+              receiver: callee.object,
+            }
+          : { position: positionOf(callee), what: `${sourceName(callee) || "a function"}()` };
+      for (const run of callbackRuns) {
+        const fn = run.fn && unwrap(run.fn);
+        thisCall(ctx, fn, run.on ?? "any", runSite);
+        if (fn && run.on) thisCallOnClass(ctx, fn, run.on, runSite);
+      }
+    }
+    // A getter or a function a writer of members puts on a value runs on it where its member is read or called,
+    // and so does one the script stores on a record under a name it then calls (FIX-285).
+    const written = memberWriterTargets(node, ctx);
+    const stores = callee.type === "MemberExpression" ? recordStores(ctx) : undefined;
+    const storedName = callee.type === "MemberExpression" ? memberName(callee, ctx) : undefined;
+    const stored = stores !== undefined && storedName !== undefined && !NEVER_DML_METHODS.has(storedName) && (stores.any || stores.names.has(storedName));
+    if (written.length > 0 || stored) {
+      const runSite: Site =
+        callee.type === "MemberExpression"
+          ? { position: positionOf(callee.property), what: `${sourceName(callee) || (storedName ?? "a function")}()`, receiver: callee.object }
+          : { position: positionOf(callee), what: `${sourceName(callee) || "a function"}()` };
+      for (const target of written) thisCall(ctx, undefined, target ?? "any", runSite);
+      if (stored && callee.type === "MemberExpression") thisCall(ctx, undefined, unwrap(callee.object), runSite);
+    }
     if (callee.type === "Identifier") {
       callees.add(callee);
       destructuredCall(ctx, callee, { position: positionOf(callee), what: `${callee.name}() (taken by destructuring)` }, first);
@@ -5546,8 +5696,12 @@ export function neverRule(
         const args = name !== "apply" ? argumentsFrom(node.arguments, 1) : list?.type === "ArrayExpression" ? argumentsFrom(list.elements, 0) : [undefined];
         chosenCall(ctx, [node.arguments[0]], undefined, isKept ? { ...site, keptMethod: taken } : site, args);
       }
-      thisCall(ctx, node, callee, site);
-      thisCallOnClass(ctx, node, callee, site);
+      const target = unwrap(callee.object);
+      if (runsAnother(target, ctx)) anotherCall(ctx, target, node.arguments, site);
+      else {
+        thisCall(ctx, target, argumentAt(node.arguments, 0), site);
+        thisCallOnClass(ctx, target, argumentAt(node.arguments, 0), site);
+      }
       withRun(ctx, node, callee, name);
     }
     if (name === "set" && isGlideProperties(callee.object, ctx)) propertyWrite(ctx, site, first, node.arguments.length > 0);
@@ -7052,6 +7206,7 @@ export function neverRule(
         noteString(node, ctx);
       },
       AssignmentExpression(node, ctx) {
+        storedFunctions(node, node.left, ctx);
         if (node.left.type === "MemberExpression") {
           escapes.push(node.right);
           stored.push({ object: node.left.object, value: node.right });
@@ -7097,7 +7252,11 @@ export function neverRule(
           notePlaced(element, ctx, () => ({ name: String(index) }));
         }
       },
+      ForOfStatement(node, ctx) {
+        storedFunctions(node, node.left, ctx);
+      },
       ObjectExpression(node, ctx) {
+        storedFunctions(node, node, ctx);
         for (const property of node.properties) {
           const value = property.type === "SpreadElement" ? property.argument : property.value;
           escapes.push(value);
@@ -7136,6 +7295,15 @@ export function neverRule(
       },
     },
     finish(ctx) {
+      // FIX-285 review round 3: a record code the analyzer does not see may write (record-escapes.ts) is written by any
+      // method: a listed table's row refuses it, a FIX-273 control record's too, and one on a table the analyzer cannot
+      // resolve is judged as such a write; a plain hand-off counts as the lead's call of 09:55, 2026-12-18 says.
+      for (const escape of recordEscapes({ scopes: ctx.scopes, values: ctx.values, program: ctx.program }, options.raw === true)) {
+        const what = `${sourceName(escape.at) || "A record"}, ${escape.how} (code the analyzer does not see may write it by any method),`;
+        const site: Site = { position: positionOf(escape.at), what, record: escape.record, confidence: "medium" };
+        for (const table of new Set(escape.values.map((v) => ("table" in v ? (v.table ?? null) : null))))
+          if (escapeCounts(escape.kind, table === null ? "unnamed" : recordClass([table]))) recordWrite(ctx, site, NEVER_OPS, [table]);
+      }
       // A namespace the script stores, returns or hands where the walk does not follow it, in a
       // script that reads a class-word member from a value the walk cannot type: the member may
       // be that namespace's (review round 7).
@@ -7168,10 +7336,24 @@ export function neverRule(
         return (mentioned = [...byMatcher.values()]);
       };
       for (const site of propertySites)
-        for (const { hit, from } of mentions()) report(ctx, hit.row.rule, neverMentionMessage(site.what, hit, from), site.position);
+        for (const { hit, from } of mentions()) report(ctx, hit.row.rule, neverMentionMessage(site.what, hit, from), site.position, site.confidence);
       // A write to a table the analyzer cannot resolve (fail closed): the rows of the listed tables
       // the script's strings name, out of the positions that name no table, or a `--file` names; in
       // a script that also names sys_properties, the rows of the listed properties it spells.
+      // A function run on a value the analyzer cannot type is a write on a table it cannot resolve where
+      // the script hands a record on where the walk does not follow it, or binds a record class's name,
+      // so that no record it makes is typed (FIX-285).
+      if (untypedRuns.length > 0) {
+        const isRecord = (node: AnyNode): boolean =>
+          ctx.values.valueOf(node.type === "SpreadElement" ? node.argument : node).some((v) => v.kind === "GR" || v.kind === "GQ");
+        const handedOn =
+          bindsRecordClass(ctx.scopes) ||
+          escapes.some(isRecord) ||
+          defaults.some((d) => isRecord(d.right)) ||
+          returned.some((r) => isRecord(r.value)) ||
+          calls.some((call) => (call.type === "TaggedTemplateExpression" ? call.quasi.expressions : call.arguments).some(isRecord));
+        if (handedOn) unresolvedSites.push(...untypedRuns);
+      }
       let mayNameProperties = false;
       const names = unresolvedSites.length > 0 ? tableNames(ctx) : undefined;
       if (names) {
@@ -7217,7 +7399,14 @@ export function neverRule(
         for (const site of mentioned.length > 0 ? recordSites : []) {
           const found = mentioned.find(({ hit }) => hit.matcher === site.hit.matcher);
           if (found)
-            report(ctx, found.hit.row.rule, neverRecordMessage(site.what, site.ops, site.table, found.hit, found.from), site.position, undefined, site.table);
+            report(
+              ctx,
+              found.hit.row.rule,
+              neverRecordMessage(site.what, site.ops, site.table, found.hit, found.from),
+              site.position,
+              site.confidence,
+              site.table,
+            );
         }
         for (const site of mentioned.length > 0 ? unresolvedSites : []) {
           for (const { hit, from } of mentioned) {
@@ -7428,7 +7617,7 @@ export function neverRule(
           const what = site.unresolved ? `${site.what}, on a table the analyzer cannot determine in a script ${how} ${NEVER_PREFERENCE_TABLE},` : site.what;
           const table = site.unresolved ? undefined : NEVER_PREFERENCE_TABLE;
           for (const hit of hits.values())
-            report(ctx, hit.row.rule, neverPreferenceMessage(what, hit), site.position, site.unresolved ? "medium" : undefined, table);
+            report(ctx, hit.row.rule, neverPreferenceMessage(what, hit), site.position, site.unresolved ? "medium" : site.confidence, table);
           if (hits.size > 0) continue;
           // A filter does not decide the name of a record the script names by a literal and inserts (review round 2).
           const select = site.ops.every((op) => op === "insert") && insertNamedBySet(site, ctx) ? undefined : preferenceSelectRunTime;
@@ -7511,7 +7700,7 @@ export function neverRule(
         const where =
           site.table === null ? `a table the analyzer cannot determine, in a script ${by}` : `${site.table}${extended} in a script that sets ${sets}`;
         const message = `${site.what} ${verbOf(site.ops)} ${where}, ${rowWhat(site.hit.row.rule)}: ${LISTED}.`;
-        report(ctx, site.hit.row.rule, message, site.position, named.length > 0 && site.table !== null ? undefined : "medium");
+        report(ctx, site.hit.row.rule, message, site.position, named.length > 0 && site.table !== null ? site.confidence : "medium");
       }
       // FIX-287: a write of a table whose hierarchy the run does not know counts where the script sets
       // a field whose name holds a part of the matcher's, on a record of that table, of a table the
@@ -7526,7 +7715,7 @@ export function neverRule(
         const part = unnamed ? heldPart(ctx) : undefined;
         if (named.length === 0 && part === undefined) continue;
         const message = neverHierarchyMessage(site.what, site.ops, site.table, site.hit, named.join(" and "), part);
-        report(ctx, site.hit.row.rule, message, site.position, site.table === null || named.length === 0 ? "medium" : undefined);
+        report(ctx, site.hit.row.rule, message, site.position, site.table === null || named.length === 0 ? "medium" : site.confidence);
       }
     },
   };

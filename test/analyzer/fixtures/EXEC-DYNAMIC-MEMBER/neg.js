@@ -16,3 +16,5 @@ var doUpdate = opts.update;
 function helper(x) { return x; }
 helper.call(this, gr);
 var args = Array.prototype.slice.call(arguments);
+[1].forEach(function (x) { gs.info(x); }, gr);
+[1].forEach(handler, ops);

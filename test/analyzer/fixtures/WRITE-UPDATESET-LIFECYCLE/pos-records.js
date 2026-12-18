@@ -11,6 +11,8 @@ fresh.name = 'x_acme fix';
 fresh.insert();
 var xml = new GlideRecord('sys_update_xml');
 xml.initialize();
+// FIX-285 review round 3: a field set to a name the script does not declare (CORR-UNDEFINED-VAR) may put code the analyzer does not see on the record.
+// expect: WRITE-UPDATESET-LIFECYCLE@+1
 xml.payload = payload;
 // expect: WRITE-UPDATESET-LIFECYCLE@+1
 xml.insert();

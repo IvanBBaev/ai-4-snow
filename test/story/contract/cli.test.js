@@ -11,7 +11,7 @@ contract({
   fake,
   cases: {
     "every output carries next and await": async (api) => {
-      const out = await api.runStory(["status"], ".", {});
+      const out = await api.runStory(["status"], ".", {}, {});
       return typeof out.next === "string" && out.await.who !== undefined;
     },
     "a not-built refusal names its item, sends nothing and says who acts next": (api) => {

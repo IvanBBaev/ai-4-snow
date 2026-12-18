@@ -27,8 +27,11 @@ export interface NotBuiltEnvelope {
 }
 
 export interface StoryCliApi {
-  /** Runs `ai-4-snow story <verb> …`; the output is the typed envelope of the verb. A usage error throws; a verb that is not built yet answers its not-built envelope. */
-  runStory(argv: readonly string[], cwd: string, deps: StoryDeps): Promise<StoryOutput>;
+  /**
+   * Runs `ai-4-snow story <verb> …`; the output is the typed envelope of the verb. A usage error throws; a verb that is
+   * not built yet answers its not-built envelope. `env` is the CLI's environment, which the verb's context carries.
+   */
+  runStory(argv: readonly string[], cwd: string, deps: StoryDeps, env: Readonly<Record<string, string | undefined>>): Promise<StoryOutput>;
   /** The refusal of `command`, which `item` builds: the same document wherever it is raised. */
   notBuiltEnvelope(command: string, item: string, story?: StoryId | null): NotBuiltEnvelope;
   /** The last section of `story report --md`: `## Next`, then one `key: value` line each for next, who, command, why and until. */
@@ -223,19 +226,19 @@ function storyIdOf(args: readonly string[]): StoryId | null {
   return first !== undefined && STORY_ID.test(first) ? first : null;
 }
 
-/** The instance a verb names with `-i <name>`, `--instance <name>` or `--instance=<name>`; "" when it names none. */
-function instanceOf(args: readonly string[]): string {
+/** The instance a verb names with `-i <name>`, `--instance <name>` or `--instance=<name>`: undefined when it names none, "" when the name is missing. */
+function instanceOf(args: readonly string[]): string | undefined {
   for (const [index, arg] of args.entries()) {
     if (arg === "--") break;
     if (arg === "-i" || arg === "--instance") return args[index + 1] ?? "";
     if (arg.startsWith("--instance=")) return arg.slice("--instance=".length);
   }
-  return "";
+  return undefined;
 }
 
 const refusal = (command: string, item: string, story: StoryId | null): StoryOutput => ({ ...notBuiltEnvelope(command, item, story), story });
 
-export const runStory: StoryCliApi["runStory"] = async (argv, cwd, deps) => {
+export const runStory: StoryCliApi["runStory"] = async (argv, cwd, deps, env) => {
   const [verb, ...args] = argv;
   if (verb === undefined || verb === "") throw new UsageError("story needs a verb: ai-4-snow story <verb> …", HELP_HINT);
   if (verb.startsWith("-")) throw new UsageError(`the verb comes first, right after "story": ${quoted(verb)} is not a verb`, HELP_HINT);
@@ -249,7 +252,7 @@ export const runStory: StoryCliApi["runStory"] = async (argv, cwd, deps) => {
   if (seam === undefined) return refusal(command, RUNG_1_GO, story);
   try {
     const { run } = await row.load();
-    return await run({ instance: instanceOf(args), cwd, storyId: story, deps: seam }, args);
+    return await run({ instance: instanceOf(args), cwd, storyId: story, deps: seam, env }, args);
   } catch (error) {
     if (error instanceof NotBuiltError) return refusal(command, error.notBuilt, story);
     throw error;

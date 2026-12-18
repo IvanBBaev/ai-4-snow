@@ -11,6 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { storyExit } from "../../build/cli.js";
 import { NO_STORY_SEAM, PERSON_ONLY, REMOVED, VERBS, nextSection, notBuiltEnvelope } from "../../build/story/cli/index.js";
+import { storyInstance } from "../../build/story/types.js";
 import { runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { SCHEMAS } from "../support/schema.mjs";
 import { tempDir } from "../support/tmp.mjs";
@@ -50,12 +51,13 @@ function files(...dirs) {
 }
 
 /** Runs the CLI in a working folder of its own with a fetch that records every request: none may be made, no file written. */
-async function story(argv, { seam, env = testEnv() } = {}) {
+async function story(argv, { seam, env = testEnv(), validate = true } = {}) {
   const requests = [];
   const cwd = tempDir("ai4snow-story-cwd-");
   const before = files(env.AI4SNOW_HOME, cwd);
   const out = await runCli(argv, {
     env,
+    validate,
     cwd: () => cwd,
     ...(seam ? { story: seam } : {}),
     fetchImpl: async (url) => {
@@ -296,6 +298,59 @@ test("build/cli.js's static imports reach no module under story/, approval/ or k
     [at("d.json")]: "{}",
   };
   assert.deepEqual([...staticClosure(at("cli.js"), (file) => sources[file])].sort(), [at("a.js"), at("cli.js"), at("d.json"), at("story/c.js")].sort());
+});
+
+test("a story verb resolves its instance as every command does: -i, else AI4SNOW_INSTANCE or the use default, from the CLI's environment; with no instance configured a stub still refuses not-built (FIX-081)", async () => {
+  const row = VERBS.find((entry) => entry.verb === "status");
+  const load = row.load;
+  // A test verb in status's row: it resolves its instance through the helper and answers it (not a status document, so
+  // its answers skip the schema check).
+  row.load = async () => ({
+    run: async (ctx) => ({
+      v: 1,
+      command: "story status",
+      ok: true,
+      story: ctx.storyId,
+      next: "story status",
+      await: { who: "none", command: null, why: "a test verb", until: null },
+      instance: storyInstance(ctx),
+    }),
+  });
+  try {
+    const env = testEnv({ AI4SNOW_INSTANCE: "dev" });
+    writeInstance(env, "dev");
+    writeInstance(env, "prod");
+    for (const [argv, instance] of [
+      [["story", "status"], "dev"],
+      [["story", "status", "-i", "prod"], "prod"],
+      [["story", "status", "--instance=prod"], "prod"],
+    ]) {
+      const out = await story(argv, { seam: trapSeam().seam, env, validate: false });
+      assert.deepEqual([out.exit, out.json.instance], [0, instance], argv.join(" "));
+    }
+    // An empty or missing name is refused, as every command refuses it, never taken for the default.
+    for (const argv of [
+      ["story", "status", "-i", ""],
+      ["story", "status", "--instance="],
+      ["story", "status", "-i"],
+    ]) {
+      const out = await story(argv, { seam: trapSeam().seam, env, validate: false });
+      assert.notEqual(out.exit, 0, JSON.stringify(argv));
+      assert.equal(out.json.instance, undefined, JSON.stringify(argv));
+    }
+    const { AI4SNOW_INSTANCE: _set, ...unset } = env;
+    assert.equal((await runCli(["use", "prod"], { env: unset })).exit, 0);
+    assert.equal((await story(["story", "status"], { seam: trapSeam().seam, env: unset, validate: false })).json.instance, "prod", "the use default");
+    const none = await story(["story", "status"], { seam: trapSeam().seam, env: testEnv(), validate: false });
+    assert.notEqual(none.exit, 0, "no instance configured: the helper refuses, never guesses");
+    assert.match(none.stdout, /No instances configured/);
+  } finally {
+    row.load = load;
+  }
+  const { seam, used } = trapSeam();
+  const stub = await story(["story", "status"], { seam, env: testEnv() });
+  assert.deepEqual([stub.exit, stub.json.reason, stub.json.notBuilt], [3, "not-built", VERBS.find((entry) => entry.verb === "status").item]);
+  assert.deepEqual(used, []);
 });
 
 test("story --help lists every verb with its tier and item and every removed verb with what to do instead; -h and --help work anywhere (spec item 1)", async () => {

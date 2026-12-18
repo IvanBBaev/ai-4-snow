@@ -50,6 +50,7 @@ const MODULES = {
   "story/engine/check": "B-918",
   "story/commands/verify": "B-918",
   "story/cli/index": "B-919",
+  "story/instance": "FIX-081",
   "story/stop": "B-920",
   "story/commands/stop": "B-920",
   "history-resolve": "B-921",

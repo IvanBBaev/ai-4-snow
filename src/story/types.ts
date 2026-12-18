@@ -3,7 +3,6 @@
 // Types only, except `NotBuiltError` and `notBuilt`. src/story/**, src/approval/** and src/kinds/** import
 // neither cli.ts, output.ts nor the analyzer; this file imports only the contract file src/errors.ts.
 
-import { resolveInstanceName } from "../config.js";
 import { CliError, EXIT, FRAME_REASONS } from "../errors.js";
 import type { FrameReason } from "../errors.js";
 
@@ -340,7 +339,7 @@ export interface StoryDeps {
 export interface StoryContext {
   /**
    * The instance the verb's `-i` names: undefined when it names none, "" when the name is empty or missing, which
-   * `storyInstance` refuses as every command does (FIX-081).
+   * `storyInstance` (src/story/instance.ts) refuses as every command does (FIX-081).
    */
   instance: string | undefined;
   cwd: string;
@@ -348,15 +347,6 @@ export interface StoryContext {
   deps: StoryDeps;
   /** The CLI's environment (CliDeps.env; tests inject it), never process.env read directly (FIX-081). */
   env: Readonly<Record<string, string | undefined>>;
-}
-
-/**
- * The instance a story verb works on, resolved as every command resolves it (FIX-081): its `-i`, else
- * `AI4SNOW_INSTANCE` or the `use` default in the CLI's environment; a ConfigError when none is configured. The verb
- * calls it itself, so a stub still refuses `not-built` first.
- */
-export function storyInstance(ctx: Pick<StoryContext, "instance" | "env">): string {
-  return resolveInstanceName(ctx.instance, ctx.env);
 }
 
 /** Every story output starts with `v: 1, command` and carries one `next` and an `await`. */

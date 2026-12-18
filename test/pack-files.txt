@@ -239,6 +239,7 @@ build/story/evidence-templates.js
 build/story/flow.js
 build/story/frame.js
 build/story/guard.js
+build/story/instance.js
 build/story/journal.js
 build/story/knowledge.js
 build/story/labels.js

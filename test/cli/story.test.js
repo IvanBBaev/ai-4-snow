@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { storyExit } from "../../build/cli.js";
 import { NO_STORY_SEAM, PERSON_ONLY, REMOVED, VERBS, nextSection, notBuiltEnvelope } from "../../build/story/cli/index.js";
-import { storyInstance } from "../../build/story/types.js";
+import { storyInstance } from "../../build/story/instance.js";
 import { runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { SCHEMAS } from "../support/schema.mjs";
 import { tempDir } from "../support/tmp.mjs";
@@ -324,6 +324,9 @@ test("a story verb resolves its instance as every command does: -i, else AI4SNOW
       [["story", "status"], "dev"],
       [["story", "status", "-i", "prod"], "prod"],
       [["story", "status", "--instance=prod"], "prod"],
+      [["story", "status", "S1", "-iprod"], "prod"],
+      [["story", "status", "-i", "dev", "-i", "prod"], "prod"],
+      [["story", "status", "--", "-i", "prod"], "dev"],
     ]) {
       const out = await story(argv, { seam: trapSeam().seam, env, validate: false });
       assert.deepEqual([out.exit, out.json.instance], [0, instance], argv.join(" "));
@@ -333,6 +336,7 @@ test("a story verb resolves its instance as every command does: -i, else AI4SNOW
       ["story", "status", "-i", ""],
       ["story", "status", "--instance="],
       ["story", "status", "-i"],
+      ["story", "status", "-i=prod"],
     ]) {
       const out = await story(argv, { seam: trapSeam().seam, env, validate: false });
       assert.notEqual(out.exit, 0, JSON.stringify(argv));
@@ -347,6 +351,9 @@ test("a story verb resolves its instance as every command does: -i, else AI4SNOW
   } finally {
     row.load = load;
   }
+  // A context without the CLI's environment is refused: the process's own never stands in for it.
+  assert.throws(() => storyInstance({ instance: undefined, env: undefined }), /carries no environment/);
+  assert.equal(storyInstance({ instance: undefined, env: testEnv({ AI4SNOW_INSTANCE: "dev" }) }), "dev");
   const { seam, used } = trapSeam();
   const stub = await story(["story", "status"], { seam, env: testEnv() });
   assert.deepEqual([stub.exit, stub.json.reason, stub.json.notBuilt], [3, "not-built", VERBS.find((entry) => entry.verb === "status").item]);

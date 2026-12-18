@@ -297,7 +297,8 @@ test("B-437: each answer counts once, a person's yes and no alike, and not at al
   const person = (answer, name = "shell", input = run) => ({ type: "prompt", by: "person", rule: "x", answer, name, input });
   const denied = (by, name = "shell", input = run) => ({ type: "denied", name, input, by });
   const count = (events) => [promptsOf([...head, ...events], true), approvalsOf([...head, ...events], recipe), answersOf([...head, ...events], recipe)];
-  // A person's no that the harness reports too (nobody: Claude Code and Codex; user: Copilot CLI without decisionSource).
+  // A person's no that the harness reports too (nobody: Codex, and Claude Code where its driver cannot tell it; user: Claude
+  // Code over the eval's prompt server, FIX-300, and Copilot CLI without decisionSource).
   for (const by of ["nobody", "user"]) assert.deepEqual(count([person("deny"), denied(by)]), [1, 1, { person: 1, model: 0, rule: 0 }], by);
   // A yes to an ai-4-snow command counts by its call; a yes or a no to another tool counts by its prompt.
   const call = { type: "call", argv: ["run", "q.js", "-i", "dev"], exit: 0, ok: true };

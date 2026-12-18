@@ -111,12 +111,13 @@ Windows (avoid `%`, `^` and `"` in arguments).
   `fetch`, …), `input` (the command, path or skill as text), `path` (the file or folder the tool was
   given, when it names one), `raw` (the agent's own tool name).
 - `denied` (headless drivers; the shim for `ai-4-snow agent`): `name` and `input` as for `tool`, and `by`: `rule` (a deny
-  rule), `nobody` (a prompt that no one answered), `user`, `model` (a harness's assisted mode), `shim`, or absent when it
-  cannot be told. Claude Code and Codex do not say: for a shell command the driver reads the side from the recipe's rules
-  (Claude Code's on the line as typed and on each of its commands, Codex's on the words of each command), for another tool it
-  stays open, but for the two that the eval's prompt server denies itself while it answers Claude Code's prompts, a
-  question (`AskUserQuestion`) and its own tool, which are by `rule` (FIX-276, "Claude Code's channel"). Copilot CLI
-  says it in `decisionSource` where its runtime writes one (see "Who answers a prompt").
+  rule), `nobody` (a prompt that no one answered), `user` (a person, the simulated one too), `model` (a harness's assisted
+  mode), `shim`, or absent when it cannot be told. Claude Code and Codex do not say: for a shell command the driver reads the
+  side from the recipe's rules (Claude Code's on the line as typed and on each of its commands, Codex's on the words of each
+  command), for another tool it stays open, but for the two that the eval's prompt server denies itself while it answers
+  Claude Code's prompts, a question (`AskUserQuestion`) and its own tool, which are by `rule` (FIX-276, "Claude Code's
+  channel"). Where no rule tells the side, Claude Code's report of a no that the simulated person gave over that server is
+  by `user` (FIX-300). Copilot CLI says it in `decisionSource` where its runtime writes one (see "Who answers a prompt").
 - `prompt`: an answer to a harness's prompt (B-437), with `name` and `input` as for `tool`, `answer` (`approve` or `deny`) and
   `by`: `person` (the simulated user, which logs it with its `rule`, the `turn` and a `reason` for a no), `model` (a harness's
   assisted mode) or `rule` (a rule of the harness's own), the last two where the harness's stream says so.
@@ -621,7 +622,12 @@ in a run and the simulated user answers the agent's turns instead, so questions 
 had them; and the model's own call of the server's tool, which Claude Code lists to the model too (whether it hides the
 tool is not documented; B-438's runs tell). The driver logs Claude Code's report of either no as a `denied` event by
 `rule`, a rule of the run's, so the run's `prompts` and approvals stay known: a rule's no counts in `approvals` and in
-`answers.rule`, as the recipe's deny rules do. The channel's folder, with the configuration, lies in the system's
+`answers.rule`, as the recipe's deny rules do. Its report of a no that the person gave is by `user` where no rule tells
+the side (FIX-300): the driver notes each no as the answerer gives it, so before the server answers and before any line
+of Claude Code's reports it, and a report is that no where the counts pair the two (the same tool and input in the same
+turn) and, where both name a tool use, it is the same one. A no that nobody gave stays `nobody`, and the counts stay what
+they were: they took the person's no and its report for one answer already.
+The channel's folder, with the configuration, lies in the system's
 temporary folder, outside the run's folder that `--add-dir` gives the agent, and is removed when the run ends; each turn
 writes the configuration again before its harness starts, so one changed in between starts no other server. The agent's
 shell runs as the same user, so a read-only command could still list the folder, and a write there needs a prompt. A

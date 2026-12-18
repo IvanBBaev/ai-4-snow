@@ -36,25 +36,51 @@ export function toolEvent(name, input = {}) {
 
 /**
  * A permission prompt's target, from the tool's input as the Agent SDK's examples show it ({ tool_name, input, tool_use_id },
- * which Claude Code does not document): the `name` and `input` of the `tool` event of the same tool use, empty where missing.
+ * which Claude Code does not document): the `name` and `input` of the `tool` event of the same tool use, empty where missing,
+ * and the tool use's `id` where it names one.
  */
 function promptTarget(asked) {
   const { name, input } = toolEvent(String(asked?.tool_name ?? ""), asked?.input ?? {});
-  return { name, input };
+  return { name, input, ...(typeof asked?.tool_use_id === "string" ? { id: asked.tool_use_id } : {}) };
+}
+
+/**
+ * The noes that the simulated person gave over the eval's prompt server (FIX-300), by the answerer that gave them, so that
+ * runs side by side keep their own: each { key, id }, the tool and input as the person's `prompt` event names them, and the
+ * tool use where the prompt names one. Each is noted before the server answers Claude Code, so before any line that reports
+ * it. `args` gives each turn's session its run's, with none of them open, as a turn starts in `ownDenials` (lib/session.mjs).
+ */
+const noesOf = new WeakMap();
+
+/**
+ * Whether a report that `ownDenials` may pair with a no of the person's (one by nobody or by no side) is that no. It closes
+ * one open no of the same tool and input in the turn, as `ownDenials` pairs one with it (that of the same tool use where
+ * there is one, else the first), and is the person's unless both name a tool use and they differ: a report is listed as the
+ * person's only where the counts already take it for their no.
+ */
+function heard(noes, id, key) {
+  if (!noes) return false;
+  let at = noes.findIndex((no) => no.key === key && no.id !== undefined && no.id === id);
+  if (at === -1) at = noes.findIndex((no) => no.key === key);
+  if (at === -1) return false;
+  const [no] = noes.splice(at, 1);
+  return no.id === undefined || id === undefined || no.id === id;
 }
 
 /**
  * A denied tool use. The result message lists every denial, the stream most of them as they happen, so each is logged
  * once, by its id; without one, only the result's entry counts. The harness names no side for a shell command: the recipe's rules tell (`deniedBy`).
  * While the eval's prompt server answers (`session.promptTool`), it denies a question and a call of its own tool itself,
- * asking nobody: a rule of the run's, so those leave neither the prompts nor the approvals unknown.
+ * asking nobody: a rule of the run's, so those leave neither the prompts nor the approvals unknown. A no that the person gave
+ * over it is by `user` where no rule tells (FIX-300); one that nobody gave stays `nobody`.
  */
 function denied(id, tool, session) {
   session.denied ??= new Set();
   if (id !== undefined && session.denied.has(id)) return [];
   session.denied.add(id);
   const { name, input, raw } = tool;
-  const by = name === "shell" ? deniedBy(RECIPE, input) : session.promptTool && SERVER_ANSWERS.has(raw) ? "rule" : undefined;
+  const told = name === "shell" ? deniedBy(RECIPE, input) : session.promptTool && SERVER_ANSWERS.has(raw) ? "rule" : undefined;
+  const by = (told === undefined || told === "nobody") && heard(session.noes, id, `${name}\n${input}`) ? "user" : told;
   return [{ type: "denied", name, input, ...(by === undefined ? {} : { by }), raw }];
 }
 
@@ -141,15 +167,34 @@ export default {
   setup({ workspace, options }) {
     if (options.mode !== "allow-all") writeHarnessFile(workspace.root, "claude-settings.json", recipeCommand([RECIPE], {}).snippet);
   },
-  /** The channel of the permission prompts in ask mode (FIX-276): the eval's MCP server, or `server`'s argv in its place. */
-  channel({ server } = {}) {
-    return promptToolChannel({ server, normalize: promptTarget });
+  /**
+   * The channel of the permission prompts in ask mode (FIX-276): the eval's MCP server, or `server`'s argv in its place. The
+   * answerer gets each prompt's `name` and `input`, and each no it gives is noted for the run's `denied` events (FIX-300).
+   */
+  async channel({ server } = {}) {
+    const channel = await promptToolChannel({ server, normalize: promptTarget });
+    if (channel.serve === undefined) return channel;
+    return {
+      ...channel,
+      serve(answerer, turn) {
+        if (!noesOf.has(answerer)) noesOf.set(answerer, []);
+        const noes = noesOf.get(answerer);
+        const noting = async ({ id, ...target }, at) => {
+          const decision = await answerer.answer(target, at);
+          if (decision?.answer === "deny") noes.push({ key: `${target.name}\n${target.input}`, id });
+          return decision;
+        };
+        return channel.serve({ answer: noting }, turn);
+      },
+    };
   },
   args({ text, session, options, workspace }) {
     const ask = options.mode !== "allow-all";
     const channel = answerArgs(this, options);
-    // Whether the eval's prompt server answers this turn's prompts, which `denied` reads.
+    // Whether the eval's prompt server answers this turn's prompts, which `denied` reads, and the person's noes over it.
     session.promptTool = channel?.includes("--permission-prompt-tool") === true;
+    session.noes = noesOf.get(options.answerer);
+    session.noes?.splice(0);
     return [
       "-p",
       text,

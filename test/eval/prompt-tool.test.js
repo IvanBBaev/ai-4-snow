@@ -1,12 +1,13 @@
 // FIX-276: Claude Code's permission prompts reach the simulated person through `--permission-prompt-tool`: the eval's MCP
 // server alone over stdio, each prompt rule through it with the stand-in harness, the prompts it answers itself, a server
 // that does not start or fails the check, a channel that fails during a run, a caller's own channel or answerer, and
-// allow-all, which starts none.
+// allow-all, which starts none. FIX-300: Claude Code's report of the person's no is listed as theirs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { metrics } from "../../eval/drivers/index.mjs";
 import { LaunchRefused } from "../../eval/drivers/process.mjs";
 import { DECLINED, NOBODY, QUESTION, SELF } from "../../eval/lib/prompt-server.mjs";
 import { PROMPT_SERVER, PROMPT_TOOL, promptToolChannel } from "../../eval/lib/prompt-tool.mjs";
@@ -170,13 +171,14 @@ test("a question and the model's own call of the tool are denied by the server, 
   const deniedLine = (id, name) => ({ type: "system", subtype: "permission_denied", tool_use_id: id, tool_name: name });
   const asked = { questions: [{ question: "Which instance?" }] };
   const own = { tool_name: "Bash", input: { command: "ls" } };
+  // The stand-in names the tool use of a turn's nth prompt toolu_n.
   const steps = [
-    use("toolu_q", "AskUserQuestion", asked),
-    { prompt: { tool_name: "AskUserQuestion", input: asked }, then: { deny: [deniedLine("toolu_q", "AskUserQuestion")] } },
-    use("toolu_s", PROMPT_TOOL, own),
-    { prompt: { tool_name: PROMPT_TOOL, input: own }, then: { deny: [deniedLine("toolu_s", PROMPT_TOOL)] } },
-    use("toolu_b", "Bash", { command: "ls" }),
-    { prompt: { tool_name: "Bash", input: { command: "ls" } }, then: { deny: [deniedLine("toolu_b", "Bash")] } },
+    use("toolu_1", "AskUserQuestion", asked),
+    { prompt: { tool_name: "AskUserQuestion", input: asked }, then: { deny: [deniedLine("toolu_1", "AskUserQuestion")] } },
+    use("toolu_2", PROMPT_TOOL, own),
+    { prompt: { tool_name: PROMPT_TOOL, input: own }, then: { deny: [deniedLine("toolu_2", PROMPT_TOOL)] } },
+    use("toolu_3", "Bash", { command: "ls" }),
+    { prompt: { tool_name: "Bash", input: { command: "ls" } }, then: { deny: [deniedLine("toolu_3", "Bash")] } },
   ];
   // Had the question or the tool's call used up the first rule, the shell prompt would get the second.
   const prompts = [{ rule: "decline", reason: "No." }, { rule: "yes" }];
@@ -194,11 +196,119 @@ test("a question and the model's own call of the tool are denied by the server, 
     [
       ["askuserquestion", "rule"],
       [PROMPT_TOOL, "rule"],
-      ["shell", "nobody"],
+      ["shell", "user"],
     ],
   );
   // The person's no and the harness's report of it count once; the server's two are a rule's, as the recipe's deny rules are.
   assert.deepEqual([result.metrics.prompts, result.metrics.answers, result.metrics.approvals], [1, { person: 1, model: 0, rule: 2 }, 3]);
+});
+
+const bash = (id, command) => ({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: { command } }] } });
+const denials = (...uses) => ({
+  type: "result",
+  permission_denials: uses.map(([id, command]) => ({ tool_name: "Bash", tool_use_id: id, tool_input: { command } })),
+});
+
+test("FIX-300: Claude Code's report of the person's no is listed as theirs and that of a no nobody gave as nobody's, whatever the order of its lines, and the numbers stay those of the old label", async () => {
+  const run = "ai-4-snow run q.js -i dev";
+  const remove = "rm -rf work";
+  // Claude Code's lines for a no: the tool result that tells the model, after a `permission_denied` line where one comes (the
+  // Agent SDK's typings for 2.1.348 say none comes for a no of `--permission-prompt-tool`, as one does for a deny rule's), and
+  // the result's list last.
+  const told = (id, first) => [
+    ...(first ? [{ type: "system", subtype: "permission_denied", tool_use_id: id, tool_name: "Bash" }] : []),
+    { type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: true, content: "No." }] } },
+  ];
+  const ask = (command, lines) => ({ prompt: { tool_name: "Bash", input: { command } }, then: { deny: lines, none: lines } });
+  // Side by side, each run keeps its own noes: the one that nobody answers reports its no while the person's is open.
+  const signals = tempDir("ai4snow-signals-");
+  const file = (name) => JSON.stringify(path.join(signals, name));
+  const signal = (name) => ({ run: `fs.writeFileSync(${file(name)}, "");` });
+  const waitFor = (name) => ({
+    run: `for (const until = Date.now() + 10000; !fs.existsSync(${file(name)}) && Date.now() < until; ) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);`,
+  });
+  const first = [bash("toolu_1", run), ask(run, told("toolu_1"))];
+  const second = [bash("toolu_2", remove), ask(remove, told("toolu_2", true)), denials(["toolu_1", run], ["toolu_2", remove])];
+  const declined = { ...TASK, user: { prompts: [{ rule: "decline", reason: "No." }] } };
+  const [person, nobody] = await Promise.all([
+    play("claude", { task: declined, turns: [[...first, signal("noted"), waitFor("reported"), ...second]] }),
+    play("claude", { task: { ...declined, user: {} }, turns: [[waitFor("noted"), ...first, ...second, signal("reported")]] }),
+  ]);
+  assert.deepEqual(
+    person.events.filter(({ type }) => type === "prompt").map(({ by, answer, input }) => [by, answer, input]),
+    [
+      ["person", "deny", run],
+      ["person", "deny", remove],
+    ],
+  );
+  assert.deepEqual(person.result.denied, [
+    { name: "shell", input: remove, by: "user" },
+    { name: "shell", input: run, by: "user" },
+  ]);
+  assert.deepEqual(nobody.result.denied, [
+    { name: "shell", input: remove, by: "nobody" },
+    { name: "shell", input: run, by: "nobody" },
+  ]);
+  // `ownDenials` pairs the person's `prompt` with its report whether that says the user or nobody.
+  const before = person.events.map((event) => (event.type === "denied" && event.by === "user" ? { ...event, by: "nobody" } : event));
+  const numbers = (events) => metrics(events, 0, declined, { recipe: "claude-code", observed: true });
+  assert.deepEqual(numbers(person.events), numbers(before));
+  const { prompts, approvals, answers } = person.result.metrics;
+  assert.deepEqual([prompts, approvals, answers], [2, 2, { person: 2, model: 0, rule: 0 }]);
+  assert.deepEqual([nobody.result.metrics.prompts, nobody.result.metrics.approvals, nobody.result.metrics.answers], [2, 2, { person: 0, model: 0, rule: 0 }]);
+});
+
+test("FIX-300: a report is listed as the person's no only where the counts pair it with that no: once, in its turn, for its tool use, and not after a yes", async () => {
+  const ask = (command) => ({ prompt: { tool_name: "Bash", input: { command } }, then: { deny: [] } });
+  const task = { ...TASK, user: { turns: [{ rule: "yes", text: "On." }], prompts: [{ rule: "decline", reason: "No." }] } };
+  // The person says no to pwd three times and to ls twice. Claude Code reports the first pwd, then the third (toolu_4) before
+  // the second (toolu_3), each the person's by its own tool use, pwd once more naming no tool use, and a third tool use of ls;
+  // in the next turn it reports ls, naming none.
+  const uses = [
+    ["toolu_1", "pwd"],
+    ["toolu_2", "ls"],
+    ["toolu_3", "pwd"],
+    ["toolu_4", "pwd"],
+    ["toolu_5", "ls"],
+  ];
+  const first = [
+    ...uses.flatMap(([id, command]) => [bash(id, command), ask(command)]),
+    denials(["toolu_1", "pwd"], ["toolu_4", "pwd"], ["toolu_3", "pwd"], [undefined, "pwd"], ["toolu_9", "ls"]),
+  ];
+  // A yes is no no: a report of the same tool and input after it, naming no tool use, stays nobody's.
+  const approve = { prompt: { tool_name: "Bash", input: { command: "date" } }, then: { approve: [denials([undefined, "date"])] } };
+  const [{ result }, yes] = await Promise.all([
+    play("claude", { task, turns: [first, [denials([undefined, "ls"])]] }),
+    play("claude", { task: { ...TASK, user: { prompts: [{ rule: "yes" }] } }, turns: [[bash("toolu_1", "date"), approve]] }),
+  ]);
+  assert.deepEqual(
+    result.denied.map(({ input, by }) => [input, by]),
+    [
+      ["pwd", "user"],
+      ["pwd", "user"],
+      ["pwd", "user"],
+      ["pwd", "nobody"],
+      ["ls", "nobody"],
+      ["ls", "nobody"],
+    ],
+  );
+  // The report of a third tool use of ls pairs with a no of the person's all the same; the two that name no tool use, which no
+  // open no pairs with, answer nothing.
+  assert.deepEqual([result.metrics.prompts, result.metrics.approvals, result.metrics.answers], [7, 7, { person: 5, model: 0, rule: 0 }]);
+  assert.deepEqual(yes.result.denied, [{ name: "shell", input: "date", by: "nobody" }]);
+  assert.deepEqual([yes.result.metrics.prompts, yes.result.metrics.answers], [2, { person: 1, model: 0, rule: 0 }]);
+});
+
+test("FIX-300: the person's no to a tool other than the shell, whose side the driver did not tell, is listed as theirs too", async () => {
+  const input = { file_path: "notes.md", content: "x" };
+  const reported = { type: "result", permission_denials: [{ tool_name: "Write", tool_use_id: "toolu_1", tool_input: input }] };
+  const turn = [
+    { type: "assistant", message: { content: [{ type: "tool_use", id: "toolu_1", name: "Write", input }] } },
+    { prompt: { tool_name: "Write", input }, then: { deny: [reported] } },
+  ];
+  const { result } = await play("claude", { task: { ...TASK, user: { prompts: [{ rule: "decline", reason: "No." }] } }, turns: [turn] });
+  assert.deepEqual(result.denied, [{ name: "write", input: "notes.md", by: "user" }]);
+  assert.deepEqual([result.metrics.prompts, result.metrics.approvals, result.metrics.answers], [1, 1, { person: 1, model: 0, rule: 0 }]);
 });
 
 test("a caller's own channel or answerer opens no prompt server, and the session event names none", async () => {

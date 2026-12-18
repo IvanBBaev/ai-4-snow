@@ -68,7 +68,7 @@
       "items": {
         "type": "string"
       },
-      "description": "The class is changed, but a journal line could not be written; or confidential stays in force over the confirmed class while the instance says it is production (FIX-263)."
+      "description": "First, when the change took over a stale knowledge lock: what held it, its start and process, and whether a dead discover's staged pages went with the builds or are kept for discover --resume (FIX-282). Then: the class is changed, but a journal line could not be written; or confidential stays in force over the confirmed class while the instance says it is production (FIX-263)."
     }
   },
   "required": [

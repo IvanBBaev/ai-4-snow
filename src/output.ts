@@ -362,7 +362,7 @@ export interface DiscoverOutput extends VerboseFields, FailureDetail {
   /** `failure: "io"`: the history line a protected instance needs before the POST was not written (B-227). */
   io?: IoDetail;
   instance: string;
-  /** busy: when the discover holding the instance lock started. */
+  /** busy: when the command holding the instance's knowledge lock took it: a discover, a purge or a change of the data class, as the message names it (FIX-054, FIX-282). */
   startedAt?: string;
   /** Failure: the pages read so far are kept; `discover --resume` continues from them. */
   resumable?: true;

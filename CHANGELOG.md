@@ -745,6 +745,15 @@ missing}`, `ran: "no"`, exit 1, and never `writesMayHaveCommitted`. `error.kind`
   `--write` and the protected confirmation do since FIX-104: a blank glyph such as U+2800, marks,
   punctuation or symbols alone exit 64 before anything is read. It took any reason that was not
   empty once cleaned (FIX-193).
+- A change of the data class (a raise at the start of a command, or the `class` command) that takes
+  a stale knowledge lock over now warns, as a discover and a purge do: it names the instance, what
+  held the lock (a discover, a purge of builds masked by an older version, or a change of the data
+  class) and the dead holder's start and process, and, of a dead discover's staged pages, whether a
+  raise removed them with the builds (the next discover reads from the first page) or they are kept
+  for `--resume`, which continues them if it can, else says why. A raise that fails after the
+  takeover names it too. It said nothing. Discover's schema
+  and output describe a busy failure's `startedAt` as when whatever holds the lock took it, not only
+  a discover, and the `class` schema's `warnings` names the takeover (FIX-282).
 - `history show` keeps the `flags` and a blocked line's `analysis` of a history line over 64 MiB, without
   plain hashes (FIX-059). It showed only plain values and objects of plain values.
 - A hidden character (a bidi control, a zero-width character and the others `META-HIDDEN-CHAR` refuses)

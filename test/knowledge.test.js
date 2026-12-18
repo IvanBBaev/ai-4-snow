@@ -25,6 +25,7 @@ import {
   CURRENT_FILE,
   currentBuild,
   escapeTsv,
+  holderNoun,
   knowledgeDir,
   lockFile,
   purgeReplacedBuilds,
@@ -2634,6 +2635,13 @@ test("FIX-054 AC 2: a discover whose purge releases the instance lock within the
   assert.equal(polls, 3);
   assert.equal(readMeta("dev").info.build, "glide-next");
   assert.equal(existsSync(lockFile("dev")), false, "the lock is released");
+});
+
+test("FIX-282: discover's schema says a busy failure's startedAt is when whatever holds the knowledge lock took it, naming each holder as the messages do", () => {
+  const schema = JSON.parse(readFileSync(new URL("../schemas/discover.v1.json", import.meta.url), "utf8"));
+  const { description } = schema.properties.startedAt;
+  for (const purpose of ["discover", "purge", "class"]) assert.ok(description.includes(holderNoun(purpose)), `${purpose}: ${description}`);
+  assert.doesNotMatch(description, /when the discover holding/);
 });
 
 test("FIX-054 AC 3: a discover's lock names its purpose, and another discover is busy at once with the message of before; a lock without a purpose, or with one this version does not know, reads as a discover", async () => {

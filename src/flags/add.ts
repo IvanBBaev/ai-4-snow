@@ -44,8 +44,9 @@ import {
 import { CliError, ConfigError, EXIT, UsageError } from "../errors.js";
 import { HISTORY_VERSION, HistoryLockedError, newRunId, type ClassEntry } from "../history.js";
 import { errnoCode, LocalIoError } from "../fs/errors.js";
-import { lockFile, type KnowledgeLockPurpose } from "../knowledge/store.js";
-import { acquireLock, LockBusyError, LockLostError, namedHolder, type Lock } from "../lock.js";
+import { stagedMode } from "../knowledge/staging.js";
+import { heldFor, holderNoun, knowledgeDir, lockFile, type KnowledgeLockPurpose } from "../knowledge/store.js";
+import { acquireLock, LockBusyError, LockLostError, namedHolder, takenOverText, type Lock, type LockInfo } from "../lock.js";
 import type { AddOutput, ClassOutput } from "../output.js";
 import {
   CLASS_DEFINITIONS,
@@ -404,9 +405,15 @@ export interface ClassSteps {
 /** The locks are renewed at most this often while a raise removes files. */
 const RENEW_MS = 5000;
 
-/** Runs `step` under the instance's knowledge lock (no discover runs meanwhile) and its record's lock; `renew` keeps both. */
-function locked<T>(name: string, steps: ClassSteps, step: (renew: () => void) => T): T {
+/**
+ * Runs `step` under the instance's knowledge lock (no discover runs meanwhile) and its record's lock; `renew` keeps both.
+ * A stale lock it took over is told to `tookOver` once the step has ended, also by a throw (FIX-282), as a discover and a
+ * purge warn of one.
+ */
+function locked<T>(name: string, steps: ClassSteps, step: (renew: () => void) => T, tookOver: (warning: string) => void): T {
   const knowledge: Lock = acquireLock(lockFile(name, steps.dataDir), { root: steps.dataDir, purpose: "class" satisfies KnowledgeLockPurpose });
+  const root = knowledgeDir(name, steps.dataDir);
+  const staged = knowledge.tookOver && heldFor(knowledge.tookOver) === "discover" ? stagedMode(root) : undefined;
   try {
     return withClassLock(steps.dataDir, name, (record) => {
       let last = Date.now();
@@ -418,8 +425,31 @@ function locked<T>(name: string, steps: ClassSteps, step: (renew: () => void) =>
       });
     });
   } finally {
-    knowledge.release();
+    try {
+      // A lock lost meanwhile leaves the staging to its new holder: then no word on the pages.
+      const held = knowledge.tookOver !== undefined && knowledge.held();
+      if (knowledge.tookOver) tookOver(tookOverWarning(name, knowledge.tookOver, held ? staged : undefined, held ? stagedMode(root) : undefined));
+    } finally {
+      knowledge.release();
+    }
   }
+}
+
+/**
+ * What a change of the data class says of the stale knowledge lock it took over (FIX-282): whose it was, as FIX-054's
+ * purpose names it, and of a dead discover's staged pages (its checkpoint `before` and `after` the change, while the lock
+ * is still held) whether they went with the `builds` store, which a raise sweeps with discover's staging, or are kept for
+ * `--resume`, which continues them if it can, else says why: an older masking version's rows, an `--all-domains` read or
+ * a domain dataset whose spec the change altered (a lower that turns domain names on) start from the first page, a newer
+ * version's rows are refused before anything is sent, the data policy can refuse the discover, and a raise still due (an
+ * instance that says it is production, FIX-263) removes the pages first.
+ */
+function tookOverWarning(name: string, holder: LockInfo, before: string | undefined, after: string | undefined): string {
+  const took = `changing the data class of "${name}" took over a stale knowledge lock of ${holderNoun(heldFor(holder))}${takenOverText(holder)}`;
+  if (before === undefined) return took;
+  if (after === undefined) return `${took}; the pages it staged were removed with the builds, so the next discover of "${name}" reads from the first page`;
+  const resume = `ai-4-snow discover -i ${name} --resume${after === "incremental" ? " --incremental" : ""}`;
+  return `${took}; the pages it staged are kept for ${resume}, which continues them if it can, else says why`;
 }
 
 /** Brings the local stores down to the class in force (the locks are held), and journals it. */
@@ -473,7 +503,12 @@ export function syncClasses(env: Env, steps: ClassSteps): string[] {
     try {
       const { due, raisedByHand } = classState(declared, steps.dataDir, steps.now);
       if (!due && !raisedByHand) continue;
-      const done = locked(name, steps, (renew) => raise(name, classState(declared, steps.dataDir, steps.now), steps, renew));
+      const done = locked(
+        name,
+        steps,
+        (renew) => raise(name, classState(declared, steps.dataDir, steps.now), steps, renew),
+        (warning) => warnings.push(warning),
+      );
       if (!done) continue;
       const { receipt } = done;
       const files = receipt.stores.reduce((sum, store) => sum + store.files, 0);
@@ -659,7 +694,9 @@ export async function classCommand(ctx: ClassContext, steps: ClassSteps): Promis
     };
   };
   try {
-    return locked(name, steps, change);
+    const tookOver: string[] = [];
+    const value = locked(name, steps, change, (warning) => tookOver.push(warning));
+    return tookOver.length ? { ...value, warnings: [...tookOver, ...(value.warnings ?? [])] } : value;
   } catch (error) {
     throw changeFailure(error, name, `the class of "${name}" was not changed`);
   }

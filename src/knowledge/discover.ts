@@ -89,6 +89,7 @@ import {
 import {
   currentBuild,
   heldFor,
+  holderNoun,
   knowledgeDir,
   lockFile,
   purgeOtherMasking,
@@ -150,7 +151,7 @@ export type DiscoverResult =
       /** Only with a precondition or a POST hook's refusal (FIX-080): "unknown" once a script of the session was sent. */
       ran?: Ran;
       cause?: NetworkCause;
-      /** busy: when the discover holding the lock started. */
+      /** busy: when the command holding the instance's knowledge lock took it: a discover, a purge or a change of the data class, as the message names it (FIX-054, FIX-282). */
       startedAt?: string;
       /** The pages stored so far are kept: `discover --resume` continues from the last one. */
       resumable?: boolean;
@@ -241,16 +242,10 @@ export async function discover(profile: InstanceProfile, options: DiscoverOption
 const BRIEF_HOLD_WAIT_MS = 5000;
 
 /** What a purge or a change of the data class does while it holds the instance lock, as the messages name it (FIX-054). */
-const OTHER_HOLDS: Record<Exclude<KnowledgeLockPurpose, "discover">, { noun: string; doing: string; tookIt: string }> = {
-  purge: {
-    noun: "a purge of builds masked by an older version",
-    doing: "is deleting its builds masked by an older version",
-    tookIt: "to delete builds masked by an older version",
-  },
-  class: { noun: "a change of the data class", doing: "is changing its data class", tookIt: "to change its data class" },
+const OTHER_HOLDS: Record<Exclude<KnowledgeLockPurpose, "discover">, { doing: string; tookIt: string }> = {
+  purge: { doing: "is deleting its builds masked by an older version", tookIt: "to delete builds masked by an older version" },
+  class: { doing: "is changing its data class", tookIt: "to change its data class" },
 };
-
-const holderNoun = (purpose: KnowledgeLockPurpose): string => (purpose === "discover" ? "a discover" : OTHER_HOLDS[purpose].noun);
 
 /** A discover that met the instance lock held: by another discover, or by a purge or a change of the data class still holding it after BRIEF_HOLD_WAIT_MS. Nothing was sent. */
 function busy(name: string, holder: LockInfo): DiscoverResult {

@@ -182,6 +182,11 @@ export function heldFor(holder: LockInfo | undefined): KnowledgeLockPurpose {
   return purpose === "purge" || purpose === "class" ? purpose : "discover";
 }
 
+/** How a message names the holder of a knowledge lock with this purpose (FIX-054), in a discover's and a change of the data class's warnings alike (FIX-282). */
+export function holderNoun(purpose: KnowledgeLockPurpose): string {
+  return purpose === "discover" ? "a discover" : purpose === "purge" ? "a purge of builds masked by an older version" : "a change of the data class";
+}
+
 export const CURRENT_FILE = "current.txt";
 export const BUILDS_DIR = "builds";
 export const BUILD_ID = /^\d{8}T\d{6}Z-[0-9a-f]{6}$/;

@@ -9,7 +9,8 @@ import { classFile, observeInstance, readClassRecord, writeClassRecord } from ".
 import { addCommand, syncClasses } from "../../build/flags/add.js";
 import { readHistory } from "../../build/history.js";
 import { discover } from "../../build/knowledge/discover.js";
-import { lockFile, writeKnowledge } from "../../build/knowledge/store.js";
+import { CHECKPOINT_FILE, stagingDir } from "../../build/knowledge/staging.js";
+import { knowledgeDir, lockFile, writeKnowledge } from "../../build/knowledge/store.js";
 import { acquireLock } from "../../build/lock.js";
 import { createRuntime, loadSeed, scriptsPageAnswer } from "../../eval/fake-glide/index.mjs";
 import { authLines, dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
@@ -1154,6 +1155,151 @@ test("FIX-054: a discover that meets a raise of the class holding the instance l
   assert.deepEqual(fake.calls, [], "nothing was sent");
 });
 
+// FIX-282: a change of the data class that takes a stale knowledge lock over warns, as a discover and a purge do.
+
+/** A stale knowledge lock of `dev`, as a dead holder with this purpose left it (none: a discover's, as before FIX-054); its start. */
+function staleLock(env, purpose) {
+  const startedAt = new Date(Date.now() - 3 * 60 * 60_000).toISOString();
+  mkdirSync(knowledgeDir("dev", dataDir(env)), { recursive: true });
+  writeFileSync(lockFile("dev", dataDir(env)), JSON.stringify({ pid: process.pid, host: "elsewhere", startedAt, ...(purpose ? { purpose } : {}) }));
+  return startedAt;
+}
+/** Pages a dead discover of `dev` staged: a checkpoint that `--resume` continues from (`base`: an incremental refresh's). */
+function stagedPages(env, base) {
+  const dir = stagingDir(knowledgeDir("dev", dataDir(env)));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, CHECKPOINT_FILE), JSON.stringify({ format: 1, datasets: {}, ...(base ? { base } : {}) }));
+  return dir;
+}
+const classSteps = (env) => ({
+  dataDir: dataDir(env),
+  configDir: env.AI4SNOW_HOME,
+  cwd: () => tempDir("ai4snow-cwd-"),
+  now: () => 0,
+  journal: () => undefined,
+});
+const took = (holder) => `changing the data class of "dev" took over a stale knowledge lock of ${holder}`;
+
+test("FIX-282: a raise that takes a dead discover's knowledge lock over warns, naming the discover and that its staged pages went with the builds", () => {
+  const env = testEnv();
+  declare(stored(env, "synthetic"), "confidential");
+  const startedAt = staleLock(env);
+  const staging = stagedPages(env);
+  const warnings = syncClasses(env, classSteps(env));
+  assert.equal(
+    warnings[0],
+    `${took(`a discover started ${startedAt} (process ${process.pid} on elsewhere)`)}; the pages it staged were removed with the builds, so the next discover of "dev" reads from the first page`,
+  );
+  assert.match(warnings[1], /^the class of "dev" went up from synthetic to confidential/);
+  assert.equal(existsSync(staging), false, "the raise swept discover's staging");
+  assert.equal(existsSync(lockFile("dev", dataDir(env))), false, "the lock is released");
+});
+
+test("FIX-282: a raise over a dead purge's, class change's or page-less discover's knowledge lock names that holder and no staged pages, and no text planted in the lock file; one that takes no lock over warns of none", () => {
+  const planted = {
+    pid: process.ppid,
+    host: "planted host",
+    startedAt: "2026-01-01 (planted text)",
+    purpose: "Planted",
+    expiresAt: "2026-01-01T00:00:00.000Z",
+    epoch: 1,
+    token: "planted",
+  };
+  const of = (holder, startedAt) => took(`${holder} started ${startedAt} (process ${process.pid} on elsewhere)`);
+  for (const [what, lock, staged, told] of [
+    ["a purge", "purge", true, (startedAt) => of("a purge of builds masked by an older version", startedAt)],
+    ["a change of the class", "class", true, (startedAt) => of("a change of the data class", startedAt)],
+    // A dead discover that left no checkpoint: no word on pages.
+    ["a discover without pages", "discover", false, (startedAt) => of("a discover", startedAt)],
+    // FIX-076: the lock file's fields are read as namedHolder reads them; a purpose this version does not know is a discover's.
+    ["a planted lock", planted, false, () => took(`a discover (process ${process.ppid})`)],
+    ["no lock", undefined, true, undefined],
+  ]) {
+    const env = testEnv();
+    declare(stored(env, "synthetic"), "confidential");
+    let startedAt;
+    if (typeof lock === "string") startedAt = staleLock(env, lock);
+    else if (lock) writeFileSync(lockFile("dev", dataDir(env)), JSON.stringify(lock));
+    // Staged pages are a discover's: a dead purge or class change left none of its own.
+    if (staged) stagedPages(env);
+    const warnings = syncClasses(env, classSteps(env));
+    assert.deepEqual(
+      warnings.filter((warning) => warning.includes("took over")),
+      told ? [told(startedAt)] : [],
+      what,
+    );
+    assert.match(warnings.at(-1), /^the class of "dev" went up from synthetic to confidential/, what);
+    assert.ok(!warnings.join("\n").includes("planted"), what);
+  }
+});
+
+test("FIX-282: class --lower over a dead discover's knowledge lock warns first, naming the discover and that its staged pages are kept for --resume; a lower that takes no lock over warns of none", async () => {
+  const env = testEnv();
+  stored(env, "internal");
+  // FIX-263: an instance that says it is production, so the lower has a warning of its own, after the takeover's.
+  await runOn(env, "dev", { instanceName: "dev1", instanceId: "a".repeat(32), production: "true" });
+  const startedAt = staleLock(env);
+  const staging = stagedPages(env, "20260101T000000Z-abcdef");
+  const lowered = await lower(env, ["--data-class", "internal"]);
+  assert.equal(lowered.exit, 0, lowered.stdout);
+  assert.equal(lowered.json.warnings.length, 2, lowered.stdout);
+  assert.equal(
+    lowered.json.warnings[0],
+    `${took(`a discover started ${startedAt} (process ${process.pid} on elsewhere)`)}; the pages it staged are kept for ai-4-snow discover -i dev --resume --incremental, which continues them if it can, else says why`,
+  );
+  assert.match(lowered.json.warnings[1], /the instance says it is production, so the class in force stays confidential/);
+  assert.ok(existsSync(path.join(staging, CHECKPOINT_FILE)), "a lower sweeps nothing");
+  assert.equal(existsSync(lockFile("dev", dataDir(env))), false, "the lock is released");
+  const again = await lower(env, ["--data-class", "internal"]);
+  assert.equal(again.exit, 0, again.stdout);
+  assert.deepEqual(
+    (again.json.warnings ?? []).filter((warning) => warning.includes("took over")),
+    [],
+  );
+});
+
+test("FIX-282: a raise that fails after taking a dead discover's knowledge lock over names the takeover before its own line", () => {
+  const env = testEnv();
+  declare(stored(env, "synthetic"), "confidential");
+  const startedAt = staleLock(env);
+  stagedPages(env);
+  const warnings = syncClasses(env, {
+    ...classSteps(env),
+    journal: () => {
+      throw new Error("the journal is not writable");
+    },
+  });
+  assert.deepEqual(warnings, [
+    `${took(`a discover started ${startedAt} (process ${process.pid} on elsewhere)`)}; the pages it staged were removed with the builds, so the next discover of "dev" reads from the first page`,
+    `the data class of "dev" is not brought up to date (the journal is not writable): the next run, probe or discover tries again`,
+  ]);
+});
+
+test("FIX-282: a raise that lost the knowledge lock it took over names the takeover without a word on the staged pages, which may be the new holder's", () => {
+  const env = testEnv();
+  declare(stored(env, "synthetic"), "confidential");
+  const startedAt = staleLock(env);
+  stagedPages(env);
+  let taker;
+  const warnings = syncClasses(env, {
+    ...classSteps(env),
+    // While the raise runs, a discover takes its lock over (as after a pause past its TTL) and stages pages of its own.
+    cwd: () => {
+      if (!taker) {
+        taker = acquireLock(lockFile("dev", dataDir(env)), { root: dataDir(env), now: () => Date.now() + 10 * 60_000, pid: process.ppid, purpose: "discover" });
+        stagedPages(env, "20260101T000000Z-abcdef");
+      }
+      return tempDir("ai4snow-cwd-");
+    },
+  });
+  try {
+    assert.ok(taker, "the new holder took the lock over");
+    assert.equal(warnings[0], took(`a discover started ${startedAt} (process ${process.pid} on elsewhere)`));
+    assert.equal(JSON.parse(readFileSync(lockFile("dev", dataDir(env)), "utf8")).pid, process.ppid, "the new holder keeps its lock");
+  } finally {
+    taker?.release();
+  }
+});
 test(
   "class that fails to write leaves the class of before recorded, so a later raise sweeps: over an open raise, and after a raise by hand",
   { skip: process.platform === "win32" || process.getuid?.() === 0 ? "POSIX modes, not as root" : false },

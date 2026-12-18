@@ -81,7 +81,7 @@
     },
     "startedAt": {
       "type": "string",
-      "description": "failure busy: when the discover holding the instance lock started (ISO 8601); absent when its lock file gives no such time."
+      "description": "failure busy: when the command holding the instance's knowledge lock took it (ISO 8601): a discover, a purge of builds masked by an older version or a change of the data class, as the message names it; absent when its lock file gives no such time."
     },
     "resumable": {
       "const": true,

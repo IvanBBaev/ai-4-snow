@@ -2087,15 +2087,24 @@ the lower class kept, and the `class` command, while it changes the class; it ex
 its last renewal, renewed as files are removed. The lock file names what holds it (`purpose`:
 `discover`, `purge` or `class`); a lock without one, written before FIX-054, or with one this
 version does not know, is a discover's. A discover that meets a purge or a change of the class
-waits up to 5 s for it, then exits 2 with `failure: "busy"` and a message that names it, says
+waits up to 5 s for it, then exits 2 with `failure: "busy"`, the `startedAt` of that holder and a
+message that names it, says
 that nothing was sent, and asks to run the discover again in a moment; another discover's lock is
 busy at once, as above. A lock left behind by a holder that died is taken over at once when its
 process is gone from this machine, otherwise once it has expired (a lock of a version before
 B-022: 2 hours after its start): by the next discover, with a warning that names what held it (a
 discover, a purge of builds masked by an older version, or a change of the data class); by an
 asking command when it deletes that instance's replaced builds, with a warning that names the
-instance and the dead holder's start and process; and by a change of the data class, without a
-warning. Each new holder first claims the next epoch in a file beside the lock (`lock.e<n>`; the
+instance and the dead holder's start and process; and by a change of the data class, with a
+warning that names the instance, what held it and the dead holder's start and process, and, of a
+dead discover's staged pages, whether a raise removed them with the builds (the next discover reads
+from the first page) or they are kept for `--resume`, which continues them if it can, else says
+why: an older masking version's rows, an `--all-domains` read or a domain dataset whose spec the
+change altered start from the first page, a newer version's rows are refused before anything is
+sent, the data policy can refuse the discover, and a raise still due (an instance that says it is
+production) removes the pages first. A raise that fails after taking the lock over names it too;
+one that lost the lock meanwhile names the takeover without a word on the pages, which may be the
+new holder's (FIX-282). Each new holder first claims the next epoch in a file beside the lock (`lock.e<n>`; the
 claims and the done marks `lock.r<n>` of the last 8 epochs stay), so two holders never take the
 same lock over. A discover that held the lock past its expiry (a paused or stalled process) and
 lost it stops before its next write and publishes nothing: exit 2, `busy`. Its message names what

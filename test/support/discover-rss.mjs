@@ -1,11 +1,12 @@
 // Runs one discover through a fake executor with a large dictionary, in its own process so its
-// peak RSS is its own, and prints {ok, counts, maxRssMb} as one JSON line (B-308).
+// peak RSS is its own, and prints {ok, counts, maxRssMb, baselineRssMb} as one JSON line (B-308).
 //   node test/support/discover-rss.mjs <home> <fields>
 import { discover } from "../../build/knowledge/discover.js";
 import { DATASETS } from "../../build/knowledge/extract.js";
 import { fakeSysId, pageRequest } from "./knowledge.mjs";
 
 const [home, fieldsArg] = process.argv.slice(2);
+const peakMb = () => Math.round(process.resourceUsage().maxRSS / 1024);
 const FIELDS = Number(fieldsArg);
 const TABLES = 3_000;
 const INFO = { instanceName: "big1", build: "glide-big", war: "", timeZone: "UTC", dateFormat: "", timeFormat: "", discoveredBy: "admin" };
@@ -64,7 +65,8 @@ const executor = {
     return { ok: true, ran: "yes", result: script.includes("glide.sys.default.tz") ? INFO : page(script), logs: [] };
   },
 };
+// The peak so far: Node's own footprint, the modules and the fake's pools, before any page is read.
+const baselineRssMb = peakMb();
 const profile = { name: "big", baseUrl: "https://big1.service-now.com", user: "admin", password: "pw", protected: false, file: "" };
 const result = await discover(profile, { home, session: async (work) => ({ ok: true, value: await work(executor) }) });
-const maxRssMb = Math.round(process.resourceUsage().maxRSS / 1024);
-console.log(JSON.stringify({ ok: result.ok, message: result.message, counts: result.ok ? result.meta.counts : undefined, maxRssMb }));
+console.log(JSON.stringify({ ok: result.ok, message: result.message, counts: result.ok ? result.meta.counts : undefined, maxRssMb: peakMb(), baselineRssMb }));

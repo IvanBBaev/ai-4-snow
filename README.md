@@ -1953,7 +1953,7 @@ read the TSV files.
 Discovery pages each table with a keyset on `sys_id` (`ORDERBYsys_id^sys_id>last`, 10,000
 rows a page), so records added or removed during the scan never repeat or shift a page. Each
 page is written to `<data>/knowledge/<instance>/staging/` as soon as it arrives, with a
-checkpoint after it, so memory stays bounded by one page (under 150 MB for 300k rows). When a
+checkpoint after it, so memory stays bounded by one page (for 300k rows the peak grows by under 90 MB above the process's own footprint before the discover). When a
 discover fails or is interrupted (network, Ctrl+C, a bad page, a page past its 120 s, which is
 cancelled once and never retried on its own), the output says
 `resumable: true` and `ai-4-snow discover -i <name> --resume` continues at the page where it

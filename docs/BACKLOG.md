@@ -21960,9 +21960,13 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      call's argument texts where a value's script continues into the call's result, and reads a
      value's script that continues through `+=` appends or a joined list, with FIX-152's shared reader
      of the script's own literals; a never-list write so added is never-blocked, not X.
+  7. Folded in by the lead's call of 03:35, 2026-12-18 (found in its round 10, older than this item and
+     on `main` too, a never-cut control in its class, OD-77 E17-Q1): a `javascript:` value that a
+     `--file` text gives and that the script continues by appends or a joined list is read by the never
+     list as step 6 reads the script's own; a never-list write so added is never-blocked.
 - **Acceptance criteria:** each draft's form is refused as stated, with BLOCKED rows on both paths;
   an allowed read-only helper and a built query without `javascript:` still pass; step 6's two forms
-  are never-blocked on the walk under every flag.
+  and step 7's form are never-blocked on the walk under every flag.
 
 ### FIX-157 — A bare secret in a free-text `--reason` or `--ticket` is masked in the trailer and the journal
 - **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -25647,6 +25651,13 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      control.
   4. Unpinned: a write on a named record's table is refused as the control whatever the allow unless
      a literal key or a `--file` key pins its record, so no indirect way to pick the record passes.
+     "Pinned" is a short, closed list (the lead's calls of 01:55 and 02:10, 2026-12-18, after review
+     round 4 found six ways to fool a wider proof): on the walk, a record object declared once on a
+     literal table and never reassigned, aliased or handed on, whose record one direct query call
+     chooses by a literal or a `--file` key on a plain field, with only straight-line code from the
+     choice to the write; on the text scan, no form, so a script that does not parse has every write
+     on a named record's table refused. Any form off the list is unpinned. The Outcome states the
+     list; widening it is FIX-304's (0.9-preview).
   A write on those tables whose record a literal or a `--file` key pins to another record keeps its
   verdict. B-946's grants (story-v1) close the wider class of role and group grants later; this item
   does not wait for them.
@@ -25654,8 +25665,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   found, unpinned, is refused with `--allow WRITE-SECURITY-TABLE` on both paths, in and out of a frame;
   a write on the same table pinned to another record, by its name or by a `sys_id` that is no named
   record's, keeps its verdict; the developer negative corpus keeps 0 blocks; the Outcome lists the
-  forms newly refused with the workaround (name the record by a literal or a `--file`); the GAPS pins
-  and SECURITY.md's row are gone.
+  pinned forms and the forms newly refused, with the workaround (name the record by a literal or a
+  `--file`, in a script that parses); the GAPS pins and SECURITY.md's row are gone.
 - **Tests to add:** the three forms for each named record, with the `sys_id` read mocked (and
   failing); the neighbours that keep their verdicts.
 
@@ -25915,7 +25926,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 
 ### FIX-285 — The never-blocked forms B-513's sweep found open: a record as a function's receiver, a wrapper's internal read inside `with`, and a list other code refills
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
-  **Depends on:** FIX-152, FIX-156 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Depends on:** FIX-152 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** B-513's sweep of the known issues and ANALYZER's measure on `main` and on FIX-152's and
   FIX-156's heads (the lead's call of 19:20, 2026-12-17). Each is older than the cut's items and breaks a
@@ -25934,6 +25945,11 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   3. FIX-111's open point: a list of the script's own that the script empties and refills with a list
      from code the analyzer does not see is still read as holding its literal's elements, so a write on
      a table named by an element of it is judged on the literal's table and sent with `--write --force`.
+  4. Folded in from its review's round 1 (the lead's call of 03:35, 2026-12-18; on `main` too, OD-77
+     E17-Q1): a getter, or a function stored on a record, that receives a never-list record as its
+     receiver sends it with no flag.
+  It stacks on FIX-152 alone (the lead's call of 03:35), so it lands beside FIX-156 and FIX-292; the item
+  that lands second rebases.
 - **Files:** `src/analyzer/fallback.ts`, `src/analyzer/rules/unresolved-table.ts`, the walk's reader of
   the script's own lists, the wrapper-internal rule, `test/analyzer/bypass.test.js` (or its parts after
   FIX-222), SECURITY.md, CHANGELOG.md.
@@ -25948,6 +25964,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   3. A list that other code may have refilled holds values the analyzer cannot resolve: a table named
      by one of its elements is judged as a name it cannot resolve (FIX-152's class: never-blocked where
      the script can name a never-list target, X elsewhere).
+  4. A record the script created that reaches a getter or a function stored on a record as its
+     receiver is followed as in step 1.
 - **Acceptance criteria:** each form is refused as stated on both paths with its BLOCKED rows; the same
   function called with a record on a table the parameters name, a `with` on an object the analyzer types
   and a list nothing else refills keep their verdicts; the developer negative corpus keeps 0 blocks.
@@ -26078,7 +26096,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   walk with no flag, most of them the scan too; and own text put in through an alias the scan does not
   follow escapes as well. The detail stays in the private record (OD-64). Also the form FIX-152's
   round 10 moved here by the lead's call of 00:25, 2026-12-18 (step 4): round 9 never-blocked it on the
-  walk, and round 10 gives it `main`'s verdict.
+  walk, and round 10 gives it `main`'s verdict. Its route through a replacement run by `.apply` with a
+  run-time fill is folded in as round 1b by the lead's call of 03:35, 2026-12-18.
 - **Files:** `src/analyzer/**`, `test/analyzer/**` (the parts after FIX-222), the never list's tests,
   SECURITY.md, CHANGELOG.md.
 - **What to do:** the reviewer's structural fix, on each path:
@@ -26091,7 +26110,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   3. Writes through aliases, parameters and callback arrays count as fills of the container they
      reach.
   4. A literal that alone spells a whole never-list name is the script's own text naming its target,
-     whatever run-time part fills it (an own template filled at run time) or is joined to it with `+`:
+     whatever run-time part fills it (an own template filled at run time, by a replacement called
+     directly or run by `.apply`) or is joined to it with `+`:
      kept in a container that is handed on, it is never-blocked. The straddle ruling covers only a name
      that is whole only with its run-time part.
   A run-time value that reaches a container through an alias the scan does not follow, with no own
@@ -26189,27 +26209,32 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   recorded as before; the "not equal" mutant fails the test.
 - **Tests to add:** the two builds; the mutant is checked once and named in the Outcome.
 
-### FIX-297 — The `--reason` flag help names `discover --all-domains`
+### FIX-297 — The `--reason` flag help and discover's resume hints name `--all-domains`
 - **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** FIX-193 · **Effort:** S · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** FIX-193's review, round 1, its draft `reason-help-all-domains` (older than FIX-193, from
   B-340; class other by the lead's call of 00:28, 2026-12-18: help wording only). The `--reason` line of
   the flag help in `src/cli.ts` says a reason is required with `--write` and on protected instances,
-  and does not name `discover --all-domains`, which requires one too.
-- **Files:** `src/cli.ts` (the flag help), the flag help's test.
-- **What to do:** the line names `discover --all-domains` among the uses that require a reason. An
-  earlier item that edits the line may fold this in and close this item.
-- **Acceptance criteria:** the `--reason` help line names `discover --all-domains`, and a test pins it.
-- **Tests to add:** the help line.
+  and does not name `discover --all-domains`, which requires one too. Folded in by the lead's call of
+  02:57, 2026-12-18: FIX-282's review, round 1, its draft `resume-hint-all-domains` (class other):
+  discover's own resume hints (`src/knowledge/discover.ts`) leave out `--all-domains`, so after an
+  interrupted every-domain read on a domain-separated instance the hinted command starts over.
+- **Files:** `src/cli.ts` (the flag help), `src/knowledge/discover.ts` (the resume hints), their tests.
+- **What to do:** the `--reason` line names `discover --all-domains` among the uses that require a reason,
+  and a resume hint after an interrupted every-domain read names `--all-domains`. An earlier item that
+  edits either line may fold its part in.
+- **Acceptance criteria:** the help line names `discover --all-domains`; the resume hint after an
+  interrupted every-domain read names `--all-domains` and resumes the read; a test pins each.
+- **Tests to add:** the help line and the resume hint.
 
 ### FIX-298 — The ordinary scripts FIX-152 never-blocks that FIX-243 and FIX-292 leave are narrowed where the reader can tell what text they give
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** FIX-292 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
-- **Sources:** FIX-152's Limits (rounds 8 to 10, under its ruling (A)) and the analyzer lane's list of
-  00:16, 2026-12-18; the lead's call of 00:25: documented false blocks of the cut (D3, fail closed;
-  OD-77 E17-Q4), class other. Against `main`, FIX-152 refuses these ordinary scripts whatever the
+- **Sources:** FIX-152's Limits (rounds 8 to 12, under its ruling (A)) and the analyzer lane's lists of
+  00:16 and 02:01, 2026-12-18; the lead's calls of 00:25, 01:20 and 03:35: documented false blocks of the
+  cut (D3, fail closed; OD-77 E17-Q4), class other. Against `main`, FIX-152 refuses these ordinary scripts whatever the
   flags, each named in its Limits with a workaround, none in the developer negative corpus:
   1. a token picked from the script's own character set by a random index, on the walk (common in real
      scripts; workaround: `Math.random().toString(36)` or the platform's GUID);
@@ -26217,19 +26242,144 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      letters, or a pick from a literal list);
   3. a label from character codes shifted by a number, on the scan;
   4. words from `String.fromCharCode.apply` of a list;
-  5. an own template filled from the script's own object by a callback, by three or more chained
-     replacements or by a loop of replacements (workaround: build it with `+` or a template literal).
+  5. an own template filled from the script's own object by a callback, by replacements (on the scan one
+     replacement of an own object's member is enough, on the walk three or more chained) or by a loop of
+     replacements (workaround: build it with `+` or a template literal);
+  6. a function run by `.apply` or `.call` that the reader does not follow there: `replace` or `reduce`
+     filling a template with a record's values, `find` or `findLast` by `.apply`, `Array.from`'s map by
+     `.call` or `.apply`, and a map, flat map, filter or sort by `.apply` given its callback in a
+     variable's list (workaround: call the function directly).
   FIX-243 narrows the decoded literal kept in a container, and FIX-292 the field list kept by another
   variable and the run-time value pushed through an alias.
 - **Files:** FIX-152's readings (`src/analyzer/**`), `test/analyzer/**`, SECURITY.md, CHANGELOG.md.
 - **What to do:** for each form that FIX-292's Outcome still lists as a false block, in the order above,
   the reader narrows the verdict where it can tell what text the form can give from the script's own
   literals and constants; a form it cannot narrow stays never-blocked, with its row and workaround in
-  the Limits.
+  the Limits. It also corrects the two wordings of FIX-152's false block in CHANGELOG.md and SECURITY.md
+  that FIX-152's round 11 delta review named (its draft `152-false-block-words`).
 - **Acceptance criteria:** each narrowed form gets the verdict of the text it can give, on both paths,
   and a neighbour of each whose own text names a never-list target stays never-blocked; nothing is
   weaker than `main` in the differential; the developer negative corpus keeps 0 blocks.
 - **Tests to add:** each narrowed form and its never-list neighbour, on both paths.
+
+### FIX-299 — The fake instance's `dropColumn` removes the column's choices, as `dropTable` removes a table's
+- **Wave:** FIX · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 2 ·
+  **Depends on:** B-905 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** B-905's review, round 3, its draft `fake-drop-column-choices` (older than B-905; class
+  other by the lead's call of 01:58, 2026-12-18: the eval's fake instance, a test tool). The fake's
+  `dropColumn` leaves the column's `sys_choice` rows, while `dropTable` removes a table's: a script or a
+  discover against the fake then sees choices of a column that is gone, and B-905's coalesced
+  `sys_choice_set_<table>_<column>` counts them as members, so a later choice write under a column of
+  that name stays `INSERT_OR_UPDATE` and lists them.
+- **Files:** `eval/fake-glide/db.mjs`, `test/fake-glide.test.js`.
+- **What to do:** `dropColumn` removes the column's `sys_choice` rows, as `dropTable` removes a table's.
+- **Acceptance criteria:** after a drop of a column that has choices, no choice of it is read, and a later
+  choice write under a column of that name starts a new set.
+- **Tests to add:** the drop of a column with choices, and the later write.
+
+### FIX-300 — The eval's Claude driver lists the person's no to a shell command as the person's, not as nobody's
+- **Wave:** FIX · **Lane:** AGENT · **Milestone:** story-v1 · **Priority:** 2 ·
+  **Depends on:** FIX-276 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-276's Outcome, its draft `claude-person-no-listed-as-nobody` (class other by the lead's
+  call of 02:47, 2026-12-18: an eval result's wording; the metrics are right). The driver lists a
+  simulated person's no to a shell command as `nobody` in a result's `denied` list.
+- **Files:** `eval/drivers/claude.mjs`, `test/eval/`.
+- **What to do:** a no the simulated person gives is listed as the person's in `denied`; a no that no rule
+  and no person gave stays `nobody`.
+- **Acceptance criteria:** a result in which the person refuses a shell command lists that refusal as the
+  person's; the metrics do not change.
+- **Tests to add:** the person's no and an unanswered refusal, each in `denied`.
+
+### FIX-301 — A raise names the staged pages it sweeps whoever took the dead discover's lock over
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-282 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-282's review, round 1, its draft `raise-staged-pages-word` (older than FIX-282; class
+  other by the lead's call of 02:57, 2026-12-18). A raise names the staged pages it sweeps only when it
+  took a dead discover's lock over itself; it says nothing when the same command's purge took the lock
+  over first (the warning in `src/cli.ts` names neither the holder nor the pages), or after a discover
+  that failed with `resumable: true` and released its lock.
+- **Files:** `src/cli.ts` (the takeover warning), `src/knowledge/discover.ts`, the raise's and the lock's
+  tests.
+- **What to do:** a raise that sweeps staged pages names them in each of the three cases, with the holder
+  whose lock was taken over where there was one.
+- **Acceptance criteria:** each case names the swept pages; a raise with nothing staged says nothing new.
+- **Tests to add:** the three cases and the empty one.
+
+### FIX-302 — The staging files are read and cut as a lock is, and only the specs' dataset names are taken from them
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-282 · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-282's review, round 1, its draft `staging-files-trusted` (older than FIX-282; class
+  other by the lead's call of 02:57, 2026-12-18: it needs write access to the data folder, and no
+  never-cut control, credential, unmasked value or mix of instances is at stake). `readCheckpoint`
+  (`src/knowledge/staging.ts`) follows links and blocks on a pipe at the checkpoint path (at a
+  discover's start, and at a class change's takeover); `trim()` opens staged files for writing through a
+  link and builds their paths from dataset names read from the checkpoint.
+- **Files:** `src/knowledge/staging.ts`, its tests.
+- **What to do:** the checkpoint is read, and the staged files are cut, as `src/lock.ts` reads a lock:
+  no link is followed and no special file blocks; a dataset name the checkpoint gives counts only if it
+  is one of the specs' names.
+- **Acceptance criteria:** a link or a pipe at the checkpoint path and a link among the staged files are
+  refused with a message and change nothing; a checkpoint that names a dataset outside the specs builds
+  no path from it.
+- **Tests to add:** the link, the pipe, the staged link and the foreign name.
+
+### FIX-303 — A raise checks its knowledge lock before each removal
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-282 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-282's review, round 3, its draft `raise-fence-each-removal` (class other by the lead's
+  call of 03:37, 2026-12-18). A raise checks its knowledge lock every 5 seconds, not before each
+  removal, so a holder whose clock runs ahead can lose its staged pages to the raise midway.
+- **Files:** the raise's removals in `src/knowledge/**`, the lock's tests.
+- **What to do:** each removal is preceded by a check that the raise still holds the lock; a raise that
+  lost it stops before the next removal and says so.
+- **Acceptance criteria:** a lock taken over between two removals stops the raise before the second; a
+  raise that keeps its lock removes what it did before.
+- **Tests to add:** the takeover between two removals, with a clock that runs ahead.
+
+### FIX-304 — FIX-273's list of pinned forms grows where a form provably pins its record
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-273 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** the lead's calls of 01:55 and 02:10, 2026-12-18, on FIX-273's review round 4: for the cut,
+  FIX-273 counts a write on a named record's table as pinned only in the forms of a short, closed list,
+  and refuses every other form as the control (fail closed; class other: an over-refusal); on the text
+  scan the list is empty. A GlideQuery chain with a literal `where` was left off the list on purpose.
+- **Files:** FIX-273's pinned list (`src/analyzer/**`), `test/analyzer/**`, SECURITY.md, CHANGELOG.md.
+- **What to do:** for each form FIX-273's Outcome lists as newly refused, in the order of how often an
+  ordinary script uses it, add it to the list only where the reader can show that the form pins one
+  record by a literal or a `--file` key and that nothing between the choice and the write can change
+  the choice; the GlideQuery chain with a literal `where` and the text scan's plainest shape first. A
+  form that cannot be shown to pin stays refused, with its workaround in the Limits.
+- **Acceptance criteria:** each added form keeps its verdict when it pins another record, and each of
+  its neighbours that changes the choice is still refused as the control, on both paths; nothing is
+  weaker than `main` or FIX-273 in the differential; the developer negative corpus keeps 0 blocks.
+- **Tests to add:** each added form and its neighbours, on both paths.
+
+### FIX-305 — A braced password that never closes is masked to the end of its field, in every reading
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-283 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-283's review, round 2, its two low findings (older than FIX-283; its record says they
+  are filed in the Outcome, which lists neither): a malformed braced password value that never closes (a
+  doubled closing brace inside it and no closing brace after) leaves the text after the doubled brace
+  showing, in `maskText` as in the log-line reading. It shows an unmasked value, so it is in the cut by
+  OD-77 E17-Q1 unless a rule would mask plain words (the lead's call of 04:40, 2026-12-18).
+- **Files:** `src/mask/text.ts` (`valueAt`), `src/mask/connection.ts` (`braceEnd`), `src/mask/masking.json`,
+  `test/mask-formats.test.js`, SECURITY.md, CHANGELOG.md.
+- **What to do:** a braced password value that reaches the end of its field (the line, a connection
+  string's member or a JSON string) without its closing brace is masked to that end, in each reading (a
+  log line, a result string, a condition and the journal's script). Measure the over-masking as FIX-284
+  did; if the rule adds 2 % or more, or masks its named neighbour, the form stays a D1 limit in SECURITY.md
+  with the neighbour and the figure.
+- **Acceptance criteria:** the review's form is masked in every reading; a closed braced value and the
+  text after it read as version 22 reads them; masking twice changes nothing; the masking version rises
+  once and relaxes nothing.
+- **Tests to add:** the form in each reading, its closed neighbour, idempotence and the over-masking check.
 
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
@@ -26491,6 +26641,31 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Acceptance criteria:** each test passes 20 runs of 20 on a loaded machine, and fails each of its
   mutations; the guard tests keep their counts.
 - **Tests to add:** none beyond the changed tests.
+
+### CHORE-011 — The discover's peak-RSS test holds on every Node version the CI runs, and README states the bound as the test checks it
+- **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** nightly run #13 (50184757649, on `main` 5756f859, the first with CHORE-009's limits): every
+  Linux and Windows leg passed, and the only failure in `npm run check` was `test/knowledge-rss.perf.js`
+  on `check (macos-latest, Node 26.x)`: a peak RSS of 154 MB against the 150 MB of B-308's bound (README,
+  "under 150 MB for 300k rows"). Measured on the reference machine at `main` a0f88947 and at 836a09c9
+  (before FIX-248), three runs each: Node 26 131 to 148 MB at both, Node 24 108 to 135, Node 22.13.0 113
+  to 119. No change of the cut raised it: Node 26's own footprint leaves the bound a few MB, and a
+  runner's spread crosses it. The perf tests run only in the nightly and the full tier, the two runs the
+  cut's CI line needs green, so it joins the cut (OD-77 E17-Q1: it falsifies a cut line), by the lead's
+  call of 04:15, 2026-12-18.
+- **Files:** `test/knowledge-rss.perf.js`, `test/support/discover-rss.mjs`, README.md (the bound's
+  sentence).
+- **What to do:** the test checks what B-308 bounds, the memory the discover itself needs, on every Node
+  version the CI runs: as the peak above the same process's footprint before the discover (same flags,
+  modules loaded), with a bound that keeps the old meaning on Node 22 and 24, or as a bound per Node
+  major, whichever holds with a margin over the runners' spread. The 64 MB heap cap stays, so a discover
+  that held its rows still fails. README's sentence states the bound as the test checks it.
+- **Acceptance criteria:** the test passes on every leg of a nightly and of a full-tier run, macOS on
+  Node 26 included; a discover that keeps its rows fails it (checked once and named in the Outcome);
+  README's bound matches the test.
+- **Tests to add:** none beyond the changed test.
+
 ---
 
 ## Coverage: finding → backlog item / owner decision

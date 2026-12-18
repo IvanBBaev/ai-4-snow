@@ -188,8 +188,11 @@ const machine = {
       else if (event.type === "pause") frame.state = "paused";
       else if (event.type === "resume" && (frame.state === "stopped" || frame.state === "paused")) frame.state = "active";
       else if (event.type === "close") frame.state = "closed";
-      else if (event.type === "card") steps.set(event.step, "previewed");
-      else if (!steps.has(event.step)) continue;
+      // A step's place is that of its latest card line (FIX-236): a new card of a step makes it the current one.
+      else if (event.type === "card") {
+        steps.delete(event.step);
+        steps.set(event.step, "previewed");
+      } else if (!steps.has(event.step)) continue;
       else if (event.type in STEP_AFTER) steps.set(event.step, STEP_AFTER[event.type]);
       else if (event.type === "outcome") steps.set(event.step, event.result === "applied" ? "applied" : event.result === "unknown" ? "unknown" : "failed");
       else if (event.type === "verify") steps.set(event.step, event.result === "verified" ? "verified" : "unverified");
@@ -350,6 +353,16 @@ async function resolveOps(story, storyUid, changeSet) {
     if (sysId === undefined || Object.values(values).includes(undefined)) throw new UsageError(`a {ref} of ${op.table} names no insert of this story`);
     return { op: op.op, table: op.table, ref: op.op === "insert" ? op.ref : (op.target.ref ?? op.target.sysId), sysId, values };
   });
+}
+
+/**
+ * The cards that are void (FIX-236): a `void` line came after the card's latest `card` line. A fresh preview of the
+ * same card is a new `card` line, so a card that a stop voided can be signed again after it.
+ */
+function voidCards(events) {
+  const live = new Map();
+  for (const event of events) if (event.type === "card" || event.type === "void") live.set(event.cardHash, event.type === "card");
+  return new Set([...live].filter(([, card]) => !card).map(([hash]) => hash));
 }
 
 /** The steps whose inserts a change set references by `{ref}`, from the story's stored change sets. */
@@ -787,17 +800,18 @@ const previewVerb = {
     const { events, state } = await stateOf(id);
     const refusal = (await port("story/machine")).guard(state, "preview");
     if (refusal) return refused(command, id, refusal, "the story does not take a preview now");
-    // FIX-236: a name carries its cards one after another. It takes a new card only while it is the story's latest step
-    // and none of its cards posted (a posting history resolved `ran: "no"` did not); new work is a new file.
-    const cardLines = events.filter((event) => event.type === "card");
-    if (cardLines.some((event) => event.step === step)) {
-      const notRun = (runId) => events.some((event) => event.type === "resolved" && event.runId === runId && event.ran === "no");
-      const posted = events.some((event) => event.type === "posting" && event.step === step && !notRun(event.runId));
-      if (posted || cardLines.at(-1).step !== step)
-        throw new UsageError(
-          `step ${step} ${posted ? "has posted" : "has a later step"}: its name takes no new card; new work is a new file changes/<step>.json`,
-        );
-    }
+    // FIX-236: a name carries its cards one after another and takes a new card while none of its cards posted (a
+    // posting that the nonce proves refused unspent, or that history resolved `ran: "no"`, did not); new work after a
+    // posting is a new file. The new card voids the name's earlier live cards, so only the newest can be signed or applied.
+    const notRun = (posting) =>
+      events.some((event) => event.type === "outcome" && event.runId === posting.runId && event.result === "refused" && event.spent === false) ||
+      events.some((event) => event.type === "resolved" && event.runId === posting.runId && event.ran === "no");
+    if (events.some((event) => event.type === "posting" && event.step === step && !notRun(event)))
+      throw new UsageError(`step ${step} has posted: its name takes no new card; new work is a new file changes/<step>.json`);
+    const voided = voidCards(events);
+    const earlier = new Set(
+      events.filter((event) => event.type === "card" && event.step === step && !voided.has(event.cardHash)).map((event) => event.cardHash),
+    );
     const changeSet = (await port("story/changeset")).parse(readFileSync(full, "utf8"));
     if (changeSet.story !== id) throw new UsageError("the change set names another story");
     const frame = await frameOf(ctx.cwd, id);
@@ -843,6 +857,8 @@ const previewVerb = {
       writeFileSync(path.join(cards, `${hash}.md`), cardApi.markdown(doc), { flag: "wx" });
     }
     writeJson(path.join(cards, `${hash}.changes.json`), changeSet);
+    earlier.delete(hash);
+    for (const cardHash of earlier) await append(id, { type: "void", step, cardHash, why: "plan" });
     await append(id, { type: "card", step, cardHash: hash, kind: doc.kind, operations: doc.operations, dependsOn: doc.dependsOn });
     return answer(
       command,
@@ -884,9 +900,11 @@ const approveVerb = {
     if (args.includes("--decide")) return decideVerb(ctx, id, args);
     const hash = valueOf(args, "--card");
     if (hash === undefined || !HEX64.test(hash)) throw new UsageError("--card <hash>: the card's 64-hex hash");
-    const { state } = await stateOf(id);
+    const { events, state } = await stateOf(id);
     const refusal = (await port("story/machine")).guard(state, "approve");
     if (refusal) return refused(command, id, refusal, "no card waits for a signature");
+    // FIX-236: a void card is never signed; a fresh preview of it is a new card line.
+    if (voidCards(events).has(hash)) return refused(command, id, { kind: "precondition", reason: "approval" }, "the card is void");
     const dir = await storeDir(ctx.cwd, id);
     const file = path.join(dir, "cards", `${hash}.json`);
     if (!existsSync(file)) return refused(command, id, { kind: "precondition", reason: "approval" }, "no such card");
@@ -915,6 +933,8 @@ const applyVerb = {
     const { events, state } = await stateOf(id);
     const refusal = (await port("story/machine")).guard(state, "apply");
     if (refusal) return refused(command, id, refusal, "no signed card waits for its apply");
+    // FIX-236: a void card is never applied, whatever signature it has.
+    if (voidCards(events).has(hash)) return refused(command, id, { kind: "precondition", reason: "approval" }, "the card is void");
     const dir = await storeDir(ctx.cwd, id);
     const cardFile = path.join(dir, "cards", `${hash}.json`);
     const approvalFile = path.join(dir, "approvals", `${hash}.json`);

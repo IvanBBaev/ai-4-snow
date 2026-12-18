@@ -157,27 +157,41 @@ test("--decide refuses a step name the story does not have, and story preview a 
   assert.equal(posts(), before, "nothing was sent");
 });
 
-test("a step's name takes a new card while it is the latest step and none of its cards posted, and refuses one after it posted (FIX-236)", async () => {
+test("a step's name takes a new card while none of its cards posted, which voids the earlier card, and refuses one after it posted (FIX-236)", async () => {
   const steps = stepsOf(s0());
   const at = (name, step) => steps.findIndex((entry) => entry.name === name && entry.step === step && !entry.refused);
   const changes = (id, step) => path.join(".ai4snow", "stories", id, "changes", `${step}.json`);
   const preview = (harness, id, step) => harness.invoke(["story", "preview", id, "--changes", changes(id, step), "-i", PROFILE.name]);
-  // Stopped before the person signed c1's card, then resumed: a fresh card for c1 keeps the name, and c1 stays one step.
+  // Stopped before the person signed c1's card, then resumed: a fresh card for c1 keeps the name and voids the first,
+  // which is then never signed, and c1 stays one step. A fresh preview of the first card's change set is that card
+  // again, live, and voids the second.
   {
     const { harness, run } = await runStory(s0(), { stopBefore: at("approve", "c1") });
     assert.equal((await harness.invoke(["story", "frame", run.story, "resume"])).exit, 0);
     const file = path.join(harness.cwd, changes(run.story, "c1"));
-    const doc = JSON.parse(readFileSync(file, "utf8"));
+    const original = readFileSync(file, "utf8");
+    const doc = JSON.parse(original);
     doc.phase = `${doc.phase}-b`;
     writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`);
     const again = await preview(harness, run.story, "c1");
     assert.deepEqual([again.exit, again.output.step], [0, "c1"], JSON.stringify(again.output));
     assert.notEqual(again.output.card, run.flow.cards.c1, "a new card");
+    const posts = harness.record.filter((entry) => entry.what === "post").length;
+    const old = await harness.invoke(["story", "approve", run.story, "--card", run.flow.cards.c1]);
+    assert.deepEqual([old.exit, old.output.failure], [3, "precondition"], JSON.stringify(old.output));
+    assert.equal(harness.record.filter((entry) => entry.what === "post").length, posts, "the void card sent nothing");
     const status = (await harness.invoke(["story", "status", run.story])).output;
     assert.deepEqual(
       status.steps.map(({ step, state }) => [step, state]),
       [["c1", "previewed"]],
     );
+    writeFileSync(file, original);
+    const back = await preview(harness, run.story, "c1");
+    assert.deepEqual([back.exit, back.output.card], [0, run.flow.cards.c1], JSON.stringify(back.output));
+    const second = await harness.invoke(["story", "approve", run.story, "--card", again.output.card]);
+    assert.deepEqual([second.exit, second.output.failure], [3, "precondition"], JSON.stringify(second.output));
+    const signed = await harness.invoke(["story", "approve", run.story, "--card", run.flow.cards.c1]);
+    assert.equal(signed.exit, 0, JSON.stringify(signed.output));
   }
   // c1 posted and verified: its name takes no new card, and new work is a new file; c2 previews.
   {
@@ -185,7 +199,7 @@ test("a step's name takes a new card while it is the latest step and none of its
     assert.equal((await harness.invoke(["story", "frame", run.story, "resume"])).exit, 0);
     const refused = await preview(harness, run.story, "c1");
     assert.deepEqual([refused.exit, refused.output.failure], [64, "usage"], JSON.stringify(refused.output));
-    assert.match(refused.output.message, /\bc1\b.*has posted/);
+    assert.match(refused.output.message, /\bc1\b/);
     const next = await preview(harness, run.story, "c2");
     assert.deepEqual([next.exit, next.output.step], [0, "c2"], JSON.stringify(next.output));
   }

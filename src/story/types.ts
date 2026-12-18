@@ -239,10 +239,13 @@ export type VerifyResult = "verified" | "unverified" | "not-found" | "unexplaine
 /**
  * A step's name (FIX-236): its change set's file name without `.json`, the file `changes/<step>.json` in the story's
  * folder, with card.v1's pattern `^[a-z0-9][a-z0-9_-]{0,63}$`. A step exists from its first `card` line, and its name
- * carries its cards one after another: `story preview` takes the name again only while it is the story's latest step
- * and none of its cards posted (a posting that history resolved `ran: "no"` did not), so new work is a new file. The
- * step's state and `--decide <step>` follow its latest card. `story preview` gives the name in its answer and on the
- * card; B-906's fold and every journal line that names a step read it (`resolved` names its posting's `runId`).
+ * carries its cards one after another: `story preview` takes the name again while none of its cards posted (a posting
+ * that the nonce proves refused unspent, or that history resolved `ran: "no"`, did not), so new work after a posting is
+ * a new file. The new card voids the name's earlier live cards (a `void` line, `why: "plan"`, before its `card` line),
+ * and `story approve` and `story apply` refuse a void card. A card is void while a `void` line follows its latest
+ * `card` line. The step's state and `--decide <step>` follow its latest card, and its place among the steps is that of
+ * its latest `card` line. `story preview` gives the name in its answer and on the card; B-906's fold and the journal
+ * lines that name a step read it (`resolved` names its posting's `runId`).
  */
 export type StepName = string;
 

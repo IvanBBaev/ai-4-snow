@@ -1594,6 +1594,16 @@ const BARE_VALUE = /[A-Za-z0-9]/;
 let residueRead = true;
 /** False while maskAsVersion22 and earlier read: the readings of FIX-295 are then left out. */
 let followRead = true;
+/** False while maskAsVersion24 and earlier read: the readings of FIX-307 (the four forms that FIX-295 left as limits) are then left out. */
+let limitRead = true;
+/** Whether the text from `at` is, past white space, a line that starts with `+`, `||` or `??` (the line break is in that white space). */
+function operatorLineAt(text: string, at: number): boolean {
+  let q = at;
+  while (q < text.length && (text[q] === " " || text[q] === "\t")) q++;
+  if (text[q] !== "\n" && text[q] !== "\r") return false;
+  while (q < text.length && /\s/.test(text[q] as string)) q++;
+  return ["+", "||", "??"].some((operator) => text.startsWith(operator, q));
+}
 /** A bare value that reads as one: digits and lower-case letters, or letters of both cases with a digit; since FIX-284 a short one (1 to 3 characters) too. */
 const bareValue = (run: string): boolean =>
   (run.length >= 4 || (residueRead && run.length >= 1)) && (!/[A-Z]/.test(run) || (/[a-z]/.test(run) && /[0-9]/.test(run)));
@@ -1687,12 +1697,15 @@ function secretShapes(text: string): string {
     let end = p;
     // The literals in a call's arguments are read by the other readings (FIX-147); in a bare group, only this one reads them.
     let inCall = false;
+    // FIX-307: a plain value that the next line goes on from with an operator opens the same operands.
+    let plain = false;
     if (text[p] !== "(") {
       while (end < text.length && /[\w$.]/.test(text[end] as string)) end++;
-      if (end === p || text[end] !== "(") continue;
+      if (limitRead && end > p && text[end] !== "(" && operatorLineAt(text, end)) plain = true;
+      else if (end === p || text[end] !== "(") continue;
       inCall = true;
     }
-    for (;;) {
+    for (; !plain;) {
       end = groupEnd(text, end, inCall ? [] : own);
       if (end < 0) break;
       if (text[end] !== ".") break;
@@ -2229,11 +2242,14 @@ function objectLiterals(text: string, from: number, end: number, depth: number, 
  * up to its closing bracket. One pass over the lines; only the text's own ranges: a reading that merges.
  */
 function branchLines(text: string): string {
-  if (!/[?:][ \t\r]*\n/.test(text) || !namesSecretEscaped(text)) return text;
+  if ((!/[?:][ \t\r]*\n/.test(text) && !(limitRead && /\n[ \t\r]*\{/.test(text))) || !namesSecretEscaped(text)) return text;
   const spans: Array<[number, number]> = [];
   /** Whether the previous code line is in a secret's value and goes on, and whether it ends in `?` or `:`. */
   let continues = false;
   let branch = false;
+  /** FIX-307: the code lines left after a branch line that a `//` comment may still be a branch after; and whether the line before is in a secret's value and does not end its statement. */
+  let comment = 0;
+  let open = false;
   let depth: number = 0;
   for (let start = 0; start < text.length;) {
     let end = text.indexOf("\n", start);
@@ -2244,8 +2260,8 @@ function branchLines(text: string): string {
     while (last > from && /\s/.test(text[last - 1] as string)) last--;
     start = end + 1;
     if (from === last) continue;
-    const scanned: boolean = depth > 0 || (branch && text[from] === "{");
-    if (branch && !scanned && text.startsWith("//", from)) {
+    const scanned: boolean = depth > 0 || ((branch || (limitRead && open)) && text[from] === "{");
+    if ((branch || (limitRead && comment > 0)) && !scanned && text.startsWith("//", from)) {
       objectLiterals(text, from + 2, last, 1, spans);
       continue;
     }
@@ -2254,6 +2270,8 @@ function branchLines(text: string): string {
     const tail = text.slice(Math.max(from, last - 1), last);
     continues = inValue && LINE_GOES_ON.test(tail);
     branch = depth === 0 && inValue && (tail === "?" || tail === ":");
+    comment = branch ? 2 : Math.max(0, comment - 1);
+    open = depth === 0 && inValue && tail !== ";";
   }
   return replaceRanges(text, spans);
 }
@@ -2270,10 +2288,16 @@ function lineLiterals(text: string): string {
   const spans: Array<[number, number]> = [];
   /** FIX-295: a line read that leaves a quote open and is followed by a line that starts with `/`: that line is read too, its literals are the value a `/` swallowed. */
   let carried = false;
+  /** FIX-307: the lines left after a line that leaves a quote open in which a line that starts with `/` is read as well. */
+  let reach = 0;
   for (let start = 0; start < text.length;) {
     let end = text.indexOf("\n", start);
     if (end < 0) end = text.length;
-    const read = end > start && (carried || lineNames(text.slice(start, end)));
+    let first = start;
+    while (first < end && (text[first] === " " || text[first] === "\t")) first++;
+    const slash = text[first] === "/" && text[first + 1] !== "/" && text[first + 1] !== "*";
+    const read = end > start && (carried || (limitRead && reach > 0 && slash) || lineNames(text.slice(start, end)));
+    if (reach > 0 && end > first) reach--;
     carried = false;
     if (read) {
       let stack: boolean[] = [];
@@ -2284,6 +2308,7 @@ function lineLiterals(text: string): string {
           open = i >= end;
         } else trackBracket(text, i, stack);
       }
+      if (limitRead && open) reach = 4;
       if (followRead && open) {
         let next = end + 1;
         while (next < text.length && (text[next] === " " || text[next] === "\t")) next++;
@@ -4547,6 +4572,7 @@ export function maskAsVersion22(text: string, kind: "script" | "text" | "query" 
   unclosedBraceRead = false;
   setUnclosedBraceRead(false);
   followRead = false;
+  limitRead = false;
   try {
     if (kind === "script") return maskScript(text, false, context).value;
     if (kind === "log") return maskLogLine(text, context).value;
@@ -4555,18 +4581,33 @@ export function maskAsVersion22(text: string, kind: "script" | "text" | "query" 
     unclosedBraceRead = true;
     setUnclosedBraceRead(true);
     followRead = true;
+    limitRead = true;
   }
 }
 
-/** For the tests: what version 23 (FIX-305) makes of a text, which FIX-295's readings only add to. */
+/** For the tests: what version 23 (FIX-305) makes of a text, which FIX-295's and FIX-307's readings only add to. */
 export function maskAsVersion23(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
   followRead = false;
+  limitRead = false;
   try {
     if (kind === "script") return maskScript(text, false, context).value;
     if (kind === "log") return maskLogLine(text, context).value;
     return maskText(text, kind, context);
   } finally {
     followRead = true;
+    limitRead = true;
+  }
+}
+
+/** For the tests: what version 24 (FIX-295) makes of a text, which FIX-307's readings only add to. */
+export function maskAsVersion24(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
+  limitRead = false;
+  try {
+    if (kind === "script") return maskScript(text, false, context).value;
+    if (kind === "log") return maskLogLine(text, context).value;
+    return maskText(text, kind, context);
+  } finally {
+    limitRead = true;
   }
 }
 

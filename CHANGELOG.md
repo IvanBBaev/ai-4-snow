@@ -22,7 +22,7 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   of it at any depth, FIX-272). The
   masking, now version 17, reads a secret assigned through a quoted property name in brackets
   (`x['password'] = '<value>'`) in `error.source` and in a log line as it reads a dotted name (FIX-212).
-- The masking, now version 24, masks in a secret's value a quoted literal in a `//` comment on its own line after a line that
+- The masking, now version 25, masks in a secret's value the keys of a `{` on a line after a line that does not end in `;`, a quoted literal in a `//` comment after a code line that follows a `?` or `:` line, the literals of a line that starts with `/` two or more lines after a line that leaves a quote open, and a bare value before a line that starts with `+`, `||` or `??` after a plain value (FIX-307). Version 24 masks in a secret's value a quoted literal in a `//` comment on its own line after a line that
   ends in `?` or `:`, the literals of a `{` that starts the line after one (keys too), the literals of a line that starts with
   `/` after a line of a secret that leaves a quote open, and a bare value of one to three characters after a line that starts
   with `+`, `||` or `??` and follows a group; the neighbours (the same lines under a name that is no secret's) print as

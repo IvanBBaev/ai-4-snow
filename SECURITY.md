@@ -2067,6 +2067,16 @@ reviewed repository code).
   the tracked text files, each text read three ways: 236,775 distinct lines gain no marker, and 322,188 distinct windows of three
   lines gain 2 (0.0006%), both from the comment rule, in comments of the sources; the other three rules gain none; the 2% line
   of FIX-284 is far off. Masking only adds, so version 24 relaxes nothing.
+  Masking version 25 (FIX-307) masks the four forms that version 24 kept as limits, each by a narrow rule inside a secret's value, in
+  the journal's script, conditions and log lines: the keys of a `{` on a line after a line of a secret's value that does not end in
+  `;` (`password = a`, then `{'<value>': 1}`); a quoted literal in a `//` comment after a code line that follows a line ending in `?`
+  or `:` (`password = x ?`, `foo();`, then `// '<value>'`); the literals of a line that starts with `/` two or more lines after a line
+  that leaves a quote open; and a bare value of one to three characters before a line that starts with `+`, `||` or `??`, after a
+  plain value (`token = a`, then `+ <value>`). Each reads only after a line that names a secret, so the neighbours print as written
+  (`count = a` with `{'rows': 1}`, `var y = x ?` with `foo();` and `// 'abc'`, `var r = x ? 6 / 3 : 'z'`, `total = a` with `+ n`).
+  Measured against version 24 on the tracked text files, each text read three ways: 252,910 distinct lines gain no marker, and
+  290,010 distinct windows of three lines gain 3 (0.001%), in sources that hold such text; the 2% line is far off. Masking only
+  adds, so version 25 relaxes nothing.
   FIX-149's comparison with `<`, `>` and in a `case` on one line, and FIX-207's branch in a block comment, a template's text and a
   literal joined by `+` before the first masked one, are masked by version 20 already (the catch-all for a line that names
   a secret); `test/mask-residue.test.js` pins each. **Limits (D1: a form no rule masks without masking plain words), each
@@ -2082,14 +2092,7 @@ reviewed repository code).
   flag, `var count = ok ? 7 : 3`); (7) the prefix of a random run that starts with a field and an operator word
   (`abcIN` of `abcINxK7q2…`) shows in a condition and a log line (a rule would mask the field of every encoded query,
   `stateINnew,open`); (8) an object after `:` in a ternary's branch on one line (`password = a ? 1 : {'<value>': 1}`) shows, since an object member's
-  value reads the same (a rule would mask the keys of `{"a": {"rows": 1}}`); (9) (for rows 9 to 11, a word-like value of letters only; one with digits or mixed case is masked) an object on a line that follows a line of a secret's
-  value that does not end in `?` or `:` (`password = a`, then `{'<value>': 1}`) shows (a rule would mask the keys of `count = a`, then
-  `{'rows': 1}`); (10) a quoted literal in a `//` comment that follows a code line (a blank line may also precede it) after a line ending in `?` or `:`
-  (`password = x ?`, `foo();`, then `// '<value>'`) shows (a rule would mask the literals of commented-out code: `var y = x ?`, `foo();`,
-  `// 'abc'`); (11) a line that starts with `/` two or more lines after a line that leaves a quote open (`password = x ? 'a`, a line, then
-  `/ '<value>' : 'z'`) shows (a rule would mask the operands of a division split over lines: `var r = x ? 6 / 3 : 'z'`); (12) a bare value
-  of one to three characters after a line that starts with `+`, `||` or `??` and follows a line that is no group (`password = a`, then
-  `+ <value>`) shows (a rule would mask `n` in `total = a`, then `+ n`). Rows 9 to 12 show at version 21 too, so none is a regression.
+  value reads the same (a rule would mask the keys of `{"a": {"rows": 1}}`).
   Masking version 22 (FIX-283) masks what version 19's review left showing: a cookie's `name=value` after a bare comma
   that follows a masked cookie pair (a header or a JSON member), when its value holds a digit and a letter or is quoted;
   a braced password (`Password={a'b}`) to its balancing closing brace whatever it holds, a JSON object under a password's name

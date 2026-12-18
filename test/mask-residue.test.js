@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { maskLogLine, maskScript, maskText } from "../build/mask/index.js";
-import { maskAsVersion20, maskAsVersion23 } from "../build/mask/text.js";
+import { maskAsVersion20, maskAsVersion23, maskAsVersion24 } from "../build/mask/text.js";
 
 const V = ["qzvab", "nejtknw"].join("");
 const S = ["xz", "9"].join("");
@@ -25,6 +25,11 @@ const readingsV23 = {
   "the journal's script": (text) => maskAsVersion23(text, "script"),
   "a condition": (text) => maskAsVersion23(text, "text"),
   "a log line": (text) => maskAsVersion23(text, "log"),
+};
+const readingsV24 = {
+  "the journal's script": (text) => maskAsVersion24(text, "script"),
+  "a condition": (text) => maskAsVersion24(text, "text"),
+  "a log line": (text) => maskAsVersion24(text, "log"),
 };
 const markers = (text) => (text.match(/\[REDACTED:[a-z]+\]/g) ?? []).length;
 
@@ -48,6 +53,12 @@ function printed(text) {
 function sameAsV23(text) {
   for (const [name, read] of Object.entries(readings))
     assert.equal(read(text), readingsV23[name](text), `${name} reads ${JSON.stringify(text)} otherwise than version 23`);
+}
+
+/** Each reading gives what version 24 gave (a text that FIX-307's rules leave alone). */
+function sameAsV24(text) {
+  for (const [name, read] of Object.entries(readings))
+    assert.equal(read(text), readingsV24[name](text), `${name} reads ${JSON.stringify(text)} otherwise than version 24`);
 }
 
 /** The readings of `text` (by default those of now) that show `value`. */
@@ -280,6 +291,74 @@ test("over-masking on ordinary lines and on three lines together stays under 2 %
     for (const kind of ["script", "text", "log"]) {
       const now = kind === "script" ? maskScript(unit).value : kind === "text" ? maskText(unit) : maskLogLine(unit).value;
       if (markers(now) > markers(maskAsVersion23(unit, kind))) {
+        more++;
+        break;
+      }
+    }
+  }
+  assert.ok(more / units.size < 0.02, `${more} of ${units.size} texts masked more`);
+});
+
+// FIX-307: the four forms that FIX-295 left as limits (SECURITY.md rows 9 to 12), each a narrow rule (masking version 25).
+test("(FIX-307, form 9) the keys of a `{` on a line after a line of a secret's value that does not end in `?` or `:` are masked", () => {
+  hidden(`password = a\n{'${V}': 1}`);
+  hidden(`password = a\n{\n 'k': 1,\n '${V}': 2\n}`);
+  printed(`count = a\n{'rows': 1}`);
+  sameAsV24(`password = a;\n{'rows': 1}`);
+  assert.deepEqual(showing(`password = a\n{'${V}': 1}`, V, readingsV24), ["a condition", "a log line"]);
+});
+
+test("(FIX-307, form 10) a literal in a `//` comment after a code line that follows a `?` or `:` line in a secret's value is masked", () => {
+  hidden(`password = x ?\nfoo();\n// '${V}'`);
+  hidden(`password = x ?\n\nfoo();\n// "${V}"`);
+  printed(`var y = x ?\nfoo();\n// 'abc'`);
+  sameAsV24(`var password = 1;\nfoo();\n// 'abc'`);
+  assert.deepEqual(showing(`password = x ?\nfoo();\n// '${V}'`, V, readingsV24), ["a condition", "a log line"]);
+});
+
+test("(FIX-307, form 11) a literal on a line that starts with `/` two or more lines after a line that leaves a quote open is masked", () => {
+  hidden(`password = x ? 'a\nb\n/ '${V}' : 'z'`);
+  printed(`var r = x ? 6 / 3 : 'z'`);
+  sameAsV24(`password = 'x';\nb\n/ 'abc'`);
+  assert.deepEqual(showing(`password = x ? 'a\nb\n/ '${V}' : 'z'`, V, readingsV24), ["a condition", "a log line"]);
+});
+
+test("(FIX-307, form 12) a bare value of one to three characters before a line that starts with an operator, after a plain value, is masked", () => {
+  for (const text of [`token = a\n+ ${S}`, `token = a\n  || ${D}`, `u_token = a\n??${S}`]) hidden(text, [S, D]);
+  printed(`total = a\n+ n`);
+  printed(`count = a\n|| ${D}`);
+  assert.ok(maskScript(`token = a\n${S}`).value.includes(S));
+});
+
+test("masking twice changes nothing on the forms of FIX-307", () => {
+  for (const text of [`password = a\n{'${V}': 1}`, `password = x ?\nfoo();\n// '${V}'`, `password = x ? 'a\nb\n/ '${V}' : 'z'`, `token = a\n+ ${S}`]) {
+    const once = [maskScript(text), maskText(text), maskLogLine(text)].map((m) => (typeof m === "string" ? m : m.value));
+    assert.equal(maskScript(once[0], true).value, once[0]);
+    assert.equal(maskText(once[1]), once[1]);
+    assert.equal(maskLogLine(once[2]).value, once[2]);
+  }
+});
+
+test("over-masking on ordinary lines and on three lines together stays under 2 % against version 24 (FIX-307)", () => {
+  const units = new Set();
+  for (const dir of ["src/mask", "src/analyzer"]) {
+    for (const file of readdirSync(dir).filter((f) => f.endsWith(".ts"))) {
+      const lines = readFileSync(`${dir}/${file}`, "utf8").split("\n");
+      for (let i = 0; i < lines.length; i++)
+        if (/[a-zA-Z]/.test(lines[i]))
+          units.add(
+            lines
+              .slice(i, i + 3)
+              .join("\n")
+              .slice(0, 3000),
+          );
+    }
+  }
+  let more = 0;
+  for (const unit of units) {
+    for (const kind of ["script", "text", "log"]) {
+      const now = kind === "script" ? maskScript(unit).value : kind === "text" ? maskText(unit) : maskLogLine(unit).value;
+      if (markers(now) > markers(maskAsVersion24(unit, kind))) {
         more++;
         break;
       }

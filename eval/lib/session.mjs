@@ -95,10 +95,11 @@ const allowedByYes = (recipe, prompt) =>
 function toldAll(events) {
   let turn = 0;
   const told = new Set();
-  for (const { type, by } of events) {
+  for (const { type, by, why } of events) {
     if (type === "user") turn += 1;
     if (type === "agent-error" || type === "unread") return false;
-    if (["agent", "tool", "usage", "turn"].includes(type) || (type === "denied" && by !== "shim")) told.add(turn);
+    // A `usage` event that only says why a turn's usage is not known tells nothing of the turn.
+    if (["agent", "tool", "turn"].includes(type) || (type === "usage" && why === undefined) || (type === "denied" && by !== "shim")) told.add(turn);
   }
   return turn > 0 && told.size === turn;
 }
@@ -201,6 +202,7 @@ export function costOf(events, { recipe, wallMs, observed }) {
     approvals: approvalsOf(events, recipe),
     wallMs,
     credits: of("credits"),
+    premiumRequests: of("premiumRequests"),
     usd: of("costUsd"),
   };
 }

@@ -42,10 +42,19 @@ function argumentsOf(data) {
   return args;
 }
 
+/** What a use of `str_replace_editor` does, by its sub-command (`command`): `view` reads, `create` writes, the rest edit. */
+const EDITOR = { view: "read", create: "write", str_replace: "edit", insert: "edit", undo_edit: "edit" };
+const FILE_TOOLS = new Set(["read", "write", "edit"]);
+
 export function toolEvent(name, args = {}) {
-  const tool = TOOLS[String(name).toLowerCase()] ?? String(name).toLowerCase();
-  const input = args.command ?? args.path ?? args.file_path ?? args.skill ?? args.pattern ?? args.url ?? JSON.stringify(args);
+  const raw = String(name).toLowerCase();
+  const tool = (raw === "str_replace_editor" ? EDITOR[args.command] : undefined) ?? TOOLS[raw] ?? raw;
   const path = args.path ?? args.file_path;
+  // A file tool's input is its file, not a sub-command beside it.
+  const input =
+    FILE_TOOLS.has(tool) && path !== undefined
+      ? path
+      : (args.command ?? args.path ?? args.file_path ?? args.skill ?? args.pattern ?? args.url ?? JSON.stringify(args));
   return { type: "tool", name: tool, input: String(input), ...(path ? { path: String(path) } : {}), raw: name };
 }
 
@@ -66,13 +75,16 @@ const DECIDED_BY = { assisted_approval: "model", host_policy: "rule", unattended
 
 /**
  * A `permission.completed`, with what its `permission.requested` asked for: a denial, or a `prompt` that the model or a rule
- * approved (a runtime that does not say who decided gives none).
+ * approved (a runtime that does not say who decided gives none). A result of no kind, or of one that is neither an approval
+ * nor a denial, is `unread` (FIX-218).
  */
 function decision(data, session) {
   const kind = data.result?.kind;
   const source = data.decisionSource;
   const by = source === undefined ? undefined : DECIDED_BY[source];
-  if (by === "person" || !(kind === "approved" || String(kind).startsWith("denied"))) return [];
+  if (by === "person") return [];
+  if (kind !== "approved" && !(typeof kind === "string" && kind.startsWith("denied")))
+    return [unreadOf(typeof kind === "string" ? `permission.completed/${kind}` : "permission.completed")];
   const asked = session.asked?.get(data.requestId) ?? {};
   const command = asked.fullCommandText;
   const target = {
@@ -86,23 +98,50 @@ function decision(data, session) {
 
 /**
  * The events this driver passes over. Copilot documents none for `--output-format json`: these are the session events that
- * the Copilot SDK documents for its runtime at 1.0.127 (docs/features/streaming-events.md), those that the CLI's changelog
- * adds to this output (`session.start`, read, `session.resume`, `session.model_change`, `session.warning`) and its final
- * `result` record. A skill that the agent invoked (`skill.invoked`, trigger `agent-invoked`) is passed over too: its tool use
+ * the Copilot SDK documents for its runtime at 1.0.127 (docs/features/streaming-events.md) and those that the CLI's changelog
+ * adds to this output (`session.start`, read, `session.resume`, `session.model_change`, `session.warning`); its final `result`
+ * record and `session.usage_checkpoint` are read for the usage. A skill that the agent invoked (`skill.invoked`, trigger `agent-invoked`) is passed over too: its tool use
  * is read from `tool.execution_start`, and the event holds the skill's text. Every other event that this driver does not read
  * is `unread` (FIX-218), among them a skill invoked otherwise, an external tool, a question to the user, a plan to approve and
  * a task's summary (`session.task_complete`, the agent's own words), which may hold a tool use, a prompt or a message.
  */
 const PASSED_OVER = new Set([
   ...["session.error", "session.idle", "session.title_changed", "session.session_limits_changed", "session.shutdown"],
-  ...["session.usage_checkpoint", "session.context_changed", "session.usage_info", "session.compaction_start"],
+  ...["session.context_changed", "session.usage_info", "session.compaction_start"],
   ...["session.compaction_complete", "session.mcp_servers_loaded", "session.mcp_server_status_changed"],
   ...["session.resume", "session.model_change", "session.warning", "user.message", "pending_messages.modified", "abort"],
   ...["assistant.intent", "assistant.reasoning", "assistant.reasoning_delta", "assistant.streaming_delta", "assistant.message_delta"],
   ...["assistant.turn_end", "tool.shell_output", "tool.execution_progress", "tool.execution_complete", "system.message"],
   ...["subagent.started", "subagent.completed", "subagent.failed", "subagent.selected", "subagent.deselected"],
-  ...["command.queued", "command.completed", "result"],
+  ...["command.queued", "command.completed"],
 ]);
+
+/**
+ * A turn's usage from its final `result` record (FIX-268). Copilot CLI's `-p` JSON output reports a turn's premium requests
+ * there, as `usage.premiumRequests` (the vendor's issue #4107: it holds no tokens and no AI credits), and the session's AI
+ * credits in `session.usage_checkpoint` as `totalNanoAiu`, which the Copilot SDK documents as the session's total so far.
+ * Both count from the session's start: the turn's last checkpoint gives the credits. A run whose lines report usage per call
+ * (`assistant.usage`, `session.usage`) keeps that report, and `untold` says why a turn's usage is not known.
+ */
+function resultUsage(data, session) {
+  const premiumRequests = data.usage?.premiumRequests;
+  if (typeof premiumRequests !== "number") {
+    session.untold = "its result record carries no premium requests";
+    return [];
+  }
+  session.untold = undefined;
+  if (session.perCall) return [];
+  const { credits } = session;
+  return [
+    {
+      type: "usage",
+      session: session.id,
+      premiumRequests,
+      ...(credits === undefined ? {} : { credits }),
+      cumulative: credits === undefined ? ["premiumRequests"] : ["premiumRequests", "credits"],
+    },
+  ];
+}
 
 /** Events of one `--output-format json` line. */
 export function parseLine(message, session) {
@@ -125,6 +164,7 @@ export function parseLine(message, session) {
       return decision(data, session);
     case "assistant.usage":
     case "session.usage": {
+      session.perCall = true;
       const inputTokens = data.inputTokens ?? data.input_tokens;
       const { cacheReadTokens: cached, cacheWriteTokens: written, copilotUsage } = data;
       // The input tokens include both cache counts.
@@ -143,6 +183,11 @@ export function parseLine(message, session) {
         },
       ];
     }
+    case "session.usage_checkpoint":
+      if (typeof data.totalNanoAiu === "number") session.credits = data.totalNanoAiu / 1e9;
+      return [];
+    case "result":
+      return resultUsage(data, session);
     case "skill.invoked":
       return data.trigger === "agent-invoked" ? [] : [unreadOf(message.type)];
     default:
@@ -183,8 +228,15 @@ export default {
     ];
   },
   parseLine,
-  turn(context) {
-    return headlessTurn(this, context);
+  /** A turn that ended by itself without telling its usage says why, and its usage counts as not known (FIX-268). */
+  async turn(context) {
+    // A turn is one run of the CLI, which writes its session's checkpoints and its result record.
+    Object.assign(context.session, { untold: "the turn ended without its result record", credits: undefined });
+    const outcome = await headlessTurn(this, context);
+    const { untold, perCall, id } = context.session;
+    if (untold && !perCall && outcome.exit === 0 && !outcome.timedOut && !outcome.stopped)
+      context.emit({ type: "usage", ...(id ? { session: id } : {}), why: untold });
+    return outcome;
   },
   manual: [
     "Copilot CLI (interactive): in a shell with the printed environment, cd to the workspace and run",

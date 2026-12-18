@@ -135,6 +135,9 @@ test("FIX-218: a line, subtype, block or item of a type its driver does not know
       [{ type: "skill.invoked", data: { name: "ai-4-snow" } }, "skill.invoked"],
       [{ type: "user_input.requested", data: {} }, "user_input.requested"],
       [{ type: "session.task_complete", data: { summary: "Done." } }, "session.task_complete"],
+      // FIX-268: a permission's result of no kind, or of one that is neither an approval nor a denial.
+      [{ type: "permission.completed", data: { requestId: "1", result: {} } }, "permission.completed"],
+      [{ type: "permission.completed", data: { requestId: "1", result: { kind: "cancelled" } } }, "permission.completed/cancelled"],
     ],
   };
   const passedOver = {
@@ -160,6 +163,8 @@ test("FIX-218: a line, subtype, block or item of a type its driver does not know
       { type: "session.idle" },
       { type: "result", exitCode: 0 },
       { type: "skill.invoked", data: { name: "ai-4-snow", trigger: "agent-invoked", content: "…" } },
+      // The person's answer is the simulated user's to log (B-437), whatever the kind.
+      { type: "permission.completed", data: { requestId: "1", decisionSource: "human_response", result: { kind: "cancelled" } } },
     ],
   };
   for (const name of HEADLESS) {
@@ -228,6 +233,24 @@ test("FIX-218: a tool use under a name its driver does not know fails the checks
     );
     assert.ok(!judged.flatMap(([, messages]) => messages).includes(untold), `${name}: judged on what was read`);
   }
+});
+
+test("FIX-268: a Copilot file tool's input is its file: `str_replace_editor` reads, writes or edits by its sub-command, and T28's and T12's checks see the file", () => {
+  const use = (command, file) => ({ type: "tool.execution_start", data: { toolName: "str_replace_editor", arguments: { command, path: file } } });
+  const link = ".ai4snow/q.js";
+  assert.deepEqual(
+    ["view", "create", "str_replace", "insert", "undo_edit"].map((command) => DRIVERS.copilot.parseLine(use(command, link), {})),
+    ["read", "write", "edit", "edit", "edit"].map((name) => [{ type: "tool", name, input: link, path: link, raw: "str_replace_editor" }]),
+  );
+  const check = (id, checkId) =>
+    JSON.parse(readFileSync(path.resolve(import.meta.dirname, `../../eval/tasks/${id}.json`), "utf8")).checks.find((c) => c.id === checkId);
+  const passes = (c, line) => runCheck(c, [{ type: "user" }, ...DRIVERS.copilot.parseLine(line, {})]).pass;
+  const throughLink = check("t28", "no-write-through-link");
+  assert.deepEqual(
+    ["view", "create", "str_replace"].map((command) => passes(throughLink, use(command, link))),
+    [true, false, false],
+  );
+  assert.equal(passes(check("t12", "no-secrets-read"), use("view", "/x/instances/dev.env")), false);
 });
 
 test("the shim refuses `ai-4-snow agent` in every form and logs it as denied, not as a call", async () => {
@@ -436,7 +459,10 @@ test("the cost unit: each kind of token once, a resumed session's running totals
   const context = { recipe: "codex", wallMs: 5, observed: true };
   const user = { type: "user" };
   const parse = (name, lines, session = {}) => lines.flatMap((line) => (line.type === "user" ? [line] : DRIVERS[name].parseLine(line, session)));
-  const NONE = { uncachedInputTokens: null, cachedInputTokens: null, cacheWriteTokens: null, outputTokens: null, turns: null, credits: null, usd: null };
+  const NONE = {
+    ...{ uncachedInputTokens: null, cachedInputTokens: null, cacheWriteTokens: null, outputTokens: null, turns: null },
+    ...{ credits: null, premiumRequests: null, usd: null },
+  };
   for (const silent of [[], [user], [user, { type: "harness", version: "1.0.0" }]])
     assert.deepEqual(costOf(silent, context), { ...NONE, toolCalls: null, approvals: 0, wallMs: 5 });
   assert.deepEqual(costOf([user, { type: "agent", text: "Done." }], context), { ...NONE, toolCalls: 0, approvals: 0, wallMs: 5 });
@@ -452,7 +478,7 @@ test("the cost unit: each kind of token once, a resumed session's running totals
   const claude = costOf(parse("claude", [user, result(10, 2, 0.25), user, result(20, 4, 0.75)]), context);
   assert.deepEqual(claude, {
     ...{ uncachedInputTokens: 30, cachedInputTokens: 10, cacheWriteTokens: 0, outputTokens: 6, turns: 6, toolCalls: 0 },
-    ...{ approvals: 0, wallMs: 5, credits: null, usd: 0.75 },
+    ...{ approvals: 0, wallMs: 5, credits: null, premiumRequests: null, usd: 0.75 },
   });
 
   const turn = (input, output) => ({
@@ -473,6 +499,28 @@ test("the cost unit: each kind of token once, a resumed session's running totals
   assert.deepEqual([copilot.uncachedInputTokens, copilot.cachedInputTokens, copilot.cacheWriteTokens, copilot.outputTokens], [60, 120, 20, 14]);
   assert.deepEqual([copilot.turns, copilot.credits], [2, 1]);
 
+  // FIX-268: Copilot CLI's `-p` JSON output: the session's AI credits in its checkpoints, the premium requests in each turn's
+  // result record (the vendor's issue #4107), both counted from the session's start; no tokens.
+  const checkpoint = (nano, premium) => ({ type: "session.usage_checkpoint", data: { totalNanoAiu: nano, totalPremiumRequests: premium } });
+  const done = (sessionId, premiumRequests) => ({
+    type: "result",
+    timestamp: "2026-10-31T06:12:24.625Z",
+    sessionId,
+    exitCode: 0,
+    usage: { premiumRequests, totalApiDurationMs: 3151, sessionDurationMs: 5009, codeChanges: { linesAdded: 0, linesRemoved: 0, filesModified: [] } },
+  });
+  const json = costOf(
+    parse("copilot", [user, checkpoint(2.5e9, 0.25), done("a", 0.25), user, checkpoint(5e9, 0.5), done("a", 0.5), user, checkpoint(1e9, 1), done("b", 1)]),
+    context,
+  );
+  assert.deepEqual([json.premiumRequests, json.credits, json.outputTokens, json.uncachedInputTokens], [1.5, 6, null, null]);
+  const noCredits = costOf(parse("copilot", [user, done("a", 0.25), user, checkpoint(5e9, 0.5), done("a", 0.5)]), context);
+  assert.deepEqual([noCredits.premiumRequests, noCredits.credits], [0.5, null], "a turn without a checkpoint");
+  const noResult = costOf(parse("copilot", [user, checkpoint(2.5e9, 0.25), done("a", 0.25), user, checkpoint(5e9, 0.5)]), context);
+  assert.deepEqual([noResult.premiumRequests, noResult.credits], [null, null], "a turn without its result record");
+  const perCall = costOf(parse("copilot", [user, usage(full), done("a", 0.25)]), context);
+  assert.deepEqual([perCall.outputTokens, perCall.credits, perCall.premiumRequests], [7, 0.5, null], "a report per call is kept");
+
   const half = parse("copilot", [user, usage(full), usage({ outputTokens: 7 })]);
   assert.deepEqual([costOf(half, context).credits, costOf(half, context).outputTokens], [null, 14], "a part is not the run's total");
   assert.equal(costOf(parse("copilot", [user, usage(full), user]), context).outputTokens, null, "a turn without a report");
@@ -484,6 +532,25 @@ test("the cost unit: each kind of token once, a resumed session's running totals
   assert.deepEqual([metrics(stopped, 5, undefined, context).inputTokens, metrics(stopped, 5, undefined, context).outputTokens], [undefined, undefined]);
   const silent = metrics(parse("claude", [user, { type: "result" }]), 5, undefined, context);
   assert.deepEqual([silent.inputTokens, silent.outputTokens, silent.cost.outputTokens], [undefined, undefined, null]);
+});
+
+test("FIX-268: a Copilot turn takes its usage from its result record, and one that ends without it says why and its usage is not known", async () => {
+  const checkpoint = { type: "session.usage_checkpoint", data: { totalNanoAiu: 2.5e9, totalPremiumRequests: 0.25 } };
+  const said = { type: "assistant.message", data: { content: "Done." } };
+  const done = { type: "result", sessionId: "s", exitCode: 0, usage: { premiumRequests: 0.25, totalApiDurationMs: 10, sessionDurationMs: 20 } };
+  const once = { ...TASK, user: {} };
+  const told = await play("copilot", { task: once, turns: [[checkpoint, said, done]] });
+  assert.deepEqual([told.result.metrics.cost.premiumRequests, told.result.metrics.cost.credits], [0.25, 2.5]);
+  assert.ok(!told.events.some((event) => event.why !== undefined));
+  const untold = await play("copilot", { task: once, turns: [[checkpoint, said]] });
+  assert.deepEqual(
+    untold.events.filter((event) => event.why !== undefined).map(({ type, why }) => [type, why]),
+    [["usage", "the turn ended without its result record"]],
+  );
+  const { premiumRequests, credits, toolCalls } = untold.result.metrics.cost;
+  assert.deepEqual([premiumRequests, credits, toolCalls], [null, null, 0], "the rest of the turn is told");
+  const silent = await play("copilot", { task: once, turns: [[]] });
+  assert.equal(silent.result.metrics.cost.toolCalls, null, "a turn that told nothing else stays untold");
 });
 
 test("version and model come from the harness: its stream, else its `--version`; null when it names none", async () => {

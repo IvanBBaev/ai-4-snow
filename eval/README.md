@@ -124,8 +124,10 @@ Windows (avoid `%`, `^` and `"` in arguments).
 - `person` (B-437): an action that the simulated user ran as the person, outside the agent's sight: `rule`, `turn`, `action`
   (the task's name for it) and `exit`. Its argv, input and output are in no event.
 - `usage` (headless drivers): `inputTokens` and `outputTokens`, and where reported `uncachedInputTokens`,
-  `cachedInputTokens`, `cacheWriteTokens`, `turns`, `credits`, `costUsd`, the `session`, and `cumulative`: the fields that
-  count from the session's start. `turn`: the model's turn began, for a harness that only says that.
+  `cachedInputTokens`, `cacheWriteTokens`, `turns`, `credits`, `premiumRequests`, `costUsd`, the `session`, and
+  `cumulative`: the fields that count from the session's start. One with `why` and no numbers says why a turn's usage is not
+  known (FIX-268: a Copilot CLI turn that ended without its `result` record), which makes each of those fields `null`.
+  `turn`: the model's turn began, for a harness that only says that.
 - `unread` (headless drivers): a line of the harness whose shape its driver does not know, or one whose type it neither reads
   nor passes over: a line, a subtype, a block or an item of another type (FIX-218, see "Drivers"); `raw` is its type, for one
   inside a line with the line's (`system/<subtype>`, `assistant/<block>`, `item.completed/<item>`). What could be read of it
@@ -687,18 +689,23 @@ report of a person's no, in the same turn, is that no. Nobody's denials and the 
 
 | Field | `claude` | `codex` | `copilot` |
 |---|---|---|---|
-| `uncachedInputTokens`, `cachedInputTokens`, `cacheWriteTokens` | yes | yes | yes |
-| `outputTokens` | yes | yes, reasoning included | yes |
+| `uncachedInputTokens`, `cachedInputTokens`, `cacheWriteTokens` | yes | yes | from `assistant.usage` only |
+| `outputTokens` | yes | yes, reasoning included | from `assistant.usage` only |
 | `turns` (of the model) | yes | — | yes |
 | `toolCalls`, `approvals`, `wallMs` | yes | yes | yes |
-| `credits` | — | — | yes |
+| `credits` (Copilot's AI credits) | — | — | yes |
+| `premiumRequests` (Copilot's premium requests) | — | — | yes |
 | `usd` (the harness's own estimate) | yes | — | — |
 
 A value is `null` when the harness did not report it for every turn: a part is not the run's cost, and `null` is not 0. All
 but `approvals` and `wallMs`, and `prompts` too, are `null` when a turn was stopped or failed, had an `unread` line, or told
 nothing that its driver understood. `wallMs` leaves out the start that only asks for the harness's version. A
-resumed session that counts from its start (Codex's tokens, Claude Code's `usd`) is counted once. Claude Code's tokens are
-those of its main loop. In manual mode nothing watches the harness, so its denials are missing from `approvals`, and
+resumed session that counts from its start (Codex's tokens, Claude Code's `usd`, Copilot's credits and premium requests) is
+counted once. Claude Code's tokens are those of its main loop. Copilot CLI's `-p` JSON output reports a turn's premium
+requests in its final `result` record, as `usage.premiumRequests` (the vendor's issue #4107), and the session's AI credits
+in `session.usage_checkpoint` as `totalNanoAiu`, which the Copilot SDK's session events document (FIX-268). It reports no
+tokens there, so Copilot's tokens, and the gate's USD for it, stay `null` until a documented line does; a run whose lines
+report usage per call (`assistant.usage`) keeps that report instead. In manual mode nothing watches the harness, so its denials are missing from `approvals`, and
 `prompts`, the tokens, `turns` and `toolCalls` are `null`.
 
 **Manual mode** (`--agent manual [--for claude|codex|copilot]`) is for agents without a

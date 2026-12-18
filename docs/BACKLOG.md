@@ -21969,7 +21969,10 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      list as step 6 reads the script's own; a never-list write so added is never-blocked.
 - **Acceptance criteria:** each draft's form is refused as stated, with BLOCKED rows on both paths;
   an allowed read-only helper and a built query without `javascript:` still pass; step 6's two forms
-  and step 7's form are never-blocked on the walk under every flag.
+  and step 7's form are never-blocked on the walk under every flag. Its two residuals that stay X (a
+  name only two list or member literals spell, on the scan; a name only two literals spell, joined by a
+  route the reader does not follow, on the walk) are named in its Limits as FIX-292's (the lead's call of
+  09:55, 2026-12-18).
 
 ### FIX-157 — A bare secret in a free-text `--reason` or `--ticket` is masked in the trailer and the journal
 - **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -25969,9 +25972,17 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      the script can name a never-list target, X elsewhere).
   4. A record the script created that reaches a getter or a function stored on a record as its
      receiver is followed as in step 1.
+  5. By the lead's calls of 06:55 and 09:55, 2026-12-18 (review rounds 2 and 3): a record that escapes to
+     anything the analyzer cannot follow precisely counts as written by any method, by one predicate (may
+     unseen code write it), which holds unless every use of the record is on the analyzer's list of uses
+     it can follow; a never-list record so reached is never-blocked, and a record on an unnamed table is
+     refused whatever the allow. For those two, handing the record to unseen code as a plain argument
+     (directly, in a map or a set, or through a closure) is such an escape; a record on a literal ordinary
+     table keeps today's verdict, and the script-include limit stays documented.
 - **Acceptance criteria:** each form is refused as stated on both paths with its BLOCKED rows; the same
   function called with a record on a table the parameters name, a `with` on an object the analyzer types
-  and a list nothing else refills keep their verdicts; the developer negative corpus keeps 0 blocks.
+  and a list nothing else refills keep their verdicts; the developer negative corpus keeps 0 blocks, and
+  every other new false block is named in the Limits with its workaround.
 - **Tests to add:** each form and its neighbour, on both paths, in and out of a frame.
 
 ### FIX-286 — A part-of-name filter on a named record's table is refused only where its value can match a named record
@@ -26100,7 +26111,12 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   follow escapes as well. The detail stays in the private record (OD-64). Also the form FIX-152's
   round 10 moved here by the lead's call of 00:25, 2026-12-18 (step 4): round 9 never-blocked it on the
   walk, and round 10 gives it `main`'s verdict. Its route through a replacement run by `.apply` with a
-  run-time fill is folded in as round 1b by the lead's call of 03:35, 2026-12-18.
+  run-time fill is folded in as round 1b by the lead's call of 03:35, 2026-12-18. FIX-156's two
+  residuals are routed here by the lead's call of 09:55 (OD-77 E17-Q1): on the scan, a never-list name
+  that only two list or member literals spell, each parsing alone, and on the walk, a name that only two
+  literals spell, joined by a route the reader does not follow; whichever of the two items lands second
+  adds their rows. By the lead's call of 05:02, no limit of this item is worded as a pass: a node that a
+  run-time value reaches is never a pass when the script's own text reaches it too.
 - **Files:** `src/analyzer/**`, `test/analyzer/**` (the parts after FIX-222), the never list's tests,
   SECURITY.md, CHANGELOG.md.
 - **What to do:** the reviewer's structural fix, on each path:
@@ -26398,6 +26414,61 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Acceptance criteria:** a value past 1,024 characters after an unclosed brace is masked in every
   reading; the linear-scan tests pass.
 - **Tests to add:** tails past the cap in each reading.
+
+### FIX-307 — The four forms masking version 24 leaves as D1 limits are masked where a narrow rule keeps its neighbour printing
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-295 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-295's review, round 1, its four drafts (unmasked values that show at version 21 too;
+  D1 limits of the cut by the lead's call of 08:10, 2026-12-18, OD-77 E17-Q1, each with the neighbour a
+  rule would mask, in SECURITY.md's rows 9 to 12): an object branch after a line that ends in neither
+  `?` nor `:`; a `//` branch after a code or blank line; a value a `/` swallows two or more lines after
+  the open quote; an operator-led continuation after a line that ends in no group.
+- **Files:** `src/mask/text.ts`, `src/mask/masking.json`, `test/mask-residue.test.js`, SECURITY.md,
+  CHANGELOG.md.
+- **What to do:** for each form, try the narrowest rule inside a secret's value and measure it as FIX-295
+  did (over-masking against the version before it, on the tracked text files read three ways). A rule
+  is taken only under 2 % and with its row's neighbour printing; a form not taken keeps its row with the
+  figure that ruled it out.
+- **Acceptance criteria:** each form taken is masked in the readings where it showed, its neighbour
+  prints, and masking twice changes nothing; the masking version rises once and relaxes nothing.
+- **Tests to add:** each form and its neighbour in the three readings; the over-masking check.
+
+### FIX-308 — The analyzer's did-you-mean check is sub-quadratic, and a fail-closed work bound refuses a script it cannot finish
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** — · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** the analyzer lane's measure of 06:54, 2026-12-18, on `main` 25b0c677: CORR-UNDEFINED-VAR's
+  did-you-mean compares each undeclared name with every declared one, so a script with many of both takes
+  time quadratic in their number (0.5 s for 39 KB, 1.7 s for 79 KB, 6.6 s for 159 KB; about two to three
+  hours at the 5 MB input limit). Analysis has no time budget (`--timeout` bounds only the
+  instance call), so the command does not answer, though nothing is sent. Older than the cut's items; in
+  the cut by the lead's calls of 06:55 and 09:55, 2026-12-18: an analysis that does not finish is no
+  verdict the person can act on.
+- **Files:** the did-you-mean of `CORR-UNDEFINED-VAR` (`src/analyzer/**`), the linear tests,
+  `test/analyzer/**`, SECURITY.md, CHANGELOG.md.
+- **What to do:** the did-you-mean looks a name up in an index of the declared names by length and by a
+  deletion neighbourhood for distance up to 2, so each lookup is near constant; a fail-closed work bound
+  stays as the backstop: past it the script is refused unread, as the analyzer's other bounds refuse,
+  never with the check skipped (skipping would lower a typo's block to a warning).
+- **Acceptance criteria:** the measured shape is linear in a ratio row of the linear tests; a typo within
+  distance 2 of a declared name is still named; a script past the bound is refused with its reason.
+- **Tests to add:** the ratio row, the typo neighbours, and the bound's refusal.
+
+### FIX-309 — A whole-analysis work budget refuses a script any super-linear path would keep busy
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-308 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** the analyzer lane's measure of 06:54, 2026-12-18 (class other by the lead's call of 09:55:
+  a command that does not answer sends nothing): nothing bounds analysis as a whole, so any super-linear
+  path a later rule adds would again make the command not answer.
+- **Files:** the analyzer's entry (`src/analyzer/**`), `src/cli.ts`, the linear tests, SECURITY.md.
+- **What to do:** one work budget for the whole analysis, counted in the reader's steps rather than in
+  time, refuses unread past it, with its reason; the budget is set so that the developer negative
+  corpus and the largest accepted scripts of the tests finish well inside it.
+- **Acceptance criteria:** a script past the budget is refused with its reason on both paths; the corpus
+  keeps 0 blocks; FIX-138's cold-start figures do not move.
+- **Tests to add:** the refusal, and a script just inside the budget.
 
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·

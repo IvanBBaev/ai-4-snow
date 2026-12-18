@@ -117,7 +117,6 @@ import {
   FUNCTION_TEXT,
   MARK_SHORT,
   MARK_TEXT,
-  MARK_MIXED,
   MARK_UNKNOWN,
   NULL_TEXT,
   NUMBER_METHODS,
@@ -146,7 +145,8 @@ import {
   joinedElement,
   jsonStrings,
   letterRuns,
-  wholeDecodings,
+  decodedRuns,
+  groupTexts,
   maySpellSwitchMethod,
   mixedOnly,
   mixedSilentView,
@@ -2136,13 +2136,14 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
       const decoded = decodedInput(DECODERS[path], input);
       const letters = Object.hasOwn(LETTER_DECODERS, path) ? LETTER_DECODERS[path] : undefined;
       if (letters !== undefined) return keptLetters(decoded, input, letters);
-      // A decoder by groups (base64): a switch method's whole name a known text of the script's own spells decoded
-      // alone, beside a value read at run time (FIX-292 round 3, the lead's call of 05:02, 2026-12-18).
+      // A decoder by groups (base64): the runs of a switch method's name the script's own known texts make decoded where
+      // they stand, open beside a value read at run time (the straddle's X, the lead's call on decodings), a whole name
+      // among them never-blocked (the lead's call of 05:02, 2026-12-18).
       const decoding = DECODERS[path];
       if (decoding === undefined || ownText(decoded) || ownText(input) || inProgress(input)) return decoded;
-      const whole = wholeDecodings(input, decoding, DECODED_OPEN, switchText);
-      if (whole === undefined) return choiceOf([decoded, MARK_TEXT]);
-      return whole.length === 0 ? decoded : choiceOf([decoded, ...whole]);
+      const runs = decodedRuns(input, groupTexts(decoding), DECODED_OPEN, switchText);
+      if (runs === undefined) return choiceOf([decoded, MARK_TEXT]);
+      return runs.length === 0 ? decoded : choiceOf([decoded, ...runs]);
     });
     // Another candidate of the callee gives what the analyzer does not read here.
     if (decoder.others) out.push(UNKNOWN_NAME);
@@ -2235,36 +2236,34 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     const own = read.every(ownText);
     if (seq.length < SHORTEST_SWITCH && !seq.some((code) => code.many)) return own ? MARK_SHORT : MARK_UNKNOWN;
     if (own) return MARK_TEXT;
-    if (!read.some((name) => holdsText(name))) return MARK_UNKNOWN;
-    // The script's own codes beside a value read at run time (the lead's call on decodings): at least the straddle's X,
-    // and a switch method's whole name its known codes spell together, beside it.
-    const whole: SpelledName[] = [];
+    // The script's own codes beside a value read at run time (the lead's call on decodings): the runs of a switch
+    // method's name its known codes spell together, open where another code stands beside them (the straddle's X).
+    const segments: SpelledName[] = [];
     let known: number[] = [];
     const spell = (): void => {
-      let text: string | undefined;
       try {
-        text = known.length > 0 ? codes(...known) : undefined;
+        if (known.length > 0) segments.push(textName(codes(...known)));
       } catch {
-        text = undefined;
+        // Codes the call throws on give no characters.
       }
-      for (const match of text?.matchAll(NAME_RUN) ?? [])
-        if (switchText(match[0])) whole.push({ kind: "join", parts: [DECODED_OPEN, textName(match[0]), DECODED_OPEN] });
       known = [];
     };
     for (const code of seq) {
       if (code.value !== undefined) known.push(code.value);
-      else spell();
+      else {
+        spell();
+        segments.push(DECODED_OPEN);
+      }
     }
     spell();
-    return choiceOf([MARK_MIXED, ...whole]);
+    const runs = letterRuns({ kind: "join", parts: segments }, "none", DECODED_OPEN, switchText);
+    return runs === undefined ? choiceOf([MARK_UNKNOWN, MARK_TEXT]) : choiceOf([MARK_UNKNOWN, ...runs]);
   };
   /**
-   * The mark a decoding the reader cannot fold makes of a value (FIX-152 rounds 3 and 4; the lead's call on decodings):
-   * a value read at run time alone, an unknown part; the script's own text alone, MARK_TEXT; both, MARK_MIXED; else one
-   * it cannot tell.
+   * The mark a decoding the reader cannot fold makes of a value (FIX-152 rounds 3 and 4): a value read at run time
+   * alone, an unknown part; the script's own text alone, MARK_TEXT; else one it cannot tell.
    */
-  const markOf = (reading: SpelledName): SpelledName =>
-    allUnknown(reading) ? UNKNOWN_NAME : ownText(reading) ? MARK_TEXT : holdsText(reading) ? MARK_MIXED : MARK_UNKNOWN;
+  const markOf = (reading: SpelledName): SpelledName => (allUnknown(reading) ? UNKNOWN_NAME : ownText(reading) ? MARK_TEXT : MARK_UNKNOWN);
   /** The few texts a code may be (codesOf): a text, a choice of them, at most MAX_ITEMS; undefined for any other. */
   const codeTexts = (reading: SpelledName): string[] | undefined => {
     const out = new Set<string>();
@@ -7643,8 +7642,6 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
 
 /** The strings a part may be, read as a choice of them; more is unknown (B-019's bound on a choice). */
 const MAX_CHOICES = 16;
-/** A run of name characters, as the never list's grammar reads a name. */
-const NAME_RUN = /[A-Za-z0-9_$]+/g;
 /** The operands of wrappers followed at most; past it a reader takes the expression for any value (fail closed). */
 const MAX_CANDIDATES = 64;
 /** A path or a root past MAX_CANDIDATES: any one. */

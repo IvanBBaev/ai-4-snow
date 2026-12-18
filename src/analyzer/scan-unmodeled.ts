@@ -42,7 +42,6 @@ import {
   JSON_PART,
   MARK_SHORT,
   MARK_TEXT,
-  MARK_MIXED,
   MARK_UNKNOWN,
   NULL_TEXT,
   NUMBER_METHODS,
@@ -56,7 +55,6 @@ import {
   containerNames,
   decodedInput,
   allUnknown,
-  holdsMark,
   holdsText,
   inProgress,
   engineDecoding,
@@ -64,7 +62,8 @@ import {
   htmlText,
   jsonStrings,
   letterRuns,
-  wholeDecodings,
+  decodedRuns,
+  groupTexts,
   maySpellSwitchMethod,
   mixedOnly,
   mixedSilentView,
@@ -129,7 +128,8 @@ function unreadParts(): (root: SpelledName) => boolean {
       low.set(name, order.get(name)!);
       open.push(name);
       onOpen.add(name);
-      if (name.kind === "unknown" && name !== RUNTIME_NAME) unread.add(name);
+      // A part beside a decoding's own run (DECODED_OPEN) is the value read at run time beside it: the run is read.
+      if (name.kind === "unknown" && name !== RUNTIME_NAME && name !== DECODED_OPEN) unread.add(name);
       frames.push({ name, parts: name.kind === "join" ? name.parts : name.kind === "choice" ? name.of : [], next: 0 });
     };
     enter(root);
@@ -4042,15 +4042,15 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
     if (runtimeText(s, e)) return UNKNOWN_NAME;
     if (ownRange(s, e)) return MARK_TEXT;
     // The script's own text and a part the scan does not know (FIX-292 round 3, the lead's call of 05:02, 2026-12-18):
-    // the known parts where the join reader reads them, each alternative decoded apart (decodedInput), and where the
-    // script's own text may reach a part it reads as unknown (reachedPieces), a decoding both reach (the lead's call on
-    // decodings: MARK_MIXED, at least the straddle's X; foldCall keeps the whole names those literals spell decoded
-    // alone), past the reader's bounds the script's own text (fail closed).
+    // the known parts where the join reader reads them, each alternative decoded apart (decodedInput); where the script's
+    // own text may reach a part it reads as unknown (reachedPieces), foldCall keeps the runs the texts those literals may
+    // make give decoded (the lead's call on decodings: the straddle's X), and past the reader's bounds, or more literals
+    // than ownCombos joins, the decoding is the script's own text (fail closed).
     const known = holdsText(name) ? name : MARK_UNKNOWN;
     const pieces = reachedPieces(s, e);
     if (pieces === undefined) return choiceOf([known, MARK_TEXT]);
     if (!pieces.some(telling)) return known;
-    return ownCombos(pieces) === undefined ? choiceOf([known, MARK_TEXT]) : choiceOf([known, MARK_MIXED]);
+    return ownCombos(pieces) === undefined ? choiceOf([known, MARK_TEXT]) : known;
   };
   /** A literal with a letter or a digit, which may be the script's own part of a value (reachedPieces). */
   const telling = (piece: SpelledName): boolean => piece.kind === "text" && /[A-Za-z0-9]/.test(piece.text);
@@ -4147,29 +4147,30 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
             });
             name = parts.length === 1 ? parts[0]! : { kind: "join", parts };
           } else if (own) name = args.length < SHORTEST_SWITCH ? MARK_SHORT : MARK_TEXT;
-          else if (args.some(([s, e], i) => values[i] !== undefined || ownRange(s, e))) {
-            // The script's own codes beside a value read at run time (the lead's call on decodings): at least the
-            // straddle's X, and a switch method's whole name its known codes spell together, beside it.
-            const whole: SpelledName[] = [];
+          else {
+            // The script's own codes beside a value read at run time (the lead's call on decodings): the runs of a switch
+            // method's name its known codes spell together, open where another code stands beside them (the straddle's X).
+            const segments: SpelledName[] = [];
             let known: number[] = [];
             const spell = (): void => {
-              let text: string | undefined;
               try {
-                text = known.length > 0 ? codes(...known) : undefined;
+                if (known.length > 0) segments.push(textName(codes(...known)));
               } catch {
-                text = undefined;
+                // Codes the call throws on give no characters.
               }
-              for (const match of text?.matchAll(/[A-Za-z0-9_$]+/g) ?? [])
-                if (wholeSwitch(match[0])) whole.push({ kind: "join", parts: [DECODED_OPEN, textName(match[0]), DECODED_OPEN] });
               known = [];
             };
             for (const value of values) {
               if (value !== undefined) known.push(value);
-              else spell();
+              else {
+                spell();
+                segments.push(DECODED_OPEN);
+              }
             }
             spell();
-            name = choiceOf([MARK_MIXED, ...whole]);
-          } else name = MARK_UNKNOWN;
+            const runs = letterRuns({ kind: "join", parts: segments }, "none", DECODED_OPEN, wholeSwitch);
+            name = runs === undefined ? choiceOf([MARK_UNKNOWN, MARK_TEXT]) : choiceOf([MARK_UNKNOWN, ...runs]);
+          }
         }
       }
     } else if (args.length === 0) name = textName("undefined");
@@ -4198,21 +4199,26 @@ export function scanFolds(masked: MaskedSource, context: ScanFoldContext = {}): 
             ? choiceOf([name, UNREAD_NAME])
             : choiceOf([name, ...precise, ...runs.map((run): SpelledName => ({ kind: "join", parts: [UNKNOWN_NAME, textName(run), UNKNOWN_NAME] }))]);
       } else if (escapes === undefined && decoding !== undefined && !ownText(input) && !inProgress(input)) {
-        // A decoder by groups (base64): a switch method's whole name a known text of the script's own spells decoded
-        // alone, beside a value read at run time (as the walk reads it, the lead's call of 05:02, 2026-12-18).
-        const whole = wholeDecodings(input, decoding, DECODED_OPEN, wholeSwitch);
-        if (whole === undefined) name = choiceOf([name, MARK_TEXT]);
-        else if (whole.length > 0) name = choiceOf([name, ...whole]);
+        // A decoder by groups (base64): the runs of a switch method's name the script's own known texts make decoded
+        // where they stand, open beside a value read at run time (the straddle's X, the lead's call on decodings), a
+        // whole name among them never-blocked (as the walk reads it).
+        const runs = decodedRuns(input, groupTexts(decoding), DECODED_OPEN, wholeSwitch);
+        if (runs === undefined) name = choiceOf([name, MARK_TEXT]);
+        else if (runs.length > 0) name = choiceOf([name, ...runs]);
       }
       // A decoding the script's own literals reach through a part the join reader does not read (the lead's call on
-      // decodings): the whole names the texts they may make spell decoded alone, at any offset a part before it may
-      // leave, beside it (inputAt fails closed where they may make more than ownCombos reads).
-      if (decoding !== undefined && holdsMark(input, MARK_MIXED)) {
+      // decodings): the runs the texts they may make give decoded, open on both sides (inputAt fails closed where they
+      // may make more than ownCombos reads).
+      if (decoding !== undefined) {
         const combos = (inputs.get(call) ?? []).flatMap(([s, e]) => ownCombos(reachedPieces(s, e) ?? []) ?? []).map(textName);
         if (combos.length > 0) {
-          const whole = wholeDecodings({ kind: "join", parts: [DECODED_OPEN, choiceOf(combos)] }, decoding, DECODED_OPEN, wholeSwitch);
-          if (whole === undefined) name = choiceOf([name, MARK_TEXT]);
-          else if (whole.length > 0) name = choiceOf([name, ...whole]);
+          const reached: SpelledName = { kind: "join", parts: [DECODED_OPEN, choiceOf(combos), DECODED_OPEN] };
+          const runs =
+            escapes !== undefined
+              ? letterRuns(reached, escapes, DECODED_OPEN, wholeSwitch)
+              : decodedRuns(reached, groupTexts(decoding), DECODED_OPEN, wholeSwitch);
+          if (runs === undefined) name = choiceOf([name, MARK_TEXT]);
+          else if (runs.length > 0) name = choiceOf([name, ...runs]);
         }
       }
     }

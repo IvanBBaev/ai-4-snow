@@ -243,9 +243,11 @@ export type VerifyResult = "verified" | "unverified" | "not-found" | "unexplaine
  * that the nonce proves refused unspent, or that history resolved `ran: "no"`, did not), so new work after a posting is
  * a new file. The new card voids the name's earlier live cards (a `void` line, `why: "plan"`, before its `card` line),
  * and `story approve` and `story apply` refuse a void card. A card is void while a `void` line follows its latest
- * `card` line. The step's state and `--decide <step>` follow its latest card, and its place among the steps is that of
- * its latest `card` line. `story preview` gives the name in its answer and on the card; B-906's fold and the journal
- * lines that name a step read it (`resolved` names its posting's `runId`).
+ * `card` line, and a `void` line voids for good the card's signatures made before it: a fresh `card` line brings back
+ * the card but not them, so only a signature made after that line is checked and spent. The step's state and
+ * `--decide <step>` follow its latest card, and its place among the steps is that of its latest `card` line.
+ * `story preview` gives the name in its answer and on the card; B-906's fold and the journal lines that name a step
+ * read it (`resolved` names its posting's `runId`).
  */
 export type StepName = string;
 

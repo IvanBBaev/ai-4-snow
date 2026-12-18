@@ -9,7 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { s0, s1, stepsOf } from "../../build/story/flow.js";
-import { DOCUMENTATION, createHarness, mutate, reconciles, runStory, violations } from "../support/story-deps.mjs";
+import { DOCUMENTATION, PROFILE, createHarness, mutate, reconciles, runStory, violations } from "../support/story-deps.mjs";
 import { PORTS } from "../support/story-ports.mjs";
 import { SCHEMAS } from "../support/schema.mjs";
 
@@ -139,8 +139,8 @@ test("--decide refuses a step name the story does not have, and story preview a 
   const posts = () => harness.record.filter((entry) => entry.what === "post").length;
   const before = posts();
   const decided = await harness.invoke(["story", "approve", run.story, "--decide", "c9", "--as", "applied", "--reason", "no such step"]);
-  assert.equal(decided.exit, 64, JSON.stringify(decided.output));
-  assert.match(decided.output.message, /--decide c9: story s0 has no step of that name/);
+  assert.deepEqual([decided.exit, decided.output.failure], [64, "usage"], JSON.stringify(decided.output));
+  assert.match(decided.output.message, /\bc9\b/);
   const changeSet = readFileSync(path.join(folder, "changes", "c2.json"), "utf8");
   for (const [where, name] of [
     ["other", "c2.json"],
@@ -152,10 +152,43 @@ test("--decide refuses a step name the story does not have, and story preview a 
     mkdirSync(path.join(folder, where), { recursive: true });
     writeFileSync(path.join(folder, where, name), changeSet);
     const previewed = await harness.invoke(["story", "preview", run.story, "--changes", path.join(".ai4snow", "stories", run.story, where, name)]);
-    assert.equal(previewed.exit, 64, `${where}/${name}: ${JSON.stringify(previewed.output)}`);
-    assert.match(previewed.output.message, /the change set is the file changes\/<step>\.json in the story's folder/);
+    assert.deepEqual([previewed.exit, previewed.output.failure], [64, "usage"], `${where}/${name}: ${JSON.stringify(previewed.output)}`);
   }
   assert.equal(posts(), before, "nothing was sent");
+});
+
+test("a step's name takes a new card while it is the latest step and none of its cards posted, and refuses one after it posted (FIX-236)", async () => {
+  const steps = stepsOf(s0());
+  const at = (name, step) => steps.findIndex((entry) => entry.name === name && entry.step === step && !entry.refused);
+  const changes = (id, step) => path.join(".ai4snow", "stories", id, "changes", `${step}.json`);
+  const preview = (harness, id, step) => harness.invoke(["story", "preview", id, "--changes", changes(id, step), "-i", PROFILE.name]);
+  // Stopped before the person signed c1's card, then resumed: a fresh card for c1 keeps the name, and c1 stays one step.
+  {
+    const { harness, run } = await runStory(s0(), { stopBefore: at("approve", "c1") });
+    assert.equal((await harness.invoke(["story", "frame", run.story, "resume"])).exit, 0);
+    const file = path.join(harness.cwd, changes(run.story, "c1"));
+    const doc = JSON.parse(readFileSync(file, "utf8"));
+    doc.phase = `${doc.phase}-b`;
+    writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`);
+    const again = await preview(harness, run.story, "c1");
+    assert.deepEqual([again.exit, again.output.step], [0, "c1"], JSON.stringify(again.output));
+    assert.notEqual(again.output.card, run.flow.cards.c1, "a new card");
+    const status = (await harness.invoke(["story", "status", run.story])).output;
+    assert.deepEqual(
+      status.steps.map(({ step, state }) => [step, state]),
+      [["c1", "previewed"]],
+    );
+  }
+  // c1 posted and verified: its name takes no new card, and new work is a new file; c2 previews.
+  {
+    const { harness, run } = await runStory(s0(), { stopBefore: at("preview", "c2") });
+    assert.equal((await harness.invoke(["story", "frame", run.story, "resume"])).exit, 0);
+    const refused = await preview(harness, run.story, "c1");
+    assert.deepEqual([refused.exit, refused.output.failure], [64, "usage"], JSON.stringify(refused.output));
+    assert.match(refused.output.message, /\bc1\b.*has posted/);
+    const next = await preview(harness, run.story, "c2");
+    assert.deepEqual([next.exit, next.output.step], [0, "c2"], JSON.stringify(next.output));
+  }
 });
 
 test("removing a step fails an invariant: the signature, the preview, the CHECK and any journal line", async () => {

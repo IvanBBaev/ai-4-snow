@@ -3,13 +3,13 @@ import { fake } from "../fakes/machine.js";
 import { contract } from "../fakes/contract.js";
 import { journalEvent, state } from "../fakes/examples.js";
 
-/** Two steps' preview and card lines after the frame's: each step's name is its change set's file name (FIX-236). */
+/** Two steps' preview and card lines after the frame's, and a third preview whose card was refused (FIX-236). */
 const envelope = { v: 1, at: journalEvent.at, epoch: journalEvent.epoch, prev: journalEvent.prev, h: journalEvent.h };
 const previewed = (seq, step) => [
   { ...envelope, seq, type: "preview", step, runId: `run-${step}`, operations: 1, records: 0, tables: ["x_acme_story_item"] },
   { ...envelope, seq: seq + 1, type: "card", step, cardHash: "c".repeat(64), kind: "data", operations: 1, dependsOn: [] },
 ];
-const twoSteps = [journalEvent, ...previewed(2, "c1"), ...previewed(4, "c2")];
+const twoSteps = [journalEvent, ...previewed(2, "c1"), ...previewed(4, "c2"), previewed(6, "c3")[0]];
 
 contract({
   module: "machine",
@@ -20,7 +20,7 @@ contract({
   cases: {
     "an apply on a step that is not approved is refused with precondition: approval": (api) => api.guard(state, "apply")?.reason === "approval",
     "a fold gives one state per story": (api) => api.fold([], 0).story === "demo-story",
-    "a fold keys each step by the name its journal lines carry, in the order the journal first names them (FIX-236)": (api) =>
+    "a step exists from its first card line, keyed by the name that line carries, in the order of those lines (FIX-236)": (api) =>
       JSON.stringify(api.fold(twoSteps, 0).steps.map(({ step }) => step)) === JSON.stringify(["c1", "c2"]),
   },
 });

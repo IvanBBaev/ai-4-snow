@@ -174,7 +174,8 @@ function nextOf(state) {
   };
 }
 
-const STEP_AFTER = { preview: "previewed", approval: "approved", intent: "intent", posting: "posting", void: "void" };
+// A step exists from its first card line (FIX-236): a preview whose card was refused names no step.
+const STEP_AFTER = { approval: "approved", intent: "intent", posting: "posting", void: "void" };
 
 const machine = {
   REFUSAL_TABLE: refusals,
@@ -187,6 +188,8 @@ const machine = {
       else if (event.type === "pause") frame.state = "paused";
       else if (event.type === "resume" && (frame.state === "stopped" || frame.state === "paused")) frame.state = "active";
       else if (event.type === "close") frame.state = "closed";
+      else if (event.type === "card") steps.set(event.step, "previewed");
+      else if (!steps.has(event.step)) continue;
       else if (event.type in STEP_AFTER) steps.set(event.step, STEP_AFTER[event.type]);
       else if (event.type === "outcome") steps.set(event.step, event.result === "applied" ? "applied" : event.result === "unknown" ? "unknown" : "failed");
       else if (event.type === "verify") steps.set(event.step, event.result === "verified" ? "verified" : "unverified");
@@ -784,6 +787,17 @@ const previewVerb = {
     const { events, state } = await stateOf(id);
     const refusal = (await port("story/machine")).guard(state, "preview");
     if (refusal) return refused(command, id, refusal, "the story does not take a preview now");
+    // FIX-236: a name carries its cards one after another. It takes a new card only while it is the story's latest step
+    // and none of its cards posted (a posting history resolved `ran: "no"` did not); new work is a new file.
+    const cardLines = events.filter((event) => event.type === "card");
+    if (cardLines.some((event) => event.step === step)) {
+      const notRun = (runId) => events.some((event) => event.type === "resolved" && event.runId === runId && event.ran === "no");
+      const posted = events.some((event) => event.type === "posting" && event.step === step && !notRun(event.runId));
+      if (posted || cardLines.at(-1).step !== step)
+        throw new UsageError(
+          `step ${step} ${posted ? "has posted" : "has a later step"}: its name takes no new card; new work is a new file changes/<step>.json`,
+        );
+    }
     const changeSet = (await port("story/changeset")).parse(readFileSync(full, "utf8"));
     if (changeSet.story !== id) throw new UsageError("the change set names another story");
     const frame = await frameOf(ctx.cwd, id);

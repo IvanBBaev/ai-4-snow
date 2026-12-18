@@ -22,10 +22,15 @@ value, and frames open on `synthetic` instances only.
 ## A step's name
 
 A step's name is its change set's file name without `.json` (FIX-236). The agent writes the change set as
-`changes/<step>.json` in the story's folder (`.ai4snow/stories/<id>/`), so one name is one step of its story, and the
-name matches card.v1's pattern, `^[a-z0-9][a-z0-9_-]{0,63}$`. `story preview <id> --changes <file>` refuses any other
-file (exit 64, before any request). It gives the name in its answer (`step`, story-preview.v1) and on the card. Every
-journal line of the step carries it, and B-906's fold keys the step by it. `story approve <id> --decide <step>` refuses
+`changes/<step>.json` in the story's folder (`.ai4snow/stories/<id>/`), and the name matches card.v1's pattern,
+`^[a-z0-9][a-z0-9_-]{0,63}$`. `story preview <id> --changes <file>` refuses any other file (exit 64, before any
+request). It gives the name in its answer (`step`, story-preview.v1) and on the card.
+
+A step exists from its first `card` line, so a preview whose card was refused names none. Its name carries its cards
+one after another. `story preview` takes the name again only while it is the story's latest step and none of its cards
+posted: a fresh card after a stop voided the signed one keeps the name (OD-66 E6-Q6), while new work after a posting
+is a new file. The step's state follows its latest card, B-906's fold keys the step by the name, and every journal
+line that names a step carries it (`resolved` names its posting's `runId`). `story approve <id> --decide <step>` refuses
 a name that no step of the story has; a row decision (`--as mine|not-mine`) names a row instead.
 
 ## The walking skeleton

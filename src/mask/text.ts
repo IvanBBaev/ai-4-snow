@@ -86,7 +86,7 @@
 // can encode a value past it.
 
 import { brokenScript, fieldName, MAX_PARSED, maskCode, maskLoose, maskRandom, namesSecret, parsesAsCode, setWideNames } from "./broken.js";
-import { maskConnections } from "./connection.js";
+import { maskConnections, setUnclosedBraceRead } from "./connection.js";
 import { MARKER } from "./marker.js";
 import { isSecretFieldName, secretTextPatterns, secretValueKind } from "./names.js";
 import { ENCODED_QUERY_OPERATORS, FIELD_VALUE_OPERATORS } from "./query-operators.js";
@@ -1439,6 +1439,9 @@ function bracedEnd(text: string, at: number, end: number): number | undefined {
   return undefined;
 }
 
+/** False while maskAsVersion22 reads: a braced value that never closes is then read as before FIX-305. */
+let unclosedBraceRead = true;
+
 /** The value after an operator at `at`: its span (without delimiters), and where scanning goes on. */
 function valueAt(text: string, at: number, end: number, mode: ValueMode): { start: number; end: number; next: number; quoted: boolean } | undefined {
   if (at >= end) return undefined;
@@ -1463,6 +1466,11 @@ function valueAt(text: string, at: number, end: number, mode: ValueMode): { star
     let close = closed;
     while (close < end && !/[\s;]/.test(text[close] as string) && !stop.test(text[close] as string)) close++;
     return { start: at, end: close, next: close, quoted: false };
+  }
+  // A braced value that never closes runs to the end of its line (FIX-305).
+  if (text[at] === "{" && unclosedBraceRead) {
+    const stopAt = lineEnd(text, at, end);
+    return { start: at, end: stopAt, next: stopAt, quoted: false };
   }
   let p = at;
   while (p < end && !stop.test(text[p] as string)) p++;
@@ -4457,11 +4465,23 @@ export function maskAsVersion19(text: string, kind: "script" | "text" | "query" 
 export function maskAsVersion20(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
   residueRead = false;
   try {
+    return maskAsVersion22(text, kind, context);
+  } finally {
+    residueRead = true;
+  }
+}
+
+/** For the tests: what version 22 (FIX-283) makes of a text, which FIX-305's reading only adds to. */
+export function maskAsVersion22(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
+  unclosedBraceRead = false;
+  setUnclosedBraceRead(false);
+  try {
     if (kind === "script") return maskScript(text, false, context).value;
     if (kind === "log") return maskLogLine(text, context).value;
     return maskText(text, kind, context);
   } finally {
-    residueRead = true;
+    unclosedBraceRead = true;
+    setUnclosedBraceRead(true);
   }
 }
 

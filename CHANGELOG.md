@@ -34,6 +34,8 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 - The masking, now version 22, masks a cookie's `name=value` after a bare comma that follows a masked pair (header
   or JSON form), a braced password to its balancing brace whatever it holds (an object under its name too) and the text glued after it, and,
   in `error.source`, a PEM body whose header lies outside the window (FIX-283); it only adds to what version 21 hides.
+- The masking, now version 23, masks a braced password value that never closes (`password={abc}}<value>`) to the end of its
+  line, a connection string's member or a JSON string, in every reading (FIX-305); a closed braced value reads as before.
 - `run --raw` runs only where the last wrapped run on the instance read `glide.installation.production`
   as `false` (kept in `live.json` with its time). With `true`, an unreadable answer or no run yet it
   is refused with zero requests: exit 3, kind `production` or `production-unknown`. `probe

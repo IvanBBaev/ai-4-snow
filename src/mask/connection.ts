@@ -35,6 +35,12 @@ function stringAround(text: string, from: number, to: number): string {
   return text.slice(start, end);
 }
 
+/** False while the tests read as version 22 did: a braced value that never closes then ends where an unbraced one does. */
+let unclosedBraceRead = true;
+export function setUnclosedBraceRead(on: boolean): void {
+  unclosedBraceRead = on;
+}
+
 /** Where the value in braces that starts at `from` ends (after its `}` and the text glued to it); -1 when it does not close, within AROUND characters. */
 function braceEnd(text: string, from: number): number {
   const stop = Math.min(text.length, from + AROUND);
@@ -72,6 +78,11 @@ export function maskConnections(text: string, count: { n: number }, query = fals
     } else if (quote === "{" && braceEnd(text, from) > 0) {
       // A value in braces (`Password={a;b}`) may hold a `;` too; `}}` is a `}` in it.
       end = braceEnd(text, from);
+    } else if (quote === "{" && unclosedBraceRead) {
+      // A braced value that never closes runs to the end of its string or line (FIX-305).
+      end = from;
+      while (end < text.length && end - from < AROUND && !STRING_END.test(text.charAt(end))) end++;
+      if (/["'`]/.test(text.charAt(end))) while (end > from && text.charAt(end - 1) === "\\") end--;
     } else {
       // Keys split by `;`: the value runs to the next one, white space too. Split by white space or `&`: to that.
       const stop = around.includes(";") ? /[;"'`\r\n]/ : /[\s;&"'`]/;

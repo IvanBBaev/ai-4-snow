@@ -96,6 +96,11 @@
       "version": 22,
       "relaxes": false,
       "what": "FIX-283: a cookie's `name=value` after a bare comma that follows a masked cookie pair (header or JSON form), a braced password read to its closing brace whatever quotes it holds and the text glued after it, and a PEM body in `error.source` whose header lies outside the window (the lines from the window's start to an END line, and a run of body-shaped lines at its start) are masked, added to what version 21 hides."
+    },
+    {
+      "version": 23,
+      "relaxes": false,
+      "what": "FIX-305: a braced password value that never closes (a doubled closing brace inside it and no closing brace after) is masked to the end of its field: the line, a connection string's member or a JSON string."
     }
   ],
   "fieldNames": [

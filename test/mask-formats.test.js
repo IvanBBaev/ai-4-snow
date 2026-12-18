@@ -12,7 +12,7 @@ import { MARKER, maskColumn, maskLogLine, maskResultString, maskScript, maskSour
 import { redactRun } from "../build/redact.js";
 import { REPO_ROOT } from "../scripts/review-gate.mjs";
 import { importsOf } from "./support/imports.mjs";
-import { maskText } from "../build/mask/text.js";
+import { maskAsVersion22, maskText } from "../build/mask/text.js";
 import { bracedAndCookieForms, showing } from "./support/mask-corpus.mjs";
 
 const M = MARKER;
@@ -682,4 +682,51 @@ test("FIX-283: a braced password is masked whole in the free-text reading too, a
     assert.equal(once, expected, text);
     assert.equal(maskText(once), once, text);
   }
+});
+
+test("FIX-305: a braced password that never closes is masked to the end of its field in every reading; a closed one reads as version 22 reads it", () => {
+  const V = ["Zq7", "kd9wp"].join("");
+  const readings = { script: (t) => maskScript(t).value, text: (t) => maskText(t), log: (t) => maskLogLine(t).value, result: (t) => maskResultString(t).value };
+  for (const text of [
+    `password={abc}}${V}`,
+    `password={abc}}${V};x=1 tail`,
+    `password={abc}}${V} tail more`,
+    `Server=h;Password={abc}}${V};U=1`,
+    `{"cs": "Server=h;Password={abc}}${V};U=1", "n": 2}`,
+  ]) {
+    for (const [name, read] of Object.entries(readings)) {
+      // A result string keeps `name=value` pairs; a connection string's member is masked in it.
+      if (name === "result" && !/Server=/.test(text)) continue;
+      const once = read(text);
+      assert.ok(!once.includes(V) && once.includes(M), `${name}: ${text} -> ${once}`);
+      assert.equal(read(once), once, `${name} twice: ${text}`);
+    }
+  }
+  assert.equal(maskLogLine(`password={abc}}${V};x=1 tail`).value, `password=${M}`);
+  assert.equal(maskText(`Server=h;Password={abc}}${V};U=1`), `Server=h;Password=${M}`);
+  // A closed braced value and the text after it, and a brace that is no password's, read as version 22 reads them.
+  for (const text of ["password={abc} tail", "password={abc}def;x=1 tail", "Server=h;Password={a;b}cd;U=1", "note={abc}}x tail", '{"a": 1} tail'])
+    for (const [kind, read] of [
+      ["script", readings.script],
+      ["text", readings.text],
+      ["log", readings.log],
+    ])
+      assert.equal(read(text), maskAsVersion22(text, kind), `${kind}: ${text}`);
+});
+
+test("FIX-305: the rule over-masks no ordinary line of the tracked text files by 2 % or more", () => {
+  const lines = new Set();
+  for (const dir of ["src/mask", "src/analyzer"])
+    for (const file of readdirSync(dir).filter((f) => f.endsWith(".ts")))
+      for (const line of readFileSync(`${dir}/${file}`, "utf8").split("\n")) if (/[a-zA-Z]/.test(line)) lines.add(line.slice(0, 2000));
+  let more = 0;
+  for (const line of lines)
+    for (const kind of ["script", "text", "log"]) {
+      const now = kind === "script" ? maskScript(line).value : kind === "text" ? maskText(line) : maskLogLine(line).value;
+      if (now !== maskAsVersion22(line, kind)) {
+        more++;
+        break;
+      }
+    }
+  assert.ok(more / lines.size < 0.02, `${more} of ${lines.size} lines read differently`);
 });

@@ -681,6 +681,90 @@ test("the Claude Code recipe denies add, use and class in every listed form that
   );
 });
 
+// FIX-165 (OD-68 E8-Q7: human control): the person's own commands are denied in every form that FIX-194's twins deny the
+// setup commands in, and a second space between story and its verb asks.
+
+/** The forms that name the CLI with the command word right after the name, beyond NAMED_FORMS. */
+const PERSON_FORMS = {
+  ...NAMED_FORMS,
+  timeout: (line) => `timeout 60 ${line}`,
+  "a variable before the command": (line) => `AI4SNOW_X=1 ${line}`,
+  "a quote that closes the name": (line) => line.replace(/^ai-4-snow /, '"ai-4-snow" '),
+  "a quote that closes the path": (line) => `'/opt/a4s/bin/${line.replace(/^ai-4-snow /, "ai-4-snow' ")}`,
+  "ai-4-snow.ps1": (line) => line.replace(/^ai-4-snow /, "ai-4-snow.ps1 "),
+  "a path to the .cmd shim": (line) => `C:/Users/dev/AppData/Roaming/npm/${line.replace(/^ai-4-snow /, "ai-4-snow.cmd ")}`,
+  xargs: (line) => `echo demo-story | xargs ${line}`,
+  eval: (line) => `eval '${line}'`,
+  "a function defined in the same command line": (line) => `f() { ${line}; }; f`,
+};
+
+test("the Claude Code recipe denies story frame, story approve and approval-key in every listed form that names the CLI, asks for them after global flags or a second space, and denies nothing allow-listed, ask-listed or an agent's story verb (FIX-165)", async () => {
+  const { json } = await runCli(["agent", "recipe", "claude-code"]);
+  const model = recipeModel("claude-code", json.snippet);
+  for (const [form, write] of Object.entries(PERSON_FORMS)) {
+    for (const line of PERSON.map(write)) {
+      if (form === "global flags first") {
+        assert.deepEqual(model.deniedIn(line), [], `${form} is not denied: ${line}`);
+        assert.ok(model.asks(line), `${form} asks: ${line}`);
+      } else {
+        assert.deepEqual(model.deniedIn(line), ["Bash", "PowerShell"], `${form} denies: ${line}`);
+      }
+    }
+  }
+  // A second space after the name or after story, a version after the name and a quoted path to a shim ask instead.
+  for (const line of [
+    "ai-4-snow  story approve demo-story",
+    "ai-4-snow story  approve demo-story",
+    "ai-4-snow story   frame demo-story open",
+    '"/opt/a4s/bin/ai-4-snow" story  approve demo-story',
+    "'ai-4-snow' story  frame demo-story open",
+    "env ai-4-snow story  approve demo-story",
+    "sh -c 'ai-4-snow story  frame demo-story open'",
+    "ai-4-snow.cmd story  approve demo-story",
+    "npm exec ai-4-snow -- story  frame demo-story open",
+    "npx ai-4-snow@1 approval-key init",
+    '"C:/Program Files/nodejs/ai-4-snow.cmd" story frame demo-story open',
+  ]) {
+    assert.deepEqual(model.deniedIn(line), [], `not denied: ${line}`);
+    assert.ok(model.asks(line), `asks: ${line}`);
+  }
+  // Shell quoting of the verb, a tab and node with a path into the package escape every rule, as the limit says.
+  for (const line of [
+    'ai-4-snow story "approve" demo-story',
+    "ai-4-snow story\tframe demo-story open",
+    "node /usr/lib/node_modules/ai-4-snow/build/bin.js approval-key init",
+  ]) {
+    assert.deepEqual([model.deniedIn(line), model.askedIn(line)], [[], []], `still a gap: ${line}`);
+  }
+  // The side effect the limit names: text that holds the name, one space and one of the commands is denied.
+  assert.deepEqual(model.deniedIn('grep -rn "ai-4-snow approval-key" docs'), ["Bash", "PowerShell"]);
+  // An agent's story verb, a story or kb word that is a person's verb, and every allow- or ask-listed form are not denied.
+  for (const line of [
+    ...AGENT_STORY,
+    "ai-4-snow story status frame",
+    "ai-4-snow story new approve-x",
+    "env ai-4-snow story status demo-story",
+    "sh -c 'ai-4-snow story stop demo-story'",
+    "ai-4-snow.cmd story new demo-story",
+  ]) {
+    assert.deepEqual(model.deniedIn(line), [], `not denied: ${line}`);
+  }
+  for (const line of [...DOCUMENTED_SAFE, ...SETUP_WORDS_SAFE, 'ai-4-snow kb find "story frame" -i dev', "ai-4-snow kb find approval-key -i dev"]) {
+    assert.deepEqual([model.deniedIn(line), model.askedIn(line)], [[], []], `neither denied nor asked: ${line}`);
+    assert.ok(model.approves(line), `claude-code approves: ${line}`);
+  }
+  const askListed = [...OTHER_FORMS, ...CLAUDE_CODE_ASKS, ...Object.values(NAMED_FORMS).flatMap((write) => [...WRITE_LINES, ...BARE_LINES].map(write))];
+  for (const line of askListed) assert.deepEqual(model.deniedIn(line), [], `not denied: ${line}`);
+  assert.ok(
+    json.limits.some(
+      (line) =>
+        /^The deny rules for add, use and class and for the person's commands, story frame, story approve and approval-key, match /.test(line) &&
+        /The ask rules cover these specific forms, and a second space between story and its verb asks too\./.test(line) &&
+        /for these six commands, every other rule too/.test(line),
+    ),
+  );
+});
+
 test("recipeLineDecision answers for a command line as typed, whatever stands before the name, what each agent's rules say (B-418)", async () => {
   const lineDecisions = (line) => AGENTS.map((agent) => LETTER[recipeLineDecision(agent, line)]).join("");
   assert.deepEqual(

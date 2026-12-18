@@ -1176,6 +1176,10 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
   their name), by the variables they set as configured by default. Every other
   command, and `--help`, runs as before. Before, these forms reached the person's commands past a
   recipe's deny of `ai-4-snow story approve` (FIX-085).
+- The person's commands also exit 64 when `node --run` runs them as a `package.json` script:
+  `NODE_RUN_SCRIPT_NAME`, which `node --run` sets, refuses them as a package runner's variables do,
+  with the same message. Every other command runs as before. Before, `node --run` reached them,
+  as it sets none of npm's variables (FIX-288).
 - The never list (version 8) refuses an insert or update of a user (`sys_user`) that sets a field
   whose name holds `mfa` or `multifactor`, in any case, or a field the analyzer cannot name (a name
   read at run time, a method chosen at run time, the record handed to code it does not see), as

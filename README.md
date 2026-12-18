@@ -2292,8 +2292,8 @@ and says what to do next:
   was invoked by another name than exactly `ai-4-snow` or its own `build/bin.js` (`AI-4-SNOW`,
   which a case-insensitive file system runs as the binary where the command is a link to it) or
   under a package runner (`npx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bunx`, or a script one of
-  them runs, `npm run` and `npm test` included, unless it clears the runner's variables itself)
-  (FIX-085): the person runs them from a terminal by their name. Among the forms that still slip
+  them or `node --run` runs, `npm run` and `npm test` included, unless it clears the runner's
+  variables itself) (FIX-085, FIX-288): the person runs them from a terminal by their name. Among the forms that still slip
   past ([SECURITY.md](SECURITY.md), [docs/agents.md](docs/agents.md)): `ai-4-snow.cmd`,
   `node build/bin.js`, another case of the name where a shim hides it (pnpm's, a version
   manager's, or npm's on Windows), a runner configured not to mark itself, a path to the binary, a

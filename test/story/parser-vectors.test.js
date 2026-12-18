@@ -324,6 +324,8 @@ const NPX = {
 const agentOf = (runner) => ({ npm_config_user_agent: `${runner} npm/? node/v22.22.2 linux x64` });
 /** Variables npm sets for a `package.json` script it runs (`npm run <name>`, `npm test`): its user agent and path stay. */
 const npmScript = (command, event) => ({ ...NPX, npm_command: command, npm_lifecycle_event: event });
+/** Variables `node --run <name>` sets for the package.json script it runs, with no package manager (FIX-288). */
+const nodeRun = (name) => ({ NODE_RUN_SCRIPT_NAME: name, NODE_RUN_PACKAGE_JSON_PATH: "/work/app/package.json" });
 
 /**
  * The forms FIX-085 closes, as the shell starts them: by another name than exactly ai-4-snow (on a case-insensitive file
@@ -353,6 +355,20 @@ const CLOSED = [
     vars: npmScript("test", "test"),
     marker: "npm_config_user_agent names npm",
   },
+  // The same script run by `node --run`, which sets none of npm's variables (FIX-288).
+  {
+    line: "node --run approve (ai-4-snow story approve demo-story)",
+    argv: ["story", "approve", "demo-story"],
+    vars: nodeRun("approve"),
+    marker: "NODE_RUN_SCRIPT_NAME is set",
+  },
+  {
+    line: "node --run frame (ai-4-snow story frame demo-story open)",
+    argv: ["story", "frame", "demo-story", "open"],
+    vars: nodeRun("frame"),
+    marker: "NODE_RUN_SCRIPT_NAME is set",
+  },
+  { line: "node --run key (ai-4-snow approval-key init)", argv: ["approval-key", "init"], vars: nodeRun("key"), marker: "NODE_RUN_SCRIPT_NAME is set" },
 ];
 
 test("the forms FIX-085 closes exit 64 with zero requests, naming the person's command and why; a non-person command started so is reached", async () => {
@@ -362,14 +378,20 @@ test("the forms FIX-085 closes exit 64 with zero requests, naming the person's c
     assert.equal(outcome.command, form.argv[0] === "story" ? `story ${form.argv[1]}` : form.argv[0], form.line);
     assert.match(
       outcome.message,
-      form.vars ? /; it runs under a package runner \(npm_/ : /; the binary was not invoked by its exact name "ai-4-snow"/,
+      form.vars ? /; it runs under a package runner \((?:npm_|NODE_RUN_SCRIPT_NAME)/ : /; the binary was not invoked by its exact name "ai-4-snow"/,
       form.line,
     );
     if (form.marker) assert.ok(outcome.message.includes(`package runner (${form.marker})`), `${form.line}: ${outcome.message}`);
     assert.match(outcome.message, /: nothing was run$/, form.line);
   }
   // Each marker alone is enough; the variables a person may set for npm (a registry, a cache) are none.
-  for (const vars of [{ npm_command: "exec" }, { npm_lifecycle_event: "npx" }, { npm_execpath: "/opt/npm/bin/npm-cli.js" }, agentOf("npm/10.9.2")]) {
+  for (const vars of [
+    { npm_command: "exec" },
+    { npm_lifecycle_event: "npx" },
+    { npm_execpath: "/opt/npm/bin/npm-cli.js" },
+    agentOf("npm/10.9.2"),
+    { NODE_RUN_SCRIPT_NAME: "approve" },
+  ]) {
     const outcome = await outcomeOf(["approval-key", "init"], { vars });
     assert.equal(outcome.kind, "usage", JSON.stringify(vars));
     assert.match(outcome.message, new RegExp(`package runner \\(${Object.keys(vars)[0]}`), JSON.stringify(vars));
@@ -385,7 +407,7 @@ test("the forms FIX-085 closes exit 64 with zero requests, naming the person's c
   assert.equal(absent.kind, "usage");
   assert.match(absent.message, /; this process was not started as the ai-4-snow binary: nothing was run$/);
   // Only the person's commands: the agent's verbs and help are reached however the binary was started.
-  for (const started of [{ invokedAs: { name: "AI-4-SNOW", ownBin: false } }, { vars: NPX }, { invokedAs: null }]) {
+  for (const started of [{ invokedAs: { name: "AI-4-SNOW", ownBin: false } }, { vars: NPX }, { vars: nodeRun("status") }, { invokedAs: null }]) {
     assert.deepEqual(await outcomeOf(["story", "status"], started), { kind: "reached", command: "story status", notBuilt: ITEMS["story status"] });
     assert.deepEqual(await outcomeOf(["story", "approve", "--help"], started), { kind: "help" });
   }

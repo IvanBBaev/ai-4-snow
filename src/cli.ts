@@ -3839,14 +3839,16 @@ const BINARY_NAME = "ai-4-snow";
 /**
  * The marker of a package runner in `env`, if any (FIX-085): npx and `npm exec` set `npm_command=exec` and
  * `npm_lifecycle_event=npx`; npm, pnpm, yarn and bun name themselves in `npm_config_user_agent`, which their
- * configuration can change, and npm sets `npm_execpath` too. Only the variable is named, never its value.
+ * configuration can change, and npm sets `npm_execpath` too. `node --run`, which runs a package.json script with no
+ * package manager, sets `NODE_RUN_SCRIPT_NAME` (FIX-288). Only the variable is named, never its value.
  */
 function packageRunner(env: Env): string | undefined {
   if (env.npm_command === "exec") return "npm_command=exec";
   if (env.npm_lifecycle_event === "npx") return "npm_lifecycle_event=npx";
   const agent = /^(npm|pnpm|yarn|bun)\//.exec(env.npm_config_user_agent ?? "");
   if (agent) return `npm_config_user_agent names ${agent[1]}`;
-  return env.npm_execpath ? "npm_execpath is set" : undefined;
+  if (env.npm_execpath) return "npm_execpath is set";
+  return env.NODE_RUN_SCRIPT_NAME !== undefined ? "NODE_RUN_SCRIPT_NAME is set" : undefined;
 }
 
 /**

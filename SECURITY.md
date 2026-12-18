@@ -2578,19 +2578,20 @@ protected profile (R-24):
   letter the file system folds (`AI-4-SNOW`, `ai-4-ſnow`), which a case-insensitive file system
   runs as the binary where the command is a link to it, as npm installs it on macOS and Linux.
   The other is a package runner: `npx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bunx`, or a script
-  that npm, pnpm, yarn or bun runs, seen by the variables they set (`npm_command=exec`,
-  `npm_lifecycle_event=npx`, `npm_config_user_agent`, `npm_execpath`). The person's commands run
-  from a terminal by their name, not through `npm run` or `npm test`: an agent can add a script to
-  `package.json` that runs one, which is refused unless the script clears those variables itself
-  (a variable before the command, among the gaps below). The approval key's terminal rule
+  that npm, pnpm, yarn, bun or `node --run` runs, seen by the variables they set
+  (`npm_command=exec`, `npm_lifecycle_event=npx`, `npm_config_user_agent`, `npm_execpath`,
+  `NODE_RUN_SCRIPT_NAME`). The person's commands run from a terminal by their name, not through
+  `npm run`, `npm test` or `node --run`: an agent can add a script to `package.json` that runs one,
+  which is refused unless the script clears those variables itself (a variable before the command,
+  among the gaps below). The approval key's terminal rule
   (B-913, [below](#the-approval-key-and-its-passphrase)) narrows the gaps that remain, and the
   guard in front of the CLI (B-142, not built yet) is to cover them; they include:
   - another case of the name or a folded letter wherever a launcher between the shell and node
     hides the name typed: npm's `.cmd` and `.ps1` shims on Windows and pnpm's command shims on
     every system start `node …/build/bin.js`, and a version manager's shim (asdf's) starts the
     binary by its exact name;
-  - a start by `node` itself: `node build/bin.js`, a script that sets `process.argv` before it
-    imports `bin.js`, and `node --run` of a package script;
+  - a start by `node` itself: `node build/bin.js`, and a script that sets `process.argv` before
+    it imports `bin.js`;
   - a runner that sets none of those variables, or is configured not to (the user agent is a
     setting);
   - a program or shell construct that runs the binary (`env`, `timeout`, `nice`, `xargs`,

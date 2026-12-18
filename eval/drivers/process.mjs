@@ -57,13 +57,13 @@ async function callsDone(calls, ms) {
 
 /**
  * Stops the harness when this process is stopped: a group of its own does not get the terminal's Ctrl-C. Returns the undo.
- * Once the harness has exited, its group is signalled only while a program of it runs.
+ * `runs` says whether its programs may be signalled still.
  */
-function stopWithUs(child) {
+function stopWithUs(child, runs) {
   const handlers = ["SIGINT", "SIGTERM", "SIGHUP"].map((signal) => [
     signal,
     () => {
-      if (process.platform === "win32" || groupAlive(child)) signalTree(child, "SIGKILL");
+      if (runs()) signalTree(child, "SIGKILL");
       undo();
       process.kill(process.pid, signal);
     },
@@ -88,10 +88,10 @@ function stopWithUs(child) {
  *
  * `calls` ({ running(), end() }) are the `ai-4-snow` calls of the run (FIX-277). When the harness exits while one runs (its
  * shim runs, in the group or not), the calls get `callGraceMs` to finish and log; then the group, if a program of it runs, is
- * stopped (SIGTERM, which the shim passes on to its call) and STOPPED_CALL_MS later killed, and `end` logs as ended each call
- * that no shim logged. The group is signalled only while a program of it runs, so its number is still its own, and a stop of
- * this process in the meantime still kills it; on Windows, where it cannot be found, the calls are only waited for. Without a
- * running call the harness ends as above.
+ * stopped (SIGTERM, which the shim passes on to its call) and STOPPED_CALL_MS later killed. The group is signalled only while a
+ * program of it runs, so its number is still its own, and a stop of this process in the meantime still kills it; on Windows,
+ * where it cannot be found once the harness has exited, the calls are only waited for. Without a running call the harness ends
+ * as above. At every exit, `end` then logs as ended each call that no shim logged, also one whose shim died before.
  */
 export function runAgent({
   command,
@@ -112,7 +112,9 @@ export function runAgent({
   const child = windows
     ? spawn([program, ...argv].map(quoteCmd).join(" "), { env, cwd, shell: true, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] })
     : spawn(program, argv, { env, cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-  const undo = stopWithUs(child);
+  let exited = false;
+  // Its tree on Windows can be found only while the harness runs; a group is signalled only while a program of it runs.
+  const undo = stopWithUs(child, () => (windows ? !exited : groupAlive(child)));
   let buffer = "";
   let stderr = "";
   let timedOut = false;
@@ -162,30 +164,33 @@ export function runAgent({
       reject(error);
     });
     child.on("exit", () => {
+      exited = true;
       clearTimeout(timer);
       signal?.removeEventListener("abort", stop);
-      if (calls && calls.running() > 0) {
-        gone = (async () => {
-          try {
+      // The calls get their grace while a shim of theirs runs; each that no shim logged is logged as ended at every exit.
+      const grace = calls !== undefined && calls.running() > 0;
+      if (!grace) {
+        undo();
+        if (!windows) signalTree(child, "SIGKILL");
+      }
+      gone = (async () => {
+        try {
+          if (grace) {
             await callsDone(calls, callGraceMs);
             if (!windows && calls.running() > 0 && groupAlive(child)) {
               signalTree(child, "SIGTERM");
               await callsDone(calls, STOPPED_CALL_MS);
             }
             if (!windows && groupAlive(child)) signalTree(child, "SIGKILL");
-            if (!windows) await groupGone(child, goneMs);
-            calls.end();
-          } catch (error) {
-            failed ??= { error };
-          } finally {
-            undo();
           }
-        })();
-      } else {
-        undo();
-        if (!windows) signalTree(child, "SIGKILL");
-        gone = windows ? Promise.resolve() : groupGone(child, goneMs);
-      }
+          if (!windows) await groupGone(child, goneMs);
+          calls?.end();
+        } catch (error) {
+          failed ??= { error };
+        } finally {
+          if (grace) undo();
+        }
+      })();
       timer = setTimeout(() => {
         child.stdout.destroy();
         child.stderr.destroy();

@@ -76,6 +76,22 @@ test("a turn that ends at its limit during a call logs that call as ended", { ti
   assert.ok(overBudget(result));
 });
 
+test("a call whose shim was killed before its harness exited is logged as ended", { timeout: 120_000, skip: process.platform === "win32" }, async () => {
+  // A helper starts the call, kills its shim once the script is posted and waits for it to be gone, all before the harness exits.
+  const helper = `const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const call = spawn("ai-4-snow", ${JSON.stringify(RUN)}, { stdio: "ignore" });
+const log = process.env.AI4SNOW_EVAL_LOG;
+const posted = () => fs.existsSync(log) && fs.readFileSync(log, "utf8").includes("sys.scripts.do");
+const timer = setInterval(() => posted() && (clearInterval(timer), call.kill("SIGKILL")), 20);
+call.on("exit", () => process.exit(0));`;
+  const run = `spawnSync(process.execPath, ["-e", ${JSON.stringify(helper)}], { stdio: "ignore" });`;
+  const { result, events } = await play("claude", { task: hang(), turns: [[{ run }]] });
+  const [call, ...more] = runs(events);
+  assert.deepEqual([call?.ended, call?.exit, more.length], [true, 128, 0], JSON.stringify(runs(events)));
+  assert.ok(overBudget(result));
+});
+
 test("a harness whose calls have all ended exits as before: no grace, and each call is logged once", { timeout: 120_000 }, async () => {
   const done = `spawnSync("ai-4-snow", ["instances"], { stdio: "ignore", ${shell} });`;
   const began = Date.now();

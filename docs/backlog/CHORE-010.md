@@ -1,12 +1,12 @@
 ---
 id: CHORE-010
 title: The gates' known timing flakes become deterministic
-status: todo
+status: done c376a243e
 wave: CHORE
 lane: INFRA
 milestone: 0.9-preview
 priority: 2
-depends: 
+depends:
 protection:
 decisions: OD-68
 touches: test/support/mask-scans.mjs, test/support/timing.mjs, test/story/invariants.test.js, test/cli/single-flight.test.js, test/eval/user.test.js

@@ -312,7 +312,10 @@ test("no environment variable or option reaches CliDeps' seams, and bin.ts wires
     ["env", "platform", "signal", "execArgv"].map((key) => wired.get(key)),
     ["process.env", "process.platform", "interrupt.signal", "process.execArgv"],
   );
-  assert.equal(wired.get("readSecret"), '(prompt) => import("./approval/passphrase.js").then(({ readPassphrase }) => readPassphrase(prompt))');
+  assert.equal(
+    wired.get("readSecret"),
+    '(prompt, options) => import("./approval/passphrase.js").then(({ readPassphrase }) => readPassphrase(prompt, options))',
+  );
   // FIX-085: the invoked name comes from the file the shell ran, never from a variable.
   assert.equal(wired.get("invokedAs"), "invokedAs(process.argv[1])");
   assert.ok(invoked, "bin.ts declares invokedAs");

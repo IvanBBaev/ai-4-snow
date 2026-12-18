@@ -137,9 +137,11 @@ const ITEMS = {
 
 /**
  * A form that reaches the built `approval-key` gets the verb's own answer, here a refusal (exit 64): `init` finds no
- * terminal (stdin is piped and no reader is injected), and `show` no key in the harness's key folder, which is not there.
+ * terminal (stdin is piped and no reader is injected), or on Windows refuses first, and `show` no key in the harness's
+ * key folder, which is not there.
  */
-const APPROVAL_KEY_ANSWERS = /^(?:approval-key init is refused: stdin is not a terminal|no approval key yet$)/;
+const APPROVAL_KEY_ANSWERS =
+  /^(?:approval-key init is refused: (?:stdin is not a terminal|story-v1 reads the approval passphrase on macOS and Linux terminals only)|no approval key yet$)/;
 
 /** A complete story seam whose every method fails: no verb may use it before its item fills it. */
 const SEAM = Object.fromEntries(

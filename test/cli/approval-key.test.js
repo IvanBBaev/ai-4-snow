@@ -16,6 +16,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 const PASSPHRASE = "the person's own passphrase";
 const HOUR = 3_600_000;
 const posix = process.platform !== "win32";
+const WINDOWS = /on Windows, run ai-4-snow under WSL; B-992 adds the Windows console \(CONIN\$\) before rung-4/;
+/** Why the key's own flows run on macOS and Linux only: on Windows `init` refuses first (the refusals' test below). */
+const NO_KEY_ON_WINDOWS = "story-v1 makes no key on Windows: init refuses (WSL; B-992)";
 
 /** The person at their terminal: the answers they type, in order, and the prompts (with the reader's options) they were shown. */
 function person(answers) {
@@ -52,7 +55,8 @@ function init(dir, at, options = {}) {
   });
 }
 
-test("init makes the key from a passphrase typed twice: one document with its fingerprint and NEW KEY, the file 0600 in a 0700 folder; show prints it, NEW KEY at 23 h and not at 25 h", async () => {
+test("init makes the key from a passphrase typed twice: one document with its fingerprint and NEW KEY, the file 0600 in a 0700 folder; show prints it, NEW KEY at 23 h and not at 25 h", async (t) => {
+  if (!posix) return t.skip(NO_KEY_ON_WINDOWS);
   // The real clock: NEW KEY also counts from the key file's change time, which the file system sets.
   const t0 = Date.now();
   const dir = keyFolder();
@@ -89,7 +93,8 @@ test("init makes the key from a passphrase typed twice: one document with its fi
   assert.ok(await unlock(dir, PASSPHRASE));
 });
 
-test("a key whose maker wrote a createdAt a week back still shows NEW KEY, in show and in doctor, by its file's change time", async () => {
+test("a key whose maker wrote a createdAt a week back still shows NEW KEY, in show and in doctor, by its file's change time", async (t) => {
+  if (!posix) return t.skip(NO_KEY_ON_WINDOWS);
   const t0 = Date.now();
   const dir = keyFolder();
   assert.equal((await init(dir, person([PASSPHRASE, PASSPHRASE]), { now: () => t0 - 7 * 24 * HOUR })).exit, 0);
@@ -103,7 +108,8 @@ test("a key whose maker wrote a createdAt a week back still shows NEW KEY, in sh
   assert.equal(later.json.newKey, false);
 });
 
-test("Enter alone generates a passphrase, shown once in the reader's own prompt and typed back, never on stdout or stderr; one typed back wrong makes no key", async () => {
+test("Enter alone generates a passphrase, shown once in the reader's own prompt and typed back, never on stdout or stderr; one typed back wrong makes no key", async (t) => {
+  if (!posix) return t.skip(NO_KEY_ON_WINDOWS);
   const dir = keyFolder();
   const prompts = [];
   const given = [];
@@ -136,7 +142,7 @@ test("init refuses with stdin piped, without a reader (the CLI tests inject none
     ["no reader", { noReader: true }, /no terminal reader/],
     ["CI", { env: testEnv({ CI: "true" }) }, /CI or GITHUB_ACTIONS is set/],
     ["GITHUB_ACTIONS", { env: testEnv({ GITHUB_ACTIONS: "true" }) }, /CI or GITHUB_ACTIONS is set/],
-    ["Windows", { platform: "win32" }, /on Windows, run ai-4-snow under WSL; B-992 adds the Windows console \(CONIN\$\) before rung-4/],
+    ["Windows", { platform: "win32" }, WINDOWS],
   ]) {
     const { noReader, ...rest } = options;
     const env = rest.env ?? testEnv();
@@ -145,7 +151,8 @@ test("init refuses with stdin piped, without a reader (the CLI tests inject none
     const before = files(env.AI4SNOW_HOME);
     const refused = await init(dir, noReader ? null : at, { ...rest, env });
     assert.deepEqual([refused.exit, refused.json.failure], [64, "usage"], what);
-    assert.match(refused.json.message, why, what);
+    // On Windows its refusal comes first, whatever else holds.
+    assert.match(refused.json.message, posix ? why : WINDOWS, what);
     assert.match(refused.json.message, /nothing was written$/, what);
     assert.deepEqual(at.prompts, [], what);
     assert.equal(existsSync(dir), false, what);
@@ -153,7 +160,8 @@ test("init refuses with stdin piped, without a reader (the CLI tests inject none
   }
 });
 
-test("init refuses while a key exists, before any prompt; a passphrase under 16 characters, or two that differ, make no key", async () => {
+test("init refuses while a key exists, before any prompt; a passphrase under 16 characters, or two that differ, make no key", async (t) => {
+  if (!posix) return t.skip(NO_KEY_ON_WINDOWS);
   const dir = keyFolder();
   assert.equal((await init(dir, person([PASSPHRASE, PASSPHRASE]))).exit, 0);
   const kept = readFileSync(path.join(dir, KEY_FILE), "utf8");
@@ -176,14 +184,16 @@ test("init refuses while a key exists, before any prompt; a passphrase under 16 
   }
 });
 
-test("a harness marker warns on stderr and init goes on", async () => {
+test("a harness marker warns on stderr and init goes on", async (t) => {
+  if (!posix) return t.skip(NO_KEY_ON_WINDOWS);
   const dir = keyFolder();
   const made = await init(dir, person([PASSPHRASE, PASSPHRASE]), { env: testEnv({ CLAUDECODE: "1" }) });
   assert.equal(made.exit, 0, made.stdout);
   assert.match(made.stderr, /^ai-4-snow: warning: CLAUDECODE is set: an agent's harness may be running this terminal/);
 });
 
-test("with AI4SNOW_HOME, XDG_CONFIG_HOME and XDG_DATA_HOME set, the key stays in its folder and never under them", async () => {
+test("with AI4SNOW_HOME, XDG_CONFIG_HOME and XDG_DATA_HOME set, the key stays in its folder and never under them", async (t) => {
+  if (!posix) return t.skip(NO_KEY_ON_WINDOWS);
   const dir = keyFolder();
   const env = testEnv({ XDG_CONFIG_HOME: tempDir("ai4snow-xdg-"), XDG_DATA_HOME: tempDir("ai4snow-xdg-") });
   assert.equal((await init(dir, person([PASSPHRASE, PASSPHRASE]), { env })).exit, 0);
@@ -198,7 +208,8 @@ test("show without a key refuses (exit 64) and says how the person makes one; it
   assert.match(shown.json.hint, /ai-4-snow approval-key init/);
 });
 
-test("no passphrase is generated where another process may read the screen (a multiplexer, WezTerm, kitty, an editor's terminal, a harness, no TERM): Enter alone makes no key", async () => {
+test("no passphrase is generated where another process may read the screen (a multiplexer, WezTerm, kitty, an editor's terminal, a harness, no TERM): Enter alone makes no key", async (t) => {
+  if (!posix) return t.skip(NO_KEY_ON_WINDOWS);
   for (const [what, extra, why] of [
     ["tmux", { TMUX: "/tmp/tmux-501/default,1,0" }, /tmux runs this terminal/],
     ["GNU screen", { STY: "1.pts-0.host" }, /GNU screen runs this terminal/],
@@ -227,7 +238,8 @@ test("no passphrase is generated where another process may read the screen (a mu
   }
 });
 
-test("init with a reader that finds no controlling terminal refuses (exit 64) before anything is written", async () => {
+test("init with a reader that finds no controlling terminal refuses (exit 64) before anything is written", async (t) => {
+  if (!posix) return t.skip(NO_KEY_ON_WINDOWS);
   const dir = keyFolder();
   const readSecret = async () => {
     throw new UsageError("no controlling terminal: the passphrase is read only from the person's own terminal");

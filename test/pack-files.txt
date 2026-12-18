@@ -214,6 +214,8 @@ build/runner.js
 build/scratch.js
 build/script-input.js
 build/session.js
+build/store/cas.js
+build/store/spill.js
 build/stores.js
 build/story/budget.js
 build/story/capture-names.js

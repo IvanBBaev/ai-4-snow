@@ -26,7 +26,7 @@ const WRAPPER_BODIES = { sample: SAMPLE_BODY, empty: "", "trailing comment": "re
 /**
  * Unwrapped discovery scripts by name, each ending with the attribution trailer a discover adds
  * (B-257): the instance info and each dataset's first and next page, then (as `page-<file>-ds`)
- * the pages that differ on a domain-separated instance (B-611), read in the session's domains,
+ * the pages that differ on a domain-separated instance (B-611, FIX-259), read in the session's domains,
  * and (as `page-<file>-ds-all`) the same pages of `discover --all-domains`, with `domains=all` in
  * their trailer (B-340), and (as `page-fields-since`) a first page of an incremental refresh (B-802). With `trailer: false`, the scripts as a discover
  * writes them, before the trailer is added: what the analyzer would judge, since a line like the
@@ -45,8 +45,10 @@ export function discoveryScripts(datasets = DATASETS, { trailer = true } = {}) {
     ["ds-all", "all", { ...GOLDEN_ATTRIBUTION, domains: "all" }],
   ]) {
     for (const spec of datasetsFor({ domainSeparated: true }, datasets, { scope, names: true })) {
-      // A dataset that is only tied to the session's domain (SESSION_ONLY, B-636) posts the same script.
-      if (spec.domains === undefined) continue;
+      // A dataset only tied to the session's domain (SESSION_ONLY, B-636) posts the same script, save the UI and data
+      // policies, which read the domain columns too (FIX-259); of --all-domains, only the pages that read every domain.
+      const plain = datasets.find((other) => other.file === spec.file);
+      if (scope === "all" ? spec.domains !== "all" : plain !== undefined && pageScript(plain, "") === pageScript(spec, "")) continue;
       scripts[`page-${spec.file}-${suffix}`] = page(spec, "", 1, attribution);
       scripts[`page-${spec.file}-${suffix}-next`] = page(spec, NEXT_CURSOR, 2, attribution);
     }

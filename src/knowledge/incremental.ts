@@ -33,7 +33,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { MASK_VERSION } from "../mask/index.js";
 import { lastFullAt } from "./identity.js";
-import { GLIDE_DATE_TIME, type DatasetSpec, type InstanceInfo } from "./extract.js";
+import { GLIDE_DATE_TIME, type DatasetSpec, type InstanceInfo, type SysIdOrder } from "./extract.js";
 import { readLines, unescapeTsv, type Staging } from "./staging.js";
 import { FORMAT_VERSION, RAW_DIR, type KnowledgeMeta, type RefreshMeta, type Snapshot, type Watermark } from "./store.js";
 
@@ -208,11 +208,22 @@ export function mergeIncremental(
       diverged.push({ dataset: spec.file, reason: "its rows could not be counted, so the merge could not be checked" });
       continue;
     }
-    const merged = staging.merge(spec.file, rawRows(plan.base, spec.file), spec.fields.indexOf("sys_id"));
-    if (merged !== state.count) {
+    const known = plan.meta.refresh?.orders?.[spec.file];
+    if (state.order && known && state.order !== known) {
+      diverged.push({ dataset: spec.file, reason: CHANGED_ORDER });
+      continue;
+    }
+    const merged = staging.merge(spec.file, rawRows(plan.base, spec.file), spec.fields.indexOf("sys_id"), state.order ?? known);
+    if (merged.ambiguous) {
+      // FIX-259: no page fixed how the instance orders this dataset's sys_ids, and the two orders place the changed rows
+      // differently: read in full, the rows come in the instance's own order.
+      diverged.push({ dataset: spec.file, reason: UNKNOWN_ORDER });
+      continue;
+    }
+    if (merged.rows !== state.count) {
       diverged.push({
         dataset: spec.file,
-        reason: `diverged: ${state.count} rows on the instance, ${merged} after merging the changed ones; rows were deleted, or loaded with older timestamps`,
+        reason: `diverged: ${state.count} rows on the instance, ${merged.rows} after merging the changed ones; rows were deleted, or loaded with older timestamps`,
       });
       continue;
     }
@@ -220,6 +231,12 @@ export function mergeIncremental(
   }
   return { changed, diverged };
 }
+
+/** Why a dataset is read again in full when its sys_ids' order is not known and decides where a changed row goes (FIX-259). */
+export const UNKNOWN_ORDER =
+  "unknown order: no page showed whether the instance orders its sys_ids by code or without regard to case, and the two place the changed rows differently";
+/** Why a dataset is read again in full when a page shows its sys_ids in another order than the base build's (FIX-259). */
+export const CHANGED_ORDER = "changed order: a page shows the instance's sys_ids in another order than the build this refresh starts from";
 
 /**
  * The optional datasets whose read failed in an incremental refresh keep the base build's rows and watermark (B-329),
@@ -311,13 +328,26 @@ export function readSpecs(staging: Staging, specs: DatasetSpec[]): Record<string
 /** The refresh record of a new build. */
 export function refreshMeta(staging: Staging, specs: DatasetSpec[], plan: IncrementalPlan | undefined): RefreshMeta {
   const datasets = watermarks(staging, specs);
-  if (!plan) return { mode: "full", datasets };
+  const orders = sysIdOrders(staging, specs, plan);
+  const known = Object.keys(orders).length ? { orders } : {};
+  if (!plan) return { mode: "full", datasets, ...known };
   const fallback = staging.fallbacks();
   return {
     mode: "incremental",
     base: plan.base.id,
     fullAt: plan.meta.refresh?.fullAt ?? plan.meta.discoveredAt,
     datasets,
+    ...known,
     ...(fallback.length ? { fallback } : {}),
   };
+}
+
+/** How the instance orders each dataset's sys_ids (FIX-259): as a page of this read showed it, else as the base build recorded it. */
+function sysIdOrders(staging: Staging, specs: DatasetSpec[], plan: IncrementalPlan | undefined): Record<string, SysIdOrder> {
+  const orders: Record<string, SysIdOrder> = {};
+  for (const { file } of specs) {
+    const order = staging.state(file)?.order ?? plan?.meta.refresh?.orders?.[file];
+    if (order) orders[file] = order;
+  }
+  return orders;
 }

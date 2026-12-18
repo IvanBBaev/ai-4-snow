@@ -62,8 +62,15 @@ function twoTenants(session = ACME) {
   ]) {
     const policies = seed.tables[table];
     const of = (n, name, domain) => ({ sys_id: `e${n}${"0".repeat(30)}`, [column]: "incident", short_description: name, sys_domain: domain });
-    policies.fields = { ...policies.fields, sys_domain: {} };
-    policies.rows = [...policies.rows.map((row) => ({ ...row, sys_domain: "global" })), of(1, "Acme policy", ACME), of(2, "Beta policy", BETA)];
+    policies.fields = { ...policies.fields, sys_domain: {}, sys_overrides: {} };
+    policies.rows = [
+      ...policies.rows.map((row) => ({ ...row, sys_domain: "global" })),
+      of(1, "Acme policy", ACME),
+      of(2, "Beta policy", BETA),
+      // FIX-259: a check of TOP, and ACME's override of it.
+      of(3, "Shared form check", TOP),
+      { ...of(4, "Shared form check for Acme", ACME), sys_overrides: `e3${"0".repeat(30)}` },
+    ];
   }
   return createRuntime({ seed });
 }
@@ -369,12 +376,47 @@ test("policies and ACLs are read in the session's domains only, with --all-domai
   const none = await t.cli(["kb", "table", "x_acme_fsm_job", "-i", "dev", "--part", "policies"]);
   assert.equal(none.exit, 64);
   assert.match(none.stdout, /no policy or ACL on this table\. Policies and ACLs are those the discovering session sees/);
-  assert.match(readFileSync(path.join(currentBuild("dev", dataDir(t.env)).dir, "INDEX.md"), "utf8"), /ui_policies\.tsv, .*acls\.tsv hold no domain columns/);
+  assert.match(
+    readFileSync(path.join(currentBuild("dev", dataDir(t.env)).dir, "INDEX.md"), "utf8"),
+    /ui_policies\.tsv and data_policies\.tsv\nend with the same domain columns; the others hold none/,
+  );
   // The same session: read from their watermarks. Another tenant's: in full, though both see as many rows.
   assert.equal(await discover("--incremental"), tables.length);
   t.session(BETA);
   assert.equal(await discover("--incremental"), 0);
   for (const file of ["ui_policies", "data_policies"]) assert.deepEqual(names(file), ["Beta policy"], file);
+});
+
+test("FIX-259: a UI policy and a data policy overridden in a child domain show on the table card under the policy they override, with their domains", async () => {
+  const t = tenants();
+  assert.equal((await t.cli(["discover", "-i", "dev"])).exit, 0);
+  for (const file of ["ui_policies", "data_policies"]) {
+    const override = readTsv("dev", file, dataDir(t.env)).find((row) => row.short_description === "Shared form check for Acme");
+    assert.deepEqual([override?.domain, override?.overrides], [ACME, `e3${"0".repeat(30)}`], file);
+  }
+  const { exit, stdout } = await t.cli(["kb", "table", "incident", "-i", "dev", "--part", "policies"]);
+  assert.equal(exit, 0, stdout);
+  for (const [section, order] of [
+    ["UI policies", "0 "],
+    ["Data policies", ""],
+  ]) {
+    const part = stdout.split(`## ${section} (`)[1]?.split("\n## ")[0] ?? "";
+    assert.match(part, /^\d+; 1 domain override\(s\), listed under the policy they override;/, section);
+    assert.match(part, new RegExp(`^- ${order}Shared form check \\(incident\\).* · domain TOP$`, "m"), section);
+    assert.match(part, new RegExp(`^  - override in domain ACME Tenant: ${order}Shared form check for Acme \\(incident\\)`, "m"), section);
+    assert.doesNotMatch(part, /^- .*Shared form check for Acme/m, `${section}: the override is not a policy of its own`);
+  }
+  // The card and the full view count each policy once, without the policies that override it, and say how many those are.
+  const onIncident = (file) => readTsv("dev", file, dataDir(t.env)).filter((row) => row.table === "incident").length;
+  for (const view of [[], ["--all"]]) {
+    const shown = (await t.cli(["kb", "table", "incident", "-i", "dev", ...view])).stdout;
+    assert.match(shown, / · domain overrides 2 \(not counted; listed under the policy they override\)/, view.join(" "));
+    for (const [label, file] of [
+      ["UI policies", "ui_policies"],
+      ["data policies", "data_policies"],
+    ])
+      assert.equal(Number(new RegExp(`${label} \\d+ \\(own (\\d+),`).exec(shown)?.[1]), onIncident(file) - 1, `${label} ${view.join(" ")}`);
+  }
 });
 
 test("names are shown only where the build kept them and the profile's class still allows them", async () => {

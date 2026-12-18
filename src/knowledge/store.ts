@@ -56,7 +56,17 @@ import { dataHome } from "../config.js";
 import { acquireLock, LockBusyError, LockLostError, retryFs, type Lock, type LockInfo } from "../lock.js";
 import { MASK_VERSION, type MaskRule } from "../mask/index.js";
 import { asPublished, changesBetween, contentFiles, contentHash, sameFiles, type Changed, type ContentFiles } from "./content.js";
-import { DOMAIN_SCOPED, ExtractError, SESSION_ONLY, triggerTarget, type DomainScope, type Extracted, type InstanceInfo } from "./extract.js";
+import {
+  DOMAIN_POLICIES,
+  DOMAIN_SCOPED,
+  ExtractError,
+  SESSION_ONLY,
+  triggerTarget,
+  type DomainScope,
+  type Extracted,
+  type InstanceInfo,
+  type SysIdOrder,
+} from "./extract.js";
 import { buildIdentity, IDENTITY_FILE, parseIdentity, releaseOf, STALE_FILE, type InstanceIdentity } from "./identity.js";
 import { IndexDb, indexNotice, sqliteStatus, writeIndexDb } from "./index-db.js";
 import {
@@ -159,6 +169,11 @@ export interface RefreshMeta {
   datasets: Record<string, Watermark>;
   /** incremental: the datasets whose merged rows diverged from the instance's, read again in full, and why (B-329). */
   fallback?: Array<{ dataset: string; reason: string }>;
+  /**
+   * How the instance orders each dataset's sys_ids where a page showed it (FIX-259), so that a later refresh merges in
+   * that order; a dataset no page has shown it for is absent. Not a watermark: a full discover may not have seen it.
+   */
+  orders?: Record<string, SysIdOrder>;
 }
 
 /** The raw rows of the datasets a build was made from (B-802). */
@@ -951,9 +966,10 @@ export const STORED_RULES: Readonly<Record<string, Readonly<Record<string, MaskR
     run_scripts: "flag",
     order: "number",
     scope: "name",
+    ...DOMAIN_COLUMN_KINDS,
   },
   ui_policy_actions: { sys_id: "id", policy: "id", table: "name", field: "name", visible: "flag", mandatory: "flag", disabled: "flag" },
-  data_policies: { sys_id: "id", table: "name", short_description: "text", active: "flag", enforce_ui: "flag", scope: "name" },
+  data_policies: { sys_id: "id", table: "name", short_description: "text", active: "flag", enforce_ui: "flag", scope: "name", ...DOMAIN_COLUMN_KINDS },
   data_policy_rules: { sys_id: "id", policy: "id", table: "name", field: "name", mandatory: "flag", disabled: "flag" },
   acls: { sys_id: "id", name: "name", table: "name", operation: "name", type: "name", active: "flag", admin_overrides: "flag", scope: "name" },
   domains: { sys_id: "id", name: "name", parent: "id", type: "name", active: "flag" },
@@ -1279,7 +1295,7 @@ function writeFiles(source: KnowledgeSource, dir: string, host: string): Written
   for (const [file, columns, boolColumns] of code) {
     const rows = source.rows(file);
     if (!rows) continue;
-    const header = separated && DOMAIN_SCOPED.includes(file) ? [...columns, ...DOMAIN_COLUMNS] : columns;
+    const header = separated && (DOMAIN_SCOPED.includes(file) || DOMAIN_POLICIES.includes(file)) ? [...columns, ...DOMAIN_COLUMNS] : columns;
     write(file, header, rows, (r) => header.map((name, i) => (name === "scope" ? scopeOf(r[i]) : boolColumns.includes(name) ? bool(r[i]) : (r[i] ?? ""))));
   }
   const domains = separated ? source.rows("domains") : undefined;
@@ -1336,9 +1352,9 @@ end with ${DOMAIN_COLUMNS.join(", ")}: the record's domain (a domains.tsv sys_id
 global domain) and the record it overrides in a parent domain. The record that applies in a session
 is the one of the session's domain or its closest parent.
 
-${SESSION_ONLY.map((file) => `${file}.tsv`).join(", ")} hold no domain columns and always list only
-what the discovering session sees, also after --all-domains: a policy of another domain may be missing, and
-those of several domains stand side by side.
+${SESSION_ONLY.map((file) => `${file}.tsv`).join(", ")} always list only what the discovering session
+sees, also after --all-domains: a policy of another domain may be missing. ${DOMAIN_POLICIES.map((file) => `${file}.tsv`).join(" and ")}
+end with the same domain columns; the others hold none, so their rows of several domains stand side by side.
 `;
 }
 

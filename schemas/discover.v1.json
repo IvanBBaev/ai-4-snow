@@ -153,7 +153,7 @@
         },
         "fallback": {
           "type": "array",
-          "description": "B-329, mode incremental only: the datasets whose merged rows did not match the instance's row count (rows were deleted, or loaded with older timestamps) or could not be counted, read again in full in the same discover, each with the reason; absent when none was. Their rows replace the merged ones; an optional one whose read again failed has no rows, and its warning says so. No other dataset is read again for them.",
+          "description": "B-329, mode incremental only: the datasets whose merged rows did not match the instance's row count (rows were deleted, or loaded with older timestamps) or could not be counted, and (FIX-259) those whose changed rows the two orders of sys_ids would place differently while no page showed the instance's order (reason \"unknown order: …\") or whose page showed another order than the build the refresh starts from (\"changed order: …\"), read again in full in the same discover, each with the reason; absent when none was. Their rows replace the merged ones; an optional one whose read again failed has no rows, and its warning says so. No other dataset is read again for them.",
           "items": {
             "type": "object",
             "properties": {

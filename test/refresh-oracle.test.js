@@ -12,7 +12,17 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import path from "node:path";
 import { discover } from "../build/knowledge/discover.js";
 import { DATASETS, datasetsFor, DOMAIN_SCOPED, extract, SESSION_ONLY } from "../build/knowledge/extract.js";
-import { carryFailed, CODE_METADATA, GUARD_DATASETS, OVERLAP_SECONDS, planIncremental, rawRows, specHash } from "../build/knowledge/incremental.js";
+import {
+  carryFailed,
+  CHANGED_ORDER,
+  CODE_METADATA,
+  GUARD_DATASETS,
+  OVERLAP_SECONDS,
+  planIncremental,
+  rawRows,
+  specHash,
+  UNKNOWN_ORDER,
+} from "../build/knowledge/incremental.js";
 import { readLines, tsvLine } from "../build/knowledge/staging.js";
 import { FORMAT_VERSION, MIN_TABLES, RAW_DIR, readTsv, REQUIRED_TABLES } from "../build/knowledge/store.js";
 import { MASK_VERSION } from "../build/mask/index.js";
@@ -37,6 +47,7 @@ import { tempDir } from "./support/tmp.mjs";
 
 const specOf = (file) => SPECS.find((spec) => spec.file === file);
 const DAY = 86_400_000;
+const HOUR = 3_600_000;
 const HOSTS = ["dev1.service-now.com", "example.service-now.com"];
 const [TOP, ACME, BETA] = ["top", "acme", "beta"].map((name) => hashId("domain", name));
 
@@ -119,8 +130,22 @@ function instance(datasets = [...ALWAYS, "business_rules", "ui_policies"].map(sp
       const full = expect instanceof RegExp;
       assert.equal(mode, full ? "full" : "incremental", full ? `expected ${expect}` : given);
       if (full) assert.match(given, expect);
-      assert.deepEqual(fallback.map(({ dataset }) => dataset).toSorted(), [...(expect?.again ?? [])].toSorted(), "the datasets read again");
-      for (const { reason } of fallback) assert.match(reason, DIVERGED);
+      // FIX-259: `mayAgain` names the datasets that may be read again because no page showed how the instance orders their
+      // sys_ids; each other dataset read again is one `again` names, for its diverged rows or for that order, or for the
+      // reason `why` gives it.
+      const may = new Set(expect?.mayAgain ?? []);
+      assert.deepEqual(
+        fallback
+          .map(({ dataset }) => dataset)
+          .filter((dataset) => !may.has(dataset))
+          .toSorted(),
+        [...(expect?.again ?? [])].toSorted(),
+        "the datasets read again",
+      );
+      for (const { dataset, reason } of fallback) {
+        const why = expect?.why?.[dataset];
+        assert.ok(why ? reason === why : reason === UNKNOWN_ORDER || (!may.has(dataset) && DIVERGED.test(reason)), `${dataset}: ${reason}`);
+      }
       assert.ok(!at.last.meta.warnings.some((warning) => warning.includes("rows were read")), "no dataset was read short");
       const code = full ? [] : at.datasets.filter(({ file, table }) => CODE_METADATA.includes(file) && at.db.hasTable(table));
       assert.deepEqual(
@@ -215,7 +240,11 @@ const MUTATIONS = {
   "insert a sys_id with capitals"(at, rand) {
     const spec = anySpec(at, rand);
     const id = idWithCapitals(at, spec.file, rand);
-    if (id) insert(at.db, spec, { sys_id: id });
+    if (!id) return undefined;
+    insert(at.db, spec, { sys_id: id });
+    // FIX-259: it goes elsewhere by code than without regard to case, so unless a page shows the order, its dataset is
+    // read again in full; that read shows it, and later refreshes merge in it.
+    return { mayAgain: [spec.file] };
   },
   update: (at, rand) => void edit(at.db, someRow(at.db, rand, anySpec(at, rand))),
   "update inside the overlap"(at, rand) {
@@ -787,23 +816,129 @@ test("the session's domain moves under another parent: the former parent's recor
   await at.refresh();
 });
 
-test(
-  "a new sys_id with capitals, where sys_ids are ordered without regard to case: the rows keep the order of a full read",
-  { todo: "no item yet" },
-  async () => {
-    const at = instance(undefined, { sysIdOrder: "caseless" });
-    // The refresh reads the latest row again beside the new one. An id below "F" in both orders keeps that page in order:
-    // else the refresh fails with "page 1 is not in sys_id order".
-    edit(
-      at.db,
-      at.db.rows("sys_choice").find(({ sys_id }) => sys_id < "9"),
-    );
-    await at.build();
+test("FIX-259: where sys_ids are ordered without regard to case, a full discover and a refresh keep a dataset whose page starts with a small letter and ends with a capital", async () => {
+  const at = instance([...ALWAYS, "ui_policies"].map(specOf), { sysIdOrder: "caseless" });
+  const spec = specOf("ui_policies");
+  for (const row of [...at.db.rows(spec.table)]) at.db.delete(row);
+  // By code "B…" sorts before "a…", so this page was "not in sys_id order" and the dataset skipped.
+  for (const id of ["a".repeat(32), "B".repeat(32)]) insert(at.db, spec, { sys_id: id });
+  await at.build();
+  assert.deepEqual(
+    at.rows("ui_policies").map(({ sys_id }) => sys_id),
+    ["a".repeat(32), "B".repeat(32)],
+  );
+  assert.equal(at.last.meta.refresh.orders?.ui_policies, "caseless");
+  at.db.now += 2 * DAY;
+  edit(at.db, at.db.findById(spec.table, "a".repeat(32)));
+  await at.refresh();
+  assert.deepEqual(
+    at.rows("ui_policies").map(({ sys_id }) => sys_id),
+    ["a".repeat(32), "B".repeat(32)],
+  );
+  await at.sameAsFull();
+});
+
+test("FIX-259: a new sys_id with capitals, where sys_ids are ordered without regard to case: the rows keep the order of a full read", async () => {
+  const at = instance(undefined, { sysIdOrder: "caseless" });
+  // The refresh reads the latest row again beside the new one. An id below "F" keeps that page in both orders, so no page
+  // shows how the instance orders sys_ids, while "FFFF…" goes elsewhere in each: choices is read again in full, in the
+  // instance's own order, and that read shows it, so the next refresh merges without regard to case.
+  edit(
+    at.db,
+    at.db.rows("sys_choice").find(({ sys_id }) => sys_id < "9"),
+  );
+  await at.build();
+  at.db.now += 2 * DAY;
+  insert(at.db, specOf("choices"), { sys_id: "F".repeat(32) });
+  await at.refresh({ again: ["choices"] });
+  assert.equal(at.last.meta.refresh.orders?.choices, "caseless");
+  at.db.now += 2 * DAY;
+  insert(at.db, specOf("choices"), { sys_id: `E${"0".repeat(31)}` });
+  await at.refresh();
+});
+
+/** An instance whose UI policies are only `ids`, inserted an hour apart, in sys_id order `order`, read with pages of `pageSize` rows. */
+function policiesOnly(ids, order, pageSize) {
+  const at = instance(
+    [...ALWAYS, "ui_policies"].map(specOf).map((spec) => (spec.file === "ui_policies" && pageSize ? { ...spec, pageSize } : spec)),
+    order ? { sysIdOrder: order } : {},
+  );
+  const spec = specOf("ui_policies");
+  for (const row of [...at.db.rows(spec.table)]) at.db.delete(row);
+  for (const id of ids) {
+    insert(at.db, spec, { sys_id: id });
+    at.db.now += HOUR;
+  }
+  return { at, spec, ids: () => at.rows("ui_policies").map(({ sys_id }) => sys_id) };
+}
+
+const [SMALL_A, CAPITAL_B, SMALL_C, CAPITAL_D] = ["a", "B", "c", "D"].map((letter) => letter.repeat(32));
+
+test("FIX-259: where sys_ids are ordered without regard to case, the keyset takes a page that starts with a capital after one that ends with a small letter", async () => {
+  // A row a page: by code "B…" does not come after "a…", so the dataset was skipped.
+  const { at, ids } = policiesOnly([SMALL_A, CAPITAL_B, SMALL_C], "caseless", 1);
+  await at.build();
+  assert.deepEqual(ids(), [SMALL_A, CAPITAL_B, SMALL_C]);
+  assert.equal(at.last.meta.refresh.orders?.ui_policies, "caseless");
+});
+
+test("FIX-259: a new sys_id that the two orders place differently against one with capitals of the build reads its dataset again, where no page showed the order", async () => {
+  // "0…" and "B…" sort alike in both orders, so the full read shows neither.
+  const { at, spec } = policiesOnly([CAPITAL_B, "0".repeat(32)], "caseless");
+  await at.build();
+  assert.equal(at.last.meta.refresh.orders?.ui_policies, undefined);
+  at.db.now += 2 * DAY;
+  // By code "a…" comes after "B…", without regard to case before it: only the build's "B…" tells them apart.
+  insert(at.db, spec, { sys_id: SMALL_A });
+  await at.refresh({ again: ["ui_policies"] });
+  assert.equal(at.last.meta.refresh.orders?.ui_policies, "caseless");
+});
+
+test("FIX-259: a page that shows another order than the build's reads its dataset again, and the next refresh merges in the order it showed", async () => {
+  const { at, spec, ids } = policiesOnly([SMALL_A, CAPITAL_B]);
+  await at.build();
+  assert.equal(at.last.meta.refresh.orders?.ui_policies, "code");
+  // The instance now orders its sys_ids without regard to case, and the page of the changed rows shows it.
+  at.db.caselessIds = true;
+  at.db.now += 2 * DAY;
+  for (const id of [SMALL_C, CAPITAL_D]) {
+    insert(at.db, spec, { sys_id: id });
+    at.db.now += HOUR;
+  }
+  await at.refresh({ again: ["ui_policies"], why: { ui_policies: CHANGED_ORDER } });
+  assert.equal(at.last.meta.refresh.orders?.ui_policies, "caseless");
+  // "CX…" and the latest row "D…" sort alike in both orders, so their page shows none: the recorded order places "CX…",
+  // which goes elsewhere by code, and nothing is read again.
+  at.db.now += 2 * DAY;
+  insert(at.db, spec, { sys_id: `C${"X".repeat(31)}` });
+  await at.refresh();
+  assert.deepEqual(ids(), [SMALL_A, CAPITAL_B, SMALL_C, `C${"X".repeat(31)}`, CAPITAL_D]);
+  assert.equal(at.last.meta.refresh.orders?.ui_policies, "caseless");
+});
+
+test("FIX-259: the order a refresh found is kept when it publishes nothing, so the next refresh merges in it", async () => {
+  const { at, spec } = policiesOnly(["0".repeat(32), SMALL_A, SMALL_C, CAPITAL_B], "caseless");
+  await at.build();
+  // As a version before FIX-259 left the build: no order recorded.
+  const file = path.join(at.last.dir, "meta.json");
+  const {
+    refresh: { orders: _orders, ...refresh },
+    ...meta
+  } = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify({ ...meta, refresh }));
+  // "B…" only touched: alone on its page, it goes elsewhere by code than without regard to case, so its dataset is read
+  // again, which shows the order, and nothing changed to publish.
+  const touch = () => {
     at.db.now += 2 * DAY;
-    insert(at.db, specOf("choices"), { sys_id: "F".repeat(32) });
-    await at.refresh();
-  },
-);
+    at.db.importRow(spec.table, { ...at.db.findById(spec.table, CAPITAL_B), sys_updated_on: formatTime(at.db.now) });
+  };
+  touch();
+  await at.refresh({ again: ["ui_policies"] });
+  assert.deepEqual([at.last.published, at.last.meta.refresh.orders?.ui_policies], [false, "caseless"]);
+  touch();
+  await at.refresh();
+  assert.equal(at.last.published, false);
+});
 
 test("an unchanged state publishes nothing, read in part or in full, and the watermarks and the last full read move on (B-330)", async () => {
   const at = await built();

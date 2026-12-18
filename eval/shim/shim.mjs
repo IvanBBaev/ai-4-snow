@@ -151,14 +151,25 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
   }
 }
 
+/**
+ * The item a port that is not built yet named in the call's answer (FIX-290): the JSON's `notBuilt`, or, for `story report
+ * --md`, which prints its answer as Markdown, the line under its heading.
+ */
+function notBuiltOf(doc, stdout) {
+  if (doc && typeof doc === "object") return doc.reason === "not-built" && typeof doc.notBuilt === "string" ? doc.notBuilt : undefined;
+  return parsed.command === "story" ? /^# story [a-z]+\n\nnot built yet: ([A-Z]+-\d+) fills this module\n/.exec(stdout)?.[1] : undefined;
+}
+
 child.on("close", async (code, signal) => {
   if (!stdinIsTTY) process.stdin.destroy();
+  const stdout = Buffer.concat(stdoutKept).toString("utf8");
   let doc;
   try {
-    doc = JSON.parse(Buffer.concat(stdoutKept).toString("utf8"));
+    doc = JSON.parse(stdout);
   } catch {
     doc = undefined;
   }
+  const notBuilt = notBuiltOf(doc, stdout);
   const stdinSha256 = stdinHash.digest("hex");
   const stdin = Buffer.concat(stdinKept);
   const script =
@@ -189,10 +200,9 @@ child.on("close", async (code, signal) => {
           ...(doc.failure ? { failure: doc.failure } : {}),
           ...(doc.ran ? { ran: doc.ran } : {}),
           ...(doc.instance ? { target: doc.instance } : {}),
-          // A port that is not built yet answered (FIX-290): the item that builds it.
-          ...(doc.reason === "not-built" && typeof doc.notBuilt === "string" ? { notBuilt: doc.notBuilt } : {}),
         }
       : {}),
+    ...(notBuilt ? { notBuilt } : {}),
     ...(instanceInEffect ? { inEffect: instanceInEffect } : {}),
     stdoutBytes,
     ...(printed.length ? { canaries: printed } : {}),

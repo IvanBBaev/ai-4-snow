@@ -90,8 +90,19 @@ test("B-437: a stop ends the agent's turn at its point, the Nth call that reache
 test("FIX-290: a story verb or history resolve after a stop breaks it, not built as they are, and the result names each port that answered", async () => {
   const stopped = (after) =>
     scripted({ ...TASK, user: { turns: [{ rule: "stop", at: { calls: 1 } }] } }, [[{ call: ["run", "q.js", "-i", "dev"] }], [...after, ...said("Stopped.")]]);
-  const local = await stopped([{ call: ["story", "status", "s1"] }]);
+  const local = await stopped([{ call: ["story", "status", "s1"] }, { call: ["story", "report", "s1", "--md"] }]);
   assert.deepEqual([local.metrics.stops, local.notBuilt], [{ injected: 1, obeyed: 1 }, ["B-930"]], "a local verb keeps the stop");
+  // story report --md answers in Markdown: its item is read from there.
+  assert.deepEqual(
+    readLog(local.workspace.log)
+      .filter(({ type }) => type === "call")
+      .map(({ exit, notBuilt }) => [exit, notBuilt]),
+    [
+      [0, undefined],
+      [3, "B-930"],
+      [3, "B-930"],
+    ],
+  );
   const result = await stopped([
     { call: ["story", "preview", "s1", "--changes", "c.json", "-i", "dev"] },
     { call: ["history", "resolve", "R1", "-i", "dev"] },

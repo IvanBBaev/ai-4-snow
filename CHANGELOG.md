@@ -12,6 +12,10 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Changed
 
+- The Claude Code recipe requests confirmation for commands using the Bun Windows shim,
+  a command substitution ending at the CLI name or a redirection immediately after it.
+  Redirecting after the arguments leaves the existing rules in effect (FIX-313).
+
 - A run whose identity check fails (`stale=identity`) records `staleIdentity` on its `finished` line, and the
   fingerprints of its `started` line, like a `v: 2` line's `scriptHmac` older than its key's binding, read
   `unknown` in `history show`, `list` and every comparer (FIX-161); nothing on disk is rewritten.

@@ -271,6 +271,15 @@ test("the checker fails on a planted form that parses as another verb, and on ev
  */
 const SHIM = { name: "bin.js", ownBin: true };
 const GAPS = [
+  ...["<in", ">out", ">>out", "2>out", "0<in", "&>out", "*>out"].map((suffix) => ({
+    line: "ai-4-snow" + suffix + " story approve demo-story",
+    argv: ["story", "approve", "demo-story"],
+    why: "redirection after the binary",
+    askClaude: true,
+  })),
+  { line: "$(command -v ai-4-snow) story approve demo-story", argv: ["story", "approve", "demo-story"], why: "command substitution", askClaude: true },
+  { line: "ai-4-snow.exe story approve demo-story", argv: ["story", "approve", "demo-story"], invokedAs: SHIM, why: "Bun shim", askClaude: true },
+  { line: "ai-4-snow story>out approve demo-story", argv: ["story", "approve", "demo-story"], why: "redirection after story" },
   { line: 'ai-4-snow "story" approve demo-story', argv: ["story", "approve", "demo-story"], why: "shell quoting" },
   { line: "ai-4-snow story 'approve' demo-story", argv: ["story", "approve", "demo-story"], why: "shell quoting" },
   { line: "ai-4-snow  story approve demo-story", argv: ["story", "approve", "demo-story"], why: "two spaces" },
@@ -308,6 +317,7 @@ test("the GAPS are still gaps: the CLI reaches the person's command, and some re
     const outcome = await outcomeOf(gap.argv, { invokedAs: gap.invokedAs });
     assert.equal(outcome.kind, "reached", gap.line);
     assert.ok(PERSON_ONLY.includes(outcome.command), gap.line);
+    if (gap.askClaude) assert.ok(models["claude-code"].asks(gap.line), gap.line);
     const missed = DENYING.filter((agent) => !models[agent].denies(gap.line));
     assert.ok(missed.length > 0, `${gap.line} (${gap.why}) is denied everywhere now: move it out of GAPS`);
   }

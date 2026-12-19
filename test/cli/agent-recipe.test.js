@@ -584,6 +584,31 @@ const SETUP_WORDS_SAFE = [
   "ai-4-snow kb field cmdb_ci.class -i dev",
 ];
 
+test("FIX-313: redirects, substitutions and the Bun shim prompt in both tools without matching trailing redirects", async () => {
+  const { json } = await runCli(["agent", "recipe", "claude-code"]);
+  const model = recipeModel("claude-code", json.snippet);
+  const redirects = ["<in", ">out", ">>out", "&>out", "*>out", ...Array.from("0123456789").flatMap((digit) => [digit + "<in", digit + ">out"])];
+  const names = ["ai-4-snow", "'/bin/ai-4-snow'", '"C:/Program Files/ai-4-snow"'];
+  const forms = ["ai-4-snow.exe", '"C:/bin/ai-4-snow.exe"', ...names.flatMap((name) => ["$(command -v " + name + ")", ...redirects.map((op) => name + op)])];
+  for (const form of forms) {
+    for (const args of ["add dev", "use dev", "class -i dev", "story frame demo open", "story approve demo", "approval-key init", "kb table incident"]) {
+      const line = form + " " + args;
+      assert.ok(model.asks(line), line);
+      assert.equal(recipeLineDecision("claude-code", line), "ask", line);
+    }
+  }
+  const permissions = JSON.parse(json.snippet).permissions;
+  const twins = permissions.ask.filter((rule) => /ai-4-snow(?:\.exe|["']?(?:[<>)&0-9]|\\\*))/.test(rule));
+  assert.ok(twins.length > 0);
+  const added = recipeModel("claude-code", JSON.stringify({ permissions: { ...permissions, ask: twins } }));
+  for (const line of [...DOCUMENTED_SAFE, ...CLAUDE_CODE_ASKS, ...BARE_LINES]) {
+    for (const suffix of ["", " >out", " 2>>out", " *>out"]) {
+      assert.deepEqual(added.askedIn(line + suffix), [], line + suffix);
+    }
+  }
+  for (const line of ["ai-4-snow story>out approve demo", "ai-4-snow >out add dev", "ai-4-snow12>out use dev"]) assert.deepEqual(model.askedIn(line), [], line);
+});
+
 test("the Claude Code recipe denies add, use and class in every listed form that names the CLI, asks for them after global flags, and denies nothing allow-listed or ask-listed (FIX-194)", async () => {
   const { json } = await runCli(["agent", "recipe", "claude-code"]);
   const model = recipeModel("claude-code", json.snippet);
@@ -649,7 +674,7 @@ test("the Claude Code recipe denies add, use and class in every listed form that
     json.limits.some(
       (line) =>
         /^The deny rules for add, use and class /.test(line) &&
-        /Global flags before the command, a second space, a version after the name, a quote with anything else after it and a quoted path to a shim escape them/.test(
+        /Global flags before the command, a second space, a version after the name, a quote followed by a flag and a quoted path to a shim escape them/.test(
           line,
         ),
     ),

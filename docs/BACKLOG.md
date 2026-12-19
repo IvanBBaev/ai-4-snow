@@ -26900,6 +26900,17 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   the pin in `test/repo-hygiene.test.js` checks it.
 - **Tests to add:** none beyond the changed pin.
 
+### CHORE-013 — Split slow analyzer and query tests across processes
+- **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** Windows unit tests in run 50532517963 and macOS coverage in run 50531950207.
+- **Files:** the fallback timing cases, query body cases, shared fixtures and split coverage tests.
+- **What to do:** distribute the text scan inputs across three test processes and the query body rows
+  across four. Keep all input sizes, ratios, assertions and time limits.
+- **Acceptance criteria:** each original case runs exactly once across its parts. Both sets of files
+  are discovered by the test runner and the existing coverage check.
+- **Tests to add:** extend the split table checks to count each scan shape and query body row.
+
 ---
 
 ## Coverage: finding → backlog item / owner decision

@@ -101,6 +101,10 @@ const SPLITS = {
  * test/never-list-growth-parts.test.js (FIX-154).
  */
 const TABLES = {
+  "linear text scans": {
+    parts: ["test/analyzer/fallback-linear.test.js", "test/analyzer/fallback-linear-2.test.js", "test/analyzer/fallback-linear-3.test.js"],
+    titles: async () => (await import("./support/fallback-shapes.mjs")).scanTitles,
+  },
   "FIX-065's growth forms": {
     parts: ["test/never-list-growth-1.test.js", "test/never-list-growth-2.test.js"],
     titles: async () =>
@@ -116,7 +120,7 @@ const TABLES = {
       ),
   },
   "the never list's runs in a javascript: value": {
-    parts: ["test/never-list-body.test.js", "test/never-list-body-2.test.js"],
+    parts: ["test/never-list-body.test.js", "test/never-list-body-2.test.js", "test/never-list-body-3.test.js", "test/never-list-body-4.test.js"],
     titles: async () =>
       (await import("./support/never-body.mjs")).BODY_RUNS.map(
         ([row, matcher, place]) =>

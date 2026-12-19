@@ -1,5 +1,4 @@
-// What test/never-list-body.test.js and never-list-body-2.test.js read (FIX-222 moved it out of
-// test/never-list-body.test.js byte-identically, with `export`, and added the list of runs that the two files share).
+// Query body fixtures and shared test registration for the four parts.
 import assert from "node:assert/strict";
 import { createSource, parseSource } from "../../build/analyzer/index.js";
 import { neverRule } from "../../build/analyzer/rules/never.js";
@@ -133,3 +132,16 @@ export const BODY_RUNS = NEVER_LIST.rows.flatMap((row) =>
 
 /** The runs that part `part` of `parts` takes: every `parts`-th one, from the `part`-th (FIX-222). */
 export const bodyPart = (part, parts) => BODY_RUNS.filter((_, i) => i % parts === part - 1);
+
+export function registerBodies(test, part) {
+  for (const [row, matcher, place] of bodyPart(part, 4)) {
+    test(`${row.id} (${matcher.id}) at the ${place}, in a javascript: value's script: refused whatever the flags, and its neighbour passes (FIX-113)`, () => {
+      const { cases, refuses, passes } = BODY_PLACES[place];
+      const { refused, neighbour } = cases(matcher);
+      for (const form of Object.keys(BODY_FORMS)) {
+        for (const body of refused) refuses(row, body, form);
+        for (const body of neighbour) passes(row, body, form);
+      }
+    });
+  }
+}

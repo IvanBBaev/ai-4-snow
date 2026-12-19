@@ -1,25 +1,13 @@
-// The never list over the script of a literal `javascript:` value in a query (FIX-113), part 2 of 2: every other row,
-// matcher and place from the second, and a value's script after the script around it changes the global object
-// (FIX-265). FIX-222 split them out of test/never-list-body.test.js byte-identically, but for the loop over the runs;
-// test/support/never-body.mjs holds what both files read, and test/split-parts.test.js checks that each runs once.
+// Query cases, part two, and the global object checks (FIX-265).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { RHINO, judge } from "./never-list-places.mjs";
-import { BODY_FORMS, QUERY_FLAGS, BODY_PLACES, bodyPart } from "./support/never-body.mjs";
+import { BODY_FORMS, QUERY_FLAGS, registerBodies } from "./support/never-body.mjs";
 
 // ---------------------------------------------------------------------------------------
 // The script of a javascript: value in a query (FIX-113)
 
-for (const [row, matcher, place] of bodyPart(2, 2)) {
-  test(`${row.id} (${matcher.id}) at the ${place}, in a javascript: value's script: refused whatever the flags, and its neighbour passes (FIX-113)`, () => {
-    const { cases, refuses, passes } = BODY_PLACES[place];
-    const { refused, neighbour } = cases(matcher);
-    for (const form of Object.keys(BODY_FORMS)) {
-      for (const body of refused) refuses(row, body, form);
-      for (const body of neighbour) passes(row, body, form);
-    }
-  });
-}
+registerBodies(test, 2);
 
 // ---------------------------------------------------------------------------------------
 // A value's script after the script around it changes the global object (FIX-265)

@@ -36,6 +36,9 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   512 levels is never parsed whole; a temporary file that appears in the old layout's folder after its sweep is still
   removed, and an entry of that name that is no file or link warns once and no longer keeps that folder's sweep from
   completing (FIX-186).
+- The Claude Code recipe requests confirmation for commands using the Bun Windows shim,
+  a command substitution ending at the CLI name or a redirection immediately after it.
+  Redirecting after the arguments leaves the existing rules in effect (FIX-313).
 - A run whose identity check fails (`stale=identity`) records `staleIdentity` on its `finished` line, and the
   fingerprints of its `started` line, like a `v: 2` line's `scriptHmac` older than its key's binding, read
   `unknown` in `history show`, `list` and every comparer (FIX-161); nothing on disk is rewritten.

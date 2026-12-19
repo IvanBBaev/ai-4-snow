@@ -19100,11 +19100,9 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Acceptance criteria:** a field guarded in one branch and written in another is reported; the
   existing negative fixtures stay quiet.
 - **Tests to add:** two fixtures, one of them a bulk write whose condition names the misspelt field.
-- **Known issue (the cut):** a misspelt field that the script guards with `isValidField` only in an
-  unrelated branch is not reported. In a bulk write's condition the platform drops an unknown field,
-  so the write reaches every row while the verdict shows no warning: a write shown as narrower than
-  it runs. Workaround: guard the field in the branch that writes it, or check its name with `kb`
-  first. Classed human control by OD-77 (E17-Q1), so priority 1; fixed before any tester.
+- **Resolution:** A successful check covers the guarded branch or later statements in the
+  same block after an early exit on failure. An unrelated guard leaves the finding and
+  schema assertion intact.
 
 ### FIX-026 — The analyzer never crashes on cyclic objects or long names, and keeps the strongest finding
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·

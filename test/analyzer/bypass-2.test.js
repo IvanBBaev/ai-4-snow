@@ -2770,7 +2770,7 @@ const NEGATED_BULK_REVIEWED = [
   ["a name that is no table's against a table name", kgOther("kgfixRec.addQuery('x_kg_table', '!=', 'Kg Table');")],
   ["text against a boolean", `${RECORD}gr.addQuery('state', 7);\ngr.addQuery('active', '!=', 'Pending');\ngr.deleteMultiple();`],
   ["a field past one that is no reference", kgOther("kgfixRec.addQuery('x_kg_stage.kgfix', '!=', 'x');")],
-  ["a field the script checks itself", kgOther("if (kgfixRec.isValidField('x_kg_no')) gs.info('checked');\nkgfixRec.addQuery('x_kg_no', '!=', 'x');")],
+  ["a field the script checks itself", kgOther("if (!kgfixRec.isValidField('x_kg_no')) return;\nkgfixRec.addQuery('x_kg_no', '!=', 'x');")],
   ["a condition of a related list query", kgOther("kgfixRec.addEncodedQuery('RLQUERYx_kg_other.x_kg_owner,>0^x_kg_owner!=kgfix_name^ENDRLQUERY');")],
   ["the operator <> in an encoded query", kgOther("kgfixRec.addEncodedQuery('x_kg_owner<>kgfix_name');")],
   ["a variable written on one path", kgOther(`var keep;\nif (A4S.params.keep) keep = '${KG_SYS_ID}';\nkgfixRec.addQuery('x_kg_owner', '!=', keep);`)],
@@ -2892,6 +2892,15 @@ const NEGATED_BULK_REVIEWED = [
   ["a space after a value", kgOther(`kgfixRec.addQuery('x_kg_owner', '!=', '${KG_SYS_ID} ');`)],
   ["a day no calendar has", kgOther("kgfixRec.addQuery('sys_created_on', '!=', '2024-13-99');")],
 ];
+
+test("FIX-044: a field the script checks only for logging still blocks the bulk write with --force", () => {
+  const script = kgOther("if (kgfixRec.isValidField('x_kg_no')) gs.info('checked');\nkgfixRec.addQuery('x_kg_no', '!=', 'x');");
+  const verdict = judgeNegated(script, { over: { allow: ["EXEC-DYNAMIC-MEMBER", "WRITE-UNFILTERED-BULK"], force: true } });
+  assert.equal(verdict.decision, "block");
+  assert.ok(verdict.findings.some((f) => f.rule === "KB-UNKNOWN-FIELD" && f.line === 4));
+  assert.ok(verdict.findings.some((f) => f.rule === "WRITE-UNVERIFIED-FILTER" && f.action === "block"));
+  assert.deepEqual(verdict.schemaAssertions, { x_kg_item: ["x_kg_no"] });
+});
 
 for (const [name, script] of NEGATED_BULK_REVIEWED) {
   test(`negated condition the analyzer cannot prove refused on a bulk write: ${name}`, () => {

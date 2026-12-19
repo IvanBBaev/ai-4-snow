@@ -507,8 +507,8 @@ is neither reported nor asserted on a run in read mode, but its fields still are
 (`--write`, or a write or tier-X operation the analyzer found, such as `gr[m]()` or `eval()` that
 `--allow` runs without `--write`), or beside a write the analyzer cannot rule out, such a check
 exempts no table the knowledge lacks, which is reported and asserted as an unchecked one is, and
-refused (FIX-155). A field it checks with `isValidField()` is neither, on that record's table
-only. `--raw` posts no wrapper and so asserts
+refused (FIX-155). A successful `isValidField()` check exempts a field on that table only where the
+check guards its use, including after an early return on failure (FIX-044). `--raw` posts no wrapper and so asserts
 nothing: there neither `--force`, a suppression comment nor stale knowledge lifts a write
 refused for these findings. A table name no instance can have (other characters than letters,
 digits and `_`) cannot be checked either: its `KB-UNKNOWN-TABLE` blocks (exit 3), and neither
@@ -964,7 +964,7 @@ do not stop the run; they come back in `analysis`.
   script writes, below), a view's or remote table's field, a table the script checks itself with `isValid()` or
   `gs.tableExists()` on a run in read mode (its fields are still checked; in write mode, or beside
   a write the analyzer cannot rule out, such a check exempts no table the knowledge lacks), or a
-  field it checks with `isValidField()` on that record's table. A field name with capitals is
+  field whose use is guarded by a successful `isValidField()` on that record's table. A field name with capitals is
   looked up in lower case (`Active` is
   reported against `active`). A field written as its label, or with any character but lower-case
   letters, digits and `_` (`"Assignment group"`, `"Priority"`), is no field name wherever it is

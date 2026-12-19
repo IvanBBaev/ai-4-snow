@@ -74,13 +74,12 @@
 // only: in write mode (`write`: --write, or a W or X finding, B-255) or in a script with a write
 // the analyzer cannot rule out, named or not, that check exempts no table the knowledge lacks,
 // whose fields nothing checks (FIX-123). The fields of a known table are checked whatever the
-// script checks; a field it checks with isValidField() is not reported on the receiver's tables
-// (FIX-010).
+// script checks. A successful isValidField() guards only uses on its table and path (FIX-010, FIX-044).
 
 import type { AnyNode, CallExpression, MemberExpression, NewExpression, ObjectPattern, TaggedTemplateExpression } from "../../../vendor/acorn/acorn.mjs";
 import type { ChoiceDef, FieldDef, Schema } from "../../knowledge/schema.js";
 import { effectsAt } from "../api.js";
-import { calledMember, isFunction, staticPropertyName, valueFlow, type CallNode } from "../ast.js";
+import { calledMember, isFunction, parentMap, staticPropertyName, valueFlow, type CallNode } from "../ast.js";
 import { parseEncodedQuery, type FieldRole } from "../encoded-query.js";
 import { isHelper } from "../helper-alias.js";
 import { TABLE_HELPER } from "../helper-runs.js";
@@ -713,13 +712,72 @@ export interface KbSink {
   checkExempted?: true;
 }
 
+// FIX-044: a successful test proves a field only in the subtrees entered on success.
+// After a failed test exits, only later statements in that same block inherit the proof.
+// Index by subtree and field so repeated guards never scan a list of earlier tests.
+function fieldGuards() {
+  const regions = new Map<AnyNode, Map<string, number>>();
+
+  function exits(node: AnyNode | null | undefined): boolean {
+    while (node?.type === "BlockStatement") node = node.body.at(-1);
+    return node?.type === "ReturnStatement" || node?.type === "ThrowStatement" || node?.type === "BreakStatement" || node?.type === "ContinueStatement";
+  }
+
+  function record(call: CallExpression, key: string, ctx: WalkContext): void {
+    const cover = (region: AnyNode, from = region.start): void => {
+      const fields = regions.get(region) ?? new Map<string, number>();
+      fields.set(key, Math.min(from, fields.get(key) ?? from));
+      regions.set(region, fields);
+    };
+    // Which outcome of this expression implies that the call succeeded?
+    let truth = true;
+    let child: AnyNode = call;
+    for (let i = ctx.ancestors.length - 1; i >= 0; i--) {
+      const parent = ctx.ancestors[i]!;
+      if (parent.type === "UnaryExpression" && parent.operator === "!") truth = !truth;
+      else if (parent.type === "LogicalExpression" && parent.operator === (truth ? "&&" : "||")) {
+        if (parent.left === child) cover(parent.right);
+      } else {
+        if ((parent.type === "IfStatement" || parent.type === "ConditionalExpression") && parent.test === child) {
+          const success = truth ? parent.consequent : parent.alternate;
+          if (success) cover(success);
+          const block = ctx.ancestors[i - 1];
+          if (
+            parent.type === "IfStatement" &&
+            (block?.type === "BlockStatement" || block?.type === "Program") &&
+            exits(truth ? parent.alternate : parent.consequent)
+          ) {
+            cover(block, parent.end);
+          }
+        }
+        if (truth && (parent.type === "WhileStatement" || parent.type === "ForStatement") && parent.test === child) cover(parent.body);
+        return;
+      }
+      child = parent;
+    }
+  }
+
+  function covers(program: AnyNode, use: AnyNode, key: string): boolean {
+    if (!regions.size) return false;
+    const parents = parentMap(program);
+    // A nested function can be called independently, even before its declaration.
+    for (let at: AnyNode | undefined = use; at && !isFunction(at); at = parents.get(at)) {
+      const from = regions.get(at)?.get(key);
+      if (from !== undefined && use.start >= from) return true;
+    }
+    return false;
+  }
+
+  return { record, covers };
+}
+
 /** The KB-* rules, as one rule of the shared walk; the checks run in `finish`. Without knowledge, only fields written as labels (FIX-008). */
 export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?: boolean; write?: boolean; sink?: KbSink } = {}): WalkRule {
   const tableUses: TableUse[] = [];
   const fieldUses: FieldUse[] = [];
   const queryUses: Array<Use & { query: string; tables: string[]; binding?: number | string; record?: AnyNode; own?: true; role?: Role }> = [];
   const guardedTables = new Set<string>();
-  const guardedFields = new Set<string>();
+  const guardedFields = fieldGuards();
   // FIX-155: the condition arguments (a field's name, an encoded query) whose names the checks
   // below judge on the record's tables, and the labels they report of each; `finish` judges what
   // they leave of a condition of a record the script writes.
@@ -812,7 +870,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     if (method === "isValidField") {
       const name = args[0] && ctx.values.stringOf(args[0]);
       // It vouches for the name on the receiver's tables only, never on every table (FIX-010).
-      if (name) for (const table of tables) guardedFields.add(`${table}.${name}`);
+      if (name && tables.length === 1) guardedFields.record(node, `${tables[0]}.${name}`, ctx);
       return;
     }
     // `query(field, value)` and `query(encodedQuery)` filter as addQuery does, also as `_query` (FIX-034 review).
@@ -1472,7 +1530,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
         return Boolean(def) && def!.kind === "table" && schema.fields(table).length > 0;
       };
 
-      const resolve = (start: string, path: string): Resolution => {
+      const resolve = (start: string, path: string, node: AnyNode): Resolution => {
         const segments = path.split(".");
         let table = start;
         for (let at = 0; at < segments.length; at++) {
@@ -1480,7 +1538,9 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
           if (PSEUDO_FIELDS.has(segment) || segment.startsWith("ref_") || !checkable(table)) return { ok: true, table };
           const def = schema.field(table, segment);
           if (!def) {
-            const guarded = guardedFields.has(`${table}.${segment}`) || guardedFields.has(`${start}.${segments.slice(0, at + 1).join(".")}`);
+            const guarded =
+              guardedFields.covers(ctx.program, node, `${table}.${segment}`) ||
+              guardedFields.covers(ctx.program, node, `${start}.${segments.slice(0, at + 1).join(".")}`);
             if (SYSTEM_FIELDS.has(segment) || guarded) return { ok: true, table };
             const lower = segment.toLowerCase();
             if (lower !== segment && (SYSTEM_FIELDS.has(lower) || schema.field(table, lower)))
@@ -1886,7 +1946,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
 
       const checkField = (use: FieldUse): void => {
         if (!use.caseOnly && labelAt(use.path) !== undefined) return;
-        const results = use.tables.map((table) => resolve(table, use.path));
+        const results = use.tables.map((table) => resolve(table, use.path, use.node));
         const ok = results.find((r): r is Extract<Resolution, { ok: true }> => r.ok);
         if (ok) {
           if (use.tables.length === 1 && ok.field) checkValues(use, ok.table, ok.field);
@@ -1985,7 +2045,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
           const known = (tables as readonly string[]).filter(checkable);
           // The knowledge has no fields of any of its tables: KB-UNKNOWN-TABLE's, or a view's.
           if (known.length === 0) continue;
-          const results = known.map((table) => ({ table, at: resolve(table, path) }));
+          const results = known.map((table) => ({ table, at: resolve(table, path, use.node) }));
           // KB-UNKNOWN-FIELD reports a name no table has, where it reads the condition.
           if (negated.direct && results.every((r) => !r.at.ok)) continue;
           const missing = results.find((r) => !r.at.ok);
@@ -2199,7 +2259,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       // that fails only loses what it means.
       const labelMeaning = (table: string, use: FieldUse, at: number): Parameters<typeof reportLabel>[2] => {
         try {
-          const miss = resolve(table, use.path);
+          const miss = resolve(table, use.path, use.node);
           if (miss.ok || miss.at !== at) return undefined;
           const fields = schema.fields(miss.table);
           const label = fields.filter((f) => f.label.trim().toLowerCase() === miss.segment.toLowerCase()).map((f) => f.field);

@@ -155,7 +155,7 @@ return { count: A4S.count('incident', 'active=true^priority=1'), rows: rows };
   sent the same script again unchanged. `stopRetrying: true` (3 blocks in 15 minutes): stop,
   report the findings to the user and ask how to proceed.
 - `KB-*` findings check names and choice values against the knowledge: use `suggestions`. A name it lacks
-  may be newer: `run` checks it on the instance before line 1 (unless `isValidField` on that table guards it). Exit 1
+  may be newer: `run` checks it on the instance before line 1 (unless a successful `isValidField` on that table guards every use). Exit 1
   `precondition.kind: "schema"` (`A4S_SCHEMA`), `ran: "no"`: nothing ran; fix the name. Exit 3 `failure: "precondition"`: do not retry unchanged.
 - `--force` turns fixable findings into warnings (never a write, a call-out, `PERF-HUGE-TABLE`, a hidden character, a line like the attribution trailer, an `update()` of a new record the script never loads, tests or passes on (within the analyzer's bounds), a bulk write whose negated filter the analyzer cannot read or prove to exclude a row; a script with Rhino-only syntax only together with `--write`, never on a protected instance). Use it only when
   the user says the analyzer is wrong (for example a field added after `discover`). `PERF-HUGE-TABLE` (syslog, sys_audit, …): add a lower bound on `sys_created_on` (`>=`) in every `^OR`/`addOrCondition`/`orWhere` alternative; `<` alone is none, so read older rows in slices that each have one; `--allow-heavy` only if the user asks.

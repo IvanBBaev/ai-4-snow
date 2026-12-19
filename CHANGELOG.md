@@ -724,6 +724,9 @@ missing}`, `ran: "no"`, exit 1, and never `writesMayHaveCommitted`. `error.kind`
 
 ### Fixed
 
+- A field check in an unrelated branch no longer hides an unknown field or skips its
+  pre-run schema assertion, including in filters for bulk writes (FIX-044).
+
 - `check` and `run` reject empty or whitespace-only `--scope` values with exit 64 before analysis
   or network access. Omit the flag for global scope (FIX-019).
 

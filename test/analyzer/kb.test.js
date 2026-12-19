@@ -1291,6 +1291,38 @@ test("isValidField() vouches for a name on its own record's tables only", () => 
   assert.deepEqual(verdict.schemaAssertions, { incident: ["u_region"], sys_user: ["u_nick"] });
 });
 
+test("FIX-044: only a successful field test on every path to the use exempts it", () => {
+  const guard = "gr.isValidField('u_missing')";
+  const use = "gr.addQuery('u_missing', 'x')";
+  const start = "var gr = new GlideRecord('incident');\n";
+  const cases = [
+    [`if (!${guard} || stop) { return; } ${use};`, true],
+    [`if (!${guard}) {} else ${use};`, true],
+    [`${guard} && ${use};`, true],
+    [`!${guard} || ${use};`, true],
+    [`${guard} ? ${use} : null;`, true],
+    [`while (again) { if (!${guard}) continue; ${use}; }`, true],
+    [`if (!${guard}) throw 'missing'; gr.addEncodedQuery('u_missing=x');`, true],
+    [`if (skip || ${guard}) ${use};`, false],
+    [`if (!${guard} && stop) return; ${use};`, false],
+    [`${guard}; ${use};`, false],
+    [`${use}; if (!${guard}) return;`, false],
+    [`if (skip) { if (!${guard}) return; } ${use};`, false],
+    [`function probe() { if (!${guard}) return; } ${use};`, false],
+    [`read(); if (!${guard}) return; function read() { ${use}; }`, false],
+    [`if (${guard}) {} gr.addEncodedQuery('u_missing=x');`, false],
+  ];
+  for (const [script, guarded] of cases) {
+    const verdict = judge(start + script);
+    assert.equal(
+      verdict.findings.some((f) => f.rule === "KB-UNKNOWN-FIELD"),
+      !guarded,
+      script,
+    );
+    assert.deepEqual(verdict.schemaAssertions, guarded ? undefined : { incident: ["u_missing"] }, script);
+  }
+});
+
 test("a field name with capitals is looked up in lower case and reported against that field", () => {
   const script = "var gr = new GlideRecord('incident');\ngr.setLimit(1);\ngr.query();\nreturn gr.next() ? gr.getValue('Active') : null;";
   const read = judge(script);

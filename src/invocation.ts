@@ -135,6 +135,9 @@ function strictArguments(name: string, command: CommandGrammar, argv: readonly s
   }
   try {
     const { values, positionals } = parseArgs({ args: [...argv], allowPositionals: true, strict: true, options: { ...command.options } });
+    if (!values.help && (name === "check" || name === "run") && typeof values.scope === "string" && !values.scope.trim()) {
+      throw new InvocationError("--scope requires a non-empty value", "omit --scope for global", name);
+    }
     if (!values.help && positionals.length > command.maxArgs) {
       throw new InvocationError(`unexpected argument "${positionals[command.maxArgs]}"; usage: ai-4-snow ${command.usage}`, `ai-4-snow ${name} --help`, name);
     }

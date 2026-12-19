@@ -18644,18 +18644,15 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 · **Depends on:** — ·
   **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** the second retroactive review of `939dc41` (B-613; R3); R-22 (the target order)
-- **Files:** `src/cli.ts` (the `--scope` option), `src/analyzer/target.ts`, the CLI and target tests
+- **Files:** `src/invocation.ts` (shared CLI parsing), `src/analyzer/target.ts`, the CLI and target tests
 - **Context to read:** [RETRO-939dc41](review-records/RETRO-939dc41.md); the B-613 outcome.
 - **What to do:** `--scope ""` (and a scope of only spaces) exits 64 before any analysis or request;
   the analyzer's target and the posted script never disagree about global.
 - **Acceptance criteria:** `check --scope ""` and `run --scope ""` exit 64 with zero requests; a
   real scope behaves as before.
 - **Tests to add:** the two cases.
-- **Known issue (the cut):** `--scope ""`, or a scope of spaces only, posts the script to global
-  while the analyzer judges it as one of a non-global scope, so the person approves a verdict
-  computed for another scope than the one it runs in. Workaround: never pass an empty `--scope`:
-  name the scope, or leave the flag out for global. Classed human control by OD-77 (E17-Q1), so
-  priority 1; fixed before any tester.
+- **Resolution:** The shared CLI parser rejects blank scopes before dispatch. Target resolution
+  also rejects them before applying an explicit ES level. Omit `--scope` for global.
 
 ### FIX-020 — A run on another host no longer clears an instance's recorded identity marks
 - **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·

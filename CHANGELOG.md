@@ -724,6 +724,9 @@ missing}`, `ran: "no"`, exit 1, and never `writesMayHaveCommitted`. `error.kind`
 
 ### Fixed
 
+- `check` and `run` reject empty or whitespace-only `--scope` values with exit 64 before analysis
+  or network access. Omit the flag for global scope (FIX-019).
+
 - The packaged agent skill has a valid YAML description. The installation smoke test checks that the installed skill matches the tested file (FIX-437).
 
 - `PERF-HUGE-TABLE`'s time window needs a lower bound on `sys_created_on` in every alternative of the

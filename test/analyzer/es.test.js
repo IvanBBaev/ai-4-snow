@@ -265,6 +265,13 @@ test("no edit where the rewrite could change behaviour", () => {
   assert.deepEqual(editsOf("var o = { m() { return super.m(); } };", "method definitions"), [null]);
 });
 
+test("a blank scope cannot select a target even with an explicit ES level (FIX-019)", async () => {
+  const { resolveTarget } = await import("../../build/analyzer/target.js");
+  for (const scope of ["", " \t "]) {
+    assert.deepEqual(resolveTarget({ scope, es: "es2021" }), { ok: false, message: "--scope requires a non-empty value" });
+  }
+});
+
 // B-613 (SAN-18): target resolution, §3.3 order: --es, the scope's js_level, the global probe, es5.
 test("the target ES level resolves in order: --es, the scope's js_level, the global capability probe, es5", async () => {
   const { resolveTarget, esForJsLevel } = await import("../../build/analyzer/target.js");

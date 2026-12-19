@@ -23,6 +23,24 @@ function setup() {
   return { env, script };
 }
 
+for (const command of ["check", "run"]) {
+  test(`${command} rejects a blank scope before reading the script or contacting the instance (FIX-019)`, async () => {
+    const { env, script } = setup();
+    const fake = fakeFetch({});
+    const cases = [
+      [script, "--scope", ""],
+      [script, "--scope", " \t "],
+      [script + ".missing", "--scope="],
+    ];
+    if (command === "run") cases.push([script, "--dry-run", "--scope=  "]);
+    for (const args of cases) {
+      const out = await runCli([command, ...args, "-i", "lab"], { env, fetchImpl: fake.fetchImpl });
+      assert.deepEqual(fake.calls, []);
+      assert.deepEqual([out.exit, out.json.failure, out.json.message], [64, "usage", "--scope requires a non-empty value"]);
+    }
+  });
+}
+
 for (const scope of ["0123456789abcdef0123456789abcdef", "x_acme_app", "GLOBAL"]) {
   for (const instance of ["lab", "dev", "prod"]) {
     test(`run --scope ${scope} on ${instance}: refused with zero requests, by the class or the protection first (B-271)`, async () => {

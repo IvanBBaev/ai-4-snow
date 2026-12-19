@@ -69,6 +69,7 @@ export function esForJsLevel(jsLevel: string): EsLevel {
 
 export function resolveTarget(input: TargetInput): TargetResolution {
   const scope = input.scope ?? "global";
+  if (!scope.trim()) return { ok: false, message: "--scope requires a non-empty value" };
   const global = isGlobalScope(input.scope);
   if (input.es !== undefined) {
     if (!(ES_LEVELS as readonly string[]).includes(input.es)) return { ok: false, message: `--es takes ${ES_LEVELS.join(" or ")}, not "${input.es}"` };

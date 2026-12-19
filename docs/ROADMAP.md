@@ -986,7 +986,7 @@ How the table works:
 | CHORE-010 | The gates' known timing flakes become deterministic | CHORE | INFRA | 0.9-preview | 2 | — | todo | [spec](BACKLOG.md#chore-010--the-gates-known-timing-flakes-become-deterministic) |
 | CHORE-011 | The discover's peak-RSS test holds on every Node version the CI runs, and README states the bound as the test checks it | CHORE | INFRA | 0.9-internal | 1 | — | done 8b876b15 | [spec](BACKLOG.md#chore-011--the-discovers-peak-rss-test-holds-on-every-node-version-the-ci-runs-and-readme-states-the-bound-as-the-test-checks-it) |
 | CHORE-012 | The Linux test legs of `ci.yml` get 25 minutes | CHORE | INFRA | 0.9-internal | 1 | — | done 325e2d800 | [spec](BACKLOG.md#chore-012--the-linux-test-legs-of-ciyml-get-25-minutes) |
-| CHORE-013 | Split slow analyzer and query tests across processes | CHORE | INFRA | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#chore-013--split-slow-analyzer-and-query-tests-across-processes) |
+| CHORE-013 | Split slow analyzer and query tests across processes | CHORE | INFRA | 0.9-internal | 1 | — | done 9c60a523 | [spec](BACKLOG.md#chore-013--split-slow-analyzer-and-query-tests-across-processes) |
 <!-- backlog:table:end -->
 
 ---

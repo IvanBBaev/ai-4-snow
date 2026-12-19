@@ -1,7 +1,7 @@
 ---
 id: CHORE-013
 title: Split slow analyzer and query tests across processes
-status: todo
+status: done 9c60a523
 wave: CHORE
 lane: INFRA
 milestone: 0.9-internal

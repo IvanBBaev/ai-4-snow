@@ -1098,6 +1098,117 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
   and sent the write with `--write --force`; a table named by one of its elements is one the analyzer
   cannot resolve, as `EXEC-UNMODELED`'s reader of the script's lists reads it; a list it only
   reorders keeps what it holds (FIX-285).
+- A query's condition with a part built at run time (a property, a field of a record, a run's
+  parameter without its `--file`, a parameter of a function whose calls the analyzer does not see)
+  may be a `javascript:` value, whose script the instance runs when the query runs: a new info
+  finding, `QUERY-RUNTIME-PART`, says so and that the answer is unverified, a warning on a protected
+  or `confidential` profile; it refuses nothing (OD-47). What holds no script gets none: literals,
+  the `--file` texts, numbers and flags, a record's own `sys_id` while the script sets none (by a
+  member write, a setter, or applying a template or an encoded query that may name one), an
+  allow-listed helper's date or user and a date built from arguments that hold no such part, and an
+  unchanged list's or object literal's member. A `javascript:` value the script spells from literals
+  through one fold that both paths read (`src/analyzer/text-fold.ts`: char codes, also given as
+  numeric strings; `unescape`, `decodeURI`, `decodeURIComponent` and the platform's base64
+  decoders; string methods with literal arguments; called directly, through `call`, `apply`, a
+  spread, an alias, a computed name or the global object) is judged as a literal one:
+  `EXEC-QUERY-SCRIPT` (X) unless it is one allow-listed helper call that no text built at run time
+  begins, ends or continues. A fold the language's specification does not fix (char codes given as
+  texts, the base64 decoders, a replace by a pattern, a trim) only raises: where its text holds no
+  `javascript:`, it is text built at run time, as a locale's case conversion and one of a text with
+  a dotted or a dotless i are; every fold takes what it reads and gives from one budget a script,
+  its text and arguments before it tests or converts them, so the folds are linear in the
+  script. The condition
+  calls are read on a record, a query, a bulk update or delete, a filter or a value the analyzer
+  cannot type, also through `call`, `apply`, `bind`, `Reflect.apply`, an optional call or a variable
+  that holds the method; a condition's evaluator kept elsewhere, where no call of it is read, is X
+  in a script that spells a `javascript:` value and the info elsewhere. `GlideFilter`'s condition
+  methods join the effect catalogue (`queryArg`), whose condition is judged as an encoded query. A
+  `DYNAMIC` term or operator gets `CALL-SCRIPT-INCLUDE`'s info finding. At a condition with text
+  built at run time, the never list reads every known text (the texts a call's result may hold, and
+  every literal of the condition's expression, a callback's included; on the text scan also those
+  of a variable's writes and of a parameter's calls), each text once, at the innermost such
+  condition that holds it: one that names a target of the list as a
+  whole word (a table of a control's named records, or such a record's name, among them: FIX-273),
+  or a value's script with a known `javascript:` that spells one with that text beside
+  it, is refused whatever the flags, on every profile. A value's script that writes a data function
+  or root, a data owner's member or a record class drops the trust of the whole script, so a
+  class-word member the script hands there is no data; so does any `javascript:` value the script
+  spells, or a `--file` text holds, whose script runs to the end of its text and is not one
+  allow-listed helper call, as text built at run time may continue it wherever the text goes; there
+  no record is pinned for FIX-273's `before()`, and a write of a table of a control's named records
+  is refused whatever the flags (ending the value's script within its string, with a condition after
+  it, keeps the pin). In a
+  script with `with`, every part of a condition a bare name roots is text built at run time, on
+  both paths. A value's script that the script spells across operands a `+` joins is read as one
+  text on the text scan too, on both sides of a literal's end and past text built at run time
+  between the literals, so a never-list write in the literal it goes on into, or one whose name the
+  literals split, is refused whatever the flags, on every profile; and where a value's script goes
+  on into what a call or a construction gives, the never list reads the known texts of its receiver
+  and arguments by name on both paths, outside a query's condition too. The text scan reads the
+  same by its own reading (FIX-156). A value's script that runs to the end of a string of the
+  script's own, or one such a string may spell with the text next to it (at least 6 of the keyword's
+  first or last characters at its edge), or that the script's strings may spell together across any
+  number of parts however few of its characters each holds, is read as the script goes on with it,
+  wherever the value then goes (to a query, or to code the analyzer does not see): through an append
+  to its variable (`+=`, a write of the variable with itself and more, a template that holds it), an
+  append to a member that holds it, and a list joined into text (a list literal's elements in order;
+  where a `push` or the like puts more in it, each element right after each one that may start such a
+  script and then any number of them, and the appends and elements that spell the keyword across
+  them in order, an element after itself only where the list may hold it twice, as one the script
+  uses other than as its own list may: handed to any call, aliased, held in a container). The parsed
+  path reads these with EXEC-UNMODELED's reader of the script's own literals (FIX-152), a value only
+  where the script may use it whole, and what a decoding gives (also through `call` or `apply`)
+  among a value's texts; the text scan reads `+=` appends in order, the decodings its folds read
+  (char codes, a fully escaped `unescape`, a literal's `split` then `join`) among them. A joined script that runs into another value's text
+  and does not parse is refused
+  unread, as any value's script that does not parse is. The literals of the values' expressions (a
+  call's arguments and a list's fills among them) and, on the text scan, every literal and such
+  decoding of such a script are judged as known parts after text built at run time, as code where
+  they parse and by
+  name, and of a text that holds such a value the text before its own script is read by name; the
+  text scan, which reads no list or member in order, also judges such a script right after each
+  literal that holds code it cannot parse alone, in a script with such a form. A never-list write so read, its name split across
+  the literal and the append or joined from two literals of the added text too, is refused whatever
+  the flags, on every profile. Where such a value stands in a list or an object the script fills or
+  joins by a route EXEC-UNMODELED's reader does not follow (an alias, `call` or `apply`, a member
+  that holds the list, a method through `this`, a join taken as a value, a function of the script's
+  own that fills a list handed to it, a list handed on before its fill), every literal of the
+  script is judged so (review round 10's finding 4; FIX-292 builds the routes). The script that goes
+  on with such a value is `EXEC-QUERY-SCRIPT` at it, once a script, also where the value's own
+  script is blank. Past B-018's 128 alternatives (about 30 different texts in a list beside such a
+  value) or 32 parts, a value that holds itself between other parts, the reading's bounds or the
+  never list's budget (and 64 known parts that parse read as code after text built at run time), the
+  script is refused unread. A harmless append or joined list keeps
+  `EXEC-QUERY-SCRIPT` alone, which `--allow` lifts; a list `map` makes, a sum `reduce` makes, a text
+  a loop pushes or two such values in one list, whose scripts do not parse where they run into
+  their own or each other's text, are refused unread, and so is such a list the script uses other
+  than as its own (handed to any call, aliased, held in a container); ending each value's script
+  within its string, with a
+  condition after it, sends them (FIX-156). On the text scan, a chain of variables,
+  each the one before and a literal, costs each once: a variable's known text past 512 characters is
+  text built at run time that may hold its texts that spell `javascript:`.
+  So is a `--file` text's `javascript:` value whose script runs to the end of the text, or that may
+  spell the keyword with the script's own texts. The parsed path follows a read of the run's
+  parameters (`A4S.params`, its members or `A4S` itself) and each value derived from it only through
+  the uses it models exactly (a member read, `+`, a template, `||`, `&&`, `??`, a text's method given
+  no function, a list's own reads and joins, a copy into a variable of the script's own, a list
+  literal's element and a fill of a list variable of its own, and uses that hand no text on); a value
+  the script appends to or joins that holds one so, at a query or anywhere else, is
+  `EXEC-QUERY-SCRIPT`, which `--allow` lifts, and the never list reads it whole, the appended
+  literals included, so a never-list write so added is refused whatever the flags, on every profile;
+  what the script adds that is built at run time leaves it X, its known text after it read as code
+  and by name. Any other use of such a read (handed to any function or method, stored, returned,
+  thrown, a pattern, a default value, `arguments`) fails closed, as the text scan reads the fold: X
+  at the read, every value built at run time read as holding each such text there, and every
+  literal of the script read as a known part after it, so a never-list write the script's literals
+  hold is refused whatever the flags. A value's
+  script that text built at run time continues is also read whole, that text as a name it does not
+  declare, as a script's own code is, so a record it chooses by a part of a key or a `sys_id`, or a
+  write of a table it computes, is refused as FIX-273 and FIX-159 refuse it there, and the `sys_id`s
+  its known text holds go to `before()` (a `--raw` run refuses such a script that holds one).
+  The text scan refuses the first read of the parameters in such a run as
+  `EXEC-QUERY-SCRIPT` and reads what a `+=` grows with each such text in place of its parts built at
+  run time (FIX-156, folding its draft by OD-77 E17-Q1).
 - **What the analyzer's model of a script completes but may resolve to the wrong value is one rule,
   `EXEC-UNMODELED`, tier X, for the class** (FIX-152; OD-68 E8-Q7; FIX-292 closes the routes it still
   reads as one it cannot tell). FIX-112 refuses what the

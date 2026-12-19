@@ -2494,7 +2494,12 @@ const COMMANDS: readonly Command[] = [
           rollback: ctx.values.write ? !ctx.values["no-rollback"] : Boolean(ctx.values.rollback),
           flags: policyFlagsOf(ctx),
           // OD-30 (U16): check judges the script; the protected confirmation is named, not a block.
-          context: { protected: isProtected, ...(isProtected ? { confirmationLater: true } : {}) },
+          // OD-47 (Q5): a query part built at run time warns on a confidential profile too (FIX-156).
+          context: {
+            protected: isProtected,
+            ...(isProtected ? { confirmationLater: true } : {}),
+            ...(name && kbClass(ctx, name).dataClass === "confidential" ? { confidential: true } : {}),
+          },
           ...(knowledge ? { knowledge } : {}),
           ...(files ? { files: files.params } : {}),
           includeInfo: true,
@@ -3343,7 +3348,12 @@ const COMMANDS: readonly Command[] = [
           rollback,
           flags: policyFlags,
           // A dry run judges like check (OD-30, U16): the missing confirmation is no block there.
-          context: { protected: profile.protected, ...(profile.protected && values["dry-run"] ? { confirmationLater: true } : {}) },
+          // OD-47 (Q5): a query part built at run time warns on a confidential profile too (FIX-156).
+          context: {
+            protected: profile.protected,
+            ...(profile.protected && values["dry-run"] ? { confirmationLater: true } : {}),
+            ...(kbClass(ctx, profile.name).dataClass === "confidential" ? { confidential: true } : {}),
+          },
           ...(schemaKnowledge ? { knowledge: schemaKnowledge } : {}),
           ...(fileParams ? { files: fileParams.params } : {}),
           includeInfo: Boolean(values.verbose),

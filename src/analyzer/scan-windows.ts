@@ -73,9 +73,10 @@ const NUMBER_DOT = /(?<![\p{ID_Continue}$]|[0-9_]\.)\d[\d_]*\.\s*[\p{ID_Start}$_
 /**
  * True when an operator, a comment, a literal or a name of the script may be read in two ways, so
  * that the masked text may not be what runs. Read from the start: what stands before the first such
- * place is read right, so that place is found.
+ * place is read right, so that place is found. The query-script scan reads no operator of such a
+ * text as one (fallback.ts, FIX-156 review round 1).
  */
-function isMisread({ text: m, wordFrom, wordTo, literalAt, lastChar, openOf, brokenBetween }: ScanText): boolean {
+export function isMisread({ text: m, wordFrom, wordTo, literalAt, lastChar, openOf, brokenBetween }: ScanText): boolean {
   // `<!--` and `-->` start a comment. The platform drops a format character wherever it stands.
   if (/<!--|-->|\p{Cf}/u.test(m) || NUMBER_DOT.test(m)) return true;
   /** What stands before the place: the end of an operand, a place where one may start, or what may be either. */

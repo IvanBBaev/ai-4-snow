@@ -41,6 +41,8 @@
   "gs.executeNow": "var job = new GlideRecord('sysauto_script'); job.get(id); gs.executeNow(job);",
   "gs.cacheFlush": "gs.cacheFlush();",
   "gs.setCurrentApplicationId": "gs.setCurrentApplicationId(appId);",
+  "GlideFilter.checkRecord": "var gr = new GlideRecord('x_acme_task'); gr.get(id); var ok = GlideFilter.checkRecord(gr, 'active=true');",
+  "GlideFilter.match": "var gr = new GlideRecord('x_acme_task'); gr.get(id); var ok = new GlideFilter('active=true', 'x_acme_filter').match(gr, true);",
   "GlideSysAttachment.write": "var sa = new GlideSysAttachment(); sa.write(gr, 'a.txt', 'text/plain', 'x');",
   "GlideSysAttachment.writeBase64": "new GlideSysAttachment().writeBase64(gr, 'a.txt', 'text/plain', 'eA==');",
   "GlideSysAttachment.writeContentStream": "new GlideSysAttachment().writeContentStream(gr, 'a.txt', 'text/plain', stream);",

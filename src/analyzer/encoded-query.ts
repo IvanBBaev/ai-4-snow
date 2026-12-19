@@ -545,6 +545,102 @@ export function startsWithKeywordEnd(text: string, min = MIN_KEYWORD_PART): bool
 }
 
 /**
+ * How many characters of `javascript:` are matched at the end of `text`, read on from `state` of them
+ * matched before it, as {@link keywordMatches} reads them (folded, gaps inside it): the keyword's
+ * length once it is spelled (FIX-156 review round 13's finding 2, the keyword across parts).
+ */
+export function keywordState(state: number, text: string): number {
+  let matched = state;
+  for (let i = 0; i < text.length && matched < KEYWORD.length;) {
+    const gap = matched > 0 ? gapAt(text, i) : 0;
+    if (gap > 0) {
+      i += gap;
+      continue;
+    }
+    const char = folded(text.charAt(i));
+    matched = char === KEYWORD.charAt(matched) ? matched + 1 : char === KEYWORD.charAt(0) ? 1 : 0;
+    i++;
+  }
+  return matched;
+}
+
+/** The texts of a script that may spell `javascript:` across parts, read in any order (see {@link keywordChains}). */
+export interface KeywordChains {
+  /** The counts of the keyword's characters matched after which the texts may complete it. */
+  readonly completing: ReadonlySet<number>;
+  /** The texts that may complete it after a count the texts reach. */
+  readonly ends: ReadonlySet<string>;
+}
+
+/**
+ * Whether `texts`, joined in any order and number, may spell `javascript:` across two or more of
+ * them, however few of its characters each holds (FIX-156 review round 13's finding 2): an automaton
+ * over the keyword's characters, linear in the texts, where a text may end with a start of the
+ * keyword, lie inside it, or start with its end. Undefined where they cannot.
+ */
+export function keywordChains(texts: Iterable<string>): KeywordChains | undefined {
+  const distinct = [...new Set(texts)].filter((text) => text !== "");
+  const reached = new Set<number>();
+  for (const text of distinct) {
+    const state = keywordState(0, text);
+    if (state > 0 && state < KEYWORD.length) reached.add(state);
+  }
+  if (reached.size === 0) return undefined;
+  const ends = new Set<string>();
+  const next = new Map<number, Set<number>>();
+  const done = new Set<number>();
+  const left = [...reached];
+  while (left.length > 0) {
+    const state = left.pop()!;
+    const out = new Set<number>();
+    next.set(state, out);
+    for (const text of distinct) {
+      const after = keywordState(state, text);
+      if (after === KEYWORD.length) {
+        ends.add(text);
+        done.add(state);
+      } else if (after > 0) {
+        out.add(after);
+        if (!reached.has(after)) {
+          reached.add(after);
+          left.push(after);
+        }
+      }
+    }
+  }
+  if (ends.size === 0) return undefined;
+  const completing = new Set(done);
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const [state, out] of next) {
+      if (completing.has(state) || ![...out].some((after) => completing.has(after))) continue;
+      completing.add(state);
+      changed = true;
+    }
+  }
+  return { completing, ends };
+}
+
+/**
+ * The text after the end of `javascript:` that `text` starts with, the longest such end (gaps inside
+ * it, as {@link startsWithKeywordEnd} reads them); undefined where it starts with none.
+ */
+export function afterKeywordEnd(text: string): string | undefined {
+  for (let from = 1; from < KEYWORD.length; from++) {
+    let k = 0;
+    let w = from;
+    while (w < KEYWORD.length) {
+      for (let gap = gapAt(text, k); gap > 0; gap = gapAt(text, k)) k += gap;
+      if (k >= text.length || folded(text.charAt(k)) !== KEYWORD.charAt(w)) break;
+      k++;
+      w++;
+    }
+    if (w === KEYWORD.length) return text.slice(k);
+  }
+  return undefined;
+}
+
+/**
  * True when `text` without its gap characters is a piece of `javascript:` of at least `min` of its
  * characters (`avascr`, `script`): text built at run time on both sides could complete the keyword.
  */
@@ -886,6 +982,19 @@ export function queryBodies(text: string, role: QueryRole, operator?: string | n
 }
 
 /**
+ * Whether a text the script spells holds a `javascript:` value whose script runs to the text's end
+ * and is not one allow-listed helper call, read wherever the text may stand (as a query and as a
+ * value of an operator not known): text built at run time may continue that script wherever the
+ * text goes, so the never list trusts none of the script's code (FIX-156 review round 2). Past
+ * {@link MAX_QUERY_SCRIPTS} values, true.
+ */
+export function opensValueScript(text: string): boolean {
+  if (!hasKeyword(text)) return false;
+  const bodies = queryBodies(text, "either", null, "any");
+  return bodies === undefined || bodies.some((body) => body.runs && body.open && !queryScriptVerdict(body.body).ok);
+}
+
+/**
  * The first `javascript:` of `text` that does not pass in its role, or undefined when every one
  * passes. A value is judged for its `operator` (none known: a value without parts). A string whose
  * role is not known passes when it passes as a query or as a value.
@@ -917,12 +1026,54 @@ export function stringScriptProblem(text: string): QueryScript | undefined {
  * cannot see. An `any` hole may hold anything; a `term` hole, when it holds anything, starts with
  * `^` and a character other than `^`, so it ends the term before it. A hole's `texts` are known
  * texts it may hold besides (the receiver and arguments of a call, more appends), in any order.
+ * `unknown`: it may hold text the script did not spell (a value read at run time, a call's
+ * result, a parameter of a function whose calls the analyzer does not see), so a `javascript:`
+ * value or a script that goes on past it (FIX-156); a hole without it holds only known texts, or a
+ * value that holds no script (a number, a record's sys_id, an allow-listed helper's date or user).
  */
-export type QueryPiece = { readonly text: string } | { readonly hole: "any" | "term"; readonly texts?: readonly string[] };
+export type QueryPiece = { readonly text: string } | { readonly hole: "any" | "term"; readonly texts?: readonly string[]; readonly unknown?: true };
 
 type QueryHole = Extract<QueryPiece, { readonly hole: unknown }>;
 
 const isText = (piece: QueryPiece): piece is { readonly text: string } => "text" in piece;
+
+/**
+ * The dynamic filter options a string names (FIX-156): the values of its `DYNAMIC` terms as an
+ * encoded query, or the string itself as a value of that operator. The instance runs the option's
+ * script when the query runs.
+ */
+export function dynamicFilters(text: string, role: QueryRole, operator?: string | null): string[] {
+  const out: string[] = [];
+  if (role !== "query" && typeof operator === "string" && operator.trim().toUpperCase() === "DYNAMIC") out.push(text);
+  if (role !== "value" && text.includes("DYNAMIC")) {
+    for (const group of parseEncodedQuery(text).groups) {
+      for (const term of group.terms) if (term.operator === "DYNAMIC") out.push(term.value ?? "");
+    }
+  }
+  return out;
+}
+
+/**
+ * The start of `text`, which comes after text built at run time, that a script which came in
+ * before it goes on with (FIX-156): in an encoded query up to its first single `^` (a `^^` is a
+ * caret inside the term, as a term's value is read; a first `^` may be the second half of one
+ * whose first half that text gives), in a value up to the first `@` or `,` of an operator with
+ * such parts; to its end where the role or the operator is not known. `ended`: the script ends
+ * inside the text.
+ */
+export function scriptContinuation(text: string, role: QueryRole, operator?: string | null): { text: string; ended: boolean } {
+  if (role === "query") {
+    const lead = text.startsWith("^") && text.charAt(1) !== "^" ? 1 : 0;
+    const read = termScript(text, lead, true);
+    return { text: text.slice(0, lead) + read.body, ended: read.closed };
+  }
+  if (role === "value" && typeof operator === "string") {
+    const separator = isAtOperator(operator) ? "@" : isListOperator(operator) ? "," : "";
+    const at = separator ? text.indexOf(separator) : -1;
+    if (at !== -1) return { text: text.slice(0, at), ended: true };
+  }
+  return { text, ended: false };
+}
 
 /** The pieces with neighbouring known texts joined and empty texts dropped. */
 export function joinPieces(pieces: readonly QueryPiece[]): QueryPiece[] {

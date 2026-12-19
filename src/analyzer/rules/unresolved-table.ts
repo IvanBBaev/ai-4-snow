@@ -223,6 +223,11 @@ export interface UnresolvedTableOptions {
   files?: Readonly<Record<string, string>>;
   /** The script runs in a story frame: the write is refused there, so the fix is the never list's. */
   frame?: boolean;
+  /**
+   * The never list's trust of the script, which a `javascript:` value's script that writes trusted
+   * code drops, the parameters' too (FIX-156): read after the walk, beside params-trust.ts.
+   */
+  trust?: () => { readonly params: boolean };
 }
 
 interface Site {
@@ -1220,8 +1225,9 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
   const namedByParameters = (site: Site, ctx: FinishContext): Naming => {
     if (fileNames.size === 0 || hasWith || site.reads || site.inWith) return false;
     const origin = site.record ? { node: site.record, kind: "record" as const } : site.origin;
-    // `A4S.params.<name>` must be the file's text wherever the script reads it (params-trust.ts).
-    if (!origin || !paramsTrust(ctx).params) return false;
+    // `A4S.params.<name>` must be the file's text wherever the script reads it (params-trust.ts), and
+    // no `javascript:` value's script may have written trusted code before (FIX-156).
+    if (!origin || !paramsTrust(ctx).params || options.trust?.().params === false) return false;
     return origin.kind === "record"
       ? parameterRecord(origin.node, ctx, 0)
       : origin.kind === "tableutils"

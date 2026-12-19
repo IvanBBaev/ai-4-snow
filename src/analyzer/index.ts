@@ -5,8 +5,9 @@
 // (rules/trailer.ts, B-020) judge the script in all three cases. More rule passes and the
 // policy decision are added by later items.
 
-import { analyzeFailClosed, internalErrorOf, scanOrRefuse } from "./fallback.js";
+import { analyzeFailClosed, distrustedNever, internalErrorOf, scanOrRefuse } from "./fallback.js";
 import { parseSource } from "./parse.js";
+import { valueScriptsReplace } from "./query-body.js";
 import { correctnessRule } from "./rules/correctness.js";
 import { dangerousRule } from "./rules/dangerous.js";
 import { dataRule } from "./rules/data.js";
@@ -17,12 +18,12 @@ import { kbRule, type KbSink } from "./rules/kb.js";
 import { NO_DATA_TRUST, neverRecordKeysOverFinding, neverRule } from "./rules/never.js";
 import { NEVER_RECORD_KEYS_MAX } from "../never/index.js";
 import { perfRule } from "./rules/perf.js";
-import { queryScriptRule } from "./rules/query-script.js";
+import { queryGrowthRule, queryScriptRule, type QueryGrowth } from "./rules/query-script.js";
 import { mergeTargets, targetsRule, type TargetsSink } from "./rules/targets.js";
 import { knowledgeHooks, recordTracker } from "./rules/records.js";
 import { trailerFindings } from "./rules/trailer.js";
 import { holdTrimmed, unresolvedTableRules } from "./rules/unresolved-table.js";
-import { unmodeledRule, withoutRepeatedNever } from "./rules/unmodeled.js";
+import { unmodeledRule, withoutRepeatedNever, type UnmodeledReader } from "./rules/unmodeled.js";
 import { writeRule } from "./rules/write.js";
 import type { Comment, Program } from "../../vendor/acorn/acorn.mjs";
 import { createSource, type Source } from "./source.js";
@@ -62,8 +63,14 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
     // lowers (B-259 review round 7).
     const scan = parsed.ok ? undefined : scanOrRefuse(source, { raw: options.raw, files: options.files, frame: options.frame, knowledge: options.knowledge });
     const kb: KbSink = {};
+    // Set where a javascript: value's script is one that text built at run time may continue (FIX-156 review rounds 1 and 2).
+    const runtime: { values?: true } = {};
+    // FIX-156's step 6: what the script goes on with after a value's script that runs to its string's end, read with
+    // EXEC-UNMODELED's reader once that rule has read the script; in a frame the rule only reads.
+    const growth: QueryGrowth = {};
+    const reader: UnmodeledReader = {};
     // A write the parameters name through `.trim()` holds where code from a string runs (FIX-159, holdTrimmed).
-    const findings = parsed.ok
+    const walked = parsed.ok
       ? holdTrimmed(
           walk(
             parsed.program,
@@ -71,8 +78,15 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
               esRule({ es, source, global: options.scope === "global" }),
               writeRule({ rollback: options.rollback, ...hooks }),
               dangerousRule(hooks.hasScriptField ? { hasScriptField: hooks.hasScriptField } : {}),
-              neverRule({ files: options.files, raw: options.raw, knowledge: options.knowledge, tracker }, sink),
-              ...unresolvedTableRules({ raw: options.raw, frame: options.frame, ...(options.files ? { files: options.files } : {}) }),
+              // What the scripts of the script's own javascript: values write, the whole script trusts no longer (FIX-156).
+              neverRule({ files: options.files, raw: options.raw, knowledge: options.knowledge, tracker, valueScripts: valueScriptsReplace }, sink),
+              // After the never rule: a table the parameters name counts only while it trusts the parameters (FIX-159, FIX-156).
+              ...unresolvedTableRules({
+                raw: options.raw,
+                frame: options.frame,
+                ...(options.files ? { files: options.files } : {}),
+                trust: () => sink.dataTrust?.() ?? NO_DATA_TRUST,
+              }),
               // After the never rule too: its `finish` leaves in the sink what the script lets it trust.
               queryScriptRule({
                 ...(options.files ? { files: options.files } : {}),
@@ -81,6 +95,8 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
                 ...(options.raw ? { raw: true } : {}),
                 targets: bodySink,
                 trust: () => sink.dataTrust?.() ?? NO_DATA_TRUST,
+                runtime,
+                growth,
               }),
               dataRule(),
               // The KB and PERF rules only add findings: they judge the record of a helper that may not be the wrapper's (FIX-141).
@@ -88,7 +104,10 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
               correctnessRule({ raw: options.raw, scoped: options.scoped ?? (options.scope !== undefined && options.scope !== "global"), tracker, ...hooks }),
               readsLikely(perfRule({ ...hooks, raw: options.raw, tracker })),
               // Outside a frame a form the analyzer does not model is X, never-blocked where the text can name a never-list target (FIX-152); in one the frame refuses it.
-              ...(options.frame ? [frameRule()] : [unmodeledRule({ raw: options.raw, files: options.files })]),
+              ...(options.frame
+                ? [frameRule(), unmodeledRule({ raw: options.raw, files: options.files, reader, readerOnly: true })]
+                : [unmodeledRule({ raw: options.raw, files: options.files, reader })]),
+              queryGrowthRule(growth, reader),
               // After the never rule: its `finish` leaves in the sink the fields this one reads.
               targetsRule(sink, options.knowledge),
             ],
@@ -96,8 +115,40 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
           ).findings,
         )
       : [...unparsedFindings(source, parsed.error, { raw: options.raw }), ...scan!.findings];
+    // Such text may replace any of the script's code, so the never list's findings of a walk that
+    // trusts none of it count too: the never rule's, and those of the values' scripts (FIX-156 review round 1).
+    const distrusted: { growth: QueryGrowth; reader: UnmodeledReader; targets: TargetsSink } = { growth: {}, reader: {}, targets: {} };
+    const findings =
+      parsed.ok && runtime.values
+        ? [
+            ...walked,
+            ...distrustedNever(
+              walked,
+              walk(
+                parsed.program,
+                [
+                  neverRule({ files: options.files, raw: options.raw, knowledge: options.knowledge, valueScripts: valueScriptsReplace, distrust: true }),
+                  // As the first walk's, but trusting none of the script's data: the knowledge and --raw its values' scripts are judged with (FIX-287, FIX-273).
+                  queryScriptRule({
+                    ...(options.files ? { files: options.files } : {}),
+                    ...(options.frame ? { frame: true } : {}),
+                    ...(options.knowledge ? { knowledge: options.knowledge } : {}),
+                    ...(options.raw ? { raw: true } : {}),
+                    targets: distrusted.targets,
+                    trust: () => NO_DATA_TRUST,
+                    growth: distrusted.growth,
+                  }),
+                  unmodeledRule({ raw: options.raw, files: options.files, reader: distrusted.reader, readerOnly: true }),
+                  queryGrowthRule(distrusted.growth, distrusted.reader),
+                ],
+                { source, raw: options.raw === true },
+              ).findings,
+            ),
+          ]
+        : walked;
     const judged = parsed.ok ? withoutRepeatedNever(findings) : findings;
-    const targets = mergeTargets(mergeTargets(sink.targets, bodySink.targets), scan?.targets);
+    // The targets of the values' scripts the walk that trusts none of the script's code judges go to before() too (FIX-156, FIX-273).
+    const targets = mergeTargets(mergeTargets(mergeTargets(sink.targets, bodySink.targets), distrusted.targets.targets), scan?.targets);
     // Each script hands before() at most as many sys_ids as it reads; the script and its values' scripts together too (FIX-273).
     if ((targets?.recordKeys?.length ?? 0) > NEVER_RECORD_KEYS_MAX) judged.push(neverRecordKeysOverFinding(targets!.recordKeys!.length));
     return {

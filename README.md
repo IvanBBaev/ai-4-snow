@@ -925,29 +925,62 @@ do not stop the run; they come back in `analysis`.
   with literal arguments passes (`javascript:gs.daysAgoStart(7)`, `javascript:gs.getUserID()`;
   the list is `src/analyzer/data/query-script.json`); any other script, in any term of a query,
   an `@` part of a `BETWEEN` or `ON` value, a `,` part of an `IN` value, the value of
-  `addQuery`, a GlideQuery filter or `A4S.count`, split across known parts of a query the script
-  joins (variables, parameters, `join`, `concat`), or in any other string of the script, is
-  `EXEC-QUERY-SCRIPT` (X, with the query's `table`): `--allow EXEC-QUERY-SCRIPT` sends it, never
-  on a protected instance. The never list judges such a value's script as code of the script, up
-  to the first text built at run time (FIX-113): in a script that parses, a never-list write in it
-  is refused on every profile whatever the flags, and so is a write or a drop on a table it
-  computes (FIX-159's `WRITE-UNRESOLVED-TABLE`, FIX-154), any write of it where the script, or
-  another such value's script, may change the global object or a platform global first (a member of
-  one written, a name not declared assigned, one handed on, a writer of members or code from a
-  string run, a `with`; FIX-265), and a script there that does not parse
-  where the instance may run it (at a value's start, after a `,` or an `@` of an operator that has
-  such parts or that the analyzer cannot tell, in no value B-018's parser reads, prose and markup
-  too; an `ANALYZER-INTERNAL` that names no flag). In a script that does not parse, the text scan
-  judges the script in each string literal alone, as it reads and decodes the literal, and refuses
-  a `javascript:` anywhere else (a comment, a template, a regular expression) the same way; what
-  it misses is in [its known gaps](SECURITY.md#analyzer-limits). One allow-listed helper call is
-  not read. Known parts are read in order across the text built at run time
-  between them, which may be empty: they fail only where they supply at least 6 characters of one
-  `javascript:` (`'x=javasc' + v`, `'x=javas' + String() + 'c' + String() + 'ript:…'`) or end
-  with a script that text could continue; ordinary parts pass (`'PRJ' + n`, `h + ':00'`,
-  `d + ' ' + h + ':00:00'`). What a value built at run time holds (a property read back,
-  `replace`, a `--file` parameter, a keyword whose known parts supply fewer than 6 of its
-  characters) is not judged (B-953).
+  `addQuery`, a GlideQuery filter, `A4S.count` or a `GlideFilter` condition, split across known
+  parts of a query the script joins (variables, parameters, `join`, `concat`), or in any other
+  string of the script, is `EXEC-QUERY-SCRIPT` (X, with the query's `table`):
+  `--allow EXEC-QUERY-SCRIPT` sends it, never on a protected instance. The never list judges such a
+  value's script as code of the script, its known text after text built at run time too, by name
+  the known texts of a call's receiver and arguments where it goes on into what the call gives, and,
+  where it runs to its string's end (or strings may spell `javascript:` together, across any number
+  of parts), as the script goes on with it through appends to its variable or to a member and lists
+  joined into text, wherever the value then goes, each added text at least once as code right after
+  that script, a joined script that does not parse refused unread, and every literal of the script
+  read so where the script's own code fills or joins its list by a route the analyzer's reader does
+  not follow; that script is `EXEC-QUERY-SCRIPT`, its own script blank too; a `--file` text's such
+  value the same way where the script appends to or joins what a read of its parameters gives,
+  which makes that value `EXEC-QUERY-SCRIPT` too, the read followed only through the uses the
+  analyzer models exactly (copies, joins, a list's own fills), and any other use of it (handed to a
+  function or a method, stored, returned) read failing closed, as the text scan reads it: the read
+  `EXEC-QUERY-SCRIPT`, and every value built at run time and every literal of the script read with
+  that text (FIX-113, FIX-156): in a
+  script that parses, a never-list write in it is refused on every profile
+  whatever the flags, and so is a write or a drop on a table it computes (FIX-159's
+  `WRITE-UNRESOLVED-TABLE`, FIX-154), any write of it up to the first text built at run time where
+  the script, or another such value's script, may change the global object or a platform global
+  first (a member of one written, a name not declared assigned, one handed on, a writer of members
+  or code from a string run, a `with`; FIX-265), and a script there that does not parse where the
+  instance may run it (at a value's start, after a `,` or an `@` of an operator that has such parts
+  or that the analyzer cannot tell, in no value B-018's parser reads, prose and markup too; an
+  `ANALYZER-INTERNAL` that names no flag). In a script that does not parse, the text scan judges
+  the script in each string literal, as it reads and decodes the literal, and across the operands
+  a `+` joins as one text, with text built at run time between them read as such, and refuses a
+  `javascript:` anywhere else (a comment, a template, a regular expression) the same way; where a
+  value's script runs to its string's end, it reads `+=` appends to its variable in order (a
+  decoding of char codes, a fully escaped `unescape` or a literal's `split` then `join` among them)
+  and every literal of the script
+  by name, and where a `--file` text holds one, it refuses the first read of
+  the parameters as `EXEC-QUERY-SCRIPT` and reads what a `+=` grows with that text in place of its
+  parts built at run time; what it misses is in [its known gaps](SECURITY.md#analyzer-limits).
+  One allow-listed helper call is not read. Known
+  parts are read in order across the text built at run time between them, which may be empty: they
+  fail only where they supply at least 6 characters of one `javascript:` (`'x=javasc' + v`,
+  `'x=javas' + String() + 'c' + String() + 'ript:…'`) or end with a script that text could continue;
+  ordinary parts pass (`'PRJ' + n`, `h + ':00'`, `d + ' ' + h + ':00:00'`). A `javascript:` the
+  script spells from literals through the char-code, decoder and string-method calls that
+  [SECURITY.md](SECURITY.md#analyzer-limits) lists (`String.fromCharCode(…)`, `unescape(…)`,
+  `gs.base64Decode(…)`, `'…'.replace(…)`) is judged the same way (FIX-156); one computed otherwise
+  (a loop, a number's radix) is text built at run time. A
+  condition's text built at run time that the script does not spell (a property, a record's field, a
+  run's parameter without its `--file`, a keyword whose known parts supply fewer than 6 of its
+  characters) may hold a `javascript:` value too, which the analyzer cannot see: the query runs as a
+  read, with a `QUERY-RUNTIME-PART` info finding that says so, a warning on a protected or
+  `confidential` profile (OD-47). Build no query value from data you do not trust; pass such text as
+  a `--file`. What holds no script gets no finding (a number, a flag, a record's own `sys_id` while
+  the script sets none, an allow-listed helper's date or user, a date, a `--file` text, a list of
+  them). At a condition with
+  text built at run time, a known text that names a target of the never list is refused whatever
+  the flags; a value's script that names none stays X (a date built at run time). A `DYNAMIC` term
+  gets `CALL-SCRIPT-INCLUDE`'s info finding, as a script include's call does.
 - Schema preflight (`KB-*`): with knowledge of the selected instance (`check -i <name>`, `run`;
   the current build, also when `run --kb` names one it replaced, and only while it describes the
   host the profile points to), the script's literal tables, fields, dot-walks and encoded queries are

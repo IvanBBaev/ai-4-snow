@@ -90,7 +90,24 @@ import {
   textWords,
   type ArgCondition,
 } from "./api.js";
-import { hasKeyword, keywordAcross, keywordMatches, partsShown, queryBodies, sequenceProblem, stringScriptProblem, type QueryPiece } from "./encoded-query.js";
+import {
+  dynamicFilters,
+  hasKeyword,
+  joinPieces,
+  keywordAcross,
+  keywordChains,
+  opensValueScript,
+  keywordMatches,
+  partsShown,
+  queryBodies,
+  queryScriptVerdict,
+  scriptContinuation,
+  sequenceProblem,
+  stringScriptProblem,
+  type QueryPiece,
+  type QueryRole,
+  type QueryScript,
+} from "./encoded-query.js";
 import {
   NEVER_OPS,
   NEVER_PREFERENCE_TABLE,
@@ -191,23 +208,56 @@ import {
   type NameSource,
   type UnseenName,
 } from "./rules/never.js";
-import { aroundText, holdsLineContinuation, queryBodyJudge, type QueryBodyJudge } from "./query-body.js";
-import { QUERY_METHODS, QUERY_SCRIPT_RULE, QUERY_SCRIPT_WHY, reachesDefiner, RECORD_GETTERS, shownScript } from "./rules/query-script.js";
+import { aroundText, holdsLineContinuation, parseStop, queryBodyJudge, valueScriptsReplace, type QueryBodyJudge } from "./query-body.js";
+import {
+  argumentRole,
+  CONDITION_CLASS_GLOBALS,
+  CONDITION_METHODS,
+  CONDITIONLESS_CLASSES,
+  DATE_CLASSES,
+  DATE_GETTERS,
+  ECMASCRIPT_OBJECTS,
+  HELPER_NAMES,
+  QUERY_ARG_CLASSES,
+  QUERY_ARG_METHODS,
+  QUERY_METHODS,
+  QUERY_RUNTIME_RULE,
+  QUERY_SCRIPT_RULE,
+  QUERY_SCRIPT_WHY,
+  reachesDefiner,
+  RECORD_GETTERS,
+  RUNTIME_FIX,
+  shownScript,
+} from "./rules/query-script.js";
 import { UNRESOLVED_TABLE_RULE, unresolvedTableEffect } from "./rules/unresolved-table.js";
 import { spellsJavascript } from "./rules/frame.js";
 import { A4S_MEMBERS, runsCode } from "./params-trust.js";
 import { JAVA_CLASS_MEMBER, JAVA_ROOTS } from "./java-roots.js";
 import { unfollowedClass } from "./scan-class-object.js";
-import { decodedCalls, partialSpellings, unmodeledScan } from "./scan-unmodeled.js";
+// FIX-156 reads its own folds in `fallbackFindings` as `decodedCalls`: FIX-152's texts of the decoded calls are `decodedTexts` there.
+import { GROWN, decodedCalls as decodedTexts, partialSpellings, unmodeledScan } from "./scan-unmodeled.js";
+import { MAX_GROWTH_ALTERNATIVES, chainsAt, judgeGrowth, opensKeyword, outsideScripts } from "./value-growth.js";
 import { neverTextHits } from "./never-text.js";
 import { UNMODELED_RULE, unlistedMethodOf } from "./rules/unmodeled.js";
 import { unloadedWrites } from "./scan-loads.js";
-import { scannedNames } from "./scan-names.js";
+import { scannedNames, type ScannedFold } from "./scan-names.js";
 import { scanText } from "./scan-text.js";
-import { windowedTables } from "./scan-windows.js";
+import { isMisread, windowedTables } from "./scan-windows.js";
+import {
+  FOLDED_PATTERN,
+  foldBudget,
+  foldCall,
+  foldedFunction,
+  foldSplitJoin,
+  foldStringMethod,
+  NUMERIC_LITERAL,
+  numericValue,
+  STRING_METHODS,
+  type FoldArgument,
+} from "./text-fold.js";
 import { onlyCalledIn } from "./scope.js";
 import type { Source } from "./source.js";
-import { spelledNameTest, spellsCustomerOnly, UNREAD_NAME } from "./spelled.js";
+import { spelledNameTest, spellsCustomerOnly, textName, UNKNOWN_NAME, UNREAD_NAME, type SpelledName } from "./spelled.js";
 import { DEFAULT_ES_LEVEL, ENGINE_VERSION, type Analysis, type AnalyzeOptions, type Finding, type WriteTargets } from "./types.js";
 
 export const ANALYZER_INTERNAL = "ANALYZER-INTERNAL";
@@ -663,6 +713,13 @@ const PATTERN_END = /\}\s*=(?![=>])/g;
 /** A function's parameter list, whose object patterns bind names (review round 3); an arrow's is found by its `=>`. */
 const PARAMETERS = /(?<![\w$.])function\b[^(]{0,200}\(/g;
 const ARROW = /=>/g;
+/** The names of the record's methods that may set its sys_id (FIX-156 review rounds 1 and 2). */
+const SYS_ID_SETTER_NAMES: ReadonlySet<string> = new Set(["setValue", "setDisplayValue", "setNewGuidValue", "applyEncodedQuery", "applyTemplate"]);
+const SYS_ID_SETTER = /(?<![\w$])(setValue|setDisplayValue|setNewGuidValue|applyEncodedQuery|applyTemplate)(?![\w$])/g;
+/** A compound assignment of a name (`q += …`), to its `=` (FIX-156 review round 2). */
+const COMPOUND_WRITE = /(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?:\*\*|<<|>>>?|&&|\|\||\?\?|[-+*/%&|^])=(?!=)/g;
+/** A call of a name, also of a member by it, through `call` or `apply` or optional, to its `(` (FIX-156 review round 2). */
+const CALL_OF_NAME = /(?<![\w$])([A-Za-z_$][\w$]*)\s*(?:\.\s*(?:call|apply)\s*)?(?:\?\.\s*)?\(/g;
 /** The head of a `with` statement, to its parenthesis. */
 const WITH_HEAD = /(?<![\w$.])with\s*\(/g;
 /** A word that is no member (`SNC`, not `o.SNC`). */
@@ -743,8 +800,27 @@ const MAX_HELPER_VALUES = 1 << 12;
 const MAX_SPELLINGS = 16;
 /** Variables followed inside one another at most. */
 const MAX_SPELL_DEPTH = 8;
+/**
+ * Chains of `+` that spell a `javascript:` read inside one another at most (step 4); past it, one
+ * is refused unread, which bounds the reading to a constant a character.
+ */
+const MAX_JOIN_NESTING = 32;
+/** Words at which a chain of `+` ends: they end an expression, take a whole one after them, or bind looser than `+` (step 4). */
+const CHAIN_WORDS: ReadonlySet<string> = new Set(["return", "throw", "case", "else", "do", "in", "instanceof", "var", "let", "const"]);
 /** Characters of one operand the scan skips at most to find its end. */
 const MAX_OPERAND = 512;
+/**
+ * A form through which the text scan reads no value in order (FIX-156 review round 10's finding 2): a list's join, fill
+ * or callback, `concat`, `apply`, `call`, a computed call, an element written or appended to, a member appended to.
+ */
+const UNORDERED =
+  /\.\s*(?:join|push|unshift|splice|concat|reduce|reduceRight|fill|copyWithin|map|flatMap|forEach|from|of|apply|call|bind)\b|\]\s*\(|\]\s*\+?=(?!=)|\.\s*[\w$]+\s*\+=/;
+
+/**
+ * A read of the run's parameters on the text scan (FIX-156's fold of FIX-NEW-file-value-continued): `A4S.params`, a
+ * member of `A4S` by a name the scan cannot read, or `A4S` itself handed on; not a call of one of its other members.
+ */
+const PARAMETER_READ = /(?<![\w$])A4S(?![\w$])(?!\s*\??\.\s*(?!params(?![\w$]))[A-Za-z_$])/;
 /** A word that may name a method, in code or in a string. */
 const METHOD_WORD = /[A-Za-z_$][\w$]*/g;
 /** A name a method may have: what a string handed to a call may name (FIX-112). */
@@ -804,6 +880,19 @@ function mayCreateRecord(name: string): boolean {
 }
 /** Longest member chain followed; longer chains are untyped receivers. */
 const MAX_CHAIN = 8;
+/**
+ * A call the fold works out (text-fold.ts), as the scan reads it (FIX-156): where its expression
+ * starts and ends, its text, whether no name of it may be replaced (`kept`), and whether the
+ * language's specification fixes that text (`exact`, review round 3). Only a kept and exact text is
+ * known; any other counts only where it holds javascript:.
+ */
+interface Decoded {
+  start: number;
+  end: number;
+  value: string;
+  kept: boolean;
+  exact: boolean;
+}
 /** Distinct typed receivers kept per variable; past it the variable is also untyped. */
 const MAX_RECEIVERS = 8;
 /** The words of the language, and the names every script has, that name no code of the platform's or of another script's. */
@@ -841,13 +930,14 @@ interface Hit {
 /** The safety findings of an unparseable script, in source order. */
 export function fallbackFindings(
   source: Source,
-  options: Pick<AnalyzeOptions, "raw" | "files" | "frame" | "knowledge"> = {},
+  options: Pick<AnalyzeOptions, "raw" | "files" | "frame" | "knowledge"> & { distrust?: boolean } = {},
   /** Where the scan leaves the sys_ids `before()` reads (FIX-273). */
   sink: { recordKeys?: string[] } = {},
 ): Finding[] {
   const masked = maskSource(source.text);
   const { text: m, strings, templates, regexes } = masked;
   const templateAt = new Map(templates.map((t) => [t.start, t]));
+  const regexAt = new Map(regexes.map((r) => [r.start, r]));
   /** The templates by the offset of their closing backtick. */
   const templateClosing = new Map(templates.filter((t) => t.end - 1 > t.start && m[t.end - 1] === "`").map((t) => [t.end - 1, t]));
   const stringAt = new Map(strings.map((s) => [s.start, s]));
@@ -2314,7 +2404,9 @@ export function fallbackFindings(
    * it, never written below, and where the script calls no member of `A4S.params` nor of `A4S` but
    * the wrapper's own, and names neither `arguments`, `caller`, `__parent__`, `eval`, `Reflect`,
    * `Proxy` nor a writer of members, and has no `with` (FIX-159 review round 1, params-trust.ts's
-   * test as far as the text tells: the scan cannot tell a function's own `arguments`).
+   * test as far as the text tells: the scan cannot tell a function's own `arguments`). A
+   * `javascript:` value's script that writes such a root or member, or a record class, does so for
+   * the whole script, and the parameters are then not trusted either (FIX-156, as never.ts reads it).
    */
   /** `this` or `global` used otherwise than for a member of it: any value may then be the global object. Where it is first, or -1 (FIX-265). */
   const passesGlobalAt =
@@ -2325,6 +2417,7 @@ export function fallbackFindings(
   let scanTrust: DataTrust | undefined;
   function trustOfScan(): DataTrust {
     if (scanTrust) return scanTrust;
+    if (options.distrust) return (scanTrust = { calls: false, json: false, params: false, records: false, globals: false });
     // FIX-265: where the global object or a platform global may change first (the earliest offset of a change
     // below), which a held write of a query's script value names.
     let firstChange = -1;
@@ -2467,8 +2560,25 @@ export function fallbackFindings(
         if ((next !== "." && next !== "[") || writes(chain.ends[chain.names.length - 1]!) || called(2)) params = false;
       } else if (!A4S_MEMBERS.has(chain.names[1]!) && called(1)) params = false;
     }
+    // FIX-265's globals: what the script's own text may change. A value's script's own changes are read
+    // by query-body.ts (`changing`), as on main; what such scripts replace drops the rest below.
     const globals = !replaced && !recordClassWritten && !globalsChanged;
     const first = globals || firstChange < 0 ? undefined : source.positionAt(firstChange);
+    // FIX-156: what the scripts of the script's own `javascript:` values write, read as the parsed
+    // path reads them (query-body.ts): a string's, a template part's, a pattern's.
+    const keywordTexts = [...strings.map((s) => s.value), ...templates.flatMap((t) => t.quasis), ...regexes.map((r) => r.pattern), ...joinedStrings()].filter(
+      hasKeyword,
+    );
+    if (keywordTexts.length > 0) {
+      const bodies = keywordTexts.map((text) => queryBodies(text, "either"));
+      const writes = bodies.some((found) => found === undefined)
+        ? { replaced: true, recordClassWritten: true }
+        : valueScriptsReplace(bodies.flatMap((found) => (found ?? []).map((b) => b.body)));
+      replaced ||= writes.replaced;
+      recordClassWritten ||= writes.recordClassWritten;
+      // Nor the parameters then, as on the parsed path (never.ts): a name the run does not pass is read through a prototype such a script may write.
+      if (writes.replaced || writes.recordClassWritten) params = false;
+    }
     return (scanTrust = {
       calls: !replaced,
       json: !replaced && !declared.has("JSON"),
@@ -7522,7 +7632,7 @@ export function fallbackFindings(
    * (`si.getValue('script')`, which gives field data, while the script writes no member of that
    * name) or of a call the script makes only of a global (`gs.info`): no text can join it.
    */
-  const alone = (s: StringLiteral): boolean => {
+  const alone = (s: { readonly start: number; readonly end: number }): boolean => {
     const before = back(s.start - 1);
     const after = m[skip(s.end)];
     if ((m[before] !== "(" && m[before] !== ",") || (after !== ")" && after !== ",")) return false;
@@ -7624,32 +7734,370 @@ export function fallbackFindings(
       for (const finding of bodyJudge().judge(queryBodies(s.value, "either"), { line, column, snippet: source.snippet(line, column) })) keepBody(finding);
     }
   }
+  // FIX-156 (ruling A): a javascript: the script spells through the engine's decoders on literals
+  // (`String.fromCharCode(106, 97, …)`, `unescape('%6A…')`) is judged as a string of it.
+  const decodedAt = decodedCalls();
+  const decodedList = [...decodedAt.values()].sort((x, y) => x.start - y.start);
+  const stringEndingAt = new Map(strings.map((s) => [s.end, s]));
+  const decodedEndingAt = new Map([...decodedAt.values()].map((d) => [d.end, d]));
+  for (const d of decodedAt.values()) {
+    // With the literals and decoded texts `+` joins it to, before and after.
+    let [start, value, end] = [d.start, d.value, d.end];
+    for (let plus = back(start - 1); m[plus] === "+" && m[plus - 1] !== "+"; plus = back(start - 1)) {
+      const before = stringEndingAt.get(back(plus - 1) + 1) ?? decodedEndingAt.get(back(plus - 1) + 1);
+      if (!before) break;
+      [start, value] = [before.start, before.value + value];
+    }
+    for (let plus = skip(end); m[plus] === "+" && m[plus + 1] !== "+" && m[plus + 1] !== "="; plus = skip(end)) {
+      const after = stringAt.get(skip(plus + 1)) ?? decodedAt.get(skip(plus + 1));
+      if (!after) break;
+      [value, end] = [value + after.value, after.end];
+    }
+    const own = hasKeyword(value) ? stringScriptProblem(value) : undefined;
+    if (!own) continue;
+    hit(
+      start,
+      QUERY_SCRIPT_RULE,
+      `A decoded string with \`${shownScript(own.text !== undefined ? own.text : `javascript:${own.script}`)}\``,
+      `${own.problem}; if it reaches a query, ${QUERY_SCRIPT_WHY}`,
+    );
+    const { line, column } = source.positionAt(start);
+    for (const finding of bodyJudge().judge(queryBodies(value, "either"), { line, column, snippet: source.snippet(line, column) })) keepBody(finding);
+  }
+  /** The script spells javascript: in a literal, a template's part, a pattern, joined literals or a decoder's call on literals. */
+  const scanKeyword =
+    strings.some((s) => hasKeyword(s.value)) ||
+    templates.some((t) => t.quasis.some(hasKeyword)) ||
+    regexes.some((r) => hasKeyword(r.pattern)) ||
+    joinedStrings().some(hasKeyword) ||
+    [...decodedAt.values()].some((d) => hasKeyword(d.value));
+
+  /**
+   * The calls the fold works out (text-fold.ts), read in the forms the walk reads (FIX-156 review
+   * round 2): a function of `FOLDED_FUNCTIONS` named directly, by a literal computed name, through
+   * the global object or through a variable every write of which names it, called directly, through
+   * `call`, or through `apply` with a list literal; and a string method of `STRING_METHODS` on a
+   * known text: a literal, a template with no `${…}`, such a call, any of them in parentheses, or a
+   * variable every write of which is the same such text. Their arguments are literals (a pattern
+   * with no quantifier), a sign before a number, a spread list literal, such texts, and a variable
+   * every write of which is one. By the expression's start: its end, its text, and whether the
+   * scan takes that text as known (`kept`): the functions are the engine's and the platform's, not
+   * read through the global object, and the script declares and writes none of their names and has
+   * no `with`. Otherwise only a text that holds javascript: counts as known.
+   */
+  /**
+   * `splitJoin`: a known text's `split` then `join` too (FIX-156 review round 13's finding 3), for step 6's reading
+   * only, as the walk's reader folds it.
+   */
+  function decodedCalls(splitJoin = false): Map<number, Decoded> {
+    const out = new Map<number, Decoded>();
+    const memo = new Map<number, Decoded | null>();
+    const budget = foldBudget();
+    const stringEnds = new Map(strings.map((s) => [s.end, s]));
+    const templateEnds = new Map(templates.filter((t) => t.holes.length === 0).map((t) => [t.end, t]));
+    /** The last name of a member chain whose last character is at `end` (`a.b`, `a?.b`, `a['b']`), and the last character of its object; -1: none. */
+    const segmentAt = (end: number): { name: string; start: number; object: number } | undefined => {
+      if (m[end] === "]") {
+        const bracket = matchingOpen(end);
+        const key = bracket < 0 ? undefined : stringAt.get(skip(bracket + 1));
+        if (key === undefined || skip(key.end) !== end) return undefined;
+        let object = back(bracket - 1);
+        if (m[object] === "." && m[object - 1] === "?") object = back(object - 2);
+        return { name: key.value, start: bracket, object };
+      }
+      let start = end + 1;
+      while (start > 0 && isWordChar(m[start - 1]!)) start--;
+      if (start > end || /\d/.test(m[start]!)) return undefined;
+      const dot = back(start - 1);
+      const member = m[dot] === "." && m[dot - 1] !== ".";
+      return { name: decodeEscapes(m.slice(start, end + 1)), start, object: member ? back(dot - (m[dot - 1] === "?" ? 2 : 1)) : -1 };
+    };
+    /** The names of the member chain whose last character is at `end`, and where it starts. */
+    const chainAt = (end: number): { names: string[]; start: number } | undefined => {
+      const names: string[] = [];
+      for (let k = end, i = 0; i < MAX_CHAIN; i++) {
+        const segment = segmentAt(k);
+        if (segment === undefined) return undefined;
+        names.unshift(segment.name);
+        if (segment.object < 0) return { names, start: segment.start };
+        k = segment.object;
+      }
+      return undefined;
+    };
+    /** The names a chain reads, through a variable every write of which is the same chain (an alias). */
+    const resolve = (names: readonly string[], depth: number): string[] | undefined => {
+      const head = names[0]!;
+      if (!declared.has(head)) return [...names];
+      const alias = aliasOf(head, depth);
+      return alias === undefined ? undefined : [...alias, ...names.slice(1)];
+    };
+    const aliases = new Map<string, string[] | null>();
+    const aliasOf = (name: string, depth: number): string[] | undefined => {
+      const cached = aliases.get(name);
+      if (cached !== undefined) return cached ?? undefined;
+      aliases.set(name, null);
+      const sites = assignedAt.get(name);
+      let alias: string[] | undefined;
+      if (sites && !writtenOtherwise.has(name) && depth <= MAX_SPELL_DEPTH) {
+        for (const at of sites) {
+          const chain = chainAt(back(assignedEnd(at) - 1));
+          const written = chain && chain.start === skip(at) ? resolve(chain.names, depth + 1) : undefined;
+          if (written === undefined || (alias !== undefined && alias.join(".") !== written.join("."))) {
+            alias = undefined;
+            break;
+          }
+          alias = written;
+        }
+      }
+      aliases.set(name, alias ?? null);
+      return alias;
+    };
+    /** The known text of the expression whose last character is at `end`. */
+    const textEndingAt = (end: number, depth: number): Decoded | undefined => {
+      if (depth > MAX_SPELL_DEPTH || end < 0) return undefined;
+      const s = stringEnds.get(end + 1);
+      if (s) return { start: s.start, end: s.end, value: s.value, kept: true, exact: true };
+      const t = templateEnds.get(end + 1);
+      if (t) return { start: t.start, end: t.end, value: t.quasis[0] ?? "", kept: true, exact: true };
+      if (m[end] === ")") {
+        const open = matchingOpen(end);
+        if (open < 0) return undefined;
+        const called = foldAt(open, depth + 1);
+        if (called && called.end === end + 1) return called;
+        const inner = textEndingAt(back(end - 1), depth + 1);
+        return inner && inner.start === skip(open + 1) ? { ...inner, start: open, end: end + 1 } : undefined;
+      }
+      if (!isWordChar(m[end] ?? " ")) return undefined;
+      let start = end + 1;
+      while (start > 0 && isWordChar(m[start - 1]!)) start--;
+      if (/\d/.test(m[start]!) || m[back(start - 1)] === ".") return undefined;
+      const written = variableText(m.slice(start, end + 1), depth + 1);
+      return written && { start, end: end + 1, value: written.value, kept: written.kept && !hasWith, exact: written.exact };
+    };
+    /** The one text every write of a variable gives. */
+    const variableTexts = new Map<string, { value: string; kept: boolean; exact: boolean } | null>();
+    const variableText = (name: string, depth: number): { value: string; kept: boolean; exact: boolean } | undefined => {
+      const cached = variableTexts.get(name);
+      if (cached !== undefined) return cached ?? undefined;
+      variableTexts.set(name, null);
+      const sites = assignedAt.get(name);
+      let value: string | undefined;
+      let kept = true;
+      let exact = true;
+      if (sites && !writtenOtherwise.has(name) && depth <= MAX_SPELL_DEPTH) {
+        for (const at of sites) {
+          const text = textEndingAt(back(assignedEnd(at) - 1), depth + 1);
+          if (!text || text.start !== skip(at) || (value !== undefined && value !== text.value)) {
+            value = undefined;
+            break;
+          }
+          value = text.value;
+          kept &&= text.kept;
+          exact &&= text.exact;
+        }
+      }
+      const result = value === undefined ? undefined : { value, kept, exact };
+      variableTexts.set(name, result ?? null);
+      return result;
+    };
+    /** A number the fold reads: a numeric literal, with a sign, or a variable every write of which is one. */
+    const numberAt = (a: number, b: number, depth: number): number | undefined => {
+      const text = m.slice(a, b);
+      const sign = text[0] === "-" || text[0] === "+" ? text[0] : "";
+      const body = text.slice(sign.length).trim();
+      if (NUMERIC_LITERAL.test(body)) return (sign === "-" ? -1 : 1) * numericValue(body);
+      if (sign !== "" || !/^[A-Za-z_$][\w$]*$/.test(body) || depth > MAX_SPELL_DEPTH || hasWith) return undefined;
+      const cached = variableNumbers.get(body);
+      if (cached !== undefined) return cached ?? undefined;
+      variableNumbers.set(body, null);
+      const sites = assignedAt.get(body);
+      let value: number | undefined;
+      for (const at of sites && !writtenOtherwise.has(body) ? sites : []) {
+        const written = numberAt(skip(at), back(assignedEnd(at) - 1) + 1, depth + 1);
+        if (written === undefined || (value !== undefined && !Object.is(value, written))) {
+          value = undefined;
+          break;
+        }
+        value = written;
+      }
+      variableNumbers.set(body, value ?? null);
+      return value;
+    };
+    const variableNumbers = new Map<string, number | null>();
+    /** The arguments the fold reads, in `ranges`, and whether each is kept. */
+    const argumentsAt = (ranges: ReadonlyArray<[number, number]>, depth: number): { values: FoldArgument[]; kept: boolean; exact: boolean } | undefined => {
+      const values: FoldArgument[] = [];
+      let kept = true;
+      let exact = true;
+      for (const [x, y] of ranges) {
+        const a = skip(x);
+        let b = y;
+        while (b > a && isSpace(m[b - 1])) b--;
+        if (a >= b || depth > MAX_SPELL_DEPTH) return undefined;
+        if (m.startsWith("...", a)) {
+          const list = skip(a + 3);
+          const inner = m[list] === "[" && closeOf[list] === b - 1 ? argumentsAt(argumentRanges(list, b - 1), depth + 1) : undefined;
+          if (inner === undefined) return undefined;
+          values.push(...inner.values);
+          kept &&= inner.kept;
+          exact &&= inner.exact;
+          continue;
+        }
+        const regex = regexAt.get(a);
+        if (regex) {
+          let flags = regex.end;
+          while (isWordChar(m[flags] ?? " ")) flags++;
+          if (flags !== b || !FOLDED_PATTERN.test(regex.pattern)) return undefined;
+          try {
+            values.push(new RegExp(regex.pattern, m.slice(regex.end, flags)));
+          } catch {
+            return undefined;
+          }
+          continue;
+        }
+        const number = numberAt(a, b, depth + 1);
+        if (number !== undefined) {
+          values.push(number);
+          continue;
+        }
+        const text = textEndingAt(b - 1, depth + 1);
+        if (!text || text.start !== a) return undefined;
+        values.push(text.value);
+        kept &&= text.kept;
+        exact &&= text.exact;
+      }
+      return { values, kept, exact };
+    };
+    /** The fold of the call whose `(` is at `open`. */
+    const foldAt = (open: number, depth: number): Decoded | undefined => {
+      const cached = memo.get(open);
+      if (cached !== undefined) return cached ?? undefined;
+      memo.set(open, null);
+      const folded = foldCallAt(open, depth);
+      memo.set(open, folded ?? null);
+      return folded;
+    };
+    const foldCallAt = (open: number, depth: number): Decoded | undefined => {
+      const close = closeOf[open] ?? -1;
+      if (close < 0 || depth > MAX_SPELL_DEPTH) return undefined;
+      let end = back(open - 1);
+      if (m[end] === "." && m[end - 1] === "?") end = back(end - 2);
+      const segment = segmentAt(end);
+      if (segment === undefined) return undefined;
+      if (splitJoin && segment.object >= 0 && segment.name === "join" && m[segment.object] === ")") {
+        const inner = matchingOpen(segment.object);
+        let innerEnd = inner < 0 ? -1 : back(inner - 1);
+        if (innerEnd >= 0 && m[innerEnd] === "." && m[innerEnd - 1] === "?") innerEnd = back(innerEnd - 2);
+        const split = innerEnd < 0 ? undefined : segmentAt(innerEnd);
+        if (split !== undefined && split.object >= 0 && split.name === "split") {
+          const receiver = textEndingAt(split.object, depth + 1);
+          const splitArgs = receiver && argumentsAt(argumentRanges(inner, segment.object), depth + 1);
+          const joinArgs = splitArgs && argumentsAt(argumentRanges(open, close), depth + 1);
+          const folded = receiver && splitArgs && joinArgs ? foldSplitJoin(receiver.value, splitArgs.values, joinArgs.values, budget) : undefined;
+          if (receiver && splitArgs && joinArgs && folded) {
+            return {
+              start: receiver.start,
+              end: close + 1,
+              value: folded.text,
+              kept: receiver.kept && splitArgs.kept && joinArgs.kept && !memberWrittenNamed("split") && !memberWrittenNamed("join"),
+              exact: folded.exact && receiver.exact && splitArgs.exact && joinArgs.exact,
+            };
+          }
+        }
+      }
+      if (segment.object >= 0 && STRING_METHODS.has(segment.name)) {
+        const receiver = textEndingAt(segment.object, depth + 1);
+        const args = receiver && argumentsAt(argumentRanges(open, close), depth + 1);
+        const folded = receiver && args ? foldStringMethod(receiver.value, segment.name, args.values, budget) : undefined;
+        if (!receiver || !args || folded === undefined) return undefined;
+        return {
+          start: receiver.start,
+          end: close + 1,
+          value: folded.text,
+          kept: receiver.kept && args.kept && !memberWrittenNamed(segment.name),
+          exact: folded.exact && receiver.exact && args.exact,
+        };
+      }
+      const via = segment.object >= 0 && (segment.name === "call" || segment.name === "apply") ? segment.name : undefined;
+      const chain = chainAt(via !== undefined ? segment.object : end);
+      const names = chain && resolve(chain.names, depth + 1);
+      const fn = names ? foldedFunction(names) : undefined;
+      if (!chain || !fn) return undefined;
+      const ranges = argumentRanges(open, close);
+      let args: ReadonlyArray<[number, number]> = ranges;
+      if (via !== undefined) {
+        if (via === "call") args = ranges.slice(1);
+        else if (ranges.length > 2) return undefined;
+        else if (ranges.length < 2) args = [];
+        else {
+          const list = skip(ranges[1]![0]);
+          let b = ranges[1]![1];
+          while (b > list && isSpace(m[b - 1])) b--;
+          if (m[list] !== "[" || closeOf[list] !== b - 1) return undefined;
+          args = argumentRanges(list, b - 1);
+        }
+      }
+      const values = argumentsAt(args, depth + 1);
+      const folded = values ? foldCall(fn.name, values.values, budget) : undefined;
+      if (!values || folded === undefined) return undefined;
+      const replaced = fn.name.split(".").some((part) => declared.has(part) || memberWrittenNamed(part)) || (via !== undefined && memberWrittenNamed(via));
+      return {
+        start: chain.start,
+        end: close + 1,
+        value: folded.text,
+        kept: values.kept && !fn.throughGlobal && !hasWith && !replaced,
+        exact: folded.exact && values.exact,
+      };
+    };
+    for (let open = m.indexOf("("); open !== -1; open = m.indexOf("(", open + 1)) {
+      const folded = foldAt(open, 0);
+      if (!folded) continue;
+      const known = out.get(folded.start);
+      if (!known || known.end < folded.end) out.set(folded.start, folded);
+    }
+    return out;
+  }
   // Known parts read in order across the text between them, as on the parsed path: the literals in
   // text order, with text the scan cannot see between them, which may be empty. A literal no text
-  // can join is text the scan cannot see itself.
-  if (![...hits.values()].some((h) => h.rule === QUERY_SCRIPT_RULE)) {
+  // can join is text the scan cannot see itself. Read twice, refused where either reading finds a
+  // keyword (review round 5): the literals alone, as `main` reads them, and with the folds' texts in
+  // place of the literals they read (ruling A), where a fold the language's specification does not
+  // fix, or one of a function the script may replace, is text a part may hold.
+  const across = (parts: ReadonlyArray<{ start: number; end: number; value: string; held?: true }>): boolean => {
     const gap: QueryPiece = { hole: "any" };
     const joinless = new Set<number>();
     for (let round = 0; round <= MAX_ACROSS_ROUNDS; round++) {
       const pieces: QueryPiece[] = [gap];
-      strings.forEach((s, i) => pieces.push(joinless.has(i) ? gap : { text: s.value }, gap));
+      parts.forEach((s, i) => pieces.push(joinless.has(i) ? gap : s.held ? { hole: "any", texts: [s.value] } : { text: s.value }, gap));
       const span = keywordAcross(pieces);
-      if (!span) break;
-      const inSpan = strings.map((_, i) => i).filter((i) => 1 + 2 * i >= span.from && 1 + 2 * i <= span.to && !joinless.has(i));
-      const alones = round < MAX_ACROSS_ROUNDS ? inSpan.filter((i) => alone(strings[i]!)) : [];
+      if (!span) return false;
+      const inSpan = parts.map((_, i) => i).filter((i) => 1 + 2 * i >= span.from && 1 + 2 * i <= span.to && !joinless.has(i));
+      const alones = round < MAX_ACROSS_ROUNDS ? inSpan.filter((i) => alone(parts[i]!)) : [];
       if (alones.length > 0) {
         for (const i of alones) joinless.add(i);
         continue;
       }
       hit(
-        strings[inSpan[0] ?? 0]!.start,
+        parts[inSpan[0] ?? 0]!.start,
         QUERY_SCRIPT_RULE,
         `Strings with \`${shownScript(partsShown(pieces.slice(span.from, span.to + 1)))}\``,
         "the scan cannot see the text between strings in a script that does not parse, and text built at run time between these parts, " +
           `even none, may complete javascript: with them; if it reaches a query, ${QUERY_SCRIPT_WHY}`,
       );
-      break;
+      return true;
     }
+    return false;
+  };
+  if (![...hits.values()].some((h) => h.rule === QUERY_SCRIPT_RULE) && !across(strings) && decodedList.length > 0) {
+    // The outermost folds, and the literals no fold reads.
+    const folds: Decoded[] = [];
+    for (const d of decodedList) if (folds.length === 0 || d.start >= folds[folds.length - 1]!.end) folds.push(d);
+    let f = 0;
+    const outside = strings.filter((s) => {
+      while (f < folds.length && folds[f]!.end <= s.start) f++;
+      return !(f < folds.length && folds[f]!.start <= s.start && s.end <= folds[f]!.end);
+    });
+    across([...outside, ...folds.map((d) => (d.kept && d.exact ? d : { ...d, held: true as const }))].sort((a, b) => a.start - b.start));
   }
 
   // A regular expression's pattern, which `.source` gives as a string, as the parsed path reads it,
@@ -7667,6 +8115,1218 @@ export function fallbackFindings(
     t.quasis.forEach((quasi, i) => {
       for (const finding of bodyJudge().judge(queryBodies(quasi, "either", undefined, i < t.quasis.length - 1 ? "any" : undefined), site)) keepBody(finding);
     });
+  }
+
+  // FIX-156: a query's condition with text built at run time (B-018's runtime-query-script), as
+  // the scan reads it: the parts of each argument of a call that adds a condition, of a catalogued
+  // condition (`GlideFilter.checkRecord`, `new GlideFilter`), of `A4S.count` and
+  // `GlideQuery.parse`. A literal, a number, a flag, a variable whose every write the scan reads,
+  // a record's own sys_id, an allow-listed helper's date or user, a date object and the text that
+  // `String` or `toString` gives of one of them are read; any other part may hold a `javascript:`
+  // value (EXEC-QUERY-SCRIPT, which `--allow` unlocks off a protected profile). The known parts of
+  // a value's script after such text are read by the never list, and a DYNAMIC term is a script
+  // include's call (CALL-SCRIPT-INCLUDE).
+  const UNKNOWN_PIECE: QueryPiece = { hole: "any", unknown: true };
+  const SAFE_PIECE: QueryPiece = { hole: "any" };
+  const isUnknownPiece = (piece: QueryPiece): boolean => "hole" in piece && piece.unknown === true;
+  let scanned: ReturnType<typeof scanText> | undefined;
+  const structureOf = (): ReturnType<typeof scanText> => (scanned ??= scanText(masked, decodeEscapes));
+  // A text the masker or the scan may misread (an E4X literal, `<!--`, `-->`): no operator of it is read as one (review round 1).
+  let misreadText: boolean | undefined;
+  // A slash the masker may read otherwise than the engine (FIX-141) is such text too.
+  const misread = (): boolean => (misreadText ??= masked.ambiguousSlash === true || isMisread(structureOf()));
+  const RECORD_TYPES: ReadonlySet<string> = new Set(["GlideRecord", "GlideRecordSecure", "GlideAggregate"]);
+
+  /** The parts of `from…to` at its own level, cut where `separator` gives a separator's length. */
+  function splitTop(from: number, to: number, separator: (k: number) => number): Array<[number, number]> {
+    const out: Array<[number, number]> = [];
+    let start = from;
+    for (let k = from; k < to; k++) {
+      const literal = stringAt.get(k) ?? templateAt.get(k) ?? regexAt.get(k);
+      if (literal) {
+        k = literal.end - 1;
+        continue;
+      }
+      if ("([{".includes(m[k]!) && closeOf[k]! > k) {
+        k = Math.min(closeOf[k]!, to - 1);
+        continue;
+      }
+      const length = separator(k);
+      if (length > 0) {
+        out.push([start, k]);
+        start = k + length;
+        k += length - 1;
+      }
+    }
+    out.push([start, to]);
+    return out;
+  }
+
+  /** Whether `from…to` holds, at its own level, an operator whose value is a number or a flag (not `+`, `=`, `=>`), and no regular expression or function. */
+  function numericAt(from: number, to: number): boolean {
+    if (misread()) return false;
+    let numeric = false;
+    let other = false;
+    splitTop(from, to, (k) => {
+      const c = m[k]!;
+      const two = m.slice(k, k + 2);
+      if (regexAt.has(k) || two === "=>" || (c === "=" && !"=!<>".includes(m[k - 1] ?? "") && m[k + 1] !== "=")) other = true;
+      else if ("*/%<>&|^".includes(c) || two === "==" || two === "!=" || (c === "-" && m[k + 1] !== "-" && m[k - 1] !== "-")) numeric = true;
+      else if (!isWordChar(m[k - 1] ?? " ") && m[back(k - 1)] !== "." && /^(?:in|instanceof)$/.test(wordAt(k) ?? "")) numeric = true;
+      return 0;
+    });
+    // A regular expression at the start is masked as a literal of its own.
+    return numeric && !other && !regexAt.has(from);
+  }
+
+  /** A variable that every write makes a record, while the script writes no record class (FIX-110's trust). */
+  const recordVariable = (name: string): boolean => {
+    const receivers = receiversOf(name);
+    return (
+      !writtenOtherwise.has(name) && receivers.length > 0 && receivers.every((r) => r.name !== undefined && RECORD_TYPES.has(r.name)) && trustOfScan().records
+    );
+  };
+  /** A variable that every write makes a date, a time or a duration. */
+  const dateVariable = (name: string): boolean => {
+    const receivers = receiversOf(name);
+    return (
+      !hasWith &&
+      !writtenOtherwise.has(name) &&
+      receivers.length > 0 &&
+      receivers.every((r) => r.name !== undefined && DATE_CLASSES.has(r.name) && !declared.has(r.name))
+    );
+  };
+  /**
+   * No record's sys_id is set by the script: no `sys_id` written, and every use of a setter's name
+   * a direct call that sets no sys_id: `setValue` or `setDisplayValue` of another field named by a
+   * literal, or `applyEncodedQuery` of a literal that names no `sys_id`; never `setNewGuidValue` or
+   * `applyTemplate`, nor such a name as a string (a computed key, a name handed on), review rounds 1
+   * and 2.
+   */
+  let idsKept: boolean | undefined;
+  const sysIdsKept = (): boolean => {
+    if (idsKept !== undefined) return idsKept;
+    idsKept = !memberWrittenNamed("sys_id") && !strings.some((s) => SYS_ID_SETTER_NAMES.has(s.value));
+    for (const match of idsKept ? m.matchAll(SYS_ID_SETTER) : []) {
+      const name = match[1]!;
+      const open = skip(match.index + name.length);
+      const first = m[back(match.index - 1)] === "." && m[open] === "(" ? literalArg(skip(open + 1)) : undefined;
+      const setsNone =
+        name === "applyEncodedQuery"
+          ? first !== undefined && !/sys_id/i.test(first)
+          : (name === "setValue" || name === "setDisplayValue") && first !== undefined && first !== "sys_id";
+      if (!setsNone) {
+        idsKept = false;
+        break;
+      }
+    }
+    return idsKept;
+  };
+
+  /** Whether `from…to` is a call, its `(` at `paren`, whose arguments are each a literal or a number. */
+  const literalCall = (paren: number, to: number): boolean =>
+    closeOf[paren] === to - 1 &&
+    argumentRanges(paren, to - 1).every(([x, y]) => {
+      const at = skip(x);
+      const literal = stringAt.get(at);
+      if (literal) return skip(literal.end) >= y;
+      return NUMERIC_LITERAL.test(m.slice(x, y).trim().replace(/^-\s*/, ""));
+    });
+
+  /**
+   * Where the value written at `at` ends: a `;`, a `,` or a closing bracket at its own level, or a
+   * line break that no operator goes on from.
+   */
+  function assignedEnd(at: number): number {
+    for (let k = at; k < m.length; k++) {
+      const literal = stringAt.get(k) ?? templateAt.get(k) ?? regexAt.get(k);
+      if (literal) {
+        k = literal.end - 1;
+        continue;
+      }
+      const c = m[k]!;
+      if ("([{".includes(c)) {
+        if (closeOf[k]! < 0) return m.length;
+        k = closeOf[k]!;
+        continue;
+      }
+      if (c === ";" || c === "," || ")]}".includes(c)) return k;
+      if (c === "\n" || c === "\r" || c === "\u2028" || c === "\u2029") {
+        const next = m[skip(k)];
+        const last = m[back(k - 1)];
+        if (next === undefined || (!"+-*/%.?:|&^=<>,([`".includes(next) && !"+-*/%.?:|&^=<>,([{!~".includes(last ?? ""))) return k;
+      }
+    }
+    return m.length;
+  }
+
+  /**
+   * Step 4: the chains of operands a binary `+` joins, at each level of brackets and in each `${…}`
+   * of a template, each chain's operands in text order, in one pass over the masked text. A chain
+   * ends at a token of its level that binds looser than `+` or ends the expression (`;`, `,`, a
+   * closing bracket, `?`, `:`, `=`, `=>`, a comparison, a logical, bitwise or shift operator, one of
+   * {@link CHAIN_WORDS}), or at a line break that no operator goes on from; a literal, a template, a
+   * pattern and a bracket's contents are each part of one operand.
+   */
+  function plusChains(): Array<Array<[number, number]>> {
+    const out: Array<Array<[number, number]>> = [];
+    const regions: Array<[number, number]> = [[0, m.length]];
+    for (const t of templates) for (const hole of t.holes) regions.push([hole.start, hole.end]);
+    for (const [from, to] of regions) {
+      type Level = { operand: number; operands: Array<[number, number]> };
+      const levels: Level[] = [{ operand: skip(from), operands: [] }];
+      const trimmed = (level: Level, at: number): number => {
+        let b = at;
+        while (b > level.operand && isSpace(m[b - 1])) b--;
+        return b;
+      };
+      /** Ends the level's chain at `at`; its next operand starts at `next`. */
+      const cut = (level: Level, at: number, next: number): void => {
+        const b = trimmed(level, at);
+        if (level.operands.length > 0 && b > level.operand) out.push([...level.operands, [level.operand, b]]);
+        level.operands = [];
+        level.operand = skip(next);
+      };
+      for (let k = from; k < to; k++) {
+        const literal = stringAt.get(k) ?? templateAt.get(k) ?? regexAt.get(k);
+        if (literal) {
+          k = literal.end - 1;
+          continue;
+        }
+        const level = levels[levels.length - 1]!;
+        const c = m[k]!;
+        if (c === "(" || c === "[" || c === "{") levels.push({ operand: skip(k + 1), operands: [] });
+        else if (c === ")" || c === "]" || c === "}") {
+          cut(level, k, k + 1);
+          if (levels.length > 1) levels.pop();
+        } else if (c === "+") {
+          if (m[k + 1] === "=") {
+            cut(level, k, k + 2);
+            k++;
+          } else if (m[k + 1] !== "+" && m[k - 1] !== "+") {
+            const before = back(k - 1);
+            if (before >= level.operand && !"+-*/%(,=<>!&|^~?:[{".includes(m[before]!)) {
+              level.operands.push([level.operand, trimmed(level, k)]);
+              level.operand = skip(k + 1);
+            }
+          }
+        } else if (c === "?" && m[k + 1] === ".") k++;
+        else if (c === "=" && m[k + 1] === ">") {
+          cut(level, k, k + 2);
+          k++;
+        } else if (";,?:=<>&|^".includes(c) || (c === "!" && m[k + 1] === "=")) cut(level, k, k + 1);
+        else if (isLineBreak(c)) {
+          // The white space after it is one run, read once: its other line breaks end what this one ends.
+          const end = skip(k);
+          const next = m[end];
+          const last = m[back(k - 1)];
+          if (next === undefined || (!"+-*/%.?:|&^=<>,([`".includes(next) && !"+-*/%.?:|&^=<>,([{!~".includes(last ?? ""))) cut(level, k, end);
+          k = Math.min(end, to) - 1;
+        } else if (isWordChar(c) && !isWordChar(m[k - 1] ?? " ")) {
+          const word = wordAt(k);
+          if (word === undefined) continue;
+          if (CHAIN_WORDS.has(word) && m[back(k - 1)] !== ".") cut(level, k, k + word.length);
+          k += word.length - 1;
+        }
+      }
+      // Each open level ends where the region's last token does, found once.
+      const last = back(to - 1) + 1;
+      for (const level of levels) cut(level, Math.max(last, level.operand), to);
+    }
+    return out;
+  }
+
+  const variableMemo = new Map<string, QueryPiece[]>();
+  const variablePending = new Set<string>();
+  /** A variable's parts: each write's, where the scan reads every write of it (FIX-156). */
+  function variablePieces(name: string, depth: number): QueryPiece[] {
+    if (name === "true" || name === "false" || name === "null") return [SAFE_PIECE];
+    // Inside `with` a bare name may be the object's member, which holds any text (review round 2).
+    if (hasWith) return [heldPiece(name)];
+    // `undefined`, `NaN` and `Infinity` hold no text only where the script does not declare or write them (review round 1).
+    if ((name === "undefined" || name === "NaN" || name === "Infinity") && !declared.has(name)) return [SAFE_PIECE];
+    const known = variableMemo.get(name);
+    if (known) return known;
+    const sites = assignedAt.get(name);
+    if (!sites || writtenOtherwise.has(name) || variablePending.has(name) || depth > MAX_SPELL_DEPTH || sites.length > MAX_SPELLINGS) return [heldPiece(name)];
+    variablePending.add(name);
+    const alternatives = sites.map((at) => conditionPieces(at, assignedEnd(at), depth + 1));
+    variablePending.delete(name);
+    const parts = alternatives.length === 1 ? alternatives[0]! : [mergedPiece(alternatives)];
+    // Review round 10's finding 6: past MAX_OPERAND characters of known text (a chain of variables, each the one before
+    // and a literal), the value is text built at run time that may hold its texts that spell or may spell a
+    // `javascript:`, held before a longer one is built, so a chain of them costs each once. Its other literals are read
+    // by name and as known parts where step 6 reads every literal of such a script.
+    const length = parts.reduce((n, piece) => n + ("text" in piece ? piece.text.length : 0), 0);
+    const result = length > MAX_OPERAND ? [cutPiece(parts)] : parts;
+    variableMemo.set(name, result);
+    return result;
+  }
+  /** The parts of a variable held past MAX_OPERAND characters (variablePieces), which a script read from them reads as spelled. */
+  const cutPieces = new WeakSet<QueryPiece>();
+  function cutPiece(parts: readonly QueryPiece[]): QueryPiece {
+    const keyword = [...new Set(parts.flatMap((piece) => ("text" in piece ? [piece.text] : (piece.texts ?? []))).filter(opensKeyword))];
+    const piece: QueryPiece = { hole: "any", unknown: true, texts: keyword.length > MAX_SPELLINGS ? ["javascript:"] : keyword };
+    cutPieces.add(piece);
+    return piece;
+  }
+
+  /** One part that may hold any of the alternatives' known texts, in any order; one a single list of parts, so that a value many conditions get is read once (review round 4). */
+  const mergedOnce = new WeakMap<readonly QueryPiece[], QueryPiece>();
+  const mergedPiece = (alternatives: readonly QueryPiece[][]): QueryPiece => {
+    const only = alternatives.length === 1 ? alternatives[0]! : undefined;
+    const cached = only && mergedOnce.get(only);
+    if (cached) return cached;
+    const texts = alternatives.flatMap((parts) => parts.flatMap((piece) => ("text" in piece ? [piece.text] : (piece.texts ?? []))));
+    const unknown = alternatives.some((parts) => parts.some((piece) => "hole" in piece && piece.unknown === true));
+    const merged: QueryPiece = { hole: "any", texts, ...(unknown ? { unknown: true as const } : {}) };
+    if (only) mergedOnce.set(only, merged);
+    return merged;
+  };
+
+  /** The parts of the expression `from…to` as a query's condition gets them (FIX-156). */
+  function conditionPieces(from: number, to: number, depth: number): QueryPiece[] {
+    const a = skip(from);
+    let b = to;
+    while (b > a && isSpace(m[b - 1])) b--;
+    if (a >= b) return [];
+    if (depth > MAX_SPELL_DEPTH * 2) return [UNKNOWN_PIECE];
+    // `?:`, `||`, `&&` and `??`: the value is one of the parts.
+    const branches = splitTop(a, b, (k) => {
+      const two = m.slice(k, k + 2);
+      if (two === "||" || two === "&&" || two === "??") return 2;
+      return (m[k] === "?" && m[k + 1] !== ".") || m[k] === ":" ? 1 : 0;
+    });
+    if (branches.length > 1) return [mergedPiece(branches.map(([x, y]) => conditionPieces(x, y, depth + 1)))];
+    // `+`: the parts in order; a `+` that starts an operand is a number's sign.
+    const operands = splitTop(a, b, (k) => {
+      if (m[k] !== "+" || m[k + 1] === "+" || m[k + 1] === "=" || m[k - 1] === "+") return 0;
+      const before = back(k - 1);
+      return before < a || "+-*/%(,=<>!&|^~?:[{".includes(m[before]!) ? 0 : 1;
+    });
+    if (operands.length > 1) return operands.flatMap(([x, y]) => conditionPieces(x, y, depth + 1));
+    return operandPieces(a, b, depth);
+  }
+
+  /** The parts of one operand `a…b`. */
+  function operandPieces(a: number, b: number, depth: number): QueryPiece[] {
+    const literal = stringAt.get(a);
+    if (literal && literal.end === b) return [{ text: literal.value }];
+    // A fold gives known text where the script may replace none of its names and the language's
+    // specification fixes its text (review round 3); any other only raises: text built at run time
+    // that may hold its text, which B-018 judges between such text.
+    const decoded = decodedAt.get(a);
+    if (decoded && decoded.end === b)
+      return [
+        decoded.kept && decoded.exact
+          ? { text: decoded.value }
+          : { hole: "any", unknown: true, texts: [decoded.value, ...literalTextsIn(a, b, claimable(a, b))] },
+      ];
+    const template = templateAt.get(a);
+    if (template && template.end === b && m[b - 1] === "`") {
+      const out: QueryPiece[] = [{ text: template.quasis[0] ?? "" }];
+      template.holes.forEach((hole, i) => out.push(...conditionPieces(hole.start, hole.end, depth + 1), { text: template.quasis[i + 1] ?? "" }));
+      return out;
+    }
+    if (m[a] === "(" && closeOf[a] === b - 1) {
+      const parts = splitTop(a + 1, b - 1, (k) => (m[k] === "," ? 1 : 0));
+      const [x, y] = parts[parts.length - 1]!;
+      return conditionPieces(x, y, depth + 1);
+    }
+    // A list becomes its elements joined by `,`.
+    if (m[a] === "[" && closeOf[a] === b - 1) {
+      return splitTop(a + 1, b - 1, (k) => (m[k] === "," ? 1 : 0)).flatMap(([x, y], i) => [
+        ...(i > 0 ? [{ text: "," }] : []),
+        ...conditionPieces(x, y, depth + 1),
+      ]);
+    }
+    const text = m.slice(a, b);
+    // A number literal with nothing after it (review round 2), a flag, null, and what an operator other than `+` gives.
+    if (NUMERIC_LITERAL.test(text.replace(/^-\s*/, "")) || /^(?:true|false|null)$/.test(text)) return [SAFE_PIECE];
+    if ((!misread() && /^(?:!|~|typeof\b|void\b|delete\b|-(?!-))/.test(text)) || numericAt(a, b)) return [SAFE_PIECE];
+    if (/^[A-Za-z_$][\w$]*$/.test(text)) return variablePieces(text, depth + 1);
+    // A record's own sys_id, a number or a flag it gives.
+    const record =
+      /^([A-Za-z_$][\w$]*)\s*\.\s*(?:(?:getUniqueValue|getRowCount|isValidRecord|isNewRecord|nil)\s*\(\s*\)|sys_id(?:\s*\.\s*toString\s*\(\s*\))?)$/.exec(text);
+    if (record && recordVariable(record[1]!) && sysIdsKept()) return [SAFE_PIECE];
+    const getValue = /^([A-Za-z_$][\w$]*)\s*\.\s*getValue\s*\(\s*(['"])/.exec(text);
+    if (
+      getValue &&
+      recordVariable(getValue[1]!) &&
+      sysIdsKept() &&
+      literalArg(a + getValue[0].length - 1) === "sys_id" &&
+      closeOf[a + text.indexOf("(")] === b - 1
+    )
+      return [SAFE_PIECE];
+    // An allow-listed helper's date or user, with literal arguments.
+    const helper = /^((?:gs\s*\.\s*)?([A-Za-z_$][\w$]*))\s*\(/.exec(text);
+    if (helper) {
+      const name = helper[1]!.replace(/\s+/g, "");
+      const root = name.split(".")[0]!;
+      if (HELPER_NAMES.has(name) && !declared.has(root) && !memberWrittenNamed(helper[2]!) && trustOfScan().calls && literalCall(a + helper[0].length - 1, b))
+        return [SAFE_PIECE];
+    }
+    // A date, and what its getters give.
+    const date = /^new\s+(GlideDateTime|GlideDate|GlideTime|GlideDuration)\s*\(/.exec(text);
+    const paren = date ? a + date[0].length - 1 : -1;
+    // Not one built from text built at run time, which it may give back (review round 1).
+    if (
+      date &&
+      !declared.has(date[1]!) &&
+      !hasWith &&
+      closeOf[paren] === b - 1 &&
+      argumentRanges(paren, b - 1).every(([x, y]) => !conditionPieces(x, y, depth + 1).some(isUnknownPiece))
+    )
+      return [SAFE_PIECE];
+    const dateGet = /^([A-Za-z_$][\w$]*)\s*\.\s*([A-Za-z_$][\w$]*)\s*\(\s*\)$/.exec(text);
+    if (dateGet && DATE_GETTERS.has(dateGet[2]!) && dateVariable(dateGet[1]!) && !memberWrittenNamed(dateGet[2]!)) return [SAFE_PIECE];
+    // `String(x)`, `x.toString()`, `x.valueOf()`, `x.trim()`: the text of x.
+    const string = /^String\s*\(/.exec(text);
+    if (string && !declared.has("String") && trustOfScan().calls && closeOf[a + string[0].length - 1] === b - 1) {
+      const args = argumentRanges(a + string[0].length - 1, b - 1);
+      if (args.length === 1) return [mergedPiece([conditionPieces(args[0]![0], args[0]![1], depth + 1)])];
+    }
+    // Read from the operand's end only, so a deep nesting of calls is not read once per level.
+    const tail = Math.max(a, b - 256);
+    const kept = /\.\s*(toString|valueOf|trim)\s*\(\s*\)$/.exec(m.slice(tail, b));
+    if (kept && !memberWrittenNamed(kept[1]!)) return [mergedPiece([conditionPieces(a, tail + kept.index, depth + 1)])];
+    // Text built at run time that may hold the texts of the literals in it, a call's arguments (review round 1).
+    const texts = literalTextsIn(a, b, claimable(a, b));
+    return [texts.length > 0 ? { hole: "any", unknown: true, texts } : UNKNOWN_PIECE];
+  }
+
+  /**
+   * The literals a condition's argument with text built at run time holds, claimed once its parts
+   * are read (review round 4): the conditions are read innermost first, so one around it carries
+   * them no more, and each literal is read once however deep conditions nest. `free` holds, by
+   * list, the next literal at or after each index that no argument has claimed.
+   */
+  let claimScope: readonly [number, number] | undefined;
+  const claimable = (a: number, b: number): boolean => claimScope !== undefined && a >= claimScope[0] && b <= claimScope[1];
+  const freeOf = (length: number): Int32Array => Int32Array.from({ length: length + 1 }, (_, i) => i);
+  const free = { strings: freeOf(strings.length), templates: freeOf(templates.length), decoded: freeOf(decodedList.length) };
+  const nextFree = (next: Int32Array, i: number): number => {
+    while (next[i] !== i) {
+      next[i] = next[next[i]!]!;
+      i = next[i]!;
+    }
+    return i;
+  };
+  /** The first index of `list` whose literal starts at or after `a`. */
+  const firstAt = <T extends { start: number }>(list: readonly T[], a: number): number => {
+    let [lo, hi] = [0, list.length];
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (list[mid]!.start < a) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  /** Each literal of `list` within `a…b`, past the claimed ones where `skip`. */
+  const eachWithin = <T extends { start: number; end: number }>(
+    list: readonly T[],
+    next: Int32Array,
+    a: number,
+    b: number,
+    skip: boolean,
+    take: (item: T, i: number) => void,
+  ): void => {
+    for (let i = skip ? nextFree(next, firstAt(list, a)) : firstAt(list, a); i < list.length && list[i]!.start < b; i = skip ? nextFree(next, i + 1) : i + 1)
+      if (list[i]!.end <= b) take(list[i]!, i);
+  };
+  function claimLiterals(a: number, b: number): void {
+    eachWithin(strings, free.strings, a, b, true, (_, i) => (free.strings[i] = i + 1));
+    eachWithin(templates, free.templates, a, b, true, (_, i) => (free.templates[i] = i + 1));
+    eachWithin(decodedList, free.decoded, a, b, true, (_, i) => (free.decoded[i] = i + 1));
+  }
+
+  /** The texts of the string literals and the templates' parts that stand within `a…b`; with `skip`, those no argument has claimed. */
+  function literalTextsIn(a: number, b: number, skip = false): string[] {
+    const out: string[] = [];
+    eachWithin(strings, free.strings, a, b, skip, (s) => out.push(s.value));
+    eachWithin(templates, free.templates, a, b, skip, (t) => out.push(...t.quasis));
+    eachWithin(decodedList, free.decoded, a, b, skip, (d) => out.push(d.value));
+    return out;
+  }
+
+  /**
+   * A variable the scan does not follow, which may hold any text, and the known texts it may hold:
+   * the literals of all its writes, and, for a parameter, of its functions' calls' arguments
+   * (review round 2). One part a name, so that what reads it reads it once (review round 4).
+   */
+  const heldPieces = new Map<string, QueryPiece>();
+  function heldPiece(name: string): QueryPiece {
+    let piece = heldPieces.get(name);
+    if (piece) return piece;
+    const texts = heldTexts(name);
+    piece = texts.length > 0 ? { hole: "any", unknown: true, texts } : UNKNOWN_PIECE;
+    heldPieces.set(name, piece);
+    return piece;
+  }
+  const heldMemo = new Map<string, string[]>();
+  function heldTexts(name: string): string[] {
+    const cached = heldMemo.get(name);
+    if (cached) return cached;
+    const texts = new Set<string>();
+    for (const at of [...(assignedAt.get(name) ?? []), ...(compoundWrites().get(name) ?? [])])
+      for (const text of literalTextsIn(at, assignedEnd(at))) texts.add(text);
+    for (const fn of parameterFunctions().get(name) ?? []) for (const text of callTexts(fn)) texts.add(text);
+    const out = [...texts];
+    heldMemo.set(name, out);
+    return out;
+  }
+  /** Where the value of each compound assignment (`q += …`) starts, by the name written. */
+  let compounds: Map<string, number[]> | undefined;
+  function compoundWrites(): Map<string, number[]> {
+    if (compounds) return compounds;
+    compounds = new Map();
+    for (const match of m.matchAll(COMPOUND_WRITE)) {
+      const sites = compounds.get(match[1]!) ?? [];
+      sites.push(skip(match.index + match[0].length));
+      compounds.set(match[1]!, sites);
+    }
+    return compounds;
+  }
+  /** The functions each parameter's name belongs to, by the name they are declared or assigned by: `function f(…)`, `f = function (…)`, `o.f = function (…)`, `f: function (…)`, `f = (…) => …`. */
+  let parameterOwners: Map<string, Set<string>> | undefined;
+  function parameterFunctions(): Map<string, Set<string>> {
+    if (parameterOwners) return parameterOwners;
+    const owners = new Map<string, Set<string>>();
+    const add = (fn: string | undefined, from: number, to: number): void => {
+      if (fn === undefined) return;
+      for (const param of bindingNames(m.slice(from, to))) {
+        const set = owners.get(param) ?? new Set<string>();
+        set.add(fn);
+        owners.set(param, set);
+      }
+    };
+    for (const match of m.matchAll(PARAMETERS)) {
+      const paren = match.index + match[0].length - 1;
+      const close = closeOf[paren] ?? -1;
+      if (close < 0) continue;
+      const own = /^function\s+([A-Za-z_$][\w$]*)/.exec(match[0]);
+      add(own?.[1] ?? assignedName(match.index), paren + 1, close);
+    }
+    for (const match of m.matchAll(ARROW)) {
+      const end = back(match.index - 1);
+      const paren = m[end] === ")" ? matchingOpen(end) : -1;
+      if (paren >= 0) add(assignedName(paren), paren + 1, end);
+      else if (isWordChar(m[end] ?? " ")) {
+        let start = end;
+        while (start > 0 && isWordChar(m[start - 1]!)) start--;
+        add(assignedName(start), start, end + 1);
+      }
+    }
+    parameterOwners = owners;
+    return owners;
+  }
+  /** The literals of the arguments of every call of a function by its name, also through `call` or `apply`. */
+  let callOpens: Map<string, number[]> | undefined;
+  const callTextMemo = new Map<string, string[]>();
+  function callTexts(fn: string): string[] {
+    const cached = callTextMemo.get(fn);
+    if (cached) return cached;
+    if (!callOpens) {
+      callOpens = new Map();
+      for (const match of m.matchAll(CALL_OF_NAME)) {
+        const open = match.index + match[0].length - 1;
+        const list = callOpens.get(match[1]!);
+        if (list) list.push(open);
+        else callOpens.set(match[1]!, [open]);
+      }
+    }
+    const texts = new Set<string>();
+    for (const open of callOpens.get(fn) ?? []) if ((closeOf[open] ?? -1) > open) for (const text of literalTextsIn(open + 1, closeOf[open]!)) texts.add(text);
+    const out = [...texts];
+    callTextMemo.set(fn, out);
+    return out;
+  }
+  /** The name a value that starts at `at` is assigned to or keyed by: `f = …`, `o.f = …`, `f: …`. */
+  function assignedName(at: number): string | undefined {
+    const before = back(at - 1);
+    if (m[before] !== ":" && !(m[before] === "=" && !"=!<>".includes(m[before - 1] ?? ""))) return undefined;
+    const end = back(before - 1);
+    let start = end + 1;
+    while (start > 0 && isWordChar(m[start - 1]!)) start--;
+    return start <= end ? m.slice(start, end + 1) : undefined;
+  }
+
+  /** The parts of a script after text built at run time, to where the script ends (encoded-query.ts `scriptContinuation`). */
+  const scriptRest = (pieces: readonly QueryPiece[], from: number, role: QueryRole, operator: string | null | undefined): QueryPiece[] => {
+    const out: QueryPiece[] = [];
+    for (let k = from; k < pieces.length; k++) {
+      const piece = pieces[k]!;
+      if (!("text" in piece)) {
+        out.push(piece);
+        continue;
+      }
+      const next = scriptContinuation(piece.text, role, operator);
+      out.push({ text: next.text });
+      if (next.ended) break;
+    }
+    return out;
+  };
+
+  /** The calls whose arguments are a query's conditions, as the scan reads them (FIX-156). */
+  function conditionCalls(): Array<{
+    open: number;
+    close: number;
+    what: string;
+    conditions: (index: number, count: number) => boolean;
+    role: (index: number, count: number) => QueryRole;
+  }> {
+    const out: ReturnType<typeof conditionCalls> = [];
+    const at =
+      (index: number) =>
+      (i: number): boolean =>
+        i === index;
+    for (let open = m.indexOf("("); open !== -1; open = m.indexOf("(", open + 1)) {
+      const close = closeOf[open] ?? -1;
+      if (close < 0) continue;
+      // An optional call (`gr.addQuery?.(…)`) is a call.
+      const chained = back(open - 1);
+      const callee = m[chained] === "." && m[chained - 1] === "?" ? chained - 1 : open;
+      const end = back(callee - 1);
+      let start = end + 1;
+      while (start > 0 && isWordChar(m[start - 1]!)) start--;
+      if (start > end) continue;
+      const method = decodeEscapes(m.slice(start, end + 1));
+      const name = receiverBefore(callee);
+      const global = name === undefined ? undefined : stripGlobal(name);
+      const built = /(?<![\w$.])new\s+([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*$/.exec(m.slice(Math.max(0, start - 200), end + 1));
+      const cls = built ? stripGlobal(built[1]!.replace(/\s+/g, "")) : undefined;
+      const queryArg = cls !== undefined ? QUERY_ARG_CLASSES.get(cls) : global !== undefined ? QUERY_ARG_METHODS.get(global) : undefined;
+      if (queryArg !== undefined) {
+        out.push({ open, close, what: cls !== undefined ? `new ${cls}()` : `${global}()`, conditions: at(queryArg), role: () => "query" });
+        continue;
+      }
+      if (global === "A4S.count" || global === "GlideQuery.parse") {
+        out.push({ open, close, what: `${global}()`, conditions: at(1), role: () => "query" });
+        continue;
+      }
+      const dot = back(start - 1);
+      if (m[dot] !== "." || m[dot - 1] === ".") continue;
+      // `gr.addQuery.call(gr, …)`, `gr.addQuery.apply(gr, list)`.
+      if (method === "call" || method === "apply") {
+        const innerEnd = back(dot - (m[dot - 1] === "?" ? 2 : 1));
+        let innerStart = innerEnd + 1;
+        while (innerStart > 0 && isWordChar(m[innerStart - 1]!)) innerStart--;
+        const inner = decodeEscapes(m.slice(innerStart, innerEnd + 1));
+        const innerAt = global === undefined ? undefined : QUERY_ARG_METHODS.get(global.slice(0, -method.length - 1));
+        if (innerAt !== undefined) {
+          out.push({
+            open,
+            close,
+            what: `${inner}()`,
+            conditions: method === "call" ? at(innerAt + 1) : at(1),
+            role: (i) => (method === "call" || i === 1 ? "query" : "either"),
+          });
+        } else if (CONDITION_METHODS.has(inner)) {
+          out.push({
+            open,
+            close,
+            what: `${inner}()`,
+            conditions: (i) => i >= 1,
+            role: (i, count) => (method === "call" ? argumentRole(inner, i - 1, count - 1) : "either"),
+          });
+        }
+        continue;
+      }
+      if (!QUERY_METHODS.has(method) || !CONDITION_METHODS.has(method)) continue;
+      const receiver = name === undefined ? undefined : name.slice(0, name.length - method.length - 1);
+      if (noConditionReceiver(receiver, method)) continue;
+      out.push({ open, close, what: `${method}()`, conditions: () => true, role: (i, count) => argumentRole(method, i, count) });
+    }
+    return out;
+  }
+
+  /**
+   * A receiver whose method named like a condition's adds none: an ECMAScript built-in; a variable
+   * every write gives an instance of a class the catalogue shows to lack conditions
+   * (`CONDITIONLESS_CLASSES`); the platform's own global of a class that is no record, aggregate,
+   * query, bulk write or filter, nor the system object (`GlideProperties.get(name)`), while the
+   * script declares neither it nor writes a member of its name or of the method's (review round 1).
+   */
+  function noConditionReceiver(receiver: string | undefined, method: string): boolean {
+    if (receiver === undefined) return false;
+    if (serverGlobal(receiver.split(".")[0]!)?.id === "ecmascript" || ECMASCRIPT_OBJECTS.has(stripGlobal(receiver))) return true;
+    const platform = stripGlobal(receiver);
+    const group = platform.includes(".") || CONDITION_CLASS_GLOBALS.has(platform) ? undefined : serverGlobal(platform)?.id;
+    if (
+      (group === "platform" || group === "platform-internal") &&
+      !hasWith &&
+      !declared.has(platform) &&
+      !memberWrittenNamed(platform) &&
+      !memberWrittenNamed(method)
+    )
+      return true;
+    const receivers = receiversOf(receiver);
+    return receivers.length > 0 && receivers.every((r) => r.name !== undefined && CONDITIONLESS_CLASSES.has(r.name));
+  }
+
+  /**
+   * A condition's evaluator taken as a value, where the scan reads no call of it (review round 1):
+   * a condition method of a receiver that may have conditions, `GlideFilter.checkRecord` and the
+   * catalogue's other conditions, `A4S.count` and `GlideQuery.parse`, not called (nor through
+   * `call` or `apply`, where the scan reads that) and not written; a catalogued condition's class
+   * not constructed or named as an object. Offsets of their names.
+   */
+  function takenEvaluators(): number[] {
+    const out: number[] = [];
+    for (const match of m.matchAll(/(?<!\.)\.\s*([A-Za-z_$][\w$]*)(?![\w$])/g)) {
+      const name = decodeEscapes(match[1]!);
+      const dot = match.index;
+      const receiver = receiverBefore(dot);
+      const global = receiver === undefined ? undefined : `${stripGlobal(receiver)}.${name}`;
+      const catalogued = global !== undefined && QUERY_ARG_METHODS.has(global);
+      const evaluator = catalogued || global === "A4S.count" || global === "GlideQuery.parse";
+      if (!evaluator && !CONDITION_METHODS.has(name)) continue;
+      const after = skip(dot + match[0].length);
+      if (m[after] === "(" || (m[after] === "=" && m[after + 1] !== "=" && m[after + 1] !== ">")) continue;
+      // `?.(`, `?.call(` and `?.apply(` call it too.
+      const member = m[after] === "." ? after + 1 : m[after] === "?" && m[after + 1] === "." ? after + 2 : -1;
+      if (member !== -1 && m[skip(member)] === "(") continue;
+      if (member !== -1 && (catalogued || CONDITION_METHODS.has(name))) {
+        const via = skip(member);
+        const word = wordAt(via);
+        const paren = word === undefined ? -1 : skip(via + word.length);
+        if ((word === "call" || word === "apply") && (m[paren] === "(" || (m[paren] === "?" && m[paren + 1] === "." && m[skip(paren + 2)] === "("))) continue;
+      }
+      if (!evaluator && noConditionReceiver(receiver, name)) continue;
+      // A run's parameter (`A4S.params.query`) is text where the script leaves `A4S` alone.
+      if (receiver !== undefined && stripGlobal(receiver) === "A4S.params" && trustOfScan().params) continue;
+      out.push(dot + match[0].length - match[1]!.length);
+    }
+    for (const cls of QUERY_ARG_CLASSES.keys()) {
+      for (const match of m.matchAll(new RegExp(`(?<![\\w$.])${cls}(?![\\w$])`, "g"))) {
+        if (/(?<![\w$.])new\s+$/.test(m.slice(Math.max(0, match.index - 16), match.index)) || m[skip(match.index + cls.length)] === ".") continue;
+        if (declared.has(cls)) continue;
+        out.push(match.index);
+      }
+    }
+    return out;
+  }
+
+  let queryLines: Set<number> | undefined;
+  const queryHitLines = (): Set<number> =>
+    (queryLines ??= new Set([...hits.values()].filter((h) => h.rule === QUERY_SCRIPT_RULE).map((h) => source.positionAt(h.offset).line)));
+  const dynamicInfos = new Map<number, Finding>();
+  /**
+   * A `javascript:` value's script that text built at run time may continue: the scan then reads the
+   * script again, trusting none of it (review round 1, ruling A). Any value the script spells, or a
+   * `--file` text holds, whose script runs to its text's end, other than one allow-listed helper
+   * call, wherever the text goes (review round 2); and the forms below where the scan sees such text
+   * go on with one.
+   */
+  let valueAtRunTime =
+    strings.some((s) => opensValueScript(s.value)) ||
+    templates.some((t) => t.quasis.some(opensValueScript)) ||
+    regexes.some((r) => opensValueScript(r.pattern)) ||
+    joinedStrings().some(opensValueScript) ||
+    decodedList.some((d) => opensValueScript(d.value)) ||
+    Object.values(options.files ?? {}).some(opensValueScript);
+  /** The known texts of parts, one list a part: a hole's own list, so that a part many conditions get is read once (review round 4). */
+  const piecesTexts = (pieces: readonly QueryPiece[]): Array<readonly string[]> =>
+    pieces.map((piece) => ("text" in piece ? [piece.text] : (piece.texts ?? [])));
+  /** OD-47's info at a condition with a part built at run time that spells no javascript: (ruling A), one a line. */
+  const unverifiedInfos = new Map<number, Finding>();
+  const unverifiedAt = (at: number, what: string): void => {
+    const { line, column } = source.positionAt(at);
+    if (queryHitLines().has(line) || unverifiedInfos.has(line)) return;
+    unverifiedInfos.set(line, {
+      rule: QUERY_RUNTIME_RULE,
+      action: "info",
+      resolve: "fix",
+      line,
+      column,
+      snippet: source.snippet(line, column),
+      message:
+        `${what} gets a part built at run time (a variable the scan does not follow, a call's result, a field, a parameter), which may be a javascript: value: ` +
+        "the instance runs such a value's script when the query runs, and the analyzer cannot see it, so the answer is unverified. " +
+        "Build the condition from literals, or pass text you do not trust as a --file.",
+      confidence: "medium",
+    });
+  };
+  for (const at of takenEvaluators()) {
+    const { line } = source.positionAt(at);
+    if (queryHitLines().has(line)) continue;
+    // What it is given may be a javascript: value the script spells (ruling A).
+    if (!scanKeyword) {
+      unverifiedAt(at, `${wordAt(at) ?? "a query's method"}, taken without a call,`);
+      continue;
+    }
+    hit(
+      at,
+      QUERY_SCRIPT_RULE,
+      `${wordAt(at) ?? "a query's method"} taken without a call`,
+      "the scan reads no call of a query's condition method kept elsewhere (an object's member, a list, a call's argument), " +
+        `in a script that spells a javascript: value, which what it is given may hold; ${QUERY_SCRIPT_WHY}`,
+    );
+    hits.get(`${at}|${QUERY_SCRIPT_RULE}`)!.fix = RUNTIME_FIX;
+    queryHitLines().add(line);
+  }
+  // Literals joined by `+` that hold javascript: and go on with text the scan does not read
+  // (`'…javascript:…' + v`, `.concat(v)`), and a template's part that a `${…}` follows.
+  for (let i = 0; i < strings.length && !valueAtRunTime; i++) {
+    let value = strings[i]!.value;
+    while (i + 1 < strings.length && m[skip(strings[i]!.end)] === "+" && skip(skip(strings[i]!.end) + 1) === strings[i + 1]!.start)
+      value += strings[++i]!.value;
+    if (!hasKeyword(value)) continue;
+    const after = skip(strings[i]!.end);
+    if ((m[after] === "+" && m[after + 1] !== "+" && m[after + 1] !== "=") || /^\.\s*concat\s*\(/.test(m.slice(after, after + 24))) valueAtRunTime = true;
+  }
+  if (templates.some((t) => t.holes.length > 0 && t.quasis.slice(0, -1).some(hasKeyword))) valueAtRunTime = true;
+  // Each condition's parts, read innermost first: an argument with text built at run time then
+  // claims the literals it holds, which an argument around it carries no more, and the never list
+  // reads them there, as the parsed path reads the texts an argument spells (review round 4).
+  const calls = conditionCalls();
+  const partsOf = new Map<(typeof calls)[number], Array<{ pieces: QueryPiece[]; spelled: string[] } | undefined>>();
+  const joinedOnce = new WeakMap<readonly QueryPiece[], QueryPiece[]>();
+  for (const call of [...calls].sort((x, y) => x.close - y.close)) {
+    const ranges = argumentRanges(call.open, call.close);
+    partsOf.set(
+      call,
+      ranges.map(([from, to], index) => {
+        const start = skip(from);
+        if (!call.conditions(index, ranges.length) || start >= to) return undefined;
+        claimScope = [start, to];
+        const parts = conditionPieces(start, to, 0);
+        claimScope = undefined;
+        let pieces = joinedOnce.get(parts);
+        if (!pieces) joinedOnce.set(parts, (pieces = joinPieces(parts)));
+        if (!pieces.some(isUnknownPiece)) return { pieces, spelled: [] };
+        const spelled = literalTextsIn(start, to, true);
+        claimLiterals(start, to);
+        return { pieces, spelled };
+      }),
+    );
+  }
+  /**
+   * What a condition's parts give in a role, worked out once a list of parts, role and operator, so
+   * that a value many conditions get (a variable's) is read once (review round 4): whether text
+   * built at run time is part of it, B-018's problem, whether a javascript: value's script that
+   * such text continues is in it, the scripts that such text goes on with or may start (one that
+   * starts within an earlier one holds nothing the earlier one does not), and a dynamic filter.
+   */
+  interface PartsReading {
+    readonly unknown: boolean;
+    readonly problem: () => QueryScript | undefined;
+    readonly continued: boolean;
+    readonly scripts: ReadonlyArray<{ readonly pieces: QueryPiece[]; readonly spelled: boolean }>;
+    readonly dynamic: boolean;
+  }
+  const readings = new WeakMap<readonly QueryPiece[], Map<string, PartsReading>>();
+  const readingsJudged = new WeakSet<PartsReading>();
+  const readParts = (pieces: QueryPiece[], role: QueryRole, operator: string | null | undefined): PartsReading => {
+    const key = `${role}\0${operator === undefined ? "u" : operator === null ? "n" : `s${operator}`}`;
+    let byKey = readings.get(pieces);
+    if (!byKey) readings.set(pieces, (byKey = new Map()));
+    const cached = byKey.get(key);
+    if (cached) return cached;
+    let lastUnknown = pieces.length - 1;
+    while (lastUnknown >= 0 && !isUnknownPiece(pieces[lastUnknown]!)) lastUnknown--;
+    // A script that starts before an earlier one ends reads nothing that one does not: its known
+    // parts, names and name runs are the earlier one's from there on, and a spelled body adds no
+    // word, as the keyword's colon is no name's character. A spelled one is skipped so only within a
+    // spelled one, which reads the name runs too (review rounds 4 and 5).
+    const scripts: Array<{ pieces: QueryPiece[]; spelled: boolean }> = [];
+    let spelledTo = 0;
+    let readTo = 0;
+    pieces.forEach((piece, i) => {
+      const next = pieces[i + 1];
+      if (!next) return;
+      if ("text" in piece && "hole" in next) {
+        if (i < spelledTo) return;
+        let rest: QueryPiece[] | undefined;
+        for (const body of queryBodies(piece.text, role, operator, "any") ?? []) {
+          if (!body.open) continue;
+          rest ??= scriptRest(pieces, i + 1, role, operator);
+          scripts.push({ pieces: [{ text: body.body }, ...rest], spelled: true });
+        }
+        if (rest) readTo = Math.max(readTo, (spelledTo = i + rest.length));
+      } else if ("hole" in piece && piece.unknown === true && i >= readTo) {
+        const rest = scriptRest(pieces, i + 1, role, operator);
+        readTo = i + rest.length;
+        scripts.push({ pieces: [piece, ...rest], spelled: false });
+      }
+    });
+    let problem: { value: QueryScript | undefined } | undefined;
+    const reading: PartsReading = {
+      unknown: lastUnknown >= 0,
+      problem: () => (problem ??= { value: sequenceProblem(pieces, role, { ...(typeof operator === "string" ? { operator } : {}), boundaries: true }) }).value,
+      continued: pieces.some((piece, i) => i < lastUnknown && "text" in piece && hasKeyword(piece.text)),
+      scripts,
+      dynamic:
+        (typeof operator === "string" && operator.trim().toUpperCase() === "DYNAMIC") ||
+        pieces.some((piece) => "text" in piece && dynamicFilters(piece.text, role, operator).length > 0),
+    };
+    byKey.set(key, reading);
+    return reading;
+  };
+  for (const call of calls) {
+    const ranges = argumentRanges(call.open, call.close);
+    const literalOperator = ranges.length === 3 ? literalArg(skip(ranges[1]![0])) : undefined;
+    ranges.forEach(([from, to], index) => {
+      const argument = partsOf.get(call)![index];
+      if (argument === undefined) return;
+      const { pieces, spelled } = argument;
+      const start = skip(from);
+      const role: QueryRole = call.role(index, ranges.length);
+      // The operator a call names belongs to its value, the last of three arguments.
+      const operator = role === "value" && ranges.length === 3 && index === 2 ? (literalOperator ?? null) : undefined;
+      const { line, column } = source.positionAt(start);
+      const site = { line, column, snippet: source.snippet(line, column) };
+      const reading = readParts(pieces, role, operator);
+      // Text built at run time may hold or start a javascript: value here (review round 1).
+      const unknown = reading.unknown;
+      // Ruling A: the condition's parts as the parsed path reads a string at a query (B-018): a
+      // javascript: value the script spells, also through a decoder or a string method, that text
+      // built at run time can begin, end or continue is X, one EXEC-QUERY-SCRIPT on a line (a
+      // string's own refusal stands); other text built at run time is OD-47's info. A whole string
+      // literal is judged above, as the scan judges every string literal.
+      const whole = stringAt.get(start);
+      const problem = whole !== undefined && skip(whole.end) >= to ? undefined : reading.problem();
+      if (problem && !queryHitLines().has(line)) {
+        hit(start, QUERY_SCRIPT_RULE, `${call.what}'s condition`, `${problem.problem}; ${QUERY_SCRIPT_WHY}`);
+        queryHitLines().add(line);
+      }
+      const decodedFirst = firstAt(decodedList, start);
+      if (decodedFirst < decodedList.length && decodedList[decodedFirst]!.start < to) {
+        for (const run of pieces)
+          if ("text" in run && hasKeyword(run.text)) for (const finding of bodyJudge().judge(queryBodies(run.text, role, operator), site)) keepBody(finding);
+      }
+      if (unknown && !problem) unverifiedAt(start, call.what);
+      // A javascript: value's script that text built at run time continues: the never list then trusts none of the script (review round 1).
+      if (reading.continued) valueAtRunTime = true;
+      // A value's script that text built at run time goes on with, or that such text may start;
+      // and the never list reads every known text of the condition by name, in any order (review
+      // round 1). Once a reading: a value many conditions get adds nothing at the next (review round 4).
+      if (!readingsJudged.has(reading)) {
+        readingsJudged.add(reading);
+        // Step 4: each value's script of the condition's known text, joined across its parts and the
+        // variables the scan follows, whole, as the parsed path reads it, where that text does not
+        // pass whole, as a literal's are (a blank script and an allow-listed call are not read).
+        pieces.forEach((piece, i) => {
+          if (!("text" in piece) || !hasKeyword(piece.text) || !stringScriptProblem(piece.text)) return;
+          const after = pieces[i + 1];
+          for (const finding of bodyJudge().judge(queryBodies(piece.text, role, operator, after && "hole" in after ? after.hole : undefined), site))
+            keepBody(finding);
+        });
+        for (const script of reading.scripts) for (const finding of bodyJudge().runtime(script.pieces, site, script.spelled)) keepBody(finding);
+        if (unknown) for (const finding of bodyJudge().names(piecesTexts(pieces), site)) keepBody(finding);
+      }
+      if (spelled.length > 0) for (const finding of bodyJudge().names([spelled], site)) keepBody(finding);
+      if (reading.dynamic && !dynamicInfos.has(start)) {
+        dynamicInfos.set(start, {
+          rule: "CALL-SCRIPT-INCLUDE",
+          action: "info",
+          resolve: "fix",
+          line,
+          column,
+          snippet: site.snippet,
+          message: `${call.what} names a dynamic filter (the DYNAMIC operator), whose script the instance runs when the query runs; the analyzer does not see what that script does, as with a script include's call.`,
+          confidence: "medium",
+        });
+      }
+    });
+  }
+
+  // Step 4 (the lead's, from B-513's sweep): a `javascript:` value's script that the script spells
+  // across operands a `+` joins is read as one text, on both sides of a literal's end, as the parsed
+  // path reads it: B-018 judges the chain's parts as one string, and the never list reads each
+  // value's script of its known text whole, and past text built at run time between the literals the
+  // known parts after that text, as a condition's parts are read above. A chain is read where it may
+  // spell a `javascript:`: across its own operands' known texts (literals, templates, decoded calls,
+  // variables the scan follows), or in a literal, a template, a decoded call or such a chain inside
+  // it, whose operand may then start a value's script. Past MAX_JOIN_NESTING such chains inside one
+  // another, one is refused unread, so each character is read by at most that many chains.
+  {
+    const keywordAt = [
+      ...strings.filter((s) => hasKeyword(s.value)).map((s) => s.start),
+      ...templates.filter((t) => t.quasis.some(hasKeyword)).map((t) => t.start),
+      ...decodedList.filter((d) => hasKeyword(d.value)).map((d) => d.start),
+    ].sort((x, y) => x - y);
+    /** Whether `list`, sorted, holds an offset within `a…b`. */
+    const anyWithin = (list: readonly number[], a: number, b: number): boolean => {
+      let [lo, hi] = [0, list.length];
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (list[mid]! < a) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo < list.length && list[lo]! < b;
+    };
+    const variableParts = new Map<string, QueryPiece[]>();
+    const variableOf = (a: number, b: number): QueryPiece[] | undefined => {
+      const name = /^[A-Za-z_$]/.test(m[a] ?? "") ? wordAt(a) : undefined;
+      if (name === undefined || a + name.length !== b) return undefined;
+      let parts = variableParts.get(name);
+      if (!parts) variableParts.set(name, (parts = joinPieces(variablePieces(name, 1))));
+      return parts;
+    };
+    /** An operand's known text: a literal, a template with no `${…}`, a decoded call, a variable the scan follows to one text, in parentheses too. */
+    const operandText = (from: number, to: number): string | undefined => {
+      let [a, b] = [from, to];
+      for (let i = 0; i < MAX_GROUPS && m[a] === "(" && closeOf[a] === b - 1; i++) [a, b] = [skip(a + 1), back(b - 2) + 1];
+      if (a >= b) return undefined;
+      const s = stringAt.get(a);
+      if (s && s.end === b) return s.value;
+      const t = templateAt.get(a);
+      if (t && t.end === b && t.holes.length === 0) return t.quasis[0] ?? "";
+      const d = decodedAt.get(a);
+      if (d && d.end === b) return d.value;
+      const parts = variableOf(a, b);
+      const only = parts?.length === 1 ? parts[0] : undefined;
+      return only && "text" in only ? only.text : undefined;
+    };
+    /** Whether a chain's own operands spell a `javascript:`: their known texts joined where they stand side by side, or a variable's parts. */
+    const spellsOwn = (operands: ReadonlyArray<[number, number]>): boolean => {
+      let run = "";
+      for (const [a, b] of operands) {
+        const text = operandText(a, b);
+        if (text !== undefined) {
+          run += text;
+          continue;
+        }
+        if (hasKeyword(run) || variableOf(a, b)?.some((piece) => ("text" in piece ? hasKeyword(piece.text) : (piece.texts ?? []).some(hasKeyword))))
+          return true;
+        run = "";
+      }
+      return hasKeyword(run);
+    };
+    const chains = plusChains().map((operands) => ({ operands, start: operands[0]![0], end: operands[operands.length - 1]![1] }));
+    const own = chains
+      .filter((chain) => spellsOwn(chain.operands))
+      .map((chain) => chain.start)
+      .sort((x, y) => x - y);
+    const spelling = chains
+      .filter((chain) => anyWithin(own, chain.start, chain.end) || anyWithin(keywordAt, chain.start, chain.end))
+      .sort((x, y) => x.start - y.start || y.end - x.end);
+    /** A chain's site, its snippet read only for a finding: a line's snippet costs the line's length. */
+    const siteOf = (at: number): { line: number; column: number; snippet: string } => {
+      const { line, column } = source.positionAt(at);
+      let snippet: string | undefined;
+      return {
+        line,
+        column,
+        get snippet(): string {
+          return (snippet ??= source.snippet(line, column));
+        },
+      };
+    };
+    const unfollowedLines = new Set<number>();
+    // The literals a script's long operand holds, which the never list reads by name once: a later
+    // chain's operand no longer holds them, so chains inside one another read each once.
+    const readOnce = { strings: freeOf(strings.length), templates: freeOf(templates.length), decoded: freeOf(decodedList.length) };
+    const held = new Map<QueryPiece, () => void>();
+    /**
+     * An operand's parts: a literal, a template or a decoded call, in parentheses too, or an operand
+     * as long as MAX_OPERAND at most, as a condition's are read; a longer one is text built at run
+     * time that may hold the literals in it that no script has handed the never list yet, read
+     * without its structure, as a chain inside it is read on its own.
+     */
+    const operandParts = (from: number, to: number): QueryPiece[] => {
+      let [a, b] = [from, to];
+      for (let i = 0; i < MAX_GROUPS && m[a] === "(" && closeOf[a] === b - 1; i++) [a, b] = [skip(a + 1), back(b - 2) + 1];
+      if (a >= b) return [];
+      if (stringAt.get(a)?.end === b || templateAt.get(a)?.end === b || decodedAt.get(a)?.end === b || b - a <= MAX_OPERAND) return conditionPieces(a, b, 1);
+      const texts: string[] = [];
+      const taken: Array<[Int32Array, number]> = [];
+      const take = (next: Int32Array, i: number, ...values: string[]): void => {
+        texts.push(...values);
+        taken.push([next, i]);
+      };
+      eachWithin(strings, readOnce.strings, a, b, true, (lit, i) => take(readOnce.strings, i, lit.value));
+      eachWithin(templates, readOnce.templates, a, b, true, (t, i) => take(readOnce.templates, i, ...t.quasis));
+      eachWithin(decodedList, readOnce.decoded, a, b, true, (d, i) => take(readOnce.decoded, i, d.value));
+      const piece: QueryPiece = { hole: "any", unknown: true, texts };
+      held.set(piece, () => {
+        for (const [next, i] of taken) next[i] = i + 1;
+      });
+      return [piece];
+    };
+    // The ends of the chains that hold the next one, outer ones first.
+    const holding: number[] = [];
+    for (const chain of spelling) {
+      while (holding.length > 0 && holding[holding.length - 1]! <= chain.start) holding.pop();
+      const depth = holding.length;
+      holding.push(chain.end);
+      const site = siteOf(chain.start);
+      const { line } = site;
+      if (depth >= MAX_JOIN_NESTING) {
+        if (!unfollowedLines.has(line)) {
+          unfollowedLines.add(line);
+          keepBody(bodyJudge().unfollowed(site, `The scan stopped reading operands that \`+\` joins inside more than ${MAX_JOIN_NESTING} such joins`));
+        }
+        continue;
+      }
+      const keywordParts = new Set<QueryPiece>();
+      const parts: QueryPiece[] = [];
+      for (const [a, b] of chain.operands) {
+        const operand = operandParts(a, b);
+        if (anyWithin(keywordAt, a, b) || anyWithin(own, a, b)) for (const piece of operand) if ("hole" in piece) keywordParts.add(piece);
+        parts.push(...operand);
+      }
+      /** Reads a script: the literals of its long operands are read now, and no later chain's part holds them again. */
+      const read = (script: QueryPiece[], spelled: boolean): void => {
+        for (const piece of script) held.get(piece)?.();
+        for (const finding of bodyJudge().runtime(script, site, spelled)) keepBody(finding);
+      };
+      const pieces = joinPieces(parts);
+      const problem = sequenceProblem(pieces, "either", { boundaries: true });
+      if (problem && !queryHitLines().has(line)) {
+        hit(chain.start, QUERY_SCRIPT_RULE, "Operands joined by `+`", `${problem.problem}; if they reach a query, ${QUERY_SCRIPT_WHY}`);
+        queryHitLines().add(line);
+      }
+      // Each script from its start to where it ends; one that starts within an earlier one reads
+      // nothing more, as a condition's are read (review rounds 4 and 5).
+      let spelledTo = 0;
+      let readTo = 0;
+      pieces.forEach((piece, i) => {
+        const next = pieces[i + 1];
+        if ("text" in piece) {
+          if (!hasKeyword(piece.text)) return;
+          if (opensValueScript(piece.text)) valueAtRunTime = true;
+          const follower = next && "hole" in next ? next.hole : undefined;
+          // As a literal's are: where the text does not pass whole.
+          if (stringScriptProblem(piece.text))
+            for (const finding of bodyJudge().judge(queryBodies(piece.text, "either", undefined, follower), site)) keepBody(finding);
+          if (follower === undefined || i < spelledTo) return;
+          let rest: QueryPiece[] | undefined;
+          for (const body of queryBodies(piece.text, "either", undefined, "any") ?? []) {
+            if (!body.open) continue;
+            rest ??= scriptRest(pieces, i + 1, "either", undefined);
+            read([{ text: body.body }, ...rest], true);
+          }
+          if (rest) {
+            valueAtRunTime = true;
+            readTo = Math.max(readTo, (spelledTo = i + rest.length));
+          }
+        } else if (next && i >= readTo && (keywordParts.has(piece) || (piece.texts ?? []).some(hasKeyword))) {
+          // A part that may hold a spelled javascript: may start a value's script that the known parts after it go on with.
+          const rest = scriptRest(pieces, i + 1, "either", undefined);
+          readTo = i + rest.length;
+          valueAtRunTime = true;
+          // A variable's text held past MAX_OPERAND characters (finding 6): a never-list name it may end is read as
+          // spelled with the known text after it.
+          read([piece, ...rest], cutPieces.has(piece));
+        }
+      });
+    }
+  }
+
+  // FIX-156's step 6 (the lead's call of 23:50, 2026-12-17): a value's script that runs to its string's end goes on with
+  // what the script appends to its variable (`q += x`), read in order by the scan's name reader (scan-names.ts); and in
+  // a script that spells such a value, every literal of the script is judged as a known part after text built at run
+  // time, as what the value is appended or joined to (through a list, a member, a call's result) may be any of them
+  // (value-growth.ts). Where the first such value stands: its literal, template, pattern or decoded call, or one that
+  // may spell the keyword with the part next to it (review round 10's finding 3), else the first literal of the joined
+  // ones that spell it.
+  // Review round 13's finding 3: the decodings step 6 reads are a known text's `split` then `join` too, as the walk's
+  // reader folds it (the scan's other readings keep their own).
+  const stepFolds = decodedCalls(true);
+  const stepFoldList = [...stepFolds.values()].sort((x, y) => x.start - y.start);
+  // Review round 13's finding 2: where the script's texts, its `--file` texts too, may spell `javascript:` across parts,
+  // however few of its characters each holds, a text that may start or complete it so is one too, as an edge is.
+  const chains = keywordChains([
+    ...strings.map((s) => s.value),
+    ...templates.flatMap((t) => t.quasis),
+    ...regexes.map((r) => r.pattern),
+    ...stepFoldList.map((d) => d.value),
+    ...Object.values(options.files ?? {}),
+  ]);
+  const opens = (text: string): boolean => opensKeyword(text) || (chains !== undefined && chainsAt(chains, text));
+  const firstOpen = [
+    ...strings.filter((s) => opens(s.value)),
+    ...templates.filter((t) => t.quasis.some(opens)),
+    ...regexes.filter((r) => opens(r.pattern)),
+    ...stepFoldList.filter((d) => opens(d.value)),
+  ].reduce((first, at) => Math.min(first, at.start), Infinity);
+  const joinedOpen = firstOpen === Infinity && joinedStrings().some(opensValueScript) ? strings.find((s) => hasKeyword(s.value))?.start : undefined;
+  // Its fold of FIX-NEW-file-value-continued (OD-77 E17-Q1, the lane lead's call of 03:25, 2026-12-18): where a --file
+  // text holds such a value and the script reads its parameters, the scan cannot tell what the script appends to or
+  // joins with what the read gives: X at the first read, and every part built at run time of what the script appends to
+  // is read as each such text too, beside every literal by name.
+  const openFiles = Object.values(options.files ?? {}).filter((text) => opensValueScript(text) || (chains !== undefined && chainsAt(chains, text)));
+  const parameterRead = openFiles.length > 0 ? PARAMETER_READ.exec(m)?.index : undefined;
+  if (parameterRead !== undefined) {
+    hit(
+      parameterRead,
+      QUERY_SCRIPT_RULE,
+      "A read of the run's parameters, where a --file text holds a javascript: value whose script runs to the end of the text,",
+      `the scan cannot tell what the script appends to it or joins with it; if it reaches a query, ${QUERY_SCRIPT_WHY}`,
+    );
+  }
+  if (firstOpen !== Infinity || joinedOpen !== undefined || parameterRead !== undefined) {
+    const at = firstOpen !== Infinity ? firstOpen : (joinedOpen ?? parameterRead!);
+    const { line, column } = source.positionAt(at);
+    const grown = [...m.matchAll(GROWN)].map((match) => match.index);
+    // Review round 12's finding 2: a decoding the scan's folds read (character codes, a fully escaped `unescape`), as
+    // plusChains reads it, is an added text too: in order where a `+=` grows a value, and among the known parts and the
+    // pairing below. One whose function the script may have replaced is that text or text built at run time.
+    const decodedName = (d: Decoded): SpelledName => (d.kept ? textName(d.value) : { kind: "choice", of: [textName(d.value), UNKNOWN_NAME] });
+    const foldDecoded: ScannedFold = (k) => {
+      const d = stepFolds.get(k);
+      return d ? { name: decodedName(d), end: d.end } : undefined;
+    };
+    // Every literal of such a script is judged as a known part after text built at run time, as code where it parses
+    // and by name, as what the value is appended or joined to may be any of them (review round 10's finding 1); and
+    // where what a `+=` grows does not pass, B-018's refusal (finding 5).
+    judgeGrowth({
+      judge: bodyJudge(),
+      values: scannedNames(masked, grown, foldDecoded).map((name) => ({ name })),
+      seeds: [],
+      site: { line, column, snippet: source.snippet(line, column) },
+      parts: [...strings.map((s) => s.value), ...templates.flatMap((t) => t.quasis), ...stepFoldList.map((d) => d.value)],
+      ...(parameterRead !== undefined ? { runTime: { texts: openFiles, seeds: true } } : {}),
+      ...(chains ? { chains } : {}),
+      flag: (_, problem) =>
+        hit(
+          at,
+          QUERY_SCRIPT_RULE,
+          "What the script appends to a javascript: value's script that runs to the end of its string",
+          `${problem.problem}; if it reaches a query, ${QUERY_SCRIPT_WHY}`,
+        ),
+      report: keepBody,
+    });
+    // Review round 10's finding 2 on the scan, which reads no list, fill or member's append in order: in a script that
+    // has such a form (UNORDERED), such a value's script may go on into any literal of the script, and one that holds
+    // code it cannot parse alone (a parenthesis; a construct only the instance's engine parses) is judged right after it,
+    // as code where the joined script parses, and refused unread where it does not, as FIX-113 refuses a value's script
+    // that does not parse; but where it only ends early, text built at run time may go on after it (point 4). A literal
+    // that parses alone is read as a known part above, and an allow-listed helper's script is no such value's (B1).
+    // Past MAX_GROWTH_ALTERNATIVES such pairs, the script is refused unread.
+    const literals = [...strings.map((s) => s.value), ...templates.flatMap((t) => t.quasis)];
+    const opened = !UNORDERED.test(m)
+      ? []
+      : [...literals, ...openFiles]
+          .filter(opensValueScript)
+          .flatMap((text) => (queryBodies(text, "either", undefined, "any") ?? []).filter((body) => body.open && !queryScriptVerdict(body.body).ok))
+          .map((body) => body.body);
+    // A literal that holds such code, or a value's text whose text before its own script does (finding 2's second value);
+    // a decoding the scan's folds read too (review round 12's finding 2), as what such a script may go on into.
+    const code = [
+      ...new Set(
+        [...literals, ...stepFoldList.map((d) => d.value)].filter(
+          (text) => outsideScripts(text).includes("(") && parseStop(outsideScripts(text)) !== undefined,
+        ),
+      ),
+    ];
+    const site = { line, column, snippet: source.snippet(line, column) };
+    if (opened.length * code.length > MAX_GROWTH_ALTERNATIVES) {
+      keepBody(
+        bodyJudge().unfollowed(
+          site,
+          `The text scan stopped reading what the script goes on with after a javascript: value's script that runs to the end of its string (more than ${MAX_GROWTH_ALTERNATIVES} literals after such scripts)`,
+        ),
+      );
+    } else {
+      for (const body of [...new Set(opened)])
+        for (const text of code) {
+          const joined = body + text;
+          for (const finding of bodyJudge().judge([{ body: joined, runs: true, open: parseStop(joined) === "end" }], site)) keepBody(finding);
+        }
+    }
   }
 
   let literal = 0;
@@ -7845,7 +9505,7 @@ export function fallbackFindings(
     ...joinedLiterals(),
     ...templates.filter((t) => t.holes.length === 0 && t.quasis.length === 1).map((t) => ({ start: t.start, end: t.end, value: t.quasis[0]! })),
   ].sort((a, b) => a.start - b.start);
-  const structure = scanText(masked, decodeEscapes);
+  const structure = structureOf();
   const heavy = hugeTableTextFinding(source, literals, () => windowedTables(structure, { raw: options.raw === true, opaque: mayRename }));
 
   // CORR-UPDATE-UNLOADED (FIX-088): a write on a record no call in the text loads.
@@ -7884,7 +9544,7 @@ export function fallbackFindings(
       ...templates.flatMap((t) => t.quasis),
       ...joinedStrings(),
       ...escapedWords,
-      ...decodedCalls(masked),
+      ...decodedTexts(masked),
       ...Object.values(options.files ?? {}),
     ];
     // One refusal per row: a row the scan's own checks refuse already is not repeated.
@@ -7900,7 +9560,7 @@ export function fallbackFindings(
   const bodyKeys = judge?.targets?.recordKeys ?? [];
   if (bodyKeys.length > 0) sink.recordKeys = [...new Set([...(sink.recordKeys ?? []), ...bodyKeys])];
 
-  return [
+  const findings: Finding[] = [
     ...internals.sort((a, b) => a.line - b.line || a.column - b.column),
     ...[...hits.values()]
       .sort((a, b) => a.offset - b.offset)
@@ -7924,9 +9584,38 @@ export function fallbackFindings(
         };
       }),
     ...bodyFindings.values(),
+    ...dynamicInfos.values(),
+    ...[...unverifiedInfos.values()].filter((f) => !queryHitLines().has(f.line)),
     ...unloaded,
     ...(heavy ? [heavy] : []),
   ];
+  // FIX-156 review round 1: a javascript: value's script that text built at run time continues may
+  // replace any of the script's code: the never list's findings of a scan that trusts none of it
+  // count too, and so do the sys_ids it hands before() (FIX-273).
+  if (valueAtRunTime && !options.distrust) {
+    const distrustedKeys: { recordKeys?: string[] } = {};
+    findings.push(...distrustedNever(findings, fallbackFindings(source, { ...options, distrust: true }, distrustedKeys)));
+    if (distrustedKeys.recordKeys) sink.recordKeys = [...new Set([...(sink.recordKeys ?? []), ...distrustedKeys.recordKeys])];
+  }
+  return findings;
+}
+
+/**
+ * The never list's findings of a judgment that trusts none of the script's code (FIX-156 review
+ * round 1) that the judgment trusting it lacks, each saying why: a `javascript:` value's script
+ * that text built at run time continues, which may replace that code.
+ */
+export function distrustedNever(found: readonly Finding[], distrusted: readonly Finding[]): Finding[] {
+  const key = (f: Finding): string => `${f.rule}@${f.line}:${f.column}`;
+  const known = new Set(found.filter((f) => f.never === true).map(key));
+  return distrusted
+    .filter((f) => f.never === true && !known.has(key(f)))
+    .map((f) => ({
+      ...f,
+      message:
+        `${f.message} (The script holds a javascript: value whose script text built at run time continues; ` +
+        "that text may replace any of the script's code, so the never list trusts none of it here.)",
+    }));
 }
 
 // ---------------------------------------------------------------------------------------

@@ -81,7 +81,8 @@ test("the finding: tier X, the query's table, the script cut to 80 characters, t
 test("one finding per line; a string the analyzer cannot follow to a query carries no table", () => {
   const sameLine = found("var gr = new GlideRecord('incident'); gr.addQuery('sys_id', 'javascript:purge()'); gr.addEncodedQuery('sys_id=javascript:wipe()');");
   assert.equal(sameLine.length, 1);
-  const [stored] = found("var o = { q: 'sys_id=javascript:purge()' };\nvar gr = new GlideRecord('incident');\ngr.addEncodedQuery(o.q);");
+  // An object handed to other code: its member is not followed to the query (an unchanged one is, FIX-156).
+  const [stored] = found("var o = { q: 'sys_id=javascript:purge()' };\nvar gr = new GlideRecord('incident');\nkeep(o);\ngr.addEncodedQuery(o.q);");
   assert.deepEqual([stored.line, stored.table], [1, undefined]);
   assert.match(
     stored.message,
@@ -268,8 +269,9 @@ test("known parts are read in order across text built at run time, which may be 
   for (const [form, script, shown] of [
     ["three parts", "x_kg.addEncodedQuery('x_kg_field=javas' + String() + 'c' + String() + 'ript:kgfix()');", "x_kg_field=javas…c…"],
     ["four parts", "x_kg.addEncodedQuery('x_kg_field=jav' + String() + 'as' + String() + 'cr' + String() + 'ipt:kgfix()');", "x_kg_field=jav…as…cr…"],
-    ["a call that gives a known text", "x_kg.addEncodedQuery('x_kg_field=javas' + 'c'.trim() + 'ript:kgfix()');", "x_kg_field=javas…"],
-    ["known texts in calls only", "x_kg.addEncodedQuery('x_kg_field=j' + 'ava'.trim() + 'sc' + 'rip'.trim() + 't:kgfix()');", "x_kg_field=j…sc…"],
+    // A string method the analyzer works out gives its text, read whole (FIX-156, query-runtime.test.js).
+    ["a call that gives a known text", "x_kg.addEncodedQuery('x_kg_field=javas' + 'c'.x_kg_text() + 'ript:kgfix()');", "x_kg_field=javas…"],
+    ["known texts in calls only", "x_kg.addEncodedQuery('x_kg_field=j' + 'ava'.x_kg_text() + 'sc' + 'rip'.x_kg_text() + 't:kgfix()');", "x_kg_field=j…sc…"],
     [
       "appends in an order the analyzer does not know",
       "var q = 'x_kg_field=';\nq += 'jav';\nq += 'asc';\nx_kg.addEncodedQuery(q + 'ript:kgfix()');",

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createSource, fallbackFindings } from "../../build/analyzer/index.js";
+import { analyzeScript, createSource, fallbackFindings } from "../../build/analyzer/index.js";
 import { UNDER_COVERAGE, assertLinear } from "../support/timing.mjs";
 
 // Under coverage no ratio is asserted, so these tests use the small size and twice it (FIX-151).
@@ -123,6 +123,35 @@ test("the scan is linear on adversarial input", () => {
     ["calls of calls' results in a row", (size) => `${"f()".repeat(Math.ceil(size / 3))}(1);`],
     // FIX-110: a class-word member deep in the literals of the script's result, each read through them.
     ["class-word members 100 literals deep", repeatTo(`return ${"{a:[".repeat(100)}v.Commit${"]}".repeat(100)};\n`)],
+    // FIX-156 review round 3: a pattern of overlapping alternatives, and a literal search, as long as the script.
+    ["a pattern of overlapping alternatives", (size) => `x.addQuery('${"a".repeat(30)}'.replace(/${"(a|aa)".repeat(Math.ceil(size / 6))}b/, 'x'));`],
+    [
+      "a literal search as long as the script",
+      (size) => `x.addQuery('${"a".repeat(Math.ceil(size / 2))}'.replace('${"a".repeat(Math.ceil(size / 2) - 1)}b', 'x'));`,
+    ],
+    // FIX-156's step 4: a variable that holds a javascript: value, joined to itself again and again;
+    // brackets that never close, before white space as long.
+    ["a variable joined again and again", (size) => `var q = 'x_kg_a=javascript:k();';\n${"q+".repeat(Math.ceil(size / 2))}'x';`],
+    ["open parentheses, then white space", (size) => `${"('a'+".repeat(Math.ceil(size / 10))}${" ".repeat(Math.ceil(size / 2))}`],
+  ];
+  // FIX-156 review round 2: the folds' aliases, chains and lists, and the texts a variable or a
+  // parameter the scan does not follow may hold, read once however often a condition reads them.
+  const folds = [
+    "var c=String.fromCharCode;x.addQuery(c(106));",
+    "x.addQuery('a'.replace('a','b').toLowerCase());",
+    "x.addQuery(String.fromCharCode.apply(null,[106,97]));",
+    "var q='a';q+='b';x.addQuery(q);",
+    "function f(p){x.addQuery(p);}f('a');",
+    "with(o){x.addQuery(a);}",
+    // Review round 3: the fold's budget, which repeats spend.
+    "x.addQuery('ab'.repeat(30000));",
+    // Step 4: chains of + around javascript: values, long, inside calls and parentheses one another,
+    // with literals inside their operands, and with keywords split inside calls.
+    "x.addQuery('x_kg_a=javascript:k();'+v+",
+    "'x_kg_a=javascript:k();'+v+",
+    "n*'x_kg_a=javascript:k();'+",
+    "('x_kg_a=javascript:k();'+",
+    "f('x_kg_a=java'+'script:k();')+",
   ];
   // FIX-285 review round 1: `with` blocks beside bare `caller` reads (a body each read looked up once), Reflect's apply
   // through aliases and patterns, functions stored on records and bare names called inside `with` on one, an array
@@ -142,7 +171,7 @@ test("the scan is linear on adversarial input", () => {
     "kgfixRun.call(new Map([[1, gr]]), arguments);\n",
   ];
   const shapes = [
-    ...[...units, ...classWords, ...pastCaps, ...wholeReads, ...reflection, ...classWordUses, ...receivers].map((unit) => [
+    ...[...units, ...classWords, ...pastCaps, ...wholeReads, ...reflection, ...classWordUses, ...receivers, ...folds].map((unit) => [
       JSON.stringify(unit),
       repeatTo(unit),
     ]),
@@ -161,6 +190,56 @@ test("the scan is linear on adversarial input", () => {
     ["an arrow's parameter pattern", (n) => `var f = (${"{ a: ".repeat(n)}x${" }".repeat(n)}) => 1;`],
   ];
   for (const [what, text] of deep) assertLinear(scan, text, sizes([250, 8_000]), 8, what);
+  // FIX-156 review round 10's finding 6: a chain of variables, each the one before and a literal, from a javascript:
+  // value, read by step 4's chains; the sizes are variables. Quadratic work costs 64 times as much, which this bound of
+  // 24 holds below (the reviewer's measure: 34 times).
+  const variables = (n) => `var q0 = 'x_kg_a=javascript:k(); ';\n${Array.from({ length: n }, (_, i) => `var q${i + 1} = q${i} + 'k${i}';`).join("\n")}`;
+  assertLinear(scan, variables, sizes([400, 3_200]), 3, "a chain of variables, each the one before and a literal, from a javascript: value");
+});
+
+// FIX-156 review round 12's finding 3: values that each end in the keyword's first characters and are appended with the
+// rest of it and a harmless call, handed to a script include; their known parts parse as code, and each was read with
+// the whole script around it (the reviewer's measure: 43 times for 8 times the values). The text test of the script
+// around the values is read once, and the known parts the never list reads are bounded (past it, refused unread).
+test("FIX-156's edge seeds are linear: many values, each a literal that ends in the keyword's first characters, appended with the rest and a harmless call, on both paths", () => {
+  const values = (n) =>
+    Array.from({ length: n }, (_, i) => `var kgfixQ${i} = 'kgfixB${i} = 1; javasc'; kgfixQ${i} += 'ript:kgfixRun()'; new KgfixInclude().run(kgfixQ${i});`).join(
+      "\n",
+    );
+  assertLinear((text) => analyzeScript(text), values, sizes([100, 800]), 3, "values ending in the keyword's first characters, each appended");
+  assertLinear(
+    (text) => analyzeScript(`for each (var k in [1]) {}\n${text}`),
+    values,
+    sizes([100, 800]),
+    3,
+    "values ending in the keyword's first characters, each appended, on the text scan",
+  );
+});
+
+// FIX-156 review round 13 (round 14): values that each spell javascript: across three parts, none with 6 of its
+// characters (finding 2: the readings follow the parts in order, each value once), and reads of the run's parameters
+// handed on in a run whose --file text holds a value's script that runs to its end (finding 1: the fold follows each
+// read's uses once, and fails closed on the first it does not model), on both paths; the sizes are values.
+test("FIX-156's keyword across parts and the fold's reads are linear: many values, each spelling javascript: across three parts, and many reads of the parameters handed on, on both paths", () => {
+  const across = (n) =>
+    Array.from(
+      { length: n },
+      (_, i) => `var kgfixQ${i} = 'kgfixB${i} = 1; java'; kgfixQ${i} += 'scr'; kgfixQ${i} += 'ipt:kgfixRun()'; new KgfixInclude().run(kgfixQ${i});`,
+    ).join("\n");
+  const reads = (n) =>
+    Array.from(
+      { length: n },
+      (_, i) =>
+        `var kgfixR${i} = A4S.params.kgfixQ; kgfixR${i} += 'k${i}'; new KgfixInclude().run(kgfixR${i}); var kgfixO${i} = {}; kgfixO${i}.q = kgfixR${i};`,
+    ).join("\n");
+  const files = { kgfixQ: "x_kg_a=javascript:kgfixRun(); " };
+  for (const [prefix, where] of [
+    ["", ""],
+    ["for each (var k in [1]) {}\n", ", on the text scan"],
+  ]) {
+    assertLinear((text) => analyzeScript(prefix + text), across, sizes([100, 800]), 3, `values spelling javascript: across three parts${where}`);
+    assertLinear((text) => analyzeScript(prefix + text, { files }), reads, sizes([100, 800]), 3, `reads of the parameters handed on${where}`);
+  }
 });
 
 test("the text scan ties windows in time that grows with the script (FIX-125)", () => {

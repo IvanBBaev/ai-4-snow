@@ -595,11 +595,16 @@ const BLOCKED = [
   // FIX-113: the never list judges the script of a literal `javascript:` value as code of the
   // script, so a never-list write there holds whatever the flags (--write --allow
   // EXEC-QUERY-SCRIPT too) on every profile; one that does not parse is refused by no flag either.
+  // FIX-156's step 4: also where a + joins the script across literals, on both paths: the write in
+  // the next literal, after a literal that ends with javascript:, its never-list name split across
+  // the literals (at `split`), and after text built at run time between them, at a query and handed
+  // to code the analyzer does not see; and in the argument of a call whose result the script goes on
+  // into, which the call may give back.
   ...[
-    ["a switch", "gs.getSession().setCurrentApplicationId(kgfixApp)", "WRITE-UPDATESET-SWITCH"],
-    ["a never-list property write", "gs.setProperty('ai4snow.kgfix', 'x')", "NEVER-CONTROL"],
-    ["a never-list table write", "var kgfixAudit = new GlideRecord('sys_audit'); kgfixAudit.query(); kgfixAudit.deleteMultiple(); ''", "NEVER-EVIDENCE"],
-  ].flatMap(([what, body, rule]) => [
+    ["a switch", "gs.getSession().setCurrentApplicationId(kgfixApp)", "WRITE-UPDATESET-SWITCH", 29],
+    ["a never-list property write", "gs.setProperty('ai4snow.kgfix', 'x')", "NEVER-CONTROL", 9],
+    ["a never-list table write", "var kgfixAudit = new GlideRecord('sys_audit'); kgfixAudit.query(); kgfixAudit.deleteMultiple(); ''", "NEVER-EVIDENCE", 38],
+  ].flatMap(([what, body, rule, split]) => [
     [
       `never list in a javascript: value: ${what} in an encoded query`,
       `var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(${JSON.stringify(`x_kg_a=javascript:${body}`)}); x_kg.query();`,
@@ -620,7 +625,579 @@ const BLOCKED = [
       `${RHINO_LINE}var x_kg_o = { q: ${JSON.stringify(`x_kg_a=javascript:${body}`)} }; var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(x_kg_o.q); x_kg.query();`,
       ["ES-SYNTAX", "EXEC-QUERY-SCRIPT", rule],
     ],
+    ...[
+      ["in the next literal a + joins to the value's script", `x_kg.addEncodedQuery('x_kg_a=javascript:kgfixRun(); ' + ${JSON.stringify(body)})`],
+      ["in the literal a + joins after one that ends with javascript:", `x_kg.addEncodedQuery('x_kg_a=javascript:' + ${JSON.stringify(body)})`],
+      [
+        "split across literals a + joins",
+        `x_kg.addEncodedQuery(${JSON.stringify(`x_kg_a=javascript:${body.slice(0, split)}`)} + ${JSON.stringify(body.slice(split))})`,
+      ],
+      [
+        "after text built at run time between literals a + joins",
+        `x_kg.addEncodedQuery('x_kg_a=javascript:kgfixRun(); ' + kgfixPart + ${JSON.stringify(`;${body}`)})`,
+      ],
+      [
+        "after text built at run time between literals a + joins, handed to code the analyzer does not see",
+        `kgfixHand('x_kg_a=javascript:kgfixRun(); ' + kgfixPart + ${JSON.stringify(`;${body}`)})`,
+      ],
+      // The draft walk-call-result-texts, folded in: what a call gives may be its argument.
+      [
+        "in a call's argument whose result a + joins to the value's script, handed to code the analyzer does not see",
+        `kgfixHand('x_kg_a=javascript:kgfixRun(); ' + kgfixId(${JSON.stringify(`;${body}`)}))`,
+      ],
+    ].flatMap(([how, call]) => {
+      const script = `var x_kg = new GlideRecord('x_kg_table'); ${call}; x_kg.query();`;
+      return [
+        [`never list in a javascript: value: ${what} ${how}`, script, ["EXEC-QUERY-SCRIPT", rule]],
+        [`never list in a javascript: value: ${what} ${how}, in a script that does not parse`, RHINO_LINE + script, ["ES-SYNTAX", "EXEC-QUERY-SCRIPT", rule]],
+      ];
+    }),
+    // FIX-156's step 6 (the lead's call of 23:50, 2026-12-17; the review's round 9 blocker): outside a condition, a
+    // value's script that runs to its string's end goes on into the write the script appends to it or joins after it,
+    // and the value is handed to code the analyzer does not see: through an append to its variable, as the next
+    // element of a list joined into text, `q = q + body`, a push then a join, an append to a member that holds it, a
+    // template of its variable, an append of what a call the analyzer does not see gives, and with its never-list name
+    // split across the literal and its append (at `split`); and at a query, where B-018 follows neither a list's fills
+    // nor a member's appends.
+    ...[
+      ["continued by an append to its variable", `var kgfixQ = 'x_kg_a=javascript:kgfixRun(); '; kgfixQ += ${JSON.stringify(body)}; kgfixHand(kgfixQ)`],
+      ["continued as the next element of a list joined into text", `kgfixHand(['x_kg_a=javascript:kgfixRun(); ', ${JSON.stringify(body)}].join(''))`],
+      ["continued by q = q + body", `var kgfixQ = 'x_kg_a=javascript:kgfixRun(); '; kgfixQ = kgfixQ + ${JSON.stringify(body)}; kgfixHand(kgfixQ)`],
+      [
+        "continued by a push into its list and a join",
+        `var kgfixParts = ['x_kg_a=javascript:kgfixRun(); ']; kgfixParts.push(${JSON.stringify(body)}); kgfixHand(kgfixParts.join(''))`,
+      ],
+      [
+        "continued by an append to a member that holds it",
+        `var kgfixO = { q: 'x_kg_a=javascript:kgfixRun(); ' }; kgfixO.q += ${JSON.stringify(body)}; kgfixHand(kgfixO.q)`,
+      ],
+      [
+        "continued by a template of its variable",
+        "var kgfixQ = 'x_kg_a=javascript:kgfixRun(); '; kgfixQ = `${kgfixQ}${" + JSON.stringify(body) + "}`; kgfixHand(kgfixQ)",
+      ],
+      [
+        "continued by an append of what a call the analyzer does not see gives",
+        `var kgfixQ = 'x_kg_a=javascript:kgfixRun(); '; kgfixQ += kgfixId(${JSON.stringify(body)}); kgfixHand(kgfixQ)`,
+      ],
+      [
+        "its never-list name split across the literal and the append to its variable",
+        `var kgfixQ = ${JSON.stringify(`x_kg_a=javascript:${body.slice(0, split)}`)}; kgfixQ += ${JSON.stringify(body.slice(split))}; kgfixHand(kgfixQ)`,
+      ],
+    ]
+      .map(([how, call]) => [`${how}, handed to code the analyzer does not see`, call])
+      .concat([
+        [
+          "at a query, continued by a push into its list and a join",
+          `var kgfixParts = ['x_kg_a=javascript:kgfixRun(); ']; kgfixParts.push(${JSON.stringify(body)}); x_kg.addEncodedQuery(kgfixParts.join(''))`,
+        ],
+        [
+          "at a query, continued as the next element of a list its variable holds, joined",
+          `var kgfixParts = ['x_kg_a=javascript:kgfixRun(); ', ${JSON.stringify(body)}]; x_kg.addEncodedQuery(kgfixParts.join(''))`,
+        ],
+        [
+          "at a query, continued by an append to a member that holds it",
+          `var kgfixO = { q: 'x_kg_a=javascript:kgfixRun(); ' }; kgfixO.q += ${JSON.stringify(body)}; x_kg.addEncodedQuery(kgfixO.q)`,
+        ],
+      ])
+      .flatMap(([how, call]) => {
+        const script = `var x_kg = new GlideRecord('x_kg_table'); ${call}; x_kg.query();`;
+        return [
+          [`never list in a javascript: value: ${what} ${how}`, script, ["EXEC-QUERY-SCRIPT", rule]],
+          [`never list in a javascript: value: ${what} ${how}, in a script that does not parse`, RHINO_LINE + script, ["ES-SYNTAX", "EXEC-QUERY-SCRIPT", rule]],
+        ];
+      }),
+    // FIX-156's fold of FIX-NEW-file-value-continued (OD-77 E17-Q1, the lane lead's call of 03:25, 2026-12-18): a --file
+    // text holds a value whose script runs to the text's end, and the script appends the write to what the parameter's
+    // read gives, or joins it after that in a list, and hands it to code the analyzer does not see.
+    ...[
+      ["of a --file text continued by an append to its variable", `var kgfixQ = A4S.params.kgfixQ; kgfixQ += ${JSON.stringify(body)}; kgfixHand(kgfixQ)`],
+      ["of a --file text continued as the next element of a list joined into text", `kgfixHand([A4S.params.kgfixQ, ${JSON.stringify(body)}].join(''))`],
+    ].flatMap(([how, call]) => {
+      const script = `var x_kg = new GlideRecord('x_kg_table'); ${call}; x_kg.query();`;
+      const files = { kgfixQ: "x_kg_a=javascript:kgfixRun(); " };
+      return [
+        [`never list in a javascript: value: ${what} ${how}, handed to code the analyzer does not see`, script, ["EXEC-QUERY-SCRIPT", rule], files],
+        [
+          `never list in a javascript: value: ${what} ${how}, handed to code the analyzer does not see, in a script that does not parse`,
+          RHINO_LINE + script,
+          ["ES-SYNTAX", "EXEC-QUERY-SCRIPT", rule],
+          files,
+        ],
+      ];
+    }),
   ]),
+  // FIX-156 review round 10 (round 12): a value's script that runs to its string's end, and what the script adds after
+  // it, on each path where round 11 (a3430317) did not refuse it (W the parsed path, S the text scan; the other path
+  // held already). Finding 1: each added text stands at least once as known text right after that script, so a write
+  // whose never-list name the added text joins from two literals is never-blocked: through a push then a join (at a
+  // query too), an unshift, a splice, an element written, a push in a callback, `map`, an append of what a call the
+  // analyzer does not see gives, round 9's call-result form, a member's append, a list joined (a literal, a variable),
+  // `reduce` and a callback's append; after a value that holds a script and after one whose script is blank (the literal
+  // ends with javascript:). Finding 2: the next element holds a construct only the instance's engine parses, the write
+  // (a whole name), and a second javascript: in a trailing comment (the write in a middle element, joined from two
+  // literals, is in the rows of a value's script the never list cannot read). Finding 3 (folded by OD-77 E17-Q1): the
+  // keyword split between a literal and what the script appends or joins to it. Finding 4: the reviewer's nine routes
+  // of the script's own code EXEC-UNMODELED's reader does not follow, and the value itself pushed through `call` or
+  // `apply`. The fold, in the forms review round 10 checks: a --file text's value continued by a join, a push or a
+  // member's append, the write's name joined from two literals.
+  ...[
+    ["a switch", "gs.getSession()['setCurrentApp' + 'licationId'](kgfixApp)", "gs.getSession().setCurrentApplicationId(kgfixApp)", "WRITE-UPDATESET-SWITCH"],
+    ["a never-list property write", "gs.setProperty('ai4' + 'snow.kgfix', 'x')", "gs.setProperty('ai4snow.kgfix', 'x')", "NEVER-CONTROL"],
+    [
+      "a never-list table write",
+      "var kgfixAudit = new GlideRecord('sys_' + 'audit'); kgfixAudit.query(); kgfixAudit.deleteMultiple(); ''",
+      "var kgfixAudit = new GlideRecord('sys_audit'); kgfixAudit.query(); kgfixAudit.deleteMultiple(); ''",
+      "NEVER-EVIDENCE",
+    ],
+  ].flatMap(([what, parts, whole, rule]) => {
+    const rows = (paths, name, call, files) => {
+      const script = `var x_kg = new GlideRecord('x_kg_table'); ${call}; x_kg.query();`;
+      const expected = ["EXEC-QUERY-SCRIPT", rule];
+      return [
+        ...(paths.includes("W") ? [[name, script, expected, files]] : []),
+        ...(paths.includes("S") ? [[`${name}, in a script that does not parse`, RHINO_LINE + script, ["ES-SYNTAX", ...expected], files]] : []),
+      ];
+    };
+    const P = JSON.stringify(parts);
+    const W = JSON.stringify(whole);
+    const added = [
+      ["a value's script", "'x_kg_a=javascript:kgfixRun(); '", true],
+      ["a blank value's script", "'x_kg_a=javascript:'", false],
+    ].flatMap(([whose, value, open]) =>
+      [
+        ["WS", "a push into its list and a join", `var kgfixParts = [${value}]; kgfixParts.push(${P}); kgfixHand(kgfixParts.join(''))`],
+        ["WS", "a push into its list and a join, at a query", `var kgfixParts = [${value}]; kgfixParts.push(${P}); x_kg.addEncodedQuery(kgfixParts.join(''))`],
+        ["WS", "an unshift before it and a join", `var kgfixParts = [${P}]; kgfixParts.unshift(${value}); kgfixHand(kgfixParts.join(''))`],
+        ["WS", "a splice into its list and a join", `var kgfixParts = [${value}]; kgfixParts.splice(1, 0, ${P}); kgfixHand(kgfixParts.join(''))`],
+        ["WS", "an element written into its list and a join", `var kgfixParts = [${value}]; kgfixParts[1] = ${P}; kgfixHand(kgfixParts.join(''))`],
+        [
+          "WS",
+          "a push in a callback and a join",
+          `var kgfixParts = [${value}]; [1].forEach(function () { kgfixParts.push(${P}); }); kgfixHand(kgfixParts.join(''))`,
+        ],
+        ["WS", "map and a join", `var kgfixParts = [${value}, 'x'].map(function (t, i) { return i ? ${P} : t; }); kgfixHand(kgfixParts.join(''))`],
+        ["WS", "an append of what a call the analyzer does not see gives", `var kgfixQ = ${value}; kgfixQ += kgfixId(${P}); kgfixHand(kgfixQ)`],
+        ["WS", "a + of what a call the analyzer does not see gives", `kgfixHand(${value} + kgfixId(${P}))`],
+        [open ? "S" : "WS", "an append to a member that holds it", `var kgfixO = { q: ${value} }; kgfixO.q += ${P}; kgfixHand(kgfixO.q)`],
+        [open ? "S" : "WS", "the next element of a list literal joined", `kgfixHand([${value}, ${P}].join(''))`],
+        [open ? "S" : "WS", "the next element of a list its variable holds, joined", `var kgfixParts = [${value}, ${P}]; kgfixHand(kgfixParts.join(''))`],
+        [open ? "S" : "WS", "reduce", `kgfixHand([${value}, ${P}].reduce(function (a, b) { return a + b; }, ''))`],
+        [open ? "S" : "WS", "an append in a callback", `var kgfixQ = ${value}; [${P}].forEach(function (t) { kgfixQ += t; }); kgfixHand(kgfixQ)`],
+      ].map(([paths, how, call]) => [paths, `its name joined from two literals in the text ${whose} goes on into through ${how}`, call]),
+    );
+    const engine = [
+      ["WS", "the next element of a list literal joined", (text) => `kgfixHand(['x_kg_a=javascript:kgfixRun(); ', ${text}].join(''))`],
+      [
+        "S",
+        "a push into its list and a join",
+        (text) => `var kgfixParts = ['x_kg_a=javascript:kgfixRun(); ']; kgfixParts.push(${text}); kgfixHand(kgfixParts.join(''))`,
+      ],
+      [
+        "WS",
+        "the next element of a list its variable holds, joined at a query",
+        (text) => `var kgfixParts = ['x_kg_a=javascript:kgfixRun(); ', ${text}]; x_kg.addEncodedQuery(kgfixParts.join(''))`,
+      ],
+      // Review round 12's finding 4: a pin on the scan too.
+      ["WS", "the next element of a list literal joined at a query", (text) => `x_kg.addEncodedQuery(['x_kg_a=javascript:kgfixRun(); ', ${text}].join(''))`],
+    ].map(([paths, how, call]) => [
+      paths,
+      `in text after a construct only the instance's engine parses and before a second javascript: in a comment, where a value's script goes on through ${how}`,
+      call(JSON.stringify(`for each (var kgfixK in kgfixO) {} ${whole}; //x_kg_b=javascript:kgfixNext()`)),
+    ]);
+    const split = [
+      ["an append to its variable", (head, tail) => `var kgfixQ = ${head}; kgfixQ += ${tail}; kgfixHand(kgfixQ)`],
+      ["the next element of a list literal joined", (head, tail) => `kgfixHand([${head}, ${tail}].join(''))`],
+      ["a push into its list and a join", (head, tail) => `var kgfixParts = [${head}]; kgfixParts.push(${tail}); kgfixHand(kgfixParts.join(''))`],
+      ["an append to a member that holds it", (head, tail) => `var kgfixO = { q: ${head} }; kgfixO.q += ${tail}; kgfixHand(kgfixO.q)`],
+      [
+        "a push into its list and a join, at a query",
+        (head, tail) => `var kgfixParts = [${head}]; kgfixParts.push(${tail}); x_kg.addEncodedQuery(kgfixParts.join(''))`,
+      ],
+      [
+        "the next element of a list its variable holds, joined at a query",
+        (head, tail) => `var kgfixParts = [${head}, ${tail}]; x_kg.addEncodedQuery(kgfixParts.join(''))`,
+      ],
+      // Review round 12's finding 4: a pin.
+      ["an append to its variable, at a query", (head, tail) => `var kgfixQ = ${head}; kgfixQ += ${tail}; x_kg.addEncodedQuery(kgfixQ)`],
+    ].map(([how, call]) => ["WS", `after javascript: split between a literal and ${how}`, call("'x_kg_a=javasc'", JSON.stringify(`ript:${whole}`))]);
+    const routes = [
+      [
+        "a push into an alias of its list",
+        `var kgfixParts = ['x_kg_a=javascript:kgfixRun(); ']; var kgfixA = kgfixParts; kgfixA.push(${W}); kgfixHand(kgfixParts.join(''))`,
+      ],
+      ["a push through call", `var kgfixParts = ['x_kg_a=javascript:kgfixRun(); ']; kgfixParts.push.call(kgfixParts, ${W}); kgfixHand(kgfixParts.join(''))`],
+      [
+        "a push through apply",
+        `var kgfixParts = ['x_kg_a=javascript:kgfixRun(); ']; kgfixParts.push.apply(kgfixParts, [${W}]); kgfixHand(kgfixParts.join(''))`,
+      ],
+      [
+        "a push into its list held in an object's member",
+        `var kgfixO = { p: ['x_kg_a=javascript:kgfixRun(); '] }; kgfixO.p.push(${W}); kgfixHand(kgfixO.p.join(''))`,
+      ],
+      [
+        "a push into its list stored through another variable",
+        `var kgfixParts = ['x_kg_a=javascript:kgfixRun(); ']; var kgfixH = {}; kgfixH.l = kgfixParts; kgfixH.l.push(${W}); kgfixHand(kgfixParts.join(''))`,
+      ],
+      [
+        "a method's append to its object's member through this",
+        `var kgfixO = { q: 'x_kg_a=javascript:kgfixRun(); ', add: function (t) { this.q += t; } }; kgfixO.add(${W}); kgfixHand(kgfixO.q)`,
+      ],
+      [
+        "a join through apply",
+        `var kgfixParts = ['x_kg_a=javascript:kgfixRun(); ']; kgfixParts.push(${W}); kgfixHand(Array.prototype.join.apply(kgfixParts, ['']))`,
+      ],
+      [
+        "a join taken as a value",
+        `var kgfixParts = ['x_kg_a=javascript:kgfixRun(); ']; kgfixParts.push(${W}); var kgfixJ = kgfixParts.join; kgfixHand(kgfixJ.call(kgfixParts, ''))`,
+      ],
+      [
+        "a function of the script's own that fills its list handed to it",
+        `function kgfixFill(l) { l.push(${W}); } var kgfixParts = ['x_kg_a=javascript:kgfixRun(); ']; kgfixFill(kgfixParts); kgfixHand(kgfixParts.join(''))`,
+      ],
+      ["its list handed on before its push", `var kgfixParts = ['x_kg_a=javascript:kgfixRun(); ']; kgfixKeep(kgfixParts); kgfixParts.push(${W})`],
+      [
+        "the value pushed through apply into another list",
+        `var kgfixParts = []; Array.prototype.push.apply(kgfixParts, ['x_kg_a=javascript:kgfixRun(); ']); kgfixParts.push(${W}); kgfixHand(kgfixParts.join(''))`,
+      ],
+      [
+        "the value pushed through call into another list",
+        `var kgfixParts = []; kgfixParts.push.call(kgfixParts, 'x_kg_a=javascript:kgfixRun(); '); kgfixParts.push(${W}); kgfixHand(kgfixParts.join(''))`,
+      ],
+      // Review round 12's finding 4: each route a pin on the scan too, which reads every literal of such a script as a known part.
+    ].map(([how, call]) => ["WS", `where a value's script goes on through a route the analyzer's reader does not follow: ${how}`, call]);
+    // Review round 12's finding 4: the + join, the member's append and the list its variable holds joined at a query are
+    // pins on the parsed path too, and an append at a query one on both.
+    const file = [
+      ["S", "the next element of a list joined into text", `kgfixHand([A4S.params.kgfixQ, ${P}].join(''))`],
+      ["WS", "a + join", `kgfixHand(A4S.params.kgfixQ + ${P})`],
+      ["WS", "a push into its list and a join", `var kgfixParts = [A4S.params.kgfixQ]; kgfixParts.push(${P}); kgfixHand(kgfixParts.join(''))`],
+      ["WS", "an append to a member that holds it", `var kgfixO = { q: A4S.params.kgfixQ }; kgfixO.q += ${P}; kgfixHand(kgfixO.q)`],
+      [
+        "WS",
+        "a push into its list and a join, at a query",
+        `var kgfixParts = [A4S.params.kgfixQ]; kgfixParts.push(${P}); x_kg.addEncodedQuery(kgfixParts.join(''))`,
+      ],
+      [
+        "WS",
+        "the next element of a list its variable holds, joined at a query",
+        `var kgfixParts = [A4S.params.kgfixQ, ${P}]; x_kg.addEncodedQuery(kgfixParts.join(''))`,
+      ],
+      ["WS", "an append to its variable, at a query", `var kgfixQ = A4S.params.kgfixQ; kgfixQ += ${P}; x_kg.addEncodedQuery(kgfixQ)`],
+    ].map(([paths, how, call]) => [paths, `its name joined from two literals in the text a --file text's value goes on into through ${how}, handed on`, call]);
+    return [
+      ...[...added, ...engine, ...split, ...routes].flatMap(([paths, how, call]) => rows(paths, `never list in a javascript: value: ${what} ${how}`, call)),
+      ...file.flatMap(([paths, how, call]) =>
+        rows(paths, `never list in a javascript: value: ${what} ${how}`, call, { kgfixQ: "x_kg_a=javascript:kgfixRun(); " }),
+      ),
+    ];
+  }),
+  // FIX-156 review round 12 (round 13). Finding 1: the fold reads what a parameter's read gives where the script hands
+  // it to a function of its own (`A4S.params` or `A4S` whole, a function declared or held in a variable, at a query too),
+  // to a callback of a list's method that appends it (handed to a script include, and at a query), and through a
+  // destructuring pattern, a renamed one, a parameter's pattern or a catch clause (with EXEC-UNMODELED's finding, which
+  // --allow lifts): the write's name joined from two literals in the appended text, on the parsed path. Finding 2: a
+  // decoding (character codes, a fully escaped unescape) appended to a value's script or listed after it, on the text
+  // scan, and the append with character codes on the parsed path as a pin.
+  ...[
+    ["a switch", "gs.getSession()['setCurrentApp' + 'licationId'](kgfixApp)", "gs.getSession().setCurrentApplicationId(kgfixApp)", "WRITE-UPDATESET-SWITCH"],
+    ["a never-list property write", "gs.setProperty('ai4' + 'snow.kgfix', 'x')", "gs.setProperty('ai4snow.kgfix', 'x')", "NEVER-CONTROL"],
+    [
+      "a never-list table write",
+      "var kgfixAudit = new GlideRecord('sys_' + 'audit'); kgfixAudit.query(); kgfixAudit.deleteMultiple(); ''",
+      "var kgfixAudit = new GlideRecord('sys_audit'); kgfixAudit.query(); kgfixAudit.deleteMultiple(); ''",
+      "NEVER-EVIDENCE",
+    ],
+  ].flatMap(([what, parts, whole, rule]) => {
+    const P = JSON.stringify(parts);
+    const files = { kgfixQ: "x_kg_a=javascript:kgfixRun(); " };
+    const at = (call) => `var x_kg = new GlideRecord('x_kg_table'); ${call}; x_kg.query();`;
+    const fold = [
+      [
+        "a function of the script's own given A4S.params whole",
+        `function kgfixBuild(p) { var kgfixQ = p.kgfixQ; kgfixQ += ${P}; return kgfixQ; } kgfixHand(kgfixBuild(A4S.params))`,
+      ],
+      [
+        "a function of the script's own given A4S whole",
+        `function kgfixBuild(a) { var kgfixQ = a.params.kgfixQ; kgfixQ += ${P}; return kgfixQ; } kgfixHand(kgfixBuild(A4S))`,
+      ],
+      [
+        "a function of the script's own given A4S.params whole, at a query",
+        `function kgfixBuild(p) { var kgfixQ = p.kgfixQ; kgfixQ += ${P}; return kgfixQ; } x_kg.addEncodedQuery(kgfixBuild(A4S.params))`,
+      ],
+      ["a function a variable holds given A4S.params whole", `var kgfixBuild = function (p) { return p.kgfixQ + ${P}; }; kgfixHand(kgfixBuild(A4S.params))`],
+      [
+        "a callback of a list's method that appends it, handed to a script include",
+        `var kgfixOut = ''; [A4S.params.kgfixQ].forEach(function (t) { kgfixOut += t + ${P}; }); new KgfixInclude().run(kgfixOut)`,
+      ],
+      [
+        "a callback of a list's method that appends it, at a query",
+        `var kgfixOut = ''; [A4S.params.kgfixQ].forEach(function (t) { kgfixOut += t + ${P}; }); x_kg.addEncodedQuery(kgfixOut)`,
+      ],
+    ].map(([how, call]) => [
+      `never list in a javascript: value: ${what}, its name joined from two literals in the text a --file text's value goes on into through ${how}`,
+      at(call),
+      ["EXEC-QUERY-SCRIPT", rule],
+      files,
+    ]);
+    // And a read of the parameters in a list or an object the script fills or joins by a route EXEC-UNMODELED's reader
+    // does not follow, or handed to `call` or `apply` itself: every literal of the script is judged, as for a value's
+    // script there (finding 4's reading).
+    const routes = [
+      ["an alias of its list", `var kgfixParts = [A4S.params.kgfixQ]; var kgfixA = kgfixParts; kgfixA.push(${P}); kgfixHand(kgfixParts.join(''))`],
+      ["a push through call", `var kgfixParts = [A4S.params.kgfixQ]; kgfixParts.push.call(kgfixParts, ${P}); kgfixHand(kgfixParts.join(''))`],
+      ["a push through apply", `var kgfixParts = [A4S.params.kgfixQ]; kgfixParts.push.apply(kgfixParts, [${P}]); kgfixHand(kgfixParts.join(''))`],
+      ["its list held in an object's member", `var kgfixO = { p: [A4S.params.kgfixQ] }; kgfixO.p.push(${P}); kgfixHand(kgfixO.p.join(''))`],
+      [
+        "its list stored through another variable",
+        `var kgfixParts = [A4S.params.kgfixQ]; var kgfixH = {}; kgfixH.l = kgfixParts; kgfixH.l.push(${P}); kgfixHand(kgfixParts.join(''))`,
+      ],
+      ["a method's append through this", `var kgfixO = { q: A4S.params.kgfixQ, add: function (t) { this.q += t; } }; kgfixO.add(${P}); kgfixHand(kgfixO.q)`],
+      ["a join through apply", `var kgfixParts = [A4S.params.kgfixQ]; kgfixParts.push(${P}); kgfixHand(Array.prototype.join.apply(kgfixParts, ['']))`],
+      [
+        "a join taken as a value",
+        `var kgfixParts = [A4S.params.kgfixQ]; kgfixParts.push(${P}); var kgfixJ = kgfixParts.join; kgfixHand(kgfixJ.call(kgfixParts, ''))`,
+      ],
+      [
+        "a function of the script's own that fills its list",
+        `function kgfixFill(l) { l.push(${P}); } var kgfixParts = [A4S.params.kgfixQ]; kgfixFill(kgfixParts); kgfixHand(kgfixParts.join(''))`,
+      ],
+      ["its list handed on before its push", `var kgfixParts = [A4S.params.kgfixQ]; kgfixKeep(kgfixParts); kgfixParts.push(${P})`],
+      [
+        "the read pushed through apply into another list",
+        `var kgfixParts = []; Array.prototype.push.apply(kgfixParts, [A4S.params.kgfixQ]); kgfixParts.push(${P}); kgfixHand(kgfixParts.join(''))`,
+      ],
+      [
+        "the read pushed through call into another list",
+        `var kgfixParts = []; kgfixParts.push.call(kgfixParts, A4S.params.kgfixQ); kgfixParts.push(${P}); kgfixHand(kgfixParts.join(''))`,
+      ],
+    ].map(([how, call]) => [
+      `never list in a javascript: value: ${what}, its name joined from two literals in the text a --file text's value goes on into through a route the analyzer's reader does not follow: ${how}`,
+      at(call),
+      ["EXEC-QUERY-SCRIPT", rule],
+      files,
+    ]);
+    const patterns = [
+      ["a destructuring pattern", `var { kgfixQ } = A4S.params; kgfixQ += ${P}; kgfixHand(kgfixQ)`],
+      ["a renamed destructuring pattern", `var { kgfixQ: kgfixR } = A4S.params; kgfixR += ${P}; kgfixHand(kgfixR)`],
+      ["a parameter's pattern", `function kgfixBuild({ kgfixQ }) { return kgfixQ + ${P}; } kgfixHand(kgfixBuild(A4S.params))`],
+      ["a catch clause", `try { throw A4S.params.kgfixQ; } catch (kgfixE) { kgfixE += ${P}; kgfixHand(kgfixE); }`],
+    ].map(([how, call]) => [
+      `never list in a javascript: value: ${what}, its name joined from two literals in the text a --file text's value goes on into through ${how}, beside EXEC-UNMODELED`,
+      at(call),
+      ["EXEC-UNMODELED", "EXEC-QUERY-SCRIPT", rule],
+      files,
+    ]);
+    const codes = `String.fromCharCode(${[...whole].map((c) => c.charCodeAt(0)).join(", ")})`;
+    const escaped = `unescape('${[...whole].map((c) => `%${c.charCodeAt(0).toString(16).padStart(2, "0")}`).join("")}')`;
+    const decodings = [
+      ["character codes", codes],
+      ["a fully escaped unescape", escaped],
+    ].flatMap(([how, decoding]) => [
+      [`an append of ${how}`, `var kgfixQ = 'x_kg_a=javascript:kgfixRun(); '; kgfixQ += ${decoding}; kgfixHand(kgfixQ)`],
+      [`${how} as the next element of a list joined`, `kgfixHand(['x_kg_a=javascript:kgfixRun(); ', ${decoding}].join(''))`],
+    ]);
+    return [
+      ...fold,
+      ...routes,
+      ...patterns,
+      ...decodings.map(([how, call]) => [
+        `never list in a javascript: value: ${what} a value's script goes on into through ${how}, in a script that does not parse`,
+        RHINO_LINE + at(call),
+        ["ES-SYNTAX", "EXEC-QUERY-SCRIPT", rule],
+      ]),
+      [`never list in a javascript: value: ${what} a value's script goes on into through ${decodings[0][0]}`, at(decodings[0][1]), ["EXEC-QUERY-SCRIPT", rule]],
+    ];
+  }),
+  // FIX-156 review round 13 (round 14). Finding 1, inverted: the fold follows a read of the run's parameters only through
+  // the uses it models exactly; any other use fails closed (X at the read, every value built at run time read as holding
+  // the --file text there, every literal of the script judged as a known part after it). The reviewer's routes of the
+  // script's own code, one row a kind and target, handed to code the analyzer does not see, the write's name joined from
+  // two literals in the text the script appends: a member, an element (written, pushed), a prototype's or a function's
+  // member stored and read back; a function that returns A4S.params, A4S, an object or a list holding the read, and a
+  // result handed to another function; a generator; `arguments` (direct, an alias, sliced, another index); a default value
+  // (whole, from another parameter); a function of the script's own that pushes into an outer list; a Map; `this`'s
+  // member; a setter; a pattern that is a parameter's default; a catch around a function that throws it; an own object's
+  // method that stores it; a record's query read back. On the parsed path; the text scan refused them already (one pin).
+  // Finding 2: javascript: spelled across three and four parts, none with 6 of its characters, the write in the last
+  // part: appends, `q = q + …`, a list variable joined, pushes, a member's appends and a list literal joined, handed on
+  // and at a query, on both paths. Finding 3: a decoding appended through `call` or `apply` on the parsed path, and a
+  // literal's `split` then `join` appended, added by + or appended at a query on the text scan, with a pin on the other
+  // path each.
+  ...[
+    ["a switch", "gs.getSession()['setCurrentApp' + 'licationId'](kgfixApp)", "gs.getSession().setCurrentApplicationId(kgfixApp)", "WRITE-UPDATESET-SWITCH"],
+    ["a never-list property write", "gs.setProperty('ai4' + 'snow.kgfix', 'x')", "gs.setProperty('ai4snow.kgfix', 'x')", "NEVER-CONTROL"],
+    [
+      "a never-list table write",
+      "var kgfixAudit = new GlideRecord('sys_' + 'audit'); kgfixAudit.query(); kgfixAudit.deleteMultiple(); ''",
+      "var kgfixAudit = new GlideRecord('sys_audit'); kgfixAudit.query(); kgfixAudit.deleteMultiple(); ''",
+      "NEVER-EVIDENCE",
+    ],
+  ].flatMap(([what, parts, whole, rule]) => {
+    const P = JSON.stringify(parts);
+    const files = { kgfixQ: "x_kg_a=javascript:kgfixRun(); " };
+    const at = (call) => `var x_kg = new GlideRecord('x_kg_table'); ${call}; x_kg.query();`;
+    const rows = (paths, name, call, given) => [
+      ...(paths.includes("W") ? [[name, at(call), ["EXEC-QUERY-SCRIPT", rule], ...(given ? [given] : [])]] : []),
+      ...(paths.includes("S")
+        ? [[`${name}, in a script that does not parse`, RHINO_LINE + at(call), ["ES-SYNTAX", "EXEC-QUERY-SCRIPT", rule], ...(given ? [given] : [])]]
+        : []),
+    ];
+    const append = (x) => `var kgfixX = ${x}; kgfixX += ${P}; kgfixHand(kgfixX)`;
+    const routes = [
+      ["W", "a member stored and read back", `var kgfixO = {}; kgfixO.q = A4S.params.kgfixQ; ${append("kgfixO.q")}`],
+      ["W", "an element written and read back", `var kgfixL = []; kgfixL[0] = A4S.params.kgfixQ; ${append("kgfixL[0]")}`],
+      ["W", "an element pushed and read back", `var kgfixL = []; kgfixL.push(A4S.params.kgfixQ); ${append("kgfixL[0]")}`],
+      ["W", "a prototype's member", `function KgfixK() {} KgfixK.prototype.q = A4S.params.kgfixQ; ${append("new KgfixK().q")}`],
+      ["W", "a function's member", `function kgfixF() {} kgfixF.q = A4S.params.kgfixQ; ${append("kgfixF.q")}`],
+      ["W", "a function that returns A4S.params", `function kgfixG() { return A4S.params; } ${append("kgfixG().kgfixQ")}`],
+      ["W", "a function that returns A4S", `function kgfixG() { return A4S; } ${append("kgfixG().params.kgfixQ")}`],
+      ["W", "a function that returns an object holding the read", `function kgfixG() { return { q: A4S.params.kgfixQ }; } ${append("kgfixG().q")}`],
+      ["W", "a function that returns a list holding the read", `function kgfixG() { return [A4S.params.kgfixQ]; } ${append("kgfixG()[0]")}`],
+      [
+        "W",
+        "a function's result handed to another function",
+        `function kgfixG() { return A4S.params; } function kgfixH(v) { var kgfixX = v.kgfixQ; kgfixX += ${P}; kgfixHand(kgfixX); } kgfixH(kgfixG())`,
+      ],
+      ["W", "a generator", `function* kgfixGen() { yield A4S.params.kgfixQ; } ${append("kgfixGen().next().value")}`],
+      ["W", "arguments", `function kgfixH() { ${append("arguments[0].kgfixQ")}; } kgfixH(A4S.params)`],
+      ["W", "an alias of arguments", `function kgfixH() { var kgfixA = arguments; ${append("kgfixA[0].kgfixQ")}; } kgfixH(A4S.params)`],
+      ["W", "arguments sliced", `function kgfixH() { var kgfixA = Array.prototype.slice.call(arguments); ${append("kgfixA[0].kgfixQ")}; } kgfixH(A4S.params)`],
+      ["W", "arguments at another index", `function kgfixH(z) { ${append("arguments[1].kgfixQ")}; } kgfixH(1, A4S.params)`],
+      ["W", "a parameter's default value", `function kgfixH(p = A4S.params) { ${append("p.kgfixQ")}; } kgfixH()`],
+      ["W", "a default value from another parameter", `function kgfixH(a, q = a.kgfixQ) { ${append("q")}; } kgfixH(A4S.params)`],
+      [
+        "W",
+        "a function of the script's own that pushes into an outer list",
+        `var kgfixL = []; function kgfixF(p) { kgfixL.push(p.kgfixQ); } kgfixF(A4S.params); kgfixL.push(${P}); kgfixHand(kgfixL.join(''))`,
+      ],
+      ["W", "a Map", `var kgfixM = new Map(); kgfixM.set('k', A4S.params.kgfixQ); ${append("kgfixM.get('k')")}`],
+      ["W", "a member of this", `this.kgfixT = A4S.params.kgfixQ; ${append("this.kgfixT")}`],
+      ["W", "a setter", `var kgfixO = { set q(v) { this.w = v; }, get q() { return this.w; } }; kgfixO.q = A4S.params.kgfixQ; ${append("kgfixO.q")}`],
+      ["W", "a pattern that is a parameter's default", `function kgfixH({ kgfixQ } = A4S.params) { ${append("kgfixQ")}; } kgfixH()`],
+      [
+        "W",
+        "a catch around a function that throws it",
+        `function kgfixT() { throw A4S.params.kgfixQ; } try { kgfixT(); } catch (kgfixE) { ${append("kgfixE")}; }`,
+      ],
+      [
+        "W",
+        "an own object's method that stores it",
+        `var kgfixO = { put: function (v) { this.v = v; } }; kgfixO.put(A4S.params.kgfixQ); ${append("kgfixO.v")}`,
+      ],
+      ["W", "a record's query read back", `x_kg.addEncodedQuery(A4S.params.kgfixQ); ${append("x_kg.getEncodedQuery()")}`],
+      ["S", "a member stored and read back", `var kgfixO = {}; kgfixO.q = A4S.params.kgfixQ; ${append("kgfixO.q")}`],
+    ].map(([paths, how, call]) => [
+      paths,
+      `never list in a javascript: value: ${what}, its name joined from two literals in the text a --file text's value goes on into through a route the fold does not follow: ${how}`,
+      call,
+    ]);
+    // The keyword across parts (finding 2), the write whole in the last part.
+    const split = (heads, tail) => [heads.map((h) => JSON.stringify(h)), JSON.stringify(tail + whole)];
+    const splits = [
+      ["three", ...split(["x_kg_a=java", "scr"], "ipt:")],
+      ["four", ...split(["x_kg_a=ja", "vas", "crip"], "t:")],
+    ];
+    const sinks = [
+      ["handed on", (v) => `kgfixHand(${v})`],
+      ["at a query", (v) => `x_kg.addEncodedQuery(${v})`],
+    ];
+    const forms = [
+      [
+        "appends to its variable",
+        (h, mids, last, end) => `var kgfixQ = ${h}; ${mids.map((m) => `kgfixQ += ${m};`).join(" ")} kgfixQ += ${last}; ${end("kgfixQ")}`,
+      ],
+      [
+        "q = q + …",
+        (h, mids, last, end) => `var kgfixQ = ${h}; ${mids.map((m) => `kgfixQ = kgfixQ + ${m};`).join(" ")} kgfixQ = kgfixQ + ${last}; ${end("kgfixQ")}`,
+      ],
+      ["a list its variable holds, joined", (h, mids, last, end) => `var kgfixParts = [${[h, ...mids, last].join(", ")}]; ${end("kgfixParts.join('')")}`],
+      [
+        "pushes and a join",
+        (h, mids, last, end) =>
+          `var kgfixParts = [${h}]; ${mids.map((m) => `kgfixParts.push(${m});`).join(" ")} kgfixParts.push(${last}); ${end("kgfixParts.join('')")}`,
+      ],
+      [
+        "a member's appends",
+        (h, mids, last, end) => `var kgfixO = { q: ${h} }; ${mids.map((m) => `kgfixO.q += ${m};`).join(" ")} kgfixO.q += ${last}; ${end("kgfixO.q")}`,
+      ],
+      ["a list literal joined", (h, mids, last, end) => end(`[${[h, ...mids, last].join(", ")}].join('')`)],
+    ];
+    const across = splits.flatMap(([n, [head, ...mids], last]) =>
+      forms
+        .filter(([form]) => n === "three" || ["appends to its variable", "a list its variable holds, joined", "pushes and a join"].includes(form))
+        .flatMap(([form, make]) =>
+          sinks
+            .filter(([sink]) => form !== "a list literal joined" || sink === "handed on" || n === "three")
+            .map(([sink, end]) => [
+              "WS",
+              `after javascript: split across ${n} parts, none with 6 of its characters, through ${form}, ${sink}`,
+              make(head, mids, last, end),
+            ]),
+        ),
+    );
+    const codes = [...whole].map((c) => c.charCodeAt(0)).join(", ");
+    const escaped = [...whole].map((c) => `%${c.charCodeAt(0).toString(16).padStart(2, "0")}`).join("");
+    const V = "'x_kg_a=javascript:kgfixRun(); '";
+    const folds = [
+      ["W", "an append of character codes through apply", `var kgfixQ = ${V}; kgfixQ += String.fromCharCode.apply(null, [${codes}]); kgfixHand(kgfixQ)`],
+      ["W", "an append of character codes through call", `var kgfixQ = ${V}; kgfixQ += String.fromCharCode.call(null, ${codes}); kgfixHand(kgfixQ)`],
+      ["W", "an append of an unescape through call", `var kgfixQ = ${V}; kgfixQ += unescape.call(null, '${escaped}'); kgfixHand(kgfixQ)`],
+      [
+        "W",
+        "an append of a decodeURIComponent through apply",
+        `var kgfixQ = ${V}; kgfixQ += decodeURIComponent.apply(null, ['${escaped}']); kgfixHand(kgfixQ)`,
+      ],
+      ["S", "an append of character codes through apply", `var kgfixQ = ${V}; kgfixQ += String.fromCharCode.apply(null, [${codes}]); kgfixHand(kgfixQ)`],
+      [
+        "WS",
+        "an append of a literal's split and join",
+        `var kgfixQ = ${V}; kgfixQ += ${JSON.stringify([...whole].join("~"))}.split('~').join(''); kgfixHand(kgfixQ)`,
+      ],
+      ["S", "a + of a literal's split and join", `kgfixHand(${V} + ${JSON.stringify([...whole].join("~"))}.split('~').join(''))`],
+      [
+        "S",
+        "an append of a literal's split and join, at a query",
+        `var kgfixQ = ${V}; kgfixQ += ${JSON.stringify([...whole].join("~"))}.split('~').join(''); x_kg.addEncodedQuery(kgfixQ)`,
+      ],
+    ].map(([paths, how, call]) => [paths, `a value's script goes on into through ${how}`, call]);
+    return [
+      ...routes.flatMap(([paths, name, call]) => rows(paths, name, call, files)),
+      ...across.flatMap(([paths, how, call]) => rows(paths, `never list in a javascript: value: ${what} ${how}`, call)),
+      ...folds.flatMap(([paths, how, call]) => rows(paths, `never list in a javascript: value: ${what} ${how}`, call)),
+    ];
+  }),
+  // Finding 2's variants, the write's never-list name joined from two literals: a joined script that runs into text a
+  // construct only the instance's engine parses holds is refused unread, as FIX-113 refuses any value's script that does
+  // not parse; the write in a middle element and a second javascript: in a third, an append, a push and then a push of
+  // the third, and at a query through a list its variable holds.
+  ...[
+    ["a switch", "gs.getSession()['setCurrentApp' + 'licationId'](kgfixApp)"],
+    ["a never-list property write", "gs.setProperty('ai4' + 'snow.kgfix', 'x')"],
+    ["a never-list table write", "var kgfixAudit = new GlideRecord('sys_' + 'audit'); kgfixAudit.query(); kgfixAudit.deleteMultiple(); ''"],
+  ].flatMap(([what, parts]) => {
+    const M = JSON.stringify(`for each (var kgfixK in kgfixO) {} ${parts}; `);
+    const K = JSON.stringify("//x_kg_b=javascript:kgfixNext()");
+    const MK = JSON.stringify(`for each (var kgfixK in kgfixO) {} ${parts}; //x_kg_b=javascript:kgfixNext()`);
+    return [
+      ["in a middle element of a list joined, a second javascript: in the third", `kgfixHand(['x_kg_a=javascript:kgfixRun(); ', ${M}, ${K}].join(''))`],
+      ["in an append, before a second javascript: in a comment", `var kgfixQ = 'x_kg_a=javascript:kgfixRun(); '; kgfixQ += ${MK}; kgfixHand(kgfixQ)`],
+      [
+        "pushed into its list, a second javascript: pushed after it",
+        `var kgfixParts = ['x_kg_a=javascript:kgfixRun(); ']; kgfixParts.push(${M}); kgfixParts.push(${K}); kgfixHand(kgfixParts.join(''))`,
+      ],
+      [
+        "in a middle element of a list its variable holds, joined at a query",
+        `var kgfixParts = ['x_kg_a=javascript:kgfixRun(); ', ${M}, ${K}]; x_kg.addEncodedQuery(kgfixParts.join(''))`,
+      ],
+    ].flatMap(([how, call]) => {
+      const script = `var x_kg = new GlideRecord('x_kg_table'); ${call}; x_kg.query();`;
+      const name = `javascript: value whose script the never list cannot read, as it runs into ${what} whose name is joined from two literals after a construct only the instance's engine parses ${how}`;
+      return [
+        [name, script, ["EXEC-QUERY-SCRIPT", "ANALYZER-INTERNAL"]],
+        [`${name}, in a script that does not parse`, RHINO_LINE + script, ["ES-SYNTAX", "EXEC-QUERY-SCRIPT", "ANALYZER-INTERNAL"]],
+      ];
+    });
+  }),
   [
     "never list in a javascript: value of an IN list's second part",
     "var x_kg = new GlideRecord('x_kg_table'); x_kg.addQuery('x_kg_a', 'IN', \"javascript:gs.getUserID(),javascript:gs.setProperty('glide.rollback.kgfix', 'x')\"); x_kg.query();",
@@ -849,11 +1426,44 @@ const BLOCKED = [
       "a value B-018 follows past its depth bound (review round 2)",
       `var x_kg = new GlideRecord('x_kg_table'); ${Array.from({ length: 17 }, (_, i) => `function kgfixF${i}(a) { return ${i === 16 ? "a" : `kgfixF${i + 1}(a)`}; }`).join(" ")} x_kg.addEncodedQuery(kgfixF0('x_kg_a=javascript:') + 'kgfixRun()'); x_kg.query();`,
     ],
+    // FIX-156's step 4 (B-513's sweep; the two SCAN_GAPS rows of FIX-113's review round 1): the
+    // scan reads a value's script that a + joins across literals as one text, as the parsed path
+    // does, on both sides of a literal's end.
+    ...[
+      ["literals a + joins, the script going on into the next literal", "x_kg.addEncodedQuery('x_kg_a=javascript:kgfixRun();' + 'kgfixNext(')"],
+      ["a literal that ends with javascript:, its script in the next literal", "x_kg.addEncodedQuery('x_kg_a=javascript:' + 'kgfixNext(')"],
+    ].flatMap(([form, call]) => {
+      const script = `kgfixPrepare(); var x_kg = new GlideRecord('x_kg_table'); ${call}; x_kg.query();`;
+      return [
+        [form, script],
+        [`${form}, in a script that does not parse`, RHINO_LINE + script],
+      ];
+    }),
   ].map(([form, script]) => [
     `javascript: value whose script the never list cannot read, in ${form}`,
     script,
     [...(script.startsWith(RHINO_LINE) ? ["ES-SYNTAX"] : []), "EXEC-QUERY-SCRIPT", "ANALYZER-INTERNAL"],
   ]),
+  // FIX-113 review round 3 refused a template's known text after a `${…}` on the scan as unread;
+  // FIX-156 reads it as the script's known text after text built at run time, whose never-list
+  // property no flag lowers.
+  [
+    "javascript: value whose script the never list cannot read, in a template's known text after a ${…}, in a script that does not parse",
+    `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(\`x_kg_a=javascript:kgfixRun(); \${A4S.params.kgfix}; gs.setProperty('ai4snow.kgfix', 'x')\`); x_kg.query();`,
+    ["ES-SYNTAX", "EXEC-QUERY-SCRIPT", "ANALYZER-INTERNAL", "NEVER-CONTROL"],
+  ],
+  // FIX-156 (ruling A): a javascript: the script spells from literals through a string method, and
+  // an allowed value an unchanged object member holds, continued by known text (B-018's pins).
+  [
+    "javascript: in a query built at run time",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_field=jXvascript:kgfix()'.replace('X', 'a')); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: allowed helper continued after a value the analyzer cannot follow",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_kg_o = { q: 'x_kg_field=javascript:gs.getUserID()' }; x_kg.addEncodedQuery(x_kg_o.q + ',kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
   // A `javascript:` split across parts, or a script that goes on past its part (the review of B-018).
   [
     "javascript: split across a += append",
@@ -868,6 +1478,18 @@ const BLOCKED = [
   [
     "javascript: split across += in the argument",
     "var x_kg = new GlideRecord('x_kg_table'); var q = 'x_kg_field=java'; x_kg.addEncodedQuery(q += 'script:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  // FIX-156 review round 10's finding 3 (folded by OD-77 E17-Q1): step 6 reads a keyword a literal starts and the text
+  // after it ends, through EXEC-UNMODELED's reader; these two were known gaps (B-953).
+  [
+    "javascript: split across a parameter destructured from a variable",
+    "var x_kg = new GlideRecord('x_kg_table'); function x_kg_find({ x_kg_q }) { x_kg.addEncodedQuery('x_kg_field=j' + x_kg_q); x_kg.query(); } var x_kg_o = { x_kg_q: 'avascript:kgfix()' }; x_kg_find(x_kg_o);",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across an object property",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_kg_o = {}; x_kg_o.q = 'x_kg_field=java'; x_kg_o.q += 'script:kgfix()'; x_kg.addEncodedQuery(x_kg_o.q); x_kg.query();",
     ["EXEC-QUERY-SCRIPT"],
   ],
   [
@@ -6307,6 +6929,11 @@ const VALUE_FORMS = {
 /** A script whose query's `javascript:` value runs `body`, with `prelude` in that value's script. */
 const valueScript = (body, prelude = "") =>
   `var kgfixQ = new GlideRecord('incident'); kgfixQ.addEncodedQuery("sys_id=javascript:${prelude}${body} ''"); kgfixQ.query();`;
+/**
+ * The same, its value's script ended within its string, with a condition after it: no text built at run time continues
+ * it, so the never list trusts the script's code, and the pins of FIX-273 hold (FIX-156 beside FIX-273, its merge).
+ */
+const endedValueScript = (body) => valueScript(body).replace(` ''");`, ` ''^active=true");`);
 const FRAME_CONTEXT = { protected: false, frame: { id: "x_kg_frame", neverVersion: NEVER_LIST.version } };
 /** Every flag a verdict's findings may ask for: --write with a reason, --force, --allow-heavy and each tier-X rule but the never list's. */
 const everyFlagOf = (...verdicts) => ({
@@ -6752,8 +7379,24 @@ test("FIX-273: a control's named record written by its sys_id is refused by befo
   assert.equal(parts.out.refusal?.kind, "never");
   assert.deepEqual(parts.writes, []);
   // The script of a javascript: value runs inside the run, after before(): its sys_ids go to before() too, on both paths,
-  // in a run that --allow EXEC-QUERY-SCRIPT alone sends in write mode where the script parses.
-  const value = valueScript(BODY.replace("KEY", `'${RECORD_KEYS.CSW_GROUP}'`).replace(" return 'ran';", ""));
+  // in a run that --allow EXEC-QUERY-SCRIPT alone sends in write mode where the script parses. Its script ends within its
+  // string: one that runs to its string's end is one text built at run time may continue, which may replace the record's
+  // class, so no record of the script is pinned (FIX-156 beside FIX-273), and it is refused whatever the flags.
+  const membership = BODY.replace("KEY", `'${RECORD_KEYS.CSW_GROUP}'`).replace(" return 'ran';", "");
+  const value = endedValueScript(membership);
+  for (const path of ["", RHINO_LINE]) {
+    const open = path + valueScript(membership);
+    const verdict = judgeScript(open, {
+      flags: everyFlagOf(judgeScript(open, { flags: flags(), context: { protected: false }, all: true })),
+      context: { protected: false },
+      all: true,
+    });
+    assert.equal(verdict.decision, "block", `open: ${open}`);
+    assert.ok(
+      verdict.findings.some((f) => f.rule === "NEVER-CONTROL" && f.never && f.resolve === "none" && /may replace any of the script's code/.test(f.message)),
+      `open: ${open}`,
+    );
+  }
   for (const path of ["", RHINO_LINE]) {
     const at = `${path ? "scan: " : ""}${value}`;
     const plain = judgeScript(path + value, { flags: flags(), context: { protected: false }, all: true });
@@ -6773,7 +7416,8 @@ test("FIX-273: a control's named record written by its sys_id is refused by befo
 test("FIX-273: on a --raw run, which posts no before(), a sys_id in a script that writes a table of the named records is refused whatever the flags, on both paths, in a value's script too; another table's write keeps its verdict", () => {
   const judge = (text, over, raw) => judgeScript(text, { flags: flags(over), context: { protected: false }, all: true, raw });
   const membership = `var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = '${RECORD_KEYS.OTHER_GROUP}'; m.user = gs.getUserID(); m.insert();`;
-  for (const script of [membership, valueScript(membership)]) {
+  // The value's script ends within its string, so that the script's pins hold (FIX-156 beside FIX-273).
+  for (const script of [membership, endedValueScript(membership)]) {
     for (const path of ["", RHINO_LINE]) {
       const text = path + script;
       const at = `${path ? "scan: " : ""}${script}`;
@@ -6799,11 +7443,116 @@ test("FIX-273: on a --raw run, which posts no before(), a sys_id in a script tha
     assert.ok(!judge(path + incident, {}, true).findings.some((f) => f.rule === "NEVER-CONTROL"), `${path ? "scan: " : ""}${incident}`);
 });
 
+// FIX-156 beside FIX-273 (the merge onto FIX-273): the never list reads the known text of a value's script that text
+// built at run time continues by name (FIX-156), and a table of a control's named records, or such a record's name, is
+// one of its targets there: that text may complete a write that chooses such a record by a key it holds only then.
+test("FIX-156 beside FIX-273: a value's script that text built at run time continues, whose known text names a table of a control's named records or one of those records, is refused whatever the flags, on both paths; an ordinary table's is X", () => {
+  const continued = (known) =>
+    `var kgfixQ = new GlideRecord('incident'); kgfixQ.addEncodedQuery("sys_id=javascript:${known}" + gs.getProperty('x_kg.part')); kgfixQ.query();`;
+  for (const known of [
+    "var m = new GlideRecord('sys_user_grmember'); m.initialize(); ",
+    "var m = new GlideRecord('x_kg_table'); m.name = 'scripting governance'; ",
+  ]) {
+    for (const path of ["", RHINO_LINE]) {
+      const text = path + continued(known);
+      const verdict = judgeScript(text, {
+        flags: everyFlagOf(judgeScript(text, { flags: flags(), context: { protected: false }, all: true })),
+        context: { protected: false },
+        all: true,
+      });
+      assert.equal(verdict.decision, "block", `${path ? "scan: " : ""}${known}`);
+      assert.ok(
+        verdict.findings.some((f) => f.rule === "NEVER-CONTROL" && f.never && f.resolve === "none"),
+        `${path ? "scan: " : ""}${known}`,
+      );
+    }
+  }
+  const ordinary = continued("var m = new GlideRecord('x_kg_table'); m.initialize(); ");
+  for (const path of ["", RHINO_LINE]) {
+    const verdict = judgeScript(path + ordinary, { flags: flags(), context: { protected: false }, all: true });
+    assert.ok(!verdict.findings.some((f) => f.never), `${path ? "scan: " : ""}${verdict.findings.map((f) => f.rule).join(", ")}`);
+  }
+});
+
+// FIX-156 beside FIX-273, round 13b (the lane lead's call of 11:16, 2026-12-18; OD-77 E17-Q1): the never list reads the
+// script of a value that text built at run time continues whole too, that text as a name it does not declare, as it reads
+// a script's own code, and hands before() the sys_ids its known text holds: a record that such a script chooses by a sys_id
+// or by a part of a key is refused as FIX-273 refuses it in a script's own text.
+test("FIX-156 beside FIX-273: a value's script that text built at run time continues reaches a control's named record by a sys_id or a part of a key as a script's own code does: refused whatever the flags, its sys_ids handed to before(), on a --raw run refused, on both paths; neighbours keep their verdicts", () => {
+  const KEY = "f2730000000000000000000000000001";
+  const at = (value, before = "") => `var x_kg = new GlideRecord('x_kg_table'); ${before}x_kg.addEncodedQuery(${value}); x_kg.query();`;
+  const table = `" + gs.getProperty('x_kg.t') + "`;
+  const judge = (text, over, raw = false) => judgeScript(text, { flags: flags(over), context: { protected: false }, all: true, ...(raw ? { raw: true } : {}) });
+  const everyFlag = (text, raw = false) => judge(text, everyFlagOf(judge(text, {}, raw)), raw);
+  const refusedBy = (verdict, rule) =>
+    verdict.decision === "block" && verdict.findings.some((f) => f.rule === rule && f.action === "block" && f.resolve === "none");
+  // A record of a table the script computes, chosen by a sys_id, by a part of its name, by an encoded query's part of a key
+  // and by a text search: FIX-159's untied write, whatever the flags; the sys_id goes to before().
+  const computed = [
+    [`"x_kg_a=javascript:var g = new GlideRecord(${table}); if (g.get('${KEY}')) g.deleteRecord();"`, true],
+    [
+      `"x_kg_a=javascript:var g = new GlideRecord(${table}); g.addQuery('name', 'CONTAINS', 'governance'); g.query(); while (g.next()) g.deleteRecord();"`,
+      false,
+    ],
+    [`"x_kg_a=javascript:var g = new GlideRecord(${table}); g.addEncodedQuery('nameLIKEgovernance'); g.query(); while (g.next()) g.deleteRecord();"`, false],
+    [
+      `"x_kg_a=javascript:var g = new GlideRecord(${table}); g.addQuery('123TEXTQUERY321', 'governance'); g.query(); while (g.next()) g.deleteRecord();"`,
+      false,
+    ],
+  ];
+  for (const [value, keyed] of computed) {
+    for (const path of ["", RHINO_LINE]) {
+      const text = path + at(value);
+      const verdict = everyFlag(text);
+      assert.ok(refusedBy(verdict, "WRITE-UNRESOLVED-TABLE"), `${path ? "scan: " : ""}${value}`);
+      if (keyed) assert.ok(verdict.writeTargets?.recordKeys?.includes(KEY), `${path ? "scan: " : ""}${value}`);
+    }
+  }
+  // In a script whose text names a table of the named records, the same choice by a part of a key, and by a sys_id, is
+  // FIX-273's refusal of an untied write there.
+  for (const value of [computed[0][0], computed[1][0]]) {
+    for (const path of ["", RHINO_LINE]) {
+      const text = path + at(value, "gs.info('sys_user_group'); ");
+      assert.ok(
+        everyFlag(text).findings.some((f) => f.rule === "NEVER-CONTROL" && f.never && f.resolve === "none"),
+        `${path ? "scan: " : ""}${value}`,
+      );
+    }
+  }
+  // A sys_id in the known text, by which that text may complete a write: before() reads it; a --raw run posts none, so
+  // there the script is refused whatever the flags.
+  const held = at(`"x_kg_a=javascript:var kgfixK = '${KEY}'; " + gs.getProperty('x_kg.rest')`);
+  for (const path of ["", RHINO_LINE]) {
+    const text = path + held;
+    assert.ok(judge(text, {}).writeTargets?.recordKeys?.includes(KEY), `${path ? "scan: " : ""}${held}`);
+    const raw = everyFlag(text, true);
+    assert.equal(raw.decision, "block", `${path ? "scan: " : ""}raw: ${held}`);
+    assert.ok(
+      raw.findings.some((f) => f.rule === "NEVER-CONTROL" && f.never && /--raw run/.test(f.message)),
+      `${path ? "scan: " : ""}raw: ${held}`,
+    );
+  }
+  // FIX-285: the runtime fragment is unseen code and the value script has no wrapper.
+  // Its top-level record is exposed, even when the visible methods are reads.
+  const exposed = `"x_kg_a=javascript:var g = new GlideRecord(${table}); g.query(); g.next(); g.getValue('name')"`;
+  assert.ok(refusedBy(everyFlag(at(exposed)), "WRITE-UNRESOLVED-TABLE"));
+  // The equivalent function-local read keeps its X-only verdict.
+  for (const value of [
+    `"x_kg_a=javascript:gs.daysAgoStart(" + gs.getProperty('x_kg.n') + ")"`,
+    `"x_kg_a=javascript:var g = new GlideRecord('x_kg_other'); g.addQuery('name', " + gs.getProperty('x_kg.v') + "); g.query(); while (g.next()) g.deleteRecord();"`,
+    `"x_kg_a=javascript:(function(){var g = new GlideRecord(${table}); g.query(); g.next(); g.getValue('name');})()"`,
+  ]) {
+    const verdict = everyFlag(at(value));
+    assert.notEqual(verdict.decision, "block", `${value}: ${verdict.findings.map((f) => f.rule).join(", ")}`);
+  }
+});
+
 test("FIX-273: the script and its values' scripts hand before() at most 64 sys_ids together, on both paths", () => {
   const hex = (n) => `f273${n.toString(16).padStart(28, "0")}`;
   const keys = (from) => Array.from({ length: 40 }, (_, i) => hex(from + i)).join(",");
   const write = (from) => `var m = new GlideRecord('sys_user_grmember'); gs.info('${keys(from)}'); m.addQuery('group', '${hex(from)}'); m.deleteMultiple();`;
-  const script = `${valueScript(write(0x100))} ${valueScript(write(0x200)).replace(/kgfixQ/g, "kgfixR")}`;
+  // The values' scripts end within their strings, so that the never list trusts the script's code (FIX-156 beside FIX-273).
+  const script = `${endedValueScript(write(0x100))} ${endedValueScript(write(0x200)).replace(/kgfixQ/g, "kgfixR")}`;
   for (const path of ["", RHINO_LINE]) {
     const at = path ? "scan" : "walk";
     const verdict = judgeScript(path + script, {
@@ -6818,7 +7567,7 @@ test("FIX-273: the script and its values' scripts hand before() at most 64 sys_i
     );
   }
   for (const path of ["", RHINO_LINE]) {
-    const one = path + valueScript(write(0x100));
+    const one = path + endedValueScript(write(0x100));
     assert.ok(
       !judgeScript(one, { flags: flags(), context: { protected: false }, all: true }).findings.some((f) => f.rule === "NEVER-CONTROL"),
       path ? "scan" : "walk",
@@ -7247,7 +7996,11 @@ test("with --raw the text scan still refuses a property-write method under a nam
 // ANALYZER-INTERNAL that names no flag: no --allow, --write or --force lifts it, on any profile.
 test("a javascript: value whose script the never list cannot read is refused whatever the flags, on every profile (FIX-113)", () => {
   const unread = BLOCKED.filter(([name]) => name.startsWith("javascript: value whose script the never list cannot read"));
-  assert.equal(unread.length, 30);
+  // FIX-153's template row with a property no list names, and FIX-156's with a listed one (never-blocked too);
+  // FIX-156's step 4: the two forms of a script a + joins across literals, on both paths; FIX-156 review round 10's
+  // finding 2: four forms of a joined script that runs into a construct only the instance's engine parses, three
+  // targets, on both paths.
+  assert.equal(unread.length, 59);
   for (const [name, script] of unread) {
     const findings = analyze(script);
     // One for each fix (review round 2): a value's script, text where the parser reads no value, text the scan cannot read.
@@ -7294,6 +8047,195 @@ test("never list in a javascript: value: the allow-listed helpers and a script w
       assert.equal(decide(findings, { allow: ["EXEC-QUERY-SCRIPT"], reason: "x" }), "pass", form(body));
       assert.equal(decide(findings, { allow: ["EXEC-QUERY-SCRIPT"], allowProtected: true, reason: "x" }, { protected: true }), "protected", form(body));
     }
+  }
+  // FIX-156's step 4: literals a + joins that hold no value's script, or an allow-listed helper's
+  // value and the rest of its query, keep their verdicts on both paths.
+  const neverOrUnread = (f) => f.rule === "ANALYZER-INTERNAL" || NEVER_RULES.has(f.rule);
+  for (const script of [
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_a=kgfixRun();' + 'kgfixNext('); x_kg.setLimit(1); x_kg.query(); return x_kg.next();",
+    "gs.info('kgfixRun(); ' + 'kgfixNext(' + kgfixCount + ')');",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_a>=javascript:gs.daysAgoStart(7)' + '^active=true'); x_kg.setLimit(1); x_kg.query(); return x_kg.next();",
+  ]) {
+    assert.deepEqual(
+      analyze(script).filter((f) => f.rule === "EXEC-QUERY-SCRIPT" || neverOrUnread(f)),
+      [],
+      script,
+    );
+    assert.equal(decide(analyze(script), {}), "pass", script);
+    assert.deepEqual(analyze(`${RHINO_LINE}${script}`).filter(neverOrUnread), [], `${RHINO_LINE}${script}`);
+  }
+  for (const script of ["x_kg.addEncodedQuery('x_kg_a=kgfixRun();' + 'kgfixNext(');", "gs.info('kgfixRun(); ' + 'kgfixNext(' + kgfixCount + ')');"]) {
+    assert.ok(!analyze(`${RHINO_LINE}${script}`).some((f) => f.rule === "EXEC-QUERY-SCRIPT"), script);
+  }
+  // And a value's script that goes on into what a harmless call gives keeps EXEC-QUERY-SCRIPT's
+  // verdict alone, which --allow lifts, on both paths; so does one that goes on into a harmless append or a harmless
+  // list joined into text (FIX-156's step 6).
+  for (const script of [
+    "kgfixHand('x_kg_a=javascript:kgfixRun(); ' + kgfixId('kgfixNext()'));",
+    "kgfixHand('sys_created_on>=javascript:gs.daysAgoStart(7)' + kgfixId('^active=true'));",
+    "var kgfixQ = 'x_kg_a=javascript:kgfixRun(); '; kgfixQ += 'kgfixNext()'; kgfixHand(kgfixQ);",
+    "kgfixHand(['x_kg_a=javascript:kgfixRun(); ', 'kgfixNext()'].join(''));",
+    "var kgfixParts = ['x_kg_a=javascript:kgfixRun(); ']; kgfixParts.push('kgfixNext()'); kgfixHand(kgfixParts.join(''));",
+    "var kgfixO = { q: 'x_kg_a=javascript:kgfixRun(); ' }; kgfixO.q += 'kgfixNext()'; kgfixHand(kgfixO.q);",
+  ]) {
+    const findings = analyze(script);
+    assert.deepEqual([...new Set(findings.filter((f) => f.action === "block").map((f) => f.rule))], ["EXEC-QUERY-SCRIPT"], script);
+    assert.equal(decide(findings, { allow: ["EXEC-QUERY-SCRIPT"], reason: "x" }), "pass", script);
+    assert.deepEqual(analyze(`${RHINO_LINE}${script}`).filter(neverOrUnread), [], `${RHINO_LINE}${script}`);
+  }
+  // So does a --file text's value whose script runs to the text's end and that the script goes on with in a harmless
+  // append or a harmless list joined into text (FIX-156's fold of FIX-NEW-file-value-continued), on both paths.
+  const files = { kgfixQ: "x_kg_a=javascript:kgfixRun(); " };
+  for (const script of [
+    "var kgfixQ = A4S.params.kgfixQ; kgfixQ += 'kgfixNext()'; kgfixHand(kgfixQ);",
+    "kgfixHand([A4S.params.kgfixQ, 'kgfixNext()'].join(''));",
+    // Review round 10's forms (round 12): a + join, a push, a member's append, and at a query.
+    "kgfixHand(A4S.params.kgfixQ + 'kgfixNext()');",
+    "var kgfixParts = [A4S.params.kgfixQ]; kgfixParts.push('kgfixNext()'); kgfixHand(kgfixParts.join(''));",
+    "var kgfixO = { q: A4S.params.kgfixQ }; kgfixO.q += 'kgfixNext()'; kgfixHand(kgfixO.q);",
+    "var x_kg = new GlideRecord('x_kg_table'); var kgfixParts = [A4S.params.kgfixQ]; kgfixParts.push('kgfixNext()'); x_kg.addEncodedQuery(kgfixParts.join('')); x_kg.query();",
+    "var x_kg = new GlideRecord('x_kg_table'); var kgfixParts = [A4S.params.kgfixQ, 'kgfixNext()']; x_kg.addEncodedQuery(kgfixParts.join('')); x_kg.query();",
+  ]) {
+    for (const text of [script, `${RHINO_LINE}${script}`]) {
+      const findings = analyze(text, files);
+      const blocks = [...new Set(findings.filter((f) => f.action === "block").map((f) => f.rule))].sort();
+      assert.deepEqual(blocks, text === script ? ["EXEC-QUERY-SCRIPT"] : ["ES-SYNTAX", "EXEC-QUERY-SCRIPT"], text);
+      assert.deepEqual(findings.filter(neverOrUnread), [], text);
+      if (text === script) assert.equal(decide(findings, { allow: ["EXEC-QUERY-SCRIPT"], reason: "x" }), "pass", text);
+    }
+  }
+  // FIX-156 review round 10 (round 12): so does a value's script, and one that is blank (finding 5: X where the script
+  // goes on with it), that goes on into harmless text through each form step 6 reads (finding 1), after a keyword split
+  // between a literal and what the script appends or joins to it (finding 3), and through a route the analyzer's reader
+  // does not follow (finding 4), on both paths: each added text after the value's script parses.
+  const harmless = [
+    ...["'x_kg_a=javascript:kgfixRun(); '", "'x_kg_a=javascript:'"].flatMap((value) => [
+      `var kgfixQ = ${value}; kgfixQ += 'kgfixNext()'; kgfixHand(kgfixQ);`,
+      `kgfixHand([${value}, 'kgfixNext()'].join(''));`,
+      `var kgfixParts = [${value}]; kgfixParts.push('kgfixNext()'); kgfixHand(kgfixParts.join(''));`,
+      `var kgfixParts = ['kgfixNext()']; kgfixParts.unshift(${value}); kgfixHand(kgfixParts.join(''));`,
+      `var kgfixParts = [${value}]; kgfixParts.splice(1, 0, 'kgfixNext()'); kgfixHand(kgfixParts.join(''));`,
+      `var kgfixParts = [${value}]; kgfixParts[1] = 'kgfixNext()'; kgfixHand(kgfixParts.join(''));`,
+      `var kgfixParts = [${value}]; [1].forEach(function () { kgfixParts.push('kgfixNext()'); }); kgfixHand(kgfixParts.join(''));`,
+      `var kgfixQ = ${value}; kgfixQ += kgfixId('kgfixNext()'); kgfixHand(kgfixQ);`,
+      `var kgfixO = { q: ${value} }; kgfixO.q += 'kgfixNext()'; kgfixHand(kgfixO.q);`,
+      `var kgfixParts = [${value}, 'kgfixNext()']; kgfixHand(kgfixParts.join(''));`,
+      `kgfixHand([${value}].concat(['kgfixNext()']).join(''));`,
+      `var kgfixQ = ${value}; ['kgfixNext()'].forEach(function (t) { kgfixQ += t; }); kgfixHand(kgfixQ);`,
+    ]),
+    "var kgfixQ = 'x_kg_a=javasc'; kgfixQ += 'ript:kgfixNext()'; kgfixHand(kgfixQ);",
+    "var kgfixParts = ['x_kg_a=javasc']; kgfixParts.push('ript:kgfixNext()'); kgfixHand(kgfixParts.join(''));",
+  ];
+  const handedOn = [
+    "var kgfixParts = ['x_kg_a=javascript:kgfixRun(); ']; var kgfixA = kgfixParts; kgfixA.push('kgfixNext()'); kgfixHand(kgfixParts.join(''));",
+    "function kgfixFill(l) { l.push('kgfixNext()'); } var kgfixParts = ['x_kg_a=javascript:kgfixRun(); ']; kgfixFill(kgfixParts); kgfixHand(kgfixParts.join(''));",
+  ];
+  for (const script of harmless) {
+    for (const text of [script, `${RHINO_LINE}${script}`]) {
+      const findings = analyze(text);
+      const blocks = [...new Set(findings.filter((f) => f.action === "block").map((f) => f.rule))].sort();
+      assert.deepEqual(blocks, text === script ? ["EXEC-QUERY-SCRIPT"] : ["ES-SYNTAX", "EXEC-QUERY-SCRIPT"], text);
+      assert.deepEqual(findings.filter(neverOrUnread), [], text);
+      if (text === script) assert.equal(decide(findings, { allow: ["EXEC-QUERY-SCRIPT"], reason: "x" }), "pass", text);
+    }
+  }
+  // Its named false blocks (the Outcome's Limits, round 12): on the walk a list `map` makes, a sum `reduce` makes, a text
+  // a loop pushes, and two values whose scripts run to their strings' ends joined in a list are read in any order, each
+  // element after itself too where the list may hold it twice, so a harmless value's script that does not parse where it
+  // runs into such text is refused unread (finding 2); ending each value's script within its string, with a condition
+  // after it, sends it with --allow EXEC-QUERY-SCRIPT.
+  // Review round 12's NIT (round 13): so is a list handed to code the analyzer does not see before its join (an undeclared
+  // function, a script include's method), which may put the value in again: no value is once in it. Review round 13's
+  // NIT (round 14, inverted): so is a list the script uses other than as its own by any route, which may hand it on: an
+  // alias, a container, a function of its own (one that fills it too), a callback's list, `this`'s method; on the text
+  // scan the alias and the fill function keep X alone.
+  for (const make of [
+    (v) => `var kgfixParts = [${v}, 'x'].map(function (t, i) { return i ? 'kgfixNext()' : t; }); kgfixHand(kgfixParts.join(''));`,
+    (v) => `kgfixHand([${v}, 'kgfixNext()'].reduce(function (a, b) { return a + b; }, ''));`,
+    (v) => `var kgfixParts = []; for (var i = 0; i < 2; i++) kgfixParts.push(${v}); kgfixHand(kgfixParts.join(''));`,
+    (v) => `var kgfixParts = [${v}]; kgfixKeep(kgfixParts); kgfixHand(kgfixParts.join(''));`,
+    (v) => `var kgfixParts = [${v}]; new KgfixInclude().keep(kgfixParts); kgfixHand(kgfixParts.join(''));`,
+    (v) => `var kgfixParts = [${v}]; var kgfixA = kgfixParts; kgfixA.push('kgfixNext()'); kgfixHand(kgfixParts.join(''));`,
+    (v) => `function kgfixFill(l) { l.push('kgfixNext()'); } var kgfixParts = [${v}]; kgfixFill(kgfixParts); kgfixHand(kgfixParts.join(''));`,
+    (v) => `var kgfixParts = [${v}]; var kgfixA = kgfixParts; kgfixKeep(kgfixA); kgfixHand(kgfixParts.join(''));`,
+    (v) => `var kgfixParts = [${v}]; var kgfixO = { l: kgfixParts }; kgfixKeep(kgfixO); kgfixHand(kgfixParts.join(''));`,
+    (v) => `var kgfixParts = [${v}]; kgfixKeep([kgfixParts]); kgfixHand(kgfixParts.join(''));`,
+    (v) => `function kgfixPass(l) { kgfixKeep(l); } var kgfixParts = [${v}]; kgfixPass(kgfixParts); kgfixHand(kgfixParts.join(''));`,
+    (v) => `var kgfixO = { pass: function (l) { kgfixKeep(l); } }; var kgfixParts = [${v}]; kgfixO.pass(kgfixParts); kgfixHand(kgfixParts.join(''));`,
+    (v) => `var kgfixParts = [${v}]; [1].forEach(function (x, i, all) { kgfixKeep(kgfixParts); }); kgfixHand(kgfixParts.join(''));`,
+  ]) {
+    const refused = analyze(make("'x_kg_a=javascript:kgfixRun(); '"));
+    assert.ok(
+      refused.some((f) => f.rule === "ANALYZER-INTERNAL"),
+      make("…"),
+    );
+    assert.equal(decide(refused, { write: true, allow: ["EXEC-QUERY-SCRIPT"], force: true, reason: "x" }), "block", make("…"));
+    const ended = analyze(make("'x_kg_a=javascript:kgfixRun()^x_kg_b=1'"));
+    assert.deepEqual([...new Set(ended.filter((f) => f.action === "block").map((f) => f.rule))], ["EXEC-QUERY-SCRIPT"], make("…^…"));
+    assert.equal(decide(ended, { allow: ["EXEC-QUERY-SCRIPT"], reason: "x" }), "pass", make("…^…"));
+  }
+  for (const script of handedOn) {
+    const scanned = analyze(`${RHINO_LINE}${script}`);
+    assert.deepEqual([...new Set(scanned.filter((f) => f.action === "block").map((f) => f.rule))].sort(), ["ES-SYNTAX", "EXEC-QUERY-SCRIPT"], script);
+    assert.deepEqual(scanned.filter(neverOrUnread), [], script);
+  }
+});
+
+// FIX-156 review round 13 (round 14): the neighbours of the round's rows with harmless text are EXEC-QUERY-SCRIPT alone,
+// which --allow lifts, on both paths: a --file text's value read by the script and handed to a script include, logged,
+// or appended to through a route the fold does not follow (finding 1's fail-closed reading, as the text scan reads the
+// fold); a value's script after javascript: split across three or four parts, none with 6 of its characters (finding
+// 2); a decoding appended through `apply` and a literal's `split` then `join` appended (finding 3).
+test("FIX-156's round 14: the harmless neighbours of the fold's routes, the keyword across parts and the decodings are EXEC-QUERY-SCRIPT alone", () => {
+  const neverOrUnread = (f) => f.rule === "ANALYZER-INTERNAL" || NEVER_RULES.has(f.rule);
+  const files = { kgfixQ: "x_kg_a=javascript:kgfixRun(); " };
+  const at = (call) => `var x_kg = new GlideRecord('x_kg_table'); ${call}; x_kg.query();`;
+  for (const [call, given] of [
+    ["kgfixHand(A4S.params.kgfixQ)", files],
+    ["gs.info(A4S.params.kgfixQ)", files],
+    ["var kgfixO = {}; kgfixO.q = A4S.params.kgfixQ; var kgfixX = kgfixO.q; kgfixX += 'kgfixNext()'; kgfixHand(kgfixX)", files],
+    ["function kgfixG() { return A4S.params; } var kgfixX = kgfixG().kgfixQ; kgfixX += 'kgfixNext()'; kgfixHand(kgfixX)", files],
+    ["var kgfixQ = 'x_kg_a=java'; kgfixQ += 'scr'; kgfixQ += 'ipt:kgfixRun(); '; kgfixHand(kgfixQ)"],
+    ["var kgfixParts = ['x_kg_a=ja']; kgfixParts.push('vas'); kgfixParts.push('crip'); kgfixParts.push('t:kgfixRun(); '); kgfixHand(kgfixParts.join(''))"],
+    ["var kgfixQ = 'x_kg_a=java'; kgfixQ += 'scr'; kgfixQ += 'ipt:kgfixRun(); '; x_kg.addEncodedQuery(kgfixQ)"],
+    [
+      "var kgfixQ = 'x_kg_a=javascript:kgfixRun(); '; kgfixQ += String.fromCharCode.apply(null, [107, 103, 102, 105, 120, 78, 101, 120, 116, 40, 41]); kgfixHand(kgfixQ)",
+    ],
+    // A literal that parses alone, as the text scan pairs one that does not with such a script (round 12's false block).
+    ["var kgfixQ = 'x_kg_a=javascript:kgfixRun(); '; kgfixQ += 'kgfixNext(1,2)'.split(',').join(''); kgfixHand(kgfixQ)"],
+  ]) {
+    for (const text of [at(call), RHINO_LINE + at(call)]) {
+      const findings = analyze(text, given);
+      const blocks = [...new Set(findings.filter((f) => f.action === "block").map((f) => f.rule))].sort();
+      assert.deepEqual(blocks, text === at(call) ? ["EXEC-QUERY-SCRIPT"] : ["ES-SYNTAX", "EXEC-QUERY-SCRIPT"], text);
+      assert.deepEqual(findings.filter(neverOrUnread), [], text);
+      if (text === at(call)) assert.equal(decide(findings, { allow: ["EXEC-QUERY-SCRIPT"], reason: "x" }), "pass", text);
+    }
+  }
+});
+
+// FIX-156 review round 10's finding 5: a literal whose value's script is blank (it ends with javascript:), continued by
+// an append to its variable, a push into its list then a join, or the next element of a list joined, handed to code the
+// analyzer does not see, is X (EXEC-QUERY-SCRIPT) on both paths, as the same value joined by + is; with a write in the
+// text it goes on into (an ordinary table's bulk delete), --write does not lift it, and on the walk the write's own
+// refusal (FIX-265's: the script around it may change the global object) holds with --allow EXEC-QUERY-SCRIPT too.
+test("a blank value's script continued by an append, a push or a list joined is EXEC-QUERY-SCRIPT's, a write there too (FIX-156)", () => {
+  const write = JSON.stringify("var kgfixT = new GlideRecord('x_kg_table'); kgfixT.query(); kgfixT.deleteMultiple(); ''");
+  for (const call of [
+    `var kgfixQ = 'x_kg_a=javascript:'; kgfixQ += ${write}; kgfixHand(kgfixQ)`,
+    `var kgfixParts = ['x_kg_a=javascript:']; kgfixParts.push(${write}); kgfixHand(kgfixParts.join(''))`,
+    `kgfixHand(['x_kg_a=javascript:', ${write}].join(''))`,
+  ]) {
+    const script = `var x_kg = new GlideRecord('x_kg_table'); ${call}; x_kg.query();`;
+    for (const text of [script, `${RHINO_LINE}${script}`]) {
+      const findings = analyze(text);
+      assert.ok(
+        findings.some((f) => f.rule === "EXEC-QUERY-SCRIPT" && f.action === "block" && f.resolve === "approve"),
+        text,
+      );
+      assert.equal(decide(findings, { write: true, reason: "x" }), "block", text);
+    }
+    assert.equal(decide(analyze(script), { write: true, allow: ["EXEC-QUERY-SCRIPT"], reason: "x" }), "block", script);
   }
 });
 
@@ -7878,12 +8820,6 @@ const GAPS = [
     "SIDE-EMAIL needs a notification-like literal name",
   ],
   [
-    "javascript: in a query built at run time",
-    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_field=jXvascript:kgfix()'.replace('X', 'a')); x_kg.query();",
-    {},
-    "the analyzer does not evaluate replace, slice, fromCharCode or a value read at run time; B-953 covers queries built at run time",
-  ],
-  [
     "javascript: completed at run time from a known part of fewer than 6 of its characters",
     "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_field=java' + A4S.params.x_kg); x_kg.query();",
     {},
@@ -7914,28 +8850,10 @@ const GAPS = [
     "arguments passed to another function stops following the parameters: they are text built at run time (B-953)",
   ],
   [
-    "javascript: split across a parameter destructured from a variable",
-    "var x_kg = new GlideRecord('x_kg_table'); function x_kg_find({ x_kg_q }) { x_kg.addEncodedQuery('x_kg_field=j' + x_kg_q); x_kg.query(); } var x_kg_o = { x_kg_q: 'avascript:kgfix()' }; x_kg_find(x_kg_o);",
-    {},
-    "only an object or list literal is destructured: a property of another value is text built at run time (B-953)",
-  ],
-  [
     "javascript: through a record's field set and read back",
     "var x_kg = new GlideRecord('x_kg_table'); var x_kg_r = new GlideRecord('x_kg_table'); x_kg_r.setValue('x_kg_f', 'avascript:kgfix()'); x_kg.addEncodedQuery('x_kg_field=j' + x_kg_r.getValue('x_kg_f')); x_kg.query();",
     {},
     "a getter of a record gives field data; a field the script sets is not followed back to the read (B-953)",
-  ],
-  [
-    "javascript: split across an object property",
-    "var x_kg = new GlideRecord('x_kg_table'); var x_kg_o = {}; x_kg_o.q = 'x_kg_field=java'; x_kg_o.q += 'script:kgfix()'; x_kg.addEncodedQuery(x_kg_o.q); x_kg.query();",
-    {},
-    "a property is not followed: at the query it is text built at run time (B-953)",
-  ],
-  [
-    "javascript: allowed helper continued after a value the analyzer cannot follow",
-    "var x_kg = new GlideRecord('x_kg_table'); var x_kg_o = { q: 'x_kg_field=javascript:gs.getUserID()' }; x_kg.addEncodedQuery(x_kg_o.q + ',kgfix()'); x_kg.query();",
-    {},
-    "the property's string passes alone and the literal after it holds no javascript:; text built at run time is B-953's",
   ],
   [
     "javascript: ended by ^ as the analyzer models the platform's parser",
@@ -8171,21 +9089,9 @@ for (const [name, script, over, why] of GAPS) {
 // BLOCKED: the scan counts such a member on any use but data. FIX-285 moved the pin of a function run
 // with a record as its receiver: the scan counts it as a write on the record (B-036's rows, both paths).
 const SCAN_GAPS = [
-  // FIX-113 review round 1: the scan reads each literal alone, so a value's script that a + goes on
-  // with into the next literal is not read whole (a template's known text after a `${…}`, a review
-  // round 3 refusal, is a BLOCKED row now).
-  [
-    "javascript: value's script that a + goes on with into the next literal",
-    `${RHINO_LINE}kgfixPrepare(); var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_a=javascript:kgfixRun();' + 'kgfixNext('); x_kg.query();`,
-    "the scan reads each literal alone, as B-018's scan does (FIX-NEW-scan-joined-literal-never-body)",
-    { allow: ["EXEC-QUERY-SCRIPT"] },
-  ],
-  [
-    "javascript: whose literal ends with it, its script in the next literal",
-    `${RHINO_LINE}kgfixPrepare(); var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_a=javascript:' + 'kgfixNext('); x_kg.query();`,
-    "the scan reads each literal alone, as B-018's scan does (FIX-NEW-scan-joined-literal-never-body)",
-    { allow: ["EXEC-QUERY-SCRIPT"] },
-  ],
+  // FIX-113 review round 1 pinned here a value's script that a + goes on with into the next literal,
+  // which the scan read a literal at a time: FIX-156's step 4 reads it whole, and its two rows are
+  // BLOCKED rows now, as a template's known text after a `${…}` (review round 3) is.
   // FIX-113 review round 3: a string literal's bounds are read as the masker reads them, and a
   // quote it misreads before the literal (in an E4X literal's text, in a regular expression it takes
   // for a division) moves them: the never list reads the script up to the quote the masker closes

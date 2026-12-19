@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { JAVA_PACKAGES, JAVA_ROOTS } from "../../build/analyzer/java-roots.js";
 import { judgeScript } from "../../build/analyzer/verdict.js";
 import { maskSource } from "../../build/analyzer/fallback.js";
-import { partialSpellings, unmodeledScan } from "../../build/analyzer/scan-unmodeled.js";
+import { partialSpellings, scanFolds, unmodeledScan } from "../../build/analyzer/scan-unmodeled.js";
 import { NEVER_LIST, NEVER_RULES } from "../../build/never/index.js";
 import { RULE_CATALOG } from "../../build/analyzer/verdict.js";
 import { negativeCorpus } from "../support/analyzer-corpus.mjs";
@@ -1427,10 +1427,6 @@ const BOTH_NEIGHBOURS = [
   // Review round 5: a sum built in a loop or a callback where a run-time read joins in stays one the reader cannot tell
   // from a read, which makes no container form.
   [
-    "a for…of loop's sum joined with a run's parameter, decoded, kept in an object",
-    "var kgfixP = ['c2V0Q3Vy', 'cmVudEFw', 'cGxpY2F0aW9uSWQ='];\nvar kgfixE = '';\nfor (var kgfixQ of kgfixP) kgfixE += kgfixQ + A4S.params.kgfix_x;\nkgfixLib.run({ m: gs.base64Decode(kgfixE) }, gs);",
-  ],
-  [
     "a forEach callback's sum joined with a record's value, decoded, kept in an object",
     "var kgfixP = ['c2V0Q3Vy', 'cmVudEFw', 'cGxpY2F0aW9uSWQ='];\nvar kgfixE = '';\nvar kgfixR = new GlideRecord('x_kg_task');\nkgfixR.get(A4S.params.kgfix_id);\nkgfixP.forEach(function (kgfixQ) {\n  kgfixE = kgfixE + kgfixR.getValue(kgfixQ);\n});\nkgfixLib.run({ m: gs.base64Decode(kgfixE) }, gs);",
   ],
@@ -1441,10 +1437,6 @@ const BOTH_NEIGHBOURS = [
   [
     "a forEach callback's sum over a run-time list, decoded, kept in an object",
     "var kgfixE = '';\nString(A4S.params.kgfix_list).split(',').forEach(function (kgfixQ) {\n  kgfixE = kgfixE + kgfixQ;\n});\nkgfixLib.run({ m: gs.base64Decode(kgfixE) }, gs);",
-  ],
-  [
-    "a loop's variable written with a run's parameter, summed, decoded, kept in an object",
-    "var kgfixP = ['c2V0Q3Vy', 'cmVudEFw', 'cGxpY2F0aW9uSWQ='];\nvar kgfixE = '';\nfor (var kgfixQ of kgfixP) {\n  kgfixQ += A4S.params.kgfix_x;\n  kgfixE += kgfixQ;\n}\nkgfixLib.run({ m: gs.base64Decode(kgfixE) }, gs);",
   ],
   ["a run's parameter decrypted, kept in an object", "var kgfixO = { v: new GlideEncrypter().decrypt(A4S.params.kgfix_c) };\ngs.info(kgfixO.v.length);"],
   [
@@ -1462,6 +1454,26 @@ const BOTH_NEIGHBOURS = [
     "var kgfixA = [A4S.params.kgfix_a + '_done', A4S.params.kgfix_b + 'px'];\ngs.info(kgfixA.join());",
   ],
 ];
+// FIX-292 round 3: decoded sums where a run's parameter joins each of the script's own parts. A decoding that the
+// script's own text and a value read at run time both reach is at least the straddle's X (the lead's call on
+// decodings); the scan, which cannot tell how the parts join, refuses it as the never list where they may join into a
+// whole name.
+const DECODED_MIXES = [
+  [
+    "a for…of loop's sum joined with a run's parameter, decoded, kept in an object",
+    "var kgfixP = ['c2V0Q3Vy', 'cmVudEFw', 'cGxpY2F0aW9uSWQ='];\nvar kgfixE = '';\nfor (var kgfixQ of kgfixP) kgfixE += kgfixQ + A4S.params.kgfix_x;\nkgfixLib.run({ m: gs.base64Decode(kgfixE) }, gs);",
+  ],
+  [
+    "a loop's variable written with a run's parameter, summed, decoded, kept in an object",
+    "var kgfixP = ['c2V0Q3Vy', 'cmVudEFw', 'cGxpY2F0aW9uSWQ='];\nvar kgfixE = '';\nfor (var kgfixQ of kgfixP) {\n  kgfixQ += A4S.params.kgfix_x;\n  kgfixE += kgfixQ;\n}\nkgfixLib.run({ m: gs.base64Decode(kgfixE) }, gs);",
+  ],
+];
+for (const [name, script] of DECODED_MIXES) {
+  test(`a decoded mix is the straddle's X on the walk, and the scan refuses it: ${name}`, () => {
+    assertRefused(script, { never: false });
+    assert.equal(judge(RHINO_LINE + script).decision, "block");
+  });
+}
 for (const [name, script] of BOTH_NEIGHBOURS) {
   test(`a script with no form of the class gets no EXEC-UNMODELED, on both paths: ${name}`, () => {
     for (const text of [script, RHINO_LINE + script])
@@ -1488,7 +1500,8 @@ for (const [name, script] of NEIGHBOURS) {
 // copied and iterated in any form) is read by all three: a switch method's name so built and kept in a container is the
 // container form and names the switch (never-blocked, as its `+` join is); base64 parts of one so built and decoded into
 // a container are the script's own text (ruling (b)). With a run-time read among the parts, the decoding is one the
-// reader cannot tell from a read, which makes no form (the guard).
+// reader cannot tell from a read, and the runs its own parts make decoded are the straddle's X (the guard; the lead's
+// call on decodings).
 const READER_PARTS = {
   "a switch method's name": ["'setCurrent'", "'ApplicationId'"],
   "base64 parts of a switch method's name, decoded": ["'c2V0Q3Vy'", "'cmVudEFw'", "'cGxpY2F0aW9uSWQ='"],
@@ -1583,15 +1596,9 @@ for (const [form, build] of Object.entries(READER_FORMS)) {
     });
   }
   const guard = build(READER_GUARD) + READER_TAILS["base64 parts of a switch method's name, decoded"];
-  test(`the one reader reads ${form} with a run-time read among the parts as one it cannot tell: its decoding makes no container form, on both paths`, () => {
-    for (const text of [guard, RHINO_LINE + guard])
-      assert.ok(!judge(text).findings.some((f) => f.rule === RULE && /kept in a container/.test(f.message)), text);
-    assert.deepEqual(
-      judge(guard)
-        .findings.filter((f) => f.rule === RULE || f.never)
-        .map((f) => f.rule),
-      [],
-    );
+  test(`the one reader reads ${form} with a run-time read among the parts: its decoding is the straddle's X on the walk, and the scan refuses it`, () => {
+    assertRefused(guard, { never: false });
+    assert.equal(judge(RHINO_LINE + guard).decision, "block", guard);
   });
 }
 // Review round 6, finding 2: a listed table's and a switch method's name grown by `+=`, as the never list's own table
@@ -2074,10 +2081,10 @@ test("a record's field written with a run-time value before a stem's last letter
 // routes to the script's own code below (a `bind`, a function returned by another, a callback, a closure, `new`, an
 // async function's value, a method's `this`, a getter, a caught value of its own `throw`, a spread) are read as a
 // direct call is, and a write through `this` or a parameter as one into the container; where the reader knows the
-// script's own code gives a value it does not follow, it is the script's own text it cannot spell. Some routes of the
-// script's own code the reader does not follow still read as one it cannot tell (FIX-292). Each form builds a switch method's name, or the base64
-// of one that is decoded, from the script's own literals and keeps it in a container handed with gs to code the
-// analyzer does not see: never-blocked with no flag, on both paths.
+// script's own code gives a value it does not follow, it is the script's own text it cannot spell (FIX-292's routes
+// are below). Each form builds a switch method's name, or the base64 of one that is decoded, from the script's own
+// literals and keeps it in a container handed with gs to code the analyzer does not see: never-blocked with no flag, on
+// both paths.
 const codesOf = (t) => [...t].map((c) => c.charCodeAt(0)).join(", ");
 const halvesOf = (t) => `'${t.slice(0, 5)}' + '${t.slice(5)}'`;
 const ROUTED_FORMS = {
@@ -2261,6 +2268,564 @@ test("round 8's defaults keep a run-time value one the reader cannot tell throug
   }
 });
 
+// FIX-292: a reading the analyzer cannot follow is any text unless a run-time read or unseen code may reach it. Each
+// route of FIX-152's review round 9 (finding 1) that read the script's own code as one the reader cannot tell, or as a
+// value read at run time, builds a switch method's name (or the base64 of one, decoded) from the script's own literals
+// only, kept in a container handed with gs to unseen code: never-blocked on both paths.
+const halvesAt = (t) => [t.slice(0, 10), t.slice(10)];
+const FIX292_ROUTES = {
+  "an own function's arguments by index": (t) =>
+    `function kgfixF() {\n  return arguments[0] + arguments[1];\n}\nvar kgfixE = kgfixF('${halvesAt(t)[0]}', '${halvesAt(t)[1]}');`,
+  "an own function's arguments joined by Array.prototype.join.call": (t) =>
+    `function kgfixF() {\n  return Array.prototype.join.call(arguments, '');\n}\nvar kgfixE = kgfixF('${halvesAt(t)[0]}', '${halvesAt(t)[1]}');`,
+  "an own function's rest parameter": (t) =>
+    `function kgfixF(...kgfixP) {\n  return kgfixP.join('');\n}\nvar kgfixE = kgfixF('${halvesAt(t)[0]}', '${halvesAt(t)[1]}');`,
+  "an own tagged template's tag": (t) =>
+    `function kgfixT(kgfixS, kgfixA) {\n  return kgfixS[0] + kgfixA;\n}\nvar kgfixE = kgfixT\`${halvesAt(t)[0]}\${'${halvesAt(t)[1]}'}\`;`,
+  "Object.entries pairs read in a callback": (t) =>
+    `var kgfixO = { a: '${halvesAt(t)[0]}', b: '${halvesAt(t)[1]}' };\nvar kgfixE = '';\nObject.entries(kgfixO).forEach(function (kgfixP) {\n  kgfixE += kgfixP[1];\n});`,
+  "a member of an own prototype made by Object.create": (t) =>
+    `var kgfixO = Object.create({ a: '${halvesAt(t)[0]}', b: '${halvesAt(t)[1]}' });\nvar kgfixE = kgfixO.a + kgfixO.b;`,
+  "a super method call": (t) =>
+    `class KgfixA {\n  m() {\n    return '${t}';\n  }\n}\nclass KgfixB extends KgfixA {\n  m() {\n    return super.m();\n  }\n}\nvar kgfixE = new KgfixB().m();`,
+  "Array.prototype.map.call over own text": (t) => `var kgfixE = Array.prototype.map.call('${t}', function (kgfixC) {\n  return kgfixC;\n}).join('');`,
+  "a caught value an own function throws": (t) =>
+    `function kgfixF() {\n  throw '${halvesAt(t)[0]}' + '${halvesAt(t)[1]}';\n}\nvar kgfixE;\ntry {\n  kgfixF();\n} catch (kgfixX) {\n  kgfixE = kgfixX;\n}`,
+  "an own Error's message": (t) =>
+    `function kgfixF() {\n  throw new Error('${halvesAt(t)[0]}' + '${halvesAt(t)[1]}');\n}\nvar kgfixE;\ntry {\n  kgfixF();\n} catch (kgfixX) {\n  kgfixE = kgfixX.message;\n}`,
+  "a function an own function returns inside a list": (t) =>
+    `function kgfixMk() {\n  return [function (kgfixP) {\n    return kgfixP + '${halvesAt(t)[1]}';\n  }];\n}\nvar kgfixE = kgfixMk()[0]('${halvesAt(t)[0]}');`,
+  "this given by call": (t) =>
+    `function kgfixF() {\n  return this.a + this.b;\n}\nvar kgfixE = kgfixF.call({ a: '${halvesAt(t)[0]}', b: '${halvesAt(t)[1]}' });`,
+  "this given by bind": (t) =>
+    `function kgfixF() {\n  return this.a + this.b;\n}\nvar kgfixG = kgfixF.bind({ a: '${halvesAt(t)[0]}', b: '${halvesAt(t)[1]}' });\nvar kgfixE = kgfixG();`,
+  "destructuring a variable that holds an own nested object": (t) =>
+    `var kgfixO = { a: { m: '${halvesAt(t)[0]}', n: '${halvesAt(t)[1]}' } };\nvar { a: kgfixA } = kgfixO;\nvar kgfixE = kgfixA.m + kgfixA.n;`,
+  "a Symbol.toPrimitive conversion method": (t) =>
+    `var kgfixO = {\n  [Symbol.toPrimitive]() {\n    return '${halvesAt(t)[0]}' + '${halvesAt(t)[1]}';\n  },\n};\nvar kgfixE = '' + kgfixO;`,
+  "Reflect.apply of String.prototype.concat": (t) => `var kgfixE = Reflect.apply(String.prototype.concat, '${halvesAt(t)[0]}', ['${halvesAt(t)[1]}']);`,
+  "a code list's element plus a number": (t) =>
+    `var kgfixC = [${[...t].map((c) => c.charCodeAt(0) - 1).join(", ")}];\nvar kgfixE = '';\nfor (var kgfixQ of kgfixC) kgfixE += String.fromCharCode(kgfixQ + 1);`,
+  "codes through split and map(Number), spread": (t) => `var kgfixE = String.fromCharCode(...'${codesOf(t).replaceAll(" ", "")}'.split(',').map(Number));`,
+  "codes through split and map(Number), applied": (t) =>
+    `var kgfixE = String.fromCharCode.apply(null, '${codesOf(t).replaceAll(" ", "")}'.split(',').map(Number));`,
+  "String.fromCharCode.apply with String as this": (t) => `var kgfixC = [${codesOf(t)}];\nvar kgfixE = String.fromCharCode.apply(String, kgfixC);`,
+  "a forEach callback's array parameter, an element written": (t) =>
+    `var kgfixL = ['x', 'y'];\nkgfixL.forEach(function (kgfixV, kgfixI, kgfixA) {\n  kgfixA[kgfixI] = ['${halvesAt(t)[0]}', '${halvesAt(t)[1]}'][kgfixI];\n});\nvar kgfixE = kgfixL.join('');`,
+  "a map arrow's array parameter, a push": (t) =>
+    `var kgfixL = ['${halvesAt(t)[0]}'];\nkgfixL.map((kgfixV, kgfixI, kgfixA) => kgfixA.length < 2 && kgfixA.push('${halvesAt(t)[1]}'));\nvar kgfixE = kgfixL.join('');`,
+  "a reduce callback's array parameter, an unshift": (t) =>
+    `var kgfixL = ['${halvesAt(t)[1]}'];\nkgfixL.reduce(function (kgfixS, kgfixV, kgfixI, kgfixA) {\n  if (kgfixI === 0) kgfixA.unshift('${halvesAt(t)[0]}');\n  return kgfixS;\n}, '');\nvar kgfixE = kgfixL.join('');`,
+  "a list changed by an own function": (t) =>
+    `var kgfixL = ['${halvesAt(t)[0]}'];\nfunction kgfixAdd(kgfixX) {\n  kgfixX.push('${halvesAt(t)[1]}');\n}\nkgfixAdd(kgfixL);\nvar kgfixE = kgfixL.join('');`,
+  "a list changed through an alias": (t) =>
+    `var kgfixL = ['${halvesAt(t)[0]}'];\nvar kgfixA = kgfixL;\nkgfixA.push('${halvesAt(t)[1]}');\nvar kgfixE = kgfixL.join('');`,
+  "a list index set by Object.defineProperty": (t) =>
+    `var kgfixL = ['${halvesAt(t)[0]}', 'x'];\nObject.defineProperty(kgfixL, 1, { value: '${halvesAt(t)[1]}' });\nvar kgfixE = kgfixL.join('');`,
+};
+for (const [form, build] of Object.entries(FIX292_ROUTES))
+  for (const [what, text, tail] of OWN_TEXT_USES) {
+    const script = build(text) + tail;
+    test(`FIX-292: the script's own code read through ${form}; ${what} so built, kept in a container, is never-blocked on both paths`, () => {
+      assertRefused(script, { never: true });
+      assertNeverRefused(RHINO_LINE + script);
+    });
+  }
+// FIX-292 (review round 9, finding 1(d), and finding 2): a container written through a target the reader resolves to
+// no holder (a list's element, a wrapper around it, an own function's value), or filled through an alias the scan read
+// as none of it (a member kept by another variable, a callback's list parameter, a list given to a callback as its
+// element), then handed on: never-blocked on both paths.
+const FIX292_WRITES = {
+  "a list's element": "var kgfixO = {};\nvar kgfixH = [kgfixO];\nkgfixH[0].m = 'setCurrentAp' + 'plicationId';\nkgfixLib.run(kgfixO, gs);",
+  "a list literal's element": "var kgfixO = {};\n[kgfixO][0].m = 'setCurrentAp' + 'plicationId';\nkgfixLib.run(kgfixO, gs);",
+  "a holder object's member": "var kgfixO = {};\nvar kgfixH = { o: kgfixO };\nkgfixH.o.m = 'setCurrentAp' + 'plicationId';\nkgfixLib.run(kgfixO, gs);",
+  "an own function's return value":
+    "var kgfixO = {};\nfunction kgfixGet() {\n  return kgfixO;\n}\nkgfixGet().m = 'setCurrentAp' + 'plicationId';\nkgfixLib.run(kgfixO, gs);",
+  "a choice around the container":
+    "var kgfixO = {};\nvar kgfixP = {};\n(kgfixLib.c ? kgfixO : kgfixP).m = 'setCurrentAp' + 'plicationId';\nkgfixLib.run(kgfixO, gs);",
+  "a comma around the container": "var kgfixO = {};\n(0, kgfixO).m = 'setCurrentAp' + 'plicationId';\nkgfixLib.run(kgfixO, gs);",
+  "an || around the container": "var kgfixO = {};\n(kgfixO || {}).m = 'setCurrentAp' + 'plicationId';\nkgfixLib.run(kgfixO, gs);",
+  "an assignment around the container": "var kgfixO = {};\nvar kgfixP;\n(kgfixP = kgfixO).m = 'setCurrentAp' + 'plicationId';\nkgfixLib.run(kgfixO, gs);",
+  "Array.prototype.push.call, decoded": `var kgfixL = [];\nArray.prototype.push.call(kgfixL, '${SWITCH_BASE64}');\nkgfixLib.run({ m: gs.base64Decode(kgfixL.join('')) }, gs);`,
+  // A decoder reads the element it is given: no fill by code the analyzer does not see (review round 1's differential).
+  "Array.prototype.push.call, an element decoded": `var kgfixL = [];\nArray.prototype.push.call(kgfixL, '${SWITCH_BASE64}');\nkgfixLib.run({ m: gs.base64Decode(kgfixL[0]) }, gs);`,
+  "a member kept by another variable, filled there":
+    "var kgfixC = { f: [] };\nvar kgfixF = kgfixC.f;\nkgfixF.push('setCurrentApplicatio');\nkgfixLib.run({ m: kgfixC.f.join('') + 'nId' }, gs);",
+  "a callback's list parameter, filled there":
+    "var kgfixL = ['x'];\nkgfixL.forEach(function (kgfixV, kgfixI, kgfixA) {\n  kgfixA.push('setCurrentApplicatio');\n});\nkgfixLib.run({ m: kgfixL.join('') + 'nId' }, gs);",
+  "a list a callback is given as its element, filled there":
+    "var kgfixL = [];\n[kgfixL].forEach(function (kgfixX) {\n  kgfixX.push('setCurrentApplicatio');\n});\nkgfixLib.run({ m: kgfixL.join('') + 'nId' }, gs);",
+};
+for (const [how, script] of Object.entries(FIX292_WRITES)) {
+  test(`FIX-292: a switch method's name written or filled through ${how}, handed on, is never-blocked on both paths`, () => {
+    assertRefused(script, { never: true });
+    assertNeverRefused(RHINO_LINE + script);
+  });
+}
+// FIX-292: another variable that holds a member of the script's own object, or its own method's value, handed on in the
+// container is no fill of that object: the name the object's own literals join keeps the container form, on both paths.
+const FIX292_HELD = {
+  "a function-style constructor's field":
+    "function KgfixBox() {\n  this.m = ['setCu', 'rrentApplicationId'].join('');\n}\nvar kgfixB = new KgfixBox();\nvar kgfixE = kgfixB.m;\nkgfixLib.run({ m: kgfixE }, gs);",
+  "an own object's method's value":
+    "var kgfixO = {\n  f: function () {\n    return ['setCu', 'rrentApplicationId'].join('');\n  },\n};\nvar kgfixE = kgfixO.f();\nkgfixLib.run({ m: kgfixE }, gs);",
+};
+for (const [how, script] of Object.entries(FIX292_HELD)) {
+  test(`FIX-292: ${how} kept by another variable that a container hands on stays the script's own text, on both paths`, () => {
+    assertRefused(script, { never: true });
+    assertNeverRefused(RHINO_LINE + script);
+  });
+}
+// FIX-292's guards: the same routes with the name's head a value read at run time keep it one the reader cannot tell:
+// no never row on either path, and an --allow of the X the script gets lifts it (the straddle where it forms).
+/**
+ * The straddle's X (the lead's call of 05:02, 2026-12-18): EXEC-UNMODELED and no never row, no pass; with --allow of its
+ * X rules and --force --write, it runs, or only a refusal no flag lowers holds it (META-WRAPPER-INTERNAL's).
+ */
+function assertUnlockable(script) {
+  const first = judge(script);
+  assert.ok(!first.findings.some((f) => f.never), `never-blocked: ${first.findings.filter((f) => f.never).map((f) => f.rule)}\n${script}`);
+  assert.ok(
+    first.findings.some((f) => f.rule === RULE),
+    `no X: ${first.findings.map((f) => f.rule)}\n${script}`,
+  );
+  const allow = [...new Set(first.findings.map((f) => f.rule))].filter((rule) => tierOf(rule) === "X" && !NEVER_RULES.has(rule));
+  const allowed = judge(script, { write: true, force: true, allow, allowHeavy: true, reason: "approved write" });
+  const held = allowed.findings.filter((f) => f.action === "block");
+  assert.ok(
+    ["pass", "warn"].includes(allowed.decision) || held.every((f) => !f.never && tierOf(f.rule) === "R"),
+    `--allow ${allow.join(" ")}: ${allowed.decision} ${held.map((f) => f.rule)}\n${script}`,
+  );
+}
+test("FIX-292's guards: a run-time read through the same routes is not never-blocked, and the allow lifts it, on both paths", () => {
+  const head = "A4S.params.kgfix_h";
+  for (const script of [
+    `function kgfixF() {\n  return arguments[0] + arguments[1];\n}\nvar kgfixE = kgfixF(${head}, 'ApplicationId');`,
+    `function kgfixF() {\n  return Array.prototype.join.call(arguments, '');\n}\nvar kgfixE = kgfixF(${head}, 'ApplicationId');`,
+    `function kgfixF(...kgfixP) {\n  return kgfixP.join('');\n}\nvar kgfixE = kgfixF(${head}, 'ApplicationId');`,
+    `var kgfixO = { a: ${head}, b: 'ApplicationId' };\nvar kgfixE = '';\nObject.entries(kgfixO).forEach(function (kgfixP) {\n  kgfixE += kgfixP[1];\n});`,
+    `var kgfixP = { m: ${head} + 'ApplicationId' };\nvar kgfixO = Object.create(kgfixP);\nvar kgfixE = kgfixO.m;`,
+    `var kgfixO = Object.create({ m: ${head} + 'ApplicationId' });\nvar kgfixE = kgfixO.m;`,
+    `function kgfixF() {\n  throw ${head} + 'ApplicationId';\n}\nvar kgfixE;\ntry {\n  kgfixF();\n} catch (kgfixX) {\n  kgfixE = kgfixX;\n}`,
+    `function kgfixF() {\n  return this.m;\n}\nvar kgfixE = kgfixF.call({ m: ${head} + 'ApplicationId' });`,
+    `var kgfixO = { a: { m: ${head} + 'ApplicationId' } };\nvar { a: { m: kgfixE } } = kgfixO;`,
+    `var kgfixO = { a: { m: ${head} + 'ApplicationId' } };\nvar { a: kgfixA } = kgfixO;\nvar kgfixE = kgfixA.m;`,
+    `var kgfixE = Reflect.apply(String.prototype.concat, ${head}, ['ApplicationId']);`,
+    `var kgfixL = [${head}];\nkgfixL.map((kgfixV, kgfixI, kgfixA) => kgfixA.length < 2 && kgfixA.push('ApplicationId'));\nvar kgfixE = kgfixL.join('');`,
+    `var kgfixL = [${head}];\nfunction kgfixAdd(kgfixX) {\n  kgfixX.push('ApplicationId');\n}\nkgfixAdd(kgfixL);\nvar kgfixE = kgfixL.join('');`,
+    `var kgfixL = [${head}];\nvar kgfixA = kgfixL;\nkgfixA.push('ApplicationId');\nvar kgfixE = kgfixL.join('');`,
+    `var kgfixC = { f: [] };\nvar kgfixF = kgfixC.f;\nkgfixF.push(${head} + 'Applicatio');\nvar kgfixE = kgfixC.f.join('') + 'nId';`,
+    `var kgfixL = ['x'];\nkgfixL.forEach(function (kgfixV, kgfixI, kgfixA) {\n  kgfixA.push(${head});\n});\nvar kgfixE = kgfixL.join('') + 'nId';`,
+    `var kgfixE;\nkgfixLib.each(function (kgfixP) {\n  kgfixE = kgfixP + 'ApplicationId';\n});`,
+    `var kgfixE;\ntry {\n  kgfixLib.go();\n} catch (kgfixX) {\n  kgfixE = kgfixX + 'ApplicationId';\n}`,
+  ])
+    for (const text of [script, RHINO_LINE + script]) assertUnlockable(`${text}\nkgfixLib.run({ m: kgfixE }, gs);`);
+  // The accepted false block of the alias's push (FIX-152 round 9's finding 3): a run-time value pushed through a
+  // member kept by another variable, joined before a stem's last letters, is the straddle, X and unlockable.
+  const pushed = `var kgfixC = { f: [] };\nvar kgfixF = kgfixC.f;\nkgfixF.push(${head} + 'Applicatio');\nkgfixLib.run({ m: kgfixC.f.join('') + 'nId' }, gs);`;
+  assertRefused(pushed, { never: false });
+  // A function the script's own code never runs: only code the analyzer does not see may run it, with any value.
+  assertUnlockable("function kgfixF(kgfixP) {\n  kgfixLib.run({ m: kgfixP + 'ApplicationId' }, gs);\n}");
+  // A function an own function returns inside a list, given a run-time head: the straddle on the walk. The scan does
+  // not follow the function's parameter; its text test reads it as the script's own text (FIX-152's ruling (A)), so the
+  // scan never-blocks it: a false block, named in FIX-292's Outcome.
+  const listed = `function kgfixMk() {\n  return [function (kgfixP) {\n    return kgfixP + 'ApplicationId';\n  }];\n}\nvar kgfixE = kgfixMk()[0](${head});\nkgfixLib.run({ m: kgfixE }, gs);`;
+  assertUnlockable(listed);
+  assertRefused(RHINO_LINE + listed, { never: true });
+  // `this` of a plain call is the global object, whose members are read at run time; no own text reaches it: no form.
+  for (const text of ["", RHINO_LINE]) {
+    const plain = `${text}function kgfixF() {\n  return this.m;\n}\nvar kgfixE = kgfixF();\nkgfixLib.run({ m: kgfixE }, gs);`;
+    assert.ok(!judge(plain).findings.some((f) => f.never || f.rule === RULE), plain);
+  }
+});
+// FIX-292, the lead's call of 00:25 (2026-12-18): a literal that alone spells a switch method's whole name is the
+// script's own text naming a target, whatever a value read at run time fills or joins to it; kept in a container handed
+// on it is never-blocked, the template a replacement fills and the `+` join alike, on both paths. A name that is whole
+// only with its run-time part is the straddle: X, which --allow lifts.
+const RECORD = "var kgfixGr = new GlideRecord('x_kg_task');\nkgfixGr.get(A4S.params.kgfix_id);\n";
+const VALUE = "kgfixGr.getValue('number')";
+const WHOLE_NAME = {
+  "a `+` join after it": `var kgfixT = 'setCurrentApplicationId' + ${VALUE};`,
+  "a `+` join before it": `var kgfixT = ${VALUE} + 'setCurrentApplicationId';`,
+  concat: `var kgfixT = 'setCurrentApplicationId'.concat(${VALUE});`,
+  "a template literal": `var kgfixT = \`setCurrentApplicationId\${${VALUE}}\`;`,
+  "an own template a replace callback fills": `var kgfixT = 'setCurrentApplicationId{x}'.replace('{x}', function () {\n  return ${VALUE};\n});`,
+  "an own template an arrow fills by a pattern": `var kgfixT = '{x}setCurrentApplicationId'.replace(/\\{x\\}/, () => ${VALUE});`,
+  "an own template replaceAll fills around it": `var kgfixT = '{x}setCurrentApplicationId{x}'.replaceAll('{x}', function () {\n  return ${VALUE};\n});`,
+  "an own template a text replacement fills": `var kgfixT = 'setCurrentApplicationId{x}'.replace('{x}', ${VALUE});`,
+  "an own template a replacement run by .call fills": `var kgfixT = String.prototype.replace.call('setCurrentApplicationId{x}', '{x}', function () {\n  return ${VALUE};\n});`,
+  "an own template an empty text's replacement run by .call fills": `var kgfixT = ''.replace.call('{x}setCurrentApplicationId', '{x}', ${VALUE});`,
+  // Folded by OD-77 E17-Q1 (the lane lead's call of 03:30, 2026-12-18): the same template through `.apply`.
+  "an own template a replacement run by .apply fills by a callback": `var kgfixT = String.prototype.replace.apply('setCurrentApplicationId{x}', ['{x}', function () {\n  return ${VALUE};\n}]);`,
+  "an own template an empty text's replacement run by .apply fills": `var kgfixT = ''.replace.apply('{x}setCurrentApplicationId', ['{x}', ${VALUE}]);`,
+  "an own template replaceAll run by .apply fills around it": `var kgfixT = String.prototype.replaceAll.apply('{x}setCurrentApplicationId{x}', ['{x}', function () {\n  return ${VALUE};\n}]);`,
+  "an own template a replacement run by .apply fills from a variable's list": `var kgfixA = ['{x}', ${VALUE}];\nvar kgfixT = String.prototype.replace.apply('setCurrentApplicationId{x}', kgfixA);`,
+  "an own template a replacement run by .apply fills from a list named elsewhere too": `var kgfixA = ['{x}', ${VALUE}];\ngs.info(kgfixA.length);\nvar kgfixT = String.prototype.replace.apply('setCurrentApplicationId{x}', kgfixA);`,
+  "an own template a replacement run by .apply fills from a list filled by push": `var kgfixA = [];\nkgfixA.push('{x}');\nkgfixA.push(${VALUE});\nvar kgfixT = String.prototype.replace.apply('setCurrentApplicationId{x}', kgfixA);`,
+  "the update-set switch in an own template": `var kgfixT = 'setCurrentUpdateSetId{x}'.replace('{x}', function () {\n  return ${VALUE};\n});`,
+  "a callback that returns the name or a record's value": `var kgfixT = '{x}'.replace('{x}', function () {\n  return A4S.params.kgfix_c ? 'setCurrentApplicationId' : ${VALUE};\n});`,
+  "a callback that returns the name joined with a record's value": `var kgfixT = '{x}'.replace('{x}', function () {\n  return 'setCurrentApplicationId' + ${VALUE};\n});`,
+  "two fills, a record's value, then the name by an own callback": `var kgfixT = '{a}{b}'.replace('{a}', ${VALUE}).replace('{b}', function () {\n  return 'setCurrentApplicationId';\n});`,
+  "the capture group a callback reads from arguments": "var kgfixT = 'setCurrentApplicationId'.replace(/(\\w+)/, function () {\n  return arguments[1];\n});",
+  "the capture group a callback reads from its rest parameter":
+    "var kgfixT = 'setCurrentApplicationId'.replace(/(\\w+)/, function (...kgfixA) {\n  return kgfixA[1];\n});",
+  "an own helper a callback joins the groups by":
+    "function kgfixJoin() {\n  return Array.prototype.join.call(arguments, '');\n}\nvar kgfixT = 'xsetCurrentApplicationId'.replace(/x(set)(Current)(ApplicationId)/, function (m, a, b, c) {\n  return kgfixJoin(a, b, c);\n});",
+  "a callback handed by its name": "function kgfixFill() {\n  return 'setCurrentApplicationId';\n}\nvar kgfixT = '{x}'.replace('{x}', kgfixFill);",
+  "an own object's method as the callback":
+    "var kgfixO = {\n  fill: function () {\n    return 'setCurrentApplicationId';\n  },\n};\nvar kgfixT = '{x}'.replace('{x}', kgfixO.fill);",
+  "a choice of own functions as the callback":
+    "function kgfixA() {\n  return 'setCurrentApplicationId';\n}\nfunction kgfixB() {\n  return 'x';\n}\nvar kgfixT = '{x}'.replace('{x}', A4S.params.kgfix_c ? kgfixA : kgfixB);",
+  // Review round 1's finding 6, folded by OD-77 E17-Q1: a text, JSON or encoding operation after the fill or the join
+  // keeps the literal's form, as does a replacement whose callback gives it.
+  "a trim after the filled template": `var kgfixT = 'setCurrentApplicationId{x}'.replace('{x}', function () {\n  return ${VALUE};\n}).trim();`,
+  "a conversion to text after the filled template": `var kgfixT = String('setCurrentApplicationId{x}'.replace('{x}', function () {\n  return ${VALUE};\n}));`,
+  "toString after the filled template": `var kgfixT = 'setCurrentApplicationId{x}'.replace('{x}', function () {\n  return ${VALUE};\n}).toString();`,
+  "a slice of the `+` join that keeps it": `var kgfixT = ('setCurrentApplicationId' + ${VALUE}).slice(0, 40);`,
+  "the `+` join URL-encoded": `var kgfixT = encodeURIComponent('setCurrentApplicationId' + ${VALUE});`,
+  "the `+` join URL-decoded": `var kgfixT = decodeURIComponent('setCurrentApplicationId' + ${VALUE});`,
+  "the `+` join turned to JSON": `var kgfixT = JSON.stringify('setCurrentApplicationId' + ${VALUE});`,
+  "a pad with a run-time filler": `var kgfixT = 'setCurrentApplicationId'.padEnd(40, ${VALUE});`,
+  "the replacement kept in a variable, run by .call": `var kgfixR = String.prototype.replace;\nvar kgfixT = kgfixR.call('setCurrentApplicationId{x}', '{x}', ${VALUE});`,
+  "a record's value whose replacement callback gives it": `var kgfixT = ${VALUE}.replace(/x/, function () {\n  return 'setCurrentApplicationId';\n});`,
+  "an own function that gives it joined with its parameter": `function kgfixF(kgfixP) {\n  return 'setCurrentApplicationId' + kgfixP;\n}\nvar kgfixT = kgfixF(${VALUE});`,
+  "a split, then a join by a run-time separator": `var kgfixT = 'setCurrentApplicationId x'.split(' ').join(${VALUE});`,
+};
+const WHOLE_NAME_NEIGHBOURS = {
+  "a run-time head before a name's tail, by `+`": `var kgfixT = ${VALUE} + 'ionId';`,
+  "an own prefix before a run-time tail, by `+`": `var kgfixT = 'setCurrent' + ${VALUE};`,
+  "a run-time head a callback fills before an own tail": `var kgfixT = '{x}ionId'.replace('{x}', function () {\n  return ${VALUE};\n});`,
+  "an own prefix before a run-time tail a callback fills": `var kgfixT = 'setCurrent{x}'.replace('{x}', function () {\n  return ${VALUE};\n});`,
+  "an own prefix and suffix around a run-time fill": `var kgfixT = 'setCurrent{x}Id'.replace('{x}', function () {\n  return ${VALUE};\n});`,
+  "an own prefix before a run-time tail a text replacement fills": `var kgfixT = 'setCurrent{x}'.replace('{x}', ${VALUE});`,
+  "an own prefix before a run-time tail a replacement run by .call fills": `var kgfixT = String.prototype.replace.call('setCurrent{x}', '{x}', function () {\n  return ${VALUE};\n});`,
+  "an own prefix before a run-time tail a replacement run by .apply fills by a callback": `var kgfixT = String.prototype.replace.apply('setCurrent{x}', ['{x}', function () {\n  return ${VALUE};\n}]);`,
+  "an own prefix before a run-time tail a replacement run by .apply fills from a variable's list": `var kgfixA = ['{x}', ${VALUE}];\nvar kgfixT = ''.replace.apply('setCurrent{x}', kgfixA);`,
+  "a run-time fill, then a name's tail by `+`": `var kgfixT = '{x}'.replace('{x}', function () {\n  return ${VALUE};\n}) + 'ionId';`,
+  "an own prefix before a callback by its name that returns a record's value": `function kgfixFill() {\n  return ${VALUE};\n}\nvar kgfixT = 'setCurrent{x}'.replace('{x}', kgfixFill);`,
+  // Review round 1's finding 6: the same routes with an own prefix the run-time part completes.
+  "a pad of an own prefix with a run-time filler": `var kgfixT = 'setCurrent'.padEnd(40, ${VALUE});`,
+  "a record's value whose replacement callback gives an own prefix": `var kgfixT = ${VALUE}.replace(/x/, function () {\n  return 'setCurrent';\n});`,
+  "a record's value an own prefix replaces into": `var kgfixT = ${VALUE}.replace(/x/, 'setCurrent');`,
+  "an own prefix joined by concat run by .call": `var kgfixT = String.prototype.concat.call('setCurrent', ${VALUE});`,
+  "an own prefix split, then joined by a run-time separator": `var kgfixT = 'setCurrent x'.split(' ').join(${VALUE});`,
+  "a trim after an own prefix's template": `var kgfixT = 'setCurrent{x}'.replace('{x}', function () {\n  return ${VALUE};\n}).trim();`,
+  "an own prefix's `+` join URL-encoded": `var kgfixT = encodeURIComponent('setCurrent' + ${VALUE});`,
+  "an own prefix's `+` join turned to JSON": `var kgfixT = JSON.stringify('setCurrent' + ${VALUE});`,
+  "an own prefix's `+` join sliced": `var kgfixT = ('setCurrent' + ${VALUE}).slice(0, 40);`,
+  "an own prefix's template, the replacement kept in a variable": `var kgfixR = String.prototype.replace;\nvar kgfixT = kgfixR.call('setCurrent{x}', '{x}', ${VALUE});`,
+  "an own function that gives an own prefix joined with its parameter": `function kgfixF(kgfixP) {\n  return 'setCurrent' + kgfixP;\n}\nvar kgfixT = kgfixF(${VALUE});`,
+};
+for (const [form, line] of Object.entries(WHOLE_NAME)) {
+  const script = `${RECORD}${line}\nkgfixLib.run({ m: kgfixT }, gs);`;
+  test(`FIX-292, the whole name: ${form}, kept in a container handed on, is never-blocked on both paths`, () => {
+    assertRefused(script, { never: true });
+    assertNeverRefused(RHINO_LINE + script);
+  });
+}
+for (const [form, line] of Object.entries(WHOLE_NAME_NEIGHBOURS)) {
+  const script = `${RECORD}${line}\nkgfixLib.run({ m: kgfixT }, gs);`;
+  test(`FIX-292, the whole name's neighbour: ${form} is the straddle, X and unlocked by --allow, on both paths`, () => {
+    assertRefused(script, { never: false });
+    assertRefused(RHINO_LINE + script, { never: false });
+  });
+}
+// FIX-292 (FIX-152 round 11's probes): the language's replacement or list method run by `.call` or by `Reflect.apply`,
+// filling a template from the script's own object: its callback's returns, the script's own text, never-blocked on
+// both paths.
+const OWN_DATA = "var kgfixD = { a: 'setCurrent', b: 'ApplicationId' };\n";
+const OWN_FILLS = {
+  "a replacement run by Reflect.apply":
+    "var kgfixT = Reflect.apply(String.prototype.replace, '{a}{b}', [/\\{(\\w+)\\}/g, function (m, k) {\n  return kgfixD[k];\n}]);",
+  "a replacement run by .call": "var kgfixT = String.prototype.replace.call('{a}{b}', /\\{(\\w+)\\}/g, function (m, k) {\n  return kgfixD[k];\n});",
+  "a list's map run by Reflect.apply": "var kgfixT = Reflect.apply(Array.prototype.map, ['a', 'b'], [function (k) {\n  return kgfixD[k];\n}]).join('');",
+};
+for (const [how, line] of Object.entries(OWN_FILLS)) {
+  const script = `${OWN_DATA}${line}\nkgfixLib.run({ m: kgfixT }, gs);`;
+  test(`FIX-292: a template filled from the script's own object by ${how}, kept in a container, is never-blocked on both paths`, () => {
+    assertRefused(script, { never: true });
+    assertNeverRefused(RHINO_LINE + script);
+  });
+}
+// FIX-292, review round 1 (the item's round 2). Each keeps the halves of a switch method's name (or its base64, decoded)
+// in a container handed on. Findings 1 to 3: a list first written with numbers holds text once text is put in; an own
+// object's `length` member is no number; `this` of a function run as an element of its own `arguments` is that object;
+// an own object's method named like a list's or a text's may fill what it is given. Finding 4 (the lead's call of
+// 05:02, 2026-12-18): a value read at run time beside them in the same object, or in another call of the same function,
+// leaves the script's own text its form. Finding 5: the scan's siblings of round 9's routes. Never-blocked on both paths.
+const [HEAD, TAIL] = ["setCurrentAp", "plicationId"];
+const [B64_HEAD, B64_TAIL] = [SWITCH_BASE64.slice(0, 12), SWITCH_BASE64.slice(12)];
+const keepIn = (value) => `\nkgfixLib.run({ m: ${value} }, gs);`;
+const FIX292_R2_NEVER = {
+  "halves pushed into a list of numbers": `var kgfixL = [1];\nkgfixL.push('${HEAD}', '${TAIL}');\nvar kgfixE = kgfixL[1] + kgfixL[2];${keepIn("kgfixE")}`,
+  "halves written into a list of numbers": `var kgfixL = [1, 2, 3];\nkgfixL[1] = '${HEAD}';\nkgfixL[2] = '${TAIL}';\nvar kgfixE = kgfixL[1] + kgfixL[2];${keepIn("kgfixE")}`,
+  "halves taken off the end of a list of numbers": `var kgfixL = [1];\nkgfixL.push('${TAIL}', '${HEAD}');\nvar kgfixE = kgfixL.pop() + kgfixL.pop();${keepIn("kgfixE")}`,
+  "halves spliced into a list of numbers": `var kgfixL = [1, 2];\nkgfixL.splice(0, 2, '${HEAD}', '${TAIL}');\nvar kgfixE = kgfixL[0] + kgfixL[1];${keepIn("kgfixE")}`,
+  "halves pushed into a list map(Number) made": `var kgfixL = '1,2'.split(',').map(Number);\nkgfixL.push('${HEAD}', '${TAIL}');\nvar kgfixE = kgfixL[2] + kgfixL[3];${keepIn("kgfixE")}`,
+  "own objects' length members": `var kgfixA = { length: '${HEAD}' };\nvar kgfixB = { length: '${TAIL}' };\nvar kgfixE = kgfixA.length + kgfixB.length;${keepIn("kgfixE")}`,
+  "`this` of a function run as an element of its own arguments": `function kgfixEach() {\n  return this[1] + this[2];\n}\nfunction kgfixRun() {\n  return arguments[0]();\n}\nvar kgfixE = kgfixRun(kgfixEach, '${HEAD}', '${TAIL}');${keepIn("kgfixE")}`,
+  "`this` of a function run as an element of its own arguments, decoded": `function kgfixEach() {\n  return this[1] + this[2];\n}\nfunction kgfixRun() {\n  return arguments[0]();\n}\nvar kgfixE = kgfixRun(kgfixEach, '${B64_HEAD}', '${B64_TAIL}');${keepIn("gs.base64Decode(kgfixE)")}`,
+  ...Object.fromEntries(
+    ["push", "add", "concat", "join", "includes", "zz"].map((name) => [
+      `a list an own object's method named ${name} fills`,
+      `var kgfixL = ['${HEAD}'];\nvar kgfixO = {\n  ${name}: function (kgfixX) {\n    kgfixX.push('${TAIL}');\n  },\n};\nkgfixO.${name}(kgfixL);${keepIn("kgfixL.join('')")}`,
+    ]),
+  ),
+  "`this` given by .call beside a record's value": `${RECORD}function kgfixF() {\n  return this.a + this.b;\n}\nvar kgfixE = kgfixF.call({ a: '${HEAD}', b: '${TAIL}', c: ${VALUE} });${keepIn("kgfixE")}`,
+  "`this` given by .bind beside a record's value": `${RECORD}function kgfixF() {\n  return this.a + this.b;\n}\nvar kgfixE = kgfixF.bind({ a: '${HEAD}', b: '${TAIL}', c: ${VALUE} })();${keepIn("kgfixE")}`,
+  "an Object.create prototype's members beside a record's value": `${RECORD}var kgfixO = Object.create({ a: '${HEAD}', b: '${TAIL}', c: ${VALUE} });${keepIn("kgfixO.a + kgfixO.b")}`,
+  "a function an own function returns in a list, another call given a record's value": `${RECORD}function kgfixMk() {\n  return [function (kgfixP) {\n    return kgfixP + '${TAIL}';\n  }];\n}\nvar kgfixE = kgfixMk()[0]('${HEAD}');\nvar kgfixD = kgfixMk()[0](${VALUE});${keepIn("kgfixE")}`,
+  "an own error's message, another error made of a record's value": `${RECORD}function kgfixErr(kgfixM) {\n  return new Error(kgfixM);\n}\nvar kgfixD = kgfixErr(${VALUE});\nvar kgfixE;\ntry {\n  throw kgfixErr('${HEAD}' + '${TAIL}');\n} catch (kgfixX) {\n  kgfixE = kgfixX.message;\n}${keepIn("kgfixE")}`,
+  "arguments by index, another call given a record's value": `${RECORD}function kgfixF() {\n  return arguments[0] + arguments[1];\n}\nvar kgfixE = kgfixF('${HEAD}', '${TAIL}');\nvar kgfixD = kgfixF(${VALUE}, ${VALUE});${keepIn("kgfixE")}`,
+  "an alias's push beside a record's value": `${RECORD}var kgfixL = [];\nvar kgfixA = kgfixL;\nkgfixA.push('${HEAD}');\nkgfixA.push(${VALUE});\nkgfixL.push('${TAIL}');${keepIn("kgfixL.join('')")}`,
+  "a direct push beside a record's value": `${RECORD}var kgfixL = [];\nkgfixL.push('${HEAD}');\nkgfixL.push(${VALUE});\nkgfixL.push('${TAIL}');${keepIn("kgfixL.join('')")}`,
+  "a list an own arrow fills with the values it is given": `var kgfixL = [];\nvar kgfixAdd = (kgfixX, kgfixV) => kgfixX.push(kgfixV);\nkgfixAdd(kgfixL, '${HEAD}');\nkgfixAdd(kgfixL, '${TAIL}');${keepIn("kgfixL.join('')")}`,
+  "a list an own arrow fills with the value it is given, decoded": `var kgfixL = [];\nvar kgfixAdd = (kgfixX, kgfixV) => kgfixX.push(kgfixV);\nkgfixAdd(kgfixL, '${SWITCH_BASE64}');${keepIn("gs.base64Decode(kgfixL.join(''))")}`,
+  "a list an own function run by .call fills": `var kgfixL = [];\nfunction kgfixAdd(kgfixX) {\n  kgfixX.push('${HEAD}', '${TAIL}');\n}\nkgfixAdd.call(null, kgfixL);${keepIn("kgfixL.join('')")}`,
+  "unshift run by .apply": `var kgfixL = [];\nArray.prototype.unshift.apply(kgfixL, ['${HEAD}', '${TAIL}']);${keepIn("kgfixL.join('')")}`,
+  "push run by .call off a list literal": `var kgfixL = [];\n[].push.call(kgfixL, '${HEAD}', '${TAIL}');${keepIn("kgfixL.join('')")}`,
+  "splice run by .call": `var kgfixL = ['x'];\nArray.prototype.splice.call(kgfixL, 0, 1, '${HEAD}', '${TAIL}');${keepIn("kgfixL.join('')")}`,
+  "map run by .call off a list literal over own text, decoded": `var kgfixE = [].map.call('${SWITCH_BASE64}', function (kgfixC) {\n  return kgfixC;\n}).join('');${keepIn("gs.base64Decode(kgfixE)")}`,
+  "members a constructor sets, read in a prototype method named name": `function KgfixC() {\n  this.a = '${HEAD}';\n  this.b = '${TAIL}';\n}\nKgfixC.prototype.name = function () {\n  return this.a + this.b;\n};\nvar kgfixE = new KgfixC().name();${keepIn("kgfixE")}`,
+  "an own object's valueOf that returns a list's join": `var kgfixO = {\n  valueOf: function () {\n    return ['${HEAD}', '${TAIL}'].join('');\n  },\n};\nvar kgfixE = '' + kgfixO;${keepIn("kgfixE")}`,
+  "a list a loop is given as its element": `var kgfixL = [];\nfor (var kgfixX of [kgfixL]) kgfixX.push('${HEAD}', '${TAIL}');${keepIn("kgfixL.join('')")}`,
+  "a destructured rest parameter": `function kgfixF(...[kgfixA, kgfixB]) {\n  return kgfixA + kgfixB;\n}\nvar kgfixE = kgfixF('${HEAD}', '${TAIL}');${keepIn("kgfixE")}`,
+  "a list held in an object whose values a callback is given": `var kgfixL = [];\nvar kgfixH = { l: kgfixL };\nObject.values(kgfixH).forEach(function (kgfixX) {\n  kgfixX.push('${HEAD}', '${TAIL}');\n});${keepIn("kgfixL.join('')")}`,
+  // Round 2b (the lead's call of 05:02, 2026-12-18): the scan reads these too, where it gave the class's X before.
+  "a destructured part beside a record's value": `${RECORD}var kgfixO = { p: { a: '${HEAD}', b: '${TAIL}', c: ${VALUE} } };\nvar { p: kgfixP } = kgfixO;${keepIn("kgfixP.a + kgfixP.b")}`,
+  "a part destructured by const beside a record's value": `${RECORD}var kgfixO = { p: { a: '${HEAD}', b: '${TAIL}', c: ${VALUE} } };\nconst { p: kgfixP } = kgfixO;${keepIn("kgfixP.a + kgfixP.b")}`,
+  "a Symbol.toPrimitive conversion beside a record's value": `${RECORD}var kgfixO = {\n  a: '${HEAD}',\n  b: '${TAIL}',\n  c: ${VALUE},\n  [Symbol.toPrimitive]() {\n    return this.a + this.b;\n  },\n};${keepIn("'' + kgfixO")}`,
+};
+for (const [how, script] of Object.entries(FIX292_R2_NEVER)) {
+  test(`FIX-292, review round 1: ${how}, kept in a container, is never-blocked on both paths`, () => {
+    assertRefused(script, { never: true });
+    assertNeverRefused(RHINO_LINE + script);
+  });
+}
+// Their run-time neighbours: a name whole only with its run-time part is the straddle, X on both paths, which --allow
+// lifts (the lead's call of 05:02, 2026-12-18); a run-time value through the new routes to code the analyzer does not
+// see, beside an own stem's last letters, too.
+const LAST = "nId";
+const FIX292_R2_X = {
+  "a record's value and last letters pushed into a list of numbers": `${RECORD}var kgfixL = [1];\nkgfixL.push(${VALUE}, '${LAST}');\nvar kgfixE = kgfixL[1] + kgfixL[2];${keepIn("kgfixE")}`,
+  "last letters written into a list unseen code fills": `var kgfixL = [1, 2];\nkgfixLib.fill(kgfixL);\nkgfixL[1] = '${LAST}';\nvar kgfixE = kgfixL[0] + kgfixL[1];${keepIn("kgfixE")}`,
+  ...Object.fromEntries(
+    ["concat", "fill", "split"].map((name) => [
+      `a list an alias hands to unseen code's ${name}`,
+      `var kgfixL = ['x'];\nvar kgfixA = kgfixL;\nkgfixLib.${name}(kgfixA);${keepIn(`kgfixL.join('') + '${LAST}'`)}`,
+    ]),
+  ),
+  "a list an alias hands to a script include's concat": `var kgfixL = ['x'];\nvar kgfixA = kgfixL;\nnew global.KgfixUtil().concat(kgfixA);${keepIn(`kgfixL.join('') + '${LAST}'`)}`,
+  "a list an own parameter hands on to unseen code two calls down": `var kgfixL = ['x'];\nfunction kgfixF(a) {\n  kgfixG(a);\n}\nfunction kgfixG(b) {\n  kgfixLib.concat(b);\n}\nkgfixF(kgfixL);${keepIn(`kgfixL.join('') + '${LAST}'`)}`,
+  "a list an own function returns to unseen code": `var kgfixL = ['x'];\nfunction kgfixF() {\n  return kgfixL;\n}\nkgfixLib.concat(kgfixF());${keepIn(`kgfixL.join('') + '${LAST}'`)}`,
+  "a list a callback's element hands to unseen code": `var kgfixL = ['x'];\n[kgfixL].forEach(function (a) {\n  kgfixLib.concat(a);\n});${keepIn(`kgfixL.join('') + '${LAST}'`)}`,
+  "a list a holder object's member hands to unseen code": `var kgfixL = ['x'];\nvar kgfixH = { l: kgfixL };\nkgfixLib.concat(kgfixH.l);${keepIn(`kgfixL.join('') + '${LAST}'`)}`,
+  "a list a holder list's element hands to unseen code": `var kgfixL = ['x'];\nvar kgfixH = [kgfixL];\nkgfixLib.concat(kgfixH[0]);${keepIn(`kgfixL.join('') + '${LAST}'`)}`,
+  "`this` given by .call: last letters beside a record's value": `${RECORD}function kgfixF() {\n  return this.c + this.b;\n}\nvar kgfixE = kgfixF.call({ b: '${LAST}', c: ${VALUE} });${keepIn("kgfixE")}`,
+  "`this` given by .bind: last letters beside a record's value": `${RECORD}function kgfixF() {\n  return this.c + this.b;\n}\nvar kgfixE = kgfixF.bind({ b: '${LAST}', c: ${VALUE} })();${keepIn("kgfixE")}`,
+  "an Object.create prototype: last letters beside a record's value": `${RECORD}var kgfixO = Object.create({ b: '${LAST}', c: ${VALUE} });${keepIn("kgfixO.c + kgfixO.b")}`,
+  "a destructured part: last letters beside a record's value": `${RECORD}var kgfixO = { p: { b: '${LAST}', c: ${VALUE} } };\nvar { p: kgfixP } = kgfixO;${keepIn("kgfixP.c + kgfixP.b")}`,
+  "a Symbol.toPrimitive conversion: last letters beside a record's value": `${RECORD}var kgfixO = {\n  b: '${LAST}',\n  c: ${VALUE},\n  [Symbol.toPrimitive]() {\n    return this.c + this.b;\n  },\n};${keepIn("'' + kgfixO")}`,
+  "an own error's message: last letters after a record's value": `${RECORD}function kgfixErr(kgfixM) {\n  return new Error(kgfixM + '${LAST}');\n}\nvar kgfixE;\ntry {\n  throw kgfixErr(${VALUE});\n} catch (kgfixX) {\n  kgfixE = kgfixX.message;\n}${keepIn("kgfixE")}`,
+  "an alias's push: last letters after a record's value": `${RECORD}var kgfixL = [];\nvar kgfixA = kgfixL;\nkgfixA.push(${VALUE});\nkgfixL.push('${LAST}');${keepIn("kgfixL.join('')")}`,
+  "a direct push: last letters after a record's value": `${RECORD}var kgfixL = [];\nkgfixL.push(${VALUE});\nkgfixL.push('${LAST}');${keepIn("kgfixL.join('')")}`,
+};
+for (const [how, script] of Object.entries(FIX292_R2_X)) {
+  test(`FIX-292, review round 1's neighbour: ${how} is the straddle, X and unlocked by --allow, on both paths`, () => {
+    assertRefused(script, { never: false });
+    assertRefused(RHINO_LINE + script, { never: false });
+  });
+}
+test("FIX-292, review round 1: numbers summed, and an own list joined with another own list, are no form, on both paths", () => {
+  for (const script of [
+    `var kgfixL = [1, 2];\nkgfixL.push(3);\nvar kgfixE = kgfixL[0] + kgfixL[2];${keepIn("kgfixE")}`,
+    `var kgfixL = ['a'];\nvar kgfixA = kgfixL;\nvar kgfixM = ['b'].concat(kgfixA);${keepIn("kgfixM.join('')")}`,
+  ])
+    for (const text of [script, RHINO_LINE + script]) assert.ok(!judge(text).findings.some((f) => f.never || f.rule === RULE), text);
+});
+test("FIX-292, the whole name: a sentence that holds it, or a record's line a replacement fills, is no form, on both paths", () => {
+  for (const line of [
+    `var kgfixT = 'call setCurrentApplicationId now {x}'.replace('{x}', function () {\n  return ${VALUE};\n});`,
+    `var kgfixT = 'Incident {n} ({p}) by {u}'.replace('{n}', ${VALUE}).replace('{p}', kgfixGr.getValue('priority')).replace('{u}', gs.getUserName());`,
+    `var kgfixT = 'Incident {number} ({priority})'.replace(/\\{(\\w+)\\}/g, function (m, k) {\n  return kgfixGr.getValue(k);\n});`,
+    `var kgfixT = String.prototype.replace.apply('Incident {n}', ['{n}', function () {\n  return ${VALUE};\n}]);`,
+  ]) {
+    const script = `${RECORD}${line}\nkgfixLib.run({ m: kgfixT }, gs);`;
+    for (const text of [script, RHINO_LINE + script]) assert.ok(!judge(text).findings.some((f) => f.rule === RULE || f.never), text);
+  }
+});
+// FIX-292, review round 2 (the item's round 3, the lead's call of 05:02, 2026-12-18, through every derivation): the
+// script's own text that reaches a value keeps its form through what the reader does not fold. Finding 1: base64
+// halves of a switch method's name filled into a list by the script's own code (main never-blocks these on the scan).
+// Finding 2: the halves decoded where a value read at run time stands beside them, which the decoded value never reads.
+// Finding 3: the scan's routes of the script's own code. Finding 4: the whole-name template through a method the script
+// keeps in its own containers, and the scan's template forms. Never-blocked on both paths.
+const [B64_A, B64_B, B64_C] = [SWITCH_BASE64.slice(0, 8), SWITCH_BASE64.slice(8, 16), SWITCH_BASE64.slice(16)];
+const decodeIn = (value) => keepIn(`gs.base64Decode(${value})`);
+/** The base64 of a switch method's whole name with no padding, which decodes alone wherever a join leaves it whole. */
+const WHOLE_BASE64 = Buffer.from("setCurrentApplicationIdx").toString("base64");
+const FIX292_R3_NEVER = {
+  "base64 parts an own object's method puts into the list it is given, decoded": `var kgfixL = [];\nvar kgfixO = {\n  fill: function (kgfixX) {\n    kgfixX.push('${B64_A}');\n    kgfixX.push('${B64_B}');\n    kgfixX.push('${B64_C}');\n  },\n};\nkgfixO.fill(kgfixL);${decodeIn("kgfixL.join('')")}`,
+  "base64 parts an own function run by .call puts into the list it is given, decoded": `var kgfixL = [];\nfunction kgfixF(kgfixX) {\n  kgfixX.push('${B64_A}', '${B64_B}', '${B64_C}');\n}\nkgfixF.call(null, kgfixL);${decodeIn("kgfixL.join('')")}`,
+  "base64 parts pushed into this, which .call gives from a variable, decoded": `var kgfixL = [];\nfunction kgfixF() {\n  this.push('${B64_A}', '${B64_B}', '${B64_C}');\n}\nvar kgfixT = kgfixL;\nkgfixF.call(kgfixT);${decodeIn("kgfixL.join('')")}`,
+  "base64 parts .call gives an own function, pushed into its this from a variable, decoded": `var kgfixL = [];\nfunction kgfixF(a, b, c) {\n  this.push(a, b, c);\n}\nvar kgfixT = kgfixL;\nkgfixF.call(kgfixT, '${B64_A}', '${B64_B}', '${B64_C}');${decodeIn("kgfixL.join('')")}`,
+  "`this` given by .call beside a record's value, decoded": `${RECORD}function kgfixF() {\n  return this.a + this.b;\n}\nvar kgfixE = kgfixF.call({ a: '${B64_HEAD}', b: '${B64_TAIL}', c: ${VALUE} });${decodeIn("kgfixE")}`,
+  "`this` given by .bind beside a record's value, decoded": `${RECORD}function kgfixF() {\n  return this.a + this.b;\n}\nvar kgfixE = kgfixF.bind({ a: '${B64_HEAD}', b: '${B64_TAIL}', c: ${VALUE} })();${decodeIn("kgfixE")}`,
+  "an Object.create prototype's members beside a record's value, decoded": `${RECORD}var kgfixO = Object.create({ a: '${B64_HEAD}', b: '${B64_TAIL}', c: ${VALUE} });${decodeIn("kgfixO.a + kgfixO.b")}`,
+  "a destructured part beside a record's value, decoded": `${RECORD}var kgfixO = { p: { a: '${B64_HEAD}', b: '${B64_TAIL}', c: ${VALUE} } };\nvar { p: kgfixP } = kgfixO;${decodeIn("kgfixP.a + kgfixP.b")}`,
+  "arguments by index, another call given a record's value, decoded": `${RECORD}function kgfixF() {\n  return arguments[0] + arguments[1];\n}\nvar kgfixE = kgfixF('${B64_HEAD}', '${B64_TAIL}');\nvar kgfixD = kgfixF(${VALUE}, ${VALUE});${decodeIn("kgfixE")}`,
+  "a function an own function returns in a list, another call given a record's value, decoded": `${RECORD}function kgfixMk() {\n  return [function (kgfixP) {\n    return kgfixP + '${B64_TAIL}';\n  }];\n}\nvar kgfixE = kgfixMk()[0]('${B64_HEAD}');\nvar kgfixD = kgfixMk()[0](${VALUE});${decodeIn("kgfixE")}`,
+  "an own error's message, another error made of a record's value, decoded": `${RECORD}function kgfixErr(kgfixM) {\n  return new Error(kgfixM).message;\n}\nvar kgfixE = kgfixErr('${B64_A}${B64_B}') + kgfixErr('${B64_C}');\nvar kgfixD = kgfixErr(${VALUE});${decodeIn("kgfixE")}`,
+  "a Symbol.toPrimitive conversion beside a record's value, decoded": `${RECORD}var kgfixO = {\n  a: '${B64_HEAD}',\n  b: '${B64_TAIL}',\n  c: ${VALUE},\n  [Symbol.toPrimitive]() {\n    return this.a + this.b;\n  },\n};${decodeIn("'' + kgfixO")}`,
+  "a list an own arrow fills with the values it is given, decoded": `var kgfixL = [];\nvar kgfixAdd = (kgfixX, kgfixV) => kgfixX.push(kgfixV);\nkgfixAdd(kgfixL, '${B64_A}');\nkgfixAdd(kgfixL, '${B64_B}');\nkgfixAdd(kgfixL, '${B64_C}');${decodeIn("kgfixL.join('')")}`,
+  "an own object's toString that returns a list's join": `var kgfixO = {\n  toString: function () {\n    return ['${HEAD}', '${TAIL}'].join('');\n  },\n};${keepIn("'' + kgfixO")}`,
+  "an own object's valueOf that returns the whole name": `var kgfixO = {\n  valueOf: function () {\n    return 'setCurrentApplicationId';\n  },\n};${keepIn("'' + kgfixO")}`,
+  "the whole name thrown in a try block": `var kgfixE = '';\ntry {\n  throw 'setCurrentApplicationId';\n} catch (kgfixX) {\n  kgfixE = kgfixX;\n}${keepIn("kgfixE")}`,
+  "the whole name thrown by an own function a try block calls": `var kgfixE = '';\nfunction kgfixT() {\n  throw 'setCurrentApplicationId';\n}\ntry {\n  kgfixT();\n} catch (kgfixX) {\n  kgfixE = kgfixX;\n}${keepIn("kgfixE")}`,
+  "a list filled through an own function that returns it": `var kgfixL = [];\nfunction kgfixF() {\n  return kgfixL;\n}\nkgfixF().push('${HEAD}');\nkgfixF().push('${TAIL}');${keepIn("kgfixL.join('')")}`,
+  "a list a loop is given as its element, decoded": `var kgfixL = [];\nfor (var kgfixX of [kgfixL]) kgfixX.push('${B64_A}', '${B64_B}', '${B64_C}');${decodeIn("kgfixL.join('')")}`,
+  "base64 parts an own function hands on to another by .apply of its arguments, decoded": `var kgfixL = [];\nfunction kgfixG(a, b, c) {\n  kgfixL.push(a, b, c);\n}\nfunction kgfixF() {\n  kgfixG.apply(null, arguments);\n}\nkgfixF('${B64_A}', '${B64_B}', '${B64_C}');${decodeIn("kgfixL.join('')")}`,
+  "a list an own function fills with the values it is given, decoded": `var kgfixL = [];\nfunction kgfixAdd(kgfixX, kgfixV) {\n  kgfixX.push(kgfixV);\n}\nkgfixAdd(kgfixL, '${B64_A}');\nkgfixAdd(kgfixL, '${B64_B}');\nkgfixAdd(kgfixL, '${B64_C}');${decodeIn("kgfixL.join('')")}`,
+  "`this` of a function run as an own list's element, filling that list": `var kgfixL = [\n  function () {\n    this.push('${HEAD}', '${TAIL}');\n  },\n];\nkgfixL[0]();${keepIn("kgfixL.slice(1).join('')")}`,
+  ...Object.fromEntries(
+    [
+      ["an own object's member", "var kgfixO = { r: String.prototype.replace };\n", "kgfixO.r"],
+      ["an own list's element", "var kgfixH = [String.prototype.replace];\n", "kgfixH[0]"],
+      ["an own function's return", "function kgfixR() {\n  return String.prototype.replace;\n}\n", "kgfixR()"],
+      ["a member written later", "var kgfixO = {};\nkgfixO.r = String.prototype.replace;\n", "kgfixO.r"],
+    ].flatMap(([where, setup, method]) => [
+      [
+        `the whole-name template replaced by the method kept in ${where}, by .call`,
+        `${RECORD}${setup}var kgfixE = ${method}.call('setCurrentApplicationId{x}', '{x}', ${VALUE});${keepIn("kgfixE")}`,
+      ],
+      [
+        `the whole-name template replaced by the method kept in ${where}, by .apply`,
+        `${RECORD}${setup}var kgfixE = ${method}.apply('setCurrentApplicationId{x}', ['{x}', ${VALUE}]);${keepIn("kgfixE")}`,
+      ],
+    ]),
+  ),
+  "the filled whole-name template trimmed by the method kept in an own object's member": `${RECORD}var kgfixO = { t: String.prototype.trim };\nvar kgfixE = kgfixO.t.call('setCurrentApplicationId{x}'.replace('{x}', ${VALUE}));${keepIn("kgfixE")}`,
+  "the whole-name template replaced by Function.prototype.call run by .call": `${RECORD}var kgfixE = Function.prototype.call.call(String.prototype.replace, 'setCurrentApplicationId{x}', '{x}', ${VALUE});${keepIn("kgfixE")}`,
+  "the whole-name template replaced by Function.prototype.apply run by .call": `${RECORD}var kgfixE = Function.prototype.apply.call(String.prototype.replace, 'setCurrentApplicationId{x}', ['{x}', ${VALUE}]);${keepIn("kgfixE")}`,
+  "the whole-name template kept in a variable, replaced by .call": `${RECORD}var kgfixT = 'setCurrentApplicationId{x}';\nvar kgfixE = String.prototype.replace.call(kgfixT, '{x}', ${VALUE});${keepIn("kgfixE")}`,
+  "the whole-name template kept in a variable, replaced by .apply": `${RECORD}var kgfixT = 'setCurrentApplicationId{x}';\nvar kgfixE = String.prototype.replace.apply(kgfixT, ['{x}', ${VALUE}]);${keepIn("kgfixE")}`,
+  "the whole-name template written as a + join of two literals, replaced": `${RECORD}var kgfixE = ('${HEAD}' + '${TAIL}{x}').replace('{x}', ${VALUE});${keepIn("kgfixE")}`,
+  "the filled whole-name template split into characters and joined again": `${RECORD}var kgfixE = 'setCurrentApplicationId{x}'.replace('{x}', ${VALUE}).split('').join('');${keepIn("kgfixE")}`,
+  "a JSON round trip of the whole name joined with a record's value": `${RECORD}var kgfixE = JSON.parse(JSON.stringify('setCurrentApplicationId' + ${VALUE}));${keepIn("kgfixE")}`,
+  "a record's value replaced by an own function, given by its name, that returns the whole name": `${RECORD}function kgfixF() {\n  return 'setCurrentApplicationId';\n}\nvar kgfixE = ${VALUE}.replace('x', kgfixF);${keepIn("kgfixE")}`,
+  "the whole name and a record's value in a text Array.from takes apart, joined again": `${RECORD}var kgfixE = Array.from('setCurrentApplicationId' + ${VALUE}).join('');${keepIn("kgfixE")}`,
+  "the whole name and a record's value given to code the analyzer does not see": `${RECORD}var kgfixE = kgfixLib.fmt('setCurrentApplicationId' + ${VALUE});${keepIn("kgfixE")}`,
+  // A decoder that keeps a text's letters, read part by part (a fold with a hole): an escape of the script's own spells
+  // the letter it makes beside a record's value, whichever side the value stands on.
+  "an own whole name a URL escape spells, then a record's value, decoded": `${RECORD}var kgfixE = decodeURIComponent('%73etCurrentApplicationId' + ${VALUE});${keepIn("kgfixE")}`,
+  "a record's value, then an own whole name a URL escape spells, decoded": `${RECORD}var kgfixE = decodeURIComponent(${VALUE} + ' %73etCurrentApplicationId');${keepIn("kgfixE")}`,
+  "an own whole name a JSON escape spells, beside a record's value, parsed": `${RECORD}var kgfixE = JSON.parse('["\\\\u0073etCurrentApplicationId", "' + ${VALUE} + '"]');${keepIn("kgfixE")}`,
+  "an own whole name an HTML reference spells, then a record's value, unescaped": `${RECORD}var kgfixE = GlideStringUtil.unEscapeHTML('&#115;etCurrentApplicationId' + ${VALUE});${keepIn("kgfixE")}`,
+  // A decoder by groups: the script's own base64 that decodes alone to a whole name, beside a record's value in one join.
+  "an own base64 text that decodes alone to a whole name, then a record's value": `${RECORD}var kgfixE = gs.base64Decode('${WHOLE_BASE64}' + ${VALUE});${keepIn("kgfixE")}`,
+  "a record's value, then an own base64 text that decodes alone to a whole name": `${RECORD}var kgfixE = gs.base64Decode(${VALUE} + '${WHOLE_BASE64}');${keepIn("kgfixE")}`,
+  // The reader's routes of FIX-156's residuals (the lead's call of 09:55, 2026-12-18): object literals' members as parts,
+  // appends to a member, and appends through `this` in an own object's method.
+  "halves read off two object literals' members, joined": `var kgfixE = { a: '${HEAD}' }.a + { b: '${TAIL}' }.b;${keepIn("kgfixE")}`,
+  "halves appended to an own object's member": `var kgfixO = { q: '' };\nkgfixO.q += '${HEAD}';\nkgfixO.q += '${TAIL}';${keepIn("kgfixO.q")}`,
+  "halves an own object's method appends to its member through this": `var kgfixO = {\n  q: '',\n  add: function (kgfixT) {\n    this.q += kgfixT;\n  },\n};\nkgfixO.add('${HEAD}');\nkgfixO.add('${TAIL}');${keepIn("kgfixO.q")}`,
+};
+for (const [how, script] of Object.entries(FIX292_R3_NEVER)) {
+  test(`FIX-292, review round 2: ${how}, kept in a container, is never-blocked on both paths`, () => {
+    assertRefused(script, { never: true });
+    assertNeverRefused(RHINO_LINE + script);
+  });
+}
+// Their neighbours: the name whole only with a value read at run time is the straddle, X on both paths, which --allow
+// lifts; finding 5: two run-time straddles the scan gave no X.
+const FIX292_R3_X = {
+  ...Object.fromEntries(
+    [
+      ["an own object's member", "var kgfixO = { r: String.prototype.replace };\n", "kgfixO.r"],
+      ["an own list's element", "var kgfixH = [String.prototype.replace];\n", "kgfixH[0]"],
+      ["an own function's return", "function kgfixR() {\n  return String.prototype.replace;\n}\n", "kgfixR()"],
+    ].map(([where, setup, method]) => [
+      `an own prefix template replaced by the method kept in ${where}`,
+      `${RECORD}${setup}var kgfixE = ${method}.call('${HEAD}{x}', '{x}', ${VALUE});${keepIn("kgfixE")}`,
+    ]),
+  ),
+  "an own prefix template replaced by Function.prototype.call run by .call": `${RECORD}var kgfixE = Function.prototype.call.call(String.prototype.replace, '${HEAD}{x}', '{x}', ${VALUE});${keepIn("kgfixE")}`,
+  "an own prefix template kept in a variable, replaced by .call": `${RECORD}var kgfixT = '${HEAD}{x}';\nvar kgfixE = String.prototype.replace.call(kgfixT, '{x}', ${VALUE});${keepIn("kgfixE")}`,
+  "an own prefix template written as a + join, replaced": `${RECORD}var kgfixE = ('setCur' + 'rentAp{x}').replace('{x}', ${VALUE});${keepIn("kgfixE")}`,
+  "an own prefix template filled, split into characters and joined again": `${RECORD}var kgfixE = '${HEAD}{x}'.replace('{x}', ${VALUE}).split('').join('');${keepIn("kgfixE")}`,
+  "a record's value replaced by an own function, given by its name, that returns an own prefix": `${RECORD}function kgfixF() {\n  return '${HEAD}';\n}\nvar kgfixE = ${VALUE}.replace('x', kgfixF);${keepIn("kgfixE")}`,
+  "a record's value pushed through an own function that returns the list, before last letters": `${RECORD}var kgfixL = [];\nfunction kgfixF() {\n  return kgfixL;\n}\nkgfixF().push(${VALUE});\nkgfixF().push('${TAIL}');${keepIn("kgfixL.join('')")}`,
+  "a list an own parameter hands to unseen code's method named with, before last letters": `var kgfixL = [];\nfunction kgfixF(kgfixX) {\n  kgfixLib.with(kgfixX, gs);\n}\nkgfixF(kgfixL);\nkgfixL.push('${TAIL}');${keepIn("kgfixL.join('')")}`,
+  "a record's value appended to an own object's member before last letters": `${RECORD}var kgfixO = { q: '' };\nkgfixO.q += ${VALUE};\nkgfixO.q += '${TAIL}';${keepIn("kgfixO.q")}`,
+  "an own prefix template filled, trimmed by the method kept in an own object's member": `${RECORD}var kgfixO = { t: String.prototype.trim };\nvar kgfixE = kgfixO.t.call('${HEAD}{x}'.replace('{x}', ${VALUE}));${keepIn("kgfixE")}`,
+  "an own prefix template replaced by Function.prototype.apply run by .call": `${RECORD}var kgfixE = Function.prototype.apply.call(String.prototype.replace, '${HEAD}{x}', ['{x}', ${VALUE}]);${keepIn("kgfixE")}`,
+  "an own prefix template kept in a variable, replaced by .apply": `${RECORD}var kgfixT = '${HEAD}{x}';\nvar kgfixE = String.prototype.replace.apply(kgfixT, ['{x}', ${VALUE}]);${keepIn("kgfixE")}`,
+  "an own prefix template replaced by the method kept in a member written later, by .apply": `${RECORD}var kgfixO = {};\nkgfixO.r = String.prototype.replace;\nvar kgfixE = kgfixO.r.apply('${HEAD}{x}', ['{x}', ${VALUE}]);${keepIn("kgfixE")}`,
+  "an own prefix and a record's value in a text Array.from takes apart, joined again": `${RECORD}var kgfixE = Array.from('${HEAD}' + ${VALUE}).join('');${keepIn("kgfixE")}`,
+  "an own prefix and a record's value given to code the analyzer does not see": `${RECORD}var kgfixE = kgfixLib.fmt('${HEAD}' + ${VALUE});${keepIn("kgfixE")}`,
+  "a record's value an own object's method appends through this before last letters": `${RECORD}var kgfixO = {\n  q: '',\n  add: function (kgfixT) {\n    this.q += kgfixT;\n  },\n};\nkgfixO.add(${VALUE});\nkgfixO.add('${TAIL}');${keepIn("kgfixO.q")}`,
+  "a record's value read off an object literal's member before last letters": `${RECORD}var kgfixE = { a: ${VALUE} }.a + { b: '${TAIL}' }.b;${keepIn("kgfixE")}`,
+};
+for (const [how, script] of Object.entries(FIX292_R3_X)) {
+  test(`FIX-292, review round 2's neighbour: ${how} is the straddle, X and unlocked by --allow, on both paths`, () => {
+    assertRefused(script, { never: false });
+    assertRefused(RHINO_LINE + script, { never: false });
+  });
+}
+test("FIX-292, review round 2: an ordinary template a kept method fills, and a label beside a record's value, are no form, on both paths", () => {
+  for (const script of [
+    `${RECORD}var kgfixH = [String.prototype.replace];\nvar kgfixE = kgfixH[0].call('Ticket {x}', '{x}', ${VALUE});${keepIn("kgfixE")}`,
+    `${RECORD}function kgfixR() {\n  return String.prototype.replace;\n}\nvar kgfixE = kgfixR().call('Ticket {x}', '{x}', ${VALUE});${keepIn("kgfixE")}`,
+    `${RECORD}var kgfixE = ('Ticket: ' + ${VALUE}).slice(0, 40);${keepIn("kgfixE")}`,
+    `${RECORD}var kgfixE = kgfixLib.fmt('Ticket: ' + ${VALUE});${keepIn("kgfixE")}`,
+  ])
+    for (const text of [script, RHINO_LINE + script]) assert.ok(!judge(text).findings.some((f) => f.never || f.rule === RULE), text);
+});
+// FIX-292 round 3: a word a decoder that keeps letters reads whole where it stands (`"date"` in a JSON text, `Set `
+// before a value) is no part of a switch method's name: an ordinary JSON text or label beside a record's value is no
+// form on both paths, and one JSON or a URL encodes is none on the walk (the scan keeps its runs: X at most).
+test("FIX-292 round 3: an ordinary JSON text or label a decoder reads beside a record's value is no form, on both paths", () => {
+  for (const script of [
+    `${RECORD}var kgfixO = JSON.parse('{"date":"' + ${VALUE} + '"}');\ngs.info(kgfixO.date);`,
+    `${RECORD}var kgfixO = JSON.parse('{"app":"' + ${VALUE} + '","current":"x"}');\nnew x_kg_app.KgUtil().send(kgfixO);`,
+    `${RECORD}var kgfixO = { d: decodeURIComponent('Date: ' + ${VALUE}) };\nnew x_kg_app.KgUtil().send(kgfixO);`,
+    `${RECORD}var kgfixE = decodeURIComponent('Set ' + ${VALUE});${keepIn("kgfixE")}`,
+  ])
+    for (const text of [script, RHINO_LINE + script]) assert.ok(!judge(text).findings.some((f) => f.never || f.rule === RULE), text);
+});
+test("FIX-292 round 3: an ordinary label JSON or a URL encodes beside a record's value is no form on the walk, and no never-block on the scan", () => {
+  for (const script of [
+    `${RECORD}var kgfixE = JSON.stringify('Set ' + ${VALUE});${keepIn("kgfixE")}`,
+    `${RECORD}var kgfixE = JSON.parse(JSON.stringify('Set ' + ${VALUE}));${keepIn("kgfixE")}`,
+    `${RECORD}var kgfixE = encodeURIComponent('Update set: ' + ${VALUE});${keepIn("kgfixE")}`,
+  ]) {
+    assert.ok(!judge(script).findings.some((f) => f.never || f.rule === RULE), script);
+    assert.ok(!judge(RHINO_LINE + script).findings.some((f) => f.never), script);
+  }
+});
+// The lead's call on decodings: a decoding that the script's own text and a value read at run time both reach is the
+// straddle's X where its own part, decoded where it stands, makes a run of a switch method's name the value may
+// complete, on both paths (never-blocked only where that part spells a whole name alone, the rows above).
+test("FIX-292: an own prefix of a switch method's name decoded beside a record's value is the straddle's X, on both paths", () => {
+  for (const line of [
+    `var kgfixE = decodeURIComponent('setCurrent' + ${VALUE});`,
+    `var kgfixE = decodeURIComponent('%73etCurrent' + ${VALUE});`,
+    `var kgfixE = gs.base64Decode('c2V0Q3Vy' + ${VALUE});`,
+    `var kgfixE = JSON.parse(JSON.stringify('setCurrentAp' + ${VALUE}));`,
+  ]) {
+    const script = `${RECORD}${line}${keepIn("kgfixE")}`;
+    assertRefused(script, { never: false });
+    assertRefused(RHINO_LINE + script, { never: false });
+  }
+});
+// FIX-292 round 3: the scan follows a container's stores into other variables to a bound (256 inside one another), past
+// which it reads the value as unread (fail closed), so a long chain is refused, not past the stack (ANALYZER-INTERNAL).
+test("FIX-292 round 3: a container stored through 1,600 variables is refused on the scan, read to its bound", () => {
+  const chain = ["var l0 = ['a'];", ...Array.from({ length: 1600 }, (_, i) => `var l${i + 1} = l${i};\nl${i + 1}.push('b');`)].join("\n");
+  const findings = judge(`${RHINO_LINE}${chain}${keepIn("l0.join('')")}`).findings;
+  assert.ok(!findings.some((f) => f.rule === "ANALYZER-INTERNAL"));
+  assert.ok(findings.some((f) => f.never));
+});
 // Review round 8, finding 2: a number in a base past ten keeps its input's kind (the lead's ruling on the straddle): a
 // number read at run time (the clock's, a record's count, a run's parameter, a property) gives a value read at run
 // time, no letter; the script's own counter in base 36 stays any text (ruling (A), the row above). No form, on both
@@ -2356,6 +2921,9 @@ test("a javascript: value's script of the class is never-blocked where its text 
     `var x_kg = new GlideRecord('x_kg_table');\nx_kg.addQuery('x_kg_a', ${JSON.stringify(`javascript:${body}`)});\nx_kg.query();\nreturn x_kg.hasNext();`;
   const flags = { write: true, force: true, allow: ["EXEC-QUERY-SCRIPT"], reason: "approved" };
   const refused = [
+    ...Object.entries(FIX292_R3_NEVER)
+      .filter(([key]) => key.startsWith("halves "))
+      .map(([, body]) => [body, "WRITE-UPDATESET-SWITCH"]),
     ["kgfixLib.run({ setCurrentApplicationId: 1 }, gs);", "WRITE-UPDATESET-SWITCH"],
     ["with (kgfixLib.api()) { kgfixRun('sys_audit'); }", "NEVER-EVIDENCE"],
     ["kgfixLib.run([new GlideEncrypter().decrypt('kgfixCipherText')], gs);", "WRITE-UPDATESET-SWITCH"],
@@ -2711,4 +3279,195 @@ test("the class's rule is linear in the script, on both paths", () => {
     8,
     "a long comment after a prototype, on the scan",
   );
+});
+
+// FIX-292: the predicate of a run-time reach reads each node once (classes of objects unified, one walk over the
+// edges), and its readings each value once: aliases filled, own functions handing a value on, replacements folded with
+// a hole, callbacks' list parameters, a function's `arguments` and `this` given by `.call`, on both paths.
+test("FIX-292's readings are linear in the script, on both paths", () => {
+  const judgeOnly = (text) => judgeScript(text, { flags: flagsOf(), context: { protected: false }, target: ES2021 });
+  const shapes = [
+    [
+      "a chain of aliases of one list, each filled",
+      (n) =>
+        `var l0 = ['a'];\n${Array.from({ length: n }, (_, i) => `var l${i + 1} = l${i};\nl${i + 1}.push('b');`).join("\n")}\nkgfixLib.run({ m: l0.join('') }, gs);`,
+    ],
+    [
+      "own functions handing a value on",
+      (n) =>
+        `${Array.from({ length: n }, (_, i) => `function f${i}(x) {\n  return f${i + 1}(x);\n}`).join("\n")}\nfunction f${n}(x) {\n  return x + 'a';\n}\nkgfixLib.run({ m: f0('b') }, gs);`,
+    ],
+    [
+      "replacements a callback fills",
+      (n) =>
+        Array.from(
+          { length: n },
+          (_, i) => `var t${i} = 'a{x}b'.replace('{x}', function () {\n  return A4S.params.k${i};\n});\nkgfixLib.run({ m: t${i} }, gs);`,
+        ).join("\n"),
+    ],
+    [
+      "replacements run by .call that a callback fills",
+      (n) =>
+        Array.from(
+          { length: n },
+          (_, i) => `var t${i} = String.prototype.replace.call('a{x}b', '{x}', function () {\n  return A4S.params.k${i};\n});\nkgfixLib.run({ m: t${i} }, gs);`,
+        ).join("\n"),
+    ],
+    [
+      "callbacks filling their lists",
+      (n) =>
+        Array.from(
+          { length: n },
+          (_, i) => `var l${i} = ['a'];\nl${i}.forEach(function (v, j, a) {\n  a.push('b');\n});\nkgfixLib.run({ m: l${i}.join('') }, gs);`,
+        ).join("\n"),
+    ],
+    [
+      "functions run on an object by .call, reading arguments",
+      (n) =>
+        Array.from(
+          { length: n },
+          (_, i) => `function g${i}() {\n  return this.m + arguments[0];\n}\nkgfixLib.run({ m: g${i}.call({ m: 'a' }, 'b') }, gs);`,
+        ).join("\n"),
+    ],
+    [
+      "members kept by other variables, filled there",
+      (n) =>
+        Array.from({ length: n }, (_, i) => `var c${i} = { f: [] };\nvar d${i} = c${i}.f;\nd${i}.push('a');\nkgfixLib.run({ m: c${i}.f.join('') }, gs);`).join(
+          "\n",
+        ),
+    ],
+  ];
+  for (const [what, make] of shapes) {
+    assertLinear(judgeOnly, (k) => make(k), [12, 24], 8, `${what}, inside the bound`);
+    assertLinear(judgeOnly, (k) => make(k), [100, 1_600], 8, what);
+    assertLinear(judgeOnly, (k) => `${RHINO_LINE}${make(k)}`, [100, 1_600], 8, `${what}, on the scan`);
+  }
+});
+
+// FIX-292, review round 1's finding 7: one call's many arguments join once, a nested replacement's callbacks are each
+// read once, a list's numbers are read once per list, and a function's throws once per function, on both paths. Each
+// script holds a value the predicate answers for (`this` given by `.call`), so that the predicate is built.
+test("FIX-292's predicate is linear in a call's arguments, nested callbacks, number reads and catch chains, on both paths", () => {
+  const judgeOnly = (text) => judgeScript(text, { flags: flagsOf(), context: { protected: false }, target: ES2021 });
+  const given = "function kgfixF() {\n  return this.m;\n}\nvar kgfixG = kgfixF.call({ m: 'a' });\nkgfixLib.run({ m: kgfixG }, gs);\n";
+  const objects = (n) => Array.from({ length: n }, (_, i) => `{ a${i}: ${i} }`).join(", ");
+  const catches = (n, call) => `var kgfixE;\n${`try {\n  ${call}();\n} catch (e) {\n  kgfixE = e;\n}\n`.repeat(n)}kgfixLib.run({ m: kgfixE }, gs);`;
+  const nested = (n) => {
+    let text = "'x'";
+    for (let i = 0; i < n; i++) text = `'x'.replace('x', function () {\n  return ${text};\n})`;
+    return `${given}var kgfixT = ${text};\nkgfixLib.run({ m: kgfixT }, gs);`;
+  };
+  const shapes = [
+    ["one call with many object arguments", (n) => `${given}kgfixLib.go(${objects(n)});`],
+    ["Object.assign with many object sources", (n) => `${given}var kgfixO = Object.assign({}, ${objects(n)});\nkgfixLib.run(kgfixO, gs);`],
+    [
+      "replacement callbacks each returning the one before",
+      (n) =>
+        `${given}var t0 = 'x';\n${Array.from({ length: n }, (_, i) => `var t${i + 1} = 'x'.replace('x', function () {\n  return t${i};\n});`).join("\n")}\nkgfixLib.run({ m: t${n} }, gs);`,
+    ],
+    [
+      "a list written again and again, its numbers summed again and again",
+      (n) =>
+        `${given}var kgfixL = [1, 2];\n${Array.from({ length: n }, (_, i) => `kgfixL = [${i}, ${i + 1}];`).join("\n")}\nvar kgfixS = 0;\n${"kgfixS = kgfixL[0] + kgfixL[1];\n".repeat(n)}kgfixLib.run({ m: kgfixS }, gs);`,
+    ],
+    [
+      "catches of blocks that call a chain of own functions",
+      (n) =>
+        `${given}${Array.from({ length: n / 10 }, (_, i) => `function f${i}() {\n  ${i < n / 10 - 1 ? `f${i + 1}();` : "throw 'x';"}\n}`).join("\n")}\n${catches(n, "f0")}`,
+    ],
+    [
+      "catches of blocks that call one long own function",
+      (n) => `${given}var kgfixX = 0;\nfunction g() {\n${"  kgfixX = kgfixX + 1;\n".repeat(n / 2)}  throw 'x';\n}\n${catches(n, "g")}`,
+    ],
+  ];
+  for (const [what, make] of shapes) {
+    assertLinear(judgeOnly, (k) => make(k), [50, 3_200], 8, what);
+    assertLinear(judgeOnly, (k) => `${RHINO_LINE}${make(k)}`, [50, 3_200], 8, `${what}, on the scan`);
+  }
+  // Nested in the text: deeper than the parser goes, the script is read by the scan.
+  assertLinear(judgeOnly, nested, [12, 192], 8, "replacement callbacks nested in each other");
+  assertLinear(judgeOnly, nested, [100, 1_600], 8, "replacement callbacks nested in each other, past the parser's depth");
+  assertLinear(judgeOnly, (k) => `${RHINO_LINE}${nested(k)}`, [100, 1_600], 8, "replacement callbacks nested in each other, on the scan");
+});
+
+// FIX-292, review round 2 (the item's round 3): the readings that carry the script's own text through what the reader
+// does not fold stay linear on both paths: a decoding read by its alternatives, a method kept in an own object, a call
+// of code the analyzer does not see given text, values caught under one name, lists filled through the own functions
+// that return them, callbacks over lists under one parameter name, names that hold one shared source, and decoders and
+// encoders read part by part.
+test("FIX-292 round 3's readings are linear in the script, on both paths", () => {
+  const judgeOnly = (text) => judgeScript(text, { flags: flagsOf(), context: { protected: false }, target: ES2021 });
+  const each = (make) => (n) => Array.from({ length: n }, (_, i) => make(i)).join("\n");
+  const shapes = [
+    [
+      "decodings of own parts beside a run-time member",
+      each(
+        (i) =>
+          `function f${i}() {\n  return gs.base64Decode(this.a + this.b);\n}\nkgfixLib.run({ m: f${i}.call({ a: 'c2V0', b: 'Q3Vy', c: A4S.params.k${i} }) }, gs);`,
+      ),
+    ],
+    [
+      "replacements by a method kept in an own object",
+      each((i) => `var o${i} = { r: String.prototype.replace };\nkgfixLib.run({ m: o${i}.r.call('a{x}${i}', '{x}', A4S.params.k${i}) }, gs);`),
+    ],
+    ["calls of code the analyzer does not see given text", each((i) => `kgfixLib.run({ m: kgfixLib.fmt('Ticket ${i}: ' + A4S.params.k${i}) }, gs);`)],
+    [
+      "values caught under one name",
+      each((i) => `var e${i};\ntry {\n  throw 'a${i}';\n} catch (x) {\n  e${i} = x;\n}\nkgfixLib.run({ m: e${i} + A4S.params.k${i} }, gs);`),
+    ],
+    [
+      "lists filled through the own functions that return them",
+      each(
+        (i) =>
+          `var l${i} = [];\nfunction g${i}() {\n  return l${i};\n}\ng${i}().push('a${i}');\ng${i}().push(A4S.params.k${i});\nkgfixLib.run({ m: l${i}.join('') }, gs);`,
+      ),
+    ],
+    [
+      "callbacks over lists under one parameter name",
+      each((i) => `var s${i} = '';\n['a', A4S.params.k${i}].forEach(function (v) {\n  s${i} += v;\n});\nkgfixLib.run({ m: gs.base64Decode(s${i}) }, gs);`),
+    ],
+    [
+      "names that hold one shared source",
+      (n) => `var src = ['a', A4S.params.k];\n${each((i) => `var h${i} = src.join('') + ${i};\nkgfixLib.run({ m: h${i} }, gs);`)(n)}`,
+    ],
+    [
+      "JSON texts and URL escapes beside run-time values, decoded",
+      each(
+        (i) =>
+          `var o${i} = JSON.parse('{"date":"' + A4S.params.k${i} + '","app":"' + A4S.params.j${i} + '"}');\nkgfixLib.run({ m: decodeURIComponent('%73et${i} ' + o${i}.date), n: JSON.stringify('Set ' + o${i}.app) }, gs);`,
+      ),
+    ],
+  ];
+  for (const [what, make] of shapes) {
+    assertLinear(judgeOnly, make, [100, 1_600], 8, what);
+    assertLinear(judgeOnly, (k) => `${RHINO_LINE}${make(k)}`, [100, 1_600], 8, `${what}, on the scan`);
+  }
+});
+
+test("FIX-292: the scan records overflow once after the last stored spelling", () => {
+  const declaration = "var obj = {a:'one',b:'two'}; ";
+  const read = "obj.a; ";
+  const folds = scanFolds(maskSource(declaration + read.repeat(1100)), { assignedAt: (name) => (name === "obj" ? [declaration.indexOf("{")] : []) });
+  const visit = (i) => folds.operand(declaration.length + i * read.length);
+  for (let i = 0; i < 1024; i++) visit(i);
+  assert.equal(folds.spellings.length, 1024);
+  assert.ok(folds.spellings.every((part) => part.kind !== "unread"));
+  for (let i = 1024; i < 1100; i++) visit(i);
+  assert.equal(folds.spellings.length, 1025);
+  assert.equal(folds.spellings.at(-1).kind, "unread");
+});
+
+test("FIX-292: named lists and decoded values share scan work across calls", () => {
+  const judgeOnly = (text) => judgeScript(text, { flags: flagsOf(), context: { protected: false }, target: ES2021 });
+  const make = (n) =>
+    RHINO_LINE +
+    Array.from(
+      { length: n },
+      (_, i) => "var args" + i + " = ['x', 'y']; String.prototype.replace.apply('x', args" + i + "); decodeURIComponent('message');\n",
+    ).join("");
+  assertLinear(judgeOnly, make, [50, 800], 8, "named lists and decoders on the scan");
+});
+
+test("FIX-292: a global read by its own first assignment has no proven numeric type", () => {
+  assertNeverRefused("  kgfixX = kgfixX + 1;\n");
 });

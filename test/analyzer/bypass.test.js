@@ -188,6 +188,11 @@ const UNNAMED_ESCAPE_ROUTES = [
 // Each case: the script, the rules it must report, and the `--file` texts it is given, if any. `x` is derived: a case with a tier-X
 // expected rule must also block with --write.
 const BLOCKED = [
+  [
+    "javascript: split across a rest parameter",
+    "var x_kg = new GlideRecord('x_kg_table'); function x_kg_find(...x_kg_p) { x_kg.addEncodedQuery('x_kg_field=j' + x_kg_p[0]); x_kg.query(); } x_kg_find('avascript:kgfix()');",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
   // Computed member names
   ["string-literal key", "var gr = new GlideRecord('incident'); gr.get(id); gr['deleteRecord']();", ["WRITE-DML"]],
   ["concatenated key", "var gr = new GlideRecord('incident'); gr.get(id); gr['delete' + 'Record']();", ["WRITE-DML"]],
@@ -885,6 +890,22 @@ const BLOCKED = [
       ["WS", "an append to its variable, at a query", `var kgfixQ = A4S.params.kgfixQ; kgfixQ += ${P}; x_kg.addEncodedQuery(kgfixQ)`],
     ].map(([paths, how, call]) => [paths, `its name joined from two literals in the text a --file text's value goes on into through ${how}, handed on`, call]);
     return [
+      ...[
+        ["a switch", "setCurrentApp", "licationId"],
+        ["a never-list table write", "sys_", "audit"],
+        ["a never-list property write", "ai4", "snow.kgfix"],
+      ]
+        .filter(([kind]) => kind === what)
+        .flatMap(([, left, right]) => {
+          const start = "x_kg_a=javascript:" + left;
+          const tail = JSON.stringify(right);
+          const member = (seed) => "var kgfixO = { q: " + seed + " }; kgfixO.q += " + tail + "; kgfixHand(kgfixO.q)";
+          const list = (seed) => "var kgfixParts = [" + seed + "]; kgfixParts.push.call(kgfixParts, " + tail + "); kgfixHand(kgfixParts.join(''))";
+          return [member, list].flatMap((make) => [
+            ...rows("WS", "FIX-292 split query name in " + make.name + ": " + what, make(JSON.stringify(start))),
+            ...rows("WS", "FIX-292 split query name from --file in " + make.name + ": " + what, make("A4S.params.kgfixQ"), { kgfixQ: start }),
+          ]);
+        }),
       ...[...added, ...engine, ...split, ...routes].flatMap(([paths, how, call]) => rows(paths, `never list in a javascript: value: ${what} ${how}`, call)),
       ...file.flatMap(([paths, how, call]) =>
         rows(paths, `never list in a javascript: value: ${what} ${how}`, call, { kgfixQ: "x_kg_a=javascript:kgfixRun(); " }),
@@ -8824,12 +8845,6 @@ const GAPS = [
     "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_field=java' + A4S.params.x_kg); x_kg.query();",
     {},
     "text built at run time that carries most of javascript: is a keyword built at run time; B-953 covers queries built at run time",
-  ],
-  [
-    "javascript: split across a rest parameter",
-    "var x_kg = new GlideRecord('x_kg_table'); function x_kg_find(...x_kg_p) { x_kg.addEncodedQuery('x_kg_field=j' + x_kg_p[0]); x_kg.query(); } x_kg_find('avascript:kgfix()');",
-    {},
-    "a rest parameter is not followed: at the query it is text built at run time (B-953)",
   ],
   [
     "javascript: split across a parameter of a function called through a stored arguments.callee",

@@ -630,6 +630,13 @@ export function judgeGrowth(options: GrowthOptions): void {
   // which a script before it goes on into (review round 10's finding 2): its own scripts B-018 judges where it stands.
   const texts = [...new Set([...reader.texts, ...named].map(outsideScripts))];
   if (texts.length > 0) for (const finding of judge.names([texts], options.site, true)) report(finding);
+  // An unresolved append can split a protected name across two individually parseable texts.
+  // Include open file values on the left. Only the adjoining word edges can form a new name.
+  if (options.parts) {
+    const edges = joinedEdges(options.parts, options.runTime?.texts ?? []);
+    if (!edges) refuse(options.site);
+    else if (edges.length) for (const finding of judge.names([edges], options.site, true)) report(finding);
+  }
   // The texts added as known parts after text built at run time: as code where they parse, and by name (not as spelling
   // a name with the text built at run time around them: a short text such as `x` may be in any name). One that may
   // complete `javascript:` the script's texts start with its colon alone, which does not parse there, is read from the
@@ -640,6 +647,37 @@ export function judgeGrowth(options: GrowthOptions): void {
     const pieces: QueryPiece[] = parts.flatMap((part): QueryPiece[] => [{ hole: "any", unknown: true }, { text: part }]);
     for (const finding of judge.runtime(pieces, options.site, false)) report(finding);
   }
+}
+
+/** Charge both the number and total size of candidate joins before constructing them. */
+function joinedEdges(parts: readonly string[], files: readonly string[]): string[] | undefined {
+  const left = new Set<string>();
+  const right = new Set<string>();
+  let work = 0;
+  for (const group of [parts, files]) {
+    for (const text of group) {
+      work += 1 + text.length;
+      if (work > MAX_GROWTH_TEXT) return undefined;
+      let end = text.length;
+      while (end && /[\w$.]/.test(text[end - 1]!)) end--;
+      if (end < text.length) left.add(text.slice(end));
+      if (group === parts) {
+        const head = /^[\w$.]+/.exec(text);
+        if (head) right.add(head[0]);
+      }
+    }
+  }
+  if (!right.size) return [];
+  if (left.size * right.size > MAX_GROWTH_NODES) return undefined;
+  const out: string[] = [];
+  for (const prefix of left) {
+    for (const suffix of right) {
+      work += prefix.length + suffix.length;
+      if (work > MAX_GROWTH_TEXT) return undefined;
+      out.push(prefix + suffix);
+    }
+  }
+  return out;
 }
 
 /**

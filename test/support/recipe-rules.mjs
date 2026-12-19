@@ -31,7 +31,16 @@ const MODELS = {
         const m = new RegExp(`^${tool}\\((.*)\\)$`, "s").exec(rule);
         if (m === null) return false;
         const bare = /^[^*]* \*$/.test(m[1]) && line === m[1].slice(0, -2);
-        return bare || new RegExp(`^${m[1].split("*").map(escape).join(".*")}$`, "s").test(line);
+        return (
+          bare ||
+          new RegExp(
+            `^${m[1]
+              .split(/(\\\*|\*)/)
+              .map((token) => (token === "*" ? ".*" : token === "\\*" ? "\\*" : escape(token)))
+              .join("")}$`,
+            "s",
+          ).test(line)
+        );
       });
     const tools = ["Bash", "PowerShell"];
     return {

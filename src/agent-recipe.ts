@@ -110,7 +110,8 @@ function json(value: unknown): string {
 
 /** A Claude Code command rule: `*` is any text, and one `*` at the end after a space also matches the bare command. */
 function claudeRule(pattern: string): RegExp {
-  const parts = pattern.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"));
+  // The PowerShell all-streams operator starts with a literal star.
+  const parts = pattern.split(/(?<!\\)\*/).map((part) => part.replace(/\\\*|[.+?^${}()|[\]\\]/g, (token) => (token === "\\*" ? token : "\\" + token)));
   const bare = parts.length === 2 && pattern.endsWith(" *");
   return new RegExp(bare ? `^${parts[0]?.slice(0, -1)}( .*)?$` : `^${parts.join(".*")}$`, "s");
 }
@@ -127,6 +128,11 @@ function claudeCode(): Recipe {
     "ai-4-snow scratch",
     "ai-4-snow check .ai4snow/*",
   ];
+  // FIX-313: Bash and PowerShell share these ask rules. See CLAUDE_CODE_DOCS
+  // (https://code.claude.com/docs/en/permissions#wildcard-patterns, Claude Code 2.1.348).
+  // Match immediately after the name so redirection after arguments leaves ordinary reads alone.
+  const redirects = ["<", ">", "&>", "\\*>", ...Array.from("0123456789").flatMap((digit) => [digit + "<", digit + ">"])];
+  const boundaries = ["", "'", '"'].flatMap((quote) => [...redirects, ")"].map((suffix) => "*ai-4-snow" + quote + suffix + "*"));
   const ask = [
     ...WRITE_FLAGS.map((flag) => `ai-4-snow * --${flag}*`),
     "ai-4-snow check *..*",
@@ -156,6 +162,8 @@ function claudeCode(): Recipe {
     "*ai-4-snow' -*",
     "*ai-4-snow.cmd*",
     "*ai-4-snow.ps1*",
+    "*ai-4-snow.exe*",
+    ...boundaries,
     "*ai-4-snow  *",
     `*ai-4-snow"  *`,
     "*ai-4-snow'  *",
@@ -204,7 +212,10 @@ function claudeCode(): Recipe {
     limits: [
       ...COMMON_LIMITS,
       `Claude Code starts in auto mode from 2.1.283: a classifier, not you, decides a command that no rule matches and may run it without a prompt, while no mode runs a command that an ask rule matches without asking (${CLAUDE_CODE_DOCS}). So the snippet has ask rules for global flags before the command (also wherever the name or a quote that closes it stands, and after npm exec's --), ai-4-snow.cmd and ai-4-snow.ps1 wherever they stand, a second space or a version after the name, and npx too, and each ask rule for run, probe, discover, history, migrate, agent, a check path with .. and the write flags has twins with a * before the name, which a pattern may have at its start, so that they match wherever ai-4-snow stands in the command line: after a path to the binary, npm exec, pnpm dlx, bunx or env, or inside sh -c. A form that hides the name or the command word (a variable that holds either, text built inside sh -c, an alias or a wrapper script under another name), shell quoting of the command word or of a flag, a tab and, in the Bash tool on macOS or Windows, another letter case of the name can still escape every rule, and in auto mode the classifier decides them.`,
-      `The deny rules for add, use and class match the command word only when one space separates it from the name, from a quote that closes the name or its path, from ai-4-snow.cmd or ai-4-snow.ps1, or from the -- of npm exec after the unquoted name (${CLAUDE_CODE_DOCS}): after a path to the binary, env, pnpm dlx, bunx or npx and inside sh -c too. Global flags before the command, a second space, a version after the name, a quote with anything else after it and a quoted path to a shim escape them, and an ask rule prompts instead. node with a path into the package, a form that hides the name or the command word, shell quoting of the command word, a tab and another letter case in the Bash tool escape them and, for these three commands, every other rule too. Because a * stands before the name, a command whose text holds the name, one space and one of these words is denied too: a grep for it, a commit message, or a git -C whose path ends in ai-4-snow, followed by add.`,
+      "In both tools the recipe asks for every command at ai-4-snow.exe, a closing parenthesis or a redirection immediately after the name or its closing quote, including otherwise approved reads. A redirection after the arguments does not trigger these rules. Single descriptor digits are covered. Multiple digits, whitespace before the operator and a redirection between story and its verb can still miss the rules. The literal star in PowerShell *> is modeled but unverified in the harness (" +
+        CLAUDE_CODE_DOCS +
+        ").",
+      `The deny rules for add, use and class match the command word only when one space separates it from the name, from a quote that closes the name or its path, from ai-4-snow.cmd or ai-4-snow.ps1, or from the -- of npm exec after the unquoted name (${CLAUDE_CODE_DOCS}): after a path to the binary, env, pnpm dlx, bunx or npx and inside sh -c too. Global flags before the command, a second space, a version after the name, a quote followed by a flag and a quoted path to a shim escape them. The ask rules cover these specific forms. node with a path into the package, a form that hides the name or the command word, shell quoting of the command word, a tab and another letter case in the Bash tool escape them and, for these three commands, every other rule too. Because a * stands before the name, a command whose text holds the name, one space and one of these words is denied too: a grep for it, a commit message, or a git -C whose path ends in ai-4-snow, followed by add.`,
       `In any session that can write, set permissions.disableBypassPermissionsMode to "disable": in bypassPermissions mode only the deny and ask rules hold, and every other command runs without a prompt (${CLAUDE_CODE_DOCS}).`,
       "Rules are evaluated deny > ask > allow, so check with a write flag or a .. in its path asks. Bash and PowerShell rules are separate; the snippet has both.",
       "check runs without a prompt only for a script in the .ai4snow/ scratch folder; check reads the file it is given. Written as ai-4-snow check, its ask rules cover stdin, an option before the path and an absolute, home, variable or ./ path; in any form they cover a .. in the path and a write flag that is not quoted. Any other path (a relative one such as q.js or .env, a Windows drive path, or a path after a path to the binary, npm exec, pnpm dlx, bunx, env or sh -c) matches no rule, so the mode decides it, and in auto mode the classifier may run it without a prompt.",

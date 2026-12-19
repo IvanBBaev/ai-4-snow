@@ -18,3 +18,8 @@ var api = sn_ws[name];
 with (gr) {
   get(id);
 }
+// FIX-285: an array method's callback, and Array.from's, run with a platform object as this.
+// expect: EXEC-DYNAMIC-MEMBER@+1
+[1].forEach(handler, gr);
+// expect: EXEC-DYNAMIC-MEMBER@+1
+Array.from([1], handler, gr);

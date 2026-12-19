@@ -2,6 +2,8 @@
 // FIX-265: the script replaces the platform's record class, `TableUtils` and `gs.info` on the global
 // object before its query's javascript: values run, so each write those values' scripts make is held.
 var kgfixRecordClass = GlideRecord;
+// FIX-285 review round 3: the function put on the global object hands the record it makes to callers the analyzer does not see.
+// expect: WRITE-UNRESOLVED-TABLE@+1
 global.GlideRecord = function (t) { return new kgfixRecordClass(t); };
 var kgfixTableUtils = TableUtils;
 global.TableUtils = function (t) { return new kgfixTableUtils(t); };

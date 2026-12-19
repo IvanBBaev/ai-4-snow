@@ -1,6 +1,8 @@
 // target: es5 global
 // A table name in any letter case is the same table (FIX-096).
 var r = new GlideRecord('SYS_USER_HAS_ROLE');
+// FIX-285 review round 3: a field set to a name the script does not declare (CORR-UNDEFINED-VAR) may put code the analyzer does not see on the record.
+// expect: WRITE-SECURITY-TABLE@+1 WRITE-SECURITY-TABLE@+2
 r.user = userId;
 r.role = roleId;
 // expect: WRITE-SECURITY-TABLE@+1

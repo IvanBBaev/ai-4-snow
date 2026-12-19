@@ -133,6 +133,8 @@ import {
   type NeverTableMatcher,
 } from "../never/index.js";
 import { HEAVY_RULE, POLICY_PROPERTY_RULE, type PolicyFinding, type RuleDef } from "./policy/prerun.js";
+import { CONVERSION_NAMES, OWN_BUILT_INS, THIS_ARG_METHODS } from "./invocations.js";
+import { QUERY_CLASSES, READ_ONLY_SINKS, WRAPPER_WRITES, escapeCounts, isListedMethod, isListedTable, recordClass, type EscapeKind } from "./record-escapes.js";
 import { hugeTableTextFinding } from "./rules/perf.js";
 import { ELEMENT_CALLBACKS } from "./rules/points-to.js";
 import {
@@ -778,6 +780,13 @@ const ASSIGNS = /(?<![=!<>])=(?![=>])/;
 /** The classes whose instances have record-write methods, and the calls that return one. */
 const WRITABLE_CLASSES: ReadonlySet<string> = new Set(["GlideRecord", "GlideRecordSecure", "GlideQuery"]);
 const WRITABLE_CALLS: ReadonlySet<string> = new Set(["A4S.table", "GlideQuery.parse"]);
+/** A function's methods that run it with their first argument as `this`. */
+const THIS_METHOD_NAMES: ReadonlySet<string> = new Set(["call", "apply", "bind"]);
+/** The writers of members, as the scan spells them, which a getter or a function they put on their first argument runs on (FIX-285). */
+const WRITER_FUNCTIONS =
+  /^(?:(?:global|globalThis|this)\.)?(?:Object\.(?:defineProperty|defineProperties|setPrototypeOf|assign)|Reflect\.(?:defineProperty|setPrototypeOf|set))$/;
+/** The methods of a list that put their arguments into it (FIX-285). */
+const LIST_FILLERS: ReadonlySet<string> = new Set(["push", "unshift", "splice", "fill"]);
 /** Record-write methods whose name is an ordinary word too: named alone, they count only where the scan sees a way to take one. */
 const COMMON_WRITE_NAMES: ReadonlySet<string> = new Set(["insert", "update"]);
 /** The characters of a table name: a known part with any other cannot be part of one. */
@@ -797,6 +806,18 @@ function mayCreateRecord(name: string): boolean {
 const MAX_CHAIN = 8;
 /** Distinct typed receivers kept per variable; past it the variable is also untyped. */
 const MAX_RECEIVERS = 8;
+/** The words of the language, and the names every script has, that name no code of the platform's or of another script's. */
+const SCRIPT_WORDS: ReadonlySet<string> = new Set(
+  (
+    "break case catch class const continue debugger default delete do else export extends false finally for function if import in " +
+    "instanceof let new null return super switch this throw true try typeof var void while with yield await of each undefined NaN " +
+    "Infinity arguments get set static async"
+  ).split(" "),
+);
+/** The script's own functions inside each other FIX-285's escape scan follows a record into; past it, the record counts as handed to code the scan does not read. */
+const MAX_FOLLOW_DEPTH = 8;
+/** The bodies of the script's own functions FIX-285's escape scan reads per script; past it, each further one counts as handed to code the scan does not read. */
+const MAX_FOLLOWS = 4096;
 
 /** A member key the scan reads: a number, or one string literal (masked to its quotes); sticky. */
 const READ_KEY = /\s*(?:\d+|(['"])[^'"\n]*\1)\s*\]/y;
@@ -3805,6 +3826,8 @@ export function fallbackFindings(
 
   /** Whether the script writes a member of what may be the global object under a name the scan cannot read (`this[k] = v`): any variable may be it. */
   let unnamedWrite = false;
+  /** Whether the script writes a member of any value under a name the scan cannot read (`gr[k] = f`, `GlideRecord.prototype[k] = f`): any method may be replaced (FIX-285). */
+  let anyUnnamedWrite = false;
   /** Member names the script writes. */
   const rewrittenMembers = new Set<string>();
   /** Names some occurrence of which may bind or write them otherwise than by the assignments `assignedAt` lists. */
@@ -3862,6 +3885,7 @@ export function fallbackFindings(
         out.add(key.value);
         rewrittenMembers.add(key.value);
       } else if (!NUMBER_KEY.test(m.slice(open + 1, close).trim())) {
+        anyUnnamedWrite = true;
         const root = from === undefined ? undefined : wordAt(from);
         // `this.global[k]` too: that member is the global object.
         const isGlobal = /(?:^|\.)\s*(?:this|global|globalThis)\s*$/.test(m.slice(Math.max(from ?? 0, open - 32), open));
@@ -4140,6 +4164,1567 @@ export function fallbackFindings(
     }
   }
 
+  /** The end of a record created at offset `k` (`new GlideRecord(…)`, `A4S.table(…)`), whether or not the scan can spell its table or the class may be replaced. */
+  function createdAt(k: number): number | undefined {
+    const isNew = wordAt(k) === "new";
+    const chain = chainAt(isNew ? k + "new".length : k);
+    if (!chain || m[chain.end] !== "(" || !(isNew ? WRITABLE_CLASSES : WRITABLE_CALLS).has(stripGlobal(chain.name))) return undefined;
+    const close = brackets.get(chain.end);
+    return close === undefined ? undefined : close + 1;
+  }
+
+  const recordVariables = new Map<string, boolean>();
+  /** A variable the script assigns a record it creates, at one assignment at least (FIX-285). */
+  function holdsRecord(name: string): boolean {
+    let known = recordVariables.get(name);
+    if (known === undefined) recordVariables.set(name, (known = (assignedAt.get(name) ?? []).some((k) => createdAt(k) !== undefined)));
+    return known;
+  }
+
+  /**
+   * True when what stands from `start` to `end` is used as a value of its own: not its members' owner,
+   * nor assigned, declared or destructured (`var { a: x } = gr` reads its members); stored in a member
+   * (`o[k] = gr`) it is.
+   */
+  function usedWhole(start: number, end: number): boolean {
+    const after = skip(end);
+    if ((m[after] === "." && m[after + 1] !== ".") || m[after] === "[") return false;
+    if (m[after] === "=" && m[after + 1] !== "=" && m[after + 1] !== ">") return false;
+    const before = back(start - 1);
+    if (m[before] === "=" && "}]".includes(m[back(before - 1)] ?? "") && isPattern(back(before - 1))) return false;
+    return !/(?:^|[^\w$])(?:var|let|const)\s*$/.test(m.slice(Math.max(0, start - 8), start));
+  }
+
+  let letGo: boolean | undefined;
+  /**
+   * Whether the script lets a record it creates go where the scan does not follow it (FIX-285): a
+   * variable that holds one, or one created where no variable takes it, used as a value of its own (an
+   * argument, an element, an object's value, a value returned, thrown or stored, a test: fail closed).
+   */
+  function recordLetGo(): boolean {
+    if (letGo !== undefined) return letGo;
+    for (let i = 0; i < wordName.length; i++) {
+      const [name, start] = [wordName[i]!, wordStart[i]!];
+      if (name === "new" || name === "A4S") {
+        const created = createdAt(start);
+        const before = back(start - 1);
+        const taken = m[before] === "=" && !"=!<>".includes(m[before - 1] ?? "");
+        if (created !== undefined && !taken && usedWhole(start, created)) return (letGo = true);
+      } else if (holdsRecord(name) && usedWhole(start, wordEnd[i]!)) return (letGo = true);
+    }
+    return (letGo = false);
+  }
+
+  /**
+   * A receiver from `at` to `end` that may be any value (FIX-285): not a literal, a value made in place,
+   * an operator's result, a platform global the script gives no other value (`gs`, `mayRebind`), or a
+   * variable that keeps literals to itself (`var rows = []`, `keepsLiterals`). The global object (`this`
+   * outside a function, `global`) holds what the script and other code put there, a record too.
+   */
+  function mayBeAny(at: number, end: number): boolean {
+    const text = m.slice(at, end).trim();
+    if (text === "" || /^(?:null|undefined|true|false|NaN|Infinity|\d[\w.]*)$/.test(text)) return false;
+    if (text === "this" || text === "arguments" || ((text === "global" || text === "globalThis") && !declared.has(text))) return true;
+    if (/^[A-Za-z_$][\w$]*$/.test(text)) {
+      if (serverGlobal(text) !== undefined && !mayRebind(text) && !writtenOn().has(text)) return false;
+      if (keepsLiterals(text, at)) return false;
+    }
+    // An operator's result is a primitive (review round 2: a function, a class or what `new` makes may hold any value).
+    if (/^(?:[!~+-]|typeof\b|void\b)/.test(text)) return false;
+    if (/^new\b/.test(text)) return !platformObjectAt(at, end);
+    const literal = stringAt.get(at) ?? templateAt.get(at);
+    if (literal && skip(literal.end) === end) return false;
+    const inert = inertLiteralEnd(at);
+    return !(inert !== undefined && skip(inert) === end);
+  }
+
+  /** Whether `new` from `at` to `end` makes a platform object of the platform's own class (`new GlideDateTime()`) given only literals (review round 2). */
+  function platformObjectAt(at: number, end: number): boolean {
+    const chain = chainAt(at + "new".length);
+    const close = chain && m[chain.end] === "(" ? brackets.get(chain.end) : undefined;
+    if (!chain || close === undefined || skip(close + 1) !== end) return false;
+    const root = stripGlobal(chain.name).split(".")[0]!;
+    const global = serverGlobal(root);
+    return global !== undefined && global.id !== "ecmascript" && !isReplaced(root) && inertArguments(chain.end + 1, close);
+  }
+
+  let membersWrittenOn: Set<string> | undefined;
+  /** The names whose own members the script writes (`gs.r = gr`, `gs[k] = v`): such a global holds what is put there (review round 2). */
+  function writtenOn(): ReadonlySet<string> {
+    if (membersWrittenOn) return membersWrittenOn;
+    const names = new Set<string>();
+    for (let i = 0; i < wordName.length; i++) {
+      const before = back(wordStart[i]! - 1);
+      if (m[before] === "." && m[before - 1] !== ".") continue;
+      const after = skip(wordEnd[i]!);
+      let end: number | undefined;
+      if (m[after] === "." && m[after + 1] !== ".") {
+        const w = skip(after + 1);
+        const word = wordAt(w);
+        end = word === undefined ? undefined : w + word.length;
+      } else if (m[after] === "[") end = (brackets.get(after) ?? -2) + 1;
+      if (end !== undefined && end > 0 && assignedValueAt(end) !== undefined) names.add(wordName[i]!);
+    }
+    return (membersWrittenOn = names);
+  }
+
+  /** Where the value of an assignment whose target ends at `end` starts: after `=`, `||=`, `&&=` or `??=`; undefined for no such assignment. */
+  function assignedValueAt(end: number): number | undefined {
+    const k = skip(end);
+    if (m[k] === "=" && m[k + 1] !== "=" && m[k + 1] !== ">") return skip(k + 1);
+    if (m.startsWith("||=", k) || m.startsWith("&&=", k) || m.startsWith("??=", k)) return skip(k + 3);
+    return undefined;
+  }
+
+  /** A writer of members or prototypes named (`Object.defineProperty`, `Object.assign`, `Reflect.set`, `__defineGetter__`): it may write any name. */
+  const runsWriter =
+    /(?<![\w$])(?:defineProperty|defineProperties|setPrototypeOf|__defineGetter__|__defineSetter__)(?![\w$])/.test(m) ||
+    /(?<![\w$.])(?:Object\s*\.\s*assign|Reflect\s*\.\s*set)(?![\w$])/.test(m) ||
+    strings.some((s) => /^(?:defineProperty|defineProperties|setPrototypeOf|__defineGetter__|__defineSetter__|assign|set)$/.test(s.value));
+  let literalWords: Set<string> | undefined;
+  /** Whether a string or a template of the script holds `name` as a word. */
+  const spellsWord = (name: string): boolean =>
+    (literalWords ??= new Set(
+      [...strings.map((s) => s.value), ...templates.flatMap((t) => t.quasis)].flatMap((text) => text.match(/[A-Za-z_$][\w$]*/g) ?? []),
+    )).has(name);
+  /** The script names `eval`, which run directly may write any variable in sight. */
+  const namesEval = /(?<![\w$.])eval(?![\w$])/.test(m);
+  let objectKeys: Set<string> | undefined;
+  const rebound = new Map<string, boolean>();
+  /**
+   * Whether the script may give the platform global `name` another value than the platform's (FIX-285):
+   * it declares, assigns or binds it, writes a member of that name on any value or one the scan cannot
+   * name on what may be the global object, or has a pattern (`isReplaced`); hands `this` or `global` on;
+   * runs a writer of members; holds the name in a string or as an object's key; or has `eval` or a `with`,
+   * in which the name may be a member of the object.
+   */
+  function mayRebind(name: string): boolean {
+    let known = rebound.get(name);
+    if (known === undefined) {
+      objectKeys ??= new Set([...m.matchAll(/[{,]\s*([A-Za-z_$][\w$]*)\s*:(?!:)/g)].map((match) => match[1]!));
+      known = declared.has(name) || isReplaced(name) || hasWith || passesGlobal || runsWriter || namesEval || spellsWord(name) || objectKeys.has(name);
+      rebound.set(name, known);
+    }
+    return known;
+  }
+
+  /** The end of a literal at `k` that is no record and holds none (FIX-285): a string, a template without `${…}`, or a list or object of such literals, numbers, `true`, `false` and `null`. */
+  function inertLiteralEnd(k: number): number | undefined {
+    const literal = stringAt.get(k) ?? templateAt.get(k);
+    if (literal) return templateAt.get(k)?.holes.length ? undefined : literal.end;
+    const close = m[k] === "[" || m[k] === "{" ? brackets.get(k) : undefined;
+    if (close === undefined) return undefined;
+    for (let j = k + 1; j < close; j++) {
+      const inner = stringAt.get(j) ?? templateAt.get(j);
+      if (inner) {
+        if (templateAt.get(j)?.holes.length) return undefined;
+        j = inner.end - 1;
+        continue;
+      }
+      if (isSpace(m[j]) || ",:[]{}+-.".includes(m[j]!)) continue;
+      const word = wordAt(j);
+      if (word === undefined) return undefined;
+      const isKey = m[skip(j + word.length)] === ":" && word !== "__proto__";
+      if (!isKey && !/^(?:true|false|null|\d[\w.]*)$/.test(word)) return undefined;
+      j += word.length - 1;
+    }
+    return close + 1;
+  }
+
+  /** Whether the arguments from `from` to `to` are each a literal that is no record and holds none. */
+  function inertArguments(from: number, to: number): boolean {
+    for (let k = skip(from); k < to;) {
+      const end = argumentEnd(k);
+      const literal = inertLiteralEnd(k);
+      if (!(literal !== undefined && skip(literal) === end) && !/^(?:null|true|false|[-+]?\.?\d[\w.]*)$/.test(m.slice(k, end).trim())) return false;
+      if (m[end] !== ",") break;
+      k = skip(end + 1);
+    }
+    return true;
+  }
+
+  /**
+   * Whether the variable `name`, the receiver at `at`, only ever holds literals the script writes and keeps
+   * them to itself (FIX-285): it is declared by `var`, `let` or `const` in a run with the wrapper, so it is
+   * no member of the global object; nothing binds or writes it but its assignments (`isPlain`), each a whole
+   * inert literal (`inertLiteralEnd`); there is no `with` or `eval`; and every other use of it reads a member
+   * or calls one that puts nothing but a literal into it: it is not handed on, aliased, stored, returned or
+   * tested, and no member of it is written (`keptUse`).
+   */
+  function keepsLiterals(name: string, at: number): boolean {
+    if (!handedUses.has(name)) handedUses.set(name, literalVariableUses(name));
+    return handedUses.get(name)?.every((k) => k === at) ?? false;
+  }
+  /** For each variable that holds only literals the script writes, the offsets of its uses `keptUse` does not keep; undefined for any other. */
+  const handedUses = new Map<string, number[] | undefined>();
+  let wordsByName: Map<string, number[]> | undefined;
+  /** The word before offset `k` (back over spaces), or undefined. */
+  const wordBefore = (k: number): string | undefined => {
+    const end = back(k - 1);
+    let from = end;
+    while (from >= 0 && isWordChar(m[from]!)) from--;
+    return from < end ? m.slice(from + 1, end + 1) : undefined;
+  };
+  function literalVariableUses(name: string): number[] | undefined {
+    if (options.raw || hasWith || namesEval || !isPlain(name)) return undefined;
+    const sites = assignedAt.get(name) ?? [];
+    if (sites.length === 0 || sites.length > MAX_SPELLINGS) return undefined;
+    if (
+      !sites.every((k) => {
+        const end = inertLiteralEnd(k);
+        return end !== undefined && isValueEnd(end);
+      })
+    )
+      return undefined;
+    if (!wordsByName) {
+      wordsByName = new Map();
+      for (let i = 0; i < wordName.length; i++) {
+        const list = wordsByName.get(wordName[i]!);
+        if (list) list.push(i);
+        else wordsByName.set(wordName[i]!, [i]);
+      }
+    }
+    const uses = wordsByName.get(name) ?? [];
+    // Declared by `var`, `let` or `const`, and by no `function` or `class`.
+    const declarers = uses.map((i) => wordBefore(wordStart[i]!));
+    if (!declarers.some((word) => word === "var" || word === "let" || word === "const")) return undefined;
+    if (declarers.some((word) => word === "function" || word === "class") || uses.some((i) => m[back(wordStart[i]! - 1)] === "*")) return undefined;
+    return uses.filter((i) => !keptUse(wordStart[i]!, wordEnd[i]!)).map((i) => wordStart[i]!);
+  }
+
+  /** A use of a variable that keeps literals to itself (see keepsLiterals), from `start` to `end`. */
+  function keptUse(start: number, end: number): boolean {
+    const before = back(start - 1);
+    // A member of another value by that name.
+    if (m[before] === "." && m[before - 1] !== ".") return true;
+    if (/(?:\+\+|--|(?<![\w$])delete)\s*$/.test(m.slice(Math.max(0, start - 8), start))) return false;
+    // Its declaration, or an assignment `assignedAt` lists.
+    if (/(?:^|[^\w$])(?:var|let|const)\s*$/.test(m.slice(Math.max(0, start - 8), start))) return true;
+    const after = skip(end);
+    if (m[after] === "=" && m[after + 1] !== "=" && m[after + 1] !== ">") return true;
+    // The receiver of its own method run by `call` or `apply` (`rows.push.apply(rows, …)`), judged where the method is named.
+    if ((m[after] === "," || m[after] === ")") && m[before] === "(") {
+      const how = back(before - 1);
+      const word = wordBefore(how + 1);
+      const dot = word === undefined ? -1 : back(how - word.length);
+      const method = m[dot] === "." ? back(dot - 1) : -1;
+      const methodWord = method < 0 ? undefined : wordBefore(method + 1);
+      const owner = methodWord === undefined ? -1 : back(method - methodWord.length);
+      if ((word === "call" || word === "apply") && methodWord !== undefined && m[owner] === "." && wordBefore(owner) === m.slice(start, end)) return true;
+    }
+    const written = (k: number): boolean => {
+      WRITES_NAME.lastIndex = k;
+      PLAIN_ASSIGN.lastIndex = k;
+      return WRITES_NAME.test(m) || PLAIN_ASSIGN.test(m);
+    };
+    let past: number;
+    let method: string | undefined;
+    if (m[after] === "." && m[after + 1] !== ".") {
+      const w = skip(after + 1);
+      const word = wordAt(w);
+      if (word === undefined) return false;
+      method = decodeEscapes(word);
+      past = w + word.length;
+    } else if (m[after] === "[") {
+      const close = brackets.get(after);
+      if (close === undefined) return false;
+      const key = stringAt.get(skip(after + 1));
+      method = key && skip(key.end) === close ? key.value : undefined;
+      past = close + 1;
+    } else return false;
+    const next = skip(past);
+    // A member written, or a tag.
+    if (written(past) || m[next] === "[" || m[next] === "`") return false;
+    if (m[next] === "." && m[next + 1] !== ".") {
+      // The method run by `call` or `apply` (`rows.push.apply(rows, ['a'])`), as its call with the values it puts in.
+      const w = skip(next + 1);
+      const how = wordAt(w);
+      const open = how === undefined ? -1 : skip(w + how.length);
+      const close = brackets.get(open);
+      if ((how !== "call" && how !== "apply") || m[open] !== "(" || close === undefined || method === undefined) return false;
+      if (!LIST_FILLERS.has(method)) return true;
+      const end = argumentEnd(skip(open + 1));
+      if (m[end] !== ",") return true;
+      const rest = skip(end + 1);
+      if (how === "call") return inertArguments(rest, close);
+      const list = inertLiteralEnd(rest);
+      return m[rest] === "[" && list !== undefined && skip(list) === close;
+    }
+    if (m[next] !== "(") return true;
+    if (method === undefined) return false;
+    const close = brackets.get(next);
+    return !LIST_FILLERS.has(method) || (close !== undefined && inertArguments(next + 1, close));
+  }
+
+  /**
+   * Whether `method` of the variable `name` is a record's own method (FIX-285), as the walk reads it: the
+   * variable only ever holds a record the script creates by `new`, as the whole value of each assignment,
+   * of a class it gives no other value, and nothing binds or writes it otherwise (`isPlain`); and nothing
+   * may have put another function in the method's place: no member of its name, `prototype` or `__proto__`
+   * written, nor the name in a string, no member of any value written by a name the scan cannot read, no
+   * writer of members, no `with`.
+   */
+  function ownRecordMethod(name: string, method: string): boolean {
+    if (hasWith || runsWriter || !isPlain(name) || !isPlain(method) || !isPlain("prototype") || !isPlain("__proto__") || spellsWord(method)) return false;
+    if (anyUnnamedWrite) return false;
+    const sites = assignedAt.get(name) ?? [];
+    return (
+      sites.length > 0 &&
+      sites.length <= MAX_SPELLINGS &&
+      sites.every((k) => {
+        const created = wordAt(k) === "new" ? createdAt(k) : undefined;
+        const chain = chainAt(k + "new".length);
+        if (created === undefined || !chain || !isValueEnd(created)) return false;
+        const [root, ...members] = chain.name.split(".");
+        return !isReplaced(root!) && !isReplaced(stripGlobal(chain.name).split(".")[0]!) && !members.some((member) => rewrittenMembers.has(member));
+      })
+    );
+  }
+
+  /**
+   * The record a function run is given as its receiver, the argument from `at` (FIX-285): `tables` are
+   * those the scan ties it to, undefined where it cannot; undefined for a value that is no record the
+   * script creates. A record created there or held in a variable, whole, is tied as the scan ties it;
+   * one inside the argument (`(gr)`, `c ? gr : r`, `[gr][0]`), a spread, or a value the scan cannot type
+   * in a script that lets a record go where the scan does not follow it, is not.
+   */
+  function receiverRecordAt(at: number): { tables: string[] | undefined } | undefined {
+    if (m.startsWith("...", at)) return recordLetGo() ? { tables: undefined } : undefined;
+    const end = argumentEnd(at);
+    const created = createdAt(at);
+    if (created !== undefined && skip(created) === end) return { tables: creationAt(at)?.tables };
+    const name = wordAt(at);
+    const variable = name === undefined ? undefined : decodeEscapes(name);
+    if (variable !== undefined && skip(at + name!.length) === end && holdsRecord(variable)) return { tables: variableRecord(variable)?.tables };
+    const [first, last] = wordsIn(at, end);
+    for (let i = first; i < last; i++) {
+      const word = wordName[i]!;
+      const isCreation = (word === "new" || word === "A4S") && createdAt(wordStart[i]!) !== undefined;
+      if (isCreation || (holdsRecord(word) && usedWhole(wordStart[i]!, wordEnd[i]!))) return { tables: undefined };
+    }
+    return mayBeAny(at, end) && recordLetGo() ? { tables: undefined } : undefined;
+  }
+
+  /**
+   * A record among the arguments from `at` to `close`, any of which a function method run by another
+   * (`Function.prototype.call.call(f, gr)`, `Reflect.apply.call(null, f, gr, a)`) may run its function on
+   * (FIX-285): not tied; or, in a script that lets a record go where the scan does not follow it, an
+   * argument that may be any value.
+   */
+  function recordsIn(at: number, close: number): { tables: undefined } | undefined {
+    const [first, last] = wordsIn(at, close);
+    for (let i = first; i < last; i++) {
+      const word = wordName[i]!;
+      const isCreation = (word === "new" || word === "A4S") && createdAt(wordStart[i]!) !== undefined;
+      if (isCreation || (holdsRecord(word) && usedWhole(wordStart[i]!, wordEnd[i]!))) return { tables: undefined };
+    }
+    for (let k = skip(at); k < close && recordLetGo();) {
+      const end = argumentEnd(k);
+      if (m.startsWith("...", k) || mayBeAny(k, end)) return { tables: undefined };
+      if (m[end] !== ",") break;
+      k = skip(end + 1);
+    }
+    return undefined;
+  }
+
+  /**
+   * A function run with another receiver (FIX-285): `f.call(r)`, `f.apply(r, a)`, `f.bind(r)`,
+   * `Reflect.apply(f, r, a)` and an array method's callback with its `thisArg` may call any method of a
+   * record `r` the script creates, a write on it as where the function is called on it: its tables'
+   * rules where the scan ties the record, WRITE-UNRESOLVED-TABLE where it cannot (receiverRecordAt).
+   * Not the script's own function, whose body the scan reads; nor, through `.call`, `.apply` or `.bind`,
+   * a write method, judged as the method; nor an ECMAScript built-in, which calls no method of it,
+   * unless it runs another function in turn (`Function.prototype.call`, `Reflect.apply`). `fn` is the
+   * function as the scan spells it, undefined where it cannot; the receiver's argument starts at `at`, and
+   * the arguments end at `close`; `noted`: the call already counts as a write of the never list's names.
+   */
+  function runWith(
+    offset: number,
+    how: string,
+    fn: string | undefined,
+    at: number,
+    close: number,
+    reflected: boolean,
+    noted: boolean,
+    anyArgument = false,
+  ): void {
+    const method = fn?.split(".").pop();
+    const runsAnother =
+      anyArgument || method === "call" || method === "apply" || method === "bind" || isReflectApplyName(fn) || (fn !== undefined && WRITER_FUNCTIONS.test(fn));
+    if (fn !== undefined && !fn.includes(".") && ownFunctions.has(fn)) return;
+    if (fn !== undefined && !runsAnother && serverGlobal(stripGlobal(fn).split(".")[0]!)?.id === "ecmascript") return;
+    const isWriteMethod = method !== undefined && NEVER_DML_METHODS.has(method);
+    if (isWriteMethod && !reflected) return;
+    // A record's own method (`gr.getValue.call(other, …)`) writes only where it is a write method, as on the
+    // walk, where nothing may have put another value in the variable or another function in the method's place.
+    const parts = fn?.split(".") ?? [];
+    if (parts.length === 2 && !runsAnother && !isWriteMethod && ownRecordMethod(parts[0]!, parts[1]!)) return;
+    // The script's own list's built-in that runs no other function (`rows.push.apply(rows, more)`) reaches no code the scan does not read.
+    if (parts.length === 2 && !runsAnother && ownListMethod(parts[0]!, parts[1]!)) return;
+    // A function method run by another may run its function on any of the arguments.
+    const record = runsAnother ? recordsIn(at, close) : receiverRecordAt(at);
+    if (!record) return;
+    if (!noted) {
+      writes.push({ offset, what: `${how}()`, ops: NEVER_OPS });
+      anyMethodCalls.push(offset);
+    }
+    tableWrite(offset, `${how}()`, isWriteMethod ? neverMethodOps(method) : NEVER_OPS, record.tables);
+    // A write as where the function is called on the record: `--write` at least, as `gr.update()` asks.
+    if (record.tables && !inDoubt.has(record.tables))
+      hit(offset, "WRITE-DML", `${how}()`, "runs a function with the record as its receiver, which may write it");
+  }
+
+  /**
+   * `f.call(…)`, `f.apply(…)`, `f.bind(…)` and `Reflect.apply(f, r, a)`, whose `(` is at `paren` (FIX-285); `receiver`
+   * is `f` as the scan spells it, `method` the name of the member `call` (or another) is read off. An array method's own
+   * `call`, `apply` or `bind`, and `Reflect.apply` of one, run its callback with the `this` after it too.
+   */
+  function receiverRun(offset: number, how: string, receiver: string | undefined, paren: number | undefined, method?: string): void {
+    const end = paren === undefined ? undefined : brackets.get(paren);
+    if (paren === undefined || end === undefined) return;
+    const at = skip(paren + 1);
+    if (how !== "apply" || !isReflectName(receiver)) {
+      const shift = callbackShift(receiver, method);
+      if (shift >= 0) {
+        if (how === "apply") argumentListRun(offset, how, at, end, 1, shift);
+        else runCallback(offset, how, at, end, shift + 1, true);
+      }
+      return runWith(offset, how, receiver, at, end, false, true);
+    }
+    // The function is the first argument, the receiver the second; a spread may hide either.
+    if (m.startsWith("...", at)) return runWith(offset, how, undefined, at, end, true, true);
+    const close = argumentEnd(at);
+    if (m[close] !== ",") return;
+    const chain = chainAt(at);
+    const fn = chain && skip(chain.end) === close ? chain.name : undefined;
+    // `Reflect.apply(Array.prototype.forEach, list, [f, r])`: the list of arguments is the third.
+    const shift = callbackShift(fn, fn === undefined ? undefined : fn.split(".").pop());
+    if (shift >= 0) argumentListRun(offset, how, at, end, 2, shift);
+    runWith(offset, how, fn, skip(close + 1), end, true, true);
+  }
+
+  /**
+   * Where an array method's callback stands among its arguments (FIX-285): 0 for one of THIS_ARG_METHODS,
+   * 1 for `Array.from` (also where the scan cannot spell what `from` is read off); -1 for any other.
+   */
+  function callbackShift(fn: string | undefined, method: string | undefined): number {
+    const name = method ?? fn?.split(".").pop();
+    if (name === undefined) return -1;
+    if (THIS_ARG_METHODS.has(name)) return 0;
+    return name === "from" && fromMayBeArrays(fn) ? 1 : -1;
+  }
+
+  /**
+   * Whether `from`, spelled `fn` (undefined where the scan cannot spell it), may be `Array.from` (FIX-285): read off
+   * Array, a value the scan cannot spell or a variable, which may hold Array; not off another platform global.
+   */
+  function fromMayBeArrays(fn: string | undefined): boolean {
+    const owner = fn?.replace(/^(?:(?:global|globalThis|this)\.)+/, "").split(".");
+    if (owner === undefined || owner.length !== 2) return owner === undefined || owner.length < 2;
+    return owner[0] === "Array" || serverGlobal(owner[0]!) === undefined;
+  }
+
+  let reflectNames: { aliases: ReadonlySet<string>; applies: ReadonlySet<string> } | undefined;
+  /**
+   * The variables that may hold Reflect (`var R = Reflect`, `aliases`), and the ones that may hold its `apply`
+   * (`applies`, FIX-285): assigned a value in which Reflect, or such an alias, has its `apply` or a member by a
+   * bracketed name read, or another such variable is named; or bound by a pattern whose value is Reflect, by
+   * any of its names (`var { apply: run } = Reflect`). In a script that names Reflect only.
+   */
+  function reflectVariables(): { aliases: ReadonlySet<string>; applies: ReadonlySet<string> } {
+    if (reflectNames) return reflectNames;
+    const aliases = new Set<string>();
+    const applies = new Set<string>();
+    reflectNames = { aliases, applies };
+    if (!/(?<![\w$.])Reflect(?![\w$])/.test(m)) return reflectNames;
+    const isReflect = (chain: string): boolean => {
+      const name = chain.replace(/^(?:(?:global|globalThis|this)\.)+/, "");
+      return name === "Reflect" || aliases.has(name);
+    };
+    const exactly = (k: number): boolean => {
+      const chain = chainAt(k);
+      return chain !== undefined && isReflect(chain.name) && isValueEnd(chain.end);
+    };
+    /** Whether the value from `k` reads Reflect's `apply`, or a member of Reflect by a bracketed name, or names such a variable. */
+    const readsApply = (k: number): boolean => {
+      const [first, last] = wordsIn(k, argumentEnd(k));
+      for (let i = first; i < last; i++) {
+        if (applies.has(wordName[i]!)) return true;
+        const chain = chainAt(wordStart[i]!);
+        const parts = chain?.name.split(".") ?? [];
+        for (let j = 0; j < parts.length; j++) {
+          if (!isReflect(parts.slice(0, j + 1).join("."))) continue;
+          if (parts[j + 1] === "apply") return true;
+          if (j + 1 === parts.length && (m[chain!.end] === "[" || (m[chain!.end] === "?" && m[skip(chain!.end + 2)] === "["))) return true;
+        }
+      }
+      return false;
+    };
+    for (let changed = true, rounds = 0; changed && rounds <= MAX_CHAIN; rounds++) {
+      changed = false;
+      for (const [name, sites] of assignedAt) {
+        if (!aliases.has(name) && sites.some(exactly)) {
+          aliases.add(name);
+          changed = true;
+        }
+        if (!applies.has(name) && sites.some(readsApply)) {
+          applies.add(name);
+          changed = true;
+        }
+      }
+    }
+    // A pattern whose value is Reflect: every name in it.
+    for (const match of m.matchAll(/\}\s*=(?![=>])/g)) {
+      if (!exactly(skip(match.index + match[0].length))) continue;
+      const open = brackets.get(match.index);
+      if (open === undefined) continue;
+      const [first, last] = wordsIn(open, match.index);
+      for (let i = first; i < last; i++) applies.add(wordName[i]!);
+    }
+    return reflectNames;
+  }
+
+  let objectKeyed: { keys: ReadonlySet<string>; computed: boolean } | undefined;
+  /**
+   * The keys of the script's objects written as strings (`{ 'push': f }`), and whether a key is computed (`{ [k]: f }`,
+   * `{ [k]() {} }`): a `[` or a string after `{` or `,` whose end a `:` follows, or a `(` (FIX-285).
+   */
+  function keyedObjects(): { keys: ReadonlySet<string>; computed: boolean } {
+    if (objectKeyed) return objectKeyed;
+    const keys = new Set<string>();
+    let computed = false;
+    for (let k = 0; k < m.length; k++) {
+      if (m[k] !== "{" && m[k] !== ",") continue;
+      const at = skip(k + 1);
+      const literal = stringAt.get(at) ?? templateAt.get(at);
+      const end = m[at] === "[" ? (brackets.get(at) ?? m.length) + 1 : literal?.end;
+      if (end === undefined || (m[skip(end)] !== ":" && m[skip(end)] !== "(")) continue;
+      if (m[at] === "[" || templateAt.has(at)) computed = true;
+      else keys.add(stringAt.get(at)!.value);
+    }
+    return (objectKeyed = { keys, computed });
+  }
+
+  /** Whether `receiver`, as the scan spells it, is Reflect or a variable that may hold it (FIX-285). */
+  function isReflectName(receiver: string | undefined): boolean {
+    if (receiver === undefined) return false;
+    const name = receiver.replace(/^(?:(?:global|globalThis|this)\.)+/, "");
+    return name === "Reflect" || (!name.includes(".") && reflectVariables().aliases.has(name));
+  }
+
+  /** Whether `fn`, as the scan spells it, may be Reflect's `apply`: read off Reflect, or a variable that may hold it (FIX-285). */
+  function isReflectApplyName(fn: string | undefined): boolean {
+    if (fn === undefined) return false;
+    if (fn.endsWith(".apply") && isReflectName(fn.slice(0, -".apply".length))) return true;
+    return !fn.includes(".") && reflectVariables().applies.has(fn);
+  }
+
+  /**
+   * Whether `method` of the variable `name` is a built-in of the script's own list or object that runs no function it
+   * is given (FIX-285: `rows.push.apply(rows, more)`), as the walk reads it: the variable is declared by `var`, `let`
+   * or `const`, in a run with the wrapper, each assignment of it a whole list or object literal, and nothing binds or
+   * writes it otherwise (`isPlain`); and nothing may have put another function in the method's place: no member of
+   * its name, `prototype` or `__proto__` written, no member by a name the scan cannot read, no object key of the
+   * method's name nor one the scan cannot read, no writer of members, no `with`, no `eval`.
+   */
+  function ownListMethod(name: string, method: string): boolean {
+    if (!OWN_BUILT_INS.has(method) || options.raw || hasWith || namesEval || runsWriter) return false;
+    if (!isPlain(name) || !isPlain(method) || !isPlain("prototype") || !isPlain("__proto__") || anyUnnamedWrite) return false;
+    objectKeys ??= new Set([...m.matchAll(/[{,]\s*([A-Za-z_$][\w$]*)\s*:(?!:)/g)].map((match) => match[1]!));
+    if (objectKeys.has(method) || keyedObjects().computed || keyedObjects().keys.has(method)) return false;
+    const sites = assignedAt.get(name) ?? [];
+    if (sites.length === 0 || sites.length > MAX_SPELLINGS) return false;
+    if (!sites.every((k) => (m[k] === "[" || m[k] === "{") && brackets.get(k) !== undefined && isValueEnd(brackets.get(k)! + 1))) return false;
+    if (!wordsByName) {
+      wordsByName = new Map();
+      for (let i = 0; i < wordName.length; i++) {
+        const list = wordsByName.get(wordName[i]!);
+        if (list) list.push(i);
+        else wordsByName.set(wordName[i]!, [i]);
+      }
+    }
+    const declarers = (wordsByName.get(name) ?? []).map((i) => wordBefore(wordStart[i]!));
+    return declarers.some((word) => word === "var" || word === "let" || word === "const") && !declarers.some((word) => word === "function" || word === "class");
+  }
+
+  /**
+   * The callback of an array method run through `apply` or `Reflect.apply` (FIX-285): its arguments are the
+   * list given as the argument at `index` from `at` (before `end`), the callback `shift` elements into it.
+   * A list that is no literal, or a spread before it, may hold any function and any `this`.
+   */
+  function argumentListRun(offset: number, how: string, at: number, end: number, index: number, shift: number): void {
+    let k = at;
+    for (let i = 0; i < index; i++) {
+      if (m.startsWith("...", k)) return runWith(offset, how, undefined, k, end, false, true, true);
+      const close = argumentEnd(k);
+      if (m[close] !== ",") return;
+      k = skip(close + 1);
+    }
+    const close = m[k] === "[" ? brackets.get(k) : undefined;
+    if (close === undefined || skip(close + 1) !== argumentEnd(k)) return runWith(offset, how, undefined, k, end, false, true, true);
+    runCallback(offset, how, skip(k + 1), close, shift, true);
+  }
+
+  /**
+   * An array method's callback, the argument `count` arguments from `at` on (before `end`), run with the one after
+   * it as `this` (FIX-285). A spread before it or in its place may hide either; the script's own function
+   * written in place is read by the scan.
+   */
+  function runCallback(offset: number, how: string, at: number, end: number, count: number, noted: boolean): void {
+    let k = at;
+    for (let i = 0; i < count; i++) {
+      if (m.startsWith("...", k)) return runWith(offset, how, undefined, k, end, false, noted, true);
+      const close = argumentEnd(k);
+      if (m[close] !== ",") return;
+      k = skip(close + 1);
+    }
+    if (m.startsWith("...", k)) return runWith(offset, how, undefined, k, end, false, noted);
+    const close = argumentEnd(k);
+    if (m[close] !== "," || wordAt(k) === "function" || /^(?:\([^()]*\)|[\w$]+)\s*=>/.test(m.slice(k, close))) return;
+    const chain = chainAt(k);
+    runWith(offset, how, chain && skip(chain.end) === close ? chain.name : undefined, skip(close + 1), end, false, noted);
+  }
+
+  /** An array method's callback, or `Array.from`'s, run with the argument after it as `this`; the call's `(` is at `paren` (FIX-285). */
+  function callbackRun(offset: number, how: string, receiver: string | undefined, paren: number | undefined): void {
+    const end = paren === undefined ? undefined : brackets.get(paren);
+    if (paren === undefined || end === undefined) return;
+    if (how === "from" && stripGlobal(receiver ?? "") !== "Array") return;
+    runCallback(offset, how, skip(paren + 1), end, how === "from" ? 1 : 0, false);
+  }
+
+  /** A function run on a record as where it is called on it, a write of every op on its tables: tied where `tables` are (FIX-285). */
+  function recordRun(offset: number, what: string, tables: string[] | undefined, tier = true): void {
+    writes.push({ offset, what, ops: NEVER_OPS });
+    anyMethodCalls.push(offset);
+    tableWrite(offset, what, NEVER_OPS, tables);
+    // A write by any method: `--write` at least, as `gr.update()` asks (review round 2); a method its class does not
+    // list is of unknown effect, `EXEC-UNMODELED`'s.
+    if (tier && tables && !inDoubt.has(tables))
+      hit(offset, "WRITE-DML", what, "runs code the scan does not read with the record as its receiver, which may write it");
+  }
+
+  let storedMembers: { names: ReadonlySet<string>; any: boolean } | undefined;
+  /**
+   * The members of a variable that holds a record the script writes a value other than a literal to (FIX-285:
+   * `gr.check = f`, `gr['check'] = f`), any where one is written by a name the scan cannot spell or `__proto__`
+   * is written: a call of such a member on a record runs that value on it.
+   */
+  function stored(): { names: ReadonlySet<string>; any: boolean } {
+    if (storedMembers) return storedMembers;
+    const names = new Set<string>();
+    let any = false;
+    const inert = (k: number): boolean =>
+      inertLiteralEnd(k) !== undefined || /^(?:null|undefined|true|false|[-+]?\.?\d[\w.]*)\s*(?:[;,)}\]]|$)/.test(m.slice(k, k + 64));
+    for (let i = 0; i < wordName.length; i++) {
+      if (!holdsRecord(wordName[i]!)) continue;
+      const after = skip(wordEnd[i]!);
+      if (m[after] === "." && m[after + 1] !== ".") {
+        const w = skip(after + 1);
+        const word = wordAt(w);
+        if (word === undefined || !assigned(w + word.length)) continue;
+        const name = decodeEscapes(word);
+        if (name === "__proto__") any = true;
+        else if (!inert(skip(skip(w + word.length) + 1))) names.add(name);
+      } else if (m[after] === "[") {
+        const close = brackets.get(after);
+        if (close === undefined || !assigned(close + 1) || inert(skip(skip(close + 1) + 1))) continue;
+        const key = stringAt.get(skip(after + 1));
+        if (key && skip(key.end) === close && key.value !== "__proto__") names.add(key.value);
+        else any = true;
+      }
+    }
+    return (storedMembers = { names, any });
+  }
+
+  let calledMembers: { names: ReadonlySet<string>; any: boolean } | undefined;
+  /**
+   * The names of the members the script runs on a value with it as their `this` (review round 2): called, tagged or
+   * run through their own `call`, `apply` or `bind` (`o.m()`, `o?.m()`, `o.m?.()`, `o['m']()`, `o.m.call(o)`), also a
+   * member a variable holds that is run through `call` or `apply`; `any` where one may run by a name the scan cannot
+   * read: a computed call, a variable of the kind it cannot read, `with`, `eval`.
+   */
+  function scanCalled(): { names: ReadonlySet<string>; any: boolean } {
+    if (calledMembers) return calledMembers;
+    const names = new Set<string>();
+    let any = hasWith || namesEval;
+    const runs = (end: number): boolean => {
+      const after = skip(end);
+      if (m[after] === "(" || m[after] === "`" || isOptionalCall(end)) return true;
+      if (m[after] !== "." || m[after + 1] === ".") return false;
+      const w = skip(after + 1);
+      const word = wordAt(w);
+      return (word === "call" || word === "apply" || word === "bind") && (m[skip(w + word.length)] === "(" || isOptionalCall(w + word.length));
+    };
+    for (const match of m.matchAll(MEMBER_WORD)) {
+      const raw = match[1]!;
+      if (runs(match.index + match[0].length)) names.add(decodeEscapes(raw));
+    }
+    for (let i = 0; i < wordName.length && !any; i++) {
+      if (!runs(wordEnd[i]!)) continue;
+      if (!ownFunctions.has(wordName[i]!) && m[skip(wordEnd[i]!)] === ".") {
+        // A variable run through `call` or `apply`: the members its assignments read.
+        for (const k of assignedAt.get(wordName[i]!) ?? []) {
+          const chain = chainAt(k);
+          if (chain && chain.name.includes(".")) names.add(chain.name.split(".").pop()!);
+          else if (!chain || m[skip(chain.end)] === "[") any = true;
+        }
+      }
+    }
+    for (const s of strings) {
+      const [open, close] = [back(s.start - 1), skip(s.end)];
+      if (m[open] === "[" && m[close] === "]" && memberBracket(back(open - 1)) && runs(close + 1)) names.add(s.value);
+    }
+    for (let close = m.indexOf("]"); close !== -1 && !any; close = m.indexOf("]", close + 1)) {
+      const open = brackets.get(close);
+      if (open === undefined || !memberBracket(back(open - 1)) || !runs(close + 1)) continue;
+      const key = stringAt.get(skip(open + 1));
+      if (!(key && skip(key.end) === close)) any = true;
+    }
+    return (calledMembers = { names, any });
+  }
+
+  /** True where the script may run a member of `name` on a value it is put on: a conversion's, one it runs, or one the scan cannot read (review round 2). */
+  const scanRunnable = (name: string | undefined): boolean =>
+    name === undefined || CONVERSION_NAMES.has(name) || scanCalled().any || scanCalled().names.has(name);
+
+  /** Whether the value from `k` may be code the scan does not read: no literal, number, list or object written in place, nor the script's own function or class (review round 2). */
+  function valueMayBeCode(k: number): boolean {
+    const end = argumentEnd(k);
+    const text = m.slice(k, end).trim();
+    if (/^(?:null|undefined|true|false|NaN|Infinity|[-+]?\.?\d[\w.]*)$/.test(text) || /^(?:[!~]|typeof\b|void\b)/.test(text)) return false;
+    const literal = stringAt.get(k) ?? templateAt.get(k);
+    if (literal && skip(literal.end) === end) return false;
+    if (m[k] === "[" || m[k] === "{") return false;
+    const word = wordAt(k);
+    return !(word === "function" || word === "class" || /^(?:\([^()]*\)|[\w$]+)\s*=>/.test(text));
+  }
+
+  /**
+   * A function that may be code the scan does not read, put at `offset` on the value the scan spells `receiver`
+   * (undefined where it cannot) under `name` (undefined where it cannot read it), its value from `valueAt` (review
+   * round 2): it runs with that value as `this` wherever the script runs that member, or converts the value. On a
+   * variable that holds a record, a run on it; on a value the scan cannot type, in a script that lets a record go
+   * where it does not follow it, a run on a record it cannot tie. `__proto__` gives the value every member of another.
+   */
+  function storedFunction(offset: number, name: string | undefined, receiver: string | undefined, valueAt: number, receiverEnd: number): void {
+    if (name !== "__proto__" && (!scanRunnable(name) || !valueMayBeCode(valueAt))) return;
+    const what = `${name ?? "a member"} = …`;
+    if (receiver !== undefined && !receiver.includes(".") && holdsRecord(receiver)) return recordRun(offset, what, variableRecord(receiver)?.tables);
+    if (!recordLetGo()) return;
+    const single = receiver !== undefined && /^[A-Za-z_$][\w$]*$/.test(receiver) ? receiver : undefined;
+    if (single !== undefined && single !== "this" && single !== "arguments") {
+      if (serverGlobal(single) !== undefined && !mayRebind(single) && !holdsRecordIn(single)) return;
+      // A variable that keeps literals to itself but for this write holds no record.
+      if (keepsLiterals(single, receiverEnd - single.length + 1)) return;
+    }
+    recordRun(offset, what, undefined);
+  }
+
+  /** Whether the script puts a record into a member of `name` (`gs.r = gr`): a crude test of the words written there. */
+  function holdsRecordIn(name: string): boolean {
+    return writtenOn().has(name) && recordLetGo();
+  }
+
+  /**
+   * An object literal that may give a key the script may run a value that may be code the scan does not read, and
+   * holds a record (review round 2: `{ r: gr, toString: f }`): that code runs with the object as `this`. The object's
+   * braces are found back from the key within MAX_OPERAND characters; past them, it counts (fail closed).
+   */
+  /**
+   * FIX-285 review round 3, on the scan: each use of a record the script makes (a variable every assignment of which creates
+   * one, its aliases, one created in place) is one the scan models exactly, or an escape (record-escapes.ts): a method
+   * its class lists called on it, a field read, a field set to a value that is no code, a test, a comparison, a
+   * conversion, a platform function that only prints or reads it, and a top-level return are modelled; a member its
+   * class does not list is run (`unlisted`); a function the scan does not read may run with it as `this` or be put on
+   * it (`run`); anything else hands it to code the scan may not read (`handoff`). An escape counts as a write by any
+   * method where the lead's call of 09:55, 2026-12-18 says (`escapeCounts`).
+   */
+  function recordEscapesScan(): void {
+    if (hasWith) return;
+    const tablesKey = (tables: string[] | undefined): string => (tables === undefined ? "?" : tables.join(","));
+    // A use reads the same for any table the never list does not list (record-escapes.ts `escapeKey`).
+    const placesKey = (tables: string[] | undefined): string =>
+      tables === undefined ? "?" : [...new Set(tables.map((t) => (isListedTable(t) ? t : "*")))].sort().join(",");
+    const reported = new Set<string>();
+    const report = (offset: number, name: string, tables: string[] | undefined, kind: EscapeKind, how: string): void => {
+      const cls = tables === undefined ? "unnamed" : recordClass(tables);
+      if (!escapeCounts(kind, cls)) return;
+      // Once per offset and record: another record at the same use counts too.
+      const key = `${offset}|${kind === "run" ? "run" : ""}|${tablesKey(tables)}`;
+      if (reported.has(key)) return;
+      reported.add(key);
+      recordRun(offset, `${name}, ${how} (code the scan does not read may write it by any method),`, tables, kind === "run");
+    };
+    // The names the script declares (by `var`, `let` or `const`, also later in a list, a function, a class, a parameter,
+    // a pattern): any other it assigns is the global object's, as with `--raw` one declared outside every function is.
+    let declaredNames: Set<string> | undefined;
+    const topDeclared = new Set<string>();
+    const declaredName = (name: string): boolean => {
+      if (!declaredNames) {
+        declaredNames = new Set<string>(bound);
+        for (const match of m.matchAll(/(?<![\w$.])(?:var|let|const)\s+/g)) {
+          let k = match.index + match[0].length;
+          for (let names = 0; names < MAX_ARGUMENTS_SCAN; names++) {
+            const at = skip(k);
+            if (m[at] === "{" || m[at] === "[") {
+              const close = brackets.get(at);
+              if (close === undefined) break;
+              k = close + 1;
+            } else {
+              const word = wordAt(at);
+              if (word === undefined) break;
+              declaredNames.add(decodeEscapes(word));
+              if (depthAt(at) === 0) topDeclared.add(decodeEscapes(word));
+              k = at + word.length;
+            }
+            let after = skip(k);
+            if (m[after] === "=" && m[after + 1] !== "=") after = argumentEnd(skip(after + 1));
+            if (m[after] !== ",") break;
+            k = after + 1;
+          }
+        }
+        for (const match of m.matchAll(DECLARATION)) declaredNames.add(match[1]!);
+        for (const pattern of OTHER_WRITES.slice(2)) {
+          for (const match of m.matchAll(pattern)) for (const group of match.slice(1)) for (const name of bindingNames(group ?? "")) declaredNames.add(name);
+        }
+      }
+      return declaredNames.has(name) && !(options.raw === true && topDeclared.has(name));
+    };
+    /** A name the script declares or assigns: its own value, wherever it lives. */
+    const ownName = (name: string): boolean => {
+      declaredName(name);
+      return declaredNames!.has(name) || declared.has(name);
+    };
+    let unseenRuns: boolean | undefined;
+    /** Whether the script names code the scan does not read: a name it neither binds nor knows as the platform's, or one it replaces. */
+    const mayRunUnseen = (): boolean => {
+      if (unseenRuns !== undefined) return unseenRuns;
+      unseenRuns = false;
+      // An object literal's key (`{ found: true }`) names nothing.
+      const isKey = (i: number): boolean => {
+        const after = skip(wordEnd[i]!);
+        return m[after] === ":" && m[after + 1] !== ":" && "{,".includes(m[back(wordStart[i]! - 1)] ?? "");
+      };
+      for (const [word, at] of wordsNamed) {
+        if (SCRIPT_WORDS.has(word) || ownFunctions.has(word) || /^\d/.test(word)) continue;
+        // A name the script binds or assigns (what it puts there is named apart), or the platform's global.
+        if (ownName(word) || serverGlobal(word) !== undefined) continue;
+        if (at.every(isKey)) continue;
+        unseenRuns = true;
+        break;
+      }
+      return unseenRuns;
+    };
+    // The opener a walk back from an offset finds, kept for each offset the walk passes: each is passed once.
+    let openerOf: Int32Array | undefined;
+    /** The opener of the brackets around `k` that is not closed before it: `(`, `[` or `{`; -1 at the top level. */
+    const openerBefore = (k: number): number => {
+      openerOf ??= new Int32Array(m.length + 1).fill(-2);
+      const passed: number[] = [];
+      let found = -1;
+      for (let at = back(k - 1); at >= 0; at = back(at - 1)) {
+        if (openerOf[at] !== -2) {
+          found = openerOf[at]!;
+          break;
+        }
+        passed.push(at);
+        const c = m[at]!;
+        if (")]}".includes(c)) {
+          const open = brackets.get(at);
+          if (open === undefined || open >= at) break;
+          at = open;
+        } else if ("([{".includes(c)) {
+          found = at;
+          break;
+        } else if (c === ";") break;
+      }
+      for (const at of passed) openerOf[at] = found;
+      return found;
+    };
+    const callees = new Map<number, { spelled: string; from: number } | undefined>();
+    /** The callee before the `(` at `open`, as the scan spells it (`kgfixLib.keep`, `[0].forEach`), and where it starts; undefined for one in parentheses or a call's result. */
+    const calleeBefore = (open: number): { spelled: string; from: number } | undefined => {
+      if (callees.has(open)) return callees.get(open);
+      const spell = (): { spelled: string; from: number } | undefined => {
+        const last = back(open - 1);
+        if (last < 0 || m[last] === ")" || m[last] === "]") return undefined;
+        let from = last + 1;
+        for (;;) {
+          while (from > 0 && isWordChar(m[from - 1]!)) from--;
+          const dot = back(from - 1);
+          if (m[dot] === "." && m[dot - 1] !== ".") {
+            const prev = back(dot - (m[dot - 1] === "?" ? 2 : 1));
+            if (m[prev] === "]" || m[prev] === ")") return { spelled: `[]${m.slice(dot, last + 1).replace(/\s+/g, "")}`, from: brackets.get(prev) ?? prev };
+            from = prev + 1;
+            continue;
+          }
+          return {
+            spelled: m
+              .slice(from, last + 1)
+              .replace(/\s+/g, "")
+              .replace(/\?\./g, "."),
+            from,
+          };
+        }
+      };
+      const known = spell();
+      callees.set(open, known);
+      return known;
+    };
+    // The bodies of functions and arrows around each offset, and each body's innermost enclosing body.
+    let bodyDepth: Int32Array | undefined;
+    const depthAt = (k: number): number => {
+      if (!bodyDepth) {
+        bodyDepth = new Int32Array(n + 1);
+        for (const [from, to] of scopeBodies) {
+          bodyDepth[from + 1]! += 1;
+          bodyDepth[to]! -= 1;
+        }
+        for (let at = 1; at <= n; at++) bodyDepth[at]! += bodyDepth[at - 1]!;
+      }
+      return k >= 0 && k < n ? bodyDepth[k]! : 0;
+    };
+    let sortedBodies: Array<[number, number]> | undefined;
+    let bodyParent: Int32Array | undefined;
+    /** The innermost body of a function or an arrow that holds offset `k`; undefined at the top level. */
+    const innermostBody = (k: number): [number, number] | undefined => {
+      if (!sortedBodies || !bodyParent) {
+        sortedBodies = [...scopeBodies].sort((a, b) => a[0] - b[0]);
+        bodyParent = new Int32Array(sortedBodies.length).fill(-1);
+        const open: number[] = [];
+        for (let i = 0; i < sortedBodies.length; i++) {
+          while (open.length > 0 && sortedBodies[open[open.length - 1]!]![1] < sortedBodies[i]![0]) open.pop();
+          bodyParent[i] = open.length > 0 ? open[open.length - 1]! : -1;
+          open.push(i);
+        }
+      }
+      let lo = 0;
+      let hi = sortedBodies.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (sortedBodies[mid]![0] < k) lo = mid + 1;
+        else hi = mid;
+      }
+      for (let i = lo - 1; i >= 0; i = bodyParent[i]!) if (sortedBodies[i]![1] > k) return sortedBodies[i];
+      return undefined;
+    };
+    type Body = { params: string[]; from: number; to: number; readsArguments: boolean; scope: [number, number] | undefined };
+    const bodies = new Map<string, Body | undefined>();
+    /**
+     * The parameters and body of the script's own function `name`, declared once by `function`, and the body it is
+     * declared in; undefined where the scan cannot read them.
+     */
+    const ownBody = (name: string): Body | undefined => {
+      if (!ownFunctions.has(name)) return undefined;
+      if (bodies.has(name)) return bodies.get(name);
+      const read = (): Body | undefined => {
+        const declarations = [...m.matchAll(new RegExp(`(?:^|[^\\w$.])function\\s+${name.replace(/\$/g, "\\$")}\\s*\\(`, "g"))];
+        // A name declared twice runs the declaration the scan may not pick.
+        if (declarations.length !== 1) return undefined;
+        const declaration = declarations[0]!;
+        const open = declaration.index + declaration[0].length - 1;
+        const close = brackets.get(open);
+        if (close === undefined) return undefined;
+        const body = skip(close + 1);
+        const end = m[body] === "{" ? brackets.get(body) : undefined;
+        if (end === undefined) return undefined;
+        const params = m
+          .slice(open + 1, close)
+          .split(",")
+          .map((p) => p.trim());
+        if (!params.every((p) => p === "" || /^[A-Za-z_$][\w$]*$/.test(p))) return undefined;
+        // A function that reads `arguments` may read and write its parameters through it.
+        const readsArguments = /(?:^|[^\w$.])arguments(?![\w$])/.test(m.slice(body, end));
+        return { params, from: body, to: end, readsArguments, scope: innermostBody(declaration.index + declaration[0].indexOf("function")) };
+      };
+      const known = read();
+      bodies.set(name, known);
+      return known;
+    };
+    const calls = new Map<number, { commas: number[]; spread: number }>();
+    /** The top-level commas of the call or list whose `(` is `open`, and its first top-level spread. */
+    const argumentsOf = (open: number): { commas: number[]; spread: number } => {
+      let known = calls.get(open);
+      if (known) return known;
+      const commas: number[] = [];
+      let spread = Infinity;
+      const close = brackets.get(open) ?? m.length;
+      for (let at = open + 1; at < close; at++) {
+        const c = m[at]!;
+        if ("([{".includes(c)) {
+          const end = brackets.get(at);
+          if (end !== undefined && end > at) at = end;
+        } else if (c === ",") commas.push(at);
+        else if (c === "." && m[at + 1] === "." && m[at + 2] === "." && spread === Infinity) spread = at;
+      }
+      calls.set(open, (known = { commas, spread }));
+      return known;
+    };
+    /** The index of the argument at `start` in the call whose `(` is `open`: its top-level commas before it. */
+    const argumentIndex = (open: number, start: number): number => {
+      const { commas } = argumentsOf(open);
+      let lo = 0;
+      let hi = commas.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (commas[mid]! < start) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo;
+    };
+    /** Whether a value assigned from `k` may be code the scan does not read: no literal, operator's result, function written there, a platform function's or a record's method's result, a field, or a parameter of the run. */
+    const mayBeCode = (k: number): boolean => {
+      if (!valueMayBeCode(k)) return false;
+      const end = argumentEnd(k);
+      const text = m.slice(k, end).trim();
+      if (/^A4S\.params\.[\w$]+$/.test(text)) return false;
+      const chain = chainAt(k);
+      if (chain && chain.end <= end) {
+        const root = stripGlobal(chain.name).split(".")[0]!;
+        // What a platform function or a record's method returns, and a record's field, are no code of the script.
+        if (m[chain.end] === "(" && serverGlobal(root) !== undefined && !isReplaced(root) && !/^(?:Function|eval|Reflect|Object)$/.test(root)) return false;
+        if (holdsRecord(root) && variableRecord(root) !== undefined) return false;
+      }
+      return true;
+    };
+    /** The words of the script by name, in order. */
+    const wordsNamed = new Map<string, number[]>();
+    for (let i = 0; i < wordName.length; i++) {
+      const list = wordsNamed.get(wordName[i]!);
+      if (list) list.push(i);
+      else wordsNamed.set(wordName[i]!, [i]);
+    }
+    /** The words named `name` from offset `from` to offset `to`. */
+    const wordsIn = (name: string, from: number, to: number): number[] => {
+      const list = wordsNamed.get(name) ?? [];
+      let lo = 0;
+      let hi = list.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (wordStart[list[mid]!]! <= from) lo = mid + 1;
+        else hi = mid;
+      }
+      const out: number[] = [];
+      for (let i = lo; i < list.length && wordStart[list[i]!]! < to; i++) out.push(list[i]!);
+      return out;
+    };
+    const queue: Array<{ name: string; tables: string[] | undefined; classes: readonly string[]; tied: boolean }> = [];
+    const queued = new Set<string>();
+    /** A variable whose uses count: one a record the script creates is assigned to (`tied`: the scan's write rules tie it), or an alias. */
+    const enqueue = (name: string, tables: string[] | undefined, classes: readonly string[], tied = false): void => {
+      const key = `${name}|${placesKey(tables)}|${classes.join(",")}`;
+      if (queued.has(key)) return;
+      queued.add(key);
+      queue.push({ name, tables, classes, tied });
+    };
+    /** A body of the script's own function a record is followed into: whether it may return the record. */
+    type Frame = { from: number; to: number; returns: boolean };
+    const followed = new Map<string, boolean>();
+    let follows = 0;
+    let depth = 0;
+    /**
+     * The uses of a record the script's own function gets as its parameter `slot`, or as its `this`, each modelled or
+     * an escape; whether the function may return it. Past {@link MAX_FOLLOW_DEPTH} functions inside each other, or
+     * {@link MAX_FOLLOWS} in all, the record counts as handed to code the scan does not read (fail closed).
+     */
+    const follow = (own: Body, slot: number | "this", at: number, name: string, tables: string[] | undefined, classes: readonly string[]): boolean => {
+      const key = `${own.from}|${slot}|${placesKey(tables)}|${classes.join(",")}`;
+      const known = followed.get(key);
+      if (known !== undefined) return known;
+      if (depth >= MAX_FOLLOW_DEPTH || follows >= MAX_FOLLOWS) {
+        report(at, name, tables, "handoff", "handed through more of the script's own functions than the scan follows");
+        return true;
+      }
+      follows++;
+      // While its body is read, a call of it inside it may return the record.
+      followed.set(key, true);
+      const frame: Frame = { from: own.from, to: own.to, returns: false };
+      depth++;
+      if (slot === "this") {
+        for (const i of wordsIn("this", own.from, own.to)) {
+          // `this` in a function inside it is that function's; in an arrow inside it, its own.
+          if (fnDepth[wordStart[i]!] !== fnDepth[own.from + 1]) continue;
+          use(wordStart[i]!, wordEnd[i]!, "this", tables, classes, frame);
+        }
+      } else {
+        const param = own.params[slot];
+        if (param !== undefined && param !== "") {
+          for (const i of wordsIn(param, own.from, own.to)) {
+            if (assigned(wordEnd[i]!)) {
+              report(at, name, tables, "handoff", "handed to a function of the script's that writes its parameter, which the scan does not follow");
+              continue;
+            }
+            use(wordStart[i]!, wordEnd[i]!, param, tables, classes, frame);
+          }
+        }
+      }
+      depth--;
+      followed.set(key, frame.returns);
+      return frame.returns;
+    };
+    /**
+     * Whether the list or object literal opened at `open`, within the literals around it, is only the run's result
+     * (`return [gr]` outside every function and arrow, which the wrapper prints): an object with no member that printing
+     * may run (a getter, a setter, `toJSON`, `toString`, `valueOf`, a computed key, a function).
+     */
+    const onlyResult = (open: number): boolean => {
+      for (let at = open, steps = 0; steps < MAX_FOLLOW_DEPTH * 8; steps++) {
+        const close = brackets.get(at);
+        if (close === undefined) return false;
+        if (m[at] === "{" && /\bfunction\b|=>|\b(?:get|set)\s+[\w$]+\s*\(|\b(?:toJSON|toString|valueOf)\b|\[|\(/.test(m.slice(at + 1, close))) return false;
+        const before = back(at - 1);
+        if (m[before] === "," || m[before] === "[" || m[before] === ":") {
+          // A list's element, or an object literal's value: the literal around it is the use.
+          const outer = m[before] === "[" ? before : openerBefore(at);
+          if (outer < 0 || m[outer] !== (m[before] === ":" ? "{" : "[") || (m[outer] === "[" && memberBracket(back(outer - 1)))) return false;
+          at = outer;
+          continue;
+        }
+        let from = before;
+        while (from > 0 && isWordChar(m[from - 1]!)) from--;
+        return m.slice(from, before + 1) === "return" && depthAt(at) === 0;
+      }
+      return false;
+    };
+    /** The use of the record standing from `start` to `end`: modelled, an escape, or an alias whose uses count too; `frame`, the body of the script's own function it is followed into. */
+    const use = (start: number, end: number, name: string, tables: string[] | undefined, classes: readonly string[], frame?: Frame, tied = false): void => {
+      const escape = (kind: EscapeKind, how: string): void => report(start, name, tables, kind, how);
+      const listed = (member: string): boolean => isListedMethod(classes, member);
+      const after = skip(end);
+      // In parentheses of its own (`(gr).m()`): the group is the use.
+      const opening = back(start - 1);
+      if (m[opening] === "(" && brackets.get(opening) === after && m[skip(after + 1)] !== "=") {
+        const head = back(opening - 1);
+        let from = head + 1;
+        while (from > 0 && isWordChar(m[from - 1]!)) from--;
+        const word = m.slice(from, head + 1);
+        if (!isCallParen(opening) && !["if", "while", "for", "switch", "catch", "with", "function"].includes(word))
+          return use(opening, after + 1, name, tables, classes, frame, tied);
+      }
+      // A member: called (by `call`, `apply`, `bind` too), set, or read.
+      if ((m[after] === "." && m[after + 1] !== ".") || (m[after] === "?" && m[after + 1] === "." && m[skip(after + 2)] !== "(")) {
+        const w = skip(after + (m[after] === "?" ? 2 : 1));
+        const raw = wordAt(w);
+        if (raw === undefined) return escape("unlisted", "whose member the scan cannot read is run");
+        const member = decodeEscapes(raw);
+        const memberEnd = w + raw.length;
+        if (isThisCall(memberEnd) || m[skip(memberEnd)] === "(" || m[skip(memberEnd)] === "`" || isOptionalCall(memberEnd)) {
+          // Called on a record the scan's write rules tie, an unlisted member is theirs already (FIX-152's reading).
+          if (!listed(member) && !(tied && !isThisCall(memberEnd))) escape("unlisted", `whose member its class does not list (${member}) is run`);
+          return;
+        }
+        const valueAt = assignedValueAt(memberEnd);
+        if (valueAt !== undefined && mayBeCode(valueAt)) escape("run", `given a value that may be code the scan does not read (${member})`);
+        return;
+      }
+      if (m[after] === "[") {
+        const close = brackets.get(after);
+        const key = stringAt.get(skip(after + 1));
+        const member = close !== undefined && key && skip(key.end) === close ? key.value : undefined;
+        if (close === undefined) return escape("unlisted", "whose member the scan cannot read is run");
+        if (isThisCall(close + 1) || m[skip(close + 1)] === "(" || m[skip(close + 1)] === "`" || isOptionalCall(close + 1)) {
+          if ((member === undefined || !listed(member)) && !(tied && !isThisCall(close + 1)))
+            escape("unlisted", `whose member its class does not list (${member ?? "a name the scan cannot read"}) is run`);
+          return;
+        }
+        const valueAt = assignedValueAt(close + 1);
+        if (valueAt !== undefined && mayBeCode(valueAt))
+          escape("run", `given a value that may be code the scan does not read (${member ?? "by a name it cannot read"})`);
+        return;
+      }
+      // `gr instanceof C` runs C's has-instance method with the record: one the scan does not read may get it.
+      if (/^instanceof\b/.test(m.slice(after, after + 12))) {
+        const right = chainAt(skip(after + "instanceof".length));
+        const root = right ? stripGlobal(right.name).split(".")[0]! : undefined;
+        if (root === undefined || ((serverGlobal(root) === undefined || isReplaced(root)) && !ownFunctions.has(root)))
+          escape("handoff", "handed to a has-instance method the scan does not read");
+        return;
+      }
+      // Called itself (a TypeError), or the operand of an operator that only reads it.
+      if (m[after] === "(" || /^(?:[=!]==?|[<>]=?|[-+*\/%]|in\b)/.test(m.slice(after, after + 12))) return;
+      const before = back(start - 1);
+      const c = before >= 0 ? m[before]! : ";";
+      const wordBefore = (() => {
+        let from = before;
+        while (from > 0 && isWordChar(m[from - 1]!)) from--;
+        return isWordChar(c) ? m.slice(from, before + 1) : "";
+      })();
+      if (
+        wordBefore === "typeof" ||
+        wordBefore === "void" ||
+        wordBefore === "delete" ||
+        wordBefore === "new" ||
+        wordBefore === "case" ||
+        wordBefore === "in" ||
+        wordBefore === "instanceof"
+      )
+        return;
+      if (wordBefore === "return") {
+        // Returned by the script's own function it is followed into: its callers get it; at the top level, the run's result.
+        if (frame && start > frame.from && start < frame.to && depthAt(start) === depthAt(frame.from + 1)) {
+          frame.returns = true;
+          return;
+        }
+        if (depthAt(start) > 0) escape("handoff", "returned where the scan does not follow it");
+        return;
+      }
+      if (wordBefore === "throw" || wordBefore === "yield") return escape("handoff", "thrown or yielded where the scan does not follow it");
+      // An arrow's body: the arrow hands the record out to whoever calls it.
+      if (c === ">" && m[before - 1] === "=") return escape("handoff", "returned by an arrow the scan does not follow");
+      // A comparison, an operator that reads it, a template's value.
+      if (c === "=" && "=!<>".includes(m[before - 1] ?? "")) return;
+      if (c === "!" || c === "+" || c === "-" || c === "<" || c === ">" || c === "%" || c === "*" || c === "/" || (c === "{" && m[before - 1] === "$")) return;
+      const logical = /[|&?]{2}$/.test(m.slice(Math.max(0, before - 2), before));
+      // A compound operator that reads it (`s += gr`).
+      if (c === "=" && !logical && "+-*/%&|^<>".includes(m[before - 1] ?? "")) return;
+      if (c === "=") {
+        // An assignment: of a variable (an alias, whose uses count too), or of a member (an object the scan does not follow).
+        const to = back(before - (logical ? 3 : 1));
+        if (m[to] === "]") return escape("handoff", "put in an object the scan does not follow");
+        let from = to + 1;
+        while (from > 0 && isWordChar(m[from - 1]!)) from--;
+        const target = m.slice(from, to + 1);
+        const dot = back(from - 1);
+        if (m[dot] === "." && m[dot - 1] !== ".") return escape("handoff", "put in an object the scan does not follow");
+        if (target === "" || !/^[A-Za-z_$][\w$]*$/.test(target)) return escape("handoff", "used where the scan does not follow it");
+        if (!declaredName(target) && mayRunUnseen()) escape("handoff", "put in a variable of the global object, which code the scan does not read may read");
+        enqueue(target, tables, classes);
+        return;
+      }
+      if (c === ";" || c === "}" || (c === "{" && m[before - 1] !== "$") || before < 0) {
+        // A statement of its own, or a block's first.
+        const next = m[after];
+        if (next === ";" || next === "}" || next === undefined || after >= m.length) return;
+      }
+      // An argument, an element, an object's value, a condition.
+      const open = c === "(" || c === "[" || c === "{" ? before : openerBefore(start);
+      if (open < 0) return escape("handoff", "used where the scan does not follow it");
+      if (m[open] === "[") {
+        if (memberBracket(back(open - 1))) return;
+        if (onlyResult(open)) return;
+        return escape("handoff", "put in a list the scan does not follow");
+      }
+      if (m[open] === "{") {
+        if (onlyResult(open)) return;
+        return escape("handoff", "put in an object the scan does not follow");
+      }
+      // `(`: a condition, a group, or a call.
+      const callee = back(open - 1);
+      let from = callee + 1;
+      while (from > 0 && isWordChar(m[from - 1]!)) from--;
+      const word = isWordChar(m[callee] ?? " ") ? m.slice(from, callee + 1) : "";
+      if (["if", "while", "switch", "for", "catch", "function"].includes(word)) return;
+      // A parameter list: of a function (`function f(gr)`), of an arrow (`(gr) => …`), or of a method (`f(gr) {`, its
+      // body on the same line: a call there is no statement of its own).
+      const groupEnd = brackets.get(open);
+      if (groupEnd !== undefined && m[skip(groupEnd + 1)] === "=" && m[skip(groupEnd + 1) + 1] === ">") return;
+      if (groupEnd !== undefined && m[skip(groupEnd + 1)] === "{" && !m.slice(groupEnd + 1, skip(groupEnd + 1)).includes("\n")) return;
+      if (word === "with") return escape("unlisted", "inside with, where a bare name may run a member its class does not list");
+      if (wordAt(back(from - 1) - "function".length + 1) === "function" || /function\s*$/.test(m.slice(Math.max(0, from - 10), from))) return;
+      if (!isCallParen(open) || groupEnd === undefined) return escape("handoff", "used where the scan does not follow it");
+      const index = argumentIndex(open, start);
+      if (argumentsOf(open).spread < start) return escape("handoff", "handed on where the scan cannot tell which argument it is");
+      const spelledAt = calleeBefore(open);
+      if (spelledAt === undefined) return escape("run", "given to a function in parentheses the scan does not read, which may run with it as its this");
+      const spelled = spelledAt.spelled;
+      const parts = spelled.split(".");
+      const method = parts[parts.length - 1]!;
+      const target = parts.slice(0, -1).join(".");
+      /** The call's value is the record, where the script's own function returns it: a use of it too. */
+      const returned = (how: string, bound = false): void => {
+        if (bound) return escape("handoff", how);
+        // `new f(gr)` gives the record where f returns it: a value the scan does not follow.
+        if (wordAt(back(spelledAt.from - 1) - 2) === "new") return escape("handoff", how);
+        use(spelledAt.from, groupEnd + 1, name, tables, classes, frame);
+      };
+      /** The script's own function the call at `callAt` runs, declared where the call sees it. */
+      const ownAt = (fn: string): Body | undefined => {
+        const own = ownBody(fn);
+        if (!own) return undefined;
+        if (own.scope && !(open > own.scope[0] && open < own.scope[1])) return undefined;
+        return own;
+      };
+      if (method === "call" || method === "apply" || method === "bind") {
+        const own = target !== "" && !target.includes(".") && !target.startsWith("[]") ? ownAt(target) : undefined;
+        if (index > 0) {
+          // `f.call(x, gr)`: the script's own f gets it as a parameter.
+          if (own && method === "call" && !own.readsArguments) {
+            if (follow(own, index - 1, start, name, tables, classes)) returned("returned by a function of the script's the scan does not follow");
+            return;
+          }
+          return escape("handoff", "handed to code the scan does not read");
+        }
+        const owner = target.split(".")[0]!;
+        const ownerMethod = target.split(".").slice(1).join(".");
+        if (
+          ownerMethod !== "" &&
+          !ownerMethod.includes(".") &&
+          holdsRecord(owner) &&
+          isListedMethod(variableRecord(owner)?.query ? QUERY_CLASSES : ["GlideRecord"], ownerMethod)
+        )
+          return;
+        if (
+          /^(?:Array|Object|String|Number|Function)\.prototype\.(?:slice|toString|hasOwnProperty|propertyIsEnumerable|valueOf|concat|indexOf|join)$/.test(
+            stripGlobal(target),
+          )
+        )
+          return;
+        // The script's own function run with it as its `this`: the uses of `this` in its body count instead.
+        if (own) {
+          if (follow(own, "this", start, name, tables, classes))
+            returned("returned, by a function of the script's bound to it, to code the scan does not read", method === "bind");
+          return;
+        }
+        return escape("run", "run with code the scan does not read as its this");
+      }
+      if (stripGlobal(spelled) === "Reflect.apply") {
+        if (index === 1) return escape("run", "run with code the scan does not read as its this, by Reflect's apply");
+        return escape("handoff", "handed to code the scan does not read");
+      }
+      if (THIS_ARG_METHODS.has(method) && index === (stripGlobal(spelled) === "Array.from" ? 2 : 1)) return escape("run", `given as the thisArg of ${method}`);
+      // The wrapper's own write path, where the script does not give A4S another value.
+      if (WRAPPER_WRITES.has(stripGlobal(spelled)) && !declared.has("A4S") && !isReplaced("A4S")) return;
+      if (READ_ONLY_SINKS.has(stripGlobal(spelled)) && !declared.has(stripGlobal(spelled).split(".")[0]!) && !isReplaced(stripGlobal(spelled).split(".")[0]!)) {
+        // JSON's stringify runs a replacer, its second argument, with the record: one that may be code.
+        if (stripGlobal(spelled) === "JSON.stringify" && index === 0) {
+          const { commas } = argumentsOf(open);
+          const replacer = commas.length > 0 ? skip(commas[0]! + 1) : groupEnd;
+          if (replacer < (commas[1] ?? groupEnd) && mayBeCode(replacer)) return escape("run", "converted by a replacer the scan does not read");
+        }
+        return;
+      }
+      const root = parts[0]!;
+      if (parts.length === 2 && holdsRecord(root) && isListedMethod(variableRecord(root)?.query ? QUERY_CLASSES : ["GlideRecord"], method)) return;
+      // The script's own function: the uses of its parameter in its body count instead.
+      const own = parts.length === 1 ? ownAt(method) : undefined;
+      if (own) {
+        if (own.readsArguments) return escape("handoff", "handed to a function of the script's that reads arguments, which the scan does not follow");
+        if (follow(own, index, start, name, tables, classes)) returned("returned by a function of the script's the scan does not follow");
+        return;
+      }
+      return escape("handoff", "handed to code the scan does not read");
+    };
+    // A function the scan does not read put on a prototype every record inherits from (`GlideRecord.prototype.m = f`,
+    // `Object.defineProperty(Object.prototype, …)`, a record's `constructor.prototype` or `__proto__`) runs on each record.
+    // A literal puts no code there; the script's own function, by its name, gets each record as its `this`.
+    let prototypeTainted = false;
+    const prototypeFunctions: Body[] = [];
+    const inert = (k: number): boolean =>
+      inertLiteralEnd(k) !== undefined || /^(?:null|undefined|true|false|[-+]?\.?\d[\w.]*)\s*(?:[;,)}\]]|$)/.test(m.slice(k, k + 64));
+    for (const ref of m.matchAll(
+      /(?:(?<![\w$.])(?:global\s*\.\s*)?(?:GlideRecord|GlideRecordSecure|GlideAggregate|GlideQuery|Object)\s*\.\s*prototype|\.\s*constructor\s*\.\s*prototype|\.\s*__proto__|\bgetPrototypeOf\s*\([^()]*\))(?![\w$])/g,
+    )) {
+      const [from, to] = [ref.index, ref.index + ref[0].length];
+      // Its target: `….prototype.m = f`, `….prototype['m'] = f`, `….prototype = p`, `….prototype.__defineGetter__(…)`.
+      const after = m.slice(to, to + 160);
+      const store = /^\s*((?:\.\s*[\w$]+|\[[^\]]*\])\s*)?(?:=(?![=>])|\|\|=|&&=|\?\?=)/.exec(after);
+      if (store) {
+        const valueAt = skip(to + store[0].length);
+        const word = wordAt(valueAt);
+        const own = store[1] !== undefined && word !== undefined && isValueEnd(valueAt + word.length) ? ownBody(decodeEscapes(word)) : undefined;
+        if (own && (!own.scope || (from > own.scope[0] && from < own.scope[1]))) prototypeFunctions.push(own);
+        else if (!inert(valueAt)) prototypeTainted = true;
+      } else if (/^\s*\.\s*__define[GS]etter__\s*\(/.test(after)) prototypeTainted = true;
+      // A writer's first argument: `Object.defineProperty(GlideRecord.prototype, …)`, `Object.setPrototypeOf(…)`.
+      if (/(?:defineProperty|defineProperties|assign|setPrototypeOf)\s*\(\s*$/.test(m.slice(Math.max(0, from - 40), from))) prototypeTainted = true;
+      if (prototypeTainted) break;
+    }
+    /** Whether the class or the wrapper's helper a creation at `k` names may be another function: what it makes is no record the scan knows (creationAt). */
+    const classReplaced = (k: number): boolean => {
+      const isNew = wordAt(k) === "new";
+      const chain = chainAt(isNew ? k + "new".length : k);
+      if (!chain) return false;
+      const name = stripGlobal(chain.name);
+      const [root, ...members] = chain.name.split(".");
+      const replaced = isReplaced(root!) || isReplaced(name.split(".")[0]!) || members.some((member) => rewrittenMembers.has(member));
+      return replaced && !(!isNew && name === "A4S.table");
+    };
+    const recordMade = (k: number): boolean => createdAt(k) !== undefined && !classReplaced(k);
+    // Each variable a record the script creates is assigned to, and each record created where no variable takes it.
+    for (let i = 0; i < wordName.length; i++) {
+      const [word, start] = [wordName[i]!, wordStart[i]!];
+      if ((prototypeTainted || prototypeFunctions.length > 0) && (word === "new" || word === "A4S") && recordMade(start)) {
+        const creation = creationAt(start);
+        const what = word === "new" ? "a record" : "the record A4S.table gives";
+        if (prototypeTainted) report(start, what, creation?.tables, "run", "whose class's prototype may be given a function the scan does not read");
+        for (const own of prototypeFunctions) {
+          if (follow(own, "this", start, what, creation?.tables, creation?.query ? QUERY_CLASSES : ["GlideRecord"]))
+            report(
+              start,
+              what,
+              creation?.tables,
+              "handoff",
+              "returned by a function of the script's put on its class's prototype, to callers the scan does not follow",
+            );
+        }
+      }
+      if (word === "new" || word === "A4S") {
+        const created = createdAt(start);
+        if (created === undefined || classReplaced(start)) continue;
+        const before = back(start - 1);
+        if (m[before] === "=" && !"=!<>".includes(m[before - 1] ?? "")) continue;
+        const creation = creationAt(start);
+        const what = word === "new" ? "a record created in place" : "the record A4S.table gives";
+        use(start, created, what, creation?.tables, creation?.query ? QUERY_CLASSES : ["GlideRecord"], undefined, true);
+      } else if (holdsRecord(word) && (assignedAt.get(word) ?? []).some(recordMade)) {
+        const held = variableRecord(word);
+        enqueue(word, held?.tables, held?.query ? QUERY_CLASSES : ["GlideRecord"], true);
+        // A variable of the global object: code the scan does not read may read the record from there.
+        if (wordsNamed.get(word)?.[0] === i && !declaredName(word) && mayRunUnseen())
+          report(start, word, held?.tables, "handoff", "put in a variable of the global object, which code the scan does not read may read");
+      }
+    }
+    for (let q = 0; q < queue.length; q++) {
+      const { name, tables, classes, tied } = queue[q]!;
+      for (const i of wordsNamed.get(name) ?? []) {
+        const [start, end] = [wordStart[i]!, wordEnd[i]!];
+        // The variable written, or declared: no use of the record.
+        if (assigned(end) || /(?:^|[^\w$])(?:var|let|const|function)\s*$/.test(m.slice(Math.max(0, start - 10), start))) continue;
+        use(start, end, name, tables, classes, undefined, tied);
+      }
+    }
+  }
+
+  function storedInObjects(): void {
+    for (const match of m.matchAll(/[{,]\s*([A-Za-z_$][\w$]*|'[^'\\]*'|"[^"\\]*")\s*:(?!:)/g)) {
+      const raw = match[1]!;
+      const key = raw.startsWith("'") || raw.startsWith('"') ? raw.slice(1, -1) : raw;
+      const valueAt = skip(match.index + match[0].length);
+      if (key !== "__proto__" && (!scanRunnable(key) || !valueMayBeCode(valueAt))) continue;
+      let open = m[match.index] === "{" ? match.index : -1;
+      for (let k = match.index - 1, depth = 0; open < 0 && k >= 0 && k > match.index - MAX_OPERAND; k--) {
+        const c = m[k]!;
+        if (")]}".includes(c)) depth++;
+        else if ("([{".includes(c)) {
+          if (depth === 0) open = c === "{" ? k : -2;
+          else depth--;
+        }
+      }
+      if (open === -2) continue;
+      const close = open >= 0 ? brackets.get(open) : undefined;
+      if (open >= 0 && close !== undefined) {
+        const [first, last] = wordsIn(open, close);
+        let holds = false;
+        for (let i = first; i < last && !holds; i++) {
+          const word = wordName[i]!;
+          holds =
+            ((word === "new" || word === "A4S") && createdAt(wordStart[i]!) !== undefined) || (holdsRecord(word) && usedWhole(wordStart[i]!, wordEnd[i]!));
+        }
+        if (!holds) continue;
+      }
+      recordRun(match.index + match[0].indexOf(raw), `${key}: …`, undefined);
+    }
+  }
+
+  let writerNames: ReadonlySet<string> | undefined;
+  /** The variables some assignment of which reads a writer of members (`var define = Object.defineProperty`, a bound one too), each a writer (FIX-285). */
+  function writerVariables(): ReadonlySet<string> {
+    if (writerNames) return writerNames;
+    const names = new Set<string>();
+    if (runsWriter) {
+      const owner = (name: string): boolean => /^(?:(?:global|globalThis|this)\.)*(?:Object|Reflect)$/.test(name);
+      for (const [name, sites] of assignedAt) {
+        if (
+          sites.some((k) => {
+            const chain = chainAt(k);
+            // A member of `Object` or `Reflect` by a bracketed name (review round 2): fail closed.
+            return chain !== undefined && (WRITER_FUNCTIONS.test(chain.name.replace(/\.bind$/, "")) || (owner(chain.name) && m[skip(chain.end)] === "["));
+          })
+        )
+          names.add(name);
+      }
+      // A pattern whose value is `Object` or `Reflect`: every name in it (review round 2).
+      for (const match of m.matchAll(/\}\s*=(?![=>])/g)) {
+        const chain = chainAt(skip(match.index + match[0].length));
+        if (!chain || !owner(chain.name) || !isValueEnd(chain.end)) continue;
+        const open = brackets.get(match.index);
+        if (open === undefined) continue;
+        const [first, last] = wordsIn(open, match.index);
+        for (let i = first; i < last; i++) names.add(wordName[i]!);
+      }
+    }
+    return (writerNames = names);
+  }
+
+  /** Whether the classes the variable `name` is assigned (`new GlideRecord(…)`) all lack the method: one EXEC-UNMODELED does not know (`unlistedMethodOf`). */
+  function unlistedOn(name: string, method: string): boolean {
+    const classes = receiversOf(name).flatMap((r) => (r.name ? [r.name] : []));
+    return classes.length > 0 && classes.every((cls) => unlistedMethodOf(cls, method));
+  }
+
+  /**
+   * A call of `name` read off `receiver`, whose `(` is at `paren` (FIX-285): a writer of members given a record (a getter
+   * or a function it puts there runs on the record where its member is read or called), `__defineGetter__` or
+   * `__defineSetter__` of one, and a member of a variable that holds a record which the script writes a value to
+   * ({@link stored}) or which its class does not list: a run on that record of code the scan does not see. A value the
+   * scan cannot type counts as one in a script that lets a record go where it does not follow it.
+   */
+  function storedRun(offset: number, name: string, receiver: string | undefined, paren: number): void {
+    const single = receiver !== undefined && !receiver.includes(".") ? receiver : undefined;
+    if (name === "__defineGetter__" || name === "__defineSetter__") {
+      if (single !== undefined && holdsRecord(single)) recordRun(offset, `${name}()`, variableRecord(single)?.tables);
+      else if (recordLetGo()) recordRun(offset, `${name}()`, undefined);
+      return;
+    }
+    if (receiver !== undefined && WRITER_FUNCTIONS.test(`${isReflectName(receiver) ? "Reflect" : receiver}.${name}`)) {
+      const record = receiverRecordAt(skip(paren + 1));
+      if (record) recordRun(offset, `${name}()`, record.tables);
+      return;
+    }
+    if (single === undefined || NEVER_DML_METHODS.has(name) || !holdsRecord(single)) return;
+    const storedHere = stored().any || stored().names.has(name);
+    if (storedHere || unlistedOn(single, name)) recordRun(offset, `${name}()`, variableRecord(single)?.tables, storedHere);
+  }
+
+  /** The `with` bodies read around one name, past which it counts as run on a record the scan cannot tie (fail closed). */
+  const MAX_WITH_OBJECTS = 64;
+
+  /**
+   * `name(…)` by itself inside `with`, whose name the script does not declare (FIX-285): on a variable that holds a
+   * record, a function the script stored on it under that name or a method its class does not list runs on it; on
+   * an object the scan cannot type, in a script that lets a record go where it does not follow it, on any record.
+   */
+  function storedRunInWith(offset: number, name: string): void {
+    // The bodies begin in the order of their statements: the ones around `offset` are among those that begin before it,
+    // read back from the last, as many as cover it (`withCover`), within MAX_WITH_OBJECTS.
+    let last = -1;
+    for (let low = 0, high = withBodies.length - 1; low <= high;) {
+      const mid = (low + high) >> 1;
+      if (withBodies[mid]![0] <= offset) [last, low] = [mid, mid + 1];
+      else high = mid - 1;
+    }
+    let around = withCover?.[offset] ?? 0;
+    for (let i = last, read = 0; i >= 0 && around > 0; i--) {
+      if (++read > MAX_WITH_OBJECTS) return recordRun(offset, `${name}() inside with`, undefined);
+      const [from, to] = withBodies[i]!;
+      if (offset < from || offset >= to) continue;
+      around--;
+      const [at, close] = withObjectsAt[i]!;
+      const object = m.slice(at, close).trim();
+      if (/^[A-Za-z_$][\w$]*$/.test(object)) {
+        if (holdsRecord(object)) {
+          const storedHere = stored().any || stored().names.has(name);
+          if (storedHere || unlistedOn(object, name)) recordRun(offset, `${name}() inside with`, variableRecord(object)?.tables, storedHere);
+          continue;
+        }
+        if (serverGlobal(object) !== undefined || keepsLiterals(object, at)) continue;
+      }
+      if (mayBeAny(at, close) && recordLetGo()) recordRun(offset, `${name}() inside with`, undefined);
+    }
+  }
+
+  /** `f.call(…)`, `f.apply(…)`, `f.bind(…)`, by any name the scan spells: a function run with another `this` may call any of its methods. */
+  function functionMethodRun(offset: number, name: string, receiver: string | undefined, paren: number | undefined): void {
+    writes.push({ offset, what: `${name}()`, ops: NEVER_OPS });
+    anyMethodCalls.push(offset);
+    rowWrite(offset, `${name}()`, argumentTables(paren));
+    // The member `call` is read off: its name, where the scan cannot spell all of it (`[0].map.call(…)`).
+    const dot = back(offset - 1);
+    const method = m[dot] === "." && m[dot - 1] !== "." ? wordBefore(m[dot - 1] === "?" ? dot - 1 : dot) : undefined;
+    receiverRun(offset, name, receiver, paren, method === undefined ? undefined : decodeEscapes(method));
+  }
+
   /** A call of `method` at `offset`, read from its receiver by the `.` or `[` at `dot`; `paren` is its `(` when the arguments can be read. */
   function methodCall(offset: number, method: string, receiver: string | undefined, paren: number | undefined, dot: number): void {
     for (const r of receiversOf(receiver)) {
@@ -4303,6 +5888,48 @@ export function fallbackFindings(
       fn,
     );
   }
+  /**
+   * The bodies of the script's `with` statements (FIX-285), as offsets: a block to its brace, any other
+   * statement to the end of the text (fail closed). Inside one a bare name is first a member of the object.
+   */
+  const withBodies: Array<readonly [number, number]> = [];
+  /** Each body's object, from its first character to its `)` (the end of the text where none closes it). */
+  const withObjectsAt: Array<readonly [number, number]> = [];
+  {
+    const found: Array<{ body: readonly [number, number]; object: readonly [number, number] }> = [];
+    for (const match of hasWith ? m.matchAll(/(?<![\w$.])with\s*\(/g) : []) {
+      const open = match.index + match[0].length - 1;
+      const close = brackets.get(open);
+      const body = close === undefined ? m.length : skip(close + 1);
+      found.push({ body: [body, m[body] === "{" ? (brackets.get(body) ?? m.length) : m.length], object: [skip(open + 1), close ?? m.length] });
+    }
+    // In the order the bodies begin (a `with` inside another's object begins its body first).
+    found.sort((a, b) => a.body[0] - b.body[0]);
+    for (const { body, object } of found) {
+      withBodies.push(body);
+      withObjectsAt.push(object);
+    }
+  }
+  /** How many of the bodies cover each offset, summed once from where each begins and ends, so that a read asks in one step. */
+  let withCover: Int32Array | undefined;
+  const inWithBody = (k: number): boolean => {
+    if (withBodies.length === 0) return false;
+    if (!withCover) {
+      withCover = new Int32Array(m.length + 2);
+      for (const [from, to] of withBodies) {
+        withCover[from] = withCover[from]! + 1;
+        withCover[to] = withCover[to]! - 1;
+      }
+      for (let at = 1; at < withCover.length; at++) withCover[at] = withCover[at]! + withCover[at - 1]!;
+    }
+    return (withCover[k] ?? 0) > 0;
+  };
+  /** A bare `caller` read inside `with`: the object's member may be the calling function, the wrapper's (FIX-285). */
+  const isBareCallerRead = (start: number, end: number): boolean =>
+    inWithBody(start) &&
+    !assigned(end) &&
+    !isLiteralKey(start, end) &&
+    !/(?:^|[^\w$])(?:var|let|const|function)\s*$/.test(m.slice(Math.max(0, start - 12), start));
   /** Identifiers written with escapes, decoded (`Glide\u0055pdateSet`): names the scan reads as their text (review round 2). */
   const escapedWords: string[] = [];
   for (const match of m.matchAll(WORD)) {
@@ -4315,7 +5942,11 @@ export function fallbackFindings(
     const isMember = m[before] === "." && m[before - 1] !== ".";
     if (SCAN_KEY_METHODS.has(name)) keyMethodUnread(start, raw, name, isMember, before);
     if (!isMember && !options.raw && WRAPPER_INTERNALS.includes(name)) internal(start, (at, snippet) => wrapperInternalFinding(name, at, snippet));
-    if (!options.raw && SCOPE_MEMBERS.has(name) && (name !== "caller" || (isMember && !assigned(start + raw.length)))) {
+    if (
+      !options.raw &&
+      SCOPE_MEMBERS.has(name) &&
+      (name !== "caller" || (isMember ? !assigned(start + raw.length) : isBareCallerRead(start, start + raw.length)))
+    ) {
       internal(start, (at, snippet) => scopeMemberFinding(name, at, snippet));
     }
     if (!options.raw) printPathWrite(start, start + raw.length, name, isMember, before);
@@ -4364,7 +5995,13 @@ export function fallbackFindings(
         const past = chain.capped ? classWordPastCap({ names: ["", ...chain.names], ends: [start, ...chain.ends] }) : undefined;
         if (past) pastCapHit(start, `…${past.what}`, past.key);
       }
+      // `f.call?.(gr)`: a function method's optional call (FIX-285).
+      if (!call && THIS_METHOD_NAMES.has(name) && isOptionalCall(start + raw.length))
+        functionMethodRun(start, name, receiver, skip(skip(start + raw.length) + 2));
       if (!call) {
+        // A function that may be code the scan does not read, put on a value (review round 2).
+        const valueAt = assignedValueAt(start + raw.length);
+        if (valueAt !== undefined) storedFunction(start, name, spelled, valueAt, back(dot - 1));
         if (name === "setProperty") writes.push({ offset: start, what: name });
         // A preference method taken without a call: the name it writes is not seen (B-259).
         if (name === "setPreference" || name === "savePreference") preferenceWrite(start, name, undefined);
@@ -4376,13 +6013,31 @@ export function fallbackFindings(
       // `GlideProperties.set(name, …)`: a property write, matched here whatever the catalogue holds.
       if (name === "set" && stripGlobal(receiver ?? "") === "GlideProperties") propertyWrite(start, "GlideProperties.set()", call.paren);
       // `f.call(gr)`: a function run with another `this` may call any of its methods.
-      if (name === "call" || name === "apply" || name === "bind") {
-        writes.push({ offset: start, what: `${name}()`, ops: NEVER_OPS });
-        anyMethodCalls.push(start);
-        rowWrite(start, `${name}()`, argumentTables(call.paren));
-      }
+      if (THIS_METHOD_NAMES.has(name)) functionMethodRun(start, name, receiver, call.paren);
+      // `[…].forEach(f, gr)`, `Array.from(x, f, gr)`: a callback run with another `this` (FIX-285).
+      if (THIS_ARG_METHODS.has(name) || name === "from") callbackRun(start, name, receiver, call.paren);
+      // A getter or a function a writer of members puts on a record, or one the script stores on it, run on it (FIX-285).
+      if (call.paren !== undefined) storedRun(start, name, receiver, call.paren);
       continue;
     }
+    // A writer of members kept in a variable (`var define = Object.defineProperty`), given a record (FIX-285).
+    if (!ownFunctions.has(name) && writerVariables().has(name) && m[skip(start + raw.length)] === "(") {
+      const record = receiverRecordAt(skip(skip(start + raw.length) + 1));
+      if (record) recordRun(start, `${name}()`, record.tables);
+    }
+    // A name called by itself inside `with` on a record may be a function the script stored on it (FIX-285).
+    if (
+      hasWith &&
+      !CALL_KEYWORDS.has(name) &&
+      !declared.has(name) &&
+      serverGlobal(name) === undefined &&
+      m[skip(start + raw.length)] === "(" &&
+      inWithBody(start)
+    )
+      storedRunInWith(start, name);
+    // A call of a variable that may hold Reflect's `apply`, as `Reflect.apply(…)` (FIX-285).
+    if (!ownFunctions.has(name) && reflectVariables().applies.has(name) && m[skip(start + raw.length)] === "(")
+      functionMethodRun(start, "apply", "Reflect", skip(start + raw.length));
     // `set` by its bare name inside `with (GlideProperties)`.
     const inWith = hasWith && untypedPropertyMethods.has(name) && namesClass("GlideProperties");
     if (inWith && callAfter(start + raw.length)) propertyWrite(start, `${name}()`, callAfter(start + raw.length)!.paren);
@@ -4600,12 +6255,35 @@ export function fallbackFindings(
     const extensions = drops === undefined || drops.some(dropsExtensions);
     for (const r of utils) tableDropAt(close, "A computed call", extensions, callAfter(close + 1)?.paren, open, false, { name: receiver, table: r.table });
   }
+  // A function that may be code the scan does not read, put on a value by a bracketed name, or given a key of an
+  // object literal that holds a record (review round 2).
+  for (let close = m.indexOf("]"); close !== -1; close = m.indexOf("]", close + 1)) {
+    const open = brackets.get(close);
+    if (open === undefined || !memberBracket(back(open - 1))) continue;
+    const valueAt = assignedValueAt(close + 1);
+    if (valueAt === undefined) continue;
+    const key = stringAt.get(skip(open + 1));
+    storedFunction(open, key && skip(key.end) === close ? key.value : undefined, receiverBefore(open), valueAt, back(open - 1));
+  }
+  storedInObjects();
+  recordEscapesScan();
   chosenPreferenceCalls();
   /** Members by a computed name the scan cannot spell, where it stands (B-259 review round 8). */
   const unspelledMembers: number[] = [];
   /** The brackets of such a member `o[k]`, by where it stands. */
   const bracketsOf = new Map<number, [number, number]>();
   computedNames();
+  // `f['call'](gr)`, `Reflect['apply'](f, gr, a)`, `[…]['forEach'](f, gr)`: a function run with another `this`, by a literal name (FIX-285).
+  for (const s of strings) {
+    if (!THIS_METHOD_NAMES.has(s.value) && !THIS_ARG_METHODS.has(s.value) && s.value !== "from") continue;
+    const [open, close] = [back(s.start - 1), skip(s.end)];
+    if (m[open] !== "[" || m[close] !== "]" || !memberBracket(back(open - 1))) continue;
+    const paren = m[skip(close + 1)] === "(" ? skip(close + 1) : isOptionalCall(close + 1) ? skip(skip(close + 1) + 2) : undefined;
+    if (paren === undefined) continue;
+    const receiver = receiverBefore(open) ?? newBefore(open);
+    if (THIS_METHOD_NAMES.has(s.value)) functionMethodRun(s.start, s.value, receiver, paren);
+    else callbackRun(s.start, s.value, receiver, paren);
+  }
   // `Reflect.get(gs, 'setProperty')` and a method's name kept in a variable: the name alone counts.
   for (const s of strings) {
     if (!isPropertyMethod(s.value)) continue;
@@ -5212,6 +6890,12 @@ export function fallbackFindings(
           : undefined;
       if (member) {
         const receiver = receiverBefore(at) ?? newBefore(at);
+        // `f['call'](gr)`, `f['call']?.(gr)`: a function method by a name the scan spells (FIX-285).
+        const paren = m[skip(close + 1)] === "(" ? skip(close + 1) : isOptionalCall(close + 1) ? skip(skip(close + 1) + 2) : undefined;
+        for (const name of new Set(names ?? [])) {
+          if (paren !== undefined && THIS_METHOD_NAMES.has(name)) functionMethodRun(key, name, receiver, paren);
+          if (paren !== undefined && (THIS_ARG_METHODS.has(name) || name === "from")) callbackRun(key, name, receiver, paren);
+        }
         if (names !== undefined) for (const name of new Set(names)) callReference(key, name, receiver);
         else if (read && !dataRead(close + 1)) {
           unspelledMembers.push(key);

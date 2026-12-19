@@ -31,6 +31,8 @@ function kgfixPick(k) {
   var { [k]: kgfixAny } = new TableUtils('x_acme_tmp');
   return kgfixAny;
 }
+// FIX-285: Reflect.apply runs what it is given with the instance as its receiver.
+// expect: EXEC-DYNAMIC-MEMBER@+1
 Reflect.apply(kgfixPick('drop'), u, []);
 // expect: EXEC-DYNAMIC-MEMBER@+1
 var { ...kgfixCopy } = new TableUtils('x_acme_tmp');

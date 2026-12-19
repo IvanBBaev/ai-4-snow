@@ -124,8 +124,28 @@ test("the scan is linear on adversarial input", () => {
     // FIX-110: a class-word member deep in the literals of the script's result, each read through them.
     ["class-word members 100 literals deep", repeatTo(`return ${"{a:[".repeat(100)}v.Commit${"]}".repeat(100)};\n`)],
   ];
+  // FIX-285 review round 1: `with` blocks beside bare `caller` reads (a body each read looked up once), Reflect's apply
+  // through aliases and patterns, functions stored on records and bare names called inside `with` on one, an array
+  // method's thisArg through its own call, and the script's own list's push run through apply on itself.
+  const receivers = [
+    "with(o){}caller;\n",
+    "var r = Reflect; var a = r.apply; a(f, g, []);\n",
+    "var { apply: a } = Reflect; a(f, g, []);\n",
+    "var gr = new GlideRecord('x_kg_t'); gr.m = f; gr.m();\n",
+    "var gr = new GlideRecord('x_kg_t'); with (gr) { m(); }\n",
+    "with(gr){with(o){m();}}\n",
+    "var l = [gr]; l.push.apply(l, [gr]);\n",
+    "Array.prototype.forEach.call(l, f, gr);\n",
+    // Review round 2: functions put on a record or beside it, under a conversion's name or one the script calls.
+    "var gr = new GlideRecord('x_kg_t'); gr.toString = f; o.m(); gr['m'] = f;\n",
+    "var o = { r: gr, toJSON: f, m: g };\n",
+    "kgfixRun.call(new Map([[1, gr]]), arguments);\n",
+  ];
   const shapes = [
-    ...[...units, ...classWords, ...pastCaps, ...wholeReads, ...reflection, ...classWordUses].map((unit) => [JSON.stringify(unit), repeatTo(unit)]),
+    ...[...units, ...classWords, ...pastCaps, ...wholeReads, ...reflection, ...classWordUses, ...receivers].map((unit) => [
+      JSON.stringify(unit),
+      repeatTo(unit),
+    ]),
     ["a table per line", tables],
     ...long,
   ];

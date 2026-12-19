@@ -128,6 +128,17 @@ const VALUE_METHODS: ReadonlySet<string> = new Set(["addQuery", "get", "_get", "
 const LIST_READS: ReadonlySet<string> = new Set(["push", "join", "indexOf", "toString"]);
 /** Methods of a list that give the list, or another with the same elements. */
 const LIST_COPIES: ReadonlySet<string> = new Set(["sort", "reverse", "slice"]);
+/**
+ * Methods of a list that put values into it (FIX-285), and which of their arguments they put: from the index on, up
+ * to the count. One that only moves what the script put there (`reverse`, `shift`, `sort` with no function) refills
+ * nothing.
+ */
+const LIST_FILLS: ReadonlyMap<string, readonly [number, number]> = new Map([
+  ["push", [0, Infinity]],
+  ["unshift", [0, Infinity]],
+  ["splice", [2, Infinity]],
+  ["fill", [0, 1]],
+]);
 /** Methods of a list that run a function for each element, and give no element back. */
 const LIST_LOOPS: ReadonlySet<string> = new Set(["forEach", "some", "every"]);
 /** Members the platform calls when it makes a text of an object. */
@@ -1095,7 +1106,38 @@ function readRows(program: Program, scopes: ScopeAnalysis, table: RowTable, opti
     const root = node.type === "MemberExpression" ? unwrap(node.object) : node;
     const binding = root.type === "Identifier" ? scopes.resolve(root) : undefined;
     if (!binding || !listStays(binding, depth)) return false;
-    return node.type !== "MemberExpression" || (inner !== undefined && isListMember(inner, depth));
+    return node.type !== "MemberExpression" || (inner !== undefined && !refilled(binding) && isListMember(inner, depth));
+  };
+  const refills = new Map<Binding, boolean>();
+  /**
+   * True when the script changes what a list holds in a way this module does not model (FIX-285): it
+   * writes the list's `length` or a member by a name the analyzer cannot read, puts a value into it that
+   * is no list or literal written there ({@link LIST_FILLS}, a spread too), or sorts it by a function. A
+   * member read from it may then be a value other code made, so it holds no list the script wrote. A list
+   * the script only puts its own lists and literals into keeps them, however it moves them.
+   */
+  const refilled = (binding: Binding): boolean => {
+    let answer = refills.get(binding);
+    if (answer === undefined) {
+      answer = flow.usesOf(binding).some(({ into }) => {
+        if (into?.type !== "MemberExpression") return false;
+        const name = staticPropertyName(into);
+        const at = flow.useOf(into);
+        const written = (at?.into?.type === "AssignmentExpression" && at.into.left === into) || at?.into?.type === "UpdateExpression";
+        if (name === undefined || name === "length") return written;
+        const call = at?.into?.type === "CallExpression" && unwrap(at.into.callee) === into ? at.into : undefined;
+        if (!call) return false;
+        const fills = LIST_FILLS.get(name);
+        if (!fills) return name === "sort" && call.arguments.length > 0;
+        const [from, count] = fills;
+        return call.arguments.some(
+          (argument, i) =>
+            argument.type === "SpreadElement" || (i >= from && i < from + count && !["ArrayExpression", "Literal"].includes(unwrap(argument).type)),
+        );
+      });
+      refills.set(binding, answer);
+    }
+    return answer;
   };
   const ownMembers = new Map<string, boolean>();
   /** True when every member of a name holds a list written in the script: one read from a variable needs an object there that no other code gets. */

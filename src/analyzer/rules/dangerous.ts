@@ -41,7 +41,7 @@ import {
 import { childrenOf, isFunction, isVariableName, staticPropertyName, unwrap, valueFlow, type CallNode } from "../ast.js";
 import dangerousData from "../data/dangerous.json" with { type: "json" };
 import { parseEncodedQuery } from "../encoded-query.js";
-import { memberNameOf, takenFlow, takenMethod } from "../invocations.js";
+import { argumentAt, mayBeReflectApply, memberNameOf, receiversIn, runsAnother, takenFlow, takenMethod, thisArgRuns } from "../invocations.js";
 import { JAVA_CLASS_MEMBER } from "../java-roots.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import { globalAliases, NO_GLOBAL_ALIASES, type GlobalAliases } from "../global-object.js";
@@ -757,9 +757,54 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
     );
   };
 
-  /** `f.call(gr, …)`, `f.apply(gs, …)`, `gr[m].call(gr)`. */
+  /** `f.call(gr, …)`, `f.apply(gs, …)`, `gr[m].call(gr)`, and `Reflect.apply(f, gr, …)`, which runs `f` with `gr` as its receiver too (FIX-285). */
   const functionMethod = (node: CallExpression, ctx: WalkContext): void => {
     const callee = unwrap(node.callee);
+    const applied = mayBeReflectApply(callee, ctx) ? argumentAt(node.arguments, 0) : undefined;
+    // A function method run by another may run its function on any of the arguments (FIX-285); one by a
+    // name the analyzer cannot tell is the computed call below.
+    const runs = (target: AnyNode): boolean => runsAnother(target, ctx) && (target.type !== "MemberExpression" || memberName(target, ctx) !== undefined);
+    const another =
+      applied && applied.type !== "SpreadElement"
+        ? runs(unwrap(applied)) && node.arguments.slice(1)
+        : callee.type === "MemberExpression" && FUNCTION_METHODS.has(memberName(callee, ctx) ?? "") && runs(unwrap(callee.object)) && node.arguments;
+    const platform = another ? receiversIn(another).find((value) => value.type !== "SpreadElement" && isPlatformObject(value, ctx)) : undefined;
+    if (platform) {
+      dynamicMember(
+        ctx,
+        positionOf(callee.type === "MemberExpression" ? callee.property : callee),
+        `${sourceName(callee) || "A function method"}() runs a function the analyzer cannot resolve, which may run with a platform object ` +
+          `(${sourceName(platform) || "a GlideRecord or gs"}) as this, so it may call any of its methods.`,
+      );
+      return;
+    }
+    const appliedTo = applied ? argumentAt(node.arguments, 1) : undefined;
+    if (applied && applied.type !== "SpreadElement" && appliedTo && appliedTo.type !== "SpreadElement" && isPlatformObject(appliedTo, ctx)) {
+      const target = unwrap(applied);
+      const root = globalName(target, ctx.scopes);
+      if (isScriptFunction(target, ctx.scopes) || (root !== undefined && isEcmaScriptGlobal(stripGlobal(root).split(".")[0]!))) return;
+      dynamicMember(
+        ctx,
+        positionOf(callee.type === "MemberExpression" ? callee.property : callee),
+        `Reflect.apply() runs ${sourceName(target) || "a function"}, which the analyzer cannot resolve, with a platform object ` +
+          `(${sourceName(appliedTo) || "a GlideRecord or gs"}) as this, so it may call any of its methods.`,
+      );
+      return;
+    }
+    // An array method's callback runs with the `this` given after it, however the method is run (FIX-285).
+    for (const { method, fn, on } of thisArgRuns(node, ctx)) {
+      if (!on || !isPlatformObject(on, ctx)) continue;
+      const run = fn && unwrap(fn);
+      const owner = run && globalName(run, ctx.scopes);
+      if (run && (isScriptFunction(run, ctx.scopes) || (owner !== undefined && isEcmaScriptGlobal(stripGlobal(owner).split(".")[0]!)))) continue;
+      dynamicMember(
+        ctx,
+        positionOf(callee.type === "MemberExpression" ? callee.property : callee),
+        `${method}() runs ${(run && sourceName(run)) || "a function"}, which the analyzer cannot resolve, with a platform object ` +
+          `(${sourceName(on) || "a GlideRecord or gs"}) as this, so it may call any of its methods.`,
+      );
+      return;
+    }
     if (callee.type !== "MemberExpression") return;
     const name = memberName(callee, ctx);
     if (name === undefined || !FUNCTION_METHODS.has(name)) return;
@@ -773,7 +818,7 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
       );
       return;
     }
-    const thisArg = node.arguments[0];
+    const thisArg = argumentAt(node.arguments, 0);
     if (!thisArg || thisArg.type === "SpreadElement" || !isPlatformObject(thisArg, ctx)) return;
     if (isScriptFunction(target, ctx.scopes)) return;
     const root = globalName(target, ctx.scopes);

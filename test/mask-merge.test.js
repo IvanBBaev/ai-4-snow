@@ -134,12 +134,7 @@ test("a first-argument literal in a secret's value whose log line's text no star
 
 test("every literal argument of a call in a secret's value that no reading places is masked whole, in any position and every reading (FIX-147)", () => {
   const digits = ["9182", "73645"].join("");
-  const texts = [
-    [`token = fn(a, '${digits}')`],
-    [`token = gr.get('u_x', '${digits}')`],
-    [`token = gr.addQuery('u_x', '=', '${digits}')`],
-    [`token = gs.getProperty('x.api_key')`],
-  ];
+  const texts = [[`token = fn(a, '${digits}')`], [`token = gr.get('u_x', '${digits}')`], [`token = gr.addQuery('u_x', '=', '${digits}')`]];
   for (const [text] of texts) {
     for (const [reading, mask] of Object.entries(readNow)) {
       const masked = mask(text);
@@ -148,6 +143,8 @@ test("every literal argument of a call in a secret's value that no reading place
       assert.equal(reading === "the journal's script" ? maskScript(masked, true).value : mask(masked), masked, `${reading} twice`);
     }
   }
+  // A getter's key with a property name's shape stays since FIX-241 (FIX-147 masked it whole).
+  for (const mask of Object.values(readNow)) assert.equal(mask(`token = gs.getProperty('x.api_key')`), `token = gs.getProperty('x.api_key')`);
 });
 
 test("the three readings differ from version 13 only by hiding more, and the literals made whole are counted (FIX-147; read as version 14, which FIX-148 only adds to)", () => {

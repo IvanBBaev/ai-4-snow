@@ -4,9 +4,14 @@
 // generated from these files (`table --write`), and test/backlog.test.js fails when it is stale.
 // Specs stay in docs/BACKLOG.md. A claim is a pushed wp/<id> branch: `claim` creates it with an
 // empty lease, so of two sessions racing for one item exactly one wins.
+// `check` also holds OD-57's rule (B-143): every name in a decision's Affects line leads to a
+// status file or says why not. A status file may name the migration jobs its item delivers in an
+// optional `jobs:` field (B-158; OD-48, OD-60); `jobs` lists them per job, and `check` holds them
+// against the item lists of eval/jobs.json.
 //
-//   node scripts/backlog.mjs check                   validate the files and the table
+//   node scripts/backlog.mjs check [--date D]        validate the files, the table, the Affects names and the jobs
 //   node scripts/backlog.mjs table [--write]         print or write the ROADMAP table
+//   node scripts/backlog.mjs jobs [--json]           the items that name each migration job
 //   node scripts/backlog.mjs ready [--lane L]        claimable items, in the order to take them
 //   node scripts/backlog.mjs claim <ID> [--dir D]    push wp/<id>, then add its worktree
 //   node scripts/backlog.mjs release <ID>            drop a claim that has no commits
@@ -20,6 +25,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { affectsNames, readLog, versionedName } from "./decisions.mjs";
 
 export const FIELDS = [
   "id",
@@ -32,12 +38,17 @@ export const FIELDS = [
   "depends",
   "protection",
   "decisions",
+  "jobs",
   "touches",
   "review",
   "stability",
   "spec",
 ];
-const LIST_FIELDS = new Set(["depends", "protection", "decisions", "touches"]);
+const LIST_FIELDS = new Set(["depends", "protection", "decisions", "jobs", "touches"]);
+/** Fields a status file may leave out; the serializer writes them only when they are not empty. */
+const OPTIONAL_FIELDS = new Set(["jobs"]);
+/** The migration jobs of the MCP landscape (OD-48): J1 live data … J11 enterprise sign-in. */
+export const JOBS = Array.from({ length: 11 }, (_, index) => `J${index + 1}`);
 export const LANES = ["PLAN", "INFRA", "CORE", "DATA", "KNOWLEDGE", "ANALYZER", "WRAPPER", "AGENT", "DOCS", "PDI", "STORY"];
 // OD-39: 0.9 ships in two stages; 0.9-internal needs no input from the owner.
 /** In delivery order (OD-51 I4-Q4, OD-59): `story-v1` between the two stages of 0.9, `1.1` (Gate B) after 1.0. */
@@ -75,7 +86,7 @@ export function parseItem(text, file = "<item>") {
     if (key in item) throw new BacklogError(`${file}: field "${key}" repeated`);
     item[key] = LIST_FIELDS.has(key) ? splitList(raw) : raw.trim();
   }
-  const missing = FIELDS.filter((key) => !(key in item));
+  const missing = FIELDS.filter((key) => !(key in item) && !OPTIONAL_FIELDS.has(key));
   if (missing.length) throw new BacklogError(`${file}: missing ${missing.join(", ")}`);
   const notes = notesOf(match[2]);
   if (notes) item.notes = notes;
@@ -93,7 +104,7 @@ function notesOf(body) {
 }
 
 export function serializeItem(item) {
-  const lines = FIELDS.map((key) => {
+  const lines = FIELDS.filter((key) => !OPTIONAL_FIELDS.has(key) || item[key]?.length).map((key) => {
     const value = LIST_FIELDS.has(key) ? item[key].join(", ") : item[key];
     return value === "" ? `${key}:` : `${key}: ${value}`;
   });
@@ -177,6 +188,10 @@ export function validate(items, { anchors } = {}) {
       if (!item.depends.includes(guard)) fail(item, `protection ${guard} is not in depends`);
     }
     for (const decision of item.decisions) if (!items.has(decision)) fail(item, `unknown decision ${decision}`);
+    if (isDecision && "jobs" in item) fail(item, "a decision names no jobs: drop its jobs: field");
+    const jobs = item.jobs ?? [];
+    for (const job of jobs.filter((job) => !JOBS.includes(job))) fail(item, `unknown job ${job}: jobs are J1…J11`);
+    for (const job of jobs.filter((job, index) => jobs.indexOf(job) === index && jobs.indexOf(job, index + 1) >= 0)) fail(item, `job ${job} repeated`);
     if (anchors && !anchors.has(item.spec)) fail(item, `spec ${item.spec} names no heading`);
   }
   for (const cycle of findCycles(items)) errors.push(`dependency cycle: ${cycle.join(" → ")}`);
@@ -198,6 +213,245 @@ function findCycles(items) {
   };
   for (const id of items.keys()) visit(id, []);
   return cycles;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The names in decisions' Affects lines (B-143; OD-57 I4-Q25)
+
+const AFFECTS_FILE = "docs/backlog/affects.json";
+const DECIDED = /^decided (\d{4}-\d{2}-\d{2})$/;
+/** The working name a title ends with: `… (RESPEC-PASS)`. */
+const TITLE_NAME = /\(([A-Z0-9][A-Z0-9.-]*[a-z]?)\)$/;
+
+/**
+ * docs/backlog/affects.json: `aliases` (a name, prose included → the IDs that carry it), `notItems`
+ * (`{ name, decision, why }`: a name that is no item, such as a document, a register or a field)
+ * and `deferred` (`{ name, decision, reason }`: the reason quotes the decision's deferring words).
+ * Empty when the file is absent.
+ */
+export function loadAffects(root) {
+  const file = path.join(root, ...AFFECTS_FILE.split("/"));
+  let data = {};
+  try {
+    if (existsSync(file)) data = JSON.parse(readFileSync(file, "utf8"));
+  } catch (error) {
+    throw new BacklogError(`${AFFECTS_FILE}: ${error.message}`);
+  }
+  const { aliases = {}, notItems = [], deferred = [] } = data;
+  const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+  if (!isObject(aliases) || ![notItems, deferred].every((list) => Array.isArray(list) && list.every(isObject))) {
+    throw new BacklogError(`${AFFECTS_FILE}: "aliases" is an object of name → IDs; "notItems" and "deferred" are lists of objects`);
+  }
+  return { aliases, notItems, deferred };
+}
+
+/** The analyzer's rule ids (`id: "WRITE-SECURITY-TABLE"` under src/analyzer/): an Affects line may name a rule. */
+export function ruleIds(root) {
+  const dir = path.join(root, "src", "analyzer");
+  const ids = new Set();
+  if (!existsSync(dir)) return ids;
+  for (const name of readdirSync(dir, { recursive: true }).map(String)) {
+    if (!name.endsWith(".ts")) continue;
+    for (const match of readFileSync(path.join(dir, name), "utf8").matchAll(/\bid: "([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)"/g)) ids.add(match[1]);
+  }
+  return ids;
+}
+
+const collapse = (text) =>
+  String(text ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
+const quotesOf = (reason) => [...String(reason ?? "").matchAll(/"([^"]+)"|“([^”]+)”/g)].map((match) => collapse(match[1] ?? match[2]));
+const addDays = (date, days) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * Where a name of a decision's Affects line leads (B-148 and B-155 reuse it): `resolve(name,
+ * decision)` gives `{ via, ids }`. The IDs are those of a status file with that ID, of the titles
+ * ending in `(NAME)` and of an alias, together; a rule id, a `notItems` entry of that decision and
+ * a `deferred` one whose reason quotes it lead to no ID. Undefined when nothing resolves the name.
+ * A versioned name, `NAME vN`, leads only to its version: an alias, a title ending in `(NAME-VN)`
+ * (`FAKE-D8 v1` and B-973's `(FAKE-D8-V1)`), or a title ending in `(NAME)` that names `vN` (B-966's
+ * `` `ai4snow.policy` v0: … (POLICY-KEYS) `` carries POLICY-KEYS v0). A name taken from an entry's
+ * gloss (`resolve(name, decision, { gloss: true })`), or one its decision lists as not filed
+ * as an entry of its own (`{ entry: true }`), is never a rule id: work the decision files is not the rule that exists.
+ * `carried(name)` lists the IDs that a status file or a title gives.
+ */
+export function affectsResolver({ items, affects = { aliases: {}, notItems: [], deferred: [] }, entries = [], rules = new Set() }) {
+  const titles = new Map();
+  for (const item of items.values()) {
+    const name = TITLE_NAME.exec(item.title)?.[1];
+    if (name) titles.set(name, [...(titles.get(name) ?? []), item.id]);
+  }
+  const texts = new Map();
+  for (const entry of entries) texts.set(entry.id, `${texts.get(entry.id) ?? ""} ${collapse(entry.text)}`);
+  const quotesDecision = (entry) => {
+    const quotes = quotesOf(entry.reason);
+    return quotes.length > 0 && quotes.every((quote) => texts.get(entry.decision)?.includes(quote));
+  };
+  const own = (list, name, decision) => list.filter((entry) => entry.name === name && entry.decision === decision);
+  const namesVersion = (id, version) => new RegExp(`(?:^|\\s)${version.replace(/\./g, "\\.")}(?![\\w.])`).test(items.get(id)?.title ?? "");
+  const carriers = (name) => {
+    const versioned = versionedName(name);
+    if (!versioned) return { file: items.has(name) ? [name] : [], titled: titles.get(name) ?? [] };
+    const { base, version } = versioned;
+    const ofBase = [...(items.has(base) ? [base] : []), ...(titles.get(base) ?? [])].filter((id) => namesVersion(id, version));
+    return { file: [], titled: [...new Set([...(titles.get(`${base}-${version.toUpperCase()}`) ?? []), ...ofBase])] };
+  };
+  const carried = (name) => {
+    const { file, titled } = carriers(name);
+    return [...new Set([...file, ...titled])];
+  };
+  const resolve = (name, decision, { gloss = false, entry = false } = {}) => {
+    const { file, titled } = carriers(name);
+    const paths = [
+      ["status file", file],
+      ["title", titled],
+      ["alias", Object.hasOwn(affects.aliases, name) && Array.isArray(affects.aliases[name]) ? affects.aliases[name] : undefined],
+    ].filter(([, ids]) => ids?.length);
+    if (paths.length) return { via: paths[0][0], ids: [...new Set(paths.flatMap(([, ids]) => ids))] };
+    if (rules.has(name) && !gloss && !entry) return { via: "rule id", ids: [] };
+    if (own(affects.notItems, name, decision).length) return { via: "notItems", ids: [] };
+    if (own(affects.deferred, name, decision).some(quotesDecision)) return { via: "deferred", ids: [] };
+    return undefined;
+  };
+  return { resolve, carried, texts };
+}
+
+/**
+ * OD-57's rule (I4-Q25): every name in a decision's Affects line leads to a status file or says why
+ * not. A name nothing resolves fails at once, unless its decision lists it as not filed; then it
+ * fails from the seventh day after the decision's `decided <date>` (a decision of 2026-12-13 fails
+ * on 2026-12-20). `today` is the checked commit's committer date, so a commit's verdict never
+ * changes. Stale affects.json entries fail too: an alias whose item is missing, or whose IDs a
+ * status file or a title already gives; a `notItems` or `deferred` name that a status file or a
+ * title now carries; a reason that quotes nothing of its decision; an entry no Affects line names.
+ */
+export function checkAffects({ entries, items, affects, rules = new Set(), today = localDate() }) {
+  const errors = [];
+  const { resolve, carried, texts } = affectsResolver({ items, affects, entries, rules });
+  const decidedOn = (decision) => DECIDED.exec(items.get(decision)?.status ?? "")?.[1] ?? entries.find((entry) => entry.id === decision)?.date;
+  const named = entries.filter((entry) => entry.affects).map((entry) => ({ entry, names: affectsNames(entry.affects) }));
+  const used = new Set(named.flatMap((decision) => decision.names.map(({ name }) => name)));
+  const namedBy = (id, name) => named.some((decision) => decision.entry.id === id && decision.names.some((candidate) => candidate.name === name));
+  for (const [name, ids] of Object.entries(affects.aliases)) {
+    if (!Array.isArray(ids) || ids.length === 0) {
+      errors.push(`${AFFECTS_FILE}: the alias ${name} names no ID`);
+      continue;
+    }
+    for (const id of ids.filter((id) => !items.has(id))) errors.push(`${AFFECTS_FILE}: the alias ${name} names ${id}, which has no status file`);
+    if (!used.has(name)) errors.push(`${AFFECTS_FILE}: no Affects line names the alias ${name}; drop it`);
+    const carriers = carried(name);
+    if (carriers.length && ids.every((id) => carriers.includes(id)))
+      errors.push(`${AFFECTS_FILE}: the alias ${name} adds nothing: ${carriers.join(", ")} carries the name; drop it`);
+  }
+  for (const [kind, list, why] of [
+    ["notItems", affects.notItems, "why"],
+    ["deferred", affects.deferred, "reason"],
+  ]) {
+    for (const entry of list) {
+      const where = `${AFFECTS_FILE}: ${kind} ${JSON.stringify(entry.name)} of ${entry.decision} (decided ${decidedOn(entry.decision) ?? "?"})`;
+      if (!texts.has(entry.decision)) errors.push(`${where}: the log has no such decision`);
+      else if (!namedBy(entry.decision, entry.name)) errors.push(`${where}: its decision's Affects line does not name it; drop the entry`);
+      if (!collapse(entry[why])) errors.push(`${where}: no ${why}`);
+      const carriers = carried(entry.name);
+      if (carriers.length) errors.push(`${where}: ${carriers.join(", ")} now carries the name; drop the entry`);
+      if (kind !== "deferred" || !texts.has(entry.decision)) continue;
+      const quotes = quotesOf(entry.reason);
+      if (!quotes.length) errors.push(`${where}: the reason quotes none of the decision's words`);
+      for (const quote of quotes.filter((quote) => !texts.get(entry.decision).includes(quote))) errors.push(`${where}: "${quote}" is not in ${entry.decision}`);
+    }
+  }
+  for (const { entry, names } of named) {
+    const decided = decidedOn(entry.id);
+    const due = decided && addDays(decided, 7);
+    for (const { name, kind, listed, gloss, entry: isEntry } of names) {
+      if (resolve(name, entry.id, { gloss, entry: isEntry }) || affects.deferred.some((deferred) => deferred.name === name && deferred.decision === entry.id))
+        continue;
+      const shown = kind === "phrase" ? JSON.stringify(name) : gloss ? `${name} (in a gloss)` : name;
+      const where = `${entry.id} (decided ${decided ?? "?"}): ${shown}`;
+      if (!listed) errors.push(`${where} in its Affects line leads to no status file, and the decision does not list it as not filed`);
+      else if (!due) errors.push(`${where} is listed as not filed, and the decision has no date to count seven days from`);
+      else if (today >= due)
+        errors.push(`${where} is listed as not filed and still leads to no status file on ${today}; it was due on ${due}, seven days after the decision`);
+    }
+  }
+  return errors;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The migration jobs (B-158; OD-48 Q11, OD-60 I4-U22)
+
+const JOBS_FILE = "eval/jobs.json";
+
+/**
+ * Per job J1…J11, in that order, the items whose `jobs:` field names it, each with its status,
+ * milestone and priority, in table order: what `jobs --json` prints and B-440's table reads.
+ */
+export function jobsOf(items) {
+  const named = [...items.values()].filter((item) => item.jobs?.length).sort(byPosition);
+  return JOBS.map((id) => ({
+    id,
+    items: named.filter((item) => item.jobs.includes(id)).map(({ id: item, status, milestone, priority }) => ({ id: item, status, milestone, priority })),
+  }));
+}
+
+/** eval/jobs.json as parsed JSON (B-440 writes it); undefined when the file is absent. */
+export function loadJobs(root) {
+  const file = path.join(root, ...JOBS_FILE.split("/"));
+  if (!existsSync(file)) return undefined;
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch (error) {
+    throw new BacklogError(`${JOBS_FILE}: ${error.message}`);
+  }
+}
+
+/**
+ * Where eval/jobs.json lists items for a job (`{ "jobs": [{ "id": "J3", "items": ["B-615", …] }] }`),
+ * that list and the status files' `jobs:` fields agree both ways; each difference names the job
+ * and the item. A job without `items` is not compared. A file of another shape, an unknown or
+ * repeated job, or an item without a status file fails too.
+ */
+export function checkJobs({ items, jobs }) {
+  if (jobs === undefined) return [];
+  const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+  if (!isObject(jobs) || !Array.isArray(jobs.jobs) || !jobs.jobs.every(isObject)) return [`${JOBS_FILE}: "jobs" is a list of objects, each with an "id"`];
+  const errors = [];
+  const seen = new Set();
+  for (const job of jobs.jobs) {
+    if (!JOBS.includes(job.id)) {
+      errors.push(`${JOBS_FILE}: job ${JSON.stringify(job.id)} is not one of J1…J11`);
+      continue;
+    }
+    if (seen.has(job.id)) errors.push(`${JOBS_FILE}: job ${job.id} repeated`);
+    seen.add(job.id);
+    if (job.items === undefined) continue;
+    if (!Array.isArray(job.items) || !job.items.every((id) => typeof id === "string")) {
+      errors.push(`${JOBS_FILE}: ${job.id}'s "items" is not a list of IDs`);
+      continue;
+    }
+    for (const id of job.items) {
+      if (!items.has(id)) errors.push(`${JOBS_FILE}: ${job.id} lists ${id}, which has no status file`);
+      else if (!items.get(id).jobs?.includes(job.id)) errors.push(`${JOBS_FILE}: ${job.id} lists ${id}, whose jobs: field does not name ${job.id}`);
+    }
+    for (const item of [...items.values()].sort(byPosition)) {
+      if (item.jobs?.includes(job.id) && !job.items.includes(item.id))
+        errors.push(`${JOBS_FILE}: ${job.id} does not list ${item.id}, whose jobs: field names ${job.id}`);
+    }
+  }
+  return errors;
+}
+
+/** Today's date (YYYY-MM-DD) in the local zone, as `%cs` gives a commit's date in its committer's zone. */
+export function localDate(now = new Date()) {
+  return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part, index) => String(part).padStart(index ? 2 : 4, "0")).join("-");
+}
+
+/** The checked commit's committer date (YYYY-MM-DD, in the committer's zone); today's date outside a repository. */
+export function commitDate(root) {
+  const log = spawnSync("git", ["log", "-1", "--format=%cs", "HEAD"], { cwd: root, encoding: "utf8" });
+  const date = log.status === 0 ? log.stdout.trim() : "";
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : localDate();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -241,12 +495,17 @@ export function writeTable(root, items = loadItems(root)) {
   return after !== before;
 }
 
-/** Validation errors plus a stale table, for `check` and the test. */
-export function checkRepository(root) {
+/**
+ * Validation errors, a stale table, the Affects names that lead nowhere and the jobs that
+ * eval/jobs.json and the status files disagree on, for `check` and the test. `today` is the clock of OD-57's seven days: the checked commit's committer date.
+ */
+export function checkRepository(root, { today = commitDate(root) } = {}) {
   const items = loadItems(root);
   const errors = validate(items, { anchors: specAnchors(root) });
   const roadmap = readFileSync(roadmapFile(root), "utf8");
   if (withTable(roadmap, renderTable(items)) !== roadmap) errors.push("docs/ROADMAP.md: the table is stale: run `node scripts/backlog.mjs table --write`");
+  errors.push(...checkAffects({ entries: readLog(root), items, affects: loadAffects(root), rules: ruleIds(root), today }));
+  errors.push(...checkJobs({ items, jobs: loadJobs(root) }));
   return errors;
 }
 
@@ -716,7 +975,7 @@ export function migrate(root, { force = false } = {}) {
 // ---------------------------------------------------------------------------------------------
 // Command line
 
-const usage = `usage: node scripts/backlog.mjs <check | table [--write] | ready [--lane L] | claim <ID> [--dir D] | release <ID> | status [ID] | done <ID> | cut <milestone> [--final] | migrate [--force]> [--remote R]`;
+const usage = `usage: node scripts/backlog.mjs <check [--date D] | table [--write] | jobs [--json] | ready [--lane L] | claim <ID> [--dir D] | release <ID> | status [ID] | done <ID> | cut <milestone> [--final] | migrate [--force]> [--remote R]`;
 
 function repositoryRoot() {
   return git(process.cwd(), ["rev-parse", "--show-toplevel"]);
@@ -735,10 +994,12 @@ export function main(argv, { out = process.stdout } = {}) {
     allowPositionals: true,
     options: {
       write: { type: "boolean" },
+      json: { type: "boolean" },
       force: { type: "boolean" },
       final: { type: "boolean" },
       lane: { type: "string" },
       dir: { type: "string" },
+      date: { type: "string" },
       remote: { type: "string", default: "origin" },
     },
   });
@@ -747,16 +1008,27 @@ export function main(argv, { out = process.stdout } = {}) {
   const root = repositoryRoot();
   switch (command) {
     case "check": {
-      const errors = checkRepository(root);
+      // The clock is HEAD's committer date unless --date sets another (a date, or today).
+      const today = values.date === "today" ? localDate() : (values.date ?? commitDate(root));
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(today)) throw new BacklogError(`--date ${today}: not YYYY-MM-DD or today`);
+      const errors = checkRepository(root, { today });
       for (const error of errors) print(error);
       if (errors.length) return 1;
-      print(`backlog ok: ${loadItems(root).size} status files, table current`);
+      print(`backlog ok: ${loadItems(root).size} status files, table current, every Affects name leads to a status file or says why not (on ${today})`);
       return 0;
     }
     case "table":
       if (values.write) print(writeTable(root) ? "docs/ROADMAP.md: table written" : "docs/ROADMAP.md: table already current");
       else print(renderTable(loadItems(root)));
       return 0;
+    case "jobs": {
+      const jobs = jobsOf(loadItems(root));
+      if (values.json) print(JSON.stringify({ jobs }, null, 2));
+      else
+        for (const job of jobs)
+          print(`${job.id}  ${job.items.map((item) => `${item.id} (${item.status}, ${item.milestone}, P${item.priority})`).join(", ") || "no item names it"}`);
+      return 0;
+    }
     case "ready": {
       const items = loadItems(root);
       const claims = remoteClaims(root, values.remote);

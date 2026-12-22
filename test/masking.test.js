@@ -221,7 +221,8 @@ const TEXTS = [
   ["text", `current.u_token + '' == '${secret(token(14))}'`, `current.u_token + '' == '${M}'`],
   ["text", `current.u_token.toString().trim() == '${secret(token(14))}'`, `current.u_token.toString().trim() == '${M}'`],
   ["text", `password = current.u_x + "${secret(token(14))}";`, `password = current.u_x + "${M}";`],
-  ["text", `current.u_token == gs.getProperty('x.token', '${secret(token(14))}')`, `current.u_token == gs.getProperty('${M}', '${M}')`],
+  // FIX-241: a getter's key of a property name's shape stays; its default is masked.
+  ["text", `current.u_token == gs.getProperty('x.token', '${secret(token(14))}')`, `current.u_token == gs.getProperty('x.token', '${M}')`],
   // FIX-147: a getter's key in a value compared with a secret-named operand is hidden too; it exposes nothing.
   ["text", "current.u_token != gs.getProperty('x_acme.token.name')", `current.u_token != gs.getProperty('${M}')`],
   [
@@ -1630,8 +1631,12 @@ const PINNED = {
     engine: "b0c48e634bff08155046ae0ef25c33a24385a8dce7c0335edd78ce3474b9fd10",
   },
   25: {
-    data: "68d3bb396a23ca659d4c985d38c11dd900b2eb584eb88e7d01e9535e21750c93",
-    engine: "6a670d218c3391e36835ef664dbe62cf665b0be5c7ab025cab2676ffdb8fddf7",
+    data: "d2c86f2ff3b464f2d1f9d2e5fffe1c4542ce696bd7eb5cceb16eded28b7ae7f9",
+    engine: "b309448f68a56c79803c5c4d5a37d71a50c1b2739e5343fa1cf6ac89c9cb1fad",
+  },
+  26: {
+    data: "859ffbe05a86eb74895f156fc8c055e87b2256c30f73d1664c95876784823628",
+    engine: "b74b4c726c7cdff6a371fa5c8fc5ae624c5ecf7cc01d9c7f6907b4641386789f",
   },
 };
 

@@ -1579,6 +1579,100 @@ function longName(value: string): boolean {
  */
 const unplacedText = (value: string): boolean =>
   !queryShaped(value) && (OBJECT.test(value) || longName(value) || !(QUERY_TERM.test(value) || LOG_TEXT.test(value)));
+
+/** False while maskAsVersion24 and earlier read: FIX-241's narrowing of FIX-147's and FIX-148's catch-alls is then left out. */
+let narrowRead = true;
+/** A word of prose: lower-case letters, a capital and lower-case letters, or an abbreviation of five capitals at most. */
+const PROSE_WORD = /^(?:[a-z]{1,24}|[A-Z][a-z]{0,23}|[A-Z]{1,5})$/;
+/** The words that name a secret by themselves, whole: a word that only ends in one (`Topsecret`, `adminpassword`) is none. */
+const SECRET_WORDS = new Set(["password", "passwords", "passwd", "passphrase", "pwd", "secret", "secrets", "token", "tokens", "credential", "credentials"]);
+/** Two words that name a secret together (`API key`, `client secret`). */
+const SECRET_PAIRS = new Set([
+  "api key",
+  "private key",
+  "access key",
+  "secret key",
+  "signing key",
+  "account key",
+  "encryption key",
+  "client secret",
+  "access token",
+]);
+/** The calls whose first argument is a message to a person, where prose stands. */
+const MESSAGE_CALLS = new Set(["info", "warn", "error", "debug", "log", "print", "addinfomessage", "adderrormessage", "getmessage"]);
+/**
+ * Prose that names a secret and holds no value after the name (FIX-241): two to twelve words of letters (PROSE_WORD), apart by
+ * white space or a comma, the last one a whole word that names a secret or the last two such a pair, then at most one `:`, `?`,
+ * `.` or `!` (`Enter your password:`, `Wrong API key.`). A digit, a sign or a word after the name makes it none, so a value
+ * stays masked; one word alone (`'Password'`, `'Topsecret'`) may be the value itself and is none either.
+ */
+function namingProse(value: string): boolean {
+  if (value.length > 160) return false;
+  let text = value.trim();
+  if (/[:?.!]$/.test(text)) text = text.slice(0, -1).trimEnd();
+  const words = text.split(/,?[ \t]+/);
+  if (words.length < 2 || words.length > 12 || !words.every((word) => PROSE_WORD.test(word))) return false;
+  const last = (words[words.length - 1] as string).toLowerCase();
+  return SECRET_WORDS.has(last) || SECRET_PAIRS.has(`${(words[words.length - 2] as string).toLowerCase()} ${last}`);
+}
+/** True where the literal whose quote opens at `quote` is the first argument of a call that gives a person a message (`gs.info(`). */
+function messageArgument(text: string, quote: number): boolean {
+  const open = skipSpaceBack(text, 0, quote) - 1;
+  return text[open] === "(" && MESSAGE_CALLS.has(calleeAt(text, 0, open));
+}
+const MARKERS_IN = /\[REDACTED:[a-z]+\]/g;
+/** A name, as a key or a field is written: a letter, `_` or `$` first. */
+const KEY_RUN = /^[A-Za-z_$][\w$.-]{0,63}$/;
+/** What a literal masked in part may hold besides its markers and names: quotes, brackets, separators, white space and operators. */
+const SETTLED_REST = /^[\u0001"'\\ \t{}[\](),:=!<>]*$/;
+/**
+ * A literal that a reading masked in part, whose rest is only names, each right before its operator (`:`, `=`, `!=`, `<`, `>`,
+ * or an encoded query's field and operator glued to it) and that operator right before a marker, and quotes, brackets,
+ * separators and white space (`{"passphrase":"<marker>"}`, `<marker>><marker>`): it stays as that reading left it, where
+ * FIX-147's catch-all made it whole in the next round (FIX-241). Any other word or sign (a value, prose, a value's last `!` or
+ * `=`) leaves the catch-all as it was.
+ */
+function settledLiteral(value: string): boolean {
+  if (!value.includes("[REDACTED:")) return false;
+  const own = value.replace(MARKERS_IN, "\u0001");
+  let rest = "";
+  let from = 0;
+  for (const match of own.matchAll(/[\w$.-]+/g)) {
+    const name = match[0];
+    let next = match.index + name.length;
+    rest += own.slice(from, match.index);
+    const skip = (): void => {
+      while (next < own.length && /["'\\ \t]/.test(own[next] as string)) next++;
+    };
+    if (!KEY_RUN.test(name)) return false;
+    if (TERM_OPERATOR.exec(name)?.[0].length === name.length) {
+      if (own[next] !== "\u0001") return false;
+    } else {
+      skip();
+      const operator = /^(?:!=|[:=<>])/.exec(own.slice(next, next + 2))?.[0];
+      if (operator === undefined) return false;
+      next += operator.length;
+      skip();
+      if (own[next] !== "\u0001") return false;
+    }
+    from = match.index + name.length;
+  }
+  return SETTLED_REST.test(rest + own.slice(from));
+}
+/** A property's name: dotted words of letters, digits and `_` (`x_acme.api.token`, `glide.servlet.uri`). */
+const PROPERTY_NAME = /^[A-Za-z0-9_]{1,64}(?:\.[A-Za-z0-9_]{1,64}){1,15}$/;
+/**
+ * The key of `gs.getProperty('…')`, whose quote opens at `quote`, where it has a property name's shape and FIX-157's shapes
+ * judge none of it random (shapedRun): a name, which FIX-147's catch-all masked whole in a secret's value (FIX-241).
+ */
+function propertyKey(text: string, quote: number, value: string): boolean {
+  if (!PROPERTY_NAME.test(value) || shapedRun(value) !== value) return false;
+  const open = skipSpaceBack(text, 0, quote) - 1;
+  return text[open] === "(" && calleeAt(text, 0, open) === "getproperty";
+}
+/** A literal that FIX-147's catch-all leaves as it stands since FIX-241: one a reading masked in part; as a call's first argument, prose that names a secret given to a message call, and a property's key. */
+const keptByNarrowing = (text: string, quote: number, value: string, first: boolean): boolean =>
+  narrowRead && (settledLiteral(value) || (first && ((namingProse(value) && messageArgument(text, quote)) || propertyKey(text, quote, value))));
 /** The start of a term of an encoded query, or of what a reading masked of one. */
 const QUERY_SEGMENT = /^(?:\[REDACTED:[a-z]+\]|(?:OR|NQ|EQ)?[a-z][a-z0-9_.]*(?:[!<>=]|[A-Z]))/;
 /** A literal of terms joined by `^`, each as a term starts (the encoded query a reading masked in part): the query's reading placed it. */
@@ -2471,6 +2565,19 @@ function shapedRun(run: string): string {
   return prefix + judged.replace(HIGH_ENTROPY_RUN, (part) => (fieldName(part) || maskUrl(part) === part ? part : MARKER));
 }
 
+const COMMIT_ID = /^[0-9a-f]{40}$/;
+/** The word `commit` at the end of what stands before a run, then white space, and maybe a `:` or `#`. */
+const COMMIT_BEFORE = /(?:^|[^\w$])commit[ \t]{0,4}[:#]?[ \t]{0,4}$/i;
+/** A 40-hex run after the word `commit` (`deployed commit 3f2a…`): a commit id, which FIX-148's shapes no longer mask in a literal that names no secret (FIX-241). */
+function commitId(content: string, run: string, at: number): boolean {
+  if (!narrowRead || !COMMIT_ID.test(run)) return false;
+  const from = Math.max(0, at - 24);
+  const before = content.slice(from, at);
+  const match = COMMIT_BEFORE.exec(before);
+  // A window that starts inside a longer word (`recommit`) is no `commit` at the text's start.
+  return match !== null && (match.index > 0 || /^[^\w$]/.test(match[0]) || from === 0);
+}
+
 /**
  * Every literal read by FIX-157's shapes, whatever names stand around it (FIX-148): a run that no program's names are like
  * (maskRandom) and a run of 20 or more characters that url.highEntropy judges, unless it is a field's name or a sys_id.
@@ -2490,7 +2597,10 @@ function literalShapes(text: string): string {
       continue;
     }
     const content = text.slice(i + 1, end);
-    const masked = content.replace(SHAPE_RUN, shapedRun);
+    // Whether the literal names a secret is read once, and only for a literal that holds a commit id: one pass over it.
+    let names: boolean | undefined;
+    const kept = (run: string, at: number): boolean => commitId(content, run, at) && !(names ??= namesSecret(content));
+    const masked = content.replace(SHAPE_RUN, (run: string, at: number) => (kept(run, at) ? run : shapedRun(run)));
     if (masked !== content) {
       out += text.slice(copied, i + 1) + masked;
       copied = end;
@@ -2645,7 +2755,7 @@ function maskValueChain(
         // An object's key in a ternary's branch (`{ "k": … }`) names its value, as a call's first argument does (FIX-145).
         const key = closers[closers.length - 1] === "}" && text[skipSpace(text, literal.end + delimiter.length, stop)] === ":";
         if (wide && namesSecret(value)) secretOperand();
-        if (!named && !key && !keptValue(value) && !NOT_SECRET.has(value)) {
+        if (!named && !key && !keptValue(value) && !NOT_SECRET.has(value) && !(count.queries === true && wholeRead && keptByNarrowing(text, p, value, false))) {
           count.n++;
           replace(literal.start, literal.end, MARKER);
         } else if (named && count.queries === true && (QUERY_TERM.test(value) || (logTextRead && LOG_TEXT.test(value)) || wholeRead)) {
@@ -2658,7 +2768,14 @@ function maskValueChain(
             count.n += line.count;
             masked = line.value;
           }
-          if (masked === value && wholeRead && !keptValue(value) && !NOT_SECRET.has(value) && unplacedText(value)) {
+          if (
+            masked === value &&
+            wholeRead &&
+            !keptValue(value) &&
+            !NOT_SECRET.has(value) &&
+            unplacedText(value) &&
+            !keptByNarrowing(text, p, value, argument)
+          ) {
             count.n++;
             masked = MARKER;
           }
@@ -4548,9 +4665,7 @@ export function maskAsVersion22(text: string, kind: "script" | "text" | "query" 
   setUnclosedBraceRead(false);
   followRead = false;
   try {
-    if (kind === "script") return maskScript(text, false, context).value;
-    if (kind === "log") return maskLogLine(text, context).value;
-    return maskText(text, kind, context);
+    return maskAsVersion24(text, kind, context);
   } finally {
     unclosedBraceRead = true;
     setUnclosedBraceRead(true);
@@ -4562,11 +4677,21 @@ export function maskAsVersion22(text: string, kind: "script" | "text" | "query" 
 export function maskAsVersion23(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
   followRead = false;
   try {
+    return maskAsVersion24(text, kind, context);
+  } finally {
+    followRead = true;
+  }
+}
+
+/** For the tests: what version 24 (FIX-295) makes of a text, before FIX-241 narrowed FIX-147's and FIX-148's catch-alls. */
+export function maskAsVersion24(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
+  narrowRead = false;
+  try {
     if (kind === "script") return maskScript(text, false, context).value;
     if (kind === "log") return maskLogLine(text, context).value;
     return maskText(text, kind, context);
   } finally {
-    followRead = true;
+    narrowRead = true;
   }
 }
 

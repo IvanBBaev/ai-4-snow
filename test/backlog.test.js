@@ -8,10 +8,15 @@ import { tempDir } from "./support/tmp.mjs";
 import {
   TABLE_END,
   TABLE_START,
+  affectsResolver,
+  checkAffects,
+  checkJobs,
   checkRepository,
   checklistLines,
   claimedId,
   cut,
+  jobsOf,
+  loadAffects,
   loadItems,
   markDone,
   parseItem,
@@ -22,11 +27,14 @@ import {
   release,
   renderTable,
   repositoryUrl,
+  ruleIds,
   serializeItem,
+  slug,
   validate,
   writeItem,
   writeTable,
 } from "../scripts/backlog.mjs";
+import { affectsNames, parseLog, readLog } from "../scripts/decisions.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const script = path.join(root, "scripts", "backlog.mjs");
@@ -91,12 +99,16 @@ function runScript(cwd, args) {
   });
 }
 
-test("the repository's backlog is valid and the ROADMAP table is generated from it (B-118)", () => {
+test("the repository's backlog is valid and the ROADMAP table is generated from it (B-118); every Affects name leads somewhere on 2026-12-20 too (B-143)", () => {
   assert.deepEqual(checkRepository(root), []);
   const items = loadItems(root);
   assert.ok(items.size > 200);
   const roadmap = readFileSync(path.join(root, "docs", "ROADMAP.md"), "utf8");
   assert.ok(roadmap.includes(`${TABLE_START}\n${renderTable(items)}\n${TABLE_END}`));
+  // A 2026-12-20 clock, seven days after the decisions of 2026-12-13: no name relies on the grace.
+  assert.deepEqual(checkAffects({ entries: readLog(root), items, affects: loadAffects(root), rules: ruleIds(root), today: "2026-12-20" }), []);
+  // OD-53's "POLICY-KEYS v0" leads to B-966, whose title ends in (POLICY-KEYS) and names v0.
+  assert.deepEqual(affectsResolver({ items }).resolve("POLICY-KEYS v0", "OD-53"), { via: "title", ids: ["B-966"] });
 });
 
 test("a status file round-trips, and a status change without table --write is caught", () => {
@@ -167,6 +179,112 @@ test("story-v1 comes between the two stages of 0.9, and 1.1 (Gate B) between 1.0
     validate(items).filter((error) => /milestone/.test(error)),
     [],
   );
+});
+
+test("the optional jobs: field: absent or J1, J10 parses and is written after decisions only when not empty; J12, j1, a repeat and a decision's jobs fail (B-158)", () => {
+  const plain = item("B-101");
+  const text = serializeItem(plain);
+  assert.doesNotMatch(text, /^jobs:/m);
+  assert.equal("jobs" in parseItem(text), false);
+  const withJobs = item("B-102", { decisions: ["OD-01"], jobs: ["J1", "J10"] });
+  const written = serializeItem(withJobs);
+  assert.match(written, /^decisions: OD-01\njobs: J1, J10\ntouches:/m);
+  assert.deepEqual(parseItem(written), withJobs);
+  // An empty jobs: line parses to none and is not written back.
+  const empty = parseItem(text.replace("touches:", "jobs: —\ntouches:"));
+  assert.deepEqual(empty.jobs, []);
+  assert.equal(serializeItem(empty), text);
+  assert.throws(() => parseItem(written.replace("touches:", "jobs: J2\ntouches:")), /field "jobs" repeated/);
+
+  const errors = validate(
+    backlog(
+      item("OD-01", { status: "decided 2026-12-12" }),
+      withJobs,
+      item("B-103", { jobs: ["J12", "j1", "J0", "J3", "J3"] }),
+      item("OD-02", { status: "decided 2026-12-12", jobs: [] }),
+    ),
+  );
+  assert.deepEqual(
+    errors.filter((error) => /job/.test(error)),
+    [
+      "B-103: unknown job J12: jobs are J1…J11",
+      "B-103: unknown job j1: jobs are J1…J11",
+      "B-103: unknown job J0: jobs are J1…J11",
+      "B-103: job J3 repeated",
+      "OD-02: a decision names no jobs: drop its jobs: field",
+    ],
+  );
+  assert.deepEqual(validate(backlog(item("OD-01", { status: "decided 2026-12-12" }), withJobs)), []);
+});
+
+test("jobs --json lists, per job J1…J11, the items that name it with status, milestone and priority; eval/jobs.json's item lists must match the jobs: fields (B-158)", async () => {
+  const items = backlog(
+    item("B-100", { status: "done abc1234", jobs: ["J3"] }),
+    item("B-101", { milestone: "0.9-preview", priority: "1", jobs: ["J1", "J10"] }),
+    item("B-102", { jobs: ["J3"], wave: "W0" }),
+    item("B-103"),
+  );
+  const { base } = fixtureRepo(items);
+  const clone = path.join(base, "seed");
+  writeFileSync(path.join(clone, "docs", "BACKLOG.md"), `# Backlog\n\n${[...items.keys()].map((id) => `### ${id} — Item\n`).join("\n")}`);
+  const listed = await runScript(clone, ["jobs", "--json"]);
+  assert.equal(listed.code, 0, listed.output);
+  const { jobs } = JSON.parse(listed.output);
+  assert.deepEqual(
+    jobs.map((job) => job.id),
+    ["J1", "J2", "J3", "J4", "J5", "J6", "J7", "J8", "J9", "J10", "J11"],
+  );
+  const of = (id) => jobs.find((job) => job.id === id).items;
+  assert.deepEqual(of("J1"), [{ id: "B-101", status: "todo", milestone: "0.9-preview", priority: "1" }]);
+  assert.deepEqual(of("J3"), [
+    { id: "B-102", status: "todo", milestone: "0.9-internal", priority: "2" },
+    { id: "B-100", status: "done abc1234", milestone: "0.9-internal", priority: "2" },
+  ]);
+  assert.deepEqual(of("J10"), of("J1"));
+  assert.deepEqual(of("J2"), []);
+  assert.deepEqual(jobs, jobsOf(items));
+  const text = await runScript(clone, ["jobs"]);
+  assert.equal(text.code, 0, text.output);
+  assert.match(text.output, /^J3 {2}B-102 \(todo, 0\.9-internal, P2\), B-100 \(done abc1234, 0\.9-internal, P2\)$/m);
+  assert.match(text.output, /^J2 {2}no item names it$/m);
+
+  // No eval/jobs.json: nothing to compare. A file that agrees passes; a job without items is not compared.
+  assert.deepEqual(checkRepository(clone), []);
+  mkdirSync(path.join(clone, "eval"), { recursive: true });
+  const writeJobs = (data) => writeFileSync(path.join(clone, "eval", "jobs.json"), typeof data === "string" ? data : JSON.stringify(data));
+  writeJobs({ jobs: [{ id: "J1", items: ["B-101"] }, { id: "J3", items: ["B-100", "B-102"] }, { id: "J10" }] });
+  assert.deepEqual(checkRepository(clone), []);
+  // A list that disagrees with a jobs: field fails, both ways, naming the job and the item.
+  writeJobs({
+    jobs: [
+      { id: "J1", items: ["B-101", "B-103"] },
+      { id: "J3", items: ["B-100"] },
+      { id: "J10", items: ["B-101", "B-404"] },
+    ],
+  });
+  assert.deepEqual(checkRepository(clone), [
+    "eval/jobs.json: J1 lists B-103, whose jobs: field does not name J1",
+    "eval/jobs.json: J3 does not list B-102, whose jobs: field names J3",
+    "eval/jobs.json: J10 lists B-404, which has no status file",
+  ]);
+  const check = await runScript(clone, ["check"]);
+  assert.equal(check.code, 1, check.output);
+  assert.match(check.output, /J3 does not list B-102/);
+  // A file of another shape, an unknown or repeated job and a bad items list fail; unreadable JSON stops check.
+  assert.deepEqual(checkJobs({ items, jobs: [] }), ['eval/jobs.json: "jobs" is a list of objects, each with an "id"']);
+  assert.deepEqual(
+    checkJobs({ items, jobs: { jobs: [{ id: "J12", items: [] }, { id: "J1", items: ["B-101"] }, { id: "J1" }, { id: "J2", items: "B-101" }] } }),
+    ['eval/jobs.json: job "J12" is not one of J1…J11', "eval/jobs.json: job J1 repeated", `eval/jobs.json: J2's "items" is not a list of IDs`],
+  );
+  writeJobs("{ not json");
+  assert.throws(() => checkRepository(clone), /eval\/jobs\.json: /);
+});
+
+test("the seeded jobs (B-158): J10 on B-304 (OD-60), J3 on B-615, B-616 and B-618 (OD-48)", () => {
+  const jobs = jobsOf(loadItems(root));
+  const named = (id) => jobs.find((job) => job.id === id).items.map((entry) => entry.id);
+  assert.ok(named("J10").includes("B-304"));
+  for (const id of ["B-615", "B-616", "B-618"]) assert.ok(named("J3").includes(id), id);
 });
 
 test("ready honours dependencies, claims, WIP limits, the global rule and the order; a parked item holds no milestone open", () => {
@@ -495,4 +613,284 @@ test("the 0.9-internal checklist parses into lines, each open or linked, and nam
   assert.ok(lines.length > 0);
   for (const line of lines) assert.ok(line.name && (line.open || line.artifacts.length > 0), `line "${line.name}": open or linked`);
   for (const url of text.match(/\bhttps?:\/\/[^\s)<>\]]+/g) ?? []) assert.equal(new URL(url).host, "github.com", url);
+});
+
+// ---------------------------------------------------------------------------------------------
+// OD-57's rule (B-143): every name in a decision's Affects line leads to a status file or says why not
+
+/** A fixture log: a resolution, and a decision whose wrapped Affects line holds each kind of name. */
+const FIXTURE_LOG = `# Decisions log
+
+## How to use this log
+
+- **Entry shape:** title, status, decision, \`Affects:\` and source.
+
+## Resolutions
+
+### R-01 — A resolution
+- **Status:** accepted
+- **Decision:** nothing to file.
+
+## Owner decisions
+
+### OD-90 — Widgets ship now, the gadget later
+- **Status:** decided (owner), 2026-12-13: final; amended by OD-91 (I4-Q1: the probe)
+- **Decision:** the widgets ship; the gadget waits "until the widget has run for a month".
+- **Amends:** OD-89 (the widget's
+  scope)
+- **Supersedes:** OD-88 (the old widget plan).
+- **Affects:** B-001 (the core), WIDGET-CORE and B-002a [amended by OD-91 (I4-Q1)]; the split
+  of WRITE-SECURITY-TABLE (\`src/x.ts\`, \`NOT-A-NAME\`); I4-U15, E6-Q1 and OD-89; GADGET-LATER.
+  Not filed (to be filed the same day, OD-57): WIDGET-DOCS (the guide's
+  part), the widget register and \`widget probe\` v2. The owner: buys WIDGET-LICENCE-2 and signs B-999.
+- **Source:** a fixture.
+`;
+
+/** The status files and the affects.json of the fixture log: WIDGET-DOCS alone is not filed yet. */
+function affectsFixture() {
+  const titled = (id, title) => item(id, { title, spec: `BACKLOG.md#${slug(`${id} — ${title}`)}` });
+  const decision = { status: "decided 2026-12-13", lane: "—", milestone: "—", priority: "—", review: "—", stability: "—" };
+  const items = backlog(
+    item("OD-90", { ...decision, title: "Widgets ship now, the gadget later", spec: "DECISIONS.md#od-90--widgets-ship-now-the-gadget-later" }),
+    titled("B-001", "The widget core (WIDGET-CORE)"),
+    titled("B-002", "The widget's first part"),
+    titled("B-003", "The widget probe, second version"),
+  );
+  const affects = {
+    aliases: { "B-002a": ["B-002"], "`widget probe` v2": ["B-003"] },
+    notItems: [{ name: "the widget register", decision: "OD-90", why: "a register in the docs, not work to file" }],
+    deferred: [{ name: "GADGET-LATER", decision: "OD-90", reason: 'OD-90 holds it back "until the widget has run for a month"' }],
+  };
+  return { items, affects, titled };
+}
+
+const affectsErrors = ({ items, affects, today, log = FIXTURE_LOG }) =>
+  checkAffects({ entries: parseLog(log), items, affects, rules: new Set(["WRITE-SECURITY-TABLE", "KB-UNKNOWN-FIELD"]), today });
+
+test("readLog reads every R and OD entry: heading, Status, Amends, Supersedes and a wrapped Affects line; after B-155, docs/decisions/ alone", () => {
+  const dir = tempDir("ai4snow-decisions-");
+  mkdirSync(path.join(dir, "docs"), { recursive: true });
+  writeFileSync(path.join(dir, "docs", "DECISIONS.md"), FIXTURE_LOG);
+  const [resolution, decision, ...rest] = readLog(dir);
+  assert.deepEqual(rest, []);
+  assert.deepEqual([resolution.id, resolution.status, resolution.date, resolution.affects], ["R-01", "accepted", undefined, ""]);
+  assert.deepEqual(
+    [decision.id, decision.heading, decision.title, decision.file, decision.line, decision.date, decision.amends, decision.supersedes],
+    [
+      "OD-90",
+      "OD-90 — Widgets ship now, the gadget later",
+      "Widgets ship now, the gadget later",
+      "docs/DECISIONS.md",
+      FIXTURE_LOG.split("\n").indexOf("### OD-90 — Widgets ship now, the gadget later") + 1,
+      "2026-12-13",
+      "OD-89 (the widget's scope)",
+      "OD-88 (the old widget plan).",
+    ],
+  );
+  assert.match(decision.affects, /^B-001 \(the core\), WIDGET-CORE .* the split of WRITE-SECURITY-TABLE .* Not filed .* signs B-999\.$/);
+  assert.ok(decision.text.startsWith("### OD-90 — ") && decision.text.endsWith("- **Source:** a fixture."));
+  // A sub-bullet of a field starts a line of its own; its wrapped lines join it.
+  const [bulleted] = parseLog(
+    "### OD-91 — Bullets\n- **Affects:**\n  - BACKLOG.md: B-001\n    and B-002.\n  - The ROADMAP's table.\n- **Source:** a fixture.\n",
+  );
+  assert.equal(bulleted.affects, "- BACKLOG.md: B-001 and B-002.\n- The ROADMAP's table.");
+
+  // Split (B-155): one file per entry is the log; DECISIONS.md, the index and current/ are not read.
+  mkdirSync(path.join(dir, "docs", "decisions", "current"), { recursive: true });
+  writeFileSync(path.join(dir, "docs", "decisions", "OD-90.md"), `${decision.text}\n`);
+  writeFileSync(path.join(dir, "docs", "decisions", "R-01.md"), `${resolution.text}\n`);
+  for (const name of ["README.md", "how-to-use.md", path.join("current", "OD-90.md")]) {
+    writeFileSync(path.join(dir, "docs", "decisions", name), "### OD-99 — Not an entry\n- **Affects:** NOT-READ.\n");
+  }
+  const split = readLog(dir);
+  assert.deepEqual(
+    split.map((entry) => [entry.id, entry.file, entry.line]),
+    [
+      ["R-01", "docs/decisions/R-01.md", 1],
+      ["OD-90", "docs/decisions/OD-90.md", 1],
+    ],
+  );
+  assert.equal(split[1].affects, decision.affects);
+});
+
+test("an Affects line's names are its IDs, working names and Not filed entries; labels, code, markers and the owner's clause hold none", () => {
+  const [, decision] = parseLog(FIXTURE_LOG);
+  assert.deepEqual(affectsNames(decision.affects), [
+    { name: "B-001", kind: "id", listed: false },
+    { name: "WIDGET-CORE", kind: "name", listed: false },
+    { name: "B-002a", kind: "name", listed: false },
+    { name: "WRITE-SECURITY-TABLE", kind: "name", listed: false },
+    { name: "GADGET-LATER", kind: "name", listed: false },
+    { name: "WIDGET-DOCS", kind: "name", listed: true, entry: true },
+    { name: "the widget register", kind: "phrase", listed: true, entry: true },
+    { name: "`widget probe` v2", kind: "phrase", listed: true, entry: true },
+  ]);
+  // The log's other shapes: a dotted name, a file name, a "Not filed on `main` yet" list, a list ended by a relative clause.
+  const flagged = (affects) => affectsNames(affects).map(({ name, listed }) => `${name}${listed ? "*" : ""}`);
+  const shapes =
+    "B-901 and CUT-0.9-INTERNAL; DESIGN-NOTES.md; GPL-3.0-or-later; FX-07, -17. Not filed on `main` yet; the train lands them (OD-57): B-902 and B-903. Not filed: the rewrite split from B-509, which is filed the same day.";
+  assert.deepEqual(flagged(shapes), ["B-901", "CUT-0.9-INTERNAL", "FX-07", "B-902*", "B-903*", "B-509*", "the rewrite split from B-509*"]);
+  // Register rows and review findings are labels: OPEN-QUESTIONS.md's Q-nnn and A-nnn, the senior review's ARCH-24 or SAN-25.
+  assert.deepEqual(flagged("OPEN-QUESTIONS.md: Q-015 settled, A-008 and A-021 added; ARCH-24's row, SAN-25's budget, QA-07; B-513."), ["B-513"]);
+  // The owner's clause ends with its sub-bullet, and so does a "Not filed" list; a bare label in a list is a phrase that must be explained.
+  assert.deepEqual(flagged("CONTRIBUTING. The owner: buys WIDGET-LICENCE-2.\n- BACKLOG.md: FOO-BAR and B-1234. Not filed: the widget check\n- B-005"), [
+    "FOO-BAR",
+    "B-1234",
+    "the widget check*",
+    "B-005",
+  ]);
+  assert.deepEqual(flagged("Not filed: I4-PLAT-07 and I4-PLAT-10."), ["I4-PLAT-07*", "I4-PLAT-10*"]);
+  // A "Not filed" head over nested sub-bullets takes them as its entries, one a line; a head with none is a phrase that fails.
+  const [nested] = parseLog(
+    "### OD-91 — Nested\n- **Affects:**\n  - BACKLOG.md: B-001.\n  - Not filed (the planning session files them the same day, OD-57):\n    - the alpha check;\n    - and FOO-BAR.\n  - B-002\n  - Not filed:\n- **Source:** a fixture.\n",
+  );
+  assert.deepEqual(flagged(nested.affects), ["B-001", "the alpha check*", "FOO-BAR*", "B-002", "an empty Not filed list*"]);
+  // Each nested entry stands alone: a period, a semicolon or an owner's clause in one never ends the others; a head on the
+  // field's first line takes the sub-bullets below it.
+  const [glued] = parseLog(
+    "### OD-92 — Glued\n- **Affects:** Not filed (OD-57):\n  - FOO-BAR. Its rule part\n  - the alpha check; see B-001\n  - The owner: signs it\n  - the beta check\n  - BAZ-QUX\n- **Source:** a fixture.\n",
+  );
+  assert.deepEqual(flagged(glued.affects), ["FOO-BAR*", "B-001", "the alpha check*", "the beta check*", "BAZ-QUX*"]);
+  // A list ends with its sentence or at a semicolon; a glossed entry is its name, and a label its gloss explains a phrase.
+  assert.deepEqual(flagged("Not filed (OD-57): FOO-BAR and BAZ-QUX. `kb diff` moves to 1.x."), ["FOO-BAR*", "BAZ-QUX*"]);
+  assert.deepEqual(
+    flagged(
+      "Not filed (OD-57): FOO-BAR (the frame part), B-002 (the new item), POLICY-KEYS v0, the frame gate (FRAME-GATE-2) and I4-PLAT-07 (one's own account); the owner signs them.",
+    ),
+    ["FOO-BAR*", "B-002*", "POLICY-KEYS*", "FRAME-GATE-2*", "POLICY-KEYS v0*", "I4-PLAT-07 (one's own account)*"],
+  );
+  // A title and an alias give their IDs together; a rule id, notItems and a quoting deferred entry give none.
+  const { items, affects } = affectsFixture();
+  affects.aliases["WIDGET-CORE"] = ["B-001", "B-002"];
+  const { resolve } = affectsResolver({ items, affects, entries: parseLog(FIXTURE_LOG), rules: new Set(["WRITE-SECURITY-TABLE"]) });
+  assert.deepEqual(
+    ["B-001", "WIDGET-CORE", "WRITE-SECURITY-TABLE", "the widget register", "GADGET-LATER", "WIDGET-DOCS"].map((name) => resolve(name, "OD-90")),
+    [
+      { via: "status file", ids: ["B-001"] },
+      { via: "title", ids: ["B-001", "B-002"] },
+      { via: "rule id", ids: [] },
+      { via: "notItems", ids: [] },
+      { via: "deferred", ids: [] },
+      undefined,
+    ],
+  );
+  assert.equal(resolve("the widget register", "OD-91"), undefined);
+});
+
+test("a listed name passes on day 6, fails from day 7 with the decision, the name and the dates, and passes once a title carries it: glossed, versioned or in a description; a gloss that is an item or a rule id never stands for the entry", () => {
+  const { items, affects, titled } = affectsFixture();
+  // Two versions of FAKE-D8, whose one item carries v0 only; a description whose name is in parentheses; and three whose
+  // gloss is an item that exists (B-509, and B-409b, which B-428's title carries) or a rule id (KB-UNKNOWN-FIELD), which
+  // never stand for the entry.
+  const log = FIXTURE_LOG.replace(
+    "part), the widget",
+    "part), FAKE-D8 v0, FAKE-D8 v1, the frame gate (FRAME-GATE-2), the register-form rewrite (B-509), the field allow (KB-UNKNOWN-FIELD), the live canary on a second PDI (B-409b), the widget",
+  );
+  assert.notEqual(log, FIXTURE_LOG);
+  items.set("B-005", titled("B-005", "FAKE-D8 v0: the fake runtime (FAKE-D8)"));
+  items.set("B-509", titled("B-509", "The archive"));
+  items.set("B-428", titled("B-428", "The MCP read baseline and the live canary (B-409b)"));
+  assert.deepEqual(affectsErrors({ items, affects, today: "2026-12-19", log }), []);
+  // Day 7: the deferred name with its quote, the rule id, the labels, the listed register and the owner's actions still pass.
+  const due = (name) =>
+    `OD-90 (decided 2026-12-13): ${name} is listed as not filed and still leads to no status file on 2026-12-20; it was due on 2026-12-20, seven days after the decision`;
+  const unfiled = [due("KB-UNKNOWN-FIELD (in a gloss)"), due('"the register-form rewrite (B-509)"'), due('"the live canary on a second PDI (B-409b)"')];
+  assert.deepEqual(affectsErrors({ items, affects, today: "2026-12-20", log }), [
+    due("WIDGET-DOCS"),
+    due("FRAME-GATE-2 (in a gloss)"),
+    unfiled[0],
+    due("FAKE-D8 v1"),
+    unfiled[1],
+    unfiled[2],
+  ]);
+  items.set("B-004", titled("B-004", "Widget docs (WIDGET-DOCS)"));
+  items.set("B-006", titled("B-006", "FAKE-D8 v1: the calibrated runtime (FAKE-D8-V1)"));
+  items.set("B-007", titled("B-007", "The frame gate's second part (FRAME-GATE-2)"));
+  assert.deepEqual(affectsErrors({ items, affects, today: "2026-12-20", log }), unfiled);
+});
+
+test("a Not filed entry named like an analyzer rule is work to file: the rule id never resolves it, only a title or an alias (OD-54's CORR-UPDATE-UNLOADED)", () => {
+  const { items, affects, titled } = affectsFixture();
+  items.set("B-004", titled("B-004", "Widget docs (WIDGET-DOCS)"));
+  const log = FIXTURE_LOG.replace("part), the widget", "part), KB-UNKNOWN-FIELD, the widget");
+  assert.notEqual(log, FIXTURE_LOG);
+  assert.deepEqual(affectsErrors({ items, affects, today: "2026-12-19", log }), []);
+  assert.deepEqual(affectsErrors({ items, affects, today: "2026-12-20", log }), [
+    "OD-90 (decided 2026-12-13): KB-UNKNOWN-FIELD is listed as not filed and still leads to no status file on 2026-12-20; it was due on 2026-12-20, seven days after the decision",
+  ]);
+  items.set("B-008", titled("B-008", "The field rule (KB-UNKNOWN-FIELD)"));
+  assert.deepEqual(affectsErrors({ items, affects, today: "2026-12-20", log }), []);
+  // Outside a Not filed list the same name is the rule, and passes.
+  items.delete("B-008");
+  assert.deepEqual(
+    affectsErrors({ items, affects, today: "2026-12-20", log: FIXTURE_LOG.replace("GADGET-LATER.\n", "GADGET-LATER and KB-UNKNOWN-FIELD.\n") }),
+    [],
+  );
+});
+
+test("a title that loses its working name, or an unknown name added to an Affects line, fails at once with the decision, the name and the date", () => {
+  const { items, affects, titled } = affectsFixture();
+  items.set("B-004", titled("B-004", "Widget docs (WIDGET-DOCS)"));
+  items.set("B-001", { ...items.get("B-001"), title: "The widget core" });
+  const unknown = FIXTURE_LOG.replace("GADGET-LATER.\n", "GADGET-LATER and GIZMO-NEW.\n");
+  assert.deepEqual(affectsErrors({ items, affects, today: "2026-12-13", log: unknown }), [
+    "OD-90 (decided 2026-12-13): WIDGET-CORE in its Affects line leads to no status file, and the decision does not list it as not filed",
+    "OD-90 (decided 2026-12-13): GIZMO-NEW in its Affects line leads to no status file, and the decision does not list it as not filed",
+  ]);
+});
+
+test("affects.json fails on a deferred reason that does not quote its decision and on stale entries", () => {
+  const { items, affects, titled } = affectsFixture();
+  items.set("B-004", titled("B-004", "Widget docs (WIDGET-DOCS)"));
+  affects.deferred[0].reason = 'OD-90 holds it back "until the gadget is cheap"';
+  affects.aliases["B-002a"] = ["B-002", "B-404"];
+  affects.aliases["WIDGET-CORE"] = ["B-001"];
+  affects.aliases["GIZMO-OLD"] = ["B-003"];
+  affects.notItems.push({ name: "B-003", decision: "OD-90", why: "filed since" });
+  assert.deepEqual(affectsErrors({ items, affects, today: "2026-12-20" }), [
+    "docs/backlog/affects.json: the alias B-002a names B-404, which has no status file",
+    "docs/backlog/affects.json: the alias WIDGET-CORE adds nothing: B-001 carries the name; drop it",
+    "docs/backlog/affects.json: no Affects line names the alias GIZMO-OLD; drop it",
+    `docs/backlog/affects.json: notItems "B-003" of OD-90 (decided 2026-12-13): its decision's Affects line does not name it; drop the entry`,
+    'docs/backlog/affects.json: notItems "B-003" of OD-90 (decided 2026-12-13): B-003 now carries the name; drop the entry',
+    'docs/backlog/affects.json: deferred "GADGET-LATER" of OD-90 (decided 2026-12-13): "until the gadget is cheap" is not in OD-90',
+  ]);
+  affects.deferred[0].reason = "OD-90 holds it back";
+  items.set("B-005", titled("B-005", "The gadget (GADGET-LATER)"));
+  const stale = affectsErrors({ items, affects, today: "2026-12-20" }).join("\n");
+  assert.match(stale, /deferred "GADGET-LATER" of OD-90 .*: B-005 now carries the name; drop the entry/);
+  assert.match(stale, /deferred "GADGET-LATER" of OD-90 .*: the reason quotes none of the decision's words/);
+});
+
+test("check's clock is the checked commit's committer date, so a commit's verdict never changes; --date sets another", async () => {
+  const { items, affects } = affectsFixture();
+  const dir = tempDir("ai4snow-affects-");
+  git(dir, "init", "--quiet", "-b", "main");
+  mkdirSync(path.join(dir, "docs", "backlog"), { recursive: true });
+  mkdirSync(path.join(dir, "src", "analyzer", "rules"), { recursive: true });
+  for (const entry of items.values()) writeItem(dir, entry);
+  writeFileSync(path.join(dir, "docs", "backlog", "affects.json"), JSON.stringify(affects, null, 2));
+  writeFileSync(path.join(dir, "docs", "DECISIONS.md"), FIXTURE_LOG);
+  const headings = [...items.values()].filter((entry) => entry.id.startsWith("B-")).map((entry) => `### ${entry.id} — ${entry.title}\n`);
+  writeFileSync(path.join(dir, "docs", "BACKLOG.md"), `# Backlog\n\n${headings.join("\n")}`);
+  writeFileSync(path.join(dir, "docs", "ROADMAP.md"), `# Roadmap\n\n${TABLE_START}\n${TABLE_END}\n`);
+  writeTable(dir, items);
+  writeFileSync(path.join(dir, "src", "analyzer", "rules", "fixture.ts"), 'export const RULES = [{ id: "WRITE-SECURITY-TABLE", tier: "X" }];\n');
+  const commit = (date, ...args) => {
+    const env = { ...process.env, GIT_AUTHOR_DATE: `${date}T12:00:00+02:00`, GIT_COMMITTER_DATE: `${date}T12:00:00+02:00` };
+    const identity = ["-c", "user.name=Backlog Test", "-c", "user.email=backlog@example.com", "-c", "commit.gpgsign=false"];
+    execFileSync("git", [...identity, "commit", "--quiet", ...args], { cwd: dir, env, stdio: "ignore" });
+  };
+  git(dir, "add", "-A");
+  commit("2026-12-19", "-m", "day 6");
+  assert.deepEqual(checkRepository(dir), []);
+
+  commit("2026-12-20", "--allow-empty", "-m", "day 7");
+  assert.deepEqual(checkRepository(dir), [
+    "OD-90 (decided 2026-12-13): WIDGET-DOCS is listed as not filed and still leads to no status file on 2026-12-20; it was due on 2026-12-20, seven days after the decision",
+  ]);
+  // --date replaces the commit's clock.
+  const daySix = await runScript(dir, ["check", "--date", "2026-12-19"]);
+  assert.equal(daySix.code, 0, daySix.output);
+  assert.match(daySix.output, /every Affects name leads to a status file or says why not \(on 2026-12-19\)/);
 });

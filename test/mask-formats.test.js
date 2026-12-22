@@ -12,8 +12,10 @@ import { MARKER, maskColumn, maskLogLine, maskResultString, maskScript, maskSour
 import { redactRun } from "../build/redact.js";
 import { REPO_ROOT } from "../scripts/review-gate.mjs";
 import { importsOf } from "./support/imports.mjs";
-import { maskAsVersion22, maskText } from "../build/mask/text.js";
-import { bracedAndCookieForms, showing } from "./support/mask-corpus.mjs";
+import { maskAsVersion22, maskAsVersion24, maskText, readingsOf } from "../build/mask/text.js";
+import { maskLine } from "../build/history.js";
+import { maskShown } from "../build/history-view.js";
+import { bracedAndCookieForms, narrowedShapes, showing } from "./support/mask-corpus.mjs";
 
 const M = MARKER;
 
@@ -729,4 +731,119 @@ test("FIX-305: the rule over-masks no ordinary line of the tracked text files by
       }
     }
   assert.ok(more / lines.size < 0.02, `${more} of ${lines.size} lines read differently`);
+});
+
+// --- FIX-241: what FIX-147's and FIX-148's catch-alls no longer mask ----------------------------------
+
+/** Each place that prints a text: the journal's script (written, and read back by `history show`), a condition, a log line. */
+const PRINTED = {
+  "the journal's script": (text) => maskLine({ kind: "started", script: text }).script,
+  "history show": (text) =>
+    maskShown({ kind: "started", script: maskLine({ kind: "started", script: text }).script, scriptMasked: true, maskVersion: 25 }).script,
+  "a condition": (text) => maskText(text),
+  "a log line": (text) => maskLogLine(text).value,
+};
+const AGAIN = {
+  "the journal's script": (text) => maskScript(text, true).value,
+  "history show": (text) => maskScript(text, true).value,
+  "a condition": (text) => maskText(text),
+  "a log line": (text) => maskLogLine(text).value,
+};
+const KIND = { "the journal's script": "script", "history show": "script", "a condition": "text", "a log line": "log" };
+
+test("FIX-241: prose that names a secret, a literal masked in part, a property's key and a commit id print as written in every place, a planted value beside each masked", () => {
+  const V = key(12);
+  const aws = `AKIA${chars("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", 16)}`;
+  const commit = hex(40);
+  const cases = [
+    // 1. Prose that names a secret, with no value after the name, in a call's literal in a secret's value.
+    [`var token =\n  gs.info('Enter your password') + '${V}'`, "'Enter your password'", Object.keys(PRINTED)],
+    [`var password =\n  gs.warn("Wrong API key.") || "${V}"`, '"Wrong API key."', Object.keys(PRINTED)],
+    // 2. A literal that a reading masked in part (the key's value by its shape) stays as that reading left it.
+    [`var token =\n  gs.info('{"key":"${aws}"}') || '${V}'`, `'{"key":"${M}"}'`, Object.keys(PRINTED)],
+    // 3. The key of gs.getProperty('…') with a property name's shape, B-240 AC1's sample included.
+    [`var token = gs.getProperty('x_acme.api.token');`, "'x_acme.api.token'", Object.keys(PRINTED)],
+    [`token = gs.getProperty('x.api_key') || '${V}'`, "'x.api_key'", Object.keys(PRINTED)],
+    [`current.u_token == gs.getProperty('x.token', '${V}')`, "'x.token'", Object.keys(PRINTED)],
+    // 4. A 40-hex commit id after the word `commit`.
+    [`gs.info('deployed commit ${commit}');\npassword = '${V}';`, `'deployed commit ${commit}'`, Object.keys(PRINTED), ["a condition", "a log line"]],
+    [`gs.info("Commit: ${commit}"); var x = 1;\nvar token = "${V}";`, `"Commit: ${commit}"`, Object.keys(PRINTED), ["a condition", "a log line"]],
+  ];
+  for (const [text, kept, places, before = places] of cases) {
+    for (const place of places) {
+      const masked = PRINTED[place](text);
+      assert.ok(masked.includes(kept), `${place}: ${text} -> ${masked}`);
+      assert.ok(!masked.includes(V) && !masked.includes(aws), `${place}: ${masked}`);
+      assert.equal(AGAIN[place](masked), masked, `${place} twice: ${text}`);
+      // Version 24 masked the shape whole there (or, for the commit id, its run, which FIX-148's shapes read in no script).
+      if (before.includes(place)) assert.ok(!maskAsVersion24(text, KIND[place]).includes(kept), `${place} in version 24: ${text}`);
+    }
+  }
+  // In the reading of FIX-147's catch-all, prose that ends in `:` stays too (a line that names a secret by `password:` still
+  // has every literal masked by FIX-248's line rule, which the final text keeps).
+  assert.equal(readingsOf(`token = gs.info('Enter your password:')`, "script").queries, `token = gs.info('Enter your password:')`);
+  assert.equal(readingsOf(`token = gs.info('Enter your password:')`, "text").queries, `token = gs.info('Enter your password:')`);
+});
+
+test("FIX-241: a value after the name, prose with a digit, a literal masked in part that holds more, a key of another shape and a hex run after any other word stay masked", () => {
+  const digits = chars("0123456789", 10);
+  const V = key(12);
+  const aws = `AKIA${chars("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", 16)}`;
+  const commit = hex(40);
+  const whole = [
+    `var token =\n  gs.info('Enter your password ${digits}')`,
+    `var token =\n  gs.info('Enter your password: ${V}')`,
+    `var token =\n  gs.info('the password is qzvtrkbnwm')`,
+    `var token =\n  gs.info('Enter 2 passwords')`,
+    `var token =\n  gs.info('{"key":"${aws}"} the pin is ${digits}')`,
+    `var token =\n  gs.info('{"key":"${aws}", "n":"qzvtrkbnwm"}')`,
+    `token = gs.getProperty('u_x=${digits}')`,
+    `token = gs.getProperty('${V}.${key(10)}')`,
+    // One word that ends in a secret's name may be the value itself, and prose goes only to a message call.
+    `var password = fn('Topsecret');`,
+    `var token =\n  gs.info('Password')`,
+    `var token =\n  gs.info('adminpassword')`,
+    `request.setBasicAuth('admin', fn('Enter your password'));`,
+    `var token =\n  fn('Enter your password')`,
+    // A value's own `!` or `=` beside a marker is no operator before a name.
+    `var token =\n  gs.info('{"key":"${aws}","note":"Welcome1!"}')`,
+    `var token =\n  gs.info('${aws}:qzvtrkbnwm=')`,
+    `var token =\n  gs.info('${aws}:Wqdxcceu95!')`,
+  ];
+  for (const text of whole)
+    for (const place of ["the journal's script", "a condition", "a log line"]) {
+      const masked = PRINTED[place](text);
+      assert.notEqual(masked, text, `${place}: ${text}`);
+      assert.ok(
+        ![digits, V, aws, "qzvtrkbnwm", "Topsecret", "Password", "adminpassword", "Welcome1", "Wqdxcceu95", "Enter your password"].some((value) =>
+          masked.includes(value),
+        ),
+        `${place}: ${masked}`,
+      );
+    }
+  // A 40-hex run after any other word (or inside one, `recommit`) is still read by its shape in a condition and a log line.
+  for (const lead of ["built at ", "recommit ", "sha ", "token commit ", "secret for commit "])
+    for (const place of ["a condition", "a log line"])
+      assert.equal(PRINTED[place](`gs.info('${lead}${commit}')`), `gs.info('${lead}${M}')`, `${place}: ${lead}`);
+});
+
+test("FIX-241's shapes over generated texts: each prints as written, no planted value shows, masking twice changes nothing", () => {
+  let texts = 0;
+  let wholeBefore = 0;
+  for (const seed of [241, 242, 243, 244]) {
+    for (let i = 0; i < 40; i++) {
+      const { text, values, kept } = narrowedShapes(seed * 1000 + i);
+      texts++;
+      for (const place of ["the journal's script", "a condition", "a log line"]) {
+        const masked = PRINTED[place](text);
+        assert.deepEqual(showing(masked, values), [], `${place}: ${text} -> ${masked}`);
+        for (const part of kept) assert.ok(masked.includes(part), `${place}: ${part} in ${masked}`);
+        assert.equal(AGAIN[place](masked), masked, `${place} twice: ${text}`);
+        if (kept.some((part) => !maskAsVersion24(text, KIND[place]).includes(part))) wholeBefore++;
+      }
+    }
+  }
+  assert.equal(texts, 160);
+  // Version 24 masked the shape in 443 of the 480 readings: all but the journal's script for a commit id, which FIX-148's shapes never read there.
+  assert.equal(wholeBefore, 443);
 });
